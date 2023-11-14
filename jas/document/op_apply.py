@@ -2004,6 +2004,9 @@ def paste_fragment_into(doc, fragment, offset: float, preserve_layers: bool):
             new_selection.append(ElementSelection.all((idx, at)))
     if not new_selection:
         return None
+    # A payload stands on the page: what the layer it lands in wears is taken out.
+    from document.keep_place import keep_place
+    new_doc = keep_place(new_doc, {es.path: [] for es in new_selection})
     return dataclasses.replace(new_doc, selection=frozenset(new_selection))
 
 

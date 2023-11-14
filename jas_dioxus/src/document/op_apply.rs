@@ -1683,6 +1683,9 @@ pub fn paste_fragment_into(
     if new_selection.is_empty() {
         return None;
     }
+    // A payload stands on the page: what the layer it lands in wears is taken out.
+    let moved = new_selection.iter().map(|es| (es.path.clone(), Vec::new())).collect();
+    let mut new_doc = super::keep_place::keep_place(new_doc, &moved);
     new_doc.selection = new_selection;
     Some(new_doc)
 }
@@ -4716,6 +4719,31 @@ mod clipboard_payload_tests {
     #[test]
     fn an_empty_selection_copies_nothing() {
         assert_eq!(selection_clipboard_svg(&doc_with(vec![])), None);
+    }
+
+    /// A copy pasted in place stands on its original, whatever its layer and its
+    /// group wear: the payload stands on the page, and the paste takes the layer out.
+    #[test]
+    fn a_copy_pasted_in_place_stands_on_its_original() {
+        use crate::document::evaluated_bounds::element_box_on_page;
+        use crate::document::id_index::DocResolver;
+        use crate::document::model::Model;
+        for (layer, group) in [("", ""), ("", "translate(30,0)"), ("translate(0,-100)", ""), ("scale(2)", "translate(30,0)")] {
+            let mut doc = crate::geometry::svg::svg_to_document(&format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="400" height="400"><g inkscape:groupmode="layer" inkscape:label="L" transform="{layer}"><g transform="{group}"><rect x="10" y="120" width="20" height="20"/></g></g></svg>"#));
+            let at = vec![0, 0, 0];
+            doc.selection = vec![ElementSelection::all(at.clone())];
+            let clip = selection_clipboard_svg(&doc).expect("a payload");
+            let mut model = Model::new(doc, None);
+            assert!(apply_paste(&mut model, &clip, 0.0, false));
+            let doc = model.document();
+            let here = DocResolver::new(doc);
+            let page = |p: &Vec<usize>| element_box_on_page(doc, p, &here, Element::geometric_bounds).expect("a box");
+            let (was, is) = (page(&at), page(&doc.selection[0].path));
+            for (w, i) in [(was.0, is.0), (was.1, is.1), (was.2, is.2), (was.3, is.3)] {
+                assert!((w - i).abs() < 1e-3, "layer {layer:?}, group {group:?}: {was:?} is pasted at {is:?}");
+            }
+        }
     }
 }
 

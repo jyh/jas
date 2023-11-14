@@ -1498,7 +1498,10 @@ public func pasteFragmentInto(
     // `replacing(...)` so artboards / artboardOptions / documentSetup /
     // printPreferences survive — the designated initializer's empty defaults
     // silently drop unset fields.
-    return doc.replacing(layers: layers, selection: newSelection)
+    // A payload stands on the page: what the layer it lands in wears is taken out.
+    var moved: [ElementPath: [Transform]] = [:]
+    for es in newSelection { moved[es.path] = [] }
+    return KeepPlace.keepPlace(doc.replacing(layers: layers, selection: newSelection), moved: moved)
 }
 
 // ── A LIVE COPY COMES WITH ITS ORIGINAL, AND NO TWO THINGS SHARE AN ID ──────
