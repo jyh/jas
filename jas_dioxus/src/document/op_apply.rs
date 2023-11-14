@@ -5269,6 +5269,8 @@ mod scale_wrap_corpus_tests {
 
     #[test]
     fn wrap_nested_paths_corpus() {
+        use crate::document::model::Model;
+        use crate::document::op_apply::op_apply;
         use crate::geometry::element::for_each_part;
         use crate::geometry::svg::svg_to_document;
 
@@ -5322,6 +5324,8 @@ mod scale_wrap_corpus_tests {
     #[test]
     fn wrapped_child_ops_corpus() {
         use crate::document::document::{Document, ElementSelection};
+        use crate::document::model::Model;
+        use crate::document::op_apply::op_apply;
         use crate::geometry::element::{CommonProps, Element, GroupElem, LayerElem, RectElem, Transform};
         use crate::geometry::live::{LiveVariant, TransformedElem};
         use std::rc::Rc;
