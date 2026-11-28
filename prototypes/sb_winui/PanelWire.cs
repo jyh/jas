@@ -1227,7 +1227,7 @@ internal static class PanelWire
     }
 
     /// <summary>
-    /// flask STATUS 1076: the WinUI theme resources a choice control (select,
+    /// flask STATUS 1079: the WinUI theme resources a choice control (select,
     /// icon_select, combo_box) overrides in its own Resources, so it draws inside
     /// its plan cell. `ComboBoxThemeMinWidth` (64 in WinUI 1.8's generic.xaml) is
     /// the MinWidth of the template's VISIBLE Background border; the control's own
