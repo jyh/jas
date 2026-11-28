@@ -1291,6 +1291,24 @@ impl WorkspaceLayout {
         }
     }
 
+    /// Lay a present pane layout out in the viewport it is shown in, when that
+    /// differs from the one it was saved at by more than half a point: rescale
+    /// the panes (`on_viewport_resize`), clamp the floating docks, bump. Returns
+    /// whether anything changed. The same size is a no-op, so a shell can call
+    /// it on every appearance. Row 116 (the web, at mount) and row 315 (the Mac,
+    /// at launch: a layout saved in a short window kept its short dock, and a
+    /// wheel below it reached nothing).
+    pub fn refit_pane_layout(&mut self, viewport_w: f64, viewport_h: f64) -> bool {
+        let Some(ref mut pl) = self.pane_layout else { return false };
+        if (pl.viewport_width - viewport_w).abs() <= 0.5 && (pl.viewport_height - viewport_h).abs() <= 0.5 {
+            return false;
+        }
+        pl.on_viewport_resize(viewport_w, viewport_h);
+        self.clamp_floating_docks(viewport_w, viewport_h);
+        self.bump();
+        true
+    }
+
     /// Shorthand access to the pane layout.
     pub fn panes(&self) -> Option<&PaneLayout> {
         self.pane_layout.as_ref()
@@ -2819,6 +2837,47 @@ mod tests {
         l.ensure_pane_layout(1000.0, 700.0);
         // Should not bump generation again
         assert_eq!(l.generation, gen_before);
+    }
+
+    /// Row 315 (measured on the Mac 11-28): a layout saved at one window size
+    /// and opened at another must be laid out in the size it opens in, or the
+    /// dock keeps the old pane height and a wheel below it reaches nothing. The
+    /// web did this at mount (row 116); this is that rule, shared, so the Mac
+    /// calls the same one at launch.
+    #[test]
+    fn refit_pane_layout_rescales_a_layout_saved_at_another_size() {
+        let mut l = WorkspaceLayout::default_layout();
+        l.ensure_pane_layout(1200.0, 452.0);
+        let dock_h = |l: &WorkspaceLayout| l.panes().unwrap().panes.iter()
+            .find(|p| p.kind == PaneKind::Dock).unwrap().height;
+        assert_eq!(dock_h(&l), 452.0);
+        let gen_before = l.generation;
+        assert!(l.refit_pane_layout(1200.0, 872.0), "a different size refits");
+        let pl = l.panes().unwrap();
+        assert_eq!((pl.viewport_width, pl.viewport_height), (1200.0, 872.0));
+        assert_eq!(dock_h(&l), 872.0, "the dock takes the new height");
+        assert!(l.generation > gen_before, "a refit bumps the layout");
+    }
+
+    /// Row 315: the same size (within the web's half-point tolerance) is a
+    /// no-op, so the launch call cannot loop or bump a layout that fits.
+    #[test]
+    fn refit_pane_layout_is_a_noop_at_the_same_size() {
+        let mut l = WorkspaceLayout::default_layout();
+        l.ensure_pane_layout(1200.0, 900.0);
+        let gen_before = l.generation;
+        let before = serde_json::to_value(l.panes().unwrap()).unwrap();
+        assert!(!l.refit_pane_layout(1200.4, 899.6), "within 0.5 is the same size");
+        assert_eq!(l.generation, gen_before);
+        assert_eq!(serde_json::to_value(l.panes().unwrap()).unwrap(), before, "nothing moved");
+    }
+
+    /// Row 315: no pane layout yet is nothing to refit (ensure creates one).
+    #[test]
+    fn refit_pane_layout_without_a_pane_layout_does_nothing() {
+        let mut l = WorkspaceLayout::default_layout();
+        assert!(!l.refit_pane_layout(1200.0, 900.0));
+        assert!(l.pane_layout.is_none());
     }
 
     #[test]

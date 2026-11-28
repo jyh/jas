@@ -1067,6 +1067,24 @@ public struct WorkspaceLayout: Codable {
         }
     }
 
+    /// Lay a present pane layout out in the viewport it is shown in, when that
+    /// differs from the one it was saved at by more than half a point: rescale
+    /// the panes, clamp the floating docks, bump. Returns whether anything
+    /// changed; the same size is a no-op. Twin of Rust `refit_pane_layout` (the
+    /// web's row 116 rule at mount). Row 315: launch ran only `ensurePaneLayout`,
+    /// so a layout saved in a 480-high window kept its 452-high dock at 900.
+    @discardableResult
+    public mutating func refitPaneLayout(viewportW: Double, viewportH: Double) -> Bool {
+        guard let pl = paneLayout else { return false }
+        if abs(pl.viewportWidth - viewportW) <= 0.5 && abs(pl.viewportHeight - viewportH) <= 0.5 {
+            return false
+        }
+        paneLayout!.onViewportResize(newW: viewportW, newH: viewportH)
+        clampFloatingDocks(viewportW: viewportW, viewportH: viewportH)
+        bump()
+        return true
+    }
+
     /// Read-only access to the pane layout.
     public func panes() -> PaneLayout? { paneLayout }
 
