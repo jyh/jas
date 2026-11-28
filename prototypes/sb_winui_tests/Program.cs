@@ -1260,6 +1260,12 @@ static class Program
         Eq("open width: own width wins; a right-dock key takes the dock's; a floating or edge key keeps its ask", "300|491|228|260",
             DockWire.OpenWidth("dock0", 300, 491, 228) + "|" + DockWire.OpenWidth("dock2", null, 491, 228) + "|"
             + DockWire.OpenWidth("float1g0", null, 491, 228) + "|" + DockWire.OpenWidth("edgeL0g0", 260, 491, 228));
+        // jas's LOW on #1193 (STATUS-flask 1089): the edge case above has a width
+        // of its own, so it witnesses "own wins" again. A NEW edge group has none
+        // yet, and must keep its ask, not take the right dock's. The mutant that
+        // tests "not floating" instead of "a dock{i} key" passed the four cases above.
+        Eq("open width: an edge key with no width of its own keeps its ask, not the right dock's", "228",
+            DockWire.OpenWidth("edgeL0g0", null, 491, 228).ToString(System.Globalization.CultureInfo.InvariantCulture));
         Eq("dock plan width: a drawn dock less its two pads and its border; today's 237 is 228", "228|141|491",
             Dw(DockWire.PaneAvailFor(237, 1)) + "|" + Dw(DockWire.PaneAvailFor(150, 1)) + "|" + Dw(DockWire.PaneAvailFor(500, 1)));
         Eq("layout: an older engine with no key is none", "(null)",
