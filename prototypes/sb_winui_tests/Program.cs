@@ -1796,6 +1796,94 @@ static class Program
         Eq("probe census: a drain case arms SB_PROBE exactly when ProbeWire.Kinds says it probes",
             string.Join("|", ProbeWire.Kinds.Where(kv => kv.Value.Probes).Select(kv => kv.Key).OrderBy(k => k, StringComparer.Ordinal)),
             string.Join("|", cvArms.Where(kv => kv.Value).Select(kv => kv.Key).OrderBy(k => k, StringComparer.Ordinal)));
+        // Row 314 (jas STATUS-flask 1086; flask 1084): UIA REACH, a census over the
+        // shell's own source. A WinUI Border or panel has an automation peer only
+        // while it has a Name. Measured 11-28: 309b's 9 summary-less surfaces left
+        // UI Automation, and the floating dock's title (`float{id}_title`) was never
+        // in it, so a driver could not find it by the id it was given. So every
+        // element given an AutomationId is built as a type that makes its own peer,
+        // or carries a non-empty literal Name. A site whose element is not built by
+        // a `new` the census can read is listed by name, so a new one gets a look.
+        static (int Sites, string Invisible, string Unread) UiReach(IReadOnlyDictionary<string, string> src)
+        {
+            var bare = new HashSet<string>(StringComparer.Ordinal) { "Border", "Grid", "StackPanel", "Canvas", "RelativePanel", "Panel" };
+            var decl = new Dictionary<string, (string Base, bool Peer)>(StringComparer.Ordinal);
+            foreach (var s in src.Values)
+            {
+                var cls = System.Text.RegularExpressions.Regex.Matches(s, @"\bclass (\w+)\s*:\s*([\w.]+)");
+                for (var i = 0; i < cls.Count; i++)
+                {
+                    var end = i + 1 < cls.Count ? cls[i + 1].Index : s.Length;
+                    decl[cls[i].Groups[1].Value] = (cls[i].Groups[2].Value.Split('.')[^1],
+                        s[cls[i].Index..end].Contains("OnCreateAutomationPeer", StringComparison.Ordinal));
+                }
+            }
+            bool OwnPeer(string t)
+            {
+                for (var hop = 0; hop < 5 && decl.TryGetValue(t, out var d); hop++)
+                {
+                    if (d.Peer) { return true; }
+                    t = d.Base;
+                }
+                return !bare.Contains(t);
+            }
+            var sites = 0;
+            var invisible = new List<string>();
+            var unread = new List<string>();
+            foreach (var (file, s) in src.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+            {
+                foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(s, @"SetAutomationId\((\w+),"))
+                {
+                    sites++;
+                    var v = m.Groups[1].Value;
+                    string type;
+                    var from = 0;
+                    if (v == "this")
+                    {
+                        var owner = System.Text.RegularExpressions.Regex.Matches(s[..m.Index], @"\bclass (\w+)");
+                        type = owner.Count > 0 ? owner[^1].Groups[1].Value : "?";
+                    }
+                    else
+                    {
+                        var a = System.Text.RegularExpressions.Regex.Matches(s[..m.Index], @"\b" + v + @"\s*=(?![=>])\s*(?:new\s+([\w.]+))?");
+                        if (a.Count == 0 || !a[^1].Groups[1].Success) { unread.Add(file + " " + v); continue; }
+                        type = a[^1].Groups[1].Value.Split('.')[^1];
+                        from = a[^1].Index;
+                    }
+                    var named = System.Text.RegularExpressions.Regex.IsMatch(
+                        s[from..Math.Min(s.Length, m.Index + 600)], @"SetName\(" + v + @",\s*""[^""]+""");
+                    if (!OwnPeer(type) && !named) { invisible.Add(file + " " + v + "=" + type); }
+                }
+            }
+            return (sites, string.Join("|", invisible), string.Join("|", unread));
+        }
+        // The census's own control: it must find a bare Border, a peerless Grid
+        // subclass and a typeless site, and pass a named Border and a subclass
+        // that makes its own peer. Without this, "none found" could be blindness.
+        const string uiSet = "Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId";
+        var uiFixture = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["F.cs"] = "internal sealed partial class Own : Grid { protected override AutomationPeer OnCreateAutomationPeer() => new GroupRowPeer(this); }\n"
+                + "internal sealed partial class Plain : Grid { }\n"
+                + "void M() {\n"
+                + "  var bar = new Border { Height = 14 };\n  " + uiSet + "(bar, \"bar\");\n"
+                + "  var tag = new Border();\n  " + uiSet + "(tag, \"tag\");\n  Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tag, \"Tag\");\n"
+                + "  var own = new Own();\n  " + uiSet + "(own, \"own\");\n"
+                + "  var plain = new Plain();\n  " + uiSet + "(plain, \"plain\");\n"
+                + "  var made = Build();\n  " + uiSet + "(made, \"made\");\n}\n",
+        };
+        var uiCtl = UiReach(uiFixture);
+        Eq("UIA reach (control): a bare Border and a peerless Grid subclass are caught; a named Border and an own-peer subclass pass; a built element is listed",
+            "5|F.cs bar=Border|F.cs plain=Plain|F.cs made", $"{uiCtl.Sites}|{uiCtl.Invisible}|{uiCtl.Unread}");
+        var uiSrc = cvDir is null ? new Dictionary<string, string>(StringComparer.Ordinal)
+            : Directory.GetFiles(Path.Combine(cvDir.FullName, "prototypes", "sb_winui"), "*.cs", SearchOption.TopDirectoryOnly)
+                .ToDictionary(f => Path.GetFileName(f), f => File.ReadAllText(f), StringComparer.Ordinal);
+        var uiReach = UiReach(uiSrc);
+        Check("UIA reach: the census read the shell's AutomationId sites", uiReach.Sites >= 14, $"read {uiReach.Sites} site(s)");
+        Eq("UIA reach: no element given an AutomationId is a Border or panel with no peer of its own and no literal Name",
+            "", uiReach.Invisible);
+        Eq("UIA reach: the sites the census cannot type are the two read by hand (a menu row's item, a pane leaf's built element)",
+            "MainWindow.xaml.cs item|PaneView.cs el", uiReach.Unread);
         // Row 275 C2: the PROBE row's dialog= field, which prove_e2e reads for a
         // script's {"read": "dialog"}: the open dialog's id, `none` when none is
         // open (or none was ever read), and UNREADABLE for a plan that did not
