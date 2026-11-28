@@ -1252,6 +1252,14 @@ static class Program
         // only for an edge dock, so a right-dock (`dock{i}`) group never drew wider.
         Eq("snapshot width: a right-dock group and an edge group draw at their plan's width; a floating group keeps its own", "491|300|0",
             DockWire.SnapshotWidth("dock0", 491) + "|" + DockWire.SnapshotWidth("edgeL0g0", 300) + "|" + DockWire.SnapshotWidth("float3g0", 228));
+        // jas row 313 (STATUS-flask 1083): a group that ENTERS the right dock after
+        // a widen (a tear-out, then a redock) has no remembered width, so it was
+        // planned at the 228 the dock opened with, in a 500 column. A right-dock
+        // key with no width of its own takes the right dock's current plan width;
+        // a floating group keeps the width it was asked at, as before.
+        Eq("open width: own width wins; a right-dock key takes the dock's; a floating or edge key keeps its ask", "300|491|228|260",
+            DockWire.OpenWidth("dock0", 300, 491, 228) + "|" + DockWire.OpenWidth("dock2", null, 491, 228) + "|"
+            + DockWire.OpenWidth("float1g0", null, 491, 228) + "|" + DockWire.OpenWidth("edgeL0g0", 260, 491, 228));
         Eq("dock plan width: a drawn dock less its two pads and its border; today's 237 is 228", "228|141|491",
             Dw(DockWire.PaneAvailFor(237)) + "|" + Dw(DockWire.PaneAvailFor(150)) + "|" + Dw(DockWire.PaneAvailFor(500)));
         Eq("layout: an older engine with no key is none", "(null)",

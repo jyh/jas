@@ -3762,6 +3762,9 @@ internal static class DockWire
     internal static long SnapshotWidth(string key, long availW) =>
         key.StartsWith("edge", StringComparison.Ordinal) || key.StartsWith("dock", StringComparison.Ordinal) ? availW : 0;
 
+    /// <summary>RED STUB (row 313): today's rule, a key's own width or the width it was asked at.</summary>
+    internal static long OpenWidth(string key, long? own, long rightDock, long asked) => own ?? asked;
+
     /// <summary>The pane padding on each side of a dock's plan (DIPs): MainWindow's PanePad.</summary>
     internal const double PanePad = 4;
 
