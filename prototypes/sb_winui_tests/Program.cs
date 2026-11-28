@@ -1236,6 +1236,12 @@ static class Program
             Dw(DockWire.DockWidthForDrag(237, 1000, 960)) + "|" + Dw(DockWire.DockWidthForDrag(237, 1000, 1040)));
         Eq("dock resize op: the dock by KIND (jas STATUS-flask 1080), no height, the width as asked", """{"op":"resize_pane","kind":"dock","width":237}|{"op":"resize_pane","kind":"dock","width":151.5}""",
             LayoutWire.ResizeDock(237) + "|" + LayoutWire.ResizeDock(151.5));
+        // Measured live on Windows: widened to 500, each right-dock group drew its
+        // 491 plan inside a 228-wide host (the view's constructor width), centred
+        // 135 DIP in, its right part cut by the window. The snapshot named a width
+        // only for an edge dock, so a right-dock (`dock{i}`) group never drew wider.
+        Eq("snapshot width: a right-dock group and an edge group draw at their plan's width; a floating group keeps its own", "491|300|0",
+            DockWire.SnapshotWidth("dock0", 491) + "|" + DockWire.SnapshotWidth("edgeL0g0", 300) + "|" + DockWire.SnapshotWidth("float3g0", 228));
         Eq("dock plan width: a drawn dock less its two pads and its border; today's 237 is 228", "228|141|491",
             Dw(DockWire.PaneAvailFor(237)) + "|" + Dw(DockWire.PaneAvailFor(150)) + "|" + Dw(DockWire.PaneAvailFor(500)));
         Eq("layout: an older engine with no key is none", "(null)",

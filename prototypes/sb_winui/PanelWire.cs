@@ -2327,8 +2327,13 @@ internal sealed class LongPressGate
 /// </summary>
 internal static class LayoutWire
 {
-    /// <summary>RED STUB (row 312's splitter): today's shell sends no resize.</summary>
-    internal static string ResizeDock(double width) => "";
+    /// <summary>
+    /// Row 312's splitter: the verb that asks the engine for a dock width, by the
+    /// pane's KIND with no height (jas STATUS-flask 1080). The engine clamps it
+    /// (150-500) and answers the width in `pane_widths.dock`, which the shell draws.
+    /// </summary>
+    internal static string ResizeDock(double width) =>
+        Op(new() { ["op"] = "resize_pane", ["kind"] = "dock", ["width"] = width });
 
     /// <summary>
     /// Row 312: the dock pane's width as the engine clamped it, a layout's
@@ -3728,6 +3733,10 @@ internal static class DockWire
         }
         return widths;
     }
+
+    /// <summary>RED STUB (row 312's splitter): today's rule, a width named for an edge group only.</summary>
+    internal static long SnapshotWidth(string key, long availW) =>
+        key.StartsWith("edge", StringComparison.Ordinal) ? availW : 0;
 
     /// <summary>The pane padding on each side of a dock's plan (DIPs): MainWindow's PanePad.</summary>
     internal const double PanePad = 4;

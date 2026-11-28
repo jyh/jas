@@ -501,6 +501,12 @@ public sealed partial class MainWindow : Window
     /// <summary>The engine answered a layout verb: draw the touched group's collapse as it now reads.</summary>
     private void OnLayoutChanged(string key, string via, string stateJson)
     {
+        // Row 312: every answer carries the dock's width; drawing it is idempotent.
+        if (_dockWanted)
+        {
+            if (LayoutWire.DockPaneWidth(stateJson) is { } dockWidth) { ApplyDockWidth(dockWidth, via); }
+            else if (key == SplitterGroup) { Report($"RUSTFAIL DOCK WIDTH UNREAD via={via} -- the engine's answer carries no pane_widths.dock"); }
+        }
         if (LayoutWire.Floating(stateJson) is { } floating) { PlaceFloating(floating, via, key); }
         if (!key.StartsWith("dock", StringComparison.Ordinal) && !key.StartsWith("edge", StringComparison.Ordinal)) { return; }
         if (LayoutWire.GroupCollapsed(stateJson, key) is not { } collapsed)
@@ -509,6 +515,84 @@ public sealed partial class MainWindow : Window
             return;
         }
         SetDockCollapsed(key, collapsed, via);
+    }
+
+    /// <summary>Row 312: the group key a dock resize is sent under. Never `dock…`: a
+    /// `dock{i}` key is parsed back to an anchored group (LayoutWire.FloatKey).</summary>
+    private const string SplitterGroup = "splitter";
+
+    /// <summary>Row 312: the splitter's drag, while a press holds it: where it began and the last width asked.</summary>
+    private (double StartX, double StartWidth, double LastAsk)? _splitDrag;
+
+    /// <summary>
+    /// Row 312: draw the dock at the width the engine answered
+    /// (`pane_widths.dock`), and re-plan each of its groups at the plan width
+    /// that leaves (`PaneWidthCmd`, the edge docks' route; every later open of
+    /// the group honours it). A width already drawn changes nothing; the launch
+    /// seed's answer is reported so a reader sees the engine agreed.
+    /// </summary>
+    private void ApplyDockWidth(double width, string via)
+    {
+        var avail = (long)Math.Round(DockWire.PaneAvailFor(width));
+        var row = string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"width={width:0.##} avail={avail} via={via}");
+        if (Math.Abs(width - PaneHost.Width) < 0.25)
+        {
+            if (via == "seed") { Report("DOCK WIDTH SEEDED " + row); }
+            return;
+        }
+        PaneHost.Width = width;
+        foreach (var key in _dockGroups.Keys.Where(k => k.StartsWith("dock", StringComparison.Ordinal)).ToList())
+        {
+            _canvas.PaneWidth(new PaneWidthCmd { Key = key, AvailW = avail });
+        }
+        Report("DOCK WIDTH " + row);
+    }
+
+    /// <summary>
+    /// Row 312: put the splitter on the dock column's left edge. A press captures
+    /// the pointer; each move of a whole DIP or more asks the engine for the
+    /// width the drag implies (`DockWire.DockWidthForDrag`, rounded); the release
+    /// ends the drag. The strip follows the dock's visibility.
+    /// </summary>
+    private void AddDockSplitter()
+    {
+        if (PaneHost.Parent is not Grid root)
+        {
+            Report("RUSTFAIL DOCK SPLITTER NOT PLACED -- the dock column is not in a grid");
+            return;
+        }
+        var strip = new DockSplitter { Visibility = PaneHost.Visibility };
+        Grid.SetRow(strip, Grid.GetRow(PaneHost));
+        Grid.SetColumn(strip, Grid.GetColumn(PaneHost));
+        PaneHost.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => strip.Visibility = PaneHost.Visibility);
+        strip.PointerPressed += (_, e) =>
+        {
+            if (!strip.CapturePointer(e.Pointer)) { return; }
+            e.Handled = true;
+            var x = e.GetCurrentPoint(null).Position.X;
+            _splitDrag = (x, PaneHost.Width, PaneHost.Width);
+            Report(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"DOCK SPLITTER PRESS width={PaneHost.Width:0.##} x={x:0.##}"));
+        };
+        strip.PointerMoved += (_, e) =>
+        {
+            if (_splitDrag is not { } d) { return; }
+            e.Handled = true;
+            var ask = Math.Round(DockWire.DockWidthForDrag(d.StartWidth, d.StartX, e.GetCurrentPoint(null).Position.X));
+            if (Math.Abs(ask - d.LastAsk) < 1) { return; }
+            _splitDrag = d with { LastAsk = ask };
+            _canvas.LayoutOp(new LayoutOpCmd { Op = LayoutWire.ResizeDock(ask), Group = SplitterGroup, Via = "hand" });
+        };
+        strip.PointerReleased += (_, e) =>
+        {
+            if (_splitDrag is not { } d) { return; }
+            e.Handled = true;
+            _splitDrag = null;
+            strip.ReleasePointerCapture(e.Pointer);
+            Report(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"DOCK SPLITTER RELEASE asked={d.LastAsk:0.##} drawn={PaneHost.Width:0.##}"));
+        };
+        strip.PointerCaptureLost += (_, _) => _splitDrag = null;
+        root.Children.Add(strip);
     }
 
     /// <summary>R1-4b S2: ask the engine for the edge-dock rects over the canvas cell as it is now.</summary>
@@ -2497,6 +2581,11 @@ public sealed partial class MainWindow : Window
             if (_dockWanted)
             {
                 _canvas.OpenDock(_dockName, PaneAvailW);
+                // Row 312 (jas STATUS-flask 1076): the engine owns the dock's width.
+                // Seed it with the width drawn now, so no plan moves at launch; from
+                // here on the dock is drawn at the width each answer carries.
+                _canvas.LayoutOp(new LayoutOpCmd { Op = LayoutWire.ResizeDock(PaneHost.Width), Group = SplitterGroup, Via = "seed" });
+                AddDockSplitter();
                 // SB_DOCK_SWITCH=<key>:<content id>: one tab switch, queued after the
                 // dock opens, exactly as a tab's click queues it.
                 var sw = Environment.GetEnvironmentVariable("SB_DOCK_SWITCH");
@@ -3662,7 +3751,7 @@ public sealed partial class MainWindow : Window
     private const long PaneAvailW = 228;
 
     /// <summary>Space between the pane's edge and the plan's origin, in DIPs.</summary>
-    private const double PanePad = 4;
+    private const double PanePad = DockWire.PanePad;
 
     /// <summary>
     /// The ink an icon's `currentColor` is drawn in. A PRESENTATION choice of
