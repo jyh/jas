@@ -96,7 +96,7 @@ public sealed partial class MainWindow
         /// <summary>jas §612/§630: the hit surfaces by plan path, so a panel
         /// selection's highlight is applied in place (a selection change
         /// re-plans without moving any rect, so it does not rebuild).</summary>
-        private readonly Dictionary<string, Border> _paneSurfaces = new();
+        private readonly Dictionary<string, HitSurface> _paneSurfaces = new();
         /// <summary>flask §656: the pane's own keyboard focus; see <see cref="PressRow"/>.</summary>
         private ContentControl? _paneFocus;
 
@@ -398,7 +398,7 @@ public sealed partial class MainWindow
             // press. It sends only what the plan says the node answers.
             foreach (var hit in hits)
             {
-                var surface = new Border
+                var surface = new HitSurface
                 {
                     Width = hit.W,
                     Height = hit.H,
@@ -407,7 +407,10 @@ public sealed partial class MainWindow
                 ApplySurfaceBorder(surface, hit, report: true);
                 _paneSurfaces[hit.Path] = surface;
                 if (hit.Id.Length > 0) { Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(surface, hit.Id); }
-                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(surface, "surface " + hit.Path);
+                // Row 309b: the Name a screen reader speaks is the plan summary (or
+                // empty); the plan path, the harness's key, is the HelpText.
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(surface, PanelWire.SurfaceName(hit));
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(surface, PanelWire.SurfaceHelpText(hit.Path));
                 var (hitId, hitPath) = (hit.Id, hit.Path);
                 if (PanelWire.RoutesEvent(hit.Events, hitId, hitPath, "click"))
                 {
@@ -2297,7 +2300,7 @@ public sealed partial class MainWindow
         /// as the Border's own stroke. A spelling <see cref="PanelWire.SurfaceBorder"/>
         /// refuses draws no border and, at build, is named in a row.
         /// </summary>
-        private void ApplySurfaceBorder(Border surface, PanelWire.HitBox hit, bool report)
+        private void ApplySurfaceBorder(HitSurface surface, PanelWire.HitBox hit, bool report)
         {
             // jas §927 item 1: a brush tile is a surface (UIA reads it as a Group),
             // so it carries its own ItemStatus, as a swatch tile does.
@@ -3206,6 +3209,21 @@ internal sealed partial class PanelHost : Microsoft.UI.Xaml.Controls.Canvas
 {
     protected override Microsoft.UI.Xaml.Automation.Peers.AutomationPeer OnCreateAutomationPeer() =>
         new Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer(this);
+}
+
+/// <summary>
+/// Row 309b: a hit surface. A Border has an automation peer only while it has a
+/// Name, so a surface with no plan summary (an EMPTY Name, by the ruling) left
+/// the UI Automation tree, taking its HelpText (the harness's row key) and a
+/// select square's AutomationId with it: measured, 0 of the 9 such surfaces on
+/// the default dock were found. Border is sealed, so a surface is this Grid,
+/// with the Background and border a Border gave it and its own Group peer, the
+/// shape it had before, whatever its Name.
+/// </summary>
+internal sealed partial class HitSurface : Grid
+{
+    protected override Microsoft.UI.Xaml.Automation.Peers.AutomationPeer OnCreateAutomationPeer() =>
+        new GroupRowPeer(this);
 }
 
 /// <summary>#431: an `icon_button_group`'s row of option buttons, a type of its own
