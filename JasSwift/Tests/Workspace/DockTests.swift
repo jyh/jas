@@ -1321,3 +1321,40 @@ private func testLayout() -> WorkspaceLayout {
     #expect(got.map { $0.panels.map(layoutPanelKindStr) } == want, "the default dock vs default_layouts.yaml Default")
     #expect(got.map { $0.active } == wantActive)
 }
+
+// Row 315 (measured live on the Mac 11-28): a layout saved in a 480-high window
+// kept its 452-high dock when the app opened at 900, because launch only ran
+// `ensurePaneLayout` (which creates and never refits) and `.onChange(of:)` does
+// not fire for the size a window opens at; a wheel below the old dock reached
+// nothing. Twin of Rust `refit_pane_layout` (the web's row 116 rule at mount).
+@Test func refitPaneLayoutRescalesALayoutSavedAtAnotherSize() {
+    var l = WorkspaceLayout.named("Default")
+    l.ensurePaneLayout(viewportW: 1200, viewportH: 452)
+    func dockH(_ l: WorkspaceLayout) -> Double? { l.panes()?.panes.first { $0.kind == .dock }?.height }
+    #expect(dockH(l) == 452)
+    l.markSaved()
+    let changed = l.refitPaneLayout(viewportW: 1200, viewportH: 872)
+    #expect(changed, "a different size refits")
+    #expect(l.panes()?.viewportWidth == 1200 && l.panes()?.viewportHeight == 872)
+    #expect(dockH(l) == 872, "the dock takes the new height")
+    #expect(l.needsSave(), "a refit bumps the layout")
+}
+
+@Test func refitPaneLayoutIsANoopAtTheSameSize() {
+    var l = WorkspaceLayout.named("Default")
+    l.ensurePaneLayout(viewportW: 1200, viewportH: 900)
+    l.markSaved()
+    let before = l.panes()?.panes.map { [$0.x, $0.y, $0.width, $0.height] }
+    let changed = l.refitPaneLayout(viewportW: 1200.4, viewportH: 899.6)
+    #expect(!changed, "within 0.5 is the same size")
+    #expect(!l.needsSave(), "no bump")
+    #expect(l.panes()?.panes.map { [$0.x, $0.y, $0.width, $0.height] } == before, "nothing moved")
+}
+
+@Test func refitPaneLayoutWithoutAPaneLayoutDoesNothing() {
+    var l = WorkspaceLayout.named("Default")
+    #expect(l.paneLayout == nil)
+    let changed = l.refitPaneLayout(viewportW: 1200, viewportH: 900)
+    #expect(!changed)
+    #expect(l.paneLayout == nil)
+}

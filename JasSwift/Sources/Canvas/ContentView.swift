@@ -455,6 +455,12 @@ public struct ContentView: View {
                 workspace.workspaceLayout.ensurePaneLayout(
                     viewportW: geometry.size.width,
                     viewportH: geometry.size.height)
+                // Row 315: a layout saved at another window size is laid out in
+                // this one. `.onChange(of: geometry.size)` below does not fire
+                // for the size the window opens at.
+                workspace.workspaceLayout.refitPaneLayout(
+                    viewportW: geometry.size.width,
+                    viewportH: geometry.size.height)
                 if workspace.selectedTab == nil {
                     workspace.selectedTab = workspace.canvases.first?.id
                 }
