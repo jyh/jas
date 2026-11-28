@@ -2327,8 +2327,29 @@ internal sealed class LongPressGate
 /// </summary>
 internal static class LayoutWire
 {
-    /// <summary>RED STUB (row 312's splitter): today's shell reads no width from the engine.</summary>
-    internal static double? DockPaneWidth(string layout) => null;
+    /// <summary>
+    /// Row 312: the dock pane's width as the engine clamped it, a layout's
+    /// `"pane_widths": {"dock": w}` (jas STATUS-flask 1076). Null when the key is
+    /// missing (no pane layout, or an older engine), the member is not a number,
+    /// or the bytes are unreadable: never a guessed width.
+    /// </summary>
+    internal static double? DockPaneWidth(string layout)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(layout);
+            var root = doc.RootElement;
+            return root.ValueKind == System.Text.Json.JsonValueKind.Object
+                && root.TryGetProperty("pane_widths", out var pw) && pw.ValueKind == System.Text.Json.JsonValueKind.Object
+                && pw.TryGetProperty("dock", out var d) && d.ValueKind == System.Text.Json.JsonValueKind.Number
+                ? d.GetDouble()
+                : null;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>
     /// jas §642 (#738): the pane state a layout carries, `"panes": {"toolbar",
@@ -3704,11 +3725,29 @@ internal static class DockWire
         }
         return widths;
     }
-    /// <summary>RED STUB (row 312's splitter): today's dock does not move with a drag.</summary>
-    internal static double DockWidthForDrag(double startWidth, double startX, double x) => startWidth;
 
-    /// <summary>RED STUB (row 312's splitter): today's plan width is a constant.</summary>
-    internal static double PaneAvailFor(double dockWidth) => 228;
+    /// <summary>The pane padding on each side of a dock's plan (DIPs): MainWindow's PanePad.</summary>
+    internal const double PanePad = 4;
+
+    /// <summary>The dock column's left border (DIPs): PaneHost's BorderThickness.Left.</summary>
+    internal const double DockBorder = 1;
+
+    /// <summary>
+    /// Row 312's splitter: the width a right-edge dock ASKS for while its left
+    /// edge is dragged from <paramref name="startX"/> to <paramref name="x"/>
+    /// (DIPs): it widens as the pointer moves left, by the pointer's travel. The
+    /// engine clamps the ask (`resize_pane`, 150-500) and the shell draws the
+    /// engine's answer, never this number.
+    /// </summary>
+    internal static double DockWidthForDrag(double startWidth, double startX, double x) => startWidth + (startX - x);
+
+    /// <summary>
+    /// The width a dock's panels are planned at, for a drawn dock
+    /// <paramref name="dockWidth"/> DIPs wide: less the two pane pads and the
+    /// column's border. The inverse of MainWindow's `PaneHost.Width`, so today's
+    /// 237 is 228.
+    /// </summary>
+    internal static double PaneAvailFor(double dockWidth) => dockWidth - 2 * PanePad - DockBorder;
 }
 
 /// <summary>
