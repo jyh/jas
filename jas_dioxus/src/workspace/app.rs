@@ -526,16 +526,8 @@ pub fn App() -> Element {
                 let (w, h) = pane_area_size(&win);
                 let mut changed = false;
                 if let Ok(mut st) = app_m.try_borrow_mut() {
-                    if let Some(ref mut pl) = st.workspace_layout.pane_layout {
-                        if (pl.viewport_width - w).abs() > 0.5 || (pl.viewport_height - h).abs() > 0.5 {
-                            pl.on_viewport_resize(w, h);
-                            changed = true;
-                        }
-                    }
-                    if changed {
-                        st.workspace_layout.clamp_floating_docks(w, h);
-                        st.workspace_layout.bump();
-                    }
+                    // The shared rule (row 315): the Mac calls it at launch.
+                    changed = st.workspace_layout.refit_pane_layout(w, h);
                 }
                 if changed {
                     rev_m += 1;
