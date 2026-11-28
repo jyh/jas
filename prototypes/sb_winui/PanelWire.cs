@@ -3646,6 +3646,10 @@ internal static class DockWire
 {
     /// <summary>The AutomationId of a dock tab: its group key and its panel content id.</summary>
     internal static string TabAutomationId(string groupKey, string panelId) => $"{groupKey}_tab_{panelId}";
+
+    /// <summary>RED STUB (row 194): today's Windows tab row, natural widths whatever the room.</summary>
+    internal static double[] TabWidths(IReadOnlyList<double> natural, IReadOnlyList<double> fixedPart, double available) =>
+        natural.ToArray();
 }
 
 /// <summary>
