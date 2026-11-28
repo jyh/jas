@@ -1261,7 +1261,7 @@ static class Program
             DockWire.OpenWidth("dock0", 300, 491, 228) + "|" + DockWire.OpenWidth("dock2", null, 491, 228) + "|"
             + DockWire.OpenWidth("float1g0", null, 491, 228) + "|" + DockWire.OpenWidth("edgeL0g0", 260, 491, 228));
         Eq("dock plan width: a drawn dock less its two pads and its border; today's 237 is 228", "228|141|491",
-            Dw(DockWire.PaneAvailFor(237)) + "|" + Dw(DockWire.PaneAvailFor(150)) + "|" + Dw(DockWire.PaneAvailFor(500)));
+            Dw(DockWire.PaneAvailFor(237, 1)) + "|" + Dw(DockWire.PaneAvailFor(150, 1)) + "|" + Dw(DockWire.PaneAvailFor(500, 1)));
         Eq("layout: an older engine with no key is none", "(null)",
             ActWire.Layout("""{"changed":[]}""") ?? "(null)");
 

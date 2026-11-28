@@ -3656,6 +3656,7 @@ internal static class ProbeWire
             ["LayoutOpCmd"] = (false, "the dock's layout, not the document"),
             ["EdgeRectsCmd"] = (false, "a geometry read"),
             ["PaneWidthCmd"] = (false, "the dock's layout, not the document"),
+            ["DockWidthCmd"] = (false, "the dock's layout, not the document"),
             ["McpAttachCmd"] = (false, "a client attaching"),
             ["McpLineCmd"] = (false, "a client's preview; the client reads by observe, not SB_PROBE"),
             ["McpDecideCmd"] = (false, "a client's accept or reject; the client reads by observe, not SB_PROBE"),
@@ -3762,14 +3763,19 @@ internal static class DockWire
     internal static long SnapshotWidth(string key, long availW) =>
         key.StartsWith("edge", StringComparison.Ordinal) || key.StartsWith("dock", StringComparison.Ordinal) ? availW : 0;
 
-    /// <summary>RED STUB (row 313): today's rule, a key's own width or the width it was asked at.</summary>
-    internal static long OpenWidth(string key, long? own, long rightDock, long asked) => own ?? asked;
+    /// <summary>
+    /// Row 313 (jas STATUS-flask 1083): the width a pane is planned at when it
+    /// opens. A key's own remembered width wins (an edge group's, a widened
+    /// group's). A right-dock key (`dock{i}`) with none, a group that has just
+    /// entered the dock (a redock after a tear-out), takes the right dock's
+    /// current plan width, not the width the dock opened with. Any other key (a
+    /// floating group) keeps the width it was asked at, as before.
+    /// </summary>
+    internal static long OpenWidth(string key, long? own, long rightDock, long asked) =>
+        own ?? (key.StartsWith("dock", StringComparison.Ordinal) ? rightDock : asked);
 
     /// <summary>The pane padding on each side of a dock's plan (DIPs): MainWindow's PanePad.</summary>
     internal const double PanePad = 4;
-
-    /// <summary>The dock column's left border (DIPs): PaneHost's BorderThickness.Left.</summary>
-    internal const double DockBorder = 1;
 
     /// <summary>
     /// Row 312's splitter: the width a right-edge dock ASKS for while its left
@@ -3783,10 +3789,11 @@ internal static class DockWire
     /// <summary>
     /// The width a dock's panels are planned at, for a drawn dock
     /// <paramref name="dockWidth"/> DIPs wide: less the two pane pads and the
-    /// column's border. The inverse of MainWindow's `PaneHost.Width`, so today's
-    /// 237 is 228.
+    /// column's <paramref name="border"/> (PaneHost's BorderThickness.Left, read
+    /// from the XAML, never restated here). The inverse of MainWindow's
+    /// `PaneHost.Width`, so today's 237 with its 1-DIP border is 228.
     /// </summary>
-    internal static double PaneAvailFor(double dockWidth) => dockWidth - 2 * PanePad - DockBorder;
+    internal static double PaneAvailFor(double dockWidth, double border) => dockWidth - 2 * PanePad - border;
 }
 
 /// <summary>
