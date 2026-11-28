@@ -103,10 +103,9 @@ public enum LayersPanel {
             }
             selection.append(ElementSelection(path: next, kind: es.kind))
         }
-        return Document(layers: out.layers, symbols: out.symbols, selectedLayer: out.selectedLayer,
-                        selection: selection, artboards: out.artboards,
-                        artboardOptions: out.artboardOptions, documentSetup: out.documentSetup,
-                        printPreferences: out.printPreferences)
+        // Copy-with-selection, so every other field of the edited document
+        // is carried forward as it is.
+        return out.replacing(selection: selection)
     }
 
     /// `p` after the element at `removed` is taken out: nil when `p` is that
