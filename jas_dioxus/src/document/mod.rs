@@ -6,6 +6,7 @@ pub mod document_setup;
 pub mod evaluated_bounds;
 pub mod selection_geometry;
 pub mod id_index;
+pub mod layers_drop;
 pub mod model;
 pub mod op_apply;
 // The NATIVE document walk (row CV): install this document's paint context,
