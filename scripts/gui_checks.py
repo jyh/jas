@@ -38,6 +38,9 @@ EACH CHECK IS A DEFECT CLASS, NOT A WIDGET
   container_summary_named  a container with a summary must reach a screen
                            reader as a NAMED GROUP: Chrome's COMPUTED role
                            and name, not the DOM attribute (row 316)
+  tree_rows_named          the native Layers rows and select squares must
+                           reach a screen reader named in the SPEC's words
+                           (row 316)
 
 FAULT INJECTION (`--regress MODE`)
 ----------------------------------
@@ -99,6 +102,9 @@ is a usage error (exit 2), never a fake red.
                                                 Artboards row, which is what
                                                 dropping the wiring from
                                                 `render_container` renders
+  unnamed_tree_row     tree_rows_named          strip `role` and `aria-label`
+                                                from every Layers row and its
+                                                select square
 
 SCORING (`--regress`). The verdict is INVERTED, but not blindly — a red for
 the wrong reason proves nothing:
@@ -409,6 +415,11 @@ FAULTS = {
     "unnamed_container": Fault(lambda p: _fault_unnamed_container(p),
                                "container_summary_named",
                                "is a NAMED GROUP"),
+    # Row 316 (309d): owns tree_rows_named. Strips what render_tree_view's
+    # wiring adds to each Layers row and its select square.
+    "unnamed_tree_row": Fault(lambda p: _fault_unnamed_tree_row(p),
+                              "tree_rows_named",
+                              "is a NAMED GROUP"),
 }
 
 
@@ -1322,6 +1333,80 @@ def container_summary_named(ctx: Ctx):
     missing = [n for n, c in found.items() if c != 1]
     ctx.want(not missing, "every Artboards row is a NAMED GROUP to a screen reader, "
                           f"exactly one group per shown name; not so for {missing!r}")
+
+
+TREE_ROWS = '[id^="lp_row_"]'
+TREE_SQUARES = '[id^="lp_row_"] > :last-child'
+WORKSPACE_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
+                              "workspace", "workspace.json")
+
+
+def _fault_unnamed_tree_row(p: GuiProbe):
+    """Strip what `render_tree_view`'s row-316 wiring adds (`role`,
+    `aria-label`) from every Layers row and its select square."""
+    p.cdp.evaluate(
+        "(()=>{for(const sel of " + json.dumps([TREE_ROWS, TREE_SQUARES]) + "){"
+        "for(const e of document.querySelectorAll(sel)){"
+        "e.removeAttribute('role');e.removeAttribute('aria-label');}}return true;})()")
+
+
+def _spec_node(node, want: str):
+    """The first spec node (depth first) whose `id` is `want`."""
+    if isinstance(node, dict):
+        if node.get("id") == want:
+            return node
+        return next((r for r in map(lambda v: _spec_node(v, want), node.values()) if r), None)
+    if isinstance(node, list):
+        return next((r for r in map(lambda v: _spec_node(v, want), node) if r), None)
+    return None
+
+
+@check("tree_rows_named",
+       "each native Layers row and its select square reach a screen reader as "
+       "a NAMED GROUP, in the spec's words (row 316)")
+def tree_rows_named(ctx: Ctx):
+    """The web's Layers tree is native: it draws rows from the document, and
+    names them from the spec's templates (`lp_tree`'s `do.summary`,
+    `lp_select`'s summary). The expectations are derived: a row's name from
+    the text it SHOWS (`<Line>` for an unnamed element shows its type in
+    brackets; the name carries none), the square's from the spec's own
+    `lp_select` template with that name in it. A Line is drawn first, so the
+    tree holds both a named row (the layer) and an unnamed one."""
+    p = ctx.p
+    with open(WORKSPACE_JSON, encoding="utf-8") as f:
+        sel = _spec_node(json.load(f), "lp_select")
+    tmpl = (sel or {}).get("summary", "")
+    ctx.want(tmpl.count("{{") == 1 and "{{node.name_or_type}}" in tmpl,
+             f"the spec's lp_select summary names the row once ({tmpl!r})")
+    p.click("btn_line")
+    p.drag([(LINE_X0, LINE_Y), (LINE_X1, LINE_Y), (LINE_X1, LINE_Y)])
+    p.click("btn_selection")
+    if not p.exists("css:" + TREE_ROWS):
+        p.click("layers_panel_content_tab")
+        time.sleep(0.5)
+    shown = p.cdp.evaluate(
+        "[...document.querySelectorAll(" + json.dumps(TREE_ROWS) + ")].map(r=>r.textContent.trim())")
+    ctx.note(f"rows shown: {shown!r}")
+    unnamed = [t for t in shown if t.startswith("<") and t.endswith(">")]
+    ctx.want(len(shown) >= 2 and unnamed and len(unnamed) < len(shown),
+             f"the tree shows a named row and an unnamed one ({shown!r})")
+    want_rows = [t[1:-1] if t in unnamed else t for t in shown]
+    want_squares = [tmpl.replace("{{node.name_or_type}}", n) for n in want_rows]
+    ctx.inject("unnamed_tree_row")
+
+    rows = _ax_of(p, TREE_ROWS)
+    squares = _ax_of(p, TREE_SQUARES)
+    ctx.note(f"rows: {[(r['role'], r['name']) for r in rows]}")
+    ctx.note(f"squares: {[(s['role'], s['name']) for s in squares]}")
+    for what, nodes in (("Layers row", rows), ("select square", squares)):
+        bad = [n for n in nodes if n["role"] != "group" or n["ignored"] or not n["name"]]
+        ctx.want(len(nodes) == len(shown) and not bad,
+                 f"every {what} is a NAMED GROUP to a screen reader ({len(nodes)} read, "
+                 f"{len(shown)} shown; {len(bad)} not: {bad[:3]!r})")
+    ctx.want([r["name"] for r in rows] == want_rows,
+             f"each row is named by what it shows, without brackets ({want_rows!r})")
+    ctx.want([s["name"] for s in squares] == want_squares,
+             f"each square is named by the spec's lp_select template ({want_squares!r})")
 
 
 # ---------------------------------------------------------------------------
