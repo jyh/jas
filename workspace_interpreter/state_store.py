@@ -207,7 +207,8 @@ def _element_tree(document: dict | None, selected: list) -> list[dict]:
     are the widget's own binds (`layers.yaml` `lp_tree`), not rows' fields.
     `ancestor_layer_color` (row 53(b)) is the colour of the nearest LAYER at or
     above the row, a layer row's own; '' when that layer has none, never a
-    synthesised one."""
+    synthesised one. `name_or_type` (row 309c) is the name a label is read
+    from: the element's own name, or its type label when it has none."""
     rows: list[dict] = []
     sel = [tuple(p) for p in selected]
 
@@ -219,10 +220,16 @@ def _element_tree(document: dict | None, selected: list) -> list[dict]:
             path = prefix + (i,)
             kids = elem.get("children")
             color = (elem.get("color") or "") if elem.get("type") == "layer" else layer_color
+            name = elem.get("name") or ""
+            type_label = _tree_type_label(elem)
             rows.append({
                 "path": list(path), "depth": depth, "id": elem.get("id"),
-                "name": elem.get("name") or "", "type": elem.get("type"),
-                "type_label": _tree_type_label(elem),
+                "name": name, "type": elem.get("type"),
+                "type_label": type_label,
+                # Row 309c: the name a label is read from, so a row template's
+                # summary resolves on every row (the visible text marks an
+                # unnamed element with <type_label>; this carries no brackets).
+                "name_or_type": name or type_label,
                 "visibility": elem.get("visibility", "preview"),
                 "locked": bool(elem.get("locked", False)),
                 "is_container": elem.get("type") in ("layer", "group"),
