@@ -148,6 +148,7 @@ pub const NUMBER_KEYS: [&str; 3] = ["max", "min", "step"];
 /// those two and the value is in the entry's `values`. Any other templated
 /// display string (a `summary`, measured on three widgets) is withheld and
 /// named, so a shell shows its fallback knowingly rather than a raw template.
+/// [`entry`] then resolves a templated `summary` by the id's row rule (row 309a).
 fn static_of(node: &Value) -> (Map<String, Value>, Vec<&'static str>) {
     let mut out = Map::new();
     let mut withheld = vec![];
@@ -608,8 +609,20 @@ fn entry(item: &RenderLeaf, values: Map<String, Value>, acts: &PanelActions, wit
             }
         }
     }
-    let (st, held) = static_of(&item.node);
-    withheld.extend(held.into_iter().map(|key| json!({"path": item.path, "key": key})));
+    let (mut st, held) = static_of(&item.node);
+    for key in held {
+        // Row 309a: a templated `summary` resolves by the id's rule (ruling
+        // 1054: only the row's own loop variable), so a hit surface can carry
+        // its row's name to a screen reader; anything else stays withheld.
+        if key == "summary"
+            && let Some(s) = item.node.get(key).and_then(Value::as_str)
+                .and_then(|t| crate::interpreter::foreach::row_id(t, &item.ctx))
+        {
+            st.insert(key.to_string(), Value::String(s));
+            continue;
+        }
+        withheld.push(json!({"path": item.path, "key": key}));
+    }
     let display = display_of(&item.node, &values, &item.ctx);
     let options = options_of(&item.node, &values, &item.ctx, &item.path, withheld);
     let items = items_of(&item.node, &item.ctx, &item.path, acts, withheld);
@@ -1708,6 +1721,42 @@ mod tests {
         assert!(!plan["withheld"].as_array().unwrap().iter().any(|w| w["key"] == "id"), "a resolved id is not withheld: {plan}");
     }
 
+    /// Row 309a (flask STATUS 1075): a templated `summary` resolves by the SAME
+    /// rule as a templated id (ruling 1054, `foreach::row_id`), so a Brushes
+    /// tile's `{{brush.name}}` reaches the shell as the brush's name, on a leaf
+    /// and on a container (a hit surface) alike. Anything else is still
+    /// withheld and named.
+    #[test]
+    fn a_row_summary_template_resolves_by_the_row_id_rule() {
+        let panel = json!({"content": {"type": "col", "children": [
+            {"type": "col", "id": "outer", "foreach": {"source": "libs", "as": "lib"},
+             "do": {"type": "col", "id": "inner", "foreach": {"source": "lib.brushes", "as": "brush"},
+                    // The real tile's shape (brushes.yaml `bp_tile_…`): a container
+                    // with a bind and a click, so the plan emits it as a hit surface.
+                    "do": {"type": "container", "id": "tile", "summary": "{{brush.name}}",
+                           "bind": {"selected_in": "panel.selected_brushes"},
+                           "behavior": [{"event": "click", "action": "noop"}],
+                           "children": [
+                        {"type": "button", "id": "own", "label": "x", "summary": "Use {{brush.name}}"},
+                        {"type": "button", "id": "out", "label": "x", "summary": "{{lib.name}}: {{brush.name}}"},
+                        {"type": "button", "id": "miss", "label": "x", "summary": "{{brush.nope}}"},
+                    ]}}},
+        ]}});
+        let ctx = json!({"libs": [{"name": "L", "brushes": [{"name": "Basic"}]}]});
+        let (plan, _) = panel_plan(&panel, 228, 0, &ctx, &Value::Null, &Value::Null);
+        let summaries: Vec<Value> = plan["leaves"].as_array().unwrap().iter()
+            .filter(|l| l["type"] == "button").map(|l| l["static"]["summary"].clone()).collect();
+        assert_eq!(summaries, [json!("Use Basic"), Value::Null, Value::Null],
+                   "the row's own resolves; an outer loop and a missing key do not: {plan}");
+        let tile = ["chrome", "containers", "leaves"].iter()
+            .flat_map(|l| plan[*l].as_array().into_iter().flatten())
+            .find(|c| c["type"] == "container" && c["id"] == "tile")
+            .unwrap_or_else(|| panic!("the tile is a hit surface: {plan}"));
+        assert_eq!(tile["static"]["summary"], json!("Basic"), "a hit surface carries its row's summary: {plan}");
+        let held = plan["withheld"].as_array().unwrap().iter().filter(|w| w["key"] == "summary").count();
+        assert_eq!(held, 2, "each unresolved summary is still named: {plan}");
+    }
+
     /// Ruling 1054 condition 1: any OTHER reference (state, an outer loop's
     /// variable, a missing key) is still withheld and named, as before.
     #[test]
@@ -2173,7 +2222,18 @@ mod tests {
                                 .unwrap_or_else(|| panic!("{at}: no static map on {e}"));
                             for (k, v) in st {
                                 assert!(super::STATIC_KEYS.contains(&k.as_str()), "{at}: {k} crossed");
-                                assert_eq!(Some(v), node.get(k), "{at}: {k} is not the node's own");
+                                match node.get(k).and_then(Value::as_str) {
+                                    // Row 309a: a templated summary crosses RESOLVED (the
+                                    // id's row rule), so it is the template's literal parts
+                                    // filled in, never the template, and no other key does.
+                                    Some(t) if t.contains("{{") => {
+                                        assert_eq!(k, "summary", "{at}: only a summary crosses resolved, not {k}");
+                                        let s = v.as_str().unwrap_or("");
+                                        assert!(!s.contains("{{") && crate::panel_behavior::template_matches(t, s),
+                                                "{at}: {s:?} is not a resolution of {t:?}");
+                                    }
+                                    _ => assert_eq!(Some(v), node.get(k), "{at}: {k} is not the node's own"),
+                                }
                                 carried += 1;
                             }
                             for k in super::STATIC_KEYS {
