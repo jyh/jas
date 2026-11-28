@@ -44,6 +44,7 @@
         "swift"
       ],
       "port_symmetry": true,
+      "runner_symmetry": true,
       "checker": null,
       "checker_gap": "a dialog action produces a whole document and a dialog state; as for test_fixtures/actions, the law available is the Preservation Law, which needs a document differ (PHASE 2)",
       "claim_style": {
@@ -239,6 +240,7 @@
         "swift"
       ],
       "port_symmetry": true,
+      "runner_symmetry": true,
       "checker": null,
       "checker_gap": "None needed: each runner computes active_document.element_tree from the case's document and compares it with the authored rows; Rust's older web-tree walker is a second, independent witness. visible_cases (step 1b): each runner resolves those rows against the case's binds with its tree_visible_rows and compares the rows to draw; no second witness yet (the ports' native trees do not read it).",
       "claim_style": {
@@ -346,6 +348,7 @@
         "reference"
       ],
       "port_symmetry": true,
+      "runner_symmetry": true,
       "checker": null,
       "checker_gap": "panel-key resolution is a lookup over a panel's own rows; the law would restate it",
       "claim_style": {
@@ -431,6 +434,7 @@
         "reference"
       ],
       "port_symmetry": true,
+      "runner_symmetry": true,
       "checker": null,
       "checker_gap": "the stop-edit law is a pure function over a stop list, pinned in-port as stroke_apply is",
       "claim_style": {
@@ -449,6 +453,7 @@
         "scripts"
       ],
       "port_symmetry": true,
+      "runner_symmetry": true,
       "checker": null,
       "checker_gap": "the widget event contract is a procedure over a store, not a geometry; its executable meaning IS the reference that generates the corpus",
       "claim_style": {
@@ -638,6 +643,7 @@
         "swift"
       ],
       "port_symmetry": true,
+      "runner_symmetry": true,
       "checker": null,
       "checker_gap": "None needed: each runner compares its open_libraries_at_launch with the authored list, and a second arm per runner reads its state defaults after an override.",
       "claim_style": {
@@ -655,6 +661,7 @@
         "swift"
       ],
       "port_symmetry": true,
+      "runner_symmetry": true,
       "checker": null,
       "checker_gap": "None needed: each runner runs the case's actions through its own effects and compares the persistent list with the form the case names, derived from the bundle.",
       "claim_style": {

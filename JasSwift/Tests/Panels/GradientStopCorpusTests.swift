@@ -7,7 +7,7 @@ import Foundation
 // (workspace_interpreter/gradient_law.py) and Rust (cross_language_test.rs)
 // read too. `editStop` mirrors `gradient_host::edit_stop`.
 
-private func gradientStopCorpus(_ file: String = "gradient_stop/stop_edit.json") -> [[String: Any]] {
+private func gradientStopCorpus(_ file: String) -> [[String: Any]] {
     let testsDir = ((#filePath as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
     let jasSwiftDir = (testsDir as NSString).deletingLastPathComponent
     let fixtures = (jasSwiftDir as NSString).appendingPathComponent("../test_fixtures")
@@ -31,7 +31,7 @@ private func stop(_ d: Any) -> GradientStop {
 
 @Test func gradientStopEditCorpus() {
     var refused = 0, written = 0
-    for vec in gradientStopCorpus() {
+    for vec in gradientStopCorpus("gradient_stop/stop_edit.json") {
         let name = vec["name"] as! String
         let stops = (vec["stops"] as! [Any]).map(stop)
         let got = editStop(stops, index: (vec["index"] as! NSNumber).intValue,

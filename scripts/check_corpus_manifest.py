@@ -264,6 +264,26 @@ def _body_end(text: str, start: int, swift: bool) -> int:
     return n
 
 
+def _enclosing_block(text: str, idx: int, swift: bool) -> tuple[int, int]:
+    """The (start, end) span of the innermost brace block holding ``idx``
+    (literals skipped), or the whole text when ``idx`` is at top level."""
+    stack: list[int] = []
+    i = 0
+    while i < idx:
+        j = _skip_literal(text, i, swift)
+        if j != i:
+            i = j
+            continue
+        if text[i] == "{":
+            stack.append(i)
+        elif text[i] == "}" and stack:
+            stack.pop()
+        i += 1
+    if not stack:
+        return 0, len(text)
+    return stack[-1], _body_end(text, stack[-1], swift)
+
+
 _RUST_IGNORE = re.compile(r"#\[ignore\b[^\]]*\]")
 _SWIFT_TEST = re.compile(r"@Test\s*\(")
 
@@ -423,12 +443,54 @@ HELPER_CALL_RULES = [
 # so it is a runner claim for (b2), but only in code that runs: comments and
 # the bodies of tests that never run (Rust `#[ignore]`, Swift
 # `@Test(.disabled ...)`, where the corpus GENERATORS live) are dropped first
-# (`strip_unrun`). A fixture name held in a constant or passed through a
-# helper's default argument is NOT seen, and its family stays NOT COVERED.
+# (`strip_unrun`). A fixture name held in a constant is credited by
+# FAMILY_CONST_RULES (row 305); one passed only through a helper's DEFAULT
+# argument is NOT seen, so a runner must name its file at the call.
 FAMILY_READ_RULES = [
     ("rust", r'\bread_fixture\(\s*"([a-z0-9_]+)/([\w.\-]+)"\s*\)'),
     ("swift", r'\breadFixture\(\s*"([a-z0-9_]+)/([\w.\-]+)"\s*\)'),
     ("swift", r'\.appendingPathComponent\(\s*"([a-z0-9_]+)/([\w.\-]+)"\s*\)'),
+    # Row 305 (forms read off the real tree): Rust embeds a fixture with
+    # `include_str!(concat!("../../../test_fixtures/", "<fam>/<file>"))`
+    # (layers, preferences, preference_actions) and builds a path with
+    # `format!("../test_fixtures/{}", "<fam>/<file>")` (panel_keys; the
+    # string is a path under the fixture root and its one use is the read);
+    # Swift's gradient-stop runner reads through its helper (gradient_stop;
+    # the helper has no default argument, so every run names its file).
+    ("rust", r'\binclude_str!\(\s*concat!\(\s*"(?:\.\./)*test_fixtures/"\s*,'
+             r'\s*"([a-z0-9_]+)/([\w.\-]+)"\s*\)\s*\)'),
+    ("rust", r'\bformat!\(\s*"(?:\.\./)*test_fixtures/\{\}"\s*,'
+             r'\s*"([a-z0-9_]+)/([\w.\-]+)"\s*\)'),
+    ("swift", r'\bgradientStopCorpus\(\s*"([a-z0-9_]+)/([\w.\-]+)"\s*\)'),
+]
+
+# Row 305: (consumer, file, marker). A name list whose items are
+# FAMILY-QUALIFIED (`"dialog_actions/print.json"`), which NAME_LIST_RULES'
+# simple-name scan refuses by design. Each item claims (test_fixtures/<fam>,
+# <file>) for a family that exists, as a read call does.
+FAMILY_LIST_RULES = [
+    ("rust", "jas_dioxus/src/ffi.rs", "const DIALOG_ACTION_FIXTURES"),
+    ("swift", "JasSwift/Tests/DialogActionCorpusTests.swift",
+     "private let dialogActionFixtures"),
+]
+
+# Row 305: (consumer, definition regex, [use templates]). A constant whose
+# value is a family-qualified literal is a runner claim only where a READ
+# uses its NAME inside the constant's own scope (the brace block that holds
+# the definition; the whole file at top level), so two tests' `const
+# CORPUS` are judged apart, and a constant nothing reads claims nothing.
+# The definition regex's groups are (name, family, file); `{name}` in a
+# template is the escaped name. Run over comment- and unrun-stripped text.
+FAMILY_CONST_RULES = [
+    ("rust",
+     r'\bconst\s+([A-Za-z_]\w*)\s*:\s*&(?:\'static\s+)?str\s*=\s*'
+     r'"([a-z0-9_]+)/([\w.\-]+)"\s*;',
+     [r'test_fixtures/\{{{name}\}}', r'\bread_fixture\(\s*{name}\s*\)']),
+    ("swift",
+     r'\blet\s+([A-Za-z_]\w*)\s*(?::\s*String\s*)?=\s*'
+     r'"([a-z0-9_]+)/([\w.\-]+)"',
+     [r'\.appendingPathComponent\(\s*{name}\s*\)',
+      r'\breadFixture\(\s*{name}\s*\)']),
 ]
 
 # (consumer, source file that must exist, family whose whole directory the
@@ -546,13 +608,17 @@ def _comment_markers_for(path: str) -> tuple[str, ...]:
 
 
 _NAME_RE = re.compile(r'"([A-Za-z0-9][A-Za-z0-9_.\-]*)"')
+# Row 305: a family-qualified item, (family basename, file).
+_QUALIFIED_NAME_RE = re.compile(r'"([a-z0-9_]+)/([A-Za-z0-9][A-Za-z0-9_.\-]*)"')
 
 
-def extract_name_list(path: str, marker: str) -> list[str]:
+def extract_name_list(path: str, marker: str, name_re=None) -> list:
     """Collect the quoted simple names of the array literal opened at (or
     after) the line containing ``marker``. Comment text is stripped first,
     so bracket characters and names inside comments cannot corrupt the
-    scan. Returns [] when the marker is absent."""
+    scan. Returns [] when the marker is absent. ``name_re`` replaces the
+    simple-name pattern (a two-group pattern yields tuples)."""
+    name_re = name_re or _NAME_RE
     try:
         with open(path, encoding="utf-8") as f:
             lines = f.read().splitlines()
@@ -570,7 +636,7 @@ def extract_name_list(path: str, marker: str) -> list[str]:
                 idx = line.rfind("[")
                 if idx >= 0:
                     tail = line[idx + 1:]
-                    names.extend(_NAME_RE.findall(tail))
+                    names.extend(name_re.findall(tail))
                     if "]" in tail:
                         return names
                     state = "collect"
@@ -580,14 +646,14 @@ def extract_name_list(path: str, marker: str) -> list[str]:
             idx = line.find("[")
             if idx >= 0:
                 tail = line[idx + 1:]
-                names.extend(_NAME_RE.findall(tail))
+                names.extend(name_re.findall(tail))
                 if "]" in tail:
                     return names
                 state = "collect"
         elif state == "collect":
             close = line.find("]")
             segment = line if close < 0 else line[:close]
-            names.extend(_NAME_RE.findall(segment))
+            names.extend(name_re.findall(segment))
             if close >= 0:
                 return names
     return names
@@ -646,6 +712,8 @@ def extract_claims(
     family_dirs: list[str],
     mentions: bool = True,
     read_rules: list | None = None,
+    list_rules: list | None = None,
+    const_rules: list | None = None,
 ) -> dict[str, set[tuple[str, str]]]:
     """Direct (non-transitive, non-glob) claims per consumer as a set of
     (family_key, filename) pairs.
@@ -693,6 +761,32 @@ def extract_claims(
             for m in pat.finditer(strip_unrun(text, path)):
                 if m.group(1) in known:
                     claims[consumer].add((f"test_fixtures/{m.group(1)}", m.group(2)))
+
+    # Row 305: family-qualified name lists (see FAMILY_LIST_RULES).
+    for consumer, rel, marker in (list_rules or ()):
+        path = os.path.join(repo_root, rel)
+        for fam, name in extract_name_list(path, marker, _QUALIFIED_NAME_RE):
+            if fam in known:
+                claims[consumer].add((f"test_fixtures/{fam}", name))
+
+    # Row 305: constants a read uses in their own scope (FAMILY_CONST_RULES).
+    for consumer, def_regex, uses in (const_rules or ()):
+        dpat = re.compile(def_regex)
+        for path in consumer_files.get(consumer, []):
+            text = _read(path)
+            if not text:
+                continue
+            body = strip_unrun(text, path)
+            swift = path.endswith(".swift")
+            for m in dpat.finditer(body):
+                name, fam, file = m.group(1), m.group(2), m.group(3)
+                if fam not in known:
+                    continue
+                lo, hi = _enclosing_block(body, m.start(), swift)
+                scope = body[lo:m.start()] + body[m.end():hi]
+                if any(re.search(u.format(name=re.escape(name)), scope)
+                       for u in uses):
+                    claims[consumer].add((f"test_fixtures/{fam}", file))
 
     return claims
 
@@ -950,14 +1044,17 @@ def run_checks(
                 f"{', '.join(covered) or 'none'}")
             limits.append(
                 f"runner-symmetry (b2) NOT COVERED {len(uncovered)} (a port "
-                f"has no name-list, helper-call, read-call or glob rule "
-                f"there, so only (b), which counts mentions, judges them): "
+                f"has no name-list, helper-call, read-call, constant or glob "
+                f"rule there, so only (b), which counts mentions, judges "
+                f"them): "
                 f"{', '.join(uncovered) or 'none'}")
             limits.append(
-                "runner-symmetry (b2) read calls (row 299) are credited "
-                "outside comments and #[ignore] / .disabled test bodies; a "
-                "fixture name held in a constant or a helper's default "
-                "argument is not seen")
+                "runner-symmetry (b2) read calls (row 299) and constants "
+                "(row 305) are credited outside comments and #[ignore] / "
+                ".disabled test bodies, a constant only where a read uses "
+                "its name in its own block; a helper's default argument is "
+                "not seen, and a list (simple or family-qualified) is "
+                "credited without checking that a loop iterates it")
 
     # (d) orphans — skipped for glob-claimed families (vacuous by
     # construction; the manifest notes say so).
@@ -1000,7 +1097,8 @@ def run_real() -> int:
         family_dirs)
     runners = extract_claims(
         REPO_ROOT, consumer_files, NAME_LIST_RULES, HELPER_CALL_RULES,
-        family_dirs, mentions=False, read_rules=FAMILY_READ_RULES)
+        family_dirs, mentions=False, read_rules=FAMILY_READ_RULES,
+        list_rules=FAMILY_LIST_RULES, const_rules=FAMILY_CONST_RULES)
     limits: list[str] = []
     errors, warnings = run_checks(
         REPO_ROOT, manifest, families, claims, DIRECTORY_GLOB_RULES,
@@ -1397,6 +1495,15 @@ def self_test() -> int:
         _write(r2, "test_fixtures/notes/n.json", "[]")
         _write(r2, "test_fixtures/decl/d.json", "[]")
         _write(r2, "test_fixtures/loose/l.json", "[]")
+        # Row 305: the five runner forms (b2) could not read, from the real
+        # tree's own lines: Rust `include_str!(concat!(..))` (incl), Rust's
+        # `format!("../test_fixtures/{}", ..)` and Swift's gradient-stop
+        # helper (fmt), a constant whose name a read uses (konst), and
+        # family-qualified name lists (qual).
+        for rel in ("incl/i.json", "incl/j.json", "fmt/f.json", "fmt/g.json",
+                    "konst/k1.json", "konst/k2.json", "konst/k3.json",
+                    "qual/q1.json", "qual/q2.json"):
+            _write(r2, f"test_fixtures/{rel}", "[]")
         # Row 299: a READ CALL in a test that runs is a runner claim. Rust
         # runs t, u and v; Swift runs t (readFixture) and v
         # (appendingPathComponent), and reads u only inside a DISABLED test.
@@ -1414,6 +1521,22 @@ def self_test() -> int:
             '    let notes = ["notes/n.json"];',
             '    let d = read_fixture("decl/d.json");',
             '    let l = read_fixture("loose/l.json");',
+            '    let i = include_str!(concat!("../../../test_fixtures/",',
+            '                                 "incl/i.json"));',
+            '    // let j = include_str!(concat!("../../../test_fixtures/", "incl/j.json"));',
+            '    let path = format!("../test_fixtures/{}", "fmt/f.json");',
+            '    const CORPUS: &str = "konst/k1.json";',
+            '    let raw = std::fs::read_to_string(format!(',
+            '        "{}/../test_fixtures/{CORPUS}", env!("CARGO_MANIFEST_DIR")));',
+            '}',
+            'const QUAL: &[&str] = &[',
+            '    "qual/q1.json",',
+            '    "qual/q2.json",',
+            '];',
+            '#[test]',
+            'fn names_a_constant_it_never_reads() {',
+            '    const CORPUS: &str = "konst/k2.json";',
+            '    let n = CORPUS.len();',
             '}',
             '#[test]',
             '#[ignore] // a generator, run by hand',
@@ -1435,7 +1558,16 @@ def self_test() -> int:
             '    let v = root.appendingPathComponent("tables/v.json")',
             '    let notes = ["notes/n.json"]',
             '    let decl = ["decl/d.json"]',
+            '    let i = readFixture("incl/i.json")',
+            '    for v in gradientStopCorpus("fmt/f.json") { _ = v }',
+            '    let p = root.appendingPathComponent(konstCorpus)',
             '}',
+            'private func gradientStopCorpus(_ file: String = "fmt/g.json") -> [Any] { [] }',
+            'private let konstCorpus = "konst/k1.json"',
+            'private let unreadCorpus = "konst/k3.json"',
+            'private let qual = [',
+            '    "qual/q1.json",',
+            ']',
             '@Test(.disabled("a generator")) func generateTables() {',
             '    let s = "}"; let m = """',
             '    { "y": "}" }',
@@ -1471,12 +1603,49 @@ def self_test() -> int:
                                   "test_fixtures/decl": dict(sym, runner_symmetry=True),
                                   "test_fixtures/loose": {"kind": "fixtures",
                                                           "required_consumers": ["rust"],
-                                                          "runner_symmetry": True}}}
-        dirs2 = ["gestures", "scripts", "tables", "notes", "decl", "loose"]
+                                                          "runner_symmetry": True},
+                                  "test_fixtures/incl": dict(sym, runner_symmetry=True),
+                                  "test_fixtures/fmt": dict(sym, runner_symmetry=True),
+                                  "test_fixtures/konst": dict(sym, runner_symmetry=True),
+                                  "test_fixtures/qual": dict(sym, runner_symmetry=True)}}
+        dirs2 = ["gestures", "scripts", "tables", "notes", "decl", "loose",
+                 "incl", "fmt", "konst", "qual"]
+        lists2 = [("rust", "consumers/rust.rs", "const QUAL"),
+                  ("swift", "consumers/swift.swift", "private let qual")]
         mentions2 = extract_claims(r2, files2, rules2, [], dirs2,
-                                   read_rules=FAMILY_READ_RULES)
+                                   read_rules=FAMILY_READ_RULES,
+                                   list_rules=lists2,
+                                   const_rules=FAMILY_CONST_RULES)
         runners2 = extract_claims(r2, files2, rules2, [], dirs2,
-                                  mentions=False, read_rules=FAMILY_READ_RULES)
+                                  mentions=False, read_rules=FAMILY_READ_RULES,
+                                  list_rules=lists2,
+                                  const_rules=FAMILY_CONST_RULES)
+
+        def ran(consumer: str, family: str) -> set[str]:
+            return {n for f, n in runners2[consumer]
+                    if f == f"test_fixtures/{family}"}
+
+        check(ran("rust", "incl") == {"i.json"},
+              f"b2 (row 305): rust's include_str!(concat!(..)) over a "
+              f"family-qualified literal is a run, across a line break, and "
+              f"a commented one is not ({ran('rust', 'incl')})")
+        check(ran("rust", "fmt") == {"f.json"},
+              f"b2 (row 305): rust's format!(\"../test_fixtures/{{}}\", ..) "
+              f"is a run ({ran('rust', 'fmt')})")
+        check(ran("swift", "fmt") == {"f.json"},
+              f"b2 (row 305): swift's gradientStopCorpus(\"<fam>/<file>\") is "
+              f"a run, and its DEFAULT argument is not ({ran('swift', 'fmt')})")
+        check(ran("rust", "konst") == {"k1.json"},
+              f"b2 (row 305): a rust constant is credited only where a read "
+              f"uses its name before it is shadowed; k2's CORPUS is never "
+              f"read ({ran('rust', 'konst')})")
+        check(ran("swift", "konst") == {"k1.json"},
+              f"b2 (row 305): a swift constant read by appendingPathComponent "
+              f"is a run, and one never read is not ({ran('swift', 'konst')})")
+        check(ran("rust", "qual") == {"q1.json", "q2.json"}
+              and ran("swift", "qual") == {"q1.json"},
+              f"b2 (row 305): a family-qualified name list claims its files "
+              f"({ran('rust', 'qual')} / {ran('swift', 'qual')})")
         check(("test_fixtures/gestures", "b.json") in mentions2["swift"]
               and ("test_fixtures/gestures", "b.json") not in runners2["swift"],
               "b2: a mention credits swift with b.json; its runner does not")
@@ -1528,6 +1697,14 @@ def self_test() -> int:
         check(not has2("runner-uncovered", "tables"),
               "b2 (row 299): a declared family both runners reach is not "
               "runner-uncovered")
+        check(has2("runner-symmetry", "test_fixtures/qual/q2.json")
+              and not has2("runner-symmetry", "qual/q1.json"),
+              f"b2 (row 305): the qualified list swift lacks q2.json in reds "
+              f"by name, and the file both lists name is clean ({errs2})")
+        check(not any(has2("runner-uncovered", f"test_fixtures/{fam}")
+                      for fam in ("incl", "fmt", "konst", "qual")),
+              f"b2 (row 305): each of the four new forms covers its family "
+              f"in BOTH ports ({errs2})")
         check(any("loose" in e and "port_symmetry" in e for e in errs2),
               f"b2 (row 299): runner_symmetry without port_symmetry is "
               f"refused, never silently ignored ({errs2})")
