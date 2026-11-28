@@ -550,11 +550,27 @@ pub fn layout_apply_checked(layout: &mut WorkspaceLayout, op: &serde_json::Value
                 Some(pl) => pl,
                 None => return true, // no pane layout: nothing to act on
             };
-            pl.resize_pane(
-                PaneId(u(op, "pane_id")),
-                f(op, "width"),
-                f(op, "height"),
-            );
+            // Row 312: a pane by `kind` (what a shell holds) or by `pane_id`; an
+            // op naming neither SKIPS, never resizing pane 0 (the toolbar) by a
+            // missing number. An absent `height` keeps the pane's own.
+            let id = if let Some(s) = op["kind"].as_str() {
+                match pl.pane_by_kind(parse_pane_kind(s)) {
+                    Some(p) => p.id,
+                    None => return false,
+                }
+            } else if let Some(n) = op["pane_id"].as_u64() {
+                PaneId(n as usize)
+            } else {
+                return false; // required field missing: skip
+            };
+            let height = match op["height"].as_f64() {
+                Some(h) => h,
+                None => match pl.pane(id) {
+                    Some(p) => p.height,
+                    None => return false,
+                },
+            };
+            pl.resize_pane(id, f(op, "width"), height);
         }
         "hide_pane" => {
             let pl = match layout.pane_layout.as_mut() {
@@ -686,6 +702,33 @@ mod tests {
         assert!(!visible(&l), "one toggle hides the toolbar");
         layout_apply(&mut l, &op_toggle_pane(PaneKind::Toolbar));
         assert!(visible(&l), "a second toggle shows it again");
+    }
+
+    /// Row 312 (flask STATUS 1078): a shell holds no pane ids and no pane
+    /// height, so `resize_pane` addresses a pane by KIND, an absent `height`
+    /// keeps the pane's own, and an op naming no pane is refused instead of
+    /// resizing pane 0 (the toolbar). The `pane_id` form is unchanged.
+    #[test]
+    fn resize_pane_by_kind_clamps_keeps_height_and_refuses_no_pane() {
+        use crate::workspace::pane::MAX_PANE_DOCK_WIDTH;
+        let mut l = WorkspaceLayout::default_layout();
+        l.ensure_pane_layout(2000.0, 800.0);
+        let dims = |l: &WorkspaceLayout, k: PaneKind| {
+            let p = l.pane_layout.as_ref().unwrap().pane_by_kind(k).unwrap();
+            (p.width, p.height)
+        };
+        let (_, dock_h) = dims(&l, PaneKind::Dock);
+        let toolbar = dims(&l, PaneKind::Toolbar);
+        assert!(layout_apply_checked(&mut l, &json!({"op": "resize_pane", "kind": "dock", "width": 900.0})));
+        assert_eq!(dims(&l, PaneKind::Dock), (MAX_PANE_DOCK_WIDTH, dock_h), "by kind, clamped, height kept");
+        assert!(layout_apply_checked(&mut l, &json!({"op": "resize_pane", "kind": "dock", "width": 320.0})));
+        assert_eq!(dims(&l, PaneKind::Dock).0, 320.0);
+        assert!(!layout_apply_checked(&mut l, &json!({"op": "resize_pane", "width": 300.0, "height": 10.0})),
+                "no kind and no pane_id: refused");
+        assert_eq!(dims(&l, PaneKind::Toolbar), toolbar, "pane 0 (the toolbar) is untouched");
+        let dock_id = l.pane_layout.as_ref().unwrap().pane_by_kind(PaneKind::Dock).unwrap().id.0;
+        assert!(layout_apply_checked(&mut l, &json!({"op": "resize_pane", "pane_id": dock_id, "width": 260.0, "height": 500.0})));
+        assert_eq!(dims(&l, PaneKind::Dock), (260.0, 500.0), "the pane_id form is unchanged");
     }
 
     /// A detach carrying the viewport snaps the new dock to the edge it was

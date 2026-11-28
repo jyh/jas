@@ -490,10 +490,23 @@ public func layoutApply(_ layout: inout WorkspaceLayout, _ op: [String: Any]) {
         }
 
     case "resize_pane":
+        // Row 312: a pane by `kind` (what a shell holds) or by `pane_id`; an op
+        // naming neither SKIPS, never resizing pane 0 (the toolbar) by a missing
+        // number. An absent `height` keeps the pane's own. Twin of Rust.
+        guard let pl0 = layout.paneLayout else { return }
+        let id: PaneId
+        if let s = stringOf(op, "kind") {
+            guard let p = pl0.paneByKind(layoutParsePaneKind(s)) else { return }
+            id = p.id
+        } else if op["pane_id"] is Int || op["pane_id"] is NSNumber {
+            id = PaneId(intOf(op, "pane_id"))
+        } else {
+            return // required field missing: skip
+        }
+        let hasHeight = op["height"] is Double || op["height"] is NSNumber || op["height"] is Int
+        guard let height = hasHeight ? doubleOf(op, "height") : pl0.pane(id)?.height else { return }
         layout.panesMut { pl in
-            pl.resizePane(PaneId(intOf(op, "pane_id")),
-                          width: doubleOf(op, "width"),
-                          height: doubleOf(op, "height"))
+            pl.resizePane(id, width: doubleOf(op, "width"), height: height)
         }
 
     case "hide_pane":
