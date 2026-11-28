@@ -2793,6 +2793,10 @@ public sealed partial class MainWindow
                 // sends the completion. A typed value is the value.
                 IsTextSearchEnabled = leaf.Type != "combo_box",
             };
+            // flask STATUS 1076: the template's own minimums, overridden per control
+            // (lightweight styling), so a narrow cell is honoured; MinWidth = 0
+            // above does not reach the template's Background border.
+            foreach (var (key, value) in PanelWire.ChoiceThemeOverrides) { combo.Resources[key] = value; }
             foreach (var row in items)
             {
                 if (combo.IsEditable) { combo.Items.Add(PanelWire.ChoiceText(row)); continue; }
