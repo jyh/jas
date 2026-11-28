@@ -99,3 +99,18 @@ private func scope(_ v: String, _ row: [String: Any]) -> [String: Any] {
     #expect(label(3) == nil, "a non-string is no label")
     #expect(yamlAxLabel(["type": "container"], row) == nil, "no summary, no label")
 }
+
+/// Row 316 (309d) step 2: the types whose summary is their label are the ones
+/// the web renders as a container (`render_el_settled`'s `"container" | "row"
+/// | "col"` arm), decided by type and never by children, since a Path B
+/// chrome entry is a container stripped of them. A leaf is not one.
+@Test func aContainerIsDecidedByTypeAsTheWebDispatches() {
+    for t in ["container", "row", "col"] {
+        #expect(YamlElementView.isContainerType(["type": t]), "\(t) is a container")
+        #expect(YamlElementView.isContainerType(["type": t, "summary": "x"]), "\(t) with no children is still one")
+    }
+    for t in ["button", "icon_button", "text", "tree_view", "grid", "panel"] {
+        #expect(!YamlElementView.isContainerType(["type": t, "children": [[String: Any]]()]), "\(t) is not")
+    }
+    #expect(!YamlElementView.isContainerType([:]), "no type is not")
+}

@@ -207,6 +207,10 @@ struct YamlElementView: View {
     /// Anonymous widgets get `""`, which is the default anyway — the id is the
     /// YAML's own, so it is exactly the name a scenario file would use.
     var body: some View {
+        // Row 316 (309d): a container's label, decided by its TYPE as the
+        // web's dispatch decides (`render_container`), never by whether it
+        // has children: a Path B chrome entry is a container stripped of them.
+        let axLabel = Self.isContainerType(element) ? yamlAxLabel(element, context) : nil
         if element["children"] != nil {
             // A container is its own accessibility element CONTAINING its
             // children, so each child keeps its own identifier. Without this
@@ -217,14 +221,44 @@ struct YamlElementView: View {
             // Row 302 slice 2: the identifier the engine's plan carries (a
             // row's own template resolved, any other withheld), never a raw
             // template shared by every row.
+            // Row 316 (309d): and its label, from its summary by the same
+            // rule (`yamlAxLabel`), the twin of the web's named group and the
+            // Windows hit surface's Name; none when it gives none.
             bodyContent
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier(yamlAxIdentifier(element, context))
+                .modifier(YamlAxLabelModifier(label: axLabel))
+                .fifoTarget(yamlAxIdentifier(element, context))
+        } else if axLabel != nil {
+            // Row 316 (309d): a labelled container with no children is a Path
+            // B chrome entry (`strippedChromeNode`): the row's own element,
+            // named by its summary, the twin of the Windows hit surface.
+            bodyContent
+                .accessibilityElement(children: .ignore)
+                .accessibilityIdentifier(yamlAxIdentifier(element, context))
+                .modifier(YamlAxLabelModifier(label: axLabel))
                 .fifoTarget(yamlAxIdentifier(element, context))
         } else {
             bodyContent
                 .accessibilityIdentifier(yamlAxIdentifier(element, context))
                 .fifoTarget(yamlAxIdentifier(element, context))
+        }
+    }
+
+    /// Row 316 (309d): the element types the web renders as a container
+    /// (`render_el_settled`'s `"container" | "row" | "col"` arm), whose
+    /// summary is their accessible label.
+    static func isContainerType(_ el: [String: Any]) -> Bool {
+        ["container", "row", "col"].contains(el["type"] as? String ?? "")
+    }
+
+    /// Row 316 (309d): a container's accessible label when `yamlAxLabel` gives
+    /// one; with none, the container is left as it was, so VoiceOver reads it
+    /// as it did before.
+    struct YamlAxLabelModifier: ViewModifier {
+        let label: String?
+        @ViewBuilder func body(content: Content) -> some View {
+            if let label { content.accessibilityLabel(SwiftUI.Text(label)) } else { content }
         }
     }
 
