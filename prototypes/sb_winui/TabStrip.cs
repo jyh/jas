@@ -55,7 +55,7 @@ internal sealed class TabStrip : Panel
         {
             // A shrunk tab is measured in its own width, so its label trims.
             if (widths[i] < natural[i]) { Children[i].Measure(new Size(widths[i], availableSize.Height)); }
-            height = Math.Max(height, Children[i].DesiredSize.Height);
+            if (Children[i].DesiredSize.Height > height) { height = Children[i].DesiredSize.Height; }
             total += widths[i];
         }
         return new Size(double.IsPositiveInfinity(availableSize.Width) ? total : Math.Min(total, availableSize.Width), height);

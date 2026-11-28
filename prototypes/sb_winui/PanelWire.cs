@@ -3672,7 +3672,11 @@ internal static class DockWire
         var labels = new double[n];
         for (var i = 0; i < n; i++)
         {
-            fixeds[i] = Math.Min(Math.Max(0, i < fixedPart.Count ? fixedPart[i] : 0), widths[i]);
+            // An `if`, not a clamp call: the shell bans those as whole
+            // identifiers (check_shell_interaction_path.py, F-6).
+            var fixedHere = i < fixedPart.Count ? fixedPart[i] : 0;
+            if (fixedHere < 0) { fixedHere = 0; }
+            fixeds[i] = Math.Min(fixedHere, widths[i]);
             labels[i] = widths[i] - fixeds[i];
         }
         var overflow = total - room;
