@@ -4278,41 +4278,13 @@ struct TreeViewContent: View {
     }
 
     private func performDrop(onto target: ElementPath) -> Bool {
-        guard let src = dragSource, src != target else {
-            dragSource = nil; dragTarget = nil
+        defer { dragSource = nil; dragTarget = nil }
+        guard let src = dragSource,
+              let doc = LayersPanel.dropped(model.document, src: src, onto: target) else {
             return false
-        }
-        // Constraints
-        let isCycle = target.count >= src.count && Array(target.prefix(src.count)) == src
-        let parentPath = Array(target.dropLast())
-        var parentLocked = false
-        if !parentPath.isEmpty {
-            parentLocked = model.document.getElement(parentPath).isLocked
-        }
-        if isCycle || parentLocked {
-            dragSource = nil; dragTarget = nil
-            return false
-        }
-        let moved = model.document.getElement(src)
-        var doc = model.document.deleteElement(src)
-        var tgt = target
-        let sameLevel = (src.count == tgt.count) && (Array(src.dropLast()) == Array(tgt.dropLast()))
-        let srcLast = src.last ?? 0
-        let tgtLast = tgt.last ?? 0
-        if sameLevel && srcLast < tgtLast {
-            tgt[tgt.count - 1] = tgtLast - 1
-        }
-        let tl = tgt.last ?? 0
-        if tl > 0 {
-            var insertAfter = tgt
-            insertAfter[insertAfter.count - 1] = tl - 1
-            doc = doc.insertElementAfter(insertAfter, element: moved)
-        } else {
-            doc = doc.insertElementAfter(tgt, element: moved)
         }
         // Undoable layer reorder: editDocument self-brackets one undo step.
         model.editDocument(doc)
-        dragSource = nil; dragTarget = nil
         return true
     }
 
@@ -4462,6 +4434,12 @@ struct TreeViewContent: View {
                 .fill(isSelected ? SwiftUI.Color.blue : SwiftUI.Color.clear)
                 .overlay(Rectangle().stroke(SwiftUI.Color.gray, lineWidth: 1))
                 .frame(width: 12, height: 12)
+                // Row 308 (M9 sitting, desk AIA): a CLEAR fill is not
+                // hit-testable, so a click inside an unselected square fell
+                // through to the row's own tap (panel selection) and only the
+                // 1-pt border or a selected (filled) square took it. The whole
+                // square is the target.
+                .contentShape(Rectangle())
                 .onTapGesture {
                     // Selection-only row-select: non-undoable (OP_LOG.md §7/§8).
                     // Copy-with-selection so the row click carries the FULL
@@ -4662,6 +4640,12 @@ struct TreeViewContent: View {
                 .fill(isSelected ? SwiftUI.Color.blue : SwiftUI.Color.clear)
                 .overlay(Rectangle().stroke(SwiftUI.Color.gray, lineWidth: 1))
                 .frame(width: 12, height: 12)
+                // Row 308 (M9 sitting, desk AIA): a CLEAR fill is not
+                // hit-testable, so a click inside an unselected square fell
+                // through to the row's own tap (panel selection) and only the
+                // 1-pt border or a selected (filled) square took it. The whole
+                // square is the target.
+                .contentShape(Rectangle())
                 .onTapGesture {
                     // Selection-only row-select: non-undoable (OP_LOG.md §7/§8).
                     // Copy-with-selection so the row click carries the FULL
