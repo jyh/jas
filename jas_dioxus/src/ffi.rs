@@ -9670,6 +9670,48 @@ mod tests {
                 wire test reads these files (JAS_WRITE_ENGINE_EXPORTS=1 rewrites them; read the diff first)");
     }
 
+    /// Row 309c (flask STATUS 1075/1077): a Layers row, its select square and
+    /// an Artboards row each reach a shell with a RESOLVED summary, the name a
+    /// screen reader announces it by. A Layers row reads `node.name_or_type`, so
+    /// an unnamed element's row is named by its type ("Rectangle") rather than
+    /// withheld; nothing in either plan withholds a summary.
+    #[test]
+    fn layers_and_artboards_rows_carry_their_resolved_summaries() {
+        let _g = crate::ffi_instr::test_lock::lock();
+        use crate::document::artboard::Artboard;
+        use crate::document::test_fixture::{model_with, rect};
+        let summaries = |plan: &serde_json::Value| -> Vec<String> {
+            ["chrome", "containers", "leaves"].iter().filter_map(|k| plan[*k].as_array()).flatten()
+                .filter_map(|r| r["static"]["summary"].as_str().map(String::from)).collect()
+        };
+        let held = |plan: &serde_json::Value| -> usize {
+            plan["withheld"].as_array().map_or(0, |a| a.iter().filter(|w| w["key"] == "summary").count())
+        };
+        // One layer "L" holding one unnamed rect: rows "L" then "Rectangle".
+        let e = engine_with(model_with(vec![rect(0.0, 0.0, 10.0, 10.0)], &[]));
+        let plan: serde_json::Value = serde_json::from_str(&plan_of(e, "layers_panel_content", 228, 600)).expect("plan JSON");
+        let got = summaries(&plan);
+        for want in ["L", "Rectangle", "Select L", "Select Rectangle"] {
+            assert_eq!(got.iter().filter(|s| *s == want).count(), 1, "the Layers plan carries {want:?} once: {got:?}");
+        }
+        assert_eq!(held(&plan), 0, "no Layers summary is withheld: {}", plan["withheld"]);
+        unsafe { jas_engine_free(e) };
+        let mut doc = crate::document::document::Document::default();
+        doc.artboards = (0..2).map(|i| {
+            let mut a = Artboard::default_with_id(format!("ab{i:04}"));
+            a.name = format!("Board {}", i + 1);
+            a
+        }).collect();
+        let e = engine_with(Model::new(doc, None));
+        let plan: serde_json::Value = serde_json::from_str(&plan_of(e, "artboards_panel_content", 228, 600)).expect("plan JSON");
+        let got = summaries(&plan);
+        for want in ["Board 1", "Board 2"] {
+            assert_eq!(got.iter().filter(|s| *s == want).count(), 1, "the Artboards plan carries {want:?} once: {got:?}");
+        }
+        assert_eq!(held(&plan), 0, "no Artboards summary is withheld: {}", plan["withheld"]);
+        unsafe { jas_engine_free(e) };
+    }
+
     /// Row 257: a row-menu query the engine cannot answer draws nothing and
     /// names its class. (The answered case, and that its indices run the item
     /// drawn, is witnessed by the replay's context-menu arms, which now read

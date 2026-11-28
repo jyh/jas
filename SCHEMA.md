@@ -608,7 +608,7 @@ Every node in the layout tree is an element. The `type` field selects the kind.
 ```yaml
 id: <string>                     # unique identifier
 type: <element_type>             # see Element Types table
-summary: <string>                # short label (wireframe display)
+summary: <string>                # short label (wireframe display; a shell's accessible name)
 description: <string>            # full English (inspection popup)
 style: <style>                   # optional visual properties
 behavior: <list of behavior>     # optional event handlers
@@ -635,6 +635,14 @@ children:
 
 All fields except `type` are optional, though `id` and `summary` are
 recommended for every element.
+
+A `summary` is also the element's accessible name where a shell gives one to
+a screen reader. Inside a `foreach` row it may name the row's own loop
+variable by a plain path (`"{{node.name_or_type}}"`, `"Select {{node.name_or_type}}"`):
+the engine's panel plan resolves that per row, by the same rule as a templated
+`id`. Any other template (an outer loop's variable, state, an expression, a
+missing or empty value) is withheld from the plan and named there, so a shell
+falls back knowingly instead of showing a raw template.
 
 ### Element Types
 
@@ -938,6 +946,7 @@ variables are available for the current row's tree node:
 | `node.name` | string | Element name (empty string if unnamed) |
 | `node.type` | string | Element type identifier (e.g., `path`, `layer`) |
 | `node.type_label` | string | Human-readable type name (e.g., `Path`, `Layer`) |
+| `node.name_or_type` | string | The element's name, or its `type_label` when it has none, with no angle brackets: what a row's `summary` (its accessible name) reads, so it resolves on every row |
 | `node.depth` | number | Nesting depth (0 for top-level layers) |
 | `node.is_container` | bool | True for layers and groups |
 | `node.visibility` | string | `preview`, `outline`, or `invisible` |

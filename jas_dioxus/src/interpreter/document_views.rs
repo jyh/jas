@@ -533,7 +533,9 @@ fn tree_type_name(elem: &Element) -> &'static str {
 /// first, as the web tree walks it (`renderer::tree_flatten_layers`). A row is
 /// selected when its path is at or under a selected path. Collapse, panel
 /// selection, renaming, filters and isolation are the widget's own binds
-/// (`layers.yaml` `lp_tree`), not rows' fields. The shared fixture is
+/// (`layers.yaml` `lp_tree`), not rows' fields. `name_or_type` (row 309c) is
+/// the name a label is read from: the element's own name, or its type label
+/// when it has none. The shared fixture is
 /// `test_fixtures/layers/element_tree.json`.
 pub fn element_tree(doc: &Document) -> Value {
     use crate::geometry::element::Visibility;
@@ -554,10 +556,17 @@ pub fn element_tree(doc: &Document) -> Value {
                 Visibility::Outline => "outline",
                 Visibility::Preview => "preview",
             };
+            let name = c.name.clone().unwrap_or_default();
+            let type_label = tree_type_label(elem);
+            // Row 309c: the name a label is read from, so a row template's
+            // summary resolves on every row (the visible text marks an unnamed
+            // element with <type_label>; this carries no brackets).
+            let name_or_type = if name.is_empty() { type_label.to_string() } else { name.clone() };
             rows.push(json!({
                 "path": path, "depth": depth, "id": c.id.clone(),
-                "name": c.name.clone().unwrap_or_default(),
-                "type": tree_type_name(elem), "type_label": tree_type_label(elem),
+                "name": name,
+                "type": tree_type_name(elem), "type_label": type_label,
+                "name_or_type": name_or_type,
                 "visibility": visibility, "locked": c.locked,
                 "is_container": elem.is_group_or_layer(),
                 "element_selected": crate::document::controller::path_is_selected_or_under(selected, &path),

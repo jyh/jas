@@ -25,7 +25,9 @@
         "x": 0,
         "y": 29
       },
-      "static": {},
+      "static": {
+        "summary": "Layer"
+      },
       "type": "container",
       "values": {
         "bind.background": "transparent",
@@ -53,7 +55,9 @@
         "x": 212,
         "y": 35
       },
-      "static": {},
+      "static": {
+        "summary": "Select Layer"
+      },
       "type": "container",
       "values": {
         "bind.background": "transparent",
@@ -91,7 +95,7 @@
         "bind.panel_selection": "[]",
         "bind.renaming_element": "",
         "bind.search_query": "",
-        "bind.source": "[{\"ancestor_layer_color\":\"\",\"depth\":0,\"element_selected\":false,\"id\":null,\"is_container\":true,\"locked\":false,\"name\":\"Layer\",\"path\":[0],\"type\":\"layer\",\"type_label\":\"Layer\",\"visibility\":\"preview\"}]",
+        "bind.source": "[{\"ancestor_layer_color\":\"\",\"depth\":0,\"element_selected\":false,\"id\":null,\"is_container\":true,\"locked\":false,\"name\":\"Layer\",\"name_or_type\":\"Layer\",\"path\":[0],\"type\":\"layer\",\"type_label\":\"Layer\",\"visibility\":\"preview\"}]",
         "bind.type_filter": "[]"
       }
     }

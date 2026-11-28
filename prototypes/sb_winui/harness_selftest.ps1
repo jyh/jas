@@ -2354,6 +2354,21 @@ Test-Case 'doc=none driver: prove_e2e calls the guard, in an if that exits, befo
     }
     "parse-errors=$(@($errs).Count) guard=$(if ($guard.Count) { 'found' } else { 'MISSING' }) exits=$exits before-selection=$($guard.Count -gt 0 -and $sel.Count -gt 0 -and $guard[0] -lt $sel[0]) before-readback=$($guard.Count -gt 0 -and $rb.Count -gt 0 -and $guard[0] -lt $rb[0])"
 } 'parse-errors=0 guard=found exits=True before-selection=True before-readback=True'
+# ROW 309b (jas STATUS-flask 1077): a row surface's plan path moved from its
+# Name (now the plan summary a screen reader speaks, or empty) to its HelpText.
+# send_hand.ps1's row collector must match `surface [` on HelpText and carry
+# HelpText as each row's key; a matcher left on Name finds no row at all.
+Test-Case 'row 309b: send_hand collects row surfaces by HelpText, never by Name' {
+    $errs = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'send_hand.ps1'), [ref]$null, [ref]$errs)
+    $pat = '^surface \['
+    $matchers = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.BinaryExpressionAst] -and
+        $n.Right -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $n.Right.Value -eq $pat }, $true))
+    $on = @($matchers | ForEach-Object { if ($_.Left -is [System.Management.Automation.Language.MemberExpressionAst]) { $_.Left.Member.Value } else { '?' } }) -join ','
+    $assign = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$surfs' }, $true))
+    $key = @($assign | ForEach-Object { if ($_.Extent.Text -match 'Name = \$_\.Current\.(\w+)') { $Matches[1] } else { '?' } }) -join ','
+    "parse-errors=$(@($errs).Count) surface-matchers=$($matchers.Count) on=$on surfs-key=$key"
+} 'parse-errors=0 surface-matchers=1 on=HelpText surfs-key=HelpText'
 Test-Case 'dialog reads: reads and expectations of different lengths FAIL by name, never compare against an empty want' {
     Get-SbDialogReadVerdict -Rows $dRows -BaseSeq 1 -Reads @(1, 3) -Expected @('artboard_options')
 } 'FAIL(2 dialog read(s) and 1 expected entry: the reader pairs them one to one)'

@@ -105,9 +105,15 @@ public func elementTree(_ doc: Document) -> [[String: Any]] {
             var kids: [Element]? = nil
             if case .group(let g) = elem { kids = g.children }
             if case .layer(let l) = elem { kids = l.children }
+            let name = elem.name ?? ""
+            let typeLabel = treeTypeLabel(elem)
             rows.append([
                 "path": path, "depth": depth, "id": elem.id as Any? ?? NSNull(),
-                "name": elem.name ?? "", "type": treeTypeName(elem), "type_label": treeTypeLabel(elem),
+                "name": name, "type": treeTypeName(elem), "type_label": typeLabel,
+                // Row 309c: the name a label is read from, so a row template's
+                // summary resolves on every row (the visible text marks an
+                // unnamed element with <type_label>; this carries no brackets).
+                "name_or_type": name.isEmpty ? typeLabel : name,
                 "visibility": vis, "locked": elem.isLocked, "is_container": kids != nil,
                 "element_selected": pathIsSelectedOrUnder(selected, path),
                 "ancestor_layer_color": color,

@@ -969,7 +969,22 @@ internal static class PanelWire
     /// beneath its children, so a child's own control wins the press.
     /// </summary>
     internal sealed record HitBox(string Path, string Id, double X, double Y, double W, double H, IReadOnlyList<string> Events,
-                                  string? Background = null, string? Border = null, bool? Selected = null);
+                                  string? Background = null, string? Border = null, bool? Selected = null, string? Summary = null);
+
+    /// <summary>
+    /// Row 309b (jas STATUS-flask 1077): a hit surface's accessible Name, its
+    /// plan summary (row 309a resolves a row's own template, `{{brush.name}}`),
+    /// or EMPTY with none, so a screen reader falls through to the row's own
+    /// text rather than reading a plan path aloud.
+    /// </summary>
+    internal static string SurfaceName(HitBox hit) => hit.Summary ?? "";
+
+    /// <summary>
+    /// Row 309b: a hit surface's HelpText, `surface <plan path>`: the key a
+    /// harness driver finds a row's surface by (`send_hand.ps1`'s collector),
+    /// moved off the Name a screen reader speaks.
+    /// </summary>
+    internal static string SurfaceHelpText(string path) => "surface " + path;
 
     /// <summary>
     /// jas §927 item 1: a plan entry's `selected`, the engine's resolution of
@@ -1277,7 +1292,10 @@ internal static class PanelWire
                         e.TryGetProperty("values", out var vb) && vb.ValueKind == System.Text.Json.JsonValueKind.Object
                             && vb.TryGetProperty("bind.border", out var bd) && bd.ValueKind == System.Text.Json.JsonValueKind.String
                             ? bd.GetString() : null,
-                        ReadSelected(e)));
+                        ReadSelected(e),
+                        e.TryGetProperty("static", out var st) && st.ValueKind == System.Text.Json.JsonValueKind.Object
+                            && st.TryGetProperty("summary", out var sm) && sm.ValueKind == System.Text.Json.JsonValueKind.String
+                            ? sm.GetString() : null));
                 }
             }
             return boxes;
