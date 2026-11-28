@@ -4434,6 +4434,12 @@ struct TreeViewContent: View {
                 .fill(isSelected ? SwiftUI.Color.blue : SwiftUI.Color.clear)
                 .overlay(Rectangle().stroke(SwiftUI.Color.gray, lineWidth: 1))
                 .frame(width: 12, height: 12)
+                // Row 308 (M9 sitting, desk AIA): a CLEAR fill is not
+                // hit-testable, so a click inside an unselected square fell
+                // through to the row's own tap (panel selection) and only the
+                // 1-pt border or a selected (filled) square took it. The whole
+                // square is the target.
+                .contentShape(Rectangle())
                 .onTapGesture {
                     // Selection-only row-select: non-undoable (OP_LOG.md §7/§8).
                     // Copy-with-selection so the row click carries the FULL
@@ -4634,6 +4640,12 @@ struct TreeViewContent: View {
                 .fill(isSelected ? SwiftUI.Color.blue : SwiftUI.Color.clear)
                 .overlay(Rectangle().stroke(SwiftUI.Color.gray, lineWidth: 1))
                 .frame(width: 12, height: 12)
+                // Row 308 (M9 sitting, desk AIA): a CLEAR fill is not
+                // hit-testable, so a click inside an unselected square fell
+                // through to the row's own tap (panel selection) and only the
+                // 1-pt border or a selected (filled) square took it. The whole
+                // square is the target.
+                .contentShape(Rectangle())
                 .onTapGesture {
                     // Selection-only row-select: non-undoable (OP_LOG.md §7/§8).
                     // Copy-with-selection so the row click carries the FULL
