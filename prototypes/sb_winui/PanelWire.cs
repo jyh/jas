@@ -3734,9 +3734,15 @@ internal static class DockWire
         return widths;
     }
 
-    /// <summary>RED STUB (row 312's splitter): today's rule, a width named for an edge group only.</summary>
+    /// <summary>
+    /// The width a pane's published snapshot names, so its view draws the plan at
+    /// the width it was planned at: an edge group's (Q-flask-2) and, since row
+    /// 312 made the right dock resizable, a right-dock group's (`dock{i}`). Zero
+    /// (the view keeps its own width) for any other pane. Measured on Windows: a
+    /// right-dock group widened to 500 drew its 491 plan in a 228-wide host.
+    /// </summary>
     internal static long SnapshotWidth(string key, long availW) =>
-        key.StartsWith("edge", StringComparison.Ordinal) ? availW : 0;
+        key.StartsWith("edge", StringComparison.Ordinal) || key.StartsWith("dock", StringComparison.Ordinal) ? availW : 0;
 
     /// <summary>The pane padding on each side of a dock's plan (DIPs): MainWindow's PanePad.</summary>
     internal const double PanePad = 4;

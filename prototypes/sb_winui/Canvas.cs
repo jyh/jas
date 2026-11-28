@@ -5246,7 +5246,7 @@ internal sealed unsafe class Canvas : IDisposable
         }
         ch.Seq++;
         Panes[key] = new PanelSnapshot(ch.PanelId, plan, ch.Seq, cause,
-            key.StartsWith("edge", StringComparison.Ordinal) ? ch.AvailW : 0);
+            DockWire.SnapshotWidth(key, ch.AvailW));
         PostToUi(() => PaneChanged?.Invoke(key));
         return plan;
     }
