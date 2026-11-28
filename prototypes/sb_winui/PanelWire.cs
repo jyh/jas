@@ -3647,9 +3647,44 @@ internal static class DockWire
     /// <summary>The AutomationId of a dock tab: its group key and its panel content id.</summary>
     internal static string TabAutomationId(string groupKey, string panelId) => $"{groupKey}_tab_{panelId}";
 
-    /// <summary>RED STUB (row 194): today's Windows tab row, natural widths whatever the room.</summary>
-    internal static double[] TabWidths(IReadOnlyList<double> natural, IReadOnlyList<double> fixedPart, double available) =>
-        natural.ToArray();
+    /// <summary>
+    /// Row 194 (WORKSPACE.md "A Group's Tab Bar"): each tab's width in a row
+    /// with <paramref name="available"/> DIPs of room. Tabs that fit keep their
+    /// <paramref name="natural"/> widths. When they do not, each LABEL shrinks,
+    /// by the web's law (`dock_panel.rs` `tab_style`: flex-shrink 1, min-width
+    /// 0, a fixed padding): a tab's <paramref name="fixedPart"/> (padding,
+    /// border, margin) never shrinks, and its label (natural less fixed)
+    /// shrinks in proportion to its own width, so one overflow is shared by
+    /// every label. A label never goes below zero; when even the fixed parts do
+    /// not fit, the row keeps them and the bar clips (it never scrolls). An
+    /// unbounded room keeps natural widths; an unusable one (NaN, negative) is
+    /// no room at all.
+    /// </summary>
+    internal static double[] TabWidths(IReadOnlyList<double> natural, IReadOnlyList<double> fixedPart, double available)
+    {
+        var n = natural.Count;
+        var widths = natural.ToArray();
+        if (n == 0 || double.IsPositiveInfinity(available)) { return widths; }
+        var room = double.IsNaN(available) || available < 0 ? 0 : available;
+        var total = widths.Sum();
+        if (total <= room) { return widths; }
+        var fixeds = new double[n];
+        var labels = new double[n];
+        for (var i = 0; i < n; i++)
+        {
+            fixeds[i] = Math.Min(Math.Max(0, i < fixedPart.Count ? fixedPart[i] : 0), widths[i]);
+            labels[i] = widths[i] - fixeds[i];
+        }
+        var overflow = total - room;
+        var shrinkable = labels.Sum();
+        for (var i = 0; i < n; i++)
+        {
+            widths[i] = overflow >= shrinkable || shrinkable <= 0
+                ? fixeds[i]
+                : widths[i] - overflow * labels[i] / shrinkable;
+        }
+        return widths;
+    }
 }
 
 /// <summary>
