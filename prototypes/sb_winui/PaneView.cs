@@ -407,7 +407,10 @@ public sealed partial class MainWindow
                 ApplySurfaceBorder(surface, hit, report: true);
                 _paneSurfaces[hit.Path] = surface;
                 if (hit.Id.Length > 0) { Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(surface, hit.Id); }
-                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(surface, "surface " + hit.Path);
+                // Row 309b: the Name a screen reader speaks is the plan summary (or
+                // empty); the plan path, the harness's key, is the HelpText.
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(surface, PanelWire.SurfaceName(hit));
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(surface, PanelWire.SurfaceHelpText(hit.Path));
                 var (hitId, hitPath) = (hit.Id, hit.Path);
                 if (PanelWire.RoutesEvent(hit.Events, hitId, hitPath, "click"))
                 {

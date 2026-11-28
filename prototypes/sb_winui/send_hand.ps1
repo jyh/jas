@@ -906,10 +906,12 @@ if ($panelSteps.Count -gt 0) {
                     (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, "$($ps.widget)")))
                 if ($null -ne $planRow -and $widgetHits.Count -ge 1) {
                     $rowWhy = $null
+                    # Row 309b: a row surface's plan path is its HelpText (`surface [p,k]`);
+                    # its Name is the plan summary a screen reader speaks, or empty.
                     $named = @($panelHits[0].FindAll($tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
-                        Where-Object { $_.Current.Name -cmatch '^surface \[' })
+                        Where-Object { $_.Current.HelpText -cmatch '^surface \[' })
                     $surfs = @($named | ForEach-Object { $r = $_.Current.BoundingRectangle
-                        [pscustomobject]@{ Name = $_.Current.Name; X = $r.X; Y = $r.Y; W = $r.Width; H = $r.Height; Offscreen = $_.Current.IsOffscreen } })
+                        [pscustomobject]@{ Name = $_.Current.HelpText; X = $r.X; Y = $r.Y; W = $r.Width; H = $r.Height; Offscreen = $_.Current.IsOffscreen } })
                     # The UI must draw the rows the plan does: a different count is a stale plan.
                     $esc = [regex]::Escape($planRow.Foreach.TrimEnd(']'))
                     $drawnRows = @($surfs | Where-Object { $_.Name -cmatch ('^surface ' + $esc + ',\d+\]$') }).Count
