@@ -68,6 +68,16 @@ func yamlAxIdentifier(_ element: [String: Any], _ context: [String: Any]) -> Str
     return rowId(raw, context) ?? ""
 }
 
+/// Row 316 (309d): twin of Rust `foreach::ax_label`: the accessible label a
+/// shell gives an element, from its `summary`. A literal is itself; a template
+/// resolves by `rowId` (the plan's rule) or is withheld; an absent, empty or
+/// non-string summary is none. Never a raw template.
+func yamlAxLabel(_ element: [String: Any], _ context: [String: Any]) -> String? {
+    guard let summary = element["summary"] as? String, !summary.isEmpty else { return nil }
+    guard summary.contains("{{") else { return summary }
+    return rowId(summary, context)
+}
+
 /// One foreach row's bindings in the Mac's own expansion: `varName` bound to
 /// `item` plus `_index`, and the row's own variable recorded (`rowAsKey`),
 /// as the engine's `row_scopes` records it. Twin of the web's

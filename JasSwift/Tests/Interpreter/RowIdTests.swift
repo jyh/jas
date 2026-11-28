@@ -84,3 +84,18 @@ private func scope(_ v: String, _ row: [String: Any]) -> [String: Any] {
     #expect(scope[rowAsKey] as? String == "brush", "innermost wins")
     #expect(rowId("t_{{brush.slug}}_{{brush._index}}", scope) == "t_s_2")
 }
+
+/// Row 316 (309d): twin of Rust `ax_label` (foreach.rs), row for row: the
+/// accessible label is the summary, a literal as itself, a template resolved
+/// by the row rule or withheld; an absent, empty or non-string summary is none.
+@Test func yamlAxLabelIsTheSummaryResolvedByTheRowRule() {
+    let row = scope("node", ["name_or_type": "Rectangle", "name": ""])
+    func label(_ summary: Any) -> String? { yamlAxLabel(["type": "container", "summary": summary], row) }
+    #expect(label("Element hierarchy") == "Element hierarchy", "a literal is itself")
+    #expect(label("Select {{node.name_or_type}}") == "Select Rectangle", "the row's own")
+    #expect(label("{{g.k}}") == nil, "an outer loop's variable is withheld")
+    #expect(label("{{node.name}}") == nil, "an empty value is withheld")
+    #expect(label("") == nil, "an empty summary is no label")
+    #expect(label(3) == nil, "a non-string is no label")
+    #expect(yamlAxLabel(["type": "container"], row) == nil, "no summary, no label")
+}
