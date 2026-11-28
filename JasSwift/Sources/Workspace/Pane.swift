@@ -16,6 +16,10 @@ public let minToolbarWidth: Double = 72
 public let minToolbarHeight: Double = 200
 public let minCanvasHeight: Double = 200
 public let minPaneDockWidth: Double = 150
+/// Row 312: `layout.yaml` dock_pane `max_width: 500`. Derived from the
+/// pane's KIND (`PaneKind.maxWidth`), not stored in its config. Twin: Rust
+/// `MAX_PANE_DOCK_WIDTH`.
+public let maxPaneDockWidth: Double = 500
 public let minPaneDockHeight: Double = 100
 public let defaultToolbarWidth: Double = 72
 public let borderHitTolerance: Double = 6
@@ -34,6 +38,16 @@ public struct PaneId: Hashable, Codable {
 /// Which top-level region a pane represents.
 public enum PaneKind: Hashable, Codable {
     case toolbar, canvas, dock
+
+    /// The widest this kind of pane may be set by a resize, a border drag or
+    /// a viewport rescale (row 312); nil is unbounded. Only the dock has one.
+    /// Twin: Rust `PaneKind::max_width`.
+    public var maxWidth: Double? {
+        switch self {
+        case .dock: return maxPaneDockWidth
+        case .toolbar, .canvas: return nil
+        }
+    }
 }
 
 /// How a pane's width is allocated during the Tile operation.
@@ -247,10 +261,11 @@ public struct PaneLayout: Codable {
 
     // MARK: - Resize
 
-    /// Set a pane's size, clamped to its minimum.
+    /// Set a pane's size, clamped to its minimum and its kind's maximum.
     public mutating func resizePane(_ id: PaneId, width: Double, height: Double) {
         paneMut(id) { p in
-            p.width = max(width, p.config.minWidth)
+            let w = max(width, p.config.minWidth)
+            p.width = p.kind.maxWidth.map { min(w, $0) } ?? w
             p.height = max(height, p.config.minHeight)
         }
     }
@@ -458,9 +473,14 @@ public struct PaneLayout: Codable {
             let bX = pB.x
             let bW = pB.width
 
-            let maxExpand = bFixed ? 0 : bW - pB.config.minWidth
-            let maxShrink = aFixed ? 0 : aW - pA.config.minWidth
-            let clamped = min(max(delta, -maxShrink), maxExpand)
+            // Row 312: A widens (and B narrows) by `clamped`, so A's maximum
+            // bounds the expansion and B's the shrink; each bound is at least
+            // 0, so a pane already past its maximum can only come back.
+            var maxExpand = bFixed ? 0 : bW - pB.config.minWidth
+            if let m = pA.kind.maxWidth { maxExpand = min(maxExpand, m - aW) }
+            var maxShrink = aFixed ? 0 : aW - pA.config.minWidth
+            if let m = pB.kind.maxWidth { maxShrink = min(maxShrink, m - bW) }
+            let clamped = min(max(delta, -max(maxShrink, 0)), max(maxExpand, 0))
 
             if !aFixed {
                 paneMut(snap.pane) { a in a.width += clamped }
@@ -667,7 +687,8 @@ public struct PaneLayout: Codable {
             panes[i].x *= sx
             panes[i].y *= sy
             if !panes[i].config.fixedWidth {
-                panes[i].width = max(panes[i].width * sx, panes[i].config.minWidth)
+                let w = max(panes[i].width * sx, panes[i].config.minWidth)
+                panes[i].width = panes[i].kind.maxWidth.map { min(w, $0) } ?? w
             }
             panes[i].height = max(panes[i].height * sy, panes[i].config.minHeight)
         }

@@ -120,6 +120,41 @@ import Testing
     #expect(p.height == minPaneDockHeight)
 }
 
+// Row 312 (layout.yaml dock_pane: "resizable between 150px and 500px",
+// max_width 500), the twin of Rust's arms in pane.rs.
+@Test func resizePaneClampsMaxDock() {
+    var pl = PaneLayout.defaultThreePane(viewportW: 2000, viewportH: 700)
+    let id = pl.paneByKind(.dock)!.id
+    pl.resizePane(id, width: 900, height: 400)
+    #expect(pl.pane(id)!.width == maxPaneDockWidth)
+    pl.resizePane(id, width: 320, height: 400)
+    #expect(pl.pane(id)!.width == 320, "a width inside the range is kept")
+}
+
+@Test func dragSharedBorderStopsTheDockAtItsMax() {
+    // Wide enough that the canvas minimum cannot be what stops the drag.
+    var pl = PaneLayout.defaultThreePane(viewportW: 2000, viewportH: 700)
+    let canvas = pl.paneByKind(.canvas)!
+    let (snapIdx, _) = pl.sharedBorderAt(x: canvas.x + canvas.width, y: 350, tolerance: borderHitTolerance)!
+    let canvasW = pl.paneByKind(.canvas)!.width
+    let dockW = pl.paneByKind(.dock)!.width
+    #expect(dockW < maxPaneDockWidth && canvasW - 1000 > minCanvasWidth,
+            "the fixture leaves room for the max to be what binds")
+    pl.dragSharedBorder(snapIdx: snapIdx, delta: -1000)  // narrow the canvas, widen the dock
+    let dock = pl.paneByKind(.dock)!
+    #expect(dock.width == maxPaneDockWidth)
+    #expect(abs(pl.paneByKind(.canvas)!.width + dock.width - (canvasW + dockW)) < 0.001,
+            "the border moves both panes by the same amount")
+}
+
+@Test func aViewportResizeDoesNotScaleTheDockPastItsMax() {
+    var pl = PaneLayout.defaultThreePane(viewportW: 1000, viewportH: 700)
+    let id = pl.paneByKind(.dock)!.id
+    pl.resizePane(id, width: 450, height: 600)
+    pl.onViewportResize(newW: 3000, newH: 700)
+    #expect(pl.pane(id)!.width == maxPaneDockWidth)
+}
+
 @Test func resizePaneAcceptsLargeValues() {
     var pl = PaneLayout.defaultThreePane(viewportW: 1000, viewportH: 700)
     let id = pl.paneByKind(.canvas)!.id
