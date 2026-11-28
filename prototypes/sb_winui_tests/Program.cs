@@ -2931,6 +2931,17 @@ static class Program
         Eq("border: a planned spelling the shell refuses is a miss (it draws nothing), not a skip", "refused",
             Why(PanelWire.BorderMiss("1px dashed #555555", (0, 0, 0, 0), null)));
 
+        // flask STATUS 1076 (jas 1073 item 3): a choice control (select,
+        // icon_select, combo_box) draws inside its plan cell. WinUI 1.8's ComboBox
+        // template gives its VISIBLE Background border MinWidth =
+        // {ThemeResource ComboBoxThemeMinWidth} (64), which the control's own
+        // MinWidth = 0 does not reach, so a cell under 64 DIP drew past its cell:
+        // Gradient's 57-DIP size dropdown lost its right border at the panel edge.
+        // The shell overrides that resource per control (lightweight styling).
+        Eq("choice overrides: the template's minimum width is zero, so a cell under 64 DIP is honoured",
+            "ComboBoxThemeMinWidth=0", string.Join(",", PanelWire.ChoiceThemeOverrides.Select(o =>
+                o.Key + "=" + o.Value.ToString(System.Globalization.CultureInfo.InvariantCulture))));
+
         Console.WriteLine();
         Console.WriteLine($"--- {_passed} passed, {_failed} failed, of {_passed + _failed} case(s) ---");
         return _failed == 0 ? 0 : 1;

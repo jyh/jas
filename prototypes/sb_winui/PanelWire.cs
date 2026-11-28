@@ -1226,6 +1226,10 @@ internal static class PanelWire
         return null;
     }
 
+    /// <summary>RED STUB (flask STATUS 1076): today's choice control, no theme overrides.</summary>
+    internal static IReadOnlyList<(string Key, double Value)> ChoiceThemeOverrides { get; } =
+        Array.Empty<(string, double)>();
+
     /// <summary>
     /// jas §612: the plan's layout containers (`chrome` and `containers`, in plan
     /// order) whose `events` is non-empty, with any under a `hidden` path
