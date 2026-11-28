@@ -3226,6 +3226,19 @@ internal sealed partial class HitSurface : Grid
         new GroupRowPeer(this);
 }
 
+/// <summary>
+/// Row 314: a floating dock's title strip (<c>float{id}_title</c>), which a
+/// person drags to move the dock and double-clicks to redock it. The spec gives
+/// the strip no text, so it has no Name, and as a Border it had no automation
+/// peer: a driver could not find it by its id. It is this Grid instead, with
+/// its own Group peer, as <see cref="HitSurface"/> is.
+/// </summary>
+internal sealed partial class FloatTitleBar : Grid
+{
+    protected override Microsoft.UI.Xaml.Automation.Peers.AutomationPeer OnCreateAutomationPeer() =>
+        new GroupRowPeer(this);
+}
+
 /// <summary>#431: an `icon_button_group`'s row of option buttons, a type of its own
 /// so the value applier can tell it from any other StackPanel.</summary>
 internal sealed partial class IconGroupRow : StackPanel

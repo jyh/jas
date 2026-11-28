@@ -783,7 +783,9 @@ public sealed partial class MainWindow : Window
         foreach (var f in floating)
         {
             var stack = new StackPanel();
-            var title = new Border
+            // Row 314: a type with its own peer, so UI Automation finds the
+            // title by its id although it has no Name.
+            var title = new FloatTitleBar
             {
                 Height = 14,
                 Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(
@@ -821,7 +823,7 @@ public sealed partial class MainWindow : Window
     /// ONE `set_floating_position`; a title double-tap redocks (`redock`). Every
     /// change is the engine's, drawn from its answer.
     /// </summary>
-    private void WireFloatGestures(int dockId, Border frame, Border title)
+    private void WireFloatGestures(int dockId, Border frame, FloatTitleBar title)
     {
         var group = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"float{dockId}");
         frame.PointerPressed += (_, e) =>
