@@ -49,6 +49,89 @@ public enum LayersPanel {
         menuItemsFromYaml("layers_panel_content")
     }
 
+    /// The document after the Layers panel's drag-and-drop moves the row at
+    /// `src` onto the row at `target`, or nil when the drop is refused (the
+    /// target is the source or inside it, or its parent is locked). The
+    /// panel view's `performDrop` commits the result as one undo step.
+    ///
+    /// Row 306 (the M9 sitting's crash): the canvas selection keeps its
+    /// ELEMENTS. Every selected path, and the target, is carried through the
+    /// removal and the insertion, so a selected element keeps its selection
+    /// at its new path, and the moved element too if it was selected. Before
+    /// this the paths were kept as they were, so a drop that moved an element
+    /// out of a group left the selection pointing through a sibling, and the
+    /// next `getElement` on it trapped.
+    public static func dropped(_ doc: Document, src: ElementPath, onto target: ElementPath) -> Document? {
+        guard src != target else { return nil }
+        let isCycle = target.count >= src.count && Array(target.prefix(src.count)) == src
+        let parentPath = Array(target.dropLast())
+        var parentLocked = false
+        if !parentPath.isEmpty {
+            parentLocked = doc.getElement(parentPath).isLocked
+        }
+        if isCycle || parentLocked { return nil }
+        let moved = doc.getElement(src)
+        // What deleteElement removes: `src`, or the Transformed wrapper that
+        // holds it.
+        let removed = doc.deletionTarget(src)
+        guard let tgt = pathAfterRemoving(target, removed) else { return nil }
+        var out = doc.deleteElement(src)
+        // Where the moved element lands: the target's slot, which pushes the
+        // target one up; at index 0, the slot after it.
+        let tl = tgt.last ?? 0
+        var landed = tgt
+        if tl > 0 {
+            var insertAfter = tgt
+            insertAfter[insertAfter.count - 1] = tl - 1
+            out = out.insertElementAfter(insertAfter, element: moved)
+        } else {
+            out = out.insertElementAfter(tgt, element: moved)
+            landed[landed.count - 1] = tl + 1
+        }
+        var selection: Selection = []
+        for es in doc.selection {
+            let p = es.path
+            let next: ElementPath
+            if p.starts(with: src) {
+                next = landed + p.dropFirst(src.count)
+            } else if p.starts(with: removed) {
+                next = landed          // the wrapper (or its frame) of the moved element
+            } else if let kept = pathAfterRemoving(p, removed) {
+                next = pathAfterInserting(kept, landed)
+            } else {
+                continue
+            }
+            selection.append(ElementSelection(path: next, kind: es.kind))
+        }
+        return Document(layers: out.layers, symbols: out.symbols, selectedLayer: out.selectedLayer,
+                        selection: selection, artboards: out.artboards,
+                        artboardOptions: out.artboardOptions, documentSetup: out.documentSetup,
+                        printPreferences: out.printPreferences)
+    }
+
+    /// `p` after the element at `removed` is taken out: nil when `p` is that
+    /// element or inside it; one lower where `p` passes through a later
+    /// sibling of it.
+    static func pathAfterRemoving(_ p: ElementPath, _ removed: ElementPath) -> ElementPath? {
+        guard let k = removed.indices.last, p.count > k,
+              p.prefix(k).elementsEqual(removed.prefix(k)) else { return p }
+        if p[k] == removed[k] { return nil }
+        guard p[k] > removed[k] else { return p }
+        var q = p
+        q[k] -= 1
+        return q
+    }
+
+    /// `p` after an element is inserted to sit at `landed`: one higher where
+    /// `p` passes through that slot or a later sibling.
+    static func pathAfterInserting(_ p: ElementPath, _ landed: ElementPath) -> ElementPath {
+        guard let k = landed.indices.last, p.count > k,
+              p.prefix(k).elementsEqual(landed.prefix(k)), p[k] >= landed[k] else { return p }
+        var q = p
+        q[k] += 1
+        return q
+    }
+
     public static func dispatch(_ cmd: String, addr: PanelAddr, layout: inout WorkspaceLayout, model: Model? = nil) {
         switch cmd {
         case "close_panel": layoutApply(&layout, opClosePanel(addr))
