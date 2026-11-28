@@ -114,3 +114,26 @@ private func scope(_ v: String, _ row: [String: Any]) -> [String: Any] {
     }
     #expect(!YamlElementView.isContainerType([:]), "no type is not")
 }
+
+/// Row 316 (309d) step 3: twin of Rust
+/// `a_native_layers_row_and_its_square_are_named_by_the_specs_templates`
+/// (renderer.rs), row for row. The Mac's Layers tree is native, so each row
+/// and its select square are named from the SPEC's templates (read here from
+/// the shipped bundle) over the engine's own row bound as `node`.
+@Test func aNativeLayersRowAndItsSquareAreNamedByTheSpecsTemplates() throws {
+    let layers = try #require(WorkspaceData.load()?.panel("layers_panel_content"), "the bundle loads")
+    let tree = try #require(specNodeWithId(layers, "lp_tree"), "lp_tree is in the bundle")
+    let unnamed: [String: Any] = ["name": "", "type_label": "Rectangle", "name_or_type": "Rectangle"]
+    let a = treeRowAxLabels(tree, row: unnamed)
+    #expect(a.row == "Rectangle", "an unnamed element's row reads its type")
+    #expect(a.square == "Select Rectangle", "its square says what a click does")
+    let named: [String: Any] = ["name": "Layer 1", "type_label": "Layer", "name_or_type": "Layer 1"]
+    let b = treeRowAxLabels(tree, row: named)
+    #expect(b.row == "Layer 1" && b.square == "Select Layer 1", "a named row")
+    let none = treeRowAxLabels(tree, row: nil)
+    #expect(none.row == nil && none.square == nil, "no engine row, no label")
+    let bare: [String: Any] = ["type": "tree_view",
+        "do": ["type": "container", "children": [["id": "lp_select", "type": "container"]]]]
+    let c = treeRowAxLabels(bare, row: named)
+    #expect(c.row == nil && c.square == nil, "no summary in the spec, no label")
+}

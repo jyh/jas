@@ -78,6 +78,33 @@ func yamlAxLabel(_ element: [String: Any], _ context: [String: Any]) -> String? 
     return rowId(summary, context)
 }
 
+/// Twin of Rust `node_with_id` (renderer.rs): the first spec node (depth
+/// first) whose `id` is `want`, as written in the spec.
+func specNodeWithId(_ node: Any, _ want: String) -> [String: Any]? {
+    if let d = node as? [String: Any] {
+        if d["id"] as? String == want { return d }
+        for (_, v) in d { if let hit = specNodeWithId(v, want) { return hit } }
+    } else if let a = node as? [Any] {
+        for v in a { if let hit = specNodeWithId(v, want) { return hit } }
+    }
+    return nil
+}
+
+/// Row 316 (309d) step 3: twin of Rust `tree_row_ax` (renderer.rs): the
+/// accessible labels of one row of the native Layers tree and its select
+/// square. The tree draws its rows from the document, not from the spec's
+/// `do`, so the words are the SPEC's templates (the tree's `do.summary`, its
+/// `lp_select` node's summary), resolved against the engine's own row
+/// (`elementTree`) bound as `node`, by the container rule (`yamlAxLabel`). A
+/// row the engine has no entry for is unlabelled.
+func treeRowAxLabels(_ treeSpec: [String: Any], row: [String: Any]?) -> (row: String?, square: String?) {
+    guard let row else { return (nil, nil) }
+    let scope: [String: Any] = ["node": row, rowAsKey: "node"]
+    let doNode = treeSpec["do"] as? [String: Any] ?? [:]
+    let select = specNodeWithId(doNode, "lp_select") ?? [:]
+    return (yamlAxLabel(doNode, scope), yamlAxLabel(select, scope))
+}
+
 /// One foreach row's bindings in the Mac's own expansion: `varName` bound to
 /// `item` plus `_index`, and the row's own variable recorded (`rowAsKey`),
 /// as the engine's `row_scopes` records it. Twin of the web's
