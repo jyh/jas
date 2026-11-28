@@ -227,6 +227,10 @@ content:
       do:
         type: container
         layout: row
+        # The row's accessible name is the artboard's name, which is never
+        # empty (a rename to blank reverts). The engine's plan resolves it per
+        # row, and a screen reader announces the row by it (STATUS-jas row 309c).
+        summary: "{{ab.name}}"
         style: { height: 24, padding: "0 4", gap: 4, alignment: center }
         bind:
           background: "if mem(ab.id, active_document.artboards_panel_selection_ids) then theme.colors.selection else 'transparent'"

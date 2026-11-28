@@ -22,7 +22,9 @@
         "x": 0,
         "y": 0
       },
-      "static": {},
+      "static": {
+        "summary": "Board 1"
+      },
       "type": "container",
       "values": {
         "bind.background": "transparent"
@@ -50,7 +52,9 @@
         "x": 0,
         "y": 24
       },
-      "static": {},
+      "static": {
+        "summary": "Board 2"
+      },
       "type": "container",
       "values": {
         "bind.background": "transparent"

@@ -10282,7 +10282,7 @@
         "element_tree": {
           "type": "list",
           "item_type": "object",
-          "description": "The document's rows for the Layers panel's tree_view (lp_tree's source): topmost first (reverse z), depth first, one row per element with {path, depth, id, name ('' when unnamed), type (the test-JSON type), type_label, visibility, locked, is_container, element_selected (at or under a selected path)}. Collapse, panel selection, renaming, filters and isolation are the widget's own binds, not row fields. Shared fixture: test_fixtures/layers/element_tree.json.\n"
+          "description": "The document's rows for the Layers panel's tree_view (lp_tree's source): topmost first (reverse z), depth first, one row per element with {path, depth, id, name ('' when unnamed), type (the test-JSON type), type_label, name_or_type (the name, or the type_label when unnamed), visibility, locked, is_container, element_selected (at or under a selected path)}. Collapse, panel selection, renaming, filters and isolation are the widget's own binds, not row fields. Shared fixture: test_fixtures/layers/element_tree.json.\n"
         },
         "element_selection": {
           "type": "list",
@@ -10418,6 +10418,10 @@
         "type_label": {
           "type": "string",
           "description": "Human-readable type label for display"
+        },
+        "name_or_type": {
+          "type": "string",
+          "description": "The element's name, or its type_label when it has none (no angle brackets): the name a row's accessible label is read from"
         },
         "is_container": {
           "type": "bool",
@@ -12516,6 +12520,7 @@
             "do": {
               "type": "container",
               "layout": "row",
+              "summary": "{{ab.name}}",
               "style": {
                 "height": 24,
                 "padding": "0 4",
@@ -18076,6 +18081,7 @@
             "do": {
               "type": "container",
               "layout": "row",
+              "summary": "{{node.name_or_type}}",
               "style": {
                 "height": 24,
                 "padding": "0 4",
@@ -18314,6 +18320,7 @@
                 {
                   "id": "lp_select",
                   "type": "container",
+                  "summary": "Select {{node.name_or_type}}",
                   "style": {
                     "width": 12,
                     "height": 12

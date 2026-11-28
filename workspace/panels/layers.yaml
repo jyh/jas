@@ -650,6 +650,12 @@ content:
       do:
         type: container
         layout: row
+        # The row's accessible name: the element's name, or its type label when
+        # it has none (node.name_or_type carries no angle brackets; the visible
+        # lp_name text is the one that marks an unnamed element as <Path>). A
+        # screen reader announces a row by this, and the engine's plan resolves
+        # it per row, so every row has one (STATUS-jas row 309c).
+        summary: "{{node.name_or_type}}"
         style: { height: 24, padding: "0 4", gap: 2, alignment: center }
         bind:
           background: "if node.panel_selected then theme.colors.selection else 'transparent'"
@@ -803,6 +809,9 @@ content:
           # Select square (element selection indicator)
           - id: lp_select
             type: container
+            # Its accessible name says what a click does to which element:
+            # "Select Layer 1", or "Select Rectangle" for an unnamed one.
+            summary: "Select {{node.name_or_type}}"
             style:
               width: 12
               height: 12
