@@ -9206,34 +9206,13 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                                 if allowed {
                                     if let Some(tab) = st.tab_mut() {
                                         tab.model.begin_txn();
-                                        let mut elements: Vec<(Vec<usize>, crate::geometry::element::Element)> = Vec::new();
-                                        let doc = tab.model.document();
-                                        for src in &sources {
-                                            if let Some(elem) = doc.get_element(src) {
-                                                elements.push((src.clone(), elem.clone()));
-                                            }
-                                        }
-                                        // Delete in reverse order to preserve indices
-                                        let mut sorted_sources = sources.clone();
-                                        sorted_sources.sort();
-                                        sorted_sources.reverse();
-                                        let mut doc = tab.model.document().clone();
-                                        for src in &sorted_sources {
-                                            doc = doc.delete_element(src);
-                                        }
                                         // Build insert path: effective_parent + insert_index.
+                                        // The edits, and the canvas selection carried
+                                        // through them (row 307), are layers_drop's.
                                         let mut insert_path = effective_parent.clone();
                                         insert_path.push(insert_index);
-                                        let mut new_paths = Vec::new();
-                                        for (_, elem) in elements {
-                                            doc = doc.insert_element_at(&insert_path, elem);
-                                            new_paths.push(insert_path.clone());
-                                            let last = insert_path.len() - 1;
-                                            insert_path[last] += 1;
-                                        }
-                                        doc.selection = new_paths.iter()
-                                            .map(|p| crate::document::document::ElementSelection::all(p.clone()))
-                                            .collect();
+                                        let (doc, new_paths) = crate::document::layers_drop::dropped(
+                                            tab.model.document(), &sources, &insert_path);
                                         tab.model.set_document(doc);
                                         tab.model.commit_txn();
                                         st.layers_panel_selection = new_paths;

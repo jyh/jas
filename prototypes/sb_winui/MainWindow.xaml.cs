@@ -941,10 +941,11 @@ public sealed partial class MainWindow : Window
             {
                 var ids = g.Panels.ToList();
                 // A transparent background makes the strip's empty part hittable, so a
-                // drag that starts there tears the whole group out (FP-5).
-                var tabs = new StackPanel
+                // drag that starts there tears the whole group out (FP-5). Row 194: a
+                // TabStrip, not a StackPanel, so tabs that do not fit shrink their
+                // labels (with an ellipsis) instead of the last one being clipped.
+                var tabs = new TabStrip
                 {
-                    Orientation = Orientation.Horizontal,
                     Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
                 };
                 var tabList = new List<(string, Button)>();
@@ -955,15 +956,28 @@ public sealed partial class MainWindow : Window
                 {
                     var panelId = id;
                     var panelIdx = ids.IndexOf(id);
+                    var label = labels.TryGetValue(id, out var l) ? l : id;
+                    // Row 194: the label trims with an ellipsis when its tab shrinks.
                     var tab = new Button
                     {
-                        Content = labels.TryGetValue(id, out var l) ? l : id,
+                        Content = new TextBlock
+                        {
+                            Text = label,
+                            TextTrimming = TextTrimming.CharacterEllipsis,
+                            TextWrapping = TextWrapping.NoWrap,
+                        },
                         FontSize = 11,
                         Padding = new Thickness(6, 2, 6, 2),
                         Margin = new Thickness(0, 0, 2, 0),
                         MinWidth = 0,
                         MinHeight = 0,
+                        // A shrunk tab FILLS the width TabStrip gives it, as a web
+                        // flex item does; left-aligned, a trimmed label left the
+                        // button narrower than its slot and the gaps uneven.
+                        HorizontalAlignment = HorizontalAlignment.Stretch,
                     };
+                    // The tab's accessible name stays its whole label, cut or not.
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tab, label);
                     // Row 284: the tab names its panel and its group for a driver.
                     Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(tab, DockWire.TabAutomationId(key, panelId));
                     tab.Click += (_, _) => _canvas.OpenPane(key, panelId, PaneAvailW);

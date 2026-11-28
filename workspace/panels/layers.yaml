@@ -167,6 +167,10 @@ description: >
   Elements preserve their relative order when moved. Drag-and-drop
   is disabled while a search query is active.
 
+  After a drop the moved rows are the panel-selected rows, and the
+  canvas selection keeps its elements: every selected element stays
+  selected wherever the drop moved it, a moved element included.
+
   === Search and Filter ===
 
   A search field appears at the top of the panel. Typing in the field

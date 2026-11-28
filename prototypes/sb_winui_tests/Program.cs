@@ -2931,6 +2931,30 @@ static class Program
         Eq("border: a planned spelling the shell refuses is a miss (it draws nothing), not a skip", "refused",
             Why(PanelWire.BorderMiss("1px dashed #555555", (0, 0, 0, 0), null)));
 
+        // Row 194 (WORKSPACE.md "A Group's Tab Bar"; flask STATUS 1064): when a
+        // group's tabs do not fit, each LABEL shrinks, by the web's law
+        // (`dock_panel.rs` `tab_style`: flex-shrink 1, min-width 0, a fixed
+        // padding). A tab's fixed part (padding, border, margin) never shrinks;
+        // its label shrinks in proportion to its natural width, so one overflow is
+        // shared by every label. Measured broken on Windows 11-28: Window >
+        // Gradient made dock4 Artboards 97 · Layers 70 · Symbols 86 · Gradient 9 px.
+        static string Widths(double[] w) => string.Join(",", w.Select(v => v.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)));
+        Eq("tab widths: tabs that fit keep their natural widths",
+            "97,70,86", Widths(DockWire.TabWidths(new double[] { 97, 70, 86 }, new double[] { 16, 16, 16 }, 271)));
+        Eq("tab widths: a row exactly as wide as the room is untouched",
+            "100,60", Widths(DockWire.TabWidths(new double[] { 100, 60 }, new double[] { 20, 20 }, 160)));
+        Eq("tab widths: an overflow is shared by the LABELS in proportion (labels 80,40,60,40 share 60)",
+            "78.18,49.09,63.64,49.09", Widths(DockWire.TabWidths(new double[] { 100, 60, 80, 60 }, new double[] { 20, 20, 20, 20 }, 240)));
+        var shared = DockWire.TabWidths(new double[] { 97, 70, 86, 82 }, new double[] { 16, 16, 16, 16 }, 271);
+        Eq("tab widths: a shrunk row fills the room exactly, and no tab is cut to a sliver",
+            "271|True", Widths(new[] { shared.Sum() }) + "|" + shared.All(w => w > 40));
+        Eq("tab widths: a label never goes below zero; the fixed parts stay (the bar then clips, it never scrolls)",
+            "20,20,20,20", Widths(DockWire.TabWidths(new double[] { 100, 60, 80, 60 }, new double[] { 20, 20, 20, 20 }, 50)));
+        Eq("tab widths: an unbounded or unusable room keeps natural widths / fixed parts",
+            "100,60|20,20", Widths(DockWire.TabWidths(new double[] { 100, 60 }, new double[] { 20, 20 }, double.PositiveInfinity))
+            + "|" + Widths(DockWire.TabWidths(new double[] { 100, 60 }, new double[] { 20, 20 }, double.NaN)));
+        Eq("tab widths: no tabs is no widths", "", Widths(DockWire.TabWidths(Array.Empty<double>(), Array.Empty<double>(), 100)));
+
         Console.WriteLine();
         Console.WriteLine($"--- {_passed} passed, {_failed} failed, of {_passed + _failed} case(s) ---");
         return _failed == 0 ? 0 : 1;
