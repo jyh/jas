@@ -8160,6 +8160,40 @@ fn tree_preview_svg(elem: &GeoElement) -> String {
     crate::element_preview::preview_svg(elem)
 }
 
+/// The first node under `node` (depth first) whose `id` is `want`, as written
+/// in the spec (a template id matches by its template form).
+fn node_with_id<'a>(node: &'a serde_json::Value, want: &str) -> Option<&'a serde_json::Value> {
+    match node {
+        serde_json::Value::Object(map) => {
+            if map.get("id").and_then(|v| v.as_str()) == Some(want) {
+                return Some(node);
+            }
+            map.values().find_map(|v| node_with_id(v, want))
+        }
+        serde_json::Value::Array(items) => items.iter().find_map(|v| node_with_id(v, want)),
+        _ => None,
+    }
+}
+
+/// Row 316 (309d) step 3: the accessibility attributes `[row, select square]`
+/// of one row of the native Layers tree. The tree draws its rows from the
+/// document, not from the spec's `do`, so the words are taken from the SPEC's
+/// templates (the tree_view's `do.summary` for the row, its `lp_select`
+/// node's summary for the square) and resolved against the engine's own row
+/// (`document_views::element_tree`) bound as the row's `node`, by the rule
+/// every container follows ([`container_ax`]). The words live in layers.yaml;
+/// a row the engine has no entry for is unlabelled.
+fn tree_row_ax(tree_el: &serde_json::Value, row: Option<&serde_json::Value>)
+    -> [(Option<&'static str>, Option<String>); 2]
+{
+    let Some(row) = row else { return Default::default() };
+    let scope = serde_json::json!({"node": row, crate::interpreter::foreach::ROW_AS: "node"});
+    let null = serde_json::Value::Null;
+    let do_node = tree_el.get("do").unwrap_or(&null);
+    let select = node_with_id(do_node, "lp_select").unwrap_or(&null);
+    [container_ax(do_node, &scope), container_ax(select, &scope)]
+}
+
 fn tree_elem_display_name(elem: &GeoElement) -> (String, bool) {
     // Every element's name lives in common.name. The bracket-type
     // fallback shows when the name is unset.
@@ -8554,8 +8588,10 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
     }
     let _ = &first_selected_path; // suppress unused warning on non-wasm
 
-    // Build flat row list from the live document
-    let mut rows: Vec<TreeRow> = {
+    // Build flat row list from the live document, and (row 316, 309d) each
+    // row's accessible names from the spec's templates over the engine's own
+    // row for that path (`tree_row_ax`).
+    let (mut rows, row_ax): (Vec<TreeRow>, std::collections::HashMap<Vec<usize>, [(Option<&'static str>, Option<String>); 2]>) = {
         let st = rctx.app.borrow();
         if let Some(tab) = st.tab() {
             let doc = tab.model.document();
@@ -8563,9 +8599,16 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
             let renaming_path = st.layers_renaming.clone();
             let collapsed_paths = &st.layers_collapsed;
             let panel_selection = &st.layers_panel_selection;
-            tree_flatten_layers(&doc.layers, &selected_paths, collapsed_paths, panel_selection, &renaming_path)
+            let engine_rows = crate::interpreter::document_views::element_tree(&doc);
+            let row_ax = engine_rows.as_array().into_iter().flatten()
+                .filter_map(|r| {
+                    let path: Vec<usize> = serde_json::from_value(r.get("path")?.clone()).ok()?;
+                    Some((path, tree_row_ax(el, Some(r))))
+                })
+                .collect();
+            (tree_flatten_layers(&doc.layers, &selected_paths, collapsed_paths, panel_selection, &renaming_path), row_ax)
         } else {
-            Vec::new()
+            (Vec::new(), Default::default())
         }
     };
 
@@ -9286,6 +9329,10 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                     };
 
                     let row_dom_id = format!("lp_row_{}", row.path.iter().map(|i| i.to_string()).collect::<Vec<_>>().join("_"));
+                    // Row 316 (309d): the row's and its select square's
+                    // accessible names, from the spec (`tree_row_ax`).
+                    let [(row_role, row_name), (sq_role, sq_name)] =
+                        row_ax.get(&row.path).cloned().unwrap_or_default();
                     // Row-level double-click: enter isolation mode for
                     // container rows (Layer / Group). Per LYR-182. The
                     // name span has its own dblclick handler that stops
@@ -9314,6 +9361,8 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                         div {
                             id: "{row_dom_id}",
                             style: "display:flex;align-items:center;height:24px;padding:0 4px;gap:2px;font-size:11px;color:var(--jas-text,#ccc);cursor:default;user-select:none;{row_bg}{drop_indicator}",
+                            role: row_role,
+                            "aria-label": row_name,
                             onclick: on_row_click,
                             oncontextmenu: on_row_contextmenu,
                             onmousedown: on_mousedown,
@@ -9479,6 +9528,8 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                             // Select square
                             div {
                                 style: "{sq_style};cursor:pointer",
+                                role: sq_role,
+                                "aria-label": sq_name,
                                 onclick: on_select_click,
                             }
                         }
@@ -10184,6 +10235,29 @@ mod tests {
         assert_eq!(container_ax(&outer, &brush), (None, None), "an outer loop's variable: no label, no role");
         let plain = serde_json::json!({"type": "container", "layout": "row"});
         assert_eq!(container_ax(&plain, &ab), (None, None), "no summary: the DOM is unchanged");
+    }
+
+    /// Row 316 (309d) step 3: the web's NATIVE Layers tree names each row and
+    /// its select square from the SPEC's templates (`lp_tree`'s `do.summary`
+    /// and `lp_select.summary`, read here from the shipped bundle), resolved
+    /// against the engine's own row (`element_tree`'s shape) bound as `node`.
+    /// The words live in layers.yaml: a tree whose spec carries no summary
+    /// labels nothing, and a row the engine has no entry for is unlabelled.
+    #[test]
+    fn a_native_layers_row_and_its_square_are_named_by_the_specs_templates() {
+        let ws = super::super::workspace::Workspace::load().expect("bundle loads");
+        let tree = node_with_id(ws.panels(), "lp_tree").expect("lp_tree is in the bundle");
+        let unnamed = serde_json::json!({"name": "", "type_label": "Rectangle", "name_or_type": "Rectangle"});
+        let [row, sq] = tree_row_ax(tree, Some(&unnamed));
+        assert_eq!(row, (Some("group"), Some("Rectangle".to_string())), "an unnamed element's row reads its type");
+        assert_eq!(sq, (Some("group"), Some("Select Rectangle".to_string())), "its square says what a click does");
+        let named = serde_json::json!({"name": "Layer 1", "type_label": "Layer", "name_or_type": "Layer 1"});
+        let [row, sq] = tree_row_ax(tree, Some(&named));
+        assert_eq!((row.1.as_deref(), sq.1.as_deref()), (Some("Layer 1"), Some("Select Layer 1")), "a named row");
+        assert_eq!(tree_row_ax(tree, None), [(None, None), (None, None)], "no engine row, no label");
+        let bare = serde_json::json!({"type": "tree_view",
+            "do": {"type": "container", "children": [{"id": "lp_select", "type": "container"}]}});
+        assert_eq!(tree_row_ax(&bare, Some(&named)), [(None, None), (None, None)], "no summary in the spec, no label");
     }
 
     /// Row 189: a `spacer` that declares `style.width` is exactly that wide and
@@ -15355,18 +15429,10 @@ mod tests {
     }
 
     /// Walk the bundle for the first node with `id == want` (ids may carry
-    /// `{{...}}` templating, so match on the literal template form).
+    /// `{{...}}` templating, so match on the literal template form): the
+    /// production walk, `node_with_id`.
     fn find_by_id<'a>(node: &'a serde_json::Value, want: &str) -> Option<&'a serde_json::Value> {
-        match node {
-            serde_json::Value::Object(map) => {
-                if map.get("id").and_then(|v| v.as_str()) == Some(want) {
-                    return Some(node);
-                }
-                map.values().find_map(|v| find_by_id(v, want))
-            }
-            serde_json::Value::Array(items) => items.iter().find_map(|v| find_by_id(v, want)),
-            _ => None,
-        }
+        node_with_id(node, want)
     }
 
     // BRUSHES-SPECIFIC PIN. The brush tile must be a container that
