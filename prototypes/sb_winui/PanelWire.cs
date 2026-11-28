@@ -969,7 +969,13 @@ internal static class PanelWire
     /// beneath its children, so a child's own control wins the press.
     /// </summary>
     internal sealed record HitBox(string Path, string Id, double X, double Y, double W, double H, IReadOnlyList<string> Events,
-                                  string? Background = null, string? Border = null, bool? Selected = null);
+                                  string? Background = null, string? Border = null, bool? Selected = null, string? Summary = null);
+
+    /// <summary>RED STUB (row 309b): today's surface Name, its plan path.</summary>
+    internal static string SurfaceName(HitBox hit) => "surface " + hit.Path;
+
+    /// <summary>RED STUB (row 309b): today a surface carries no HelpText.</summary>
+    internal static string SurfaceHelpText(string path) => "";
 
     /// <summary>
     /// jas §927 item 1: a plan entry's `selected`, the engine's resolution of

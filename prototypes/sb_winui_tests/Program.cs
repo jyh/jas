@@ -386,7 +386,7 @@ static class Program
         const string HitPlan = """
             {"height": 60,
              "chrome": [
-               {"path": [3, 0], "rect": {"x": 0, "y": 0, "w": 200, "h": 24}, "type": "container", "id": "", "values": {"bind.background": "#cde3f7"}, "events": ["click", "double_click"]},
+               {"path": [3, 0], "rect": {"x": 0, "y": 0, "w": 200, "h": 24}, "type": "container", "id": "", "values": {"bind.background": "#cde3f7"}, "static": {"summary": "Window B1"}, "events": ["click", "double_click"]},
                {"path": [3, 1], "rect": {"x": 0, "y": 24, "w": 200, "h": 24}, "type": "container", "id": "", "values": {}, "events": []}],
              "leaves": [
                {"path": [3, 0, 2], "rect": {"x": 40, "y": 0, "w": 60, "h": 24}, "type": "text", "id": "lp_name", "values": {}, "events": ["double_click"]}],
@@ -420,6 +420,16 @@ static class Program
             hits is not null && hits.All(h => h.Id != "lp_name"), "");
         Check("§612: an unparseable plan reads null, never 'no surfaces'",
             PanelWire.HitBoxes("{not json") is null, "");
+        // Row 309b (jas STATUS-flask 1077; flask 1075's census): a surface's
+        // accessible Name is its plan summary (row 309a resolves `{{brush.name}}`
+        // in the row's scope), or EMPTY with none, never its plan path; the path
+        // moves to HelpText, where the harness's row collector reads it.
+        Eq("309b: a surface carries its plan's resolved summary; one with none reads null", "Window B1|(null)",
+            hits is { Count: 2 } ? (hits[0].Summary ?? "(null)") + "|" + (hits[1].Summary ?? "(null)") : "(none)");
+        Eq("309b: a surface's Name is its summary, or empty with none (never its path)", "Window B1|",
+            hits is { Count: 2 } ? PanelWire.SurfaceName(hits[0]) + "|" + PanelWire.SurfaceName(hits[1]) : "(none)");
+        Eq("309b: the plan path is the surface's HelpText, as the collector reads it", "surface [3,0]",
+            PanelWire.SurfaceHelpText("[3,0]"));
         // A text that answers `double_click` (the Layers name starts a rename).
         Check("§612: a text answering double_click routes it",
             PanelWire.RoutesEvent(new[] { "double_click" }, "lp_name", null, "double_click"), "");
