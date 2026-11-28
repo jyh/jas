@@ -98,6 +98,21 @@ fn dom_id(el: &serde_json::Value, ctx: &serde_json::Value) -> (String, Option<St
     }
 }
 
+/// Row 316 (309d) step 2: the accessibility attributes a container carries,
+/// `(role, aria-label)`. A container whose summary gives a label
+/// ([`ax_label`](crate::interpreter::foreach::ax_label): a literal, or a
+/// template resolved by the row rule) is a NAMED GROUP, the twin of the
+/// Windows hit surface's Group peer and its Name (row 309b). The role travels
+/// with the label because ARIA prohibits a name on a generic `div`, and Chrome
+/// drops one. A container with no label carries neither, so its DOM is
+/// unchanged.
+fn container_ax(el: &serde_json::Value, ctx: &serde_json::Value) -> (Option<&'static str>, Option<String>) {
+    match crate::interpreter::foreach::ax_label(el, ctx) {
+        Some(label) => (Some("group"), Some(label)),
+        None => (None, None),
+    }
+}
+
 /// Every element renders through here. A TEMPLATED id is settled once, before
 /// any renderer reads it (row 302 slice 2): the renderer receives the element
 /// with the id the engine's plan would carry, and a withheld id is named on a
@@ -4069,6 +4084,9 @@ fn render_container(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
     };
     let css_class = format!("{row_class} {col_class}").trim().to_string();
     let children = render_children(el, ctx, rctx);
+    // Row 316 (309d): a container with a summary is a named group, on both
+    // branches (`None` renders no attribute).
+    let (ax_role, ax_name) = container_ax(el, ctx);
 
     if interactive {
         rsx! {
@@ -4076,7 +4094,9 @@ fn render_container(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                 id: "{id}",
                 class: "{css_class}",
                 style: "{style}",
-                onclick: move |evt| { if let Some(ref h) = on_click { h.call(evt); } },
+                role: ax_role,
+                "aria-label": ax_name,
+                onclick:move |evt| { if let Some(ref h) = on_click { h.call(evt); } },
                 ondoubleclick: move |evt| { if let Some(ref h) = on_dblclick { h.call(evt); } },
                 onmousedown: move |evt| { if let Some(ref h) = on_mousedown { h.call(evt); } },
                 onmouseup: move |evt| { if let Some(ref h) = on_mouseup { h.call(evt); } },
@@ -4091,6 +4111,8 @@ fn render_container(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                 id: "{id}",
                 class: "{css_class}",
                 style: "{style}",
+                role: ax_role,
+                "aria-label": ax_name,
                 for child in children {
                     {child}
                 }
@@ -10137,6 +10159,31 @@ mod tests {
         assert_eq!(row["brush"], serde_json::json!({"slug": "s", "_index": 2}));
         assert_eq!(row["keep"], 1, "the outer scope is kept");
         assert_eq!(row_id("t_{{brush.slug}}_{{brush._index}}", &row).as_deref(), Some("t_s_2"));
+    }
+
+    /// Row 316 (309d) step 2: a container with a summary is a NAMED GROUP on
+    /// the web (`role="group"` + `aria-label`), the twin of the Windows hit
+    /// surface's Group peer and its Name (row 309b). The label is
+    /// `foreach::ax_label`'s; the role travels with it because ARIA prohibits
+    /// a name on a generic `div`. A container with no label carries neither,
+    /// so its DOM is unchanged. The rows are the brush tile and the Artboards
+    /// row as a web foreach expands them.
+    #[test]
+    fn a_container_with_a_summary_is_a_named_group() {
+        use crate::interpreter::foreach::ROW_AS;
+        let tile = serde_json::json!({"type": "container", "summary": "{{brush.name}}"});
+        let brush = serde_json::json!({"brush": {"name": "3 pt. Round"}, "lib": {"id": "basic"}, ROW_AS: "brush"});
+        assert_eq!(container_ax(&tile, &brush), (Some("group"), Some("3 pt. Round".to_string())),
+                   "the brush tile, resolved by the row rule");
+        let row = serde_json::json!({"type": "container", "layout": "row", "summary": "{{ab.name}}"});
+        let ab = serde_json::json!({"ab": {"name": "Artboard 1"}, ROW_AS: "ab"});
+        assert_eq!(container_ax(&row, &ab), (Some("group"), Some("Artboard 1".to_string())), "the Artboards row");
+        let lit = serde_json::json!({"type": "container", "summary": "Brush libraries"});
+        assert_eq!(container_ax(&lit, &ab), (Some("group"), Some("Brush libraries".to_string())), "a literal");
+        let outer = serde_json::json!({"type": "container", "summary": "{{lib.id}}"});
+        assert_eq!(container_ax(&outer, &brush), (None, None), "an outer loop's variable: no label, no role");
+        let plain = serde_json::json!({"type": "container", "layout": "row"});
+        assert_eq!(container_ax(&plain, &ab), (None, None), "no summary: the DOM is unchanged");
     }
 
     /// Row 189: a `spacer` that declares `style.width` is exactly that wide and
