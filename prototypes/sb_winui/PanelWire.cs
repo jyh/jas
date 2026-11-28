@@ -2328,6 +2328,38 @@ internal sealed class LongPressGate
 internal static class LayoutWire
 {
     /// <summary>
+    /// Row 312's splitter: the verb that asks the engine for a dock width, by the
+    /// pane's KIND with no height (jas STATUS-flask 1080). The engine clamps it
+    /// (150-500) and answers the width in `pane_widths.dock`, which the shell draws.
+    /// </summary>
+    internal static string ResizeDock(double width) =>
+        Op(new() { ["op"] = "resize_pane", ["kind"] = "dock", ["width"] = width });
+
+    /// <summary>
+    /// Row 312: the dock pane's width as the engine clamped it, a layout's
+    /// `"pane_widths": {"dock": w}` (jas STATUS-flask 1076). Null when the key is
+    /// missing (no pane layout, or an older engine), the member is not a number,
+    /// or the bytes are unreadable: never a guessed width.
+    /// </summary>
+    internal static double? DockPaneWidth(string layout)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(layout);
+            var root = doc.RootElement;
+            return root.ValueKind == System.Text.Json.JsonValueKind.Object
+                && root.TryGetProperty("pane_widths", out var pw) && pw.ValueKind == System.Text.Json.JsonValueKind.Object
+                && pw.TryGetProperty("dock", out var d) && d.ValueKind == System.Text.Json.JsonValueKind.Number
+                ? d.GetDouble()
+                : null;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
     /// jas §642 (#738): the pane state a layout carries, `"panes": {"toolbar",
     /// "canvas", "dock"}` (bools) and `"canvas_maximized"` (bool). Null when a
     /// key is missing (an older engine), a member is not a bool, or the bytes
@@ -3701,6 +3733,39 @@ internal static class DockWire
         }
         return widths;
     }
+
+    /// <summary>
+    /// The width a pane's published snapshot names, so its view draws the plan at
+    /// the width it was planned at: an edge group's (Q-flask-2) and, since row
+    /// 312 made the right dock resizable, a right-dock group's (`dock{i}`). Zero
+    /// (the view keeps its own width) for any other pane. Measured on Windows: a
+    /// right-dock group widened to 500 drew its 491 plan in a 228-wide host.
+    /// </summary>
+    internal static long SnapshotWidth(string key, long availW) =>
+        key.StartsWith("edge", StringComparison.Ordinal) || key.StartsWith("dock", StringComparison.Ordinal) ? availW : 0;
+
+    /// <summary>The pane padding on each side of a dock's plan (DIPs): MainWindow's PanePad.</summary>
+    internal const double PanePad = 4;
+
+    /// <summary>The dock column's left border (DIPs): PaneHost's BorderThickness.Left.</summary>
+    internal const double DockBorder = 1;
+
+    /// <summary>
+    /// Row 312's splitter: the width a right-edge dock ASKS for while its left
+    /// edge is dragged from <paramref name="startX"/> to <paramref name="x"/>
+    /// (DIPs): it widens as the pointer moves left, by the pointer's travel. The
+    /// engine clamps the ask (`resize_pane`, 150-500) and the shell draws the
+    /// engine's answer, never this number.
+    /// </summary>
+    internal static double DockWidthForDrag(double startWidth, double startX, double x) => startWidth + (startX - x);
+
+    /// <summary>
+    /// The width a dock's panels are planned at, for a drawn dock
+    /// <paramref name="dockWidth"/> DIPs wide: less the two pane pads and the
+    /// column's border. The inverse of MainWindow's `PaneHost.Width`, so today's
+    /// 237 is 228.
+    /// </summary>
+    internal static double PaneAvailFor(double dockWidth) => dockWidth - 2 * PanePad - DockBorder;
 }
 
 /// <summary>
