@@ -115,7 +115,10 @@ pub fn shell_state(layout: &WorkspaceLayout) -> Value {
     });
     // The pane layout, when the layout holds one: each pane's visibility (the
     // menus' `panes.<id>` vocabulary) and whether the canvas is maximized. Not
-    // the panes' geometry: a shell lays out its own columns.
+    // the panes' geometry: a shell lays out its own columns. The ONE exception
+    // is `pane_widths.dock` (row 312): a shell sets the dock's width with
+    // `resize_pane` and draws the width the engine clamped it to (150-500), so
+    // it reads that answer here and holds no clamp of its own.
     if let Some(pl) = &layout.pane_layout {
         let panes: serde_json::Map<String, Value> = [PaneKind::Toolbar, PaneKind::Canvas, PaneKind::Dock]
             .into_iter()
@@ -123,6 +126,9 @@ pub fn shell_state(layout: &WorkspaceLayout) -> Value {
             .collect();
         out["panes"] = Value::Object(panes);
         out["canvas_maximized"] = json!(pl.canvas_maximized);
+        if let Some(dock) = pl.pane_by_kind(PaneKind::Dock) {
+            out["pane_widths"] = json!({ "dock": dock.width });
+        }
     }
     // No `edge_rects` (jas 823): this layout's pane geometry is nominal on the
     // FFI path, so rectangles cut from it would describe a window the shell
@@ -252,6 +258,26 @@ mod tests {
     /// nominal (`ENGINE_PANE_VIEWPORT`), so rectangles cut from it described a
     /// 1200x900 window whatever the shell's was (flask 822). A shell asks
     /// `jas_layout_edge_rects` with its own cell; the law's arms moved to
+    /// Row 312 (flask STATUS 1074 (1)): the dock PANE's width is the one
+    /// piece of pane geometry a shell reads back, because the shell drives it
+    /// by `resize_pane` and must draw what the engine clamped it to (150-500),
+    /// never a number of its own.
+    #[test]
+    fn shell_state_carries_the_dock_panes_clamped_width() {
+        use crate::workspace::pane::{PaneLayout, MAX_PANE_DOCK_WIDTH, MIN_PANE_DOCK_WIDTH};
+        let mut l = WorkspaceLayout::default_layout();
+        let mut pl = PaneLayout::default_three_pane(2000.0, 800.0);
+        let dock = pl.pane_by_kind(PaneKind::Dock).unwrap().id;
+        pl.resize_pane(dock, 900.0, 600.0);
+        l.pane_layout = Some(pl.clone());
+        assert_eq!(shell_state(&l)["pane_widths"]["dock"], json!(MAX_PANE_DOCK_WIDTH));
+        pl.resize_pane(dock, 10.0, 600.0);
+        l.pane_layout = Some(pl);
+        assert_eq!(shell_state(&l)["pane_widths"]["dock"], json!(MIN_PANE_DOCK_WIDTH));
+        l.pane_layout = None;
+        assert!(shell_state(&l).get("pane_widths").is_none(), "no pane layout, no pane widths");
+    }
+
     /// `edge_dock`'s `edge_rects_reply` tests and the corpus.
     #[test]
     fn shell_state_carries_no_edge_rects() {

@@ -308,6 +308,14 @@
 
 #define MIN_PANE_DOCK_WIDTH 150.0
 
+/**
+ * Row 312: `layout.yaml` dock_pane `max_width: 500` ("resizable between
+ * 150px and 500px"). Derived from the pane's KIND, not stored in its
+ * serialized config, so a layout saved before the clamp existed is clamped
+ * too. Twin: JasSwift `maxPaneDockWidth`.
+ */
+#define MAX_PANE_DOCK_WIDTH 500.0
+
 #define MIN_PANE_DOCK_HEIGHT 100.0
 
 #define DEFAULT_TOOLBAR_WIDTH 72.0
@@ -693,7 +701,10 @@ struct JasBytes jas_layout_load(struct JasEngine *e, const uint8_t *name, uintpt
  * `{"name", "anchored":[{"id","edge","collapsed","width","groups":[{"panels":
  * ["<content id>"...],"active","collapsed"}]}], "floating":[{... "x","y","z"}],
  * "z_order":[<dock id>...]}`; a floating dock also carries `z`, its stacking
- * index (draw in ascending `z`). The empty span with `NoLayout` before a load.
+ * index (draw in ascending `z`). With a pane layout it also carries `panes`,
+ * `canvas_maximized` and `pane_widths: {"dock": <w>}`, the dock pane's width
+ * as `resize_pane` clamped it (150-500, row 312), which is the width a shell
+ * draws. The empty span with `NoLayout` before a load.
  * **BL4**: the span is Rust-owned. Copy it, then release with [`jas_free`].
  *
  * # Safety

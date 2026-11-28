@@ -20,6 +20,11 @@ pub const MIN_TOOLBAR_WIDTH: f64 = 72.0;
 pub const MIN_TOOLBAR_HEIGHT: f64 = 200.0;
 pub const MIN_CANVAS_HEIGHT: f64 = 200.0;
 pub const MIN_PANE_DOCK_WIDTH: f64 = 150.0;
+/// Row 312: `layout.yaml` dock_pane `max_width: 500` ("resizable between
+/// 150px and 500px"). Derived from the pane's KIND, not stored in its
+/// serialized config, so a layout saved before the clamp existed is clamped
+/// too. Twin: JasSwift `maxPaneDockWidth`.
+pub const MAX_PANE_DOCK_WIDTH: f64 = 500.0;
 pub const MIN_PANE_DOCK_HEIGHT: f64 = 100.0;
 pub const DEFAULT_TOOLBAR_WIDTH: f64 = 72.0;
 pub const BORDER_HIT_TOLERANCE: f64 = 6.0;
@@ -35,6 +40,18 @@ pub enum PaneKind {
     Toolbar,
     Canvas,
     Dock,
+}
+
+impl PaneKind {
+    /// The widest this kind of pane may be set by a resize, a border drag or
+    /// a viewport rescale (row 312); None is unbounded. Only the dock has
+    /// one: the toolbar's 72 is its fixed width, and the canvas has none.
+    pub fn max_width(self) -> Option<f64> {
+        match self {
+            PaneKind::Dock => Some(MAX_PANE_DOCK_WIDTH),
+            PaneKind::Toolbar | PaneKind::Canvas => None,
+        }
+    }
 }
 
 /// How a pane's width is allocated during the Tile operation.
@@ -281,11 +298,12 @@ impl PaneLayout {
     // Resize
     // -----------------------------------------------------------------------
 
-    /// Set a pane's size, clamped to its minimum.
+    /// Set a pane's size, clamped to its minimum and its kind's maximum.
     pub fn resize_pane(&mut self, id: PaneId, width: f64, height: f64) {
         if let Some(p) = self.pane_mut(id) {
             let (min_w, min_h) = (p.config.min_width, p.config.min_height);
-            p.width = width.max(min_w);
+            let w = width.max(min_w);
+            p.width = p.kind.max_width().map_or(w, |m| w.min(m));
             p.height = height.max(min_h);
         }
     }
@@ -567,10 +585,17 @@ impl PaneLayout {
             let a_w = self.pane(snap.pane).unwrap().width;
             let b_x = self.pane(other_id).unwrap().x;
             let b_w = self.pane(other_id).unwrap().width;
+            // Row 312: A widens (and B narrows) by `clamped`, so A's maximum
+            // bounds the expansion and B's bounds the shrink. Each bound is
+            // at least 0, so a pane already past its maximum can only come back.
+            let a_max = self.pane(snap.pane).unwrap().kind.max_width();
+            let b_max = self.pane(other_id).unwrap().kind.max_width();
 
-            let max_expand = if b_fixed { 0.0 } else { b_w - b_min_w };
-            let max_shrink = if a_fixed { 0.0 } else { a_w - a_min_w };
-            let clamped = delta.clamp(-max_shrink, max_expand);
+            let mut max_expand = if b_fixed { 0.0 } else { b_w - b_min_w };
+            if let Some(m) = a_max { max_expand = max_expand.min(m - a_w); }
+            let mut max_shrink = if a_fixed { 0.0 } else { a_w - a_min_w };
+            if let Some(m) = b_max { max_shrink = max_shrink.min(m - b_w); }
+            let clamped = delta.clamp(-max_shrink.max(0.0), max_expand.max(0.0));
 
             if !a_fixed
                 && let Some(a) = self.pane_mut(snap.pane) {
@@ -819,7 +844,8 @@ impl PaneLayout {
             p.x *= sx;
             p.y *= sy;
             if !p.config.fixed_width {
-                p.width = (p.width * sx).max(min_w);
+                let w = (p.width * sx).max(min_w);
+                p.width = p.kind.max_width().map_or(w, |m| w.min(m));
             }
             p.height = (p.height * sy).max(min_h);
         }
@@ -1026,6 +1052,48 @@ mod tests {
         let p = pl.pane(id).unwrap();
         assert_eq!(p.width, MIN_PANE_DOCK_WIDTH);
         assert_eq!(p.height, MIN_PANE_DOCK_HEIGHT);
+    }
+
+    // Row 312 (layout.yaml dock_pane: "resizable between 150px and 500px",
+    // max_width 500): no port enforced the 500 until this; the minimum was
+    // the only clamp. A dock is held at MAX_PANE_DOCK_WIDTH by every path
+    // that sets its width freely.
+    #[test]
+    fn resize_pane_clamps_max_dock() {
+        let mut pl = PaneLayout::default_three_pane(2000.0, 700.0);
+        let id = pl.pane_by_kind(PaneKind::Dock).unwrap().id;
+        pl.resize_pane(id, 900.0, 400.0);
+        assert_eq!(pl.pane(id).unwrap().width, MAX_PANE_DOCK_WIDTH);
+        pl.resize_pane(id, 320.0, 400.0);
+        assert_eq!(pl.pane(id).unwrap().width, 320.0, "a width inside the range is kept");
+    }
+
+    #[test]
+    fn drag_shared_border_stops_the_dock_at_its_max() {
+        // Wide enough that the canvas minimum cannot be what stops the drag.
+        let mut pl = PaneLayout::default_three_pane(2000.0, 700.0);
+        let canvas = pl.pane_by_kind(PaneKind::Canvas).unwrap();
+        let border_x = canvas.x + canvas.width;
+        let (snap_idx, _) = pl.shared_border_at(border_x, 350.0, BORDER_HIT_TOLERANCE).unwrap();
+        let canvas_w = pl.pane_by_kind(PaneKind::Canvas).unwrap().width;
+        let dock_w = pl.pane_by_kind(PaneKind::Dock).unwrap().width;
+        assert!(dock_w < MAX_PANE_DOCK_WIDTH && canvas_w - 1000.0 > MIN_CANVAS_WIDTH,
+                "the fixture leaves room for the max to be what binds");
+        pl.drag_shared_border(snap_idx, -1000.0);  // narrow the canvas, widen the dock
+        let dock = pl.pane_by_kind(PaneKind::Dock).unwrap();
+        assert_eq!(dock.width, MAX_PANE_DOCK_WIDTH);
+        let canvas_after = pl.pane_by_kind(PaneKind::Canvas).unwrap().width;
+        assert!((canvas_after + dock.width - (canvas_w + dock_w)).abs() < 0.001,
+                "the border moves both panes by the same amount");
+    }
+
+    #[test]
+    fn a_viewport_resize_does_not_scale_the_dock_past_its_max() {
+        let mut pl = PaneLayout::default_three_pane(1000.0, 700.0);
+        let id = pl.pane_by_kind(PaneKind::Dock).unwrap().id;
+        pl.resize_pane(id, 450.0, 600.0);
+        pl.on_viewport_resize(3000.0, 700.0);
+        assert_eq!(pl.pane(id).unwrap().width, MAX_PANE_DOCK_WIDTH);
     }
 
     #[test]

@@ -1168,7 +1168,10 @@ pub unsafe extern "C" fn jas_layout_load(e: *mut JasEngine, name: *const u8, len
 /// `{"name", "anchored":[{"id","edge","collapsed","width","groups":[{"panels":
 /// ["<content id>"...],"active","collapsed"}]}], "floating":[{... "x","y","z"}],
 /// "z_order":[<dock id>...]}`; a floating dock also carries `z`, its stacking
-/// index (draw in ascending `z`). The empty span with `NoLayout` before a load.
+/// index (draw in ascending `z`). With a pane layout it also carries `panes`,
+/// `canvas_maximized` and `pane_widths: {"dock": <w>}`, the dock pane's width
+/// as `resize_pane` clamped it (150-500, row 312), which is the width a shell
+/// draws. The empty span with `NoLayout` before a load.
 /// **BL4**: the span is Rust-owned. Copy it, then release with [`jas_free`].
 ///
 /// # Safety

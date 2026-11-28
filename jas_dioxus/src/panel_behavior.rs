@@ -752,7 +752,8 @@ fn names_a_row_id(node: &Value, widget: &str, in_foreach: bool) -> bool {
     })
 }
 
-fn template_matches(template: &str, s: &str) -> bool {
+/// Also the exactness test's model of a resolved `summary` (panel_plan, row 309a).
+pub(crate) fn template_matches(template: &str, s: &str) -> bool {
     let mut lits: Vec<&str> = vec![];
     let mut rest = template;
     while let Some(i) = rest.find("{{") {
