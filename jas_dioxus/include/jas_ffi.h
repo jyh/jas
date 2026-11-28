@@ -308,6 +308,14 @@
 
 #define MIN_PANE_DOCK_WIDTH 150.0
 
+/**
+ * Row 312: `layout.yaml` dock_pane `max_width: 500` ("resizable between
+ * 150px and 500px"). Derived from the pane's KIND, not stored in its
+ * serialized config, so a layout saved before the clamp existed is clamped
+ * too. Twin: JasSwift `maxPaneDockWidth`.
+ */
+#define MAX_PANE_DOCK_WIDTH 500.0
+
 #define MIN_PANE_DOCK_HEIGHT 100.0
 
 #define DEFAULT_TOOLBAR_WIDTH 72.0
