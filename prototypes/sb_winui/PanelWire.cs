@@ -2327,6 +2327,9 @@ internal sealed class LongPressGate
 /// </summary>
 internal static class LayoutWire
 {
+    /// <summary>RED STUB (row 312's splitter): today's shell sends no resize.</summary>
+    internal static string ResizeDock(double width) => "";
+
     /// <summary>
     /// Row 312: the dock pane's width as the engine clamped it, a layout's
     /// `"pane_widths": {"dock": w}` (jas STATUS-flask 1076). Null when the key is

@@ -1234,6 +1234,8 @@ static class Program
             Dw(LayoutWire.DockPaneWidth("""{"pane_widths":{"dock":"wide"}}""")) + "|" + Dw(LayoutWire.DockPaneWidth("{nope")));
         Eq("dock drag: a right-edge dock widens as the pointer moves LEFT, by the pointer's travel", "277|197",
             Dw(DockWire.DockWidthForDrag(237, 1000, 960)) + "|" + Dw(DockWire.DockWidthForDrag(237, 1000, 1040)));
+        Eq("dock resize op: the dock by KIND (jas STATUS-flask 1080), no height, the width as asked", """{"op":"resize_pane","kind":"dock","width":237}|{"op":"resize_pane","kind":"dock","width":151.5}""",
+            LayoutWire.ResizeDock(237) + "|" + LayoutWire.ResizeDock(151.5));
         Eq("dock plan width: a drawn dock less its two pads and its border; today's 237 is 228", "228|141|491",
             Dw(DockWire.PaneAvailFor(237)) + "|" + Dw(DockWire.PaneAvailFor(150)) + "|" + Dw(DockWire.PaneAvailFor(500)));
         Eq("layout: an older engine with no key is none", "(null)",
