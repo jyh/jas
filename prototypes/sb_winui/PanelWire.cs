@@ -1227,6 +1227,18 @@ internal static class PanelWire
     }
 
     /// <summary>
+    /// flask STATUS 1076: the WinUI theme resources a choice control (select,
+    /// icon_select, combo_box) overrides in its own Resources, so it draws inside
+    /// its plan cell. `ComboBoxThemeMinWidth` (64 in WinUI 1.8's generic.xaml) is
+    /// the MinWidth of the template's VISIBLE Background border; the control's own
+    /// `MinWidth = 0` does not reach it, so a cell under 64 DIP drew past its
+    /// cell (the Gradient panel's 57-DIP size dropdown lost its right border at
+    /// the panel's edge).
+    /// </summary>
+    internal static IReadOnlyList<(string Key, double Value)> ChoiceThemeOverrides { get; } =
+        new[] { ("ComboBoxThemeMinWidth", 0.0) };
+
+    /// <summary>
     /// jas §612: the plan's layout containers (`chrome` and `containers`, in plan
     /// order) whose `events` is non-empty, with any under a `hidden` path
     /// skipped. Leaves are their own controls and never surfaces. Null when the

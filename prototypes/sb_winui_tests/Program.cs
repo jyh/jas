@@ -1795,6 +1795,17 @@ static class Program
             "open_artboard_options|",
             PanelMenuWire.ItemAutomationId(new PanelMenuRow(8, "item", "Artboard Options...", "open_artboard_options", true, null))
             + "|" + PanelMenuWire.ItemAutomationId(new PanelMenuRow(0, "item", "x", "", true, null)));
+        // flask STATUS 1076 (jas 1073 item 3): a choice control (select,
+        // icon_select, combo_box) draws inside its plan cell. WinUI 1.8's ComboBox
+        // template gives its VISIBLE Background border MinWidth =
+        // {ThemeResource ComboBoxThemeMinWidth} (64), which the control's own
+        // MinWidth = 0 does not reach, so a cell under 64 DIP drew past its cell:
+        // Gradient's 57-DIP size dropdown lost its right border at the panel edge.
+        // The shell overrides that resource per control (lightweight styling).
+        Eq("choice overrides: the template's minimum width is zero, so a cell under 64 DIP is honoured",
+            "ComboBoxThemeMinWidth=0", string.Join(",", PanelWire.ChoiceThemeOverrides.Select(o =>
+                o.Key + "=" + o.Value.ToString(System.Globalization.CultureInfo.InvariantCulture))));
+
         // jas STATUS-flask 1045 (RULED: below): an open_menu popup opens BELOW the
         // button that asked, for parity with the Mac (#1141) and the web. Measured
         // on Windows in 1044 at WinUI's default, above it. WinUI still flips it
