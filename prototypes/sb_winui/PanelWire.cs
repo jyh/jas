@@ -2327,6 +2327,9 @@ internal sealed class LongPressGate
 /// </summary>
 internal static class LayoutWire
 {
+    /// <summary>RED STUB (row 312's splitter): today's shell reads no width from the engine.</summary>
+    internal static double? DockPaneWidth(string layout) => null;
+
     /// <summary>
     /// jas §642 (#738): the pane state a layout carries, `"panes": {"toolbar",
     /// "canvas", "dock"}` (bools) and `"canvas_maximized"` (bool). Null when a
@@ -3701,6 +3704,11 @@ internal static class DockWire
         }
         return widths;
     }
+    /// <summary>RED STUB (row 312's splitter): today's dock does not move with a drag.</summary>
+    internal static double DockWidthForDrag(double startWidth, double startX, double x) => startWidth;
+
+    /// <summary>RED STUB (row 312's splitter): today's plan width is a constant.</summary>
+    internal static double PaneAvailFor(double dockWidth) => 228;
 }
 
 /// <summary>

@@ -1220,6 +1220,22 @@ static class Program
             ActWire.Layout("{\"changed\":[],\"layout\":" + PanesLayout + "}") ?? "(null)");
         Eq("layout: a null layout (no layout effect ran) is none", "(null)",
             ActWire.Layout("""{"changed":[],"layout":null}""") ?? "(null)");
+
+        // jas row 312 (flask STATUS 1074, ruled 1076): the dock's width is the
+        // ENGINE's. The shell sends a resize and draws `pane_widths.dock`, the width
+        // the engine clamped it to (150-500), holding no clamp of its own; at launch
+        // it seeds the engine with its own 237, so every plan is still asked at 228.
+        static string Dw(double? v) => v is { } d ? d.ToString(System.Globalization.CultureInfo.InvariantCulture) : "(null)";
+        Eq("dock width: read from a layout's pane_widths", "500",
+            Dw(LayoutWire.DockPaneWidth("""{"panes":{"toolbar":true,"canvas":true,"dock":true},"canvas_maximized":false,"pane_widths":{"dock":500}}""")));
+        Eq("dock width: no pane_widths (no pane layout, or an older engine) reads null, never a guessed width",
+            "(null)", Dw(LayoutWire.DockPaneWidth(PanesLayout)));
+        Eq("dock width: a non-number, or unreadable bytes, reads null", "(null)|(null)",
+            Dw(LayoutWire.DockPaneWidth("""{"pane_widths":{"dock":"wide"}}""")) + "|" + Dw(LayoutWire.DockPaneWidth("{nope")));
+        Eq("dock drag: a right-edge dock widens as the pointer moves LEFT, by the pointer's travel", "277|197",
+            Dw(DockWire.DockWidthForDrag(237, 1000, 960)) + "|" + Dw(DockWire.DockWidthForDrag(237, 1000, 1040)));
+        Eq("dock plan width: a drawn dock less its two pads and its border; today's 237 is 228", "228|141|491",
+            Dw(DockWire.PaneAvailFor(237)) + "|" + Dw(DockWire.PaneAvailFor(150)) + "|" + Dw(DockWire.PaneAvailFor(500)));
         Eq("layout: an older engine with no key is none", "(null)",
             ActWire.Layout("""{"changed":[]}""") ?? "(null)");
 
