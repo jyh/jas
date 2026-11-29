@@ -114,6 +114,15 @@ pub const REFERENCE_POINT_ANCHORS: [&str; 9] = [
     "middle_left", "center", "middle_right",
     "bottom_left", "bottom_center", "bottom_right",
 ];
+/// Row 328: the human label each anchor's cell is named by, in the same order
+/// (`workspace/tests/reference_point_anchors.yaml`, which the tests pin). The
+/// engine's plan carries it (the Windows shell's Name) and so does the web's
+/// cell.
+pub const REFERENCE_POINT_ANCHOR_LABELS: [&str; 9] = [
+    "Top left", "Top center", "Top right",
+    "Middle left", "Center", "Middle right",
+    "Bottom left", "Bottom center", "Bottom right",
+];
 /// The boolean kinds: a declared `click`/`change` behavior IS the press.
 pub const BOOLEAN_KINDS: [&str; 2] = ["toggle", "checkbox"];
 /// Synonyms on an input kind: "a value was committed".
@@ -487,6 +496,30 @@ mod tests {
         for t in ["", "  padded  ", "12", "Layer 1"] {
             assert_eq!(parse(json!({"type": "text_input"}), t), Some(json!(t)));
         }
+    }
+
+    /// Row 328: the nine anchors and the human label each cell is named by are
+    /// `workspace/tests/reference_point_anchors.yaml`, row by row (one row per
+    /// line; an unparsed row is refused by name). The reference's and Swift's
+    /// twins read the same file.
+    #[test]
+    fn the_anchors_and_their_labels_are_the_spec_fixture() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../workspace/tests/reference_point_anchors.yaml");
+        let text = std::fs::read_to_string(path).expect("the fixture");
+        let mut rows: Vec<(String, String)> = Vec::new();
+        for line in text.lines().filter(|l| l.trim_start().starts_with("- {")) {
+            let value = line.split("value: ").nth(1).and_then(|r| r.split(',').next()).map(str::trim);
+            let label = line.split("label: \"").nth(1).and_then(|r| r.split('"').next());
+            match (value, label) {
+                (Some(v), Some(l)) if !v.is_empty() && !l.is_empty() => rows.push((v.to_string(), l.to_string())),
+                _ => panic!("unparsed fixture row: {line}"),
+            }
+        }
+        assert_eq!(rows.len(), 9, "nine anchors");
+        let values: Vec<&str> = rows.iter().map(|(v, _)| v.as_str()).collect();
+        let labels: Vec<&str> = rows.iter().map(|(_, l)| l.as_str()).collect();
+        assert_eq!(REFERENCE_POINT_ANCHORS.to_vec(), values);
+        assert_eq!(REFERENCE_POINT_ANCHOR_LABELS.to_vec(), labels);
     }
 
     /// The KIND owns its nine anchors, as the reference's

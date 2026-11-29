@@ -1,0 +1,28 @@
+# Row 328 (STATUS-flask 1116, ruling 2): the reference_point_widget KIND's nine
+# anchors, row by row, each with the human label a shell names its cell by.
+# The KIND owns this vocabulary (WIDGET_EVENTS.md, Parsing: no YAML declares a
+# widget's anchors); this file is that vocabulary as data, so every port names
+# the cells alike. Before it, each port named a cell by its raw value, and a
+# screen reader heard "top_left".
+#
+# Consumers, each red when its own table and this file disagree, in order:
+#   * jas_dioxus (widget_commit.rs): REFERENCE_POINT_ANCHORS and
+#     REFERENCE_POINT_ANCHOR_LABELS; the engine's plan labels each cell from it
+#     (the Windows shell's names) and so does the web's renderer.
+#   * JasSwift (WidgetEvent.swift): referencePointAnchors and
+#     referencePointAnchorLabels; the Mac's cells.
+#   * workspace_interpreter (widget_event.py): REFERENCE_POINT_ANCHORS and
+#     REFERENCE_POINT_ANCHOR_LABELS.
+#
+# One row per line, flow style, so every consumer reads it the same way.
+
+anchors:
+  - { value: top_left, label: "Top left" }
+  - { value: top_center, label: "Top center" }
+  - { value: top_right, label: "Top right" }
+  - { value: middle_left, label: "Middle left" }
+  - { value: center, label: "Center" }
+  - { value: middle_right, label: "Middle right" }
+  - { value: bottom_left, label: "Bottom left" }
+  - { value: bottom_center, label: "Bottom center" }
+  - { value: bottom_right, label: "Bottom right" }

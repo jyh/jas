@@ -4900,10 +4900,11 @@ fn render_reference_point_widget(el: &serde_json::Value, ctx: &serde_json::Value
 
     // The KIND's nine anchors, row by row (WIDGET_EVENTS.md, Parsing).
     let anchors = super::widget_commit::REFERENCE_POINT_ANCHORS;
-    let cells: Vec<Element> = anchors.iter().map(|name| {
+    let cells: Vec<Element> = anchors.iter().zip(super::widget_commit::REFERENCE_POINT_ANCHOR_LABELS).map(|(name, label)| {
         let active = *name == current_value;
         let key = format!("{id}-{name}");
-        let cell_name = crate::interpreter::foreach::option_ax_name(name, ax_name.as_deref());
+        // Row 328: a cell is named, and titled, by its anchor's human label.
+        let cell_name = crate::interpreter::foreach::option_ax_name(label, ax_name.as_deref());
         let value_str = name.to_string();
         let app_for_click = app.clone();
         let behaviors = change_behaviors.clone();
@@ -4912,7 +4913,7 @@ fn render_reference_point_widget(el: &serde_json::Value, ctx: &serde_json::Value
         rsx! {
             div {
                 key: "{key}",
-                title: "{name}",
+                title: "{label}",
                 role: "radio",
                 "aria-checked": "{active}",
                 "aria-label": cell_name,

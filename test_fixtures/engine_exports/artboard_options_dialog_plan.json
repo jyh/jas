@@ -297,55 +297,55 @@
         "options": [
           {
             "kind": "option",
-            "label": "top_left",
+            "label": "Top left",
             "selected": false,
             "value": "top_left"
           },
           {
             "kind": "option",
-            "label": "top_center",
+            "label": "Top center",
             "selected": false,
             "value": "top_center"
           },
           {
             "kind": "option",
-            "label": "top_right",
+            "label": "Top right",
             "selected": false,
             "value": "top_right"
           },
           {
             "kind": "option",
-            "label": "middle_left",
+            "label": "Middle left",
             "selected": false,
             "value": "middle_left"
           },
           {
             "kind": "option",
-            "label": "center",
+            "label": "Center",
             "selected": true,
             "value": "center"
           },
           {
             "kind": "option",
-            "label": "middle_right",
+            "label": "Middle right",
             "selected": false,
             "value": "middle_right"
           },
           {
             "kind": "option",
-            "label": "bottom_left",
+            "label": "Bottom left",
             "selected": false,
             "value": "bottom_left"
           },
           {
             "kind": "option",
-            "label": "bottom_center",
+            "label": "Bottom center",
             "selected": false,
             "value": "bottom_center"
           },
           {
             "kind": "option",
-            "label": "bottom_right",
+            "label": "Bottom right",
             "selected": false,
             "value": "bottom_right"
           }
@@ -573,14 +573,14 @@
           {
             "icon": "orientation_portrait",
             "kind": "option",
-            "label": "portrait",
+            "label": "Portrait",
             "selected": true,
             "value": "portrait"
           },
           {
             "icon": "orientation_landscape",
             "kind": "option",
-            "label": "landscape",
+            "label": "Landscape",
             "selected": false,
             "value": "landscape"
           }

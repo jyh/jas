@@ -91,6 +91,13 @@ REFERENCE_POINT_ANCHORS = (
     "middle_left", "center", "middle_right",
     "bottom_left", "bottom_center", "bottom_right",
 )
+# Row 328: the human label each anchor's cell is named by, in the same order
+# (workspace/tests/reference_point_anchors.yaml, which the tests pin).
+REFERENCE_POINT_ANCHOR_LABELS = (
+    "Top left", "Top center", "Top right",
+    "Middle left", "Center", "Middle right",
+    "Bottom left", "Bottom center", "Bottom right",
+)
 # A press that CHECKS and never unchecks: see `check`. Its events are the
 # press synonyms.
 CHECK_KINDS = frozenset({"radio"})

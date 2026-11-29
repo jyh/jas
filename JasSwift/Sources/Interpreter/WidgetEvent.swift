@@ -47,6 +47,18 @@ enum WidgetEvent {
         "middle_left", "center", "middle_right",
         "bottom_left", "bottom_center", "bottom_right",
     ]
+    /// Row 328: the human label each anchor's cell is named by, in the same
+    /// order (`workspace/tests/reference_point_anchors.yaml`, which the tests pin).
+    static let referencePointAnchorLabels = [
+        "Top left", "Top center", "Top right",
+        "Middle left", "Center", "Middle right",
+        "Bottom left", "Bottom center", "Bottom right",
+    ]
+    /// Row 328: an anchor's human label; an unknown value is itself.
+    static func referencePointAnchorLabel(_ anchor: String) -> String {
+        guard let i = referencePointAnchors.firstIndex(of: anchor) else { return anchor }
+        return referencePointAnchorLabels[i]
+    }
     /// The check kind: a press CHECKS it and never unchecks it. Its events
     /// are the press synonyms.
     static let checkKinds: Set<String> = ["radio"]
