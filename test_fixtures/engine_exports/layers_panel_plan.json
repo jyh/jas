@@ -455,9 +455,7 @@
         "x": 60,
         "y": 29
       },
-      "static": {
-        "summary": "Element preview"
-      },
+      "static": {},
       "type": "element_preview",
       "values": {
         "bind.element_path": "[0]"
