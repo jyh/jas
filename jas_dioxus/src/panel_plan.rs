@@ -823,7 +823,7 @@ fn repeats_of(laid_out: &Value, ctx: &Value, hidden: &[Vec<i64>]) -> Vec<Value> 
 ///
 /// A `tabs` node becomes a column container whose `children` are
 /// `[<strip>, <the ACTIVE page's content>]`. The strip is a `select` with the
-/// tabs node's `id` and `bind`, and one option per tab (`value` its id, `label`
+/// tabs node's `id`, `bind` and `summary`, and one option per tab (`value` its id, `label`
 /// its label), so a shell materialises it as it does any select and a change
 /// on it writes the tab id through `bind.value` as a select writes. The active
 /// page follows the web and Mac law: `bind.value` evaluated in `scope` when it
@@ -877,7 +877,10 @@ fn canonical_tabs_node(node: &Value, scope: &Value) -> Value {
             "label": p.get("label").cloned().unwrap_or_else(|| json!("")),
         })).collect::<Vec<_>>(),
     });
-    for k in ["id", "bind"] {
+    // Row 317b part ii: the strip takes the node's `summary` too. It is ONE
+    // select leaf here, so that summary is the only name a screen reader can
+    // give it (the web and the Mac name each page button by its label).
+    for k in ["id", "bind", "summary"] {
         if let Some(v) = node.get(k) {
             strip[k] = v.clone();
         }
@@ -888,7 +891,7 @@ fn canonical_tabs_node(node: &Value, scope: &Value) -> Value {
     // The container keeps the node's own layout keys (style, visibility) and
     // drops what moved to the strip.
     let mut container = node.as_object().cloned().unwrap_or_default();
-    for k in ["id", "bind", "tabs"] {
+    for k in ["id", "bind", "summary", "tabs"] {
         container.remove(k);
     }
     container.insert("type".to_string(), json!("container"));

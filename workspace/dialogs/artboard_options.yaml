@@ -141,6 +141,7 @@ artboard_options:
             col: 9
             children:
               - id: ao_name_input
+                summary: "Name"
                 type: text_input
                 placeholder: "Artboard Name"
                 bind:
@@ -157,6 +158,7 @@ artboard_options:
             col: 9
             children:
               - id: ao_preset
+                summary: "Preset"
                 type: select
                 options:
                   - { label: "Letter (612 × 792)",        value: letter }
@@ -195,6 +197,7 @@ artboard_options:
             col: 3
             children:
               - id: ao_width
+                summary: "Width"
                 type: number_input
                 min: 1
                 style: { width: 80 }
@@ -245,6 +248,7 @@ artboard_options:
             col: 3
             children:
               - id: ao_x
+                summary: "X"
                 type: number_input
                 style: { width: 80 }
                 bind:
@@ -261,6 +265,7 @@ artboard_options:
             col: 3
             children:
               - id: ao_height
+                summary: "Height"
                 type: number_input
                 min: 1
                 style: { width: 80 }
@@ -285,6 +290,7 @@ artboard_options:
             col: 3
             children:
               - id: ao_y
+                summary: "Y"
                 type: number_input
                 style: { width: 80 }
                 bind:
@@ -301,6 +307,7 @@ artboard_options:
             col: 3
             children:
               - id: ao_orientation
+                summary: "Orientation"
                 type: icon_button_group
                 options:
                   - { icon: orientation_portrait,  value: portrait }
@@ -325,6 +332,7 @@ artboard_options:
             col: 2
             children:
               - id: ao_fill_dropdown
+                summary: "Fill"
                 type: select
                 options:
                   - { label: "Transparent", value: transparent }
@@ -391,6 +399,7 @@ artboard_options:
             col: 6
             children:
               - id: ao_video_par
+                summary: "Video Ruler Pixel Aspect Ratio"
                 type: number_input
                 style: { width: 80 }
                 bind:

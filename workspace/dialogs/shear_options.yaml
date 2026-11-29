@@ -69,6 +69,7 @@ shear_options:
             col: 8
             children:
               - id: sho_angle
+                summary: "Shear Angle"
                 type: number_input
                 min: -89.9
                 max: 89.9
@@ -116,6 +117,7 @@ shear_options:
                 col: 7
                 children:
                   - id: sho_axis_angle
+                    summary: "Custom Axis Angle"
                     type: number_input
                     min: -180
                     max: 180
