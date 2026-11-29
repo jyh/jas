@@ -1052,8 +1052,15 @@ internal static class PanelWire
     internal static string? OptionName(string? label, string? groupSummary) =>
         label is { Length: > 0 } ? label : groupSummary is { Length: > 0 } ? groupSummary : null;
 
-    /// <summary>Row 331: whether a leaf kind is decoration, hidden from screen readers.</summary>
-    internal static bool IsDecoration(string kind) => false;
+    /// <summary>
+    /// Row 331 (jas STATUS-flask 1131): whether a leaf kind is decoration, drawn
+    /// but hidden from screen readers. A plain <c>icon</c> has no summary and
+    /// no label: the control beside it carries the name
+    /// (<c>workspace/tests/leaf_name_kinds.yaml</c>), so a reader that stopped
+    /// on it would hear an unnamed image. The web hides it with
+    /// <c>aria-hidden</c>, the Mac with <c>accessibilityHidden</c>.
+    /// </summary>
+    internal static bool IsDecoration(string kind) => kind == "icon";
 
     /// <summary>
     /// jas §927 item 1: a plan entry's `selected`, the engine's resolution of
