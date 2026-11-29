@@ -24,12 +24,14 @@ _Last reviewed: 2026-04-24_
   Calligraphic is selectable; other types fall back to plain native
   stroke at render time. since 2026-04-24. BRUSHES.md §Wiring
   status open follow-ups.
-- BRP-102 — Brush Options `library_edit` mode commits unconditionally
-  rather than prompting via the Apply-to-Strokes confirm sub-dialog.
-  The sub-dialog YAML exists at
-  `workspace/dialogs/apply_to_strokes_confirm.yaml` but isn't
-  invoked between assembly and commit. since 2026-04-24.
-  Phase 7.4-7.6 commit message.
+- ~~BRP-102 — Brush Options `library_edit` mode commits unconditionally
+  rather than prompting via the Apply-to-Strokes confirm sub-dialog.~~
+  CLOSED 2026-11-28 (row 324): `brush_options_confirm` opens
+  `apply_to_strokes_confirm` over Brush Options (`open_dialog` with
+  `nested: true`); Apply commits and closes both, Cancel returns to Brush
+  Options with the edits pending. Pinned by three dialog-action corpus cases
+  (`brush_options_library_edit_*`) and the reference's
+  `test_apply_to_strokes_confirm.py`. Was open since 2026-04-24.
 - BRP-103 — Flask JS `brush.options_confirm` is a log+close stub.
   Flask uses HTML modals, which differ from the native apps' YAML
   dialog flow. since 2026-04-24. Phase 7.6.
@@ -686,13 +688,13 @@ If any P0 here fails, stop and flag.
               the new angle on the next paint.
       — last: —
 
-- [ ] **BRP-202** [known-broken: BRP-102] library_edit OK should prompt
+- [ ] **BRP-202** [wired 2026-11-28, row 324] library_edit OK prompts the
       Apply-to-Strokes confirm.
       Setup: Dialog open in library_edit; change a param.
       Do: Click OK.
-      Expect: (Target) Apply-to-Strokes confirm sub-dialog opens
-              with brush_name pre-filled. (Current) Patch commits
-              unconditionally; sub-dialog not invoked. See
+      Expect: Apply-to-Strokes confirm sub-dialog opens over Brush
+              Options with brush_name pre-filled; the library is not
+              changed yet. See
               `workspace/dialogs/apply_to_strokes_confirm.yaml`.
       — last: —
 
@@ -746,8 +748,9 @@ If any P0 here fails, stop and flag.
 
 ## Session K — Apply-to-Strokes confirm sub-dialog (~5 min)
 
-Per BRP-102, the sub-dialog YAML exists but is not wired. These
-tests cover the YAML loadability and the eventual flow.
+BRP-102 is closed (row 324, 2026-11-28): library_edit's OK opens the
+sub-dialog over Brush Options (`open_dialog` with `nested: true`). These
+tests cover the YAML loadability and the flow.
 
 - [ ] **BRP-230** [wired] `apply_to_strokes_confirm` dialog YAML loads with
       modal flag + 3 params.
@@ -756,24 +759,23 @@ tests cover the YAML loadability and the eventual flow.
               `brush_slug`.
       — last: —
 
-- [ ] **BRP-231** [known-broken: BRP-102] Triggering the dialog from
-      library_edit OK is not yet wired.
+- [ ] **BRP-231** [wired 2026-11-28, row 324] library_edit OK triggers
+      the dialog.
       Setup: Brush Options open in library_edit.
       Do: Change a param; OK.
-      Expect: (Target) Apply-to-Strokes confirm dialog opens with
-              "Apply" / "Cancel" buttons. (Current) Patch commits
-              directly; sub-dialog never appears.
+      Expect: Apply-to-Strokes confirm dialog opens with "Apply" /
+              "Cancel" buttons, over Brush Options.
       — last: —
 
 - [ ] **BRP-232** [wired] Apply commits + closes both dialogs.
-      Setup: (Once BRP-231 wired.) Sub-dialog open.
+      Setup: Sub-dialog open (BRP-231).
       Do: Click Apply.
       Expect: brush.update fires; canvas elements re-render with the
               new params; both dialogs close.
       — last: —
 
 - [ ] **BRP-233** [wired] Cancel keeps parent dialog open.
-      Setup: (Once BRP-231 wired.) Sub-dialog open.
+      Setup: Sub-dialog open (BRP-231).
       Do: Click Cancel.
       Expect: Sub-dialog closes; library mutation discarded; parent
               Brush Options dialog stays open with the user's edits
