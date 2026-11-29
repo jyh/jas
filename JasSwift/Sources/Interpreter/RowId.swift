@@ -93,6 +93,12 @@ let leafNameKinds: [String: Bool] = [
     "separator": false, "spacer": false,
 ]
 
+/// Row 332: twin of Rust `foreach::DECORATION_KINDS`: the leaf kinds drawn only
+/// for the eye, the shared fixture's `decoration` column, pinned to it by
+/// `theLeafNameTableEqualsTheSpecFixture`. `YamlElementView.bodyContent` hides
+/// every one from VoiceOver: the control beside it carries the name.
+let decorationKinds: Set<String> = ["icon", "separator", "spacer"]
+
 /// Row 318: the kinds whose visible `label`, when they have one, is their name.
 let labelledLeafKinds: Set<String> = ["toggle", "checkbox", "radio"]
 

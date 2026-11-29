@@ -128,6 +128,13 @@ pub const LEAF_NAME_KINDS: &[(&str, bool)] = &[
     ("separator", false), ("spacer", false),
 ];
 
+/// Row 332: the leaf kinds drawn only for the eye, the shared fixture's
+/// `decoration` column (`workspace/tests/leaf_name_kinds.yaml`), pinned to it
+/// by `the_leaf_name_table_equals_the_spec_fixture` (Swift `decorationKinds`,
+/// Windows `PanelWire.DecorationKinds`). A decoration kind takes no summary and
+/// is hidden from a screen reader: the control beside it carries the name.
+pub const DECORATION_KINDS: &[&str] = &["icon", "separator", "spacer"];
+
 /// Row 318: the kinds whose visible `label`, when they have one, is their
 /// name, so a summary names only a label-less one (Windows `LabelledKinds`).
 pub const LABELLED_KINDS: &[&str] = &["toggle", "checkbox", "radio"];
@@ -211,7 +218,8 @@ mod tests {
     /// Row 318: the leaf-name table equals the spec fixture
     /// (`workspace/tests/leaf_name_kinds.yaml`, row 321), kind for kind and
     /// `takes_summary` for `takes_summary`, as the Windows table is pinned by
-    /// the C# arm. The fixture is one row per line (its header says so), so a
+    /// the C# arm; and (row 332) `DECORATION_KINDS` equals its `decoration`
+    /// column. The fixture is one row per line (its header says so), so a
     /// row line that does not parse is refused by name, and the floor keeps an
     /// unread file from agreeing with an empty table.
     #[test]
@@ -219,13 +227,29 @@ mod tests {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../workspace/tests/leaf_name_kinds.yaml");
         let text = std::fs::read_to_string(path).expect("the fixture");
         let mut fixture: Vec<(String, bool)> = Vec::new();
+        let mut decoration: Vec<String> = Vec::new();
         let mut unparsed: Vec<String> = Vec::new();
         for line in text.lines().filter(|l| l.trim_start().starts_with("- {")) {
             let field = |key: &str| line.split(&format!("{key}: ")).nth(1)
                 .map(|rest| rest.split([',', ' ', '}']).next().unwrap_or("").to_string());
-            match (field("kind"), field("takes_summary").as_deref()) {
-                (Some(k), Some("true")) if !k.is_empty() => fixture.push((k, true)),
-                (Some(k), Some("false")) if !k.is_empty() => fixture.push((k, false)),
+            let takes = match field("takes_summary").as_deref() {
+                Some("true") => Some(true),
+                Some("false") => Some(false),
+                _ => None,
+            };
+            // Row 332: `decoration` is on every row, never a default by omission.
+            let deco = match field("decoration").as_deref() {
+                Some("true") => Some(true),
+                Some("false") => Some(false),
+                _ => None,
+            };
+            match (field("kind"), takes, deco) {
+                (Some(k), Some(t), Some(d)) if !k.is_empty() => {
+                    if d {
+                        decoration.push(k.clone());
+                    }
+                    fixture.push((k, t));
+                }
                 _ => unparsed.push(line.trim().to_string()),
             }
         }
@@ -235,6 +259,11 @@ mod tests {
         fixture.sort();
         table.sort();
         assert_eq!(table, fixture, "LEAF_NAME_KINDS against leaf_name_kinds.yaml");
+        assert!(!decoration.is_empty(), "the fixture marks no decoration kind");
+        let mut deco_table: Vec<String> = DECORATION_KINDS.iter().map(|k| k.to_string()).collect();
+        decoration.sort();
+        deco_table.sort();
+        assert_eq!(deco_table, decoration, "DECORATION_KINDS against leaf_name_kinds.yaml's `decoration` column");
     }
 
     /// Row 318: a leaf is named by its summary when its kind takes one

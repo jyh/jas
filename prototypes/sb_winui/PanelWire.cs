@@ -1053,14 +1053,25 @@ internal static class PanelWire
         label is { Length: > 0 } ? label : groupSummary is { Length: > 0 } ? groupSummary : null;
 
     /// <summary>
+    /// Row 332: the leaf kinds drawn only for the eye, the shared fixture's
+    /// <c>decoration</c> column (<c>workspace/tests/leaf_name_kinds.yaml</c>),
+    /// pinned to it by the C# arm 332, as Rust <c>foreach::DECORATION_KINDS</c>
+    /// and Swift <c>decorationKinds</c> are by their own tests.
+    /// </summary>
+    internal static readonly IReadOnlySet<string> DecorationKinds =
+        new HashSet<string>(StringComparer.Ordinal) { "icon", "separator", "spacer" };
+
+    /// <summary>
     /// Row 331 (jas STATUS-flask 1131): whether a leaf kind is decoration, drawn
     /// but hidden from screen readers. A plain <c>icon</c> has no summary and
     /// no label: the control beside it carries the name
     /// (<c>workspace/tests/leaf_name_kinds.yaml</c>), so a reader that stopped
     /// on it would hear an unnamed image. The web hides it with
-    /// <c>aria-hidden</c>, the Mac with <c>accessibilityHidden</c>.
+    /// <c>aria-hidden</c>, the Mac with <c>accessibilityHidden</c>. Row 332: it
+    /// reads <see cref="DecorationKinds"/>, so a separator and a spacer answer
+    /// true too; hiding them in the shell is the Windows half of row 332.
     /// </summary>
-    internal static bool IsDecoration(string kind) => kind == "icon";
+    internal static bool IsDecoration(string kind) => DecorationKinds.Contains(kind);
 
     /// <summary>
     /// jas §927 item 1: a plan entry's `selected`, the engine's resolution of

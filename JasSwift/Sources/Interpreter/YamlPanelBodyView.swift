@@ -362,92 +362,110 @@ struct YamlElementView: View {
             )
         } else {
             let etype = element["type"] as? String ?? "placeholder"
-            switch etype {
-            case "container", "row", "col":
-                renderContainer()
-            case "grid":
-                renderGrid()
-            case "text":
-                renderText()
-            case "button":
-                renderButton().background(menuAnchorBackground)
-            case "icon_button":
-                renderIconButton().background(menuAnchorBackground)
-            case "slider":
-                renderSlider()
-            case "number_input":
-                renderNumberInput()
-            case "text_input":
-                renderTextInput()
-            case "length_input":
-                renderLengthInput()
-            case "select":
-                renderSelect()
-            case "icon_select":
-                renderIconSelect()
-            case "toggle", "checkbox":
-                renderToggle()
-            case "combo_box":
-                renderComboBox()
-            case "color_swatch":
-                renderColorSwatch()
-            case "color_bar":
-                renderColorBar()
-            case "radio_group":
-                renderRadioGroup()
-            case "radio":
-                renderRadio()
-            case "color_gradient":
-                renderColorGradient()
-            case "color_hue_bar":
-                renderColorHueBar()
-            case "gradient_tile":
-                renderGradientTile()
-            case "gradient_slider":
-                renderGradientSlider()
-            case "fill_stroke_widget":
-                renderContainer()
-            case "separator":
-                renderSeparator()
-            case "spacer":
-                renderSpacer()
-            case "disclosure":
-                renderDisclosure()
-            case "panel":
-                renderPanel()
-            case "tree_view":
-                renderTreeView()
-            case "element_preview":
-                renderElementPreview()
-            case "brush_preview":
-                renderBrushPreview()
-            case "tabs":
-                renderTabs()
-            case "icon":
-                renderIcon()
-            // The Layers element-type filter is `lp_filter_button`, a YAML
-            // `dropdown` that `renderDropdown` draws from its declared `items`
-            // and whose picks take the declared routes (council Q3.2, commit
-            // 53340b690). `renderTreeView` draws no search field or filter of
-            // its own, so each control appears once, as in jas_dioxus.
-            //
-            // TWO EARLIER VERSIONS OF THIS COMMENT WERE WRONG, and how is
-            // worth keeping. The first said the filter "needs native state and
-            // tree filtering", a clause copied from an exemption row; the port
-            // had both, and a seat set out to build what already shipped. The
-            // second described a duplicate native pair beside an inert YAML
-            // placeholder, and outlived its own fix by four months. A comment
-            // that describes a gap has no test, so it goes stale on the day
-            // the gap closes. Consensus among copies is not evidence.
-            case "dropdown":
-                renderDropdown()
-            case "icon_button_group":
-                renderIconButtonGroup()
-            case "reference_point_widget":
-                renderReferencePointWidget()
-            default:
-                renderPlaceholder()
+            // Row 332: ONE rule for every decoration kind, read from the
+            // fixture's `decoration` column (`decorationKinds`): drawn for the
+            // eye only, so hidden from VoiceOver with all it draws. The control
+            // beside it carries the name. Before this, `renderIcon` hid its own
+            // icon (row 331) and a separator reached the tree as an unnamed
+            // AXUnknown (Character's two, 220 x 1).
+            if decorationKinds.contains(etype) {
+                renderLeaf(etype).accessibilityHidden(true)
+            } else {
+                renderLeaf(etype)
             }
+        }
+    }
+
+    /// The leaf and container dispatch: the view for an element of kind
+    /// `etype`. `bodyContent` decides visibility, `foreach` and decoration
+    /// before it.
+    @ViewBuilder
+    private func renderLeaf(_ etype: String) -> some View {
+        switch etype {
+        case "container", "row", "col":
+            renderContainer()
+        case "grid":
+            renderGrid()
+        case "text":
+            renderText()
+        case "button":
+            renderButton().background(menuAnchorBackground)
+        case "icon_button":
+            renderIconButton().background(menuAnchorBackground)
+        case "slider":
+            renderSlider()
+        case "number_input":
+            renderNumberInput()
+        case "text_input":
+            renderTextInput()
+        case "length_input":
+            renderLengthInput()
+        case "select":
+            renderSelect()
+        case "icon_select":
+            renderIconSelect()
+        case "toggle", "checkbox":
+            renderToggle()
+        case "combo_box":
+            renderComboBox()
+        case "color_swatch":
+            renderColorSwatch()
+        case "color_bar":
+            renderColorBar()
+        case "radio_group":
+            renderRadioGroup()
+        case "radio":
+            renderRadio()
+        case "color_gradient":
+            renderColorGradient()
+        case "color_hue_bar":
+            renderColorHueBar()
+        case "gradient_tile":
+            renderGradientTile()
+        case "gradient_slider":
+            renderGradientSlider()
+        case "fill_stroke_widget":
+            renderContainer()
+        case "separator":
+            renderSeparator()
+        case "spacer":
+            renderSpacer()
+        case "disclosure":
+            renderDisclosure()
+        case "panel":
+            renderPanel()
+        case "tree_view":
+            renderTreeView()
+        case "element_preview":
+            renderElementPreview()
+        case "brush_preview":
+            renderBrushPreview()
+        case "tabs":
+            renderTabs()
+        case "icon":
+            renderIcon()
+        // The Layers element-type filter is `lp_filter_button`, a YAML
+        // `dropdown` that `renderDropdown` draws from its declared `items`
+        // and whose picks take the declared routes (council Q3.2, commit
+        // 53340b690). `renderTreeView` draws no search field or filter of
+        // its own, so each control appears once, as in jas_dioxus.
+        //
+        // TWO EARLIER VERSIONS OF THIS COMMENT WERE WRONG, and how is
+        // worth keeping. The first said the filter "needs native state and
+        // tree filtering", a clause copied from an exemption row; the port
+        // had both, and a seat set out to build what already shipped. The
+        // second described a duplicate native pair beside an inert YAML
+        // placeholder, and outlived its own fix by four months. A comment
+        // that describes a gap has no test, so it goes stale on the day
+        // the gap closes. Consensus among copies is not evidence.
+        case "dropdown":
+            renderDropdown()
+        case "icon_button_group":
+            renderIconButtonGroup()
+        case "reference_point_widget":
+            renderReferencePointWidget()
+        default:
+            renderPlaceholder()
         }
     }
 
@@ -1044,9 +1062,11 @@ struct YamlElementView: View {
     ///
     /// Row 331: a plain icon is DECORATION (`leaf_name_kinds.yaml`: it takes
     /// no summary; the control beside it carries the name), so it is hidden
-    /// from the accessibility tree. Without this each one was an unnamed
+    /// from the accessibility tree. Without that each one was an unnamed
     /// AXUnknown carrying image data in its parent's children (the slot read
-    /// counted 1 in the Layers search bar and 12 under Character).
+    /// counted 1 in the Layers search bar and 12 under Character). Row 332:
+    /// the hiding is `bodyContent`'s one rule for every decoration kind, so
+    /// this view carries no accessibility modifier of its own.
     private func renderIcon() -> some View {
         let name = element["name"] as? String ?? ""
         let style = element["style"] as? [String: Any] ?? [:]
@@ -1064,7 +1084,6 @@ struct YamlElementView: View {
                 SwiftUI.Color.clear.frame(width: w, height: w)
             }
         }
-        .accessibilityHidden(true)
     }
 
     @ViewBuilder

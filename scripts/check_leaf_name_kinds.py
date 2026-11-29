@@ -16,6 +16,8 @@ The content tree reads 35: the 29 leaf kinds and the 6 CONTAINERS below, which a
 shell lays out rather than names.
 
 THE VERDICTS:
+* REFUSED (row 332): a row with no `decoration` bool, or a decoration kind that
+  takes its summary. The run names the decoration kinds it read.
 * MISSING: a leaf kind the bundle draws that has no fixture row (a new kind
   would reach a screen reader unclassified).
 * STALE: a fixture row for a kind the bundle never draws.
@@ -83,17 +85,31 @@ def drawn_kinds(bundle: dict) -> set[str]:
 
 
 def fixture_rows(doc: dict) -> dict[str, bool]:
-    """kind -> takes_summary, refusing a malformed or repeated row by name."""
+    """kind -> takes_summary, refusing a malformed or repeated row by name.
+
+    Row 332: every row carries `decoration` (a bool, never a default by
+    omission), and a decoration kind cannot take its summary: it has no name to
+    give, because the control beside it carries the name."""
     rows: dict[str, bool] = {}
     for r in doc.get("kinds") or []:
         if not (isinstance(r, dict) and isinstance(r.get("kind"), str)
                 and isinstance(r.get("takes_summary"), bool)
+                and isinstance(r.get("decoration"), bool)
                 and isinstance(r.get("why"), str) and r["why"].strip()):
             raise ValueError(f"malformed fixture row: {r!r}")
+        if r["decoration"] and r["takes_summary"]:
+            raise ValueError(f"a decoration kind takes no summary: {r['kind']}")
         if r["kind"] in rows:
             raise ValueError(f"repeated fixture row: {r['kind']}")
         rows[r["kind"]] = r["takes_summary"]
     return rows
+
+
+def decoration_kinds(doc: dict) -> list[str]:
+    """The kinds the fixture marks `decoration: true` (row 332): drawn, and
+    hidden from a screen reader on every port. Validated by fixture_rows."""
+    fixture_rows(doc)
+    return sorted(r["kind"] for r in doc.get("kinds") or [] if r["decoration"])
 
 
 # The widget kinds whose options a shell draws as separately named items, each
@@ -195,7 +211,7 @@ def self_test() -> int:
                              {"type": "tabs", "tabs": [{"content": {"type": "checkbox"}}]}]}}},
         "dialogs": {"d": {"content": {"type": "row", "do": {"type": "slider"}}}},
     }
-    fx = {"kinds": [{"kind": k, "takes_summary": t, "why": "w"} for k, t in
+    fx = {"kinds": [{"kind": k, "takes_summary": t, "decoration": False, "why": "w"} for k, t in
                     (("number_input", True), ("text", False), ("checkbox", True), ("slider", True))]}
     cases = []
     d = drawn_kinds(bundle)
@@ -204,7 +220,7 @@ def self_test() -> int:
     cases.append(("the real pair is green", verdict(d, fixture_rows(fx)) == ([], [])))
     dropped = {"kinds": [r for r in fx["kinds"] if r["kind"] != "slider"]}
     cases.append(("MUTANT drop a kind: MISSING slider", verdict(d, fixture_rows(dropped)) == (["slider"], [])))
-    stale = {"kinds": fx["kinds"] + [{"kind": "warp_drive", "takes_summary": True, "why": "w"}]}
+    stale = {"kinds": fx["kinds"] + [{"kind": "warp_drive", "takes_summary": True, "decoration": False, "why": "w"}]}
     cases.append(("MUTANT add a stale kind: STALE warp_drive", verdict(d, fixture_rows(stale)) == ([], ["warp_drive"])))
     flipped = {"kinds": [dict(r, takes_summary=not r["takes_summary"]) if r["kind"] == "text" else r for r in fx["kinds"]]}
     cases.append(("MUTANT flip takes_summary: GREEN HERE BY DESIGN (the C# arm pins it)",
@@ -253,10 +269,36 @@ def self_test() -> int:
     cases.append(("a blank summary names nothing: the sole option is UNLABELLED",
                   unlabelled_options(lone) == (["d/r=h"], [], [])))
     try:
-        fixture_rows({"kinds": [{"kind": "x", "takes_summary": "yes", "why": "w"}]})
+        fixture_rows({"kinds": [{"kind": "x", "takes_summary": "yes", "decoration": False, "why": "w"}]})
         cases.append(("a malformed row is refused by name", False))
     except ValueError:
         cases.append(("a malformed row is refused by name", True))
+    # Row 332: `decoration` is a column on EVERY row, never a default by
+    # omission, and a decoration kind cannot also take its summary (it has no
+    # name to give: the control beside it carries the name).
+    for label, row in (
+            ("a row with no `decoration` is refused by name",
+             {"kind": "x", "takes_summary": False, "why": "w"}),
+            ("a row whose `decoration` is not a bool is refused by name",
+             {"kind": "x", "takes_summary": False, "decoration": "yes", "why": "w"}),
+            ("a decoration kind that takes its summary is refused by name",
+             {"kind": "x", "takes_summary": True, "decoration": True, "why": "w"})):
+        # Any other exception is a crash, not the refusal: it reds by name too.
+        try:
+            fixture_rows({"kinds": [row]})
+            cases.append((label, False))
+        except Exception as e:  # noqa: BLE001 -- the arm classifies it
+            cases.append((label, isinstance(e, ValueError) and "x" in str(e)))
+    # Two decoration kinds, one of them not `icon`, beside a self-naming kind
+    # that takes no summary (`text`): a reader that names `icon` alone, or reads
+    # `not takes_summary`, disagrees with the column.
+    cases.append(("decoration_kinds reads the column: exactly the rows marked true",
+                  decoration_kinds({"kinds": [
+                      {"kind": "icon", "takes_summary": False, "decoration": True, "why": "w"},
+                      {"kind": "rule", "takes_summary": False, "decoration": True, "why": "w"},
+                      {"kind": "text", "takes_summary": False, "decoration": False, "why": "w"},
+                      {"kind": "slider", "takes_summary": True, "decoration": False, "why": "w"}]})
+                  == ["icon", "rule"]))
     bad = 0
     for name, ok in cases:
         print(f"  {'ok  ' if ok else 'FAIL'} {name}")
@@ -275,7 +317,9 @@ def main() -> int:
     with open(BUNDLE, encoding="utf-8") as f:
         bundle = json.load(f)
     with open(a.fixture, encoding="utf-8") as f:
-        rows = fixture_rows(yaml.safe_load(f))
+        doc = yaml.safe_load(f)
+    rows = fixture_rows(doc)
+    decoration = decoration_kinds(doc)
     drawn = drawn_kinds(bundle)
     missing, stale = verdict(drawn, rows)
     for k in missing:
@@ -292,7 +336,8 @@ def main() -> int:
           f"{len(rows)} fixture row(s), {len(missing)} missing, {len(stale)} stale, "
           f"{len(unlabelled)} unlabelled option(s), {len(by_summary)} named by summary, "
           f"{len(by_value)} named by value "
-          f"(option kinds: {', '.join(sorted(OPTION_KINDS))})")
+          f"(option kinds: {', '.join(sorted(OPTION_KINDS))}; "
+          f"decoration: {', '.join(decoration) or 'NONE'})")
     return 0 if ok else 1
 
 

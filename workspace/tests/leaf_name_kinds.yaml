@@ -8,43 +8,53 @@
 # itself (its text, its label) or is decoration is not. A checkbox, toggle or
 # radio takes its summary only when it has no visible label.
 #
+# Row 332: `decoration` says whether a kind is drawn only for the eye. A
+# decoration kind takes no summary, and every port hides it from a screen
+# reader (the control beside it carries the name). The column is on every row,
+# never a default by omission. `takes_summary: false` alone is NOT decoration:
+# `text` and `button` name themselves.
+#
 # Consumers, each red when this file and its side disagree:
 #   * prototypes/sb_winui_tests (C#): PanelWire.LeafNameKinds equals this file,
-#     kind for kind and `takes_summary` for `takes_summary`.
+#     kind for kind and `takes_summary` for `takes_summary`, and
+#     PanelWire.DecorationKinds equals its `decoration` column.
 #   * scripts/check_leaf_name_kinds.py: every leaf kind drawn in the bundle's
-#     panels and dialogs (their content trees) is classified here, and no row
-#     names a kind the bundle never draws.
-#   * row 318 (the Mac and the web) builds against this file.
+#     panels and dialogs (their content trees) is classified here, no row names
+#     a kind the bundle never draws, every row carries `decoration`, and no
+#     decoration kind takes its summary.
+#   * row 318 (the Mac and the web) builds against this file: Rust
+#     `foreach::LEAF_NAME_KINDS` and `DECORATION_KINDS`, Swift `leafNameKinds`
+#     and `decorationKinds`, each pinned to it by a test.
 #
 # One row per line, flow style, so every consumer reads it the same way.
 
 kinds:
-  - { kind: number_input, takes_summary: true, why: "a text box shows only its value" }
-  - { kind: length_input, takes_summary: true, why: "a text box shows only its value and unit" }
-  - { kind: text_input, takes_summary: true, why: "a text box shows only what is typed" }
-  - { kind: select, takes_summary: true, why: "a combo box shows only its current option" }
-  - { kind: icon_select, takes_summary: true, why: "a combo box shows only its current icon" }
-  - { kind: combo_box, takes_summary: true, why: "an editable combo box shows only its value" }
-  - { kind: dropdown, takes_summary: true, why: "a combo box shows only its current option" }
-  - { kind: slider, takes_summary: true, why: "a slider shows only its thumb" }
-  - { kind: color_swatch, takes_summary: true, why: "a swatch shows only its colour" }
-  - { kind: placeholder, takes_summary: true, why: "a preview tile shows only a picture" }
-  - { kind: element_preview, takes_summary: true, why: "a preview shows only a picture" }
-  - { kind: brush_preview, takes_summary: true, why: "a preview shows only a picture" }
-  - { kind: color_bar, takes_summary: true, why: "a colour bar shows only colour" }
-  - { kind: color_hue_bar, takes_summary: true, why: "a hue bar shows only colour" }
-  - { kind: color_gradient, takes_summary: true, why: "a gradient field shows only colour" }
-  - { kind: gradient_slider, takes_summary: true, why: "a gradient strip shows only colour and stops" }
-  - { kind: gradient_tile, takes_summary: true, why: "a gradient tile shows only its gradient" }
-  - { kind: text, takes_summary: false, why: "its own text is its name" }
-  - { kind: button, takes_summary: false, why: "its label is its name" }
-  - { kind: icon_button, takes_summary: true, why: "row 318: its face is a picture, so it is named by its summary" }
-  - { kind: toggle, takes_summary: true, why: "row 317c: a toggle with no visible label takes its summary; a labelled one is named by its label" }
-  - { kind: checkbox, takes_summary: true, why: "row 317c: a checkbox with no visible label takes its summary; a labelled one is named by its label" }
-  - { kind: radio, takes_summary: true, why: "row 317c: a radio with no visible label takes its summary; a labelled one is named by its label" }
-  - { kind: radio_group, takes_summary: true, why: "row 317c: the group is named by its summary; each option by its label, or by the summary when its label is empty" }
-  - { kind: icon_button_group, takes_summary: true, why: "row 317c: the group is named by its summary; each option by its label, or by the summary when its label is empty" }
-  - { kind: reference_point_widget, takes_summary: true, why: "row 317c: the grid is named by its summary; each anchor cell by its label" }
-  - { kind: icon, takes_summary: false, why: "decoration" }
-  - { kind: separator, takes_summary: false, why: "decoration" }
-  - { kind: spacer, takes_summary: false, why: "decoration" }
+  - { kind: number_input, takes_summary: true, decoration: false, why: "a text box shows only its value" }
+  - { kind: length_input, takes_summary: true, decoration: false, why: "a text box shows only its value and unit" }
+  - { kind: text_input, takes_summary: true, decoration: false, why: "a text box shows only what is typed" }
+  - { kind: select, takes_summary: true, decoration: false, why: "a combo box shows only its current option" }
+  - { kind: icon_select, takes_summary: true, decoration: false, why: "a combo box shows only its current icon" }
+  - { kind: combo_box, takes_summary: true, decoration: false, why: "an editable combo box shows only its value" }
+  - { kind: dropdown, takes_summary: true, decoration: false, why: "a combo box shows only its current option" }
+  - { kind: slider, takes_summary: true, decoration: false, why: "a slider shows only its thumb" }
+  - { kind: color_swatch, takes_summary: true, decoration: false, why: "a swatch shows only its colour" }
+  - { kind: placeholder, takes_summary: true, decoration: false, why: "a preview tile shows only a picture" }
+  - { kind: element_preview, takes_summary: true, decoration: false, why: "a preview shows only a picture" }
+  - { kind: brush_preview, takes_summary: true, decoration: false, why: "a preview shows only a picture" }
+  - { kind: color_bar, takes_summary: true, decoration: false, why: "a colour bar shows only colour" }
+  - { kind: color_hue_bar, takes_summary: true, decoration: false, why: "a hue bar shows only colour" }
+  - { kind: color_gradient, takes_summary: true, decoration: false, why: "a gradient field shows only colour" }
+  - { kind: gradient_slider, takes_summary: true, decoration: false, why: "a gradient strip shows only colour and stops" }
+  - { kind: gradient_tile, takes_summary: true, decoration: false, why: "a gradient tile shows only its gradient" }
+  - { kind: text, takes_summary: false, decoration: false, why: "its own text is its name" }
+  - { kind: button, takes_summary: false, decoration: false, why: "its label is its name" }
+  - { kind: icon_button, takes_summary: true, decoration: false, why: "row 318: its face is a picture, so it is named by its summary" }
+  - { kind: toggle, takes_summary: true, decoration: false, why: "row 317c: a toggle with no visible label takes its summary; a labelled one is named by its label" }
+  - { kind: checkbox, takes_summary: true, decoration: false, why: "row 317c: a checkbox with no visible label takes its summary; a labelled one is named by its label" }
+  - { kind: radio, takes_summary: true, decoration: false, why: "row 317c: a radio with no visible label takes its summary; a labelled one is named by its label" }
+  - { kind: radio_group, takes_summary: true, decoration: false, why: "row 317c: the group is named by its summary; each option by its label, or by the summary when its label is empty" }
+  - { kind: icon_button_group, takes_summary: true, decoration: false, why: "row 317c: the group is named by its summary; each option by its label, or by the summary when its label is empty" }
+  - { kind: reference_point_widget, takes_summary: true, decoration: false, why: "row 317c: the grid is named by its summary; each anchor cell by its label" }
+  - { kind: icon, takes_summary: false, decoration: true, why: "decoration" }
+  - { kind: separator, takes_summary: false, decoration: true, why: "decoration" }
+  - { kind: spacer, takes_summary: false, decoration: true, why: "decoration" }

@@ -158,7 +158,8 @@ private func scope(_ v: String, _ row: [String: Any]) -> [String: Any] {
 
 /// Row 318: the leaf-name table equals the spec fixture
 /// (`workspace/tests/leaf_name_kinds.yaml`, row 321), kind for kind and
-/// `takes_summary` for `takes_summary`; the Rust twin is
+/// `takes_summary` for `takes_summary`, and (row 332) `decorationKinds` equals
+/// its `decoration` column; the Rust twin is
 /// `the_leaf_name_table_equals_the_spec_fixture`, the Windows one the C# arm.
 @Test func theLeafNameTableEqualsTheSpecFixture() throws {
     let tests = ((#filePath as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
@@ -166,6 +167,7 @@ private func scope(_ v: String, _ row: [String: Any]) -> [String: Any] {
         .appendingPathComponent("../workspace/tests/leaf_name_kinds.yaml")
     let text = try String(contentsOfFile: path, encoding: .utf8)
     var fixture: [String: Bool] = [:]
+    var decoration: Set<String> = []
     var unparsed: [String] = []
     for line in text.split(separator: "\n").map(String.init)
     where line.trimmingCharacters(in: .whitespaces).hasPrefix("- {") {
@@ -173,15 +175,39 @@ private func scope(_ v: String, _ row: [String: Any]) -> [String: Any] {
             guard let r = line.range(of: key + ": ") else { return nil }
             return String(line[r.upperBound...].prefix { ![",", " ", "}"].contains($0) })
         }
-        switch (field("kind"), field("takes_summary")) {
-        case (let k?, "true") where !k.isEmpty: fixture[k] = true
-        case (let k?, "false") where !k.isEmpty: fixture[k] = false
+        // Row 332: `decoration` is on every row, never a default by omission.
+        let bools = ["true": true, "false": false]
+        switch (field("kind"), field("takes_summary").flatMap { bools[$0] },
+                field("decoration").flatMap { bools[$0] }) {
+        case (let k?, let t?, let d?) where !k.isEmpty:
+            fixture[k] = t
+            if d { decoration.insert(k) }
         default: unparsed.append(line)
         }
     }
     #expect(unparsed.isEmpty, "unparsed fixture rows: \(unparsed)")
     #expect(fixture.count >= 25, "read \(fixture.count) fixture row(s)")
     #expect(leafNameKinds == fixture, "leafNameKinds against leaf_name_kinds.yaml")
+    #expect(!decoration.isEmpty, "the fixture marks no decoration kind")
+    #expect(decorationKinds == decoration, "decorationKinds against leaf_name_kinds.yaml's `decoration` column")
+}
+
+/// Row 332: the Mac hides a decoration kind by ONE rule, at the dispatch
+/// (`YamlElementView.bodyContent`), read from `decorationKinds`. SwiftUI views
+/// cannot be built headlessly, so this reads the source: the rule is there
+/// exactly once, and `.accessibilityHidden(true)` appears nowhere else in the
+/// file (two guards on one predicate would let either be deleted unseen). The
+/// live witness is the slot's AX read (mode `ax331`).
+@Test func decorationKindsAreHiddenByOneRuleAtTheDispatch() throws {
+    let tests = ((#filePath as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
+    let path = ((tests as NSString).deletingLastPathComponent as NSString)
+        .appendingPathComponent("Sources/Interpreter/YamlPanelBodyView.swift")
+    let src = try String(contentsOfFile: path, encoding: .utf8)
+    #expect(src.count > 10_000, "read \(src.count) characters of YamlPanelBodyView.swift")
+    let rule = "if decorationKinds.contains(etype) {\n                renderLeaf(etype).accessibilityHidden(true)"
+    #expect(src.components(separatedBy: rule).count - 1 == 1, "the central rule, once")
+    #expect(src.components(separatedBy: ".accessibilityHidden(true)").count - 1 == 1,
+            "no other `.accessibilityHidden(true)` in YamlPanelBodyView.swift")
 }
 
 /// Row 318: a leaf is named by its summary when its kind takes one; a
