@@ -3383,16 +3383,6 @@
       {
         "path": [
           1,
-          0
-        ],
-        "id": "",
-        "key": "bind.disabled",
-        "type": "bool",
-        "value": "true"
-      },
-      {
-        "path": [
-          1,
           1
         ],
         "id": "lp_search_input",
@@ -3629,16 +3619,6 @@
         "key": "bind.visible",
         "type": "bool",
         "value": "false"
-      },
-      {
-        "path": [
-          1,
-          0
-        ],
-        "id": "",
-        "key": "bind.disabled",
-        "type": "bool",
-        "value": "true"
       },
       {
         "path": [

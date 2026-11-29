@@ -159,13 +159,10 @@
         "y": 7
       },
       "static": {
-        "icon": "search",
-        "summary": "Search"
+        "name": "search"
       },
-      "type": "icon_button",
-      "values": {
-        "bind.disabled": "true"
-      }
+      "type": "icon",
+      "values": {}
     },
     {
       "display": {},

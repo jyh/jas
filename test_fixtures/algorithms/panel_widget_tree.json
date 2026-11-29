@@ -11448,17 +11448,16 @@
           1,
           0
         ],
-        "type": "icon_button",
+        "type": "icon",
         "id": "",
-        "kind": "icon_button",
+        "kind": "icon",
         "col": 0,
         "visible": true,
         "dyn_visible": false,
-        "bind": [
-          "disabled"
-        ],
+        "bind": [],
         "style": [
-          "size"
+          "height",
+          "width"
         ]
       },
       {
