@@ -238,6 +238,11 @@ struct YamlElementView: View {
                 .accessibilityIdentifier(yamlAxIdentifier(element, context))
                 .modifier(YamlAxLabelModifier(label: axLabel))
                 .fifoTarget(yamlAxIdentifier(element, context))
+        } else if Self.hidesStrippedChrome(element, context) {
+            // Row 339: an unlabelled, unidentified Path B chrome entry is not
+            // an accessibility element (`hidesStrippedChrome`).
+            bodyContent
+                .accessibilityHidden(true)
         } else if let groupLabel = Self.leafGroupAxLabel(element, context) {
             // Row 318: a group leaf (radio_group, icon_button_group, the
             // reference point) is a NAMED GROUP containing its options, as a
@@ -295,6 +300,40 @@ struct YamlElementView: View {
     static func containerAxLabel(_ el: [String: Any], _ context: [String: Any]) -> String? {
         guard isContainerType(el), !containerScrolls(el) else { return nil }
         return yamlAxLabel(el, context)
+    }
+
+    /// Row 339: the key `markedAsChrome` sets on the chrome copy of a node.
+    static let chromeMarkKey = "_path_b_chrome"
+
+    /// The chrome copy of a node (Path B, `strippedChromeNode`): its content
+    /// keys (`children`, `do`, `foreach`) removed, so the single-node renderer
+    /// draws only the container's own border and background, and MARKED, so
+    /// `hidesStrippedChrome` knows it by construction. An absent `children`
+    /// key is not evidence: a `foreach` container has none either, and the
+    /// first version of row 339 hid Swatches' 164 and Brushes' 9 named tiles
+    /// that way (caught by the census diff, never pushed).
+    static func markedAsChrome(_ node: [String: Any]) -> [String: Any] {
+        var cn = node
+        cn.removeValue(forKey: "children")
+        cn.removeValue(forKey: "do")
+        cn.removeValue(forKey: "foreach")
+        cn[chromeMarkKey] = true
+        return cn
+    }
+
+    /// Row 339: whether this node is an UNLABELLED Path B chrome entry: a
+    /// container's chrome copy (`markedAsChrome`, e.g. a `foreach` row's hit
+    /// surface) that has no summary and no identifier. Such a node reached
+    /// VoiceOver as a childless, unnamed AXUnknown under the panel root
+    /// (Concepts' 4 rows, row 333's census), a stop with nothing in it. It is
+    /// hidden; the row's own content names what is read, as on the web, where
+    /// the same row is a container with its children and Chrome ignores an
+    /// unnamed one. A labelled node is the row's element (the branch before
+    /// this one) and an identified one is a driver's target, so neither is
+    /// hidden.
+    static func hidesStrippedChrome(_ el: [String: Any], _ context: [String: Any]) -> Bool {
+        el[chromeMarkKey] as? Bool == true && containerAxLabel(el, context) == nil
+            && yamlAxIdentifier(el, context).isEmpty
     }
 
     /// Row 316 (309d): a container's accessible label when `yamlAxLabel` gives
@@ -5015,11 +5054,7 @@ struct YamlPanelBodyView: View {
     /// border/background, not its content. Mirrors Python
     /// `_render_panel_absolute`'s chrome-node dict comprehension.
     private func strippedChromeNode(_ node: [String: Any]) -> [String: Any] {
-        var cn = node
-        cn.removeValue(forKey: "children")
-        cn.removeValue(forKey: "do")
-        cn.removeValue(forKey: "foreach")
-        return cn
+        YamlElementView.markedAsChrome(node)
     }
 
     var body: some View {
