@@ -54,6 +54,7 @@ rotate_options:
             col: 8
             children:
               - id: ro_angle
+                summary: "Angle"
                 type: number_input
                 min: -360
                 max: 360

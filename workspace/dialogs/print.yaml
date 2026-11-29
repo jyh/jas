@@ -276,6 +276,9 @@ print:
     children:
       - id: print_tabs
         type: tabs
+        # Row 317b part ii: the web and the Mac name each page button by its
+        # label; Windows plans the strip as one select, named by this.
+        summary: "Print settings page"
         bind:
           value: "dialog.active_tab"
         tabs:
@@ -300,6 +303,7 @@ print:
                       col: 9
                       children:
                         - id: pr_preset
+                          summary: "Print Preset"
                           type: select
                           options:
                             - { label: "[Default]", value: "[Default]" }
@@ -323,6 +327,7 @@ print:
                       col: 3
                       children:
                         - id: pr_copies
+                          summary: "Copies"
                           type: number_input
                           min: 1
                           style: { width: 80 }
@@ -361,6 +366,7 @@ print:
                       col: 3
                       children:
                         - id: pr_range_mode
+                          summary: "Artboard Range"
                           type: select
                           options:
                             - { label: "All",   value: all }
@@ -371,6 +377,7 @@ print:
                       col: 6
                       children:
                         - id: pr_range_input
+                          summary: "Artboards to Print"
                           type: text_input
                           placeholder: "1-3, 5"
                           bind:
@@ -406,6 +413,7 @@ print:
                       col: 9
                       children:
                         - id: pr_media_size
+                          summary: "Media Size"
                           type: select
                           options:
                             - { label: "Defined by Driver", value: defined_by_driver }
@@ -429,6 +437,7 @@ print:
                       col: 3
                       children:
                         - id: pr_media_width
+                          summary: "Media Width"
                           type: number_input
                           min: 1
                           style: { width: 80 }
@@ -443,6 +452,7 @@ print:
                       col: 3
                       children:
                         - id: pr_media_height
+                          summary: "Media Height"
                           type: number_input
                           min: 1
                           style: { width: 80 }
@@ -460,6 +470,7 @@ print:
                       col: 9
                       children:
                         - id: pr_orientation
+                          summary: "Orientation"
                           type: select
                           options:
                             - { label: "Portrait", value: portrait }
@@ -496,6 +507,7 @@ print:
                       col: 9
                       children:
                         - id: pr_print_layers
+                          summary: "Print Layers"
                           type: select
                           options:
                             - { label: "Visible & Printable Layers", value: visible_printable }
@@ -514,6 +526,7 @@ print:
                       col: 3
                       children:
                         - id: pr_placement_x
+                          summary: "Placement X"
                           type: number_input
                           style: { width: 80 }
                           bind:
@@ -526,6 +539,7 @@ print:
                       col: 3
                       children:
                         - id: pr_placement_y
+                          summary: "Placement Y"
                           type: number_input
                           style: { width: 80 }
                           bind:
@@ -541,6 +555,7 @@ print:
                       col: 6
                       children:
                         - id: pr_scaling_mode
+                          summary: "Scaling"
                           type: select
                           options:
                             - { label: "Do Not Scale",       value: do_not_scale }
@@ -552,6 +567,7 @@ print:
                       col: 3
                       children:
                         - id: pr_custom_scale
+                          summary: "Custom Scale"
                           type: number_input
                           min: 1
                           style: { width: 80 }
@@ -615,6 +631,7 @@ print:
                       col: 8
                       children:
                         - id: pr_printer_mark_type
+                          summary: "Printer Mark Type"
                           type: select
                           options:
                             - { label: "Roman",    value: roman }
@@ -633,6 +650,7 @@ print:
                       col: 8
                       children:
                         - id: pr_trim_mark_weight
+                          summary: "Trim Mark Weight (pt)"
                           type: number_input
                           min: 0
                           style: { width: 80 }
@@ -650,6 +668,7 @@ print:
                       col: 8
                       children:
                         - id: pr_mark_offset
+                          summary: "Mark Offset (pt)"
                           type: number_input
                           min: 0
                           style: { width: 80 }
@@ -680,6 +699,7 @@ print:
                       col: 3
                       children:
                         - id: pr_mab_bleed_top
+                          summary: "Bleed Top"
                           type: number_input
                           min: 0
                           style: { width: 80 }
@@ -695,6 +715,7 @@ print:
                       col: 3
                       children:
                         - id: pr_mab_bleed_bottom
+                          summary: "Bleed Bottom"
                           type: number_input
                           min: 0
                           style: { width: 80 }
@@ -713,6 +734,7 @@ print:
                       col: 3
                       children:
                         - id: pr_mab_bleed_left
+                          summary: "Bleed Left"
                           type: number_input
                           min: 0
                           style: { width: 80 }
@@ -728,6 +750,7 @@ print:
                       col: 3
                       children:
                         - id: pr_mab_bleed_right
+                          summary: "Bleed Right"
                           type: number_input
                           min: 0
                           style: { width: 80 }
@@ -754,6 +777,7 @@ print:
                       col: 9
                       children:
                         - id: pr_out_mode
+                          summary: "Output Mode"
                           type: select
                           options:
                             - { label: "Composite",   value: "composite" }
@@ -771,6 +795,7 @@ print:
                       col: 9
                       children:
                         - id: pr_out_emulsion
+                          summary: "Emulsion"
                           type: select
                           options:
                             - { label: "Up Right",   value: "up_right" }
@@ -788,6 +813,7 @@ print:
                       col: 9
                       children:
                         - id: pr_out_image_polarity
+                          summary: "Image Polarity"
                           type: select
                           options:
                             - { label: "Positive", value: "positive" }
@@ -805,6 +831,7 @@ print:
                       col: 9
                       children:
                         - id: pr_out_printer_resolution
+                          summary: "Printer Resolution"
                           type: text_input
                           bind:
                             value: "dialog.out_printer_resolution"
@@ -868,6 +895,7 @@ print:
                       col: 1
                       children:
                         - id: pr_out_ink0_print
+                          summary: "Print Process Cyan"
                           type: checkbox
                           bind:
                             checked: "dialog.out_ink0_print"
@@ -878,6 +906,7 @@ print:
                       col: 2
                       children:
                         - id: pr_out_ink0_frequency
+                          summary: "Process Cyan Frequency"
                           type: number_input
                           min: 0
                           style: { width: 70 }
@@ -887,6 +916,7 @@ print:
                       col: 2
                       children:
                         - id: pr_out_ink0_angle
+                          summary: "Process Cyan Angle"
                           type: number_input
                           style: { width: 70 }
                           bind:
@@ -895,6 +925,7 @@ print:
                       col: 3
                       children:
                         - id: pr_out_ink0_dot_shape
+                          summary: "Process Cyan Dot Shape"
                           type: select
                           options:
                             - { label: "Round",     value: "round" }
@@ -915,6 +946,7 @@ print:
                       col: 1
                       children:
                         - id: pr_out_ink1_print
+                          summary: "Print Process Magenta"
                           type: checkbox
                           bind:
                             checked: "dialog.out_ink1_print"
@@ -925,6 +957,7 @@ print:
                       col: 2
                       children:
                         - id: pr_out_ink1_frequency
+                          summary: "Process Magenta Frequency"
                           type: number_input
                           min: 0
                           style: { width: 70 }
@@ -934,6 +967,7 @@ print:
                       col: 2
                       children:
                         - id: pr_out_ink1_angle
+                          summary: "Process Magenta Angle"
                           type: number_input
                           style: { width: 70 }
                           bind:
@@ -942,6 +976,7 @@ print:
                       col: 3
                       children:
                         - id: pr_out_ink1_dot_shape
+                          summary: "Process Magenta Dot Shape"
                           type: select
                           options:
                             - { label: "Round",     value: "round" }
@@ -962,6 +997,7 @@ print:
                       col: 1
                       children:
                         - id: pr_out_ink2_print
+                          summary: "Print Process Yellow"
                           type: checkbox
                           bind:
                             checked: "dialog.out_ink2_print"
@@ -972,6 +1008,7 @@ print:
                       col: 2
                       children:
                         - id: pr_out_ink2_frequency
+                          summary: "Process Yellow Frequency"
                           type: number_input
                           min: 0
                           style: { width: 70 }
@@ -981,6 +1018,7 @@ print:
                       col: 2
                       children:
                         - id: pr_out_ink2_angle
+                          summary: "Process Yellow Angle"
                           type: number_input
                           style: { width: 70 }
                           bind:
@@ -989,6 +1027,7 @@ print:
                       col: 3
                       children:
                         - id: pr_out_ink2_dot_shape
+                          summary: "Process Yellow Dot Shape"
                           type: select
                           options:
                             - { label: "Round",     value: "round" }
@@ -1009,6 +1048,7 @@ print:
                       col: 1
                       children:
                         - id: pr_out_ink3_print
+                          summary: "Print Process Black"
                           type: checkbox
                           bind:
                             checked: "dialog.out_ink3_print"
@@ -1019,6 +1059,7 @@ print:
                       col: 2
                       children:
                         - id: pr_out_ink3_frequency
+                          summary: "Process Black Frequency"
                           type: number_input
                           min: 0
                           style: { width: 70 }
@@ -1028,6 +1069,7 @@ print:
                       col: 2
                       children:
                         - id: pr_out_ink3_angle
+                          summary: "Process Black Angle"
                           type: number_input
                           style: { width: 70 }
                           bind:
@@ -1036,6 +1078,7 @@ print:
                       col: 3
                       children:
                         - id: pr_out_ink3_dot_shape
+                          summary: "Process Black Dot Shape"
                           type: select
                           options:
                             - { label: "Round",     value: "round" }
@@ -1070,6 +1113,7 @@ print:
                       col: 9
                       children:
                         - id: pr_gfx_flatness
+                          summary: "Flatness"
                           type: number_input
                           min: 0.2
                           style: { width: 80 }
@@ -1095,6 +1139,7 @@ print:
                       col: 9
                       children:
                         - id: pr_gfx_font_download
+                          summary: "Font Download"
                           type: select
                           options:
                             - { label: "None",     value: "none" }
@@ -1119,6 +1164,7 @@ print:
                       col: 9
                       children:
                         - id: pr_gfx_postscript_level
+                          summary: "PostScript Level"
                           type: select
                           options:
                             - { label: "Level 2", value: "level_2" }
@@ -1136,6 +1182,7 @@ print:
                       col: 9
                       children:
                         - id: pr_gfx_data_format
+                          summary: "Data Format"
                           type: select
                           options:
                             - { label: "ASCII",  value: "ascii" }
@@ -1170,6 +1217,7 @@ print:
                       col: 9
                       children:
                         - id: pr_gfx_raster_effects_resolution
+                          summary: "Raster Effects Resolution (dpi)"
                           type: number_input
                           min: 0
                           style: { width: 80 }
@@ -1197,6 +1245,7 @@ print:
                       col: 8
                       children:
                         - id: pr_cm_document_profile
+                          summary: "Document Profile"
                           type: text_input
                           bind:
                             value: "dialog.cm_document_profile"
@@ -1211,6 +1260,7 @@ print:
                       col: 8
                       children:
                         - id: pr_cm_printer_profile
+                          summary: "Printer Profile"
                           type: text_input
                           bind:
                             value: "dialog.cm_printer_profile"
@@ -1234,6 +1284,7 @@ print:
                       col: 8
                       children:
                         - id: pr_cm_color_handling
+                          summary: "Color Handling"
                           type: select
                           options:
                             - { label: "Let App Determine Colors",      value: "let_app_determine" }
@@ -1252,6 +1303,7 @@ print:
                       col: 8
                       children:
                         - id: pr_cm_rendering_intent
+                          summary: "Rendering Intent"
                           type: select
                           options:
                             - { label: "Perceptual",             value: "perceptual" }
@@ -1306,6 +1358,7 @@ print:
                       col: 8
                       children:
                         - id: pr_adv_overprint_flattener_preset
+                          summary: "Overprint Flattener Preset"
                           type: select
                           options:
                             - { label: "Low Resolution",    value: "low_resolution" }

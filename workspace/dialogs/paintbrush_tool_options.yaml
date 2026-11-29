@@ -71,6 +71,7 @@ paintbrush_tool_options:
                 col: 12
                 children:
                   - id: pto_fidelity
+                    summary: "Fidelity"
                     type: slider
                     min: 1
                     max: 5
@@ -124,6 +125,7 @@ paintbrush_tool_options:
                 col: 7
                 children:
                   - id: pto_edit_within
+                    summary: "Edit Selected Paths Within (pixels)"
                     type: slider
                     min: 1
                     max: 50
@@ -135,6 +137,7 @@ paintbrush_tool_options:
                 col: 2
                 children:
                   - id: pto_edit_within_val
+                    summary: "Edit Selected Paths Within (pixels)"
                     type: number_input
                     min: 1
                     max: 50

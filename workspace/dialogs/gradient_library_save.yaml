@@ -27,6 +27,7 @@ gradient_library_save:
     children:
       - { type: text, content: "Library name:" }
       - id: gradient_lib_name_input
+        summary: "Library name"
         type: text_input
         placeholder: "My Gradients"
         bind:

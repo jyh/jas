@@ -112,6 +112,7 @@ document_setup:
                 children:
                   - { type: text, content: "Top:",    style: { font_size: 11, width: 50 } }
                   - id: ds_bleed_top
+                    summary: "Bleed Top"
                     type: number_input
                     min: 0
                     style: { width: 80 }
@@ -125,6 +126,7 @@ document_setup:
                                 - set: { dialog.bleed_bottom: "dialog.bleed_top", dialog.bleed_left: "dialog.bleed_top", dialog.bleed_right: "dialog.bleed_top" }
                   - { type: text, content: "Bottom:", style: { font_size: 11, width: 60, padding_left: 12 } }
                   - id: ds_bleed_bottom
+                    summary: "Bleed Bottom"
                     type: number_input
                     min: 0
                     style: { width: 80 }
@@ -142,6 +144,7 @@ document_setup:
                 children:
                   - { type: text, content: "Left:",   style: { font_size: 11, width: 50 } }
                   - id: ds_bleed_left
+                    summary: "Bleed Left"
                     type: number_input
                     min: 0
                     style: { width: 80 }
@@ -155,6 +158,7 @@ document_setup:
                                 - set: { dialog.bleed_top: "dialog.bleed_left", dialog.bleed_bottom: "dialog.bleed_left", dialog.bleed_right: "dialog.bleed_left" }
                   - { type: text, content: "Right:",  style: { font_size: 11, width: 60, padding_left: 12 } }
                   - id: ds_bleed_right
+                    summary: "Bleed Right"
                     type: number_input
                     min: 0
                     style: { width: 80 }
@@ -212,12 +216,14 @@ document_setup:
         children:
           - { type: text, content: "Size (pt):", style: { font_size: 11, width: 80 } }
           - id: ds_grid_size
+            summary: "Grid Size (pt)"
             type: number_input
             min: 1
             style: { width: 80 }
             bind: { value: "dialog.grid_size" }
           - { type: text, content: "Color:", style: { font_size: 11, width: 50, padding_left: 12 } }
           - id: ds_grid_color
+            summary: "Grid Color"
             type: text_input
             style: { width: 100 }
             bind: { value: "dialog.grid_color" }
@@ -241,6 +247,7 @@ document_setup:
         children:
           - { type: text, content: "Paper Color:", style: { font_size: 11, width: 80 } }
           - id: ds_paper_color
+            summary: "Paper Color"
             type: text_input
             style: { width: 100 }
             bind: { value: "dialog.paper_color" }
@@ -258,6 +265,7 @@ document_setup:
         children:
           - { type: text, content: "Flattener Preset:", style: { font_size: 11, width: 130 } }
           - id: ds_transparency_flattener_preset
+            summary: "Flattener Preset"
             type: select
             options:
               - { label: "Low Resolution",    value: "low_resolution" }
