@@ -6,7 +6,8 @@ import Foundation
 // Delete/Backspace kept its own NATIVE orphan confirm because it dispatched
 // past the panel dispatch, where part 2b put the one gate. It now runs
 // through `dispatchPanelAction` (`LayersPanel.keyboardDelete`), so every
-// Layers delete meets the same gate and the same yaml confirm.
+// Layers delete meets the same gate and the same yaml confirm. Since row 327
+// that gate is the action's own YAML, not a native one in the dispatch.
 
 private func model(selecting paths: [[Int]]) -> Model {
     let a = Element.rect(Rect(x: 0, y: 0, width: 10, height: 10, id: "a"))

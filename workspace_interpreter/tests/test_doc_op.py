@@ -319,6 +319,56 @@ def test_delete_selection_from_actions_yaml_asks_before_stranding_a_reference():
     assert (store.get_dialog_params() or {}).get("count") == 1
 
 
+def _referenced_rect_panel_store(panel_select: tuple) -> StateStore:
+    """As `_referenced_rect_store` with nothing canvas-selected, and `panel_select`
+    as the Layers panel's selection, that panel active (its delete runs there)."""
+    store = _referenced_rect_store(())
+    store.init_panel("layers", {
+        "layers_panel_selection": [{"__path__": list(p)} for p in panel_select],
+        "isolation_stack": [],
+    })
+    store.set_active_panel("layers")
+    return store
+
+
+@pytest.mark.parametrize("select, count", [
+    ((), 0),                      # nothing panel-selected
+    (((0, 1),), 0),               # an unreferenced rect
+    (((0, 0),), 1),               # the referenced rect: its reference would dangle
+    (((0, 0), (0, 2)), 0),        # the target AND its reference: nothing is left to dangle
+], ids=["none", "unreferenced", "referenced", "target-and-reference"])
+def test_layers_panel_selection_orphan_count_counts_references_a_panel_delete_would_strand(select, count):
+    """Row 327: the Layers delete's question, over the PANEL selection, as
+    `selection_orphan_count` is over the canvas one (runtime_contexts.yaml)."""
+    store = _referenced_rect_panel_store(select)
+    view = store._active_document_view()
+    assert view["layers_panel_selection_orphan_count"] == count
+    assert view["selection_orphan_count"] == 0, "control: the canvas selection is empty"
+
+
+def test_delete_layer_selection_from_actions_yaml_asks_before_stranding_a_reference():
+    """Row 327: `delete_layer_selection` asks in its YAML, as `delete_selection`
+    does. Until this row the law lived in two native gates (the web's dispatch,
+    the Mac's) and the reference and the Windows engine deleted without asking."""
+    store = _referenced_rect_panel_store(((0, 0),))
+    before = json.dumps(store._document, sort_keys=True)
+    _run_yaml_action_with_dialogs(store, "delete_layer_selection")
+    assert json.dumps(store._document, sort_keys=True) == before, "nothing is deleted before the answer"
+    assert store.get_dialog_id() == "delete_layer_orphan_confirm"
+    assert (store.get_dialog_params() or {}).get("count") == 1
+    assert store.get_panel("layers", "layers_panel_selection") == [{"__path__": [0, 0]}], \
+        "the panel selection survives the ask, so the confirm deletes the same rows"
+
+
+def test_delete_layer_selection_from_actions_yaml_deletes_when_nothing_would_dangle():
+    store = _referenced_rect_panel_store(((0, 1),))
+    _run_yaml_action_with_dialogs(store, "delete_layer_selection")
+    after = _doc_of(store)
+    assert [type(c).__name__ for c in after.layers[0].children] == ["Rect", "ReferenceElem"]
+    assert store.get_dialog_id() is None
+    assert store.get_panel("layers", "layers_panel_selection") == []
+
+
 def test_place_instance_from_actions_yaml_appends_a_reference_to_the_panel_selected_master():
     """`actions.yaml` place_instance (SYMBOLS.md §7): a by-id reference to the
     master `panel.selected_symbol` names, with a freshly minted id, appended to

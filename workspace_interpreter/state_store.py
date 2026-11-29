@@ -1642,6 +1642,8 @@ class StateStore:
                 "next_layer_name": "Layer 1",
                 "new_layer_insert_index": 0,
                 "layers_panel_selection_count": sel_count,
+                # No document: nothing can be stranded (row 327).
+                "layers_panel_selection_orphan_count": 0,
                 # No document: no item is a container and none is a group.
                 "layers_panel_selection_is_container": False,
                 "layers_panel_selection_has_group": False,
@@ -1736,6 +1738,10 @@ class StateStore:
             "layers_panel_selection_count": sel_count,
             "layers_panel_selection_is_container": layers_panel_selection_is_container,
             "layers_panel_selection_has_group": layers_panel_selection_has_group,
+            # Row 327: the Layers delete's question over the PANEL selection, by
+            # the predicate selection_orphan_count uses over the canvas one;
+            # delete_layer_selection asks in its YAML when it is > 0.
+            "layers_panel_selection_orphan_count": self._selection_orphan_count(sel_paths),
             **_layer_facts(layers),
             "has_selection": has_selection,
             "selection_count": selection_count,

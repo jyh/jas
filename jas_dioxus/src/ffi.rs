@@ -10030,6 +10030,48 @@ mod tests {
         engine_of(e).store.borrow_mut().set_panel("layers_panel_content", "layers_panel_selection", paths);
     }
 
+    /// Row 327 (STATUS-flask 1116/1117): the Layers delete asks in its YAML,
+    /// as `delete_selection` does, so the ENGINE (the Windows shell's route)
+    /// asks too. Until this row the law was native in the web and Mac
+    /// dispatchers only, and here a Layers Delete of a referenced target
+    /// deleted it at once (flask's box: `KEY RAN key=Delete ... dialog=none`).
+    /// `live_reference.svg`: the rect `r1` at [0,0] is the target of the
+    /// id-less `<use>` at [0,1]. The count is pinned here because the
+    /// dialog-action corpus pins a dialog's id and state, never its params.
+    #[test]
+    fn delete_layer_selection_by_action_asks_before_stranding_a_reference() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        const DELETE: &str = r#"{"panel":"layers_panel_content","action":"delete_layer_selection","params":{}}"#;
+        let e = engine_on("live_reference.svg");
+        with_layers_selection(e, serde_json::json!([{"__path__": [0, 0]}]));
+        let before = doc_json(e);
+        let (reply, err) = dispatch(e, DELETE);
+        let v: serde_json::Value = serde_json::from_str(&reply).unwrap_or_else(|_| panic!("{reply} {err}"));
+        assert_eq!(v["dialog"], "delete_layer_orphan_confirm", "an orphan asks first: {reply} {err}");
+        assert_eq!(doc_json(e), before, "and deletes nothing yet");
+        assert_eq!(engine_of(e).store.borrow().dialog_params().and_then(|p| p.get("count")).cloned(),
+                   Some(serde_json::json!(1)), "the dialog names the count");
+        assert_eq!(layers_selection(e), serde_json::json!([{"__path__": [0, 0]}]),
+                   "the panel selection is kept for the confirm");
+        let ev = serde_json::json!({"path": dialog_leaf_path(e, "button", "Delete"), "event": "click"}).to_string();
+        let (reply, err) = dialog_event(e, &ev);
+        assert!(!reply.is_empty(), "its Delete ran: {err}");
+        assert_eq!(engine_of(e).with_document(|d| d.layers[0].children().map_or(0, |c| c.len())), 1,
+                   "its Delete deleted the rect and left the <use>");
+        assert_eq!(engine_of(e).store.borrow().dialog_id(), None, "and closed the dialog");
+        unsafe { jas_engine_free(e) };
+
+        // The control: the <use> alone strands nothing, so it goes at once.
+        let e = engine_on("live_reference.svg");
+        with_layers_selection(e, serde_json::json!([{"__path__": [0, 1]}]));
+        let (reply, err) = dispatch(e, DELETE);
+        let v: serde_json::Value = serde_json::from_str(&reply).unwrap_or_else(|_| panic!("{reply} {err}"));
+        assert_eq!(err, "", "nothing refused: {reply}");
+        assert_eq!(v["doc_changed"], true, "no orphan: deleted ({reply})");
+        assert_eq!(engine_of(e).store.borrow().dialog_id(), None, "no dialog");
+        unsafe { jas_engine_free(e) };
+    }
+
     /// G11 (STATUS-jas row 73): Enter Isolation Mode in the ENGINE must reach
     /// the MODEL's stack, which the anchor tools read (Partial / Interior
     /// Selection's hit, `effects.rs`), not only the Layers panel's store bucket.

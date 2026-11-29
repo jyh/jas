@@ -314,8 +314,8 @@ public enum LayersPanel {
     @discardableResult
     /// The tree's keyboard Delete/Backspace (STATUS-jas row 141): the
     /// last-layer rule, then `delete_layer_selection` through the PANEL
-    /// dispatch, where the one orphan gate lives (part 2b). An orphaning
-    /// delete opens the yaml confirm and runs nothing.
+    /// dispatch. The action's YAML asks before an orphaning delete (row 327):
+    /// it opens the confirm and runs nothing.
     static func keyboardDelete(model: Model, onDialogOpened: (() -> Void)?) {
         let paths = layersPanelSelection(model: model)
         guard !paths.isEmpty else { return }

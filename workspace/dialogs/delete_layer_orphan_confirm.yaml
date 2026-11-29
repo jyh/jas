@@ -6,11 +6,13 @@ delete_layer_orphan_confirm:
     instances exactly like the primary delete, so the panel delete is gated
     by the same pure predicate orphaned_references(document, deletion_paths)
     — here deletion_paths is the panel selection (the panel-selected paths),
-    NOT the canvas selection. Opened by the panel delete entry points (the
-    panel context-menu "Delete Selection" item and the in-panel
-    Delete / Backspace key) ONLY when deleting the panel selection would
-    orphan one or more live instances. When the predicate is empty the panel
-    delete proceeds inline with no dialog (unchanged behavior).
+    NOT the canvas selection. delete_layer_selection's own effects open it
+    (actions.yaml, through active_document.layers_panel_selection_orphan_count),
+    so every panel delete route meets it: the panel context-menu "Delete
+    Selection" item and the in-panel Delete / Backspace key. It opens ONLY
+    when deleting the panel selection would orphan one or more live
+    instances. When the predicate is empty the panel delete proceeds inline
+    with no dialog.
 
     The count of would-be-orphaned referrers is passed in as the `count`
     param and surfaced verbatim in the body text:

@@ -5,9 +5,9 @@ import Foundation
 /// the dock renders the panel with, plus the row bound as `node` by
 /// ``WidgetEvent/rowBinding`` (the copy the forms runner also uses). The view
 /// draws ``entries`` and runs a pick through ``pick(_:model:onDialogWrite:onDialogOpened:onDialogClosed:)``,
-/// the engine's door, so the yaml's own `enabled_when` and the dispatch-path
-/// guards (the last-layer rule and the orphan gate) apply to it as to every
-/// other route. Nothing here is Mac-specific; the view keeps only the drawing.
+/// the engine's door, so the yaml's own `enabled_when`, the action's own
+/// YAML (the orphan gate, row 327) and the dispatch-path guard (the last-layer
+/// rule) apply to it as to every other route. Nothing here is Mac-specific; the view keeps only the drawing.
 struct LayersRowMenu {
     static let panelId = "layers_panel_content"
 
