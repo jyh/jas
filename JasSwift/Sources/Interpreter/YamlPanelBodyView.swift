@@ -4175,6 +4175,9 @@ struct TreeViewContent: View {
     /// Row 316 (309d) step 3: the spec's `lp_tree` node, whose templates name
     /// each row and its select square (`treeRowAxLabels`); empty names none.
     var treeSpec: [String: Any] = [:]
+    /// Row 338: whether each row's thumbnail is hidden from VoiceOver, as the
+    /// spec's `lp_preview` says (`treePreviewIsDecoration`).
+    private var previewHidden: Bool { treePreviewIsDecoration(treeSpec) }
     /// The collapsed containers, the panel selection and the row being renamed
     /// are the Layers panel's STORE values (`panel.collapsed_paths`,
     /// `panel.layers_panel_selection`, `panel.renaming_element`), the ones
@@ -4542,8 +4545,11 @@ struct TreeViewContent: View {
             } else {
                 Spacer().frame(width: 16)
             }
-            // Preview thumbnail
+            // Preview thumbnail. Row 338: hidden from VoiceOver as the spec's
+            // `lp_preview` says (`treePreviewIsDecoration`): the name text
+            // beside it names the row.
             ElementThumbnail(elem: elem, size: 24)
+                .accessibilityHidden(previewHidden)
             // Name — inline TextField when renaming, Text otherwise
             if renamingPath == path {
                 TextField("", text: $editingName, onCommit: {
