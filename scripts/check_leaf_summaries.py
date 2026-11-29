@@ -14,10 +14,15 @@ INTERACTIVE, or when it carries a non-empty `behavior`, and it is not a
 container (row 316 names containers) and not a `text` (its content is its
 name). It is NAMED when its `summary` or its `label` is a non-empty string.
 
-THE RATCHET: `scripts/leaf_summaries_baseline.tsv` lists unnamed leaves
-accepted as debt (the dialogs, row 317b part ii). It may only SHRINK: an
-unnamed leaf not listed reds, and a listed leaf that is now named (or gone)
-reds too, so the file never outlives its debt.
+A `tabs` node must carry a `summary` too. The web and the Mac draw one button
+per page, each named by its page label, but Windows plans the strip as ONE
+`select` leaf (`canonical_tabs_node`, panel_plan.rs), and that leaf is named
+only by the summary it copies from the node.
+
+THERE IS NO RATCHET: every leaf in the bundle is named. Part i (#1198) named
+the 39 panel leaves and accepted the 126 dialog leaves as shrink-only debt;
+part ii named those 126 and deleted the debt file, so an unnamed leaf reds the
+day it is written.
 
 WHAT IT DOES NOT COVER: whether the name is GOOD (that is a reading); leaves
 the bundle does not hold (native widgets: the Layers tree's rows, whose names
@@ -36,7 +41,6 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUNDLE = os.path.join(ROOT, "workspace", "workspace.json")
-BASELINE = os.path.join(ROOT, "scripts", "leaf_summaries_baseline.tsv")
 
 # The leaf kinds a person presses, types into or drags.
 INTERACTIVE = frozenset({
@@ -62,7 +66,8 @@ def _key(where: str, node: dict, path: str) -> str:
 
 
 def census(bundle: dict) -> tuple[int, list[str]]:
-    """(pressable leaves read, keys of the unnamed ones), over panels and dialogs."""
+    """(pressable leaves and tab strips read, keys of the unnamed ones), over
+    panels and dialogs."""
     seen = 0
     unnamed: list[str] = []
 
@@ -70,7 +75,11 @@ def census(bundle: dict) -> tuple[int, list[str]]:
         nonlocal seen
         if isinstance(n, dict):
             t = n.get("type")
-            if isinstance(t, str) and t not in CONTAINERS and t != "text" and (
+            if t == "tabs":
+                seen += 1
+                if not (isinstance(n.get("summary"), str) and n["summary"].strip()):
+                    unnamed.append(_key(where, n, path))
+            elif isinstance(t, str) and t not in CONTAINERS and t != "text" and (
                     t in INTERACTIVE or n.get("behavior")):
                 seen += 1
                 if not _named(n):
@@ -87,36 +96,16 @@ def census(bundle: dict) -> tuple[int, list[str]]:
     return seen, unnamed
 
 
-def read_baseline(path: str) -> list[str]:
-    if not os.path.exists(path):
-        return []
-    with open(path, encoding="utf-8") as f:
-        return [l.rstrip("\n") for l in f if l.strip() and not l.startswith("#")]
-
-
-def verdict(seen: int, unnamed: list[str], baseline: list[str]) -> tuple[int, list[str]]:
-    """(rc, report lines). rc 1 on a new unnamed leaf, a stale baseline row,
-    a duplicate key, or a census that read nothing."""
-    out: list[str] = []
+def verdict(seen: int, unnamed: list[str]) -> tuple[int, list[str]]:
+    """(rc, report lines). rc 1 on any unnamed leaf, or a census that read nothing."""
     if seen == 0:
         return 1, ["check_leaf_summaries: REFUSED -- the census read 0 pressable leaves (wrong bundle?)"]
-    dup = sorted({k for k in unnamed if unnamed.count(k) > 1})
-    new = sorted(set(unnamed) - set(baseline))
-    stale = sorted(set(baseline) - set(unnamed))
-    for k in dup:
-        out.append(f"  DUPLICATE KEY (two unnamed leaves share it; give one an id): {k}")
-    for k in new:
-        out.append(f"  UNNAMED (no summary, no label): {k}")
-    for k in stale:
-        out.append(f"  STALE BASELINE ROW (now named or gone; delete it): {k}")
-    if dup or new or stale:
-        out.insert(0, f"check_leaf_summaries: FAIL ({len(new)} new unnamed, {len(stale)} stale, "
-                      f"{len(dup)} duplicate; {seen} pressable leaves read)")
-        return 1, out
-    return 0, [f"check_leaf_summaries: OK ({seen} pressable leaves read in panels + dialogs; "
-               f"{seen - len(unnamed)} named; {len(unnamed)} baselined debt in "
-               f"{os.path.basename(BASELINE)}). NOT COVERED: native leaves outside the bundle; "
-               f"whether a name is good."]
+    if unnamed:
+        return 1, [f"check_leaf_summaries: FAIL ({len(unnamed)} unnamed of {seen} read)"] + [
+            f"  UNNAMED (no summary, no label; a tab strip needs a summary): {k}" for k in sorted(unnamed)]
+    return 0, [f"check_leaf_summaries: OK ({seen} pressable leaves and tab strips read in panels + "
+               f"dialogs; all named). NOT COVERED: native leaves outside the bundle; whether a name "
+               f"is good; that a shell gives the name to a screen reader."]
 
 
 def self_test() -> int:
@@ -130,9 +119,9 @@ def self_test() -> int:
 
     s, u = census(bundle({"type": "number_input", "id": "a"}))
     arm("an unnamed input is caught", u == ["panels/p\tnumber_input\ta"] and s == 1)
-    arm("...and reds", verdict(s, u, [])[0] == 1)
+    arm("...and reds", verdict(s, u)[0] == 1)
     s, u = census(bundle({"type": "number_input", "id": "a", "summary": "Width"}))
-    arm("a summary names it", u == [] and s == 1 and verdict(s, u, [])[0] == 0)
+    arm("a summary names it", u == [] and s == 1 and verdict(s, u)[0] == 0)
     s, u = census(bundle({"type": "button", "id": "b", "label": "OK"}))
     arm("a label names it", u == [] and s == 1)
     s, u = census(bundle({"type": "slider", "id": "c", "summary": "  "}))
@@ -148,12 +137,16 @@ def self_test() -> int:
     s, u = census(bundle({"type": "color_swatch"}))
     arm("an id-less leaf is keyed by its path", u == ["panels/p\tcolor_swatch\t/content/children/0"])
     s, u = census(bundle({"type": "select", "id": "d"}, sect="dialogs"))
-    arm("dialogs are read", u == ["dialogs/p\tselect\td"])
-    arm("a baselined leaf passes", verdict(s, u, ["dialogs/p\tselect\td"])[0] == 0)
-    arm("a stale baseline row reds", verdict(s, [], ["dialogs/p\tselect\td"])[0] == 1 if s else False)
-    arm("an empty census refuses", verdict(0, [], [])[0] == 1)
-    s, u = census(bundle({"type": "slider", "id": "e"}, {"type": "slider", "id": "e"}))
-    arm("a duplicate key reds", verdict(s, u, ["panels/p\tslider\te"])[0] == 1)
+    arm("dialogs are read", u == ["dialogs/p\tselect\td"] and verdict(s, u)[0] == 1)
+    arm("an empty census refuses", verdict(0, [])[0] == 1)
+    page = {"id": "one", "label": "One", "content": {"type": "container", "children": []}}
+    s, u = census(bundle({"type": "tabs", "id": "t", "tabs": [page]}, sect="dialogs"))
+    arm("a tab strip with no summary is caught", u == ["dialogs/p\ttabs\tt"] and s == 1)
+    s, u = census(bundle({"type": "tabs", "id": "t", "label": "x", "tabs": [page]}, sect="dialogs"))
+    arm("...and a label does not name it (the strip copies only the summary)", u == ["dialogs/p\ttabs\tt"])
+    s, u = census(bundle({"type": "tabs", "id": "t", "summary": "Page", "tabs": [
+        {"id": "one", "label": "One", "content": {"type": "number_input", "id": "n"}}]}, sect="dialogs"))
+    arm("a named strip passes and its pages are still read", s == 2 and u == ["dialogs/p\tnumber_input\tn"])
     failed = [n for n, ok in arms if not ok]
     for n, ok in arms:
         print(f"  {'ok ' if ok else 'FAIL'} {n}")
@@ -165,13 +158,12 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--self-test", action="store_true")
     ap.add_argument("--bundle", default=BUNDLE)
-    ap.add_argument("--baseline", default=BASELINE)
     a = ap.parse_args()
     if a.self_test:
         return self_test()
     with open(a.bundle, encoding="utf-8") as f:
         seen, unnamed = census(json.load(f))
-    rc, lines = verdict(seen, unnamed, read_baseline(a.baseline))
+    rc, lines = verdict(seen, unnamed)
     print("\n".join(lines))
     return rc
 
