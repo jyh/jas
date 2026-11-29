@@ -318,6 +318,11 @@ jobs:
       # a shape that happened to be satisfied.
       - run: python scripts/check_scene_tables.py --self-test
       - run: python scripts/check_scene_tables.py
+      # Row 317b: every pressable leaf the spec draws has a name (a summary or a
+      # visible label), which every shell gives a screen reader. RED on `main`
+      # when written (39 panel leaves); the dialogs ride a shrink-only ratchet.
+      - run: python scripts/check_leaf_summaries.py --self-test
+      - run: python scripts/check_leaf_summaries.py
       # ⭐ THE DECLARATION JOIN. Same receipt as the scene join above: RED on
       # `main` when written, naming THREE clauses that were emitted on one
       # scene and nowhere else -- O5.1, O3.4 and O3.C1. Two of them were found
@@ -1185,6 +1190,11 @@ jobs:
           # This lane is where that claim is actually tested.
           python scripts/check_scene_tables.py --self-test
           python scripts/check_scene_tables.py
+          # Row 317b: the leaf-name census reads the bundle as utf-8 (it holds
+          # non-ASCII text) and prints keys to a cp1252 console; this lane is
+          # where either would break.
+          python scripts/check_leaf_summaries.py --self-test
+          python scripts/check_leaf_summaries.py
           # The declaration join reads the same `utf-8-sig` .ps1 the scene join
           # does, and its parse is column-sensitive; this lane is where a
           # platform difference in either claim would actually show.

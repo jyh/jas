@@ -159,7 +159,8 @@
         "y": 7
       },
       "static": {
-        "icon": "search"
+        "icon": "search",
+        "summary": "Search"
       },
       "type": "icon_button",
       "values": {
