@@ -139,6 +139,7 @@ swatch_options:
             col: 9
             children:
               - id: so_name_input
+                summary: "Swatch Name"
                 type: text_input
                 placeholder: "Swatch Name"
                 bind:
@@ -155,6 +156,7 @@ swatch_options:
             col: 9
             children:
               - id: so_color_type
+                summary: "Color Type"
                 type: select
                 options:
                   - { label: "Process Color", value: process }
@@ -193,6 +195,7 @@ swatch_options:
             col: 9
             children:
               - id: so_color_mode
+                summary: "Color Mode"
                 type: select
                 options:
                   - { label: "Grayscale", value: grayscale }
@@ -307,6 +310,7 @@ swatch_options:
                 children:
                   - { type: text, content: "#", style: { font_size: 10 } }
                   - id: so_hex
+                    summary: "Hex color"
                     type: text_input
                     placeholder: "000000"
                     style: { flex: 1 }

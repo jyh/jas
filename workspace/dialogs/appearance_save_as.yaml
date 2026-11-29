@@ -15,6 +15,7 @@ appearance_save_as:
     children:
       - { type: text, content: "Appearance name:" }
       - id: appearance_name_input
+        summary: "Appearance name"
         type: text_input
         placeholder: "My Theme"
         bind:

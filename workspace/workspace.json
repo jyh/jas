@@ -28528,6 +28528,7 @@
           },
           {
             "id": "appearance_name_input",
+            "summary": "Appearance name",
             "type": "text_input",
             "placeholder": "My Theme",
             "bind": {
@@ -28752,6 +28753,7 @@
                 "children": [
                   {
                     "id": "ao_name_input",
+                    "summary": "Name",
                     "type": "text_input",
                     "placeholder": "Artboard Name",
                     "bind": {
@@ -28784,6 +28786,7 @@
                 "children": [
                   {
                     "id": "ao_preset",
+                    "summary": "Preset",
                     "type": "select",
                     "options": [
                       {
@@ -28871,6 +28874,7 @@
                 "children": [
                   {
                     "id": "ao_width",
+                    "summary": "Width",
                     "type": "number_input",
                     "min": 1,
                     "style": {
@@ -28968,6 +28972,7 @@
                 "children": [
                   {
                     "id": "ao_x",
+                    "summary": "X",
                     "type": "number_input",
                     "style": {
                       "width": 80
@@ -29002,6 +29007,7 @@
                 "children": [
                   {
                     "id": "ao_height",
+                    "summary": "Height",
                     "type": "number_input",
                     "min": 1,
                     "style": {
@@ -29056,6 +29062,7 @@
                 "children": [
                   {
                     "id": "ao_y",
+                    "summary": "Y",
                     "type": "number_input",
                     "style": {
                       "width": 80
@@ -29090,6 +29097,7 @@
                 "children": [
                   {
                     "id": "ao_orientation",
+                    "summary": "Orientation",
                     "type": "icon_button_group",
                     "options": [
                       {
@@ -29138,6 +29146,7 @@
                 "children": [
                   {
                     "id": "ao_fill_dropdown",
+                    "summary": "Fill",
                     "type": "select",
                     "options": [
                       {
@@ -29260,6 +29269,7 @@
                 "children": [
                   {
                     "id": "ao_video_par",
+                    "summary": "Video Ruler Pixel Aspect Ratio",
                     "type": "number_input",
                     "style": {
                       "width": 80
@@ -29491,6 +29501,7 @@
                     "children": [
                       {
                         "id": "bbo_fidelity",
+                        "summary": "Fidelity",
                         "type": "slider",
                         "min": 1,
                         "max": 5,
@@ -30077,6 +30088,7 @@
                 "children": [
                   {
                     "id": "bo_precision_input",
+                    "summary": "Precision",
                     "type": "number_input",
                     "min": 0.001,
                     "max": 100,
@@ -30181,6 +30193,7 @@
                 "children": [
                   {
                     "id": "bo_simplify_precision_input",
+                    "summary": "Simplify Precision",
                     "type": "number_input",
                     "min": 0.01,
                     "max": 10,
@@ -30283,6 +30296,7 @@
           },
           {
             "id": "brush_lib_name_input",
+            "summary": "Library name",
             "type": "text_input",
             "placeholder": "My Brushes",
             "bind": {
@@ -30570,6 +30584,7 @@
                 "children": [
                   {
                     "id": "bo_name_input",
+                    "summary": "Name",
                     "type": "text_input",
                     "placeholder": "Brush Name",
                     "bind": {
@@ -31234,6 +31249,7 @@
                               {
                                 "type": "radio_group",
                                 "id": "cp_radio_h",
+                                "summary": "Show Hue on the color bar",
                                 "options": [
                                   {
                                     "id": "h",
@@ -31249,6 +31265,7 @@
                               {
                                 "type": "number_input",
                                 "id": "cp_h",
+                                "summary": "Hue",
                                 "style": {
                                   "width": 60
                                 },
@@ -31276,6 +31293,7 @@
                               {
                                 "type": "radio_group",
                                 "id": "cp_radio_s",
+                                "summary": "Show Saturation on the color bar",
                                 "options": [
                                   {
                                     "id": "s",
@@ -31291,6 +31309,7 @@
                               {
                                 "type": "number_input",
                                 "id": "cp_s",
+                                "summary": "Saturation",
                                 "style": {
                                   "width": 60
                                 },
@@ -31318,6 +31337,7 @@
                               {
                                 "type": "radio_group",
                                 "id": "cp_radio_b",
+                                "summary": "Show Brightness on the color bar",
                                 "options": [
                                   {
                                     "id": "b",
@@ -31333,6 +31353,7 @@
                               {
                                 "type": "number_input",
                                 "id": "cp_b",
+                                "summary": "Brightness",
                                 "style": {
                                   "width": 60
                                 },
@@ -31462,6 +31483,7 @@
                               {
                                 "type": "radio_group",
                                 "id": "cp_radio_r",
+                                "summary": "Show Red on the color bar",
                                 "options": [
                                   {
                                     "id": "r",
@@ -31477,6 +31499,7 @@
                               {
                                 "type": "number_input",
                                 "id": "cp_r",
+                                "summary": "Red",
                                 "style": {
                                   "width": 60
                                 },
@@ -31504,6 +31527,7 @@
                               {
                                 "type": "radio_group",
                                 "id": "cp_radio_g",
+                                "summary": "Show Green on the color bar",
                                 "options": [
                                   {
                                     "id": "g",
@@ -31519,6 +31543,7 @@
                               {
                                 "type": "number_input",
                                 "id": "cp_g",
+                                "summary": "Green",
                                 "style": {
                                   "width": 60
                                 },
@@ -31546,6 +31571,7 @@
                               {
                                 "type": "radio_group",
                                 "id": "cp_radio_bl",
+                                "summary": "Show Blue on the color bar",
                                 "options": [
                                   {
                                     "id": "bl",
@@ -31561,6 +31587,7 @@
                               {
                                 "type": "number_input",
                                 "id": "cp_bl",
+                                "summary": "Blue",
                                 "style": {
                                   "width": 60
                                 },
@@ -31593,6 +31620,7 @@
                               {
                                 "type": "text_input",
                                 "id": "cp_hex",
+                                "summary": "Hex color",
                                 "placeholder": "000000",
                                 "style": {
                                   "width": 60
@@ -31627,6 +31655,7 @@
                               {
                                 "type": "number_input",
                                 "id": "cp_c",
+                                "summary": "Cyan",
                                 "style": {
                                   "width": 55
                                 },
@@ -31658,6 +31687,7 @@
                               {
                                 "type": "number_input",
                                 "id": "cp_m",
+                                "summary": "Magenta",
                                 "style": {
                                   "width": 55
                                 },
@@ -31689,6 +31719,7 @@
                               {
                                 "type": "number_input",
                                 "id": "cp_y",
+                                "summary": "Yellow",
                                 "style": {
                                   "width": 55
                                 },
@@ -31720,6 +31751,7 @@
                               {
                                 "type": "number_input",
                                 "id": "cp_k",
+                                "summary": "Black",
                                 "style": {
                                   "width": 55
                                 },
@@ -32063,6 +32095,7 @@
                       },
                       {
                         "id": "ds_bleed_top",
+                        "summary": "Bleed Top",
                         "type": "number_input",
                         "min": 0,
                         "style": {
@@ -32104,6 +32137,7 @@
                       },
                       {
                         "id": "ds_bleed_bottom",
+                        "summary": "Bleed Bottom",
                         "type": "number_input",
                         "min": 0,
                         "style": {
@@ -32154,6 +32188,7 @@
                       },
                       {
                         "id": "ds_bleed_left",
+                        "summary": "Bleed Left",
                         "type": "number_input",
                         "min": 0,
                         "style": {
@@ -32195,6 +32230,7 @@
                       },
                       {
                         "id": "ds_bleed_right",
+                        "summary": "Bleed Right",
                         "type": "number_input",
                         "min": 0,
                         "style": {
@@ -32309,6 +32345,7 @@
               },
               {
                 "id": "ds_grid_size",
+                "summary": "Grid Size (pt)",
                 "type": "number_input",
                 "min": 1,
                 "style": {
@@ -32329,6 +32366,7 @@
               },
               {
                 "id": "ds_grid_color",
+                "summary": "Grid Color",
                 "type": "text_input",
                 "style": {
                   "width": 100
@@ -32377,6 +32415,7 @@
               },
               {
                 "id": "ds_paper_color",
+                "summary": "Paper Color",
                 "type": "text_input",
                 "style": {
                   "width": 100
@@ -32417,6 +32456,7 @@
               },
               {
                 "id": "ds_transparency_flattener_preset",
+                "summary": "Flattener Preset",
                 "type": "select",
                 "options": [
                   {
@@ -33081,6 +33121,7 @@
           },
           {
             "id": "gradient_lib_name_input",
+            "summary": "Library name",
             "type": "text_input",
             "placeholder": "My Gradients",
             "bind": {
@@ -33239,6 +33280,7 @@
                 "children": [
                   {
                     "id": "lo_name_input",
+                    "summary": "Name",
                     "type": "text_input",
                     "placeholder": "Layer Name",
                     "bind": {
@@ -33271,6 +33313,7 @@
                 "children": [
                   {
                     "id": "lo_color_preset",
+                    "summary": "Color",
                     "type": "select",
                     "options": [
                       {
@@ -33496,6 +33539,7 @@
                       },
                       {
                         "id": "lo_dim_percentage",
+                        "summary": "Dim Images to (%)",
                         "type": "number_input",
                         "min": 0,
                         "max": 100,
@@ -33637,6 +33681,7 @@
                     "children": [
                       {
                         "id": "pto_fidelity",
+                        "summary": "Fidelity",
                         "type": "slider",
                         "min": 1,
                         "max": 5,
@@ -33746,6 +33791,7 @@
                     "children": [
                       {
                         "id": "pto_edit_within",
+                        "summary": "Edit Selected Paths Within (pixels)",
                         "type": "slider",
                         "min": 1,
                         "max": 50,
@@ -33763,6 +33809,7 @@
                     "children": [
                       {
                         "id": "pto_edit_within_val",
+                        "summary": "Edit Selected Paths Within (pixels)",
                         "type": "number_input",
                         "min": 1,
                         "max": 50,
@@ -33961,6 +34008,7 @@
                 "children": [
                   {
                     "id": "ph_min_word",
+                    "summary": "Words Longer Than (letters)",
                     "type": "number_input",
                     "min": 2,
                     "max": 25,
@@ -34011,6 +34059,7 @@
                 "children": [
                   {
                     "id": "ph_min_before",
+                    "summary": "After First (letters)",
                     "type": "number_input",
                     "min": 1,
                     "max": 10,
@@ -34061,6 +34110,7 @@
                 "children": [
                   {
                     "id": "ph_min_after",
+                    "summary": "Before Last (letters)",
                     "type": "number_input",
                     "min": 1,
                     "max": 10,
@@ -34111,6 +34161,7 @@
                 "children": [
                   {
                     "id": "ph_limit",
+                    "summary": "Hyphen Limit (hyphens)",
                     "type": "number_input",
                     "min": 0,
                     "max": 25,
@@ -34161,6 +34212,7 @@
                 "children": [
                   {
                     "id": "ph_zone",
+                    "summary": "Hyphenation Zone",
                     "type": "number_input",
                     "min": 0,
                     "max": 1296,
@@ -34190,6 +34242,7 @@
                 "children": [
                   {
                     "id": "ph_bias",
+                    "summary": "Better Spacing to Fewer Hyphens",
                     "type": "slider",
                     "min": 0,
                     "max": 6,
@@ -34483,6 +34536,7 @@
                 "children": [
                   {
                     "id": "pj_word_spacing_min",
+                    "summary": "Word Spacing Minimum",
                     "type": "number_input",
                     "min": 0,
                     "max": 1000,
@@ -34501,6 +34555,7 @@
                 "children": [
                   {
                     "id": "pj_word_spacing_desired",
+                    "summary": "Word Spacing Desired",
                     "type": "number_input",
                     "min": 0,
                     "max": 1000,
@@ -34519,6 +34574,7 @@
                 "children": [
                   {
                     "id": "pj_word_spacing_max",
+                    "summary": "Word Spacing Maximum",
                     "type": "number_input",
                     "min": 0,
                     "max": 1000,
@@ -34555,6 +34611,7 @@
                 "children": [
                   {
                     "id": "pj_letter_spacing_min",
+                    "summary": "Letter Spacing Minimum",
                     "type": "number_input",
                     "min": -100,
                     "max": 500,
@@ -34573,6 +34630,7 @@
                 "children": [
                   {
                     "id": "pj_letter_spacing_desired",
+                    "summary": "Letter Spacing Desired",
                     "type": "number_input",
                     "min": -100,
                     "max": 500,
@@ -34591,6 +34649,7 @@
                 "children": [
                   {
                     "id": "pj_letter_spacing_max",
+                    "summary": "Letter Spacing Maximum",
                     "type": "number_input",
                     "min": -100,
                     "max": 500,
@@ -34627,6 +34686,7 @@
                 "children": [
                   {
                     "id": "pj_glyph_scaling_min",
+                    "summary": "Glyph Scaling Minimum",
                     "type": "number_input",
                     "min": 50,
                     "max": 200,
@@ -34645,6 +34705,7 @@
                 "children": [
                   {
                     "id": "pj_glyph_scaling_desired",
+                    "summary": "Glyph Scaling Desired",
                     "type": "number_input",
                     "min": 50,
                     "max": 200,
@@ -34663,6 +34724,7 @@
                 "children": [
                   {
                     "id": "pj_glyph_scaling_max",
+                    "summary": "Glyph Scaling Maximum",
                     "type": "number_input",
                     "min": 50,
                     "max": 200,
@@ -34702,6 +34764,7 @@
                 "children": [
                   {
                     "id": "pj_auto_leading",
+                    "summary": "Auto Leading",
                     "type": "number_input",
                     "min": 0,
                     "max": 500,
@@ -34743,6 +34806,7 @@
                 "children": [
                   {
                     "id": "pj_single_word_justify",
+                    "summary": "Single Word Justification",
                     "type": "select",
                     "style": {
                       "width": "100%"
@@ -35286,6 +35350,7 @@
           {
             "id": "print_tabs",
             "type": "tabs",
+            "summary": "Print settings page",
             "bind": {
               "value": "dialog.active_tab"
             },
@@ -35323,6 +35388,7 @@
                           "children": [
                             {
                               "id": "pr_preset",
+                              "summary": "Print Preset",
                               "type": "select",
                               "options": [
                                 {
@@ -35372,6 +35438,7 @@
                           "children": [
                             {
                               "id": "pr_copies",
+                              "summary": "Copies",
                               "type": "number_input",
                               "min": 1,
                               "style": {
@@ -35440,6 +35507,7 @@
                           "children": [
                             {
                               "id": "pr_range_mode",
+                              "summary": "Artboard Range",
                               "type": "select",
                               "options": [
                                 {
@@ -35463,6 +35531,7 @@
                           "children": [
                             {
                               "id": "pr_range_input",
+                              "summary": "Artboards to Print",
                               "type": "text_input",
                               "placeholder": "1-3, 5",
                               "bind": {
@@ -35524,6 +35593,7 @@
                           "children": [
                             {
                               "id": "pr_media_size",
+                              "summary": "Media Size",
                               "type": "select",
                               "options": [
                                 {
@@ -35589,6 +35659,7 @@
                           "children": [
                             {
                               "id": "pr_media_width",
+                              "summary": "Media Width",
                               "type": "number_input",
                               "min": 1,
                               "style": {
@@ -35620,6 +35691,7 @@
                           "children": [
                             {
                               "id": "pr_media_height",
+                              "summary": "Media Height",
                               "type": "number_input",
                               "min": 1,
                               "style": {
@@ -35656,6 +35728,7 @@
                           "children": [
                             {
                               "id": "pr_orientation",
+                              "summary": "Orientation",
                               "type": "select",
                               "options": [
                                 {
@@ -35725,6 +35798,7 @@
                           "children": [
                             {
                               "id": "pr_print_layers",
+                              "summary": "Print Layers",
                               "type": "select",
                               "options": [
                                 {
@@ -35770,6 +35844,7 @@
                           "children": [
                             {
                               "id": "pr_placement_x",
+                              "summary": "Placement X",
                               "type": "number_input",
                               "style": {
                                 "width": 80
@@ -35799,6 +35874,7 @@
                           "children": [
                             {
                               "id": "pr_placement_y",
+                              "summary": "Placement Y",
                               "type": "number_input",
                               "style": {
                                 "width": 80
@@ -35833,6 +35909,7 @@
                           "children": [
                             {
                               "id": "pr_scaling_mode",
+                              "summary": "Scaling",
                               "type": "select",
                               "options": [
                                 {
@@ -35860,6 +35937,7 @@
                           "children": [
                             {
                               "id": "pr_custom_scale",
+                              "summary": "Custom Scale",
                               "type": "number_input",
                               "min": 1,
                               "style": {
@@ -35958,6 +36036,7 @@
                           "children": [
                             {
                               "id": "pr_printer_mark_type",
+                              "summary": "Printer Mark Type",
                               "type": "select",
                               "options": [
                                 {
@@ -35999,6 +36078,7 @@
                           "children": [
                             {
                               "id": "pr_trim_mark_weight",
+                              "summary": "Trim Mark Weight (pt)",
                               "type": "number_input",
                               "min": 0,
                               "style": {
@@ -36034,6 +36114,7 @@
                           "children": [
                             {
                               "id": "pr_mark_offset",
+                              "summary": "Mark Offset (pt)",
                               "type": "number_input",
                               "min": 0,
                               "style": {
@@ -36089,6 +36170,7 @@
                           "children": [
                             {
                               "id": "pr_mab_bleed_top",
+                              "summary": "Bleed Top",
                               "type": "number_input",
                               "min": 0,
                               "style": {
@@ -36120,6 +36202,7 @@
                           "children": [
                             {
                               "id": "pr_mab_bleed_bottom",
+                              "summary": "Bleed Bottom",
                               "type": "number_input",
                               "min": 0,
                               "style": {
@@ -36156,6 +36239,7 @@
                           "children": [
                             {
                               "id": "pr_mab_bleed_left",
+                              "summary": "Bleed Left",
                               "type": "number_input",
                               "min": 0,
                               "style": {
@@ -36187,6 +36271,7 @@
                           "children": [
                             {
                               "id": "pr_mab_bleed_right",
+                              "summary": "Bleed Right",
                               "type": "number_input",
                               "min": 0,
                               "style": {
@@ -36237,6 +36322,7 @@
                           "children": [
                             {
                               "id": "pr_out_mode",
+                              "summary": "Output Mode",
                               "type": "select",
                               "options": [
                                 {
@@ -36278,6 +36364,7 @@
                           "children": [
                             {
                               "id": "pr_out_emulsion",
+                              "summary": "Emulsion",
                               "type": "select",
                               "options": [
                                 {
@@ -36319,6 +36406,7 @@
                           "children": [
                             {
                               "id": "pr_out_image_polarity",
+                              "summary": "Image Polarity",
                               "type": "select",
                               "options": [
                                 {
@@ -36360,6 +36448,7 @@
                           "children": [
                             {
                               "id": "pr_out_printer_resolution",
+                              "summary": "Printer Resolution",
                               "type": "text_input",
                               "bind": {
                                 "value": "dialog.out_printer_resolution"
@@ -36513,6 +36602,7 @@
                           "children": [
                             {
                               "id": "pr_out_ink0_print",
+                              "summary": "Print Process Cyan",
                               "type": "checkbox",
                               "bind": {
                                 "checked": "dialog.out_ink0_print"
@@ -36539,6 +36629,7 @@
                           "children": [
                             {
                               "id": "pr_out_ink0_frequency",
+                              "summary": "Process Cyan Frequency",
                               "type": "number_input",
                               "min": 0,
                               "style": {
@@ -36556,6 +36647,7 @@
                           "children": [
                             {
                               "id": "pr_out_ink0_angle",
+                              "summary": "Process Cyan Angle",
                               "type": "number_input",
                               "style": {
                                 "width": 70
@@ -36572,6 +36664,7 @@
                           "children": [
                             {
                               "id": "pr_out_ink0_dot_shape",
+                              "summary": "Process Cyan Dot Shape",
                               "type": "select",
                               "options": [
                                 {
@@ -36623,6 +36716,7 @@
                           "children": [
                             {
                               "id": "pr_out_ink1_print",
+                              "summary": "Print Process Magenta",
                               "type": "checkbox",
                               "bind": {
                                 "checked": "dialog.out_ink1_print"
@@ -36649,6 +36743,7 @@
                           "children": [
                             {
                               "id": "pr_out_ink1_frequency",
+                              "summary": "Process Magenta Frequency",
                               "type": "number_input",
                               "min": 0,
                               "style": {
@@ -36666,6 +36761,7 @@
                           "children": [
                             {
                               "id": "pr_out_ink1_angle",
+                              "summary": "Process Magenta Angle",
                               "type": "number_input",
                               "style": {
                                 "width": 70
@@ -36682,6 +36778,7 @@
                           "children": [
                             {
                               "id": "pr_out_ink1_dot_shape",
+                              "summary": "Process Magenta Dot Shape",
                               "type": "select",
                               "options": [
                                 {
@@ -36733,6 +36830,7 @@
                           "children": [
                             {
                               "id": "pr_out_ink2_print",
+                              "summary": "Print Process Yellow",
                               "type": "checkbox",
                               "bind": {
                                 "checked": "dialog.out_ink2_print"
@@ -36759,6 +36857,7 @@
                           "children": [
                             {
                               "id": "pr_out_ink2_frequency",
+                              "summary": "Process Yellow Frequency",
                               "type": "number_input",
                               "min": 0,
                               "style": {
@@ -36776,6 +36875,7 @@
                           "children": [
                             {
                               "id": "pr_out_ink2_angle",
+                              "summary": "Process Yellow Angle",
                               "type": "number_input",
                               "style": {
                                 "width": 70
@@ -36792,6 +36892,7 @@
                           "children": [
                             {
                               "id": "pr_out_ink2_dot_shape",
+                              "summary": "Process Yellow Dot Shape",
                               "type": "select",
                               "options": [
                                 {
@@ -36843,6 +36944,7 @@
                           "children": [
                             {
                               "id": "pr_out_ink3_print",
+                              "summary": "Print Process Black",
                               "type": "checkbox",
                               "bind": {
                                 "checked": "dialog.out_ink3_print"
@@ -36869,6 +36971,7 @@
                           "children": [
                             {
                               "id": "pr_out_ink3_frequency",
+                              "summary": "Process Black Frequency",
                               "type": "number_input",
                               "min": 0,
                               "style": {
@@ -36886,6 +36989,7 @@
                           "children": [
                             {
                               "id": "pr_out_ink3_angle",
+                              "summary": "Process Black Angle",
                               "type": "number_input",
                               "style": {
                                 "width": 70
@@ -36902,6 +37006,7 @@
                           "children": [
                             {
                               "id": "pr_out_ink3_dot_shape",
+                              "summary": "Process Black Dot Shape",
                               "type": "select",
                               "options": [
                                 {
@@ -36985,6 +37090,7 @@
                           "children": [
                             {
                               "id": "pr_gfx_flatness",
+                              "summary": "Flatness",
                               "type": "number_input",
                               "min": 0.2,
                               "style": {
@@ -37040,6 +37146,7 @@
                           "children": [
                             {
                               "id": "pr_gfx_font_download",
+                              "summary": "Font Download",
                               "type": "select",
                               "options": [
                                 {
@@ -37097,6 +37204,7 @@
                           "children": [
                             {
                               "id": "pr_gfx_postscript_level",
+                              "summary": "PostScript Level",
                               "type": "select",
                               "options": [
                                 {
@@ -37138,6 +37246,7 @@
                           "children": [
                             {
                               "id": "pr_gfx_data_format",
+                              "summary": "Data Format",
                               "type": "select",
                               "options": [
                                 {
@@ -37210,6 +37319,7 @@
                           "children": [
                             {
                               "id": "pr_gfx_raster_effects_resolution",
+                              "summary": "Raster Effects Resolution (dpi)",
                               "type": "number_input",
                               "min": 0,
                               "style": {
@@ -37267,6 +37377,7 @@
                           "children": [
                             {
                               "id": "pr_cm_document_profile",
+                              "summary": "Document Profile",
                               "type": "text_input",
                               "bind": {
                                 "value": "dialog.cm_document_profile"
@@ -37298,6 +37409,7 @@
                           "children": [
                             {
                               "id": "pr_cm_printer_profile",
+                              "summary": "Printer Profile",
                               "type": "text_input",
                               "bind": {
                                 "value": "dialog.cm_printer_profile"
@@ -37349,6 +37461,7 @@
                           "children": [
                             {
                               "id": "pr_cm_color_handling",
+                              "summary": "Color Handling",
                               "type": "select",
                               "options": [
                                 {
@@ -37394,6 +37507,7 @@
                           "children": [
                             {
                               "id": "pr_cm_rendering_intent",
+                              "summary": "Rendering Intent",
                               "type": "select",
                               "options": [
                                 {
@@ -37507,6 +37621,7 @@
                           "children": [
                             {
                               "id": "pr_adv_overprint_flattener_preset",
+                              "summary": "Overprint Flattener Preset",
                               "type": "select",
                               "options": [
                                 {
@@ -37793,6 +37908,7 @@
                 "children": [
                   {
                     "id": "ro_angle",
+                    "summary": "Angle",
                     "type": "number_input",
                     "min": -360,
                     "max": 360,
@@ -38100,6 +38216,7 @@
                     "children": [
                       {
                         "id": "so_uniform_pct",
+                        "summary": "Uniform Scale (%)",
                         "type": "number_input",
                         "min": -100000,
                         "max": 100000,
@@ -38165,6 +38282,7 @@
                     "children": [
                       {
                         "id": "so_horizontal_pct",
+                        "summary": "Horizontal Scale (%)",
                         "type": "number_input",
                         "min": -100000,
                         "max": 100000,
@@ -38204,6 +38322,7 @@
                     "children": [
                       {
                         "id": "so_vertical_pct",
+                        "summary": "Vertical Scale (%)",
                         "type": "number_input",
                         "min": -100000,
                         "max": 100000,
@@ -38433,6 +38552,7 @@
                 "children": [
                   {
                     "id": "sho_angle",
+                    "summary": "Shear Angle",
                     "type": "number_input",
                     "min": -89.9,
                     "max": 89.9,
@@ -38523,6 +38643,7 @@
                     "children": [
                       {
                         "id": "sho_axis_angle",
+                        "summary": "Custom Axis Angle",
                         "type": "number_input",
                         "min": -180,
                         "max": 180,
@@ -38644,6 +38765,7 @@
           },
           {
             "id": "swatch_lib_name_input",
+            "summary": "Library name",
             "type": "text_input",
             "placeholder": "My Swatches",
             "bind": {
@@ -38826,6 +38948,7 @@
                 "children": [
                   {
                     "id": "so_name_input",
+                    "summary": "Swatch Name",
                     "type": "text_input",
                     "placeholder": "Swatch Name",
                     "bind": {
@@ -38858,6 +38981,7 @@
                 "children": [
                   {
                     "id": "so_color_type",
+                    "summary": "Color Type",
                     "type": "select",
                     "options": [
                       {
@@ -38929,6 +39053,7 @@
                 "children": [
                   {
                     "id": "so_color_mode",
+                    "summary": "Color Mode",
                     "type": "select",
                     "options": [
                       {
@@ -39852,6 +39977,7 @@
                       },
                       {
                         "id": "so_hex",
+                        "summary": "Hex color",
                         "type": "text_input",
                         "placeholder": "000000",
                         "style": {
@@ -40718,6 +40844,7 @@
           },
           {
             "id": "ws_name_input",
+            "summary": "Workspace name",
             "type": "text_input",
             "placeholder": "My Layout",
             "bind": {
@@ -40767,6 +40894,9 @@
     "radio_field_row": {
       "description": "Radio button + label + number input row for color picker HSB/RGB fields",
       "params": {
+        "name": {
+          "type": "string"
+        },
         "channel": {
           "type": "string"
         },
@@ -40805,6 +40935,7 @@
           {
             "type": "radio_group",
             "id": "${radio_id}",
+            "summary": "Show ${name} on the color bar",
             "options": [
               {
                 "id": "${channel}",
@@ -40820,6 +40951,7 @@
           {
             "type": "number_input",
             "id": "${input_id}",
+            "summary": "${name}",
             "style": {
               "width": 60
             },
@@ -40839,6 +40971,9 @@
     "cmyk_field_row": {
       "description": "Label + number input + unit row for color picker CMYK fields",
       "params": {
+        "name": {
+          "type": "string"
+        },
         "label": {
           "type": "string"
         },
@@ -40872,6 +41007,7 @@
           {
             "type": "number_input",
             "id": "${id_prefix}",
+            "summary": "${name}",
             "style": {
               "width": 55
             },

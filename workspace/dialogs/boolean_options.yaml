@@ -77,6 +77,7 @@ boolean_options:
             col: 5
             children:
               - id: bo_precision_input
+                summary: "Precision"
                 type: number_input
                 min: 0.001
                 max: 100
@@ -135,6 +136,7 @@ boolean_options:
             col: 5
             children:
               - id: bo_simplify_precision_input
+                summary: "Simplify Precision"
                 type: number_input
                 min: 0.01
                 max: 10

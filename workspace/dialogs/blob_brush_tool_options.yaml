@@ -126,6 +126,7 @@ blob_brush_tool_options:
                 col: 12
                 children:
                   - id: bbo_fidelity
+                    summary: "Fidelity"
                     type: slider
                     min: 1
                     max: 5

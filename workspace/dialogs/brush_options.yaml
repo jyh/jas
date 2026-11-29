@@ -180,6 +180,7 @@ brush_options:
             col: 9
             children:
               - id: bo_name_input
+                summary: "Name"
                 type: text_input
                 placeholder: "Brush Name"
                 bind:

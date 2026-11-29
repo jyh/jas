@@ -1,6 +1,11 @@
 radio_field_row:
   description: "Radio button + label + number input row for color picker HSB/RGB fields"
   params:
+    # Row 317b part ii: the row's accessible name, a full word ("Hue", not
+    # "H"; the picker's B is Brightness in one row and Blue in another). The
+    # number input carries it as its summary and the radio says what picking
+    # it does. Required, so no row is left unnamed (as slider_row's `name`).
+    name: { type: string }
     channel: { type: string }
     label: { type: string }
     radio_id: { type: string }
@@ -14,14 +19,17 @@ radio_field_row:
     layout: row
     style: { gap: 4, alignment: center }
     children:
-      - { type: radio_group, id: "${radio_id}", options: [{id: "${channel}", label: ""}], bind: "dialog.radio_channel" }
+      - { type: radio_group, id: "${radio_id}", summary: "Show ${name} on the color bar", options: [{id: "${channel}", label: ""}], bind: "dialog.radio_channel" }
       - { type: text, content: "${label}:" }
-      - { type: number_input, id: "${input_id}", style: { width: 60 }, min: "${min}", max: "${max}", bind: { value: "${bind}" } }
+      - { type: number_input, id: "${input_id}", summary: "${name}", style: { width: 60 }, min: "${min}", max: "${max}", bind: { value: "${bind}" } }
       - { type: text, content: "${unit}" }
 
 cmyk_field_row:
   description: "Label + number input + unit row for color picker CMYK fields"
   params:
+    # Row 317b part ii: the row's accessible name, a full word ("Cyan", not
+    # "C"), the number input's summary. Required, as radio_field_row's.
+    name: { type: string }
     label: { type: string }
     id_prefix: { type: string }
     min: { type: number, default: 0 }
@@ -33,5 +41,5 @@ cmyk_field_row:
     style: { gap: 2, alignment: center }
     children:
       - { type: text, content: "${label}:" }
-      - { type: number_input, id: "${id_prefix}", style: { width: 55 }, min: "${min}", max: "${max}", bind: { value: "${bind}" } }
+      - { type: number_input, id: "${id_prefix}", summary: "${name}", style: { width: 55 }, min: "${min}", max: "${max}", bind: { value: "${bind}" } }
       - { type: text, content: "%" }

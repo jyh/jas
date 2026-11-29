@@ -27,6 +27,7 @@ brush_library_save:
     children:
       - { type: text, content: "Library name:" }
       - id: brush_lib_name_input
+        summary: "Library name"
         type: text_input
         placeholder: "My Brushes"
         bind:

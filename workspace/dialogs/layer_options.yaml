@@ -119,6 +119,7 @@ layer_options:
             col: 9
             children:
               - id: lo_name_input
+                summary: "Name"
                 type: text_input
                 placeholder: "Layer Name"
                 bind:
@@ -135,6 +136,7 @@ layer_options:
             col: 6
             children:
               - id: lo_color_preset
+                summary: "Color"
                 type: select
                 options:
                   - { label: "Light Blue",  value: light_blue }
@@ -259,6 +261,7 @@ layer_options:
                     bind:
                       checked: "dialog.dim_images"
                   - id: lo_dim_percentage
+                    summary: "Dim Images to (%)"
                     type: number_input
                     min: 0
                     max: 100

@@ -29,6 +29,7 @@ swatch_library_save:
     children:
       - { type: text, content: "Library name:" }
       - id: swatch_lib_name_input
+        summary: "Library name"
         type: text_input
         placeholder: "My Swatches"
         bind:

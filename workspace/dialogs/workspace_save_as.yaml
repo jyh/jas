@@ -14,6 +14,7 @@ workspace_save_as:
     children:
       - { type: text, content: "Workspace name:" }
       - id: ws_name_input
+        summary: "Workspace name"
         type: text_input
         placeholder: "My Layout"
         bind:
