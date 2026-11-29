@@ -183,6 +183,16 @@ def classify(rc_here, rc_ref) -> str:
     return "BOTH" if rc_ref != 0 else "MINE"
 
 
+def resolve_bash(platform: str, which, is_file) -> str | None:
+    """The bash each step runs under, or None when this box has none CI would use."""
+    return "bash"
+
+
+def preflight(bash: str, cwd: Path, env: dict, runner=subprocess.run) -> str | None:
+    """Why the steps cannot run under `bash` in `cwd`, or None."""
+    return None
+
+
 def run(cmd: str, cwd: Path, env: dict, log: Path, timeout: int):
     with open(log, "w", encoding="utf-8", newline="") as fh:
         try:
@@ -285,6 +295,37 @@ def self_test() -> int:
         check(got == want, f"repo_slug({url.replace('SECRET', '***')!r}) is {got!r}, want {want!r}")
     check("SECRET" not in str(repo_slug("https://x-access-token:SECRET@github.com/jyh/jas.git")),
           "a credential in the URL never reaches the slug")
+    # Row 322: on Windows a bare "bash" is found by CreateProcess, which searches
+    # System32 BEFORE PATH, so every step ran under the WSL launcher (measured on
+    # the Windows box 2026-11-28: `uname -s` read Linux, `python` was absent, and
+    # a linked worktree was not a repository, so each step failed on BOTH sides
+    # and the run read YOURS 0). CI's Windows steps run under Git Bash.
+    found = lambda table: (lambda name: table.get(name))
+    git_bash = r"C:\Program Files\Git\bin\bash.exe"
+    on_disk = {git_bash.lower(), r"C:\Program Files\Git\usr\bin\bash.exe".lower()}
+    is_f = lambda p: str(p).lower() in on_disk
+    got = resolve_bash("win32", found({"bash": r"C:\Windows\System32\bash.exe",
+                                       "git": r"C:\Program Files\Git\cmd\git.exe"}), is_f)
+    check(str(got).lower() == git_bash.lower(),
+          f"win32, PATH's bash is System32's WSL launcher: the Git Bash beside git is used: {got!r}")
+    got = resolve_bash("win32", found({"bash": r"C:\Program Files\Git\usr\bin\bash.exe"}), is_f)
+    check(str(got).lower().endswith(r"git\usr\bin\bash.exe"), f"win32 under Git Bash's own PATH: its bash: {got!r}")
+    got = resolve_bash("win32", found({"bash": r"C:\Users\u\AppData\Local\Microsoft\WindowsApps\bash.exe",
+                                       "git": r"C:\Program Files\Git\mingw64\bin\git.exe"}), is_f)
+    check(str(got).lower() == git_bash.lower(),
+          f"win32, a WindowsApps bash is the WSL launcher too; a mingw64 git still finds Git Bash: {got!r}")
+    got = resolve_bash("win32", found({"bash": r"C:\Windows\System32\bash.exe"}), is_f)
+    check(got is None, f"win32 with only the WSL launcher: no bash CI would use, so None: {got!r}")
+    check(resolve_bash("linux", found({}), is_f) == "bash", "elsewhere the bare bash, as CI's ubuntu and macOS steps run")
+    # The pre-flight: the shell must find `python` (what CI's lines call) and
+    # see the tree as a repository, or no step's verdict means anything.
+    reply = lambda rc, out: (lambda *a, **k: subprocess.CompletedProcess(a, rc, stdout=out, stderr=""))
+    r = preflight("bash", ROOT, {}, runner=reply(127, "NO python\n"))
+    check(r is not None and "python" in r, f"a shell with no python is refused by name: {r!r}")
+    r = preflight("bash", ROOT, {}, runner=reply(128, "NO git\n"))
+    check(r is not None and "repository" in r, f"a tree the shell cannot read as a repository is refused by name: {r!r}")
+    check(preflight("bash", ROOT, {}, runner=reply(0, "Linux\n")) is None,
+          "control: a shell with python and a repository runs")
     arms = len(ran)  # counted as they run, never typed
     for f in failures:
         print(f"  FAIL: {f}")
