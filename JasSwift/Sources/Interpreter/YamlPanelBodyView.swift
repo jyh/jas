@@ -1041,7 +1041,12 @@ struct YamlElementView: View {
     /// when the theme + icon catalog resolve, else falls back to a
     /// small empty rectangle (sized like the icon would be) so the
     /// row layout doesn't shift.
-    @ViewBuilder
+    ///
+    /// Row 331: a plain icon is DECORATION (`leaf_name_kinds.yaml`: it takes
+    /// no summary; the control beside it carries the name), so it is hidden
+    /// from the accessibility tree. Without this each one was an unnamed
+    /// AXUnknown carrying image data in its parent's children (the slot read
+    /// counted 1 in the Layers search bar and 12 under Character).
     private func renderIcon() -> some View {
         let name = element["name"] as? String ?? ""
         let style = element["style"] as? [String: Any] ?? [:]
@@ -1051,12 +1056,15 @@ struct YamlElementView: View {
             if let n = style["width"] as? Int { return CGFloat(n) }
             return 20
         }()
-        if let theme = theme, !name.isEmpty,
-           WorkspaceIconCache.shared.lookup(name) != nil {
-            WorkspaceIcon(name: name, size: w, tint: theme.text)
-        } else {
-            SwiftUI.Color.clear.frame(width: w, height: w)
+        return SwiftUI.Group {
+            if let theme = theme, !name.isEmpty,
+               WorkspaceIconCache.shared.lookup(name) != nil {
+                WorkspaceIcon(name: name, size: w, tint: theme.text)
+            } else {
+                SwiftUI.Color.clear.frame(width: w, height: w)
+            }
         }
+        .accessibilityHidden(true)
     }
 
     @ViewBuilder
