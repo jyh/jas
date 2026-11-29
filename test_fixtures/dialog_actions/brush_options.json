@@ -55,9 +55,9 @@
     "expected_can_undo": false
   },
   {
-    "name": "brush_options_library_edit_ok_renames_in_place",
+    "name": "brush_options_library_edit_ok_asks_before_changing_strokes",
     "setup_svg": "rect_with_stroke.svg",
-    "note": "library_edit mode updates the master brush where it stands: index and slug are unchanged.",
+    "note": "Row 324 (BRP-102): library_edit's OK opens the Apply to Strokes confirm over Brush Options and changes nothing yet; the master brush is untouched until Apply.",
     "actions": [
       {
         "action": "open_brush_options",
@@ -86,12 +86,117 @@
         }
       }
     ],
+    "expected_dialog": {
+      "id": "apply_to_strokes_confirm"
+    },
+    "expected_document": "unchanged",
+    "expected_data": {
+      "brush_libraries.default_brushes.brushes.1.name": "3 pt. Round",
+      "brush_libraries.default_brushes.brushes.1.slug": "round_3pt"
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "brush_options_library_edit_apply_renames_in_place",
+    "setup_svg": "rect_with_stroke.svg",
+    "note": "library_edit mode, confirmed by Apply, updates the master brush where it stands (index and slug unchanged) and closes both dialogs.",
+    "actions": [
+      {
+        "action": "open_brush_options",
+        "params": {
+          "mode": "library_edit",
+          "library": "default_brushes",
+          "brush_slug": "round_3pt"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "bo_name_input"
+          },
+          "event": "commit",
+          "value": "Round Three"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "action": "brush_options_confirm",
+            "label": "OK"
+          },
+          "event": "click"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "action": "apply_brush_changes_to_strokes",
+            "label": "Apply"
+          },
+          "event": "click"
+        }
+      }
+    ],
     "expected_dialog": null,
     "expected_document": "unchanged",
     "expected_data": {
       "brush_libraries.default_brushes.brushes.1.name": "Round Three",
       "brush_libraries.default_brushes.brushes.1.slug": "round_3pt",
       "brush_libraries.default_brushes.brushes.-1.slug": "bristle_round"
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "brush_options_library_edit_cancel_keeps_the_edits_pending",
+    "setup_svg": "rect_with_stroke.svg",
+    "note": "Row 324: Cancel on the confirm discards nothing the person typed: Brush Options stays open with the edit pending, and the master brush is untouched.",
+    "actions": [
+      {
+        "action": "open_brush_options",
+        "params": {
+          "mode": "library_edit",
+          "library": "default_brushes",
+          "brush_slug": "round_3pt"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "bo_name_input"
+          },
+          "event": "commit",
+          "value": "Round Three"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "action": "brush_options_confirm",
+            "label": "OK"
+          },
+          "event": "click"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "action": "dismiss_dialog",
+            "label": "Cancel"
+          },
+          "event": "click"
+        }
+      }
+    ],
+    "expected_dialog": {
+      "id": "brush_options",
+      "state": {
+        "brush_name": "Round Three"
+      }
+    },
+    "expected_document": "unchanged",
+    "expected_data": {
+      "brush_libraries.default_brushes.brushes.1.name": "3 pt. Round",
+      "brush_libraries.default_brushes.brushes.1.slug": "round_3pt"
     },
     "expected_can_undo": false
   },
