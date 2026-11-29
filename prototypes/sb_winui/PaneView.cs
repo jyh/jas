@@ -1782,7 +1782,29 @@ public sealed partial class MainWindow
                 // (`icons_missing`): the name stays on screen, by the ruling above.
                 _paneIconsText++;
             }
+            // Row 331 (jas STATUS-flask 1131): a plain icon is decoration
+            // (PanelWire.IsDecoration), so it leaves UIA's control and content
+            // views. Raw hides an element but not its children, so the host, its
+            // text face and the Image LoadIcon swaps in later are each marked.
+            if (PanelWire.IsDecoration(leaf.Type))
+            {
+                HideFromReaders(host);
+                HideFromReaders(host.Content as UIElement);
+                host.RegisterPropertyChangedCallback(ContentControl.ContentProperty,
+                    (s, _) => HideFromReaders(((ContentControl)s).Content as UIElement));
+            }
             return host;
+        }
+
+        /// <summary>
+        /// Row 331: takes one element out of UI Automation's control and content
+        /// views (Raw), so a screen reader does not stop on it. A null is ignored.
+        /// </summary>
+        private static void HideFromReaders(UIElement? element)
+        {
+            if (element is null) { return; }
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(
+                element, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
         }
 
         /// <summary>
