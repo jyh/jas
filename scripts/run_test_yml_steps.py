@@ -228,7 +228,7 @@ def preflight(bash: str, cwd: Path, env: dict, runner=subprocess.run) -> str | N
     if "NO python" in out:
         return f"the shell {bash} finds no `python` on its PATH, which CI's steps call"
     if "NO git" in out:
-        return f"the shell {bash} cannot read {cwd} as a git repository"
+        return f"the shell {bash} cannot read {Path(cwd).as_posix()} as a git repository"
     return f"the shell {bash} failed its pre-flight (rc {r.returncode}): {out or (r.stderr or '').strip()}"
 
 
