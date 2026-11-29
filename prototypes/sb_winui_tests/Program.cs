@@ -1952,6 +1952,30 @@ static class Program
         var idFallback = System.Text.RegularExpressions.Regex.Matches(lnSrc,
             @"Literal\(""(label|summary)""\)\s*\?\?\s*(leaf\.Literal\(""(label|summary)""\)\s*\?\?\s*)?leaf\.Id\b");
         Eq("317c: no naming in PaneView.cs falls back to the leaf's id", "0", idFallback.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        // Row 321 (jas STATUS-flask 1107): the leaf-name table is a SPEC fixture,
+        // workspace/tests/leaf_name_kinds.yaml, which the Mac and the web (row 318)
+        // build against; Windows' table must equal it, kind for kind and
+        // takes_summary for takes_summary. The fixture is one row per line, so a
+        // line under `kinds:` that does not parse is refused by name.
+        var lkPath = cvDir is null ? "" : Path.Combine(cvDir.FullName, "workspace", "tests", "leaf_name_kinds.yaml");
+        var lkLines = lkPath.Length > 0 && File.Exists(lkPath) ? File.ReadAllLines(lkPath) : Array.Empty<string>();
+        var lkRow = new System.Text.RegularExpressions.Regex(
+            @"^\s*-\s*\{\s*kind:\s*(\w+),\s*takes_summary:\s*(true|false),\s*why:\s*""([^""]+)""\s*\}\s*$");
+        var lkFixture = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var lkUnparsed = new List<string>();
+        foreach (var line in lkLines.Where(l => l.TrimStart().StartsWith("- ", StringComparison.Ordinal)))
+        {
+            var m = lkRow.Match(line);
+            if (!m.Success || !lkFixture.TryAdd(m.Groups[1].Value, m.Groups[2].Value == "true")) { lkUnparsed.Add(line.Trim()); }
+        }
+        Check("321: the leaf-name fixture was read, every row parsed", lkFixture.Count >= 25 && lkUnparsed.Count == 0,
+            $"read {lkFixture.Count} row(s); unparsed: {string.Join(" | ", lkUnparsed)}");
+        Eq("321: PanelWire.LeafNameKinds equals workspace/tests/leaf_name_kinds.yaml (missing, stale, takes_summary)",
+            "missing=|stale=|differs=",
+            "missing=" + string.Join(",", PanelWire.LeafNameKinds.Keys.Where(k => !lkFixture.ContainsKey(k)).OrderBy(k => k, StringComparer.Ordinal))
+            + "|stale=" + string.Join(",", lkFixture.Keys.Where(k => !PanelWire.LeafNameKinds.ContainsKey(k)).OrderBy(k => k, StringComparer.Ordinal))
+            + "|differs=" + string.Join(",", PanelWire.LeafNameKinds.Where(kv => lkFixture.TryGetValue(kv.Key, out var f) && f != kv.Value.TakesSummary)
+                .Select(kv => kv.Key).OrderBy(k => k, StringComparer.Ordinal)));
         // Row 275 C2: the PROBE row's dialog= field, which prove_e2e reads for a
         // script's {"read": "dialog"}: the open dialog's id, `none` when none is
         // open (or none was ever read), and UNREADABLE for a plan that did not
