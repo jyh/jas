@@ -65,6 +65,22 @@ WORKFLOW = ROOT / ".github" / "workflows" / "test.yml"
 _INVOCATION = re.compile(r"^(python3?|bash) +scripts/(\S+)")
 
 
+def logical_lines(block: str):
+    """A `run:` block's commands: each line, with a backslash-continued line
+    joined to the lines it continues (row 322: `check_native_backend_lane.py \\`
+    was run with a literal backslash, and its two invocations read as one)."""
+    buf = ""
+    for line in block.splitlines():
+        s = line.strip()
+        if s.endswith("\\"):
+            buf += s[:-1].rstrip() + " "
+            continue
+        yield (buf + s).strip()
+        buf = ""
+    if buf.strip():
+        yield buf.strip()
+
+
 def invocations(workflow_text: str) -> list[str]:
     """Every distinct scripts/ invocation in the workflow's `run:` blocks, in
     first-seen order: each LINE of a block, never only the block's first."""
@@ -73,8 +89,7 @@ def invocations(workflow_text: str) -> list[str]:
     seen: dict[str, None] = {}
     for job in (doc.get("jobs") or {}).values():
         for step in (job or {}).get("steps") or []:
-            for line in str((step or {}).get("run", "")).splitlines():
-                s = line.strip()
+            for s in logical_lines(str((step or {}).get("run", ""))):
                 if _INVOCATION.match(s):
                     seen.setdefault(s, None)
     return list(seen)
@@ -84,18 +99,39 @@ def script_of(cmd: str) -> str:
     return _INVOCATION.match(cmd).group(2)
 
 
+def _file_args(cmd: str) -> list[str]:
+    """The arguments after the script that read as files (a `.` or `/` in a
+    word that is not a flag); `rust` or `$RANGE` never do."""
+    import shlex
+    try:
+        argv = shlex.split(cmd)
+    except ValueError:
+        return []
+    return [a for a in argv[2:] if not a.startswith("-") and ("." in a or "/" in a)]
+
+
 def skipped_inputs(cmd: str, skipped: list[str], exists) -> list[str]:
-    """The files `cmd` names that a SKIPPED invocation also names, absent here."""
-    return []
+    """The files `cmd` names that a SKIPPED invocation also names, absent here.
+    Non-empty means the step reads what only a skipped step writes (row 322:
+    `check_geometry_checkers.py --reconcile checker-report.json` and the bare-cargo
+    cross_language_algorithms.py), so it is NOT RUN, never BOTH."""
+    named = {a for s in skipped for a in _file_args(s)}
+    return list(dict.fromkeys(a for a in _file_args(cmd) if a in named and not exists(a)))
 
 
 def python3_works(bash: str, cwd: Path, env: dict, runner=subprocess.run) -> bool:
-    """Whether `python3` in the shell is a working Python 3."""
-    return True
+    """Whether `python3` in the shell is a working Python 3. On the Windows box
+    it is the Microsoft Store alias, which exits 49 (row 322)."""
+    probe = 'python3 -c "import sys; sys.exit(0 if sys.version_info[0] == 3 else 1)"'
+    return runner([bash, "-c", probe], cwd=cwd, env=env, capture_output=True, text=True).returncode == 0
 
 
 def as_run(cmd: str, python3_ok: bool) -> str:
-    """The line as this box runs it."""
+    """The line as this box runs it: a `python3` line under `python` when this
+    shell's `python3` is not a working Python 3 (the pre-flight proved `python`
+    is). The run prints each line it rewrote."""
+    if not python3_ok and cmd.startswith("python3 "):
+        return "python " + cmd[len("python3 "):]
     return cmd
 
 
@@ -151,8 +187,7 @@ def produced_files(workflow_text: str) -> set[str]:
     out: set[str] = set()
     for job in (doc.get("jobs") or {}).values():
         for step in (job or {}).get("steps") or []:
-            for line in str((step or {}).get("run", "")).splitlines():
-                s = line.strip()
+            for s in logical_lines(str((step or {}).get("run", ""))):
                 if _INVOCATION.match(s):
                     continue
                 for m in _PRODUCER.finditer(s):
@@ -464,8 +499,12 @@ def main() -> int:
     todo, skipped = partition(cmds, lambda c: calls_cargo(ROOT / "scripts" / script_of(c)), args.cargo)
     produced = produced_files(WORKFLOW.read_text(encoding="utf-8"))
     env_only = [(c, ci_only_inputs(c, produced, lambda f: (ROOT / f).exists())) for c in todo]
-    env_only = [(c, fs) for c, fs in env_only if fs]
-    todo = [c for c in todo if c not in {c for c, _ in env_only}]
+    env_only = [(c, fs, "only a CI step writes") for c, fs in env_only if fs]
+    # Row 322: a step reading what only a SKIPPED step writes is NOT RUN, never BOTH.
+    dep_only = [(c, skipped_inputs(c, skipped, lambda f: (ROOT / f).exists())) for c in todo]
+    env_only += [(c, fs, "only a skipped bare-cargo step writes") for c, fs in dep_only
+                 if fs and c not in {c for c, _, _ in env_only}]
+    todo = [c for c in todo if c not in {c for c, _, _ in env_only}]
     logs = args.logs or Path(tempfile.mkdtemp(prefix="test-yml-steps-"))
     logs.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
@@ -492,12 +531,18 @@ def main() -> int:
         return 2
     BASH = bash
     print(f"run_test_yml_steps: steps run under {BASH}")
+    py3 = python3_works(BASH, ROOT, env)
+    rewritten = [c for c in todo if as_run(c, py3) != c]
+    if rewritten:
+        print(f"run_test_yml_steps: `python3` in this shell is not a working Python 3 (on the Windows box, "
+              f"the Microsoft Store alias); its {len(rewritten)} line(s) run under `python`: "
+              + ", ".join(sorted({script_of(c) for c in rewritten})) + " (row 322)")
     print(f"run_test_yml_steps: {len(cmds)} distinct invocations; running {len(todo)}; "
           + (f"bare-cargo scripts INCLUDED (CARGO_TARGET_DIR={os.environ['CARGO_TARGET_DIR']})" if args.cargo else
              f"skipped {len(skipped)} that call a bare cargo: {', '.join(sorted({script_of(c) for c in skipped})) or 'none'}"))
     failed = []
     for i, cmd in enumerate(todo):
-        rc = run(cmd, ROOT, env, logs / f"here-{i:03d}.log", timeout)
+        rc = run(as_run(cmd, py3), ROOT, env, logs / f"here-{i:03d}.log", timeout)
         if rc != 0:
             failed.append((i, cmd, rc))
     wt = None
@@ -509,15 +554,15 @@ def main() -> int:
             if (ROOT / ".venv").is_dir():
                 (wt / ".venv").symlink_to(ROOT / ".venv")
         for i, cmd, rc in failed:
-            rc_ref = run(cmd, wt, env, logs / f"ref-{i:03d}.log", timeout) if wt else None
+            rc_ref = run(as_run(cmd, py3), wt, env, logs / f"ref-{i:03d}.log", timeout) if wt else None
             results.append((classify(rc, rc_ref), cmd, rc, rc_ref, i))
     finally:
         if wt is not None:
             subprocess.run(["git", "worktree", "remove", "--force", wt], cwd=ROOT)
             shutil.rmtree(wt.parent, ignore_errors=True)
     mine = [r for r in results if r[0] in ("MINE", "FAIL")]
-    for cmd, fs in env_only:
-        print(f"  ENV  not run: reads {', '.join(fs)}, which only a CI step writes  {cmd}")
+    for cmd, fs, why in env_only:
+        print(f"  ENV  not run: reads {', '.join(fs)}, which {why}  {cmd}")
     for kind, cmd, rc, rc_ref, i in results:
         print(f"  {kind:4} rc={rc}/{rc_ref if rc_ref is not None else '-'}  {cmd}  [log here-{i:03d}.log]")
     print(f"run_test_yml_steps: ran {len(todo)}, ENV {len(env_only)} (not run), failed here {len(failed)}, "
