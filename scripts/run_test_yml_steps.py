@@ -183,20 +183,62 @@ def classify(rc_here, rc_ref) -> str:
     return "BOTH" if rc_ref != 0 else "MINE"
 
 
+def _is_wsl_launcher(p) -> bool:
+    """A bash.exe in System32 or a WindowsApps alias directory starts WSL."""
+    return p.parent.name.lower() in ("system32", "windowsapps")
+
+
 def resolve_bash(platform: str, which, is_file) -> str | None:
-    """The bash each step runs under, or None when this box has none CI would use."""
-    return "bash"
+    """The bash each step runs under, or None when this box has none CI would use.
+
+    Elsewhere it is the bare `bash`, as CI's ubuntu and macOS steps run. On
+    Windows a bare "bash" is found by CreateProcess, which searches System32
+    BEFORE PATH, so it starts the WSL launcher: a Linux shell with no `python`,
+    in which a linked worktree is not a repository (row 322). CI's Windows
+    steps run under Git Bash, so this takes PATH's bash only when it is not
+    the WSL launcher, else the Git Bash beside `git` (`<Git>/cmd/git.exe`,
+    `<Git>/mingw64/bin/git.exe` and `<Git>/bin/git.exe` all reach it)."""
+    if platform != "win32":
+        return "bash"
+    from pathlib import PureWindowsPath
+    seen = []
+    if which("bash"):
+        seen.append(PureWindowsPath(which("bash")))
+    if which("git"):
+        for up in list(PureWindowsPath(which("git")).parents)[:3]:
+            seen += [up / "bin" / "bash.exe", up / "usr" / "bin" / "bash.exe"]
+    for p in seen:
+        if not _is_wsl_launcher(p) and is_file(p):
+            return str(p)
+    return None
+
+
+_PREFLIGHT = ('command -v python >/dev/null 2>&1 || { echo "NO python"; exit 127; }; '
+              'git rev-parse --git-dir >/dev/null 2>&1 || { echo "NO git"; exit 128; }; uname -s')
 
 
 def preflight(bash: str, cwd: Path, env: dict, runner=subprocess.run) -> str | None:
-    """Why the steps cannot run under `bash` in `cwd`, or None."""
-    return None
+    """Why the steps cannot run under `bash` in `cwd`, or None. Every step calls
+    `python` or reads the tree with git; a shell that can do neither would fail
+    every step on both sides, and the run would read YOURS 0 (row 322)."""
+    r = runner([bash, "-c", _PREFLIGHT], cwd=cwd, env=env, capture_output=True, text=True)
+    out = (r.stdout or "").strip()
+    if r.returncode == 0:
+        return None
+    if "NO python" in out:
+        return f"the shell {bash} finds no `python` on its PATH, which CI's steps call"
+    if "NO git" in out:
+        return f"the shell {bash} cannot read {cwd} as a git repository"
+    return f"the shell {bash} failed its pre-flight (rc {r.returncode}): {out or (r.stderr or '').strip()}"
+
+
+BASH = "bash"  # main() resolves it for this platform before any step runs
 
 
 def run(cmd: str, cwd: Path, env: dict, log: Path, timeout: int):
     with open(log, "w", encoding="utf-8", newline="") as fh:
         try:
-            return subprocess.run(["bash", "-c", cmd], cwd=cwd, env=env, stdout=fh,
+            return subprocess.run([BASH, "-c", cmd], cwd=cwd, env=env, stdout=fh,
                                   stderr=subprocess.STDOUT, timeout=timeout).returncode
         except subprocess.TimeoutExpired:
             return "TIMEOUT"
@@ -375,6 +417,18 @@ def main() -> int:
         slug = repo_slug(origin)
         if slug:
             env["GITHUB_REPOSITORY"] = slug
+    global BASH
+    bash = resolve_bash(sys.platform, shutil.which, lambda p: Path(p).is_file())
+    if bash is None:
+        print("run_test_yml_steps: REFUSED: no bash CI would use: PATH's bash is the WSL launcher "
+              "and no Git Bash was found beside git (row 322)", file=sys.stderr)
+        return 2
+    why = preflight(bash, ROOT, env)
+    if why:
+        print(f"run_test_yml_steps: REFUSED: {why} (row 322)", file=sys.stderr)
+        return 2
+    BASH = bash
+    print(f"run_test_yml_steps: steps run under {BASH}")
     print(f"run_test_yml_steps: {len(cmds)} distinct invocations; running {len(todo)}; "
           + (f"bare-cargo scripts INCLUDED (CARGO_TARGET_DIR={os.environ['CARGO_TARGET_DIR']})" if args.cargo else
              f"skipped {len(skipped)} that call a bare cargo: {', '.join(sorted({script_of(c) for c in skipped})) or 'none'}"))
