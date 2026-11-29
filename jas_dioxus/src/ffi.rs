@@ -9791,6 +9791,22 @@ mod tests {
         (s, last_error_of(e))
     }
 
+    /// Row 319 (flask STATUS-flask 1099): a seed the door ACKNOWLEDGES is what
+    /// the panel PLANS. Measured on Windows: `mode = "rgb"` on the Colour panel
+    /// read `SEED … ok` and the panel still drew HSB. The control asserts the
+    /// default first, so a plan that drew nothing cannot pass.
+    #[test]
+    fn a_seeded_colour_mode_is_the_mode_the_panel_plans() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let plans = |e: *mut JasEngine, id: &str| plan_of(e, "color_panel_content", 228, 0).contains(&format!("\"{id}\""));
+        assert!(plans(e, "cp_h") && !plans(e, "cp_r"), "the control: the default mode plans HSB");
+        assert_eq!(script_seed(e, r#"{"panel":"color_panel_content","key":"mode","value":"rgb"}"#),
+                   (JasStatus::Ok, String::new()));
+        assert!(plans(e, "cp_r") && !plans(e, "cp_h"), "the seeded mode is the planned mode");
+        unsafe { jas_engine_free(e) };
+    }
+
     /// Row 284 (jas STATUS-flask 1027 item 2): THE SCRIPT SEED DOOR. A script's
     /// `app_state.panels.<content id>.<key>` reaches a native shell's engine as
     /// it reaches Rust's replay (`script_seed_panel`): a key the panel's
