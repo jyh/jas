@@ -3683,6 +3683,11 @@ internal sealed record LibraryWrite(string Kind, string Slug, string? Manifest)
 internal static class ProbeWire
 {
     /// <summary>
+    /// Whether the drain ends its batch after this command (flask STATUS-flask 1124).
+    /// </summary>
+    internal static bool EndsBatch(bool probing, bool armed) => false;
+
+    /// <summary>
     /// Every command kind the drain switches on: <c>true</c> when the drain
     /// re-reads SB_PROBE after it (its own condition aside: a release, an
     /// undeferred key or menu item, a panel-menu RUN rather than a read), and
