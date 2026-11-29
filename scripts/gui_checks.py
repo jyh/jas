@@ -50,6 +50,9 @@ EACH CHECK IS A DEFECT CLASS, NOT A WIDGET
                            (row 323; it was a disabled "Search" button), and,
                            as every plain `icon` is decoration, it is hidden
                            with its glyph (row 331)
+  decoration_kinds_hidden  every drawn node of a decoration kind (the leaf-name
+                           fixture's `decoration` column) reaches a screen
+                           reader as nothing, element and content (row 335)
   leaf_summary_named       every drawn leaf the spec names by its summary
                            (an input, a select, a slider, a swatch, a toggle,
                            an icon button, a group) must reach a screen reader
@@ -119,6 +122,10 @@ is a usage error (exit 2), never a fake red.
                                                 Artboards row, which is what
                                                 dropping the wiring from
                                                 `render_container` renders
+  planted_separator    decoration_kinds_hidden  plant a separator that draws
+                                                content and carries no
+                                                `aria-hidden`, beside the
+                                                drawn decoration nodes
   unnamed_tree_row     tree_rows_named          strip `role` and `aria-label`
                                                 from every Layers row and its
                                                 select square
@@ -452,6 +459,15 @@ FAULTS = {
                               "e.removeAttribute('aria-label');return true;})()"),
                           "leaf_summary_named",
                           "named by its summary"),
+    # Row 335: owns decoration_kinds_hidden. A separator that draws content and
+    # was never given `aria-hidden`, marked as the renderers mark one.
+    "planted_separator": Fault(lambda p: p.cdp.evaluate(
+                                   "(()=>{const a=[...document.querySelectorAll('[data-decoration]')]"
+                                   ".find(e=>e.getClientRects().length>0);if(!a||!a.parentElement)return false;"
+                                   "const d=document.createElement('div');d.setAttribute('data-decoration','separator');"
+                                   "d.textContent='planted';a.parentElement.appendChild(d);return true;})()"),
+                               "decoration_kinds_hidden",
+                               "every drawn decoration node is hidden from a screen reader"),
     # Row 316 (309d): owns tree_rows_named. Strips what render_tree_view's
     # wiring adds to each Layers row and its select square.
     "unnamed_tree_row": Fault(lambda p: _fault_unnamed_tree_row(p),
@@ -1428,6 +1444,44 @@ def _summary_named_leaves(ws: dict) -> dict:
     for sec in ("panels", "dialogs"):
         walk(ws.get(sec) or {})
     return {i: v for i, v in found.items() if seen[i] == 1}
+
+
+@check("decoration_kinds_hidden",
+       "every drawn node of a decoration kind reaches a screen reader as nothing, "
+       "element and content (row 335)")
+def decoration_kinds_hidden(ctx: Ctx):
+    """Row 332 hid every decoration kind on the web (`decoration_hidden`), and
+    `the_web_hides_exactly_the_decoration_kinds` proves each renderer asks for
+    the attribute; only a live read proves Chrome honours it on each kind's
+    DOM shape. The population is every DRAWN node a renderer marked
+    `data-decoration` (`decoration_mark`, set at the same site as
+    `aria-hidden`), counted by kind; its kinds must be in the fixture's
+    `decoration` column (read here). The floor is one icon and one separator
+    drawn at launch (the Layers magnifier; Character's separators, measured
+    11-29). Each node and every element under it must be `ignored`."""
+    import yaml
+    p = ctx.p
+    with open(LEAF_NAME_KINDS, encoding="utf-8") as f:
+        deco = sorted(r["kind"] for r in yaml.safe_load(f)["kinds"] if r.get("decoration"))
+    ctx.inject("planted_separator")
+    marks = p.cdp.evaluate(
+        "[...document.querySelectorAll('[data-decoration]')]"
+        ".filter(e=>e.getClientRects().length>0).map(e=>e.getAttribute('data-decoration'))") or []
+    by_kind = {k: marks.count(k) for k in sorted(set(marks))}
+    ctx.note(f"drawn decoration nodes by kind: {by_kind}; the fixture's decoration column: {deco}")
+    ctx.want(set(marks) <= set(deco), f"every marked kind is in the fixture's decoration column ({by_kind})")
+    ctx.want(by_kind.get("icon", 0) >= 1 and by_kind.get("separator", 0) >= 1,
+             f"the floor: at least one icon and one separator are drawn at launch ({by_kind})")
+    # Each drawn marked node, then everything under it, through Chrome's AX.
+    p.cdp.evaluate("(()=>{let n=0;for(const e of document.querySelectorAll('[data-decoration]')){"
+                   "if(e.getClientRects().length>0)e.setAttribute('data-deco335',String(n++));}return n;})()")
+    nodes = _ax_of(p, "[data-deco335]")
+    inner = _ax_of(p, "[data-deco335] *")
+    shown = [n for n in nodes + inner if not n["ignored"]]
+    ctx.note(f"{len(nodes)} marked node(s), {len(inner)} element(s) under them; reaching a reader: {shown[:4]!r}")
+    ctx.want(len(nodes) == len(marks) and not shown,
+             f"every drawn decoration node is hidden from a screen reader, element and content "
+             f"({len(nodes)} read of {len(marks)} drawn; {len(shown)} reach it)")
 
 
 @check("leaf_summary_named",
