@@ -1145,6 +1145,15 @@ fn run_one<'h>(
                 Value::Str(s) => s.strip_prefix("dialog.").filter(|k| !k.is_empty()).map(str::to_string),
                 _ => None,
             });
+        // Row 324: `nested: true` pushes the new dialog over the open one with
+        // NO result field, so Cancel and a close return to the parent
+        // unchanged (the Apply to Strokes confirm over Brush Options). The
+        // reference's `open_dialog` does the same.
+        if push_over.is_none() && store.dialog_id().is_some()
+            && od.get("nested").and_then(|n| n.as_bool()) == Some(true)
+        {
+            store.push_dialog(None);
+        }
         open_dialog_in(dlg_id, dlg_def, resolved_params, push_over, ctx, store, model.as_deref_mut());
         return;
     }

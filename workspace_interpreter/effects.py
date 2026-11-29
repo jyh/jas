@@ -1586,6 +1586,12 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
         if (store.get_dialog_id() is not None and isinstance(result_to, str)
                 and result_to.startswith("dialog.") and len(result_to) > len("dialog.")):
             store.push_dialog(result_to[len("dialog."):])
+        elif (store.get_dialog_id() is not None and isinstance(od, dict)
+                and od.get("nested") is True):
+            # Row 324: `nested: true` pushes the new dialog over the open one
+            # with NO result field: Cancel and a close return to the parent
+            # unchanged (the Apply to Strokes confirm over Brush Options).
+            store.push_dialog(None)
         # Init dialog state with defaults, params, and property definitions
         store.init_dialog(dlg_id, defaults,
                          params=resolved_params or None,

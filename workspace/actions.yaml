@@ -4359,17 +4359,20 @@ actions:
         type, type-specific params), call brush.append on the
         selected library, close the dialog. The slug is generated
         from the brush_name (lowercased, non-alphanum stripped).
-      library_edit — assemble a patch dict from the dialog state
-        delta and open the Apply to Strokes confirm sub-dialog;
-        the sub-dialog's Apply button triggers the actual
-        brush.update + re-render.
+      library_edit — change NOTHING yet: open the Apply to Strokes
+        confirm (apply_to_strokes_confirm) OVER Brush Options, which
+        stays open with the person's edits pending. The confirm's
+        Apply (apply_brush_changes_to_strokes) commits the edit to
+        the master brush, which every stroke using it then draws
+        with, and closes both dialogs; its Cancel closes only the
+        confirm, so the person is back in Brush Options with the
+        edits as they typed them and the library untouched.
       instance_edit — write the dialog state delta as
         stroke_brush_overrides JSON on the selected element via
         doc.set_attr_on_selection.
 
-      Phase 1 wires create + instance_edit; library_edit defers the
-      brush.update + re-render to the Apply sub-dialog so the user
-      retains the chance to cancel between dialog confirms.
+      Row 324 (BRP-102): until 2026-11-28 library_edit committed at
+      OK and the confirm was unreachable in every port.
     category: brushes
     params:
       mode: { type: string }
@@ -4380,10 +4383,22 @@ actions:
       # against the dialog scope. Each app reads dialog state +
       # action params and dispatches per mode (create | library_edit
       # | instance_edit). See per-app implementations in
-      # interpreter/renderer.rs (Rust apply_dialog_confirm),
-      # YamlToolEffects.swift / .ml / .py.
-      - "brush.options_confirm": {}
-      - close_dialog: None
+      # interpreter/effects.rs (Rust brush_options_confirm_dispatch)
+      # and YamlToolEffects.swift. library_edit reaches it only from
+      # the confirm's Apply, with Brush Options on top again.
+      - if:
+          condition: "param.mode == 'library_edit'"
+          then:
+            - open_dialog:
+                id: apply_to_strokes_confirm
+                nested: true
+                params:
+                  brush_name: "dialog.brush_name"
+                  library: "param.library"
+                  brush_slug: "param.brush_slug"
+          else:
+            - "brush.options_confirm": {}
+            - close_dialog: None
 
   paintbrush_tool_options_confirm:
     description: >
@@ -4769,21 +4784,22 @@ actions:
 
   apply_brush_changes_to_strokes:
     description: >
-      Apply pending brush-edits to every element whose
-      stroke_brush references the named library/slug. The
-      brush_options_confirm action stashes the patch on dialog
-      state before opening the Apply to Strokes confirm dialog;
-      this action commits via brush.update and triggers a canvas
-      re-render. Per BRUSH_OPTIONS_DIALOG.md §Apply to Strokes.
+      The Apply to Strokes confirm's Apply. Close the confirm, which
+      puts Brush Options (still holding the person's edits) on top
+      again; commit those edits to the master brush named by
+      library/slug through brush.options_confirm's library_edit
+      branch, after which every element whose stroke_brush
+      references it draws with the edited brush; then close Brush
+      Options. Per BRUSH_OPTIONS_DIALOG.md §Apply to Strokes. Row 324
+      (BRP-102): until 2026-11-28 this was a log stub that no
+      button could reach.
     category: brushes
     params:
       library: { type: string }
       brush_slug: { type: string }
     effects:
-      # Wired to the per-app brush.update effect from Phase 6.5-6.8.
-      # The patch dict comes from the parent Brush Options dialog's
-      # captured state; per-app handlers reconstitute it.
-      - log: "apply_brush_changes_to_strokes (library={{param.library}}, brush={{param.brush_slug}})"
+      - close_dialog: None
+      - "brush.options_confirm": {}
       - close_dialog: None
 
   duplicate_brush:
