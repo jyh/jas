@@ -136,25 +136,49 @@ fn walk(
     elem: &Element,
     targetable: &mut BTreeSet<String>,
     out_edges: &mut BTreeMap<String, Vec<String>>,
+    path: &mut Vec<usize>,
+    prefix: &str,
 ) {
+    let edges = || -> Vec<String> { element_dependencies(elem).into_iter().map(|r| r.0).collect() };
     if let Some(id) = &elem.common().id {
         // Insert the node into the targetable set (first occurrence wins).
         let is_first = targetable.insert(id.clone());
         if is_first {
-            let edges: Vec<String> = element_dependencies(elem)
-                .into_iter()
-                .map(|r| r.0)
-                .collect();
+            let edges = edges();
             if !edges.is_empty() {
                 out_edges.insert(id.clone(), edges);
             }
         }
-    }
-    if let Some(children) = elem.children() {
-        for child in children {
-            walk(child, targetable, out_edges);
+    } else {
+        // Row 325: an ID-LESS referrer records its edges under its path key,
+        // and is never targetable (nothing can name it).
+        let edges = edges();
+        if !edges.is_empty() {
+            out_edges.insert(path_key(path, prefix), edges);
         }
     }
+    if let Some(children) = elem.children() {
+        for (i, child) in children.iter().enumerate() {
+            path.push(i);
+            walk(child, targetable, out_edges, path, prefix);
+            path.pop();
+        }
+    }
+}
+
+/// Row 325: the key of an ID-LESS referrer, its path joined by `/` with a
+/// leading `/` (`/0/8`; `/symbols/<master>/...` inside a master, with
+/// `prefix = "/symbols"`). No minted id takes this form, so a key never
+/// collides with an id. An imported `<use href="#a"/>` with no id is a live
+/// reference; before this key it had no node and no edge, so deleting its
+/// target orphaned it with no confirm (flask STATUS 1109).
+pub fn path_key(path: &[usize], prefix: &str) -> String {
+    let mut k = prefix.to_string();
+    for i in path {
+        k.push('/');
+        k.push_str(&i.to_string());
+    }
+    k
 }
 
 /// Build the [`DependencyIndex`] for `doc`. A pure, allocation-only function;
@@ -171,16 +195,18 @@ pub fn dependency_index(doc: &Document) -> DependencyIndex {
     // duplicate-id case.
     let mut targetable: BTreeSet<String> = BTreeSet::new();
     let mut out_edges: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for layer in &doc.layers {
-        walk(layer, &mut targetable, &mut out_edges);
+    for (li, layer) in doc.layers.iter().enumerate() {
+        walk(layer, &mut targetable, &mut out_edges, &mut vec![li], "");
     }
-    let mut sorted_masters: Vec<&Element> = doc.symbols.iter().collect();
-    sorted_masters.sort_by(|a, b| {
+    // A master's id-less referrers are keyed by its index in doc.symbols (its
+    // stored order), not its place in this id-sorted walk.
+    let mut sorted_masters: Vec<(usize, &Element)> = doc.symbols.iter().enumerate().collect();
+    sorted_masters.sort_by(|(_, a), (_, b)| {
         a.common().id.as_deref().unwrap_or("")
             .cmp(b.common().id.as_deref().unwrap_or(""))
     });
-    for master in sorted_masters {
-        walk(master, &mut targetable, &mut out_edges);
+    for (mi, master) in sorted_masters {
+        walk(master, &mut targetable, &mut out_edges, &mut vec![mi], "/symbols");
     }
 
     // Phase 2: build `deps` (sorted out-edges) and `rdeps` (reverse), and
@@ -429,15 +455,21 @@ fn dfs_cycles(
 /// **Group/Layer children only** — the SAME walk discipline as [`walk`]: a
 /// `CompoundShape`'s operands are opaque (`Element::children()` is `None` for
 /// `Element::Live`), so an id that exists only inside an operand is not a node
-/// and is not collected. First occurrence of a duplicate id still inserts it
-/// (the set de-dups inherently).
-fn collect_ids(elem: &Element, ids: &mut BTreeSet<String>) {
+/// and is not collected. An id-less referrer is collected by its [`path_key`]
+/// (`path` is `elem`'s own path), so a referrer deleted with its target is not
+/// orphaned. First occurrence of a duplicate id still inserts it (the set
+/// de-dups inherently).
+fn collect_ids(elem: &Element, ids: &mut BTreeSet<String>, path: &mut Vec<usize>) {
     if let Some(id) = &elem.common().id {
         ids.insert(id.clone());
+    } else if !element_dependencies(elem).is_empty() {
+        ids.insert(path_key(path, ""));
     }
     if let Some(children) = elem.children() {
-        for child in children {
-            collect_ids(child, ids);
+        for (i, child) in children.iter().enumerate() {
+            path.push(i);
+            collect_ids(child, ids, path);
+            path.pop();
         }
     }
 }
@@ -446,7 +478,8 @@ fn collect_ids(elem: &Element, ids: &mut BTreeSet<String>) {
 /// elsewhere would be orphaned — left pointing at a now-deleted target?".
 ///
 /// Returns the **sorted, de-duplicated** ids of references that point at an
-/// id which is being deleted but are not themselves in the deletion set.
+/// id which is being deleted but are not themselves in the deletion set. An
+/// id-less reference is returned by its [`path_key`] (row 325).
 ///
 /// Algorithm (REFERENCE_GRAPH.md, locked semantics):
 /// 1. `deleted_ids` — the id-bearing ids within every deletion subtree.
@@ -469,7 +502,7 @@ pub fn orphaned_references(doc: &Document, deletion_paths: &[Vec<usize>]) -> Vec
     let mut deleted_ids: BTreeSet<String> = BTreeSet::new();
     for path in deletion_paths {
         if let Some(elem) = doc.get_element(path) {
-            collect_ids(elem, &mut deleted_ids);
+            collect_ids(elem, &mut deleted_ids, &mut path.clone());
         }
         // Invalid paths are skipped (no element resolves).
     }
@@ -881,6 +914,86 @@ mod tests {
         // no rdeps (nothing points AT it).
         let doc = doc_with_layer(vec![rect_with_id(Some("a")), reference("r1", "a")]);
         assert!(orphaned_references(&doc, &[vec![0, 1]]).is_empty());
+    }
+
+    // Row 325: an ID-LESS referrer (an imported `<use href="#a"/>` with no id)
+    // is a live reference too, keyed by its path and never a target. Mirrors
+    // the reference's tests (jas/document/dependency_index_test.py).
+    fn idless_reference(target: &str) -> Rc<Element> {
+        Rc::new(Element::Live(LiveVariant::Reference(ReferenceElem::new(
+            ElementRef(target.to_string()),
+            CommonProps::default(),
+        ))))
+    }
+
+    fn group_of(children: Vec<Rc<Element>>, id: Option<&str>) -> Rc<Element> {
+        use crate::geometry::element::GroupElem;
+        Rc::new(Element::Group(GroupElem {
+            children,
+            common: CommonProps { id: id.map(String::from), ..Default::default() },
+            isolated_blending: false,
+            knockout_group: false,
+        }))
+    }
+
+    fn strs(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn idless_reference_is_keyed_by_its_path() {
+        let idx = dependency_index(&doc_with_layer(vec![
+            rect_with_id(Some("a")), idless_reference("a"), reference("r1", "a")]));
+        assert_eq!(idx.deps.get("/0/1"), Some(&strs(&["a"])));
+        assert_eq!(idx.rdeps.get("a"), Some(&strs(&["/0/1", "r1"])));
+        assert!(idx.dangling.is_empty());
+    }
+
+    #[test]
+    fn idless_reference_inside_a_group_carries_the_full_path() {
+        let group = group_of(vec![rect_with_id(Some("x")), idless_reference("a")], None);
+        let idx = dependency_index(&doc_with_layer(vec![rect_with_id(Some("a")), group]));
+        assert_eq!(idx.rdeps.get("a"), Some(&strs(&["/0/1/1"])));
+    }
+
+    #[test]
+    fn idless_dangling_reference_is_dangling_by_its_key() {
+        let idx = dependency_index(&doc_with_layer(vec![idless_reference("ghost")]));
+        assert_eq!(idx.dangling, strs(&["/0/0"]));
+        assert_eq!(idx.topo_order, strs(&["/0/0"]));
+    }
+
+    #[test]
+    fn orphaned_counts_an_idless_reference() {
+        // flask STATUS 1109: cutting `r1` orphaned an imported id-less <use>
+        // with no confirm, because the predicate read 0.
+        let doc = doc_with_layer(vec![rect_with_id(Some("a")), idless_reference("a")]);
+        assert_eq!(orphaned_references(&doc, &[vec![0, 0]]), strs(&["/0/1"]));
+    }
+
+    #[test]
+    fn orphaned_deleting_the_idless_reference_with_its_target() {
+        let doc = doc_with_layer(vec![
+            rect_with_id(Some("a")), idless_reference("a"), reference("r1", "a")]);
+        assert_eq!(orphaned_references(&doc, &[vec![0, 0], vec![0, 1]]), strs(&["r1"]));
+        // ...and inside a deleted group, by its path prefix.
+        let group = group_of(vec![idless_reference("a")], None);
+        let doc = doc_with_layer(vec![rect_with_id(Some("a")), group]);
+        assert!(orphaned_references(&doc, &[vec![0, 0], vec![0, 1]]).is_empty());
+    }
+
+    #[test]
+    fn an_idless_instance_counts_toward_its_masters_usage() {
+        let mut doc = doc_with_layer(vec![reference("i1", "m1"), idless_reference("m1")]);
+        doc.symbols = vec![(*rect_with_id(Some("m1"))).clone()];
+        assert_eq!(dependency_index(&doc).rdeps.get("m1"), Some(&strs(&["/0/1", "i1"])));
+    }
+
+    #[test]
+    fn an_idless_reference_inside_a_master_is_keyed_under_symbols() {
+        let mut doc = doc_with_layer(vec![rect_with_id(Some("a"))]);
+        doc.symbols = vec![(*group_of(vec![idless_reference("a")], Some("m1"))).clone()];
+        assert_eq!(dependency_index(&doc).rdeps.get("a"), Some(&strs(&["/symbols/0/0"])));
     }
 
     #[test]
