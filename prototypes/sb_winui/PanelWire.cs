@@ -1033,7 +1033,8 @@ internal static class PanelWire
     /// Row 317a: the UI Automation Name a leaf takes from its plan summary, or
     /// null when its kind names itself, is decoration, or it has no summary.
     /// </summary>
-    internal static string? LeafName(string kind, string? summary) => null;
+    internal static string? LeafName(string kind, string? summary) =>
+        summary is { Length: > 0 } && LeafNameKinds.TryGetValue(kind, out var k) && k.TakesSummary ? summary : null;
 
     /// <summary>
     /// jas §927 item 1: a plan entry's `selected`, the engine's resolution of
