@@ -41,6 +41,9 @@ EACH CHECK IS A DEFECT CLASS, NOT A WIDGET
   tree_rows_named          the native Layers rows and select squares must
                            reach a screen reader named in the SPEC's words
                            (row 316)
+  tree_row_buttons_named   each native Layers row's eye, lock and twirl reach
+                           a screen reader as a button named in the SPEC's
+                           words, icon hidden (row 343)
   tree_thumbnails_hidden   each native Layers row's thumbnail is drawn and
                            reaches a screen reader as nothing, element and
                            picture, as the spec's `lp_preview` (a decoration
@@ -129,6 +132,9 @@ is a usage error (exit 2), never a fake red.
   unnamed_tree_row     tree_rows_named          strip `role` and `aria-label`
                                                 from every Layers row and its
                                                 select square
+  unnamed_row_buttons  tree_row_buttons_named   strip `role` and `aria-label`
+                                                from every row's eye, lock and
+                                                twirl, the divs main drew
   exposed_thumbnail    tree_thumbnails_hidden   take `aria-hidden` off every
                                                 Layers row's thumbnail, as
                                                 dropping row 338's wiring from
@@ -473,6 +479,14 @@ FAULTS = {
     "unnamed_tree_row": Fault(lambda p: _fault_unnamed_tree_row(p),
                               "tree_rows_named",
                               "is a NAMED GROUP"),
+    # Row 343: owns tree_row_buttons_named. Strips what render_tree_view's
+    # row-343 wiring adds to each row's eye, lock and twirl.
+    "unnamed_row_buttons": Fault(lambda p: p.cdp.evaluate(
+                                     "(()=>{const t=[...document.querySelectorAll('[data-rb343]')];"
+                                     "for(const e of t){e.removeAttribute('role');e.removeAttribute('aria-label');}"
+                                     "return t.length>0;})()"),
+                                 "tree_row_buttons_named",
+                                 "is a named button"),
     # Row 338: owns tree_thumbnails_hidden. Takes away the `aria-hidden` that
     # render_tree_view's row-338 wiring puts on every Layers row's thumbnail.
     "exposed_thumbnail": Fault(lambda p: p.cdp.evaluate(
@@ -1650,6 +1664,47 @@ def tree_rows_named(ctx: Ctx):
              f"each row is named by what it shows, without brackets ({want_rows!r})")
     ctx.want([s["name"] for s in squares] == want_squares,
              f"each square is named by the spec's lp_select template ({want_squares!r})")
+
+
+@check("tree_row_buttons_named",
+       "each native Layers row's eye, lock and twirl reach a screen reader as a "
+       "button named in the spec's words, icon hidden (row 343)")
+def tree_row_buttons_named(ctx: Ctx):
+    """The web's Layers tree is native; each row draws an eye, a lock and (on a
+    container) a twirl. The spec makes all three `icon_button`s (`lp_eye`,
+    `lp_lock`, `lp_twirl`), and their names are the spec's summaries, read
+    here, never pinned. The three are found by POSITION in the row (its first
+    three `div`s; a twirl holds an svg, a leaf's gap does not), not by the
+    attributes under test. A Line is drawn first, so the tree holds a layer (a
+    container, with a twirl) and a leaf."""
+    p = ctx.p
+    with open(WORKSPACE_JSON, encoding="utf-8") as f:
+        ws = json.load(f)
+    want = {k: (_spec_node(ws, f"lp_{k}") or {}).get("summary") for k in ("eye", "lock", "twirl")}
+    ctx.want(all(isinstance(v, str) and v for v in want.values()), f"the spec names all three ({want!r})")
+    p.click("btn_line")
+    p.drag([(LINE_X0, LINE_Y), (LINE_X1, LINE_Y), (LINE_X1, LINE_Y)])
+    p.click("btn_selection")
+    if not p.exists("css:" + TREE_ROWS):
+        p.click("layers_panel_content_tab")
+        time.sleep(0.5)
+    tagged = p.cdp.evaluate(
+        "(()=>{const out={rows:0,eye:0,lock:0,twirl:0};for(const r of document.querySelectorAll(" + json.dumps(TREE_ROWS) + ")){"
+        "out.rows++;const d=[...r.children].filter(e=>e.tagName==='DIV');"
+        "if(d[0]){d[0].setAttribute('data-rb343','eye');out.eye++;}if(d[1]){d[1].setAttribute('data-rb343','lock');out.lock++;}"
+        "if(d[2]&&d[2].querySelector('svg')){d[2].setAttribute('data-rb343','twirl');out.twirl++;}}return out;})()") or {}
+    ctx.note(f"tagged by position: {tagged!r}")
+    ctx.want(tagged.get("rows", 0) >= 2 and tagged.get("eye") == tagged.get("rows") == tagged.get("lock")
+             and tagged.get("twirl", 0) >= 1,
+             f"one eye and one lock per row, and a twirl on the layer ({tagged!r})")
+    ctx.inject("unnamed_row_buttons")
+    for kind in ("eye", "lock", "twirl"):
+        nodes = _ax_of(p, f'[data-rb343="{kind}"]')
+        icons = _ax_of(p, f'[data-rb343="{kind}"] svg')
+        bad = [n for n in nodes if n["role"] != "button" or n["ignored"] or n["name"] != want[kind]]
+        ctx.note(f"{kind}: {[(n['role'], n['name']) for n in nodes]}; icons ignored: {[n['ignored'] for n in icons]}")
+        ctx.want(nodes and not bad, f"every row's {kind} is a named button, \"{want[kind]}\" ({len(bad)} of {len(nodes)} not: {bad[:2]!r})")
+        ctx.want(icons and all(n["ignored"] for n in icons), f"every {kind} icon is hidden ({icons[:2]!r})")
 
 
 @check("tree_thumbnails_hidden",
