@@ -533,7 +533,7 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void ApplyDockWidth(double width, string via)
     {
-        var avail = (long)Math.Round(DockWire.PaneAvailFor(width));
+        var avail = (long)Math.Round(DockWire.PaneAvailFor(width, PaneHost.BorderThickness.Left));
         var row = string.Create(System.Globalization.CultureInfo.InvariantCulture,
             $"width={width:0.##} avail={avail} via={via}");
         if (Math.Abs(width - PaneHost.Width) < 0.25)
@@ -542,10 +542,9 @@ public sealed partial class MainWindow : Window
             return;
         }
         PaneHost.Width = width;
-        foreach (var key in _dockGroups.Keys.Where(k => k.StartsWith("dock", StringComparison.Ordinal)).ToList())
-        {
-            _canvas.PaneWidth(new PaneWidthCmd { Key = key, AvailW = avail });
-        }
+        // Row 313: one command for the whole right dock, so a group that enters
+        // it later (a redock after a tear-out) opens at this width too.
+        _canvas.DockWidth(new DockWidthCmd { AvailW = avail });
         Report("DOCK WIDTH " + row);
     }
 
@@ -784,7 +783,9 @@ public sealed partial class MainWindow : Window
         foreach (var f in floating)
         {
             var stack = new StackPanel();
-            var title = new Border
+            // Row 314: a type with its own peer, so UI Automation finds the
+            // title by its id although it has no Name.
+            var title = new FloatTitleBar
             {
                 Height = 14,
                 Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(
@@ -822,7 +823,7 @@ public sealed partial class MainWindow : Window
     /// ONE `set_floating_position`; a title double-tap redocks (`redock`). Every
     /// change is the engine's, drawn from its answer.
     /// </summary>
-    private void WireFloatGestures(int dockId, Border frame, Border title)
+    private void WireFloatGestures(int dockId, Border frame, FloatTitleBar title)
     {
         var group = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"float{dockId}");
         frame.PointerPressed += (_, e) =>
