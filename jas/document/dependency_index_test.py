@@ -219,6 +219,62 @@ class DependencyIndexTest(absltest.TestCase):
         doc = _doc_with_layer([_reference("r1", "a"), group])
         self.assertEqual(orphaned_references(doc, [[0, 1]]), ["r1"])
 
+    # -----------------------------------------------------------------------
+    # Row 325: an ID-LESS referrer (an imported `<use href="#a"/>` with no id)
+    # is a live reference too. It is keyed by its path ("/<layer>/<child>...",
+    # "/symbols/<master>/..." inside a master), a form no minted id takes, and
+    # it is never a target (nothing can name it).
+    # -----------------------------------------------------------------------
+
+    def test_idless_reference_is_keyed_by_its_path(self):
+        idx = dependency_index(_doc_with_layer([
+            _rect_with_id("a"),
+            _reference(None, "a"),
+            _reference("r1", "a"),
+        ]))
+        self.assertEqual(idx.deps.get("/0/1"), ["a"])
+        self.assertEqual(idx.rdeps.get("a"), ["/0/1", "r1"])
+        self.assertEqual(idx.dangling, [])
+
+    def test_idless_reference_inside_a_group_carries_the_full_path(self):
+        group = Group(children=(_rect_with_id("x"), _reference(None, "a")))
+        idx = dependency_index(_doc_with_layer([_rect_with_id("a"), group]))
+        self.assertEqual(idx.rdeps.get("a"), ["/0/1/1"])
+
+    def test_idless_dangling_reference_is_dangling_by_its_key(self):
+        idx = dependency_index(_doc_with_layer([_reference(None, "ghost")]))
+        self.assertEqual(idx.dangling, ["/0/0"])
+        self.assertEqual(idx.topo_order, ["/0/0"])
+
+    def test_orphaned_counts_an_idless_reference(self):
+        # flask STATUS 1109: cutting `r1` orphaned an imported id-less <use>
+        # with no confirm, because the predicate read 0.
+        doc = _doc_with_layer([_rect_with_id("a"), _reference(None, "a")])
+        self.assertEqual(orphaned_references(doc, [[0, 0]]), ["/0/1"])
+
+    def test_orphaned_deleting_the_idless_reference_with_its_target(self):
+        doc = _doc_with_layer([
+            _rect_with_id("a"), _reference(None, "a"), _reference("r1", "a")])
+        self.assertEqual(orphaned_references(doc, [[0, 0], [0, 1]]), ["r1"])
+        # ...and inside a deleted group, by its path prefix.
+        group = Group(children=(_reference(None, "a"),))
+        doc = _doc_with_layer([_rect_with_id("a"), group])
+        self.assertEqual(orphaned_references(doc, [[0, 0], [0, 1]]), [])
+
+    def test_an_idless_instance_counts_toward_its_masters_usage(self):
+        from dataclasses import replace
+        master = _rect_with_id("m1")
+        doc = replace(
+            _doc_with_layer([_reference("i1", "m1"), _reference(None, "m1")]),
+            symbols=(master,))
+        self.assertEqual(dependency_index(doc).rdeps.get("m1"), ["/0/1", "i1"])
+
+    def test_an_idless_reference_inside_a_master_is_keyed_under_symbols(self):
+        from dataclasses import replace
+        master = Group(children=(_reference(None, "a"),), id="m1")
+        doc = replace(_doc_with_layer([_rect_with_id("a")]), symbols=(master,))
+        self.assertEqual(dependency_index(doc).rdeps.get("a"), ["/symbols/0/0"])
+
     def test_canonical_json_has_sorted_keys_and_arrays(self):
         # c1<->c2 cycle plus two refs to `a` and a dangling ref.
         idx = dependency_index(_doc_with_layer([

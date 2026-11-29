@@ -113,16 +113,29 @@ def _element_dependencies(elem: "Element") -> list[str]:
     return list(deps_fn())
 
 
+def path_key(path: list[int] | tuple[int, ...], prefix: str = "") -> str:
+    """Row 325: the key of an ID-LESS referrer, its path joined by ``/`` with a
+    leading ``/`` (``/0/8``; ``/symbols/<master>/...`` inside a master, with
+    ``prefix="/symbols"``). No minted id takes this form, so a key never
+    collides with an id. An imported ``<use href="#a"/>`` with no id is a live
+    reference; before this key it had no node and no edge, so deleting its
+    target orphaned it with no confirm (flask STATUS 1109)."""
+    return prefix + "".join(f"/{i}" for i in path)
+
+
 def _walk(
     elem: "Element",
     targetable: set[str],
     out_edges: dict[str, list[str]],
+    path: tuple[int, ...] = (),
+    prefix: str = "",
 ) -> None:
     """Walk ``elem`` in canonical pre-order, recursing into **Group/Layer
     children only** (operands live under a separately-named ``operands`` field
     and are never entered -- the operands-opaque rule). Records, for every
     id-bearing element, its id in ``targetable`` and its out-edges in
-    ``out_edges``.
+    ``out_edges``. An ID-LESS element with out-edges records them under its
+    :func:`path_key` and is NOT targetable (nothing can name it).
 
     First-occurrence-wins on a duplicate id (matches the resolver and the
     import-time uniqueness invariant; duplicates do not occur in a well-formed
@@ -135,12 +148,16 @@ def _walk(
             edges = _element_dependencies(elem)
             if edges:
                 out_edges[eid] = edges
+    else:
+        edges = _element_dependencies(elem)
+        if edges:
+            out_edges[path_key(path, prefix)] = edges
     # Only Group/Layer expose a `children` attribute; CompoundShape's operands
     # live under `operands`, so they are never walked (operands-opaque).
     children = getattr(elem, "children", None)
     if children is not None:
-        for child in children:
-            _walk(child, targetable, out_edges)
+        for i, child in enumerate(children):
+            _walk(child, targetable, out_edges, path + (i,), prefix)
 
 
 def dependency_index(doc: "Document") -> DependencyIndex:
@@ -158,12 +175,14 @@ def dependency_index(doc: "Document") -> DependencyIndex:
     # duplicate-id case.
     targetable: set[str] = set()
     out_edges: dict[str, list[str]] = {}
-    for layer in doc.layers:
-        _walk(layer, targetable, out_edges)
+    for li, layer in enumerate(doc.layers):
+        _walk(layer, targetable, out_edges, (li,))
+    # A master's id-less referrers are keyed by its index in doc.symbols (its
+    # stored order), not its place in this id-sorted walk.
     sorted_masters = sorted(
-        doc.symbols, key=lambda m: getattr(m, "id", None) or "")
-    for master in sorted_masters:
-        _walk(master, targetable, out_edges)
+        enumerate(doc.symbols), key=lambda im: getattr(im[1], "id", None) or "")
+    for mi, master in sorted_masters:
+        _walk(master, targetable, out_edges, (mi,), "/symbols")
 
     # Phase 2: build deps (sorted out-edges) and rdeps (reverse), and collect
     # dangling (any out-edge target missing from the targetable set).
@@ -378,21 +397,25 @@ def _dfs_cycles(
 # reference graph the index exposes, so it lives here next to ``rdeps``.
 
 
-def _collect_ids(elem: "Element", ids: set[str]) -> None:
+def _collect_ids(elem: "Element", ids: set[str], path: tuple[int, ...] = ()) -> None:
     """Collect every id-bearing element id within ``elem``'s subtree, recursing
     into **Group/Layer children only** -- the SAME walk discipline as
     :func:`_walk`: a ``CompoundShape``'s operands are opaque (only Group/Layer
     expose a ``children`` attribute; operands live under ``operands`` and are
     never entered), so an id that exists only inside an operand is not a node and
-    is not collected. The set de-dups inherently (first occurrence still
-    inserts it)."""
+    is not collected. An id-less referrer is collected by its :func:`path_key`
+    (``path`` is ``elem``'s own path), so a referrer deleted with its target is
+    not orphaned. The set de-dups inherently (first occurrence still inserts
+    it)."""
     eid = getattr(elem, "id", None)
     if eid is not None:
         ids.add(eid)
+    elif _element_dependencies(elem):
+        ids.add(path_key(path))
     children = getattr(elem, "children", None)
     if children is not None:
-        for child in children:
-            _collect_ids(child, ids)
+        for i, child in enumerate(children):
+            _collect_ids(child, ids, path + (i,))
 
 
 def orphaned_references(
@@ -402,7 +425,8 @@ def orphaned_references(
     elsewhere would be orphaned -- left pointing at a now-deleted target?".
 
     Returns the **sorted, de-duplicated** ids of references that point at an id
-    which is being deleted but are not themselves in the deletion set.
+    which is being deleted but are not themselves in the deletion set. An
+    id-less reference is returned by its :func:`path_key` (row 325).
 
     Algorithm (REFERENCE_GRAPH.md, locked semantics):
 
@@ -431,7 +455,7 @@ def orphaned_references(
         except (ValueError, IndexError, KeyError):
             # Invalid paths are skipped (no element resolves).
             continue
-        _collect_ids(elem, deleted_ids)
+        _collect_ids(elem, deleted_ids, tuple(path))
 
     # Step 2/3: for each deleted target, collect its referrers that are NOT
     # themselves being deleted.

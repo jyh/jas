@@ -180,6 +180,23 @@ a 3-vs-1 divergence (Rust/Swift/Python already stop at compounds; OCaml recursed
 operands) — resolved by making OCaml stop too, so render targetability and the index
 agree in all apps. Pinned by the index's `dangling` field on a reference-to-operand-id.
 
+**An ID-LESS referrer is keyed by its path (row 325).** Authoring always mints a
+reference's id (`create_reference`), but import keeps an id-less `<use href="#a"/>`
+as a live reference, and the dup-id normalization above can clear a later
+duplicate's id. Such a referrer still points at its target, so the walk records
+its out-edges under its **path key**: the element's path joined by `/` with a
+leading `/` (`/0/8` is layer 0, child 8; inside a master it is
+`/symbols/<index in doc.symbols>/…`). A path key is never targetable (nothing can
+name the element), sorts before every letter, and takes a form no minted id
+takes. So it appears in `deps`, in its target's `rdeps`, in `dangling` when its
+target is absent, and in `topo_order`. Every consumer of `rdeps` counts it: the
+orphan predicate (a cut or delete of `a` warns about the id-less `<use>`; before
+this key it read 0 and orphaned it silently, measured on Windows, STATUS-flask
+1109) and a master's usage count. `orphaned_references` returns it by its key,
+and a referrer inside a deletion subtree is matched by its path. Pinned by the
+id-less reference at `[0,8]` in `dependency_index_input.json` and its four
+orphan cases.
+
 Like the `id→element` index (§2.3) it is **never serialized** in the document codecs;
 it has its **own canonical JSON serializer** (sorted keys, sorted arrays — mirroring
 the test-json / menu-structure serializers) used only for cross-language fixtures.
