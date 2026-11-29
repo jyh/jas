@@ -43,7 +43,9 @@ EACH CHECK IS A DEFECT CLASS, NOT A WIDGET
                            (row 316)
   search_icon_decorative   the Layers search magnifier is drawn and reaches a
                            screen reader as nothing: no control role, no name
-                           (row 323; it was a disabled "Search" button)
+                           (row 323; it was a disabled "Search" button), and,
+                           as every plain `icon` is decoration, it is hidden
+                           with its glyph (row 331)
   leaf_summary_named       every drawn leaf the spec names by its summary
                            (an input, a select, a slider, a swatch, a toggle,
                            an icon button, a group) must reach a screen reader
@@ -120,6 +122,10 @@ is a usage error (exit 2), never a fake red.
                                                 a button role and the name
                                                 "Search", the disabled button it
                                                 was before row 323
+  exposed_decoration   search_icon_decorative   take the magnifier's
+                                                `aria-hidden` away, as dropping
+                                                it from `render_icon` would
+                                                (row 331)
 
 SCORING (`--regress`). The verdict is INVERTED, but not blindly — a red for
 the wrong reason proves nothing:
@@ -447,11 +453,18 @@ FAULTS = {
     # disabled "Search" button's semantics it had before it became an `icon`.
     "announced_magnifier": Fault(lambda p: p.cdp.evaluate(
                                      "(()=>{const e=document.querySelector('#lp_search_bar > *');"
-                                     "if(!e)return false;e.setAttribute('role','button');"
+                                     "if(!e)return false;e.removeAttribute('aria-hidden');e.setAttribute('role','button');"
                                      "e.setAttribute('aria-label','Search');"
                                      "e.setAttribute('aria-disabled','true');return true;})()"),
                                  "search_icon_decorative",
                                  "reaches a screen reader as nothing"),
+    # Row 331: owns search_icon_decorative's second arm. Takes the decoration's
+    # `aria-hidden` away, which is what dropping it from `render_icon` renders.
+    "exposed_decoration": Fault(lambda p: p.cdp.evaluate(
+                                    "(()=>{const e=document.querySelector('#lp_search_bar > *');"
+                                    "if(!e)return false;e.removeAttribute('aria-hidden');return true;})()"),
+                                "search_icon_decorative",
+                                "hidden from a screen reader"),
 }
 
 
@@ -1506,6 +1519,15 @@ def search_icon_decorative(ctx: Ctx):
     node = ax[0] if ax else {}
     ctx.want(bool(ax) and (node.get("ignored") or (node.get("role") not in controls and not node.get("name"))),
              f"the magnifier reaches a screen reader as nothing: no control role and no name ({node!r})")
+    # Row 331: a plain `icon` is decoration (leaf_name_kinds.yaml), so it is not
+    # an element at all: hidden, with its glyph. An unnamed `generic` or an
+    # unnamed image is still a stop for a screen reader walking the page.
+    ctx.inject("exposed_decoration")
+    ax = _ax_of(p, "#lp_search_bar > :first-child")
+    glyph_ax = _ax_of(p, "#lp_search_bar > :first-child svg")
+    ctx.note(f"magnifier AX: {ax!r}; its svg: {glyph_ax!r}")
+    ctx.want(bool(ax) and bool(glyph_ax) and all(n.get("ignored") for n in ax + glyph_ax),
+             f"the magnifier is hidden from a screen reader, element and glyph (row 331) ({ax + glyph_ax!r})")
 
 
 @check("tree_rows_named",
