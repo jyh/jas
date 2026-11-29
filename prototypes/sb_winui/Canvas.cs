@@ -310,6 +310,15 @@ internal sealed class McpDecideCmd : Cmd
 }
 
 /// <summary>
+/// Row 313: the right dock's plan width changed (the splitter's answer). Sets
+/// the width a right-dock group opens at and re-plans every live one.
+/// </summary>
+internal sealed class DockWidthCmd : Cmd
+{
+    internal long AvailW;
+}
+
+/// <summary>
 /// Q-flask-2: an edge group's pane is planned at this width from now on; a
 /// pane already open at another width is re-planned at it.
 /// </summary>
@@ -2119,6 +2128,10 @@ internal sealed unsafe class Canvas : IDisposable
 
                 case EdgeRectsCmd er:
                     ApplyEdgeRects(er);
+                    break;
+
+                case DockWidthCmd dw:
+                    ApplyDockWidth(dw);
                     break;
 
                 case PaneWidthCmd pw:
@@ -5220,7 +5233,8 @@ internal sealed unsafe class Canvas : IDisposable
         }
         var seq = _panes.TryGetValue(open.Key, out var old) ? old.Seq : 0;
         // Q-flask-2: an edge group's own width, once its rects have said it.
-        var availW = _paneWidth.TryGetValue(open.Key, out var own) ? own : open.AvailW;
+        // Row 313: a right-dock key with no width of its own takes the dock's.
+        var availW = DockWire.OpenWidth(open.Key, _paneWidth.TryGetValue(open.Key, out var own) ? own : null, _rightDockAvailW, open.AvailW);
         _panes[open.Key] = new PaneChannel { PanelId = open.PanelId, AvailW = availW, Seq = seq };
         var plan = ApplyPaneRefresh(open.Key, "open");
         if (plan is null) { return; }
@@ -5295,11 +5309,30 @@ internal sealed unsafe class Canvas : IDisposable
         if (PanelList is null) { PanelList = JasCore.TakeString(JasCore.jas_panel_list()); }
         _dockName = open.Name;
         _dockAvailW = open.AvailW;
+        _rightDockAvailW = open.AvailW;
         PublishLayout(layout, "open");
     }
 
     private string _dockName = "";
     private long _dockAvailW;
+
+    /// <summary>Row 313: the right dock's current plan width, which a right-dock
+    /// group with no width of its own opens at (DockWire.OpenWidth).</summary>
+    private long _rightDockAvailW;
+
+    /// <summary>
+    /// Row 313: the right dock's plan width changed. Remember it for every later
+    /// open of a right-dock key (a group that enters the dock after a widen), and
+    /// re-plan each live right-dock key at it now.
+    /// </summary>
+    private void ApplyDockWidth(DockWidthCmd cmd)
+    {
+        _rightDockAvailW = cmd.AvailW;
+        foreach (var key in _panes.Keys.Where(k => k.StartsWith("dock", StringComparison.Ordinal)).ToList())
+        {
+            ApplyPaneWidth(new PaneWidthCmd { Key = key, AvailW = cmd.AvailW });
+        }
+    }
     /// <summary>Every group's pane key and panels, anchored then floating, as last published.</summary>
     private List<(string Key, List<string> Panels)> _layoutGroups = new();
 
@@ -5403,6 +5436,9 @@ internal sealed unsafe class Canvas : IDisposable
     internal void EdgeRects(EdgeRectsCmd cmd) => _queue.Add(cmd);
 
     internal void PaneWidth(PaneWidthCmd cmd) => _queue.Add(cmd);
+
+    /// <summary>Row 313: queue the right dock's new plan width.</summary>
+    internal void DockWidth(DockWidthCmd cmd) => _queue.Add(cmd);
 
     internal void McpAttach(bool attached) => _queue.Add(new McpAttachCmd { Attached = attached });
 
