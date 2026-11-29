@@ -2354,6 +2354,16 @@ Test-Case 'doc=none driver: prove_e2e calls the guard, in an if that exits, befo
     }
     "parse-errors=$(@($errs).Count) guard=$(if ($guard.Count) { 'found' } else { 'MISSING' }) exits=$exits before-selection=$($guard.Count -gt 0 -and $sel.Count -gt 0 -and $guard[0] -lt $sel[0]) before-readback=$($guard.Count -gt 0 -and $rb.Count -gt 0 -and $guard[0] -lt $rb[0])"
 } 'parse-errors=0 guard=found exits=True before-selection=True before-readback=True'
+# ONE PROBE PER ACT (flask STATUS-flask 1124): the wait for the script's last
+# probe is a loop of 1-second slices up to -TimeoutSeconds, and the NOT RUN
+# line printed the last SLICE's `Waited`, so the 11-28 nightly read "no PROBE
+# seq=3 row within 1s" after the whole wait. The line must name the hand's
+# total wait, `$handSw`.
+Test-Case 'probe per act: the no-PROBE NOT RUN line names the total wait, not the last 1-s slice' {
+    $src = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'prove_e2e.ps1'), [System.Text.Encoding]::UTF8)
+    $line = @($src -split "`n" | Where-Object { $_ -like '*verdict=NOT RUN -- no PROBE seq=*' }) | Select-Object -First 1
+    "found=$($null -ne $line) total=$($null -ne $line -and $line.Contains('$handSw.Elapsed')) slice=$($null -ne $line -and $line.Contains('$pr.Waited'))"
+} 'found=True total=True slice=False'
 # ROW 309b (jas STATUS-flask 1077): a row surface's plan path moved from its
 # Name (now the plan summary a screen reader speaks, or empty) to its HelpText.
 # send_hand.ps1's row collector must match `surface [` on HelpText and carry
