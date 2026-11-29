@@ -3780,6 +3780,10 @@ pub(crate) mod tests {
             kids.push(reference("c2", "c1"));
             kids.push(compound);
             kids.push(reference("r4", "op1"));
+            // Row 325: an ID-LESS reference to `a` (an imported `<use
+            // href="#a"/>`), keyed by its path "/0/8" and never a target.
+            kids.push(Rc::new(Element::Live(LiveVariant::Reference(ReferenceElem::new(
+                ElementRef("a".to_string()), CommonProps::default())))));
         }
         doc
     }
@@ -3965,13 +3969,19 @@ pub(crate) mod tests {
     /// the contract — it is the file's order, identical across all apps.
     ///
     /// Layer 0 z-order: a=[0,0], r1->a=[0,1], r2->a=[0,2], r3->ghost=[0,3],
-    /// c1->c2=[0,4], c2->c1=[0,5], cs=[0,6] (operand id op1), r4->op1=[0,7].
+    /// c1->c2=[0,4], c2->c1=[0,5], cs=[0,6] (operand id op1), r4->op1=[0,7],
+    /// and the ID-LESS reference ->a at [0,8], keyed "/0/8" (row 325).
     fn orphaned_references_cases() -> Vec<(Vec<Vec<usize>>, Vec<String>)> {
         vec![
-            // delete `a` -> both refs to it are orphaned.
-            (vec![vec![0, 0]], vec!["r1".to_string(), "r2".to_string()]),
-            // delete `a` + r1 -> only r2 orphaned (r1 is itself deleted).
-            (vec![vec![0, 0], vec![0, 1]], vec!["r2".to_string()]),
+            // delete `a` -> all three refs to it are orphaned, the id-less one
+            // by its path key ("/" sorts before every letter).
+            (vec![vec![0, 0]], vec!["/0/8".to_string(), "r1".to_string(), "r2".to_string()]),
+            // delete `a` + r1 -> r2 and the id-less ref orphaned (r1 is itself deleted).
+            (vec![vec![0, 0], vec![0, 1]], vec!["/0/8".to_string(), "r2".to_string()]),
+            // delete `a` + the id-less ref -> r1, r2 (the id-less ref is itself deleted).
+            (vec![vec![0, 0], vec![0, 8]], vec!["r1".to_string(), "r2".to_string()]),
+            // delete the id-less ref alone -> nothing (nothing can reference it).
+            (vec![vec![0, 8]], vec![]),
             // delete r1 (an instance) -> nothing orphaned (instances have no rdeps).
             (vec![vec![0, 1]], vec![]),
             // delete c1 -> c2 (which references c1) is orphaned.

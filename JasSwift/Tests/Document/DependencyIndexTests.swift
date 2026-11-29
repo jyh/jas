@@ -206,6 +206,68 @@ private func docWithLayer(_ children: [Element]) -> Document {
     #expect(DependencyIndex.orphanedReferences(doc, [[0, 1]]) == ["r1"])
 }
 
+// MARK: - Row 325: an ID-LESS referrer is keyed by its path
+//
+// An imported `<use href="#a"/>` with no id is a live reference too. It is
+// keyed by its path ("/<layer>/<child>...", "/symbols/<master>/..." inside a
+// master) and is never a target. Mirrors Rust `idless_*` and the reference's
+// `test_idless_*` (jas/document/dependency_index_test.py).
+
+private func idlessReference(_ target: String) -> Element {
+    .live(.reference(ReferenceElem(target: ElementRef(target), name: nil, id: nil)))
+}
+
+@Test func idlessReferenceIsKeyedByItsPath() {
+    let idx = DependencyIndex.build(docWithLayer([
+        rectWithId("a"), idlessReference("a"), reference("r1", "a")]))
+    #expect(idx.deps["/0/1"] == ["a"])
+    #expect(idx.rdeps["a"] == ["/0/1", "r1"])
+    #expect(idx.dangling.isEmpty)
+}
+
+@Test func idlessReferenceInsideAGroupCarriesTheFullPath() {
+    let group = Element.group(Group(children: [rectWithId("x"), idlessReference("a")]))
+    let idx = DependencyIndex.build(docWithLayer([rectWithId("a"), group]))
+    #expect(idx.rdeps["a"] == ["/0/1/1"])
+}
+
+@Test func idlessDanglingReferenceIsDanglingByItsKey() {
+    let idx = DependencyIndex.build(docWithLayer([idlessReference("ghost")]))
+    #expect(idx.dangling == ["/0/0"])
+    #expect(idx.topoOrder == ["/0/0"])
+}
+
+@Test func orphanedCountsAnIdlessReference() {
+    // flask STATUS 1109: cutting `r1` orphaned an imported id-less <use> with
+    // no confirm, because the predicate read 0.
+    let doc = docWithLayer([rectWithId("a"), idlessReference("a")])
+    #expect(DependencyIndex.orphanedReferences(doc, [[0, 0]]) == ["/0/1"])
+}
+
+@Test func orphanedDeletingTheIdlessReferenceWithItsTarget() {
+    let doc = docWithLayer([rectWithId("a"), idlessReference("a"), reference("r1", "a")])
+    #expect(DependencyIndex.orphanedReferences(doc, [[0, 0], [0, 1]]) == ["r1"])
+    // ...and inside a deleted group, by its path prefix.
+    let group = Element.group(Group(children: [idlessReference("a")]))
+    let doc2 = docWithLayer([rectWithId("a"), group])
+    #expect(DependencyIndex.orphanedReferences(doc2, [[0, 0], [0, 1]]).isEmpty)
+}
+
+@Test func anIdlessInstanceCountsTowardItsMastersUsage() {
+    let doc = Document(
+        layers: [Layer(name: "Layer", children: [reference("i1", "m1"), idlessReference("m1")])],
+        symbols: [rectWithId("m1")])
+    #expect(DependencyIndex.build(doc).rdeps["m1"] == ["/0/1", "i1"])
+}
+
+@Test func anIdlessReferenceInsideAMasterIsKeyedUnderSymbols() {
+    let master = Element.group(Group(children: [idlessReference("a")], id: "m1"))
+    let doc = Document(
+        layers: [Layer(name: "Layer", children: [rectWithId("a")])],
+        symbols: [master])
+    #expect(DependencyIndex.build(doc).rdeps["a"] == ["/symbols/0/0"])
+}
+
 // MARK: - warn-then-orphan confirm message (reference-aware delete UI)
 
 @Test func orphanWarningBodySingularVsPlural() {
