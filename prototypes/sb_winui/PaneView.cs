@@ -828,7 +828,7 @@ public sealed partial class MainWindow
                 }
                 // Row 317a: a leaf with no visible label of its own is named for a
                 // screen reader by its plan summary (PanelWire.LeafNameKinds).
-                if (PanelWire.LeafName(leaf.Type, leaf.Literal("summary")) is { } leafName)
+                if (PanelWire.LeafName(leaf.Type, leaf.Literal("summary"), leaf.Literal("label")) is { } leafName)
                 {
                     Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(el, leafName);
                 }
@@ -956,7 +956,7 @@ public sealed partial class MainWindow
         {
             var radio = new RadioButton
             {
-                Content = leaf.Literal("label") ?? leaf.Id,
+                Content = leaf.Literal("label") ?? "",
                 FontSize = 12,
                 MinWidth = 0,
                 MinHeight = 0,
@@ -989,6 +989,10 @@ public sealed partial class MainWindow
                     GroupName = "radio:" + path + ":" + option.Value,
                     Tag = option.Selected,
                 };
+                if (PanelWire.OptionName(option.Label, leaf.Literal("summary")) is { } radioName)
+                {
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(radio, radioName);
+                }
                 var value = option.Value;
                 radio.Click += (_, _) =>
                 {
@@ -1041,7 +1045,10 @@ public sealed partial class MainWindow
                     VerticalContentAlignment = VerticalAlignment.Center,
                     Content = new TextBlock { Text = option.Label, FontSize = 8, TextTrimming = TextTrimming.CharacterEllipsis },
                 };
-                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(btn, option.Label);
+                if (PanelWire.OptionName(option.Label, leaf.Literal("summary")) is { } optionName)
+                {
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(btn, optionName);
+                }
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(btn, option.Selected ? "selected" : "");
                 ToolTipService.SetToolTip(btn, option.Label);
                 var value = option.Value;
@@ -1091,7 +1098,10 @@ public sealed partial class MainWindow
                     BorderBrush = _paneCheckedEdge,
                     Background = option.Selected ? _paneCheckedFill : _paneClearFill,
                 };
-                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(cell, option.Label);
+                if (PanelWire.OptionName(option.Label, leaf.Literal("summary")) is { } cellName)
+                {
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(cell, cellName);
+                }
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(cell, option.Selected ? "selected" : "");
                 var (row, column) = PanelWire.GridCell(i, columns);
                 Grid.SetRow(cell, row);
@@ -1591,7 +1601,7 @@ public sealed partial class MainWindow
         private Button BuildIconButton(PaneLeaf leaf, Dictionary<string, (string Viewbox, string Svg)> icons,
                                        bool sendsClick = true)
         {
-            var label = leaf.Literal("label") ?? leaf.Literal("summary") ?? leaf.Id;
+            var label = leaf.Literal("label") ?? leaf.Literal("summary") ?? "";
             var btn = new Button
             {
                 Padding = new Thickness(0),
@@ -2525,11 +2535,14 @@ public sealed partial class MainWindow
                     VerticalContentAlignment = VerticalAlignment.Center,
                     IsThreeState = false,
                 };
-                var summary = leaf.Literal("summary") ?? leaf.Literal("label") ?? leaf.Id;
-                ToolTipService.SetToolTip(box, summary);
-                // Its face is a picture, so without this an assistive reader
-                // (and the harness's UIA hand) finds a button with no name.
-                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, summary);
+                var summary = leaf.Literal("summary") ?? leaf.Literal("label");
+                if (summary is { Length: > 0 })
+                {
+                    ToolTipService.SetToolTip(box, summary);
+                    // Its face is a picture, so without this an assistive reader
+                    // (and the harness's UIA hand) finds a button with no name.
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, summary);
+                }
                 _paneIconsPending++;
                 LoadIcon(box, def.Viewbox, def.Svg, leaf.W < leaf.H ? leaf.W : leaf.H, _paneBuild);
             }
@@ -2540,7 +2553,7 @@ public sealed partial class MainWindow
                 var (padLeft, padTop, padRight, padBottom) = PanelWire.ToggleLabelPadding;
                 box = new CheckBox
                 {
-                    Content = leaf.Literal("label") ?? leaf.Id,
+                    Content = leaf.Literal("label") ?? "",
                     FontSize = 12,
                     MinWidth = 0,
                     MinHeight = 0,
