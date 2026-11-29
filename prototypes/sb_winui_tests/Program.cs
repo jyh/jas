@@ -1969,6 +1969,22 @@ static class Program
         var idFallback = System.Text.RegularExpressions.Regex.Matches(lnSrc,
             @"Literal\(""(label|summary)""\)\s*\?\?\s*(leaf\.Literal\(""(label|summary)""\)\s*\?\?\s*)?leaf\.Id\b");
         Eq("317c: no naming in PaneView.cs falls back to the leaf's id", "0", idFallback.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        // Row 331 (jas STATUS-flask 1131): a plain `icon` is decoration (no
+        // summary, no label; the control beside it carries the name), so it
+        // reaches no screen reader. UIA's Raw view hides an element but not its
+        // children, so BuildIcon marks the host, its content, and the Image that
+        // LoadIcon swaps in later (a ContentProperty callback).
+        Eq("331: the decoration kinds are exactly `icon`",
+            "icon=True|icon_button=False|text=False|separator=False",
+            $"icon={PanelWire.IsDecoration("icon")}|icon_button={PanelWire.IsDecoration("icon_button")}|text={PanelWire.IsDecoration("text")}|separator={PanelWire.IsDecoration("separator")}");
+        var biStart = lnSrc.IndexOf("private ContentControl BuildIcon(", StringComparison.Ordinal);
+        var biEnd = biStart < 0 ? -1 : lnSrc.IndexOf("return host;", biStart, StringComparison.Ordinal);
+        var biBody = biStart < 0 || biEnd < 0 ? "" : lnSrc[biStart..biEnd];
+        Eq("331: BuildIcon hides a decoration's host, its content and the Image LoadIcon swaps in",
+            "host=True|content=True|swapped=True",
+            $"host={biBody.Contains("HideFromReaders(host)", StringComparison.Ordinal)}"
+            + $"|content={biBody.Contains("HideFromReaders(host.Content as UIElement)", StringComparison.Ordinal)}"
+            + $"|swapped={biBody.Contains("RegisterPropertyChangedCallback(ContentControl.ContentProperty", StringComparison.Ordinal)}");
         // Row 321 (jas STATUS-flask 1107): the leaf-name table is a SPEC fixture,
         // workspace/tests/leaf_name_kinds.yaml, which the Mac and the web (row 318)
         // build against; Windows' table must equal it, kind for kind and

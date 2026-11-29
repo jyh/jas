@@ -1052,6 +1052,9 @@ internal static class PanelWire
     internal static string? OptionName(string? label, string? groupSummary) =>
         label is { Length: > 0 } ? label : groupSummary is { Length: > 0 } ? groupSummary : null;
 
+    /// <summary>Row 331: whether a leaf kind is decoration, hidden from screen readers.</summary>
+    internal static bool IsDecoration(string kind) => false;
+
     /// <summary>
     /// jas §927 item 1: a plan entry's `selected`, the engine's resolution of
     /// the node's `bind.selected_in` membership (by the web's own law, so the
