@@ -310,8 +310,11 @@ artboard_options:
                 summary: "Orientation"
                 type: icon_button_group
                 options:
-                  - { icon: orientation_portrait,  value: portrait }
-                  - { icon: orientation_landscape, value: landscape }
+                  # Row 328: an icon option shows no text, so its `label` is
+                  # what a shell names it by (a screen reader heard
+                  # "portrait" before, the raw value).
+                  - { icon: orientation_portrait,  value: portrait, label: "Portrait" }
+                  - { icon: orientation_landscape, value: landscape, label: "Landscape" }
                 bind:
                   value: "if dialog.height >= dialog.width then 'portrait' else 'landscape'"
                 behavior:

@@ -19,6 +19,9 @@ THE VERDICTS:
 * MISSING: a leaf kind the bundle draws that has no fixture row (a new kind
   would reach a screen reader unclassified).
 * STALE: a fixture row for a kind the bundle never draws.
+* UNLABELLED (row 328): an option of an `icon_button_group` with no `label`.
+  An icon option shows no text, so its label is the only name a shell can give
+  it; without one every port named it by its raw value ("portrait").
 
 WHAT IT DOES NOT COVER: whether `takes_summary` is RIGHT. That is a shell's rule
 (a checkbox's builder names it, a slider's does not), so the bundle cannot know
@@ -88,6 +91,31 @@ def fixture_rows(doc: dict) -> dict[str, bool]:
     return rows
 
 
+def unlabelled_icon_options(bundle: dict) -> list[str]:
+    """`<owner>/<widget id>=<value>` for every icon_button_group option in the
+    bundle's panels and dialogs that carries no non-empty `label` (row 328)."""
+    out: list[str] = []
+
+    def walk(n, owner):
+        if isinstance(n, list):
+            for v in n:
+                walk(v, owner)
+            return
+        if not isinstance(n, dict):
+            return
+        if n.get("type") == "icon_button_group" and isinstance(n.get("options"), list):
+            for o in n["options"]:
+                if isinstance(o, dict) and not (isinstance(o.get("label"), str) and o["label"].strip()):
+                    out.append(f"{owner}/{n.get('id', '?')}={o.get('value')}")
+        for v in n.values():
+            walk(v, owner)
+
+    for sec in SECTIONS:
+        for name, owner in (bundle.get(sec) or {}).items():
+            walk(owner, name)
+    return sorted(out)
+
+
 def verdict(drawn: set[str], rows: dict[str, bool]) -> tuple[list[str], list[str]]:
     return sorted(drawn - set(rows)), sorted(set(rows) - drawn)
 
@@ -115,6 +143,15 @@ def self_test() -> int:
     flipped = {"kinds": [dict(r, takes_summary=not r["takes_summary"]) if r["kind"] == "text" else r for r in fx["kinds"]]}
     cases.append(("MUTANT flip takes_summary: GREEN HERE BY DESIGN (the C# arm pins it)",
                   verdict(d, fixture_rows(flipped)) == ([], [])))
+    icons = {"dialogs": {"d": {"content": {"type": "row", "children": [
+        {"type": "icon_button_group", "id": "g", "options": [
+            {"icon": "a", "value": "a", "label": "A"}, {"icon": "b", "value": "b"},
+            {"icon": "c", "value": "c", "label": " "}]}]}}}}
+    cases.append(("UNLABELLED: an icon option with no label, or a blank one, is named; a labelled one is not",
+                  unlabelled_icon_options(icons) == ["d/g=b", "d/g=c"]))
+    cases.append(("control: a bundle whose icon options all carry labels has none",
+                  unlabelled_icon_options({"dialogs": {"d": {"content": {"type": "icon_button_group", "id": "g",
+                                           "options": [{"icon": "a", "value": "a", "label": "A"}]}}}}) == []))
     try:
         fixture_rows({"kinds": [{"kind": "x", "takes_summary": "yes", "why": "w"}]})
         cases.append(("a malformed row is refused by name", False))
@@ -145,9 +182,13 @@ def main() -> int:
         print(f"  MISSING {k}: the bundle draws it, and the fixture does not classify it")
     for k in stale:
         print(f"  STALE {k}: the fixture classifies it, and no panel or dialog draws it")
-    ok = not missing and not stale
+    unlabelled = unlabelled_icon_options(bundle)
+    for k in unlabelled:
+        print(f"  UNLABELLED {k}: an icon option shows no text, so it needs a `label` to be named")
+    ok = not missing and not stale and not unlabelled
     print(f"check_leaf_name_kinds: {'OK' if ok else 'RED'} -- {len(drawn)} drawn leaf kind(s), "
-          f"{len(rows)} fixture row(s), {len(missing)} missing, {len(stale)} stale")
+          f"{len(rows)} fixture row(s), {len(missing)} missing, {len(stale)} stale, "
+          f"{len(unlabelled)} unlabelled icon option(s)")
     return 0 if ok else 1
 
 
