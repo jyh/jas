@@ -832,6 +832,12 @@ public sealed partial class MainWindow
                 {
                     Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(el, leafName);
                 }
+                // Rows 331/332 (jas STATUS-flask 1131, 1134): a decoration kind
+                // (icon, separator, spacer: PanelWire.DecorationKinds, pinned to
+                // leaf_name_kinds.yaml's `decoration` column) is drawn but reaches
+                // no screen reader. One rule for every kind; BuildIcon marks only
+                // its children, which Raw on this host does not hide.
+                if (PanelWire.IsDecoration(leaf.Type)) { HideFromReaders(el); }
                 el.Width = leaf.W;
                 el.Height = leaf.H;
                 Microsoft.UI.Xaml.Controls.Canvas.SetLeft(el, leaf.X);
@@ -1784,11 +1790,11 @@ public sealed partial class MainWindow
             }
             // Row 331 (jas STATUS-flask 1131): a plain icon is decoration
             // (PanelWire.IsDecoration), so it leaves UIA's control and content
-            // views. Raw hides an element but not its children, so the host, its
-            // text face and the Image LoadIcon swaps in later are each marked.
+            // views. Raw hides an element but not its children: the leaf loop
+            // marks this host with every decoration kind (row 332), and here its
+            // text face and the Image LoadIcon swaps in later are marked.
             if (PanelWire.IsDecoration(leaf.Type))
             {
-                HideFromReaders(host);
                 HideFromReaders(host.Content as UIElement);
                 host.RegisterPropertyChangedCallback(ContentControl.ContentProperty,
                     (s, _) => HideFromReaders(((ContentControl)s).Content as UIElement));

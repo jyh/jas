@@ -1983,11 +1983,29 @@ static class Program
         var biStart = lnSrc.IndexOf("private ContentControl BuildIcon(", StringComparison.Ordinal);
         var biEnd = biStart < 0 ? -1 : lnSrc.IndexOf("return host;", biStart, StringComparison.Ordinal);
         var biBody = biStart < 0 || biEnd < 0 ? "" : lnSrc[biStart..biEnd];
-        Eq("331: BuildIcon hides a decoration's host, its content and the Image LoadIcon swaps in",
-            "host=True|content=True|swapped=True",
+        // Row 332 (jas STATUS-flask 1134): every decoration kind (icon, separator,
+        // spacer) is hidden by ONE rule in the leaf loop, after the switch, where
+        // the AutomationId and Name are set; BuildIcon then marks only its
+        // children (the text face and the Image LoadIcon swaps in).
+        var llStart = lnSrc.IndexOf("SetAutomationId(el, leaf.Id)", StringComparison.Ordinal);
+        var llEnd = llStart < 0 ? -1 : lnSrc.IndexOf("host.Children.Add(el)", llStart, StringComparison.Ordinal);
+        var llBody = llStart < 0 || llEnd < 0 ? "" : lnSrc[llStart..llEnd];
+        Check("332: the leaf loop hides every decoration kind in one place",
+            System.Text.RegularExpressions.Regex.IsMatch(llBody, @"if \(PanelWire\.IsDecoration\(leaf\.Type\)\)\s*\{\s*HideFromReaders\(el\);\s*\}"),
+            "no `if (PanelWire.IsDecoration(leaf.Type)) { HideFromReaders(el); }` between SetAutomationId and host.Children.Add");
+        Eq("332: BuildIcon marks only its children (the text face and the swapped Image), not its host",
+            "host=False|content=True|swapped=True",
             $"host={biBody.Contains("HideFromReaders(host)", StringComparison.Ordinal)}"
             + $"|content={biBody.Contains("HideFromReaders(host.Content as UIElement)", StringComparison.Ordinal)}"
             + $"|swapped={biBody.Contains("RegisterPropertyChangedCallback(ContentControl.ContentProperty", StringComparison.Ordinal)}");
+        // jas STATUS-flask 1133: nothing pinned what HideFromReaders DOES, so a
+        // Raw -> Content edit stayed green in CI and only a box read saw it.
+        var hfStart = lnSrc.IndexOf("private static void HideFromReaders(", StringComparison.Ordinal);
+        var hfEnd = hfStart < 0 ? -1 : lnSrc.IndexOf("\n        }", hfStart, StringComparison.Ordinal);
+        var hfBody = hfStart < 0 || hfEnd < 0 ? "" : lnSrc[hfStart..hfEnd];
+        Check("332: HideFromReaders sets AccessibilityView.Raw",
+            hfBody.Contains("AccessibilityView.Raw", StringComparison.Ordinal) && !hfBody.Contains("AccessibilityView.Content", StringComparison.Ordinal),
+            $"HideFromReaders' body does not set AccessibilityView.Raw: [{hfBody.Replace("\n", " ")}]");
         // Row 321 (jas STATUS-flask 1107): the leaf-name table is a SPEC fixture,
         // workspace/tests/leaf_name_kinds.yaml, which the Mac and the web (row 318)
         // build against; Windows' table must equal it, kind for kind and
