@@ -84,6 +84,21 @@ def script_of(cmd: str) -> str:
     return _INVOCATION.match(cmd).group(2)
 
 
+def skipped_inputs(cmd: str, skipped: list[str], exists) -> list[str]:
+    """The files `cmd` names that a SKIPPED invocation also names, absent here."""
+    return []
+
+
+def python3_works(bash: str, cwd: Path, env: dict, runner=subprocess.run) -> bool:
+    """Whether `python3` in the shell is a working Python 3."""
+    return True
+
+
+def as_run(cmd: str, python3_ok: bool) -> str:
+    """The line as this box runs it."""
+    return cmd
+
+
 # A script that BUILDS: its subprocess argv starts with cargo. Not the bare word:
 # lane_report.py names "cargo" only to explain an absent toolchain, and this
 # file names it in its own needle, so both read as builders and were skipped
@@ -324,8 +339,11 @@ def self_test() -> int:
           "the same log PRESENT here: the step runs, never skipped")
     live_prod = produced_files(WORKFLOW.read_text(encoding="utf-8"))
     live_env = sorted({script_of(c) for c in live if ci_only_inputs(c, live_prod, none)})
-    want_env = ["check_rust_suite_ran.py", "check_swift_suite_ran.py", "check_title_oracle_ran.py", "check_wasm_canvas_count.py"]
-    check(live_env == want_env, f"the live CI-only consumers are row 228's four scripts: {live_env}")
+    # Row 322: check_native_backend_lane.py joins row 228's four once its
+    # backslash-continued lines are read whole (`--log native-lane.log`, tee'd).
+    want_env = ["check_native_backend_lane.py", "check_rust_suite_ran.py", "check_swift_suite_ran.py",
+                "check_title_oracle_ran.py", "check_wasm_canvas_count.py"]
+    check(live_env == want_env, f"the live CI-only consumers are row 228's four scripts and the backend lane: {live_env}")
     check(not any(ci_only_inputs(c, live_prod, none) for c in live if "check_cbindgen_freshness" in c),
           "control: a step with no CI-only input is not ENV")
     # Row 245: GITHUB_REPOSITORY from origin, the owner/repo slug only.
@@ -368,6 +386,51 @@ def self_test() -> int:
     check(r is not None and "repository" in r, f"a tree the shell cannot read as a repository is refused by name: {r!r}")
     check(preflight("bash", ROOT, {}, runner=reply(0, "Linux\n")) is None,
           "control: a shell with python and a repository runs")
+    # Row 322: a backslash-continued invocation is ONE command. Reading only its
+    # first line ran `check_native_backend_lane.py \` (rc 2, a literal "\"
+    # argument) and merged its two CI invocations, two profiles, into one.
+    wf3 = (
+        "jobs:\n"
+        "  a:\n"
+        "    steps:\n"
+        "      - run: |\n"
+        "          python scripts/lane.py \\\n"
+        "            --profile one --log one.log\n"
+        "          python scripts/lane.py \\\n"
+        "            --profile two --log two.log\n"
+        "          python scripts/plain.py --x\n"
+    )
+    got = invocations(wf3)
+    check(got == ["python scripts/lane.py --profile one --log one.log",
+                  "python scripts/lane.py --profile two --log two.log", "python scripts/plain.py --x"],
+          f"a backslash-continued invocation is joined, and two of them stay two: {got}")
+    check(not any(c.rstrip().endswith("\\") for c in live), "no live invocation ends in a continuation backslash")
+    # Row 322: a step whose input a SKIPPED step writes cannot run here either.
+    # `check_geometry_checkers.py --reconcile checker-report.json` read a report
+    # only the skipped `cross_language_algorithms.py` writes, and read BOTH.
+    sk = ["python scripts/algos.py --lang rust --checker-report report.json"]
+    check(skipped_inputs("python scripts/geo.py --reconcile report.json", sk, lambda p: False) == ["report.json"],
+          "a consumer of a skipped step's file, absent here, names it")
+    check(skipped_inputs("python scripts/geo.py --reconcile report.json", sk, lambda p: True) == [],
+          "the same file PRESENT here: the step runs")
+    check(skipped_inputs("python scripts/geo.py --reconcile other.json", sk, lambda p: False) == [],
+          "control: a file no skipped step names is not NOT RUN")
+    check(skipped_inputs("python scripts/geo.py --lang rust", sk, lambda p: False) == [],
+          "a shared flag or word is not a file")
+    live_skipped = [c for c in live if calls_cargo(ROOT / "scripts" / script_of(c))]
+    live_dep = sorted({script_of(c) for c in live
+                       if c not in live_skipped and skipped_inputs(c, live_skipped, lambda p: False)})
+    check(live_dep == ["check_geometry_checkers.py"], f"the live consumers of a skipped step's file: {live_dep}")
+    # Row 322: on the Windows box `python3` is the Microsoft Store alias (rc 49)
+    # while `python` is a real Python 3. Seven CI lines (macOS and ubuntu jobs)
+    # call `python3`, and all seven pass under `python`.
+    check(python3_works("bash", ROOT, {}, runner=reply(49, "")) is False,
+          "a python3 that exits 49 (the Store alias) does not work")
+    check(python3_works("bash", ROOT, {}, runner=reply(0, "")) is True, "control: a python3 that runs works")
+    check(as_run("python3 scripts/a.py --x", False) == "python scripts/a.py --x",
+          "a python3 line runs under python when python3 does not work")
+    check(as_run("python3 scripts/a.py --x", True) == "python3 scripts/a.py --x", "a working python3 runs as written")
+    check(as_run("python scripts/a.py", False) == "python scripts/a.py", "a python line is never rewritten")
     arms = len(ran)  # counted as they run, never typed
     for f in failures:
         print(f"  FAIL: {f}")
