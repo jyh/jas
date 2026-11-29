@@ -110,6 +110,58 @@ pub fn ax_label(node: &Value, ctx: &Value) -> Option<String> {
     row_id(summary, ctx)
 }
 
+/// Row 318: which leaf kinds take their spec `summary` as their accessible
+/// name, the shared fixture `workspace/tests/leaf_name_kinds.yaml` (row 321)
+/// as a table, pinned to it by `the_leaf_name_table_equals_the_spec_fixture`
+/// (the Windows twin is `PanelWire.LeafNameKinds`, pinned by its C# arm).
+/// A kind with no visible label of its own (an input, a select, a slider, a
+/// swatch, a preview, a bar, a group, an icon button) takes it; a kind that
+/// names itself (its text, its label) or is decoration does not.
+pub const LEAF_NAME_KINDS: &[(&str, bool)] = &[
+    ("number_input", true), ("length_input", true), ("text_input", true), ("select", true),
+    ("icon_select", true), ("combo_box", true), ("dropdown", true), ("slider", true),
+    ("color_swatch", true), ("placeholder", true), ("element_preview", true), ("brush_preview", true),
+    ("color_bar", true), ("color_hue_bar", true), ("color_gradient", true), ("gradient_slider", true),
+    ("gradient_tile", true), ("text", false), ("button", false), ("icon_button", true),
+    ("toggle", true), ("checkbox", true), ("radio", true), ("radio_group", true),
+    ("icon_button_group", true), ("reference_point_widget", true), ("icon", false),
+    ("separator", false), ("spacer", false),
+];
+
+/// Row 318: the kinds whose visible `label`, when they have one, is their
+/// name, so a summary names only a label-less one (Windows `LabelledKinds`).
+pub const LABELLED_KINDS: &[&str] = &["toggle", "checkbox", "radio"];
+
+/// Row 318: the accessible name a web or Mac shell gives a LEAF: its summary
+/// ([`ax_label`], so a template resolves by the row rule or is withheld) when
+/// its kind takes one (`LEAF_NAME_KINDS`), except a labelled kind that shows a
+/// non-empty `label`. None for any other leaf, and for an unknown kind. The
+/// Windows twin is `PanelWire.LeafName`.
+pub fn leaf_ax_label(node: &Value, ctx: &Value) -> Option<String> {
+    let kind = node.get("type")?.as_str()?;
+    if !LEAF_NAME_KINDS.iter().any(|(k, takes)| *k == kind && *takes) {
+        return None;
+    }
+    let labelled = node.get("label").and_then(Value::as_str).is_some_and(|l| !l.is_empty());
+    if labelled && LABELLED_KINDS.contains(&kind) {
+        return None;
+    }
+    ax_label(node, ctx)
+}
+
+/// Row 318: the accessible name of one option of a group leaf (a
+/// `radio_group`'s or `icon_button_group`'s option, a reference point's cell):
+/// its own label, or the group's label when that is empty. A one-option group
+/// IS its control (the Color Picker's channel radios), so an empty label must
+/// not leave the only pressable element unnamed. The Windows twin is
+/// `PanelWire.OptionName` (row 317c).
+pub fn option_ax_name(label: &str, group_label: Option<&str>) -> Option<String> {
+    if !label.is_empty() {
+        return Some(label.to_string());
+    }
+    group_label.filter(|g| !g.is_empty()).map(str::to_string)
+}
+
 /// Ruling 1054 condition 3: given every id one plan carries, each paired with
 /// whether that carrier RESOLVED it, the ids to withhold from EVERY carrier:
 /// a non-empty id carried more than once when at least one carrier resolved
@@ -154,6 +206,71 @@ mod tests {
         assert_eq!(row_scopes(&node, &json!({"x": 3})), Some(vec![]));
         let rows = row_scopes(&node, &json!({"x": [1]})).unwrap();
         assert_eq!(rows[0]["item"]["_value"], 1, "the default name is `item`");
+    }
+
+    /// Row 318: the leaf-name table equals the spec fixture
+    /// (`workspace/tests/leaf_name_kinds.yaml`, row 321), kind for kind and
+    /// `takes_summary` for `takes_summary`, as the Windows table is pinned by
+    /// the C# arm. The fixture is one row per line (its header says so), so a
+    /// row line that does not parse is refused by name, and the floor keeps an
+    /// unread file from agreeing with an empty table.
+    #[test]
+    fn the_leaf_name_table_equals_the_spec_fixture() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../workspace/tests/leaf_name_kinds.yaml");
+        let text = std::fs::read_to_string(path).expect("the fixture");
+        let mut fixture: Vec<(String, bool)> = Vec::new();
+        let mut unparsed: Vec<String> = Vec::new();
+        for line in text.lines().filter(|l| l.trim_start().starts_with("- {")) {
+            let field = |key: &str| line.split(&format!("{key}: ")).nth(1)
+                .map(|rest| rest.split([',', ' ', '}']).next().unwrap_or("").to_string());
+            match (field("kind"), field("takes_summary").as_deref()) {
+                (Some(k), Some("true")) if !k.is_empty() => fixture.push((k, true)),
+                (Some(k), Some("false")) if !k.is_empty() => fixture.push((k, false)),
+                _ => unparsed.push(line.trim().to_string()),
+            }
+        }
+        assert!(unparsed.is_empty(), "unparsed fixture rows: {unparsed:?}");
+        assert!(fixture.len() >= 25, "read {} fixture row(s)", fixture.len());
+        let mut table: Vec<(String, bool)> = LEAF_NAME_KINDS.iter().map(|(k, t)| (k.to_string(), *t)).collect();
+        fixture.sort();
+        table.sort();
+        assert_eq!(table, fixture, "LEAF_NAME_KINDS against leaf_name_kinds.yaml");
+    }
+
+    /// Row 318: a leaf is named by its summary when its kind takes one
+    /// (`LEAF_NAME_KINDS`); a checkbox, toggle or radio only when it has no
+    /// visible label; a kind that names itself, or decoration, never. The
+    /// Windows twin is `PanelWire.LeafName` (rows 317a and 317c).
+    #[test]
+    fn leaf_ax_label_follows_the_leaf_name_rule() {
+        let scope = json!({});
+        let name = |el: Value| leaf_ax_label(&el, &scope);
+        assert_eq!(name(json!({"type": "number_input", "summary": "Font size"})).as_deref(), Some("Font size"));
+        assert_eq!(name(json!({"type": "slider", "summary": "Opacity"})).as_deref(), Some("Opacity"));
+        assert_eq!(name(json!({"type": "icon_button", "summary": "Delete"})).as_deref(), Some("Delete"),
+                   "row 318: an icon button's face is a picture");
+        assert_eq!(name(json!({"type": "checkbox", "summary": "Print Process Cyan"})).as_deref(),
+                   Some("Print Process Cyan"), "a label-less checkbox");
+        assert_eq!(name(json!({"type": "checkbox", "summary": "Print Process Cyan", "label": "Process Cyan"})), None,
+                   "a labelled checkbox is named by its label");
+        assert_eq!(name(json!({"type": "toggle", "summary": "Bold", "label": ""})).as_deref(), Some("Bold"),
+                   "an empty label is no label");
+        assert_eq!(name(json!({"type": "text", "summary": "Rule"})), None, "its own text is its name");
+        assert_eq!(name(json!({"type": "button", "summary": "Add"})), None, "its label is its name");
+        assert_eq!(name(json!({"type": "separator", "summary": "Rule"})), None, "decoration");
+        assert_eq!(name(json!({"type": "number_input"})), None, "no summary");
+        assert_eq!(name(json!({"type": "warp_drive", "summary": "x"})), None, "an unknown kind takes nothing");
+    }
+
+    /// Row 318: an option is named by its label, or by its group's label when
+    /// its own is empty (Windows `OptionName`'s arm reads the same four).
+    #[test]
+    fn option_ax_name_is_the_label_or_the_groups() {
+        assert_eq!(option_ax_name("", Some("Show Hue on the color bar")).as_deref(), Some("Show Hue on the color bar"));
+        assert_eq!(option_ax_name("Left", Some("Align")).as_deref(), Some("Left"));
+        assert_eq!(option_ax_name("Left", None).as_deref(), Some("Left"));
+        assert_eq!(option_ax_name("", None), None);
+        assert_eq!(option_ax_name("", Some("")), None, "an empty group label is no name");
     }
 
     /// Row 316 (309d): the accessible label a shell gives an element is its

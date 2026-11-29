@@ -155,3 +155,71 @@ private func scope(_ v: String, _ row: [String: Any]) -> [String: Any] {
     #expect(YamlElementView.containerAxLabel(["type": "container", "summary": "Brush libraries"], [:]) == "Brush libraries")
     #expect(YamlElementView.containerAxLabel(["type": "text", "summary": "x"], [:]) == nil, "a leaf is not a container")
 }
+
+/// Row 318: the leaf-name table equals the spec fixture
+/// (`workspace/tests/leaf_name_kinds.yaml`, row 321), kind for kind and
+/// `takes_summary` for `takes_summary`; the Rust twin is
+/// `the_leaf_name_table_equals_the_spec_fixture`, the Windows one the C# arm.
+@Test func theLeafNameTableEqualsTheSpecFixture() throws {
+    let tests = ((#filePath as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
+    let path = ((tests as NSString).deletingLastPathComponent as NSString)
+        .appendingPathComponent("../workspace/tests/leaf_name_kinds.yaml")
+    let text = try String(contentsOfFile: path, encoding: .utf8)
+    var fixture: [String: Bool] = [:]
+    var unparsed: [String] = []
+    for line in text.split(separator: "\n").map(String.init)
+    where line.trimmingCharacters(in: .whitespaces).hasPrefix("- {") {
+        func field(_ key: String) -> String? {
+            guard let r = line.range(of: key + ": ") else { return nil }
+            return String(line[r.upperBound...].prefix { ![",", " ", "}"].contains($0) })
+        }
+        switch (field("kind"), field("takes_summary")) {
+        case (let k?, "true") where !k.isEmpty: fixture[k] = true
+        case (let k?, "false") where !k.isEmpty: fixture[k] = false
+        default: unparsed.append(line)
+        }
+    }
+    #expect(unparsed.isEmpty, "unparsed fixture rows: \(unparsed)")
+    #expect(fixture.count >= 25, "read \(fixture.count) fixture row(s)")
+    #expect(leafNameKinds == fixture, "leafNameKinds against leaf_name_kinds.yaml")
+}
+
+/// Row 318: a leaf is named by its summary when its kind takes one; a
+/// checkbox, toggle or radio only when it shows no label; a kind that names
+/// itself, or decoration, never. Twin of Rust `leaf_ax_label`.
+@Test func leafAxLabelFollowsTheLeafNameRule() {
+    let name = { (el: [String: Any]) in leafAxLabel(el, [:]) }
+    #expect(name(["type": "number_input", "summary": "Font size"]) == "Font size")
+    #expect(name(["type": "icon_button", "summary": "Delete"]) == "Delete", "an icon button's face is a picture")
+    #expect(name(["type": "checkbox", "summary": "Print Process Cyan"]) == "Print Process Cyan", "label-less")
+    #expect(name(["type": "checkbox", "summary": "Print Process Cyan", "label": "Process Cyan"]) == nil,
+            "a labelled checkbox is named by its label")
+    #expect(name(["type": "toggle", "summary": "Bold", "label": ""]) == "Bold", "an empty label is no label")
+    #expect(name(["type": "text", "summary": "Rule"]) == nil, "its own text is its name")
+    #expect(name(["type": "button", "summary": "Add"]) == nil, "its label is its name")
+    #expect(name(["type": "separator", "summary": "Rule"]) == nil, "decoration")
+    #expect(name(["type": "number_input"]) == nil, "no summary")
+    #expect(name(["type": "warp_drive", "summary": "x"]) == nil, "an unknown kind takes nothing")
+}
+
+/// Row 318: a group leaf is labelled as a group (it contains its options);
+/// any other element is not a group leaf, and a group with no summary gives
+/// no group label.
+@Test func aGroupLeafIsLabelledAsAGroupAndNothingElseIs() {
+    let g = YamlElementView.leafGroupAxLabel
+    #expect(g(["type": "radio_group", "summary": "Show Hue on the color bar"], [:]) == "Show Hue on the color bar")
+    #expect(g(["type": "reference_point_widget", "summary": "Reference point"], [:]) == "Reference point")
+    #expect(g(["type": "icon_button_group", "summary": "Orientation"], [:]) == "Orientation")
+    #expect(g(["type": "number_input", "summary": "Font size"], [:]) == nil, "not a group leaf")
+    #expect(g(["type": "radio_group"], [:]) == nil, "no summary")
+}
+
+/// Row 318: an option is named by its label, or by its group's label when its
+/// own is empty; twin of Rust `option_ax_name_is_the_label_or_the_groups`.
+@Test func optionAxNameIsTheLabelOrTheGroups() {
+    #expect(optionAxName("", "Show Hue on the color bar") == "Show Hue on the color bar")
+    #expect(optionAxName("Left", "Align") == "Left")
+    #expect(optionAxName("Left", nil) == "Left")
+    #expect(optionAxName("", nil) == nil)
+    #expect(optionAxName("", "") == nil, "an empty group label is no name")
+}

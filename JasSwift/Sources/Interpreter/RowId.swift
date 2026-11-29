@@ -78,6 +78,44 @@ func yamlAxLabel(_ element: [String: Any], _ context: [String: Any]) -> String? 
     return rowId(summary, context)
 }
 
+/// Row 318: twin of Rust `foreach::LEAF_NAME_KINDS`: which leaf kinds take
+/// their spec `summary` as their accessible name, the shared fixture
+/// `workspace/tests/leaf_name_kinds.yaml` (row 321) as a table, pinned to it by
+/// `theLeafNameTableEqualsTheSpecFixture`.
+let leafNameKinds: [String: Bool] = [
+    "number_input": true, "length_input": true, "text_input": true, "select": true,
+    "icon_select": true, "combo_box": true, "dropdown": true, "slider": true,
+    "color_swatch": true, "placeholder": true, "element_preview": true, "brush_preview": true,
+    "color_bar": true, "color_hue_bar": true, "color_gradient": true, "gradient_slider": true,
+    "gradient_tile": true, "text": false, "button": false, "icon_button": true,
+    "toggle": true, "checkbox": true, "radio": true, "radio_group": true,
+    "icon_button_group": true, "reference_point_widget": true, "icon": false,
+    "separator": false, "spacer": false,
+]
+
+/// Row 318: the kinds whose visible `label`, when they have one, is their name.
+let labelledLeafKinds: Set<String> = ["toggle", "checkbox", "radio"]
+
+/// Row 318: twin of Rust `foreach::leaf_ax_label`: a leaf's accessible name is
+/// its summary (`yamlAxLabel`) when its kind takes one, except a labelled kind
+/// that shows a non-empty `label`; none for any other leaf or an unknown kind.
+func leafAxLabel(_ element: [String: Any], _ context: [String: Any]) -> String? {
+    guard let kind = element["type"] as? String, leafNameKinds[kind] == true else { return nil }
+    if labelledLeafKinds.contains(kind), let label = element["label"] as? String, !label.isEmpty {
+        return nil
+    }
+    return yamlAxLabel(element, context)
+}
+
+/// Row 318: twin of Rust `foreach::option_ax_name` and Windows `OptionName`:
+/// an option's accessible name is its own label, or its group's label when that
+/// is empty (a one-option group IS its control); none when both are empty.
+func optionAxName(_ label: String, _ groupLabel: String?) -> String? {
+    if !label.isEmpty { return label }
+    guard let g = groupLabel, !g.isEmpty else { return nil }
+    return g
+}
+
 /// Twin of Rust `node_with_id` (renderer.rs): the first spec node (depth
 /// first) whose `id` is `want`, as written in the spec.
 func specNodeWithId(_ node: Any, _ want: String) -> [String: Any]? {

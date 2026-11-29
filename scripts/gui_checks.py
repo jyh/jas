@@ -41,6 +41,10 @@ EACH CHECK IS A DEFECT CLASS, NOT A WIDGET
   tree_rows_named          the native Layers rows and select squares must
                            reach a screen reader named in the SPEC's words
                            (row 316)
+  leaf_summary_named       every drawn leaf the spec names by its summary
+                           (an input, a select, a slider, a swatch, a toggle,
+                           an icon button, a group) must reach a screen reader
+                           with that name: Chrome's COMPUTED name (row 318)
 
 FAULT INJECTION (`--regress MODE`)
 ----------------------------------
@@ -97,6 +101,10 @@ is a usage error (exit 2), never a fake red.
                                                 regardless of what has focus —
                                                 the over-broad suppression that
                                                 killed native button activation
+  unnamed_leaf         leaf_summary_named       strip `aria-label` from every
+                                                summary-named leaf's control,
+                                                which is what dropping row 318's
+                                                wiring from the renderers renders
   unnamed_container    container_summary_named  strip `role` and `aria-label`
                                                 from every brush tile and
                                                 Artboards row, which is what
@@ -415,6 +423,14 @@ FAULTS = {
     "unnamed_container": Fault(lambda p: _fault_unnamed_container(p),
                                "container_summary_named",
                                "is a NAMED GROUP"),
+    # Row 318: owns leaf_summary_named. Strips the `aria-label` each leaf
+    # renderer's row-318 wiring adds, so a leaf with no visible label reaches
+    # the accessibility tree unnamed (or named by its value).
+    "unnamed_leaf": Fault(lambda p: p.cdp.evaluate(
+                              "(()=>{for(const e of document.querySelectorAll('[data-leaf318]'))"
+                              "e.removeAttribute('aria-label');return true;})()"),
+                          "leaf_summary_named",
+                          "named by its summary"),
     # Row 316 (309d): owns tree_rows_named. Strips what render_tree_view's
     # wiring adds to each Layers row and its select square.
     "unnamed_tree_row": Fault(lambda p: _fault_unnamed_tree_row(p),
@@ -1333,6 +1349,83 @@ def container_summary_named(ctx: Ctx):
     missing = [n for n, c in found.items() if c != 1]
     ctx.want(not missing, "every Artboards row is a NAMED GROUP to a screen reader, "
                           f"exactly one group per shown name; not so for {missing!r}")
+
+
+LEAF_NAME_KINDS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
+                               "workspace", "tests", "leaf_name_kinds.yaml")
+
+
+def _summary_named_leaves(ws: dict) -> dict:
+    """id -> (kind, summary) for every leaf in the bundle's panels and dialogs
+    that the spec names by its summary: a kind the fixture marks
+    `takes_summary` (leaf_name_kinds.yaml, row 321), a LITERAL summary (a
+    template is the row rule's, row 316's check), and not a checkbox, toggle or
+    radio that shows a label. An id spelled twice keeps no entry (ambiguous)."""
+    import yaml
+    with open(LEAF_NAME_KINDS, encoding="utf-8") as f:
+        kinds = {r["kind"] for r in yaml.safe_load(f)["kinds"] if r["takes_summary"]}
+    found: dict = {}
+    seen: dict = {}
+
+    def walk(n):
+        if isinstance(n, list):
+            for v in n:
+                walk(v)
+        elif isinstance(n, dict):
+            i, t, s = n.get("id"), n.get("type"), n.get("summary")
+            if isinstance(i, str) and i:
+                seen[i] = seen.get(i, 0) + 1
+                labelled = t in ("checkbox", "toggle", "radio") and bool(n.get("label"))
+                if t in kinds and isinstance(s, str) and s and "{{" not in s and not labelled:
+                    found[i] = (t, s)
+            for v in n.values():
+                walk(v)
+
+    for sec in ("panels", "dialogs"):
+        walk(ws.get(sec) or {})
+    return {i: v for i, v in found.items() if seen[i] == 1}
+
+
+@check("leaf_summary_named",
+       "every drawn leaf the spec names by its summary reaches a screen reader "
+       "with that name (row 318)")
+def leaf_summary_named(ctx: Ctx):
+    """The population is DERIVED: every element drawn at launch whose id is a
+    summary-named leaf in the bundle (`_summary_named_leaves`). For each, the
+    control a screen reader names is the element itself when it is an input, a
+    select or has a role, else its first such descendant. Its COMPUTED name
+    must be the spec's summary, and it must not be ignored. A drawn leaf with
+    no such control is a failure by name, never skipped."""
+    p = ctx.p
+    with open(WORKSPACE_JSON, encoding="utf-8") as f:
+        spec = _summary_named_leaves(json.load(f))
+    ctx.want(len(spec) > 0, f"the bundle names {len(spec)} leaves by their summary")
+    # DRAWN means rendered: an element with no client rect (another Color
+    # mode's channel input, a collapsed page) computes no name for anyone and
+    # is not this check's subject. The hidden ones are counted, never dropped
+    # silently (the first run read 15 of them as unnamed).
+    drawn = p.cdp.evaluate("[...new Set([...document.querySelectorAll('[id]')]"
+                           ".filter(e=>e.getClientRects().length>0).map(e=>e.id))]") or []
+    hidden = p.cdp.evaluate("[...new Set([...document.querySelectorAll('[id]')]"
+                            ".filter(e=>e.getClientRects().length===0).map(e=>e.id))]") or []
+    pop = [i for i in drawn if i in spec]
+    ctx.note(f"drawn summary-named leaves: {len(pop)} ({sorted({spec[i][0] for i in pop})}); "
+             f"hidden, not checked: {len([i for i in hidden if i in spec])}")
+    ctx.want(len(pop) >= 5, f"at least 5 summary-named leaves are drawn at launch ({len(pop)})")
+    no_control = p.cdp.evaluate(
+        "(()=>{const miss=[];for(const id of " + json.dumps(pop) + "){"
+        "const e=document.getElementById(id);"
+        "const t=e.matches('input,select,[role]')?e:e.querySelector('input,select,[role]');"
+        "if(t)t.setAttribute('data-leaf318',id);else miss.push(id);}return miss;})()") or []
+    ctx.want(not no_control, f"every drawn leaf has a control to name; none for {no_control!r}")
+    ctx.inject("unnamed_leaf")
+    order = p.cdp.evaluate("[...document.querySelectorAll('[data-leaf318]')].map(e=>e.getAttribute('data-leaf318'))") or []
+    ax = _ax_of(p, "[data-leaf318]")
+    ctx.want(len(ax) == len(order) == len(pop) - len(no_control),
+             f"one computed node per marked control ({len(ax)} / {len(order)} / {len(pop) - len(no_control)})")
+    bad = [(i, spec[i][0], spec[i][1], n["name"]) for i, n in zip(order, ax)
+           if n["name"] != spec[i][1] or n["ignored"]]
+    ctx.want(not bad, f"every drawn leaf is named by its summary; {len(bad)} of {len(order)} are not: {bad[:4]!r}")
 
 
 TREE_ROWS = '[id^="lp_row_"]'

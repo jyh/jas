@@ -4424,6 +4424,8 @@ fn icon_button_check_state(el: &serde_json::Value, ctx: &serde_json::Value) -> (
 }
 
 fn render_icon_button(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
+    // Row 318: an icon button's face is a picture, so its summary is its name.
+    let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     let id = get_id(el);
     let summary = el.get("summary").and_then(|s| s.as_str()).unwrap_or("");
     let style = build_style(el, ctx);
@@ -4710,6 +4712,8 @@ fn render_icon_button(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Re
             id: "{id}",
             class: "jas-focusable jas-icon-button",
             "data-checked": "{checked}",
+            role: "button",
+            "aria-label": ax_name.clone(),
             tabindex: "{tabindex_val}",
             // `--jas-check-bg` is the highlight color the stylesheet paints
             // when data-checked is "true"; it is constant across a toggle
@@ -4767,6 +4771,9 @@ fn render_icon_button(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Re
 /// `event.value`. Used by the Artboard Options dialog's Orientation
 /// row (portrait / landscape).
 fn render_icon_button_group(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
+    // Row 318: the group's accessible name, and each option's (its label, or
+    // the group's when that is empty).
+    let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     let id = get_id(el);
     let style = build_style(el, ctx);
     let options = el.get("options").and_then(|o| o.as_array()).cloned().unwrap_or_default();
@@ -4813,6 +4820,8 @@ fn render_icon_button_group(el: &serde_json::Value, ctx: &serde_json::Value, rct
             })
             .unwrap_or_default();
         let active = value == current_value;
+        let option_label = opt.get("label").and_then(|v| v.as_str()).unwrap_or("");
+        let option_name = crate::interpreter::foreach::option_ax_name(option_label, ax_name.as_deref());
         // The inactive option states its colour, or the option left would keep
         // its highlight: dioxus's style update restores a dropped fragment (row 121).
         let bg = if active { "background:#505050;" } else { "background:transparent;" };
@@ -4826,6 +4835,9 @@ fn render_icon_button_group(el: &serde_json::Value, ctx: &serde_json::Value, rct
         rsx! {
             div {
                 key: "{key}",
+                role: "radio",
+                "aria-checked": "{active}",
+                "aria-label": option_name,
                 style: "display:flex;align-items:center;justify-content:center;width:24px;height:20px;border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);border-radius:2px;cursor:pointer;{bg}",
                 onclick: move |_| {
                     // Dialog binding: write the chosen value into the dialog state.
@@ -4874,6 +4886,8 @@ fn render_icon_button_group(el: &serde_json::Value, ctx: &serde_json::Value, rct
     rsx! {
         div {
             id: "{id}",
+            role: "radiogroup",
+            "aria-label": ax_name,
             style: "display:flex;flex-direction:row;gap:4px;{style}",
             for b in buttons { {b} }
         }
@@ -4885,6 +4899,9 @@ fn render_icon_button_group(el: &serde_json::Value, ctx: &serde_json::Value, rct
 /// the Artboard Options dialog's reference-point picker. The values
 /// are positional names: top_left, top_center, ..., bottom_right.
 fn render_reference_point_widget(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
+    // Row 318: the group's accessible name, and each option's (its label, or
+    // the group's when that is empty).
+    let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     let id = get_id(el);
     let bind_expr = el.get("bind").and_then(|b| b.get("value")).and_then(|v| v.as_str()).unwrap_or("");
     let current_value = if bind_expr.is_empty() {
@@ -4912,6 +4929,7 @@ fn render_reference_point_widget(el: &serde_json::Value, ctx: &serde_json::Value
     let cells: Vec<Element> = anchors.iter().map(|name| {
         let active = *name == current_value;
         let key = format!("{id}-{name}");
+        let cell_name = crate::interpreter::foreach::option_ax_name(name, ax_name.as_deref());
         let value_str = name.to_string();
         let app_for_click = app.clone();
         let behaviors = change_behaviors.clone();
@@ -4921,6 +4939,9 @@ fn render_reference_point_widget(el: &serde_json::Value, ctx: &serde_json::Value
             div {
                 key: "{key}",
                 title: "{name}",
+                role: "radio",
+                "aria-checked": "{active}",
+                "aria-label": cell_name,
                 style: "width:8px;height:8px;border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);border-radius:1px;cursor:pointer;{bg}",
                 onclick: move |_| {
                     let mut ctx_snap = ctx_snapshot.clone();
@@ -4959,6 +4980,8 @@ fn render_reference_point_widget(el: &serde_json::Value, ctx: &serde_json::Value
     rsx! {
         div {
             id: "{id}",
+            role: "radiogroup",
+            "aria-label": ax_name,
             style: "display:grid;grid-template-columns:repeat(3,8px);grid-template-rows:repeat(3,8px);gap:2px;",
             for c in cells { {c} }
         }
@@ -4974,6 +4997,8 @@ fn slider_style(style: &str) -> String {
 }
 
 fn render_slider(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
+    // Row 318: the leaf's accessible name, on the control itself.
+    let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     let id = get_id(el);
     let min = el.get("min").and_then(|m| m.as_i64()).unwrap_or(0);
     let max = el.get("max").and_then(|m| m.as_i64()).unwrap_or(100);
@@ -5011,6 +5036,7 @@ fn render_slider(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderC
 
     rsx! {
         input {
+            "aria-label": ax_name.clone(),
             id: "{id}",
             r#type: "range",
             min: "{min}",
@@ -5188,6 +5214,8 @@ fn number_input_text(value: f64) -> String {
 }
 
 fn render_number_input(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
+    // Row 318: the leaf's accessible name, on the control itself.
+    let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     let id = get_id(el);
     let min = el.get("min").and_then(|m| m.as_f64()).unwrap_or(0.0);
     let max = el.get("max").and_then(|m| m.as_f64()).unwrap_or(100.0);
@@ -5291,6 +5319,7 @@ fn render_number_input(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &R
     if panel_handler.is_some() {
         rsx! {
             input {
+                "aria-label": ax_name.clone(),
                 // Key on the state value forces remount whenever the bound
                 // state changes, so clamp-on-commit and external writes
                 // are reflected in the DOM `.value` (which HTML inputs
@@ -5321,6 +5350,7 @@ fn render_number_input(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &R
     } else {
         rsx! {
             input {
+                "aria-label": ax_name.clone(),
                 id: "{id}",
                 class: "jas-focusable",
                 r#type: "number",
@@ -5366,6 +5396,8 @@ fn length_input_style(style: &str) -> String {
 }
 
 fn render_length_input(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
+    // Row 318: the leaf's accessible name, on the control itself.
+    let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     use super::length;
 
     let id = get_id(el);
@@ -5496,6 +5528,7 @@ fn render_length_input(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &R
     if panel_handler.is_some() {
         rsx! {
             input {
+                "aria-label": ax_name.clone(),
                 key: "{key}",
                 id: "{id}",
                 r#type: "text",
@@ -5513,6 +5546,7 @@ fn render_length_input(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &R
         // length field needs it; for now treat as a passive display.
         rsx! {
             input {
+                "aria-label": ax_name.clone(),
                 id: "{id}",
                 r#type: "text",
                 placeholder: "{placeholder}",
@@ -5528,6 +5562,8 @@ fn render_length_input(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &R
 }
 
 fn render_text_input(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
+    // Row 318: the leaf's accessible name, on the control itself.
+    let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     let id = get_id(el);
     let placeholder = el.get("placeholder").and_then(|p| p.as_str()).unwrap_or("");
     let style = build_style(el, ctx);
@@ -5614,6 +5650,7 @@ fn render_text_input(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Ren
 
     rsx! {
         input {
+            "aria-label": ax_name.clone(),
             // Identity-coupled key forces remount when the bound
             // value changes externally (e.g. slider drag updates
             // the hex string via the live state map). Without this
@@ -5818,6 +5855,8 @@ fn number_input_style(style: &str) -> String {
 }
 
 fn render_select(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
+    // Row 318: the leaf's accessible name, on the control itself.
+    let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     let id = get_id(el);
     let style = build_style(el, ctx);
     let options_json = el.get("options").cloned().unwrap_or(serde_json::Value::Null);
@@ -5853,6 +5892,7 @@ fn render_select(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderC
 
     rsx! {
         select {
+            "aria-label": ax_name.clone(),
             id: "{id}",
             value: "{current_value}",
             disabled: disabled,
@@ -5939,6 +5979,8 @@ fn render_select_options(options: &serde_json::Value, current_value: &str) -> El
 /// when collapsed). Falls back to first non-space char of `label`
 /// when `glyph` is missing.
 fn render_icon_select(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
+    // Row 318: the leaf's accessible name, on the control itself.
+    let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     let id = get_id(el);
     let summary = el.get("summary").and_then(|s| s.as_str()).unwrap_or("");
     let style = build_style(el, ctx);
@@ -6020,6 +6062,7 @@ fn render_icon_select(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Re
             // with pointer-events:none so clicks pass through to the
             // select. The OS then handles the popup natively.
             select {
+                "aria-label": ax_name.clone(),
                 value: "{current_value}",
                 disabled: disabled,
                 style: "position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:{select_cursor};border:none;background:transparent;font-size:11px;",
@@ -6073,6 +6116,8 @@ fn render_icon_select(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Re
 }
 
 fn render_combo_box(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
+    // Row 318: the leaf's accessible name, on the control itself.
+    let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     let id = get_id(el);
     let style = build_style(el, ctx);
     let options_json = el.get("options").cloned().unwrap_or(serde_json::Value::Null);
@@ -6113,6 +6158,7 @@ fn render_combo_box(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
         span {
             style: "display:inline-flex;{style}",
             input {
+                "aria-label": ax_name.clone(),
                 // Identity-coupled key: remount whenever the BOUND value
                 // changes so an external / mirror write is reflected in
                 // the DOM `.value` (an HTML input otherwise stays stuck on
@@ -6283,6 +6329,8 @@ fn render_combo_box_options(options: &serde_json::Value) -> Element {
 }
 
 fn render_toggle(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
+    // Row 318: the leaf's accessible name, on the control itself.
+    let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     let id = get_id(el);
     let label_text = el.get("label").and_then(|l| l.as_str()).unwrap_or("");
     let summary = el.get("summary").and_then(|s| s.as_str()).unwrap_or("");
@@ -6440,6 +6488,9 @@ fn render_toggle(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderC
                 id: "{id}",
                 class: "jas-icon-toggle",
                 title: "{summary}",
+                role: "checkbox",
+                "aria-checked": "{checked}",
+                "aria-label": ax_name.clone(),
                 style: "display:inline-flex;align-items:center;justify-content:center;cursor:pointer;user-select:none;border-radius:2px;{bg_style}{dim}{style}",
                 onclick: onclick,
                 div {
@@ -6454,6 +6505,9 @@ fn render_toggle(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderC
             div {
                 id: "{id}",
                 title: "{summary}",
+                role: "checkbox",
+                "aria-checked": "{checked}",
+                "aria-label": ax_name.clone(),
                 style: "display:flex;align-items:center;gap:4px;font-size:11px;color:var(--jas-text,#ccc);cursor:pointer;user-select:none;{dim}{style}",
                 onclick: onclick,
                 span { style: "font-size:14px;", "{check_icon}" }
@@ -6638,6 +6692,8 @@ fn partition_on_check_effects(
 /// uses — and runs any remaining effects through the AppState effect runner.
 /// `bind.disabled` (when truthy) suppresses the click and dims the row.
 fn render_radio(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
+    // Row 318: the leaf's accessible name, on the control itself.
+    let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     let id = get_id(el);
     let label = el.get("label").and_then(|l| l.as_str()).unwrap_or("").to_string();
 
@@ -6713,6 +6769,7 @@ fn render_radio(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCt
             style: "display:inline-flex;align-items:center;gap:6px;margin:0;cursor:{cursor};{dim}{extra_style}",
             onclick: onclick,
             input {
+                "aria-label": ax_name.clone(),
                 r#type: "radio",
                 checked: "{checked_attr}",
                 disabled: disabled,
@@ -6735,6 +6792,9 @@ fn render_radio(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCt
 /// which channel maps to the colorbar axis (see workspace YAML
 /// `radio_field_row` template + `color_picker` dialog).
 fn render_radio_group(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
+    // Row 318: the group's accessible name, and each option's (its label, or
+    // the group's when that is empty).
+    let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     let id = get_id(el);
     let bind_expr = el.get("bind").and_then(|b| b.as_str()).unwrap_or("");
     let current = match expr::eval(bind_expr, ctx) {
@@ -6768,12 +6828,14 @@ fn render_radio_group(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Re
         let oid_for_click = oid.clone();
         let bind_target = bind_target.clone();
         let group = group_name.clone();
+        let option_name = crate::interpreter::foreach::option_ax_name(&label, ax_name.as_deref());
         rsx! {
             label {
                 style: "display:inline-flex;align-items:center;gap:4px;margin:0;cursor:pointer;",
                 input {
                     r#type: "radio",
                     name: "{group}",
+                    "aria-label": option_name,
                     id: "{input_id}",
                     value: "{oid}",
                     checked: "{checked_attr}",
@@ -6799,6 +6861,8 @@ fn render_radio_group(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Re
     rsx! {
         span {
             id: "{id}",
+            role: "radiogroup",
+            "aria-label": ax_name,
             style: "display:inline-flex;gap:6px;align-items:center;{extra_style}",
             for r in radios {
                 {r}
@@ -6954,6 +7018,9 @@ impl SwatchBorder {
 }
 
 fn render_color_swatch(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
+    // Row 318: the leaf's accessible name, on its root (a `div` needs a role,
+    // or ARIA drops the name).
+    let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     let id = get_id(el);
     // Size resolution: top-level `size: "<small|medium|large>"` (used by
     // library swatches whose size follows panel.thumbnail_size) takes
@@ -7045,6 +7112,8 @@ fn render_color_swatch(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &R
     rsx! {
         div {
             id: "{id}",
+            role: "img",
+            "aria-label": ax_name.clone(),
             class: "jas-swatch-tile",
             style: "{style}",
             onclick: move |evt| { if let Some(ref h) = on_click { h.call(evt); } },
@@ -7115,6 +7184,9 @@ fn gradient_css_background(gradient: &serde_json::Value) -> Option<String> {
 
 /// gradient_tile — clickable gradient preview; click fires the behavior list.
 fn render_gradient_tile(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
+    // Row 318: the leaf's accessible name, on its root (a `div` needs a role,
+    // or ARIA drops the name).
+    let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     let id = get_id(el);
     let size_key = el.get("size").and_then(|v| v.as_str()).unwrap_or("large");
     let sz: i64 = match size_key { "small" => 16, "medium" => 32, _ => 64 };
@@ -7134,6 +7206,8 @@ fn render_gradient_tile(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &
     rsx! {
         div {
             id: "{id}",
+            role: "img",
+            "aria-label": ax_name.clone(),
             class: "jas-gradient-tile",
             "data-type": "gradient-tile",
             "data-bind-gradient": "{data_bind}",
@@ -7249,6 +7323,9 @@ pub(crate) fn capture_pointer_on(dom_id: &str, pointer_id: i32) {
 /// past neighbor, drag-off-bar delete) is deferred to Phase 5 when the
 /// action pipeline is wired. Keyboard handlers are similarly deferred.
 fn render_gradient_slider(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
+    // Row 318: the leaf's accessible name, on its root (a `div` needs a role,
+    // or ARIA drops the name).
+    let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     let id = get_id(el);
     let stops_expr = el.get("bind").and_then(|b| b.get("stops")).and_then(|v| v.as_str());
     let sel_stop_expr = el.get("bind").and_then(|b| b.get("selected_stop_index")).and_then(|v| v.as_str());
@@ -7410,6 +7487,8 @@ fn render_gradient_slider(el: &serde_json::Value, ctx: &serde_json::Value, rctx:
     rsx! {
         div {
             id: "{id}",
+            role: "group",
+            "aria-label": ax_name.clone(),
             class: "jas-gradient-slider",
             "data-type": "gradient-slider",
             "data-bind-stops": "{stops_bind}",
@@ -7439,7 +7518,10 @@ fn render_gradient_slider(el: &serde_json::Value, ctx: &serde_json::Value, rctx:
     }
 }
 
-fn render_color_bar(_el: &serde_json::Value, _ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
+fn render_color_bar(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
+    // Row 318: the leaf's accessible name, on its root (a `div` needs a role,
+    // or ARIA drops the name).
+    let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     use crate::geometry::element::Color;
 
     let data_uri = crate::color_bar_picture::data_uri();
@@ -7476,6 +7558,8 @@ fn render_color_bar(_el: &serde_json::Value, _ctx: &serde_json::Value, rctx: &Re
     rsx! {
         div {
             id: "jas-yaml-color-bar",
+            role: "img",
+            "aria-label": ax_name.clone(),
             style: "width:100%;height:64px;cursor:crosshair;border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);border-radius:1px;background-image:url('{data_uri}');background-size:100% 100%;background-repeat:no-repeat;user-select:none;-webkit-user-drag:none;",
             // Pointer-driven drag: down → set_active_color_live, move
             // (with button held) → live updates, up → final
@@ -7520,6 +7604,9 @@ fn render_color_bar(_el: &serde_json::Value, _ctx: &serde_json::Value, rctx: &Re
 /// Render a 2D color gradient for the color picker dialog.
 /// Shows saturation (X) x brightness (Y) gradient colored by the current hue.
 fn render_color_gradient(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
+    // Row 318: the leaf's accessible name, on its root (a `div` needs a role,
+    // or ARIA drops the name).
+    let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     let id = get_id(el);
     let style = build_style(el, ctx);
 
@@ -7592,6 +7679,8 @@ fn render_color_gradient(el: &serde_json::Value, ctx: &serde_json::Value, rctx: 
     rsx! {
         div {
             id: "{id}",
+            role: "img",
+            "aria-label": ax_name.clone(),
             style: "width:180px;height:180px;background:{bg};border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);cursor:crosshair;position:relative;user-select:none;-webkit-user-drag:none;{style}",
             onmousedown: on_mousedown,
             onmousemove: on_mousemove,
@@ -7623,6 +7712,9 @@ fn hue_bar_value(y: f64, height: f64, max: f64) -> f64 {
 }
 
 fn render_color_hue_bar(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
+    // Row 318: the leaf's accessible name, on its root (a `div` needs a role,
+    // or ARIA drops the name).
+    let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     let id = get_id(el);
     let style = build_style(el, ctx);
 
@@ -7723,6 +7815,8 @@ fn render_color_hue_bar(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &
     rsx! {
         div {
             id: "{id}",
+            role: "img",
+            "aria-label": ax_name.clone(),
             style: "width:32px;height:180px;background:{bg};border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);cursor:crosshair;position:relative;user-select:none;-webkit-user-drag:none;{style}",
             onmousedown: on_mousedown,
             onmousemove: on_mousemove,
@@ -9751,6 +9845,9 @@ pub(crate) fn layers_row_menu(holder: &serde_json::Value, ctx: &serde_json::Valu
 /// Manual-floor GUI (the widget_tree gate only pins the `brush_preview` kind,
 /// not the pixels).
 fn render_brush_preview(el: &serde_json::Value, ctx: &serde_json::Value, _rctx: &RenderCtx) -> Element {
+    // Row 318: the leaf's accessible name, on its root (a `div` needs a role,
+    // or ARIA drops the name).
+    let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     let id = get_id(el);
     let brush = ctx.get("brush").unwrap_or(&serde_json::Value::Null);
     match crate::brush_preview::preview_svg(brush) {
@@ -9762,6 +9859,8 @@ fn render_brush_preview(el: &serde_json::Value, ctx: &serde_json::Value, _rctx: 
             rsx! {
                 div {
                     id: "{id}",
+                    role: "img",
+                    "aria-label": ax_name.clone(),
                     style: "width:100%;height:100%;display:flex;align-items:center;justify-content:center;pointer-events:none;color:var(--jas-text,#ccc);",
                     dangerous_inner_html: "{svg}",
                 }
@@ -9773,12 +9872,17 @@ fn render_brush_preview(el: &serde_json::Value, ctx: &serde_json::Value, _rctx: 
 
 /// Render an element_preview widget as a placeholder thumbnail square.
 fn render_element_preview(el: &serde_json::Value, ctx: &serde_json::Value, _rctx: &RenderCtx) -> Element {
+    // Row 318: the leaf's accessible name, on its root (a `div` needs a role,
+    // or ARIA drops the name).
+    let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     let id = get_id(el);
     let sz = el.get("style").and_then(|s| s.get("size")).and_then(|v| v.as_u64()).unwrap_or(32);
     let style = build_style(el, ctx);
     rsx! {
         div {
             id: "{id}",
+            role: "img",
+            "aria-label": ax_name.clone(),
             style: "width:{sz}px;height:{sz}px;background:#fff;border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);border-radius:1px;flex-shrink:0;{style}",
         }
     }
@@ -9787,6 +9891,9 @@ fn render_element_preview(el: &serde_json::Value, ctx: &serde_json::Value, _rctx
 /// Render the layers panel's type filter dropdown. For other dropdowns
 /// (none exist yet), falls through to placeholder.
 fn render_layers_filter_dropdown(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
+    // Row 318: the leaf's accessible name, on its root (a `div` needs a role,
+    // or ARIA drops the name).
+    let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     let id = get_id(el);
     if id != "lp_filter_button" {
         return render_placeholder(el, ctx, rctx);
@@ -9852,6 +9959,8 @@ fn render_layers_filter_dropdown(el: &serde_json::Value, ctx: &serde_json::Value
     rsx! {
         div {
             id: "{id}",
+            role: "group",
+            "aria-label": ax_name.clone(),
             style: "position:relative;display:inline-flex;{style}",
             div {
                 style: "width:20px;height:20px;display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--jas-text,#ccc);",
@@ -10104,6 +10213,9 @@ fn render_tabs(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx
 }
 
 fn render_placeholder(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
+    // Row 318: the leaf's accessible name, on its root (a `div` needs a role,
+    // or ARIA drops the name).
+    let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     let id = get_id(el);
     let summary = el.get("summary")
         .or_else(|| el.get("type"))
@@ -10123,6 +10235,8 @@ fn render_placeholder(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Re
     rsx! {
         div {
             id: "{id}",
+            role: "img",
+            "aria-label": ax_name.clone(),
             style: "padding:12px;color:var(--jas-text-dim,#999);font-size:12px;text-align:center;min-height:30px;outline:{border};outline-offset:-2px;cursor:{cursor};{dim}",
             title: "{summary}",
             onclick: move |evt| if let Some(h) = &on_click { h.call(evt) },
@@ -12631,6 +12745,45 @@ mod tests {
         sorted.dedup();
         assert_eq!(sorted.len(), seen.len(),
                    "clone_at left a duplicate id in the document: {seen:?}");
+    }
+
+    /// Row 318: every leaf kind the spec names by its summary
+    /// (`foreach::LEAF_NAME_KINDS`) is drawn by a renderer that asks
+    /// `leaf_ax_label`, so the label sits on the web's own control. The kind's
+    /// renderer is read from `render_el_settled`'s dispatch (the default arm,
+    /// `render_placeholder`, for a kind it does not list). PENDING (empty since
+    /// row 318c) is held EXACT, so a renderer that gains the call without
+    /// leaving it reds as surely as one that loses it.
+    #[test]
+    fn every_summary_named_leaf_renderer_asks_leaf_ax_label() {
+        const PENDING: &[&str] = &[];
+        let src = include_str!("renderer.rs");
+        let dispatch = src.split("fn render_el_settled(").nth(1).expect("the dispatch")
+            .split("_ => render_placeholder").next().expect("its default arm");
+        let renderer_of = |kind: &str| -> String {
+            dispatch.lines().find_map(|l| {
+                let (lhs, rhs) = l.split_once("=>")?;
+                lhs.split('|').any(|k| k.trim() == format!("\"{kind}\""))
+                    .then(|| rhs.trim().split('(').next().unwrap_or("").to_string())
+            }).unwrap_or_else(|| "render_placeholder".to_string())
+        };
+        let body_of = |f: &str| -> &str {
+            let start = src.find(&format!("\nfn {f}(")).unwrap_or_else(|| panic!("no fn {f}"));
+            let rest = &src[start + 1..];
+            // A top-level fn ends at its closing brace in column 0; the next
+            // `fn` is not the boundary (the last renderer is followed by the
+            // test module, which names `leaf_ax_label(` itself).
+            &rest[..rest.find("\n}\n").map_or(rest.len(), |i| i + 2)]
+        };
+        let mut lacking: Vec<&str> = crate::interpreter::foreach::LEAF_NAME_KINDS.iter()
+            .filter(|(_, takes)| *takes)
+            .map(|(k, _)| *k)
+            .filter(|k| !body_of(&renderer_of(k)).contains("leaf_ax_label("))
+            .collect();
+        lacking.sort();
+        assert!(renderer_of("number_input") == "render_number_input" && renderer_of("placeholder") == "render_placeholder",
+                "control: the dispatch reads");
+        assert_eq!(lacking, PENDING, "summary-named leaf kinds whose renderer does not ask leaf_ax_label");
     }
 
     #[test]

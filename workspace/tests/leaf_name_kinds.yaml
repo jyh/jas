@@ -38,7 +38,7 @@ kinds:
   - { kind: gradient_tile, takes_summary: true, why: "a gradient tile shows only its gradient" }
   - { kind: text, takes_summary: false, why: "its own text is its name" }
   - { kind: button, takes_summary: false, why: "its label is its name" }
-  - { kind: icon_button, takes_summary: false, why: "its builder names it by its summary" }
+  - { kind: icon_button, takes_summary: true, why: "row 318: its face is a picture, so it is named by its summary" }
   - { kind: toggle, takes_summary: true, why: "row 317c: a toggle with no visible label takes its summary; a labelled one is named by its label" }
   - { kind: checkbox, takes_summary: true, why: "row 317c: a checkbox with no visible label takes its summary; a labelled one is named by its label" }
   - { kind: radio, takes_summary: true, why: "row 317c: a radio with no visible label takes its summary; a labelled one is named by its label" }
