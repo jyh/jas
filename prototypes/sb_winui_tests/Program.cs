@@ -1408,11 +1408,11 @@ static class Program
         // through `jas_dispatch_action`; the engine resolves it, the shell holds
         // no binding. Every flag is written, true or false.
         Eq("key: Delete with no modifier", """{"key":"Delete","mods":{"shift":false,"alt":false,"ctrl":false}}""",
-            KeyWire.Request("Delete", shift: false, alt: false, ctrl: false));
+            KeyWire.Request("Delete", shift: false, alt: false, ctrl: false) ?? "(null)");
         Eq("key: Ctrl+Shift+z", """{"key":"z","mods":{"shift":true,"alt":false,"ctrl":true}}""",
-            KeyWire.Request("z", shift: true, alt: false, ctrl: true));
+            KeyWire.Request("z", shift: true, alt: false, ctrl: true) ?? "(null)");
         Eq("key: a quote is escaped as JSON", """{"key":"\"","mods":{"shift":false,"alt":true,"ctrl":false}}""",
-            KeyWire.Request("\"", shift: false, alt: true, ctrl: false));
+            KeyWire.Request("\"", shift: false, alt: true, ctrl: false) ?? "(null)");
         Eq("key: an empty name is no request", "(null)", KeyWire.Request("", false, false, false) ?? "(null)");
         // flask §556 finding H: a refused command chord names its menu action,
         // which the shell runs; nothing else is read as one.
