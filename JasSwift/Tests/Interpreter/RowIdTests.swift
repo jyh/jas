@@ -84,3 +84,74 @@ private func scope(_ v: String, _ row: [String: Any]) -> [String: Any] {
     #expect(scope[rowAsKey] as? String == "brush", "innermost wins")
     #expect(rowId("t_{{brush.slug}}_{{brush._index}}", scope) == "t_s_2")
 }
+
+/// Row 316 (309d): twin of Rust `ax_label` (foreach.rs), row for row: the
+/// accessible label is the summary, a literal as itself, a template resolved
+/// by the row rule or withheld; an absent, empty or non-string summary is none.
+@Test func yamlAxLabelIsTheSummaryResolvedByTheRowRule() {
+    let row = scope("node", ["name_or_type": "Rectangle", "name": ""])
+    func label(_ summary: Any) -> String? { yamlAxLabel(["type": "container", "summary": summary], row) }
+    #expect(label("Element hierarchy") == "Element hierarchy", "a literal is itself")
+    #expect(label("Select {{node.name_or_type}}") == "Select Rectangle", "the row's own")
+    #expect(label("{{g.k}}") == nil, "an outer loop's variable is withheld")
+    #expect(label("{{node.name}}") == nil, "an empty value is withheld")
+    #expect(label("") == nil, "an empty summary is no label")
+    #expect(label(3) == nil, "a non-string is no label")
+    #expect(yamlAxLabel(["type": "container"], row) == nil, "no summary, no label")
+}
+
+/// Row 316 (309d) step 2: the types whose summary is their label are the ones
+/// the web renders as a container (`render_el_settled`'s `"container" | "row"
+/// | "col"` arm), decided by type and never by children, since a Path B
+/// chrome entry is a container stripped of them. A leaf is not one.
+@Test func aContainerIsDecidedByTypeAsTheWebDispatches() {
+    for t in ["container", "row", "col"] {
+        #expect(YamlElementView.isContainerType(["type": t]), "\(t) is a container")
+        #expect(YamlElementView.isContainerType(["type": t, "summary": "x"]), "\(t) with no children is still one")
+    }
+    for t in ["button", "icon_button", "text", "tree_view", "grid", "panel"] {
+        #expect(!YamlElementView.isContainerType(["type": t, "children": [[String: Any]]()]), "\(t) is not")
+    }
+    #expect(!YamlElementView.isContainerType([:]), "no type is not")
+}
+
+/// Row 316 (309d) step 3: twin of Rust
+/// `a_native_layers_row_and_its_square_are_named_by_the_specs_templates`
+/// (renderer.rs), row for row. The Mac's Layers tree is native, so each row
+/// and its select square are named from the SPEC's templates (read here from
+/// the shipped bundle) over the engine's own row bound as `node`.
+@Test func aNativeLayersRowAndItsSquareAreNamedByTheSpecsTemplates() throws {
+    let layers = try #require(WorkspaceData.load()?.panel("layers_panel_content"), "the bundle loads")
+    let tree = try #require(specNodeWithId(layers, "lp_tree"), "lp_tree is in the bundle")
+    let unnamed: [String: Any] = ["name": "", "type_label": "Rectangle", "name_or_type": "Rectangle"]
+    let a = treeRowAxLabels(tree, row: unnamed)
+    #expect(a.row == "Rectangle", "an unnamed element's row reads its type")
+    #expect(a.square == "Select Rectangle", "its square says what a click does")
+    let named: [String: Any] = ["name": "Layer 1", "type_label": "Layer", "name_or_type": "Layer 1"]
+    let b = treeRowAxLabels(tree, row: named)
+    #expect(b.row == "Layer 1" && b.square == "Select Layer 1", "a named row")
+    let none = treeRowAxLabels(tree, row: nil)
+    #expect(none.row == nil && none.square == nil, "no engine row, no label")
+    let bare: [String: Any] = ["type": "tree_view",
+        "do": ["type": "container", "children": [["id": "lp_select", "type": "container"]]]]
+    let c = treeRowAxLabels(bare, row: named)
+    #expect(c.row == nil && c.square == nil, "no summary in the spec, no label")
+}
+
+/// Row 316 (309d): twin of the Rust arm in
+/// `a_container_with_a_summary_is_a_named_group`: a SCROLLING container is not
+/// named. Measured on a slot 11-28: a label on `bp_brush_tiles` ("Brush
+/// libraries", `overflow_y: auto`) made it an AXUnknown leaf with 0 children,
+/// so its library header and all 9 tiles left the accessibility tree.
+@Test func aScrollingContainerIsNotNamed() {
+    for key in ["overflow_y", "overflow", "overflow_x"] {
+        for v in ["auto", "scroll"] {
+            #expect(YamlElementView.containerScrolls(["type": "container", "style": [key: v]]), "\(key): \(v) scrolls")
+            #expect(YamlElementView.containerAxLabel(["type": "container", "summary": "Brush libraries", "style": [key: v]], [:]) == nil,
+                    "\(key): \(v): not named")
+        }
+    }
+    #expect(!YamlElementView.containerScrolls(["type": "container", "style": ["overflow": "hidden"]]), "clipped is not scrolling")
+    #expect(YamlElementView.containerAxLabel(["type": "container", "summary": "Brush libraries"], [:]) == "Brush libraries")
+    #expect(YamlElementView.containerAxLabel(["type": "text", "summary": "x"], [:]) == nil, "a leaf is not a container")
+}

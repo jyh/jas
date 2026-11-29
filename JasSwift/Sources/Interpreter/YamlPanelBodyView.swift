@@ -207,6 +207,10 @@ struct YamlElementView: View {
     /// Anonymous widgets get `""`, which is the default anyway — the id is the
     /// YAML's own, so it is exactly the name a scenario file would use.
     var body: some View {
+        // Row 316 (309d): a container's label, decided by its TYPE as the
+        // web's dispatch decides (`render_container`), never by whether it
+        // has children: a Path B chrome entry is a container stripped of them.
+        let axLabel = Self.containerAxLabel(element, context)
         if element["children"] != nil {
             // A container is its own accessibility element CONTAINING its
             // children, so each child keeps its own identifier. Without this
@@ -217,14 +221,64 @@ struct YamlElementView: View {
             // Row 302 slice 2: the identifier the engine's plan carries (a
             // row's own template resolved, any other withheld), never a raw
             // template shared by every row.
+            // Row 316 (309d): and its label, from its summary by the same
+            // rule (`yamlAxLabel`), the twin of the web's named group and the
+            // Windows hit surface's Name; none when it gives none.
             bodyContent
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier(yamlAxIdentifier(element, context))
+                .modifier(YamlAxLabelModifier(label: axLabel))
+                .fifoTarget(yamlAxIdentifier(element, context))
+        } else if axLabel != nil {
+            // Row 316 (309d): a labelled container with no children is a Path
+            // B chrome entry (`strippedChromeNode`): the row's own element,
+            // named by its summary, the twin of the Windows hit surface.
+            bodyContent
+                .accessibilityElement(children: .ignore)
+                .accessibilityIdentifier(yamlAxIdentifier(element, context))
+                .modifier(YamlAxLabelModifier(label: axLabel))
                 .fifoTarget(yamlAxIdentifier(element, context))
         } else {
             bodyContent
                 .accessibilityIdentifier(yamlAxIdentifier(element, context))
                 .fifoTarget(yamlAxIdentifier(element, context))
+        }
+    }
+
+    /// Row 316 (309d): the element types the web renders as a container
+    /// (`render_el_settled`'s `"container" | "row" | "col"` arm), whose
+    /// summary is their accessible label.
+    static func isContainerType(_ el: [String: Any]) -> Bool {
+        ["container", "row", "col"].contains(el["type"] as? String ?? "")
+    }
+
+    /// Row 316 (309d): whether a container's content scrolls, by its declared
+    /// `style` (`overflow`, `overflow_x` or `overflow_y` of `auto` or
+    /// `scroll`). Twin of Rust `container_scrolls` (renderer.rs).
+    static func containerScrolls(_ el: [String: Any]) -> Bool {
+        let style = el["style"] as? [String: Any] ?? [:]
+        return ["overflow", "overflow_x", "overflow_y"].contains {
+            ["auto", "scroll"].contains(style[$0] as? String ?? "")
+        }
+    }
+
+    /// Row 316 (309d): a container's accessible label, the twin of Rust
+    /// `container_ax`'s: `yamlAxLabel` for a container that does not scroll,
+    /// none for a leaf or a scrolling container. A label on a scrolling
+    /// container hides its whole subtree from the accessibility tree (measured
+    /// on a slot 11-28: `bp_brush_tiles` read as a leaf, its 9 tiles gone).
+    static func containerAxLabel(_ el: [String: Any], _ context: [String: Any]) -> String? {
+        guard isContainerType(el), !containerScrolls(el) else { return nil }
+        return yamlAxLabel(el, context)
+    }
+
+    /// Row 316 (309d): a container's accessible label when `yamlAxLabel` gives
+    /// one; with none, the container is left as it was, so VoiceOver reads it
+    /// as it did before.
+    struct YamlAxLabelModifier: ViewModifier {
+        let label: String?
+        @ViewBuilder func body(content: Content) -> some View {
+            if let label { content.accessibilityLabel(SwiftUI.Text(label)) } else { content }
         }
     }
 
@@ -2576,7 +2630,8 @@ struct YamlElementView: View {
     private func renderTreeView() -> some View {
         if let model = model {
             TreeViewContent(model: model, onDialogWrite: onDialogWrite,
-                            onStoreDialogOpened: onStoreDialogOpened, onStoreDialogClosed: onStoreDialogClosed)
+                            onStoreDialogOpened: onStoreDialogOpened, onStoreDialogClosed: onStoreDialogClosed,
+                            treeSpec: element)
         } else {
             SwiftUI.Text("[Element hierarchy]")
                 .foregroundColor(.gray)
@@ -4015,6 +4070,9 @@ struct TreeViewContent: View {
     var onDialogWrite: ((String, Any?) -> Void)? = nil
     var onStoreDialogOpened: ((CGPoint?) -> Void)? = nil
     var onStoreDialogClosed: (() -> Void)? = nil
+    /// Row 316 (309d) step 3: the spec's `lp_tree` node, whose templates name
+    /// each row and its select square (`treeRowAxLabels`); empty names none.
+    var treeSpec: [String: Any] = [:]
     /// The collapsed containers, the panel selection and the row being renamed
     /// are the Layers panel's STORE values (`panel.collapsed_paths`,
     /// `panel.layers_panel_selection`, `panel.renaming_element`), the ones
@@ -4187,6 +4245,12 @@ struct TreeViewContent: View {
         // selection change runs actions.yaml's `scroll_to_selected` from
         // `Model.document`'s setter (row 78, `revealLayersSelection`).
         let rows = applyFilters(flatten(doc))
+        // Row 316 (309d): each row's and square's accessible names, from the
+        // spec's templates over the engine's own row for that path.
+        var axLabels: [ElementPath: (row: String?, square: String?)] = [:]
+        for r in elementTree(doc) {
+            if let p = r["path"] as? [Int] { axLabels[p] = treeRowAxLabels(treeSpec, row: r) }
+        }
         let firstSelected = selectedPaths.sorted(by: { $0.lexicographicallyPrecedes($1) }).first
         return VStack(spacing: 0) {
             // NO SEARCH BAR HERE. `layers.yaml` declares `lp_search_bar` --
@@ -4204,7 +4268,8 @@ struct TreeViewContent: View {
                 ScrollView {
                     VStack(spacing: 0) {
                         ForEach(rows) { row in
-                            rowView(row: row, selectedPaths: selectedPaths)
+                            rowView(row: row, selectedPaths: selectedPaths,
+                                    ax: axLabels[row.path] ?? (nil, nil))
                                 .id(row.id)
                         }
                     }
@@ -4323,7 +4388,8 @@ struct TreeViewContent: View {
     }
 
     @ViewBuilder
-    private func rowView(row: FlatRow, selectedPaths: Set<ElementPath>) -> some View {
+    private func rowView(row: FlatRow, selectedPaths: Set<ElementPath>,
+                         ax: (row: String?, square: String?) = (nil, nil)) -> some View {
         let elem = row.elem
         let path = row.path
         // AT OR UNDER a selected path, not an exact match: selecting a group
@@ -4440,6 +4506,10 @@ struct TreeViewContent: View {
                 // 1-pt border or a selected (filled) square took it. The whole
                 // square is the target.
                 .contentShape(Rectangle())
+                // Row 316 (309d): the square's accessible name, the spec's
+                // `lp_select` summary for this row ("Select Layer 1").
+                .accessibilityElement(children: .ignore)
+                .modifier(YamlElementView.YamlAxLabelModifier(label: ax.square))
                 .onTapGesture {
                     // Selection-only row-select: non-undoable (OP_LOG.md §7/§8).
                     // Copy-with-selection so the row click carries the FULL
@@ -4463,6 +4533,10 @@ struct TreeViewContent: View {
                 : nil
         )
         .contentShape(Rectangle())
+        // Row 316 (309d): the row is its own accessibility element CONTAINING
+        // its controls, named by the spec's row summary for this row.
+        .accessibilityElement(children: .contain)
+        .modifier(YamlElementView.YamlAxLabelModifier(label: ax.row))
         // A harness finds a row by this (row 208: the FIFO's `events` posts a
         // right-click at its centre). Inert without `--test-fifo`.
         .fifoTarget("layers_row_" + path.map(String.init).joined(separator: "_"))
