@@ -425,26 +425,20 @@ struct YamlElementView: View {
                 renderTabs()
             case "icon":
                 renderIcon()
-            // Two of the three previously-undispatched kinds. `dropdown` stays
-            // absent — see scripts/widget_dispatch_exemptions.json for the row
-            // and its machine-checked justification.
+            // The Layers element-type filter is `lp_filter_button`, a YAML
+            // `dropdown` that `renderDropdown` draws from its declared `items`
+            // and whose picks take the declared routes (council Q3.2, commit
+            // 53340b690). `renderTreeView` draws no search field or filter of
+            // its own, so each control appears once, as in jas_dioxus.
             //
-            // AN EARLIER VERSION OF THIS COMMENT WAS WRONG, and the way it was
-            // wrong is worth keeping: it said the Layers element-type filter
-            // "needs native state and tree filtering", implying this port had
-            // neither. It has both, and has for months — `hiddenTypes`,
-            // `layersTypeValue`, `layersTypeFilterKeep`. The false clause came
-            // from the exemption row, was copied here, and then the two agreed
-            // with each other; a seat read them and set out to build what
-            // already shipped. Consensus among copies is not evidence.
-            //
-            // The real gap: this port draws the search field and the filter
-            // menu NATIVELY inside `renderTreeView`, which `layers.yaml`
-            // already declares as `lp_search_input` + `lp_filter_button`. So
-            // the artist gets the search box twice and two filter controls, the
-            // YAML one an inert placeholder. jas_dioxus renders both from the
-            // YAML and duplicates neither. Adding an arm here alone would give
-            // a THIRD control; the fix is to delete the native pair.
+            // TWO EARLIER VERSIONS OF THIS COMMENT WERE WRONG, and how is
+            // worth keeping. The first said the filter "needs native state and
+            // tree filtering", a clause copied from an exemption row; the port
+            // had both, and a seat set out to build what already shipped. The
+            // second described a duplicate native pair beside an inert YAML
+            // placeholder, and outlived its own fix by four months. A comment
+            // that describes a gap has no test, so it goes stale on the day
+            // the gap closes. Consensus among copies is not evidence.
             case "dropdown":
                 renderDropdown()
             case "icon_button_group":
