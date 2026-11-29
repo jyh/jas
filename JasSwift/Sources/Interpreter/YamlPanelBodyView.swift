@@ -3383,6 +3383,13 @@ struct YamlElementView: View {
                 .textFieldStyle(.plain)
                 .foregroundColor(textColor)
                 .frame(minWidth: 36)
+                // Row 336: the combo is ONE accessibility element containing
+                // this field and the menu (below), so the central label lands
+                // on the container and the field VoiceOver focuses had no name
+                // (6 of 6 combos, row 333's census). The field takes the same
+                // name the web's `render_combo_box` puts on its input; the
+                // identifier stays on the container alone.
+                .modifier(YamlAxLabelModifier(label: leafAxLabel(element, context)))
             if !entries.isEmpty {
                 Menu {
                     ForEach(entries) { e in
