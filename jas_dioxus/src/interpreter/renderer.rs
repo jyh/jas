@@ -4202,6 +4202,7 @@ fn render_icon(el: &serde_json::Value, ctx: &serde_json::Value) -> Element {
         div {
             id: "{id}",
             "aria-hidden": decoration_hidden("icon"),
+            "data-decoration": decoration_mark("icon"),
             style: "display:inline-flex;align-items:center;justify-content:center;{style}",
             dangerous_inner_html: "{icon_svg}",
         }
@@ -7823,6 +7824,15 @@ fn decoration_hidden(kind: &str) -> Option<&'static str> {
     crate::interpreter::foreach::DECORATION_KINDS.contains(&kind).then_some("true")
 }
 
+/// Row 335: `data-decoration="<kind>"` for a leaf of a decoration kind, and
+/// `None` for any other. It names the population GUIEYES
+/// `decoration_kinds_hidden` reads (most decoration nodes carry no id), and it
+/// is set at the same site as [`decoration_hidden`], so the live arm reads the
+/// attribute on exactly the nodes that were meant to carry it.
+fn decoration_mark(kind: &str) -> Option<&'static str> {
+    crate::interpreter::foreach::DECORATION_KINDS.iter().copied().find(|k| *k == kind)
+}
+
 fn render_separator(el: &serde_json::Value, _ctx: &serde_json::Value) -> Element {
     let orientation = el.get("orientation").and_then(|o| o.as_str()).unwrap_or("horizontal");
     let style = if orientation == "vertical" {
@@ -7830,12 +7840,12 @@ fn render_separator(el: &serde_json::Value, _ctx: &serde_json::Value) -> Element
     } else {
         "height:1px;background-color:var(--jas-border,#555);width:100%;"
     };
-    rsx! { div { "aria-hidden": decoration_hidden("separator"), style: "{style}" } }
+    rsx! { div { "aria-hidden": decoration_hidden("separator"), "data-decoration": decoration_mark("separator"), style: "{style}" } }
 }
 
 fn render_spacer(el: &serde_json::Value, ctx: &serde_json::Value) -> Element {
     let style = spacer_style(el, ctx);
-    rsx! { div { "aria-hidden": decoration_hidden("spacer"), style: "{style}" } }
+    rsx! { div { "aria-hidden": decoration_hidden("spacer"), "data-decoration": decoration_mark("spacer"), style: "{style}" } }
 }
 
 /// The CSS for a `spacer` (row 189). A spacer that declares `style.width` is
@@ -9891,6 +9901,7 @@ fn render_element_preview(el: &serde_json::Value, ctx: &serde_json::Value, _rctx
         div {
             id: "{id}",
             "aria-hidden": decoration_hidden("element_preview"),
+            "data-decoration": decoration_mark("element_preview"),
             style: "width:{sz}px;height:{sz}px;background:#fff;border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);border-radius:1px;flex-shrink:0;{style}",
         }
     }
@@ -12828,6 +12839,10 @@ mod tests {
     /// asks `decoration_hidden` with its OWN kind; no other leaf kind's renderer
     /// asks it at all; and the helper answers `Some("true")` for exactly the
     /// decoration kinds. A table and a renderer that disagree red by kind.
+    /// Row 335: the same renderer marks the node `data-decoration` by its own
+    /// kind (`decoration_mark`), the population GUIEYES
+    /// `decoration_kinds_hidden` reads live, so the marker and the attribute it
+    /// checks come from one site, and a renderer that drops one reds here.
     #[test]
     fn the_web_hides_exactly_the_decoration_kinds() {
         use crate::interpreter::foreach::{DECORATION_KINDS, LEAF_NAME_KINDS};
@@ -12860,6 +12875,15 @@ mod tests {
             }
             if deco != (super::decoration_hidden(kind) == Some("true")) {
                 wrong.push(format!("{kind}: helper"));
+            }
+            if deco != body.contains(&format!("decoration_mark(\"{kind}\")")) {
+                wrong.push(format!("{kind}: marker"));
+            }
+            if !deco && body.contains("decoration_mark(") {
+                wrong.push(format!("{kind}: marks another kind"));
+            }
+            if super::decoration_mark(kind) != (deco.then_some(*kind)) {
+                wrong.push(format!("{kind}: marker helper"));
             }
         }
         assert_eq!(wrong, Vec::<String>::new(), "leaf kinds the web hides other than as the fixture's `decoration` column says");
