@@ -1230,6 +1230,19 @@ public sealed partial class MainWindow
             {
                 empty++;
             }
+            // Row 338 (jas STATUS-flask 1140; flask 1139): `element_preview` is a
+            // decoration kind, so the leaf loop's rule hides the tile returned
+            // below. Raw hides an element, not its children, so the content host
+            // and the Image LoadIcon swaps into it are marked here, as BuildIcon
+            // marks its own. Marked after LoadIcon: an Image it set before its
+            // first await is caught now, and one set later by the callback.
+            if (PanelWire.IsDecoration(leaf.Type))
+            {
+                HideFromReaders(host);
+                HideFromReaders(host.Content as UIElement);
+                host.RegisterPropertyChangedCallback(ContentControl.ContentProperty,
+                    (s, _) => HideFromReaders(((ContentControl)s).Content as UIElement));
+            }
             var tile = new PreviewTile
             {
                 Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.White),

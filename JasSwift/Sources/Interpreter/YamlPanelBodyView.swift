@@ -231,7 +231,7 @@ struct YamlElementView: View {
                 .fifoTarget(yamlAxIdentifier(element, context))
         } else if axLabel != nil {
             // Row 316 (309d): a labelled container with no children is a Path
-            // B chrome entry (`strippedChromeNode`): the row's own element,
+            // B chrome entry (`chromeBoxNode`): the row's own element,
             // named by its summary, the twin of the Windows hit surface.
             bodyContent
                 .accessibilityElement(children: .ignore)
@@ -305,7 +305,7 @@ struct YamlElementView: View {
     /// Row 339: the key `markedAsChrome` sets on the chrome copy of a node.
     static let chromeMarkKey = "_path_b_chrome"
 
-    /// The chrome copy of a node (Path B, `strippedChromeNode`): its content
+    /// The chrome copy of a node (Path B, via `chromeBoxNode`): its content
     /// keys (`children`, `do`, `foreach`) removed, so the single-node renderer
     /// draws only the container's own border and background, and MARKED, so
     /// `hidesStrippedChrome` knows it by construction. An absent `children`
@@ -318,6 +318,26 @@ struct YamlElementView: View {
         cn.removeValue(forKey: "do")
         cn.removeValue(forKey: "foreach")
         cn[chromeMarkKey] = true
+        return cn
+    }
+
+    /// Row 341: the chrome copy of a node AT ITS PLAN SIZE, for the Path B
+    /// ForEach: `markedAsChrome`, with the plan's `w` x `h` written into its
+    /// style. A container paints its background on its own content, and a
+    /// chrome copy is childless, so with no numeric width its highlight drew 0
+    /// wide inside the box's frame (slot `ax333`: Artboards' chrome at
+    /// (1286.5, 1227, 0, 24)). `containerNumericDim` frames a numeric width
+    /// BEFORE the background, so the highlight now fills the box, as the web's
+    /// sized box does. LIMIT: a chrome node with a `border` and numeric
+    /// `padding` would still draw its border outside the box (padding is
+    /// applied outside the frame); no Path B panel has one (the three
+    /// chrome-able nodes are the Artboards, Concepts and Symbols row highlights).
+    static func chromeBoxNode(_ node: [String: Any], w: Int, h: Int) -> [String: Any] {
+        var cn = markedAsChrome(node)
+        var style = cn["style"] as? [String: Any] ?? [:]
+        style["width"] = w
+        style["height"] = h
+        cn["style"] = style
         return cn
     }
 
@@ -5055,14 +5075,6 @@ struct YamlPanelBodyView: View {
         })
     }
 
-    /// Strip a chrome node's content keys (`children` / `do` / `foreach`) so the
-    /// existing single-node renderer produces just the container's own
-    /// border/background, not its content. Mirrors Python
-    /// `_render_panel_absolute`'s chrome-node dict comprehension.
-    private func strippedChromeNode(_ node: [String: Any]) -> [String: Any] {
-        YamlElementView.markedAsChrome(node)
-    }
-
     var body: some View {
         if pathBEnabled(), let pid = panelId, !Self.pathBExcluded.contains(pid) {
             let layout = pathBLayout()
@@ -5070,10 +5082,13 @@ struct YamlPanelBodyView: View {
                 // Chrome boxes first (behind): a layout container's
                 // border/background (incl. bind.background selection
                 // highlights). The node is rendered with its content keys
-                // stripped so the existing renderer resolves just its chrome.
+                // stripped so the existing renderer resolves just its chrome,
+                // and at the plan's size (row 341, `chromeBoxNode`), so the
+                // background fills the box. Mirrors Python
+                // `_render_panel_absolute`'s chrome-node dict comprehension.
                 ForEach(layout.chrome) { box in
                     YamlElementView(
-                        element: strippedChromeNode(box.node), context: box.ctx,
+                        element: YamlElementView.chromeBoxNode(box.node, w: box.w, h: box.h), context: box.ctx,
                         model: model, panelId: panelId, theme: theme,
                         flyoutIconDefault: flyoutIconDefault,
                         onDialogWrite: onDialogWrite,

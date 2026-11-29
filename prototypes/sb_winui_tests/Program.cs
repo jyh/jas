@@ -1998,6 +1998,19 @@ static class Program
             $"host={biBody.Contains("HideFromReaders(host)", StringComparison.Ordinal)}"
             + $"|content={biBody.Contains("HideFromReaders(host.Content as UIElement)", StringComparison.Ordinal)}"
             + $"|swapped={biBody.Contains("RegisterPropertyChangedCallback(ContentControl.ContentProperty", StringComparison.Ordinal)}");
+        // Row 338 (jas STATUS-flask 1140; flask 1139): `element_preview` is a
+        // decoration kind, so the leaf loop's rule hides its PreviewTile. Raw
+        // hides an element, not its children: the tile's content host and the
+        // Image LoadIcon swaps into it stayed in the control view, unnamed, so
+        // BuildElementPreview marks them as BuildIcon marks its own.
+        var bpStart = lnSrc.IndexOf("private PreviewTile BuildElementPreview(", StringComparison.Ordinal);
+        var bpEnd = bpStart < 0 ? -1 : lnSrc.IndexOf("return tile;", bpStart, StringComparison.Ordinal);
+        var bpBody = bpStart < 0 || bpEnd < 0 ? "" : lnSrc[bpStart..bpEnd];
+        Eq("338: BuildElementPreview hides the thumbnail's content host, its content and the Image LoadIcon swaps in",
+            "host=True|content=True|swapped=True",
+            $"host={bpBody.Contains("HideFromReaders(host)", StringComparison.Ordinal)}"
+            + $"|content={bpBody.Contains("HideFromReaders(host.Content as UIElement)", StringComparison.Ordinal)}"
+            + $"|swapped={bpBody.Contains("RegisterPropertyChangedCallback(ContentControl.ContentProperty", StringComparison.Ordinal)}");
         // jas STATUS-flask 1133: nothing pinned what HideFromReaders DOES, so a
         // Raw -> Content edit stayed green in CI and only a box read saw it.
         var hfStart = lnSrc.IndexOf("private static void HideFromReaders(", StringComparison.Ordinal);

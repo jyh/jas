@@ -12,7 +12,7 @@ import Testing
 private let concept: [String: Any] = ["concept": ["id": "c1", "name": "Line"]]
 
 @Test func anUnlabelledStrippedChromeNodeIsHidden() {
-    // Concepts' row as `strippedChromeNode` builds it: a container, its
+    // Concepts' row as `markedAsChrome` builds it: a container, its
     // content keys removed, MARKED as chrome; no summary, no id.
     let row = YamlElementView.markedAsChrome(["type": "container", "layout": "row", "style": ["height": 24],
                                               "children": [["type": "text", "content": "x"]]])
@@ -54,4 +54,49 @@ private let concept: [String: Any] = ["concept": ["id": "c1", "name": "Line"]]
     let labelled = try #require(src.range(of: "} else if axLabel != nil {"), "the labelled-chrome branch")
     let mine = try #require(src.range(of: rule), "the rule")
     #expect(labelled.lowerBound < mine.lowerBound, "a labelled node is decided first")
+}
+
+// Row 341: the Path B ForEach frames each chrome box at the plan's w x h, but a
+// container paints its background on its OWN content, and a chrome copy is
+// childless with no numeric width (Concepts' row style is `height: 24`), so the
+// selection highlight drew 0 wide inside a 228-wide frame: slot `ax333` read
+// Artboards' chrome at (1286.5, 1227, 0, 24). The chrome copy now carries the
+// plan's size in its style, which `containerNumericDim` frames BEFORE the
+// background. The three chrome-able nodes in Path B panels (the Artboards,
+// Concepts and Symbols row highlights) all take this route.
+@Test func aChromeBoxCarriesThePlansSize() throws {
+    for (panel, list) in [("concepts_panel_content", "concepts_list"), ("artboards_panel_content", "ap_list"),
+                          ("symbols_panel_content", "sym_list")] {
+        let spec = try #require(WorkspaceData.load()?.panel(panel), "\(panel) loads")
+        guard let node = specNodeWithId(spec, list), let row = node["do"] as? [String: Any] else {
+            Issue.record("\(panel): no `\(list)` with a row template; re-derive the census"); continue
+        }
+        let box = YamlElementView.chromeBoxNode(row, w: 228, h: 24)
+        let style = try #require(box["style"] as? [String: Any], "\(panel): a style")
+        #expect(style["width"] as? Int == 228 && style["height"] as? Int == 24, "\(panel): the plan's size, as numbers")
+        let declared = row["style"] as? [String: Any] ?? [:]
+        for (k, v) in declared where k != "width" && k != "height" {
+            #expect("\(style[k] ?? "nil")" == "\(v)", "\(panel): style.\(k) is kept")
+        }
+        #expect(box["children"] == nil && box["do"] == nil && box["foreach"] == nil, "\(panel): stripped")
+        #expect(box[YamlElementView.chromeMarkKey] as? Bool == true, "\(panel): marked")
+        #expect((box["bind"] as? [String: Any])?["background"] != nil, "\(panel): the highlight's bind is kept")
+    }
+    let bare = YamlElementView.chromeBoxNode(["type": "container"], w: 10, h: 5)
+    #expect((bare["style"] as? [String: Any])?["width"] as? Int == 10, "a node with no style gains one")
+    let sized = YamlElementView.chromeBoxNode(["type": "container", "style": ["width": 40, "height": 8]], w: 228, h: 24)
+    #expect((sized["style"] as? [String: Any])?["width"] as? Int == 228, "the plan's size wins: the plan already read the declared one")
+}
+
+/// The ForEach that draws the chrome boxes builds each one by `chromeBoxNode`
+/// with the box's own size (SwiftUI views are not built headlessly, so this
+/// reads the source; the live witness is the slot's `ax333` frame).
+@Test func thePathBForEachDrawsEachChromeBoxAtItsSize() throws {
+    let tests = ((#filePath as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
+    let path = ((tests as NSString).deletingLastPathComponent as NSString)
+        .appendingPathComponent("Sources/Interpreter/YamlPanelBodyView.swift")
+    let src = try String(contentsOfFile: path, encoding: .utf8)
+    let site = "element: YamlElementView.chromeBoxNode(box.node, w: box.w, h: box.h)"
+    #expect(src.components(separatedBy: site).count - 1 == 1, "the ForEach passes each box's size, once")
+    #expect(!src.contains("strippedChromeNode("), "no chrome copy is built without its size")
 }
