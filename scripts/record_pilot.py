@@ -113,6 +113,9 @@ def launch_chrome(url: str, cdp_port: int, windowed: bool) -> tuple[subprocess.P
         "--window-size=1400,950",
         "--no-first-run",
         "--no-default-browser-check",
+        # Row 326: no per-launch app-bundle clone left in $TMPDIR/../X
+        # (gui_probe.py has the measurement).
+        "--disable-features=MacAppCodeSignClone",
     ]
     if not windowed:
         args.append("--headless=new")

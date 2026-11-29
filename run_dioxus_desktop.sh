@@ -57,7 +57,8 @@ open -na "Google Chrome" --args \
   --app="$APP_URL" \
   --user-data-dir="$PROFILE" \
   --window-size=1400,950 \
-  --no-first-run --no-default-browser-check $EXTRA_ARGS
+  --no-first-run --no-default-browser-check \
+  --disable-features=MacAppCodeSignClone $EXTRA_ARGS
 
 echo "Window title: 'Jas — Vector Drawing'."
 echo "Harness:  export JAS_TITLE=Jas JAS_PROC=\"Google Chrome\"  (focus-click first)"
