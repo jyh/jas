@@ -1802,6 +1802,23 @@ static class Program
         Eq("probe census: a drain case arms SB_PROBE exactly when ProbeWire.Kinds says it probes",
             string.Join("|", ProbeWire.Kinds.Where(kv => kv.Value.Probes).Select(kv => kv.Key).OrderBy(k => k, StringComparer.Ordinal)),
             string.Join("|", cvArms.Where(kv => kv.Value).Select(kv => kv.Key).OrderBy(k => k, StringComparer.Ordinal)));
+        // ONE PROBE PER ACT (flask STATUS-flask 1124): the 11-28 nightly read
+        // shortcut.nudge NOT RUN because its two keys landed in ONE drain, which
+        // wrote ONE probe for both (`_probePending` is a bool), so PROBE seq=3
+        // never came. Under SB_PROBE an act that earns a probe ends its batch;
+        // the rest run as the next batch, each probe after its own re-read and
+        // repaint. Without SB_PROBE nothing splits.
+        Eq("one probe per act: under SB_PROBE, a command that armed the probe ends its batch",
+            "True|False|False|False",
+            string.Join("|", ProbeWire.EndsBatch(probing: true, armed: true), ProbeWire.EndsBatch(probing: true, armed: false),
+                ProbeWire.EndsBatch(probing: false, armed: true), ProbeWire.EndsBatch(probing: false, armed: false)));
+        Check("one probe per act: ApplyBatch's loop asks ProbeWire.EndsBatch after each command",
+            System.Text.RegularExpressions.Regex.IsMatch(cvBody, @"ProbeWire\.EndsBatch\(ProbePath is not null, _probePending\)"),
+            "no ProbeWire.EndsBatch(ProbePath is not null, _probePending) in ApplyBatch");
+        var cvDrain = cvStart < 0 ? "" : cvSrc[Math.Max(0, cvStart - 4000)..cvStart];
+        Check("one probe per act: the drain applies a batch's remainder until every command ran",
+            System.Text.RegularExpressions.Regex.IsMatch(cvDrain, @"while \(start < batch\.Count\)") && cvDrain.Contains("ApplyBatch(batch, start, out start)", StringComparison.Ordinal),
+            "the drain does not loop ApplyBatch(batch, start, out start) while start < batch.Count");
         // Row 314 (jas STATUS-flask 1086; flask 1084): UIA REACH, a census over the
         // shell's own source. A WinUI Border or panel has an automation peer only
         // while it has a Name. Measured 11-28: 309b's 9 summary-less surfaces left
