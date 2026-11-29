@@ -3031,9 +3031,10 @@ struct YamlElementView: View {
                                 .frame(width: 10, height: 10)
                         }
                         .buttonStyle(.plain)
-                        // Row 318: a cell is named by its anchor (row 328 gives
-                        // the anchors human labels).
-                        .modifier(YamlAxLabelModifier(label: optionAxName(anchor, leafAxLabel(element, context))))
+                        // Rows 318 and 328: a cell is named by its anchor's
+                        // human label.
+                        .modifier(YamlAxLabelModifier(label: optionAxName(
+                            WidgetEvent.referencePointAnchorLabel(anchor), leafAxLabel(element, context))))
                     }
                 }
             }

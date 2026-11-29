@@ -194,6 +194,19 @@ class TestParseByKind:
         for t in ("", "Center", "middle_center", " center"):
             assert we.parse_commit(w, t) == (False, None), t
 
+    def test_the_anchors_and_their_labels_are_the_spec_fixture(self):
+        # Row 328: the kind's nine anchors and the human label each cell is
+        # named by are workspace/tests/reference_point_anchors.yaml, row by row.
+        import yaml
+        with open(os.path.join(REPO_ROOT, "workspace", "tests", "reference_point_anchors.yaml"),
+                  encoding="utf-8") as f:
+            rows = yaml.safe_load(f)["anchors"]
+        assert len(rows) == 9
+        assert we.REFERENCE_POINT_ANCHORS == tuple(r["value"] for r in rows)
+        assert we.REFERENCE_POINT_ANCHOR_LABELS == tuple(r["label"] for r in rows)
+        assert all(lbl and "_" not in lbl for lbl in we.REFERENCE_POINT_ANCHOR_LABELS), \
+            "a label is a human word, never the machine value"
+
     def test_the_nine_anchors_are_the_shipped_preference_enum(self):
         # Derived, never typed: the Artboards panel's `reference_point` state
         # is an enum of exactly these, in this order. (Swift's grid wrote

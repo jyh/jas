@@ -593,6 +593,23 @@
       },
       "notes": "The gradient_tile / gradient_slider widget-primitive exercise fixture. Until S4 its only consumer was the NON-GATING flask reference renderer (jas_flask/tests/test_renderer.py) — i.e. no blocking consumer at all; test_gradient_primitives.py now structurally validates every gradient/stop and evaluates what the reference evaluator covers. Widget RENDERING of gradient_tile/gradient_slider remains unvalidated by any blocking consumer (the reference interpreter has no renderer) — an honest, known limit."
     },
+    "workspace/tests/reference_point_anchors.yaml": {
+      "kind": "source",
+      "required_consumers": [
+        "rust",
+        "swift",
+        "reference"
+      ],
+      "port_symmetry": true,
+      "checker": null,
+      "checker_gap": "a vocabulary, not a computation: each consumer pins its own table (the anchors and their labels, in order) to this file, and the cells' names are witnessed live (Windows by flask's census, the web by GUIEYES)",
+      "claim_style": {
+        "rust": "path literal (widget_commit.rs the_anchors_and_their_labels_are_the_spec_fixture)",
+        "swift": "path literal (WidgetEventRadioTests.swift theAnchorsAndTheirLabelsAreTheSpecFixture)",
+        "reference": "os.path.join segments (test_widget_event.py test_the_anchors_and_their_labels_are_the_spec_fixture)"
+      },
+      "notes": "Row 328 (STATUS-flask 1116 ruling 2): the reference_point_widget kind's nine anchors, row by row, with the human label each cell is named by. Before it every port named a cell by its raw value (a screen reader heard top_left); the engine's plan now labels each cell from it, which is the Windows shell's Name."
+    },
     "workspace/tests/leaf_name_kinds.yaml": {
       "kind": "source",
       "required_consumers": [

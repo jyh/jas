@@ -389,11 +389,13 @@ fn options_of(
     use crate::interpreter::widget_commit::{option_item, option_text, OPTION_KINDS};
 
     // The reference-point widget's options are its KIND's nine anchors
-    // (WIDGET_EVENTS.md, Parsing), row by row; no YAML declares them.
+    // (WIDGET_EVENTS.md, Parsing), row by row; no YAML declares them. Each is
+    // labelled by its human label (row 328), the Windows cell's Name.
     if node.get("type").and_then(Value::as_str) == Some("reference_point_widget") {
+        use crate::interpreter::widget_commit::{REFERENCE_POINT_ANCHORS, REFERENCE_POINT_ANCHOR_LABELS};
         let bound = values.get("bind.value").and_then(Value::as_str);
-        return Value::Array(crate::interpreter::widget_commit::REFERENCE_POINT_ANCHORS.iter()
-            .map(|a| json!({"kind": "option", "value": a, "label": a, "selected": bound == Some(*a)}))
+        return Value::Array(REFERENCE_POINT_ANCHORS.iter().zip(REFERENCE_POINT_ANCHOR_LABELS)
+            .map(|(a, label)| json!({"kind": "option", "value": a, "label": label, "selected": bound == Some(*a)}))
             .collect());
     }
     let Some(list) = node.get("options").and_then(Value::as_array) else { return Value::Null };
@@ -3017,6 +3019,11 @@ mod tests {
         let rows = rows.as_array().expect("an options channel");
         let values: Vec<&str> = rows.iter().map(|r| r["value"].as_str().unwrap()).collect();
         assert_eq!(values, crate::interpreter::widget_commit::REFERENCE_POINT_ANCHORS.to_vec());
+        // Row 328: each row is labelled by its anchor's HUMAN label (the
+        // Windows cell's Name), never by its value.
+        let labels: Vec<&str> = rows.iter().map(|r| r["label"].as_str().unwrap()).collect();
+        assert_eq!(labels, crate::interpreter::widget_commit::REFERENCE_POINT_ANCHOR_LABELS.to_vec());
+        assert!(labels.iter().zip(&values).all(|(l, v)| l != v), "no cell is labelled by its value");
         let selected: Vec<&str> = rows.iter().filter(|r| r["selected"] == true)
             .map(|r| r["value"].as_str().unwrap()).collect();
         assert_eq!(selected, ["center"]);

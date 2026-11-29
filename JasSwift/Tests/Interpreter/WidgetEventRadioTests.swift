@@ -191,3 +191,26 @@ private func choose(_ id: String?, _ event: String = "toggle", widget: [String: 
         #expect(!WidgetEvent.parseCommit(widget: w, text: t).accepted, "\(t)")
     }
 }
+
+/// Row 328: the nine anchors and the human label each cell is named by are
+/// `workspace/tests/reference_point_anchors.yaml`, row by row; Rust's and the
+/// reference's twins read the same file.
+@Test func theAnchorsAndTheirLabelsAreTheSpecFixture() throws {
+    let tests = ((#filePath as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
+    let path = ((tests as NSString).deletingLastPathComponent as NSString)
+        .appendingPathComponent("../workspace/tests/reference_point_anchors.yaml")
+    let text = try String(contentsOfFile: path, encoding: .utf8)
+    var values: [String] = []
+    var labels: [String] = []
+    for line in text.split(separator: "\n").map(String.init)
+    where line.trimmingCharacters(in: .whitespaces).hasPrefix("- {") {
+        guard let v = line.range(of: "value: "), let l = line.range(of: "label: \"") else {
+            Issue.record("unparsed fixture row: \(line)"); continue
+        }
+        values.append(String(line[v.upperBound...].prefix { $0 != "," }).trimmingCharacters(in: .whitespaces))
+        labels.append(String(line[l.upperBound...].prefix { $0 != "\"" }))
+    }
+    #expect(values.count == 9, "nine anchors")
+    #expect(WidgetEvent.referencePointAnchors == values)
+    #expect(WidgetEvent.referencePointAnchorLabels == labels)
+}

@@ -29147,11 +29147,13 @@
                     "options": [
                       {
                         "icon": "orientation_portrait",
-                        "value": "portrait"
+                        "value": "portrait",
+                        "label": "Portrait"
                       },
                       {
                         "icon": "orientation_landscape",
-                        "value": "landscape"
+                        "value": "landscape",
+                        "label": "Landscape"
                       }
                     ],
                     "bind": {
