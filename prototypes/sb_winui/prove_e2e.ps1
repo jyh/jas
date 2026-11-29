@@ -278,7 +278,7 @@ try {
         exit 4
     }
     if ($null -eq $pr.Row -or -not (Test-Path $probe)) {
-        Out-Line "E2E-CERT v1 item=$item verdict=NOT RUN -- no PROBE seq=$wantSeq row within $($pr.Waited)s (did the hand press$(if ($keyCount -gt 0) { ', and did the shell see its keys' })? receipt: $(if (Test-Path $receipt) { Get-Content $receipt -Raw } else { 'none' }))"
+        Out-Line "E2E-CERT v1 item=$item verdict=NOT RUN -- no PROBE seq=$wantSeq row within $([Math]::Round($handSw.Elapsed.TotalSeconds, 1))s (did the hand press$(if ($keyCount -gt 0) { ', and did the shell see its keys' })? receipt: $(if (Test-Path $receipt) { Get-Content $receipt -Raw } else { 'none' }))"
         exit 4
     }
     $r = Get-Content $probe -Raw | ConvertFrom-Json
