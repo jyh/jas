@@ -4197,10 +4197,11 @@ fn render_icon(el: &serde_json::Value, ctx: &serde_json::Value) -> Element {
     // summary), so it is hidden from a screen reader with its glyph. Without
     // this the div read as an unnamed `generic` and the svg as an unnamed
     // `image`, a stop with nothing to say (GUIEYES `search_icon_decorative`).
+    // Row 332: the rule reads the fixture's `decoration` column.
     rsx! {
         div {
             id: "{id}",
-            "aria-hidden": "true",
+            "aria-hidden": decoration_hidden("icon"),
             style: "display:inline-flex;align-items:center;justify-content:center;{style}",
             dangerous_inner_html: "{icon_svg}",
         }
@@ -7809,6 +7810,19 @@ fn render_color_hue_bar(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &
     }
 }
 
+/// Row 332: `aria-hidden` for a leaf of a decoration kind
+/// ([`DECORATION_KINDS`](crate::interpreter::foreach::DECORATION_KINDS), the
+/// fixture's `decoration` column), and `None` (no attribute) for any other
+/// kind. A decoration kind is drawn for the eye only: the control beside it
+/// carries the name, so a screen reader that stopped on it would hear nothing.
+/// Chrome already ignores the empty divs a separator and a spacer draw
+/// (measured 11-29: 4 of 4 Character separators `ignored`), so on those two
+/// the attribute changes no reading today; it keeps them hidden if either
+/// renderer ever draws content.
+fn decoration_hidden(kind: &str) -> Option<&'static str> {
+    crate::interpreter::foreach::DECORATION_KINDS.contains(&kind).then_some("true")
+}
+
 fn render_separator(el: &serde_json::Value, _ctx: &serde_json::Value) -> Element {
     let orientation = el.get("orientation").and_then(|o| o.as_str()).unwrap_or("horizontal");
     let style = if orientation == "vertical" {
@@ -7816,12 +7830,12 @@ fn render_separator(el: &serde_json::Value, _ctx: &serde_json::Value) -> Element
     } else {
         "height:1px;background-color:var(--jas-border,#555);width:100%;"
     };
-    rsx! { div { style: "{style}" } }
+    rsx! { div { "aria-hidden": decoration_hidden("separator"), style: "{style}" } }
 }
 
 fn render_spacer(el: &serde_json::Value, ctx: &serde_json::Value) -> Element {
     let style = spacer_style(el, ctx);
-    rsx! { div { style: "{style}" } }
+    rsx! { div { "aria-hidden": decoration_hidden("spacer"), style: "{style}" } }
 }
 
 /// The CSS for a `spacer` (row 189). A spacer that declares `style.width` is
@@ -12765,6 +12779,49 @@ mod tests {
         assert!(renderer_of("number_input") == "render_number_input" && renderer_of("placeholder") == "render_placeholder",
                 "control: the dispatch reads");
         assert_eq!(lacking, PENDING, "summary-named leaf kinds whose renderer does not ask leaf_ax_label");
+    }
+
+    /// Row 332: the web hides a leaf from a screen reader exactly when the
+    /// fixture marks its kind `decoration` (`foreach::DECORATION_KINDS`). Each
+    /// decoration kind's renderer, read from `render_el_settled`'s dispatch,
+    /// asks `decoration_hidden` with its OWN kind; no other leaf kind's renderer
+    /// asks it at all; and the helper answers `Some("true")` for exactly the
+    /// decoration kinds. A table and a renderer that disagree red by kind.
+    #[test]
+    fn the_web_hides_exactly_the_decoration_kinds() {
+        use crate::interpreter::foreach::{DECORATION_KINDS, LEAF_NAME_KINDS};
+        let src = include_str!("renderer.rs");
+        let dispatch = src.split("fn render_el_settled(").nth(1).expect("the dispatch")
+            .split("_ => render_placeholder").next().expect("its default arm");
+        let renderer_of = |kind: &str| -> String {
+            dispatch.lines().find_map(|l| {
+                let (lhs, rhs) = l.split_once("=>")?;
+                lhs.split('|').any(|k| k.trim() == format!("\"{kind}\""))
+                    .then(|| rhs.trim().split('(').next().unwrap_or("").to_string())
+            }).unwrap_or_else(|| "render_placeholder".to_string())
+        };
+        let body_of = |f: &str| -> &str {
+            let start = src.find(&format!("\nfn {f}(")).unwrap_or_else(|| panic!("no fn {f}"));
+            let rest = &src[start + 1..];
+            &rest[..rest.find("\n}\n").map_or(rest.len(), |i| i + 2)]
+        };
+        assert!(renderer_of("icon") == "render_icon" && renderer_of("separator") == "render_separator"
+                && renderer_of("spacer") == "render_spacer", "control: the dispatch reads");
+        let mut wrong: Vec<String> = Vec::new();
+        for (kind, _) in LEAF_NAME_KINDS {
+            let body = body_of(&renderer_of(kind));
+            let deco = DECORATION_KINDS.contains(kind);
+            if deco != body.contains(&format!("decoration_hidden(\"{kind}\")")) {
+                wrong.push(format!("{kind}: renderer"));
+            }
+            if !deco && body.contains("decoration_hidden(") {
+                wrong.push(format!("{kind}: asks for another kind"));
+            }
+            if deco != (super::decoration_hidden(kind) == Some("true")) {
+                wrong.push(format!("{kind}: helper"));
+            }
+        }
+        assert_eq!(wrong, Vec::<String>::new(), "leaf kinds the web hides other than as the fixture's `decoration` column says");
     }
 
     #[test]

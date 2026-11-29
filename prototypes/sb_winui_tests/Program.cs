@@ -1974,9 +1974,12 @@ static class Program
         // reaches no screen reader. UIA's Raw view hides an element but not its
         // children, so BuildIcon marks the host, its content, and the Image that
         // LoadIcon swaps in later (a ContentProperty callback).
-        Eq("331: the decoration kinds are exactly `icon`",
-            "icon=True|icon_button=False|text=False|separator=False",
-            $"icon={PanelWire.IsDecoration("icon")}|icon_button={PanelWire.IsDecoration("icon_button")}|text={PanelWire.IsDecoration("text")}|separator={PanelWire.IsDecoration("separator")}");
+        // Row 332: IsDecoration reads PanelWire.DecorationKinds, which arm 332
+        // below pins to the fixture's `decoration` column.
+        Eq("331/332: IsDecoration answers for the decoration kinds and no other",
+            "icon=True|separator=True|spacer=True|icon_button=False|text=False|button=False",
+            $"icon={PanelWire.IsDecoration("icon")}|separator={PanelWire.IsDecoration("separator")}|spacer={PanelWire.IsDecoration("spacer")}"
+            + $"|icon_button={PanelWire.IsDecoration("icon_button")}|text={PanelWire.IsDecoration("text")}|button={PanelWire.IsDecoration("button")}");
         var biStart = lnSrc.IndexOf("private ContentControl BuildIcon(", StringComparison.Ordinal);
         var biEnd = biStart < 0 ? -1 : lnSrc.IndexOf("return host;", biStart, StringComparison.Ordinal);
         var biBody = biStart < 0 || biEnd < 0 ? "" : lnSrc[biStart..biEnd];
@@ -1992,14 +1995,17 @@ static class Program
         // line under `kinds:` that does not parse is refused by name.
         var lkPath = cvDir is null ? "" : Path.Combine(cvDir.FullName, "workspace", "tests", "leaf_name_kinds.yaml");
         var lkLines = lkPath.Length > 0 && File.Exists(lkPath) ? File.ReadAllLines(lkPath) : Array.Empty<string>();
+        // Row 332: every row carries `decoration` (never a default by omission).
         var lkRow = new System.Text.RegularExpressions.Regex(
-            @"^\s*-\s*\{\s*kind:\s*(\w+),\s*takes_summary:\s*(true|false),\s*why:\s*""([^""]+)""\s*\}\s*$");
+            @"^\s*-\s*\{\s*kind:\s*(\w+),\s*takes_summary:\s*(true|false),\s*decoration:\s*(true|false),\s*why:\s*""([^""]+)""\s*\}\s*$");
         var lkFixture = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var lkDecoration = new HashSet<string>(StringComparer.Ordinal);
         var lkUnparsed = new List<string>();
         foreach (var line in lkLines.Where(l => l.TrimStart().StartsWith("- ", StringComparison.Ordinal)))
         {
             var m = lkRow.Match(line);
-            if (!m.Success || !lkFixture.TryAdd(m.Groups[1].Value, m.Groups[2].Value == "true")) { lkUnparsed.Add(line.Trim()); }
+            if (!m.Success || !lkFixture.TryAdd(m.Groups[1].Value, m.Groups[2].Value == "true")) { lkUnparsed.Add(line.Trim()); continue; }
+            if (m.Groups[3].Value == "true") { lkDecoration.Add(m.Groups[1].Value); }
         }
         Check("321: the leaf-name fixture was read, every row parsed", lkFixture.Count >= 25 && lkUnparsed.Count == 0,
             $"read {lkFixture.Count} row(s); unparsed: {string.Join(" | ", lkUnparsed)}");
@@ -2009,6 +2015,14 @@ static class Program
             + "|stale=" + string.Join(",", lkFixture.Keys.Where(k => !PanelWire.LeafNameKinds.ContainsKey(k)).OrderBy(k => k, StringComparer.Ordinal))
             + "|differs=" + string.Join(",", PanelWire.LeafNameKinds.Where(kv => lkFixture.TryGetValue(kv.Key, out var f) && f != kv.Value.TakesSummary)
                 .Select(kv => kv.Key).OrderBy(k => k, StringComparer.Ordinal)));
+        // Row 332: Windows' decoration set equals the fixture's `decoration`
+        // column (Rust foreach::DECORATION_KINDS and Swift decorationKinds are
+        // pinned to it the same way), and the column is not empty.
+        Eq("332: PanelWire.DecorationKinds equals the fixture's `decoration` column (missing, stale)",
+            "read=True|missing=|stale=",
+            $"read={lkDecoration.Count > 0}"
+            + "|missing=" + string.Join(",", lkDecoration.Where(k => !PanelWire.DecorationKinds.Contains(k)).OrderBy(k => k, StringComparer.Ordinal))
+            + "|stale=" + string.Join(",", PanelWire.DecorationKinds.Where(k => !lkDecoration.Contains(k)).OrderBy(k => k, StringComparer.Ordinal)));
         // Row 275 C2: the PROBE row's dialog= field, which prove_e2e reads for a
         // script's {"read": "dialog"}: the open dialog's id, `none` when none is
         // open (or none was ever read), and UNREADABLE for a plan that did not
