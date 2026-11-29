@@ -1033,8 +1033,17 @@ internal static class PanelWire
     /// Row 317a: the UI Automation Name a leaf takes from its plan summary, or
     /// null when its kind names itself, is decoration, or it has no summary.
     /// </summary>
-    internal static string? LeafName(string kind, string? summary) =>
+    internal static string? LeafName(string kind, string? summary, string? label = null) =>
         summary is { Length: > 0 } && LeafNameKinds.TryGetValue(kind, out var k) && k.TakesSummary ? summary : null;
+
+    /// <summary>
+    /// Row 317c (flask STATUS-flask 1110): the UI Automation Name of one option
+    /// of a `radio_group` or `icon_button_group` (or a reference point's cell):
+    /// its own label, or, when that label is empty, its group's summary. A
+    /// one-option radio (the colour picker's channel radios) IS its group's
+    /// control, so its empty label left the only pressable element unnamed.
+    /// </summary>
+    internal static string? OptionName(string? label, string? groupSummary) => label;
 
     /// <summary>
     /// jas §927 item 1: a plan entry's `selected`, the engine's resolution of

@@ -1902,7 +1902,7 @@ static class Program
                 PanelWire.LeafName("number_input", "Font size"), PanelWire.LeafName("select", "Font family"),
                 PanelWire.LeafName("color_swatch", "Fill color"), PanelWire.LeafName("placeholder", "Mask preview"),
                 PanelWire.LeafName("number_input", "teeth"),
-                PanelWire.LeafName("button", "Add Tooth"), PanelWire.LeafName("toggle", "Bold"),
+                PanelWire.LeafName("button", "Add Tooth"), PanelWire.LeafName("toggle", "Bold", "Bold"),
                 PanelWire.LeafName("separator", "Rule"), PanelWire.LeafName("number_input", null),
                 PanelWire.LeafName("number_input", ""),
             }.Select(Ln)));
@@ -1921,6 +1921,37 @@ static class Program
             "missing=" + string.Join(",", lnKinds.Where(k => !PanelWire.LeafNameKinds.ContainsKey(k)).OrderBy(k => k, StringComparer.Ordinal))
             + "|stale=" + string.Join(",", PanelWire.LeafNameKinds.Keys.Where(k => !lnKinds.Contains(k)).OrderBy(k => k, StringComparer.Ordinal)));
         Check("317a census: every leaf kind says why", PanelWire.LeafNameKinds.All(kv => kv.Value.Why.Length > 0), "a reason is empty");
+        // Row 317c (flask STATUS-flask 1110, the live witness of #1202): the
+        // kinds 317a called "names itself" drop a summary the spec now gives.
+        // A group (radio_group, icon_button_group, reference_point_widget) is a
+        // Group or Custom peer with the id, read EMPTY although its options are
+        // named; a checkbox with no label was named by its raw id, its summary
+        // dropped. A visible label still wins over a summary.
+        Eq("317c: a group kind names its group by its summary; a label-less checkbox or toggle takes its summary; a labelled one keeps its label",
+            "Reference point|Show Hue on the color bar|Orientation|Print Process Cyan|Bold|(null)|(null)",
+            string.Join("|", new[]
+            {
+                PanelWire.LeafName("reference_point_widget", "Reference point"),
+                PanelWire.LeafName("radio_group", "Show Hue on the color bar"),
+                PanelWire.LeafName("icon_button_group", "Orientation"),
+                PanelWire.LeafName("checkbox", "Print Process Cyan", null),
+                PanelWire.LeafName("toggle", "Bold", null),
+                PanelWire.LeafName("checkbox", "Print Process Cyan", "Process Cyan"),
+                PanelWire.LeafName("radio_group", null),
+            }.Select(Ln)));
+        Eq("317c: an option with an empty label takes its group's summary; a labelled option keeps its label",
+            "Show Hue on the color bar|Left|Left|(null)",
+            string.Join("|", new[]
+            {
+                PanelWire.OptionName("", "Show Hue on the color bar"), PanelWire.OptionName("Left", "Align"),
+                PanelWire.OptionName("Left", null), PanelWire.OptionName("", null),
+            }.Select(Ln)));
+        // No leaf is named by its id: a fallback to `leaf.Id` made a missing name
+        // look like a name, to a screen reader and to the census (Print's
+        // pr_out_ink0_print read "pr_out_ink0_print").
+        var idFallback = System.Text.RegularExpressions.Regex.Matches(lnSrc,
+            @"Literal\(""(label|summary)""\)\s*\?\?\s*(leaf\.Literal\(""(label|summary)""\)\s*\?\?\s*)?leaf\.Id\b");
+        Eq("317c: no naming in PaneView.cs falls back to the leaf's id", "0", idFallback.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
         // Row 275 C2: the PROBE row's dialog= field, which prove_e2e reads for a
         // script's {"read": "dialog"}: the open dialog's id, `none` when none is
         // open (or none was ever read), and UNREADABLE for a plan that did not
