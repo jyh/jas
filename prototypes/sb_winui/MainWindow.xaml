@@ -123,6 +123,28 @@
             Visibility="Collapsed" />
 
         <!--
+          THE CANVAS'S FOCUS (finding 13, flask STATUS 497): the SwapChainPanel
+          cannot take keyboard focus, so a press on it left a panel's edit box
+          focused, its typed value shown and never committed. A press moves focus
+          here, a one-pixel, invisible, unhittable control in the canvas's cell.
+          Keys still bubble to the root content, where they are read. Raw, so a
+          UI Automation reader does not meet a nameless control.
+        -->
+        <ContentControl
+            x:Name="CanvasFocus"
+            Grid.Row="1"
+            Grid.Column="1"
+            Width="1"
+            Height="1"
+            HorizontalAlignment="Left"
+            VerticalAlignment="Top"
+            Opacity="0"
+            IsHitTestVisible="False"
+            IsTabStop="True"
+            UseSystemFocusVisuals="False"
+            AutomationProperties.AccessibilityView="Raw" />
+
+        <!--
           NO DOCUMENT (jas 274): after the engine closes its one document
           (jas_document_close, on a reply naming remove_tab 0), the surface is
           hidden behind this plain cover until a load opens a document again.
@@ -187,6 +209,78 @@
         </Border>
 
         <!--
+          EDGE DOCKS (R1-4b S3, flask STATUS 829): the Left and Bottom anchored
+          docks, drawn in the rectangles the engine cuts from this cell
+          (jas_layout_edge_rects; WORKSPACE.md "Where each edge dock is drawn").
+          The canvas surface and its overlays are cut by the same rects (S4), so
+          nothing here overlaps it. NO BACKGROUND: the layer's empty area passes
+          every press through, and each frame has its own. Declared AFTER the
+          canvas overlays and BEFORE FloatLayer, so a floating dock draws above
+          an edge dock (rule 7).
+        -->
+        <Canvas
+            x:Name="EdgeDockLayer"
+            Grid.Row="1"
+            Grid.Column="1" />
+
+        <!--
+          FLOATING DOCKS (floating panels, FP-4a): an in-window layer over the
+          canvas's cell, one framed dock per floating dock the engine holds, at
+          its (x, y), stacked by the engine's `z`. NO BACKGROUND on purpose: the
+          layer's empty area passes every press to the canvas; each frame has
+          its own background and takes its own. Declared AFTER the dock column
+          and before DialogLayer (no ZIndex is set between siblings here), so a
+          floating panel draws over the dock and a dialog stays on top of both.
+          Until flask STATUS 660 it was declared before PaneHost: a panel dragged
+          by its title onto the dock went UNDER it, still floating, and its
+          title could no longer be double-clicked to redock it.
+        -->
+        <Canvas
+            x:Name="FloatLayer"
+            Grid.Row="1"
+            Grid.Column="1" />
+
+        <!--
+          THE ACCEPT BAR ((A) W1c), as the Mac's ProposalBarView: top centre over
+          the panes, shown while the engine holds an agent's pending proposal
+          (jas_mcp_pending), "Proposed: <name>" with Accept and Reject. The two
+          buttons are the ARTIST'S decision (no client line can accept); each
+          goes to the render queue as jas_mcp_accept / jas_mcp_reject. Declared
+          after FloatLayer and before DialogLayer: over a floating dock, under a
+          dialog. Collapsed until a proposal is pending.
+        -->
+        <Border
+            x:Name="ProposalBar"
+            Grid.Row="1"
+            Grid.ColumnSpan="3"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Top"
+            Margin="0,8,0,0"
+            Padding="14,8,14,8"
+            CornerRadius="8"
+            Background="#EB262626"
+            Visibility="Collapsed">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+                <TextBlock
+                    x:Name="ProposalText"
+                    VerticalAlignment="Center"
+                    FontSize="12"
+                    FontWeight="Medium"
+                    Foreground="White" />
+                <Button x:Name="ProposalAccept" Content="Accept" Click="OnProposalAccept">
+                    <Button.KeyboardAccelerators>
+                        <KeyboardAccelerator Key="Enter" Modifiers="Control" />
+                    </Button.KeyboardAccelerators>
+                </Button>
+                <Button x:Name="ProposalReject" Content="Reject" Click="OnProposalReject">
+                    <Button.KeyboardAccelerators>
+                        <KeyboardAccelerator Key="Escape" Modifiers="Control" />
+                    </Button.KeyboardAccelerators>
+                </Button>
+            </StackPanel>
+        </Border>
+
+        <!--
           Status is XAML, not painted content, so a blank canvas over a healthy
           status line is a legible failure rather than an ambiguous one.
         -->
@@ -208,13 +302,18 @@
           (jas_dialog_plan) with the panel materializer, and its smoke takes
           every press meant for what lies under it. Last in the grid, so it is
           drawn over everything. Collapsed until the engine names a dialog.
+          #783: the smoke is its own element under the frame, so a press on it
+          is a press OUTSIDE the dialog. Dimmed for a modal dialog; clear but
+          still hit-testable for a flyout, whose outside press dismisses it.
         -->
         <Grid
             x:Name="DialogLayer"
             Grid.RowSpan="3"
             Grid.ColumnSpan="3"
-            Background="#80000000"
             Visibility="Collapsed">
+            <Border
+                x:Name="DialogSmoke"
+                Background="#80000000" />
             <Border
                 x:Name="DialogFrame"
                 HorizontalAlignment="Center"
@@ -229,7 +328,7 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
-                    <Grid Grid.Row="0" Background="#FFE4E4E4">
+                    <Grid x:Name="DialogTitleBar" Grid.Row="0" Background="#FFE4E4E4">
                         <TextBlock
                             x:Name="DialogTitle"
                             Margin="8,6,32,6"

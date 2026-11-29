@@ -29,14 +29,12 @@ import Foundation
 /// the panel body renders from it, so it is where `artboards_panel_select` puts the
 /// selection.
 ///
-/// KNOWN, NOT FIXED HERE: four Swift sites read or write the UN-suffixed
-/// `"artboards"` bucket instead — `ContentView.buildDialogOuterScope`,
-/// `ArtboardsPanel.dispatch`, `YamlDialogView`, and the Artboard TOOL's writes in
-/// `YamlToolEffects`. Those are a different bucket entirely (`StateStore` does no
-/// normalisation on read), so a panel row-click and a canvas artboard click record
-/// their selection in two places that cannot see each other. Rust has one bucket
-/// (`AppState.artboards_panel_selection`). Naming the canonical scope here rather
-/// than joining the split; the four sites are banked as their own item.
+/// Sites that spell it `"artboards"` (the dialog scope, `ArtboardsPanel.dispatch`,
+/// the Artboard tool, the align-to-artboard verb) address this SAME scope:
+/// ``StateStore/panelContentId(_:)`` appends the suffix at the store's boundary
+/// on every read and write, so there is one bucket, as Rust has one
+/// (`AppState.artboards_panel_selection`). (Until that normalisation this note
+/// said the two spellings were two buckets; STATUS-jas row 289 found it stale.)
 let artboardsPanelScope = "artboards_panel_content"
 
 public enum ViewActions {
@@ -82,4 +80,18 @@ public func artboardsPanelSelectionIds(_ model: Model) -> [String] {
     (model.stateStore
         .getPanelState(artboardsPanelScope)["artboards_panel_selection"]
         as? [Any])?.compactMap { $0 as? String } ?? []
+}
+
+/// The Artboards panel's facts a canvas tool reads (its selection and
+/// shift-click anchor), handed to the active tool before every pointer event
+/// and every claimed key (`setDocumentFacts`): the tool runs on its own store,
+/// which holds neither (ARTBOARD_TOOL.md §Mousedown disambiguation order).
+/// Rust's `AppState::artboard_tool_facts` and `JasEngine::artboard_facts`
+/// hand the same keys.
+func artboardToolFacts(_ model: Model) -> [String: Any] {
+    let anchor = model.stateStore.getPanelState(artboardsPanelScope)["panel_selection_anchor"] as? String
+    return [
+        "artboards_panel_selection_ids": artboardsPanelSelectionIds(model),
+        "artboards_panel_anchor": anchor.map { $0 as Any } ?? NSNull(),
+    ]
 }

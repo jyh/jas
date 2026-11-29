@@ -1,0 +1,116 @@
+[
+  {
+    "name": "select_all_selects_each_unlocked_top_level_object_once",
+    "setup_svg": "locked_inheritance.svg",
+    "note": "actions.yaml select_all: `doc.op: {op: select_all}` selects every visible, unlocked direct child of a layer, a group as one object: here the cyan rect and the Mixed Group, never the locked layer's contents, the locked rect or the Locked Group. Not an undo step. Expected bytes from the engine's native table before the YAML route existed; the Mac reproduces them independently.",
+    "actions": [
+      {
+        "action": "select_all"
+      }
+    ],
+    "expected_json": "select_all_selects_each_unlocked_top_level_object_once_expected.json",
+    "expected_can_undo": false
+  },
+  {
+    "name": "unlock_all_clears_every_lock",
+    "setup_svg": "locked_layer_and_element.svg",
+    "note": "actions.yaml unlock_all: `doc.op: {op: unlock_all}` clears the flag on every element at every depth, a layer's own included, and keeps the selection (UNLOCKSEL). Expected bytes from the engine's native table before the YAML route existed; the Mac reproduces them independently.",
+    "actions": [
+      {
+        "action": "unlock_all"
+      }
+    ],
+    "expected_json": "unlock_all_clears_every_lock_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "name": "hide_selection_hides_and_clears_the_selection",
+    "setup_svg": "two_rects.svg",
+    "note": "actions.yaml hide_selection: `doc.op: {op: hide_selection}` sets each selected element invisible and clears the selection.",
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "action": "hide_selection"
+      }
+    ],
+    "expected_json": "hide_selection_hides_and_clears_the_selection_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "name": "show_all_reveals_and_selects_what_it_showed",
+    "setup_svg": "two_rects.svg",
+    "note": "actions.yaml show_all: `doc.op: {op: show_all}` makes every invisible element visible and selects exactly those (here both rects, hidden by the step before).",
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "action": "hide_selection"
+      },
+      {
+        "action": "show_all"
+      }
+    ],
+    "expected_json": "show_all_reveals_and_selects_what_it_showed_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "name": "lock_locks_the_selection_and_clears_it",
+    "setup_svg": "two_rects.svg",
+    "note": "actions.yaml lock: `doc.op: {op: lock_selection}` locks each selected element and clears the selection. Expected bytes from the engine's native table before the YAML route existed; the Mac reproduces them independently.",
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "action": "lock"
+      }
+    ],
+    "expected_json": "lock_locks_the_selection_and_clears_it_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "name": "group_wraps_the_selection_in_one_group",
+    "setup_svg": "two_rects.svg",
+    "note": "actions.yaml group: `doc.op: {op: group_selection}` wraps the selected siblings in one new group, selected. Expected bytes from the engine's native table before the YAML route existed; the Mac reproduces them independently.",
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "action": "group"
+      }
+    ],
+    "expected_json": "group_wraps_the_selection_in_one_group_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "name": "ungroup_replaces_the_group_with_its_members",
+    "setup_svg": "group_nested.svg",
+    "note": "actions.yaml ungroup: `doc.op: {op: ungroup_selection}` replaces each selected group with its members, selected. Expected bytes from the engine's native table before the YAML route existed; the Mac reproduces them independently.",
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "action": "ungroup"
+      }
+    ],
+    "expected_json": "ungroup_replaces_the_group_with_its_members_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "name": "ungroup_all_flattens_every_unlocked_group",
+    "setup_svg": "locked_inheritance.svg",
+    "note": "actions.yaml ungroup_all: `doc.op: {op: ungroup_all}` flattens every group that is not locked, by its own flag or by an ancestor's: the Mixed Group dissolves, the Locked Group and the locked layer's Inner Group stay. Expected bytes from the engine's native table before the YAML route existed; the Mac reproduces them independently.",
+    "actions": [
+      {
+        "action": "ungroup_all"
+      }
+    ],
+    "expected_json": "ungroup_all_flattens_every_unlocked_group_expected.json",
+    "expected_can_undo": true
+  }
+]

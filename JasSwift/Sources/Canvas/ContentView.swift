@@ -197,6 +197,13 @@ public class WorkspaceState: ObservableObject {
     /// canvas below. Per-canvas would fork the libraries per tab, which
     /// jas_dioxus does not do.
     public let swatchLibraries = AppSwatchLibraries()
+    /// One editable gradient-library tier for the whole app, adopted as the
+    /// swatch tier is.
+    public let gradientLibraries = AppGradientLibraries()
+    /// One editable brush-library tier for the whole app (STATUS-jas row 59),
+    /// adopted into every canvas's store below, as jas_dioxus holds
+    /// `AppState.brush_libraries` across tabs.
+    public let brushLibraries = AppBrushLibraries()
     @Published public var workspaceLayout: WorkspaceLayout
     @Published public var appConfig: AppConfig
     @Published public var theme: Theme
@@ -262,6 +269,12 @@ public class WorkspaceState: ObservableObject {
         for entry in canvases where entry.model.swatchLibraries !== swatchLibraries {
             entry.model.swatchLibraries = swatchLibraries
         }
+        for entry in canvases where entry.model.gradientLibraries !== gradientLibraries {
+            entry.model.gradientLibraries = gradientLibraries
+        }
+        for entry in canvases where entry.model.stateStore.sharedBrushLibraries !== brushLibraries {
+            entry.model.stateStore.sharedBrushLibraries = brushLibraries
+        }
         for entry in canvases where entry.model.appDefaults !== appDefaults {
             entry.model.appDefaults = appDefaults
         }
@@ -273,6 +286,25 @@ public class WorkspaceState: ObservableObject {
         }
         return canvases.first?.model
     }
+
+    /// The model the dock's panels act on when NO document is open (STATUS-jas
+    /// row 286): adopted into the same app tiers every canvas shares (default
+    /// paint, swatch, gradient and brush libraries), so an app-level panel
+    /// effect (Color's None, Swap, the brush-library menu) lands where the next
+    /// document reads it. Before this the dock got `activeModel`, nil with no
+    /// canvas, and every panel button was inert; on Windows they act (flask
+    /// STATUS-flask 1030). Its document is never shown.
+    public private(set) lazy var appModel: Model = {
+        let m = Model(document: Document.newEmptyDocument())
+        m.swatchLibraries = swatchLibraries
+        m.gradientLibraries = gradientLibraries
+        m.stateStore.sharedBrushLibraries = brushLibraries
+        m.appDefaults = appDefaults
+        return m
+    }()
+
+    /// What the dock acts on: the active document's model, else ``appModel``.
+    public var dockModel: Model { activeModel ?? appModel }
 
     /// Add a canvas for `model` and make it active. Mirrors
     /// `ContentView.addCanvas` (which delegates the actual mutation to this
@@ -323,6 +355,7 @@ public struct ContentView: View {
             let rs = RenderingState.from(workspace.workspaceLayout.panes(), dockCollapsed: dockCollapsed, activeBorderSnap: paneState.borderDrag?.snapIdx)
             let snapLines = RenderingState.snapLines(from: paneState.snapPreview,
                                                       paneLayout: workspace.workspaceLayout.panes())
+            let edgeRects = workspace.workspaceLayout.edgeDockRects()
 
             ZStack {
                 // Background
@@ -335,6 +368,19 @@ public struct ContentView: View {
                             .frame(width: geo.width, height: geo.height)
                             .position(x: geo.x + geo.width / 2, y: geo.y + geo.height / 2)
                             .zIndex(Double(geo.zIndex))
+                    }
+                }
+
+                // Edge docks (WORKSPACE.md "Anchored Docks by Edge"): the
+                // Left column and Bottom row, cut from the canvas pane by
+                // `edgeDockRects`. Rule 7: above the canvas (every pane is a
+                // small z) and below every floating dock (900 + z).
+                if let er = edgeRects {
+                    if let r = er.left, let d = workspace.workspaceLayout.anchoredDock(.left) {
+                        edgeDockView(d, edge: .left, rect: r)
+                    }
+                    if let r = er.bottom, let d = workspace.workspaceLayout.anchoredDock(.bottom) {
+                        edgeDockView(d, edge: .bottom, rect: r)
                     }
                 }
 
@@ -376,7 +422,7 @@ public struct ContentView: View {
                         workspaceLayout: $workspace.workspaceLayout,
                         floatingDock: fd,
                         theme: workspace.theme,
-                        model: workspace.activeModel
+                        model: workspace.dockModel
                     )
                 }
             }
@@ -409,6 +455,12 @@ public struct ContentView: View {
                 workspace.workspaceLayout.ensurePaneLayout(
                     viewportW: geometry.size.width,
                     viewportH: geometry.size.height)
+                // Row 315: a layout saved at another window size is laid out in
+                // this one. `.onChange(of: geometry.size)` below does not fire
+                // for the size the window opens at.
+                workspace.workspaceLayout.refitPaneLayout(
+                    viewportW: geometry.size.width,
+                    viewportH: geometry.size.height)
                 if workspace.selectedTab == nil {
                     workspace.selectedTab = workspace.canvases.first?.id
                 }
@@ -417,6 +469,29 @@ public struct ContentView: View {
                 workspace.workspaceLayout.panesMut { pl in
                     pl.onViewportResize(newW: newSize.width, newH: newSize.height)
                 }
+            }
+            // Publish what this view shows for the test FIFO's `state` and
+            // `dialog` reads (FifoLive): the live tool and the open dialog
+            // are @State here, out of the FIFO's reach.
+            .onAppear {
+                FifoLive.tool = yamlToolString(currentTool)
+                FifoLive.dialog = yamlDialogState?.id
+                // The FIFO's dialog verbs (FifoDialogDrive) drive the same
+                // opener the menu uses and the same OK route the dialog's
+                // button uses, so a harness reaches the real dialog path.
+                FifoLive.openDialog = { id in openYamlDialogFromMenu(id) }
+                FifoLive.dialogAction = { name, params in
+                    guard let m = workspace.activeModel else { return }
+                    if DialogWidgetActions.run(name, params: params, model: m) {
+                        yamlDialogState = nil
+                    }
+                }
+            }
+            .onChange(of: currentTool) { newTool in
+                FifoLive.tool = yamlToolString(newTool)
+            }
+            .onChange(of: yamlDialogState?.id) { newId in
+                FifoLive.dialog = newId
             }
             .overlay {
                 YamlDialogOverlay(
@@ -481,7 +556,7 @@ public struct ContentView: View {
                           paneDrag: $paneState.paneDrag, edgeResize: $paneState.edgeResize, edgeSnappedCoord: $paneState.edgeSnappedCoord, snapPreview: $paneState.snapPreview)
         case .canvas:
             PaneFrameView(geo: geo, workspace: workspace, showTitleBar: !(geo.config.doubleClickAction == .maximize && rs.canvasMaximized),
-                          content: { canvasContent },
+                          content: { canvasContent.padding(canvasEdgeDockInsets(geo)) },
                           paneDrag: $paneState.paneDrag, edgeResize: $paneState.edgeResize, edgeSnappedCoord: $paneState.edgeSnappedCoord, snapPreview: $paneState.snapPreview)
         case .dock:
             PaneFrameView(geo: geo, workspace: workspace, showTitleBar: true,
@@ -534,13 +609,8 @@ public struct ContentView: View {
             // same targets the menu's View commands dispatch.
             dispatchToolOptionsAction(actionName)
         case .dialog(let dialogId):
-            // Open the tool's options dialog via the same path the prior
-            // native toolbar used: plain state defaults, no params.
-            yamlDialogState = openYamlDialog(
-                dialogId: dialogId,
-                rawParams: [:],
-                liveState: ws.stateDefaults()
-            )
+            yamlDialogState = DialogWidgetActions.openToolOptions(
+                dialogId, model: workspace.activeModel)
         case .none:
             // Active tool declares no options field — no-op, matching the
             // prior native early-return.
@@ -564,13 +634,21 @@ public struct ContentView: View {
             if !workspace.canvases.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 0) {
-                        ForEach(workspace.canvases) { entry in
+                        // Row 302: each tab and its close button carry the ids
+                        // the engine's plan gives them (`canvas_tab_<i>`,
+                        // `canvas_tab_close_<i>`), from the spec's templates.
+                        let tabIds = canvasTabIds(docs: workspace.canvases.map {
+                            (name: $0.model.filename, isModified: $0.model.isModified)
+                        })
+                        ForEach(Array(workspace.canvases.enumerated()), id: \.element.id) { i, entry in
                             CanvasTabLabel(
                                 model: entry.model,
                                 isSelected: workspace.selectedTab == entry.id,
                                 theme: workspace.theme,
                                 onSelect: { workspace.selectedTab = entry.id },
-                                onClose: { closeCanvas(entry.id) }
+                                onClose: { closeCanvas(entry.id) },
+                                tabId: i < tabIds.count ? tabIds[i].tab : "",
+                                closeId: i < tabIds.count ? tabIds[i].close : ""
                             )
                         }
                     }
@@ -607,6 +685,39 @@ public struct ContentView: View {
         }
     }
 
+    /// Rule 4: the canvas is drawn in what the edge docks leave of the canvas
+    /// pane. The insets are read off `edgeDockRects`, never re-derived, so
+    /// the view and the law cannot disagree. A maximized canvas keeps the
+    /// whole viewport (rule 8), so its insets are zero.
+    private func canvasEdgeDockInsets(_ geo: PaneGeometry) -> EdgeInsets {
+        guard let er = workspace.workspaceLayout.edgeDockRects(),
+              !(workspace.workspaceLayout.panes()?.canvasMaximized ?? false) else {
+            return EdgeInsets()
+        }
+        let leading = max(0, er.canvas.x - geo.x)
+        let bottom = max(0, (geo.y + geo.height) - (er.canvas.y + er.canvas.h))
+        return EdgeInsets(top: 0, leading: leading, bottom: bottom, trailing: 0)
+    }
+
+    private func edgeDockView(_ dock: Dock, edge: DockEdge, rect: EdgeRect) -> some View {
+        DockPanelView(
+            workspaceLayout: $workspace.workspaceLayout,
+            dockId: dock.id,
+            edge: edge,
+            theme: workspace.theme,
+            model: workspace.dockModel,
+            yamlDialogState: $yamlDialogState
+        )
+        .frame(width: rect.w, height: rect.h)
+        .border(SwiftUI.Color(nsColor: workspace.theme.border), width: 1)
+        // One AX container per edge dock, so a harness finds the dock's tabs
+        // as its descendants (the --dock check's drawing half).
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(edgeDockAccessibilityId(edge))
+        .position(x: rect.x + rect.w / 2, y: rect.y + rect.h / 2)
+        .zIndex(800)
+    }
+
     @ViewBuilder
     private var dockContent: some View {
         if let rightDock = workspace.workspaceLayout.anchoredDock(.right),
@@ -616,7 +727,7 @@ public struct ContentView: View {
                 dockId: rightDock.id,
                 edge: .right,
                 theme: workspace.theme,
-                model: workspace.activeModel,
+                model: workspace.dockModel,
                 yamlDialogState: $yamlDialogState
             )
         } else {
@@ -723,15 +834,26 @@ public struct ContentView: View {
                 if model.isModified { return }
             }
         }
+        let next = tabAfterClose(ids: workspace.canvases.map(\.id), closing: id,
+                                 selected: workspace.selectedTab)
         workspace.canvases.removeAll { $0.id == id }
-        if workspace.selectedTab == id {
-            workspace.selectedTab = workspace.canvases.first?.id
-        }
+        workspace.selectedTab = next
     }
 
     public static func saveModel(_ model: Model) {
         JasCommands.saveModel(model)
     }
+}
+
+/// The tab shown after `closing` is removed from `ids`, per `remove_tab`
+/// (actions.yaml): a tab that is not shown closes and the shown one stays;
+/// the shown tab closes and the tab to its LEFT is shown, else the new first
+/// tab, else none. Rust's `AppState::close_tab`, the same rule.
+func tabAfterClose(ids: [UUID], closing: UUID, selected: UUID?) -> UUID? {
+    if selected != closing { return selected }
+    guard let i = ids.firstIndex(of: closing) else { return selected }
+    if i > 0 { return ids[i - 1] }
+    return ids.count > 1 ? ids[1] : nil
 }
 
 // MARK: - Tab label with close button
@@ -742,10 +864,15 @@ struct CanvasTabLabel: View {
     var theme: Theme
     var onSelect: () -> Void
     var onClose: () -> Void
+    /// Row 302: the plan's ids for this tab and its close button; "" is a
+    /// withheld id and sets no identifier.
+    var tabId: String = ""
+    var closeId: String = ""
 
     var body: some View {
         HStack(spacing: 4) {
-            SwiftUI.Text(model.isModified ? "\(model.filename) *" : model.filename)
+            // Row 115: the label is the spec's (layout.yaml `canvas_tab_bar`).
+            SwiftUI.Text(canvasTabLabel(name: model.filename, isModified: model.isModified))
                 .font(.system(size: 11))
                 .lineLimit(1)
             Button(action: onClose) {
@@ -755,6 +882,7 @@ struct CanvasTabLabel: View {
             }
             .buttonStyle(.plain)
             .frame(width: 14, height: 14)
+            .modifier(AxIdentifierIfAny(id: closeId))
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
@@ -763,6 +891,20 @@ struct CanvasTabLabel: View {
             : SwiftUI.Color(nsColor: theme.tabInactive))
         .foregroundColor(SwiftUI.Color(nsColor: theme.text))
         .onTapGesture { onSelect() }
+        .modifier(RepeatIterationAx(id: tabId.isEmpty ? nil : tabId))
+    }
+}
+
+/// An accessibility identifier only when there is one: a withheld id ("")
+/// sets none, as the web's native strip sets no `id` attribute (row 302).
+struct AxIdentifierIfAny: ViewModifier {
+    let id: String
+    func body(content: Content) -> some View {
+        if id.isEmpty {
+            content
+        } else {
+            content.accessibilityIdentifier(id)
+        }
     }
 }
 

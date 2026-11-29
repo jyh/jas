@@ -44,8 +44,10 @@ def first_mask(document) -> Mask | None:
     """
     if not document.selection:
         return None
-    # Selection is a frozenset; pick a deterministic "first" by path.
-    first = min(document.selection, key=lambda es: es.path)
+    # The selection is ordered (D6), so "first" is its first entry, as Rust's
+    # `doc.selection.first()`. Until 2026-11-09 it was a frozenset and this
+    # took the least path.
+    first = Selection.of(document.selection)[0]
     try:
         return document.get_element(first.path).mask
     except Exception:
@@ -111,15 +113,13 @@ def selection_to_ids(doc: Document) -> list[str]:
     journaled op). Id-less selected elements are silently dropped (a recorded
     source must carry an id — a documented prerequisite, not a bug).
 
-    The selection is a path-keyed ``frozenset`` here, so paths are sorted to
-    give a deterministic document order (matching the Rust selection-order
-    iteration, which for any real recorded source is single-element). One
-    definition reused by the production ``op_apply`` path and the harness so
-    both populate ``targets`` identically. Mirrors the Rust
-    ``controller::selection_to_ids``.
+    In the selection's own order (D6), as Rust's ``selection_to_ids`` walks
+    its Vec; until 2026-11-09 the selection was a frozenset and this sorted
+    by path. One definition reused by the production ``op_apply`` path and
+    the harness so both populate ``targets`` identically.
     """
     out: list[str] = []
-    for es in sorted(doc.selection, key=lambda e: e.path):
+    for es in Selection.of(doc.selection):
         try:
             elem = doc.get_element(es.path)
         except Exception:
@@ -152,7 +152,8 @@ def selection_with_path_added(sel: Selection,
     if any(len(es.path) < n and path[:len(es.path)] == es.path for es in sel):
         return None
     kept = [es for es in sel if not (len(es.path) > n and es.path[:n] == path)]
-    return frozenset(kept + [ElementSelection.all(path)])
+    # D6: the survivors keep their order and the new entry APPENDS.
+    return Selection(kept + [ElementSelection.all(path)])
 
 
 _CHARACTER_ATTRIBUTES = ("font_family", "font_size", "font_weight", "font_style")
@@ -182,6 +183,380 @@ def _tspan_omit_identity(ts, parent, attribute: str):
     if getattr(ts, attribute) == getattr(parent, attribute):
         return replace(ts, **{attribute: None})
     return ts
+
+
+def element_ids(doc: Document) -> set[str]:
+    """Every element id in ``doc``: the layers' trees and the symbol masters,
+    a compound shape's operands and a transformed element's child included,
+    never a reference's or a recorded/generated element's contents. Mirrors
+    Rust ``Document::element_ids`` and Swift ``Document.elementIds``."""
+    out: set[str] = set()
+
+    def walk(elem) -> None:
+        if getattr(elem, "id", None) is not None:
+            out.add(elem.id)
+        for c in getattr(elem, "children", None) or ():
+            walk(c)
+        for c in getattr(elem, "operands", None) or ():
+            walk(c)
+        child = getattr(elem, "child", None)
+        if child is not None:
+            walk(child)
+
+    for layer in doc.layers:
+        walk(layer)
+    for master in doc.symbols:
+        walk(master)
+    return out
+
+
+def _mint_ids(doc: Document, count: int, mint: Callable[[], str]) -> list[str] | None:
+    """``count`` ids, each retried up to 100 times against every id already in
+    ``doc`` (:func:`element_ids`), or None when the mint keeps colliding.
+    Mirrors Rust ``mint_unique_ids``."""
+    existing = element_ids(doc)
+    ids = []
+    for _ in range(count):
+        for _ in range(100):
+            candidate = mint()
+            if candidate not in existing:
+                existing.add(candidate)
+                ids.append(candidate)
+                break
+        else:
+            return None
+    return ids
+
+
+def new_symbol_ops(doc: Document, mint: Callable[[], str] | None = None) -> list[dict] | None:
+    """The one value-in-op op Make Symbol applies (SYMBOLS.md §7), or None (a
+    no-op) unless exactly ONE element is wholly selected, or the mint fails:
+    ``make_symbol`` of its path with a minted master id and reference id (an
+    element that has an id keeps it as the master's: :func:`new_symbol_master`
+    reads which). Rust ``symbols_host::new_symbol_ops``."""
+    from document.artboard import generate_element_id
+    sel = list(doc.selection)
+    if len(sel) != 1 or not isinstance(sel[0].kind, _SelectionAll):
+        return None
+    ids = _mint_ids(doc, 2, mint or generate_element_id)
+    if ids is None:
+        return None
+    return [{"op": "make_symbol", "path": list(sel[0].path), "master_id": ids[0], "ref_id": ids[1]}]
+
+
+def new_symbol_master(doc: Document, path) -> str | None:
+    """The master a Make Symbol at ``path`` made, read from the document
+    AFTER the op: the target of the reference now at ``path``, else None.
+    Rust ``symbols_host::new_symbol_master``."""
+    from geometry.element import ReferenceElem
+    try:
+        elem = doc.get_element(tuple(path))
+    except (ValueError, IndexError, KeyError):
+        return None
+    return elem.target if isinstance(elem, ReferenceElem) else None
+
+
+def place_instance_ops(doc: Document, master_id: str | None,
+                       mint: Callable[[], str] | None = None) -> list[dict] | None:
+    """The one value-in-op op the Symbols panel's Place Instance applies, or
+    None (a no-op) when no master is named or the mint fails: ``place_instance``
+    of ``master_id`` with a freshly minted reference id (SYMBOLS.md §7). Rust
+    ``symbols_host`` (``place_instance``) mints and applies the same op."""
+    from document.artboard import generate_element_id
+    if not master_id:
+        return None
+    ids = _mint_ids(doc, 1, mint or generate_element_id)
+    if ids is None:
+        return None
+    return [{"op": "place_instance", "master_id": master_id, "ref_id": ids[0]}]
+
+
+def seed_gradient(solid: "Color | None") -> Gradient:
+    """The seed table's gradient (GRADIENT.md §Promotion to gradient): from a
+    solid colour ``C``, ``[C@0, #ffffff@100]``; from none,
+    ``[#000000@0, #ffffff@100]``; linear, 0°, 100 %, classic, no dither,
+    within. Rust ``Gradient::seed``, Swift ``seedGradient``."""
+    from geometry.element import GradientStop
+    first = "#" + solid.to_hex() if solid is not None else "#000000"
+    return Gradient(stops=(GradientStop(first, 0), GradientStop("#ffffff", 100)))
+
+
+def promote_leaf_to_gradient(e: Element, fill_on_top: bool) -> Element:
+    """``e`` with its active attribute (fill when ``fill_on_top``, else
+    stroke) promoted from its own solid colour's seed, or ``e`` itself when
+    that attribute already holds a gradient or ``e`` cannot carry one."""
+    if fill_on_top:
+        if getattr(e, "fill_gradient", True) is not None:
+            return e
+        return _with_fill_gradient(e, seed_gradient(e.fill.color if e.fill else None))
+    if getattr(e, "stroke_gradient", True) is not None:
+        return e
+    return _with_stroke_gradient(e, seed_gradient(e.stroke.color if e.stroke else None))
+
+
+def promote_to_gradient_ops(doc: Document, fill_on_top: bool) -> list[dict]:
+    """The one op the fill/stroke widget's Gradient button applies
+    (GRADIENT.md §Fill-type coupling: "ensure the active attribute is a
+    gradient object"): ``promote_to_gradient`` of the active attribute, or
+    nothing when no selected member would change (nothing selected, every member
+    already a gradient, or no member able to carry one), so a click that changes nothing builds no op. The
+    op is selection-relative: each member's seed is a function of the
+    document it applies to. Rust ``gradient_host::promote_to_gradient_ops``,
+    Swift ``promoteToGradientOps``."""
+    for es in doc.selection:
+        try:
+            elem = doc.get_element(es.path)
+        except (ValueError, IndexError, KeyError):
+            continue
+        if map_paintable(elem, lambda e: promote_leaf_to_gradient(e, fill_on_top)) != elem:
+            return [{"op": "promote_to_gradient", "fill_on_top": bool(fill_on_top)}]
+    return []
+
+
+def demote_leaf_to_solid(e: Element, fill_on_top: bool) -> Element:
+    """``e`` with its active attribute's gradient (fill when ``fill_on_top``,
+    else stroke) demoted to a solid of the gradient's FIRST stop
+    (GRADIENT.md §Demotion to solid), or ``e`` itself when that attribute
+    holds no gradient. The solid's other properties (a fill's opacity, a
+    stroke's width, caps, dashes) are kept; a member with no solid under the
+    gradient gets one with the defaults. A gradient with no stops is
+    discarded and the solid left as it was. Rust ``demote_leaf_to_solid``."""
+    from geometry.element import Color
+    g = getattr(e, "fill_gradient" if fill_on_top else "stroke_gradient", None)
+    if g is None:
+        return e
+    first = Color.from_hex(g.stops[0].color) if g.stops else None
+    if fill_on_top:
+        e = _with_fill_gradient(e, None)
+        if first is not None:
+            e = _with_fill(e, replace(e.fill, color=first) if e.fill else Fill(first))
+        return e
+    e = _with_stroke_gradient(e, None)
+    if first is not None:
+        e = _with_stroke(e, replace(e.stroke, color=first) if e.stroke else Stroke(first))
+    return e
+
+
+def demote_to_solid_ops(doc: Document, fill_on_top: bool) -> list[dict]:
+    """The one op the fill/stroke widget's Color button applies ahead of its
+    null guard (GRADIENT.md §Demotion to solid): ``demote_to_solid`` of the
+    active attribute, or nothing when no selected member holds a gradient
+    there, so a click that changes nothing builds no op. Selection-relative,
+    as ``promote_to_gradient``. Rust ``gradient_host::demote_to_solid_ops``,
+    Swift ``demoteToSolidOps``."""
+    for es in doc.selection:
+        try:
+            elem = doc.get_element(es.path)
+        except (ValueError, IndexError, KeyError):
+            continue
+        if map_paintable(elem, lambda e: demote_leaf_to_solid(e, fill_on_top)) != elem:
+            return [{"op": "demote_to_solid", "fill_on_top": bool(fill_on_top)}]
+    return []
+
+
+def promote_to_concept_ops(doc: Document, registry: dict) -> list[dict] | None:
+    """The one op Object > Promote to Concept applies (CONCEPTS.md §10), or
+    None (a no-op) unless exactly one polygon or polyline is selected and a
+    registered concept's fitter matches it: ``promote_to_concept`` of its
+    path, replacing it with a Generated instance. The element's transform is
+    baked into its points (the fitter sees world space); concepts are tried
+    in sorted-id order and the first fitter returning at least k + 3 numbers
+    (k params, then cx, cy, rot) wins; the instance is placed at
+    translate(cx, cy) · rotate(rot). A non-number in the fitter's list reads
+    0. Rust ``symbols_host::promote_to_concept_ops``, Swift
+    ``ConceptsPanel.promoteToConceptOps``."""
+    from geometry.element import Polygon, Polyline, Transform
+    from workspace_interpreter.expr import evaluate
+    if len(doc.selection) != 1:
+        return None
+    path = next(iter(doc.selection)).path
+    try:
+        elem = doc.get_element(path)
+    except (ValueError, IndexError, KeyError):
+        return None
+    if not isinstance(elem, (Polygon, Polyline)):
+        return None
+    pts = [elem.transform.apply_point(x, y) if elem.transform else (x, y) for x, y in elem.points]
+    ctx = {"shape": {"points": [[x, y] for x, y in pts]}}
+    for concept_id in sorted(registry or {}):
+        concept = registry[concept_id]
+        fitter = concept.get("fitter") if isinstance(concept, dict) else None
+        if not isinstance(fitter, str):
+            continue
+        items = evaluate(fitter, ctx).value
+        if not isinstance(items, list):
+            continue
+        names = [p["name"] for p in concept.get("params") or () if isinstance(p, dict) and isinstance(p.get("name"), str)]
+        k = len(names)
+        if len(items) < k + 3:
+            continue  # malformed: k params, then cx, cy, rot
+        nums = [float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0 for v in items]
+        t = Transform.translate(nums[k], nums[k + 1]).multiply(Transform.rotate(nums[k + 2]))
+        return [{"op": "promote_to_concept", "path": list(path), "concept_id": concept_id,
+                 "params": dict(zip(names, nums[:k])), "transform": [t.a, t.b, t.c, t.d, t.e, t.f]}]
+    return None
+
+
+def delete_symbol_ops(doc: Document, master) -> list[dict] | None:
+    """The one op the Symbols panel's Delete Symbol applies (SYMBOLS.md §7),
+    or None (a no-op) unless ``master`` names a master in the store:
+    ``delete_symbol`` of that id. Its instances are left in place, resolving
+    to nothing. Rust ``symbols_host::delete_symbol_ops``, Swift
+    ``SymbolsPanel.deleteSymbolOps``."""
+    if not isinstance(master, str) or not any(m.id == master for m in doc.symbols):
+        return None
+    return [{"op": "delete_symbol", "master_id": master}]
+
+
+def apply_concept_operation_ops(doc: Document, op_id, concept: dict | None) -> list[dict] | None:
+    """The one value-in-op op a Concepts-panel operation button applies
+    (CONCEPTS.md §9), or None (a no-op) unless exactly one generated instance
+    is selected, ``concept`` is its concept, and that concept declares an
+    operation ``op_id`` whose ``set:`` expressions, evaluated over the
+    instance's CURRENT params (bound under ``param``), give at least one
+    number: ``apply_concept_operation`` of its path with those numbers as
+    ``changes``. An expression that is not a string, or does not evaluate to a
+    number, is skipped, and so is a number equal to the param's current value:
+    an operation that changes nothing builds no op (Remove Side at 3). Rust ``symbols_host::apply_concept_operation_ops``,
+    Swift ``ConceptsPanel.applyConceptOperationOps``."""
+    from geometry.element import GeneratedElem
+    from workspace_interpreter.expr import evaluate
+    from workspace_interpreter.expr_types import ValueType
+    if not isinstance(op_id, str) or len(doc.selection) != 1 or not isinstance(concept, dict):
+        return None
+    path = next(iter(doc.selection)).path
+    try:
+        elem = doc.get_element(path)
+    except (ValueError, IndexError, KeyError):
+        return None
+    if not isinstance(elem, GeneratedElem):
+        return None
+    operation = next((o for o in concept.get("operations") or () if isinstance(o, dict) and o.get("id") == op_id), None)
+    sets = operation.get("set") if operation else None
+    if not isinstance(sets, dict):
+        return None
+    ctx = {"param": dict(elem.params)}
+    changes = {}
+    for name, src in sets.items():
+        if isinstance(src, str):
+            r = evaluate(src, ctx)
+            current = elem.params.get(name)
+            # A change equal to the current value is no change.
+            if r.type == ValueType.NUMBER and not (
+                    isinstance(current, (int, float)) and not isinstance(current, bool)
+                    and float(current) == float(r.value)):
+                changes[name] = r.value
+    if not changes:
+        return None
+    return [{"op": "apply_concept_operation", "path": list(path), "op_id": op_id, "changes": changes}]
+
+
+def concept_default_params(concept: dict | None) -> dict:
+    """A concept's declared default params (``params: [{name, default}]``) as
+    a params object. Mirrors Rust ``symbols_host::concept_default_params`` and
+    Swift ``ConceptsPanel.defaultParams``."""
+    out: dict = {}
+    for p in (concept or {}).get("params") or ():
+        if isinstance(p, dict) and isinstance(p.get("name"), str) and "default" in p:
+            out[p["name"]] = p["default"]
+    return out
+
+
+def place_concept_instance_ops(doc: Document, concept_id: str | None, concept: dict | None,
+                               mint: Callable[[], str] | None = None) -> list[dict] | None:
+    """The one value-in-op op the Concepts panel's Place Instance applies, or
+    None (a no-op) when no concept is named, the registry does not declare it
+    (``concept`` is None), or the mint fails: ``place_concept_instance`` of
+    ``concept_id`` with its declared default params and a freshly minted id
+    (CONCEPTS.md §6). Rust ``symbols_host::place_concept_instance_ops``."""
+    from document.artboard import generate_element_id
+    if not concept_id or concept is None:
+        return None
+    ids = _mint_ids(doc, 1, mint or generate_element_id)
+    if ids is None:
+        return None
+    return [{"op": "place_concept_instance", "concept_id": concept_id,
+             "params": concept_default_params(concept), "elem_id": ids[0]}]
+
+
+def concept_param_value(value) -> float | None:
+    """A committed concept-param value as a finite number: a number, or a
+    string that is exactly a decimal number; anything else None. Mirrors Rust
+    ``symbols_host::concept_param_value`` and Swift
+    ``ConceptsPanel.paramValue``."""
+    import math
+    import re
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        v = float(value)
+    elif isinstance(value, str) and re.fullmatch(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?", value):
+        v = float(value)
+    else:
+        return None
+    return v if math.isfinite(v) else None
+
+
+def set_concept_param_ops(doc: Document, name, value) -> list[dict] | None:
+    """The one value-in-op op a Concepts-panel parameter field's commit
+    applies, or None (a no-op) unless ``name`` is a string, ``value`` is a
+    finite number (:func:`concept_param_value`) and exactly one generated
+    instance is selected: ``set_concept_param`` of its path (CONCEPTS.md §6.4).
+    Rust ``symbols_host::set_concept_param_ops``."""
+    from geometry.element import GeneratedElem
+    v = concept_param_value(value)
+    if not isinstance(name, str) or v is None or len(doc.selection) != 1:
+        return None
+    path = next(iter(doc.selection)).path
+    try:
+        elem = doc.get_element(path)
+    except (ValueError, IndexError, KeyError):
+        return None
+    if not isinstance(elem, GeneratedElem):
+        return None
+    return [{"op": "set_concept_param", "path": list(path), "name": name, "value": v}]
+
+
+def make_instance_ops(doc: Document, offset: float,
+                      mint: Callable[[], str] | None = None) -> list[dict] | None:
+    """The two value-in-op ops Object > Make Instance applies, or None (a
+    no-op) unless exactly ONE whole element is selected or the mint fails.
+
+    Make Instance is an OFFSET REFERENCE (SYMBOLS.md: "offset like Make
+    Instance"), never Make Symbol: ``create_reference`` to the selected
+    element with two freshly minted ids, then ``move_selection`` by
+    ``offset``. The ids are minted HERE, before the ops (value-in-op), each
+    retried against every id already in the document. Mirrors Rust
+    ``menu_native::make_instance_ops``.
+    """
+    from document.artboard import generate_element_id
+    mint = mint or generate_element_id
+    if len(doc.selection) != 1:
+        return None
+    es = next(iter(doc.selection))
+    if not isinstance(es.kind, _SelectionAll):
+        return None
+    ids = _mint_ids(doc, 2, mint)
+    if ids is None:
+        return None
+    return [
+        {"op": "create_reference", "target_path": list(es.path),
+         "target_id": ids[0], "ref_id": ids[1]},
+        {"op": "move_selection", "dx": offset, "dy": offset},
+    ]
+
+
+def _insert_element_at(doc: Document, path: ElementPath, elem: Element) -> Document:
+    """``doc`` with ``elem`` inserted so that it sits at ``path``. Mirrors Rust
+    ``Document::insert_element_at``."""
+    if not path:
+        return doc
+    if len(path) == 1:
+        return replace(doc, layers=doc.layers[:path[0]] + (elem,) + doc.layers[path[0]:])
+    parent_path, i = path[:-1], path[-1]
+    parent = doc.get_element(parent_path)
+    return doc.replace_element(parent_path, replace(
+        parent, children=parent.children[:i] + (elem,) + parent.children[i:]))
 
 
 def _shift_path_for_insertion(path: ElementPath,
@@ -603,6 +978,9 @@ class Controller:
             visibility=getattr(existing, "visibility", Visibility.PREVIEW),
             blend_mode=getattr(existing, "blend_mode", BlendMode.NORMAL),
             mask=getattr(existing, "mask", None),
+            # A promote re-describes the shape, it does not repaint it.
+            fill=getattr(existing, "fill", None),
+            stroke=getattr(existing, "stroke", None),
         )
         self._model.edit_document(doc.replace_element(path, generated))
 
@@ -785,40 +1163,40 @@ class Controller:
         - Mixed ``.all``/``.partial`` collapses to ``.all`` (preserving
           the pre-refactor behavior for this rare case).
         """
+        # D6: CURRENT in its own order, so survivors keep their place, and the
+        # shared paths resolve where they stand; then NEW in its own order,
+        # appended behind. The order of Rust's `toggle_selection` (XOR).
         current_by_path = {es.path: es for es in current}
         new_by_path = {es.path: es for es in new}
-        result: set[ElementSelection] = set()
-        # Elements only in current
-        for path, es in current_by_path.items():
-            if path not in new_by_path:
-                result.add(es)
-        # Elements only in new
-        for path, es in new_by_path.items():
-            if path not in current_by_path:
-                result.add(es)
-        # Elements in both: XOR.
-        for path in current_by_path.keys() & new_by_path.keys():
-            cur = current_by_path[path].kind
-            nw = new_by_path[path].kind
-            if isinstance(cur, _SelectionAll) and isinstance(nw, _SelectionAll):
+        result: list[ElementSelection] = []
+        for es in current:
+            nw = new_by_path.get(es.path)
+            if nw is None:
+                result.append(es)
+                continue
+            cur, nk = es.kind, nw.kind
+            if isinstance(cur, _SelectionAll) and isinstance(nk, _SelectionAll):
                 # Cancel out — element drops out of selection.
                 continue
-            if isinstance(cur, _SelectionPartial) and isinstance(nw, _SelectionPartial):
+            if isinstance(cur, _SelectionPartial) and isinstance(nk, _SelectionPartial):
                 # Keep the element even when the XOR is empty.
-                xor = cur.cps.symmetric_difference(nw.cps)
-                result.add(ElementSelection(
-                    path=path, kind=_SelectionPartial(xor)))
+                result.append(ElementSelection(
+                    path=es.path, kind=_SelectionPartial(cur.cps.symmetric_difference(nk.cps))))
             else:
                 # Mixed All/Partial — keep `.all`.
-                result.add(ElementSelection.all(path))
-        return frozenset(result)
+                result.append(ElementSelection.all(es.path))
+        for es in new:
+            if es.path not in current_by_path:
+                result.append(es)
+        return Selection(result)
 
     # ------------------------------------------------------------------
     # Private helpers for selection
     # ------------------------------------------------------------------
 
     def _select_flat(self, predicate: Callable[[Element], bool],
-                     *, extend: bool = False) -> None:
+                     *, extend: bool = False,
+                     root: ElementPath | None = None) -> None:
         """Flat 2-level selection.
 
         Iterates layers and their direct children. A group containing at
@@ -827,6 +1205,9 @@ class Controller:
         hit.
         """
         doc = self._model.document
+        if root:
+            self._select_flat_in(doc, tuple(root), predicate, extend)
+            return
         entries: list[ElementSelection] = []
         for li, layer in enumerate(doc.layers):
             # The lock is read DOWN THE PATH (LOCKINHERIT, LAYER_STRUCTURE.md
@@ -860,6 +1241,55 @@ class Controller:
         if extend:
             new_sel = self._toggle_selection(doc.selection, new_sel)
         # Selection-only: a non-undoable write (OP_LOG.md §7/§8).
+        self._model.set_document_unbracketed(replace(doc, selection=new_sel))
+
+    def _select_flat_in(self, doc: Document, root: ElementPath,
+                        predicate: Callable[[Element], bool],
+                        extend: bool) -> None:
+        """The flat walk with the isolation ROOT's children as the units (G11).
+
+        The descent to ``root`` folds visibility and reads the lock down the
+        path; a root that does not resolve to a visible, unlocked container
+        selects NOTHING, never the layer walk (a root naming nothing is a
+        defect, and a fallback would hide it). Each child then answers as a
+        layer child does in ``_select_flat``: a group with the group alone
+        (section 16.4 / 20). The reference takes no parent frame here either;
+        the ports compose the root's transforms (S6)."""
+        entries: list[ElementSelection] = []
+        node: Element | None = None
+        vis = Visibility.PREVIEW
+        if all(i >= 0 for i in root) and root[0] < len(doc.layers):
+            node = doc.layers[root[0]]
+            vis = node.visibility
+            for idx in root[1:]:
+                if not isinstance(node, Group) or idx >= len(node.children):
+                    node = None
+                    break
+                node = node.children[idx]
+                vis = min(vis, node.visibility, key=lambda v: v.value)
+        # No guard on the root's own lock or visibility: each child's
+        # ``effective_locked`` reads the root's lock down the path and its
+        # visibility folds ``vis``, so a root-level guard would be expressive
+        # only (measured: deleting it left every arm green).
+        if isinstance(node, Group):
+            for ci, child in enumerate(node.children):
+                path = root + (ci,)
+                if doc.effective_locked(path):
+                    continue
+                child_vis = min(vis, child.visibility, key=lambda v: v.value)
+                if child_vis == Visibility.INVISIBLE:
+                    continue
+                if isinstance(child, Group) and not isinstance(child, Layer):
+                    if any(predicate(gc) for gi, gc in enumerate(child.children)
+                           if not doc.effective_locked(path + (gi,))
+                           and min(child_vis, gc.visibility,
+                                   key=lambda v: v.value) != Visibility.INVISIBLE):
+                        entries.append(ElementSelection.all(path))
+                elif predicate(child):
+                    entries.append(ElementSelection.all(path))
+        new_sel = frozenset(entries)
+        if extend:
+            new_sel = self._toggle_selection(doc.selection, new_sel)
         self._model.set_document_unbracketed(replace(doc, selection=new_sel))
 
     def _select_recursive(
@@ -908,15 +1338,18 @@ class Controller:
     # ------------------------------------------------------------------
 
     def select_rect(self, x: float, y: float, width: float, height: float,
-                    *, extend: bool = False) -> None:
+                    *, extend: bool = False,
+                    root: ElementPath | None = None) -> None:
         """Select all elements whose bounds intersect the given rectangle.
 
-        Group expansion: if any child of a Group intersects, all children
-        of that Group are selected.
+        A group answers alone when any free member intersects (section
+        16.4 / 20). With ``root`` (the innermost isolation entry, G11) the
+        units are that container's children; a band outside it selects
+        nothing.
         """
         self._select_flat(
             lambda elem: element_intersects_rect(elem, x, y, width, height),
-            extend=extend,
+            extend=extend, root=root,
         )
 
     def select_polygon(self, polygon: list[tuple[float, float]], *,
@@ -1002,13 +1435,11 @@ class Controller:
         Mirrors Rust ``Controller::add_to_selection``."""
         path = tuple(path)
         sel = self._model.document.selection
-        # HONEST NOTE: this guard is expressive here, not behavioural
-        # (measured by mutation). ElementSelection hashes by path alone, and
-        # selection_with_path_added puts the kept entries BEFORE the new one,
-        # so the frozenset keeps the existing entry either way. In the ports
-        # the selection is an ordered list and the guard is what stops a
-        # duplicate; it becomes load-bearing here the day this Selection is
-        # ordered too (D6).
+        # THIS GUARD IS LOAD-BEARING (D6's migration hazard): the selection
+        # is an ordered sequence that does not deduplicate, as the ports'
+        # arrays do not, so without it a repeat would APPEND a second entry.
+        # Measured by mutation 2026-11-09: deleting it reds two controller
+        # arms and the corpus's select_all_top_level.
         if any(es.path == path for es in sel):
             return
         new_sel = selection_with_path_added(sel, path)
@@ -1125,7 +1556,7 @@ class Controller:
             # what they did. Mirrors the Rust `move_selection`.
             kind = remap_cp_selection_after_move(elem, new_elem, es.kind)
             if kind != es.kind:
-                new_doc = replace(new_doc, selection=frozenset(
+                new_doc = replace(new_doc, selection=Selection(
                     ElementSelection(path=e.path, kind=kind)
                     if e.path == es.path else e
                     for e in new_doc.selection))
@@ -1243,6 +1674,113 @@ class Controller:
             copy_paths.append(copy_path)
         self._model.edit_document(replace(new_doc, selection=frozenset(
             ElementSelection.all(p) for p in copy_paths)))
+
+    def group_selection(self) -> None:
+        """Group the selection into ONE new Group, selected, as one edit.
+
+        Mirrors Rust ``Controller::group_selection`` (the law the frozen app's
+        ``menu._group_selection`` predates): a selected path under another
+        selected path is dropped (an ancestor carries its children); fewer
+        than two roots is a no-op; the group lands at the FRONTMOST root's
+        path, each component shifted down by the deletions that land earlier
+        in the same container; and the group is a fresh container that never
+        wears a member's identity.
+        """
+        doc = self._model.document
+        if not doc.selection:
+            return
+        paths = sorted({es.path for es in doc.selection})
+        roots = [p for p in paths
+                 if not any(q != p and p[:len(q)] == q for q in paths)]
+        if len(roots) < 2:
+            return
+        elements = [doc.get_element_opt(p) for p in roots]
+        if any(e is None for e in elements):
+            return
+        front = roots[-1]
+        insert_path = list(front)
+        for k in range(len(front)):
+            insert_path[k] -= sum(
+                1 for d in roots
+                if d != front and len(d) == k + 1 and d[:k] == front[:k] and d[k] < front[k])
+        insert_path = tuple(insert_path)
+        new_doc = doc
+        for p in reversed(roots):
+            new_doc = new_doc.delete_element(p)
+        new_doc = _insert_element_at(new_doc, insert_path, Group(children=tuple(elements)))
+        self._model.edit_document(replace(
+            new_doc, selection=frozenset({ElementSelection.all(insert_path)})))
+
+    def ungroup_selection(self) -> None:
+        """Replace each selected Group with its children, which become the
+        selection, as one edit: the children land in the group's own parent at its
+        index (MENU.md). Mirrors Rust ``Controller::ungroup_selection``.
+        """
+        doc = self._model.document
+        if not doc.selection:
+            return
+        group_paths = sorted(
+            es.path for es in doc.selection
+            if isinstance(doc.get_element_opt(es.path), Group)
+            and not isinstance(doc.get_element_opt(es.path), Layer))
+        if not group_paths:
+            return
+        # Reverse path order ungroups a descendant before its ancestor; the
+        # selection is remapped in the same walk (STATUS-jas item 20).
+        new_doc = doc
+        recorded: list[tuple[int, ...]] = []
+        for gpath in reversed(group_paths):
+            if len(gpath) < 2:
+                continue
+            group = new_doc.get_element_opt(gpath)
+            if not isinstance(group, Group):
+                continue
+            n = len(group.children)
+            parent, idx = gpath[:-1], gpath[-1]
+            new_doc = new_doc.delete_element(gpath)
+            for j, child in enumerate(group.children):
+                new_doc = _insert_element_at(new_doc, parent + (idx + j,), child)
+            remapped = []
+            for p in recorded:
+                if len(p) > len(gpath) and p[:len(gpath)] == gpath:
+                    p = parent + (idx + p[len(gpath)],) + p[len(gpath) + 1:]
+                elif len(p) > len(parent) and p[:len(parent)] == parent and p[len(parent)] > idx:
+                    p = p[:len(parent)] + (p[len(parent)] + n - 1,) + p[len(parent) + 1:]
+                remapped.append(p)
+            recorded = remapped + [parent + (idx + j,) for j in range(n)]
+        new_selection = [ElementSelection.all(p) for p in sorted(set(recorded))
+                         if new_doc.get_element_opt(p) is not None]
+        self._model.edit_document(replace(new_doc, selection=frozenset(new_selection)))
+
+    def ungroup_all(self) -> None:
+        """Flatten every Group that is not locked, where "locked" is INHERITED
+        (transcripts/LAYER_STRUCTURE.md section 13): a Group inside a locked
+        layer or a locked group is kept, structure included, as one with its
+        own flag set is. Clears the selection; one edit, or nothing when no
+        group was flattened. Mirrors Rust ``Controller::ungroup_all``.
+        """
+        doc = self._model.document
+        changed = False
+
+        def _flatten(children, ancestor_locked: bool) -> tuple:
+            nonlocal changed
+            result = []
+            for child in children:
+                locked = ancestor_locked or child.locked
+                if isinstance(child, Group) and not locked:
+                    changed = True
+                    result.extend(_flatten(child.children, locked))
+                elif isinstance(child, Group):
+                    result.append(replace(child, children=_flatten(child.children, locked)))
+                else:
+                    result.append(child)
+            return tuple(result)
+
+        new_layers = tuple(replace(layer, children=_flatten(layer.children, layer.locked))
+                           for layer in doc.layers)
+        if not changed:
+            return
+        self._model.edit_document(replace(doc, layers=new_layers, selection=frozenset()))
 
     def lock_selection(self) -> None:
         """Lock all selected elements and clear the selection.
@@ -1427,6 +1965,37 @@ class Controller:
             if new_elem is not elem:
                 new_doc = new_doc.replace_element(es.path, new_elem)
         self._model.edit_document(new_doc)
+
+    def promote_selection_to_gradient(self, fill_on_top: bool) -> None:
+        """Every selected paintable member whose active attribute (fill when
+        ``fill_on_top``, else stroke) holds no gradient takes the seed of its
+        own solid colour (``seed_gradient``); a member holding one keeps it.
+        The solid fill/stroke is left alone: it is the demote target. Rust
+        ``Controller::promote_selection_to_gradient``."""
+        doc = self._model.document
+        new_doc = doc
+        for es in doc.selection:
+            elem = new_doc.get_element(es.path)
+            new_elem = map_paintable(elem, lambda e: promote_leaf_to_gradient(e, fill_on_top))
+            if new_elem != elem:
+                new_doc = new_doc.replace_element(es.path, new_elem)
+        if new_doc is not doc:
+            self._model.edit_document(new_doc)
+
+    def demote_selection_to_solid(self, fill_on_top: bool) -> None:
+        """Every selected paintable member whose active attribute holds a
+        gradient takes its first stop as the solid and loses the gradient
+        (``demote_leaf_to_solid``); nothing to demote: the document is not
+        edited. Rust ``Controller::demote_selection_to_solid``."""
+        doc = self._model.document
+        new_doc = doc
+        for es in doc.selection:
+            elem = new_doc.get_element(es.path)
+            new_elem = map_paintable(elem, lambda e: demote_leaf_to_solid(e, fill_on_top))
+            if new_elem != elem:
+                new_doc = new_doc.replace_element(es.path, new_elem)
+        if new_doc is not doc:
+            self._model.edit_document(new_doc)
 
     def set_selection_stroke_gradient(self, gradient: Gradient | None) -> None:
         """Phase 5: set the stroke_gradient of all selected elements."""

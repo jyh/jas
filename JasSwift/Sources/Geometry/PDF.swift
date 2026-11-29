@@ -15,6 +15,32 @@ import Foundation
 import CoreGraphics
 import AppKit
 
+/// Where Print > Print's PDF goes (`geometry.export_pdf`, PRINT.md §1B). The
+/// default asks the user for a destination with an `NSSavePanel` and writes
+/// the bytes there. It is a SEAM because a save panel throws under `swift test`,
+/// which has no running application: a test replaces `save` to record the
+/// request, and restores it. Rust's engine NAMES the same save for its shell
+/// (`export_pdf` in the reply, bytes from `jas_document_pdf`).
+public enum PdfExport {
+    nonisolated(unsafe) public static var save: (Data, String) -> Void = presentSavePanel
+
+    /// The production save: an `NSSavePanel` with the file name filled in.
+    public static func presentSavePanel(_ bytes: Data, _ hint: String) {
+        let panel = NSSavePanel()
+        panel.title = "Export to PDF"
+        panel.nameFieldStringValue = hint
+        panel.allowedContentTypes = [.pdf]
+        panel.allowsOtherFileTypes = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try bytes.write(to: url)
+        } catch {
+            let alert = NSAlert(error: error)
+            alert.runModal()
+        }
+    }
+}
+
 /// Strip a known filename extension and append `.pdf`. Falls back to
 /// "Untitled.pdf" for empty / Untitled-N filenames.
 public func pdfFilenameForModel(_ model: Model) -> String {
@@ -557,7 +583,9 @@ func _withDocSetup(
     paperColor: String? = nil,
     simulateColoredPaper: Bool? = nil,
     transparencyFlattenerPreset: FlattenerPreset? = nil,
-    discardWhiteOverprint: Bool? = nil
+    discardWhiteOverprint: Bool? = nil,
+    pageIsolatedBlending: Bool? = nil,
+    pageKnockoutGroup: Bool? = nil
 ) -> DocumentSetup {
     return DocumentSetup(
         bleedTop: bleedTop ?? s.bleedTop,
@@ -572,7 +600,9 @@ func _withDocSetup(
         paperColor: paperColor ?? s.paperColor,
         simulateColoredPaper: simulateColoredPaper ?? s.simulateColoredPaper,
         transparencyFlattenerPreset: transparencyFlattenerPreset ?? s.transparencyFlattenerPreset,
-        discardWhiteOverprint: discardWhiteOverprint ?? s.discardWhiteOverprint
+        discardWhiteOverprint: discardWhiteOverprint ?? s.discardWhiteOverprint,
+        pageIsolatedBlending: pageIsolatedBlending ?? s.pageIsolatedBlending,
+        pageKnockoutGroup: pageKnockoutGroup ?? s.pageKnockoutGroup
     )
 }
 
@@ -794,7 +824,7 @@ private func emitSeparationLabel(_ ctx: CGContext, _ page: Page, _ name: String)
     let labelX = page.trimXOff + page.srcW - 80
     let labelY = page.trimYOff - 14
     let attrs: [NSAttributedString.Key: Any] = [
-        .font: NSFont(name: "Helvetica", size: 6) ?? NSFont.systemFont(ofSize: 6),
+        .font: withFontLookup { NSFont(name: "Helvetica", size: 6) ?? NSFont.systemFont(ofSize: 6) },
         .foregroundColor: NSColor.black,
     ]
     let line = CTLineCreateWithAttributedString(
@@ -915,7 +945,7 @@ private func emitPageInfo(_ ctx: CGContext, tx: Double, ty: Double) {
     // Renderer-specific font metric work is deferred.
     let str = "Jas — page" as NSString
     let attrs: [NSAttributedString.Key: Any] = [
-        .font: NSFont(name: "Helvetica", size: 6) ?? NSFont.systemFont(ofSize: 6),
+        .font: withFontLookup { NSFont(name: "Helvetica", size: 6) ?? NSFont.systemFont(ofSize: 6) },
         .foregroundColor: NSColor.black,
     ]
     let line = CTLineCreateWithAttributedString(NSAttributedString(string: str as String, attributes: attrs))

@@ -254,6 +254,7 @@ impl Default for Document {
                 },
                 isolated_blending: false,
                 knockout_group: false,
+                color: None,
             })],
             symbols: Vec::new(),
             selected_layer: 0,
@@ -317,6 +318,8 @@ impl Document {
                             walk(operand, out);
                         }
                     }
+                    // The wrapped child is owned and keeps its own id.
+                    crate::geometry::live::LiveVariant::Transformed(t) => walk(&t.child, out),
                     crate::geometry::live::LiveVariant::Reference(_)
                     | crate::geometry::live::LiveVariant::Recorded(_)
                     | crate::geometry::live::LiveVariant::Generated(_) => {}
@@ -376,7 +379,7 @@ impl Document {
         }
         let mut node = self.layers.get(path[0])?;
         for &idx in &path[1..] {
-            node = node.children()?.get(idx)?;
+            node = node.path_children()?.get(idx)?;
         }
         Some(node)
     }
@@ -388,8 +391,7 @@ impl Document {
         }
         let mut node: &mut Element = self.layers.get_mut(path[0])?;
         for &idx in &path[1..] {
-            let children = node.children_mut()?;
-            node = Rc::make_mut(children.get_mut(idx)?);
+            node = Rc::make_mut(node.path_child_mut(idx)?);
         }
         Some(node)
     }
@@ -411,7 +413,7 @@ impl Document {
         };
         let mut effective = node.visibility();
         for &idx in &path[1..] {
-            node = match node.children().and_then(|c| c.get(idx)) {
+            node = match node.path_children().and_then(|c| c.get(idx)) {
                 Some(n) => n,
                 None => return effective,
             };
@@ -449,7 +451,7 @@ impl Document {
         };
         let mut locked = node.locked();
         for &idx in &path[1..] {
-            node = match node.children().and_then(|c| c.get(idx)) {
+            node = match node.path_children().and_then(|c| c.get(idx)) {
                 Some(n) => n,
                 None => return locked,
             };
@@ -487,20 +489,20 @@ impl Document {
     }
 
     /// Element-level behavior of the Layers tree LOCK button. Pure: takes a
-    /// Document, returns a Document. The twin of `cycle_element_visibility_at`
-    /// (still in the web-gated `interpreter::renderer`, where this lived until
-    /// LOCKINHERIT; it moved here because it is document logic with no UI in
-    /// it, `op_apply` must reach it in a `--no-default-features` build, and
-    /// JasSwift's twin `Document.togglingElementLock(at:)` was already a
-    /// Document method — so the move is toward parity, not away. The
-    /// VISIBILITY half is still on the wrong side of that line; banked).
+    /// Document, returns a Document. The twin of [`Self::cycling_element_visibility`].
+    /// It lived in the web-gated `interpreter::renderer` until LOCKINHERIT and
+    /// moved here because it is document logic with no UI in it, `op_apply`
+    /// must reach it in a `--no-default-features` build, and JasSwift's twin
+    /// `Document.togglingElementLock(at:)` was already a Document method. (The
+    /// renderer's visibility wrapper was removed on 2026-10-28, when the eye
+    /// began dispatching its YAML.)
     ///
     /// Two things happen, in this order:
     ///   1. the element's own `locked` flips — and ONLY the element's own, at
     ///      any depth. A container's lock reaches its contents by INHERITANCE
     ///      ([`Self::effective_locked`]), never by being written onto them;
     ///   2. locking removes the element AND its descendants from the selection,
-    ///      exactly as `cycle_element_visibility_at` does on Invisible.
+    ///      exactly as [`Self::setting_element_visibility`] does on Invisible.
     ///
     /// Step 2 is not cosmetic: nothing downstream refuses to move or delete a
     /// selected-but-locked element, so a lock that leaves the selection alone
@@ -529,6 +531,65 @@ impl Document {
             new_doc
                 .selection
                 .retain(|es| !(es.path == *path || es.path.starts_with(path.as_slice())));
+        }
+        new_doc
+    }
+
+    /// The Layers eye button (STATUS-jas item 38): the element at `path`'s OWN
+    /// visibility advances one step, Preview -> Outline -> Invisible ->
+    /// Preview; nothing is written onto its descendants. An element that
+    /// becomes Invisible leaves the selection with its descendants. A path
+    /// naming no element returns the document unchanged. Mirrors the
+    /// reference's `cycling_element_visibility` and the Swift
+    /// `cyclingElementVisibility(at:)`.
+    pub fn cycling_element_visibility(&self, path: &ElementPath) -> Self {
+        use crate::geometry::element::Visibility;
+        let Some(elem) = self.get_element(path) else {
+            return self.clone();
+        };
+        let next = match elem.visibility() {
+            Visibility::Preview => Visibility::Outline,
+            Visibility::Outline => Visibility::Invisible,
+            Visibility::Invisible => Visibility::Preview,
+        };
+        self.setting_element_visibility(path, next)
+    }
+
+    /// The Layers solo's write (STATUS-jas item 8): the element at `path`'s OWN
+    /// visibility set to `visibility`; nothing is written onto its descendants.
+    /// An element that becomes invisible leaves the selection with its
+    /// descendants, as the eye cycle's does. A path naming no element returns
+    /// the document unchanged. Mirrors the reference's
+    /// `setting_element_visibility` and the Swift `settingElementVisibility(at:_:)`.
+    pub fn setting_element_visibility(
+        &self,
+        path: &ElementPath,
+        visibility: crate::geometry::element::Visibility,
+    ) -> Self {
+        use crate::geometry::element::Visibility;
+        if self.get_element(path).is_none() {
+            return self.clone();
+        }
+        let mut new_doc = self.clone();
+        if let Some(elem) = new_doc.get_element_mut(path) {
+            elem.common_mut().visibility = visibility;
+        }
+        if visibility == Visibility::Invisible {
+            new_doc
+                .selection
+                .retain(|es| !(es.path == *path || es.path.starts_with(path.as_slice())));
+        }
+        new_doc
+    }
+
+    /// The Layers rename commit (STATUS-jas item 38): the element at `path` is
+    /// named `name`; an empty name clears it, so the row shows its type label.
+    /// A path naming no element returns the document unchanged. Mirrors the
+    /// reference's `naming_element` and the Swift `namingElement(at:_:)`.
+    pub fn naming_element(&self, path: &ElementPath, name: &str) -> Self {
+        let mut new_doc = self.clone();
+        if let Some(elem) = new_doc.get_element_mut(path) {
+            elem.common_mut().name = if name.is_empty() { None } else { Some(name.to_string()) };
         }
         new_doc
     }
@@ -581,6 +642,7 @@ impl Document {
         if path.is_empty() {
             return doc;
         }
+        let path = &self.deletion_target(path);
         if path.len() == 1 {
             doc.layers.remove(path[0]);
         } else {
@@ -589,11 +651,30 @@ impl Document {
         doc
     }
 
+    /// What deleting `path` removes: the path itself, except that a
+    /// Transformed wrapper never loses its child, so deleting a wrapped child
+    /// (`[.., w, 0]`) deletes the wrapper, at every depth of nesting (route 4
+    /// slice 3b). Twin: JasSwift `Document.deletionTarget`.
+    pub fn deletion_target(&self, path: &ElementPath) -> ElementPath {
+        let mut p = path.clone();
+        while p.len() > 2 {
+            let parent = p[..p.len() - 1].to_vec();
+            if matches!(self.get_element(&parent),
+                        Some(Element::Live(crate::geometry::live::LiveVariant::Transformed(_)))) {
+                p = parent;
+            } else {
+                break;
+            }
+        }
+        p
+    }
+
     /// Return a new Document with all selected elements removed.
     pub fn delete_selection(&self) -> Self {
         let mut doc = self.clone();
-        let mut paths: Vec<ElementPath> = doc.selection.iter().map(|es| es.path.clone()).collect();
+        let mut paths: Vec<ElementPath> = doc.selection.iter().map(|es| doc.deletion_target(&es.path)).collect();
         paths.sort();
+        paths.dedup();
         paths.reverse();
         for path in paths {
             doc = doc.delete_element(&path);
@@ -603,12 +684,15 @@ impl Document {
     }
 }
 
+/// Replace through [`Element::path_child_mut`], so a Transformed wrapper's
+/// child is reachable (`[.., w, 0]`); insert and remove below stay on
+/// `children_mut`, so a wrapper never gains or loses its child.
 fn replace_in_children(node: &mut Element, rest: &[usize], new_elem: Element) {
-    if let Some(children) = node.children_mut() {
+    if let Some(slot) = node.path_child_mut(rest[0]) {
         if rest.len() == 1 {
-            children[rest[0]] = Rc::new(new_elem);
+            *slot = Rc::new(new_elem);
         } else {
-            replace_in_children(Rc::make_mut(&mut children[rest[0]]), &rest[1..], new_elem);
+            replace_in_children(Rc::make_mut(slot), &rest[1..], new_elem);
         }
     }
 }
@@ -677,6 +761,7 @@ mod tests {
                 name: Some(name.to_string()),
                 ..Default::default()
             },
+            color: None,
         })
     }
 
@@ -1024,6 +1109,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".into()), ..Default::default() },
+            color: None,
         });
         Document {
             layers: vec![layer],

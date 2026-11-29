@@ -200,12 +200,22 @@ artboard_options:
                 style: { width: 80 }
                 bind:
                   value: "dialog.width"
+                behavior:
+                  # The chain link (ARTBOARDS.md WIDTH_INPUT): while engaged, a
+                  # new width rescales the height against the captured ratio.
+                  - event: commit
+                    effects:
+                      - if:
+                          condition: "dialog.chain_link_engaged"
+                          then:
+                            - set: { dialog.height: "dialog.width / dialog.chain_link_ratio" }
           - type: col
             col: 1
             children:
               - id: ao_chain_link
                 type: icon_button
-                icon: "{{if dialog.chain_link_engaged then 'chain_linked' else 'chain_broken'}}"
+                bind:
+                  icon: "if dialog.chain_link_engaged then 'chain_linked' else 'chain_broken'"
                 summary: "Lock width / height aspect ratio"
                 description: >
                   Toggle — when engaged, W and H scale proportionally.
@@ -256,6 +266,14 @@ artboard_options:
                 style: { width: 80 }
                 bind:
                   value: "dialog.height"
+                behavior:
+                  # The chain link: while engaged, a new height rescales the width.
+                  - event: commit
+                    effects:
+                      - if:
+                          condition: "dialog.chain_link_engaged"
+                          then:
+                            - set: { dialog.width: "dialog.height * dialog.chain_link_ratio" }
           - type: col
             col: 2
             children: []
@@ -314,7 +332,7 @@ artboard_options:
                   - { label: "Black",       value: black }
                   - { label: "Custom…",     value: custom }
                 bind:
-                  value: "if dialog.fill == 'transparent' then 'transparent' else if dialog.fill == '#ffffff' then 'white' else if dialog.fill == '#000000' then 'black' else 'custom'"
+                  value: "if dialog.fill == 'transparent' then 'transparent' else if dialog.fill == #ffffff then 'white' else if dialog.fill == #000000 then 'black' else 'custom'"
                 behavior:
                   - event: change
                     action: set_artboard_fill_preset
@@ -434,8 +452,9 @@ artboard_options:
             params: { artboard_id: "param.artboard_id" }
           - type: spacer
             style: { flex: 1 }
-          - { type: button, label: "Cancel", action: dismiss_dialog }
-          - type: button
+          - { id: ao_cancel, type: button, label: "Cancel", action: dismiss_dialog }
+          - id: ao_ok
+            type: button
             label: "OK"
             action: artboard_options_confirm
             variant: primary

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import JasLib
 
@@ -71,10 +72,10 @@ private let gradient = "gradient_panel_content"
 }
 
 @Test func aMagicWandTogglePressFlipsItsFieldAndItsGlobalTogether() {
-    // The app store starts with NO magic_wand_* globals: Swift never seeds
-    // the bundle's `state` defaults nor runs the panel's `init:`. The flip
-    // `not state.magic_wand_X` would read a null there, so the route seeds
-    // each absent bound global from its field before the event.
+    // The flip `not state.magic_wand_X` reads null when the bound global is
+    // absent, so the route seeds each absent bound global from its field
+    // before the event. The app store now starts from the bundle's defaults,
+    // so the arm removes the global itself to keep the seed exercised.
     let ids = ["mwp_fill_color", "mwp_stroke_color", "mwp_stroke_weight",
                "mwp_opacity", "mwp_blending_mode"]
     for id in ids {
@@ -82,8 +83,9 @@ private let gradient = "gradient_panel_content"
         let widget = shipped(magicWand, id)
         let key = String(((widget["bind"] as? [String: Any])?["checked"] as? String ?? "")
             .dropFirst("panel.".count))
+        model.stateStore.set("magic_wand_" + key, nil)
         #expect(model.stateStore.get("magic_wand_" + key) == nil,
-                "\(id): the arm needs the app's unseeded store")
+                "\(id): the arm needs an absent global")
         let start = model.stateStore.getPanel(magicWand, key) as? Bool
             ?? (WorkspaceData.load()?.panelStateDefaults(magicWand)[key] as? Bool)
         for expected in [!(start ?? false), start ?? false] {
@@ -248,11 +250,110 @@ private let gradient = "gradient_panel_content"
             "fill gradient: \(String(describing: model.document.getElement([0, 0]).fillGradient))")
 }
 
+/// Row 198: the trash button deletes the selected stop (GRADIENT.md
+/// TRASH_BUTTON, `deleteStop`), and it is refused at the two-stop floor.
+/// Mirrors Rust `the_gradient_trash_button_deletes_the_selected_stop`.
+@Test func theGradientTrashButtonDeletesTheSelectedStop() {
+    let stops: [GradientStop] = [GradientStop(color: "#ff0000", location: 0),
+                                 GradientStop(color: "#000000", location: 40),
+                                 GradientStop(color: "#ffffff", location: 100)]
+    let json: ([GradientStop]) -> [[String: Any]] = { list in list.map {
+        ["color": $0.color, "opacity": $0.opacity, "location": $0.location,
+         "midpoint_to_next": $0.midpointToNext] } }
+    let model = modelWithSelectedRect(stroke: nil)
+    Controller(model: model).setSelectionFillGradient(Gradient(stops: stops))
+    let trash = shipped(gradient, "grad_trash_button")
+    let r = events(model, gradient, panelOverlay: ["stops": json(stops)]).click(trash)
+    #expect(r.outcome != "refused" && r.behaviorsRun == 1, "\(r)")
+    #expect(model.document.getElement([0, 0]).fillGradient?.stops.map { "\($0.color)@\($0.location)" }
+            == ["#000000@40.0", "#ffffff@100.0"], "the selected stop 0 is the one deleted")
+    #expect(number(model.stateStore.getPanel(gradient, "selected_stop_index")) == 0)
+    let two = Array(stops.dropFirst())
+    let floor = events(model, gradient, panelOverlay: ["stops": json(two)]).click(trash)
+    #expect(floor.outcome == "refused", "two stops are the floor: \(floor)")
+    #expect(model.document.getElement([0, 0]).fillGradient?.stops.count == 2, "a refused click writes nothing")
+}
+
+/// Row 198: with a midpoint selected, the Location combo moves that midpoint
+/// by `dragMidpoint` (GRADIENT.md STOP_LOCATION_COMBO): on stops at 0 and 100
+/// an absolute 30 is a midpoint of 30, and the stops stay. Mirrors Rust
+/// `the_location_combo_on_a_midpoint_moves_the_midpoint`.
+@Test func theLocationComboOnAMidpointMovesTheMidpoint() {
+    let model = modelWithSelectedRect(stroke: nil)
+    Controller(model: model).setSelectionFillGradient(Gradient(stops: [
+        GradientStop(color: "#0000ff", location: 0), GradientStop(color: "#ffffff", location: 100)]))
+    _ = events(model, gradient)  // open the panel, so the selection below lands in its state
+    model.stateStore.setPanel(gradient, "selected_stop_index", -1)
+    model.stateStore.setPanel(gradient, "selected_midpoint_index", 0)
+    let r = events(model, gradient).commit(shipped(gradient, "grad_stop_location_combo"), text: "30")
+    #expect(r.outcome == "committed", "\(r)")
+    let stops = model.document.getElement([0, 0]).fillGradient?.stops ?? []
+    #expect(stops.map { "\($0.location)/\($0.midpointToNext)" } == ["0.0/30.0", "100.0/50.0"])
+}
+
+/// Row 198, step 4: the eyedropper. The shipped button arms the pick; the
+/// canvas's press intercept then writes the colour under the point (the blue
+/// rect) to stop 0 of the selected red rect and disarms. Unarmed, the press is
+/// the tool's. Mirrors Rust `the_gradient_eyedropper_press_picks_…` and the
+/// web's `a_web_eyedropper_press_…`.
+@Test func theGradientEyedropperPicksTheStopColourFromTheCanvas() {
+    let model = Model()
+    let red = Element.rect(Rect(x: 0, y: 0, width: 100, height: 50, fill: Fill(color: Color(r: 1, g: 0, b: 0))))
+    let blue = Element.rect(Rect(x: 200, y: 0, width: 40, height: 40, fill: Fill(color: Color(r: 0, g: 0, b: 1))))
+    model.setDocumentForTest(Document(layers: [Layer(children: [red, blue])], selectedLayer: 0,
+                                      selection: [ElementSelection(path: [0, 0])]))
+    let store = model.stateStore
+    #expect(!gradientStopPickPressIntercept(model: model, store: store, docX: 220, docY: 20),
+            "unarmed, the press is the tool's")
+    let r = events(model, gradient).click(shipped(gradient, "grad_eyedropper_button"))
+    #expect(r.outcome != "refused", "\(r)")
+    #expect((store.get(gradientPickingKey) as? Bool) == true, "the button arms the pick")
+    #expect(gradientStopPickPressIntercept(model: model, store: store, docX: 220, docY: 20))
+    #expect((store.get(gradientPickingKey) as? Bool) == false, "one shot")
+    #expect(model.document.getElement([0, 0]).fillGradient?.stops.map(\.color) == ["#0000ff", "#ffffff"])
+    #expect(model.document.selection.map(\.path) == [[0, 0]], "the selection is untouched")
+}
+
+/// Row 198: an Escape while the pick is armed cancels it, and the canvas's
+/// `keyDown` asks this intercept before every other Escape path, so nothing
+/// else sees that Escape. The next Escape is ordinary. Mirrors Rust
+/// `escape_through_the_key_door_cancels_an_armed_eyedropper_pick_first` and the
+/// web's `an_armed_eyedropper_pick_takes_the_escape_and_isolation_stays`.
+@Test func anEscapeCancelsAnArmedGradientEyedropperPick() {
+    let model = Model()
+    let store = model.stateStore
+    #expect(!gradientStopPickEscapeIntercept(store: store), "unarmed, the Escape is not the pick's")
+    store.setPanel(gradient, "selected_stop_index", 0)
+    let r = events(model, gradient).click(shipped(gradient, "grad_eyedropper_button"))
+    #expect(r.outcome != "refused", "\(r)")
+    #expect((store.get(gradientPickingKey) as? Bool) == true, "the button arms the pick")
+    #expect(gradientStopPickEscapeIntercept(store: store), "armed, the Escape is the pick's")
+    #expect((store.get(gradientPickingKey) as? Bool) == false, "and it cancels the pick")
+    #expect(!gradientStopPickEscapeIntercept(store: store), "the next Escape is ordinary")
+}
+
 @Test func aGradientAngleCommitIsClampedToItsDeclaredBounds() {
     let model = Model()
     let r = events(model, gradient).commit(shipped(gradient, "grad_angle_combo"), text: "500")
     #expect(number(r.value) == 180)
     #expect(number(model.stateStore.get("gradient_angle")) == 180)
+}
+
+// The combo's free entry (YamlPanelBodyView.renderComboBox's text field) commits
+// the typed text through this same door, so a value that is NOT an option must
+// commit here. Until 2026-11-09 the Swift combo was a menu of its options only,
+// and the shipped Location combo declares none: 30 could not be committed in the
+// Mac app at all (WIDGET_EVENTS.md, the Swift lines; level-2 gradient.stop_location).
+@Test func aComboCommitsAValueThatIsNotOneOfItsOptions() {
+    let model = Model()
+    let combo = shipped(gradient, "grad_stop_location_combo")
+    let options = (combo["options"] as? [Any]) ?? []
+    #expect(!options.contains { "\(($0 as? [String: Any])?["value"] ?? $0)" == "30" },
+            "the arm needs a value outside the options: \(options)")
+    let r = events(model, gradient).commit(combo, text: "30")
+    #expect(r.outcome == "committed" && r.behaviorsRun == 1, "\(r)")
+    #expect(number(r.value) == 30)
+    #expect(number(model.stateStore.get("gradient_stop_location")) == 30)
 }
 
 @Test func theGradientDitherPressFlipsTheBox() {
@@ -274,7 +375,7 @@ private let gradient = "gradient_panel_content"
     let concepts = "concepts_panel_content"
     model.stateStore.initPanel(concepts, defaults: [:])
     model.stateStore.setPanel(concepts, "selected_concept", "regular_polygon")
-    ConceptsPanel.dispatch("place_concept_instance", model: model)
+    LayersPanel.dispatchYamlAction("place_concept_instance", model: model)
     guard case .live(.generated) = model.document.tryGetElement([0, 1]) else {
         Issue.record("the arm needs a placed, selected Generated at [0,1]"); return
     }
@@ -436,4 +537,190 @@ private func filterAfter(_ picks: [(String, Bool)], from initial: [String]) -> [
     // No declared list: the check is UNKNOWN, not unchecked.
     #expect(WidgetEvent.itemChecked(widget: ["type": "dropdown"], value: "path", scope: scope) == nil)
     #expect(WidgetEvent.itemChecked(widget: widget, value: "path", scope: ["panel": [:]]) == nil)
+}
+
+// MARK: - Opacity: its two inputs run the Properties law (W2b-8's mapping)
+
+@Test func anOpacityCommitSetsTheSelectionsOpacityFromPercent() {
+    let model = modelWithSelectedRect()
+    let r = events(model, "opacity_panel_content")
+        .commit(shipped("opacity_panel_content", "op_opacity"), text: "50")
+    #expect(r.outcome == "committed")
+    #expect(model.document.getElement([0, 0]).opacity == 0.5, "the panel is percent; the element is 0-1")
+}
+
+@Test func aBlendModePickSetsTheSelectionsBlendMode() {
+    let model = modelWithSelectedRect()
+    let r = events(model, "opacity_panel_content")
+        .commit(shipped("opacity_panel_content", "op_mode"), text: "screen")
+    #expect(r.outcome == "committed")
+    #expect(model.document.getElement([0, 0]).blendMode == .screen)
+}
+
+// MARK: - Gradient slider: the stops kind through the app's route
+
+@Test func aSliderDragThroughTheAppRouteWritesTheDocumentOnceAtTheRelease() {
+    // WIDGET_EVENTS.md §The stops kind, over the app's host: the gesture's
+    // writes go through the panel-write host, and the release's `commit`
+    // behavior (gradient_stops) reaches the selection through the gradient
+    // platform effect. The render scope is re-taken before each gesture, as
+    // a re-render would.
+    let model = modelWithSelectedRect()
+    model.stateStore.set("fill_on_top", true)
+    let widget = shipped(gradient, "grad_slider")
+    let locations = { model.document.getElement([0, 0]).fillGradient?.stops.map(\.location) }
+    let before = locations()
+    let press = events(model, gradient).gesture(widget, name: "press", params: ["index": 0, "location": 0])
+    #expect(press.outcome == "committed")
+    _ = events(model, gradient).gesture(widget, name: "drag", params: ["location": 30, "dy": 0])
+    let shown = model.stateStore.getPanel(gradient, "stops") as? [[String: Any]]
+    #expect(number(shown?.first?["location"]) == 30)
+    #expect(locations() == before, "a drag does not write the document")
+    let release = events(model, gradient).gesture(widget, name: "release", params: ["location": 35, "dy": 0])
+    #expect(release.outcome == "committed" && release.behaviorsRun == 1)
+    #expect(locations()?.first == 35)
+    #expect(model.stateStore.getPanel(gradient, "stops__press") is NSNull)
+}
+
+@Test func theSliderPointIsPercentAlongTheBarAndDyFromItsCentre() {
+    // Mirrors renderer.rs's arm: the bar's centre line is y = 22.
+    #expect(gradientSliderPoint(CGPoint(x: 50, y: 22), width: 200) == (25, 0))
+    #expect(gradientSliderPoint(CGPoint(x: 0, y: 43), width: 200) == (0, 21))
+    #expect(gradientSliderPoint(CGPoint(x: 240, y: 0), width: 200) == (120, -22))
+    #expect(gradientSliderPoint(CGPoint(x: 5, y: 22), width: 0) == (0, 0))
+}
+
+@Test func aMidpointDiamondTakesAPressInTheBandAboveTheBar() {
+    // Mirrors renderer.rs's arm: a 200 pt slider, one diamond at x = 100,
+    // drawn 10 pt rotated, its target the band above the bar, 14 pt wide.
+    let at = { (x: CGFloat, y: CGFloat) in gradientSliderMidpointAt(CGPoint(x: x, y: y), width: 200, midpoints: [50]) }
+    #expect(at(100, 7) == 0 && at(103, 10) == 0 && at(105, 1) == 0)
+    #expect(at(93, 7) == 0 && at(107, 7) == 0)
+    #expect(at(92.5, 7) == nil && at(107.5, 7) == nil)
+    #expect(at(100, 14) == nil && at(100, 22) == nil && at(100, -0.5) == nil)
+    #expect(gradientSliderMidpointAt(CGPoint(x: 0, y: 7), width: 0, midpoints: [50]) == nil)
+}
+
+@Test func overlappingDiamondTargetsGoToTheNearerDiamondBothWays() {
+    // Diamonds at 2.5 % and 7.5 % of 200 pt: x = 5 and 15, 10 pt apart.
+    let at = { (x: CGFloat) in gradientSliderMidpointAt(CGPoint(x: x, y: 7), width: 200, midpoints: [2.5, 7.5]) }
+    #expect(at(5) == 0 && at(9.9) == 0 && at(10.1) == 1 && at(15) == 1)
+    #expect(at(10) == 0, "equidistant: the first, as renderer.rs and Windows")
+}
+
+@Test func theSliderKeysAreTheKeyboardTablesNames() {
+    // Mirrors renderer.rs's `slider_key`: the arrows, Home and End, and both
+    // deletes (the Mac's delete key is Backspace, its forward delete is
+    // Delete); anything else names nothing, and the slider sends no gesture.
+    #expect(gradientSliderKey(.leftArrow) == "Left")
+    #expect(gradientSliderKey(.rightArrow) == "Right")
+    #expect(gradientSliderKey(.home) == "Home")
+    #expect(gradientSliderKey(.end) == "End")
+    #expect(gradientSliderKey(.delete) == "Backspace")
+    #expect(gradientSliderKey(.deleteForward) == "Delete")
+    #expect(gradientSliderKey(.upArrow) == nil)
+    #expect(gradientSliderKey(KeyEquivalent("q")) == nil)
+}
+
+// MARK: - Opacity: the mask column runs its YAML (row 169 slice 1b)
+//
+// Make Mask and the link indicator had NATIVE intercepts in
+// `YamlPanelBodyView.handleWidgetClick` that ran the Controller and never read
+// the `doc.op` behaviors the YAML declares. Without them the click takes this
+// route, with the scope the dock builds (`buildPanelBodyContext`), and Make
+// Mask reads `panel.new_masks_clipping`, which the Mac keeps on the layout's
+// `OpacityPanelState`, not in the store.
+
+private let opacity = "opacity_panel_content"
+
+private func opacityRoute(_ model: Model, clipping: Bool) -> PanelWidgetEvents {
+    let ws = WorkspaceData.load()!
+    let ctx = buildPanelBodyContext(ws: ws, model: model, contentId: opacity,
+                                    opacityPanel: OpacityPanelState(newMasksClipping: clipping))
+    return PanelWidgetEvents(model: model, panelId: opacity, scope: ctx)
+}
+
+private func firstMask(_ model: Model) -> (clip: Bool, invert: Bool, linked: Bool)? {
+    guard let path = model.document.selection.first?.path,
+          let m = model.document.getElement(path).mask else { return nil }
+    return (m.clip, m.invert, m.linked)
+}
+
+@Test func makeMaskRunsItsYamlAndReadsTheLayoutsClippingPreference() {
+    for clipping in [true, false] {
+        let model = modelWithSelectedRect()
+        #expect(firstMask(model) == nil, "the control: no mask before the click")
+        let made = opacityRoute(model, clipping: clipping).click(shipped(opacity, "op_make_mask"))
+        #expect(made.outcome == "committed", "the click ran: \(made)")
+        #expect(firstMask(model).map { [$0.clip, $0.invert, $0.linked] } == [clipping, false, true],
+                "Make Mask, clipping=\(clipping)")
+        opacityRoute(model, clipping: clipping).click(shipped(opacity, "op_link_indicator"))
+        #expect(firstMask(model).map { [$0.clip, $0.invert, $0.linked] } == [clipping, false, false],
+                "the link indicator unlinks")
+        opacityRoute(model, clipping: clipping).press(shipped(opacity, "op_clip"))
+        #expect(firstMask(model).map { [$0.clip, $0.invert, $0.linked] } == [!clipping, false, false],
+                "Clip flips the shown value")
+        opacityRoute(model, clipping: clipping).press(shipped(opacity, "op_invert_mask"))
+        #expect(firstMask(model).map { [$0.clip, $0.invert, $0.linked] } == [!clipping, true, false],
+                "Invert Mask flips the shown value")
+        opacityRoute(model, clipping: clipping).click(shipped(opacity, "op_make_mask"))
+        #expect(firstMask(model) == nil, "a second click releases")
+    }
+}
+
+@Test func theOpacityPreviewsRunTheirYamlOnTheMac() {
+    // Row 169 slice 3: the previews' acts from their YAML, the Mac's route for
+    // a placeholder's click (`behavior`), with the click's modifiers.
+    let model = modelWithSelectedRect()
+    opacityRoute(model, clipping: true).click(shipped(opacity, "op_make_mask"))
+    let path = model.document.selection[0].path
+    let click = { (w: String, shift: Bool, alt: Bool) in
+        _ = opacityRoute(model, clipping: true).behavior(
+            shipped(opacity, w), event: "click", modifiers: ["shift": shift, "alt": alt])
+    }
+    click("op_mask_preview", false, false)
+    #expect(model.editingTarget == .mask(path), "a plain click edits the mask")
+    click("op_preview", false, false)
+    #expect(model.editingTarget == .content, "the content preview edits the content")
+    click("op_mask_preview", true, false)
+    #expect(model.document.getElement(path).mask?.disabled == true, "Shift toggles mask.disabled")
+    #expect(model.editingTarget == .content, "and leaves the target")
+    click("op_mask_preview", false, true)
+    #expect(model.maskIsolationPath == path, "Alt isolates the mask")
+    click("op_mask_preview", false, true)
+    #expect(model.maskIsolationPath == nil, "Alt again exits isolation")
+}
+
+@Test func theMacPanelBodyHasNoNativeOpacityMaskIntercept() throws {
+    let tests = (#filePath as NSString).deletingLastPathComponent
+    let path = ((tests as NSString).appendingPathComponent("../../Sources/Interpreter/YamlPanelBodyView.swift") as NSString)
+        .standardizingPath
+    let src = try String(contentsOfFile: path, encoding: .utf8)
+    #expect(src.count > 10_000, "the control: the view's source was read")
+    for widget in ["op_make_mask", "op_link_indicator"] {
+        let needle = "id == " + "\"" + widget + "\""
+        #expect(!src.contains(needle), "a native intercept for \(widget) remains")
+    }
+    // The two previews were keyed on their ids in renderPlaceholder.
+    #expect(!src.contains("id == " + "\"op_preview\" || id == " + "\"op_mask_preview\""),
+            "a native intercept for the previews remains")
+    // Clip and Invert Mask were keyed on their checkbox's bind.
+    for bind in ["selection_mask_clip", "selection_mask_invert"] {
+        let needle = "case " + "\"" + bind + "\":"
+        #expect(!src.contains(needle), "a native intercept for \(bind) remains")
+    }
+}
+
+// MARK: - Opacity: the chevron's slider (row 175)
+
+@Test func theOpacityChevronRevealsASliderThatCommitsLikeTheField() {
+    let model = modelWithSelectedRect()
+    let route = opacityRoute(model, clipping: true)
+    #expect(model.stateStore.getPanel(opacity, "slider_shown") as? Bool != true, "starts hidden")
+    route.click(shipped(opacity, "op_disclosure"))
+    #expect(model.stateStore.getPanel(opacity, "slider_shown") as? Bool == true, "the chevron reveals the row")
+    // The view's slider path: `handleSliderWrite` → `commitPanelField`, terminal on release.
+    commitPanelField(model: model, panelId: opacity, key: "opacity", value: 40.0, terminal: true)
+    #expect(abs(model.document.getElement([0, 0]).opacity - 0.4) < 1e-9,
+            "the slider's commit writes the selection's opacity")
 }

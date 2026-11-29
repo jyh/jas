@@ -78,6 +78,11 @@
         "array"
       ]
     },
+    "cycle_element_visibility": {
+      "path": [
+        "array"
+      ]
+    },
     "delete_artboard_by_id": {
       "id": [
         "string"
@@ -92,6 +97,11 @@
     "delete_symbol": {
       "master_id": [
         "string"
+      ]
+    },
+    "demote_to_solid": {
+      "fill_on_top": [
+        "boolean"
       ]
     },
     "detach": {
@@ -137,6 +147,14 @@
       ]
     },
     "lock_selection": {},
+    "make_mask": {
+      "clip": [
+        "boolean"
+      ],
+      "invert": [
+        "boolean"
+      ]
+    },
     "make_symbol": {
       "master_id": [
         "string"
@@ -200,6 +218,11 @@
         "string"
       ]
     },
+    "promote_to_gradient": {
+      "fill_on_top": [
+        "boolean"
+      ]
+    },
     "redefine": {
       "master_id": [
         "string"
@@ -211,6 +234,7 @@
         "string"
       ]
     },
+    "release_mask": {},
     "rotate_transform": {
       "angle": [
         "number"
@@ -240,6 +264,9 @@
       ],
       "sy": [
         "number"
+      ],
+      "wrap": [
+        "boolean"
       ]
     },
     "select_all": {},
@@ -253,12 +280,21 @@
         "array"
       ]
     },
+    "select_path": {
+      "path": [
+        "array"
+      ]
+    },
     "select_rect": {
       "extend": [
-        "boolean"
+        "boolean",
+        "number"
       ],
       "height": [
         "number"
+      ],
+      "root": [
+        "array"
       ],
       "width": [
         "number"
@@ -344,6 +380,22 @@
         "string"
       ]
     },
+    "set_element_name": {
+      "name": [
+        "string"
+      ],
+      "path": [
+        "array"
+      ]
+    },
+    "set_element_visibility": {
+      "path": [
+        "array"
+      ],
+      "visibility": [
+        "string"
+      ]
+    },
     "set_graphics_field": {
       "field": [
         "string"
@@ -368,6 +420,16 @@
       "value": [
         "boolean",
         "number"
+      ]
+    },
+    "set_mask_clip": {
+      "clip": [
+        "boolean"
+      ]
+    },
+    "set_mask_invert": {
+      "invert": [
+        "boolean"
       ]
     },
     "set_output_field": {
@@ -402,6 +464,11 @@
         "string"
       ]
     },
+    "set_target_layer": {
+      "path": [
+        "array"
+      ]
+    },
     "shear_transform": {
       "angle": [
         "number"
@@ -430,6 +497,16 @@
         "array"
       ]
     },
+    "toggle_mask": {
+      "clip": [
+        "boolean"
+      ],
+      "invert": [
+        "boolean"
+      ]
+    },
+    "toggle_mask_disabled": {},
+    "toggle_mask_linked": {},
     "unlock_all": {},
     "unpack_group_at": {
       "path": [
@@ -483,6 +560,9 @@
       "target_id": "witnessed",
       "target_path": "witnessed"
     },
+    "cycle_element_visibility": {
+      "path": "witnessed"
+    },
     "delete_artboard_by_id": {
       "id": "witnessed"
     },
@@ -492,6 +572,9 @@
     "delete_selection": {},
     "delete_symbol": {
       "master_id": "witnessed"
+    },
+    "demote_to_solid": {
+      "fill_on_top": "witnessed"
     },
     "detach": {
       "path": "witnessed"
@@ -514,6 +597,10 @@
       "parent_path": "witnessed"
     },
     "lock_selection": {},
+    "make_mask": {
+      "clip": "witnessed",
+      "invert": "witnessed"
+    },
     "make_symbol": {
       "master_id": "witnessed",
       "path": "witnessed",
@@ -544,11 +631,15 @@
       "master_id": "witnessed",
       "ref_id": "witnessed"
     },
+    "promote_to_gradient": {
+      "fill_on_top": "witnessed"
+    },
     "redefine": {
       "master_id": "witnessed",
       "path": "witnessed",
       "ref_id": "witnessed"
     },
+    "release_mask": {},
     "rotate_transform": {
       "angle": "witnessed",
       "rx": "witnessed",
@@ -560,7 +651,8 @@
       "scale_corners": "inert",
       "scale_strokes": "witnessed",
       "sx": "witnessed",
-      "sy": "witnessed"
+      "sy": "witnessed",
+      "wrap": "witnessed"
     },
     "select_all": {},
     "select_by_ids": {
@@ -569,9 +661,13 @@
     "select_element": {
       "path": "witnessed"
     },
+    "select_path": {
+      "path": "witnessed"
+    },
     "select_rect": {
       "extend": "witnessed",
       "height": "witnessed",
+      "root": "witnessed",
       "width": "witnessed",
       "x": "witnessed",
       "y": "witnessed"
@@ -608,6 +704,14 @@
       "field": "witnessed",
       "value": "witnessed"
     },
+    "set_element_name": {
+      "name": "witnessed",
+      "path": "witnessed"
+    },
+    "set_element_visibility": {
+      "path": "witnessed",
+      "visibility": "witnessed"
+    },
     "set_graphics_field": {
       "field": "witnessed",
       "value": "witnessed"
@@ -619,6 +723,12 @@
     "set_marks_and_bleed_field": {
       "field": "witnessed",
       "value": "witnessed"
+    },
+    "set_mask_clip": {
+      "clip": "witnessed"
+    },
+    "set_mask_invert": {
+      "invert": "witnessed"
     },
     "set_output_field": {
       "field": "witnessed",
@@ -632,6 +742,9 @@
     "set_print_preferences_field": {
       "field": "witnessed",
       "value": "witnessed"
+    },
+    "set_target_layer": {
+      "path": "witnessed"
     },
     "shear_transform": {
       "angle": "witnessed",
@@ -647,6 +760,12 @@
     "toggle_element_lock": {
       "path": "witnessed"
     },
+    "toggle_mask": {
+      "clip": "witnessed",
+      "invert": "witnessed"
+    },
+    "toggle_mask_disabled": {},
+    "toggle_mask_linked": {},
     "unlock_all": {},
     "unpack_group_at": {
       "path": "witnessed"
@@ -666,11 +785,14 @@
   ],
   "verbs_with_no_corpus_instance": [
     "apply_concept_operation",
+    "group_selection",
     "place_concept_instance",
     "promote_to_concept",
     "redo",
     "set_concept_param",
     "snapshot",
-    "undo"
+    "undo",
+    "ungroup_all",
+    "ungroup_selection"
   ]
 }

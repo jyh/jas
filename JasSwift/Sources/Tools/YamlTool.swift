@@ -22,6 +22,10 @@ struct ToolSpec {
     let cursor: String?
     let menuLabel: String?
     let shortcut: String?
+    /// Keys this tool's `on_keydown` takes BEFORE the app's shortcuts
+    /// (`claims_keys:`), because the handler owns their fall-through (the
+    /// Artboard tool's Delete). Rust `ToolSpec::claims_keys`.
+    let claimsKeys: [String]
     /// Initial values for `$tool.<id>.<var>` state.
     let stateDefaults: [String: Any]
     /// Event handlers keyed by event name (on_mousedown, on_mousemove,
@@ -43,6 +47,7 @@ struct ToolSpec {
             cursor: spec["cursor"] as? String,
             menuLabel: spec["menu_label"] as? String,
             shortcut: spec["shortcut"] as? String,
+            claimsKeys: (spec["claims_keys"] as? [Any])?.compactMap { $0 as? String } ?? [],
             stateDefaults: parseStateDefaults(spec["state"]),
             handlers: parseHandlers(spec["handlers"]),
             overlay: parseOverlay(spec["overlay"])
@@ -109,6 +114,13 @@ private func parseOverlay(_ val: Any?) -> [OverlaySpec] {
 
 // MARK: - YamlTool
 
+/// App-level `state.*` keys a tool's own handlers WRITE (the complement of
+/// ``bridgedStateKeys``): copied UP to the model's store after every event by
+/// ``handOffToolEvent(_:model:)``, so a dialog applying there (Rotate Options'
+/// OK) reads the point an Alt+click set (flask STATUS §537). Only a key the
+/// tool has set is copied. Mirrors the Rust `TOOL_OWNED_STATE_KEYS`.
+let toolOwnedStateKeys: [String] = ["transform_reference_point"]
+
 /// App-level `state.*` keys bridged into a tool's self-contained store
 /// before each event dispatch (via `syncAppState`) so commit-effects read
 /// live document values instead of the tool store's empty defaults. This
@@ -170,6 +182,13 @@ let bridgedStateKeys: [String] = [
 final class YamlTool: CanvasTool {
     let spec: ToolSpec
     private let store: StateStore
+    /// Document facts the host knows and this tool's store does not, merged
+    /// into every dispatch's `active_document` (Rust `document_facts`).
+    private var documentFacts: [String: Any] = [:]
+
+    func claimsKey(_ key: String) -> Bool { spec.claimsKeys.contains(key) }
+
+    func setDocumentFacts(_ facts: [String: Any]) { documentFacts = facts }
 
     init(spec: ToolSpec) {
         self.spec = spec
@@ -334,14 +353,19 @@ final class YamlTool: CanvasTool {
         // cached, so this is cheap per-dispatch.
         let ws = WorkspaceData.load()
         let actions = ws?.actions()
-        let preferences = ws?.data["preferences"] ?? NSNull()
+        let preferences: Any = Preferences.current() ?? NSNull()
+        var activeDocument: [String: Any] = [
+            "view_offset_x": model.viewOffsetX,
+            "view_offset_y": model.viewOffsetY,
+            "zoom_level": model.zoomLevel,
+            // G11: the innermost isolation entry, which the selection tool's
+            // `hit_test(x, y, root)` scans inside (null when not isolated).
+            "isolation_root": model.layersIsolationStack.last.map { $0 as Any } ?? NSNull(),
+        ]
+        activeDocument.merge(documentFacts) { _, fact in fact }
         let ctx: [String: Any] = [
             "event": payload,
-            "active_document": [
-                "view_offset_x": model.viewOffsetX,
-                "view_offset_y": model.viewOffsetY,
-                "zoom_level": model.zoomLevel,
-            ] as [String: Any],
+            "active_document": activeDocument,
             "preferences": preferences,
         ]
         // Registration tears down on DocRegistration deinit — handler
@@ -389,6 +413,14 @@ final class YamlTool: CanvasTool {
         ctx.requestUpdate()
     }
 
+    func ownedGlobals() -> [String: Any] {
+        var out: [String: Any] = [:]
+        for k in toolOwnedStateKeys {
+            if let v = store.get(k), !(v is NSNull) { out[k] = v }
+        }
+        return out
+    }
+
     func takeOpenedDialog() -> (id: String, params: [String: Any])? {
         guard let id = store.getDialogId() else { return nil }
         let params = store.getDialogParams() ?? [:]
@@ -406,8 +438,13 @@ final class YamlTool: CanvasTool {
     }
 
     func onDoubleClick(_ ctx: ToolContext, x: Double, y: Double) {
+        // `doc_x` / `doc_y` as a press carries them (`pointerPayload`): the
+        // selection tool's double-click hit-tests in document space (G11).
+        let m = ctx.model, z = m.zoomLevel
         dispatch("on_dblclick",
-                 payload: ["type": "dblclick", "x": x, "y": y],
+                 payload: ["type": "dblclick", "x": x, "y": y,
+                           "doc_x": z == 0 ? x : (x - m.viewOffsetX) / z,
+                           "doc_y": z == 0 ? y : (y - m.viewOffsetY) / z],
                  model: ctx.model)
         ctx.requestUpdate()
     }
@@ -1509,9 +1546,10 @@ private func drawBBoxGhost(
             }
             return TransformApply.scaleMatrix(sx: sx, sy: sy, rx: rx, ry: ry)
         case "rotate":
+            // Counter-clockwise on screen, as `dragToRotateAngle` has it.
             let tp = atan2(py - ry, px - rx)
             let tc = atan2(cy - ry, cx - rx)
-            var theta = (tc - tp) * (180 / Double.pi)
+            var theta = (tp - tc) * (180 / Double.pi)
             if shift { theta = (theta / 45.0).rounded() * 45.0 }
             return TransformApply.rotateMatrix(thetaDeg: theta, rx: rx, ry: ry)
         case "shear":

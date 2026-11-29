@@ -1,0 +1,1604 @@
+[
+  {
+    "name": "duplicate_swatch_copies_each_selected_swatch_after_itself",
+    "setup_svg": "rect_basic.svg",
+    "note": "swatches.yaml menu Duplicate Swatch; actions.yaml swatch.duplicate_selected: indices ascending, each copy right after its original with a running offset, named '<name> copy'; the copies become the selection. Values from the reference (workspace_interpreter/effects.py).",
+    "panel_state": {
+      "swatches_panel_content": {
+        "selected_library": "web_colors",
+        "selected_swatches": [
+          1,
+          3
+        ]
+      }
+    },
+    "actions": [
+      {
+        "panel_menu": {
+          "panel": "swatches_panel_content",
+          "address": {
+            "action": "duplicate_swatch"
+          }
+        }
+      }
+    ],
+    "expected_data": {
+      "swatch_libraries.web_colors.swatches.2": {
+        "name": "R=0 G=0 B=51 copy",
+        "color": "#000033",
+        "color_mode": "web_safe_rgb",
+        "color_type": "process",
+        "global": false
+      },
+      "swatch_libraries.web_colors.swatches.5": {
+        "name": "R=0 G=0 B=153 copy",
+        "color": "#000099",
+        "color_mode": "web_safe_rgb",
+        "color_type": "process",
+        "global": false
+      },
+      "swatch_libraries.web_colors.swatches.6.name": "R=0 G=0 B=204"
+    },
+    "expected_panel": {
+      "swatches_panel_content": {
+        "selected_swatches": [
+          2,
+          5
+        ]
+      }
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "delete_swatch_removes_the_selected_swatches",
+    "setup_svg": "rect_basic.svg",
+    "note": "swatch.delete_selected: indices descending (given unsorted here), the selection cleared.",
+    "panel_state": {
+      "swatches_panel_content": {
+        "selected_library": "web_colors",
+        "selected_swatches": [
+          3,
+          1
+        ]
+      }
+    },
+    "actions": [
+      {
+        "panel_menu": {
+          "panel": "swatches_panel_content",
+          "address": {
+            "action": "delete_swatch"
+          }
+        }
+      }
+    ],
+    "expected_data": {
+      "swatch_libraries.web_colors.swatches.0.name": "R=0 G=0 B=0",
+      "swatch_libraries.web_colors.swatches.1.name": "R=0 G=0 B=102",
+      "swatch_libraries.web_colors.swatches.2.name": "R=0 G=0 B=204",
+      "swatch_libraries.web_colors.swatches.-1.name": "R=255 G=255 B=255"
+    },
+    "expected_panel": {
+      "swatches_panel_content": {
+        "selected_swatches": []
+      }
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "sort_swatches_by_name_orders_by_code_point_and_clears_the_selection",
+    "setup_svg": "rect_basic.svg",
+    "note": "swatch.sort_by_name: stable, by code point ('B=102' before 'B=153' before 'B=51'), the selection cleared.",
+    "panel_state": {
+      "swatches_panel_content": {
+        "selected_library": "web_colors",
+        "selected_swatches": [
+          4
+        ]
+      }
+    },
+    "actions": [
+      {
+        "panel_menu": {
+          "panel": "swatches_panel_content",
+          "address": {
+            "action": "sort_swatches_by_name"
+          }
+        }
+      }
+    ],
+    "expected_data": {
+      "swatch_libraries.web_colors.swatches.0.name": "R=0 G=0 B=0",
+      "swatch_libraries.web_colors.swatches.1.name": "R=0 G=0 B=102",
+      "swatch_libraries.web_colors.swatches.2.name": "R=0 G=0 B=153",
+      "swatch_libraries.web_colors.swatches.-1.name": "R=51 G=51 B=51"
+    },
+    "expected_panel": {
+      "swatches_panel_content": {
+        "selected_swatches": []
+      }
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "select_all_unused_swatches_skips_the_document_red",
+    "setup_svg": "rect_basic.svg",
+    "note": "swatch.select_unused: every index whose colour is no element's fill or stroke; rect_basic's fill is #ff0000, web_colors index 180, the one index left out.",
+    "panel_state": {
+      "swatches_panel_content": {
+        "selected_library": "web_colors",
+        "selected_swatches": [
+          0
+        ]
+      }
+    },
+    "actions": [
+      {
+        "panel_menu": {
+          "panel": "swatches_panel_content",
+          "address": {
+            "action": "select_all_unused_swatches"
+          }
+        }
+      }
+    ],
+    "expected_panel": {
+      "swatches_panel_content": {
+        "selected_swatches": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          46,
+          47,
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          58,
+          59,
+          60,
+          61,
+          62,
+          63,
+          64,
+          65,
+          66,
+          67,
+          68,
+          69,
+          70,
+          71,
+          72,
+          73,
+          74,
+          75,
+          76,
+          77,
+          78,
+          79,
+          80,
+          81,
+          82,
+          83,
+          84,
+          85,
+          86,
+          87,
+          88,
+          89,
+          90,
+          91,
+          92,
+          93,
+          94,
+          95,
+          96,
+          97,
+          98,
+          99,
+          100,
+          101,
+          102,
+          103,
+          104,
+          105,
+          106,
+          107,
+          108,
+          109,
+          110,
+          111,
+          112,
+          113,
+          114,
+          115,
+          116,
+          117,
+          118,
+          119,
+          120,
+          121,
+          122,
+          123,
+          124,
+          125,
+          126,
+          127,
+          128,
+          129,
+          130,
+          131,
+          132,
+          133,
+          134,
+          135,
+          136,
+          137,
+          138,
+          139,
+          140,
+          141,
+          142,
+          143,
+          144,
+          145,
+          146,
+          147,
+          148,
+          149,
+          150,
+          151,
+          152,
+          153,
+          154,
+          155,
+          156,
+          157,
+          158,
+          159,
+          160,
+          161,
+          162,
+          163,
+          164,
+          165,
+          166,
+          167,
+          168,
+          169,
+          170,
+          171,
+          172,
+          173,
+          174,
+          175,
+          176,
+          177,
+          178,
+          179,
+          181,
+          182,
+          183,
+          184,
+          185,
+          186,
+          187,
+          188,
+          189,
+          190,
+          191,
+          192,
+          193,
+          194,
+          195,
+          196,
+          197,
+          198,
+          199,
+          200,
+          201,
+          202,
+          203,
+          204,
+          205,
+          206,
+          207,
+          208,
+          209,
+          210,
+          211,
+          212,
+          213,
+          214,
+          215
+        ]
+      }
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "duplicate_brush_inserts_a_copy_with_a_free_slug",
+    "setup_svg": "corner_path.svg",
+    "note": "brushes.yaml menu Duplicate Brush; brush.duplicate_selected: the copy right after its original, slug <slug>_copy, name '<name> copy'; the copies become the selection.",
+    "panel_state": {
+      "brushes_panel_content": {
+        "selected_library": "default_brushes",
+        "selected_brushes": [
+          "round_3pt"
+        ]
+      }
+    },
+    "actions": [
+      {
+        "panel_menu": {
+          "panel": "brushes_panel_content",
+          "address": {
+            "action": "duplicate_brush"
+          }
+        }
+      }
+    ],
+    "expected_data": {
+      "brush_libraries.default_brushes.brushes.2": {
+        "name": "3 pt. Round copy",
+        "slug": "round_3pt_copy",
+        "type": "calligraphic",
+        "angle": 0,
+        "roundness": 100,
+        "size": 3,
+        "angle_variation": {
+          "mode": "fixed"
+        },
+        "roundness_variation": {
+          "mode": "fixed"
+        },
+        "size_variation": {
+          "mode": "fixed"
+        }
+      },
+      "brush_libraries.default_brushes.brushes.3.slug": "round_7pt"
+    },
+    "expected_panel": {
+      "brushes_panel_content": {
+        "selected_brushes": [
+          "round_3pt_copy"
+        ]
+      }
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "delete_brush_removes_the_selected_slugs",
+    "setup_svg": "corner_path.svg",
+    "note": "brush.delete_selected: every brush whose slug is selected, the selection cleared.",
+    "panel_state": {
+      "brushes_panel_content": {
+        "selected_library": "default_brushes",
+        "selected_brushes": [
+          "round_3pt",
+          "flat_5pt"
+        ]
+      }
+    },
+    "actions": [
+      {
+        "panel_menu": {
+          "panel": "brushes_panel_content",
+          "address": {
+            "action": "delete_brush"
+          }
+        }
+      }
+    ],
+    "expected_data": {
+      "brush_libraries.default_brushes.brushes.1.slug": "round_7pt",
+      "brush_libraries.default_brushes.brushes.2.slug": "oval_5pt",
+      "brush_libraries.default_brushes.brushes.-1.slug": "bristle_round"
+    },
+    "expected_panel": {
+      "brushes_panel_content": {
+        "selected_brushes": []
+      }
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "sort_brushes_by_name_orders_by_code_point",
+    "setup_svg": "corner_path.svg",
+    "note": "brush.sort_by_name: stable, by code point, so '10 pt. Round' precedes '3 pt. Round' and 'Tapered' is last.",
+    "panel_state": {
+      "brushes_panel_content": {
+        "selected_library": "default_brushes",
+        "selected_brushes": []
+      }
+    },
+    "actions": [
+      {
+        "panel_menu": {
+          "panel": "brushes_panel_content",
+          "address": {
+            "action": "sort_brushes_by_name"
+          }
+        }
+      }
+    ],
+    "expected_data": {
+      "brush_libraries.default_brushes.brushes.0.slug": "round_10pt",
+      "brush_libraries.default_brushes.brushes.1.slug": "round_3pt",
+      "brush_libraries.default_brushes.brushes.5.slug": "basic",
+      "brush_libraries.default_brushes.brushes.-1.slug": "art_tapered"
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "select_all_unused_brushes_skips_the_applied_brush",
+    "setup_svg": "corner_path.svg",
+    "note": "brush.select_unused: every slug no element carries as stroke_brush '<library>/<slug>'; the path carries default_brushes/oval_5pt after the apply.",
+    "panel_state": {
+      "brushes_panel_content": {
+        "selected_library": "default_brushes",
+        "selected_brushes": []
+      }
+    },
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "action": "apply_brush_to_selection",
+        "params": {
+          "library": "default_brushes",
+          "brush_slug": "oval_5pt"
+        }
+      },
+      {
+        "panel_menu": {
+          "panel": "brushes_panel_content",
+          "address": {
+            "action": "select_all_unused_brushes"
+          }
+        }
+      }
+    ],
+    "expected_panel": {
+      "brushes_panel_content": {
+        "selected_brushes": [
+          "basic",
+          "round_3pt",
+          "round_7pt",
+          "flat_5pt",
+          "round_10pt",
+          "art_tapered",
+          "pattern_diamonds",
+          "bristle_round"
+        ]
+      }
+    },
+    "expected_can_undo": true
+  },
+  {
+    "name": "show_art_brushes_toggles_art_out_of_the_filter",
+    "setup_svg": "corner_path.svg",
+    "note": "brushes.yaml menu Show Art Brushes (params type: art), five rows share the action so the label separates them; list_toggle removes a present value.",
+    "panel_state": {
+      "brushes_panel_content": {
+        "selected_library": "default_brushes",
+        "selected_brushes": []
+      }
+    },
+    "actions": [
+      {
+        "panel_menu": {
+          "panel": "brushes_panel_content",
+          "address": {
+            "action": "toggle_brush_category",
+            "label": "Show Art Brushes"
+          }
+        }
+      }
+    ],
+    "expected_panel": {
+      "brushes_panel_content": {
+        "category_filter": [
+          "calligraphic",
+          "scatter",
+          "pattern",
+          "bristle"
+        ]
+      }
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "reset_magic_wand_panel_restores_every_option",
+    "setup_svg": "rect_basic.svg",
+    "note": "magic_wand.yaml menu Reset; actions.yaml reset_magic_wand_panel writes every option back to its default in the panel AND in state.magic_wand_*. The seed moves four options off their defaults. Values from the reference.",
+    "panel_state": {
+      "magic_wand_panel_content": {
+        "fill_tolerance": 10,
+        "opacity": false,
+        "blending_mode": true,
+        "stroke_weight_tolerance": 2.5
+      }
+    },
+    "actions": [
+      {
+        "panel_menu": {
+          "panel": "magic_wand_panel_content",
+          "address": {
+            "action": "reset_magic_wand_panel"
+          }
+        }
+      }
+    ],
+    "expected_panel": {
+      "magic_wand_panel_content": {
+        "fill_color": true,
+        "fill_tolerance": 32,
+        "stroke_color": true,
+        "stroke_tolerance": 32,
+        "stroke_weight": true,
+        "stroke_weight_tolerance": 5,
+        "opacity": true,
+        "opacity_tolerance": 5,
+        "blending_mode": false
+      }
+    },
+    "expected_state": {
+      "magic_wand_fill_color": true,
+      "magic_wand_fill_tolerance": 32,
+      "magic_wand_stroke_color": true,
+      "magic_wand_stroke_tolerance": 32,
+      "magic_wand_stroke_weight": true,
+      "magic_wand_stroke_weight_tolerance": 5,
+      "magic_wand_opacity": true,
+      "magic_wand_opacity_tolerance": 5,
+      "magic_wand_blending_mode": false
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "reset_boolean_panel_clears_the_last_operation",
+    "setup_svg": "overlapping_rects.svg",
+    "note": "boolean.yaml menu Reset Panel; actions.yaml reset_boolean_panel clears state.last_boolean_op, which the union before it set to \"union\", so Repeat has nothing to repeat.",
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "action": "boolean_union"
+      },
+      {
+        "panel_menu": {
+          "panel": "boolean_panel_content",
+          "address": {
+            "action": "reset_boolean_panel"
+          }
+        }
+      }
+    ],
+    "expected_state": {
+      "last_boolean_op": null
+    },
+    "expected_can_undo": true
+  },
+  {
+    "name": "enter_isolation_mode_pushes_the_selected_group",
+    "setup_svg": "group_nested.svg",
+    "note": "layers.yaml menu Enter Isolation Mode; actions.yaml enter_isolation_mode pushes the one selected row (here the group at [0,0]; the menu row is enabled only for one selected container) onto panel.isolation_stack. Value from the reference, given the rollup count 1 the ports compute from this seed.",
+    "panel_state": {
+      "layers_panel_content": {
+        "layers_panel_selection": [
+          [
+            0,
+            0
+          ]
+        ]
+      }
+    },
+    "actions": [
+      {
+        "panel_menu": {
+          "panel": "layers_panel_content",
+          "address": {
+            "action": "enter_isolation_mode"
+          }
+        }
+      }
+    ],
+    "expected_panel": {
+      "layers_panel_content": {
+        "isolation_stack": [
+          [
+            0,
+            0
+          ]
+        ]
+      }
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "exit_isolation_mode_pops_one_level",
+    "setup_svg": "group_nested.svg",
+    "note": "layers.yaml menu Exit Isolation Mode; actions.yaml exit_isolation_mode pops the innermost level of panel.isolation_stack. Value from the reference.",
+    "panel_state": {
+      "layers_panel_content": {
+        "isolation_stack": [
+          [
+            0
+          ],
+          [
+            0,
+            0
+          ]
+        ]
+      }
+    },
+    "actions": [
+      {
+        "panel_menu": {
+          "panel": "layers_panel_content",
+          "address": {
+            "action": "exit_isolation_mode"
+          }
+        }
+      }
+    ],
+    "expected_panel": {
+      "layers_panel_content": {
+        "isolation_stack": [
+          [
+            0
+          ]
+        ]
+      }
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "hanging_punctuation_turns_on_for_the_selected_paragraph",
+    "setup_svg": "paragraph_justified.svg",
+    "note": "paragraph.yaml menu Hanging Punctuation; actions.yaml toggle_hanging_punctuation flips hanging_punctuation in the panel as derived from the selection, and applies the whole panel to the selected paragraphs. The paragraph starts without it, so it turns on.",
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "panel_menu": {
+          "panel": "paragraph_panel_content",
+          "address": {
+            "action": "toggle_hanging_punctuation"
+          }
+        }
+      }
+    ],
+    "expected_json": "hanging_punctuation_turns_on_for_the_selected_paragraph_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "name": "reset_paragraph_panel_clears_the_paragraph_fields",
+    "setup_svg": "paragraph_hyphenated_mixed.svg",
+    "note": "paragraph.yaml menu Reset Panel; actions.yaml reset_paragraph_panel applies the panel's defaults to the selected paragraphs, which clears their hyphenate attribute (a default is omitted, never written).",
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "panel_menu": {
+          "panel": "paragraph_panel_content",
+          "address": {
+            "action": "reset_paragraph_panel"
+          }
+        }
+      }
+    ],
+    "expected_json": "reset_paragraph_panel_clears_the_paragraph_fields_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "name": "repeat_boolean_operation_reapplies_the_remembered_union",
+    "setup_svg": "overlapping_rects.svg",
+    "note": "boolean.yaml menu Repeat Boolean Operation; actions.yaml repeat_boolean_operation fires the operation state.last_boolean_op names on the current selection. With 'union' remembered, Select All then Repeat must leave exactly the document the action corpus pins for a union of the same two rects, so the golden is that file, not a copy (flask STATUS 547 finding F: the engine refused the row).",
+    "state": {
+      "last_boolean_op": "union"
+    },
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "panel_menu": {
+          "panel": "boolean_panel_content",
+          "address": {
+            "action": "repeat_boolean_operation"
+          }
+        }
+      }
+    ],
+    "expected_json": "../actions/boolean_union_overlapping_rects_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "name": "swatch_options_ok_edits_the_selected_swatch",
+    "setup_svg": "rect_basic.svg",
+    "note": "swatches.yaml menu Swatch Options... (open_swatch_options, mode edit) opens on the selected swatch; a new name and hex, then OK (swatch_options_confirm -> swatch.store, edit mode) REPLACES that swatch: name and '#rrggbb' lower-case colour, the library's length unchanged.",
+    "panel_state": {
+      "swatches_panel_content": {
+        "selected_library": "web_colors",
+        "selected_swatches": [
+          3
+        ]
+      }
+    },
+    "actions": [
+      {
+        "panel_menu": {
+          "panel": "swatches_panel_content",
+          "address": {
+            "action": "open_swatch_options"
+          }
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "so_name_input"
+          },
+          "event": "commit",
+          "value": "Navy Three"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "so_hex"
+          },
+          "event": "commit",
+          "value": "1A2B3C"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "action": "swatch_options_confirm",
+            "label": "OK"
+          },
+          "event": "click"
+        }
+      }
+    ],
+    "expected_dialog": null,
+    "expected_data": {
+      "swatch_libraries.web_colors.swatches.3.name": "Navy Three",
+      "swatch_libraries.web_colors.swatches.3.color": "#1a2b3c",
+      "swatch_libraries.web_colors.swatches.2.name": "R=0 G=0 B=102",
+      "swatch_libraries.web_colors.swatches.215.name": "R=255 G=255 B=255"
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "new_swatch_ok_appends_to_the_selected_library",
+    "setup_svg": "rect_basic.svg",
+    "note": "swatches.yaml menu New Swatch (new_swatch) opens Swatch Options in create mode on the panel's selected library; a name and hex, then OK (swatch_options_confirm -> swatch.store, create mode) APPENDS it at the end. Until 2026-10-31 new_swatch passed no library and OK appended nothing.",
+    "panel_state": {
+      "swatches_panel_content": {
+        "selected_library": "web_colors",
+        "selected_swatches": []
+      }
+    },
+    "actions": [
+      {
+        "panel_menu": {
+          "panel": "swatches_panel_content",
+          "address": {
+            "action": "new_swatch"
+          }
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "so_name_input"
+          },
+          "event": "commit",
+          "value": "Fresh"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "so_hex"
+          },
+          "event": "commit",
+          "value": "1A2B3C"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "action": "swatch_options_confirm",
+            "label": "OK"
+          },
+          "event": "click"
+        }
+      }
+    ],
+    "expected_dialog": null,
+    "expected_data": {
+      "swatch_libraries.web_colors.swatches.216.name": "Fresh",
+      "swatch_libraries.web_colors.swatches.216.color": "#1a2b3c",
+      "swatch_libraries.web_colors.swatches.215.name": "R=255 G=255 B=255"
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "add_used_colors_appends_the_one_colour_the_library_lacks",
+    "setup_svg": "paste_hidden_named_layer.svg",
+    "note": "swatches.yaml menu Add Used Colors; actions.yaml swatch.add_used_colors appends each document colour the library lacks, sorted by hex, named 'R=r G=g B=b'. The document's blue is already web_colors' #0000ff, its green #008000 is not, so exactly one swatch is appended. Values from the reference.",
+    "panel_state": {
+      "swatches_panel_content": {
+        "selected_library": "web_colors"
+      }
+    },
+    "actions": [
+      {
+        "panel_menu": {
+          "panel": "swatches_panel_content",
+          "address": {
+            "action": "add_used_colors"
+          }
+        }
+      }
+    ],
+    "expected_data": {
+      "swatch_libraries.web_colors.swatches.216": {
+        "name": "R=0 G=128 B=0",
+        "color": "#008000",
+        "color_mode": "rgb",
+        "color_type": "process",
+        "global": false
+      },
+      "swatch_libraries.web_colors.swatches.-1.color": "#008000",
+      "swatch_libraries.web_colors.swatches.215.name": "R=255 G=255 B=255"
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "stroke_swap_arrowheads_exchanges_shape_and_scale",
+    "setup_svg": "line_basic.svg",
+    "note": "stroke.yaml stk_swap_arrowheads (an icon button; its click runs actions.yaml swap_arrowheads): the start arrowhead and its scale trade places with the end's, in the panel and in state. Seeded with a 150 % simple arrow at the start, the defaults (none, 100 %) at the end.",
+    "panel_state": {
+      "stroke_panel_content": {
+        "start_arrowhead": "simple_arrow",
+        "start_arrowhead_scale": 150
+      }
+    },
+    "state": {
+      "stroke_start_arrowhead": "simple_arrow",
+      "stroke_start_arrowhead_scale": 150
+    },
+    "actions": [
+      {
+        "panel_event": {
+          "panel": "stroke_panel_content",
+          "address": {
+            "id": "stk_swap_arrowheads"
+          },
+          "event": "click"
+        }
+      }
+    ],
+    "expected_panel": {
+      "stroke_panel_content": {
+        "start_arrowhead": "none",
+        "end_arrowhead": "simple_arrow",
+        "start_arrowhead_scale": 100,
+        "end_arrowhead_scale": 150
+      }
+    },
+    "expected_state": {
+      "stroke_start_arrowhead": "none",
+      "stroke_end_arrowhead": "simple_arrow",
+      "stroke_start_arrowhead_scale": 100,
+      "stroke_end_arrowhead_scale": 150
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "layers_type_filter_pick_checks_and_unchecks_a_type",
+    "setup_svg": "group_nested.svg",
+    "note": "layers.yaml lp_filter_button (a dropdown; a plain pick of a type item raises `toggle`, whose behavior runs actions.yaml toggle_layers_type_filter with element_type = item.value): Circle, then Path, then Circle again. The set is driven both ways, so a mutant that only adds (or only removes) reads wrong. Values from the reference's list_toggle: [circle], [circle, path], [path].",
+    "actions": [
+      {
+        "panel_event": {
+          "panel": "layers_panel_content",
+          "address": {
+            "id": "lp_filter_button"
+          },
+          "event": "toggle",
+          "value": "circle"
+        }
+      },
+      {
+        "panel_event": {
+          "panel": "layers_panel_content",
+          "address": {
+            "id": "lp_filter_button"
+          },
+          "event": "toggle",
+          "value": "path"
+        }
+      },
+      {
+        "panel_event": {
+          "panel": "layers_panel_content",
+          "address": {
+            "id": "lp_filter_button"
+          },
+          "event": "toggle",
+          "value": "circle"
+        }
+      }
+    ],
+    "expected_panel": {
+      "layers_panel_content": {
+        "type_filter": [
+          "path"
+        ]
+      }
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "exit_isolation_to_level_keeps_the_levels_up_to_the_clicked_crumb",
+    "setup_svg": "group_nested.svg",
+    "note": "layers.yaml lp_breadcrumb: clicking the first crumb passes level_index = level._index + 1 = 1; actions.yaml exit_isolation_to_level keeps that many levels of panel.isolation_stack, popping the rest (two levels seeded, one kept). The web and Mac breadcrumbs truncate natively to the same length.",
+    "panel_state": {
+      "layers_panel_content": {
+        "isolation_stack": [
+          [
+            0
+          ],
+          [
+            0,
+            0
+          ]
+        ]
+      }
+    },
+    "actions": [
+      {
+        "action": "exit_isolation_to_level",
+        "panel": "layers_panel_content",
+        "params": {
+          "level_index": 1
+        }
+      }
+    ],
+    "expected_panel": {
+      "layers_panel_content": {
+        "isolation_stack": [
+          [
+            0
+          ]
+        ]
+      }
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "exit_isolation_to_level_zero_exits_isolation",
+    "setup_svg": "group_nested.svg",
+    "note": "layers.yaml lp_breadcrumb's chevron passes level_index 0: every level is popped and isolation is fully exited.",
+    "panel_state": {
+      "layers_panel_content": {
+        "isolation_stack": [
+          [
+            0
+          ],
+          [
+            0,
+            0
+          ]
+        ]
+      }
+    },
+    "actions": [
+      {
+        "action": "exit_isolation_to_level",
+        "panel": "layers_panel_content",
+        "params": {
+          "level_index": 0
+        }
+      }
+    ],
+    "expected_panel": {
+      "layers_panel_content": {
+        "isolation_stack": []
+      }
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "save_brush_library_opens_with_the_library_name",
+    "setup_svg": "corner_path.svg",
+    "note": "STATUS-jas row 8 (brush-library design B.1). brushes.yaml menu Save Brush Library opens brush_library_save with the selected library slug as param.library and its display name as the proposed name.",
+    "panel_state": {
+      "brushes_panel_content": {
+        "selected_library": "default_brushes",
+        "selected_brushes": []
+      }
+    },
+    "actions": [
+      {
+        "panel_menu": {
+          "panel": "brushes_panel_content",
+          "address": {
+            "action": "save_brush_library"
+          }
+        }
+      }
+    ],
+    "expected_dialog": {
+      "id": "brush_library_save",
+      "state": {
+        "name": "Default Brushes"
+      }
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "save_brush_library_ok_saves_a_copy_under_a_new_slug",
+    "setup_svg": "corner_path.svg",
+    "note": "Design B.2: \"My Set\" slugs to my_set, a slug no library has, so the save is a NEW library: a copy of default_brushes named My Set, opened expanded after the open ones, and selected. The source is untouched.",
+    "panel_state": {
+      "brushes_panel_content": {
+        "selected_library": "default_brushes",
+        "selected_brushes": []
+      }
+    },
+    "actions": [
+      {
+        "panel_menu": {
+          "panel": "brushes_panel_content",
+          "address": {
+            "action": "save_brush_library"
+          }
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "brush_lib_name_input"
+          },
+          "event": "commit",
+          "value": "My Set"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "action": "save_brush_library_confirm",
+            "label": "Save"
+          },
+          "event": "click"
+        }
+      }
+    ],
+    "expected_dialog": null,
+    "expected_data": {
+      "brush_libraries.my_set.name": "My Set",
+      "brush_libraries.default_brushes.name": "Default Brushes",
+      "brush_libraries.my_set.brushes.0.slug": "basic"
+    },
+    "expected_panel": {
+      "brushes_panel_content": {
+        "selected_library": "my_set",
+        "open_libraries": [
+          {
+            "id": "default_brushes",
+            "collapsed": false
+          },
+          {
+            "id": "my_set",
+            "collapsed": false
+          }
+        ]
+      }
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "save_brush_library_under_the_source_slug_saves_in_place",
+    "setup_svg": "corner_path.svg",
+    "note": "Design B.2 collision rule: \"default brushes!\" slugs to default_brushes, the SOURCE library own slug, so the save is in place: the name changes, no library is added, the open list and the selection stay. (No new library is witnessed by the open list: every new save opens its library.)",
+    "panel_state": {
+      "brushes_panel_content": {
+        "selected_library": "default_brushes",
+        "selected_brushes": []
+      }
+    },
+    "actions": [
+      {
+        "panel_menu": {
+          "panel": "brushes_panel_content",
+          "address": {
+            "action": "save_brush_library"
+          }
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "brush_lib_name_input"
+          },
+          "event": "commit",
+          "value": "default brushes!"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "action": "save_brush_library_confirm",
+            "label": "Save"
+          },
+          "event": "click"
+        }
+      }
+    ],
+    "expected_dialog": null,
+    "expected_data": {
+      "brush_libraries.default_brushes.name": "default brushes!"
+    },
+    "expected_panel": {
+      "brushes_panel_content": {
+        "selected_library": "default_brushes",
+        "open_libraries": [
+          {
+            "id": "default_brushes",
+            "collapsed": false
+          }
+        ]
+      }
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "toggle_brush_library_open_closes_an_open_library_whatever_its_collapse",
+    "setup_svg": "corner_path.svg",
+    "note": "Design A.1: the Open Brush Library submenu row runs toggle_brush_library_open, a keyed list_toggle on id. The open entry is COLLAPSED, so a whole-value toggle would not find it (the stale-field direction, W2b-7); the keyed one removes it.",
+    "panel_state": {
+      "brushes_panel_content": {
+        "selected_library": "default_brushes",
+        "selected_brushes": [],
+        "open_libraries": [
+          {
+            "id": "default_brushes",
+            "collapsed": true
+          }
+        ]
+      }
+    },
+    "actions": [
+      {
+        "action": "toggle_brush_library_open",
+        "params": {
+          "library": "default_brushes"
+        }
+      }
+    ],
+    "expected_panel": {
+      "brushes_panel_content": {
+        "open_libraries": []
+      }
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "toggle_brush_library_open_opens_a_closed_library_expanded",
+    "setup_svg": "corner_path.svg",
+    "note": "Design A.1, the other direction: a library not in the open list is appended as {id, collapsed: false}.",
+    "panel_state": {
+      "brushes_panel_content": {
+        "selected_library": "default_brushes",
+        "selected_brushes": [],
+        "open_libraries": []
+      }
+    },
+    "actions": [
+      {
+        "action": "toggle_brush_library_open",
+        "params": {
+          "library": "default_brushes"
+        }
+      }
+    ],
+    "expected_panel": {
+      "brushes_panel_content": {
+        "open_libraries": [
+          {
+            "id": "default_brushes",
+            "collapsed": false
+          }
+        ]
+      }
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "toggle_swatch_library_open_closes_an_open_library_whatever_its_collapse",
+    "setup_svg": "rect_basic.svg",
+    "note": "Design 2026-10-28 section 3.4: Swatches onto the brush primitives. The Open Swatch Library row runs toggle_swatch_library_open, a keyed list_toggle on id; the open entry is collapsed, so only a keyed toggle finds it. Toggle rather than add-only: SWP-162 allows either, and Brushes toggles.",
+    "panel_state": {
+      "swatches_panel_content": {
+        "selected_library": "web_colors",
+        "selected_swatches": [],
+        "open_libraries": [
+          {
+            "id": "web_colors",
+            "collapsed": true
+          }
+        ]
+      }
+    },
+    "actions": [
+      {
+        "action": "toggle_swatch_library_open",
+        "params": {
+          "library": "web_colors"
+        }
+      }
+    ],
+    "expected_panel": {
+      "swatches_panel_content": {
+        "open_libraries": []
+      }
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "toggle_swatch_library_open_opens_a_closed_library_expanded",
+    "setup_svg": "rect_basic.svg",
+    "note": "The other direction: a library not in the open list is appended as {id, collapsed: false}.",
+    "panel_state": {
+      "swatches_panel_content": {
+        "selected_library": "web_colors",
+        "selected_swatches": [],
+        "open_libraries": []
+      }
+    },
+    "actions": [
+      {
+        "action": "toggle_swatch_library_open",
+        "params": {
+          "library": "web_colors"
+        }
+      }
+    ],
+    "expected_panel": {
+      "swatches_panel_content": {
+        "open_libraries": [
+          {
+            "id": "web_colors",
+            "collapsed": false
+          }
+        ]
+      }
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "save_swatch_library_opens_with_the_library_name",
+    "setup_svg": "rect_basic.svg",
+    "note": "Design 2026-10-28 section 3.4: Save Swatch Library opens swatch_library_save with the selected library id and its name proposed, as Save Brush Library does.",
+    "panel_state": {
+      "swatches_panel_content": {
+        "selected_library": "web_colors",
+        "selected_swatches": [],
+        "open_libraries": [
+          {
+            "id": "web_colors",
+            "collapsed": false
+          }
+        ]
+      }
+    },
+    "actions": [
+      {
+        "panel_menu": {
+          "panel": "swatches_panel_content",
+          "address": {
+            "action": "save_swatch_library"
+          }
+        }
+      }
+    ],
+    "expected_dialog": {
+      "id": "swatch_library_save",
+      "state": {
+        "name": "Web Colors"
+      }
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "save_swatch_library_ok_saves_a_copy_under_a_new_id",
+    "setup_svg": "rect_basic.svg",
+    "note": "swatch.save_library: \"Sunset Palette\" is a new id, so a copy of web_colors named Sunset Palette is added, opened expanded after the open ones, and selected; web_colors is untouched. Until row 8 the web saved natively (a download only) and the Mac logged.",
+    "panel_state": {
+      "swatches_panel_content": {
+        "selected_library": "web_colors",
+        "selected_swatches": [],
+        "open_libraries": [
+          {
+            "id": "web_colors",
+            "collapsed": false
+          }
+        ]
+      }
+    },
+    "actions": [
+      {
+        "panel_menu": {
+          "panel": "swatches_panel_content",
+          "address": {
+            "action": "save_swatch_library"
+          }
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "swatch_lib_name_input"
+          },
+          "event": "commit",
+          "value": "Sunset Palette"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "action": "save_swatch_library_confirm",
+            "label": "Save"
+          },
+          "event": "click"
+        }
+      }
+    ],
+    "expected_dialog": null,
+    "expected_data": {
+      "swatch_libraries.sunset_palette.name": "Sunset Palette",
+      "swatch_libraries.web_colors.name": "Web Colors",
+      "swatch_libraries.sunset_palette.swatches.0.color": "#000000"
+    },
+    "expected_panel": {
+      "swatches_panel_content": {
+        "selected_library": "sunset_palette",
+        "open_libraries": [
+          {
+            "id": "web_colors",
+            "collapsed": false
+          },
+          {
+            "id": "sunset_palette",
+            "collapsed": false
+          }
+        ]
+      }
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "set_gradient_active_library_switches_the_preset_strip",
+    "setup_svg": "rect_basic.svg",
+    "note": "Design 2026-10-28 section 3.4, gradient: the Open Gradient Library row runs set_gradient_active_library, which makes that library the one the preset strip shows (panel.active_library_id; neutrals by default).",
+    "panel_state": {
+      "gradient_panel_content": {
+        "active_library_id": "neutrals"
+      }
+    },
+    "actions": [
+      {
+        "action": "set_gradient_active_library",
+        "params": {
+          "library": "spectrums"
+        }
+      }
+    ],
+    "expected_panel": {
+      "gradient_panel_content": {
+        "active_library_id": "spectrums"
+      }
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "save_gradient_library_opens_with_the_active_library_name",
+    "setup_svg": "rect_basic.svg",
+    "note": "Design 2026-11-17 gradient-library tier section 2: Save Gradient Library opens gradient_library_save on the ACTIVE library with its name proposed.",
+    "panel_state": {
+      "gradient_panel_content": {
+        "active_library_id": "neutrals"
+      }
+    },
+    "actions": [
+      {
+        "panel_menu": {
+          "panel": "gradient_panel_content",
+          "address": {
+            "action": "gradient_save_library"
+          }
+        }
+      }
+    ],
+    "expected_dialog": {
+      "id": "gradient_library_save",
+      "state": {
+        "name": "Neutrals"
+      }
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "save_gradient_library_ok_saves_a_copy_that_becomes_active",
+    "setup_svg": "rect_basic.svg",
+    "note": "gradient.save_library: \"Warm Tones\" is a new id, so a copy of neutrals named Warm Tones is added and becomes the active library (the panel shows one); neutrals is untouched.",
+    "panel_state": {
+      "gradient_panel_content": {
+        "active_library_id": "neutrals"
+      }
+    },
+    "actions": [
+      {
+        "panel_menu": {
+          "panel": "gradient_panel_content",
+          "address": {
+            "action": "gradient_save_library"
+          }
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "gradient_lib_name_input"
+          },
+          "event": "commit",
+          "value": "Warm Tones"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "action": "gradient_save_library_confirm",
+            "label": "Save"
+          },
+          "event": "click"
+        }
+      }
+    ],
+    "expected_dialog": null,
+    "expected_data": {
+      "gradient_libraries.warm_tones.name": "Warm Tones",
+      "gradient_libraries.neutrals.name": "Neutrals"
+    },
+    "expected_panel": {
+      "gradient_panel_content": {
+        "active_library_id": "warm_tones"
+      }
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "gradient_reverse_flips_the_selected_fill_gradient",
+    "setup_svg": "gradient_fill_only.svg",
+    "note": "gradient.yaml menu Reverse Gradient; actions.yaml gradient_reverse writes gradient_reversed(panel.stops) to gradient_stops. The rect's linear fill is red@0 (midpoint 35, opacity 60), blue@100; reversed it is blue@0 with midpoint 100 - 35 = 65, red@100 with midpoint 50 (test_fixtures/gradient_stop/menu_transform.json's law). fill_on_top; the rect is the only element (gradient_fill_only.svg is gradient_fill_and_stroke.svg without its path), so Select All is not a mixed selection. The golden differs from the setup only in those two stops.",
+    "actions": [
+      {
+        "action": "select_all",
+        "params": {}
+      },
+      {
+        "panel_menu": {
+          "panel": "gradient_panel_content",
+          "address": {
+            "action": "gradient_reverse"
+          }
+        }
+      }
+    ],
+    "expected_json": "gradient_reverse_flips_the_selected_fill_gradient_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "name": "gradient_reset_midpoints_resets_the_selected_fill_gradient",
+    "setup_svg": "gradient_fill_only.svg",
+    "note": "gradient.yaml menu Reset Midpoints; actions.yaml gradient_reset_midpoints writes gradient_midpoints_reset(panel.stops) to gradient_stops. The rect's fill midpoint 35 becomes 50; locations, colours and opacities stay, on the one rect (gradient_fill_only.svg). The golden differs from the setup only in that midpoint.",
+    "actions": [
+      {
+        "action": "select_all",
+        "params": {}
+      },
+      {
+        "panel_menu": {
+          "panel": "gradient_panel_content",
+          "address": {
+            "action": "gradient_reset_midpoints"
+          }
+        }
+      }
+    ],
+    "expected_json": "gradient_reset_midpoints_resets_the_selected_fill_gradient_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "name": "gradient_distribute_stops_spaces_the_selected_fill_gradient",
+    "setup_svg": "gradient_three_stops.svg",
+    "note": "gradient.yaml menu Distribute Stops Evenly; actions.yaml gradient_distribute_stops writes gradient_distributed(panel.stops) to gradient_stops. The rect's linear fill is red@0 (midpoint 35), green@25 (midpoint 70), blue@100; distributed, green moves to 100 * 1 / 2 = 50 and every midpoint is 50 (test_fixtures/gradient_stop/menu_transform.json's law). gradient_three_stops.svg is gradient_fill_only.svg with the green stop added, so the rect is the whole selection and the row is enabled (three stops). The golden differs from the setup only in that location and those two midpoints.",
+    "actions": [
+      {
+        "action": "select_all",
+        "params": {}
+      },
+      {
+        "panel_menu": {
+          "panel": "gradient_panel_content",
+          "address": {
+            "action": "gradient_distribute_stops"
+          }
+        }
+      }
+    ],
+    "expected_json": "gradient_distribute_stops_spaces_the_selected_fill_gradient_expected.json",
+    "expected_can_undo": true
+  }
+]

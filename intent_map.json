@@ -44,8 +44,10 @@
       ]
     },
     "apply_concept_operation": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.apply_concept_operation"
+      ]
     },
     "artboard_options_confirm": {
       "class": "journaling",
@@ -153,8 +155,15 @@
       ],
       "doc_verbs": []
     },
+    "close_window": {
+      "class": "ui-state",
+      "doc_verbs": []
+    },
     "close_without_saving": {
       "class": "ui-state",
+      "dispatches": [
+        "close_window"
+      ],
       "doc_verbs": []
     },
     "collapse_dock": {
@@ -182,8 +191,10 @@
       ]
     },
     "confirm_rename": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.op"
+      ]
     },
     "convert_to_artboards": {
       "class": "ui-state",
@@ -194,20 +205,24 @@
       "doc_verbs": []
     },
     "cut": {
-      "class": "ui-state",
+      "class": "journaling",
       "dispatches": [
         "copy",
         "delete_selection"
       ],
-      "doc_verbs": []
+      "doc_verbs": [
+        "doc.op"
+      ]
     },
     "cut_orphan_confirm_ok": {
       "class": "ui-state",
       "doc_verbs": []
     },
     "cycle_element_visibility": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.op"
+      ]
     },
     "delete_artboard_from_dialog": {
       "class": "journaling",
@@ -248,24 +263,36 @@
       "doc_verbs": []
     },
     "delete_selection": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.op"
+      ]
     },
     "delete_swatch": {
       "class": "ui-state",
       "doc_verbs": []
     },
     "delete_symbol_action": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.delete_symbol"
+      ]
     },
     "delete_symbol_orphan_confirm_ok": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.delete_symbol"
+      ]
     },
     "delete_workspace": {
       "class": "ui-state",
       "doc_verbs": []
+    },
+    "disable_opacity_mask": {
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.op"
+      ]
     },
     "discard_and_close_tab": {
       "class": "ui-state",
@@ -402,13 +429,37 @@
       "class": "ui-state",
       "doc_verbs": []
     },
-    "group": {
+    "gradient_distribute_stops": {
       "class": "ui-state",
       "doc_verbs": []
     },
-    "hide_selection": {
+    "gradient_reset_midpoints": {
       "class": "ui-state",
       "doc_verbs": []
+    },
+    "gradient_reverse": {
+      "class": "ui-state",
+      "doc_verbs": []
+    },
+    "gradient_save_library": {
+      "class": "ui-state",
+      "doc_verbs": []
+    },
+    "gradient_save_library_confirm": {
+      "class": "ui-state",
+      "doc_verbs": []
+    },
+    "group": {
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.op"
+      ]
+    },
+    "hide_selection": {
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.op"
+      ]
     },
     "invert_active_color": {
       "class": "ui-state",
@@ -423,44 +474,78 @@
       ]
     },
     "layers_element_select": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.op"
+      ]
     },
     "layers_nav_down": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "dispatches": [
+        "layers_panel_select"
+      ],
+      "doc_verbs": [
+        "doc.op"
+      ]
     },
     "layers_nav_left": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "dispatches": [
+        "layers_panel_select"
+      ],
+      "doc_verbs": [
+        "doc.op"
+      ]
     },
     "layers_nav_right": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "dispatches": [
+        "layers_panel_select"
+      ],
+      "doc_verbs": [
+        "doc.op"
+      ]
     },
     "layers_nav_up": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "dispatches": [
+        "layers_panel_select"
+      ],
+      "doc_verbs": [
+        "doc.op"
+      ]
     },
     "layers_panel_select": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.op"
+      ]
     },
     "layers_select_all": {
       "class": "ui-state",
       "doc_verbs": []
     },
     "lock": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.op"
+      ]
     },
     "make_compound_shape": {
       "class": "ui-state",
       "doc_verbs": []
     },
     "make_instance": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.make_instance"
+      ]
+    },
+    "make_opacity_mask": {
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.op"
+      ]
     },
     "maximize_canvas": {
       "class": "ui-state",
@@ -506,12 +591,21 @@
       "doc_verbs": []
     },
     "new_symbol": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.new_symbol"
+      ]
     },
     "noop": {
       "class": "ui-state",
       "doc_verbs": []
+    },
+    "nudge_selection": {
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.snapshot",
+        "doc.translate_selection"
+      ]
     },
     "open_artboard_options": {
       "class": "ui-state",
@@ -578,24 +672,34 @@
       "doc_verbs": []
     },
     "paste": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.paste"
+      ]
     },
     "paste_in_place": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.paste"
+      ]
     },
     "paste_preserving_layers": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.paste"
+      ]
     },
     "place_concept_instance": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.place_concept_instance"
+      ]
     },
     "place_instance": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.place_instance"
+      ]
     },
     "print_dialog_done": {
       "class": "journaling",
@@ -622,11 +726,16 @@
       ]
     },
     "promote_to_concept": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.promote_to_concept"
+      ]
     },
     "quit": {
       "class": "ui-state",
+      "dispatches": [
+        "close_window"
+      ],
       "doc_verbs": []
     },
     "rearrange_artboards": {
@@ -634,10 +743,22 @@
       "doc_verbs": []
     },
     "redo": {
+      "class": "doc-direct",
+      "doc_verbs": [
+        "doc.op"
+      ]
+    },
+    "release_compound_shape": {
       "class": "ui-state",
       "doc_verbs": []
     },
-    "release_compound_shape": {
+    "release_opacity_mask": {
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.op"
+      ]
+    },
+    "release_transform": {
       "class": "ui-state",
       "doc_verbs": []
     },
@@ -746,6 +867,13 @@
     },
     "save_all_and_close": {
       "class": "ui-state",
+      "dispatches": [
+        "save_all_then_close"
+      ],
+      "doc_verbs": []
+    },
+    "save_all_then_close": {
+      "class": "ui-state",
       "doc_verbs": []
     },
     "save_and_close": {
@@ -768,6 +896,10 @@
       "doc_verbs": []
     },
     "save_brush_library": {
+      "class": "ui-state",
+      "doc_verbs": []
+    },
+    "save_brush_library_confirm": {
       "class": "ui-state",
       "doc_verbs": []
     },
@@ -821,8 +953,10 @@
       "doc_verbs": []
     },
     "select_all": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.op"
+      ]
     },
     "select_all_unused_brushes": {
       "class": "ui-state",
@@ -854,6 +988,9 @@
     },
     "set_artboard_fill_preset": {
       "class": "ui-state",
+      "dispatches": [
+        "open_color_picker"
+      ],
       "doc_verbs": []
     },
     "set_artboard_reference_point": {
@@ -873,18 +1010,28 @@
       "doc_verbs": []
     },
     "set_concept_param": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.set_concept_param"
+      ]
     },
     "set_fill_none": {
       "class": "ui-state",
       "doc_verbs": []
     },
     "set_fill_type_gradient": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.promote_to_gradient"
+      ]
     },
     "set_fill_type_solid": {
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.demote_to_solid"
+      ]
+    },
+    "set_gradient_active_library": {
       "class": "ui-state",
       "doc_verbs": []
     },
@@ -946,16 +1093,20 @@
       "doc_verbs": []
     },
     "show_all": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.op"
+      ]
     },
     "show_panel": {
       "class": "ui-state",
       "doc_verbs": []
     },
     "solo_element_visibility": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.op"
+      ]
     },
     "solo_layers_type_filter": {
       "class": "ui-state",
@@ -997,6 +1148,10 @@
       "class": "ui-state",
       "doc_verbs": []
     },
+    "toggle_all_caps": {
+      "class": "ui-state",
+      "doc_verbs": []
+    },
     "toggle_all_layers_lock": {
       "class": "doc-direct",
       "doc_verbs": [
@@ -1027,6 +1182,10 @@
       "class": "ui-state",
       "doc_verbs": []
     },
+    "toggle_brush_library_open": {
+      "class": "ui-state",
+      "doc_verbs": []
+    },
     "toggle_brush_library_persistent": {
       "class": "ui-state",
       "doc_verbs": []
@@ -1044,8 +1203,10 @@
       "doc_verbs": []
     },
     "toggle_element_lock": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.op"
+      ]
     },
     "toggle_element_twirl": {
       "class": "ui-state",
@@ -1067,6 +1228,38 @@
       "class": "ui-state",
       "doc_verbs": []
     },
+    "toggle_new_masks_clipping": {
+      "class": "ui-state",
+      "doc_verbs": []
+    },
+    "toggle_new_masks_inverted": {
+      "class": "ui-state",
+      "doc_verbs": []
+    },
+    "toggle_opacity_options": {
+      "class": "ui-state",
+      "doc_verbs": []
+    },
+    "toggle_opacity_slider": {
+      "class": "ui-state",
+      "doc_verbs": []
+    },
+    "toggle_opacity_thumbnails": {
+      "class": "ui-state",
+      "doc_verbs": []
+    },
+    "toggle_page_isolated_blending": {
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.set_document_setup_field"
+      ]
+    },
+    "toggle_page_knockout_group": {
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.set_document_setup_field"
+      ]
+    },
     "toggle_pane": {
       "class": "ui-state",
       "doc_verbs": []
@@ -1075,25 +1268,59 @@
       "class": "ui-state",
       "doc_verbs": []
     },
+    "toggle_small_caps": {
+      "class": "ui-state",
+      "doc_verbs": []
+    },
+    "toggle_snap_to_glyph_visible": {
+      "class": "ui-state",
+      "doc_verbs": []
+    },
+    "toggle_subscript": {
+      "class": "ui-state",
+      "doc_verbs": []
+    },
+    "toggle_superscript": {
+      "class": "ui-state",
+      "doc_verbs": []
+    },
+    "toggle_swatch_library_open": {
+      "class": "ui-state",
+      "doc_verbs": []
+    },
     "toggle_use_preview_bounds": {
       "class": "ui-state",
       "doc_verbs": []
     },
     "undo": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "doc-direct",
+      "doc_verbs": [
+        "doc.op"
+      ]
     },
     "ungroup": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.op"
+      ]
     },
     "ungroup_all": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.op"
+      ]
+    },
+    "unlink_opacity_mask": {
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.op"
+      ]
     },
     "unlock_all": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.op"
+      ]
     },
     "zoom_in": {
       "class": "view",
@@ -1116,21 +1343,32 @@
   },
   "generated_from": "workspace/workspace.json",
   "generator": "scripts/gen_intent_map.py",
-  "scope_note": "ACTION seam (dispatch_action) ONLY. 45 doc.* effect verbs -- including every DRAWING verb -- are reachable only from tool/panel/dialog YAML and are NOT in this map. An AI tool schema derived from this map alone would omit drawing entirely. See INTENT_MAP.md.",
+  "scope_note": "ACTION seam (dispatch_action) ONLY. 47 doc.* effect verbs -- including every DRAWING verb -- are reachable only from tool/panel/dialog YAML and are NOT in this map. An AI tool schema derived from this map alone would omit drawing entirely. See INTENT_MAP.md.",
   "summary": {
     "action_seam_doc_verbs": [
+      "doc.apply_concept_operation",
       "doc.clone_at",
       "doc.create_artboard",
       "doc.create_layer",
       "doc.delete_artboard_by_id",
       "doc.delete_at",
+      "doc.delete_symbol",
+      "doc.demote_to_solid",
       "doc.duplicate_artboard",
       "doc.insert_after",
       "doc.insert_at",
+      "doc.make_instance",
       "doc.move_artboards_down",
       "doc.move_artboards_up",
+      "doc.new_symbol",
+      "doc.op",
+      "doc.paste",
+      "doc.place_concept_instance",
+      "doc.place_instance",
       "doc.preview.clear",
       "doc.preview.restore",
+      "doc.promote_to_concept",
+      "doc.promote_to_gradient",
       "doc.rotate.apply",
       "doc.scale.apply",
       "doc.set",
@@ -1139,6 +1377,7 @@
       "doc.set_artboard_options_field",
       "doc.set_attr_on_selection",
       "doc.set_color_management_field",
+      "doc.set_concept_param",
       "doc.set_document_setup_field",
       "doc.set_graphics_field",
       "doc.set_marks_and_bleed_field",
@@ -1147,6 +1386,7 @@
       "doc.set_print_preferences_field",
       "doc.shear.apply",
       "doc.snapshot",
+      "doc.translate_selection",
       "doc.unpack_group_at",
       "doc.wrap_in_group",
       "doc.wrap_in_layer",
@@ -1157,18 +1397,19 @@
       "doc.zoom.set"
     ],
     "by_class": {
-      "doc-direct": 3,
-      "journaling": 25,
+      "doc-direct": 5,
+      "journaling": 66,
       "native-intercept": 1,
       "preview": 3,
       "tool-lifecycle": 1,
-      "ui-state": 202,
+      "ui-state": 188,
       "view": 6
     },
     "doc_verbs_outside_action_seam": [
       "doc.add_element",
       "doc.add_path_from_anchor_buffer",
       "doc.add_path_from_buffer",
+      "doc.artboard.click_narrow",
       "doc.artboard.create_commit",
       "doc.artboard.delete_panel_selected",
       "doc.artboard.duplicate_apply",
@@ -1204,37 +1445,50 @@
       "doc.preview.capture",
       "doc.select_in_rect",
       "doc.select_polygon_from_buffer",
+      "doc.set_editing_target",
       "doc.set_selection",
       "doc.snapshot.restore",
+      "doc.toggle_mask_isolation",
       "doc.toggle_selection",
-      "doc.translate_selection",
       "doc.zoom.fit_marquee",
       "doc.zoom.scrubby",
       "doc.zoom.set_full"
     ],
-    "journaling_actions": 25,
+    "journaling_actions": 66,
     "native_intercepts": [
       "export_to_pdf"
     ],
-    "total_actions": 240,
+    "total_actions": 269,
     "verb_table": {
       "always": [
+        "doc.apply_concept_operation",
         "doc.copy_selection",
         "doc.create_artboard",
         "doc.delete_artboard_by_id",
         "doc.delete_at",
         "doc.delete_selection",
+        "doc.delete_symbol",
+        "doc.demote_to_solid",
         "doc.duplicate_artboard",
         "doc.insert_after",
         "doc.insert_at",
+        "doc.make_instance",
         "doc.move_artboards_down",
         "doc.move_artboards_up",
+        "doc.new_symbol",
+        "doc.op",
+        "doc.paste",
+        "doc.place_concept_instance",
+        "doc.place_instance",
+        "doc.promote_to_concept",
+        "doc.promote_to_gradient",
         "doc.select_in_rect",
         "doc.set_advanced_field",
         "doc.set_artboard_field",
         "doc.set_artboard_options_field",
         "doc.set_attr_on_selection",
         "doc.set_color_management_field",
+        "doc.set_concept_param",
         "doc.set_document_setup_field",
         "doc.set_graphics_field",
         "doc.set_marks_and_bleed_field",

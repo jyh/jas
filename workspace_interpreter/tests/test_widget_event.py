@@ -50,15 +50,16 @@ def _recorder(store, panel_id):
 
 
 class TestContractTable:
-    def test_the_seventeen_kinds_and_nothing_else(self):
+    def test_the_twenty_kinds_and_nothing_else(self):
         families = [we.INPUT_KINDS, we.BOOLEAN_KINDS, we.ITEM_KINDS,
-                    we.CHECK_KINDS, we.OPTION_KINDS, we.CLICK_KINDS]
+                    we.CHECK_KINDS, we.OPTION_KINDS, we.CLICK_KINDS, we.STOPS_KINDS]
         assert set(we.ALLOWED_EVENTS) == set().union(*families)
-        assert len(we.INPUT_KINDS) == 10 and len(we.BOOLEAN_KINDS) == 2
+        assert len(we.INPUT_KINDS) == 12 and len(we.BOOLEAN_KINDS) == 2
         assert we.ITEM_KINDS == {"dropdown"}
         assert we.CHECK_KINDS == {"radio"} and we.OPTION_KINDS == {"radio_group"}
         assert we.CLICK_KINDS == {"button", "icon_button"}
-        assert sum(len(f) for f in families) == len(set().union(*families)) == 17, \
+        assert we.STOPS_KINDS == {"gradient_slider"}
+        assert sum(len(f) for f in families) == len(set().union(*families)) == 20, \
             "the families are disjoint"
 
     def test_a_button_clicks_and_names_its_two_pointer_events(self):
@@ -1109,6 +1110,55 @@ def _button_labelled(node, label):
     return found[0]
 
 
+class TestBodylessBehavior:
+    """WIDGET_EVENTS.md, "A behavior with no body": an entry with no `action`
+    and no `effects` runs nothing and is not counted, but still owns its event
+    (STATUS-jas row 138; the shipped ones are the Layers and Artboards rows'
+    drag entries)."""
+
+    ACTIONS = TestClickSynthetic.ACTIONS
+
+    def _store(self):
+        store = StateStore()
+        store.init_dialog("d", {"n": 7, "hits": 0})
+        return store
+
+    def test_a_bodyless_click_is_inert_and_still_owns_the_click(self):
+        store = self._store()
+        w = {"type": "button", "action": "record", "params": {"n": "dialog.n"},
+             "behavior": [{"event": "click", "description": "the shell does it"}]}
+        r = we.click(w, "click", store, panel=None, actions=self.ACTIONS)
+        assert r == we.EventResult("inert", behaviors_run=0)
+        assert store.get("got_n") is None, "the node-level action did not run"
+
+    def test_an_empty_effects_list_is_bodyless_too(self):
+        store = self._store()
+        w = {"type": "button", "behavior": [{"event": "click", "effects": []}]}
+        r = we.click(w, "click", store, panel=None, actions=self.ACTIONS)
+        assert r == we.EventResult("inert", behaviors_run=0)
+
+    def test_a_bodyless_entry_beside_a_bodied_one_does_not_stop_it(self):
+        store = self._store()
+        w = {"type": "button", "behavior": [
+            {"event": "click", "description": "the shell does it"},
+            {"event": "click", "action": "record", "params": {"n": "dialog.n"}}]}
+        r = we.click(w, "click", store, panel=None, actions=self.ACTIONS)
+        assert r == we.EventResult("committed", behaviors_run=1)
+        assert store.get("got_n") == 7
+
+    def test_a_bodyless_press_behavior_is_inert_and_writes_no_bind(self):
+        # CONTROL for the counter's other caller: a boolean press whose only
+        # click behavior is body-less owns the press (no bind write) and ran
+        # nothing.
+        store = StateStore()
+        store.init_panel("p", {"on": False})
+        w = {"type": "toggle", "bind": {"checked": "panel.on"},
+             "behavior": [{"event": "click", "description": "native"}]}
+        r = we.press(w, store, panel={"id": "p"})
+        assert r.outcome == "inert" and r.behaviors_run == 0
+        assert store.get_panel("p", "on") is False
+
+
 class TestShippedRotateButtons:
     """Rotate Options' Copy and OK both run `rotate_options_confirm`; only the
     literal `copy:` differs, so a port that reads a YAML `false` as the text
@@ -1129,6 +1179,53 @@ class TestShippedRotateButtons:
 
     def test_copy_copies(self):
         assert self._run("Copy") == (we.EventResult("committed", behaviors_run=1), 30, True)
+
+
+class TestDialogOnChange:
+    """A write to a field of the open dialog runs the dialog's `on_change`
+    action, once, in the same event. The transform dialogs' "Preview: the
+    canvas re-renders live" is that action (`rotate_options_preview`); until
+    2026-10-24 the reference wrote the bind outside any batch, so a typed
+    angle previewed only at the NEXT button press, while the engine ran it."""
+
+    ACTIONS = {"seen": {"effects": [{"set": {"fired": "state.fired + 1",
+                                              "fired_angle": "dialog.angle"}}]}}
+
+    def _store(self):
+        store = StateStore({"fired": 0})
+        store.init_dialog("d", {"angle": 0, "on": False})
+        store.set_dialog_on_change("seen")
+        store.take_dialog_dirty()
+        return store
+
+    def test_a_commit_runs_on_change_with_the_new_value(self):
+        store = self._store()
+        w = {"type": "number_input", "bind": {"value": "dialog.angle"}}
+        r = we.commit(w, "30", store, panel=None, actions=self.ACTIONS)
+        assert r.outcome == "committed"
+        assert (store.get("fired"), store.get("fired_angle")) == (1, 30.0)
+
+    def test_a_press_runs_on_change(self):
+        store = self._store()
+        w = {"type": "toggle", "bind": {"checked": "dialog.on"}}
+        we.press(w, store, panel=None, actions=self.ACTIONS)
+        assert store.get_dialog("on") is True
+        assert store.get("fired") == 1
+
+    def test_a_behavior_batch_runs_it_once_not_twice(self):
+        store = self._store()
+        w = {"type": "number_input", "bind": {"value": "dialog.angle"},
+             "behavior": [{"event": "commit", "effects": [{"set": {"x": "1"}}]}]}
+        we.commit(w, "5", store, panel=None, actions=self.ACTIONS)
+        assert store.get("fired") == 1
+
+    def test_a_panel_write_runs_no_dialog_action(self):
+        store = self._store()
+        store.init_panel("p", {"n": 0})
+        store.set_active_panel("p")
+        w = {"type": "number_input", "bind": {"value": "panel.n"}}
+        we.commit(w, "4", store, panel=None, actions=self.ACTIONS)
+        assert store.get("fired") == 0
 
 
 class TestPickSynthetic:
@@ -1308,3 +1405,247 @@ def test_a_color_bar_refuses_anything_but_two_numbers(text):
 def test_a_color_bar_is_an_input_kind_with_the_sliders_events():
     assert "color_bar" in we.INPUT_KINDS
     assert we.ALLOWED_EVENTS["color_bar"] == we.ALLOWED_EVENTS["slider"] == ("commit", "change")
+
+
+# ── The Color Picker's strip and field (finding 13, step 2b) ──────────────
+# The strip (`color_hue_bar`) parses ONE number v; the field
+# (`color_gradient`) parses a point "u,v" as color_bar does. A commit writes
+# the PICK, rounded half away from zero, to the dialog's binds, and only in
+# H mode (`dialog.radio_channel`, absent meaning h); off H it is WrongMode.
+
+_PICKS = os.path.join(os.path.dirname(__file__), "..", "..", "test_fixtures",
+                      "algorithms", "picker_picks.json")
+
+
+def _pick_vectors(function):
+    with open(_PICKS, encoding="utf-8") as f:
+        return [v for v in json.load(f)["vectors"] if v["function"] == function]
+
+
+_STRIP = {"type": "color_hue_bar", "bind": {"value": "dialog.h"}}
+_FIELD = {"type": "color_gradient",
+          "bind": {"hue": "dialog.h", "saturation": "dialog.s", "brightness": "dialog.b"}}
+
+
+def _picker(**fields):
+    store = StateStore()
+    store.init_dialog("color_picker", {"h": 7, "s": 7, "b": 7, **fields})
+    return store
+
+
+@pytest.mark.parametrize("text, want", [
+    ("0.25", 0.25), ("0", 0.0), ("1", 1.0), ("1.4", 1.0), ("-0.2", 0.0),
+])
+def test_a_hue_strip_commit_is_one_clamped_number(text, want):
+    assert we.parse_commit(_STRIP, text) == (True, want), text
+
+
+@pytest.mark.parametrize("text", ["0.5,0.5", "a", "", ".5", "0.5 ", "+0.5"])
+def test_a_hue_strip_refuses_anything_but_one_number(text):
+    assert we.parse_commit(_STRIP, text) == (False, None), text
+
+
+@pytest.mark.parametrize("text, want", [
+    ("0.25,0.5", [0.25, 0.5]), ("1.4,-0.2", [1.0, 0.0]), ("-3,7", [0.0, 1.0]),
+])
+def test_a_field_commit_is_a_clamped_point_as_the_color_bars(text, want):
+    assert we.parse_commit(_FIELD, text) == (True, want), text
+
+
+@pytest.mark.parametrize("text", ["0.5", "0.5,0.5,0.5", "0.5, 0.5", ",0.5", ""])
+def test_a_field_refuses_anything_but_two_numbers(text):
+    assert we.parse_commit(_FIELD, text) == (False, None), text
+
+
+def test_the_strip_and_the_field_are_input_kinds():
+    for kind in ("color_hue_bar", "color_gradient"):
+        assert kind in we.INPUT_KINDS
+        assert we.ALLOWED_EVENTS[kind] == ("commit", "change")
+
+
+@pytest.mark.parametrize("vec", [v for v in _pick_vectors("strip_value") if v["max"] == 359.0],
+                         ids=lambda v: v["name"])
+def test_a_strip_commit_writes_the_picked_hue_rounded(vec):
+    store = _picker(radio_channel="h")
+    r = we.commit(_STRIP, repr(vec["v"]), store, panel=None)
+    assert r.outcome == "committed" and r.bind_written, r
+    assert store.get_dialog("h") == vec["written"], (vec["name"], store.get_dialog("h"))
+
+
+@pytest.mark.parametrize("vec", _pick_vectors("gradient_sb"), ids=lambda v: v["name"])
+def test_a_field_commit_writes_the_picked_saturation_and_brightness_rounded(vec):
+    store = _picker(radio_channel="h")
+    r = we.commit(_FIELD, f"{vec['u']!r},{vec['v']!r}", store, panel=None)
+    assert r.outcome == "committed" and r.bind_written, r
+    assert [store.get_dialog("s"), store.get_dialog("b")] == vec["written"], vec["name"]
+    assert store.get_dialog("h") == 7, "the field never writes the hue"
+
+
+def test_an_absent_radio_channel_is_h_mode():
+    store = _picker()
+    assert we.commit(_STRIP, "0.25", store, panel=None).bind_written
+    assert store.get_dialog("h") == 269       # 269.25, never a .5 tie
+
+
+_COMMITS = os.path.join(os.path.dirname(__file__), "..", "..", "test_fixtures",
+                        "algorithms", "picker_commits.json")
+_ROLE_KEY = {"value": "h", "saturation": "s", "brightness": "b"}
+
+
+def _commit_vectors():
+    with open(_COMMITS, encoding="utf-8") as f:
+        return json.load(f)["vectors"]
+
+
+@pytest.mark.parametrize("vec", _commit_vectors(), ids=lambda v: v["name"])
+def test_a_picker_commit_replays_picker_commits_json(vec):
+    """Every vector of `picker_commits.json` (finding 13, step 2b): the
+    parse, the refusal by class, and each bind role's written pick."""
+    widget = _STRIP if vec["kind"] == "color_hue_bar" else _FIELD
+    fields = {} if "radio_channel" not in vec else {"radio_channel": vec["radio_channel"]}
+    store = _picker(**fields)
+    r = we.commit(widget, vec["text"], store, panel=None)
+    if "refusal" in vec:
+        assert r == we.EventResult("refused", reason=vec["refusal"]), (vec["name"], r)
+        assert (store.get_dialog("h"), store.get_dialog("s"), store.get_dialog("b")) == (7, 7, 7)
+        return
+    assert r.outcome == "committed" and r.value == vec["value"], (vec["name"], r)
+    want = {"h": 7, "s": 7, "b": 7}
+    want.update({_ROLE_KEY[role]: n for role, n in vec["writes"].items()})
+    got = {k: store.get_dialog(k) for k in ("h", "s", "b")}
+    assert got == want, (vec["name"], got)
+
+
+@pytest.mark.parametrize("widget, text", [(_STRIP, "0.5"), (_FIELD, "0.5,0.5")])
+@pytest.mark.parametrize("mode", ["s", "b", "r", "g", "bl"])
+def test_off_h_mode_a_pick_is_refused_wrong_mode_and_writes_nothing(widget, text, mode):
+    store = _picker(radio_channel=mode)
+    r = we.commit(widget, text, store, panel=None)
+    assert r == we.EventResult("refused", reason=we.WRONG_MODE), (mode, r)
+    assert (store.get_dialog("h"), store.get_dialog("s"), store.get_dialog("b")) == (7, 7, 7)
+
+
+
+@pytest.mark.parametrize("mode", [3, True, ["s"]], ids=["number", "bool", "list"])
+def test_a_radio_channel_that_is_not_text_is_h_mode(mode):
+    """#794's LOW 2: only a TEXT mode other than `h` is WrongMode. A mode
+    that is not text reads as h, as the engine's door and its pictures read
+    it (`panel_plan.rs` `display_of`, `panel_behavior.rs` `commit_value`)."""
+    store = _picker(radio_channel=mode)
+    r = we.commit(_STRIP, "0.25", store, panel=None)
+    assert r.outcome == "committed" and r.bind_written, (mode, r)
+    assert store.get_dialog("h") == 269
+
+
+def test_an_empty_radio_channel_is_wrong_mode():
+    """The control for the arm above: an empty TEXT mode is not h."""
+    store = _picker(radio_channel="")
+    assert we.commit(_STRIP, "0.25", store, panel=None) == \
+        we.EventResult("refused", reason=we.WRONG_MODE)
+
+
+@pytest.mark.parametrize("widget, text", [
+    ({"type": "color_hue_bar", "bind": {"value": "panel.h"}}, "0.25"),
+    ({"type": "color_gradient", "bind": {"saturation": "panel.s", "brightness": "panel.b"}}, "0.5,0.5"),
+], ids=["strip", "field"])
+def test_a_pick_writes_only_a_dialog_target_outside_a_panel(widget, text):
+    """#794's LOW 1: a pick writes its DIALOG binds only, and only when the
+    widget is not in a panel, as the engine's door does. A strip or field
+    bound to `panel.` (which no YAML does) writes nothing and, with no
+    behavior, is inert."""
+    store = _picker()
+    store.init_panel("p", {"h": 7, "s": 7, "b": 7})
+    r = we.commit(widget, text, store, panel={"id": "p"})
+    assert r.outcome == "inert" and not r.bind_written, r
+    assert [store.get_panel("p", k) for k in ("h", "s", "b")] == [7, 7, 7]
+
+
+def test_a_dialog_bound_pick_inside_a_panel_writes_nothing():
+    """The engine writes a pick only with no panel (`(Some(("dialog", key)),
+    None)` in `commit_value`); the reference agrees. The control: the same
+    widget with no panel writes."""
+    store = _picker()
+    store.init_panel("p", {})
+    assert we.commit(_STRIP, "0.25", store, panel={"id": "p"}).outcome == "inert"
+    assert store.get_dialog("h") == 7
+    assert we.commit(_STRIP, "0.25", store, panel=None).bind_written
+    assert store.get_dialog("h") == 269
+
+# ── Text entry: input, keydown, blur on a text_input (STATUS-jas item 40) ──
+
+
+class TestTextEntry:
+    """What `input`, `keydown` and `blur` carry (design
+    2026-10-27-jas-DESIGN-text-entry-events): `event.value` is the field's
+    text (for `keydown`, the text before the key acts), `event.key` the key's
+    name on `keydown` only, plus the four modifiers. None writes a bind."""
+
+    PID = "t_panel"
+
+    def _field(self):
+        return {"type": "text_input", "bind": {"value": "panel.name"},
+                "behavior": [
+                    {"event": "keydown", "condition": "event.key == 'Enter'",
+                     "effects": [{"set": {"confirmed": "event.value"}}]},
+                    {"event": "keydown", "condition": "event.key == 'Escape'",
+                     "effects": [{"set": {"cancelled": "true"}}]},
+                    {"event": "blur", "effects": [{"set": {"blurred": "event.value"}}]},
+                    {"event": "input", "effects": [{"set": {"typed": "event.value"}}]},
+                    {"event": "commit", "effects": [{"set": {"never": "1"}}]},
+                ]}
+
+    def test_enter_carries_the_key_and_the_text(self):
+        store = _panel_store(self.PID, {"name": "Old"})
+        r = we.text_entry(self._field(), "keydown", store, panel=None, text="Sun", key="Enter")
+        assert r == we.EventResult("committed", value="Sun", behaviors_run=1)
+        assert (store.get("confirmed"), store.get("cancelled")) == ("Sun", None)
+        assert store.get_panel(self.PID, "name") == "Old", "no bind write"
+        assert store.get("never") is None, "a key is not a commit"
+
+    def test_escape_runs_only_the_escape_behavior(self):
+        store = _panel_store(self.PID, {"name": "Old"})
+        r = we.text_entry(self._field(), "keydown", store, panel=None, text="Sun", key="Escape")
+        assert r.behaviors_run == 1
+        assert (store.get("confirmed"), store.get("cancelled")) == (None, True)
+
+    def test_another_key_runs_nothing(self):
+        store = _panel_store(self.PID, {})
+        r = we.text_entry(self._field(), "keydown", store, panel=None, text="Su", key="n")
+        assert r == we.EventResult("inert", value="Su")
+
+    def test_blur_and_input_carry_the_text_and_no_key(self):
+        store = _panel_store(self.PID, {})
+        w = self._field()
+        w["behavior"].append({"event": "blur", "effects": [{"set": {"blur_key": "event.key"}}]})
+        assert we.text_entry(w, "blur", store, panel=None, text="Sun", key="Enter").behaviors_run == 2
+        assert (store.get("blurred"), store.get("blur_key")) == ("Sun", None), \
+            "a key is carried on keydown only"
+        assert we.text_entry(w, "input", store, panel=None, text="S").behaviors_run == 1
+        assert store.get("typed") == "S"
+
+    def test_modifiers_ride_on_the_event(self):
+        store = _panel_store(self.PID, {})
+        w = {"type": "text_input", "behavior": [
+            {"event": "keydown", "effects": [{"set": {"s": "event.shift", "c": "event.ctrl"}}]}]}
+        we.text_entry(w, "keydown", store, panel=None, text="", key="Tab", modifiers={"shift": True})
+        assert (store.get("s"), store.get("c")) == (True, False)
+
+    def test_refusals(self):
+        store = _panel_store(self.PID, {"off": True})
+        assert we.text_entry({"type": "number_input"}, "keydown", store, panel=None,
+                             text="1", key="Enter").reason == we.WRONG_KIND
+        assert we.text_entry(self._field(), "commit", store, panel=None,
+                             text="x").reason == we.WRONG_EVENT
+        assert we.text_entry(self._field(), "keydown", store, panel=None,
+                             text="x", key=None).reason == we.MISSING_VALUE, "a keydown names its key"
+        assert we.text_entry(self._field(), "blur", store, panel=None,
+                             text=None).reason == we.MISSING_VALUE
+        off = dict(self._field(), bind={"disabled": "panel.off"})
+        assert we.text_entry(off, "blur", store, panel=None, text="x").reason == we.DISABLED
+
+    def test_scope_names_ride_beside_event(self):
+        store = _panel_store(self.PID, {})
+        w = {"type": "text_input", "behavior": [
+            {"event": "blur", "effects": [{"set": {"p": "node.path"}}]}]}
+        we.text_entry(w, "blur", store, panel=None, text="x", scope={"node": {"path": [1, 0]}})
+        assert store.get("p") == [1, 0]

@@ -15,8 +15,12 @@ public func makeMeasurer(family: String, weight: String, style: String, size: Do
     let attrs: [NSAttributedString.Key: Any] = [.font: font]
     return { s in
         if s.isEmpty { return 0.0 }
-        let str = NSAttributedString(string: s, attributes: attrs)
-        return Double(str.size().width)
+        // The measure holds the font lock too (row 178): measured concurrently
+        // outside it, an italic job read the regular face's width (1 run in 20
+        // of `makeMeasurerIsSafeUnderConcurrency`, 11-19).
+        return withFontLookup {
+            Double(NSAttributedString(string: s, attributes: attrs).size().width)
+        }
     }
 }
 
@@ -29,18 +33,17 @@ public func makeMeasurer(family: String, weight: String, style: String, size: Do
 /// resolves to actual bold / italic SF variants.
 public func resolveFont(family: String, bold: Bool, italic: Bool,
                         size: Double) -> NSFont {
+    // One lookup at a time (``withFontLookup``, STATUS-jas row 140).
+    withFontLookup { resolveFontUnlocked(family: family, bold: bold, italic: italic, size: size) }
+}
+
+private func resolveFontUnlocked(family: String, bold: Bool, italic: Bool,
+                                 size: Double) -> NSFont {
     var traits: NSFontDescriptor.SymbolicTraits = []
     if bold { traits.insert(.bold) }
     if italic { traits.insert(.italic) }
-    if let baseFont = NSFont(name: family, size: CGFloat(size)) {
-        if traits.isEmpty { return baseFont }
-        let desc = baseFont.fontDescriptor.withSymbolicTraits(traits)
-        return NSFont(descriptor: desc, size: CGFloat(size)) ?? baseFont
-    }
-    let sys = NSFont.systemFont(ofSize: CGFloat(size))
-    if traits.isEmpty { return sys }
-    let desc = sys.fontDescriptor.withSymbolicTraits(traits)
-    return NSFont(descriptor: desc, size: CGFloat(size)) ?? sys
+    let base = NSFont(name: family, size: CGFloat(size)) ?? NSFont.systemFont(ofSize: CGFloat(size))
+    return faceWithTraits(base, traits, size: CGFloat(size))
 }
 
 /// Deterministic stub measurer used by host-side tests.
@@ -57,11 +60,19 @@ public func stubMeasurer(_ size: Double) -> (String) -> Double {
 /// still produce the right count for ASCII (uppercased() preserves
 /// length there), and the layout falls back to its own measure when
 /// the array is the wrong size.
-public func textPerCharWidths(_ tspans: [Tspan], element: Text) -> [Double] {
+///
+/// `sizeScale` is a baseline shift's scale (0.7 for super and sub): the
+/// canvas draws a run with no size of its own at the element's SCALED size,
+/// so its widths are taken there too (a tspan's own size is not scaled), as
+/// Rust's shared plan takes them. The Type tool, which lays out with no
+/// shift, passes none. `spacing` is the uniform `.kern` advance the canvas
+/// draws every character with (tracking plus numeric kerning, in px), so a
+/// tracked line wraps and aligns at the width it is drawn at.
+public func textPerCharWidths(_ tspans: [Tspan], element: Text, sizeScale: Double = 1.0, spacing: Double = 0.0) -> [Double] {
     var out: [Double] = []
     for t in tspans {
         let effFamily = t.fontFamily ?? element.fontFamily
-        let effSize = t.fontSize ?? element.fontSize
+        let effSize = t.fontSize ?? element.fontSize * sizeScale
         let effBold = t.fontWeight.map { $0 == "bold" }
             ?? (element.fontWeight == "bold")
         let effItalic = t.fontStyle.map { $0 == "italic" || $0 == "oblique" }
@@ -74,7 +85,7 @@ public func textPerCharWidths(_ tspans: [Tspan], element: Text) -> [Double] {
                                     style: style, size: effSize)
         let display = applyTextTransform(effTT, effFV, t.content)
         for ch in display {
-            out.append(measure(String(ch)))
+            out.append(measure(String(ch)) + spacing)
         }
     }
     return out

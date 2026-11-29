@@ -18,8 +18,9 @@ tell from the spec which of them do anything.
 
 A convention exists and it is WRONG. Nine of the 64 carry the literal string
 `(native)` inside their log message. At least two of those nine --
-`toggle_artboard_orientation` and `toggle_artboard_chain_link` -- are implemented
-in neither port. A marker that is false on 22% of its own uses is worse than no
+`toggle_artboard_orientation` and `toggle_artboard_chain_link` -- were implemented
+in neither port when this was written (both are effects in actions.yaml now, since
+2026-10-15 and 2026-10-24). A marker that is false on 22% of its own uses is worse than no
 marker, and it is the house's recurring shape: a human-readable claim in a
 machine-read file that nobody rechecks.
 
@@ -42,12 +43,17 @@ four ways:
                   unbuilt actions AND actions whose feature works natively
                   behind a different entry point -- the Layers row controls
                   (eye / lock / twirl / rename / select) live in
-                  `lp_tree.row_template`, which NO port reads, because both
-                  draw tree rows natively; the action id is unreferenced while
+                  `lp_tree`'s row template (`do`), which no native port
+                  reads, because both draw tree rows natively; the action id is unreferenced while
                   the feature works. Separating the two needs per-action
                   tracing, which is what the ledger is for. Guessing function
                   names does not do it -- this gate's author tried and got one
                   of three.
+  deferred        dispatched by name in neither port, and its `enabled_when`
+                  is the literal false: no control can ever run it, so the log
+                  stub is its whole behaviour (a spec deferral shown greyed out,
+                  "Coming soon"). DERIVED from the YAML, never declared. An
+                  expression that is merely false today is not a deferral.
   bypassed        declared, dispatched by name in neither port, but the FEATURE
                   exists natively behind a different entry point. Judgement, so
                   it must be DECLARED in `action_implementation_ledger.json`
@@ -99,6 +105,10 @@ SWIFT_DISPATCH = [
     # The panel action dispatcher (`dispatchPanelAction`) moved here out of
     # the view; its native arms (set_concept_param, ...) are the view's.
     REPO / "JasSwift" / "Sources" / "Interpreter" / "PanelWidgetEvents.swift",
+    # The model-pure menu verbs by name (`MenuActions.run`, Rust's
+    # `menu_native::run`): JasCommands routes them here, as Rust's menu_bar.rs
+    # routes them to menu_native.
+    REPO / "JasSwift" / "Sources" / "Menu" / "MenuActions.swift",
 ] + sorted((REPO / "JasSwift" / "Sources" / "Panels").glob("*.swift"))
 
 # THE THIRD RUST DISPATCH TABLE, and the one that made this gate report four
@@ -147,7 +157,72 @@ RUST_CMD_PREFIX = ("toggle_pane", "toggle_panel")
 # silently stopped matching would report every action dead and read as a
 # catastrophe rather than as a broken parse -- but one that matched everything
 # would read as a clean tree, which is the dangerous direction.
-MIN_LOG_ONLY = 59
+# 51 since `exit_isolation_to_level` gained its pops (2026-10-25): both
+# breadcrumbs had truncated their own stacks natively, and now run it. 48 the
+# same day: `unlock_all`, `hide_selection` and `show_all` became `doc.op` (the op
+# layer by name) and left both ports' native menu tables. 47 the same day:
+# `lock` followed them (`doc.op: {op: lock_selection}`). 46 the same day:
+# `select_all` (`doc.op: {op: select_all}`, no snapshot), and every route to it.
+# 43 the same day: `group`, `ungroup` and `ungroup_all` (by-name ops
+# `group_selection`, `ungroup_selection`, `ungroup_all` in all three op layers).
+# 42 the same day: `make_instance` (`doc.make_instance`, which mints its two ids
+# and applies create_reference + move_selection); every native table is gone.
+# 41 on 2026-10-26: `delete_selection` (reference-aware: it asks through
+# `active_document.selection_orphan_count`, else `doc.op: {op: delete_selection}`).
+# 40 the same day: `place_instance` (`doc.place_instance`, which mints its id).
+# 38 the same day: `place_concept_instance` and `set_concept_param`
+# (`doc.place_concept_instance`, `doc.set_concept_param`).
+# 37 the same day: `promote_to_concept` (`doc.promote_to_concept`).
+# 36 the same day: `new_symbol` (`doc.new_symbol`, which binds its master).
+# 35 the same day: `apply_concept_operation` (`doc.apply_concept_operation`).
+# 33 the same day: `delete_symbol_action` and `delete_symbol_orphan_confirm_ok`
+# (`doc.delete_symbol`, the confirm asked through `active_document.symbol_usage`).
+# 30 on 2026-10-26 evening: `paste`, `paste_in_place`, `paste_preserving_layers`
+# (`doc.paste`, fed the shell's clipboard read as `param.clipboard`; item 8 M′).
+# 29 the same evening: `noop` (the Print dialog's two disabled placeholders)
+# declares an EMPTY effect list: it does nothing on purpose.
+# 28 the same evening: `copy` (`doc.copy_selection_to_clipboard`, the payload
+# the shell writes; item 8 M′ step (d)).
+# 26 on 2026-10-27: `undo` and `redo` (`doc.op: {op: undo|redo}`, STATUS-jas
+# item 36).
+# 25 the same day: `toggle_brush_library_persistent`
+# (`preferences.toggle_member`, STATUS-jas item 37).
+# 19 the same day: the Layers row's six (STATUS-jas item 38 step 3b):
+# `cycle_element_visibility`, `toggle_element_lock` (`doc.op` with an evaluated
+# `path`), `toggle_element_twirl` (`list_toggle` on `collapsed_paths`),
+# `rename_element`, `confirm_rename`, `cancel_rename` (`renaming_element`, and
+# `doc.op: {op: set_element_name}`). Both native trees still run their own
+# handlers; routing them through these actions is a later step.
+# 17 the same day: `layers_panel_select` and `layers_element_select` (item 38
+# step 3c: a plain click; the panel selection is `[as_path(param.path)]`, the
+# element selection the op layer's `select_element`). Shift and Command are a
+# later step, and both native trees still run their own handlers.
+# 16 on 2026-10-28: `toggle_panel` runs its YAML (`layout: {op: toggle_panel}`,
+# the shared layout-op runtime; the engine runs it on the dock it holds).
+# 12 the same day: `layers_nav_up/down/left/right` (item 8 class L) run their
+# YAML: a move dispatches `layers_panel_select`, a twirl is a `list_toggle` on
+# `collapsed_paths` (panel_scope_actions.json). No port routes the tree's
+# arrow keys to them yet; that is a later step.
+# 11 the same day: `layers_select_all` runs its YAML (the visible rows, scoped
+# to an isolation); both trees' Ctrl/Command+A dispatch it through the
+# `keyboard:` rows, and both native select-all arms are gone.
+# 10 the same day: `solo_element_visibility` runs its YAML (`set_element_visibility`
+# ops, the saved siblings in `solo_path`/`solo_saved`); both trees' Option-click on
+# the eye dispatches it, and both native solo arms are gone.
+# 9 on 2026-11-07: `scroll_to_selected` runs its YAML (row 78: a
+# `set_panel_state` of the Layers panel's `collapsed_paths` through
+# `tree_reveal`). No port dispatches it yet; both still reveal in the tree's
+# draw until the trigger lands (row 78 step 2).
+# 7 on 2026-11-17: `save_brush_library` opens its dialog and
+# `open_brush_libraries_menu` runs `open_menu` (STATUS-jas row 8's wiring).
+MIN_LOG_ONLY = 7
+# Of those, the ones that DECLARE `native: <reason>` (host acts: an OS dialog,
+# the dock), each verified native in both ports. EXACT, as MIN_LOG_ONLY is.
+# 4 on 2026-10-26: open_file, save_as, revert, toggle_panel (item 8 class H;
+# close_window and save_all_then_close have no arm in either port, so they
+# cannot declare it, and the clipboard four are engine law plus a host write).
+# 3 on 2026-10-28: toggle_panel left (it declares a `layout:` effect now).
+NATIVE_DECLARED = 3
 MIN_RUST_ARMS = 60
 MIN_SWIFT_ARMS = 60
 
@@ -168,6 +243,46 @@ def log_only_actions(doc: dict) -> set[str]:
         kinds = [next(iter(e)) if isinstance(e, dict) else str(e) for e in eff]
         if set(kinds) == {"log"}:
             out.add(name)
+    return out
+
+
+def never_enabled(doc: dict) -> set[str]:
+    """Actions whose `enabled_when` is the literal false: no control can ever
+    run them, so a log stub is their whole and honest behaviour (a spec
+    deferral, "Coming soon"). Derived from the YAML, never declared."""
+    out = set()
+    for name, spec in (doc.get("actions") or {}).items():
+        if not isinstance(spec, dict) or "enabled_when" not in spec:
+            continue
+        ew = spec["enabled_when"]
+        if ew is False or (isinstance(ew, str) and ew.strip() == "false"):
+            out.add(name)
+    return out
+
+
+def native_declared(doc: dict) -> dict[str, str]:
+    """Actions that DECLARE themselves native: `native: <reason>` on the action
+    entry (a non-empty string), the host acts a YAML cannot do (an OS dialog,
+    the window, the dock). Declared ON the entry, not in `native_intercepts`,
+    because `check_workspace_ids` refuses a verb in both tables and the entry
+    keeps its description and `enabled_when`."""
+    out = {}
+    for name, spec in (doc.get("actions") or {}).items():
+        if isinstance(spec, dict) and isinstance(spec.get("native"), str) and spec["native"]:
+            out[name] = spec["native"]
+    return out
+
+
+def check_native_declared(declared: dict, rows: dict) -> list[str]:
+    """A declaration is a claim, so verify it: each declared action must be a
+    log-only action native in BOTH ports. Returns one line per false one."""
+    out = []
+    for a in sorted(declared):
+        v = rows.get(a)
+        if v is None:
+            out.append(f"{a}: declares `native:` but is not a log-only action, so its YAML does the work")
+        elif v != "native_both":
+            out.append(f"{a}: declares `native:` but classifies {v}")
     return out
 
 
@@ -335,7 +450,7 @@ def port_handlers(files, case_re, lang) -> dict[str, bool]:
     return out
 
 
-def classify(log_only, rust, swift, declared_bypassed):
+def classify(log_only, rust, swift, declared_bypassed, deferred=frozenset()):
     rows = {}
     for a in sorted(log_only):
         r = any(rust.get(c, False) for c in rust_cmds(a)) or any(
@@ -350,6 +465,8 @@ def classify(log_only, rust, swift, declared_bypassed):
             rows[a] = "native_both"
         elif r or s:
             rows[a] = "DIVERGENT:rust" if r else "DIVERGENT:swift"
+        elif a in deferred:
+            rows[a] = "deferred"
         else:
             rows[a] = "dead_both"
     return rows
@@ -359,6 +476,17 @@ def load_ledger():
     if not LEDGER.exists():
         return {}
     return json.loads(LEDGER.read_text(encoding="utf-8")).get("bypassed", {})
+
+
+def stale_bypass_rows(declared_bypassed, log_only):
+    """Ledger `bypassed` rows naming an action that is no longer log-only.
+
+    A bypass row classifies a `- log:` stub. When the stub becomes real
+    effects the row describes nothing this gate reads, and `classify` never
+    looks at it again, so it would sit there asserting a bypass forever
+    (scroll_to_selected, 2026-11-07, row 78). Twin of the retired-divergence
+    check below."""
+    return sorted(set(declared_bypassed) - set(log_only))
 
 
 def load_known_divergences():
@@ -425,19 +553,65 @@ def self_test() -> int:
         rust = port_handlers(RUST_DISPATCH, RUST_CASE, "rust")
         rust.update(rust_extra_handlers())
         swift = port_handlers(SWIFT_DISPATCH, SWIFT_CASE, "swift")
-        rows = classify(lo, rust, swift, load_ledger())
+        rows = classify(lo, rust, swift, load_ledger(), never_enabled(doc))
     except (OSError, ParseFailure, yaml.YAMLError) as e:
         print(f"SELF-TEST FAILED -- cannot read the tree: {e}")
         return 1
 
+    # (c) A `native:` declaration is a CLAIM, verified: the action must be
+    #     native in both ports, or the declaration is false.
+    if check_native_declared({"x": "the OS"}, {"x": "native_both"}):
+        failures.append("  c: a declared action native in both ports must pass")
+    for rows_x, why in (({"x": "dead_both"}, "no arm in either port"),
+                        ({"x": "DIVERGENT:rust"}, "an arm in one port"),
+                        ({}, "not a log-only action at all")):
+        if len(check_native_declared({"x": "the OS"}, rows_x)) != 1:
+            failures.append(f"  c: a declaration over {why} must be refused")
+    if native_declared({"actions": {"x": {"native": ""}, "y": {"native": 3},
+                                    "z": {"native": "the OS"}}}) != {"z": "the OS"}:
+        failures.append("  c: only a non-empty string declares")
+
+    # (d) DEFERRED: a log-only action no port dispatches whose `enabled_when`
+    #     is the literal false is a spec deferral, not an unknown. Only the
+    #     literal counts (quoted or bare); an expression that is false today
+    #     is not a deferral.
+    nev = never_enabled({"actions": {"q": {"enabled_when": "false"},
+                                     "b": {"enabled_when": False},
+                                     "e": {"enabled_when": "selection_count == 0"},
+                                     "n": {}, "s": {"enabled_when": " false "}}})
+    if nev != {"q", "b", "s"}:
+        failures.append(f"  d: never_enabled must read exactly the literal false, read {sorted(nev)}")
+    d_rows = classify({"q", "u"}, {}, {}, {}, deferred={"q"})
+    if d_rows != {"q": "deferred", "u": "dead_both"}:
+        failures.append(f"  d: an undispatched never-enabled action is deferred, the rest dead_both; read {d_rows}")
+    if classify({"q"}, {"q": True}, {"q": True}, {}, deferred={"q"}) != {"q": "native_both"}:
+        failures.append("  d: a native arm outranks a deferral (it is what the ports do)")
+    if classify({"q"}, {}, {}, {"q": "x"}, deferred={"q"}) != {"q": "bypassed"}:
+        failures.append("  d: a declared bypass outranks a deferral")
+
     anchors = {
-        # verified by hand: menu_bar.rs:67 real body / JasCommands "undo"
-        "undo": "native_both",
-        # verified: neither port contains the string at all. Until 2026-10-15
-        # this anchor was `toggle_artboard_orientation`, which then became
-        # effects in actions.yaml and left the log-only set; its sibling stub
-        # from the same dialog holds the class.
-        "toggle_artboard_chain_link": "dead_both",
+        # verified by hand 2026-10-27: menu_bar.rs:44 (`"open"`, mapped from
+        # `open_file` at :906) calls open_file_dialog / JasCommands.swift:293
+        # calls openFile(). This anchor was `undo` until 2026-10-27, when undo
+        # and redo became `doc.op` effects and left the log-only set.
+        "open_file": "native_both",
+        # The dead_both anchor: an action neither port names at all. This
+        # anchor was `toggle_artboard_orientation` until
+        # 2026-10-15, `toggle_artboard_chain_link` until 2026-10-24,
+        # `set_artboard_fill_preset` until 2026-10-25 (each became effects in
+        # actions.yaml), `scroll_to_selected` until 2026-10-27 (declared
+        # bypassed: both ports run it as render behaviour) and
+        # `layers_nav_left` until 2026-10-28 (it runs its YAML now) and
+        # `save_brush_library` until 2026-11-17 (it opens its dialog, row 8).
+        # Verified 2026-11-17: `rearrange_artboards` is in 0 files of
+        # JasSwift/Sources, and jas_dioxus/src names it only in
+        # artboards_panel.rs, which hands it to the YAML pipeline (its log),
+        # and in a test that pins the log; `open_file` is found native in both
+        # as the control.
+        # Since 2026-11-20 it is `deferred` (enabled_when: "false"), like
+        # convert_to_artboards, so no live action holds `dead_both`; arm (d)
+        # holds that class on a fixture.
+        "rearrange_artboards": "deferred",
         # save_as was DIVERGENT:swift when this gate was written and is
         # native_both since council O1.1 wired jas_dioxus's picker. The anchor
         # MOVED WITH THE FIX -- an anchor is a claim about the tree like any
@@ -449,22 +623,27 @@ def self_test() -> int:
         # how a browser should name "the saved version": the tab retains the
         # bytes it was opened from or last saved as, and revert re-parses them.
         "revert": "native_both",
-        # sort_swatches_by_name was DIVERGENT:rust until council O1.3 built
-        # JasSwift's five verbs (2026-07-30). The anchor moves with the fix, and
-        # now asserts the REPAIRED state so it cannot silently regress.
-        "sort_swatches_by_name": "native_both",
+        # sort_swatches_by_name was anchored here as native_both from council
+        # O1.3 (2026-07-30) until 2026-10-25, when it and the other four swatch
+        # verbs became `swatch.*` effects in actions.yaml and LEFT the log-only
+        # set this table classifies. Dropped rather than moved: open_file, save_as
+        # and revert still hold the native_both class.
+        # place_instance, new_symbol and then delete_symbol_action anchored the
+        # `symbols_host::ACTIONS` scan until 2026-10-26, when each became a
+        # `doc.*` effect and left the set. symbols_host no longer declares
+        # ACTIONS and no other host does, so that scan has no anchor: it stays
+        # because it reads any host that declares one later.
         # THE TWO CLASSES THAT PRODUCED FALSE DIVERGENCES on the first
         # production run, anchored so they cannot regress:
-        #   guard arm -- jas_dioxus routes panel toggles through
+        #   guard arm -- jas_dioxus routed panel toggles through
         #   `c if c.starts_with("toggle_panel_")`, invisible to a
-        #   string-literal scan
-        "toggle_panel": "native_both",
-        #   native intercept -- symbols_panel.rs's arm deliberately routes to
-        #   `dispatch_action`, where the work is done. Since W2b-17 the verbs
-        #   live in `symbols_host.rs`'s `pub const ACTIONS`, and these two
-        #   anchors are what caught the literal scan going blind to them.
-        "new_symbol": "native_both",
-        "place_instance": "native_both",
+        #   string-literal scan. toggle_panel anchored it until 2026-10-28,
+        #   when it became a `layout:` effect and LEFT the log-only set;
+        #   no log-only action takes a guard arm now, so the scan stays
+        #   (it reads any guard arm added later) and has no anchor.
+        #   native intercept -- a host's `pub const ACTIONS` (W2b-17's
+        #   symbols_host, until 2026-10-26): its anchors caught the literal
+        #   scan going blind to them, and none is left to anchor.
     }
     for a, want in anchors.items():
         got = rows.get(a, "<not in the log-only set>")
@@ -508,12 +687,62 @@ def self_test() -> int:
     # §290): an anchor-preserving swap in four `set`s, driven in the reference
     # (every anchor, and twice is the identity) and on the engine's dialog door.
     # One stub, a delta of 1.
+    #
+    # 61 when `save_all_then_close` JOINED (2026-10-15, jas STATUS # 303): Save
+    # All's work, "save every document, then close", is the host's, so its
+    # body is a `log` the engine claims and names in its act reply
+    # (`"save_all_then_close": true`), exactly as `close_window`'s below.
+    # Log-only by design, not a stub. `save_all_and_close` did not join: it
+    # closes the dialog and dispatches it. A delta of 1.
+    #
+    # 60 when `close_window` JOINED (2026-10-15, jas STATUS # 299/# 300): the
+    # host closes the window, so its body is a `log` that the engine claims
+    # and names in its act reply (`"close_window": true`), as `remove_tab`'s
+    # is claimed. It is log-only by design, not a stub. It lands in "no
+    # dispatch entry in either port" because the two ports this gate reads
+    # (the web app, Swift) have none: the browser has no window of its own,
+    # and Swift's Quit is native (`applicationShouldTerminate`). Its claimer
+    # is the ENGINE host, which this gate does not read. `quit` and
+    # `close_without_saving` dispatch it and did not join (each has a
+    # non-log effect). A delta of 1.
+    #
+    # 60 when `toggle_artboard_chain_link` left (2026-10-24, jas STATUS item
+    # 7): ARTBOARDS.md's chain link, written as effects in actions.yaml (a
+    # toggle plus the ratio captured on engage) and as Width's and Height's
+    # commit behaviours, driven on both corpus runners. One stub, a delta of 1.
+    #
+    # 59 when `document_setup_toggle_bleed_uniform` left the same day: the
+    # Document Setup bleed link, a toggle plus each side's commit behaviour
+    # mirroring to all four while engaged. Its description had cited the
+    # chain link as precedent for "not yet wired". One stub, a delta of 1.
+    #
+    # 54 when the five swatch verbs left (2026-10-25, jas STATUS item 8):
+    # duplicate_swatch, delete_swatch, sort_swatches_by_name,
+    # select_all_unused_swatches and add_used_colors are `swatch.*` effects in
+    # actions.yaml, built in the reference first. Five stubs, a delta of 5.
+    #
+    # 53 when `toggle_brush_category` left (2026-10-25, jas STATUS item 8):
+    # the Brushes menu's Show <Type> Brushes, a `list_toggle` on
+    # panel.category_filter. One stub, a delta of 1.
+    #
+    # 52 when `set_artboard_fill_preset` left (2026-10-25, jas STATUS item 8):
+    # the Artboard Options fill dropdown, written as `set` and a dispatch to
+    # the color picker, driven on both corpus runners. One stub, a delta of 1.
     if len(rust) < MIN_RUST_ARMS:
         failures.append(f"  c: only {len(rust)} rust dispatch labels parsed "
                         f"(floor {MIN_RUST_ARMS}) -- the extraction is broken")
     if len(swift) < MIN_SWIFT_ARMS:
         failures.append(f"  c: only {len(swift)} swift dispatch labels parsed "
                         f"(floor {MIN_SWIFT_ARMS}) -- the extraction is broken")
+
+    # (s) A bypass row outlives its stub: the row names an action whose YAML
+    # became real effects, and nothing else would ever re-read it.
+    if stale_bypass_rows({"gone": "x", "kept": "y"}, {"kept", "other"}) != ["gone"]:
+        failures.append("  s: a bypass row whose action is no longer log-only must be reported")
+    if stale_bypass_rows({"kept": "y"}, {"kept"}) != []:
+        failures.append("  s: a bypass row for a log-only action must not be reported")
+    if stale_bypass_rows(load_ledger(), log_only_actions(yaml.safe_load(ACTIONS.read_text(encoding="utf-8")))):
+        failures.append("  s: the live ledger carries a bypass row for an action that is not log-only")
 
     if failures:
         print("SELF-TEST FAILED -- the gate does not read what it claims:")
@@ -552,7 +781,7 @@ def main() -> int:
         rust = port_handlers(RUST_DISPATCH, RUST_CASE, "rust")
         rust.update(rust_extra_handlers())
         swift = port_handlers(SWIFT_DISPATCH, SWIFT_CASE, "swift")
-        rows = classify(lo, rust, swift, load_ledger())
+        rows = classify(lo, rust, swift, load_ledger(), never_enabled(doc))
     except (OSError, yaml.YAMLError, json.JSONDecodeError) as e:
         print(f"ERROR: cannot read the dispatch tables: {e}", file=sys.stderr)
         return 1
@@ -564,6 +793,23 @@ def main() -> int:
         print("A parse that stopped matching classifies everything as dead, and "
               "a parse that over-matches classifies everything as fine. Neither "
               "is a result.", file=sys.stderr)
+        return 1
+
+    declared = native_declared(doc)
+    false_decl = check_native_declared(declared, rows)
+    if false_decl or len(declared) != NATIVE_DECLARED:
+        print(f"ERROR: {len(declared)} action(s) declare `native:` (exactly "
+              f"{NATIVE_DECLARED} expected); {len(false_decl)} declaration(s) do "
+              f"not hold:", file=sys.stderr)
+        for line in false_decl:
+            print(f"  {line}", file=sys.stderr)
+        return 1
+
+    stale_byp = stale_bypass_rows(load_ledger(), lo)
+    if stale_byp:
+        print(f"ERROR: {len(stale_byp)} ledger `bypassed` row(s) name an action "
+              f"that is no longer log-only: {', '.join(stale_byp)}. Delete them "
+              f"(its YAML runs now).", file=sys.stderr)
         return 1
 
     divergent = {a: v for a, v in rows.items() if v.startswith("DIVERGENT")}
@@ -592,19 +838,25 @@ def main() -> int:
     dead = [a for a, v in rows.items() if v == "dead_both"]   # = unclassified
     both = [a for a, v in rows.items() if v == "native_both"]
     byp = [a for a, v in rows.items() if v == "bypassed"]
+    deferred = [a for a, v in rows.items() if v == "deferred"]
 
     print(f"action implementations: {len(lo)} log-only action(s) -- "
           f"{len(both)} native in both ports, {len(byp)} declared bypassed, "
+          f"{len(deferred)} deferred (never enabled), "
           f"{len(dead)} with no dispatch entry (MIXED -- see below), "
           f"{len(known)} DECLARED divergence(s) awaiting their queued fix, "
           f"{len(divergent)} UNDECLARED.")
     print()
+    print(f"  declared `native:` ({len(declared)}, each verified native in both): "
+          f"{', '.join(sorted(declared))}; {len(lo) - len(declared)} log-only "
+          f"action(s) undeclared.")
     if both:
-        missing_ni = sorted(set(both) - ni)
+        missing_ni = sorted(set(both) - ni - set(declared))
         print(f"  native in both ({len(both)}): {', '.join(sorted(both))}")
         if missing_ni:
-            print(f"    -> {len(missing_ni)} not yet in `native_intercepts`, which is "
-                  f"where a permanent native action belongs.")
+            print(f"    -> {len(missing_ni)} not yet declared: a permanent host act "
+                  f"takes `native: <reason>` on its entry (not `native_intercepts`, "
+                  f"which check_workspace_ids refuses for a verb `actions:` defines).")
     if dead:
         print()
         print(f"  NO DISPATCH ENTRY IN EITHER PORT ({len(dead)}) -- a MIXED "
@@ -617,6 +869,11 @@ def main() -> int:
     if byp:
         print()
         print(f"  declared bypassed ({len(byp)}): {', '.join(sorted(byp))}")
+    if deferred:
+        print()
+        print(f"  deferred, never enabled ({len(deferred)}; `enabled_when` is the "
+              f"literal false, so no control can run the stub): "
+              f"{', '.join(sorted(deferred))}")
 
     if not divergent:
         return 0

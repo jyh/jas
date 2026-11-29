@@ -25,7 +25,17 @@ public sealed partial class MainWindow
         private readonly Border _host;
         private readonly ScrollViewer _scroll;
         private readonly long _availW;
+        /// <summary>The width the current plan is drawn at: the snapshot's when it names one (Q-flask-2), else the view's own.</summary>
+        private long _drawW;
         private readonly bool _topAligned;
+
+        /// <summary>
+        /// Finding 13 (flask § 497): each edit control's commit AS FOCUS LEAVES IT,
+        /// so a press on the canvas, which cannot take focus and so never blurs a
+        /// control, can run it first (<see cref="CommitFocusedEdit"/>). Weak, so a
+        /// rebuilt pane's controls are not kept alive by it.
+        /// </summary>
+        private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Control, Action> _blurCommits = new();
 
         internal PaneView(MainWindow w, Border host, ScrollViewer scroll, long availW, string firstPanel,
                           bool topAligned = false, double pad = PanePad, bool dialog = false)
@@ -37,6 +47,7 @@ public sealed partial class MainWindow
             _host = host;
             _scroll = scroll;
             _availW = availW;
+            _drawW = availW;
             _paneDrawnPanel = firstPanel;
         }
 
@@ -49,8 +60,8 @@ public sealed partial class MainWindow
 
         /// <summary>
         /// S2: this view draws the OPEN DIALOG's plan. Its acts go to
-        /// `jas_dialog_event` instead of a panel, and it writes no `SB_PLAN_OUT`
-        /// (that file is the dock panel's, which the harness compares).
+        /// `jas_dialog_event` instead of a panel. It writes `SB_PLAN_OUT` only when
+        /// `SB_PANEL` names the dialog (`DialogWritesPlanOut`), never over the dock's file.
         /// </summary>
         private readonly bool _dialog;
 
@@ -68,12 +79,26 @@ public sealed partial class MainWindow
         /// </summary>
         private string? _paneSignature;
 
+        /// <summary>The text fields the last draw of <see cref="_paneDrawnPanel"/>
+        /// showed (<see cref="PanelWire.ShownInputs"/>); a newly shown one takes focus.</summary>
+        private HashSet<string>? _paneShownInputs;
+
         /// <summary>§1.2: the newest plan's `items` per leaf path, read by a
         /// dropdown's flyout when it opens.</summary>
         private readonly Dictionary<string, PaneItems> _paneItems = new(StringComparer.Ordinal);
 
         /// <summary>The drawn controls, by plan path.</summary>
         private readonly Dictionary<string, FrameworkElement> _paneControls = new();
+        /// <summary>#783: the drawn control at a plan path, or null; a flyout
+        /// opened by it is placed beside it.</summary>
+        internal FrameworkElement? ControlAt(string? path) =>
+            path is not null && _paneControls.TryGetValue(path, out var el) ? el : null;
+        /// <summary>jas §612/§630: the hit surfaces by plan path, so a panel
+        /// selection's highlight is applied in place (a selection change
+        /// re-plans without moving any rect, so it does not rebuild).</summary>
+        private readonly Dictionary<string, HitSurface> _paneSurfaces = new();
+        /// <summary>flask §656: the pane's own keyboard focus; see <see cref="PressRow"/>.</summary>
+        private ContentControl? _paneFocus;
 
         /// <summary>Icon loads still outstanding for the build numbered `_paneBuild`.</summary>
         private int _paneIconsPending;
@@ -92,7 +117,8 @@ public sealed partial class MainWindow
             string Path, string Type, string Id, double X, double Y, double W, double H,
             Dictionary<string, string> Values, Dictionary<string, string> Static,
             Dictionary<string, string> Display, PaneOptions? Options, PaneItems? Items,
-            SliderTrack? Track = null)
+            SliderTrack? Track = null, IReadOnlyList<string>? Events = null,
+            PanelWire.LeafParts? Parts = null, bool? Selected = null)
         {
             internal string? Value(string key) => Values.TryGetValue(key, out var v) ? v : null;
             internal string? Literal(string key) => Static.TryGetValue(key, out var v) ? v : null;
@@ -132,6 +158,7 @@ public sealed partial class MainWindow
 
         internal void DrawPane(PanelSnapshot snap)
         {
+            _drawW = snap.AvailW > 0 ? snap.AvailW : _availW;
             using var doc = System.Text.Json.JsonDocument.Parse(snap.PlanJson);
             var root = doc.RootElement;
             var leaves = new List<PaneLeaf>();
@@ -157,7 +184,17 @@ public sealed partial class MainWindow
                     PanelWire.ReadItems(e.TryGetProperty("items", out var its) ? its.GetRawText() : null),
                     // Fork A: a slider's track from the `numbers` channel; null
                     // (no channel, an older core) leaves it a counted placeholder.
-                    PanelWire.ReadSliderTrack(e.TryGetProperty("numbers", out var nums) ? nums.GetRawText() : null)));
+                    PanelWire.ReadSliderTrack(e.TryGetProperty("numbers", out var nums) ? nums.GetRawText() : null),
+                    // jas §316 (#464): the events the node answers; null from an
+                    // older core, which then routes no press on a text.
+                    PanelWire.ReadEvents(e.TryGetProperty("events", out var evs) ? evs.GetRawText() : null),
+                    // Row 56 (#796): a labelled icon_button's icon and label rects;
+                    // null for every other leaf, and from an older core.
+                    PanelWire.ReadParts(e.TryGetProperty("parts", out var pts) ? pts.GetRawText() : null,
+                                        rect.GetProperty("x").GetInt64(), rect.GetProperty("y").GetInt64()),
+                    // jas §927 item 1: a tile's `bind.selected_in` membership, as
+                    // the engine resolved it; null on any other leaf.
+                    PanelWire.ReadSelected(e)));
             }
             var icons = new Dictionary<string, (string Viewbox, string Svg)>();
             foreach (var ic in root.GetProperty("icons").EnumerateObject())
@@ -170,6 +207,9 @@ public sealed partial class MainWindow
             // tabs) are drawn as boxes behind the leaves. Which one is active is a
             // build input, so a moved active tab rebuilds the pane.
             var boxes = PanelWire.ActiveBoxes(snap.PlanJson) ?? new List<PanelWire.ActiveBox>();
+            // jas §612: the layout containers that answer events (a row, a
+            // select square) get a hit surface beneath their children.
+            var hits = PanelWire.HitBoxes(snap.PlanJson) ?? new List<PanelWire.HitBox>();
 
             // The panel id is part of the signature: two panels with the same
             // leaves would otherwise keep controls that address the wrong panel.
@@ -182,11 +222,24 @@ public sealed partial class MainWindow
                 // and is applied in place.
                 + "|" + (l.Options?.Signature ?? "")
                 + "|" + (l.Track?.ToString() ?? "")))
-                + "\n" + string.Join("\n", boxes);
+                + "\n" + string.Join("\n", boxes)
+                + "\n" + string.Join("\n", hits.Select(h => $"{h.Path}|{h.Id}|{h.X},{h.Y},{h.W},{h.H}|{string.Join(",", h.Events)}"));
             var rebuilt = signature != _paneSignature;
+            var samePanel = _paneDrawnPanel == snap.PanelId;
             _paneDrawnPanel = snap.PanelId;
-            if (rebuilt) { BuildPane(leaves, icons, height, boxes); }
+            if (rebuilt) { BuildPane(leaves, icons, height, boxes, hits); }
             _paneSignature = signature;
+
+            // jas §630: each surface's paint is the plan's `bind.background`
+            // NOW (a panel-selected row's highlight), applied every tick.
+            foreach (var hit in hits)
+            {
+                if (_paneSurfaces.TryGetValue(hit.Path, out var face))
+                {
+                    face.Background = SurfaceBrush(hit.Background);
+                    ApplySurfaceBorder(face, hit, report: false);
+                }
+            }
 
             // §1.2: a dropdown's flyout is built at every OPEN from the newest
             // plan's items, so a check the core moved is never shown stale and a
@@ -207,6 +260,39 @@ public sealed partial class MainWindow
                 hidden += h;
                 editing += ed;
             }
+            // O97 rung C: measured AFTER the values apply, never in BuildPane: the
+            // z_index and visibility a tick sets are what the compositor stacks.
+            ReportStacking(leaves, hits, snap.Seq);
+
+            // jas §647/#757: a text field this draw shows and the last one did not
+            // (F2's rename field) takes the keyboard, as the web's and the Mac's
+            // rename inputs do. Without it the field appears and every key goes
+            // elsewhere. A field built by this draw is not loaded yet, and Focus
+            // refuses an unloaded control (measured: `took=false` one dispatcher
+            // turn later), so it is focused on its Loaded.
+            var shownInputs = PanelWire.ShownInputs(leaves.Select(l =>
+                (l.Path, l.Type, (l.Value("bind.visible") ?? l.Value("visible")) != "false")));
+            if (PanelWire.InputToFocus(samePanel ? _paneShownInputs : null, shownInputs) is { } focusPath
+                && _paneControls.TryGetValue(focusPath, out var field) && field is Control focusable)
+            {
+                var panelId = snap.PanelId;
+                // Its text is selected, as the web's rename input does
+                // (`input.select()`), so typing replaces the old name.
+                void Take(string when)
+                {
+                    var took = focusable.Focus(FocusState.Programmatic);
+                    if (took && focusable is TextBox box) { box.SelectAll(); }
+                    _w.Report($"PANEL FOCUS panel={panelId} path={focusPath} when={when} "
+                            + $"took={(took ? "true" : "false")}");
+                }
+                if (focusable.IsLoaded) { focusable.DispatcherQueue.TryEnqueue(() => Take("drawn")); }
+                else
+                {
+                    void OnLoaded(object _, RoutedEventArgs __) { focusable.Loaded -= OnLoaded; Take("loaded"); }
+                    focusable.Loaded += OnLoaded;
+                }
+            }
+            _paneShownInputs = new HashSet<string>(shownInputs, StringComparer.Ordinal);
 
             // ⚠️ THE MENU ROW's ARITHMETIC, AND ITS LIMIT: this handler also reads the
             // CURRENT snapshot, so a gap is a coalesce OR a loss. Nothing asserts on
@@ -223,7 +309,11 @@ public sealed partial class MainWindow
             // #323: the plan bytes this tree was DRAWN from, so a UIA read of the
             // same window is compared against the same selection (the harness's
             // `Compare-SbRenderedTree`). Overwritten at every draw: the newest wins.
-            if (!_dialog && PlanOutPath is { } planOut)
+            // O97: with SB_PANEL set only that panel's pane writes, so the canvas
+            // and the toolbar, which draw after it, no longer overwrite its plan.
+            if (PlanOutPath is { } planOut && (_dialog
+                    ? PanelWire.DialogWritesPlanOut(snap.PanelId, PlanOutPanel)
+                    : PanelWire.WritesPlanOut(snap.PanelId, PlanOutPanel)))
             {
                 try
                 {
@@ -236,6 +326,9 @@ public sealed partial class MainWindow
                 }
             }
         }
+
+        /// <summary>`SB_PANEL`, the one pane whose plan `SB_PLAN_OUT` takes; null when unset.</summary>
+        private static readonly string? PlanOutPanel = Environment.GetEnvironmentVariable("SB_PANEL");
 
         /// <summary>`SB_PLAN_OUT`, resolved beside the exe when relative; null when unset.</summary>
         private static readonly string? PlanOutPath =
@@ -261,10 +354,11 @@ public sealed partial class MainWindow
         /// `[type]` placeholder and COUNTED, never dropped.
         /// </summary>
         private void BuildPane(List<PaneLeaf> leaves, Dictionary<string, (string Viewbox, string Svg)> icons, long height,
-                               List<PanelWire.ActiveBox> boxes)
+                               List<PanelWire.ActiveBox> boxes, List<PanelWire.HitBox> hits)
         {
             _paneBuild++;
             _paneControls.Clear();
+            _paneSurfaces.Clear();
             _paneIconsPending = 0;
             _paneIconsSvg = 0;
             _paneIconsText = 0;
@@ -272,12 +366,16 @@ public sealed partial class MainWindow
             _panePreviewsSvg = 0;
             _panePreviewsFailed = 0;
 
-            var host = new Microsoft.UI.Xaml.Controls.Canvas
+            var host = new PanelHost
             {
-                Width = _availW,
+                Width = _drawW,
                 Height = height,
                 Margin = new Thickness(_pad),
             };
+            // jas §373: the panel content id, so a UI Automation driver finds
+            // the panel first and a widget id inside it (a widget id is unique
+            // within its panel, not across panels).
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(host, _paneDrawnPanel);
             // §255: a row's box goes in first, so its leaves draw over it. The
             // active one takes the checked look a toggle has; another is outlined.
             foreach (var box in boxes)
@@ -295,6 +393,92 @@ public sealed partial class MainWindow
                 Microsoft.UI.Xaml.Controls.Canvas.SetTop(face, box.Y);
                 host.Children.Add(face);
             }
+            // jas §612: a container that answers events gets a transparent hit
+            // surface, added BEFORE the leaves so a child's own control wins the
+            // press. It sends only what the plan says the node answers.
+            foreach (var hit in hits)
+            {
+                var surface = new HitSurface
+                {
+                    Width = hit.W,
+                    Height = hit.H,
+                    Background = SurfaceBrush(hit.Background),
+                };
+                ApplySurfaceBorder(surface, hit, report: true);
+                _paneSurfaces[hit.Path] = surface;
+                if (hit.Id.Length > 0) { Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(surface, hit.Id); }
+                // Row 309b: the Name a screen reader speaks is the plan summary (or
+                // empty); the plan path, the harness's key, is the HelpText.
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(surface, PanelWire.SurfaceName(hit));
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(surface, PanelWire.SurfaceHelpText(hit.Path));
+                var (hitId, hitPath) = (hit.Id, hit.Path);
+                if (PanelWire.RoutesEvent(hit.Events, hitId, hitPath, "click"))
+                {
+                    var row = hit;
+                    surface.Tapped += (_, _) => PressRow(row);
+                }
+                if (PanelWire.RoutesEvent(hit.Events, hitId, hitPath, "double_click"))
+                {
+                    surface.DoubleTapped += (_, _) => SendPane(hitId, "double_click", null, hitPath);
+                }
+                // Row 257 D4: a right-tap sends the row's `secondary_press` (the
+                // spec decides the selection), then READS the row's menu, which
+                // the queue runs after the press; the flyout opens where the
+                // pointer was, from the engine's entries alone.
+                if (PanelWire.RoutesEvent(hit.Events, hitId, hitPath, "secondary_press") && hitPath is { Length: > 0 } rowPath)
+                {
+                    var anchor = surface;
+                    surface.RightTapped += (_, e) =>
+                    {
+                        e.Handled = true;
+                        _rowMenuAnchor = (rowPath, anchor, e.GetPosition(anchor));
+                        SendPane(hitId, "secondary_press", null, rowPath);
+                        _w._canvas.RowMenu(new RowMenuCmd { PanelId = _paneDrawnPanel, Path = rowPath, Via = "hand" });
+                    };
+                }
+                Microsoft.UI.Xaml.Controls.Canvas.SetLeft(surface, hit.X);
+                Microsoft.UI.Xaml.Controls.Canvas.SetTop(surface, hit.Y);
+                host.Children.Add(surface);
+            }
+            // flask §656: THE PANE'S FOCUS, as the canvas has `CanvasFocus`. A
+            // surface is a Border and cannot take the keyboard, so a press on a
+            // row left it wherever it was, and a redraw that replaced the focused
+            // control (the dock's tab) handed it to the next tab stop, the Layers
+            // search box: every arrow key, F2 and Ctrl+A went into its text. A
+            // row press focuses this one-pixel, invisible, unhittable control
+            // inside the panel's host, so a key bubbles to the panel's door
+            // (`PanelKeyTarget`) as from any control of the panel.
+            _paneFocus = new ContentControl
+            {
+                Width = 1,
+                Height = 1,
+                Opacity = 0,
+                IsHitTestVisible = false,
+                IsTabStop = true,
+                UseSystemFocusVisuals = false,
+            };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(
+                _paneFocus, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+            // ...and a key a scrolling dock would take on its way up goes through
+            // the window's own route here, before the scroller sees it
+            // (`PanelKeys.BeforeScroller`). Handled, so it is not routed twice.
+            _paneFocus.PreviewKeyDown += (s, e) =>
+            {
+                uint code = e.Key switch
+                {
+                    Windows.System.VirtualKey.Up => JasCore.KeyArrowUp,
+                    Windows.System.VirtualKey.Down => JasCore.KeyArrowDown,
+                    Windows.System.VirtualKey.Left => JasCore.KeyArrowLeft,
+                    Windows.System.VirtualKey.Right => JasCore.KeyArrowRight,
+                    Windows.System.VirtualKey.Home => JasCore.KeyHome,
+                    Windows.System.VirtualKey.End => JasCore.KeyEnd,
+                    _ => 0,
+                };
+                if (!PanelKeys.BeforeScroller(code)) { return; }
+                _w.OnKeyDown(s, e);
+                e.Handled = true;
+            };
+            host.Children.Add(_paneFocus);
             // The toolbar's buttons sit at the TOP of its column, as every port
             // draws a toolbar. The dock keeps its placement (unchanged here).
             if (_topAligned) { host.VerticalAlignment = VerticalAlignment.Top; }
@@ -316,14 +500,21 @@ public sealed partial class MainWindow
             var spacers = 0;
             var separators = 0;
             var (previews, previewEmpty) = (0, 0);
+            var gradients = 0;
+            var textClicks = 0;
+            // jas §941: `placeholder` leaves drawn as the web draws them.
+            var placeholders = 0;
             foreach (var leaf in leaves)
             {
                 FrameworkElement el;
                 switch (leaf.Type)
                 {
+                    // A `text` is a label unless the plan says it answers `click`
+                    // (jas §316): an Artboards row's number and name select the
+                    // row. The kind does not decide; `text-clicks` counts them.
                     case "text":
                         texts++;
-                        el = new TextBlock
+                        var label = new TextBlock
                         {
                             FontSize = 12,
                             Foreground = _paneInkBrush,
@@ -331,6 +522,27 @@ public sealed partial class MainWindow
                             TextWrapping = TextWrapping.NoWrap,
                             VerticalAlignment = VerticalAlignment.Center,
                         };
+                        if (PanelWire.RoutesPress(leaf.Events, leaf.Id, leaf.Path))
+                        {
+                            textClicks++;
+                            var (textId, textPath) = (leaf.Id, leaf.Path);
+                            label.Tapped += (_, _) => OnPaneClick(textId, textPath);
+                        }
+                        // flask §656: a text that does not answer `click` passes
+                        // its press to the row around it (a Layers name: a click
+                        // selects the row, a double-click below renames).
+                        else if (PanelWire.PressTarget(hits, leaf.Path) is { } row)
+                        {
+                            label.Tapped += (_, _) => PressRow(row);
+                        }
+                        // jas §612: a text answering `double_click` (the Layers
+                        // name starts a rename) routes it, by the same rule.
+                        if (PanelWire.RoutesEvent(leaf.Events, leaf.Id, leaf.Path, "double_click"))
+                        {
+                            var (dblId, dblPath) = (leaf.Id, leaf.Path);
+                            label.DoubleTapped += (_, _) => SendPane(dblId, "double_click", null, dblPath);
+                        }
+                        el = label;
                         break;
 
                     // A bare `icon` is decoration: no id, no bind, no click. It
@@ -380,6 +592,38 @@ public sealed partial class MainWindow
                         el = BuildBrushPreview(leaf, ref previewEmpty);
                         break;
 
+                    // jas 887 item 16: an element's preview (the Layers row's
+                    // `lp_preview`) is an EMPTY white square with a 1-DIP border,
+                    // as the web (`renderer.rs` `render_element_preview`: #fff,
+                    // 1px border) and the Mac (`YamlPanelBodyView.swift`
+                    // `renderElementPreview`: white, gray 1pt stroke) draw it. Its
+                    // size is the plan's rect. Row 52 (jas 910): inside it, the
+                    // core's `thumbnail.svg`, fitted with its aspect kept; a row
+                    // the core sent none for stays blank, counted preview-empty.
+                    case "element_preview":
+                        previews++;
+                        el = BuildElementPreview(leaf, ref previewEmpty);
+                        break;
+
+                    // The gradient slider (the 10-20 sitting, item 6: it was a
+                    // `[gradient_slider]` placeholder). ApplyLeafValues draws it
+                    // from `bind.stops`; its gestures (council 10-21 ⑤, node 3b)
+                    // are BuildGradientSlider's.
+                    case "gradient_slider":
+                        gradients++;
+                        el = BuildGradientSlider(leaf);
+                        break;
+
+                    // jas 917: a preset-strip tile (gradient.yaml `grad_tiles_row`),
+                    // one library gradient. A tile has NO id (the foreach repeats
+                    // it), so its plan path addresses it, as a library swatch's
+                    // does; ApplyLeafValues draws `bind.gradient` on every draw.
+                    case "gradient_tile":
+                        gradients++;
+                        if (!PanelWire.Addressable(leaf.Id, leaf.Path)) { unaddressable++; }
+                        el = BuildGradientTile(leaf);
+                        break;
+
                     // A `length_input` is this control too: the person types TEXT
                     // and the core parses it by the widget's kind. What differs is
                     // the DISPLAY, and the core now sends that ready-made.
@@ -391,7 +635,10 @@ public sealed partial class MainWindow
                     case "length_input":
                     case "text_input":
                         inputs++;
-                        if (leaf.Id.Length == 0) { unaddressable++; }
+                        // A field a `foreach` stamps out (Concepts' param rows) has
+                        // NO id; its plan path addresses it, as a library swatch's
+                        // does (STATUS-flask §563 finding I).
+                        if (!PanelWire.Addressable(leaf.Id, leaf.Path)) { unaddressable++; }
                         el = BuildNumberInput(leaf);
                         break;
 
@@ -403,8 +650,8 @@ public sealed partial class MainWindow
                     case "toggle":
                     case "checkbox":
                         toggles++;
-                        if (leaf.Id.Length == 0) { unaddressable++; }
-                        el = BuildToggle(leaf);
+                        if (!PanelWire.Addressable(leaf.Id, leaf.Path)) { unaddressable++; }
+                        el = BuildToggle(leaf, icons);
                         break;
 
                     // §1.2: a `dropdown` is a MENU BUTTON (`items` + a `behavior`),
@@ -469,7 +716,13 @@ public sealed partial class MainWindow
                     // `commit` with the release point. The engine maps the point to a
                     // colour (`color_util::color_bar_rgb`) and clamps it; the shell
                     // does neither, so it draws no picture of its own.
+                    // Finding 13, step 4: the Color Picker's strip and field are the
+                    // same kind of surface: the engine's picture (`display.picture`,
+                    // H mode only), the strip sending ONE number `v`, the field `u,v`
+                    // (<see cref="PanelWire.PickerPoint"/>), through the dialog door.
                     case "color_bar":
+                    case "color_hue_bar":
+                    case "color_gradient":
                         inputs++;
                         if (leaf.Id.Length == 0) { unaddressable++; }
                         el = BuildColorBar(leaf);
@@ -544,6 +797,15 @@ public sealed partial class MainWindow
                         el = BuildSeparator(leaf);
                         break;
 
+                    // jas §941 (row 169 slice 3): a `placeholder` is drawn as the
+                    // web's `render_placeholder` draws it, `[summary]`, with its
+                    // `bind.checked` highlight, `bind.disabled` dim and declared
+                    // click (ApplyLeafValues). Generic: no widget id is read.
+                    case "placeholder":
+                        placeholders++;
+                        el = BuildPlaceholder(leaf);
+                        break;
+
                     // A `spacer` is layout-only flex: the plan already gave it
                     // its room, and it draws nothing in any port. Counted, never
                     // drawn as a `[spacer]` placeholder.
@@ -564,6 +826,12 @@ public sealed partial class MainWindow
                 {
                     Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(el, leaf.Id);
                 }
+                // Row 317a: a leaf with no visible label of its own is named for a
+                // screen reader by its plan summary (PanelWire.LeafNameKinds).
+                if (PanelWire.LeafName(leaf.Type, leaf.Literal("summary")) is { } leafName)
+                {
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(el, leafName);
+                }
                 el.Width = leaf.W;
                 el.Height = leaf.H;
                 Microsoft.UI.Xaml.Controls.Canvas.SetLeft(el, leaf.X);
@@ -571,17 +839,109 @@ public sealed partial class MainWindow
                 host.Children.Add(el);
                 _paneControls[leaf.Path] = el;
             }
+            // Row 119: a rebuild REPLACES the host, so the control holding the
+            // keyboard (the Layers eye a click just cycled) leaves the tree and
+            // WinUI hands the keyboard to the next tab stop, the toolbar's: a
+            // Ctrl+Z after an eye click then missed the panel's door. A keyboard
+            // that was in this pane stays in it, on the new host's focus control,
+            // unless the draw has already put it somewhere in the new host (the
+            // rename field F2 shows).
+            var keptKeyboard = !_dialog && KeyboardWithin(_scroll.Content as DependencyObject);
             _scroll.Content = host;
+            if (keptKeyboard && _paneFocus is { } carried)
+            {
+                void Carry(object _, RoutedEventArgs __)
+                {
+                    carried.Loaded -= Carry;
+                    if (!KeyboardWithin(host)) { carried.Focus(FocusState.Programmatic); }
+                }
+                carried.Loaded += Carry;
+            }
+
+            // O97 rung B: a control whose content passes its plan rect is CLIPPED
+            // (sitting findings 14 and 15: a radio and a slider below their
+            // templates' heights). Each descendant's rendered rect is transformed
+            // into the leaf's own coordinates, so a Viewbox's scale counts (#770).
+            // ⛔ ONLY A DESCENDANT THAT DRAWS COUNTS (flask STATUS 734, measured):
+            // over EVERY descendant the arm flagged ~45 healthy leaves on all 16
+            // panels (a ComboBox's empty template margin, a CheckBox's invisible
+            // part) and read finding 15's regression BYTE-IDENTICAL to its fix,
+            // because the spilling part was an invisible body. A part draws when
+            // it paints a visible brush (a fill, a stroke with width, a border
+            // with thickness), is text, or is an image; a subtree at opacity 0 or
+            // not visible is skipped. `clip-walked=` counts the descendants
+            // examined: a walk run before the templates applied sees none, and the
+            // harness refuses that as NOT RUN rather than read it as "nothing
+            // clipped". `clip-drawn=` counts the parts whose bounds were judged.
+            // A leaf is CLIPPED when one drawing part is LOST: under half its area
+            // inside the plan rect (PanelWire.ClipLost, from flask STATUS 735's
+            // part measurements). Spill alone is not a loss: a fixed slider's
+            // thumb halo spills 2 DIP and draws whole.
+            host.UpdateLayout();
+            var clipRows = new List<string>();
+            var clipWalked = 0;
+            var clipDrawn = 0;
+            static bool Shows(Microsoft.UI.Xaml.Media.Brush? b) =>
+                b is not null && b.Opacity > 0
+                && (b is not Microsoft.UI.Xaml.Media.SolidColorBrush sc || sc.Color.A > 0);
+            static bool AnySide(Thickness t) => t.Left > 0 || t.Top > 0 || t.Right > 0 || t.Bottom > 0;
+            static bool Draws(FrameworkElement fe) => fe switch
+            {
+                Microsoft.UI.Xaml.Shapes.Shape sh => Shows(sh.Fill) || (Shows(sh.Stroke) && sh.StrokeThickness > 0),
+                Border bd => Shows(bd.Background) || (Shows(bd.BorderBrush) && AnySide(bd.BorderThickness)),
+                Panel pn => Shows(pn.Background),
+                ContentPresenter cp => Shows(cp.Background) || (Shows(cp.BorderBrush) && AnySide(cp.BorderThickness)),
+                TextBlock tb => !string.IsNullOrEmpty(tb.Text),
+                Image => true,
+                _ => false,
+            };
+            foreach (var leaf in leaves)
+            {
+                if (!_paneControls.TryGetValue(leaf.Path, out var cel)) { continue; }
+                var bounds = new List<(double X, double Y, double W, double H)>();
+                var pending = new Stack<DependencyObject>();
+                pending.Push(cel);
+                while (pending.Count > 0)
+                {
+                    var node = pending.Pop();
+                    var n = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(node);
+                    for (var i = 0; i < n; i++)
+                    {
+                        var child = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(node, i);
+                        if (child is FrameworkElement fe)
+                        {
+                            if (fe.Visibility != Visibility.Visible || fe.Opacity <= 0) { continue; }
+                            clipWalked++;
+                            if (Draws(fe))
+                            {
+                                clipDrawn++;
+                                var r = fe.TransformToVisual(cel).TransformBounds(
+                                    new Windows.Foundation.Rect(0, 0, fe.ActualWidth, fe.ActualHeight));
+                                bounds.Add((r.X, r.Y, r.Width, r.Height));
+                            }
+                        }
+                        pending.Push(child);
+                    }
+                }
+                if (PanelWire.ClipLost(leaf.W, leaf.H, bounds) is { } over)
+                {
+                    var who = leaf.Id.Length > 0 ? leaf.Id : leaf.Path;
+                    clipRows.Add($"PANEL CLIPPED panel={_paneDrawnPanel} build={_paneBuild} id={who} "
+                        + $"plan={PanelWire.ClipSizeText(leaf.W, leaf.H)} over={PanelWire.ClipOverText(over)}");
+                }
+            }
 
             // `glyphs=` is a NEW field, and adding one is safe MEASURED rather than
             // assumed: `harness_common.ps1` reads this row BY NAME (`Get-SbField`)
             // and asserts only `leaves` and `controls`; nothing sums the category
             // counters, and the self-test's row is an INPUT to that parser.
-            _w.Report($"PANEL BUILT panel={_paneDrawnPanel} build={_paneBuild} leaves={leaves.Count} texts={texts} "
-                 + $"buttons={buttons} inputs={inputs} toggles={toggles} glyphs={glyphs} swatches={swatches} spacers={spacers} separators={separators} previews={previews} preview-empty={previewEmpty} "
+            _w.Report($"PANEL BUILT panel={_paneDrawnPanel} build={_paneBuild} leaves={leaves.Count} texts={texts} text-clicks={textClicks} "
+                 + $"buttons={buttons} inputs={inputs} toggles={toggles} glyphs={glyphs} swatches={swatches} spacers={spacers} separators={separators} previews={previews} preview-empty={previewEmpty} gradients={gradients} "
                  + $"unmaterialized={unmaterialized} boxes={boxes.Count} boxes-active={boxes.Count(b => b.Active)} "
                  + $"unaddressable={unaddressable} icon-loads={_paneIconsPending} icon-text={_paneIconsText} "
-                 + $"options-refused={optionsRefused} menus={menus} items-refused={itemsRefused}");
+                 + $"options-refused={optionsRefused} menus={menus} items-refused={itemsRefused} surfaces={hits.Count} "
+                 + $"clipped={clipRows.Count} clip-walked={clipWalked} clip-drawn={clipDrawn} placeholders={placeholders}");
+            foreach (var row in clipRows) { _w.Report(row); }
             if (_paneIconsPending == 0) { ReportPaneIcons(); }
         }
 
@@ -636,7 +996,18 @@ public sealed partial class MainWindow
                     var (ev, v) = PanelWire.RadioEvent("radio_group", value);
                     SendPane(id, ev, v, path);
                 };
-                row.Children.Add(radio);
+                // Finding 14: in a row shorter than the template's fixed 32 DIP
+                // the circle was cut; a Viewbox the plan's height scales it whole.
+                if (PanelWire.RadioScale(leaf.H) is { } scale)
+                {
+                    row.Children.Add(new Viewbox
+                    {
+                        Height = PanelWire.RadioNaturalHeight * scale,
+                        Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform,
+                        Child = radio,
+                    });
+                }
+                else { row.Children.Add(radio); }
             }
             return row;
         }
@@ -735,7 +1106,7 @@ public sealed partial class MainWindow
         /// <summary>S3: a `separator`'s rule, centred in its rect (<see cref="PanelWire.SeparatorRule"/>).</summary>
         private Grid BuildSeparator(PaneLeaf leaf)
         {
-            var host = new Grid { IsHitTestVisible = false };
+            var host = new SeparatorRuleHost { IsHitTestVisible = false };
             var rule = PanelWire.SeparatorRule(leaf.Literal("orientation"), leaf.W, leaf.H);
             if (rule is null) { return host; }
             host.Children.Add(new Border
@@ -749,6 +1120,42 @@ public sealed partial class MainWindow
             return host;
         }
 
+        /// <summary>
+        /// jas §941 (row 169 slice 3): a `placeholder` leaf, as the web's
+        /// `render_placeholder` draws it: its `[summary]` (else `[type]`) in the
+        /// muted colour, centred. ApplyLeafValues draws `bind.checked` (a 2px
+        /// inset outline) and `bind.disabled` (0.5 opacity) on every draw. A
+        /// press is sent as `click`, with the pointer's modifiers
+        /// (<see cref="SendPane"/>), only when the plan says the node answers it
+        /// and it is not disabled at the press (<see cref="PanelWire.PlaceholderSendsClick"/>).
+        /// </summary>
+        private PlaceholderTile BuildPlaceholder(PaneLeaf leaf)
+        {
+            var tile = new PlaceholderTile
+            {
+                Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            };
+            tile.Children.Add(new TextBlock
+            {
+                Text = PanelWire.PlaceholderText(leaf.Literal("summary"), leaf.Type),
+                FontSize = 12,
+                Foreground = _paneMutedBrush,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+            var (id, path, events) = (leaf.Id, leaf.Path, leaf.Events);
+            if (PanelWire.RoutesEvent(events, id, path, "click"))
+            {
+                tile.Tapped += (_, _) =>
+                {
+                    if (PanelWire.PlaceholderSendsClick(events, id, path, tile.Disabled)) { OnPaneClick(id, path); }
+                };
+            }
+            return tile;
+        }
+
         /// <summary>A kind this shell does not draw: a muted `[type]`, COUNTED by the caller, never dropped.</summary>
         private TextBlock Placeholder(string type) => new()
         {
@@ -757,12 +1164,6 @@ public sealed partial class MainWindow
             Foreground = _paneMutedBrush,
         };
 
-        /// <summary>
-        /// An `icon_button`: its tooltip is the core's `summary`, its click is the
-        /// widget id, and its face is the named icon -- or, stop 4's fallback, the
-        /// button's own label or summary text, COUNTED as `icon-text`. Never blank:
-        /// the text face is shown first and replaced only by an icon that loaded.
-        /// </summary>
         /// <summary>
         /// A `brush_preview`: no id, no bind, no click (the tile around it carries
         /// the click). Its face is the core's drawing, through the icon loader; a
@@ -789,6 +1190,93 @@ public sealed partial class MainWindow
         }
 
         /// <summary>
+        /// An `element_preview` (the Layers row's `lp_preview`): a white square with
+        /// a 1-DIP border, as the web and the Mac draw it, holding the core's
+        /// `thumbnail.svg` (<see cref="PanelWire.Thumbnail"/>) fitted inside, its
+        /// aspect kept. No thumbnail is the blank square, counted in `empty`.
+        /// A <see cref="PreviewTile"/>, so the square reaches the UIA tree (a
+        /// `Border` has no automation peer: O97 read it ABSENT, jas 11-18).
+        /// </summary>
+        private PreviewTile BuildElementPreview(PaneLeaf leaf, ref int empty)
+        {
+            var host = new ContentControl
+            {
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false,
+            };
+            if (PanelWire.Thumbnail(leaf.Shown("thumbnail.svg")) is { } doc)
+            {
+                _paneIconsPending++;
+                LoadIcon(host, "", "", leaf.W < leaf.H ? leaf.W : leaf.H, _paneBuild, preview: true, document: doc);
+            }
+            else
+            {
+                empty++;
+            }
+            var tile = new PreviewTile
+            {
+                Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.White),
+                BorderBrush = _paneMutedBrush,
+                BorderThickness = new Thickness(1),
+            };
+            tile.Children.Add(host);
+            return tile;
+        }
+
+        /// <summary>
+        /// jas 917: a `gradient_tile`, a bordered tile filled on every draw from
+        /// `bind.gradient` (<see cref="GradientTileBrush"/>). A tap sends the
+        /// leaf's `click` by its plan path; the engine runs the tile's `set`s. A
+        /// tile with neither an id nor a path is counted unaddressable and sends
+        /// nothing.
+        /// </summary>
+        private SwatchTile BuildGradientTile(PaneLeaf leaf)
+        {
+            var tile = new SwatchTile { BorderBrush = _paneMutedBrush, BorderThickness = new Thickness(1) };
+            var id = leaf.Id;
+            var path = leaf.Path;
+            if (PanelWire.Addressable(id, path)) { tile.Tapped += (_, _) => OnPaneClick(id, path); }
+            return tile;
+        }
+
+        /// <summary>
+        /// jas 917: a tile's ramp. Linear at the gradient's angle
+        /// (<see cref="GradientTileWire.Ends"/>) or radial, each stop at its
+        /// location with its opacity as alpha, as the web's CSS background draws
+        /// it. A gradient the tile cannot read is the muted fill, never a guess.
+        /// </summary>
+        private Microsoft.UI.Xaml.Media.Brush GradientTileBrush(string? json, double w, double h)
+        {
+            if (GradientTileWire.Read(json) is not { } g) { return _paneMutedBrush; }
+            var stops = new Microsoft.UI.Xaml.Media.GradientStopCollection();
+            foreach (var st in g.Stops)
+            {
+                var c = PanelWire.SwatchColor(st.Color);
+                stops.Add(new Microsoft.UI.Xaml.Media.GradientStop
+                {
+                    Color = c is { } k
+                        ? Microsoft.UI.ColorHelper.FromArgb((byte)Math.Round(255 * st.Opacity / 100), k.R, k.G, k.B)
+                        : Microsoft.UI.Colors.Gray,
+                    Offset = st.Location / 100,
+                });
+            }
+            if (g.Type == "radial")
+            {
+                var radial = new Microsoft.UI.Xaml.Media.RadialGradientBrush();
+                foreach (var st in stops) { radial.GradientStops.Add(st); }
+                return radial;
+            }
+            var (sx, sy, ex, ey) = GradientTileWire.Ends(g.Angle, w, h);
+            return new Microsoft.UI.Xaml.Media.LinearGradientBrush
+            {
+                StartPoint = new Windows.Foundation.Point(sx, sy),
+                EndPoint = new Windows.Foundation.Point(ex, ey),
+                GradientStops = stops,
+            };
+        }
+
+        /// <summary>
         /// A `color_swatch`: a bordered square, filled on every draw by
         /// ApplyLeafValues from `bind.color`. A tap sends the leaf's `click` by its
         /// plan path, like every other control; a leaf with neither an id nor a
@@ -803,7 +1291,251 @@ public sealed partial class MainWindow
             var id = leaf.Id;
             var path = leaf.Path;
             if (PanelWire.Addressable(id, path)) { swatch.Tapped += (_, _) => OnPaneClick(id, path); }
+            // The 10-30 sitting: a swatch tile's double-click (Swatch Options) and
+            // the toolbar fill/stroke swatch's (the Color Picker) sent only a click.
+            // Routed as hit-surfaces and labels already route it.
+            if (PanelWire.RoutesEvent(leaf.Events, id, path, "double_click"))
+            {
+                swatch.DoubleTapped += (_, _) => SendPane(id, "double_click", null, path);
+            }
             return swatch;
+        }
+
+        /// <summary>
+        /// The gradient slider (WIDGET_EVENTS.md §The stops kind). A press on a
+        /// stop's circle is `press {index}` and on a pair's diamond `press_midpoint
+        /// {pair}` (each with the pointer's `location`, for the grab), and the
+        /// POINTER IS CAPTURED on the surface, since a drag off
+        /// the 24 DIP rect is how a stop is removed; each move is then `drag
+        /// {location, dy}` (or `drag_midpoint {location}`) and the lift `release`
+        /// (`release_midpoint`). A press on the bar itself is `add {location}`.
+        /// Each crosses as a `PanelClickCmd` with <see cref="PanelClickCmd.Gesture"/>
+        /// set, so it writes the panel-click row every pane act writes.
+        ///
+        /// ⛔ IT COMPUTES NO STEP OF THE LAW: the parameters are the pointer's DIPs
+        /// through <see cref="GradientSliderWire.Point"/>, and every stop it draws
+        /// is the plan's. Which marker was pressed is which shape took the press.
+        ///
+        /// A key the table names (<see cref="GradientSliderWire.KeyName"/>) on the
+        /// focused slider is a `key` gesture, and is HANDLED, so the window's key
+        /// handler (`OnKeyDown`, which sends arrows and Delete to the engine)
+        /// never also sees it; any other key bubbles on. A press on a
+        /// marker or the bar focuses the slider.
+        ///
+        /// ⚠️ NOT WIRED: a capture LOST
+        /// without a lift (the window deactivated mid-drag) sends nothing: the
+        /// press snapshot stays in the engine's store until the next press
+        /// replaces it, as in the web port. A slider with no id is drawn only.
+        /// </summary>
+        private GradientSliderSurface BuildGradientSlider(PaneLeaf leaf)
+        {
+            var slider = new GradientSliderSurface { Widget = leaf.Id, PlanPath = leaf.Path };
+            if (leaf.Literal("summary") is { Length: > 0 } tip) { ToolTipService.SetToolTip(slider, tip); }
+            if (!PanelWire.Addressable(leaf.Id, leaf.Path))
+            {
+                slider.IsHitTestVisible = false;
+                return slider;
+            }
+            void Track(Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e, bool lift)
+            {
+                if (slider.Held is not { } held || slider.Geometry is not { } g) { return; }
+                var at = e.GetCurrentPoint(slider).Position;
+                var (location, dy) = GradientSliderWire.Point(g, at.X, at.Y);
+                var stop = held == "stop";
+                var gesture = (stop, lift) switch
+                {
+                    (true, false) => "drag",
+                    (true, true) => "release",
+                    (false, false) => "drag_midpoint",
+                    (false, true) => "release_midpoint",
+                };
+                var p = new Dictionary<string, object> { ["location"] = location };
+                if (stop) { p["dy"] = dy; }
+                if (lift)
+                {
+                    slider.Held = null;
+                    slider.ReleasePointerCapture(e.Pointer);
+                }
+                e.Handled = true;
+                SendGesture(slider, gesture, p);
+                // jas STATUS-flask 974: a double marked on this press is sent
+                // AFTER its release, as the contract orders.
+                if (lift && slider.Double.TakeOnRelease(true)
+                    && GradientSliderWire.DoublePress(slider.LastHeld, slider.HeldIndex) is { } dp)
+                {
+                    SendGesture(slider, "double_press", dp);
+                }
+            }
+            slider.PointerMoved += (_, e) => Track(e, false);
+            slider.PointerReleased += (_, e) => Track(e, true);
+            slider.PointerCaptureLost += (_, _) => slider.Held = null;
+            slider.IsTabStop = true;
+            slider.KeyDown += (_, e) =>
+            {
+                if (GradientSliderWire.KeyName(e.Key.ToString()) is not { } key) { return; }
+                e.Handled = true;
+                SendGesture(slider, "key", new Dictionary<string, object>
+                {
+                    ["key"] = key,
+                    ["shift"] = IsKeyDown(Windows.System.VirtualKey.Shift),
+                });
+            };
+            return slider;
+        }
+
+        /// <summary>A press on the bar: the slider's `add` at the pointer's location.</summary>
+        private void AddAt(GradientSliderSurface slider, GradientSliderWire.Layout g, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+        {
+            e.Handled = true;
+            slider.LastPress = null;
+            slider.Focus(FocusState.Pointer);
+            var at = e.GetCurrentPoint(slider).Position;
+            SendGesture(slider, "add", new Dictionary<string, object> { ["location"] = GradientSliderWire.Point(g, at.X, at.Y).Location });
+        }
+
+        /// <summary>
+        /// A press on one of the slider's markers: select it, hold it, capture
+        /// the pointer. It carries the pointer's `location` too, so the engine
+        /// moves the marker by how far the pointer moves, never to the pointer
+        /// (a click off its centre moves nothing; flask §519).
+        /// </summary>
+        private void PressMarker(GradientSliderSurface slider, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e,
+                                 string held, string gesture, string key, int at)
+        {
+            if (slider.Geometry is not { } g) { return; }
+            e.Handled = true;
+            slider.Held = held;
+            slider.LastHeld = held;
+            slider.HeldIndex = at;
+            slider.Focus(FocusState.Pointer);
+            slider.CapturePointer(e.Pointer);
+            var point = e.GetCurrentPoint(slider);
+            var down = point.Position;
+            // jas STATUS-flask 974: the second press on the same stop inside the
+            // system's double-click time and rectangle marks a double, sent after
+            // this press's release. A third press starts a new pair.
+            if (held == "stop")
+            {
+                var now = new GradientSliderWire.Press(at, point.Timestamp, down.X, down.Y);
+                var scale = slider.XamlRoot?.RasterizationScale ?? 1.0;
+                var (sx, sy) = DoubleClickMetrics.HalfRectPx();
+                if (GradientSliderWire.IsDouble(slider.LastPress, now, DoubleClickMetrics.TimeMs(), sx / scale, sy / scale))
+                {
+                    slider.Double.OnDoubleTapped(true);
+                    slider.LastPress = null;
+                }
+                else { slider.LastPress = now; }
+            }
+            else { slider.LastPress = null; }
+            SendGesture(slider, gesture, new Dictionary<string, object>
+            {
+                [key] = at,
+                ["location"] = GradientSliderWire.Point(g, down.X, down.Y).Location,
+            });
+        }
+
+        /// <summary>
+        /// The gradient slider's picture, the web's layout scaled into the plan's
+        /// rect (`render_gradient_slider` draws it 44 px tall; the plan gives 24):
+        /// a diamond per pair across the top, the bar previewing the stops, and
+        /// a circle per stop along the bottom, each at its `location`. The
+        /// selected stop or midpoint is edged in the checked colour. Stops that do
+        /// not parse, or fewer than two, draw a grey bar and no markers.
+        /// </summary>
+        private void DrawGradientSlider(GradientSliderSurface slider, PaneLeaf leaf)
+        {
+            slider.Surface.Children.Clear();
+            double h = leaf.H;
+            // A rect too small to hold a bar draws nothing and takes no gesture.
+            slider.Geometry = GradientSliderWire.LayoutOf(leaf.W, h);
+            if (slider.Geometry is not { } g) { return; }
+            var (r, d, barTop, barW, barH) = (g.R, g.D, g.BarTop, g.BarW, g.BarH);
+            double At(double loc) => GradientSliderWire.At(g, loc);
+            var live = slider.IsHitTestVisible;
+            Microsoft.UI.Xaml.Media.SolidColorBrush Brush(string hex, double opacity) =>
+                PanelWire.SwatchColor(hex) is { } c
+                    ? new(Microsoft.UI.ColorHelper.FromArgb((byte)Math.Round(255 * opacity / 100), c.R, c.G, c.B))
+                    : _paneMutedBrush;
+            var stops = GradientSliderWire.Stops(leaf.Value("bind.stops"));
+            var bar = new Microsoft.UI.Xaml.Shapes.Rectangle { Width = barW, Height = barH, Stroke = _paneMutedBrush, StrokeThickness = 1 };
+            Microsoft.UI.Xaml.Controls.Canvas.SetLeft(bar, r);
+            Microsoft.UI.Xaml.Controls.Canvas.SetTop(bar, barTop);
+            slider.Surface.Children.Add(bar);
+            if (stops is null || stops.Count < 2) { bar.Fill = _paneMutedBrush; return; }
+            if (live)
+            {
+                bar.PointerPressed += (_, e) => AddAt(slider, g, e);
+            }
+            var preview = new Microsoft.UI.Xaml.Media.LinearGradientBrush
+            {
+                StartPoint = new Windows.Foundation.Point(0, 0.5),
+                EndPoint = new Windows.Foundation.Point(1, 0.5),
+            };
+            foreach (var st in stops)
+            {
+                preview.GradientStops.Add(new Microsoft.UI.Xaml.Media.GradientStop
+                {
+                    Color = Brush(st.Color, st.Opacity).Color,
+                    Offset = st.Location / 100,
+                });
+            }
+            bar.Fill = preview;
+            var stopAt = GradientSliderWire.Index(leaf.Value("bind.selected_stop_index"));
+            var midAt = GradientSliderWire.Index(leaf.Value("bind.selected_midpoint_index"));
+            for (var i = 0; i + 1 < stops.Count; i++)
+            {
+                var diamond = new Microsoft.UI.Xaml.Shapes.Rectangle
+                {
+                    Width = d, Height = d,
+                    Fill = i == midAt ? _paneCheckedEdge : _paneMutedBrush,
+                    RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5),
+                    RenderTransform = new Microsoft.UI.Xaml.Media.RotateTransform { Angle = 45 },
+                };
+                Microsoft.UI.Xaml.Controls.Canvas.SetLeft(diamond, At(GradientSliderWire.MidpointLocation(stops[i], stops[i + 1])) - d / 2);
+                Microsoft.UI.Xaml.Controls.Canvas.SetTop(diamond, 0);
+                diamond.IsHitTestVisible = false;
+                slider.Surface.Children.Add(diamond);
+            }
+            if (live)
+            {
+                // The diamonds' one target (desk AED): the band above the bar,
+                // from the drawn corner's top (it overhangs the rect, flask
+                // §533: WinUI delivers a press there) down to the bar, each
+                // diamond a thumb wide, the nearer one on an overlap. Layout
+                // rounding can lay the band's bottom pixel row over the bar's
+                // top one, so a press there that no diamond takes is the
+                // bar's `add`, as if the band were not there (§533).
+                var overhang = GradientSliderWire.DiamondOverhang(g);
+                var band = new Microsoft.UI.Xaml.Shapes.Rectangle
+                {
+                    Width = leaf.W, Height = barTop + overhang,
+                    Fill = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(0x00, 0x00, 0x00, 0x00)),
+                };
+                Microsoft.UI.Xaml.Controls.Canvas.SetLeft(band, 0);
+                Microsoft.UI.Xaml.Controls.Canvas.SetTop(band, -overhang);
+                slider.Surface.Children.Add(band);
+                band.PointerPressed += (_, e) =>
+                {
+                    var at = e.GetCurrentPoint(slider).Position;
+                    if (GradientSliderWire.MidpointAt(g, stops, at.X, at.Y) is { } pair) { PressMarker(slider, e, "midpoint", "press_midpoint", "pair", pair); }
+                    else if (at.Y >= barTop) { AddAt(slider, g, e); }
+                };
+            }
+            for (var i = 0; i < stops.Count; i++)
+            {
+                var dot = new Microsoft.UI.Xaml.Shapes.Ellipse
+                {
+                    Width = 2 * r, Height = 2 * r,
+                    Fill = Brush(stops[i].Color, stops[i].Opacity),
+                    Stroke = i == stopAt ? _paneCheckedEdge : _paneMutedBrush,
+                    StrokeThickness = i == stopAt ? 2 : 1,
+                };
+                Microsoft.UI.Xaml.Controls.Canvas.SetLeft(dot, At(stops[i].Location) - r);
+                Microsoft.UI.Xaml.Controls.Canvas.SetTop(dot, h - 2 * r);
+                slider.Surface.Children.Add(dot);
+                var index = i;
+                if (live) { dot.PointerPressed += (_, e) => PressMarker(slider, e, "stop", "press", "index", index); }
+            }
         }
 
         /// <summary>The fill for a swatch: its colour, or TRANSPARENT when the core
@@ -841,6 +1573,21 @@ public sealed partial class MainWindow
             return btn;
         }
 
+        /// <summary>Row 56: the text a labelled face draws beside its icon, or null.</summary>
+        private static string? LabelledFaceText(PaneLeaf leaf) =>
+            (leaf.Value("bind.label") ?? leaf.Literal("label")) is { Length: > 0 } t ? t : null;
+
+        /// <summary>Row 56: the leaf is drawn as a labelled face (an icon and a
+        /// label in the engine's parts), not an icon-only button. The build and the
+        /// refresh read the same predicate.</summary>
+        private static bool HasLabelledFace(PaneLeaf leaf) => leaf.Parts is not null && LabelledFaceText(leaf) is not null;
+
+        /// <summary>
+        /// An `icon_button`: its tooltip is the core's `summary`, its click is the
+        /// widget id, and its face is the named icon -- or, stop 4's fallback, the
+        /// button's own label or summary text, COUNTED as `icon-text`. Never blank:
+        /// the text face is shown first and replaced only by an icon that loaded.
+        /// </summary>
         private Button BuildIconButton(PaneLeaf leaf, Dictionary<string, (string Viewbox, string Svg)> icons,
                                        bool sendsClick = true)
         {
@@ -870,13 +1617,63 @@ public sealed partial class MainWindow
 
             var id = leaf.Id;
             var path = leaf.Path;
-            if (sendsClick) { btn.Click += (_, _) => OnPaneClick(id, path); }
+            // Finding 1 (#771): a button that answers `mouse_down` is press-and-hold
+            // (a toolbar slot's alternates); its click goes through the gate.
+            if (PanelWire.RoutesEvent(leaf.Events, id, path, "mouse_down")) { WirePressAndHold(btn, id, path, sendsClick); }
+            else if (sendsClick) { btn.Click += (_, _) => OnPaneClick(id, path); }
+            // jas 864 item 2: a toolbar tool slot's double-click opens the active
+            // tool's options. The plan names the event and the engine runs it
+            // (its reply names the dialog), so the shell holds no tool table.
+            if (PanelWire.RoutesEvent(leaf.Events, id, path, "double_click"))
+            {
+                btn.DoubleTapped += (_, _) => SendPane(id, "double_click", null, path);
+            }
+
+            // Row 56 (#796): a labelled row (a tool-alternates flyout's) draws the
+            // icon, then the label, each in the rect the engine planned for it; the
+            // shell lays nothing out. With no parts it stays an icon-only face.
+            ContentControl iconHost = btn;
+            var iconBox = leaf.W < leaf.H ? leaf.W : leaf.H;
+            if (HasLabelledFace(leaf) && leaf.Parts is { } parts && LabelledFaceText(leaf) is { } text)
+            {
+                var face = new Microsoft.UI.Xaml.Controls.Canvas { Width = leaf.W, Height = leaf.H };
+                var icon = new ContentControl
+                {
+                    Width = parts.Icon.W,
+                    Height = parts.Icon.H,
+                    IsTabStop = false,
+                    HorizontalContentAlignment = HorizontalAlignment.Center,
+                    VerticalContentAlignment = VerticalAlignment.Center,
+                };
+                Microsoft.UI.Xaml.Controls.Canvas.SetLeft(icon, parts.Icon.X);
+                Microsoft.UI.Xaml.Controls.Canvas.SetTop(icon, parts.Icon.Y);
+                face.Children.Add(icon);
+                if (parts.Label is { } l)
+                {
+                    var cell = new Grid { Width = l.W, Height = l.H };
+                    cell.Children.Add(new TextBlock
+                    {
+                        Text = text,
+                        FontSize = 12,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                    });
+                    Microsoft.UI.Xaml.Controls.Canvas.SetLeft(cell, l.X);
+                    Microsoft.UI.Xaml.Controls.Canvas.SetTop(cell, l.Y);
+                    face.Children.Add(cell);
+                }
+                btn.HorizontalContentAlignment = HorizontalAlignment.Left;
+                btn.VerticalContentAlignment = VerticalAlignment.Top;
+                btn.Content = face;
+                iconHost = icon;
+                iconBox = parts.Icon.W < parts.Icon.H ? parts.Icon.W : parts.Icon.H;
+            }
 
             var name = leaf.IconName;
             if (name is not null && icons.TryGetValue(name, out var def))
             {
                 _paneIconsPending++;
-                LoadIcon(btn, def.Viewbox, def.Svg, leaf.W < leaf.H ? leaf.W : leaf.H, _paneBuild);
+                LoadIcon(iconHost, def.Viewbox, def.Svg, iconBox, _paneBuild);
             }
             else
             {
@@ -992,12 +1789,15 @@ public sealed partial class MainWindow
         // icon_button call site is unchanged and this widens the type rather than
         // duplicating the loader -- the alternative was a second copy of the SVG
         // wrapping, the currentColor substitution and the staleness guard.
-        private async void LoadIcon(ContentControl host, string viewbox, string svg, double box, int build, bool preview = false)
+        // `document`, when given, is a WHOLE SVG drawn as sent (row 52's element
+        // thumbnail): no wrapping, no ink, and `viewbox`/`svg` are unused.
+        private async void LoadIcon(ContentControl host, string viewbox, string svg, double box, int build, bool preview = false, string? document = null)
         {
             var ok = false;
             try
             {
-                var markup = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"" + viewbox
+                var markup = document
+                           ?? "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"" + viewbox
                            + "\" color=\"" + PaneInk + "\">" + svg.Replace("currentColor", PaneInk)
                            + "</svg>";
                 var bytes = System.Text.Encoding.UTF8.GetBytes(markup);
@@ -1050,6 +1850,104 @@ public sealed partial class MainWindow
             }
         }
 
+        /// <summary>
+        /// O97 rung C (design 2026-10-31 §3, re-priced on flask STATUS 737: no pixel
+        /// threshold exists between two renderers, so C reads STRUCTURE). Two arms,
+        /// run every draw after the values apply, so a `fill_on_top` toggle that
+        /// moves no leaf is read in its new state too.
+        ///
+        /// DRAW ORDER (finding 12): for each pair of shown leaves that overlap where
+        /// one carries `bind.z_index`, <see cref="PanelWire.OverlapProbes"/> names the
+        /// leaf the PLAN puts on top; the shell then asks the compositor which of the
+        /// two is met first at the overlap's centre
+        /// (`VisualTreeHelper.FindElementsInHostCoordinates`, topmost first). That is
+        /// what is stacked, not the property this file set. A probe where neither is
+        /// met is `z-unresolved`, which the harness refuses as NOT RUN rather than
+        /// read as "nothing wrong". `z-planned=` counts the leaves whose plan carries
+        /// the key and `z-read=` those whose value the shell could read, so a reader
+        /// that read none is not a silent pass.
+        ///
+        /// BORDER (finding 6): each surface whose plan carries a `bind.border` must
+        /// draw one of that width and colour (<see cref="PanelWire.BorderMiss"/>).
+        ///
+        /// One `PANEL STACKED` row per draw; one `PANEL MISDRAWN` row per miss,
+        /// carrying the same `seq=`, so the harness reads the last draw's rows only.
+        /// </summary>
+        private void ReportStacking(List<PaneLeaf> leaves, List<PanelWire.HitBox> hits, long seq)
+        {
+            if (_scroll.Content is not FrameworkElement host) { return; }
+            host.UpdateLayout();
+            var rows = new List<string>();
+            var zPlanned = 0;
+            var zRead = 0;
+            var shown = new List<(string Who, double X, double Y, double W, double H, int? Z)>();
+            var byWho = new Dictionary<string, FrameworkElement>(StringComparer.Ordinal);
+            foreach (var leaf in leaves)
+            {
+                var raw = leaf.Value("bind.z_index");
+                int? z = null;
+                if (raw is not null)
+                {
+                    zPlanned++;
+                    z = PanelWire.ZIndex(raw);
+                    if (z is not null) { zRead++; }
+                }
+                if (!_paneControls.TryGetValue(leaf.Path, out var el) || el.Visibility != Visibility.Visible) { continue; }
+                var who = leaf.Id.Length > 0 ? leaf.Id : leaf.Path;
+                // A repeated id (a repeater's rows) keys by path, so two rows never share a control.
+                if (byWho.ContainsKey(who)) { who = leaf.Path; }
+                byWho[who] = el;
+                shown.Add((who, leaf.X, leaf.Y, leaf.W, leaf.H, z));
+            }
+            var probes = PanelWire.OverlapProbes(shown);
+            var unresolved = 0;
+            var origin = host.TransformToVisual(null);
+            foreach (var p in probes)
+            {
+                var upper = byWho[p.Upper];
+                var lower = byWho[p.Lower];
+                string? drawn = null;
+                var at = origin.TransformPoint(new Windows.Foundation.Point(p.X, p.Y));
+                foreach (var hitEl in Microsoft.UI.Xaml.Media.VisualTreeHelper.FindElementsInHostCoordinates(at, host))
+                {
+                    DependencyObject? up = hitEl;
+                    while (up is not null && up != host && up != upper && up != lower)
+                    {
+                        up = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(up);
+                    }
+                    if (up == upper) { drawn = p.Upper; break; }
+                    if (up == lower) { drawn = p.Lower; break; }
+                }
+                var point = PanelWire.ClipSizeText(p.X, p.Y);
+                if (drawn is null) { unresolved++; continue; }
+                if (drawn != p.Upper)
+                {
+                    rows.Add($"PANEL MISDRAWN panel={_paneDrawnPanel} seq={seq} kind=zorder id={p.Upper} "
+                        + $"under={p.Lower} drawn={drawn} at={point}");
+                }
+            }
+            var bordersJudged = 0;
+            foreach (var hit in hits)
+            {
+                if (string.IsNullOrWhiteSpace(hit.Border)) { continue; }
+                bordersJudged++;
+                _paneSurfaces.TryGetValue(hit.Path, out var face);
+                var t = face?.BorderThickness ?? new Thickness(0);
+                (byte R, byte G, byte B)? colour =
+                    face?.BorderBrush is Microsoft.UI.Xaml.Media.SolidColorBrush sc && sc.Opacity > 0 && sc.Color.A > 0
+                    && face.Visibility == Visibility.Visible
+                        ? (sc.Color.R, sc.Color.G, sc.Color.B) : null;
+                if (PanelWire.BorderMiss(hit.Border, (t.Left, t.Top, t.Right, t.Bottom), colour) is { } why)
+                {
+                    var who = hit.Id.Length > 0 ? hit.Id : hit.Path;
+                    rows.Add($"PANEL MISDRAWN panel={_paneDrawnPanel} seq={seq} kind=border id={who} path={hit.Path} why={why}");
+                }
+            }
+            _w.Report($"PANEL STACKED panel={_paneDrawnPanel} seq={seq} build={_paneBuild} z-planned={zPlanned} z-read={zRead} "
+                 + $"z-probes={probes.Count} z-unresolved={unresolved} borders-judged={bordersJudged} misdrawn={rows.Count}");
+            foreach (var row in rows) { _w.Report(row); }
+        }
+
         /// <summary>Stop 4's receipt: how each icon_button's face was drawn, once every load settled.</summary>
         private void ReportPaneIcons() =>
             _w.Report($"PANEL ICONS panel={_paneDrawnPanel} build={_paneBuild} svg={_paneIconsSvg} "
@@ -1072,6 +1970,28 @@ public sealed partial class MainWindow
         {
             var shown = (leaf.Value("bind.visible") ?? leaf.Value("visible")) != "false";
             el.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+            // The 10-30 sitting, finding 12: the toolbar swatches bind their draw
+            // order to `fill_on_top`; without this the stroke swatch was always on top.
+            if (PanelWire.ZIndex(leaf.Value("bind.z_index")) is { } z)
+            {
+                Microsoft.UI.Xaml.Controls.Canvas.SetZIndex(el, z);
+            }
+            // A leaf whose bind.z_index goes absent (or unreadable) returns to
+            // plan order rather than keeping its last z (jas's #768 review).
+            else { el.ClearValue(Microsoft.UI.Xaml.Controls.Canvas.ZIndexProperty); }
+            // Finding 13, step 4: a picker surface whose picture moved (the field
+            // at a new hue, or none off H mode) is redrawn in place, with no rebuild.
+            if (el is ColorBarSurface surface && surface.Tag is ColorBarState grip && grip.Picture != leaf.Shown("picture"))
+            {
+                grip.Picture = leaf.Shown("picture");
+                if (PanelWire.PictureBytes(grip.Picture) is { } picture) { LoadColorBarPicture(surface, picture, leaf, _paneBuild); }
+                else
+                {
+                    foreach (var old in surface.Children.OfType<Image>().ToList()) { surface.Children.Remove(old); }
+                    surface.BorderThickness = new Thickness(1);
+                    _w.Report($"PANEL PICTURE NONE {leaf.Id} -- the surface is an outline");
+                }
+            }
             var off = leaf.Value("bind.disabled") == "true";
             var on = leaf.Value("bind.checked") == "true";
             var typing = false;
@@ -1080,6 +2000,29 @@ public sealed partial class MainWindow
             {
                 case SwatchTile swatch when leaf.Type == "color_swatch":
                     swatch.Background = SwatchBrush(leaf.Value("bind.color"));
+                    ApplyTileOutline(swatch, leaf.Selected);
+                    break;
+
+                case GradientSliderSurface slider when leaf.Type == "gradient_slider":
+                    DrawGradientSlider(slider, leaf);
+                    break;
+
+                case SwatchTile tile when leaf.Type == "gradient_tile":
+                    tile.Background = GradientTileBrush(leaf.Value("bind.gradient"), leaf.W, leaf.H);
+                    break;
+
+                case PlaceholderTile ph when leaf.Type == "placeholder":
+                    ph.Disabled = leaf.Value("bind.disabled");
+                    ph.Opacity = PanelWire.PlaceholderOpacity(ph.Disabled);
+                    if (PanelWire.PlaceholderOutline(leaf.Value("bind.checked")) is { } o)
+                    {
+                        ph.BorderThickness = new Thickness(o.Width);
+                        ph.BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                            Microsoft.UI.ColorHelper.FromArgb(0xFF, o.R, o.G, o.B));
+                    }
+                    else { ph.BorderThickness = new Thickness(0); }
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(
+                        ph, PanelWire.PlaceholderStatus(leaf.Value("bind.checked"), ph.Disabled));
                     break;
 
                 case TextBlock tb when leaf.Type == "text":
@@ -1091,21 +2034,24 @@ public sealed partial class MainWindow
                     if (leaf.Type == "button" && btn.Content is TextBlock face)
                     {
                         face.Text = PanelWire.ButtonLabel(
-                            leaf.Value("label"), leaf.Literal("label"), leaf.Literal("summary"), leaf.Id);
+                            leaf.Value("bind.label"), leaf.Value("label"), leaf.Literal("label"),
+                            leaf.Literal("summary"), leaf.Id);
                     }
                     btn.IsEnabled = !off;
                     if (on)
                     {
                         btn.Background = _paneCheckedFill;
                         btn.BorderBrush = _paneCheckedEdge;
-                        btn.BorderThickness = new Thickness(1);
                     }
                     else
                     {
                         btn.ClearValue(Control.BackgroundProperty);
                         btn.ClearValue(Control.BorderBrushProperty);
-                        btn.ClearValue(Control.BorderThicknessProperty);
                     }
+                    // #803's LOW: a labelled face wears no border, so its parts
+                    // sit where the plan put them, checked or not.
+                    if (PanelWire.ButtonEdge(on, HasLabelledFace(leaf)) is { } edge) { btn.BorderThickness = new Thickness(edge); }
+                    else { btn.ClearValue(Control.BorderThicknessProperty); }
                     break;
 
                 case TextBox box:
@@ -1131,7 +2077,7 @@ public sealed partial class MainWindow
                     // showing "12 pt" would commit on every focus loss.
                     box.Tag = value;
                     if (!typing) { box.Text = value; }
-                    off = off || leaf.Id.Length == 0;
+                    off = off || !PanelWire.Addressable(leaf.Id, leaf.Path);
                     box.IsEnabled = !off;
                     break;
 
@@ -1159,7 +2105,13 @@ public sealed partial class MainWindow
                     {
                         combo.SelectedIndex = index;
                         // A value no item carries (a free entry) is shown as text.
-                        if (combo.IsEditable && index < 0) { combo.Text = shownText; }
+                        if (combo.IsEditable && index < 0)
+                        {
+                            combo.Text = shownText;
+                            // § 503 row 15: setting `combo.Text` COMPLETES it (`13`
+                            // showed `135`), so the editor is given the shown text too.
+                            if (EditableTextBox(combo) is { } box && box.Text != shownText) { box.Text = shownText; }
+                        }
                     }
                     off = off || leaf.Id.Length == 0;
                     combo.IsEnabled = !off;
@@ -1231,7 +2183,7 @@ public sealed partial class MainWindow
                     var items = leaf.Options?.Items;
                     for (var i = 0; i < group.Children.Count; i++)
                     {
-                        if (group.Children[i] is not RadioButton r) { continue; }
+                        if (group.RadioAt(i) is not { } r) { continue; }
                         var sel = items is not null && i < items.Count && items[i].Selected;
                         r.Tag = sel;
                         r.IsChecked = sel;
@@ -1241,8 +2193,10 @@ public sealed partial class MainWindow
                     break;
                 }
 
-                case CheckBox toggle:
-                    off = off || leaf.Id.Length == 0;
+                // A `CheckBox` IS a `ToggleButton`, so one case holds both faces
+                // `BuildToggle` makes.
+                case ToggleButton toggle:
+                    off = off || !PanelWire.Addressable(leaf.Id, leaf.Path);
                     toggle.Tag = on;
                     toggle.IsChecked = on;
                     toggle.IsEnabled = !off;
@@ -1259,11 +2213,192 @@ public sealed partial class MainWindow
         private void OnPaneClick(string widget, string? path = null) => SendPane(widget, "click", null, path);
 
         /// <summary>
+        /// Finding 1 (#771): `mouse_down` on press, `mouse_up` on release; the
+        /// engine answers with the timers to run. The pointer is CAPTURED, and a
+        /// lost capture ends the press too, so a press dragged off the slot
+        /// cannot leave a timer to open the flyout under nobody's finger. The
+        /// slot's click goes through its <see cref="LongPressGate"/>: none
+        /// after the flyout has opened, as on the web.
+        /// </summary>
+        private void WirePressAndHold(Button btn, string id, string? path, bool sendsClick)
+        {
+            var down = false;
+            void Up()
+            {
+                if (!down) { return; }
+                down = false;
+                SendPane(id, "mouse_up", null, path);
+            }
+            btn.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
+            {
+                if (down) { return; }
+                down = true;
+                _w.LongPress(_paneDrawnPanel, id).Pressed();
+                btn.CapturePointer(e.Pointer);
+                SendPane(id, "mouse_down", null, path);
+            }), true);
+            btn.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) => Up()), true);
+            btn.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler((_, _) => Up()), true);
+            if (!sendsClick) { return; }
+            btn.Click += (_, _) =>
+            {
+                var fate = _w.LongPress(_paneDrawnPanel, id).Click(() => OnPaneClick(id, path));
+                if (fate != LongPressGate.Fate.Sent)
+                {
+                    _w.Report($"LONG PRESS CLICK {fate.ToString().ToUpperInvariant()} panel={_paneDrawnPanel} widget={id}");
+                }
+            };
+        }
+
+        /// <summary>
+        /// flask §656: a press on a row's surface, or on a leaf that passes its
+        /// press to the row (<see cref="PanelWire.PressTarget"/>). The pane's
+        /// focus moves onto the row first, so the scroller has nothing to bring
+        /// into view and a value typed elsewhere commits before the click; then
+        /// the row's `click` is sent. A dialog's keys are the dialog's, so a
+        /// dialog pane keeps its focus.
+        /// </summary>
+        private void PressRow(PanelWire.HitBox row)
+        {
+            if (!_dialog && _paneFocus is { } focus)
+            {
+                Microsoft.UI.Xaml.Controls.Canvas.SetLeft(focus, row.X);
+                Microsoft.UI.Xaml.Controls.Canvas.SetTop(focus, row.Y);
+                focus.Focus(FocusState.Pointer);
+            }
+            OnPaneClick(row.Id, row.Path);
+        }
+
+        /// <summary>
+        /// jas §630: a surface's brush from its `bind.background`. A colour the
+        /// core sent paints; anything else is TRANSPARENT, never null: a null
+        /// background would also stop the surface taking the press.
+        /// </summary>
+        private static Microsoft.UI.Xaml.Media.SolidColorBrush SurfaceBrush(string? background) =>
+            PanelWire.SurfaceFill(background) is { } c
+                ? new(Microsoft.UI.ColorHelper.FromArgb(0xFF, c.R, c.G, c.B))
+                : new(Microsoft.UI.Colors.Transparent);
+
+        /// <summary>
+        /// jas §927 item 1: a swatch tile's selection, from the plan row's
+        /// `selected`: the web's 2px accent outline (`PanelWire.TileOutline`)
+        /// when selected, else the tile's own 1px muted edge, and UIA
+        /// `ItemStatus` `selected` exactly when selected.
+        /// </summary>
+        private void ApplyTileOutline(SwatchTile tile, bool? selected)
+        {
+            if (PanelWire.TileOutline(selected) is { } o)
+            {
+                tile.BorderThickness = new Thickness(o.Width);
+                tile.BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                    Microsoft.UI.ColorHelper.FromArgb(0xFF, o.R, o.G, o.B));
+            }
+            else
+            {
+                tile.BorderThickness = new Thickness(1);
+                tile.BorderBrush = _paneMutedBrush;
+            }
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(tile, PanelWire.TileStatus(selected));
+        }
+
+        /// <summary>
+        /// Finding 6: a surface's `bind.border` (the Layers select square's), drawn
+        /// as the Border's own stroke. A spelling <see cref="PanelWire.SurfaceBorder"/>
+        /// refuses draws no border and, at build, is named in a row.
+        /// </summary>
+        private void ApplySurfaceBorder(HitSurface surface, PanelWire.HitBox hit, bool report)
+        {
+            // jas §927 item 1: a brush tile is a surface (UIA reads it as a Group),
+            // so it carries its own ItemStatus, as a swatch tile does.
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(surface, PanelWire.TileStatus(hit.Selected));
+            if (PanelWire.TileOutline(hit.Selected) is { } sel)
+            {
+                surface.BorderThickness = new Thickness(sel.Width);
+                surface.BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                    Microsoft.UI.ColorHelper.FromArgb(0xFF, sel.R, sel.G, sel.B));
+                return;
+            }
+            if (PanelWire.SurfaceBorder(hit.Border) is { } b)
+            {
+                surface.BorderThickness = new Thickness(b.Width);
+                surface.BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                    Microsoft.UI.ColorHelper.FromArgb(0xFF, b.R, b.G, b.B));
+                return;
+            }
+            surface.BorderThickness = new Thickness(0);
+            if (report && hit.Border is { } refused)
+            {
+                _w.Report($"SURFACE BORDER REFUSED '{refused}' widget={hit.Id} path={hit.Path}");
+            }
+        }
+
+        /// <summary>Row 257 D4: the row a right-tap opened a menu for, the surface
+        /// and the point to open it at; the READ's reply must name the same row.</summary>
+        private (string Path, FrameworkElement Surface, Windows.Foundation.Point At)? _rowMenuAnchor;
+
+        /// <summary>Whether a right-tap on row <paramref name="path"/> is waiting
+        /// for its menu here: the window routes a READ to this view (flask §1001).</summary>
+        internal bool AwaitsRowMenu(string path) =>
+            _rowMenuAnchor is { } a && string.Equals(a.Path, path, StringComparison.Ordinal);
+
+        /// <summary>
+        /// Row 257 D4: draw a row's context menu from the engine's entries
+        /// (`jas_panel_row_menu`, read after the row's `secondary_press`). A
+        /// separator, or an item enabled as the engine said; a click sends the
+        /// item's DECLARED index back as a pick (<see cref="PanelClickCmd.MenuIndex"/>),
+        /// so it runs exactly the item drawn. A reply for a row this pane did not
+        /// right-tap, or whose surface is gone, is dropped and said so.
+        /// </summary>
+        internal void ShowRowMenu(string path, string json)
+        {
+            if (_rowMenuAnchor is not { } a || !string.Equals(a.Path, path, StringComparison.Ordinal))
+            {
+                _w.Report($"ROW MENU DROPPED panel={_paneDrawnPanel} path={path} -- no right-tap on this row is waiting for it");
+                return;
+            }
+            _rowMenuAnchor = null;
+            if (a.Surface.XamlRoot is null)
+            {
+                _w.Report($"ROW MENU DROPPED panel={_paneDrawnPanel} path={path} -- the row was redrawn before its menu arrived");
+                return;
+            }
+            var flyout = new MenuFlyout();
+            var drawn = 0;
+            foreach (var entry in RowMenuWire.Parse(json))
+            {
+                if (entry.Separator) { flyout.Items.Add(new MenuFlyoutSeparator()); continue; }
+                var (text, _) = MenuWire.Label(entry.Label);
+                var item = new MenuFlyoutItem { Text = text, IsEnabled = entry.Enabled };
+                var index = entry.Index;
+                item.Click += (_, _) => SendRowMenuPick(path, index);
+                flyout.Items.Add(item);
+                drawn++;
+            }
+            _w.Report($"ROW MENU DRAWN panel={_paneDrawnPanel} path={path} items={drawn}");
+            flyout.ShowAt(a.Surface, new FlyoutShowOptions { Position = a.At });
+        }
+
+        private void SendRowMenuPick(string path, int index)
+        {
+            var act = new PanelClickCmd
+            {
+                PanelId = _paneDrawnPanel,
+                Widget = "context_menu",
+                Path = path,
+                Via = "hand",
+                Event = "context_menu",
+                MenuIndex = index,
+            };
+            _w._canvas.PanelClick(act);
+        }
+
+        /// <summary>
         /// Send one act on a pane control to the core, addressed to the panel the
         /// control was built from. A press is `click` with no value; a commit is
         /// `commit` with the control's text (<see cref="PanelWire.EventJson"/>).
         /// </summary>
-        private void SendPane(string widget, string eventName, string? value, string? path = null)
+        private void SendPane(string widget, string eventName, string? value, string? path = null,
+                              Dictionary<string, object>? gesture = null, string? key = null)
         {
             var act = new PanelClickCmd
             {
@@ -1273,6 +2408,8 @@ public sealed partial class MainWindow
                 Via = "hand",
                 Event = eventName,
                 Value = value,
+                Gesture = gesture,
+                Key = key,
                 Alt = IsKeyDown(Windows.System.VirtualKey.Menu),
                 Shift = IsKeyDown(Windows.System.VirtualKey.Shift),
                 Ctrl = IsKeyDown(Windows.System.VirtualKey.Control),
@@ -1282,6 +2419,10 @@ public sealed partial class MainWindow
             if (_dialog) { _w._canvas.DialogEvent(act); }
             else { _w._canvas.PanelClick(act); }
         }
+
+        /// <summary>One slider gesture, sent as a pane act whose value is its raw parameters.</summary>
+        private void SendGesture(GradientSliderSurface slider, string gesture, Dictionary<string, object> parameters) =>
+            SendPane(slider.Widget, gesture, null, slider.PlanPath, parameters);
 
         // =======================================================================
         // W2b-2 — THE SELECTOR, AND THE CONTROLS A PERSON CAN CHANGE
@@ -1298,8 +2439,9 @@ public sealed partial class MainWindow
         /// <summary>
         /// A `number_input`. Enter commits; losing focus commits only a changed
         /// text (<see cref="PanelWire.CommitOnBlur"/>). A declared unit is the
-        /// tooltip, since the box holds exactly what a commit sends. A box with no
-        /// id cannot be addressed, so it is read-only.
+        /// tooltip, since the box holds exactly what a commit sends. A box with
+        /// neither an id nor a plan path cannot be addressed, so it is read-only;
+        /// a template's box (no id) commits by its path.
         /// </summary>
         private TextBox BuildNumberInput(PaneLeaf leaf)
         {
@@ -1310,26 +2452,43 @@ public sealed partial class MainWindow
                 MinHeight = 0,
                 Padding = new Thickness(4, 0, 4, 0),
                 IsSpellCheckEnabled = false,
-                IsReadOnly = leaf.Id.Length == 0,
+                IsReadOnly = !PanelWire.Addressable(leaf.Id, leaf.Path),
             };
             var unit = leaf.Literal("unit") ?? leaf.Literal("suffix");
             if (!string.IsNullOrEmpty(unit)) { ToolTipService.SetToolTip(box, unit); }
             // The spec's literal hint for an empty box (`cp_hex`'s "000000",
             // Layers' "Search All"); the plan sends it in `static`.
             if (leaf.Literal("placeholder") is { Length: > 0 } hint) { box.PlaceholderText = hint; }
-            if (leaf.Id.Length == 0) { return box; }
+            if (!PanelWire.Addressable(leaf.Id, leaf.Path)) { return box; }
 
             var id = leaf.Id;
+            // jas item 40: a field whose node answers `keydown` / `blur` (the
+            // rename fields) sends those events and the template decides; every
+            // other field commits, as before. The plan's `events` says which.
+            var takesKeys = PanelWire.Answers(leaf.Events, "keydown");
+            var takesBlur = PanelWire.Answers(leaf.Events, "blur");
             box.KeyDown += (_, e) =>
             {
+                if (takesKeys)
+                {
+                    if (PanelWire.KeyName(e.Key.ToString()) is not { } name) { return; }
+                    e.Handled = true;
+                    // The text BEFORE the key acts: KeyDown runs before the box
+                    // applies it, and neither Enter nor Escape edits the text.
+                    SendPane(id, "keydown", box.Text, leaf.Path, key: name);
+                    return;
+                }
                 if (e.Key != Windows.System.VirtualKey.Enter) { return; }
                 e.Handled = true;
                 CommitBox(box, id, leaf.Path);
             };
-            box.LostFocus += (_, _) =>
+            void Blur()
             {
+                if (takesBlur) { SendPane(id, "blur", box.Text, leaf.Path); return; }
                 if (PanelWire.CommitOnBlur(box.Text, box.Tag as string ?? "")) { CommitBox(box, id, leaf.Path); }
-            };
+            }
+            box.LostFocus += (_, _) => Blur();
+            _blurCommits.AddOrUpdate(box, Blur);
             return box;
         }
 
@@ -1341,20 +2500,57 @@ public sealed partial class MainWindow
         }
 
         /// <summary>
-        /// A `toggle`: a check box labelled with the plan's `label`. A press is a
-        /// `click`; what it writes is the core's, which is why the box is put back
-        /// to the core's value before the press is sent.
+        /// A `toggle` or `checkbox`. With no icon it is a check box labelled with
+        /// the plan's `label`. With an `icon` the workspace defines (Paragraph's
+        /// alignment buttons, Character's six styles) it is a toggle BUTTON whose
+        /// face is that icon, as `BuildIconButton` draws one; a check box has no
+        /// room for a picture at the plan's 24 x 24, and until 2026-10-20 the icon
+        /// was never read here, so those buttons drew blank (the 10-20 sitting,
+        /// finding 5). A press is a `click`; what it writes is the core's, which
+        /// is why the control is put back to the core's value before the press
+        /// is sent.
         /// </summary>
-        private CheckBox BuildToggle(PaneLeaf leaf)
+        private ToggleButton BuildToggle(PaneLeaf leaf, Dictionary<string, (string Viewbox, string Svg)> icons)
         {
-            var box = new CheckBox
+            ToggleButton box;
+            var name = leaf.IconName;
+            if (name is not null && icons.TryGetValue(name, out var def))
             {
-                Content = leaf.Literal("label") ?? leaf.Id,
-                FontSize = 12,
-                MinWidth = 0,
-                MinHeight = 0,
-                IsThreeState = false,
-            };
+                box = new ToggleButton
+                {
+                    Padding = new Thickness(0),
+                    MinWidth = 0,
+                    MinHeight = 0,
+                    HorizontalContentAlignment = HorizontalAlignment.Center,
+                    VerticalContentAlignment = VerticalAlignment.Center,
+                    IsThreeState = false,
+                };
+                var summary = leaf.Literal("summary") ?? leaf.Literal("label") ?? leaf.Id;
+                ToolTipService.SetToolTip(box, summary);
+                // Its face is a picture, so without this an assistive reader
+                // (and the harness's UIA hand) finds a button with no name.
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, summary);
+                _paneIconsPending++;
+                LoadIcon(box, def.Viewbox, def.Svg, leaf.W < leaf.H ? leaf.W : leaf.H, _paneBuild);
+            }
+            else
+            {
+                // Row 69: WinUI's own top padding (5) put the label's line below the
+                // toggle's 20-DIP bottom, cutting every descender; see the padding's doc.
+                var (padLeft, padTop, padRight, padBottom) = PanelWire.ToggleLabelPadding;
+                box = new CheckBox
+                {
+                    Content = leaf.Literal("label") ?? leaf.Id,
+                    FontSize = 12,
+                    MinWidth = 0,
+                    MinHeight = 0,
+                    IsThreeState = false,
+                    Padding = new Thickness(padLeft, padTop, padRight, padBottom),
+                };
+                // An icon named but not defined (`icons_missing`) keeps the text
+                // face, and is counted as one, as `BuildIconButton` counts it.
+                if (name is not null) { _paneIconsText++; }
+            }
             var id = leaf.Id;
             box.Click += (_, _) =>
             {
@@ -1399,6 +2595,17 @@ public sealed partial class MainWindow
                 IsThumbToolTipEnabled = false,
                 Tag = grip,
             };
+            // Finding 15: a plan shorter than WinUI's 46-DIP template clipped the
+            // track. Its sizes are theme resources, so this control gets its own.
+            if (PanelWire.SliderFit(leaf.H) is { } fit)
+            {
+                slider.Resources["SliderPreContentMargin"] = fit.Margin;
+                slider.Resources["SliderPostContentMargin"] = fit.Margin;
+                slider.Resources["SliderHorizontalThumbWidth"] = fit.Thumb;
+                slider.Resources["SliderHorizontalThumbHeight"] = fit.Thumb;
+                slider.Resources["SliderInnerThumbWidth"] = fit.Inner;
+                slider.Resources["SliderInnerThumbHeight"] = fit.Inner;
+            }
             if (leaf.Id.Length == 0) { slider.IsEnabled = false; return slider; }
 
             var id = leaf.Id;
@@ -1440,6 +2647,9 @@ public sealed partial class MainWindow
             internal bool Held;
             internal string? LastSent;
             internal string? LastPoint;
+            /// <summary>The `display.picture` drawn (or loading), so a new one
+            /// (the field's at a new hue) replaces it and a stale load is dropped.</summary>
+            internal string? Picture;
         }
 
         /// <summary>
@@ -1464,7 +2674,8 @@ public sealed partial class MainWindow
                 Tag = grip,
             };
             if (leaf.Literal("summary") is { Length: > 0 } tip) { ToolTipService.SetToolTip(bar, tip); }
-            if (PanelWire.PictureBytes(leaf.Shown("picture")) is { } picture) { LoadColorBarPicture(bar, picture, leaf, _paneBuild); }
+            grip.Picture = leaf.Shown("picture");
+            if (PanelWire.PictureBytes(grip.Picture) is { } picture) { LoadColorBarPicture(bar, picture, leaf, _paneBuild); }
             else { _w.Report($"PANEL PICTURE NONE {leaf.Id} -- the bar stays an outline"); }
             if (leaf.Id.Length == 0) { bar.IsHitTestVisible = false; return bar; }
 
@@ -1472,7 +2683,7 @@ public sealed partial class MainWindow
             string? Point(PointerRoutedEventArgs e)
             {
                 var at = e.GetCurrentPoint(bar).Position;
-                return PanelWire.ColorBarPoint(at.X, at.Y, bar.ActualWidth, bar.ActualHeight);
+                return PanelWire.PickerPoint(leaf.Type, at.X, at.Y, bar.ActualWidth, bar.ActualHeight);
             }
             void Move(string? point)
             {
@@ -1535,6 +2746,10 @@ public sealed partial class MainWindow
                 var source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage();
                 await source.SetSourceAsync(stream);
                 if (build != _paneBuild) { return; }
+                // A newer picture (the field at a new hue) replaced this one while
+                // it loaded: drop it, so the last plan's picture is the one drawn.
+                if (bar.Tag is ColorBarState { } held && held.Picture != leaf.Shown("picture")) { return; }
+                foreach (var old in bar.Children.OfType<Image>().ToList()) { bar.Children.Remove(old); }
                 // The outline goes: a Grid's border insets its children, and the
                 // pointer's u,v are measured over the whole bar, so an inset
                 // picture would put a different colour under the point it picks.
@@ -1582,26 +2797,127 @@ public sealed partial class MainWindow
                 MinHeight = 0,
                 Padding = new Thickness(4, 0, 4, 0),
                 IsEditable = leaf.Type == "combo_box",
+                // flask § 459, measured: with text search on, an editable combo
+                // COMPLETES a typed "13" to the option "135" and the blur commit
+                // sends the completion. A typed value is the value.
+                IsTextSearchEnabled = leaf.Type != "combo_box",
             };
-            foreach (var row in items) { combo.Items.Add(PanelWire.ChoiceText(row)); }
+            // flask STATUS 1079: the template's own minimums, overridden per control
+            // (lightweight styling), so a narrow cell is honoured; MinWidth = 0
+            // above does not reach the template's Background border.
+            foreach (var (key, value) in PanelWire.ChoiceThemeOverrides) { combo.Resources[key] = value; }
+            foreach (var row in items)
+            {
+                if (combo.IsEditable) { combo.Items.Add(PanelWire.ChoiceText(row)); continue; }
+                // jas §381: each item carries its option's VALUE as its
+                // AutomationId, so a UI Automation driver chooses by the value a
+                // script names, never by the label a person reads. An editable
+                // combo keeps text items: its box shows the item's text.
+                var item = new ComboBoxItem { Content = PanelWire.ChoiceText(row) };
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(item, row.Value);
+                combo.Items.Add(item);
+            }
             var summary = leaf.Literal("summary");
             if (!string.IsNullOrEmpty(summary)) { ToolTipService.SetToolTip(combo, summary); }
             if (leaf.Id.Length == 0) { return combo; }
 
             var id = leaf.Id;
+            // § 500: a pick in the list may raise SelectionChanged after the list
+            // has closed, so "just closed" lasts one dispatcher turn past it.
+            var listJustClosed = false;
+            // § 501: the text a person last TYPED (read at each key), so undoing a
+            // completion can give it back. Cleared at every commit, so it is never
+            // older than the core's own value.
+            string? typed = null;
+            var undoing = false;
+            combo.DropDownOpened += (_, _) => listJustClosed = false;
+            combo.DropDownClosed += (_, _) =>
+            {
+                listJustClosed = true;
+                combo.DispatcherQueue.TryEnqueue(() => listJustClosed = false);
+            };
             combo.SelectionChanged += (_, _) =>
             {
                 var state = combo.Tag as ChoiceState;
+                // flask § 499: in an editable combo the platform completes typed
+                // text to an option and moves the selection there; that is not a
+                // pick, and the typed text goes by Enter or blur instead.
+                if (combo.IsEditable && !PanelWire.EditablePickIsReal(combo.IsDropDownOpen, listJustClosed))
+                {
+                    // § 501: refusing to SEND the completion was not enough. Its
+                    // selection stayed on the option, so Enter took the selection
+                    // path and the box showed a value the core never got. UNDO it:
+                    // the core's own index, and the typed text (else the core's).
+                    // The put-back raises SelectionChanged again, at the core's
+                    // index, which lands here and changes nothing.
+                    // § 503: the put-back raises SelectionChanged again; `undoing`
+                    // keeps that nested event from undoing the undo. Typed text
+                    // goes back through the EDITOR, never `combo.Text`: setting
+                    // `combo.Text` is itself what completes (§ 503 row 15), and a
+                    // core value that IS an item (index 3, `0`) must not win over
+                    // what the person typed (§ 503 measurement 4).
+                    if (!undoing && combo.SelectedIndex != (typed is null ? state?.Index ?? -1 : -1))
+                    {
+                        undoing = true;
+                        combo.SelectedIndex = typed is null ? state?.Index ?? -1 : -1;
+                        var back = typed ?? ((state?.Index ?? -1) < 0 ? state?.Text : null);
+                        if (back is not null && EditableTextBox(combo) is { } box)
+                        {
+                            box.Text = back;
+                            // § 504: the platform blanks the editor AFTER this, when
+                            // the index it was given settles, so write it again then.
+                            combo.DispatcherQueue.TryEnqueue(() =>
+                            {
+                                if (string.IsNullOrEmpty(box.Text)) { box.Text = back; }
+                            });
+                        }
+                        undoing = false;
+                    }
+                    return;
+                }
                 var send = PanelWire.ChoiceCommit(combo.SelectedIndex, items, state?.Shown);
                 if (send is null) { return; }
                 // Put back first: this raises SelectionChanged again, at the core's
                 // own index, and `ChoiceCommit` sends nothing for that.
                 combo.SelectedIndex = state?.Index ?? -1;
                 if (combo.IsEditable && (state?.Index ?? -1) < 0) { combo.Text = state?.Text ?? ""; }
+                typed = null;
                 SendPane(id, "commit", send, leaf.Path);
             };
             if (combo.IsEditable)
             {
+                // Item 7 (flask § 497): the template's own `EditableText` box keeps
+                // the platform's 32 DIP minimum height and its padding inside a
+                // 28 DIP combo, so its glyphs are clipped out of view (a committed
+                // `150` showed only its selection bar). Give it the metrics a
+                // number box already uses at the same height.
+                combo.Loaded += (_, _) =>
+                {
+                    var text = EditableTextBox(combo);
+                    if (text is null) { return; }
+                    text.MinHeight = 0;
+                    text.Padding = new Thickness(4, 0, 4, 0);
+                    text.VerticalContentAlignment = VerticalAlignment.Center;
+                    // Arrows and Enter are not typing: they never change what `typed` holds.
+                    text.KeyUp += (_, e) =>
+                    {
+                        if (e.Key is Windows.System.VirtualKey.Up or Windows.System.VirtualKey.Down
+                                  or Windows.System.VirtualKey.Enter) { return; }
+                        typed = text.Text;
+                    };
+                    // § 503: Enter is the SHELL's. The platform's own Enter resolved
+                    // its stale `Text` (a completed `135`) over the editor's `31`
+                    // and raised no TextSubmitted. Handled here, it never runs.
+                    text.PreviewKeyDown += (_, e) =>
+                    {
+                        if (e.Key != Windows.System.VirtualKey.Enter) { return; }
+                        e.Handled = true;
+                        var state = combo.Tag as ChoiceState;
+                        var send = PanelWire.EnterCommit(text.Text, state?.Shown ?? "", state?.Text ?? "", items);
+                        typed = null;
+                        if (send is not null) { SendPane(id, "commit", send, leaf.Path); }
+                    };
+                };
                 // Typed text crosses as TEXT; the core parses it by the kind. Text
                 // that names an item is left to SelectionChanged above.
                 combo.TextSubmitted += (_, e) =>
@@ -1610,10 +2926,135 @@ public sealed partial class MainWindow
                     if (items.Any(r => string.Equals(PanelWire.ChoiceText(r), e.Text, StringComparison.Ordinal))) { return; }
                     e.Handled = true;
                     if (PanelWire.CommitOnBlur(e.Text, state?.Shown ?? "")) { SendPane(id, "commit", e.Text, leaf.Path); }
+                    typed = null;
                     combo.Text = state?.Text ?? "";
                 };
+                // Leaving the combo commits what was typed, as a text box's blur
+                // does (flask § 451 / § 457: Enter was the only commit, so a value
+                // typed and clicked away from was lost). The text is read from the
+                // template's `EditableText` box: `combo.Text` is still empty when
+                // focus leaves. Focus moving into the combo's own dropdown is not
+                // leaving it.
+                void Blur(bool focusStays)
+                {
+                    var state = combo.Tag as ChoiceState;
+                    var send = PanelWire.ComboBlurCommit(PanelWire.BlurText(EditableText(combo), typed),
+                        state?.Shown ?? "", state?.Text ?? "",
+                        items.Select(PanelWire.ChoiceText), focusStays);
+                    if (send is null) { return; }
+                    typed = null;
+                    SendPane(id, "commit", send, leaf.Path);
+                    combo.Text = state?.Text ?? "";
+                }
+                combo.LostFocus += (_, _) => Blur(combo.IsDropDownOpen || FocusStaysIn(combo));
+                // § 505 / § 506: with the list shut, Up/Down are the shell's. The
+                // ComboBox's own class handler takes them FIRST, at this level, and
+                // marks them handled, so an editor `+=` handler never saw them (§ 506:
+                // no row). Registered here with handledEventsToo, this runs after the
+                // platform has moved the box, and commits the step from the CORE's
+                // item. The re-read then shows the committed value.
+                combo.AddHandler(UIElement.PreviewKeyDownEvent, new KeyEventHandler((_, e) =>
+                {
+                    if (combo.IsDropDownOpen) { return; }
+                    if (e.Key is not (Windows.System.VirtualKey.Down or Windows.System.VirtualKey.Up)) { return; }
+                    e.Handled = true;
+                    var at = combo.Tag as ChoiceState;
+                    var next = PanelWire.ArrowPick(at?.Index ?? -1, items.Count, e.Key == Windows.System.VirtualKey.Down);
+                    var pick = PanelWire.ChoiceCommit(next, items, at?.Shown);
+                    _w.Report($"COMBO ARROW id={id} key={e.Key} core={at?.Index ?? -1} next={next} sent={pick ?? "-"}");
+                    typed = null;
+                    if (pick is not null) { SendPane(id, "commit", pick, leaf.Path); }
+                }), true);
+                // § 504 row 15: on RE-ENTRY the platform completes a free value
+                // (`13` showed `135`) after the put-back has written it, and an
+                // Enter on that untouched box would commit `135`. One turn after
+                // focus arrives, an untyped free value is shown as the core's.
+                combo.GotFocus += (_, _) =>
+                {
+                    combo.DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (typed is not null || combo.Tag is not ChoiceState st || st.Index >= 0) { return; }
+                        if (EditableTextBox(combo) is { } box && box.Text != st.Text) { box.Text = st.Text; }
+                    });
+                };
+                // From the canvas press, focus IS leaving, though it has not left yet.
+                _blurCommits.AddOrUpdate(combo, () => Blur(false));
             }
             return combo;
+        }
+
+        /// <summary>
+        /// The text in an editable combo's own text box (the template part
+        /// `EditableText`), or null when the template has none.
+        /// </summary>
+        private static string? EditableText(ComboBox combo) => EditableTextBox(combo)?.Text;
+
+        /// <summary>
+        /// Row 119: whether the control holding the keyboard sits in
+        /// <paramref name="root"/> (false for a null root, or no focus).
+        /// </summary>
+        private bool KeyboardWithin(DependencyObject? root)
+        {
+            if (root is null || _host.XamlRoot is null) { return false; }
+            for (var node = FocusManager.GetFocusedElement(_host.XamlRoot) as DependencyObject;
+                 node is not null; node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
+            {
+                if (ReferenceEquals(node, root)) { return true; }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Finding 13: run the blur commit of the edit control holding keyboard
+        /// focus in this pane, if any, NOW, before a canvas press reaches the
+        /// engine. A press on empty canvas deselects, and the control's own
+        /// `LostFocus` is a queued event that would commit after it, onto nothing.
+        /// Its later `LostFocus` sends nothing: the box was put back to the core's
+        /// value, which `CommitOnBlur` does not send.
+        /// </summary>
+        internal void CommitFocusedEdit()
+        {
+            if (_host.XamlRoot is null) { return; }
+            for (var node = FocusManager.GetFocusedElement(_host.XamlRoot) as DependencyObject;
+                 node is not null; node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
+            {
+                if (node is Control c && _blurCommits.TryGetValue(c, out var commit)) { commit(); return; }
+            }
+        }
+
+        /// <summary>
+        /// An editable combo's own text box (the template part `EditableText`),
+        /// or null when the template has none (or is not yet applied).
+        /// </summary>
+        private static TextBox? EditableTextBox(ComboBox combo)
+        {
+            var pending = new Stack<DependencyObject>();
+            pending.Push(combo);
+            while (pending.Count > 0)
+            {
+                var node = pending.Pop();
+                if (node is TextBox box && box.Name == "EditableText") { return box; }
+                var n = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(node);
+                for (var i = 0; i < n; i++) { pending.Push(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(node, i)); }
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Whether the element now holding focus is inside <paramref name="combo"/>:
+        /// one of its own items (they live in a popup, outside its visual tree)
+        /// or an element under it.
+        /// </summary>
+        private static bool FocusStaysIn(ComboBox combo)
+        {
+            if (combo.XamlRoot is null) { return false; }
+            var focused = FocusManager.GetFocusedElement(combo.XamlRoot) as DependencyObject;
+            if (focused is ComboBoxItem item && ItemsControl.ItemsControlFromItemContainer(item) == combo) { return true; }
+            for (var node = focused; node is not null; node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
+            {
+                if (node == combo) { return true; }
+            }
+            return false;
         }
     }
 }
@@ -1633,6 +3074,45 @@ internal sealed partial class SwatchTile : Grid
 }
 
 /// <summary>
+/// jas §941: a `placeholder` leaf's tile, which UI Automation can SEE, as
+/// <see cref="SwatchTile"/> is. A Grid's border is drawn inside its rect,
+/// which is the web's inset outline. <see cref="Disabled"/> is the plan's
+/// newest `bind.disabled`, read at a press.
+/// </summary>
+internal sealed partial class PlaceholderTile : Grid
+{
+    internal string? Disabled { get; set; }
+
+    protected override Microsoft.UI.Xaml.Automation.Peers.AutomationPeer OnCreateAutomationPeer() =>
+        new PlaceholderTilePeer(this);
+}
+
+/// <summary>
+/// jas STATUS-flask 967: the plain element peer, whose <c>IsEnabled</c> is the
+/// plan's (<see cref="PanelWire.PlaceholderEnabled"/>), read when UI Automation
+/// asks, since `bind.disabled` moves without a rebuild.
+/// </summary>
+internal sealed partial class PlaceholderTilePeer : Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer
+{
+    private readonly PlaceholderTile _tile;
+
+    internal PlaceholderTilePeer(PlaceholderTile tile) : base(tile) { _tile = tile; }
+
+    protected override bool IsEnabledCore() => PanelWire.PlaceholderEnabled(_tile.Disabled);
+}
+
+/// <summary>
+/// An `element_preview`'s square (the Layers row's `lp_preview`): a white,
+/// bordered tile that UI Automation can SEE, as <see cref="SwatchTile"/> is.
+/// It draws as the `Border` it replaced; the peer is the only addition.
+/// </summary>
+internal sealed partial class PreviewTile : Grid
+{
+    protected override Microsoft.UI.Xaml.Automation.Peers.AutomationPeer OnCreateAutomationPeer() =>
+        new Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer(this);
+}
+
+/// <summary>
 /// Fork B2: the colour bar's surface. A panel has no automation peer, so this
 /// one is given the plain element peer, as <see cref="SwatchTile"/> is, and the
 /// bar's AutomationId reaches the rendered tree.
@@ -1643,10 +3123,134 @@ internal sealed partial class ColorBarSurface : Grid
         new Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer(this);
 }
 
+/// <summary>
+/// O97 (flask STATUS 728): a `separator`'s host. A `Grid` has no automation peer,
+/// so the separator's AutomationId reached no reader, and the rendered tree read
+/// color_panel_content's `cp_swatch_rule` as ABSENT while the plan draws it. Its
+/// peer reports the Separator control type, the one UI Automation has for a rule.
+/// </summary>
+internal sealed partial class SeparatorRuleHost : Grid
+{
+    protected override Microsoft.UI.Xaml.Automation.Peers.AutomationPeer OnCreateAutomationPeer() =>
+        new SeparatorRulePeer(this);
+}
+
+/// <summary>The plain element peer, reporting <see cref="Microsoft.UI.Xaml.Automation.Peers.AutomationControlType.Separator"/>.</summary>
+internal sealed partial class SeparatorRulePeer : Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer
+{
+    internal SeparatorRulePeer(FrameworkElement owner) : base(owner) { }
+
+    protected override Microsoft.UI.Xaml.Automation.Peers.AutomationControlType GetAutomationControlTypeCore() =>
+        Microsoft.UI.Xaml.Automation.Peers.AutomationControlType.Separator;
+}
+
+/// <summary>
+/// The plain element peer, reporting <see cref="Microsoft.UI.Xaml.Automation.Peers.AutomationControlType.Group"/>:
+/// a row of option controls (<see cref="RadioGroupRow"/>, <see cref="IconGroupRow"/>).
+/// A StackPanel has no automation peer, so the leaf's id on the row reached no
+/// reader and the rendered tree read the leaf ABSENT while its options drew
+/// (flask STATUS 798, measured on color_picker and artboard_options through the
+/// engine opener). A group of choices is a Group in UI Automation.
+/// </summary>
+internal sealed partial class GroupRowPeer : Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer
+{
+    internal GroupRowPeer(FrameworkElement owner) : base(owner) { }
+
+    protected override Microsoft.UI.Xaml.Automation.Peers.AutomationControlType GetAutomationControlTypeCore() =>
+        Microsoft.UI.Xaml.Automation.Peers.AutomationControlType.Group;
+}
+
+/// <summary>
+/// The gradient slider's surface (<c>DrawGradientSlider</c>): a `UserControl`,
+/// so it can take focus and its keys (a `Canvas` is a panel and cannot), hosting
+/// the `Canvas` the picture is drawn in. It is given the plain element peer, as
+/// <see cref="ColorBarSurface"/> is, and `grad_slider` reaches the rendered tree.
+/// </summary>
+internal sealed partial class GradientSliderSurface : Microsoft.UI.Xaml.Controls.UserControl
+{
+    /// <summary>The canvas the picture is drawn in, at the surface's origin.</summary>
+    internal readonly Microsoft.UI.Xaml.Controls.Canvas Surface = new();
+
+    internal GradientSliderSurface()
+    {
+        Content = Surface;
+    }
+
+    /// <summary>The widget id and plan path its gestures are addressed to.</summary>
+    internal string Widget = "";
+    internal string? PlanPath;
+
+    /// <summary>The layout it was last drawn with; null when the rect holds no bar.</summary>
+    internal GradientSliderWire.Layout? Geometry;
+
+    /// <summary>`stop` or `midpoint` between a press and its lift, else null.
+    /// It lives on the surface, which a redraw keeps, never on a marker, which
+    /// every redraw replaces.</summary>
+    internal string? Held;
+
+    /// <summary>The index of the marker the last press took (a stop's or a
+    /// midpoint's), kept past the lift so a double read after it names it.</summary>
+    internal int HeldIndex = -1;
+
+    /// <summary>The kind the last press took (`stop` or `midpoint`), kept past the lift.</summary>
+    internal string? LastHeld;
+
+    /// <summary>jas STATUS-flask 974: a double marked on a press, sent after the
+    /// release that closes it, as the canvas's double is (`DoubleClickGate`).</summary>
+    internal readonly DoubleClickGate Double = new();
+
+    /// <summary>The last press on a stop that did not complete a double.</summary>
+    internal GradientSliderWire.Press? LastPress;
+
+    protected override Microsoft.UI.Xaml.Automation.Peers.AutomationPeer OnCreateAutomationPeer() =>
+        new Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer(this);
+}
+
+/// <summary>
+/// jas §373: a panel's control surface. A `Canvas` has no automation peer, so
+/// the panel content id set on it reached no reader, as a `Border`'s did
+/// (<see cref="SwatchTile"/>); the plain element peer is the only addition.
+/// </summary>
+internal sealed partial class PanelHost : Microsoft.UI.Xaml.Controls.Canvas
+{
+    protected override Microsoft.UI.Xaml.Automation.Peers.AutomationPeer OnCreateAutomationPeer() =>
+        new Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer(this);
+}
+
+/// <summary>
+/// Row 309b: a hit surface. A Border has an automation peer only while it has a
+/// Name, so a surface with no plan summary (an EMPTY Name, by the ruling) left
+/// the UI Automation tree, taking its HelpText (the harness's row key) and a
+/// select square's AutomationId with it: measured, 0 of the 9 such surfaces on
+/// the default dock were found. Border is sealed, so a surface is this Grid,
+/// with the Background and border a Border gave it and its own Group peer, the
+/// shape it had before, whatever its Name.
+/// </summary>
+internal sealed partial class HitSurface : Grid
+{
+    protected override Microsoft.UI.Xaml.Automation.Peers.AutomationPeer OnCreateAutomationPeer() =>
+        new GroupRowPeer(this);
+}
+
+/// <summary>
+/// Row 314: a floating dock's title strip (<c>float{id}_title</c>), which a
+/// person drags to move the dock and double-clicks to redock it. The spec gives
+/// the strip no text, so it has no Name, and as a Border it had no automation
+/// peer: a driver could not find it by its id. It is this Grid instead, with
+/// its own Group peer, as <see cref="HitSurface"/> is.
+/// </summary>
+internal sealed partial class FloatTitleBar : Grid
+{
+    protected override Microsoft.UI.Xaml.Automation.Peers.AutomationPeer OnCreateAutomationPeer() =>
+        new GroupRowPeer(this);
+}
+
 /// <summary>#431: an `icon_button_group`'s row of option buttons, a type of its own
 /// so the value applier can tell it from any other StackPanel.</summary>
 internal sealed partial class IconGroupRow : StackPanel
 {
+    protected override Microsoft.UI.Xaml.Automation.Peers.AutomationPeer OnCreateAutomationPeer() =>
+        new GroupRowPeer(this);
 }
 
 /// <summary>#434: a `reference_point_widget`'s grid of anchor cells, a type of its
@@ -1662,4 +3266,40 @@ internal sealed partial class AnchorGrid : Grid
 /// value applier can tell it from any other StackPanel.</summary>
 internal sealed partial class RadioGroupRow : StackPanel
 {
+    protected override Microsoft.UI.Xaml.Automation.Peers.AutomationPeer OnCreateAutomationPeer() =>
+        new GroupRowPeer(this);
+
+    /// <summary>Option i's radio, whether it sits in the row itself or in the
+    /// Viewbox that fits it to a short row (finding 14).</summary>
+    internal RadioButton? RadioAt(int i) => Children[i] switch
+    {
+        RadioButton r => r,
+        Viewbox { Child: RadioButton r } => r,
+        _ => null,
+    };
+}
+
+/// <summary>
+/// jas STATUS-flask 974: the system's double-click time and rectangle, read
+/// each press so a person's setting is honoured at once. The rectangle's
+/// metrics are physical pixels centred on the first press; the half-widths are
+/// returned, and the caller turns them into DIPs.
+/// </summary>
+internal static partial class DoubleClickMetrics
+{
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetDoubleClickTime();
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int index);
+
+    private const int SmCxDoubleClk = 36;
+    private const int SmCyDoubleClk = 37;
+
+    /// <summary>The double-click time in milliseconds.</summary>
+    internal static uint TimeMs() => GetDoubleClickTime();
+
+    /// <summary>The double-click rectangle's half-width and half-height, in physical pixels.</summary>
+    internal static (double X, double Y) HalfRectPx() =>
+        (GetSystemMetrics(SmCxDoubleClk) / 2.0, GetSystemMetrics(SmCyDoubleClk) / 2.0);
 }

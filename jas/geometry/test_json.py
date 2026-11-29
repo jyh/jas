@@ -10,15 +10,15 @@ import json
 import math
 
 from document.document import (
-    Document, ElementSelection, SortedCps,
+    Document, ElementSelection, Selection, SortedCps,
     _SelectionAll, _SelectionPartial,
 )
 from geometry.element import (
     Element, Line, Rect, Circle, Ellipse, Polyline, Polygon,
-    Path, Text, TextPath, Group, Layer,
+    Path, Text, TextPath, Group, Layer, normalize_layer_color,
     Color, RgbColor, HsbColor, CmykColor,
     Fill, Stroke, Transform, Visibility,
-    LineCap, LineJoin,
+    LineCap, LineJoin, Arrowhead, ArrowAlign,
     MoveTo, LineTo as LineToCmd, CurveTo, SmoothCurveTo,
     QuadTo, SmoothQuadTo, ArcTo, ClosePath,
     CompoundOperation, CompoundShape, RecordedElem, ReferenceElem,
@@ -179,10 +179,23 @@ def _stroke_json(stroke: Stroke | None) -> str:
         o.bool_("dash_align_anchors", True)
     if stroke.miter_limit != 10.0:
         o.num("miter_limit", stroke.miter_limit)
+    # The five arrowhead fields, under the same convention (the ports'
+    # codec_field_survival test_json column closed 2026-10-17). Mirrors the
+    # Rust `stroke_json` key for key.
+    if stroke.start_arrow != Arrowhead.NONE:
+        o.str("start_arrow", stroke.start_arrow.value)
+    if stroke.end_arrow != Arrowhead.NONE:
+        o.str("end_arrow", stroke.end_arrow.value)
+    if stroke.start_arrow_scale != 100.0:
+        o.num("start_arrow_scale", stroke.start_arrow_scale)
+    if stroke.end_arrow_scale != 100.0:
+        o.num("end_arrow_scale", stroke.end_arrow_scale)
+    if stroke.arrow_align != ArrowAlign.TIP_AT_END:
+        o.str("arrow_align", stroke.arrow_align.value)
     return o.build()
 
 
-def _gradient_json(g: Gradient) -> str:
+def gradient_json(g: Gradient) -> str:
     """A gradient, in the ONE form every implementation can write
     byte-identically. A stop's colour is written as this file's colour
     OBJECT, not the hex string this model stores: jas_dioxus stores a
@@ -296,6 +309,39 @@ def _text_decoration_array_json(td: str) -> str:
     return "[" + ",".join(f'"{t}"' for t in tokens) + "]"
 
 
+_PARAGRAPH_KEYS = (
+    "jas_role",
+    "jas_list_style",
+    "text_align",
+    "text_align_last",
+    "jas_single_word_justify",
+    "jas_hyphenate",
+    "jas_hanging_punctuation",
+    "jas_hyphenate_capitalized",
+    "jas_left_indent",
+    "jas_right_indent",
+    "text_indent",
+    "jas_space_before",
+    "jas_space_after",
+    "jas_word_spacing_min",
+    "jas_word_spacing_desired",
+    "jas_word_spacing_max",
+    "jas_letter_spacing_min",
+    "jas_letter_spacing_desired",
+    "jas_letter_spacing_max",
+    "jas_glyph_scaling_min",
+    "jas_glyph_scaling_desired",
+    "jas_glyph_scaling_max",
+    "jas_auto_leading",
+    "jas_hyphenate_min_word",
+    "jas_hyphenate_min_before",
+    "jas_hyphenate_min_after",
+    "jas_hyphenate_limit",
+    "jas_hyphenate_zone",
+    "jas_hyphenate_bias",
+)
+
+
 def _default_tspan_json(content: str) -> str:
     """Emit a single default tspan carrying ``content`` — id 0 and
     every override ``null``. Used to derive the canonical ``tspans``
@@ -323,6 +369,9 @@ def _default_tspan_json(content: str) -> str:
     o.null("text_transform")
     o.null("transform")
     o.null("xml_lang")
+    # The paragraph attributes, null like every override above.
+    for key in _PARAGRAPH_KEYS:
+        o.null(key)
     return o.build()
 
 
@@ -359,6 +408,37 @@ def _tspan_json(t) -> str:
     o._entries.append(("text_transform", _null_or_str(t.text_transform)))
     o.null("transform")  # transform on tspan omitted for now
     o._entries.append(("xml_lang", _null_or_str(t.xml_lang)))
+    # The paragraph attributes (the paragraph wrapper tspan carries them),
+    # null when absent like every key above. `build` sorts the keys.
+    o._entries.append(("jas_role", _null_or_str(t.jas_role)))
+    o._entries.append(("jas_list_style", _null_or_str(t.jas_list_style)))
+    o._entries.append(("text_align", _null_or_str(t.text_align)))
+    o._entries.append(("text_align_last", _null_or_str(t.text_align_last)))
+    o._entries.append(("jas_single_word_justify", _null_or_str(t.jas_single_word_justify)))
+    o._entries.append(("jas_hyphenate", _null_or_bool(t.jas_hyphenate)))
+    o._entries.append(("jas_hanging_punctuation", _null_or_bool(t.jas_hanging_punctuation)))
+    o._entries.append(("jas_hyphenate_capitalized", _null_or_bool(t.jas_hyphenate_capitalized)))
+    o._entries.append(("jas_left_indent", _null_or_num(t.jas_left_indent)))
+    o._entries.append(("jas_right_indent", _null_or_num(t.jas_right_indent)))
+    o._entries.append(("text_indent", _null_or_num(t.text_indent)))
+    o._entries.append(("jas_space_before", _null_or_num(t.jas_space_before)))
+    o._entries.append(("jas_space_after", _null_or_num(t.jas_space_after)))
+    o._entries.append(("jas_word_spacing_min", _null_or_num(t.jas_word_spacing_min)))
+    o._entries.append(("jas_word_spacing_desired", _null_or_num(t.jas_word_spacing_desired)))
+    o._entries.append(("jas_word_spacing_max", _null_or_num(t.jas_word_spacing_max)))
+    o._entries.append(("jas_letter_spacing_min", _null_or_num(t.jas_letter_spacing_min)))
+    o._entries.append(("jas_letter_spacing_desired", _null_or_num(t.jas_letter_spacing_desired)))
+    o._entries.append(("jas_letter_spacing_max", _null_or_num(t.jas_letter_spacing_max)))
+    o._entries.append(("jas_glyph_scaling_min", _null_or_num(t.jas_glyph_scaling_min)))
+    o._entries.append(("jas_glyph_scaling_desired", _null_or_num(t.jas_glyph_scaling_desired)))
+    o._entries.append(("jas_glyph_scaling_max", _null_or_num(t.jas_glyph_scaling_max)))
+    o._entries.append(("jas_auto_leading", _null_or_num(t.jas_auto_leading)))
+    o._entries.append(("jas_hyphenate_min_word", _null_or_num(t.jas_hyphenate_min_word)))
+    o._entries.append(("jas_hyphenate_min_before", _null_or_num(t.jas_hyphenate_min_before)))
+    o._entries.append(("jas_hyphenate_min_after", _null_or_num(t.jas_hyphenate_min_after)))
+    o._entries.append(("jas_hyphenate_limit", _null_or_num(t.jas_hyphenate_limit)))
+    o._entries.append(("jas_hyphenate_zone", _null_or_num(t.jas_hyphenate_zone)))
+    o._entries.append(("jas_hyphenate_bias", _null_or_num(t.jas_hyphenate_bias)))
     return o.build()
 
 
@@ -461,10 +541,10 @@ def _extended_element_fields(o: _JsonObj, elem: Element):
         o.str("tool_origin", tool_origin)
     fill_gradient = getattr(elem, "fill_gradient", None)
     if fill_gradient is not None:
-        o.raw("fill_gradient", _gradient_json(fill_gradient))
+        o.raw("fill_gradient", gradient_json(fill_gradient))
     stroke_gradient = getattr(elem, "stroke_gradient", None)
     if stroke_gradient is not None:
-        o.raw("stroke_gradient", _gradient_json(stroke_gradient))
+        o.raw("stroke_gradient", gradient_json(stroke_gradient))
     width_points = getattr(elem, "width_points", ())
     if width_points:
         o.raw("width_points", _width_points_json(width_points))
@@ -480,6 +560,10 @@ def _extended_element_fields(o: _JsonObj, elem: Element):
             o.bool_("isolated_blending", True)
         if elem.knockout_group:
             o.bool_("knockout_group", True)
+    # A layer's own colour (row 53(b)), only when it has one, which keeps
+    # every shipped golden byte-identical.
+    if isinstance(elem, Layer) and elem.color is not None:
+        o.str("color", elem.color)
 
 
 def _element_json(elem: Element) -> str:
@@ -682,9 +766,11 @@ def _element_json(elem: Element) -> str:
 # Selection serializer                                                #
 # ------------------------------------------------------------------ #
 
-def _selection_json(sel: frozenset[ElementSelection]) -> str:
+def _selection_json(sel) -> str:
+    """A selection as canonical JSON, in its own order (a plain set, which has
+    none, in path order: ``Selection.of``)."""
     entries = []
-    for es in sel:
+    for es in Selection.of(sel):
         o = _JsonObj()
         if isinstance(es.kind, _SelectionAll):
             o.str("kind", "all")
@@ -694,8 +780,9 @@ def _selection_json(sel: frozenset[ElementSelection]) -> str:
         path = ",".join(str(i) for i in es.path)
         o.raw("path", f"[{path}]")
         entries.append((list(es.path), o.build()))
-    # Sort by path lexicographically.
-    entries.sort(key=lambda e: e[0])
+    # In the selection's OWN order, never sorted and never deduplicated
+    # (D6): Rust's `selection_json` emits its Vec as given, so an order or a
+    # missing insertion guard is visible in every multi-entry golden.
     items = [json for _, json in entries]
     return _json_array(items)
 
@@ -947,6 +1034,13 @@ def _parse_stroke(d) -> Stroke | None:
         align=_enum_or(StrokeAlign, d.get("align"), StrokeAlign.CENTER),
         dash_pattern=tuple(float(x) for x in (d.get("dash_pattern") or [])[:6]),
         dash_align_anchors=bool(d.get("dash_align_anchors", False)),
+        # The five arrowhead keys, absent when default (the writer's
+        # identity omission). Mirrors the Rust `parse_stroke`.
+        start_arrow=_enum_or(Arrowhead, d.get("start_arrow"), Arrowhead.NONE),
+        end_arrow=_enum_or(Arrowhead, d.get("end_arrow"), Arrowhead.NONE),
+        start_arrow_scale=float(d.get("start_arrow_scale", 100.0)),
+        end_arrow_scale=float(d.get("end_arrow_scale", 100.0)),
+        arrow_align=_enum_or(ArrowAlign, d.get("arrow_align"), ArrowAlign.TIP_AT_END),
     )
 
 
@@ -959,7 +1053,7 @@ def _enum_or(enum_cls, value, default):
         return default
 
 
-def _parse_gradient(v) -> Gradient | None:
+def parse_gradient(v) -> Gradient | None:
     if not isinstance(v, dict):
         return None
     return Gradient(
@@ -1102,6 +1196,35 @@ def _parse_tspan(d: dict):
         text_transform=d.get("text_transform"),
         transform=transform,
         xml_lang=d.get("xml_lang"),
+        jas_role=d.get("jas_role"),
+        jas_list_style=d.get("jas_list_style"),
+        text_align=d.get("text_align"),
+        text_align_last=d.get("text_align_last"),
+        jas_single_word_justify=d.get("jas_single_word_justify"),
+        jas_hyphenate=d.get("jas_hyphenate"),
+        jas_hanging_punctuation=d.get("jas_hanging_punctuation"),
+        jas_hyphenate_capitalized=d.get("jas_hyphenate_capitalized"),
+        jas_left_indent=d.get("jas_left_indent"),
+        jas_right_indent=d.get("jas_right_indent"),
+        text_indent=d.get("text_indent"),
+        jas_space_before=d.get("jas_space_before"),
+        jas_space_after=d.get("jas_space_after"),
+        jas_word_spacing_min=d.get("jas_word_spacing_min"),
+        jas_word_spacing_desired=d.get("jas_word_spacing_desired"),
+        jas_word_spacing_max=d.get("jas_word_spacing_max"),
+        jas_letter_spacing_min=d.get("jas_letter_spacing_min"),
+        jas_letter_spacing_desired=d.get("jas_letter_spacing_desired"),
+        jas_letter_spacing_max=d.get("jas_letter_spacing_max"),
+        jas_glyph_scaling_min=d.get("jas_glyph_scaling_min"),
+        jas_glyph_scaling_desired=d.get("jas_glyph_scaling_desired"),
+        jas_glyph_scaling_max=d.get("jas_glyph_scaling_max"),
+        jas_auto_leading=d.get("jas_auto_leading"),
+        jas_hyphenate_min_word=d.get("jas_hyphenate_min_word"),
+        jas_hyphenate_min_before=d.get("jas_hyphenate_min_before"),
+        jas_hyphenate_min_after=d.get("jas_hyphenate_min_after"),
+        jas_hyphenate_limit=d.get("jas_hyphenate_limit"),
+        jas_hyphenate_zone=d.get("jas_hyphenate_zone"),
+        jas_hyphenate_bias=d.get("jas_hyphenate_bias"),
     )
 
 
@@ -1150,13 +1273,14 @@ def _apply_extended_element_fields(elem: Element, d: dict) -> Element:
         "blend_mode": _enum_or(BlendMode, d.get("mode"), BlendMode.NORMAL),
         "mask": _parse_mask(d.get("mask")),
         "tool_origin": d.get("tool_origin"),
-        "fill_gradient": _parse_gradient(d.get("fill_gradient")),
-        "stroke_gradient": _parse_gradient(d.get("stroke_gradient")),
+        "fill_gradient": parse_gradient(d.get("fill_gradient")),
+        "stroke_gradient": parse_gradient(d.get("stroke_gradient")),
         "width_points": _parse_width_points(d.get("width_points")),
         "stroke_brush": d.get("stroke_brush"),
         "stroke_brush_overrides": d.get("stroke_brush_overrides"),
         "isolated_blending": bool(d.get("isolated_blending", False)),
         "knockout_group": bool(d.get("knockout_group", False)),
+        "color": normalize_layer_color(d.get("color")),
     }
     changes = {k: v for k, v in wanted.items()
                if k in have and getattr(elem, k) != v}

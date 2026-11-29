@@ -185,7 +185,7 @@ def _survival_doc():
         name="Layer 1",
         children=(_survival_saturated_path(), _survival_saturated_group(),
                   _survival_saturated_line()),
-        isolated_blending=True, knockout_group=True),))
+        isolated_blending=True, knockout_group=True, color="#4a90d9"),))
 
 
 # (field, subject, attribute chain), in the ports' row order. The subject is
@@ -199,13 +199,19 @@ _SURVIVAL_ROWS = [
     ("fill_rule", "path", ("fill_rule",)),
     ("group.isolated_blending", "group", ("isolated_blending",)),
     ("group.knockout_group", "group", ("knockout_group",)),
+    ("layer.color", "layer", ("color",)),
     ("layer.isolated_blending", "layer", ("isolated_blending",)),
     ("layer.knockout_group", "layer", ("knockout_group",)),
     ("line.width_points", "line", ("width_points",)),
     ("stroke.align", "path", ("stroke", "align")),
+    ("stroke.arrow_align", "path", ("stroke", "arrow_align")),
     ("stroke.dash_align_anchors", "path", ("stroke", "dash_align_anchors")),
     ("stroke.dash_pattern", "path", ("stroke", "dash_pattern")),
     ("stroke.miter_limit", "path", ("stroke", "miter_limit")),
+    ("stroke.end_arrow", "path", ("stroke", "end_arrow")),
+    ("stroke.end_arrow_scale", "path", ("stroke", "end_arrow_scale")),
+    ("stroke.start_arrow", "path", ("stroke", "start_arrow")),
+    ("stroke.start_arrow_scale", "path", ("stroke", "start_arrow_scale")),
     ("stroke_brush", "path", ("stroke_brush",)),
     ("stroke_brush_overrides", "path", ("stroke_brush_overrides",)),
     ("stroke_gradient", "path", ("stroke_gradient",)),
@@ -280,6 +286,8 @@ class CrossLanguageTest(absltest.TestCase):
             # A Line's width profile (`jas:width-points`) across the SVG
             # boundary. Mirrors the Rust registration.
             "line_width_profile",
+            # STATUS-jas row 53(b): a layer's optional colour (`jas:layer-color`).
+            "layer_color",
         ]
         for name in names:
             svg = _read_fixture(f"svg/{name}.svg")
@@ -321,6 +329,8 @@ class CrossLanguageTest(absltest.TestCase):
             # cross-language pin for the generated kind.
             "generated_polygon",
             "line_width_profile",
+            # STATUS-jas row 53(b): a layer's optional colour (`jas:layer-color`).
+            "layer_color",
         ]
         for name in names:
             expected = _read_fixture(f"expected/{name}.json")
@@ -359,6 +369,8 @@ class CrossLanguageTest(absltest.TestCase):
             # the binary codec (concept slot 8, params-json slot 9).
             "generated_polygon",
             "line_width_profile",
+            # STATUS-jas row 53(b): a layer's optional colour (`jas:layer-color`).
+            "layer_color",
         ]
         for name in names:
             expected = _read_fixture(f"expected/{name}.json")
@@ -742,6 +754,13 @@ class CrossLanguageTest(absltest.TestCase):
         # misspelling cannot pass here as they could the survival gate.
         _assert_svg_parse(self, "line_width_profile")
 
+    def test_svg_parse_layer_color(self):
+        # STATUS-jas row 53(b). Four layers: a colour, none (stays absent,
+        # never synthesised), an uppercase colour (stored lowercase), and an
+        # unparsable value (dropped, the layer kept). Mirrors Rust
+        # `svg_parse_layer_color` and Swift `svgParseLayerColor`.
+        _assert_svg_parse(self, "layer_color")
+
     def test_svg_parse_symbols_basic(self):
         # The <defs> master (id="m1") imports into doc.symbols (NOT layers);
         # the <use href="#m1" id="i1"> imports as a live reference in the
@@ -905,11 +924,22 @@ class CrossLanguageTest(absltest.TestCase):
         # _select_flat's guards and the group-alone producers had landed.
         self._run_operation_fixture("lock_inheritance.json")
 
+    def test_operation_isolation_marquee(self):
+        # G11 step 4: `select_rect` with `root` walks the isolation root's
+        # children; without `root` it is the layer walk.
+        self._run_operation_fixture("isolation_marquee.json")
+
     def test_operation_lock_toggle_no_materialization(self):
         # The Layers-panel lock toggle writes the target's OWN flag only
         # (section 13's repeal of materialization) and prunes the selection
         # on lock. Needs the `toggle_element_lock` verb.
         self._run_operation_fixture("lock_toggle_no_materialization.json")
+
+    def test_operation_layers_row_ops(self):
+        # STATUS-jas item 38 step 2: the Layers row's eye and rename ops.
+        self._run_operation_fixture("layers_row_ops.json")
+        self._run_operation_fixture("select_path.json")
+        self._run_operation_fixture("set_target_layer.json")
 
     def test_operation_lock_selection_no_materialization(self):
         # Object > Lock writes the target's own flag (LOCKMAT), a locked
@@ -922,13 +952,10 @@ class CrossLanguageTest(absltest.TestCase):
         # seam keeps section 16.4, and a duplicate selects its copies in
         # document order (section 19). Needs the `select_all` and
         # `add_to_selection` verbs.
-        # ONE CASE IS A KNOWN, OWED FAILURE, counted in
-        # scripts/reference_drift_baseline.json:
         # `add_to_selection_appends_in_the_order_the_paths_were_added` pins
-        # insertion ORDER (D6, section 10). The reference's Selection is a
-        # frozenset and its serializer sorts by path, so it cannot express an
-        # order at all. That is the reference's missing D6, not a defect in
-        # the verb; the other nine cases pass.
+        # insertion ORDER (D6, section 10). It was a known, owed failure until
+        # 2026-11-09, while the reference's Selection was a frozenset that
+        # could express no order; the Selection is ordered now.
         self._run_operation_fixture("select_all_top_level.json")
 
     def test_operation_paste_layers(self):
@@ -1693,6 +1720,17 @@ class CrossLanguageTest(absltest.TestCase):
         # P6: set_attr_on_selection — stroke_brush / stroke_brush_overrides;
         # empty value clears, unknown attr skips.
         self._run_operation_fixture("set_attr_on_selection.json")
+
+    def test_operation_promote_to_gradient(self):
+        # The fill/stroke widget's Gradient button: each selected member takes
+        # its own seed on the active attribute; a second op promotes nothing
+        # more; a missing fill_on_top skips.
+        self._run_operation_fixture("promote_to_gradient.json")
+
+    def test_operation_demote_to_solid(self):
+        # The Color button's demote: promote then demote restores each
+        # member's solid; with no gradient, nothing; a missing fill_on_top skips.
+        self._run_operation_fixture("demote_to_solid.json")
 
     def test_operation_transform_scale(self):
         # P7: scale_transform (resolved matrix; identity no-ops; strokes/corners).

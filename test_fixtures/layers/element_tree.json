@@ -1,0 +1,1986 @@
+{
+  "_comment": [
+    "STATUS-jas item 38 step 1: active_document.element_tree, the DOCUMENT's rows for the Layers tree_view.",
+    "Order: REVERSE z (topmost first), depth-first. element_selected: at or under a selected path.",
+    "name is the element's own name ('' when unnamed; the row template supplies <type_label>).",
+    "type is the test-JSON type; type_label is the display label (an equal-radius ellipse is a Circle).",
+    "NOT in this first cut, by design: collapse, panel selection, renaming, filters and isolation (the",
+    "tree_view widget applies those from its own binds, layers.yaml lp_tree), colours, thumbnails.",
+    "The documents are written by the reference codec; the expected rows are authored.",
+    "visible_cases (item 38 step 1b): the ROWS TO DRAW, resolved in the core from element_tree and the widget's binds: binds.collapsed (paths), binds.panel_selection (paths), binds.renaming (a path or null). A row under a collapsed CONTAINER is hidden; collapsed is true only on a container; panel_selected and renaming are exact path matches. Expected rows are case 0's authored rows plus the three marks.",
+    "rows_at_cases (row 72(a), the Layers breadcrumb): tree_rows_at(element_tree, paths) is the row whose path equals each path, IN THE ORDER OF paths; a path with no row is skipped. The document is cases[0]'s; the expected rows are cases[0]'s authored rows, looked up by path.",
+    "reveal_cases (row 78): tree_reveal(collapsed, selection) is `collapsed` minus every STRICT ancestor of a selected path, the rest kept in stored order and stored form; the selection's own paths are never expanded. Every selected path is revealed, not only the first (layers.yaml's 'the first selected element' names the SCROLL target).",
+    "ancestor_layer_color (STATUS-jas row 53(b) PR B): the colour of the nearest LAYER at or above the row, the layer row's own for a layer; '' when that layer has none (the row template then falls back to the selection colour). Never synthesised.",
+    "name_or_type (STATUS-jas row 309c): the row's name as a label is read: the element's own name, or its type_label when it has none (no angle brackets, which are the visible text's mark of an unnamed element). The row template's summaries read it, so every row carries a resolvable name."
+  ],
+  "cases": [
+    {
+      "name": "nested_groups_selected_group_invisible_locked_top_layer",
+      "document": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "height": 10.0,
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "stroke": null,
+                "transform": null,
+                "type": "rect",
+                "visibility": "preview",
+                "width": 10.0,
+                "x": 0.0,
+                "y": 0.0
+              },
+              {
+                "children": [
+                  {
+                    "cx": 5.0,
+                    "cy": 5.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 3.0,
+                    "ry": 3.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  }
+                ],
+                "locked": false,
+                "name": "G",
+                "opacity": 1.0,
+                "transform": null,
+                "type": "group",
+                "visibility": "preview"
+              }
+            ],
+            "locked": false,
+            "name": "Back",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          },
+          {
+            "children": [],
+            "locked": true,
+            "name": "Front",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "invisible"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              1
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "path": [
+            1
+          ],
+          "depth": 0,
+          "id": null,
+          "name": "Front",
+          "type": "layer",
+          "type_label": "Layer",
+          "name_or_type": "Front",
+          "visibility": "invisible",
+          "locked": true,
+          "is_container": true,
+          "element_selected": false,
+          "ancestor_layer_color": ""
+        },
+        {
+          "path": [
+            0
+          ],
+          "depth": 0,
+          "id": null,
+          "name": "Back",
+          "type": "layer",
+          "type_label": "Layer",
+          "name_or_type": "Back",
+          "visibility": "preview",
+          "locked": false,
+          "is_container": true,
+          "element_selected": false,
+          "ancestor_layer_color": ""
+        },
+        {
+          "path": [
+            0,
+            1
+          ],
+          "depth": 1,
+          "id": null,
+          "name": "G",
+          "type": "group",
+          "type_label": "Group",
+          "name_or_type": "G",
+          "visibility": "preview",
+          "locked": false,
+          "is_container": true,
+          "element_selected": true,
+          "ancestor_layer_color": ""
+        },
+        {
+          "path": [
+            0,
+            1,
+            0
+          ],
+          "depth": 2,
+          "id": null,
+          "name": "",
+          "type": "ellipse",
+          "type_label": "Circle",
+          "name_or_type": "Circle",
+          "visibility": "preview",
+          "locked": false,
+          "is_container": false,
+          "element_selected": true,
+          "ancestor_layer_color": ""
+        },
+        {
+          "path": [
+            0,
+            0
+          ],
+          "depth": 1,
+          "id": null,
+          "name": "",
+          "type": "rect",
+          "type_label": "Rectangle",
+          "name_or_type": "Rectangle",
+          "visibility": "preview",
+          "locked": false,
+          "is_container": false,
+          "element_selected": false,
+          "ancestor_layer_color": ""
+        }
+      ]
+    },
+    {
+      "name": "no_layers",
+      "document": {
+        "layers": [],
+        "selected_layer": 0,
+        "selection": []
+      },
+      "expected": []
+    },
+    {
+      "name": "a_layer_colour_reaches_every_row_under_it_and_no_further",
+      "_doc": "STATUS-jas row 53(b) PR B. ancestor_layer_color is the colour of the nearest LAYER at or above the row (a layer row reads its own). 'Blue' carries #4a90d9, so its own row, its group, the group's rect and its top-level rect all carry it; 'Plain' has no colour, so its rows carry '' (the row template's fallback to the selection colour), never a synthesised one.",
+      "document": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": {
+                  "color": {
+                    "a": 1.0,
+                    "b": 0.0,
+                    "g": 0.0,
+                    "r": 1.0,
+                    "space": "rgb"
+                  },
+                  "opacity": 1.0
+                },
+                "height": 10.0,
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "stroke": null,
+                "transform": null,
+                "type": "rect",
+                "visibility": "preview",
+                "width": 10.0,
+                "x": 0.0,
+                "y": 0.0
+              }
+            ],
+            "locked": false,
+            "name": "Plain",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          },
+          {
+            "children": [
+              {
+                "children": [
+                  {
+                    "fill": {
+                      "color": {
+                        "a": 1.0,
+                        "b": 0.0,
+                        "g": 0.0,
+                        "r": 1.0,
+                        "space": "rgb"
+                      },
+                      "opacity": 1.0
+                    },
+                    "height": 10.0,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 0.0,
+                    "ry": 0.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "rect",
+                    "visibility": "preview",
+                    "width": 10.0,
+                    "x": 20.0,
+                    "y": 0.0
+                  }
+                ],
+                "locked": false,
+                "name": "G",
+                "opacity": 1.0,
+                "transform": null,
+                "type": "group",
+                "visibility": "preview"
+              },
+              {
+                "fill": {
+                  "color": {
+                    "a": 1.0,
+                    "b": 0.0,
+                    "g": 0.0,
+                    "r": 1.0,
+                    "space": "rgb"
+                  },
+                  "opacity": 1.0
+                },
+                "height": 10.0,
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "stroke": null,
+                "transform": null,
+                "type": "rect",
+                "visibility": "preview",
+                "width": 10.0,
+                "x": 40.0,
+                "y": 0.0
+              }
+            ],
+            "color": "#4a90d9",
+            "locked": false,
+            "name": "Blue",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": []
+      },
+      "expected": [
+        {
+          "path": [
+            1
+          ],
+          "depth": 0,
+          "id": null,
+          "name": "Blue",
+          "type": "layer",
+          "type_label": "Layer",
+          "name_or_type": "Blue",
+          "visibility": "preview",
+          "locked": false,
+          "is_container": true,
+          "element_selected": false,
+          "ancestor_layer_color": "#4a90d9"
+        },
+        {
+          "path": [
+            1,
+            1
+          ],
+          "depth": 1,
+          "id": null,
+          "name": "",
+          "type": "rect",
+          "type_label": "Rectangle",
+          "name_or_type": "Rectangle",
+          "visibility": "preview",
+          "locked": false,
+          "is_container": false,
+          "element_selected": false,
+          "ancestor_layer_color": "#4a90d9"
+        },
+        {
+          "path": [
+            1,
+            0
+          ],
+          "depth": 1,
+          "id": null,
+          "name": "G",
+          "type": "group",
+          "type_label": "Group",
+          "name_or_type": "G",
+          "visibility": "preview",
+          "locked": false,
+          "is_container": true,
+          "element_selected": false,
+          "ancestor_layer_color": "#4a90d9"
+        },
+        {
+          "path": [
+            1,
+            0,
+            0
+          ],
+          "depth": 2,
+          "id": null,
+          "name": "",
+          "type": "rect",
+          "type_label": "Rectangle",
+          "name_or_type": "Rectangle",
+          "visibility": "preview",
+          "locked": false,
+          "is_container": false,
+          "element_selected": false,
+          "ancestor_layer_color": "#4a90d9"
+        },
+        {
+          "path": [
+            0
+          ],
+          "depth": 0,
+          "id": null,
+          "name": "Plain",
+          "type": "layer",
+          "type_label": "Layer",
+          "name_or_type": "Plain",
+          "visibility": "preview",
+          "locked": false,
+          "is_container": true,
+          "element_selected": false,
+          "ancestor_layer_color": ""
+        },
+        {
+          "path": [
+            0,
+            0
+          ],
+          "depth": 1,
+          "id": null,
+          "name": "",
+          "type": "rect",
+          "type_label": "Rectangle",
+          "name_or_type": "Rectangle",
+          "visibility": "preview",
+          "locked": false,
+          "is_container": false,
+          "element_selected": false,
+          "ancestor_layer_color": ""
+        }
+      ]
+    }
+  ],
+  "visible_cases": [
+    {
+      "name": "nothing_collapsed_is_every_row_and_a_panel_selected_group_marks_only_itself",
+      "document": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "height": 10.0,
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "stroke": null,
+                "transform": null,
+                "type": "rect",
+                "visibility": "preview",
+                "width": 10.0,
+                "x": 0.0,
+                "y": 0.0
+              },
+              {
+                "children": [
+                  {
+                    "cx": 5.0,
+                    "cy": 5.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 3.0,
+                    "ry": 3.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  }
+                ],
+                "locked": false,
+                "name": "G",
+                "opacity": 1.0,
+                "transform": null,
+                "type": "group",
+                "visibility": "preview"
+              }
+            ],
+            "locked": false,
+            "name": "Back",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          },
+          {
+            "children": [],
+            "locked": true,
+            "name": "Front",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "invisible"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              1
+            ]
+          }
+        ]
+      },
+      "binds": {
+        "collapsed": [],
+        "panel_selection": [
+          [
+            0,
+            1
+          ]
+        ],
+        "renaming": null
+      },
+      "expected": [
+        {
+          "path": [
+            1
+          ],
+          "depth": 0,
+          "id": null,
+          "name": "Front",
+          "type": "layer",
+          "type_label": "Layer",
+          "name_or_type": "Front",
+          "visibility": "invisible",
+          "locked": true,
+          "is_container": true,
+          "element_selected": false,
+          "ancestor_layer_color": "",
+          "collapsed": false,
+          "panel_selected": false,
+          "renaming": false
+        },
+        {
+          "path": [
+            0
+          ],
+          "depth": 0,
+          "id": null,
+          "name": "Back",
+          "type": "layer",
+          "type_label": "Layer",
+          "name_or_type": "Back",
+          "visibility": "preview",
+          "locked": false,
+          "is_container": true,
+          "element_selected": false,
+          "ancestor_layer_color": "",
+          "collapsed": false,
+          "panel_selected": false,
+          "renaming": false
+        },
+        {
+          "path": [
+            0,
+            1
+          ],
+          "depth": 1,
+          "id": null,
+          "name": "G",
+          "type": "group",
+          "type_label": "Group",
+          "name_or_type": "G",
+          "visibility": "preview",
+          "locked": false,
+          "is_container": true,
+          "element_selected": true,
+          "ancestor_layer_color": "",
+          "collapsed": false,
+          "panel_selected": true,
+          "renaming": false
+        },
+        {
+          "path": [
+            0,
+            1,
+            0
+          ],
+          "depth": 2,
+          "id": null,
+          "name": "",
+          "type": "ellipse",
+          "type_label": "Circle",
+          "name_or_type": "Circle",
+          "visibility": "preview",
+          "locked": false,
+          "is_container": false,
+          "element_selected": true,
+          "ancestor_layer_color": "",
+          "collapsed": false,
+          "panel_selected": false,
+          "renaming": false
+        },
+        {
+          "path": [
+            0,
+            0
+          ],
+          "depth": 1,
+          "id": null,
+          "name": "",
+          "type": "rect",
+          "type_label": "Rectangle",
+          "name_or_type": "Rectangle",
+          "visibility": "preview",
+          "locked": false,
+          "is_container": false,
+          "element_selected": false,
+          "ancestor_layer_color": "",
+          "collapsed": false,
+          "panel_selected": false,
+          "renaming": false
+        }
+      ]
+    },
+    {
+      "name": "a_collapsed_group_keeps_its_row_and_hides_its_children",
+      "document": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "height": 10.0,
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "stroke": null,
+                "transform": null,
+                "type": "rect",
+                "visibility": "preview",
+                "width": 10.0,
+                "x": 0.0,
+                "y": 0.0
+              },
+              {
+                "children": [
+                  {
+                    "cx": 5.0,
+                    "cy": 5.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 3.0,
+                    "ry": 3.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  }
+                ],
+                "locked": false,
+                "name": "G",
+                "opacity": 1.0,
+                "transform": null,
+                "type": "group",
+                "visibility": "preview"
+              }
+            ],
+            "locked": false,
+            "name": "Back",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          },
+          {
+            "children": [],
+            "locked": true,
+            "name": "Front",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "invisible"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              1
+            ]
+          }
+        ]
+      },
+      "binds": {
+        "collapsed": [
+          [
+            0,
+            1
+          ]
+        ],
+        "panel_selection": [
+          [
+            1
+          ],
+          [
+            0,
+            1
+          ]
+        ],
+        "renaming": [
+          0,
+          0
+        ]
+      },
+      "expected": [
+        {
+          "path": [
+            1
+          ],
+          "depth": 0,
+          "id": null,
+          "name": "Front",
+          "type": "layer",
+          "type_label": "Layer",
+          "name_or_type": "Front",
+          "visibility": "invisible",
+          "locked": true,
+          "is_container": true,
+          "element_selected": false,
+          "ancestor_layer_color": "",
+          "collapsed": false,
+          "panel_selected": true,
+          "renaming": false
+        },
+        {
+          "path": [
+            0
+          ],
+          "depth": 0,
+          "id": null,
+          "name": "Back",
+          "type": "layer",
+          "type_label": "Layer",
+          "name_or_type": "Back",
+          "visibility": "preview",
+          "locked": false,
+          "is_container": true,
+          "element_selected": false,
+          "ancestor_layer_color": "",
+          "collapsed": false,
+          "panel_selected": false,
+          "renaming": false
+        },
+        {
+          "path": [
+            0,
+            1
+          ],
+          "depth": 1,
+          "id": null,
+          "name": "G",
+          "type": "group",
+          "type_label": "Group",
+          "name_or_type": "G",
+          "visibility": "preview",
+          "locked": false,
+          "is_container": true,
+          "element_selected": true,
+          "ancestor_layer_color": "",
+          "collapsed": true,
+          "panel_selected": true,
+          "renaming": false
+        },
+        {
+          "path": [
+            0,
+            0
+          ],
+          "depth": 1,
+          "id": null,
+          "name": "",
+          "type": "rect",
+          "type_label": "Rectangle",
+          "name_or_type": "Rectangle",
+          "visibility": "preview",
+          "locked": false,
+          "is_container": false,
+          "element_selected": false,
+          "ancestor_layer_color": "",
+          "collapsed": false,
+          "panel_selected": false,
+          "renaming": true
+        }
+      ]
+    },
+    {
+      "name": "a_collapsed_layer_hides_every_descendant_and_a_hidden_row_carries_no_mark",
+      "document": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "height": 10.0,
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "stroke": null,
+                "transform": null,
+                "type": "rect",
+                "visibility": "preview",
+                "width": 10.0,
+                "x": 0.0,
+                "y": 0.0
+              },
+              {
+                "children": [
+                  {
+                    "cx": 5.0,
+                    "cy": 5.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 3.0,
+                    "ry": 3.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  }
+                ],
+                "locked": false,
+                "name": "G",
+                "opacity": 1.0,
+                "transform": null,
+                "type": "group",
+                "visibility": "preview"
+              }
+            ],
+            "locked": false,
+            "name": "Back",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          },
+          {
+            "children": [],
+            "locked": true,
+            "name": "Front",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "invisible"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              1
+            ]
+          }
+        ]
+      },
+      "binds": {
+        "collapsed": [
+          [
+            0
+          ]
+        ],
+        "panel_selection": [
+          [
+            0,
+            1,
+            0
+          ]
+        ],
+        "renaming": [
+          0,
+          1,
+          0
+        ]
+      },
+      "expected": [
+        {
+          "path": [
+            1
+          ],
+          "depth": 0,
+          "id": null,
+          "name": "Front",
+          "type": "layer",
+          "type_label": "Layer",
+          "name_or_type": "Front",
+          "visibility": "invisible",
+          "locked": true,
+          "is_container": true,
+          "element_selected": false,
+          "ancestor_layer_color": "",
+          "collapsed": false,
+          "panel_selected": false,
+          "renaming": false
+        },
+        {
+          "path": [
+            0
+          ],
+          "depth": 0,
+          "id": null,
+          "name": "Back",
+          "type": "layer",
+          "type_label": "Layer",
+          "name_or_type": "Back",
+          "visibility": "preview",
+          "locked": false,
+          "is_container": true,
+          "element_selected": false,
+          "ancestor_layer_color": "",
+          "collapsed": true,
+          "panel_selected": false,
+          "renaming": false
+        }
+      ]
+    },
+    {
+      "name": "a_leaf_or_a_stale_path_in_collapsed_is_inert",
+      "document": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "height": 10.0,
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "stroke": null,
+                "transform": null,
+                "type": "rect",
+                "visibility": "preview",
+                "width": 10.0,
+                "x": 0.0,
+                "y": 0.0
+              },
+              {
+                "children": [
+                  {
+                    "cx": 5.0,
+                    "cy": 5.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 3.0,
+                    "ry": 3.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  }
+                ],
+                "locked": false,
+                "name": "G",
+                "opacity": 1.0,
+                "transform": null,
+                "type": "group",
+                "visibility": "preview"
+              }
+            ],
+            "locked": false,
+            "name": "Back",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          },
+          {
+            "children": [],
+            "locked": true,
+            "name": "Front",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "invisible"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              1
+            ]
+          }
+        ]
+      },
+      "binds": {
+        "collapsed": [
+          [
+            0,
+            0
+          ],
+          [
+            5
+          ],
+          [
+            0,
+            1,
+            0
+          ]
+        ],
+        "panel_selection": [],
+        "renaming": null
+      },
+      "expected": [
+        {
+          "path": [
+            1
+          ],
+          "depth": 0,
+          "id": null,
+          "name": "Front",
+          "type": "layer",
+          "type_label": "Layer",
+          "name_or_type": "Front",
+          "visibility": "invisible",
+          "locked": true,
+          "is_container": true,
+          "element_selected": false,
+          "ancestor_layer_color": "",
+          "collapsed": false,
+          "panel_selected": false,
+          "renaming": false
+        },
+        {
+          "path": [
+            0
+          ],
+          "depth": 0,
+          "id": null,
+          "name": "Back",
+          "type": "layer",
+          "type_label": "Layer",
+          "name_or_type": "Back",
+          "visibility": "preview",
+          "locked": false,
+          "is_container": true,
+          "element_selected": false,
+          "ancestor_layer_color": "",
+          "collapsed": false,
+          "panel_selected": false,
+          "renaming": false
+        },
+        {
+          "path": [
+            0,
+            1
+          ],
+          "depth": 1,
+          "id": null,
+          "name": "G",
+          "type": "group",
+          "type_label": "Group",
+          "name_or_type": "G",
+          "visibility": "preview",
+          "locked": false,
+          "is_container": true,
+          "element_selected": true,
+          "ancestor_layer_color": "",
+          "collapsed": false,
+          "panel_selected": false,
+          "renaming": false
+        },
+        {
+          "path": [
+            0,
+            1,
+            0
+          ],
+          "depth": 2,
+          "id": null,
+          "name": "",
+          "type": "ellipse",
+          "type_label": "Circle",
+          "name_or_type": "Circle",
+          "visibility": "preview",
+          "locked": false,
+          "is_container": false,
+          "element_selected": true,
+          "ancestor_layer_color": "",
+          "collapsed": false,
+          "panel_selected": false,
+          "renaming": false
+        },
+        {
+          "path": [
+            0,
+            0
+          ],
+          "depth": 1,
+          "id": null,
+          "name": "",
+          "type": "rect",
+          "type_label": "Rectangle",
+          "name_or_type": "Rectangle",
+          "visibility": "preview",
+          "locked": false,
+          "is_container": false,
+          "element_selected": false,
+          "ancestor_layer_color": "",
+          "collapsed": false,
+          "panel_selected": false,
+          "renaming": false
+        }
+      ]
+    }
+  ],
+  "rows_at_cases": [
+    {
+      "name": "an_isolation_chain_reads_its_rows_outermost_first",
+      "paths": [
+        [
+          0
+        ],
+        [
+          0,
+          1
+        ]
+      ],
+      "expected": [
+        {
+          "path": [
+            0
+          ],
+          "depth": 0,
+          "id": null,
+          "name": "Back",
+          "type": "layer",
+          "type_label": "Layer",
+          "name_or_type": "Back",
+          "visibility": "preview",
+          "locked": false,
+          "is_container": true,
+          "element_selected": false,
+          "ancestor_layer_color": ""
+        },
+        {
+          "path": [
+            0,
+            1
+          ],
+          "depth": 1,
+          "id": null,
+          "name": "G",
+          "type": "group",
+          "type_label": "Group",
+          "name_or_type": "G",
+          "visibility": "preview",
+          "locked": false,
+          "is_container": true,
+          "element_selected": true,
+          "ancestor_layer_color": ""
+        }
+      ]
+    },
+    {
+      "name": "the_order_is_the_paths_not_the_tree",
+      "paths": [
+        [
+          0,
+          1
+        ],
+        [
+          0
+        ]
+      ],
+      "expected": [
+        {
+          "path": [
+            0,
+            1
+          ],
+          "depth": 1,
+          "id": null,
+          "name": "G",
+          "type": "group",
+          "type_label": "Group",
+          "name_or_type": "G",
+          "visibility": "preview",
+          "locked": false,
+          "is_container": true,
+          "element_selected": true,
+          "ancestor_layer_color": ""
+        },
+        {
+          "path": [
+            0
+          ],
+          "depth": 0,
+          "id": null,
+          "name": "Back",
+          "type": "layer",
+          "type_label": "Layer",
+          "name_or_type": "Back",
+          "visibility": "preview",
+          "locked": false,
+          "is_container": true,
+          "element_selected": false,
+          "ancestor_layer_color": ""
+        }
+      ]
+    },
+    {
+      "name": "an_empty_stack_is_no_rows",
+      "paths": [],
+      "expected": []
+    },
+    {
+      "name": "a_path_with_no_row_is_skipped",
+      "paths": [
+        [
+          0
+        ],
+        [
+          9
+        ],
+        [
+          0,
+          7
+        ]
+      ],
+      "expected": [
+        {
+          "path": [
+            0
+          ],
+          "depth": 0,
+          "id": null,
+          "name": "Back",
+          "type": "layer",
+          "type_label": "Layer",
+          "name_or_type": "Back",
+          "visibility": "preview",
+          "locked": false,
+          "is_container": true,
+          "element_selected": false,
+          "ancestor_layer_color": ""
+        }
+      ]
+    },
+    {
+      "name": "a_leaf_path_reads_its_row_too",
+      "paths": [
+        [
+          0,
+          0
+        ]
+      ],
+      "expected": [
+        {
+          "path": [
+            0,
+            0
+          ],
+          "depth": 1,
+          "id": null,
+          "name": "",
+          "type": "rect",
+          "type_label": "Rectangle",
+          "name_or_type": "Rectangle",
+          "visibility": "preview",
+          "locked": false,
+          "is_container": false,
+          "element_selected": false,
+          "ancestor_layer_color": ""
+        }
+      ]
+    }
+  ],
+  "reveal_cases": [
+    {
+      "name": "every_collapsed_ancestor_of_a_selection_opens",
+      "collapsed": [
+        [
+          0
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "selection": [
+        [
+          0,
+          2,
+          0
+        ]
+      ],
+      "expected": []
+    },
+    {
+      "name": "a_selected_container_itself_stays_collapsed",
+      "collapsed": [
+        [
+          0,
+          2
+        ]
+      ],
+      "selection": [
+        [
+          0,
+          2
+        ]
+      ],
+      "expected": [
+        [
+          0,
+          2
+        ]
+      ]
+    },
+    {
+      "name": "unrelated_entries_keep_their_stored_order",
+      "collapsed": [
+        [
+          1
+        ],
+        [
+          0
+        ],
+        [
+          2,
+          0
+        ]
+      ],
+      "selection": [
+        [
+          0,
+          1
+        ]
+      ],
+      "expected": [
+        [
+          1
+        ],
+        [
+          2,
+          0
+        ]
+      ]
+    },
+    {
+      "name": "every_selected_path_is_revealed",
+      "collapsed": [
+        [
+          0
+        ],
+        [
+          1
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "selection": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          3,
+          2
+        ]
+      ],
+      "expected": []
+    },
+    {
+      "name": "an_index_prefix_is_not_an_ancestor",
+      "collapsed": [
+        [
+          1
+        ],
+        [
+          10
+        ]
+      ],
+      "selection": [
+        [
+          10,
+          0
+        ]
+      ],
+      "expected": [
+        [
+          1
+        ]
+      ]
+    },
+    {
+      "name": "an_empty_selection_changes_nothing",
+      "collapsed": [
+        [
+          2
+        ],
+        [
+          0
+        ]
+      ],
+      "selection": [],
+      "expected": [
+        [
+          2
+        ],
+        [
+          0
+        ]
+      ]
+    }
+  ],
+  "element_at_cases": [
+    {
+      "name": "top-level layer",
+      "document": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "height": 10.0,
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "stroke": null,
+                "transform": null,
+                "type": "rect",
+                "visibility": "preview",
+                "width": 10.0,
+                "x": 0.0,
+                "y": 0.0
+              },
+              {
+                "children": [
+                  {
+                    "cx": 5.0,
+                    "cy": 5.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 3.0,
+                    "ry": 3.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  }
+                ],
+                "locked": false,
+                "name": "G",
+                "opacity": 1.0,
+                "transform": null,
+                "type": "group",
+                "visibility": "preview"
+              }
+            ],
+            "locked": false,
+            "name": "Back",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          },
+          {
+            "children": [],
+            "locked": true,
+            "name": "Front",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "invisible"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              1
+            ]
+          }
+        ]
+      },
+      "path": [
+        0
+      ],
+      "expected": {
+        "kind": "Layer",
+        "name": "Back",
+        "locked": false,
+        "visibility": "preview"
+      }
+    },
+    {
+      "name": "second top-level layer, locked and invisible",
+      "document": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "height": 10.0,
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "stroke": null,
+                "transform": null,
+                "type": "rect",
+                "visibility": "preview",
+                "width": 10.0,
+                "x": 0.0,
+                "y": 0.0
+              },
+              {
+                "children": [
+                  {
+                    "cx": 5.0,
+                    "cy": 5.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 3.0,
+                    "ry": 3.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  }
+                ],
+                "locked": false,
+                "name": "G",
+                "opacity": 1.0,
+                "transform": null,
+                "type": "group",
+                "visibility": "preview"
+              }
+            ],
+            "locked": false,
+            "name": "Back",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          },
+          {
+            "children": [],
+            "locked": true,
+            "name": "Front",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "invisible"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              1
+            ]
+          }
+        ]
+      },
+      "path": [
+        1
+      ],
+      "expected": {
+        "kind": "Layer",
+        "name": "Front",
+        "locked": true,
+        "visibility": "invisible"
+      }
+    },
+    {
+      "name": "a group inside a layer",
+      "document": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "height": 10.0,
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "stroke": null,
+                "transform": null,
+                "type": "rect",
+                "visibility": "preview",
+                "width": 10.0,
+                "x": 0.0,
+                "y": 0.0
+              },
+              {
+                "children": [
+                  {
+                    "cx": 5.0,
+                    "cy": 5.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 3.0,
+                    "ry": 3.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  }
+                ],
+                "locked": false,
+                "name": "G",
+                "opacity": 1.0,
+                "transform": null,
+                "type": "group",
+                "visibility": "preview"
+              }
+            ],
+            "locked": false,
+            "name": "Back",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          },
+          {
+            "children": [],
+            "locked": true,
+            "name": "Front",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "invisible"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              1
+            ]
+          }
+        ]
+      },
+      "path": [
+        0,
+        1
+      ],
+      "expected": {
+        "kind": "Group",
+        "name": "G",
+        "locked": false,
+        "visibility": "preview"
+      }
+    },
+    {
+      "name": "a sublayer (Layer Options on a nested layer)",
+      "document": {
+        "layers": [
+          {
+            "children": [
+              {
+                "children": [
+                  {
+                    "fill": null,
+                    "height": 10.0,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 0.0,
+                    "ry": 0.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "rect",
+                    "visibility": "preview",
+                    "width": 10.0,
+                    "x": 0.0,
+                    "y": 0.0
+                  }
+                ],
+                "locked": true,
+                "name": "Inner",
+                "opacity": 1.0,
+                "transform": null,
+                "type": "layer",
+                "visibility": "outline"
+              }
+            ],
+            "locked": false,
+            "name": "Outer",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": []
+      },
+      "path": [
+        0,
+        0
+      ],
+      "expected": {
+        "kind": "Layer",
+        "name": "Inner",
+        "locked": true,
+        "visibility": "outline"
+      }
+    },
+    {
+      "name": "a group inside a group (the descent passes through a group)",
+      "document": {
+        "layers": [
+          {
+            "children": [
+              {
+                "children": [
+                  {
+                    "children": [],
+                    "locked": true,
+                    "name": "Deep",
+                    "opacity": 1.0,
+                    "transform": null,
+                    "type": "group",
+                    "visibility": "outline"
+                  }
+                ],
+                "locked": false,
+                "name": "Mid",
+                "opacity": 1.0,
+                "transform": null,
+                "type": "group",
+                "visibility": "preview"
+              }
+            ],
+            "locked": false,
+            "name": "L",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": []
+      },
+      "path": [
+        0,
+        0,
+        0
+      ],
+      "expected": {
+        "kind": "Group",
+        "name": "Deep",
+        "locked": true,
+        "visibility": "outline"
+      }
+    },
+    {
+      "name": "the sublayer's parent",
+      "document": {
+        "layers": [
+          {
+            "children": [
+              {
+                "children": [
+                  {
+                    "fill": null,
+                    "height": 10.0,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 0.0,
+                    "ry": 0.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "rect",
+                    "visibility": "preview",
+                    "width": 10.0,
+                    "x": 0.0,
+                    "y": 0.0
+                  }
+                ],
+                "locked": true,
+                "name": "Inner",
+                "opacity": 1.0,
+                "transform": null,
+                "type": "layer",
+                "visibility": "outline"
+              }
+            ],
+            "locked": false,
+            "name": "Outer",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": []
+      },
+      "path": [
+        0
+      ],
+      "expected": {
+        "kind": "Layer",
+        "name": "Outer",
+        "locked": false,
+        "visibility": "preview"
+      }
+    },
+    {
+      "name": "a child index past the end",
+      "document": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "height": 10.0,
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "stroke": null,
+                "transform": null,
+                "type": "rect",
+                "visibility": "preview",
+                "width": 10.0,
+                "x": 0.0,
+                "y": 0.0
+              },
+              {
+                "children": [
+                  {
+                    "cx": 5.0,
+                    "cy": 5.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 3.0,
+                    "ry": 3.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  }
+                ],
+                "locked": false,
+                "name": "G",
+                "opacity": 1.0,
+                "transform": null,
+                "type": "group",
+                "visibility": "preview"
+              }
+            ],
+            "locked": false,
+            "name": "Back",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          },
+          {
+            "children": [],
+            "locked": true,
+            "name": "Front",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "invisible"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              1
+            ]
+          }
+        ]
+      },
+      "path": [
+        0,
+        5
+      ],
+      "expected": null
+    },
+    {
+      "name": "a top-level index past the end",
+      "document": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "height": 10.0,
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "stroke": null,
+                "transform": null,
+                "type": "rect",
+                "visibility": "preview",
+                "width": 10.0,
+                "x": 0.0,
+                "y": 0.0
+              },
+              {
+                "children": [
+                  {
+                    "cx": 5.0,
+                    "cy": 5.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 3.0,
+                    "ry": 3.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  }
+                ],
+                "locked": false,
+                "name": "G",
+                "opacity": 1.0,
+                "transform": null,
+                "type": "group",
+                "visibility": "preview"
+              }
+            ],
+            "locked": false,
+            "name": "Back",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          },
+          {
+            "children": [],
+            "locked": true,
+            "name": "Front",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "invisible"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              1
+            ]
+          }
+        ]
+      },
+      "path": [
+        2
+      ],
+      "expected": null
+    }
+  ],
+  "_comment_element_at": "element_at_cases (STATUS-jas row 75): each port builds its OWN active_document view from `document` and evaluates element_at(path) through it. `expected` is the four fields Layer Options reads (kind, name, common.locked, common.visibility), or null. The divergence was in the VIEW builders, not the evaluators: a nested path read null wherever the view carried no children."
+}

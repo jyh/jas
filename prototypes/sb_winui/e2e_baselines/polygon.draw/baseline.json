@@ -1,11 +1,10 @@
 {
     "item":  "polygon.draw",
     "surface":  "2379x1333",
-    "frame_hash":  "8644264ee2e322fc0c2e0989712a844e48098cb5f05fd2838bd7d93d3db8f408",
-    "doc_sha":  "8469da02dbc54c11",
+    "frame_hash":  "64bd9021eb19ddd431f9e75619a73e40205f27a69a72366e55d6072a91257686",
     "plan_panel":  "align_panel_content",
-    "plan_sha":  "8b1762b806b1b4da",
-    "tab":  "[0,0]=on:\"circle_basic.svg\"",
-    "tab_sha":  "3d4a5b380473bf18",
+    "plan_sha":  "e2012567f7d70481",
+    "tab":  "[0,0]=on:\"circle_basic.svg *\"",
+    "tab_sha":  "171517aabd7ba7fa",
     "selection_count":  1
 }

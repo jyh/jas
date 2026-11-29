@@ -54,6 +54,45 @@ func layoutParsePanelKind(_ s: String) -> PanelKind {
     }
 }
 
+/// The dock groups of layout `name` in the bundle's `default_layouts`, as
+/// `(short panel ids, active index)` in the layout's order: THE ONE STRICT
+/// READER of a layout's groups (row 160), the twin of Rust's
+/// `layout_apply::spec_dock_groups`, and what `WorkspaceLayout.named` reads.
+/// `nil`, never a repair: no such layout, a group with no panels, a panel id
+/// the bundle does not declare (`<id>_panel_content`) or no `PanelKind` names,
+/// an `active` that is not an index into its group, or no groups at all.
+func specDockGroups(_ data: [String: Any], _ name: String) -> [(panels: [String], active: Int)]? {
+    guard let layouts = data["default_layouts"] as? [String: Any],
+          let layout = layouts[name] as? [String: Any],
+          let dock = layout["dock"] as? [String: Any],
+          let main = dock["dock_main"] as? [String: Any],
+          let groups = main["groups"] as? [Any],
+          let panels = data["panels"] as? [String: Any] else { return nil }
+    var out: [(panels: [String], active: Int)] = []
+    for g in groups {
+        guard let g = g as? [String: Any], let shorts = g["panels"] as? [Any] else { return nil }
+        var ids: [String] = []
+        for s in shorts {
+            guard let short = s as? String, panels["\(short)_panel_content"] != nil else { return nil }
+            // layoutParsePanelKind falls back to .layers, so the round trip is
+            // what refuses an id no PanelKind names.
+            guard layoutPanelKindStr(layoutParsePanelKind(short)) == short else { return nil }
+            ids.append(short)
+        }
+        if ids.isEmpty { return nil }
+        var active = 0
+        if let a = g["active"] {
+            // JSONSerialization hands a JSON integer back as an NSNumber; a
+            // Bool is an NSNumber too, so it is refused by its own type.
+            guard let n = a as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+                  n.doubleValue == Double(n.intValue), (0..<ids.count).contains(n.intValue) else { return nil }
+            active = n.intValue
+        }
+        out.append((ids, active))
+    }
+    return out.isEmpty ? nil : out
+}
+
 /// Serialize a `PanelKind` to its canonical lowercase op string (the inverse of
 /// `layoutParsePanelKind`). Production `show_panel` sites use this to build the
 /// op dictionary, so the round-trip is lossless across all 16 kinds.
@@ -126,6 +165,11 @@ public func opShowPanel(_ kind: PanelKind) -> [String: Any] {
     ["op": "show_panel", "kind": layoutPanelKindStr(kind)]
 }
 
+/// `{op:"toggle_panel", kind}`: close the panel if on screen, else reveal it.
+public func opTogglePanel(_ kind: PanelKind) -> [String: Any] {
+    ["op": "toggle_panel", "kind": layoutPanelKindStr(kind)]
+}
+
 /// `{op:"toggle_group_collapsed", dock_id, group_idx}`.
 public func opToggleGroupCollapsed(_ addr: GroupAddr) -> [String: Any] {
     ["op": "toggle_group_collapsed",
@@ -143,13 +187,15 @@ public func opReorderPanel(_ group: GroupAddr, from: Int, to: Int) -> [String: A
 }
 
 /// `{op:"move_panel_to_group", from_*, to_*}`.
-public func opMovePanelToGroup(_ from: PanelAddr, to: GroupAddr) -> [String: Any] {
-    ["op": "move_panel_to_group",
+public func opMovePanelToGroup(_ from: PanelAddr, to: GroupAddr, at index: Int? = nil) -> [String: Any] {
+    var op: [String: Any] = ["op": "move_panel_to_group",
      "from_dock_id": from.group.dockId.value,
      "from_group_idx": from.group.groupIdx,
      "from_panel_idx": from.panelIdx,
      "to_dock_id": to.dockId.value,
      "to_group_idx": to.groupIdx]
+    if let index { op["to_index"] = index }
+    return op
 }
 
 /// `{op:"redock", dock_id}`.
@@ -165,6 +211,11 @@ public func opHidePane(_ kind: PaneKind) -> [String: Any] {
 /// `{op:"show_pane", kind}`.
 public func opShowPane(_ kind: PaneKind) -> [String: Any] {
     ["op": "show_pane", "kind": layoutPaneKindStr(kind)]
+}
+
+/// `{op:"toggle_pane", kind}`: hide the pane if visible, else show it.
+public func opTogglePane(_ kind: PaneKind) -> [String: Any] {
+    ["op": "toggle_pane", "kind": layoutPaneKindStr(kind)]
 }
 
 /// `{op:"bring_pane_to_front", pane_id}`.
@@ -238,6 +289,32 @@ private func stringOf(_ op: [String: Any], _ key: String) -> String? {
     op[key] as? String
 }
 
+/// Parse a dock-edge string (`left` / `right` / `bottom`). Unknown or absent
+/// is `nil`, so `snap_to_edge` skips rather than guess an edge (Rust's
+/// `layout_apply::parse_dock_edge`).
+func layoutParseDockEdge(_ s: String?) -> DockEdge? {
+    switch s {
+    case "left": return .left
+    case "right": return .right
+    case "bottom": return .bottom
+    default: return nil
+    }
+}
+
+/// A detach that carries the drop's viewport (`viewport_w`, `viewport_h`)
+/// snaps the new dock to the edge it was dropped near, in the same op
+/// (`isNearEdge`, then `snapToEdge`); Rust's
+/// `layout_apply::snap_if_dropped_near_an_edge`. With no viewport, or away
+/// from every edge, the dock floats.
+private func snapIfDroppedNearAnEdge(_ layout: inout WorkspaceLayout, _ op: [String: Any], _ fid: DockId?) {
+    guard let fid, op["viewport_w"] != nil, op["viewport_h"] != nil else { return }
+    if let edge = WorkspaceLayout.isNearEdge(x: doubleOf(op, "x"), y: doubleOf(op, "y"),
+                                             viewportW: doubleOf(op, "viewport_w"),
+                                             viewportH: doubleOf(op, "viewport_h")) {
+        layout.snapToEdge(fid, edge: edge)
+    }
+}
+
 // MARK: - The dispatcher
 
 /// Apply one primitive LAYOUT op to `layout`. The SINGLE per-verb mutation body
@@ -270,6 +347,20 @@ public func layoutApply(_ layout: inout WorkspaceLayout, _ op: [String: Any]) {
         guard let s = stringOf(op, "kind") else { return } // required field missing: skip
         layout.showPanel(layoutParsePanelKind(s))
 
+    // Window > <panel>: hide the panel if it is ON SCREEN (close_panel), else
+    // reveal it (raise a background tab, or append it to the last group of the
+    // main dock). Routed on `panelOnScreen`, NOT on group membership: a
+    // background tab is a member drawn nowhere, and closing it deleted the
+    // panel the artist asked to see.
+    case "toggle_panel":
+        guard let s = stringOf(op, "kind") else { return } // required field missing: skip
+        let kind = layoutParsePanelKind(s)
+        if layout.panelOnScreen(kind) {
+            if let addr = layoutFindPanel(layout, kind) { layout.closePanel(addr) }
+        } else {
+            layout.revealPanel(kind)
+        }
+
     case "reorder_panel":
         layout.reorderPanel(
             GroupAddr(
@@ -287,18 +378,50 @@ public func layoutApply(_ layout: inout WorkspaceLayout, _ op: [String: Any]) {
                 panelIdx: intOf(op, "from_panel_idx")),
             to: GroupAddr(
                 dockId: DockId(intOf(op, "to_dock_id")),
-                groupIdx: intOf(op, "to_group_idx")))
+                groupIdx: intOf(op, "to_group_idx")),
+            // Optional; absent or negative appends (Rust: `as_u64` is None).
+            at: op["to_index"] == nil ? nil : { let i = intOf(op, "to_index"); return i >= 0 ? i : nil }())
 
     case "detach_group":
-        _ = layout.detachGroup(
+        let fid = layout.detachGroup(
             GroupAddr(
                 dockId: DockId(intOf(op, "dock_id")),
                 groupIdx: intOf(op, "group_idx")),
             x: doubleOf(op, "x"),
             y: doubleOf(op, "y"))
+        snapIfDroppedNearAnEdge(&layout, op, fid)
 
     case "redock":
         layout.redock(DockId(intOf(op, "dock_id")))
+
+    // ---- Floating docks (the floating-panels node: one verb per
+    // `WorkspaceLayout` method a shell drives, so no shell forks the law) ----
+    case "detach_panel":
+        let fid = layout.detachPanel(
+            PanelAddr(
+                group: GroupAddr(
+                    dockId: DockId(intOf(op, "dock_id")),
+                    groupIdx: intOf(op, "group_idx")),
+                panelIdx: intOf(op, "panel_idx")),
+            x: doubleOf(op, "x"),
+            y: doubleOf(op, "y"))
+        snapIfDroppedNearAnEdge(&layout, op, fid)
+
+    case "set_floating_position":
+        layout.setFloatingPosition(DockId(intOf(op, "dock_id")),
+                                   x: doubleOf(op, "x"), y: doubleOf(op, "y"))
+
+    case "bring_to_front":
+        layout.bringToFront(DockId(intOf(op, "dock_id")))
+
+    case "snap_to_edge":
+        // Unknown or missing edge SKIPS, as the Rust twin does.
+        guard let edge = layoutParseDockEdge(stringOf(op, "edge")) else { return }
+        layout.snapToEdge(DockId(intOf(op, "dock_id")), edge: edge)
+
+    case "clamp_floating_docks":
+        layout.clampFloatingDocks(viewportW: doubleOf(op, "viewport_w"),
+                                  viewportH: doubleOf(op, "viewport_h"))
 
     // ---- Pane operations (mutate the inner PaneLayout) ----
     // `panesMut` is itself the `if let Some(pl) = pane_layout` guard: it
@@ -337,11 +460,53 @@ public func layoutApply(_ layout: inout WorkspaceLayout, _ op: [String: Any]) {
             pl.toggleCanvasMaximized()
         }
 
-    case "resize_pane":
+    // The dock at an edge, collapsed to its icon strip or expanded
+    // (collapse_dock / expand_dock / toggle_dock_collapse). `set` is
+    // idempotent; `toggle` flips. No anchored dock there: nothing to act on.
+    case "set_dock_collapsed", "toggle_dock_collapsed":
+        guard let edge = layoutParseDockEdge(stringOf(op, "edge")) else { return } // required field missing or unknown: skip
+        let value = boolOf(op, "value")
+        if name == "set_dock_collapsed" && value == nil { return } // required field missing: skip
+        guard let dock = layout.anchoredDock(edge) else { return }
+        if value.map({ $0 != dock.collapsed }) ?? true {
+            layout.toggleDockCollapsed(dock.id)
+        }
+
+    // The YAML's `set_canvas_maximized` (maximize_canvas / restore_canvas):
+    // idempotent, unlike the toggle, so a second Maximize stays maximized.
+    case "set_canvas_maximized":
+        guard let b = boolOf(op, "value") else { return } // required field missing: skip
         layout.panesMut { pl in
-            pl.resizePane(PaneId(intOf(op, "pane_id")),
-                          width: doubleOf(op, "width"),
-                          height: doubleOf(op, "height"))
+            pl.canvasMaximized = b
+        }
+
+    // The Window menu's Toolbar / Panels item: hide the pane if it is
+    // visible, else show it (the rule both native menu routes applied).
+    case "toggle_pane":
+        guard let s = stringOf(op, "kind") else { return } // required field missing: skip
+        let kind = layoutParsePaneKind(s)
+        layout.panesMut { pl in
+            if pl.isPaneVisible(kind) { pl.hidePane(kind) } else { pl.showPane(kind) }
+        }
+
+    case "resize_pane":
+        // Row 312: a pane by `kind` (what a shell holds) or by `pane_id`; an op
+        // naming neither SKIPS, never resizing pane 0 (the toolbar) by a missing
+        // number. An absent `height` keeps the pane's own. Twin of Rust.
+        guard let pl0 = layout.paneLayout else { return }
+        let id: PaneId
+        if let s = stringOf(op, "kind") {
+            guard let p = pl0.paneByKind(layoutParsePaneKind(s)) else { return }
+            id = p.id
+        } else if op["pane_id"] is Int || op["pane_id"] is NSNumber {
+            id = PaneId(intOf(op, "pane_id"))
+        } else {
+            return // required field missing: skip
+        }
+        let hasHeight = op["height"] is Double || op["height"] is NSNumber || op["height"] is Int
+        guard let height = hasHeight ? doubleOf(op, "height") : pl0.pane(id)?.height else { return }
+        layout.panesMut { pl in
+            pl.resizePane(id, width: doubleOf(op, "width"), height: height)
         }
 
     case "hide_pane":
@@ -366,4 +531,24 @@ public func layoutApply(_ layout: inout WorkspaceLayout, _ op: [String: Any]) {
     default:
         break
     }
+}
+
+/// The first group (anchored docks, then floating) holding `kind`, as Rust's
+/// `clipboard::find_panel` searches.
+func layoutFindPanel(_ layout: WorkspaceLayout, _ kind: PanelKind) -> PanelAddr? {
+    for (_, dock) in layout.anchored {
+        for (gi, group) in dock.groups.enumerated() {
+            if let pi = group.panels.firstIndex(of: kind) {
+                return PanelAddr(group: GroupAddr(dockId: dock.id, groupIdx: gi), panelIdx: pi)
+            }
+        }
+    }
+    for fd in layout.floating {
+        for (gi, group) in fd.dock.groups.enumerated() {
+            if let pi = group.panels.firstIndex(of: kind) {
+                return PanelAddr(group: GroupAddr(dockId: fd.dock.id, groupIdx: gi), panelIdx: pi)
+            }
+        }
+    }
+    return nil
 }

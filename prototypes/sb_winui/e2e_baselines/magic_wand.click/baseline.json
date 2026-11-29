@@ -1,0 +1,10 @@
+{
+    "item":  "magic_wand.click",
+    "surface":  "2379x1333",
+    "frame_hash":  "30e8ba97845204825604fd7894f341a6aeeaf68c3e0c6e48053927d0f101f2dd",
+    "plan_panel":  "align_panel_content",
+    "plan_sha":  "e2012567f7d70481",
+    "tab":  "[0,0]=on:\"three_rects.svg\"",
+    "tab_sha":  "b3eb2ebc4fb09b4e",
+    "selection_count":  1
+}

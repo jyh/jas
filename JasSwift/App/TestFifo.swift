@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import AppKit
 import JasLib
 
 // ── Test-only FIFO command channel ──────────────────────────────────────
@@ -14,6 +15,26 @@ import JasLib
 //                                  lifecycle, via Model.requestTool — the
 //                                  same sink the keyboard / flyout toolbar
 //                                  selection uses)
+//     open <path>               -> File > Open's document, no dialog
+//     view <zoom> <offx> <offy> -> set the active canvas's view (level 2)
+//     read <path>               -> write the document's test JSON to path
+//     dialog_open <id>          -> open a dialog as the menu does (ContentView)
+//     dialog_action <name> [json] -> a dialog's OK route, as its button runs it
+//     repaints <path>           -> {"repaints": N}, how many times the canvas's
+//                                  repaint gate fired (shot cannot see that)
+//     shot <path>               -> the main window's content as a PNG, drawn
+//                                  in-process (works with the console locked)
+//     events <json>             -> an input SEQUENCE posted into the app's own
+//                                  event queue (FifoEvents), routed by AppKit
+//                                  as a person's input is
+//     gesture <json>            -> an input script's POINTER steps, in document
+//                                  units, delivered to the active canvas
+//                                  view's own mouse handlers (FifoGesture);
+//                                  reaches the tool with the console locked
+//     activate                  -> the app active and its window key, for keys
+//     hover <path>              -> the Layers row onHover last marked
+//     menu <path>               -> the titles of the last menu that began
+//                                  tracking (FifoMenuWatch)
 //     action <name> [json]      -> <name> with optional JSON params, run
 //                                  through the shared YAML effects pipeline
 //                                  (LayersPanel.dispatchYamlAction — the same
@@ -55,6 +76,13 @@ extension JasAppDelegate {
             return
         }
         testFifoFd = fd
+        // A harness reads the canvas's view back through accessibility.
+        FifoView.reportsToAccessibility = true
+        // `menu <path>` reads what the last menu offered (row 208).
+        MainActor.assumeIsolated {
+            FifoMenuWatch.start()
+            FifoTargets.enabled = true  // SwiftUI targets record their frames
+        }
         testFifoBuffer = Data()
         // Read on the app's MAIN run loop: every command mutates the
         // tool / document, which must happen on the main thread.
@@ -141,8 +169,222 @@ extension JasAppDelegate {
                 workspace?.addCanvas(Model(document: Document.newEmptyDocument()))
                 return
             }
+            // The Window menu's layout verbs (Tile, Toolbar, Panels, every
+            // panel item) apply the menu's own shared op (WindowLayoutVerb);
+            // the generic dispatcher does not apply a layout op. A harness
+            // launch never saves the layout (TestHarness.isolatesSession), so
+            // the op is applied without the menu's save.
+            if let ws = workspace, let op = WindowLayoutVerb.op(name, params: params) {
+                layoutApply(&ws.workspaceLayout, op)
+                return
+            }
+            // Window > Workspace > Reset to Default, the menu's own call.
+            if name == "reset_workspace" {
+                workspace?.resetToDefault()
+                return
+            }
             guard let model = workspace?.activeModel else { return }
-            FifoActionRouting.dispatch(name, model: model, params: params)
+            if let refusal = FifoActionRouting.dispatch(name, model: model, params: params) {
+                NSLog("test-fifo: %@", refusal)
+            }
+        case "open":
+            // open <path>: File > Open's document without its dialog, so a
+            // level-2 harness can open a script's setup file (TESTING.md §6).
+            do {
+                workspace?.addCanvas(try FifoOpen.model(path: rest))
+            } catch {
+                NSLog("test-fifo: open REFUSED %@ (%@)", rest, "\(error)")
+            }
+        case "view":
+            // view <zoom> <offx> <offy>: set the active canvas's view, so a
+            // harness knows where a document point is on screen. `view 1 0 0`
+            // makes a document unit one canvas point. The canvas reports the
+            // view it then has in its accessibility value.
+            guard let v = FifoView.parse(rest) else {
+                NSLog("test-fifo: view REFUSED %@ (want three numbers, zoom > 0)", rest)
+                return
+            }
+            guard let model = workspace?.activeModel else {
+                NSLog("test-fifo: view REFUSED (no active canvas)")
+                return
+            }
+            v.apply(to: model)
+            NSLog("test-fifo: %@", FifoView.report(model))
+        case "read":
+            // read <path>: the active document's canonical test JSON, byte for
+            // byte, for a level-2 comparison (TESTING.md §6).
+            guard let model = workspace?.activeModel else {
+                NSLog("test-fifo: read REFUSED (no active canvas)")
+                return
+            }
+            do {
+                try FifoRead.write(model, to: rest)
+                NSLog("test-fifo: read wrote %@", rest)
+            } catch {
+                NSLog("test-fifo: read REFUSED %@ (%@)", rest, "\(error)")
+            }
+        case "state":
+            // state <path> <key>...: the named state keys as the app holds
+            // them; active_tool is the live tool ContentView published
+            // (FifoLive), never the store's mirror (TESTING.md, row 50);
+            // `panel.<id>.<key>` reads a panel scope (row 219).
+            guard let req = FifoState.parse(rest) else {
+                NSLog("test-fifo: state REFUSED %@ (want a path and distinct keys)", rest)
+                return
+            }
+            guard let model = workspace?.activeModel else {
+                NSLog("test-fifo: state REFUSED (no active canvas)")
+                return
+            }
+            do {
+                try FifoState.write(keys: req.keys, store: model.stateStore,
+                                    liveTool: FifoLive.tool, to: req.path)
+                NSLog("test-fifo: state wrote %@", req.path)
+            } catch {
+                NSLog("test-fifo: %@", "\(error)")
+            }
+        case "dialog":
+            // dialog <path>: the open dialog's id, or null (FifoLive).
+            do {
+                try FifoDialog.write(dialog: FifoLive.dialog, to: rest)
+                NSLog("test-fifo: dialog wrote %@", rest)
+            } catch {
+                NSLog("test-fifo: dialog REFUSED %@ (%@)", rest, "\(error)")
+            }
+        case "layout":
+            // layout <path>: the workspace layout's canonical test JSON, for
+            // the harness's --dock check (where a dragged tab was anchored).
+            guard let layout = workspace?.workspaceLayout else {
+                NSLog("test-fifo: layout REFUSED (no workspace)")
+                return
+            }
+            do {
+                try FifoLayout.write(layout, to: rest)
+                NSLog("test-fifo: layout wrote %@", rest)
+            } catch {
+                NSLog("test-fifo: layout REFUSED %@ (%@)", rest, "\(error)")
+            }
+        case "dialog_open":
+            // dialog_open <id>: ContentView's own dialog opener (the menu's).
+            if !FifoDialogDrive.open(rest) {
+                NSLog("test-fifo: dialog_open REFUSED %@ (ContentView published no opener)", rest)
+            }
+        case "dialog_action":
+            // dialog_action <name> [json]: the dialog's own OK route.
+            let dp = rest.split(separator: " ", maxSplits: 1,
+                                omittingEmptySubsequences: true).map(String.init)
+            guard let name = dp.first else { return }
+            var params: [String: Any] = [:]
+            if dp.count > 1, let data = dp[1].data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                params = obj
+            }
+            if !FifoDialogDrive.act(name, params: params) {
+                NSLog("test-fifo: dialog_action REFUSED %@ (ContentView published no dialog route)", name)
+            }
+        case "repaints":
+            // repaints <path>: the canvas repaint gate's count (FifoRepaints).
+            do {
+                try FifoRepaints.write(count: FifoLive.canvasRepaints, to: rest)
+                NSLog("test-fifo: repaints wrote %@ %ld", rest, FifoLive.canvasRepaints)
+            } catch {
+                NSLog("test-fifo: repaints REFUSED %@ (%@)", rest, "\(error)")
+            }
+        case "shot":
+            // shot <path>: the main window's content drawn in-process to a
+            // PNG (FifoShot), so a harness reads the window while the console
+            // is locked, where screencapture cannot.
+            guard let window = NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible }),
+                  let view = window.contentView else {
+                NSLog("test-fifo: shot REFUSED (no visible window)")
+                return
+            }
+            // The FIFO's read source runs on the main queue.
+            MainActor.assumeIsolated {
+                do {
+                    let size = try FifoShot.write(view: view, to: rest)
+                    NSLog("test-fifo: shot wrote %@ %.0fx%.0f", rest, size.width, size.height)
+                } catch {
+                    NSLog("test-fifo: %@", "\(error)")
+                }
+            }
+        case "events":
+            // events <json>: a whole input sequence, posted at once into the
+            // app's own queue (FifoEvents; row 208). Every identifier is
+            // resolved before anything is posted, so a refusal posts nothing.
+            guard let window = NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible }) else {
+                NSLog("test-fifo: events REFUSED (no visible window)")
+                return
+            }
+            MainActor.assumeIsolated {
+                do {
+                    let specs = try FifoEvents.parse(rest)
+                    let evs = try FifoEvents.build(specs, window: window)
+                    let warps = try FifoEvents.warps(specs, window: window)
+                    FifoEvents.post(evs, warps: warps)
+                    NSLog("test-fifo: events posted %ld (warps %ld, %@): %@", evs.count, warps.count,
+                          FifoEvents.keyState(active: NSApp.isActive, targetIsKey: window.isKeyWindow),
+                          FifoEvents.receipt(evs))
+                } catch {
+                    NSLog("test-fifo: %@", "\(error)")
+                }
+            }
+        case "seed":
+            // seed <json>: an input script's `app_state`, seeded into the
+            // active canvas's model by the parse and apply the level-1 forms
+            // runner uses (ScriptPanelSeeds; row 275 (b)). The harness waits
+            // for this receipt line and refuses the script on anything else.
+            guard let model = workspace?.activeModel else {
+                NSLog("test-fifo: seed REFUSED (no active canvas)")
+                return
+            }
+            do {
+                NSLog("test-fifo: seed delivered %@", try FifoSeed.run(rest, model: model))
+            } catch {
+                NSLog("test-fifo: seed REFUSED %@", "\(error)")
+            }
+        case "gesture":
+            // gesture <json>: an input script's pointer steps, delivered to the
+            // active canvas view's own handlers (FifoGesture; row 249), because
+            // a posted click cannot reach the canvas of an inactive app.
+            guard let model = workspace?.activeModel,
+                  let window = NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible }) else {
+                NSLog("test-fifo: gesture REFUSED (no active canvas or no visible window)")
+                return
+            }
+            MainActor.assumeIsolated {
+                do {
+                    NSLog("test-fifo: gesture delivered %@",
+                          try FifoGesture.run(rest, model: model, window: window))
+                } catch {
+                    NSLog("test-fifo: %@", "\(error)")
+                }
+            }
+        case "activate":
+            // activate: make the app active and its main window key, so a
+            // posted key has a key window to go to (row 208).
+            NSApp.activate(ignoringOtherApps: true)
+            (NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible }))?.makeKeyAndOrderFront(nil)
+            NSLog("test-fifo: activate %@", FifoEvents.keyState(
+                active: NSApp.isActive, targetIsKey: NSApp.keyWindow != nil))
+        case "hover":
+            // hover <path>: the Layers row onHover last marked (FifoHover).
+            do {
+                try FifoHover.write(row: FifoLive.layersHoveredRow, to: rest)
+                NSLog("test-fifo: hover wrote %@", rest)
+            } catch {
+                NSLog("test-fifo: hover REFUSED %@ (%@)", rest, "\(error)")
+            }
+        case "menu":
+            // menu <path>: the last menu that began tracking (FifoMenuWatch).
+            MainActor.assumeIsolated {
+                do {
+                    try FifoMenuWatch.write(to: rest)
+                    NSLog("test-fifo: menu wrote %@", rest)
+                } catch {
+                    NSLog("test-fifo: menu REFUSED %@ (%@)", rest, "\(error)")
+                }
+            }
         default:
             NSLog("test-fifo: unknown command %@", cmd)
         }

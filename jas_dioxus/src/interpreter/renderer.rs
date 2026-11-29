@@ -6,7 +6,6 @@
 
 use dioxus::prelude::*;
 use serde_json;
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::expr;
@@ -31,6 +30,10 @@ struct RenderCtx {
     dialog_ctx: super::dialog_view::DialogCtx,
     timer_ctx: super::timer::TimerCtx,
     panel_kind: Option<PanelKind>,
+    /// The panel-menu overlay's signal, so a click whose action asked the
+    /// host for a menu (`open_menu`, `AppState::pending_menu`) can open it.
+    /// `None` where no overlay is provided (a dialog's own tree).
+    panel_menu: Option<crate::panels::panel_menu_state::PanelMenuState>,
 }
 
 /// Render a YAML element spec into a Dioxus Element.
@@ -50,6 +53,7 @@ pub fn render_element(
         dialog_ctx: use_context::<super::dialog_view::DialogCtx>(),
         timer_ctx: use_context::<super::timer::TimerCtx>(),
         panel_kind: None,
+        panel_menu: try_use_context::<crate::panels::panel_menu_state::PanelMenuState>(),
     };
     render_el(el, ctx, &rctx)
 }
@@ -62,14 +66,107 @@ pub fn MemoYamlElement(el: serde_json::Value, ctx: serde_json::Value) -> Element
     render_element(&el, &ctx)
 }
 
+/// Whether the web renders this node by expanding its `foreach` + `do`.
+///
+/// NOT a `tree_view`: the web's Layers tree is `render_tree_view`, which
+/// builds its rows from the live document and carries the tree's own law
+/// (the canvas-selection reveal, the keyboard rows, row drag-and-drop, the row
+/// context menu, double-click isolation). `lp_tree` gained `foreach` + `do` on
+/// 10-27 (567b4031) for the PLAN a native shell expands, and this branch then
+/// took it first, so none of that ran on the live web panel (STATUS-jas row
+/// 117, measured: no row reveal, focus never in the tree).
+pub(crate) fn expands_as_foreach(el: &serde_json::Value) -> bool {
+    el.get("foreach").is_some()
+        && el.get("do").is_some()
+        && el.get("type").and_then(|t| t.as_str()) != Some("tree_view")
+}
+
+/// Row 302 slice 2 (ruling 1054 condition 1): the DOM id an element carries,
+/// and the template it names when it carries none. A templated id resolves
+/// only from the row's own loop variable
+/// ([`row_id`](crate::interpreter::foreach::row_id), the engine plan's own
+/// resolver); any other is withheld (`""`), with its template returned so the
+/// caller can name it as data. A static id is carried as is.
+fn dom_id(el: &serde_json::Value, ctx: &serde_json::Value) -> (String, Option<String>) {
+    let raw = el.get("id").and_then(|v| v.as_str()).unwrap_or("");
+    if !raw.contains("{{") {
+        return (raw.to_string(), None);
+    }
+    match crate::interpreter::foreach::row_id(raw, ctx) {
+        Some(s) => (s, None),
+        None => (String::new(), Some(raw.to_string())),
+    }
+}
+
+/// Row 316 (309d) step 2: the accessibility attributes a container carries,
+/// `(role, aria-label)`. A container whose summary gives a label
+/// ([`ax_label`](crate::interpreter::foreach::ax_label): a literal, or a
+/// template resolved by the row rule) is a NAMED GROUP, the twin of the
+/// Windows hit surface's Group peer and its Name (row 309b). The role travels
+/// with the label because ARIA prohibits a name on a generic `div`, and Chrome
+/// drops one. A container with no label carries neither, so its DOM is
+/// unchanged. A SCROLLING container ([`container_scrolls`]) is not named in
+/// any port: on the Mac a label on one hides its whole subtree from the
+/// accessibility tree (measured on a slot 11-28), and Windows names neither.
+fn container_ax(el: &serde_json::Value, ctx: &serde_json::Value) -> (Option<&'static str>, Option<String>) {
+    if container_scrolls(el) {
+        return (None, None);
+    }
+    match crate::interpreter::foreach::ax_label(el, ctx) {
+        Some(label) => (Some("group"), Some(label)),
+        None => (None, None),
+    }
+}
+
+/// Row 316 (309d): whether a container's content scrolls, by its declared
+/// `style` (`overflow`, `overflow_x` or `overflow_y` of `auto` or `scroll`).
+/// Twin of Swift `YamlElementView.containerScrolls`.
+fn container_scrolls(el: &serde_json::Value) -> bool {
+    let style = el.get("style");
+    ["overflow", "overflow_x", "overflow_y"].iter().any(|k| {
+        matches!(style.and_then(|s| s.get(*k)).and_then(|v| v.as_str()), Some("auto" | "scroll"))
+    })
+}
+
+/// Every element renders through here. A TEMPLATED id is settled once, before
+/// any renderer reads it (row 302 slice 2): the renderer receives the element
+/// with the id the engine's plan would carry, and a withheld id is named on a
+/// layout-neutral wrapper (`display:contents`, `data-id-template`), so a
+/// driver can still find the element by its template without the DOM
+/// carrying one raw string as the id of every row. ⚠️ Condition 3 (withhold a
+/// collision a resolved id takes part in) is NOT applied here: no shipped
+/// panel or dialog template resolves, and
+/// `no_panel_or_dialog_id_template_resolves_yet` (workspace.rs) reds the day
+/// one does.
 fn render_el(
     el: &serde_json::Value,
     ctx: &serde_json::Value,
     rctx: &RenderCtx,
 ) -> Element {
+    if el.get("id").and_then(|v| v.as_str()).is_some_and(|s| s.contains("{{")) {
+        let (id, template) = dom_id(el, ctx);
+        let mut settled = el.clone();
+        settled["id"] = serde_json::Value::String(id);
+        let inner = render_el_settled(&settled, ctx, rctx);
+        return match template {
+            None => inner,
+            Some(t) => rsx! { div { style: "display:contents", "data-id-template": "{t}", {inner} } },
+        };
+    }
+    render_el_settled(el, ctx, rctx)
+}
+
+/// [`render_el`] after the element's id is settled.
+fn render_el_settled(
+    el: &serde_json::Value,
+    ctx: &serde_json::Value,
+    rctx: &RenderCtx,
+) -> Element {
     // Handle repeat directive: expand template for each item in source
-    if let (Some(repeat), Some(template)) = (el.get("foreach"), el.get("do")) {
-        return render_repeat(repeat, template, el, ctx, rctx);
+    if expands_as_foreach(el) {
+        if let (Some(repeat), Some(template)) = (el.get("foreach"), el.get("do")) {
+            return render_repeat(repeat, template, el, ctx, rctx);
+        }
     }
 
     // _template tag available for native widget overrides when needed.
@@ -134,6 +231,25 @@ fn render_children(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rende
 
 /// Expand a repeat directive: evaluate the source, then render the template
 /// once per item with the loop variable injected via Scope.
+/// One row's scope in the web's own foreach expansion: `base` with `var`
+/// bound to `item` (plus `_index: i`) and the row's own variable recorded
+/// ([`ROW_AS`](crate::interpreter::foreach::ROW_AS)), as the engine's
+/// `row_scopes` records it, so an id template resolves in the same scope in
+/// both (row 302 slice 2).
+fn repeat_row_ctx(
+    base: &serde_json::Map<String, serde_json::Value>,
+    var: &str,
+    item: &serde_json::Value,
+    i: usize,
+) -> serde_json::Value {
+    let mut item_obj = item.as_object().cloned().unwrap_or_default();
+    item_obj.insert("_index".into(), serde_json::json!(i));
+    let mut child = base.clone();
+    child.insert(var.into(), serde_json::Value::Object(item_obj));
+    child.insert(crate::interpreter::foreach::ROW_AS.into(), serde_json::json!(var));
+    serde_json::Value::Object(child)
+}
+
 fn render_repeat(
     repeat: &serde_json::Value,
     template: &serde_json::Value,
@@ -172,13 +288,7 @@ fn render_repeat(
     let mut children = Vec::new();
     if let Some(arr) = items.as_array() {
         for (i, item) in arr.iter().enumerate() {
-            let mut item_obj = item.as_object().cloned().unwrap_or_default();
-            item_obj.insert("_index".into(), serde_json::json!(i));
-
-            let mut child_map = base_map.clone();
-            child_map.insert(var_name.into(), serde_json::Value::Object(item_obj));
-            let child_ctx = serde_json::Value::Object(child_map);
-
+            let child_ctx = repeat_row_ctx(&base_map, var_name, item, i);
             children.push(render_el(template, &child_ctx, rctx));
         }
     }
@@ -225,109 +335,29 @@ fn eval_to_json(source: &str, ctx: &serde_json::Value) -> serde_json::Value {
 
 // ── Generic behavior dispatch ──────────────────────────────────
 
-/// Apply dialog state when a confirm action is dispatched.
-/// This handles swatch_options_confirm by updating or creating a swatch.
+/// Apply dialog state when a confirm action is dispatched (the native
+/// confirms the YAML does not yet express: the paragraph dialogs' OKs).
 fn apply_dialog_confirm(
     action: &str,
     dialog: &serde_json::Map<String, serde_json::Value>,
     st: &mut crate::workspace::app_state::AppState,
 ) {
     match action {
-        "swatch_options_confirm" => {
-            let mode = dialog.get("_param_mode").and_then(|v| v.as_str()).unwrap_or("edit");
-            let library = dialog.get("_param_library").and_then(|v| v.as_str()).unwrap_or("");
-            let index = dialog.get("_param_index").and_then(|v| v.as_f64()).map(|n| n as usize);
-            let name = dialog.get("swatch_name").and_then(|v| v.as_str()).unwrap_or("");
-            let color_mode = dialog.get("color_mode").and_then(|v| v.as_str()).unwrap_or("rgb");
-            // Build hex color from the dialog's computed hex value
-            let hex = dialog.get("hex").and_then(|v| v.as_str()).unwrap_or("ffffff");
-            let color = format!("#{hex}");
-
-            let swatch = serde_json::json!({
-                "name": name,
-                "color": color,
-                "color_mode": color_mode,
-                "color_type": "process",
-                "global": false,
-            });
-
-            if mode == "edit" {
-                if let (Some(idx), Some(lib)) = (index, st.swatch_libraries.get_mut(library)) {
-                    if let Some(swatches) = lib.get_mut("swatches").and_then(|s| s.as_array_mut()) {
-                        if idx < swatches.len() {
-                            swatches[idx] = swatch;
-                        }
-                    }
-                }
-            } else if mode == "create" {
-                // Find a target library; use the first one if none specified
-                let lib_key = if !library.is_empty() {
-                    library.to_string()
-                } else {
-                    st.swatch_libraries.as_object()
-                        .and_then(|m| m.keys().next().cloned())
-                        .unwrap_or_default()
-                };
-                if let Some(lib) = st.swatch_libraries.get_mut(&lib_key) {
-                    if let Some(swatches) = lib.get_mut("swatches").and_then(|s| s.as_array_mut()) {
-                        swatches.push(swatch);
-                    }
-                }
-            }
-        }
-        "save_swatch_library_confirm" => {
-            // Save dialog 'name' field. Serialize the active swatch
-            // library (selected_library) to JSON and trigger a
-            // browser file download. The Flask-target test plan
-            // expects a server-side write to workspace/swatches/;
-            // in the Dioxus browser app this is a download.
-            let name = dialog.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            if name.is_empty() {
-                return;
-            }
-            let lib_id = st.swatches_panel.selected_library.clone();
-            if let Some(lib) = st.swatch_libraries.get(&lib_id).cloned() {
-                let mut out = lib;
-                // Overwrite the saved library's name to match the
-                // dialog input rather than the source file's name.
-                if let Some(obj) = out.as_object_mut() {
-                    obj.insert("name".into(), serde_json::Value::String(name.to_string()));
-                }
-                let json = serde_json::to_string_pretty(&out).unwrap_or_default();
-                let filename = format!("{name}.json");
-                // showSaveFilePicker requires user activation, but the
-                // Save button's dispatch goes through Dioxus's spawn,
-                // which detaches from the click and loses the
-                // activation. Fall back to a normal browser download —
-                // matches how SVG Save and PDF Export persist files in
-                // the same app.
-                crate::workspace::clipboard::download_file(&filename, &json);
-            }
-        }
+        // swatch_options_confirm: the YAML's `swatch.store` (run by
+        // `run_in_swatches_store`) does the write, on every route. Until
+        // 2026-10-25 this arm did it natively and the YAML only logged.
+        // save_swatch_library_confirm: the YAML's `swatch.save_library`
+        // (run by `run_in_swatches_store`) saves, and the dispatch drains the
+        // queued write as a download. Until 2026-11-17 this arm saved
+        // natively (a download of `<name>.json` only).
         // Phase 8: Justification dialog OK. Commit the 11 dialog
         // fields as jas:* attributes onto every paragraph wrapper
-        // tspan in the selection. Mixed-selection semantics: each
-        // field writes to all selected wrappers (untouched fields
-        // commit their displayed value too — the panel's mixed
-        // aggregator already shows blank for disagree, so the
-        // implementation can write the dialog's current value
-        // unconditionally).
+        // tspan in the selection, through `paragraph_host`, the law
+        // the engine runs too. A blank field (the paragraphs differ)
+        // leaves each wrapper's own value.
         "paragraph_justification_confirm" => {
-            let f = |k: &str| dialog.get(k).and_then(|v| v.as_f64());
-            let s = |k: &str| dialog.get(k).and_then(|v| v.as_str()).map(String::from);
-            st.apply_justification_dialog_to_selection(JustificationDialogValues {
-                word_spacing_min: f("word_spacing_min"),
-                word_spacing_desired: f("word_spacing_desired"),
-                word_spacing_max: f("word_spacing_max"),
-                letter_spacing_min: f("letter_spacing_min"),
-                letter_spacing_desired: f("letter_spacing_desired"),
-                letter_spacing_max: f("letter_spacing_max"),
-                glyph_scaling_min: f("glyph_scaling_min"),
-                glyph_scaling_desired: f("glyph_scaling_desired"),
-                glyph_scaling_max: f("glyph_scaling_max"),
-                auto_leading: f("auto_leading"),
-                single_word_justify: s("single_word_justify"),
-            });
+            st.apply_justification_dialog_to_selection(
+                JustificationDialogValues::from_dialog(|k| dialog.get(k).cloned()));
         }
         // Phase 9: Hyphenation dialog OK. Commits the master
         // checkbox + 7 jas:hyphenate-* attributes onto every
@@ -336,18 +366,8 @@ fn apply_dialog_confirm(
         // sync after the OK fires (panel.hyphenate read live from
         // the wrapper next time the panel renders).
         "paragraph_hyphenation_confirm" => {
-            let f = |k: &str| dialog.get(k).and_then(|v| v.as_f64());
-            let b = |k: &str| dialog.get(k).and_then(|v| v.as_bool());
-            st.apply_hyphenation_dialog_to_selection(HyphenationDialogValues {
-                hyphenate: b("hyphenate"),
-                min_word: f("hyphenate_min_word"),
-                min_before: f("hyphenate_min_before"),
-                min_after: f("hyphenate_min_after"),
-                limit: f("hyphenate_limit"),
-                zone: f("hyphenate_zone"),
-                bias: f("hyphenate_bias"),
-                capitalized: b("hyphenate_capitalized"),
-            });
+            st.apply_hyphenation_dialog_to_selection(
+                HyphenationDialogValues::from_dialog(|k| dialog.get(k).cloned()));
         }
         // brush_options_confirm is handled by the
         // brush.options_confirm effect handler in effects.rs (the
@@ -472,79 +492,11 @@ fn apply_brush_options_confirm(
     }
 }
 
-/// 11 Justification-dialog field values, packed for one commit pass.
-/// `None` means the dialog field was blank (mixed selection) and
-/// should not write — the existing wrapper attr stays. Phase 8.
-pub(crate) struct JustificationDialogValues {
-    pub word_spacing_min: Option<f64>,
-    pub word_spacing_desired: Option<f64>,
-    pub word_spacing_max: Option<f64>,
-    pub letter_spacing_min: Option<f64>,
-    pub letter_spacing_desired: Option<f64>,
-    pub letter_spacing_max: Option<f64>,
-    pub glyph_scaling_min: Option<f64>,
-    pub glyph_scaling_desired: Option<f64>,
-    pub glyph_scaling_max: Option<f64>,
-    pub auto_leading: Option<f64>,
-    pub single_word_justify: Option<String>,
-}
-
-/// 8 Hyphenation-dialog field values (master + 7 sub-controls).
-/// `None` means the dialog field was blank (mixed selection) and
-/// should not write. Phase 9.
-pub(crate) struct HyphenationDialogValues {
-    pub hyphenate: Option<bool>,
-    pub min_word: Option<f64>,
-    pub min_before: Option<f64>,
-    pub min_after: Option<f64>,
-    pub limit: Option<f64>,
-    pub zone: Option<f64>,
-    pub bias: Option<f64>,
-    pub capitalized: Option<bool>,
-}
-
-/// Dispatch a named action. Tries hardcoded handlers first, then falls
-/// through to the YAML actions catalog for open_dialog, dispatch, etc.
-/// Returns a list of deferred effects (open_dialog, close_dialog) that
-/// must be applied outside the AppState borrow.
-/// Advance a visibility state one step in the Layers eye-button cycle:
-/// Preview -> Outline -> Invisible -> Preview. Pure; shared by the tree_view
-/// eye onclick. Mirrors the Swift `cycleVisibility`, OCaml, and Python
-/// `_cycle_visibility` cycle order.
-pub(crate) fn cycle_visibility(
-    v: crate::geometry::element::Visibility,
-) -> crate::geometry::element::Visibility {
-    use crate::geometry::element::Visibility;
-    match v {
-        Visibility::Preview => Visibility::Outline,
-        Visibility::Outline => Visibility::Invisible,
-        Visibility::Invisible => Visibility::Preview,
-    }
-}
-
-/// Element-level behavior of the Layers tree eye button (regular click):
-/// cycle the visibility of the element at `path` and, when it becomes
-/// Invisible, drop it (and its descendants) from the selection. Pure —
-/// returns a new Document. Mirrors the Python/OCaml/Swift eye handlers.
-pub(crate) fn cycle_element_visibility_at(
-    doc: &crate::document::document::Document,
-    path: &crate::document::document::ElementPath,
-) -> crate::document::document::Document {
-    use crate::geometry::element::Visibility;
-    let Some(elem) = doc.get_element(path) else {
-        return doc.clone();
-    };
-    let new_vis = cycle_visibility(elem.visibility());
-    let mut new_elem = elem.clone();
-    new_elem.common_mut().visibility = new_vis;
-    let mut new_doc = doc.replace_element(path, new_elem);
-    if new_vis == Visibility::Invisible {
-        new_doc
-            .selection
-            .retain(|es| !(es.path == *path || es.path.starts_with(path.as_slice())));
-    }
-    new_doc
-}
+// The two dialogs' values and their OK law live in the ungated
+// `paragraph_host`, which the engine calls too.
+pub(crate) use crate::interpreter::paragraph_host::{
+    HyphenationDialogValues, JustificationDialogValues,
+};
 
 /// Fill `ctx.panel` with the keys of a panel's `scope` that it LACKS. A key the
 /// app scope already defines is never overridden, so passing a scope can only
@@ -607,6 +559,29 @@ pub(crate) fn apply_deferred_dialog_effects(
 }
 
 /// `dispatch_action` with no panel scope: the app scope alone.
+/// Commit a Layers-row rename (LYR-073, LYR-091): what the input holds (its
+/// draft from `oninput`, or `initial` when nothing was typed) becomes the
+/// element's `common.name` (empty clears it) as ONE undo step, and rename mode
+/// ends. Only while `path` is still the row being renamed, so a blur after an
+/// Enter commits nothing twice. ONE path for every target: the non-wasm build
+/// used to read no value and exit without committing.
+pub(crate) fn commit_layer_rename(st: &mut crate::workspace::app_state::AppState, path: &[usize], initial: &str) {
+    if st.layers_renaming.as_deref() != Some(path) {
+        return;
+    }
+    let val = st.layers_rename_draft.take().unwrap_or_else(|| initial.to_string());
+    if let Some(tab) = st.tab_mut() {
+        tab.model.begin_txn();
+        let mut doc = tab.model.document().clone();
+        if let Some(elem) = doc.get_element_mut(&path.to_vec()) {
+            elem.common_mut().name = if val.is_empty() { None } else { Some(val) };
+        }
+        tab.model.set_document(doc);
+        tab.model.commit_txn();
+    }
+    st.layers_renaming = None;
+}
+
 pub(crate) fn dispatch_action(action: &str, params: &serde_json::Map<String, serde_json::Value>, st: &mut crate::workspace::app_state::AppState) -> Vec<serde_json::Value> {
     dispatch_action_in(action, params, None, st)
 }
@@ -616,48 +591,60 @@ pub(crate) fn dispatch_action(action: &str, params: &serde_json::Map<String, ser
 /// Until 2026-09-26 every action evaluated in the app scope alone, so a
 /// panel's own keys (`panel.selected_library` for Brushes) read as null.
 pub(crate) fn dispatch_action_in(action: &str, params: &serde_json::Map<String, serde_json::Value>, panel_scope: Option<&serde_json::Value>, st: &mut crate::workspace::app_state::AppState) -> Vec<serde_json::Value> {
+    let deferred = dispatch_action_in_body(action, params, panel_scope, st);
+    // The host half of Save Brush Library on the web: every queued library
+    // write leaves as a browser download, once, after the action that queued
+    // it (the brush-library design, B.3). Off wasm the queue stays on
+    // `AppState` for the caller to read.
+    #[cfg(target_arch = "wasm32")]
+    drain_pending_writes(st, crate::workspace::clipboard::download_file);
+    deferred
+}
+
+/// Hand every queued host write (`AppState::pending_writes`, filled by
+/// `brush.save_library`, `swatch.save_library`) to `sink` as `(file name,
+/// pretty JSON)`, oldest first, and empty the queue. A brush library goes out
+/// as `<slug>.json`, its manifest; installing it is placing that file at
+/// `workspace/brushes/<slug>/library.json`. A swatch library goes out as
+/// `<id>.json`, the shape of `workspace/swatches/<id>.json`, and a gradient
+/// library likewise (`workspace/gradients/<id>.json`). A write of any other kind is
+/// dropped, as no host here knows where it goes.
+pub(crate) fn drain_pending_writes(
+    st: &mut crate::workspace::app_state::AppState,
+    mut sink: impl FnMut(&str, &str),
+) {
+    for w in std::mem::take(&mut st.pending_writes) {
+        let slug = w.get("slug").and_then(|v| v.as_str()).unwrap_or("");
+        let kind = w.get("kind").and_then(|v| v.as_str());
+        if matches!(kind, Some("brush_library" | "swatch_library" | "gradient_library")) && !slug.is_empty() {
+            let body = serde_json::to_string_pretty(&w["manifest"]).unwrap_or_default();
+            sink(&format!("{slug}.json"), &body);
+        }
+    }
+}
+
+fn dispatch_action_in_body(action: &str, params: &serde_json::Map<String, serde_json::Value>, panel_scope: Option<&serde_json::Value>, st: &mut crate::workspace::app_state::AppState) -> Vec<serde_json::Value> {
     // Recorder seam hook (Arc 1 S2, dormant unless armed): records
     // depth-0 dispatches on the action seam / segments an open gesture
     // case. RAII so every early return below unwinds the depth.
     let _recorder_guard = crate::recorder::hooks::ActionGuard::enter(action, params, st);
 
     // Native intercept: the Window-menu panel toggle (actions.yaml
-    // `toggle_panel`). Dock-group mutation is not declaratively expressible, so
-    // this ONE generic path — keyed by the panel-id STRING — implements the
-    // action's English contract for every panel: SHOW a panel that is off
-    // screen (make dock_main visible + expanded, append to its LAST group,
-    // activate) or HIDE a panel that is on screen (close_panel + drop an empty
-    // group). It supersedes the 15 legacy per-panel `toggle_panel_<name>` menu
-    // arms; the menu bar now routes every panel row through here. The active
-    // ports (Rust + Swift) share this behavior exactly (equivalence law); the
-    // YAML `log` effect is a native breadcrumb only, so we return [] and skip
-    // it. An unknown/garbage panel id resolves to Layers via parse_panel_kind
-    // and never panics.
+    // `toggle_panel`), which runs the action's one effect, the shared
+    // `toggle_panel` layout op. An unknown/garbage panel id resolves to
+    // Layers via parse_panel_kind and never panics. A reopened Color panel
+    // keeps its mode (COLOR.md §Color modes), as Swift's does.
     if action == "toggle_panel" {
         if let Some(panel_id) = params.get("panel").and_then(|v| v.as_str()) {
             let kind = crate::workspace::layout_apply::parse_panel_kind(panel_id);
-            // Routed on `panel_on_screen`, NOT on group membership: a
-            // background tab is a member that is drawn nowhere, and routing
-            // it to the close branch deleted the panel the artist was asking
-            // to see (they saw nothing happen, then had to click twice).
-            if st.workspace_layout.panel_on_screen(kind) {
-                if let Some(addr) =
-                    crate::workspace::clipboard::find_panel(&st.workspace_layout, kind)
-                {
-                    crate::workspace::layout_apply::layout_apply(
-                        &mut st.workspace_layout,
-                        &crate::workspace::layout_apply::op_close_panel(addr),
-                    );
-                }
-            } else {
-                st.workspace_layout.reveal_panel(kind);
-                // COLOR.md §Panel initialization rule: color_panel_mode is
-                // panel-local and resets to its default (HSB) on each reopen —
-                // not persisted across close. Preserved from the legacy
-                // `toggle_panel_color` arm, now the sole per-panel show hook.
-                if kind == crate::workspace::workspace::PanelKind::Color {
-                    st.color_panel_mode = crate::workspace::color_panel_view::ColorMode::Hsb;
-                }
+            crate::workspace::layout_apply::layout_apply(
+                &mut st.workspace_layout,
+                &crate::workspace::layout_apply::op_toggle_panel(kind),
+            );
+            // Row 111 (actions.yaml toggle_panel): a panel the act left on
+            // screen is brought into the dock's visible area after the render.
+            if let Some(tab) = toggle_panel_view_target(&st.workspace_layout, kind) {
+                schedule_scroll_into_view(tab);
             }
         }
         return Vec::new();
@@ -740,33 +727,6 @@ pub(crate) fn dispatch_action_in(action: &str, params: &serde_json::Map<String, 
             .get("concept_id")
             .and_then(|v| v.as_str())
             .map(String::from);
-    }
-
-    // Native intercept: the Symbols and Concepts panels' native verbs
-    // (SYMBOLS.md §7-8, CONCEPTS.md §6-10). Their YAML actions are `log`
-    // stubs, so they run here, through the ONE implementation the engine's
-    // host also calls (W2b-17), and return without further YAML effects.
-    // `concepts_panel_select` is NOT one of them: it must ALSO run its generic
-    // `set_panel_state` effect, and is tracked natively by the intercept above.
-    if crate::interpreter::symbols_host::ACTIONS.contains(&action) {
-        use crate::interpreter::symbols_host::{run, Outcome};
-        let (sym, con) = (st.symbols_selected.clone(), st.concepts_selected.clone());
-        let Some(tab) = st.tab_mut() else { return Vec::new(); };
-        match run(&mut tab.model, action, &serde_json::Value::Object(params.clone()),
-                  sym.as_deref(), con.as_deref()) {
-            Some(Outcome::SelectSymbol(id)) => st.symbols_selected = id,
-            Some(Outcome::Dialog { id, params }) => {
-                return vec![serde_json::json!({"open_dialog": {"id": id, "params": params}})];
-            }
-            Some(Outcome::CloseDialog { cleared_selection }) => {
-                if cleared_selection {
-                    st.symbols_selected = None;
-                }
-                return vec![serde_json::json!({ "close_dialog": null })];
-            }
-            Some(Outcome::Done) | None => {}
-        }
-        return Vec::new();
     }
 
     // Phase 4: open_layer_options is now pure YAML. It resolves the
@@ -892,16 +852,23 @@ fn apply_set_effects(
         }
     }
 
-    // Apply all successful writes as a batch
-    let mut any_gradient_key = false;
+    // Apply all successful writes as a batch. A gradient key edits the
+    // gradient the panel shows, which is the selection's (the dock lays
+    // `gradient_host::live_values` over the panel), so the panel struct is
+    // read from the selection first; otherwise the apply below writes the
+    // struct's last values over every field the key did not name.
+    if pending.iter().any(|(key, _)| key.starts_with("gradient_")) {
+        st.sync_gradient_panel_from_selection();
+    }
+    let gradient_keys: Vec<String> = pending.iter()
+        .filter(|(key, _)| key.starts_with("gradient_")).map(|(key, _)| key.clone()).collect();
     for (key, val) in pending {
-        if key.starts_with("gradient_") { any_gradient_key = true; }
         set_app_state_field(key.as_str(), &val, st);
     }
-    // Phase 5 follow-up: after any gradient_* write, apply the
-    // updated panel state to the selected element(s).
-    if any_gradient_key {
-        st.apply_gradient_panel_to_selection();
+    // Each gradient_* key written reaches the selection by its own law
+    // (`AppState::apply_gradient_panel_keys`).
+    if !gradient_keys.is_empty() {
+        st.apply_gradient_panel_keys(&gradient_keys.iter().map(String::as_str).collect::<Vec<_>>());
     }
 }
 
@@ -1130,13 +1097,47 @@ fn set_app_state_field(
         "stroke_profile" => { if let Some(s) = val.as_str() { st.stroke_panel.profile = s.into(); } }
         "stroke_profile_flipped" => { if let Some(b) = val.as_bool() { st.stroke_panel.profile_flipped = b; } }
         // Gradient panel fields (Phase 5 follow-up). Each write
-        // also triggers apply_gradient_panel_to_selection below.
+        // also triggers apply_gradient_panel_keys below.
         "gradient_type" => { if let Some(s) = val.as_str() { st.gradient_panel.gtype = s.into(); } }
         "gradient_angle" => { if let Some(n) = val.as_f64() { st.gradient_panel.angle = n; } }
         "gradient_aspect_ratio" => { if let Some(n) = val.as_f64() { st.gradient_panel.aspect_ratio = n; } }
         "gradient_method" => { if let Some(s) = val.as_str() { st.gradient_panel.method = s.into(); } }
         "gradient_dither" => { if let Some(b) = val.as_bool() { st.gradient_panel.dither = b; } }
         "gradient_stroke_sub_mode" => { if let Some(s) = val.as_str() { st.gradient_panel.stroke_sub_mode = s.into(); } }
+        // The slider's finished gesture (WIDGET_EVENTS.md §The stops kind):
+        // the whole list, which the selection then takes.
+        "gradient_stops" => {
+            if let Some(stops) = crate::interpreter::gradient_host::stops_from_json(val)
+                .filter(|s| s.len() >= 2) {
+                st.gradient_panel.stops = stops;
+            }
+        }
+        // A stop combo: the panel's stops take the stop-edit law at the
+        // selected index, which follows the stop (gradient_host::edit_stop).
+        "gradient_stop_opacity" | "gradient_stop_location" | "gradient_stop_delete"
+        | "gradient_stop_color" => {
+            let field = crate::interpreter::gradient_host::stop_field(key).unwrap_or_default();
+            let gp = &mut st.gradient_panel;
+            if let Some((stops, moved)) = crate::interpreter::gradient_host::stop_key_edit(
+                &gp.stops, gp.selected_stop_index, field, val) {
+                gp.stops = stops;
+                gp.selected_stop_index = moved as i64;
+            }
+        }
+        // The eyedropper button arms a one-shot pick (row 198, step 4);
+        // `AppState::try_pick_gradient_stop` answers the next canvas press.
+        "gradient_stop_picking" => {
+            st.gradient_panel.picking = val.as_bool().unwrap_or(false);
+        }
+        // The Location combo on a midpoint: the selected pair takes the
+        // absolute location by the slider law (gradient_host::drag_midpoint).
+        "gradient_midpoint_location" => {
+            let gp = &mut st.gradient_panel;
+            if let Some(stops) = crate::interpreter::gradient_host::drag_midpoint(
+                &gp.stops, gp.selected_midpoint_index, val) {
+                gp.stops = stops;
+            }
+        }
         // Align panel fields — mirrors of AlignPanelState per
         // ALIGN.md Panel state.
         "align_to" => {
@@ -1270,15 +1271,18 @@ pub(crate) fn apply_set_panel_state_with_ctx(
     if key == "layers_panel_selection" {
         let val = sps.get("value").unwrap_or(&serde_json::Value::Null);
         let resolved = if let Some(expr_str) = val.as_str() {
-            let ctx = serde_json::json!({});
+            // The ACTION's scope: `layers_panel_select` writes `[as_path(param.path)]`
+            // (STATUS-jas item 38 step 3c). An empty scope read `param` as null.
+            let ctx = action_ctx.cloned().unwrap_or_else(|| serde_json::json!({}));
             let result = super::expr::eval(expr_str, &ctx);
             super::effects::value_to_json(&result)
         } else {
             val.clone()
         };
-        // Only accept an empty list (clear); richer updates not supported yet.
-        if matches!(resolved, serde_json::Value::Array(ref a) if a.is_empty()) {
-            st.layers_panel_selection.clear();
+        // A list of paths (markers or index lists) replaces the selection; an
+        // entry that is not a path is dropped. Anything but a list writes nothing.
+        if let Some(items) = resolved.as_array() {
+            st.layers_panel_selection = items.iter().filter_map(json_index_path).collect();
         }
         return;
     }
@@ -1562,7 +1566,7 @@ pub(crate) fn apply_set_panel_state_with_ctx(
 /// WRITTEN to, and `typed_panel_slot_keys` is the two lists' shared census.
 /// Anything not claimed here lands in the generic `AppState::panel_state`
 /// table, which is the default and the reference's own semantics; these arms
-/// exist only because this app already keeps these five values somewhere its
+/// exist only because this app already keeps these seven values somewhere its
 /// panel bodies render from.
 fn apply_typed_panel_slot(
     st: &mut crate::workspace::app_state::AppState,
@@ -1571,6 +1575,20 @@ fn apply_typed_panel_slot(
     resolved: &serde_json::Value,
 ) -> bool {
     match (content_id, key) {
+        // The Opacity menu's four panel-local toggles (row 174): the panel body
+        // and the menu's checks read `AppState.opacity_panel`.
+        ("opacity_panel_content",
+         "thumbnails_hidden" | "options_shown" | "new_masks_clipping" | "new_masks_inverted") => {
+            set_opacity_field(&mut st.opacity_panel, key, resolved);
+            true
+        }
+        // The Character menu's toggles (row 174): the same write the panel's
+        // own toggles make, which applies the field to the selection.
+        ("character_panel_content",
+         "snap_to_glyph_visible" | "all_caps" | "small_caps" | "superscript" | "subscript") => {
+            commit_panel_field(st, Some(PanelKind::Character), key, resolved);
+            true
+        }
         ("color_panel_content", "mode") => {
             if let Some(mode) = resolved
                 .as_str()
@@ -1583,6 +1601,13 @@ fn apply_typed_panel_slot(
         ("swatches_panel_content", "thumbnail_size") => {
             if let Some(s) = resolved.as_str() {
                 st.swatches_panel.thumbnail_size = s.to_string();
+            }
+            true
+        }
+        // The open libraries the panel body draws (`toggle_swatch_library_open`).
+        ("swatches_panel_content", "open_libraries") => {
+            if resolved.is_array() {
+                st.swatches_panel.open_libraries = resolved.clone();
             }
             true
         }
@@ -1601,8 +1626,32 @@ fn apply_typed_panel_slot(
             }
             true
         }
+        // The Layers twirl and rename row (STATUS-jas item 38): paths, as the
+        // tree draws them. An entry that is not a path is dropped.
+        ("layers_panel_content", "collapsed_paths") => {
+            if let Some(items) = resolved.as_array() {
+                st.layers_collapsed = items.iter().filter_map(json_index_path).collect();
+            }
+            true
+        }
+        ("layers_panel_content", "renaming_element") => {
+            st.layers_renaming = json_index_path(resolved);
+            true
+        }
         _ => false,
     }
+}
+
+/// A path as panel state holds one: a list of child indices, or the store's
+/// `{"__path__": [..]}` marker. An index may arrive as a float (`1.0`, how
+/// the expression layer writes a number); a fraction or a negative is not an
+/// index, and anything else is not a path.
+fn json_index_path(v: &serde_json::Value) -> Option<Vec<usize>> {
+    let items = v.get("__path__").unwrap_or(v).as_array()?;
+    items
+        .iter()
+        .map(|i| i.as_f64().filter(|n| *n >= 0.0 && n.fract() == 0.0).map(|n| n as usize))
+        .collect()
 }
 
 /// Get a stroke panel field as a JSON value.
@@ -1832,12 +1881,50 @@ fn build_appstate_ctx(
             "__path__": p.iter().map(|&i| i as u64).collect::<Vec<_>>()
         }))
         .collect();
+    // The isolation stack, the same markers: exit_isolation_to_level pops
+    // `length - level_index` levels of it (the pop arm writes this tab's stack).
+    let isolation: Vec<serde_json::Value> = st.isolation_stack().iter()
+        .map(|p| serde_json::json!({
+            "__path__": p.iter().map(|&i| i as u64).collect::<Vec<_>>()
+        }))
+        .collect();
+    // The Layers twirl and rename state, the same markers, so an action's
+    // `tree_visible_rows(..., panel.collapsed_paths, ..., panel.renaming_element)`
+    // sees the rows the tree draws. Without them a Shift-click range ran over
+    // every row as if nothing were collapsed (a collapsed group's children
+    // joined the range), where the reference and Swift skip them.
+    let marker = |p: &Vec<usize>| serde_json::json!({
+        "__path__": p.iter().map(|&i| i as u64).collect::<Vec<_>>()
+    });
+    let mut collapsed: Vec<&Vec<usize>> = st.layers_collapsed.iter().collect();
+    collapsed.sort();
+    let collapsed: Vec<serde_json::Value> = collapsed.into_iter().map(marker).collect();
+    let renaming = st.layers_renaming.as_ref().map(marker).unwrap_or(serde_json::Value::Null);
+    // The Layers solo's two keys (`solo_element_visibility`), which no typed
+    // slot holds: they live in the panel's generic store, where its
+    // `set_panel_state` writes land, so a second Option-click on the soloed
+    // row sees `panel.solo_path` and restores.
+    let layers_kv = st.panel_state.get("layers_panel_content");
+    let solo_path = layers_kv.and_then(|m| m.get("solo_path")).cloned()
+        .unwrap_or(serde_json::Value::Null);
+    let solo_saved = layers_kv.and_then(|m| m.get("solo_saved")).cloned()
+        .unwrap_or_else(|| serde_json::json!([]));
     let panel = serde_json::json!({
+        "solo_path": solo_path,
+        "solo_saved": solo_saved,
         "layers_panel_selection": sel_paths,
+        "collapsed_paths": collapsed,
+        "renaming_element": renaming,
+        "isolation_stack": isolation,
         // Symbols panel: the panel-selected master id (or null). Needed so
         // the symbols actions' enabled_when ("panel.selected_symbol != null")
         // resolves when fired from the panel menu / dispatch path.
         "selected_symbol": st.symbols_selected.clone()
+            .map(serde_json::Value::String)
+            .unwrap_or(serde_json::Value::Null),
+        // Concepts panel: the panel-selected concept id (or null), which
+        // `place_concept_instance` reads (`panel.selected_concept`).
+        "selected_concept": st.concepts_selected.clone()
             .map(serde_json::Value::String)
             .unwrap_or(serde_json::Value::Null),
     });
@@ -1849,10 +1936,16 @@ fn build_appstate_ctx(
     // preferences.viewport.zoom_step resolve against the workspace
     // YAML defaults. Used by the View actions (zoom_in, fit_*, etc.)
     // and the Zoom tool's gesture handlers.
-    let prefs = crate::interpreter::workspace::Workspace::load()
-        .and_then(|ws| ws.data().get("preferences").cloned())
-        .unwrap_or(serde_json::Value::Null);
+    let prefs = crate::interpreter::preferences::current();
     ctx.insert("preferences".to_string(), prefs);
+    // The data namespace, from this app's homes for it, as the reference's
+    // and the engine's action contexts carry it: Swatch Options reads the
+    // selected swatch from `data.swatch_libraries` when it opens.
+    ctx.insert("data".to_string(), serde_json::json!({
+        "swatch_libraries": st.swatch_libraries.clone(),
+        "brush_libraries": st.brush_libraries.clone(),
+        "gradient_libraries": st.gradient_libraries.clone(),
+    }));
     if !params.is_empty() {
         ctx.insert("param".to_string(), serde_json::Value::Object(params.clone()));
     }
@@ -1965,9 +2058,17 @@ pub(crate) fn build_active_document_view(
             // so no item is a container and none is a group.
             m.insert("layers_panel_selection_is_container".to_string(), serde_json::Value::Bool(false));
             m.insert("layers_panel_selection_has_group".to_string(), serde_json::Value::Bool(false));
+            // The Layers menu's toggle-all facts: no layers, all false.
+            for (k, v) in super::document_views::layer_facts(&[]) {
+                m.insert(k.to_string(), serde_json::Value::Bool(v));
+            }
             // The Brushes panel's two gates (W2b-18): nothing is selected.
             m.insert("selection_has_brushed_stroke".to_string(), serde_json::Value::Bool(false));
             m.insert("selection_is_single_brushed_stroke".to_string(), serde_json::Value::Bool(false));
+            // Nothing is selected, so a delete strands nothing.
+            m.insert("selection_orphan_count".to_string(), serde_json::Value::from(0));
+            // No document: no masters to count.
+            m.insert("symbol_usage".to_string(), serde_json::json!({}));
             // No document: no recent colours (`active_document.recent_colors`).
             m.insert("recent_colors".to_string(), serde_json::Value::Array(vec![]));
             // No document: nothing to save (`runtime_contexts.yaml` defaults).
@@ -2079,12 +2180,85 @@ fn patch_ctx_for_input(
 ) -> serde_json::Value {
     let mut cs = render_ctx.clone();
     if let serde_json::Value::Object(root) = &mut cs {
-        if let Some(serde_json::Value::Object(p)) = root.get_mut("panel") {
+        // An empty field is a computed bind (commit_computed_bind): there is
+        // no panel key to patch, only `event.value`.
+        if let (false, Some(serde_json::Value::Object(p))) = (field.is_empty(), root.get_mut("panel")) {
             p.insert(field.to_string(), committed.clone());
         }
         root.insert("event".into(), serde_json::json!({ "value": committed }));
     }
     cs
+}
+
+/// Deliver a `keydown` or `blur` to a `text_input`'s declared behaviors
+/// (WIDGET_EVENTS.md, "Typing in a text field"; the reference's `text_entry`,
+/// the Mac's `WidgetEvent.textEntry`). `event.value` is the field's `text`
+/// (for `keydown`, the text before the key acts); `event.key` names the key on
+/// `keydown` only. Only this event's own behaviors run, each under its
+/// `condition`. None is a commit, and no bind is written. A row's names (`ab`)
+/// come from `render_ctx`, as a click's do.
+///
+/// Row 179: the Artboards rename field reached these only through an
+/// id check on `ap_name_edit` that filled `confirm_artboard_rename`'s params
+/// by hand and ignored the blur's declared `condition`.
+fn run_text_entry_behavior(
+    el: &serde_json::Value,
+    text: &str,
+    key: Option<&str>,
+    render_ctx: &serde_json::Value,
+    st: &mut crate::workspace::app_state::AppState,
+    event: &str,
+) {
+    let behaviors: Vec<&serde_json::Value> = el.get("behavior").and_then(|b| b.as_array())
+        .map(|arr| arr.iter().filter(|b| b.get("event").and_then(|e| e.as_str()) == Some(event)).collect())
+        .unwrap_or_default();
+    if behaviors.is_empty() {
+        return;
+    }
+    let mut cs = render_ctx.clone();
+    if let serde_json::Value::Object(root) = &mut cs {
+        let mut ev = serde_json::json!({ "value": text });
+        if let (Some(k), "keydown") = (key, event) {
+            ev["key"] = serde_json::Value::String(k.to_string());
+        }
+        root.insert("event".into(), ev);
+    }
+    for b in behaviors.iter().filter(|b| behavior_condition_holds(b, &cs)) {
+        if let Some(effects) = b.get("effects").and_then(|e| e.as_array()) {
+            run_yaml_effects(effects, &cs, st);
+        }
+        if let Some(action) = b.get("action").and_then(|a| a.as_str()) {
+            let empty = serde_json::Map::new();
+            let decl = b.get("params").and_then(|p| p.as_object()).unwrap_or(&empty);
+            let params = resolve_behavior_params(decl, &cs);
+            let _ = dispatch_action(action, &params, st);
+        }
+    }
+}
+
+/// The live text of the DOM input with `id`: a key event carries no form
+/// value, so the field is read where the user typed it. Empty off the web.
+fn field_text(id: &str) -> String {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| d.get_element_by_id(id))
+            .and_then(|el| js_sys::Reflect::get(&el, &"value".into()).ok())
+            .and_then(|v| v.as_string())
+            .unwrap_or_default()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = id;
+        String::new()
+    }
+}
+
+/// Whether `el` declares a behavior for `event`.
+fn declares_event(el: &serde_json::Value, event: &str) -> bool {
+    el.get("behavior").and_then(|b| b.as_array())
+        .is_some_and(|arr| arr.iter().any(|b| b.get("event").and_then(|e| e.as_str()) == Some(event)))
 }
 
 fn run_input_commit_behavior(
@@ -2095,6 +2269,56 @@ fn run_input_commit_behavior(
     st: &mut crate::workspace::app_state::AppState,
 ) {
     run_input_behavior(el, field, committed, render_ctx, st, "commit");
+}
+
+/// Put a click's modifier state into `ctx`'s `event` object, KEEPING what the
+/// render put there: a boolean kind's press carries `event.value`, the new
+/// checked state, and its behavior reads it (the Gradient panel's dither
+/// checkbox). This used to REPLACE `event`, so `event.value` read null at
+/// click time.
+fn merge_event_modifiers(ctx: &mut serde_json::Value, alt: bool, shift: bool, meta: bool, ctrl: bool) {
+    let serde_json::Value::Object(obj) = ctx else { return };
+    let ev = obj.entry("event".to_string()).or_insert_with(|| serde_json::json!({}));
+    if !ev.is_object() {
+        *ev = serde_json::json!({});
+    }
+    let e = ev.as_object_mut().expect("an object");
+    for (k, v) in [("alt", alt), ("shift", shift), ("meta", meta), ("ctrl", ctrl)] {
+        e.insert(k.to_string(), serde_json::Value::Bool(v));
+    }
+}
+
+/// The context a boolean kind's press runs in: the render context with
+/// `event.value` set to the NEW checked state (WIDGET_EVENTS.md: the declared
+/// press behavior owns the write, and `event.value` is what it writes).
+fn boolean_press_ctx(ctx: &serde_json::Value, checked: bool) -> serde_json::Value {
+    let mut c = ctx.clone();
+    if !c.is_object() {
+        c = serde_json::json!({});
+    }
+    let obj = c.as_object_mut().expect("an object");
+    let ev = obj.entry("event".to_string()).or_insert_with(|| serde_json::json!({}));
+    if !ev.is_object() {
+        *ev = serde_json::json!({});
+    }
+    ev.as_object_mut().expect("an object").insert("value".to_string(), serde_json::Value::Bool(!checked));
+    c
+}
+
+/// Whether `el` is a boolean kind (`toggle`, `checkbox`), whose press runs the
+/// behaviors declared under any of `PRESS_EVENTS`.
+fn is_boolean_kind(el: &serde_json::Value) -> bool {
+    el.get("type").and_then(|t| t.as_str())
+        .is_some_and(|t| crate::interpreter::widget_commit::BOOLEAN_KINDS.contains(&t))
+}
+
+/// Whether `el` declares a behavior that a commit runs: `commit` or its synonym
+/// `change` (`widget_commit::COMMIT_EVENTS`).
+fn declares_commit_behavior(el: &serde_json::Value) -> bool {
+    el.get("behavior").and_then(|b| b.as_array()).is_some_and(|arr| arr.iter().any(|b| {
+        b.get("event").and_then(|e| e.as_str())
+            .is_some_and(|e| crate::interpreter::widget_commit::COMMIT_EVENTS.contains(&e))
+    }))
 }
 
 /// Run a text input's declared behavior for `event`, against a context in which
@@ -2132,7 +2356,17 @@ fn run_input_behavior(
         .and_then(|b| b.as_array())
         .map(|arr| {
             arr.iter()
-                .filter(|b| b.get("event").and_then(|e| e.as_str()) == Some(event))
+                .filter(|b| {
+                    let e = b.get("event").and_then(|e| e.as_str());
+                    // A commit runs the behaviors declared under either
+                    // synonym, `commit` or `change`, in declared order
+                    // (`widget_commit::COMMIT_EVENTS`). The Gradient panel's
+                    // value widgets declare `change`, and before 2026-11-06
+                    // this hook ran none of them (web level 2, 6 scripts).
+                    e == Some(event)
+                        || (event == "commit" && e.is_some_and(|e|
+                            crate::interpreter::widget_commit::COMMIT_EVENTS.contains(&e)))
+                })
                 .collect()
         })
         .unwrap_or_default();
@@ -2314,6 +2548,24 @@ fn run_yaml_effect(
         return deferred;
     }
 
+    // layout: {op: <verb>, <field>: <expr>, ...} — one verb of the shared
+    // layout-op runtime (`layout_apply`), the one the workspace_operations
+    // corpus pins. `op` is the literal verb; every other string is an
+    // expression (`kind: param.pane`). The window verbs (toggle_pane, ...)
+    // name what the panes do through it.
+    if let Some(spec) = eff.get("layout").and_then(|v| v.as_object()) {
+        let mut op = serde_json::Map::new();
+        for (k, v) in spec {
+            let val = match v.as_str() {
+                Some(e) if k != "op" => super::effects::value_to_json(&super::expr::eval(e, &*eval_ctx)),
+                _ => v.clone(),
+            };
+            op.insert(k.clone(), val);
+        }
+        crate::workspace::layout_apply::layout_apply(&mut st.workspace_layout, &serde_json::Value::Object(op));
+        return deferred;
+    }
+
     // snapshot — PHASE3 §5.2
     if eff.get("snapshot").is_some() {
         if let Some(tab) = st.tabs.get_mut(st.active_tab) {
@@ -2365,6 +2617,10 @@ fn run_yaml_effect(
     }
     if eff.get("release_compound_shape").is_some() {
         st.apply_release_compound_shape();
+        return deferred;
+    }
+    if eff.get("release_transform").is_some() {
+        st.apply_release_transform();
         return deferred;
     }
     if eff.get("expand_compound_shape").is_some() {
@@ -2506,66 +2762,39 @@ fn run_yaml_effect(
         }
     }
 
-    // doc.create_layer: { name } — PHASE3 sub-tollgate 2
-    // Factory returning a new Layer element (as JSON) bound via `as:`.
-    if let Some(spec) = eff.get("doc.create_layer").and_then(|v| v.as_object()) {
-        let name_expr = spec.get("name").and_then(|v| v.as_str()).unwrap_or("'Layer'");
-        let name_val = super::expr::eval(name_expr, &*eval_ctx);
-        let name = match name_val {
-            super::expr_types::Value::Str(s) => s,
-            super::expr_types::Value::Color(c) => c,
-            _ => "Layer".to_string(),
-        };
-        let layer = crate::geometry::element::Element::Layer(
-            crate::geometry::element::LayerElem {
-                children: Vec::new(),
-                common: crate::geometry::element::CommonProps {
-                    name: Some(name),
-                    ..Default::default()
-                },
-                isolated_blending: false,
-                knockout_group: false,
-            }
-        );
-        if let Some(as_n) = as_name {
-            if let Some(map) = eval_ctx.as_object_mut() {
-                if let Ok(json) = serde_json::to_value(&layer) {
-                    map.insert(as_n, json);
+    // The Layers panel's structural verbs (`doc.create_layer`, `doc.insert_at`,
+    // `doc.delete_at`, `doc.clone_at`, `doc.insert_after`, `doc.unpack_group_at`,
+    // `doc.wrap_in_layer`, `doc.wrap_in_group`, `doc.set`): ONE implementation,
+    // `layer_doc_effects`, which the shared runner the engine runs calls too. An
+    // `as:` name binds the verb's return value (computed before it mutates) in
+    // this runner's ctx for the effects after it.
+    if let Some((name, spec)) = eff.as_object().and_then(|m| m.iter()
+        .find(|(k, _)| super::layer_doc_effects::VERBS.contains(&k.as_str())))
+    {
+        let (name, spec) = (name.clone(), spec.clone());
+        let snapshot = eval_ctx.clone();
+        let eval = |e: &str| super::expr::eval(e, &snapshot);
+        if let Some(tab) = st.tabs.get_mut(st.active_tab) {
+            let bound = as_name.as_ref()
+                .and_then(|_| super::layer_doc_effects::binding(&name, &spec, &eval, &tab.model));
+            super::layer_doc_effects::run(&name, &spec, &snapshot, &eval, &mut tab.model);
+            if let (Some(as_n), Some(v)) = (as_name, bound) {
+                if let Some(map) = eval_ctx.as_object_mut() {
+                    map.insert(as_n, v);
                 }
             }
         }
         return deferred;
     }
 
-    // doc.delete_at: path_expr — PHASE3 §5.5 / OP_LOG.md §9 Phase P4.
-    // Deletes the element at path; if `as:` is set, binds the deleted
-    // element as JSON in ctx for subsequent effects. The deletion routes
-    // through the SHARED `op_apply` dispatcher (which calls
-    // `apply_delete_element_at`) so it JOURNALS as a real `delete_at` op
-    // (replays byte-identically; targets carry the deleted element id when it
-    // has one). The `as:`-bound removed element is resolved from the live doc
-    // BEFORE op_apply mutates it, preserving the Phase-3 return-binding contract.
-    if let Some(path_expr_v) = eff.get("doc.delete_at") {
-        let path_expr = path_expr_v.as_str().unwrap_or("");
-        let path_val = super::expr::eval(path_expr, &*eval_ctx);
-        if let super::expr_types::Value::Path(indices) = path_val {
-            // Resolve the to-be-removed element for the optional `as:` binding
-            // before the mutation (op_apply has no return value).
-            let removed_json = if as_name.is_some() {
-                st.tabs.get(st.active_tab)
-                    .and_then(|tab| tab.model.document().get_element(&indices).cloned())
-                    .and_then(|e| serde_json::to_value(&e).ok())
-            } else {
-                None
-            };
-            let op = serde_json::json!({ "op": "delete_at", "path": indices });
-            if let Some(tab) = st.tabs.get_mut(st.active_tab) {
-                let _ = crate::document::op_apply::op_apply(&mut tab.model, &op);
-            }
-            if let Some(name) = as_name {
-                if let Some(map) = eval_ctx.as_object_mut() {
-                    map.insert(name, removed_json.unwrap_or(serde_json::Value::Null));
-                }
+    // doc.new_symbol: Make Symbol, `symbols_host::run_new_symbol` (the
+    // engine's runner calls it too); `as:` binds the master it made, which
+    // exists only after the op, in this runner's ctx.
+    if eff.get("doc.new_symbol").is_some() {
+        if let Some(tab) = st.tabs.get_mut(st.active_tab) {
+            let master = super::symbols_host::run_new_symbol(&mut tab.model);
+            if let (Some(as_n), Some(map)) = (as_name, eval_ctx.as_object_mut()) {
+                map.insert(as_n, master.map_or(serde_json::Value::Null, serde_json::Value::String));
             }
         }
         return deferred;
@@ -2589,239 +2818,8 @@ fn run_yaml_effect(
         return deferred;
     }
 
-    // doc.delete_selection — delete every currently-selected element
-    // (reference-aware delete OK path). Mirrors the inline delete the
-    // menu/keyboard run when no orphan would result: snapshot is a
-    // separate effect (the YAML action lists `snapshot` before this),
-    // then delete_selection produces the new document and set_document
-    // commits it. The selection is preserved across opening the confirm
-    // dialog, so this deletes exactly what the user was about to delete.
-    // Routes through the SHARED `op_apply` dispatcher (which calls
-    // `apply_delete_selection`) so the deletion JOURNALS as a real
-    // `delete_selection` op (replays byte-identically; targets carry the
-    // pre-deletion selection ids) — OP_LOG.md §9 Phase P4.
-    if eff.get("doc.delete_selection").is_some() {
-        let op = serde_json::json!({ "op": "delete_selection" });
-        if let Some(tab) = st.tabs.get_mut(st.active_tab) {
-            let _ = crate::document::op_apply::op_apply(&mut tab.model, &op);
-        }
-        return deferred;
-    }
-
-    // doc.clone_at: path_expr — PHASE3 §5.5
-    // Deep-clones the element at path (without mutating the doc) and
-    // binds it as JSON in ctx under `as:` name.
-    if let Some(path_expr_v) = eff.get("doc.clone_at") {
-        let path_expr = path_expr_v.as_str().unwrap_or("");
-        let path_val = super::expr::eval(path_expr, &*eval_ctx);
-        if let super::expr_types::Value::Path(indices) = path_val {
-            if let Some(name) = as_name {
-                let cloned = clone_element_at(&indices, st);
-                if let Some(map) = eval_ctx.as_object_mut() {
-                    let json = cloned
-                        .and_then(|e| serde_json::to_value(&e).ok())
-                        .unwrap_or(serde_json::Value::Null);
-                    map.insert(name, json);
-                }
-            }
-        }
-        return deferred;
-    }
-
-    // doc.insert_after: { path, element } — PHASE3 §5.5 / OP_LOG.md §9 Phase P4.
-    // VALUE-IN-OP: the resolved element is serialized to JSON and carried WHOLE
-    // in the op (replay deserializes and inserts it byte-identically, with
-    // whatever id the JSON carries — which for a duplicate is NONE, because
-    // `clone_at` clears the clone's ids before binding it). The element comes
-    // from a preceding NON-JOURNALED binder (`doc.clone_at`); only this insert
-    // journals, so the composite `duplicate_layer_selection` journals as ONE
-    // `insert_after` op per duplicate. Routes through the SHARED `op_apply`
-    // dispatcher (which calls `apply_insert_element_after`); targets carry the
-    // inserted element id when it has one.
-    if let Some(spec) = eff.get("doc.insert_after").and_then(|v| v.as_object()) {
-        let path_expr = spec.get("path").and_then(|v| v.as_str()).unwrap_or("");
-        let path_val = super::expr::eval(path_expr, &*eval_ctx);
-        let indices = match path_val {
-            super::expr_types::Value::Path(idx) => idx,
-            _ => return deferred,
-        };
-        let elem = resolve_element_arg(spec.get("element"), &*eval_ctx);
-        if let Some(e) = elem {
-            // Serialize the resolved element into the op as a LITERAL (value-in-op).
-            if let Ok(element_json) = serde_json::to_value(&e) {
-                let op = serde_json::json!({
-                    "op": "insert_after",
-                    "path": indices,
-                    "element": element_json,
-                });
-                if let Some(tab) = st.tabs.get_mut(st.active_tab) {
-                    let _ = crate::document::op_apply::op_apply(&mut tab.model, &op);
-                }
-            }
-        }
-        return deferred;
-    }
-
-    // doc.unpack_group_at: path_expr — PHASE3 sub-tollgate 3 / OP_LOG.md §9 Phase
-    // P5. Replace a Group at path with its children in place (a non-Group target is
-    // a no-op). Routes through the SHARED `op_apply` dispatcher (which calls
-    // `apply_unpack_group_at`) so the multi-step extraction JOURNALS as ONE
-    // `unpack_group_at` op carrying the RESOLVED plain index path — it replays
-    // byte-identically (children keep their ids; no minting). The renderer resolves
-    // the path expr to plain indices FIRST so op_apply parses uniformly.
-    if let Some(path_expr_v) = eff.get("doc.unpack_group_at") {
-        let path_expr = path_expr_v.as_str().unwrap_or("");
-        let path_val = super::expr::eval(path_expr, &*eval_ctx);
-        let indices = match path_val {
-            super::expr_types::Value::Path(p) => p,
-            _ => return deferred,
-        };
-        let op = serde_json::json!({ "op": "unpack_group_at", "path": indices });
-        if let Some(tab) = st.tabs.get_mut(st.active_tab) {
-            let _ = crate::document::op_apply::op_apply(&mut tab.model, &op);
-        }
-        return deferred;
-    }
-
-    // doc.wrap_in_layer: { paths, name } — PHASE3 sub-tollgate 3 / OP_LOG.md §9
-    // Phase P5. Parallel to wrap_in_group but always appends a new top-level Layer.
-    // Routes through the SHARED `op_apply` dispatcher (which calls
-    // `apply_wrap_in_layer`) so the multi-step collect/reverse-delete/append
-    // JOURNALS as ONE `wrap_in_layer` op. CRITICAL: the renderer evaluates the
-    // `name` expr (e.g. `active_document.next_layer_name`) against the LIVE doc
-    // FIRST and journals the RESOLVED name LITERAL — replay must NOT re-derive a
-    // possibly-colliding name from the (now-mutated) tree. The `__path__` markers
-    // are normalized to plain index arrays for the op so op_apply parses uniformly.
-    if let Some(spec) = eff.get("doc.wrap_in_layer").and_then(|v| v.as_object()) {
-        let paths_expr = spec.get("paths").and_then(|v| v.as_str()).unwrap_or("[]");
-        let paths_val = super::expr::eval(paths_expr, &*eval_ctx);
-        let raw_paths = match paths_val {
-            super::expr_types::Value::List(items) => items,
-            _ => return deferred,
-        };
-        let normalized = normalize_path_markers(&raw_paths);
-        if normalized.is_empty() {
-            return deferred;
-        }
-        // Resolve the name FIRST (against the live doc) and journal the LITERAL.
-        let name_expr = spec.get("name").and_then(|v| v.as_str()).unwrap_or("'Layer'");
-        let name_val = super::expr::eval(name_expr, &*eval_ctx);
-        let name = match name_val {
-            super::expr_types::Value::Str(s) => s,
-            _ => "Layer".to_string(),
-        };
-        // Optional value-in-op container id: resolve to a literal if the action
-        // assigns one (the production actions do not, so this is normally absent).
-        let id = resolve_optional_id(spec.get("id"), &*eval_ctx);
-        let mut op = serde_json::json!({
-            "op": "wrap_in_layer",
-            "paths": normalized,
-            "name": name,
-        });
-        if let Some(id) = id {
-            op["id"] = serde_json::Value::String(id);
-        }
-        if let Some(tab) = st.tabs.get_mut(st.active_tab) {
-            let _ = crate::document::op_apply::op_apply(&mut tab.model, &op);
-        }
-        return deferred;
-    }
-
-    // doc.wrap_in_group: { paths } — PHASE3 sub-tollgate 3 / OP_LOG.md §9 Phase P5.
-    // Wraps elements at the given paths in a new Group: sorted in document order;
-    // deleted in reverse order; group inserted at the topmost-source position under
-    // the shared parent. Routes through the SHARED `op_apply` dispatcher (which
-    // calls `apply_wrap_in_group`) so the multi-step mutation JOURNALS as ONE
-    // `wrap_in_group` op carrying the RESOLVED plain index arrays — it replays
-    // byte-identically (child order + insertion index deterministic from the op).
-    // An optional value-in-op container id is journaled as a literal when assigned.
-    if let Some(spec) = eff.get("doc.wrap_in_group").and_then(|v| v.as_object()) {
-        let paths_expr = spec.get("paths").and_then(|v| v.as_str()).unwrap_or("[]");
-        let paths_val = super::expr::eval(paths_expr, &*eval_ctx);
-        let raw_paths = match paths_val {
-            super::expr_types::Value::List(items) => items,
-            _ => return deferred,
-        };
-        let normalized = normalize_path_markers(&raw_paths);
-        if normalized.is_empty() {
-            return deferred;
-        }
-        let id = resolve_optional_id(spec.get("id"), &*eval_ctx);
-        let mut op = serde_json::json!({
-            "op": "wrap_in_group",
-            "paths": normalized,
-        });
-        if let Some(id) = id {
-            op["id"] = serde_json::Value::String(id);
-        }
-        if let Some(tab) = st.tabs.get_mut(st.active_tab) {
-            let _ = crate::document::op_apply::op_apply(&mut tab.model, &op);
-        }
-        return deferred;
-    }
-
-    // doc.insert_at: { parent_path, index, element } — PHASE3 §5.5 /
-    // OP_LOG.md §9 Phase P4. VALUE-IN-OP: the resolved element is serialized to
-    // JSON and carried WHOLE in the op (replay deserializes and inserts it
-    // byte-identically). The element comes from a preceding NON-JOURNALED binder
-    // (`doc.create_layer`, a deterministic Layer factory bound as ctx JSON); only
-    // this insert journals, so the composite `new_layer` journals as ONE
-    // `insert_at` op. Routes through the SHARED `op_apply` dispatcher (which calls
-    // `apply_insert_element_at`); targets carry the inserted element id when set.
-    if let Some(spec) = eff.get("doc.insert_at").and_then(|v| v.as_object()) {
-        let parent_expr = spec.get("parent_path").and_then(|v| v.as_str()).unwrap_or("path()");
-        let parent_val = super::expr::eval(parent_expr, &*eval_ctx);
-        let parent_indices = match parent_val {
-            super::expr_types::Value::Path(idx) => idx,
-            _ => return deferred,
-        };
-        let idx = match spec.get("index") {
-            Some(serde_json::Value::String(s)) => {
-                if let super::expr_types::Value::Number(n) = super::expr::eval(s, &*eval_ctx) {
-                    n as usize
-                } else { 0 }
-            }
-            Some(serde_json::Value::Number(n)) => n.as_u64().unwrap_or(0) as usize,
-            _ => 0,
-        };
-        let elem = resolve_element_arg(spec.get("element"), &*eval_ctx);
-        if let Some(e) = elem {
-            // Serialize the resolved element into the op as a LITERAL (value-in-op).
-            if let Ok(element_json) = serde_json::to_value(&e) {
-                let op = serde_json::json!({
-                    "op": "insert_at",
-                    "parent_path": parent_indices,
-                    "index": idx,
-                    "element": element_json,
-                });
-                if let Some(tab) = st.tabs.get_mut(st.active_tab) {
-                    let _ = crate::document::op_apply::op_apply(&mut tab.model, &op);
-                }
-            }
-        }
-        return deferred;
-    }
-
-    // doc.set: { path, fields } — PHASE3 §5.4
-    if let Some(spec) = eff.get("doc.set").and_then(|v| v.as_object()) {
-        let path_expr = spec.get("path").and_then(|v| v.as_str()).unwrap_or("");
-        let path_val = super::expr::eval(path_expr, &*eval_ctx);
-        let indices = match path_val {
-            super::expr_types::Value::Path(idx) => idx,
-            _ => return deferred,
-        };
-        if let Some(fields) = spec.get("fields").and_then(|v| v.as_object()) {
-            for (dotted, expr_v) in fields {
-                let val = if let Some(expr_str) = expr_v.as_str() {
-                    super::expr::eval(expr_str, &*eval_ctx)
-                } else {
-                    super::expr_types::Value::from_json(expr_v)
-                };
-                apply_doc_set_field(&indices, dotted, &val, st);
-            }
-        }
-        return deferred;
-    }
+    // doc.delete_selection is the shared runner's (`effects::run_doc_effect`),
+    // reached through the `doc.*` fallback below, so the engine runs it too.
 
     // if: { condition, then, else }
     if let Some(cond) = eff.get("if").and_then(|v| v.as_object()) {
@@ -2924,22 +2922,45 @@ fn run_yaml_effect(
     // pop: panel.field_name
     if let Some(target) = eff.get("pop").and_then(|v| v.as_str()) {
         if target == "panel.isolation_stack" {
-            st.layers_isolation_stack.pop();
+            if let Some(s) = st.isolation_stack_mut() { s.pop(); }
         }
         return deferred;
     }
 
-    // list_toggle: { target, value } — set membership. The one shipped target
-    // is the Layers type filter, which this app holds as a typed set; any
-    // other target is a no-op here, as an unknown `list_push` target is.
+    // list_toggle: { target, value, panel? } — set membership. The Layers type
+    // filter is held as a typed set. Any other `panel.<key>` target is the list
+    // in the effect's named `panel` (the Layers twirl's collapsed_paths), else
+    // in the panel whose menu is running (`AppState::menu_panel`), written
+    // through the panel-named `set_panel_state` route (the Brushes menu's Show
+    // <Type> Brushes). With neither it is a no-op, as an unknown `list_push`
+    // target is.
     if let Some(lt) = eff.get("list_toggle").and_then(|v| v.as_object()) {
-        if lt.get("target").and_then(|v| v.as_str()) == Some("panel.type_filter") {
-            let value_expr = lt.get("value").and_then(|v| v.as_str()).unwrap_or("null");
-            if let super::expr_types::Value::Str(t) = super::expr::eval(value_expr, eval_ctx) {
-                if !st.layers_type_filter.remove(&t) {
-                    st.layers_type_filter.insert(t);
+        let target = lt.get("target").and_then(|v| v.as_str()).unwrap_or("");
+        let value_expr = lt.get("value").and_then(|v| v.as_str()).unwrap_or("null");
+        let value = super::effects::value_to_json(&super::expr::eval(value_expr, eval_ctx));
+        if target == "panel.type_filter" {
+            if let Some(t) = value.as_str() {
+                if !st.layers_type_filter.remove(t) {
+                    st.layers_type_filter.insert(t.to_string());
                 }
             }
+        } else if let (Some(key), Some(pid)) = (
+            target.strip_prefix("panel."),
+            lt.get("panel")
+                .and_then(|v| v.as_str())
+                .map(crate::panels::panel_menu::panel_content_id)
+                .or_else(|| st.menu_panel.clone()),
+        ) {
+            let current = crate::panels::panel_menu::panel_menu_ctx(&pid, st)["panel"][key].clone();
+            let mut list = current.as_array().cloned().unwrap_or_default();
+            super::state_store::toggle_member(&mut list, value,
+                                              lt.get("key").and_then(|v| v.as_str()),
+                                              lt.get("insert").and_then(|v| v.as_object()));
+            let mut sps = serde_json::Map::new();
+            sps.insert("panel".into(), serde_json::Value::String(pid));
+            sps.insert("key".into(), serde_json::Value::String(key.to_string()));
+            sps.insert("value".into(), serde_json::Value::Array(list));
+            apply_set_panel_state_with_ctx(&sps, st, None);
         }
         return deferred;
     }
@@ -2970,7 +2991,8 @@ fn run_yaml_effect(
             let value_expr = lp.get("value").and_then(|v| v.as_str()).unwrap_or("null");
             let val = super::expr::eval(value_expr, eval_ctx);
             if let super::expr_types::Value::Path(indices) = val {
-                st.layers_isolation_stack.push(indices);
+                // Row 211: only a container (`Model::push_isolation_level`).
+                if let Some(tab) = st.tabs.get_mut(st.active_tab) { tab.model.push_isolation_level(indices); }
             }
         }
         return deferred;
@@ -3029,11 +3051,29 @@ fn run_yaml_effect(
     }
 
     // Brush-library edits (BRUSH_LIBRARY_UNDO.md) run in the shared runner.
-    const BRUSH_LIBRARY_KEYS: [&str; 4] = [
+    // `open_menu` records a HOST request (`pending_menu`), carried out of the
+    // shared runner the same way.
+    const BRUSH_LIBRARY_KEYS: [&str; 6] = [
         "brush.delete_selected", "brush.duplicate_selected", "brush.sort_by_name", "brush.select_unused",
+        "brush.save_library", "open_menu",
     ];
     if eff.as_object().is_some_and(|m| m.keys().any(|k| BRUSH_LIBRARY_KEYS.contains(&k.as_str()))) {
         run_in_brushes_store(eff, eval_ctx, st);
+        return deferred;
+    }
+
+    // Save Gradient Library runs in the shared runner over the app-global
+    // gradient tier and the Gradient panel's active library (design
+    // 2026-11-17 §2).
+    if eff.get("gradient.save_library").is_some() {
+        run_in_gradients_store(eff, eval_ctx, st);
+        return deferred;
+    }
+
+    // Swatch-library edits run in the shared runner, over the app-global
+    // libraries and the Swatches panel's selection.
+    if eff.as_object().is_some_and(|m| m.keys().any(|k| k.starts_with("swatch."))) {
+        run_in_swatches_store(eff, eval_ctx, st);
         return deferred;
     }
 
@@ -3096,6 +3136,12 @@ fn run_in_brushes_store(
     let model = st.tabs.get_mut(st.active_tab).map(|t| &mut t.model);
     super::effects::run_effects(std::slice::from_ref(eff), eval_ctx, &mut store, model, None, None, None);
     st.brush_libraries = store.get_data_path("brush_libraries");
+    // The host queues the run filled: a save's file write, and a menu the
+    // button asked the host to pop up. Appended / latest-wins, as the store's.
+    st.pending_writes.append(&mut store.pending_writes);
+    if let Some(menu) = store.pending_menu.take() {
+        st.pending_menu = Some(menu);
+    }
     if let Some(out) = store.panel_scope(BRUSHES) {
         let entry = st.panel_state.entry(BRUSHES.to_string()).or_default();
         for (k, v) in out {
@@ -3104,35 +3150,74 @@ fn run_in_brushes_store(
     }
 }
 
-/// Resolve a doc.* effect's `element:` argument to an Element.
-/// Accepts either a raw JSON object (serialized Element) or a bare
-/// identifier referring to a ctx-bound Element (from doc.clone_at/
-/// delete_at's `as:`). Bypasses the Value-wrapping roundtrip that would
-/// otherwise stringify a ctx'd JSON object.
-fn resolve_element_arg(
-    arg: Option<&serde_json::Value>,
+/// Run one `swatch.*` effect in a store seeded with the app-global swatch
+/// libraries and the Swatches panel's `selected_library` and
+/// `selected_swatches`, then write the libraries and the selection back. The
+/// brush-library twin is [`run_in_brushes_store`]; the web keeps the Swatches
+/// panel's state in its typed `swatches_panel`, so the two keys are carried
+/// across by name.
+fn run_in_swatches_store(
+    eff: &serde_json::Value,
     eval_ctx: &serde_json::Value,
-) -> Option<crate::geometry::element::Element> {
-    use crate::geometry::element::Element;
-    match arg? {
-        serde_json::Value::String(s) => {
-            // Try direct ctx lookup for bare identifier
-            if let Some(direct) = eval_ctx.get(s) {
-                if let Ok(elem) = serde_json::from_value::<Element>(direct.clone()) {
-                    return Some(elem);
-                }
-            }
-            // Fallback: treat as an expression
-            let val = super::expr::eval(s, eval_ctx);
-            let json = super::effects::value_to_json(&val);
-            serde_json::from_value::<Element>(json).ok()
-        }
-        other => serde_json::from_value::<Element>(other.clone()).ok(),
+    st: &mut crate::workspace::app_state::AppState,
+) {
+    const SWATCHES: &str = "swatches_panel_content";
+    let mut store = super::state_store::StateStore::new();
+    store.set_data_path("swatch_libraries", st.swatch_libraries.clone());
+    let scope: std::collections::HashMap<String, serde_json::Value> = [
+        ("selected_library".to_string(), serde_json::json!(st.swatches_panel.selected_library)),
+        ("selected_swatches".to_string(), serde_json::json!(st.swatches_panel.selected_swatches)),
+        ("open_libraries".to_string(), st.swatches_panel.open_libraries.clone()),
+    ].into();
+    store.init_panel(SWATCHES, scope);
+    store.set_active_panel(Some(SWATCHES));
+    let model = st.tabs.get_mut(st.active_tab).map(|t| &mut t.model);
+    super::effects::run_effects(std::slice::from_ref(eff), eval_ctx, &mut store, model, None, None, None);
+    st.swatch_libraries = store.get_data_path("swatch_libraries");
+    if let Some(sel) = store.get_panel(SWATCHES, "selected_swatches").as_array() {
+        st.swatches_panel.selected_swatches = sel.iter().filter_map(|v| v.as_i64()).collect();
     }
+    // `swatch.save_library` opens and selects a new library and queues its
+    // file write (design §3.4), carried out as the brush runner's are.
+    if let Some(lib) = store.get_panel(SWATCHES, "selected_library").as_str() {
+        st.swatches_panel.selected_library = lib.to_string();
+    }
+    let open = store.get_panel(SWATCHES, "open_libraries");
+    if open.is_array() {
+        st.swatches_panel.open_libraries = open.clone();
+    }
+    st.pending_writes.append(&mut store.pending_writes);
 }
 
-/// Delete the element at path from the active tab's document.
-/// Returns the removed element.
+/// Run one effect in the shared runner on a `StateStore` that holds this app's
+/// gradient libraries (`AppState::gradient_libraries`) and the Gradient
+/// panel's generic state, then carry the libraries, the panel state and any
+/// queued file write back. `run_in_swatches_store` is the twin.
+fn run_in_gradients_store(
+    eff: &serde_json::Value,
+    eval_ctx: &serde_json::Value,
+    st: &mut crate::workspace::app_state::AppState,
+) {
+    const GRADIENT: &str = "gradient_panel_content";
+    let mut store = super::state_store::StateStore::new();
+    store.set_data_path("gradient_libraries", st.gradient_libraries.clone());
+    let mut scope: std::collections::HashMap<String, serde_json::Value> = crate::interpreter::workspace::Workspace::load()
+        .map(|ws| ws.panel_state_defaults(GRADIENT).into_iter().collect()).unwrap_or_default();
+    if let Some(stored) = st.panel_state.get(GRADIENT) {
+        for (k, v) in stored { scope.insert(k.clone(), v.clone()); }
+    }
+    store.init_panel(GRADIENT, scope);
+    store.set_active_panel(Some(GRADIENT));
+    let model = st.tabs.get_mut(st.active_tab).map(|t| &mut t.model);
+    super::effects::run_effects(std::slice::from_ref(eff), eval_ctx, &mut store, model, None, None, None);
+    st.gradient_libraries = store.get_data_path("gradient_libraries");
+    if let Some(out) = store.panel_scope(GRADIENT) {
+        let entry = st.panel_state.entry(GRADIENT.to_string()).or_default();
+        for (k, v) in out { entry.insert(k.clone(), v.clone()); }
+    }
+    st.pending_writes.append(&mut store.pending_writes);
+}
+
 // ── Artboards panel-state setter (ARTBOARDS.md) ─────────────────────────
 //
 // Routes `set_panel_state { panel: artboards, key, value }` to the matching
@@ -3247,151 +3332,8 @@ pub(crate) fn apply_artboards_panel_field(
 // `apply_insert_element_after` / `apply_insert_element_at` (+ the P5 wrapping
 // helpers `apply_wrap_in_group` / `apply_wrap_in_layer` / `apply_unpack_group_at`),
 // so the structural production handlers route through op_apply (journaling a real
-// op) and the replay harness shares the same mutation body. `clone_element_at`
-// stays here as the NON-JOURNALED ctx binder.
-
-/// Deep-clone the element at path without mutating the document.
-fn clone_element_at(
-    path: &[usize],
-    st: &crate::workspace::app_state::AppState,
-) -> Option<crate::geometry::element::Element> {
-    let tab = st.tabs.get(st.active_tab)?;
-    let path_vec = path.to_vec();
-    let mut cloned = tab.model.document().get_element(&path_vec).cloned()?;
-    // A COPY IS BORN ID-LESS. This used to return the clone verbatim, id
-    // included, and its only caller — `duplicate_layer_selection`, via
-    // `doc.insert_after` — put it in the SAME parent while the original
-    // stayed, so duplicating an identified element left two live elements
-    // wearing each id, at every depth (REFERENCE_GRAPH.md §2.5 uniqueness;
-    // the silent-rebinding hazard of transcripts/EDIT_SEMANTICS_FREEZE.md
-    // §3.7). `clear_ids` is `Controller::copy_selection`'s landed rule for
-    // exactly this, reused rather than reinvented.
-    //
-    // The value-in-op contract (OP_LOG.md §9 Phase P4) is untouched: the
-    // insert still carries the WHOLE element as literal JSON and replay still
-    // inserts it byte-identically — the bytes simply no longer carry an id
-    // that belongs to something else.
-    crate::geometry::element::clear_ids(&mut cloned);
-    Some(cloned)
-}
-
-/// Normalize a list of `{__path__:[..]}` marker JSON values (the
-/// `Value::List`-of-`Value::Path` form the expression evaluator produces) into
-/// plain index arrays for a wrapping op (OP_LOG.md §9 Phase P5). Items that are
-/// not well-formed path markers are dropped; the result is sorted ascending so the
-/// op carries paths in document order (the order both the collect and the
-/// reverse-delete in op_apply depend on).
-fn normalize_path_markers(raw_paths: &[serde_json::Value]) -> Vec<Vec<usize>> {
-    let mut normalized: Vec<Vec<usize>> = Vec::new();
-    for item in raw_paths {
-        if let Some(obj) = item.as_object() {
-            if let Some(arr) = obj.get("__path__").and_then(|v| v.as_array()) {
-                let idx: Option<Vec<usize>> = arr
-                    .iter()
-                    .map(|n| n.as_u64().map(|u| u as usize))
-                    .collect();
-                if let Some(idx) = idx {
-                    normalized.push(idx);
-                }
-            }
-        }
-    }
-    normalized.sort();
-    normalized
-}
-
-/// Resolve an optional value-in-op container `id` expr to a literal string
-/// (OP_LOG.md §9 Phase P5). The production wrapping actions do not assign a
-/// container id, so this is normally `None`; when present, the expr is evaluated
-/// to a string literal that is journaled into the op (replay inserts the same id).
-fn resolve_optional_id(
-    id_spec: Option<&serde_json::Value>,
-    eval_ctx: &serde_json::Value,
-) -> Option<String> {
-    let expr = id_spec?.as_str()?;
-    match super::expr::eval(expr, eval_ctx) {
-        super::expr_types::Value::Str(s) => Some(s),
-        _ => None,
-    }
-}
-
-/// Write a dotted-field value to the element at the given path (Phase 3 §5.4).
-/// Supports `common.visibility`, `common.locked`, `common.opacity`, `name`
-/// at minimum — the fields used by the Group A toggle actions.
-fn apply_doc_set_field(
-    path: &[usize],
-    dotted_field: &str,
-    value: &super::expr_types::Value,
-    st: &mut crate::workspace::app_state::AppState,
-) {
-    use crate::geometry::element::{Element, Visibility};
-    use super::expr_types::Value;
-
-    let Some(tab) = st.tabs.get_mut(st.active_tab) else { return; };
-    let mut new_doc = tab.model.document().clone();
-
-    // Navigate to the element. Only top-level layers supported for now;
-    // nested element traversal (for grouped layers) comes in a later Phase 3 step.
-    if path.len() != 1 {
-        return;
-    }
-    let idx = path[0];
-    if idx >= new_doc.layers.len() {
-        return;
-    }
-
-    // Write the field
-    let elem = &mut new_doc.layers[idx];
-    let written = match dotted_field {
-        "common.visibility" => {
-            let v = match value {
-                Value::Str(s) => match s.as_str() {
-                    "invisible" => Some(Visibility::Invisible),
-                    "outline" => Some(Visibility::Outline),
-                    "preview" => Some(Visibility::Preview),
-                    _ => None,
-                },
-                _ => None,
-            };
-            if let Some(vis) = v {
-                elem.common_mut().visibility = vis;
-                true
-            } else { false }
-        }
-        "common.locked" => {
-            if let Value::Bool(b) = value {
-                elem.common_mut().locked = *b;
-                // Lock is a per-element flag set ONLY on the named element.
-                // A locked container makes its contents non-interactable by
-                // INHERITANCE at read time — hit_test / hit_test_deep /
-                // select_flat skip a locked layer's whole subtree — never by
-                // materializing the flag onto descendants. This matches the
-                // common.visibility arm above and the Swift/OCaml/Python
-                // doc.set handlers, and keeps the saved document / SVG
-                // round-trip clean. (Was a recursive cascade, LYR-247;
-                // removed for cross-app parity after the action corpus
-                // surfaced the divergence.)
-                true
-            } else { false }
-        }
-        "common.opacity" => {
-            if let Value::Number(n) = value {
-                elem.common_mut().opacity = *n;
-                true
-            } else { false }
-        }
-        "name" => {
-            if let (Element::Layer(le), Value::Str(s)) = (elem, value) {
-                le.set_name(s.clone());
-                true
-            } else { false }
-        }
-        _ => false,
-    };
-    if written {
-        tab.model.set_document(new_doc);
-    }
-}
+// op) and the replay harness shares the same mutation body. The effects that
+// call them, and the `doc.clone_at` binder, are `layer_doc_effects`'s.
 
 /// Read a top-level AppState field as a JSON value (for use with swap:).
 fn get_app_state_field(key: &str, st: &crate::workspace::app_state::AppState) -> serde_json::Value {
@@ -3484,6 +3426,11 @@ pub(crate) fn resolve_click_behaviors(
             let evt = b.get("event").and_then(|e| e.as_str()).unwrap_or("click");
             evt == event_name
                 || (event_name == "double_click" && evt == "click_and_wait")
+                // On a boolean kind, `click` and `change` are synonyms for the
+                // press (WIDGET_EVENTS.md; `widget_commit::PRESS_EVENTS`). The
+                // Gradient panel's dither checkbox declares `change`.
+                || (event_name == "click" && is_boolean_kind(el)
+                    && crate::interpreter::widget_commit::PRESS_EVENTS.contains(&evt))
         })
         .map(|b| {
             let action = b.get("action").and_then(|a| a.as_str()).map(|s| s.to_string());
@@ -3551,31 +3498,36 @@ fn build_mouse_event_handler(
     let mut revision = rctx.revision;
     let ctx_snapshot = ctx.clone();
     let mut dialog_signal = rctx.dialog_ctx.0;
+    let panel_menu = rctx.panel_menu;
 
     Some(EventHandler::new(move |evt: Event<MouseData>| {
         let app = app.clone();
         let actions = resolved_actions.clone();
         let mut ctx_snap = ctx_snapshot.clone();
+        let at = evt.data().page_coordinates();
         // Expose click-time modifier state to yaml condition
         // expressions as `event.alt` / `event.shift` / `event.meta` /
         // `event.ctrl`. The Boolean panel uses `event.alt` to route
         // Shape Mode buttons between destructive and compound-creating
         // dispatches; future panels can consume the same namespace.
         let mods = evt.data().modifiers();
-        if let serde_json::Value::Object(obj) = &mut ctx_snap {
-            obj.insert("event".to_string(), serde_json::json!({
-                "alt": mods.alt(),
-                "shift": mods.shift(),
-                "meta": mods.meta(),
-                "ctrl": mods.ctrl(),
-            }));
-        }
+        merge_event_modifiers(&mut ctx_snap, mods.alt(), mods.shift(), mods.meta(), mods.ctrl());
         spawn(async move {
             let mut deferred_dialog_effects = Vec::new();
+            let menu_request;
             {
                 let mut st = app.borrow_mut();
                 deferred_dialog_effects.extend(run_click_behaviors(&actions, &ctx_snap, &mut st));
+                // A menu the click asked the host for (`open_menu`): taken
+                // here, once, and popped up at the click as that submenu alone.
+                menu_request = st.pending_menu.take().and_then(|id|
+                    crate::panels::panel_menu::menu_request_target(&id, &st.workspace_layout));
             } // drop st borrow
+            if let (Some((kind, addr, key)), Some(mut pm)) = (menu_request, panel_menu) {
+                pm.open.set(Some(crate::panels::panel_menu_state::PanelMenuOpen {
+                    kind, addr, x: at.x, y: at.y, only: Some(key),
+                }));
+            }
 
             // Apply deferred dialog effects (outside AppState borrow)
             apply_deferred_dialog_effects(&deferred_dialog_effects, &app, &mut dialog_signal);
@@ -3801,7 +3753,173 @@ fn build_style(el: &serde_json::Value, ctx: &serde_json::Value) -> String {
             _ => {}
         }
     }
-    parts.join(";")
+    // A YAML style's own `background` / `border` can resolve to a var() value
+    // (row 120): expand it to longhands so a later style update keeps it.
+    longhand_var_shorthands(&parts.join(";"))
+}
+
+/// Rewrite every `var()`-valued SHORTHAND in an inline style to its LONGHANDS
+/// (STATUS-jas row 120; the static twin is `scripts/check_inline_var_shorthands.py`).
+///
+/// dioxus-interpreter-js 0.7.10 updates a changed `style` attribute by saving
+/// each old longhand, setting the new string, and calling
+/// `style.setProperty(prop, old)` for every longhand that reads empty. A
+/// longhand of a `var()` shorthand always reads "" (pending substitution), so
+/// that restore REMOVES it and the whole shorthand goes: measured 11-13, every
+/// pane drew with no background and no border after its first update.
+///
+/// Exactly two shapes are rewritten, and only when the colour is a `var()`:
+/// `background:<var>` becomes `background-color:<var>`, and
+/// `<p>:<width> <solid|dashed|dotted> <var>` for `p` in `border`,
+/// `border-top|right|bottom|left` and `outline` becomes
+/// `<p>-width:<width>; <p>-style:<style>; <p>-color:<var>`, except that
+/// `border` writes the FOUR side colours, because `border-color` is itself a
+/// shorthand (row 125). Everything else,
+/// literal shorthands and `url(...)` values included, passes through
+/// byte-for-byte; the string is never split on `;`, which a data URI holds.
+pub(crate) fn longhand_var_shorthands(css: &str) -> String {
+    // Longest name first, so `border-top` is never read as `border`.
+    const PROPS: [&str; 7] = ["border-bottom", "border-right", "border-left", "border-top", "border", "outline", "background"];
+    let b = css.as_bytes();
+    let mut out = String::with_capacity(css.len() + 32);
+    let (mut i, mut copied) = (0usize, 0usize);
+    while i < b.len() {
+        let at_start = i == 0 || !(b[i - 1].is_ascii_alphabetic() || b[i - 1] == b'-');
+        if at_start {
+            if let Some((prop, end, text)) = PROPS.iter().find_map(|p| var_shorthand_at(css, i, p).map(|(e, t)| (*p, e, t))) {
+                let _ = prop;
+                out.push_str(&css[copied..i]);
+                out.push_str(&text);
+                i = end;
+                copied = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out.push_str(&css[copied..]);
+    out
+}
+
+/// At byte `i`, `prop` followed by a rewritable var() value: the byte just
+/// past the value and the longhand text. `None` leaves the bytes untouched.
+fn var_shorthand_at(css: &str, i: usize, prop: &str) -> Option<(usize, String)> {
+    let b = css.as_bytes();
+    let rest = css.get(i..)?;
+    if !rest.starts_with(prop) {
+        return None;
+    }
+    let skip_ws = |mut j: usize| { while j < b.len() && b[j] == b' ' { j += 1; } j };
+    let mut j = skip_ws(i + prop.len());
+    if b.get(j) != Some(&b':') {
+        return None;
+    }
+    j = skip_ws(j + 1);
+    let ends_here = |k: usize| { let k = skip_ws(k); k == b.len() || b[k] == b';' };
+    if prop == "background" {
+        let v_end = var_end(b, j)?;
+        return ends_here(v_end).then(|| (v_end, format!("background-color:{}", &css[j..v_end])));
+    }
+    let w_start = j;
+    while j < b.len() && (b[j].is_ascii_digit() || b[j] == b'.') { j += 1; }
+    if j == w_start || !css[j..].starts_with("px") {
+        return None;
+    }
+    j += 2;
+    let width = &css[w_start..j];
+    if b.get(j) != Some(&b' ') {
+        return None;
+    }
+    j = skip_ws(j);
+    let style = ["solid", "dashed", "dotted"].into_iter().find(|s| css[j..].starts_with(s))?;
+    j += style.len();
+    if b.get(j) != Some(&b' ') {
+        return None;
+    }
+    j = skip_ws(j);
+    let v_end = var_end(b, j)?;
+    let v = &css[j..v_end];
+    // `border-color` is itself a SHORTHAND (of the four side colours), so a
+    // var() in it is lost the same way (row 125): `border` writes all four.
+    let colour = if prop == "border" {
+        format!("border-top-color:{v}; border-right-color:{v}; border-bottom-color:{v}; border-left-color:{v}")
+    } else {
+        format!("{prop}-color:{v}")
+    };
+    ends_here(v_end).then(|| (v_end, format!("{prop}-width:{width}; {prop}-style:{style}; {colour}")))
+}
+
+/// The byte just past a `var(--name)` or `var(--name, fallback)` starting at
+/// `j`, the fallback balanced in parentheses (`rgba(...)`).
+fn var_end(b: &[u8], j: usize) -> Option<usize> {
+    if !b.get(j..)?.starts_with(b"var(--") {
+        return None;
+    }
+    let (mut k, mut depth) = (j + 4, 1usize);
+    while k < b.len() {
+        match b[k] {
+            b'(' => depth += 1,
+            b')' => { depth -= 1; if depth == 0 { return Some(k + 1); } }
+            _ => {}
+        }
+        k += 1;
+    }
+    None
+}
+
+#[cfg(test)]
+mod longhand_var_shorthand_tests {
+    use super::longhand_var_shorthands as l;
+
+    #[test]
+    fn a_var_background_becomes_background_color() {
+        assert_eq!(l("left:2px;background:var(--jas-pane-bg,#3c3c3c);z-index:3"), // css-shorthand-fixture
+                   "left:2px;background-color:var(--jas-pane-bg,#3c3c3c);z-index:3");
+        assert_eq!(l("background: var(--jas-check-bg)"), "background-color:var(--jas-check-bg)"); // css-shorthand-fixture
+    }
+
+    #[test]
+    fn a_var_border_and_its_sides_and_outline_become_three_longhands() {
+        assert_eq!(l("border:1px solid var(--jas-border,#555);"), // css-shorthand-fixture
+                   "border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);");
+        assert_eq!(l("a:b;border-bottom:2px dashed var(--x)"), // css-shorthand-fixture
+                   "a:b;border-bottom-width:2px; border-bottom-style:dashed; border-bottom-color:var(--x)");
+        assert_eq!(l("outline: 1px dotted var(--jas-accent,#4a90d9);"), // css-shorthand-fixture
+                   "outline-width:1px; outline-style:dotted; outline-color:var(--jas-accent,#4a90d9);");
+    }
+
+    #[test]
+    fn a_var_fallback_with_parentheses_is_one_value() {
+        assert_eq!(l("background:var(--jas-pane-shadow,rgba(0,0,0,0.3));"), // css-shorthand-fixture
+                   "background-color:var(--jas-pane-shadow,rgba(0,0,0,0.3));");
+    }
+
+    /// The pass-through half: what must NOT change, byte for byte.
+    #[test]
+    fn literals_longhands_urls_and_other_properties_pass_through() {
+        for s in [
+            "background:transparent;border:1px solid #555",
+            "background-color:var(--x);border-top-color:var(--y); border-right-color:var(--y); border-bottom-color:var(--y); border-left-color:var(--y)",
+            "border-bottom-color:var(--x)",
+            "box-shadow:4px 4px 12px var(--jas-pane-shadow,rgba(0,0,0,0.3))",
+            "background:url(\"data:image/svg+xml;utf8,<svg/>\") no-repeat",
+            "border:6px solid var(--x) inset", // css-shorthand-fixture
+            "",
+        ] {
+            assert_eq!(l(s), s, "must pass through unchanged");
+        }
+    }
+
+    /// Through the two callers: a YAML style and a colour swatch.
+    #[test]
+    fn build_style_and_swatch_style_return_longhands() {
+        let el = serde_json::json!({"style": {"border": "1px solid var(--app-border,#555)"}});
+        assert_eq!(super::build_style(&el, &serde_json::json!({})),
+                   "border-width:1px; border-style:solid; border-top-color:var(--app-border,#555); border-right-color:var(--app-border,#555); border-bottom-color:var(--app-border,#555); border-left-color:var(--app-border,#555)");
+        let style = super::swatch_style(16, "#fff", super::SwatchBorder::Placeholder, false, "", "");
+        assert!(style.contains("border-width:1px; border-style:dashed; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);"), "{style}");
+        assert!(!style.contains("border:1px dashed var("), "{style}");
+    }
 }
 
 fn px_value(v: &str) -> String {
@@ -3915,6 +4033,7 @@ fn render_container(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
         .map(|c| format!("col-{c}"))
         .unwrap_or_default();
     let row_class = if etype == "row" { "row" } else { "" };
+    // style-fragment: fixed per element (`etype` is the element's own YAML type)
     let gutter_reset = if etype == "row" { "--bs-gutter-x:0;" } else { "" };
     // If any child uses position: {x, y}, this container needs position:relative
     let has_abs_children = el.get("children")
@@ -3926,6 +4045,7 @@ fn render_container(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                     .map_or(false, |p| p.is_object())
             })
         });
+    // style-fragment: fixed per element (its YAML children's positioning)
     let pos_style = if has_abs_children { "position:relative;" } else { "" };
     // Apply default text color if not explicitly set in the element's style
     let has_color = el.get("style")
@@ -3956,15 +4076,20 @@ fn render_container(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
     // live wiring decision are one and the same.
     let interactive =
         has_pointer_behavior(el) || on_mousedown.is_some() || on_mouseup.is_some();
+    // style-fragment: fixed per element (its declared behaviours)
     let cursor = if interactive { "cursor:pointer;" } else { "" };
 
     // bind.selected_in: draw the 2px accent outline when this tile's
     // identity is a member of the bound list (shared with color_swatch via
     // eval_selected_in). Appended last so it overrides the base border.
+    // An OUTLINE, not a border: the off branch must state its value (a
+    // fragment absent from the new style is RESTORED by dioxus's style
+    // update, row 121), and `border:none` would erase the tile's own border.
+    // The inset offset keeps the 2px ring inside the tile, as the border was.
     let selected_border = if eval_selected_in(el, ctx) {
-        "border:2px solid #007aff;"
+        "outline:2px solid #007aff;outline-offset:-2px;"
     } else {
-        ""
+        "outline:none;outline-offset:0;"
     };
 
     let style = if visible {
@@ -3974,6 +4099,9 @@ fn render_container(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
     };
     let css_class = format!("{row_class} {col_class}").trim().to_string();
     let children = render_children(el, ctx, rctx);
+    // Row 316 (309d): a container with a summary is a named group, on both
+    // branches (`None` renders no attribute).
+    let (ax_role, ax_name) = container_ax(el, ctx);
 
     if interactive {
         rsx! {
@@ -3981,7 +4109,9 @@ fn render_container(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                 id: "{id}",
                 class: "{css_class}",
                 style: "{style}",
-                onclick: move |evt| { if let Some(ref h) = on_click { h.call(evt); } },
+                role: ax_role,
+                "aria-label": ax_name,
+                onclick:move |evt| { if let Some(ref h) = on_click { h.call(evt); } },
                 ondoubleclick: move |evt| { if let Some(ref h) = on_dblclick { h.call(evt); } },
                 onmousedown: move |evt| { if let Some(ref h) = on_mousedown { h.call(evt); } },
                 onmouseup: move |evt| { if let Some(ref h) = on_mouseup { h.call(evt); } },
@@ -3996,6 +4126,8 @@ fn render_container(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                 id: "{id}",
                 class: "{css_class}",
                 style: "{style}",
+                role: ax_role,
+                "aria-label": ax_name,
                 for child in children {
                     {child}
                 }
@@ -4110,7 +4242,6 @@ fn render_button(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderC
         static_label.to_string()
     };
     let style = build_style(el, ctx);
-    let panel_kind = rctx.panel_kind;
 
     // Evaluate bind.disabled. When true, the button is rendered dimmed
     // and pointer-events are disabled so the click handler is inert.
@@ -4121,42 +4252,13 @@ fn render_button(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderC
         .and_then(|v| v.as_str())
         .map(|expr_str| expr::eval(expr_str, ctx).to_bool())
         .unwrap_or(false);
+    // A fragment absent from the new style is RESTORED by dioxus's style update
+    // (row 121), so the off branch states its value.
     let disabled_style = if bind_disabled {
         "opacity:0.35;pointer-events:none;"
     } else {
-        ""
+        "opacity:1;pointer-events:auto;"
     };
-
-    // Opacity panel: op_make_mask dispatches Controller::make or release
-    // based on the current selection_has_mask predicate. Direct route
-    // rather than yaml-actions because the target lives on the
-    // selection's mask field, not on a panel-state key.
-    if panel_kind == Some(PanelKind::Opacity) && id == "op_make_mask" {
-        let selection_has_mask = expr::eval("selection_has_mask", ctx).to_bool();
-        let app = rctx.app.clone();
-        let mut revision = rctx.revision;
-        let handler = EventHandler::new(move |_evt: Event<MouseData>| {
-            let app = app.clone();
-            spawn(async move {
-                {
-                    let mut st = app.borrow_mut();
-                    if selection_has_mask {
-                        if let Some(tab) = st.tab_mut() {
-                            crate::document::controller::Controller::release_mask_on_selection(&mut tab.model);
-                        }
-                    } else {
-                        let clip = st.opacity_panel.new_masks_clipping;
-                        let invert = st.opacity_panel.new_masks_inverted;
-                        if let Some(tab) = st.tab_mut() {
-                            crate::document::controller::Controller::make_mask_on_selection(&mut tab.model, clip, invert);
-                        }
-                    }
-                }
-                revision += 1;
-            });
-        });
-        return rsx! { button { id: "{id}", style: "{style}", onclick: handler, "{label}" } };
-    }
 
     // Try behavior array first, then shorthand action property
     let on_click = build_click_handler(el, ctx, rctx).or_else(|| {
@@ -4252,46 +4354,9 @@ fn render_button(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderC
     }
 }
 
-/// Where a tool's options live, resolved from the compiled bundle in
-/// priority order. Double-clicking a toolbar tool button opens the
-/// ACTIVE tool's options via one of these three mutually-exclusive
-/// destinations:
-///   1. `tool_options_panel`  → show the named panel (Magic Wand).
-///   2. `tool_options_action` → invoke a one-shot action (Hand →
-///      fit_active_artboard, Zoom → zoom_to_actual_size, Artboard →
-///      fit_all_artboards).
-///   3. `tool_options_dialog` → open a modal options dialog
-///      (Paintbrush / Blob Brush / Scale / Rotate / Shear / Eyedropper).
-/// A tool declaring none of these has no dblclick options (no-op).
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum ToolOptionsDest {
-    Panel(String),
-    Action(String),
-    Dialog(String),
-}
-
-/// Resolve the active tool's options destination from the compiled
-/// bundle `tools` map, keyed by the tool's YAML id (the value of
-/// `ToolKind::panel_state_name`). The lookup mirrors the pre-bundle
-/// native toolbar: panel beats action beats dialog when more than one
-/// is present, though the spec keeps them mutually exclusive. Returns
-/// `None` when the tool isn't in the bundle or declares no options —
-/// the toolbar dblclick is then a silent no-op. Builds the list from
-/// the bundle, never a hardcoded tool table.
-fn tool_options_dest_for_yaml_id(yaml_id: &str) -> Option<ToolOptionsDest> {
-    let ws = super::workspace::Workspace::load()?;
-    let tool = ws.data().get("tools")?.get(yaml_id)?;
-    if let Some(p) = tool.get("tool_options_panel").and_then(|v| v.as_str()) {
-        return Some(ToolOptionsDest::Panel(p.to_string()));
-    }
-    if let Some(a) = tool.get("tool_options_action").and_then(|v| v.as_str()) {
-        return Some(ToolOptionsDest::Action(a.to_string()));
-    }
-    if let Some(d) = tool.get("tool_options_dialog").and_then(|v| v.as_str()) {
-        return Some(ToolOptionsDest::Dialog(d.to_string()));
-    }
-    None
-}
+// The options resolver and the tool-slot test are shared with the engine's
+// panel door: `super::tool_options`.
+use super::tool_options::{is_toolbar_tool_slot, tool_options_dest_for_yaml_id, ToolOptionsDest};
 
 /// Map a YAML panel id (the value of `tool_options_panel`) to its
 /// `PanelKind`. Returns `None` when the id matches no known panel — the
@@ -4303,24 +4368,6 @@ fn panel_id_to_kind(id: &str) -> Option<PanelKind> {
         // Add other tool panels here as they gain tool_options_panel.
         _ => return None,
     })
-}
-
-/// True when this icon_button is a TOOLBAR TOOL SLOT — a button whose
-/// `behavior` declares an `action: select_tool` (every layout toolbar
-/// slot). This is the discriminator the dblclick-opens-tool-options
-/// gesture is scoped to: panels' op_* buttons, dialog toggles, and the
-/// long-press flyout items (which `set` active_tool + `close_dialog`
-/// but carry no `select_tool` action) all return false and never get
-/// the dblclick.
-fn is_toolbar_tool_slot(el: &serde_json::Value) -> bool {
-    el.get("behavior")
-        .and_then(|b| b.as_array())
-        .map(|behaviors| {
-            behaviors.iter().any(|b| {
-                b.get("action").and_then(|a| a.as_str()) == Some("select_tool")
-            })
-        })
-        .unwrap_or(false)
 }
 
 /// Resolve an icon_button's checked state and the color its highlight uses
@@ -4380,7 +4427,6 @@ fn render_icon_button(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Re
     let id = get_id(el);
     let summary = el.get("summary").and_then(|s| s.as_str()).unwrap_or("");
     let style = build_style(el, ctx);
-    let panel_kind = rctx.panel_kind;
 
     // Evaluate bind.checked + resolve the highlight color. The highlight is
     // applied by CSS via the `data-checked` attribute + `--jas-check-bg`
@@ -4522,28 +4568,7 @@ fn render_icon_button(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Re
     // Toolbar buttons omit `label` entirely and stay icon-only.
     let label_text = el.get("label").and_then(|l| l.as_str()).unwrap_or("").to_string();
 
-    // Opacity panel: op_link_indicator click toggles mask.linked on
-    // every selected mask via Controller. Same pattern as
-    // op_make_mask in render_button. OPACITY.md §Document model.
-    let opacity_link_click: Option<EventHandler<Event<MouseData>>> =
-        if panel_kind == Some(PanelKind::Opacity) && id == "op_link_indicator" {
-            let app = rctx.app.clone();
-            let mut revision = rctx.revision;
-            Some(EventHandler::new(move |_evt: Event<MouseData>| {
-                let app = app.clone();
-                spawn(async move {
-                    let mut st = app.borrow_mut();
-                    if let Some(tab) = st.tab_mut() {
-                        crate::document::controller::Controller::toggle_mask_linked_on_selection(&mut tab.model);
-                    }
-                    revision += 1;
-                });
-            }))
-        } else {
-            None
-        };
-
-    let on_click = opacity_link_click.or_else(|| build_click_handler(el, ctx, rctx));
+    let on_click = build_click_handler(el, ctx, rctx);
     let on_mousedown = build_mousedown_handler(el, ctx, rctx);
     let on_mouseup = build_mouseup_handler(el, ctx, rctx);
 
@@ -4652,6 +4677,7 @@ fn render_icon_button(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Re
     } else {
         String::new()
     };
+    // style-fragment: fixed per element (the tool's declared alternates)
     let position_style = if has_alternates {
         "position:relative;"
     } else {
@@ -4787,7 +4813,9 @@ fn render_icon_button_group(el: &serde_json::Value, ctx: &serde_json::Value, rct
             })
             .unwrap_or_default();
         let active = value == current_value;
-        let bg = if active { "background:#505050;" } else { "" };
+        // The inactive option states its colour, or the option left would keep
+        // its highlight: dioxus's style update restores a dropped fragment (row 121).
+        let bg = if active { "background:#505050;" } else { "background:transparent;" };
         let key = format!("{id}-{i}");
         let dlg_field = dlg_field.clone();
         let value_for_dlg = value.clone();
@@ -4798,7 +4826,7 @@ fn render_icon_button_group(el: &serde_json::Value, ctx: &serde_json::Value, rct
         rsx! {
             div {
                 key: "{key}",
-                style: "display:flex;align-items:center;justify-content:center;width:24px;height:20px;border:1px solid var(--jas-border,#555);border-radius:2px;cursor:pointer;{bg}",
+                style: "display:flex;align-items:center;justify-content:center;width:24px;height:20px;border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);border-radius:2px;cursor:pointer;{bg}",
                 onclick: move |_| {
                     // Dialog binding: write the chosen value into the dialog state.
                     if !dlg_field.is_empty() {
@@ -4888,12 +4916,12 @@ fn render_reference_point_widget(el: &serde_json::Value, ctx: &serde_json::Value
         let app_for_click = app.clone();
         let behaviors = change_behaviors.clone();
         let ctx_snapshot = ctx.clone();
-        let bg = if active { "background:var(--jas-accent,#4a90d9);" } else { "background:transparent;" };
+        let bg = if active { "background-color:var(--jas-accent,#4a90d9);" } else { "background:transparent;" };
         rsx! {
             div {
                 key: "{key}",
                 title: "{name}",
-                style: "width:8px;height:8px;border:1px solid var(--jas-border,#555);border-radius:1px;cursor:pointer;{bg}",
+                style: "width:8px;height:8px;border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);border-radius:1px;cursor:pointer;{bg}",
                 onclick: move |_| {
                     let mut ctx_snap = ctx_snapshot.clone();
                     if let serde_json::Value::Object(obj) = &mut ctx_snap {
@@ -4937,6 +4965,14 @@ fn render_reference_point_widget(el: &serde_json::Value, ctx: &serde_json::Value
     }
 }
 
+/// A slider's inline style: it takes the row's remaining width (`flex:1`), then
+/// the element's own declared style.
+fn slider_style(style: &str) -> String {
+    // min-width:0 lets it shrink below the browser's intrinsic range width
+    // (row 66), so a row's number input and unit stay inside it.
+    format!("flex:1;min-width:0;{style}")
+}
+
 fn render_slider(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
     let id = get_id(el);
     let min = el.get("min").and_then(|m| m.as_i64()).unwrap_or(0);
@@ -4944,6 +4980,7 @@ fn render_slider(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderC
     let step = el.get("step").and_then(|s| s.as_i64()).unwrap_or(1);
     let style = build_style(el, ctx);
 
+    let slider_panel_kind = rctx.panel_kind;
     let bind_expr = el.get("bind").and_then(|b| b.get("value")).and_then(|v| v.as_str()).unwrap_or("");
     let panel_field = bind_expr.strip_prefix("panel.").or_else(|| {
         bind_expr.strip_prefix("{{panel.").and_then(|s| s.strip_suffix("}}"))
@@ -4990,7 +5027,7 @@ fn render_slider(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderC
             // continue the drag past the first oninput.
             value: "{value}",
             disabled: disabled,
-            style: "flex:1;{style}",
+            style: "{slider_style(&style)}",
             // oninput fires on every drag tick — use the "live"
             // setter that updates the canvas color but skips the
             // recent-colors push (CLR-070). onchange fires on
@@ -5029,17 +5066,36 @@ fn render_slider(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderC
                 if !dlg_field.is_empty() { return; }
                 if panel_field.is_empty() { return; }
                 let color = compute_color_from_panel(&panel_field, new_val, &panel);
-                if let Some(color) = color {
-                    let app = app.clone();
-                    let mut revision = revision;
-                    spawn(async move {
-                        app.borrow_mut().set_active_color(color);
-                        revision += 1;
-                    });
-                }
+                let app = app.clone();
+                let mut revision = revision;
+                let panel_field = panel_field.clone();
+                spawn(async move {
+                    match color {
+                        Some(color) => app.borrow_mut().set_active_color(color),
+                        // Not a colour field: the panel's own write (row 175).
+                        None => commit_panel_slider_value(
+                            &mut app.borrow_mut(), slider_panel_kind, &panel_field, new_val),
+                    }
+                    revision += 1;
+                });
             },
         }
     }
+}
+
+/// A panel slider's committed value when it is not a Color field: the panel's
+/// own write (`commit_panel_field`), the one the field beside it makes. The
+/// Opacity slider (row 175) writes the selection through the Properties law
+/// this way. Nothing without a panel kind, so a stray slider never writes the
+/// Stroke panel (`commit_panel_field`'s `None` arm).
+pub(crate) fn commit_panel_slider_value(
+    st: &mut crate::workspace::app_state::AppState,
+    panel_kind: Option<PanelKind>,
+    field: &str,
+    value: f64,
+) {
+    if panel_kind.is_none() { return; }
+    commit_panel_field(st, panel_kind, field, &serde_json::json!(value));
 }
 
 /// Compute a color from panel state with one field changed.
@@ -5102,7 +5158,17 @@ fn commit_panel_field(
         }
         Some(PanelKind::Opacity) => {
             set_opacity_field(&mut st.opacity_panel, f, v);
-            // Phase 1: panel-local only; selection sync deferred.
+            // Opacity and blend mode write the SELECTION through the Properties
+            // law, the mapping the engine's panel door uses (`panel_behavior.rs`,
+            // since W2b-8). The value passes through as the panel holds it
+            // (PERCENT for opacity; `properties_host` divides by 100). Until
+            // 2026-11-06 this arm was panel-local, so on the web an Opacity edit
+            // changed nothing on the canvas (web level 2: 2 scripts).
+            if let Some(prop) = super::properties_host::opacity_prop_key(f) {
+                if let Some(tab) = st.tabs.get_mut(st.active_tab) {
+                    super::properties_host::apply_field(&mut tab.model, prop, v, false);
+                }
+            }
         }
         // The fields are derived from the selection, so there is no struct to
         // write: the edit goes to the selection (W2b-P).
@@ -5112,6 +5178,13 @@ fn commit_panel_field(
         // state.
         _ => {}
     }
+}
+
+/// The text a `number_input` shows for `value` (WIDGET_EVENTS.md §Showing a
+/// number): at most four decimals, trailing zeros removed, one rule with the
+/// Mac (`fmtNum`) and the panel plan's `display`.
+fn number_input_text(value: f64) -> String {
+    crate::interpreter::character_host::fmt_num(value)
 }
 
 fn render_number_input(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
@@ -5212,6 +5285,9 @@ fn render_number_input(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &R
         }))
     } else { None };
 
+    // WIDGET_EVENTS.md §Showing a number (row 183): the text shown is
+    // `fmt_num`'s; the remount key keeps the raw value.
+    let shown = number_input_text(value);
     if panel_handler.is_some() {
         rsx! {
             input {
@@ -5226,7 +5302,7 @@ fn render_number_input(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &R
                 min: "{min}",
                 max: "{max}",
                 step: "{step_attr}",
-                value: "{value}",
+                value: "{shown}",
                 // flex-shrink:0 — when the parent row sets `flex:1`
                 // on the slider, the slider's flex-grow eats remaining
                 // space but the default flex-shrink:1 on the
@@ -5236,7 +5312,7 @@ fn render_number_input(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &R
                 // box-sizing:border-box so the yaml `width` includes
                 // the border + padding, matching the visual size the
                 // author asked for.
-                style: "flex-shrink:0;box-sizing:border-box;color:var(--jas-text,#ccc);background:var(--jas-pane-bg-dark,#333);border:1px solid var(--jas-border,#555);padding:1px 4px;{style}",
+                style: "{number_input_style(&style)}",
                 onchange: move |evt: Event<FormData>| {
                     if let Some(ref h) = panel_handler { h.call(evt); }
                 },
@@ -5251,8 +5327,8 @@ fn render_number_input(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &R
                 min: "{min}",
                 max: "{max}",
                 step: "{step_attr}",
-                value: "{value}",
-                style: "min-width:0;color:var(--jas-text,#ccc);background:var(--jas-pane-bg-dark,#333);border:1px solid var(--jas-border,#555);{style}",
+                value: "{shown}",
+                style: "min-width:0;color:var(--jas-text,#ccc);background-color:var(--jas-pane-bg-dark,#333);border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);{style}",
                 oninput: move |evt: Event<FormData>| {
                     // Same commit rule as the panel branch above and as
                     // JasSwift's `renderNumberInput`: accepted by the
@@ -5283,6 +5359,12 @@ fn render_number_input(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &R
 /// and routed to the same per-panel dispatch as `number_input`. An
 /// empty entry on a `nullable: true` widget commits `None`; on a
 /// non-nullable widget it reverts.
+/// A length input's inline style (both branches), then the element's own
+/// declared style.
+fn length_input_style(style: &str) -> String {
+    format!("min-width:0;max-width:100%;box-sizing:border-box;color:var(--jas-text,#ccc);background-color:var(--jas-pane-bg-dark,#333);border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);{style}")
+}
+
 fn render_length_input(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
     use super::length;
 
@@ -5419,7 +5501,7 @@ fn render_length_input(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &R
                 r#type: "text",
                 placeholder: "{placeholder}",
                 value: "{display_value}",
-                style: "min-width:0;color:var(--jas-text,#ccc);background:var(--jas-pane-bg-dark,#333);border:1px solid var(--jas-border,#555);{style}",
+                style: "{length_input_style(&style)}",
                 onchange: move |evt: Event<FormData>| {
                     if let Some(ref h) = panel_handler { h.call(evt); }
                 },
@@ -5436,7 +5518,7 @@ fn render_length_input(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &R
                 placeholder: "{placeholder}",
                 value: "{display_value}",
                 readonly: true,
-                style: "min-width:0;color:var(--jas-text,#ccc);background:var(--jas-pane-bg-dark,#333);border:1px solid var(--jas-border,#555);{style}",
+                style: "{length_input_style(&style)}",
                 oninput: move |_evt: Event<FormData>| {
                     revision += 1;
                 },
@@ -5468,6 +5550,9 @@ fn render_text_input(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Ren
     let mut dialog_signal = rctx.dialog_ctx.0;
     let mut revision = rctx.revision;
     let app = rctx.app.clone();
+    // Row 276: the one computed-bind door's captures (computed_bind_door).
+    let ctx_snapshot = ctx.clone();
+    let el_for_commit = if declares_commit_behavior(el) { el.clone() } else { serde_json::Value::Null };
     let app_for_input = app.clone();
     let panel_kind = rctx.panel_kind;
     // Special case: layers panel search binding
@@ -5508,26 +5593,24 @@ fn render_text_input(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Ren
         value
     };
 
-    // Artboards rename input: special-cased Enter/Escape/blur
-    // handlers since the generic onchange path can't discover the
-    // ab.id needed for confirm_artboard_rename. The YAML behavior
-    // block declares the actions but the renderer fills params from
-    // ctx (artboard_id) and from the input value (new_name).
-    let is_artboard_rename = panel_kind == Some(PanelKind::Artboards) && id == "ap_name_edit";
-    let rename_artboard_id: Option<String> = if is_artboard_rename {
-        ctx.get("ab")
-            .and_then(|a| a.get("id"))
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string())
-    } else {
-        None
-    };
+    // A field that DECLARES `keydown` or `blur` behaviors gets them on the
+    // generic route (`run_text_entry_behavior`; WIDGET_EVENTS.md, "Typing in a
+    // text field"). The rule is the declaration, never the id: until row 179
+    // the Artboards rename field was special-cased here by id. A row's names
+    // (`ab`) are in `ctx`. `autofocus: true` is declared in the YAML too.
+    let declares_keydown = declares_event(el, "keydown");
+    let declares_blur = declares_event(el, "blur");
+    let autofocus = el.get("autofocus").and_then(|v| v.as_bool()).unwrap_or(false);
     let app_for_keydown = app.clone();
     let app_for_blur = app.clone();
     let mut revision_keydown = revision;
     let mut revision_blur = revision;
-    let rename_id_keydown = rename_artboard_id.clone();
-    let rename_id_blur = rename_artboard_id.clone();
+    let el_for_entry_keydown = el.clone();
+    let el_for_entry_blur = el.clone();
+    let ctx_for_entry_keydown = ctx.clone();
+    let ctx_for_entry_blur = ctx.clone();
+    let dom_id_keydown = id.clone();
+    let dom_id_blur = id.clone();
 
     rsx! {
         input {
@@ -5563,64 +5646,29 @@ fn render_text_input(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Ren
             r#type: "text",
             placeholder: "{placeholder}",
             initial_value: "{value}",
-            autofocus: is_artboard_rename,
-            style: "min-width:0;color:var(--jas-text,#ccc);background:var(--jas-pane-bg-dark,#333);border:1px solid var(--jas-border,#555);{visibility_style}{style}",
+            autofocus: autofocus,
             onkeydown: move |evt: Event<KeyboardData>| {
-                if !is_artboard_rename { return; }
-                let key = evt.data().key();
-                let Some(ref ab_id) = rename_id_keydown else { return; };
-                if key == dioxus::prelude::Key::Enter {
-                    let app = app_for_keydown.clone();
-                    let id = ab_id.clone();
-                    #[cfg(target_arch = "wasm32")]
-                    let new_val = web_sys::window()
-                        .and_then(|w| w.document())
-                        .and_then(|d| d.get_element_by_id("ap_name_edit"))
-                        .and_then(|el| js_sys::Reflect::get(&el, &"value".into()).ok())
-                        .and_then(|v| v.as_string())
-                        .unwrap_or_default();
-                    #[cfg(not(target_arch = "wasm32"))]
-                    let new_val = String::new();
-                    spawn(async move {
-                        let mut st = app.borrow_mut();
-                        let mut params = serde_json::Map::new();
-                        params.insert("artboard_id".into(), serde_json::Value::String(id));
-                        params.insert("new_name".into(), serde_json::Value::String(new_val));
-                        dispatch_action("confirm_artboard_rename", &params, &mut st);
-                        revision_keydown += 1;
-                    });
-                } else if key == dioxus::prelude::Key::Escape {
-                    let app = app_for_keydown.clone();
-                    spawn(async move {
-                        let mut st = app.borrow_mut();
-                        let params = serde_json::Map::new();
-                        dispatch_action("cancel_artboard_rename", &params, &mut st);
-                        revision_keydown += 1;
-                    });
+                if !declares_keydown { return; }
+                // `event.key` is the key's name, as the reference spells it
+                // ("Enter", "Escape", or the character).
+                let key = evt.data().key().to_string();
+                let text = field_text(&dom_id_keydown);
+                {
+                    let mut st = app_for_keydown.borrow_mut();
+                    run_text_entry_behavior(&el_for_entry_keydown, &text, Some(&key),
+                                            &ctx_for_entry_keydown, &mut st, "keydown");
                 }
+                revision_keydown += 1;
             },
             onblur: move |_: Event<FocusData>| {
-                if !is_artboard_rename { return; }
-                let Some(ref ab_id) = rename_id_blur else { return; };
-                let app = app_for_blur.clone();
-                let id = ab_id.clone();
-                #[cfg(target_arch = "wasm32")]
-                let new_val = web_sys::window()
-                    .and_then(|w| w.document())
-                    .and_then(|d| d.get_element_by_id("ap_name_edit"))
-                    .and_then(|el| js_sys::Reflect::get(&el, &"value".into()).ok())
-                    .and_then(|v| v.as_string())
-                    .unwrap_or_default();
-                #[cfg(not(target_arch = "wasm32"))]
-                let new_val = String::new();
-                spawn(async move {
-                    let mut st = app.borrow_mut();
-                    let mut params = serde_json::Map::new();
-                    params.insert("artboard_id".into(), serde_json::Value::String(id));
-                    params.insert("new_name".into(), serde_json::Value::String(new_val));
-                    dispatch_action("confirm_artboard_rename", &params, &mut st);
-                    revision_blur += 1;
-                });
+                if !declares_blur { return; }
+                let text = field_text(&dom_id_blur);
+                {
+                    let mut st = app_for_blur.borrow_mut();
+                    run_text_entry_behavior(&el_for_entry_blur, &text, None,
+                                            &ctx_for_entry_blur, &mut st, "blur");
+                }
+                revision_blur += 1;
             },
             onchange: move |evt: Event<FormData>| {
                 let new_val = evt.value();
@@ -5702,7 +5750,12 @@ fn render_text_input(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Ren
                         });
                     }
                     BindTarget::None => {
-                        revision += 1;
+                        // Row 276: a computed bind's commit/change behavior runs
+                        // (the one door). Inert for a field whose behaviors are
+                        // keydown/blur only (ap_name_edit, lp_name_edit): those
+                        // run from their own handlers, and el_for_commit is Null.
+                        computed_bind_door(&el_for_commit, serde_json::json!(new_val), &ctx_snapshot,
+                                           dialog_signal, &app, revision);
                     }
                 }
             },
@@ -5752,6 +5805,18 @@ fn render_text_input(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Ren
     }
 }
 
+/// A dropdown's inline style, then the element's own declared style.
+fn select_style(style: &str) -> String {
+    format!("max-width:100%;box-sizing:border-box;color:var(--jas-text,#ccc);background-color:var(--jas-pane-bg-dark,#333);border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);font-size:11px;padding:2px 4px;{style}")
+}
+
+/// A number input's inline style (the committing branch), then the element's
+/// own declared style. `flex-shrink:0` keeps the declared width in a row whose
+/// slider grows; `box-sizing:border-box` makes that width include the border.
+fn number_input_style(style: &str) -> String {
+    format!("flex-shrink:0;max-width:100%;box-sizing:border-box;color:var(--jas-text,#ccc);background-color:var(--jas-pane-bg-dark,#333);border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);padding:1px 4px;{style}")
+}
+
 fn render_select(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
     let id = get_id(el);
     let style = build_style(el, ctx);
@@ -5780,19 +5845,26 @@ fn render_select(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderC
     let mut revision = rctx.revision;
     let cv = current_value.clone();
     let panel_kind = rctx.panel_kind;
+    // The widget's declared commit behaviors (`commit` or `change`), run after
+    // the bind write, as `render_combo_box` runs them. The Gradient panel's
+    // method select reaches the selection only through its `change`.
+    let ctx_snapshot = ctx.clone();
+    let el_for_commit = if declares_commit_behavior(el) { el.clone() } else { serde_json::Value::Null };
 
     rsx! {
         select {
             id: "{id}",
             value: "{current_value}",
             disabled: disabled,
-            style: "color:var(--jas-text,#ccc);background:var(--jas-pane-bg-dark,#333);border:1px solid var(--jas-border,#555);font-size:11px;padding:2px 4px;{style}",
+            style: "{select_style(&style)}",
             onchange: move |evt: Event<FormData>| {
                 let new_val = evt.value();
                 match &bind_target {
                     BindTarget::Dialog(field) => {
                         if let Some(mut ds) = dialog_signal() {
                             ds.set_value(field, serde_json::json!(new_val));
+                            // Row 270: then the declared `change` behavior.
+                            apply_dialog_behavior(&el_for_commit, &serde_json::json!(new_val), &mut ds, &app);
                             dialog_signal.set(Some(ds));
                         }
                     }
@@ -5800,12 +5872,31 @@ fn render_select(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderC
                         let f = field.clone();
                         let v = new_val.clone();
                         let app = app.clone();
+                        let ctx_snapshot = ctx_snapshot.clone();
+                        let el_for_commit = el_for_commit.clone();
+                        let mut revision = revision;
                         spawn(async move {
-                            let mut st = app.borrow_mut();
-                            commit_panel_field(&mut st, panel_kind, &f, &serde_json::json!(v));
+                            {
+                                let mut st = app.borrow_mut();
+                                let json_val = serde_json::json!(v);
+                                commit_panel_field(&mut st, panel_kind, &f, &json_val);
+                                if !el_for_commit.is_null() {
+                                    run_input_commit_behavior(&el_for_commit, &f, &json_val, &ctx_snapshot, &mut st);
+                                }
+                            }
+                            // After the write and the behavior, as the combo box does
+                            // (LINKHILITE): a bump before the async write repaints stale.
+                            revision += 1;
                         });
+                        return;
                     }
-                    BindTarget::None => { return; }
+                    // A computed bind (Artboard Options' Fill): nothing is written
+                    // back, but the declared `change` behavior runs (row 270).
+                    BindTarget::None => {
+                        computed_bind_door(&el_for_commit, serde_json::json!(new_val), &ctx_snapshot,
+                                           dialog_signal, &app, revision);
+                        return;
+                    }
                 }
                 revision += 1;
             },
@@ -5907,10 +5998,15 @@ fn render_icon_select(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Re
     let mut dialog_signal = rctx.dialog_ctx.0;
     let app = rctx.app.clone();
     let mut revision = rctx.revision;
+    // Row 276: the one computed-bind door's captures (computed_bind_door).
+    let ctx_snapshot = ctx.clone();
+    let el_for_commit = if declares_commit_behavior(el) { el.clone() } else { serde_json::Value::Null };
     let cv = current_value.clone();
     let panel_kind = rctx.panel_kind;
 
-    let dim = if disabled { "opacity:0.4;cursor:not-allowed;" } else { "" };
+    // A fragment absent from the new style is RESTORED by dioxus's style update
+    // (row 121), so the off branch states its value. (`cursor:pointer` is in the base style.)
+    let dim = if disabled { "opacity:0.4;cursor:not-allowed;" } else { "opacity:1;cursor:pointer;" };
     let select_cursor = if disabled { "not-allowed" } else { "pointer" };
 
     rsx! {
@@ -5945,7 +6041,12 @@ fn render_icon_select(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Re
                                 commit_panel_field(&mut st, panel_kind, &f, &serde_json::json!(v));
                             });
                         }
-                        BindTarget::None => { return; }
+                        BindTarget::None => {
+                            // Row 276: a computed bind's behavior runs (the one door).
+                            computed_bind_door(&el_for_commit, serde_json::json!(new_val), &ctx_snapshot,
+                                               dialog_signal, &app, revision);
+                            return;
+                        }
                     }
                     revision += 1;
                 },
@@ -6006,12 +6107,7 @@ fn render_combo_box(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
     // linked arrowhead-scale mirror). No-op unless the combo declares
     // commit behavior.
     let ctx_snapshot = ctx.clone();
-    let has_commit_behavior = el
-        .get("behavior")
-        .and_then(|b| b.as_array())
-        .map(|arr| arr.iter().any(|b| b.get("event").and_then(|e| e.as_str()) == Some("commit")))
-        .unwrap_or(false);
-    let el_for_commit = if has_commit_behavior { el.clone() } else { serde_json::Value::Null };
+    let el_for_commit = if declares_commit_behavior(el) { el.clone() } else { serde_json::Value::Null };
 
     rsx! {
         span {
@@ -6030,7 +6126,7 @@ fn render_combo_box(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                 list: "{list_id}",
                 value: "{current_value}",
                 disabled: disabled,
-                style: "color:var(--jas-text,#ccc);background:var(--jas-pane-bg-dark,#333);border:1px solid var(--jas-border,#555);font-size:11px;padding:2px 4px;width:100%",
+                style: "color:var(--jas-text,#ccc);background-color:var(--jas-pane-bg-dark,#333);border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);font-size:11px;padding:2px 4px;width:100%",
                 onchange: move |evt: Event<FormData>| {
                     let new_val = evt.value();
                     match &bind_target {
@@ -6085,7 +6181,12 @@ fn render_combo_box(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                                 revision += 1;
                             });
                         }
-                        BindTarget::None => {}
+                        BindTarget::None => {
+                            // A computed bind: no write-back, but the declared
+                            // behavior runs (row 268; the one door, row 276).
+                            computed_bind_door(&el_for_commit, serde_json::json!(new_val), &ctx_snapshot,
+                                               dialog_signal, &app, revision);
+                        }
                     }
                 },
             }
@@ -6095,6 +6196,71 @@ fn render_combo_box(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
             }
         }
     }
+}
+
+/// Row 276: THE door for a commit on a COMPUTED bind (`BindTarget::None`),
+/// called by every web renderer that classifies a bind, so none routes only one
+/// context (render_select ran the dialog's behavior and dropped the panel's).
+/// Inside a dialog the declared behavior runs on the dialog's state
+/// (`apply_dialog_behavior`); in a panel it runs on the app
+/// (`commit_computed_bind`), deferred as the panel writes are, and the
+/// revision then bumps. `el_for_commit` is Null for a widget that declares no
+/// commit/change behavior, and then neither path runs anything.
+fn computed_bind_door(
+    el_for_commit: &serde_json::Value,
+    committed: serde_json::Value,
+    ctx_snapshot: &serde_json::Value,
+    mut dialog_signal: Signal<Option<super::dialog_state::DialogState>>,
+    app: &AppHandle,
+    mut revision: Signal<u64>,
+) {
+    if let Some(mut ds) = dialog_signal() {
+        apply_dialog_behavior(el_for_commit, &committed, &mut ds, app);
+        dialog_signal.set(Some(ds));
+        revision += 1;
+        return;
+    }
+    let raw = match &committed {
+        serde_json::Value::String(s) => s.clone(),
+        other => other.to_string(),
+    };
+    let app = app.clone();
+    let ctx_snapshot = ctx_snapshot.clone();
+    let el_for_commit = el_for_commit.clone();
+    spawn(async move {
+        if !el_for_commit.is_null() {
+            let mut st = app.borrow_mut();
+            commit_computed_bind(&el_for_commit, &raw, &ctx_snapshot, &mut st);
+        }
+        revision += 1;
+    });
+}
+
+/// A commit on a widget whose `bind.value` is a COMPUTED expression (one that
+/// names no `panel.`/`dialog.` field, `BindTarget::None`): nothing can be
+/// written back, but the widget's declared `commit`/`change` behavior must
+/// still run, with `event.value` the committed value. Row 268: the Gradient
+/// Location combo's bind became `if panel.selected_midpoint_index >= 0 then …`
+/// (row 198) and the web dropped its behavior with the write. A number parses
+/// as a number, as the panel arm's does.
+fn commit_computed_bind(
+    el: &serde_json::Value,
+    raw: &str,
+    render_ctx: &serde_json::Value,
+    st: &mut crate::workspace::app_state::AppState,
+) {
+    if !declares_commit_behavior(el) {
+        return;
+    }
+    let committed = match raw.parse::<f64>() {
+        Ok(n) => serde_json::json!(n),
+        Err(_) => match raw {
+            "true" => serde_json::json!(true),
+            "false" => serde_json::json!(false),
+            _ => serde_json::json!(raw),
+        },
+    };
+    run_input_commit_behavior(el, "", &committed, render_ctx, st);
 }
 
 /// A `combo_box`'s presets as `<datalist>` entries, read by
@@ -6142,11 +6308,13 @@ fn render_toggle(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderC
     };
 
     let bind_target = classify_bind(bind_expr);
-    let bind_expr_owned = bind_expr.to_string();
     let mut dialog_signal = rctx.dialog_ctx.0;
     let app = rctx.app.clone();
     let mut revision = rctx.revision;
-    let on_click = build_click_handler(el, ctx, rctx);
+    // Row 276: the one computed-bind door's captures (computed_bind_door).
+    let ctx_snapshot = ctx.clone();
+    let el_for_commit = if declares_commit_behavior(el) { el.clone() } else { serde_json::Value::Null };
+    let on_click = build_click_handler(el, &boolean_press_ctx(ctx, checked), rctx);
     let panel_kind = rctx.panel_kind;
 
     // Optional icon field: when present the toggle renders as a
@@ -6168,12 +6336,17 @@ fn render_toggle(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderC
         String::new()
     };
 
+    // Unchecked states its colour: a fragment absent from the new style is
+    // RESTORED by dioxus's style update (row 120). The YAML `{style}` follows
+    // and still wins.
     let bg_style = if checked {
-        "background:var(--jas-button-checked,#505050);".to_string()
+        "background-color:var(--jas-button-checked,#505050);".to_string()
     } else {
-        String::new()
+        "background-color:transparent;".to_string()
     };
-    let dim = if disabled { "opacity:0.4;" } else { "" };
+    // A fragment absent from the new style is RESTORED by dioxus's style update
+    // (row 121), so the off branch states its value.
+    let dim = if disabled { "opacity:0.4;" } else { "opacity:1;" };
 
     let onclick = move |evt: Event<MouseData>| {
         if disabled { return; }
@@ -6182,39 +6355,6 @@ fn render_toggle(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderC
             return;
         }
         let new_val = !checked;
-        // Opacity panel selection-mask bindings: `selection_mask_clip` /
-        // `selection_mask_invert` route directly to Controller methods
-        // (the flag lives on the selected element's mask, not on the
-        // panel-local state). See OPACITY.md § States.
-        if panel_kind == Some(PanelKind::Opacity) {
-            let handled = match bind_expr_owned.as_str() {
-                "selection_mask_clip" => {
-                    let app = app.clone();
-                    spawn(async move {
-                        let mut st = app.borrow_mut();
-                        if let Some(tab) = st.tab_mut() {
-                            crate::document::controller::Controller::set_mask_clip_on_selection(&mut tab.model, new_val);
-                        }
-                    });
-                    true
-                }
-                "selection_mask_invert" => {
-                    let app = app.clone();
-                    spawn(async move {
-                        let mut st = app.borrow_mut();
-                        if let Some(tab) = st.tab_mut() {
-                            crate::document::controller::Controller::set_mask_invert_on_selection(&mut tab.model, new_val);
-                        }
-                    });
-                    true
-                }
-                _ => false,
-            };
-            if handled {
-                revision += 1;
-                return;
-            }
-        }
         match &bind_target {
             BindTarget::Dialog(field) => {
                 if let Some(mut ds) = dialog_signal() {
@@ -6284,7 +6424,12 @@ fn render_toggle(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderC
                 });
                 return;
             }
-            BindTarget::None => {}
+            BindTarget::None => {
+                // Row 276: a computed bind's change behavior runs (the one door).
+                computed_bind_door(&el_for_commit, serde_json::json!(new_val), &ctx_snapshot,
+                                   dialog_signal, &app, revision);
+                return;
+            }
         }
         revision += 1;
     };
@@ -6326,6 +6471,113 @@ fn render_toggle(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderC
 /// without it pressing the shown orientation swapped it.
 fn behavior_condition_holds(b: &serde_json::Value, ctx: &serde_json::Value) -> bool {
     b.get("condition").and_then(|c| c.as_str()).map_or(true, |c| expr::eval(c, ctx).to_bool())
+}
+
+/// A dialog widget's declared `commit`/`change` behavior, run as the web's
+/// dialog needs it (row 270): its `effects`, and its `action`'s own effects
+/// with the action's params evaluated against `event.value`, walked through
+/// their `if:` branches. Each `set: { dialog.<field>: <expr> }` comes back as
+/// a `(field, value)` write for the live `DialogState` (later effects see the
+/// earlier writes); every other effect comes back with the context to run it
+/// in, for the AppState runner. The select read the bound value and ran
+/// nothing, so Artboard Options' Fill and Size presets did nothing on the web.
+pub(crate) fn dialog_behavior_effects(
+    el: &serde_json::Value,
+    committed: &serde_json::Value,
+    dialog: &serde_json::Map<String, serde_json::Value>,
+    dialog_params: &serde_json::Map<String, serde_json::Value>,
+) -> (Vec<(String, serde_json::Value)>, Vec<(serde_json::Value, serde_json::Value)>) {
+    use serde_json::{json, Value};
+    let mut dialog = dialog.clone();
+    let mut writes = Vec::new();
+    let mut rest = Vec::new();
+    fn walk(effs: &[Value], param: &Value, dialog: &mut serde_json::Map<String, Value>,
+            writes: &mut Vec<(String, Value)>, rest: &mut Vec<(Value, Value)>, event: &Value) {
+        for e in effs {
+            let ctx = json!({ "dialog": Value::Object(dialog.clone()), "param": param, "event": event });
+            if let Some(cond) = e.get("if") {
+                let holds = cond.get("condition").and_then(|c| c.as_str())
+                    .map_or(false, |c| expr::eval(c, &ctx).to_bool());
+                let branch = if holds { cond.get("then") } else { cond.get("else") };
+                if let Some(b) = branch.and_then(|b| b.as_array()) {
+                    walk(b, param, dialog, writes, rest, event);
+                }
+            } else if let Some(set) = e.get("set").and_then(|v| v.as_object()) {
+                let mut residual = serde_json::Map::new();
+                for (k, v) in set {
+                    if let Some(field) = k.strip_prefix('$').unwrap_or(k).strip_prefix("dialog.") {
+                        let val = match v.as_str() {
+                            Some(x) => super::effects::value_to_json(&expr::eval(x, &ctx)),
+                            None => v.clone(),
+                        };
+                        dialog.insert(field.to_string(), val.clone());
+                        writes.push((field.to_string(), val));
+                    } else {
+                        residual.insert(k.clone(), v.clone());
+                    }
+                }
+                if !residual.is_empty() {
+                    rest.push((json!({ "set": residual }), ctx));
+                }
+            } else {
+                rest.push((e.clone(), ctx));
+            }
+        }
+    }
+    let event = json!({ "value": committed });
+    let behaviors = el.get("behavior").and_then(|b| b.as_array()).cloned().unwrap_or_default();
+    let ws = crate::interpreter::workspace::Workspace::load();
+    for b in behaviors.iter().filter(|b| b.get("event").and_then(|e| e.as_str())
+        .is_some_and(|e| crate::interpreter::widget_commit::COMMIT_EVENTS.contains(&e))) {
+        let outer = json!({ "dialog": Value::Object(dialog.clone()), "param": dialog_params, "event": event });
+        if !behavior_condition_holds(b, &outer) {
+            continue;
+        }
+        if let Some(effs) = b.get("effects").and_then(|e| e.as_array()) {
+            walk(effs, &Value::Object(dialog_params.clone()), &mut dialog, &mut writes, &mut rest, &event);
+        }
+        if let Some(action) = b.get("action").and_then(|a| a.as_str()) {
+            let mut resolved = serde_json::Map::new();
+            for (k, v) in b.get("params").and_then(|p| p.as_object()).cloned().unwrap_or_default() {
+                let val = match v.as_str() {
+                    Some(x) => super::effects::value_to_json(&expr::eval(x, &outer)),
+                    None => v.clone(),
+                };
+                resolved.insert(k, val);
+            }
+            let effs = ws.as_ref().and_then(|w| w.actions().get(action).and_then(|a| a.get("effects"))
+                .and_then(|e| e.as_array()).cloned()).unwrap_or_default();
+            walk(&effs, &Value::Object(resolved), &mut dialog, &mut writes, &mut rest, &event);
+        }
+    }
+    (writes, rest)
+}
+
+/// Apply [`dialog_behavior_effects`] to the open dialog: its `dialog.*`
+/// writes to `ds`, every other effect through the AppState runner in its own
+/// context. A null `el` (no declared commit behavior) is a no-op.
+fn apply_dialog_behavior(
+    el: &serde_json::Value,
+    committed: &serde_json::Value,
+    ds: &mut super::dialog_state::DialogState,
+    app: &crate::workspace::app_state::AppHandle,
+) {
+    if el.is_null() {
+        return;
+    }
+    let params: serde_json::Map<String, serde_json::Value> =
+        ds.params.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    let (writes, rest) = dialog_behavior_effects(el, committed, &ds.eval_context(), &params);
+    for (f, v) in writes {
+        ds.set_value(&f, v);
+    }
+    if !rest.is_empty() {
+        if let Ok(mut st) = app.try_borrow_mut() {
+            for (e, ctx) in rest {
+                run_yaml_effects(&[e], &ctx, &mut st);
+            }
+        }
+    }
 }
 
 /// Partition a radio's `on_check` effects into live-dialog writes and
@@ -6415,7 +6667,9 @@ fn render_radio(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCt
     let ctx_snapshot = ctx.clone();
     let extra_style = build_style(el, ctx);
 
-    let dim = if disabled { "opacity:0.4;" } else { "" };
+    // A fragment absent from the new style is RESTORED by dioxus's style update
+    // (row 121), so the off branch states its value.
+    let dim = if disabled { "opacity:0.4;" } else { "opacity:1;" };
     let cursor = if disabled { "default" } else { "pointer" };
 
     let onclick = move |_evt: Event<MouseData>| {
@@ -6664,14 +6918,15 @@ pub(crate) fn swatch_style(
     z_style: &str, extra_style: &str,
 ) -> String {
     if hollow {
-        format!("width:{size}px;height:{size}px;background:transparent;\
+        longhand_var_shorthands(&format!("width:{size}px;height:{size}px;background:transparent;\
                  border:6px solid {face};cursor:pointer;box-sizing:border-box;\
-                 position:relative;{z_style}{extra_style}")
+                 position:relative;{z_style}{extra_style}"))
     } else {
         let border = border.css();
-        format!("width:{size}px;height:{size}px;background:{face};\
+        // `border` (and `face`) may be a var() value: longhands, row 120.
+        longhand_var_shorthands(&format!("width:{size}px;height:{size}px;background:{face};\
                  border:{border};cursor:pointer;box-sizing:border-box;\
-                 position:relative;{z_style}{extra_style}")
+                 position:relative;{z_style}{extra_style}"))
     }
 }
 
@@ -6804,47 +7059,10 @@ fn render_color_swatch(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &R
     }
 }
 
-/// Evaluate a tile widget's `bind.selected_in` membership: true when the
-/// element's per-item identity (read from its click behavior's first
-/// `select.target`, so authors don't repeat it) is a member of the bound
-/// list expression. Shared by tile-shaped widgets (`color_swatch` and the
-/// brush-tile `container`) so the accent-outline selection cue is drawn
-/// identically wherever a `selected_in` bind appears.
+/// A tile's `bind.selected_in` outline. The law lives in the un-gated
+/// [`super::tile_selection`], which the engine's panel plan shares.
 fn eval_selected_in(el: &serde_json::Value, ctx: &serde_json::Value) -> bool {
-    el.get("bind")
-        .and_then(|b| b.get("selected_in"))
-        .and_then(|v| v.as_str())
-        .map(|list_expr| {
-            let list_val = expr::eval(list_expr, ctx);
-            let id_expr = el
-                .get("behavior")
-                .and_then(|b| b.as_array())
-                .and_then(|behaviors| {
-                    behaviors.iter().find_map(|b| {
-                        let effects = b.get("effects").and_then(|v| v.as_array())?;
-                        effects.iter().find_map(|e| {
-                            e.get("select")
-                                .and_then(|s| s.get("target"))
-                                .and_then(|v| v.as_str())
-                                .map(|s| s.to_string())
-                        })
-                    })
-                });
-            let id_val = id_expr.map(|expr| expr::eval(&expr, ctx));
-            list_contains_value(&list_val, id_val.as_ref())
-        })
-        .unwrap_or(false)
-}
-
-/// Test whether `id` is a member of the list `list`. Used by the
-/// `selected_in` bind on `color_swatch` and other tile widgets.
-fn list_contains_value(list: &Value, id: Option<&Value>) -> bool {
-    let Some(id) = id else { return false; };
-    let id_json = super::effects::value_to_json(id);
-    match list {
-        Value::List(items) => items.iter().any(|item| item == &id_json),
-        _ => false,
-    }
+    super::tile_selection::selected_in(el, ctx)
 }
 
 /// Evaluate a bind expression and parse its result back to a JSON value.
@@ -6919,10 +7137,109 @@ fn render_gradient_tile(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &
             class: "jas-gradient-tile",
             "data-type": "gradient-tile",
             "data-bind-gradient": "{data_bind}",
-            style: "width:{sz}px;height:{sz}px;background:{bg};border:1px solid var(--jas-border,#555);box-sizing:border-box;cursor:pointer;",
+            style: "width:{sz}px;height:{sz}px;background:{bg};border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);box-sizing:border-box;cursor:pointer;",
             onclick: move |evt| { if let Some(ref h) = on_click { h.call(evt); } },
         }
     }
+}
+
+/// The slider bar's centre line, in pixels from the widget's top: the bar
+/// is drawn at `top:14px; height:16px` (below). A pointer's `dy` is measured
+/// from it (GRADIENT.md: a stop released more than 20 px off the bar deletes).
+const SLIDER_BAR_CENTRE_PX: f64 = 22.0;
+
+/// A pointer at client `(x, y)` over a slider whose box is at client
+/// `(left, top)` and `width` wide, as the law's raw parameters: the location
+/// in percent along the bar (not clamped: the law clamps a drag, and refuses
+/// an add outside [0, 100]) and `dy` from the bar's centre line.
+fn slider_point(x: f64, y: f64, left: f64, top: f64, width: f64) -> (f64, f64) {
+    let location = if width > 0.0 { (x - left) / width * 100.0 } else { 0.0 };
+    (location, y - (top + SLIDER_BAR_CENTRE_PX))
+}
+
+/// The slider bar's top edge, in pixels from the widget's top: the band
+/// above it is where the midpoint diamonds sit and take a press.
+const SLIDER_BAR_TOP_PX: f64 = 14.0;
+
+/// A midpoint diamond's press target, in pixels across: a stop marker's
+/// width. The diamond is drawn 10 px rotated, and GRADIENT.md lets its target
+/// be larger than its drawing.
+const SLIDER_MIDPOINT_TARGET_PX: f64 = 14.0;
+
+/// The midpoint diamond a press at widget-local `(x, y)` takes, given each
+/// diamond's location in percent along a `width`-px bar: the nearest one
+/// within half the target, in the band above the bar; `None` elsewhere, and
+/// the first on an exact tie. Mirrors the Windows shell's `MidpointAt`.
+fn slider_midpoint_at(x: f64, y: f64, width: f64, midpoints: &[f64]) -> Option<usize> {
+    if width <= 0.0 || !(0.0..SLIDER_BAR_TOP_PX).contains(&y) {
+        return None;
+    }
+    let mut best = None;
+    let mut best_distance = SLIDER_MIDPOINT_TARGET_PX / 2.0;
+    for (i, m) in midpoints.iter().enumerate() {
+        let distance = (x - m / 100.0 * width).abs();
+        if distance < best_distance || (best.is_none() && distance == best_distance) {
+            (best, best_distance) = (Some(i), distance);
+        }
+    }
+    best
+}
+
+/// A key on a focused slider, in GRADIENT.md's keyboard table's names; `None`
+/// for a key the table does not name.
+fn slider_key(key: &str) -> Option<&'static str> {
+    match key {
+        "ArrowLeft" => Some("Left"),
+        "ArrowRight" => Some("Right"),
+        "Home" => Some("Home"),
+        "End" => Some("End"),
+        "Delete" => Some("Delete"),
+        "Backspace" => Some("Backspace"),
+        _ => None,
+    }
+}
+
+/// Send one slider gesture to the app and redraw.
+fn slider_send(app: &AppHandle, revision: Signal<u64>, gesture: &'static str, params: serde_json::Value) {
+    let app = app.clone();
+    let mut revision = revision;
+    spawn(async move {
+        let _ = app.borrow_mut().gradient_slider_gesture(gesture, &params);
+        revision += 1;
+    });
+}
+
+/// The slider's box in client pixels: `(left, top, width)`.
+fn slider_box(dom_id: &str) -> (f64, f64, f64) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| d.get_element_by_id(dom_id))
+            .map(|el| {
+                let r = el.get_bounding_client_rect();
+                (r.left(), r.top(), r.width())
+            })
+            .unwrap_or((0.0, 0.0, 0.0))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = dom_id;
+        (0.0, 0.0, 0.0)
+    }
+}
+
+/// Capture the pointer on the element with DOM id `dom_id`, so a drag that
+/// leaves it keeps reporting to it until its release: the slider's drag off
+/// its 44 px widget, and the canvas's drag over a pane's edge handle
+/// (`workspace/app.rs`).
+pub(crate) fn capture_pointer_on(dom_id: &str, pointer_id: i32) {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(el) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id(dom_id)) {
+        let _ = el.set_pointer_capture(pointer_id);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = (dom_id, pointer_id);
 }
 
 /// gradient_slider — 1-D color-stops editor.
@@ -6965,39 +7282,126 @@ fn render_gradient_slider(el: &serde_json::Value, ctx: &serde_json::Value, rctx:
 
     let on_click = build_click_handler(el, ctx, rctx);
 
+    // The pointer and keys (WIDGET_EVENTS.md §The stops kind): each gesture
+    // goes to the app with its raw parameters, and the slider law applies it
+    // (`AppState::gradient_slider_gesture`). A drag reports against the
+    // widget's own box, and the pointer is captured at the press so a drag
+    // off the bar still reports.
+    let app = rctx.app.clone();
+    let revision = rctx.revision;
+    let held = |app: &AppHandle| app.borrow().gradient_panel.press.get("kind")
+        .and_then(|k| k.as_str()).map(str::to_string);
+    let (app_bar, dom_bar) = (app.clone(), id.clone());
+    let on_bar_down = move |evt: Event<PointerData>| {
+        let c = evt.data().client_coordinates();
+        let (left, top, width) = slider_box(&dom_bar);
+        let (location, _) = slider_point(c.x, c.y, left, top, width);
+        slider_send(&app_bar, revision, "add", serde_json::json!({"location": location}));
+    };
+    let (app_move, dom_move) = (app.clone(), id.clone());
+    let on_move = move |evt: Event<PointerData>| {
+        if !evt.data().held_buttons().contains(dioxus::html::input_data::MouseButton::Primary) {
+            return;
+        }
+        let c = evt.data().client_coordinates();
+        let (left, top, width) = slider_box(&dom_move);
+        let (location, dy) = slider_point(c.x, c.y, left, top, width);
+        match held(&app_move).as_deref() {
+            Some("stop") => slider_send(&app_move, revision, "drag", serde_json::json!({"location": location, "dy": dy})),
+            Some("midpoint") => slider_send(&app_move, revision, "drag_midpoint", serde_json::json!({"location": location})),
+            _ => {}
+        }
+    };
+    let (app_up, dom_up) = (app.clone(), id.clone());
+    let on_up = move |evt: Event<PointerData>| {
+        let c = evt.data().client_coordinates();
+        let (left, top, width) = slider_box(&dom_up);
+        let (location, dy) = slider_point(c.x, c.y, left, top, width);
+        match held(&app_up).as_deref() {
+            Some("stop") => slider_send(&app_up, revision, "release", serde_json::json!({"location": location, "dy": dy})),
+            Some("midpoint") => slider_send(&app_up, revision, "release_midpoint", serde_json::json!({"location": location})),
+            _ => {}
+        }
+    };
+    let app_key = app.clone();
+    let on_key = move |evt: Event<KeyboardData>| {
+        let Some(key) = slider_key(&evt.data().key().to_string()) else { return };
+        evt.prevent_default();
+        let shift = evt.data().modifiers().shift();
+        slider_send(&app_key, revision, "key", serde_json::json!({"key": key, "shift": shift}));
+    };
+
     let stops_bind = stops_expr.map(|s| s.to_string()).unwrap_or_default();
     let sel_stop_bind = sel_stop_expr.map(|s| s.to_string()).unwrap_or_default();
     let sel_mid_bind = sel_mid_expr.map(|s| s.to_string()).unwrap_or_default();
 
     // Build midpoint and stop markers as Element lists so the rsx! macro can
     // splice them in.
-    let mut midpoint_markers: Vec<Element> = Vec::new();
-    for i in 0..stops_arr.len().saturating_sub(1) {
+    // The diamonds are drawn only; the band above the bar takes their press
+    // (`slider_midpoint_at`), so a press near a diamond need not land on it.
+    let midpoints: Vec<f64> = (0..stops_arr.len().saturating_sub(1)).map(|i| {
         let left = stops_arr[i].get("location").and_then(|v| v.as_f64()).unwrap_or(0.0);
         let right = stops_arr[i + 1].get("location").and_then(|v| v.as_f64()).unwrap_or(100.0);
         let pct = stops_arr[i].get("midpoint_to_next").and_then(|v| v.as_f64()).unwrap_or(50.0);
-        let mid_loc = left + (right - left) * (pct / 100.0);
+        left + (right - left) * (pct / 100.0)
+    }).collect();
+    let mut midpoint_markers: Vec<Element> = Vec::new();
+    for (i, mid_loc) in midpoints.iter().enumerate() {
         let sel_class = if sel_mid == i as i64 { " jas-gradient-midpoint-selected" } else { "" };
         midpoint_markers.push(rsx! {
             div {
                 class: "jas-gradient-midpoint{sel_class}",
                 "data-role": "midpoint",
                 "data-midpoint-index": "{i}",
-                style: "position:absolute;left:calc({mid_loc}% - 5px);top:2px;width:10px;height:10px;transform:rotate(45deg);background:#888;border:1px solid #333;box-sizing:border-box;cursor:grab;",
+                style: "position:absolute;left:calc({mid_loc}% - 5px);top:2px;width:10px;height:10px;transform:rotate(45deg);background:#888;border:1px solid #333;box-sizing:border-box;pointer-events:none;",
             }
         });
     }
+    let (app_band, dom_band) = (app.clone(), id.clone());
+    let on_band_down = move |evt: Event<PointerData>| {
+        let c = evt.data().client_coordinates();
+        let (left, top, width) = slider_box(&dom_band);
+        let Some(pair) = slider_midpoint_at(c.x - left, c.y - top, width, &midpoints) else { return };
+        evt.stop_propagation();
+        capture_pointer_on(&dom_band, evt.data().pointer_id());
+        let (location, _) = slider_point(c.x, c.y, left, top, width);
+        slider_send(&app_band, revision, "press_midpoint", serde_json::json!({"pair": pair, "location": location}));
+    };
 
     let mut stop_markers: Vec<Element> = Vec::new();
     for (i, s) in stops_arr.iter().enumerate() {
         let loc = s.get("location").and_then(|v| v.as_f64()).unwrap_or(0.0);
         let color = s.get("color").and_then(|v| v.as_str()).unwrap_or("#000000").to_string();
         let sel_class = if sel_stop == i as i64 { " jas-gradient-stop-selected" } else { "" };
+        let (app_s, dom_s) = (app.clone(), id.clone());
+        // Row 198: a double click on a stop selects it (`double_press`) and runs
+        // the slider's declared double_click behaviors with event.value this
+        // stop's colour (WIDGET_EVENTS.md §The stops kind), by the generic
+        // handler every other widget's double_click uses.
+        let mut stop_ctx = ctx.clone();
+        if let Some(m) = stop_ctx.as_object_mut() {
+            m.insert("event".into(), serde_json::json!({"value": color.clone()}));
+        }
+        let on_stop_dblclick = build_dblclick_handler(el, &stop_ctx, rctx);
+        let app_d = app.clone();
         stop_markers.push(rsx! {
             div {
                 class: "jas-gradient-stop{sel_class}",
                 "data-role": "stop",
                 "data-stop-index": "{i}",
+                ondoubleclick: move |evt: Event<MouseData>| {
+                    evt.stop_propagation();
+                    let _ = app_d.borrow_mut().gradient_slider_gesture("double_press", &serde_json::json!({"index": i}));
+                    if let Some(ref h) = on_stop_dblclick { h.call(evt); }
+                },
+                onpointerdown: move |evt: Event<PointerData>| {
+                    evt.stop_propagation();
+                    capture_pointer_on(&dom_s, evt.data().pointer_id());
+                    let c = evt.data().client_coordinates();
+                    let (left, top, width) = slider_box(&dom_s);
+                    let (location, _) = slider_point(c.x, c.y, left, top, width);
+                    slider_send(&app_s, revision, "press", serde_json::json!({"index": i, "location": location}));
+                },
                 style: "position:absolute;left:calc({loc}% - 7px);top:30px;width:14px;height:14px;border-radius:50%;background:{color};border:1.5px solid #333;box-sizing:border-box;cursor:grab;",
             }
         });
@@ -7014,10 +7418,20 @@ fn render_gradient_slider(el: &serde_json::Value, ctx: &serde_json::Value, rctx:
             tabindex: "0",
             style: "position:relative;width:100%;height:44px;box-sizing:border-box;outline:none;",
             onclick: move |evt| { if let Some(ref h) = on_click { h.call(evt); } },
+            onpointermove: on_move,
+            onpointerup: on_up,
+            onkeydown: on_key,
             div {
                 class: "jas-gradient-slider-bar",
                 "data-role": "bar",
-                style: "position:absolute;left:0;right:0;top:14px;height:16px;background:{bar_bg};border:1px solid var(--jas-border,#555);box-sizing:border-box;cursor:crosshair;",
+                onpointerdown: on_bar_down,
+                style: "position:absolute;left:0;right:0;top:14px;height:16px;background:{bar_bg};border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);box-sizing:border-box;cursor:crosshair;",
+            }
+            div {
+                class: "jas-gradient-midpoint-band",
+                "data-role": "midpoint-band",
+                onpointerdown: on_band_down,
+                style: "position:absolute;left:0;right:0;top:0;height:14px;",
             }
             {midpoint_markers.into_iter()}
             {stop_markers.into_iter()}
@@ -7062,7 +7476,7 @@ fn render_color_bar(_el: &serde_json::Value, _ctx: &serde_json::Value, rctx: &Re
     rsx! {
         div {
             id: "jas-yaml-color-bar",
-            style: "width:100%;height:64px;cursor:crosshair;border:1px solid var(--jas-border,#555);border-radius:1px;background-image:url('{data_uri}');background-size:100% 100%;background-repeat:no-repeat;user-select:none;-webkit-user-drag:none;",
+            style: "width:100%;height:64px;cursor:crosshair;border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);border-radius:1px;background-image:url('{data_uri}');background-size:100% 100%;background-repeat:no-repeat;user-select:none;-webkit-user-drag:none;",
             // Pointer-driven drag: down → set_active_color_live, move
             // (with button held) → live updates, up → final
             // set_active_color which pushes to recent. The element is
@@ -7133,9 +7547,7 @@ fn render_color_gradient(el: &serde_json::Value, ctx: &serde_json::Value, rctx: 
     let xy_to_sb = move |x: f64, y: f64| -> (f64, f64) {
         let width = 180.0_f64;
         let height = 180.0_f64;
-        let sat = (x / width * 100.0).clamp(0.0, 100.0);
-        let bri = ((1.0 - y / height) * 100.0).clamp(0.0, 100.0);
-        (sat, bri)
+        crate::interpreter::color_util::gradient_sb(x / width, y / height)
     };
 
     let on_mousedown = move |evt: Event<MouseData>| {
@@ -7180,7 +7592,7 @@ fn render_color_gradient(el: &serde_json::Value, ctx: &serde_json::Value, rctx: 
     rsx! {
         div {
             id: "{id}",
-            style: "width:180px;height:180px;background:{bg};border:1px solid var(--jas-border,#555);cursor:crosshair;position:relative;user-select:none;-webkit-user-drag:none;{style}",
+            style: "width:180px;height:180px;background:{bg};border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);cursor:crosshair;position:relative;user-select:none;-webkit-user-drag:none;{style}",
             onmousedown: on_mousedown,
             onmousemove: on_mousemove,
             // Position indicator circle
@@ -7197,6 +7609,19 @@ fn render_color_gradient(el: &serde_json::Value, ctx: &serde_json::Value, rctx: 
 /// `dialog.radio_channel` (h / s / b / r / g / bl). For H the bar is a
 /// hue rainbow; for the other channels it ramps that one channel from
 /// 0 to its max while holding the others at their current values.
+/// The hue strip's H-mode picture, top to bottom: red, magenta, blue, cyan,
+/// green, yellow, red. TOP IS MAX, as the strip's pick reads every channel
+/// ([`hue_bar_value`]). Until 2026-10-30 it was drawn the other way up
+/// (red, yellow, ...), so a click on the drawn yellow picked magenta; only
+/// the two ends agreed, both being red.
+const HUE_BAR_H_GRADIENT: &str = "linear-gradient(to bottom, #f00, #f0f, #00f, #0ff, #0f0, #ff0, #f00)";
+
+/// A pointer `y` on the strip as its channel's value: top (`y = 0`) is `max`,
+/// the bottom is 0, for every channel.
+fn hue_bar_value(y: f64, height: f64, max: f64) -> f64 {
+    crate::interpreter::color_util::strip_value(y / height, max)
+}
+
 fn render_color_hue_bar(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
     let id = get_id(el);
     let style = build_style(el, ctx);
@@ -7254,12 +7679,9 @@ fn render_color_hue_bar(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &
         "bl" => {
             (format!("linear-gradient(to bottom, rgb({r},{g},255), rgb({r},{g},0))"), bl as f64, 255.0)
         }
-        // Default H: rainbow hue gradient, top=0° to bottom=360°.
-        _ => (
-            "linear-gradient(to bottom, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00)".to_string(),
-            h,
-            359.0,
-        ),
+        // Default H: the rainbow, TOP = MAX like every channel above, so the
+        // pick (`hue_bar_value`) lands on the hue drawn under it.
+        _ => (HUE_BAR_H_GRADIENT.to_string(), h, 359.0),
     };
 
     let mut dialog_signal = rctx.dialog_ctx.0;
@@ -7272,10 +7694,7 @@ fn render_color_hue_bar(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &
     let max_val_for_handler = max_value;
     let channel_for_down = channel_for_handler.clone();
     let channel_for_move = channel_for_handler.clone();
-    let y_to_val = move |y: f64, max: f64| -> f64 {
-        let height = 180.0_f64;
-        (max - y / height * max).clamp(0.0, max)
-    };
+    let y_to_val = move |y: f64, max: f64| -> f64 { hue_bar_value(y, 180.0, max) };
 
     let on_mousedown = move |evt: Event<MouseData>| {
         let new_val = y_to_val(evt.data().element_coordinates().y, max_val_for_handler);
@@ -7304,7 +7723,7 @@ fn render_color_hue_bar(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &
     rsx! {
         div {
             id: "{id}",
-            style: "width:32px;height:180px;background:{bg};border:1px solid var(--jas-border,#555);cursor:crosshair;position:relative;user-select:none;-webkit-user-drag:none;{style}",
+            style: "width:32px;height:180px;background:{bg};border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);cursor:crosshair;position:relative;user-select:none;-webkit-user-drag:none;{style}",
             onmousedown: on_mousedown,
             onmousemove: on_mousemove,
             // Position indicator arrow
@@ -7318,15 +7737,39 @@ fn render_color_hue_bar(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &
 fn render_separator(el: &serde_json::Value, _ctx: &serde_json::Value) -> Element {
     let orientation = el.get("orientation").and_then(|o| o.as_str()).unwrap_or("horizontal");
     let style = if orientation == "vertical" {
-        "width:1px;background:var(--jas-border,#555);align-self:stretch;"
+        "width:1px;background-color:var(--jas-border,#555);align-self:stretch;"
     } else {
-        "height:1px;background:var(--jas-border,#555);width:100%;"
+        "height:1px;background-color:var(--jas-border,#555);width:100%;"
     };
     rsx! { div { style: "{style}" } }
 }
 
-fn render_spacer(_el: &serde_json::Value, _ctx: &serde_json::Value) -> Element {
-    rsx! { div { style: "flex:1;" } }
+fn render_spacer(el: &serde_json::Value, ctx: &serde_json::Value) -> Element {
+    let style = spacer_style(el, ctx);
+    rsx! { div { style: "{style}" } }
+}
+
+/// The CSS for a `spacer` (row 189). A spacer that declares `style.width` is
+/// exactly that wide and does not grow or shrink; only a spacer with no width
+/// is flexible. The width may be a number or a `{{...}}` template (the Layers
+/// indent); one that does not resolve to a number is 0, since the author
+/// declared a width. The planner's law (`panel_layout`) and JasSwift's
+/// `YamlElementView.spacerWidth`.
+fn spacer_style(el: &serde_json::Value, ctx: &serde_json::Value) -> String {
+    let Some(raw) = el.get("style").and_then(|s| s.get("width")).filter(|w| !w.is_null()) else {
+        return "flex:1;".to_string();
+    };
+    let w = match raw {
+        serde_json::Value::Number(n) => n.as_f64().unwrap_or(0.0),
+        serde_json::Value::String(t) => {
+            let resolved = expr::eval_text(t, ctx);
+            let r = resolved.trim();
+            r.strip_suffix("px").unwrap_or(r).trim().parse::<f64>().unwrap_or(0.0)
+        }
+        _ => 0.0,
+    }
+    .max(0.0);
+    format!("width:{w}px;flex:0 0 {w}px;")
 }
 
 fn render_disclosure(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
@@ -7472,24 +7915,86 @@ fn path_b_enabled() -> bool {
     }
 }
 
+/// The canonical Path B content width in a dock: the dock's 240 less its 12.
+pub(crate) const PATH_B_DOCK_W: i64 = 228;
+
+/// The Path B width beside a dock scrollbar `scrollbar_px` wide (row 66 (b)).
+/// A classic scrollbar takes layout width from the dock's client box; an
+/// overlay one takes none.
+pub(crate) fn path_b_avail_w(scrollbar_px: i64) -> i64 {
+    PATH_B_DOCK_W - scrollbar_px.clamp(0, PATH_B_DOCK_W)
+}
+
+/// The width a dock column's reserved scrollbar gutter takes, measured once:
+/// 0 where scrollbars overlay the content (macOS by default), about 16 px on
+/// Windows and Linux Chrome. Off the web there is no scrollbar.
+pub(crate) fn scrollbar_px() -> i64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        thread_local! {
+            static SCROLLBAR_PX: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
+        }
+        if let Some(px) = SCROLLBAR_PX.with(|c| c.get()) {
+            return px;
+        }
+        // A 100-px box off screen that reserves its gutter exactly as the dock
+        // does (`scrollbar-gutter:stable`): offsetWidth - clientWidth is the
+        // width the dock gives up, which is what Path B must leave. Measuring a
+        // SCROLLING box instead read its bar, and the two differ under Chromium's
+        // --hide-scrollbars (Linux CI: a 0-px bar beside a 15-px gutter, so the
+        // body stayed 228 in a 223 client). Unmeasurable reads as 0, the
+        // canonical 228.
+        let px = (|| {
+            use wasm_bindgen::JsCast;
+            let doc = web_sys::window()?.document()?;
+            let body = doc.body()?;
+            let probe: web_sys::HtmlElement = doc.create_element("div").ok()?.dyn_into().ok()?;
+            // The whole style as the ATTRIBUTE: `style().set_property("cssText", ..)`
+            // sets nothing (cssText is not a property name), the box then has no
+            // overflow, and every browser read 0 (measured on #1023's bundle).
+            probe.set_attribute("style",
+                "position:absolute;top:-1000px;left:-1000px;width:100px;height:100px;overflow-y:auto;scrollbar-gutter:stable;visibility:hidden;").ok()?;
+            let node: &web_sys::Node = probe.as_ref();
+            body.append_child(node).ok()?;
+            let w = (probe.offset_width() - probe.client_width()) as i64;
+            let _ = body.remove_child(node);
+            Some(w.max(0))
+        })().unwrap_or(0);
+        SCROLLBAR_PX.with(|c| c.set(Some(px)));
+        px
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        0
+    }
+}
+
 /// Render a panel from the canonical Path B layout pass: each leaf widget is
 /// placed in an absolutely-positioned box at its computed rect, inside a
 /// position:relative panel of the computed height. Containers contribute
 /// layout only (no box). Width is the canonical content width (dock 240 - 12).
+///
+/// Row 290: a leaf inside an identified foreach iteration is drawn inside a
+/// `div` whose id is `<foreach id>#<k>` (nested, outermost first), as Swift's
+/// Path B draws its accessibility layers (row 281), so a level-2 driver can
+/// scope a step's `at` to iteration k (`[id="ap_list#1"]`). The layer div is
+/// unstyled, so it is not positioned: its leaves stay placed against the
+/// panel at their plan rects, and the leaves keep their plan (paint) order
+/// ([`iteration_layers`](crate::interpreter::panel_layout::iteration_layers)).
 fn render_panel_absolute(
     panel_el: &serde_json::Value,
     _content: &serde_json::Value,
     ctx: &serde_json::Value,
     rctx: &RenderCtx,
 ) -> Element {
-    const AVAIL_W: i64 = 228;
+    let avail_w = path_b_avail_w(scrollbar_px());
     // Path B preview: render from the shared pass with the live eval scope `ctx`
     // so foreach lists + text bindings resolve to real data. avail_h=0 keeps the
     // panel content-height in the preview. `render_plan` carries each leaf's node
     // AND its (child) scope, so foreach-expanded rows render with their per-row
     // scope — a flat `node_at_path` over `children` cannot resolve a foreach row,
     // whose node comes from the `do` template, not from `children[i]`.
-    let plan = crate::interpreter::panel_layout::render_plan(panel_el, AVAIL_W, 0, ctx);
+    let plan = crate::interpreter::panel_layout::render_plan(panel_el, avail_w, 0, ctx);
     let panel_h = plan.height;
 
     // Draw chrome FIRST so it sits BEHIND the leaves (z-order). Each chrome entry
@@ -7518,7 +8023,7 @@ fn render_panel_absolute(
         chrome.push(rsx! { div { style: "{st}", {inner} } });
     }
 
-    let mut leaves: Vec<Element> = Vec::new();
+    let mut placed: Vec<Option<Element>> = Vec::new();
     for leaf in &plan.leaves {
         let (x, y, w, h) = (leaf.x, leaf.y, leaf.w, leaf.h);
         // Render the leaf node with ITS scope (the child/per-row ctx).
@@ -7526,10 +8031,15 @@ fn render_panel_absolute(
         let st = format!(
             "position:absolute;left:{x}px;top:{y}px;width:{w}px;height:{h}px;overflow:hidden;"
         );
-        leaves.push(rsx! { div { style: "{st}", {inner} } });
+        placed.push(Some(rsx! { div { style: "{st}", {inner} } }));
     }
+    let chains: Vec<Vec<String>> = plan.leaves.iter()
+        .map(|l| crate::interpreter::panel_layout::iteration_chain(&l.path, &plan.repeats))
+        .collect();
+    let leaves = iteration_layer_elements(
+        crate::interpreter::panel_layout::iteration_layers(&chains), &mut placed);
 
-    let outer = format!("position:relative;width:{AVAIL_W}px;height:{panel_h}px;color:var(--jas-text,#ccc);");
+    let outer = format!("position:relative;width:{avail_w}px;height:{panel_h}px;color:var(--jas-text,#ccc);");
     rsx! {
         div {
             style: "{outer}",
@@ -7541,6 +8051,23 @@ fn render_panel_absolute(
             }
         }
     }
+}
+
+/// Row 290: the placed Path B leaves (each taken once, by its plan index)
+/// inside their iteration layers, an unstyled `div id="<foreach id>#<k>"`
+/// per layer (see [`render_panel_absolute`]).
+fn iteration_layer_elements(
+    layers: Vec<crate::interpreter::panel_layout::IterationLayer>,
+    placed: &mut Vec<Option<Element>>,
+) -> Vec<Element> {
+    use crate::interpreter::panel_layout::IterationLayer;
+    layers.into_iter().filter_map(|layer| match layer {
+        IterationLayer::Leaf(i) => placed.get_mut(i).and_then(Option::take),
+        IterationLayer::Iteration(id, kids) => {
+            let inner = iteration_layer_elements(kids, placed);
+            Some(rsx! { div { id: "{id}", for e in inner { {e} } } })
+        }
+    }).collect()
 }
 
 /// A flattened row from the document tree, ready for rendering.
@@ -7565,8 +8092,8 @@ struct TreeRow {
     /// `layers.yaml` has declared this convention since April -- "ancestor
     /// nodes of matching elements are shown to preserve tree context but are
     /// DIMMED" -- with a `node.search_ancestor_only` variable in SCHEMA.md and
-    /// an `opacity` bind in `row_template`. No port implemented it, and none
-    /// ever could: `row_template` is read by NO port, since both draw tree rows
+    /// an `opacity` bind in `lp_tree`'s row template (`do`). No port implemented
+    /// it, and none could: no native tree reads the template, since both draw tree rows
     /// natively. The bind has never executed anywhere.
     ancestor_only: bool,
 
@@ -7599,6 +8126,22 @@ const LAYER_COLORS: [&str; 9] = [
     "#d94ad9", "#4ad9d9", "#b0b0b0", "#2a7a2a",
 ];
 
+/// The colour a native tree row draws for `elem` (STATUS-jas row 146): a
+/// layer's STORED colour (#962) wins; a top-level layer with none takes the
+/// nine-colour index cycle (`index_at_top`), a nested one with none inherits;
+/// anything else inherits. Only the fallback is synthesised, so a stored
+/// colour is never drawn as a different one. Mirrors Swift's `rowLayerColor`.
+fn native_layer_color(elem: &GeoElement, index_at_top: Option<usize>, inherited: &str) -> String {
+    match elem {
+        GeoElement::Layer(le) => match (&le.color, index_at_top) {
+            (Some(c), _) => c.clone(),
+            (None, Some(i)) => LAYER_COLORS[i % LAYER_COLORS.len()].to_string(),
+            (None, None) => inherited.to_string(),
+        },
+        _ => inherited.to_string(),
+    }
+}
+
 fn tree_icon_svg(icon_name: &str) -> String {
     let ws = super::workspace::Workspace::load();
     if let Some(ws) = &ws {
@@ -7614,33 +8157,7 @@ fn tree_icon_svg(icon_name: &str) -> String {
 }
 
 fn tree_type_label(elem: &GeoElement) -> &'static str {
-    match elem {
-        GeoElement::Line(_) => "Line",
-        GeoElement::Rect(_) => "Rectangle",
-        // DERIVED, so the auto-generated label agrees with the type token
-        // rather than contradicting it: a round ellipse reads `<Circle>`.
-        //
-        // This does NOT re-couple the two axes JYH separated on 2026-07-30.
-        // The label is still just a label -- a user-given name still wins, and
-        // the filter still reads the ELEMENT, never this string. They agree
-        // here because they are computed from the same fact, not because one
-        // is derived from the other.
-        GeoElement::Ellipse(e) if e.rx == e.ry => "Circle",
-        GeoElement::Ellipse(_) => "Ellipse",
-        GeoElement::Polyline(_) => "Polyline",
-        GeoElement::Polygon(_) => "Polygon",
-        GeoElement::Path(_) => "Path",
-        GeoElement::Text(_) => "Text",
-        GeoElement::TextPath(_) => "Text Path",
-        GeoElement::Group(_) => "Group",
-        GeoElement::Layer(_) => "Layer",
-        GeoElement::Live(v) => match v {
-            crate::geometry::live::LiveVariant::CompoundShape(_) => "Compound Shape",
-            crate::geometry::live::LiveVariant::Reference(_) => "Reference",
-            crate::geometry::live::LiveVariant::Recorded(_) => "Recorded",
-            crate::geometry::live::LiveVariant::Generated(_) => "Generated",
-        },
-    }
+    crate::interpreter::document_views::tree_type_label(elem)
 }
 
 // The Layers type filter lives in `algorithms::layers_filter` -- a PURE
@@ -7651,35 +8168,45 @@ fn tree_type_label(elem: &GeoElement) -> &'static str {
 use crate::algorithms::layers_filter::{type_filter_keep as tree_type_filter_keep,
                                       type_value as tree_type_value};
 
-/// Build a fitted-viewBox SVG thumbnail for a single element.
-/// Returns an empty string for zero-extent or degenerate bounds.
+/// The Layers row thumbnail: one copy, in [`crate::element_preview`], which
+/// the FFI build also compiles (this module is web-only), so the plan a native
+/// shell draws carries the same SVG this tree draws.
 fn tree_preview_svg(elem: &GeoElement) -> String {
-    let (x, y, w, h) = elem.bounds();
-    if !(w.is_finite() && h.is_finite()) || w <= 0.0 || h <= 0.0 {
-        return String::new();
+    crate::element_preview::preview_svg(elem)
+}
+
+/// The first node under `node` (depth first) whose `id` is `want`, as written
+/// in the spec (a template id matches by its template form).
+fn node_with_id<'a>(node: &'a serde_json::Value, want: &str) -> Option<&'a serde_json::Value> {
+    match node {
+        serde_json::Value::Object(map) => {
+            if map.get("id").and_then(|v| v.as_str()) == Some(want) {
+                return Some(node);
+            }
+            map.values().find_map(|v| node_with_id(v, want))
+        }
+        serde_json::Value::Array(items) => items.iter().find_map(|v| node_with_id(v, want)),
+        _ => None,
     }
-    // element_svg() applies a pt → px scale (96/72 ≈ 1.333) to every
-    // coordinate, since its primary callers export to standard SVG
-    // files. The viewBox needs the same scale so the inner geometry
-    // sits inside the declared box — otherwise content extends 1.333×
-    // past the right/bottom and the SVG viewport clips it to the
-    // upper-left of the thumbnail container.
-    const PT_TO_PX: f64 = 96.0 / 72.0;
-    let (x, y, w, h) = (x * PT_TO_PX, y * PT_TO_PX, w * PT_TO_PX, h * PT_TO_PX);
-    let pad = (w.max(h) * 0.02).max(0.5);
-    let vb = format!("{} {} {} {}", x - pad, y - pad, w + 2.0 * pad, h + 2.0 * pad);
-    let inner = crate::geometry::svg::element_svg(elem, "");
-    format!(
-        // DECLARES xmlns:inkscape, because `element_svg` emits
-        // `inkscape:label` for any element that HAS a name. Without it every
-        // named element's row thumbnail is XML with an undeclared namespace
-        // prefix -- which a strict parser rejects outright, and which this
-        // codebase already learned once for the `jas:` prefix (see the
-        // xmlns:jas assertion in CrossLanguageTests). It surfaced the day
-        // renaming became easy in both ports: the thumbnails only carry a
-        // label once elements have names.
-        r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="{vb}" preserveAspectRatio="xMidYMid meet" style="display:block;width:100%;height:100%;">{inner}</svg>"#
-    )
+}
+
+/// Row 316 (309d) step 3: the accessibility attributes `[row, select square]`
+/// of one row of the native Layers tree. The tree draws its rows from the
+/// document, not from the spec's `do`, so the words are taken from the SPEC's
+/// templates (the tree_view's `do.summary` for the row, its `lp_select`
+/// node's summary for the square) and resolved against the engine's own row
+/// (`document_views::element_tree`) bound as the row's `node`, by the rule
+/// every container follows ([`container_ax`]). The words live in layers.yaml;
+/// a row the engine has no entry for is unlabelled.
+fn tree_row_ax(tree_el: &serde_json::Value, row: Option<&serde_json::Value>)
+    -> [(Option<&'static str>, Option<String>); 2]
+{
+    let Some(row) = row else { return Default::default() };
+    let scope = serde_json::json!({"node": row, crate::interpreter::foreach::ROW_AS: "node"});
+    let null = serde_json::Value::Null;
+    let do_node = tree_el.get("do").unwrap_or(&null);
+    let select = node_with_id(do_node, "lp_select").unwrap_or(&null);
+    [container_ax(do_node, &scope), container_ax(select, &scope)]
 }
 
 fn tree_elem_display_name(elem: &GeoElement) -> (String, bool) {
@@ -7718,15 +8245,10 @@ fn tree_flatten_rc_children(
         let is_selected = crate::document::controller::path_is_selected_or_under(
             selected_paths, &path);
         let is_renaming = renaming_path.as_ref() == Some(&path);
-        let is_layer = child.is_layer();
         let is_collapsed = collapsed_paths.contains(&path);
         let is_panel_selected = panel_selection.contains(&path);
 
-        let current_layer_color = if is_layer {
-            if path.len() == 1 { LAYER_COLORS[i % LAYER_COLORS.len()].to_string() } else { layer_color.to_string() }
-        } else {
-            layer_color.to_string()
-        };
+        let current_layer_color = native_layer_color(child, (path.len() == 1).then_some(i), layer_color);
 
         // Effective visibility = most restrictive of ancestor + self,
         // matching Document::effective_visibility (Preview > Outline >
@@ -7807,7 +8329,7 @@ fn tree_flatten_layers(
         let is_renaming = renaming_path.as_ref() == Some(&path);
         let is_collapsed = collapsed_paths.contains(&path);
         let is_panel_selected = panel_selection.contains(&path);
-        let layer_color = LAYER_COLORS[i % LAYER_COLORS.len()].to_string();
+        let layer_color = native_layer_color(elem, Some(i), "");
 
         let vis_str = match elem.visibility() {
             Visibility::Preview => "preview",
@@ -7901,13 +8423,141 @@ fn schedule_focus_rename_input(path: &[usize]) {
 #[cfg(not(target_arch = "wasm32"))]
 fn schedule_focus_rename_input(_path: &[usize]) {}
 
+/// Row 111 (STATUS-flask 886; `actions.yaml` toggle_panel): the dock GROUP that
+/// a Window > <panel> act should bring into view, when the act left the panel
+/// ON SCREEN; `None` when it hid it. Its DOM id is `test_hook::dock_group_dom_id`,
+/// the id the dock's render gives the group's root.
+pub(crate) fn toggle_panel_view_target(
+    layout: &crate::workspace::workspace::WorkspaceLayout,
+    kind: crate::workspace::workspace::PanelKind,
+) -> Option<String> {
+    if !layout.panel_on_screen(kind) {
+        return None;
+    }
+    let addr = crate::workspace::layout_apply::find_panel(layout, kind)?;
+    Some(crate::workspace::test_hook::dock_group_dom_id(addr.group.dock_id.0, addr.group.group_idx))
+}
+
+/// The SMALLEST scroll that brings the span `[top, bottom]` inside a
+/// scroller's visible span `[view_top, view_bottom]` (all in one coordinate
+/// space): 0 when it is already inside; otherwise the delta to add to the
+/// scroller's `scrollTop`. A span taller than the view aligns its TOP. This is
+/// `block: nearest`'s rule and the Windows shell's (#913,
+/// `LayoutWire.ScrollToShow`), kept here as arithmetic so it has native tests.
+// Native builds call it only from tests; its caller is the wasm scroller below.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) fn nearest_scroll_delta(top: f64, bottom: f64, view_top: f64, view_bottom: f64) -> f64 {
+    if top >= view_top && bottom <= view_bottom {
+        return 0.0;
+    }
+    if top < view_top || bottom - top > view_bottom - view_top {
+        return top - view_top;
+    }
+    bottom - view_bottom
+}
+
+/// Scroll `el` into view by moving ONLY its nearest ancestor a person can
+/// scroll (`overflow-y` auto or scroll, with content to scroll), by
+/// [`nearest_scroll_delta`]. `Element.scrollIntoView` also moves every other
+/// scrollable ancestor, including an `overflow: hidden` one, which a person
+/// can never scroll back: measured live (main `c22a0e65`), Window ▸ Layers
+/// moved the workspace area under the menubar by 25 px and left the top of
+/// every pane cut off.
+#[cfg(target_arch = "wasm32")]
+fn scroll_into_nearest_scroller(el: &web_sys::Element) {
+    let Some(win) = web_sys::window() else { return };
+    let mut p = el.parent_element();
+    while let Some(sc) = p {
+        let oy = win.get_computed_style(&sc).ok().flatten()
+            .and_then(|cs| cs.get_property_value("overflow-y").ok())
+            .unwrap_or_default();
+        if (oy == "auto" || oy == "scroll") && sc.scroll_height() > sc.client_height() {
+            let r = el.get_bounding_client_rect();
+            let v = sc.get_bounding_client_rect();
+            let mut view_top = v.top() + sc.client_top() as f64;
+            let mut view_bottom = view_top + sc.client_height() as f64;
+            // What a person SEES of the scroller: its client area clipped by
+            // every ancestor that clips (overflow other than visible) and by
+            // the window. A pane taller than its clipping parent otherwise
+            // counts rows below the window as "in view".
+            let mut a = sc.parent_element();
+            while let Some(anc) = a {
+                let clips = win.get_computed_style(&anc).ok().flatten()
+                    .and_then(|cs| cs.get_property_value("overflow-y").ok())
+                    .is_some_and(|o| o != "visible");
+                if clips {
+                    let ar = anc.get_bounding_client_rect();
+                    let at = ar.top() + anc.client_top() as f64;
+                    view_top = view_top.max(at);
+                    view_bottom = view_bottom.min(at + anc.client_height() as f64);
+                }
+                a = anc.parent_element();
+            }
+            if let Some(h) = win.inner_height().ok().and_then(|h| h.as_f64()) {
+                view_top = view_top.max(0.0);
+                view_bottom = view_bottom.min(h);
+            }
+            let d = nearest_scroll_delta(r.top(), r.bottom(), view_top, view_bottom);
+            if d != 0.0 {
+                sc.set_scroll_top(sc.scroll_top() + d.round() as i32);
+            }
+            return;
+        }
+        p = sc.parent_element();
+    }
+}
+
+/// Scroll the element with this DOM id into its scroll container after the
+/// next frame (the render that draws the raised group): the SMALLEST scroll,
+/// and none at all when the group is already in view, of the dock's own
+/// scroller only ([`scroll_into_nearest_scroller`]).
+#[cfg(target_arch = "wasm32")]
+fn schedule_scroll_into_view(id: String) {
+    use wasm_bindgen::prelude::*;
+    use wasm_bindgen::JsCast;
+    let cb = Closure::once(Box::new(move || {
+        if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
+            if let Some(el) = doc.get_element_by_id(&id) {
+                scroll_into_nearest_scroller(&el);
+            }
+        }
+    }) as Box<dyn FnOnce()>);
+    if let Some(win) = web_sys::window() {
+        let _ = win.request_animation_frame(cb.as_ref().unchecked_ref());
+    }
+    cb.forget();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn schedule_scroll_into_view(_id: String) {}
+
 /// Render a tree_view widget showing the live document element tree.
 ///
 /// Reads the active document from AppState and renders each element as
 /// an interactive row with visibility, lock, twirl-down, preview, name,
 /// and selection indicator. Clicking the eye cycles visibility; clicking
 /// the lock toggles lock state.
+/// A key on the focused Layers tree, through layers.yaml's `keyboard:` rows
+/// (STATUS-jas item 8 class L, step 2b): the chord resolves in the action
+/// scope (`resolve_panel_key`) and the row's action is dispatched. `None` when
+/// no row binds the chord, so the caller keeps its own default. The returned
+/// effects are the dispatch's deferred ones (a Delete's orphan dialog).
+pub(crate) fn layers_tree_key(
+    st: &mut crate::workspace::app_state::AppState,
+    chord: &crate::workspace::resolve_key::KeyChord,
+) -> Option<Vec<serde_json::Value>> {
+    let ws = crate::interpreter::workspace::Workspace::load()?;
+    let panel = ws.data().get("panels")?.get("layers_panel_content")?;
+    let ctx = build_appstate_ctx(&serde_json::Map::new(), st);
+    let cmd = crate::workspace::resolve_key::resolve_panel_key(panel, chord, &ctx)?;
+    Some(dispatch_action(&cmd.action, &cmd.params, st))
+}
+
 fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
+    // Row 261: the holder and the render scope a row's right-click runs its
+    // yaml `secondary_press` in, shared by every row (one clone per render, not per row).
+    let row_press_holder = std::rc::Rc::new(el.clone());
+    let row_press_scope = std::rc::Rc::new(ctx.clone());
     let id = get_id(el);
     let style = build_style(el, ctx);
 
@@ -7917,31 +8567,7 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
     // Read isolation stack — if non-empty, only show rows that are descendants
     // of the deepest isolated container.
     let isolation_root: Option<Vec<usize>> = rctx.app.borrow()
-        .layers_isolation_stack.last().cloned();
-
-    // Build breadcrumb data for the isolation header
-    let breadcrumb: Vec<(Vec<usize>, String)> = {
-        let st = rctx.app.borrow();
-        let stack = st.layers_isolation_stack.clone();
-        let doc = st.tab().map(|t| t.model.document().clone());
-        let mut out = Vec::new();
-        if let Some(doc) = doc {
-            for p in &stack {
-                if let Some(elem) = doc.get_element(p) {
-                    let label = match elem {
-                        crate::geometry::element::Element::Layer(le) if !le.name().is_empty() => le.name().to_string(),
-                        _ => format!("<{}>", match elem {
-                            crate::geometry::element::Element::Group(_) => "Group",
-                            crate::geometry::element::Element::Layer(_) => "Layer",
-                            _ => "?",
-                        }),
-                    };
-                    out.push((p.clone(), label));
-                }
-            }
-        }
-        out
-    };
+        .isolation_stack().last().cloned();
 
     // Auto-expand ancestors of element-selected paths so selected elements
     // are always visible in the tree (without this, selecting an element
@@ -7956,12 +8582,7 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                 paths
             })
             .unwrap_or_default();
-        for p in &selected_paths {
-            for i in 1..p.len() {
-                let ancestor = p[..i].to_vec();
-                st.layers_collapsed.remove(&ancestor);
-            }
-        }
+        reveal_layers_selection_if_changed(&mut st, &selected_paths);
         selected_paths.into_iter().next()
     };
 
@@ -7974,9 +8595,7 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
             if let Some(win) = web_sys::window() {
                 if let Some(doc) = win.document() {
                     if let Some(el) = doc.get_element_by_id(&row_id) {
-                        let opts = web_sys::ScrollIntoViewOptions::new();
-                        opts.set_block(web_sys::ScrollLogicalPosition::Nearest);
-                        el.scroll_into_view_with_scroll_into_view_options(&opts);
+                        scroll_into_nearest_scroller(&el);
                     }
                 }
             }
@@ -7984,8 +8603,10 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
     }
     let _ = &first_selected_path; // suppress unused warning on non-wasm
 
-    // Build flat row list from the live document
-    let mut rows: Vec<TreeRow> = {
+    // Build flat row list from the live document, and (row 316, 309d) each
+    // row's accessible names from the spec's templates over the engine's own
+    // row for that path (`tree_row_ax`).
+    let (mut rows, row_ax): (Vec<TreeRow>, std::collections::HashMap<Vec<usize>, [(Option<&'static str>, Option<String>); 2]>) = {
         let st = rctx.app.borrow();
         if let Some(tab) = st.tab() {
             let doc = tab.model.document();
@@ -7993,9 +8614,16 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
             let renaming_path = st.layers_renaming.clone();
             let collapsed_paths = &st.layers_collapsed;
             let panel_selection = &st.layers_panel_selection;
-            tree_flatten_layers(&doc.layers, &selected_paths, collapsed_paths, panel_selection, &renaming_path)
+            let engine_rows = crate::interpreter::document_views::element_tree(&doc);
+            let row_ax = engine_rows.as_array().into_iter().flatten()
+                .filter_map(|r| {
+                    let path: Vec<usize> = serde_json::from_value(r.get("path")?.clone()).ok()?;
+                    Some((path, tree_row_ax(el, Some(r))))
+                })
+                .collect();
+            (tree_flatten_layers(&doc.layers, &selected_paths, collapsed_paths, panel_selection, &renaming_path), row_ax)
         } else {
-            Vec::new()
+            (Vec::new(), Default::default())
         }
     };
 
@@ -8113,171 +8741,57 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
         if skip_panel_shortcuts {
             return;
         }
-        match key {
-            dioxus::prelude::Key::Delete | dioxus::prelude::Key::Backspace => {
-                spawn(async move {
-                    let deferred = {
-                        let mut st = a.borrow_mut();
-                        let params = serde_json::Map::new();
-                        dispatch_action("delete_layer_selection", &params, &mut st)
-                    };
-                    // If deleting the panel selection would orphan live
-                    // instances, the intercept returns a deferred open_dialog
-                    // for delete_layer_orphan_confirm; open it (mirrors the
-                    // panel context-menu deferred-effect handling). When the
-                    // delete ran inline (no orphan), `deferred` is empty.
-                    for eff in deferred {
-                        if let Some(od) = eff.get("open_dialog") {
-                            let dlg_id = od
-                                .get("id")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("")
-                                .to_string();
-                            let raw_params = od
-                                .get("params")
-                                .and_then(|p| p.as_object())
-                                .cloned()
-                                .unwrap_or_default();
-                            let (live_state, outer_scope) = {
-                                let st = a.borrow();
-                                (
-                                    crate::workspace::dock_panel::build_live_state_map(&st),
-                                    build_dialog_outer_scope(&st),
-                                )
-                            };
-                            super::dialog_view::open_dialog_over(
-                                &mut kb_dialog_signal,
-                                &dlg_id,
-                                &raw_params,
-                                &live_state,
-                                &outer_scope, od.get("result_to").and_then(|r| r.as_str()));
-                        }
-                    }
-                    kb_rev += 1;
-                });
+        // Escape cancels a row drag in progress first (LYR-131): the drag is
+        // the host's own gesture state, which no YAML row can see.
+        if matches!(key, dioxus::prelude::Key::Escape) {
+            let mut st = kb_app.borrow_mut();
+            if st.layers_drag_source.is_some() || st.layers_drag_target.is_some() {
+                st.layers_drag_source = None;
+                st.layers_drag_target = None;
+                drop(st);
+                kb_rev += 1;
+                return;
             }
-            dioxus::prelude::Key::ArrowDown | dioxus::prelude::Key::ArrowUp => {
-                // Move panel selection to the next / previous visible row
-                // in display order (mirrors tree_flatten_layers' rev-order
-                // traversal so the visual top-to-bottom matches).
-                let dir_down = matches!(key, dioxus::prelude::Key::ArrowDown);
-                spawn(async move {
-                    let mut st = a.borrow_mut();
-                    fn collect_visible(
-                        elem: &crate::geometry::element::Element,
-                        path: &[usize],
-                        collapsed: &std::collections::HashSet<Vec<usize>>,
-                        out: &mut Vec<Vec<usize>>,
-                    ) {
-                        if let Some(children) = elem.children() {
-                            for (i, child) in children.iter().enumerate().rev() {
-                                let mut cp = path.to_vec();
-                                cp.push(i);
-                                out.push(cp.clone());
-                                if !collapsed.contains(&cp) {
-                                    collect_visible(child, &cp, collapsed, out);
-                                }
-                            }
-                        }
-                    }
-                    let visible: Vec<Vec<usize>> = {
-                        let collapsed = st.layers_collapsed.clone();
-                        let mut out = Vec::new();
-                        if let Some(tab) = st.tab() {
-                            let doc = tab.model.document();
-                            for (li, layer) in doc.layers.iter().enumerate().rev() {
-                                let p = vec![li];
-                                out.push(p.clone());
-                                if !collapsed.contains(&p) {
-                                    collect_visible(layer, &p, &collapsed, &mut out);
-                                }
-                            }
-                        }
-                        out
-                    };
-                    if visible.is_empty() {
-                        return;
-                    }
-                    let cur_idx = st.layers_panel_selection.last()
-                        .and_then(|p| visible.iter().position(|v| v == p));
-                    let next_idx = match (cur_idx, dir_down) {
-                        (Some(i), true) => (i + 1).min(visible.len() - 1),
-                        (Some(i), false) => i.saturating_sub(1),
-                        (None, true) => 0,
-                        (None, false) => visible.len() - 1,
-                    };
-                    st.layers_panel_selection = vec![visible[next_idx].clone()];
-                    kb_rev += 1;
-                });
-            }
-            dioxus::prelude::Key::Escape => {
-                // Priority: cancel an in-progress drag first (LYR-131);
-                // else pop one isolation level (LYR-186); else no-op.
-                spawn(async move {
-                    let mut st = a.borrow_mut();
-                    let drag_active = st.layers_drag_source.is_some()
-                        || st.layers_drag_target.is_some();
-                    if drag_active {
-                        st.layers_drag_source = None;
-                        st.layers_drag_target = None;
-                    } else if !st.layers_isolation_stack.is_empty() {
-                        st.layers_isolation_stack.pop();
-                    }
-                    kb_rev += 1;
-                });
-            }
-            dioxus::prelude::Key::F2 => {
-                // F2 starts inline rename on the active row. Without a
-                // separate focus concept, "active" is the last panel-
-                // selected row. Any element type is renameable now
-                // that common.name backs the data.
-                spawn(async move {
-                    let mut st = a.borrow_mut();
-                    let target = st.layers_panel_selection.last().cloned();
-                    if let Some(path) = target {
-                        st.layers_renaming = Some(path.clone());
-                        kb_rev += 1;
-                        schedule_focus_rename_input(&path);
-                    }
-                });
-            }
-            dioxus::prelude::Key::Character(c) if c == "a" || c == "A" => {
-                if evt.data().modifiers().meta() || evt.data().modifiers().ctrl() {
-                    spawn(async move {
-                        let mut st = a.borrow_mut();
-                        // Collect all element paths in the document
-                        if let Some(tab) = st.tab() {
-                            let doc = tab.model.document();
-                            let mut all_paths = Vec::new();
-                            fn collect(elements: &[crate::geometry::element::Element], prefix: &[usize], out: &mut Vec<Vec<usize>>) {
-                                for (i, elem) in elements.iter().enumerate() {
-                                    let mut p = prefix.to_vec();
-                                    p.push(i);
-                                    out.push(p.clone());
-                                    if let Some(children) = elem.children() {
-                                        fn collect_rc(children: &[std::rc::Rc<crate::geometry::element::Element>], prefix: &[usize], out: &mut Vec<Vec<usize>>) {
-                                            for (i, c) in children.iter().enumerate() {
-                                                let mut p = prefix.to_vec();
-                                                p.push(i);
-                                                out.push(p.clone());
-                                                if let Some(gc) = c.children() {
-                                                    collect_rc(gc, &p, out);
-                                                }
-                                            }
-                                        }
-                                        collect_rc(children, &p, out);
-                                    }
-                                }
-                            }
-                            collect(&doc.layers, &[], &mut all_paths);
-                            st.layers_panel_selection = all_paths;
-                        }
-                        kb_rev += 1;
-                    });
-                }
-            }
-            _ => {}
         }
+        // Every other key runs layers.yaml's `keyboard:` rows (STATUS-jas item 8
+        // class L, step 2b): the arrows, Delete/Backspace, F2, Enter, Escape,
+        // and Ctrl/Command+A (`layers_select_all`, which ran natively until its
+        // effects were written: the visible rows, scoped to an isolation).
+        // The Mac's Command is the vocabulary's Ctrl. A key no row binds does
+        // nothing here, as before.
+        let name = match &key {
+            dioxus::prelude::Key::ArrowUp => "ArrowUp".to_string(),
+            dioxus::prelude::Key::ArrowDown => "ArrowDown".to_string(),
+            dioxus::prelude::Key::ArrowLeft => "ArrowLeft".to_string(),
+            dioxus::prelude::Key::ArrowRight => "ArrowRight".to_string(),
+            dioxus::prelude::Key::Delete => "Delete".to_string(),
+            dioxus::prelude::Key::Backspace => "Backspace".to_string(),
+            dioxus::prelude::Key::Enter => "Enter".to_string(),
+            dioxus::prelude::Key::Escape => "Escape".to_string(),
+            dioxus::prelude::Key::F2 => "F2".to_string(),
+            dioxus::prelude::Key::Character(c) => c.clone(),
+            _ => return,
+        };
+        let mods = evt.data().modifiers();
+        let chord = crate::workspace::resolve_key::KeyChord::new(
+            &name, mods.ctrl() || mods.meta(), mods.shift(), mods.alt(), false);
+        spawn(async move {
+            let deferred = {
+                let mut st = a.borrow_mut();
+                layers_tree_key(&mut st, &chord)
+            };
+            let Some(deferred) = deferred else { return };
+            // A Delete that would orphan live instances defers its confirm
+            // dialog (delete_layer_orphan_confirm); open it now the borrow is
+            // released, as the panel context menu does.
+            apply_deferred_dialog_effects(&deferred, &a, &mut kb_dialog_signal);
+            // F2 / Enter started a rename: focus its input.
+            let renaming = a.borrow().layers_renaming.clone();
+            if let Some(path) = renaming {
+                schedule_focus_rename_input(&path);
+            }
+            kb_rev += 1;
+        });
     };
 
     rsx! {
@@ -8287,55 +8801,10 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
             tabindex: 0,
             onkeydown: on_keydown,
 
-            // Breadcrumb bar (isolation mode only)
-            if !breadcrumb.is_empty() {
-                {
-                    let home_app = app.clone();
-                    let mut home_rev = revision;
-                    rsx! {
-                        div {
-                            style: "display:flex;align-items:center;gap:4px;padding:2px 6px;background:var(--jas-pane-bg-dark,#2a2a2a);border-bottom:1px solid var(--jas-border,#555);font-size:10px;color:var(--jas-text-dim,#999);flex-shrink:0;",
-                            span {
-                                style: "cursor:pointer;color:var(--jas-text,#ccc);",
-                                onclick: move |_: Event<MouseData>| {
-                                    let a = home_app.clone();
-                                    spawn(async move {
-                                        a.borrow_mut().layers_isolation_stack.clear();
-                                        home_rev += 1;
-                                    });
-                                },
-                                "⌂"
-                            }
-                            for (idx, (bp, bl)) in breadcrumb.iter().enumerate() {
-                                {
-                                    let bp = bp.clone();
-                                    let bl = bl.clone();
-                                    let exit_to = idx + 1;
-                                    let b_app = app.clone();
-                                    let mut b_rev = revision;
-                                    rsx! {
-                                        span { "> " }
-                                        span {
-                                            key: "{bp:?}",
-                                            style: "cursor:pointer;color:var(--jas-text,#ccc);",
-                                            onclick: move |_: Event<MouseData>| {
-                                                let a = b_app.clone();
-                                                let target = exit_to;
-                                                spawn(async move {
-                                                    let mut st = a.borrow_mut();
-                                                    st.layers_isolation_stack.truncate(target);
-                                                    b_rev += 1;
-                                                });
-                                            },
-                                            "{bl}"
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            // Row 210: no breadcrumb of its own. The declared `lp_breadcrumb`
+            // (layers.yaml) draws above the tree in isolation, now that the
+            // body's render scope carries the model-held stack
+            // (`dock_panel::live_panel_state_table`), as on the Mac.
 
             div {
                 style: "overflow-y:auto;flex:1;min-height:0;",
@@ -8349,12 +8818,13 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                     // layers.yaml has declared since April ("ancestor nodes ...
                     // are shown to preserve tree context but are DIMMED",
                     // `opacity: if node.search_ancestor_only then 0.5 else 1.0`).
-                    // That bind has never executed in any port, because
-                    // `row_template` is read by none of them.
+                    // That bind has never executed in any port: the native
+                    // trees do not read `lp_tree`'s row template (`do`), and the
+                    // plan's expansion (item 38) binds no search state yet.
                     let row_opacity = if row.ancestor_only { "0.5" } else { "1.0" };
                     let name_style = format!("flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;color:{name_color};opacity:{row_opacity}");
                     let sq_bg = if row.is_selected { &row.layer_color } else { "transparent" };
-                    let sq_style = format!("width:12px;height:12px;border:1px solid var(--jas-border,#555);flex-shrink:0;background:{sq_bg}");
+                    let sq_style = format!("width:12px;height:12px;border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);flex-shrink:0;background:{sq_bg}");
                     let eye_svg = row.eye_icon_svg.clone();
                     let lock_svg = row.lock_icon_svg.clone();
                     let twirl_svg = row.twirl_svg.clone();
@@ -8369,98 +8839,15 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                         let a = eye_app.clone();
                         let alt = evt.data().modifiers().alt();
                         spawn(async move {
-                            use crate::geometry::element::Visibility;
-                            let mut st = a.borrow_mut();
-                            if alt {
-                                // Option-click: solo/unsolo among siblings
-                                let parent_prefix: Vec<usize> = p[..p.len()-1].to_vec();
-                                // Gather all sibling paths
-                                let sibling_paths: Vec<Vec<usize>> = if let Some(tab) = st.tab() {
-                                    let doc = tab.model.document();
-                                    if parent_prefix.is_empty() {
-                                        (0..doc.layers.len()).map(|i| vec![i]).collect()
-                                    } else if let Some(parent) = doc.get_element(&parent_prefix) {
-                                        if let Some(children) = parent.children() {
-                                            (0..children.len()).map(|i| {
-                                                let mut pp = parent_prefix.clone();
-                                                pp.push(i);
-                                                pp
-                                            }).collect()
-                                        } else { Vec::new() }
-                                    } else { Vec::new() }
-                                } else { Vec::new() };
-
-                                let is_already_soloed = matches!(
-                                    &st.layers_solo_state,
-                                    Some(s) if s.soloed_path == p
-                                );
-
-                                if is_already_soloed {
-                                    // Restore saved visibilities
-                                    let saved = st.layers_solo_state.as_ref().unwrap().saved.clone();
-                                    if let Some(tab) = st.tab_mut() {
-                                        tab.model.begin_txn();
-                                        let mut doc = tab.model.document().clone();
-                                        for (sp, vis) in &saved {
-                                            if let Some(elem) = doc.get_element_mut(sp) {
-                                                elem.common_mut().visibility = *vis;
-                                            }
-                                        }
-                                        tab.model.set_document(doc);
-                                        tab.model.commit_txn();
-                                    }
-                                    st.layers_solo_state = None;
-                                } else {
-                                    // Save current visibilities of siblings != p, then set them invisible
-                                    let mut saved = std::collections::HashMap::new();
-                                    let doc_read = st.tab().map(|t| t.model.document().clone());
-                                    if let Some(doc) = doc_read {
-                                        for sp in &sibling_paths {
-                                            if sp != &p {
-                                                if let Some(elem) = doc.get_element(sp) {
-                                                    saved.insert(sp.clone(), elem.visibility());
-                                                }
-                                            }
-                                        }
-                                    }
-                                    if let Some(tab) = st.tab_mut() {
-                                        tab.model.begin_txn();
-                                        let mut doc = tab.model.document().clone();
-                                        // Ensure soloed element is visible
-                                        if let Some(elem) = doc.get_element_mut(&p) {
-                                            if elem.visibility() == Visibility::Invisible {
-                                                elem.common_mut().visibility = Visibility::Preview;
-                                            }
-                                        }
-                                        for sp in &sibling_paths {
-                                            if sp != &p {
-                                                if let Some(elem) = doc.get_element_mut(sp) {
-                                                    elem.common_mut().visibility = Visibility::Invisible;
-                                                }
-                                            }
-                                        }
-                                        tab.model.set_document(doc);
-                                        tab.model.commit_txn();
-                                    }
-                                    st.layers_solo_state = Some(crate::workspace::app_state::LayerSoloState {
-                                        soloed_path: p.clone(),
-                                        saved,
-                                    });
-                                }
-                            } else {
-                                // Regular click: cycle visibility
-                                // Clicking normally discards any pending solo restore state
-                                st.layers_solo_state = None;
-                                if let Some(tab) = st.tab_mut() {
-                                    tab.model.begin_txn();
-                                    let new_doc = cycle_element_visibility_at(
-                                        tab.model.document(),
-                                        &p,
-                                    );
-                                    tab.model.set_document(new_doc);
-                                    tab.model.commit_txn();
-                                }
-                            }
+                            // Both clicks run their YAML (STATUS-jas item 8): Option-click
+                            // is `solo_element_visibility` (the siblings' saved
+                            // visibilities live in the panel's `solo_path`/`solo_saved`),
+                            // and a plain click is `cycle_element_visibility`, which
+                            // also discards a pending solo.
+                            let action = if alt { "solo_element_visibility" } else { "cycle_element_visibility" };
+                            let mut params = serde_json::Map::new();
+                            params.insert("path".into(), serde_json::json!({"__path__": p}));
+                            let _ = dispatch_action(action, &params, &mut a.borrow_mut());
                             eye_rev += 1;
                         });
                     };
@@ -8562,10 +8949,12 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                     let row_path = row.path.clone();
                     let row_app = app.clone();
                     let mut row_rev = revision;
+                    // Measured 11-13 on main: a row selected and then left kept its
+                    // highlight, because the restore brought it back (row 121).
                     let row_bg = if row.is_panel_selected {
                         "background:rgba(51,122,183,0.4);"
                     } else {
-                        ""
+                        "background-color:transparent;"
                     };
                     // Snapshot the current rows' ordered paths for shift-range selection
                     let row_all_paths: Vec<Vec<usize>> = rows.iter().map(|r| r.path.clone()).collect();
@@ -8656,8 +9045,8 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                             // (events.rs:665, where it borrows the callback to
                             // invoke it). One cause, two symptoms.
                             //
-                            // The breadcrumb handler a few lines up has always
-                            // been correct by accident of style -- it writes
+                            // The breadcrumb handler that sat a few lines up
+                            // (removed by row 210) was correct by accident of style -- it writes
                             // `a.borrow_mut().field = x;`, whose temporary drops
                             // at the semicolon, and only then bumps its signal.
                             //
@@ -8671,9 +9060,12 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                         });
                     };
 
-                    // Right-click: show context menu at cursor, select if not selected
+                    // Right-click: the row's yaml `secondary_press` decides the
+                    // selection (row 261; layers.yaml), then the menu opens at the cursor.
                     let ctx_path = row.path.clone();
                     let ctx_app = app.clone();
+                    let ctx_holder = row_press_holder.clone();
+                    let ctx_scope = row_press_scope.clone();
                     let mut ctx_rev = revision;
                     let on_row_contextmenu = move |evt: Event<MouseData>| {
                         evt.stop_propagation();
@@ -8681,11 +9073,10 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                         let coords = evt.data().client_coordinates();
                         let p = ctx_path.clone();
                         let a = ctx_app.clone();
+                        let (holder, scope) = (ctx_holder.clone(), ctx_scope.clone());
                         spawn(async move {
                             let mut st = a.borrow_mut();
-                            if !st.layers_panel_selection.contains(&p) {
-                                st.layers_panel_selection = vec![p.clone()];
-                            }
+                            let _ = layers_row_secondary_press(&holder, &scope, &p, &mut st);
                             st.layers_context_menu = Some((coords.x, coords.y, p));
                             ctx_rev += 1;
                         });
@@ -8895,34 +9286,13 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                                 if allowed {
                                     if let Some(tab) = st.tab_mut() {
                                         tab.model.begin_txn();
-                                        let mut elements: Vec<(Vec<usize>, crate::geometry::element::Element)> = Vec::new();
-                                        let doc = tab.model.document();
-                                        for src in &sources {
-                                            if let Some(elem) = doc.get_element(src) {
-                                                elements.push((src.clone(), elem.clone()));
-                                            }
-                                        }
-                                        // Delete in reverse order to preserve indices
-                                        let mut sorted_sources = sources.clone();
-                                        sorted_sources.sort();
-                                        sorted_sources.reverse();
-                                        let mut doc = tab.model.document().clone();
-                                        for src in &sorted_sources {
-                                            doc = doc.delete_element(src);
-                                        }
                                         // Build insert path: effective_parent + insert_index.
+                                        // The edits, and the canvas selection carried
+                                        // through them (row 307), are layers_drop's.
                                         let mut insert_path = effective_parent.clone();
                                         insert_path.push(insert_index);
-                                        let mut new_paths = Vec::new();
-                                        for (_, elem) in elements {
-                                            doc = doc.insert_element_at(&insert_path, elem);
-                                            new_paths.push(insert_path.clone());
-                                            let last = insert_path.len() - 1;
-                                            insert_path[last] += 1;
-                                        }
-                                        doc.selection = new_paths.iter()
-                                            .map(|p| crate::document::document::ElementSelection::all(p.clone()))
-                                            .collect();
+                                        let (doc, new_paths) = crate::document::layers_drop::dropped(
+                                            tab.model.document(), &sources, &insert_path);
                                         tab.model.set_document(doc);
                                         tab.model.commit_txn();
                                         st.layers_panel_selection = new_paths;
@@ -8961,16 +9331,23 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                                 })
                             })
                             .unwrap_or(false);
+                        // Each state sets BOTH sides: a side absent from the new
+                        // style is RESTORED by dioxus's style update (row 120), so
+                        // an indicator left unset would stay drawn.
                         if row.is_container && !any_source_is_layer {
-                            "border-bottom:2px solid var(--jas-accent,#3a7bd5);"
+                            "border-top-width:0; border-bottom-width:2px; border-bottom-style:solid; border-bottom-color:var(--jas-accent,#3a7bd5);"
                         } else {
-                            "border-top:2px solid var(--jas-accent,#3a7bd5);"
+                            "border-bottom-width:0; border-top-width:2px; border-top-style:solid; border-top-color:var(--jas-accent,#3a7bd5);"
                         }
                     } else {
-                        ""
+                        "border-top-width:0; border-bottom-width:0;"
                     };
 
                     let row_dom_id = format!("lp_row_{}", row.path.iter().map(|i| i.to_string()).collect::<Vec<_>>().join("_"));
+                    // Row 316 (309d): the row's and its select square's
+                    // accessible names, from the spec (`tree_row_ax`).
+                    let [(row_role, row_name), (sq_role, sq_name)] =
+                        row_ax.get(&row.path).cloned().unwrap_or_default();
                     // Row-level double-click: enter isolation mode for
                     // container rows (Layer / Group). Per LYR-182. The
                     // name span has its own dblclick handler that stops
@@ -8999,6 +9376,8 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                         div {
                             id: "{row_dom_id}",
                             style: "display:flex;align-items:center;height:24px;padding:0 4px;gap:2px;font-size:11px;color:var(--jas-text,#ccc);cursor:default;user-select:none;{row_bg}{drop_indicator}",
+                            role: row_role,
+                            "aria-label": row_name,
                             onclick: on_row_click,
                             oncontextmenu: on_row_contextmenu,
                             onmousedown: on_mousedown,
@@ -9054,7 +9433,7 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                                 let preview_svg = row.preview_svg.clone();
                                 rsx! {
                                     div {
-                                        style: "width:24px;height:24px;background:#fff;border:1px solid var(--jas-border,#555);border-radius:1px;flex-shrink:0;overflow:hidden;",
+                                        style: "width:24px;height:24px;background:#fff;border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);border-radius:1px;flex-shrink:0;overflow:hidden;",
                                         dangerous_inner_html: "{preview_svg}",
                                     }
                                 }
@@ -9076,122 +9455,54 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                                         row.path.iter().map(|i| i.to_string())
                                             .collect::<Vec<_>>().join("_"),
                                     );
-                                    let input_id_for_blur = input_id.clone();
+                                    let confirm_initial = initial_name.clone();
+                                    let blur_initial = initial_name.clone();
                                     rsx! {
                                         input {
                                             id: "{input_id}",
                                             r#type: "text",
                                             value: "{initial_name}",
-                                            style: "flex:1;font-size:11px;background:var(--jas-input-bg,#333);color:var(--jas-text,#ccc);border:1px solid var(--jas-accent,#3a7bd5);outline:none;padding:0 2px;min-width:0",
+                                            style: "flex:1;font-size:11px;background-color:var(--jas-input-bg,#333);color:var(--jas-text,#ccc);border-width:1px; border-style:solid; border-top-color:var(--jas-accent,#3a7bd5); border-right-color:var(--jas-accent,#3a7bd5); border-bottom-color:var(--jas-accent,#3a7bd5); border-left-color:var(--jas-accent,#3a7bd5);outline:none;padding:0 2px;min-width:0",
                                             autofocus: true,
+                                            // The draft, on every target: the commit reads it
+                                            // rather than the DOM, which a non-wasm build cannot.
+                                            oninput: {
+                                                let a = confirm_app.clone();
+                                                move |evt: Event<FormData>| {
+                                                    a.borrow_mut().layers_rename_draft = Some(evt.value());
+                                                }
+                                            },
                                             onkeydown: move |evt: Event<KeyboardData>| {
                                                 let key = evt.data().key();
                                                 if key == dioxus::prelude::Key::Enter {
-                                                    // Read value from DOM and commit rename
-                                                    #[cfg(target_arch = "wasm32")]
-                                                    {
-                                                        let p = confirm_path.clone();
-                                                        let a = confirm_app.clone();
-                                                        if let Some(el) = web_sys::window()
-                                                            .and_then(|w| w.document())
-                                                            .and_then(|d| d.active_element())
-                                                        {
-                                                            let val = el.get_attribute("value").unwrap_or_default();
-                                                            let val_inner: String = js_sys::Reflect::get(&el, &"value".into())
-                                                                .ok()
-                                                                .and_then(|v| v.as_string())
-                                                                .unwrap_or(val);
-                                                            spawn(async move {
-                                                                let mut st = a.borrow_mut();
-                                                                if let Some(tab) = st.tab_mut() {
-                                                                    tab.model.begin_txn();
-                                                                    let mut doc = tab.model.document().clone();
-                                                                    if let Some(elem) = doc.get_element_mut(&p) {
-                                                                        // Write to common.name for any
-                                                                        // element type (LYR-091); Layers
-                                                                        // also keep LayerElem.name in
-                                                                        // sync for back-compat.
-                                                                        elem.common_mut().name = if val_inner.is_empty() {
-                                                                            None
-                                                                        } else {
-                                                                            Some(val_inner.clone())
-                                                                        };
-                                                                        // Layer.name is now backed by
-                                                                        // common.name (LYR-091 merge);
-                                                                        // the assignment above already
-                                                                        // covers Layer along with every
-                                                                        // other element type.
-                                                                        let _ = val_inner;
-                                                                    }
-                                                                    tab.model.set_document(doc);
-                                                                    tab.model.commit_txn();
-                                                                }
-                                                                st.layers_renaming = None;
-                                                                confirm_rev += 1;
-                                                            });
-                                                        }
-                                                    }
-                                                    #[cfg(not(target_arch = "wasm32"))]
-                                                    {
-                                                        let a = confirm_app.clone();
-                                                        spawn(async move {
-                                                            a.borrow_mut().layers_renaming = None;
-                                                            confirm_rev += 1;
-                                                        });
-                                                    }
+                                                    let p = confirm_path.clone();
+                                                    let a = confirm_app.clone();
+                                                    let initial = confirm_initial.clone();
+                                                    spawn(async move {
+                                                        commit_layer_rename(&mut a.borrow_mut(), &p, &initial);
+                                                        confirm_rev += 1;
+                                                    });
                                                 } else if key == dioxus::prelude::Key::Escape {
                                                     let a = cancel_app.clone();
                                                     spawn(async move {
-                                                        a.borrow_mut().layers_renaming = None;
+                                                        let mut st = a.borrow_mut();
+                                                        st.layers_renaming = None;
+                                                        st.layers_rename_draft = None;
                                                         cancel_rev += 1;
                                                     });
                                                 }
                                             },
-                                            // Blur (focus loss) commits like Enter, per LYR-073.
-                                            // Read value from the input by id since
-                                            // active_element on blur is whatever the user
-                                            // just clicked, not the input.
+                                            // Blur (focus loss) commits like Enter, per LYR-073,
+                                            // through the same helper (it commits only while this
+                                            // row is still the one being renamed).
                                             onblur: move |_: Event<FocusData>| {
-                                                #[cfg(target_arch = "wasm32")]
-                                                {
-                                                    let p = blur_path.clone();
-                                                    let a = blur_app.clone();
-                                                    let id = input_id_for_blur.clone();
-                                                    let val_inner: String = web_sys::window()
-                                                        .and_then(|w| w.document())
-                                                        .and_then(|d| d.get_element_by_id(&id))
-                                                        .and_then(|el| {
-                                                            js_sys::Reflect::get(&el, &"value".into())
-                                                                .ok()
-                                                                .and_then(|v| v.as_string())
-                                                        })
-                                                        .unwrap_or_default();
-                                                    spawn(async move {
-                                                        let mut st = a.borrow_mut();
-                                                        if st.layers_renaming.as_ref() == Some(&p) {
-                                                            if let Some(tab) = st.tab_mut() {
-                                                                tab.model.begin_txn();
-                                                                let mut doc = tab.model.document().clone();
-                                                                if let Some(elem) = doc.get_element_mut(&p) {
-                                                                    elem.common_mut().name = if val_inner.is_empty() {
-                                                                        None
-                                                                    } else {
-                                                                        Some(val_inner.clone())
-                                                                    };
-                                                                    // Layer.name backed by common.name
-                                                                    // (LYR-091); covered above.
-                                                                    let _ = val_inner;
-                                                                }
-                                                                tab.model.set_document(doc);
-                                                                tab.model.commit_txn();
-                                                            }
-                                                            st.layers_renaming = None;
-                                                            blur_rev += 1;
-                                                        }
-                                                    });
-                                                }
-                                                #[cfg(not(target_arch = "wasm32"))]
-                                                { let _ = (&blur_path, &blur_app, &input_id_for_blur); }
+                                                let p = blur_path.clone();
+                                                let a = blur_app.clone();
+                                                let initial = blur_initial.clone();
+                                                spawn(async move {
+                                                    commit_layer_rename(&mut a.borrow_mut(), &p, &initial);
+                                                    blur_rev += 1;
+                                                });
                                             },
                                         }
                                     }
@@ -9232,6 +9543,8 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                             // Select square
                             div {
                                 style: "{sq_style};cursor:pointer",
+                                role: sq_role,
+                                "aria-label": sq_name,
                                 onclick: on_select_click,
                             }
                         }
@@ -9242,20 +9555,24 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
             // Context menu overlay
             if let Some((cx, cy, cpath)) = context_menu_state.clone() {
                 {
+                    // Row 141 part 3 (web half): the entries are layers.yaml's
+                    // `context_menu:` in the right-clicked row's scope.
+                    let (entries, row_scope) = layers_row_menu(el, ctx, &cpath).unwrap_or_default();
+                    // Row 269: kept inside the viewport (row_menu_origin).
+                    #[cfg(target_arch = "wasm32")]
+                    let (cx, cy) = {
+                        let (w, h) = row_menu_size(&entries);
+                        let win = web_sys::window();
+                        let dim = |v: Option<Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>>| v.and_then(|r| r.ok()).and_then(|v| v.as_f64());
+                        match (dim(win.as_ref().map(|w| w.inner_width())), dim(win.as_ref().map(|w| w.inner_height()))) {
+                            (Some(vw), Some(vh)) => row_menu_origin(cx, cy, w, h, vw, vh),
+                            _ => (cx, cy),
+                        }
+                    };
                     let menu_style = format!(
-                        "position:fixed;left:{}px;top:{}px;background:var(--jas-pane-bg,#2a2a2a);border:1px solid var(--jas-border,#555);border-radius:2px;padding:2px 0;min-width:160px;z-index:10000;box-shadow:0 2px 8px rgba(0,0,0,0.5);",
+                        "position:fixed;left:{}px;top:{}px;background-color:var(--jas-pane-bg,#2a2a2a);border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);border-radius:2px;padding:2px 0;min-width:160px;z-index:10000;box-shadow:0 2px 8px rgba(0,0,0,0.5);",
                         cx, cy
                     );
-                    let is_container = {
-                        let st = app.borrow();
-                        st.tab().and_then(|t| t.model.document().get_element(&cpath))
-                            .map(|e| e.is_group_or_layer()).unwrap_or(false)
-                    };
-                    let is_layer = {
-                        let st = app.borrow();
-                        st.tab().and_then(|t| t.model.document().get_element(&cpath))
-                            .map(|e| e.is_layer()).unwrap_or(false)
-                    };
                     let item_style = "padding:4px 12px;font-size:11px;color:var(--jas-text,#ccc);cursor:pointer;";
                     let item_style_disabled = "padding:4px 12px;font-size:11px;color:var(--jas-text-dim,#777);";
 
@@ -9264,21 +9581,20 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                     let close_app2 = app.clone();
                     let mut close_rev2 = revision;
 
-                    let cpath_for_action = cpath.clone();
                     let mut ctx_dialog_signal = rctx.dialog_ctx.0;
-                    let do_action = |action: &'static str| {
+                    let do_action = |action: String, params: serde_json::Map<String, serde_json::Value>| {
                         let a = app.clone();
                         let mut r = revision;
-                        let path_str = cpath_for_action.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+                        let scope = row_scope.clone();
                         move |_: Event<MouseData>| {
                             let a2 = a.clone();
-                            let ps = path_str.clone();
+                            let action = action.clone();
+                            let params = params.clone();
+                            let scope = scope.clone();
                             spawn(async move {
                                 let deferred = {
                                     let mut st = a2.borrow_mut();
-                                    let mut params = serde_json::Map::new();
-                                    params.insert("layer_id".into(), serde_json::Value::String(ps));
-                                    let d = dispatch_action(action, &params, &mut st);
+                                    let d = dispatch_action_in(&action, &params, Some(&scope), &mut st);
                                     st.layers_context_menu = None;
                                     d
                                 };
@@ -9302,6 +9618,19 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                         }
                     };
 
+                    let menu_items: Vec<Element> = entries.into_iter().enumerate().map(|(i, entry)| match entry {
+                        RowMenuEntry::Separator => rsx! {
+                            div { key: "{i}", style: "height:1px;background-color:var(--jas-border,#555);margin:2px 0;" }
+                        },
+                        RowMenuEntry::Item { label, enabled: true, action, params } => {
+                            let on_pick = do_action(action, params);
+                            rsx! { div { key: "{i}", style: "{item_style}", "data-enabled": "true", onclick: on_pick, "{label}" } }
+                        }
+                        RowMenuEntry::Item { label, enabled: false, .. } => rsx! {
+                            div { key: "{i}", style: "{item_style_disabled}", "data-enabled": "false", "{label}" }
+                        },
+                    }).collect();
+
                     rsx! {
                         // Backdrop to close menu on click
                         div {
@@ -9322,46 +9651,96 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                                 });
                             },
                         }
+                        // `lp_row_menu` and each item's `data-enabled` are how the
+                        // web channel's layers check reads the open menu (row 266),
+                        // the twin of the Mac FIFO `menu` verb's reply.
                         div {
+                            id: "lp_row_menu",
                             style: "{menu_style}",
-                            div {
-                                style: if is_layer { item_style } else { item_style_disabled },
-                                onclick: do_action("open_layer_options"),
-                                "Options for Layer..."
-                            }
-                            div {
-                                style: "{item_style}",
-                                onclick: do_action("duplicate_layer_selection"),
-                                "Duplicate"
-                            }
-                            div {
-                                style: "{item_style}",
-                                onclick: do_action("delete_layer_selection"),
-                                "Delete Selection"
-                            }
-                            div { style: "height:1px;background:var(--jas-border,#555);margin:2px 0;" }
-                            div {
-                                style: if is_container { item_style } else { item_style_disabled },
-                                onclick: do_action("enter_isolation_mode"),
-                                "Enter Isolation Mode"
-                            }
-                            div { style: "height:1px;background:var(--jas-border,#555);margin:2px 0;" }
-                            div {
-                                style: "{item_style}",
-                                onclick: do_action("flatten_artwork"),
-                                "Flatten Artwork"
-                            }
-                            div {
-                                style: "{item_style}",
-                                onclick: do_action("collect_in_new_layer"),
-                                "Collect in New Layer"
-                            }
+                            {menu_items.into_iter()}
                         }
                     }
                 }
             }
         }
     }
+}
+
+/// Row 261 (row 257's web half): a right-click runs the row's yaml
+/// `secondary_press` (layers.yaml: an unselected row becomes the sole panel
+/// selection; a press inside the selection keeps it whole) on the web's
+/// AppState, through the same click-behaviour runner every web click uses, in
+/// the row's scope from [`layers_row_menu`]. The shell decides nothing. Returns
+/// the number of declared entries, or `None` when `path` is not a row of
+/// `holder` (then nothing is sent).
+pub(crate) fn layers_row_secondary_press(holder: &serde_json::Value, ctx: &serde_json::Value, path: &[usize],
+                                         st: &mut crate::workspace::app_state::AppState) -> Option<usize> {
+    let (_, scope) = layers_row_menu(holder, ctx, path)?;
+    let row = holder.get("do")?;
+    let acts = resolve_click_behaviors(row, &scope, "secondary_press");
+    let _deferred = run_click_behaviors(&acts, &scope, st);
+    Some(acts.len())
+}
+
+/// The row menu's drawn sizes, from its CSS below: an item is 4 px padding
+/// above and below an 11-px line (25 px, the box height the web layers check
+/// read, run 45720004220); a separator is 1 px with 2 px margins; the menu
+/// adds 2 px padding and a 1-px border top and bottom; min-width 160 px plus
+/// its border.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))] // read by the wasm render (row 269)
+pub(crate) const ROW_MENU_ITEM_H: f64 = 25.0;
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))] // read by the wasm render (row 269)
+pub(crate) const ROW_MENU_SEPARATOR_H: f64 = 5.0;
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))] // read by the wasm render (row 269)
+pub(crate) const ROW_MENU_CHROME_H: f64 = 6.0;
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))] // read by the wasm render (row 269)
+const ROW_MENU_MIN_W: f64 = 162.0;
+
+/// The row menu's (width, height) for `entries`.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))] // read by the wasm render (row 269)
+pub(crate) fn row_menu_size(entries: &[RowMenuEntry]) -> (f64, f64) {
+    let h = entries.iter().map(|e| match e {
+        RowMenuEntry::Separator => ROW_MENU_SEPARATOR_H,
+        RowMenuEntry::Item { .. } => ROW_MENU_ITEM_H,
+    }).sum::<f64>() + ROW_MENU_CHROME_H;
+    (ROW_MENU_MIN_W, h)
+}
+
+/// Where a pointer-anchored menu of `w` x `h` opens in a `vw` x `vh` viewport
+/// (row 269): at the pointer when it fits; flipped to the pointer's other
+/// side on an axis where it does not and the other side has room; otherwise
+/// clamped inside, never above or left of 0. A native menu does the same.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))] // read by the wasm render (row 269)
+pub(crate) fn row_menu_origin(x: f64, y: f64, w: f64, h: f64, vw: f64, vh: f64) -> (f64, f64) {
+    let axis = |p: f64, size: f64, room: f64| {
+        if p + size <= room { p } else if p - size >= 0.0 { p - size } else { (room - size).max(0.0) }
+    };
+    (axis(x, w, vw), axis(y, h, vh))
+}
+
+/// One entry of the Layers row's yaml `context_menu:` as the web draws it
+/// (STATUS-jas row 141 part 3, web half; the twin of Swift's `LayersRowMenu`).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum RowMenuEntry {
+    Separator,
+    Item { label: String, enabled: bool, action: String, params: serde_json::Map<String, serde_json::Value> },
+}
+
+/// The `context_menu:` of `holder` (`lp_tree`) for row `path`, as the web draws
+/// it: the shared resolver (`interpreter::row_menu`, which the engine's FFI also
+/// exports to native shells, row 257) with each item's params resolved as a
+/// behaviour's are (`resolve_behavior_params`), because the web dispatches the
+/// pick itself. Returns the entries and the row's scope, or `None` when the
+/// holder declares no menu or the row is not one of its rows.
+pub(crate) fn layers_row_menu(holder: &serde_json::Value, ctx: &serde_json::Value, path: &[usize])
+    -> Option<(Vec<RowMenuEntry>, serde_json::Value)> {
+    let (shared, scope) = crate::interpreter::row_menu::row_menu(holder, ctx, path)?;
+    let entries = shared.into_iter().map(|e| match e {
+        crate::interpreter::row_menu::RowMenuEntry::Separator { .. } => RowMenuEntry::Separator,
+        crate::interpreter::row_menu::RowMenuEntry::Item { label, enabled, action, params, .. } =>
+            RowMenuEntry::Item { label, enabled, action, params: resolve_behavior_params(&params, &scope) },
+    }).collect();
+    Some((entries, scope))
 }
 
 /// Render a brush_preview widget: a small preview of the brush tip / stroke,
@@ -9400,7 +9779,7 @@ fn render_element_preview(el: &serde_json::Value, ctx: &serde_json::Value, _rctx
     rsx! {
         div {
             id: "{id}",
-            style: "width:{sz}px;height:{sz}px;background:#fff;border:1px solid var(--jas-border,#555);border-radius:1px;flex-shrink:0;{style}",
+            style: "width:{sz}px;height:{sz}px;background:#fff;border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);border-radius:1px;flex-shrink:0;{style}",
         }
     }
 }
@@ -9496,7 +9875,7 @@ fn render_layers_filter_dropdown(el: &serde_json::Value, ctx: &serde_json::Value
                             },
                         }
                         div {
-                            style: "position:absolute;top:22px;right:0;background:var(--jas-pane-bg,#2a2a2a);border:1px solid var(--jas-border,#555);border-radius:2px;padding:4px 0;min-width:140px;z-index:10000;box-shadow:0 2px 8px rgba(0,0,0,0.5);",
+                            style: "position:absolute;top:22px;right:0;background-color:var(--jas-pane-bg,#2a2a2a);border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);border-radius:2px;padding:4px 0;min-width:140px;z-index:10000;box-shadow:0 2px 8px rgba(0,0,0,0.5);",
                             // ONE LOOP, IN DECLARATION ORDER, each row rendered
                             // as the KIND its `type` declares. The "All" row is
                             // the menu's own first item now rather than a
@@ -9525,7 +9904,7 @@ fn render_layers_filter_dropdown(el: &serde_json::Value, ctx: &serde_json::Value
                                             rsx! {
                                                 div {
                                                     key: "{v_for_key}",
-                                                    style: "padding:3px 12px;font-size:11px;color:var(--jas-text,#ccc);cursor:pointer;display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--jas-border,#555);margin-bottom:2px;",
+                                                    style: "padding:3px 12px;font-size:11px;color:var(--jas-text,#ccc);cursor:pointer;display:flex;align-items:center;gap:6px;border-bottom-width:1px; border-bottom-style:solid; border-bottom-color:var(--jas-border,#555);margin-bottom:2px;",
                                                     onclick: move |evt: Event<MouseData>| {
                                                         evt.stop_propagation();
                                                         let a = item_app.clone();
@@ -9589,16 +9968,7 @@ fn render_layers_filter_dropdown(el: &serde_json::Value, ctx: &serde_json::Value
 /// menu_bar helper but lives here so the YAML effect handler doesn't
 /// need to reach into workspace::menu_bar.
 fn pdf_filename_for_tab(filename: &str) -> String {
-    let trimmed = filename.trim();
-    if trimmed.is_empty() {
-        return "Untitled.pdf".to_string();
-    }
-    for ext in [".svg", ".pdf", ".jas"] {
-        if let Some(stem) = trimmed.strip_suffix(ext) {
-            return format!("{}.pdf", stem);
-        }
-    }
-    format!("{}.pdf", trimmed)
+    crate::geometry::pdf::pdf_filename_for(filename)
 }
 
 /// Tabs widget — left-rail tab list plus a content area showing the
@@ -9693,15 +10063,17 @@ fn render_tabs(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx
             style: "display:flex;flex-direction:row;align-items:stretch;gap:0;{style}",
             // Left rail.
             div {
-                style: "display:flex;flex-direction:column;min-width:140px;border-right:1px solid var(--jas-border,#555);padding:4px 0;background:var(--jas-pane-bg-dark,#2a2a2a);",
+                style: "display:flex;flex-direction:column;min-width:140px;border-right-width:1px; border-right-style:solid; border-right-color:var(--jas-border,#555);padding:4px 0;background-color:var(--jas-pane-bg-dark,#2a2a2a);",
                 for (tid, label, active) in nav {
                     {
                         let target = tid.clone();
                         let bind_field2 = bind_field.clone();
                         let mut sig = dialog_signal;
                         let mut rev = revision;
-                        let bg = if active { "background:var(--jas-pane-bg,#3a3a3a);" } else { "" };
-                        let weight = if active { "font-weight:600;" } else { "" };
+                        // Each branch states its colour: a fragment absent from the
+                        // new style is RESTORED by dioxus's style update (row 120).
+                        let bg = if active { "background-color:var(--jas-pane-bg,#3a3a3a);" } else { "background-color:transparent;" };
+                        let weight = if active { "font-weight:600;" } else { "font-weight:normal;" };
                         rsx! {
                             div {
                                 key: "{target}",
@@ -9737,99 +10109,23 @@ fn render_placeholder(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Re
         .or_else(|| el.get("type"))
         .and_then(|s| s.as_str())
         .unwrap_or("?");
-    let panel_kind = rctx.panel_kind;
-
-    // Opacity panel previews (OPACITY.md §Preview interactions):
-    // op_preview and op_mask_preview handle click to switch the
-    // editing target (content vs mask subtree) and render a
-    // persistent highlight on the active target.
-    let is_opacity_preview =
-        panel_kind == Some(PanelKind::Opacity)
-        && (id == "op_preview" || id == "op_mask_preview");
-    if is_opacity_preview {
-        let editing_mask = expr::eval("editing_target_is_mask", ctx).to_bool();
-        let has_mask = expr::eval("selection_has_mask", ctx).to_bool();
-        let is_mask_preview = id == "op_mask_preview";
-        // Highlight the preview that matches the current editing
-        // target: op_preview when not in mask-editing, op_mask_preview
-        // when in mask-editing.
-        let highlight = editing_mask == is_mask_preview;
-        let border = if highlight { "2px solid #4a90d9" } else { "2px solid transparent" };
-        // Clicking MASK_PREVIEW requires the selection to have a
-        // mask; otherwise the click is a no-op (mirrors the
-        // "Requires element.mask to be present" clause in the spec).
-        let click_enabled = !is_mask_preview || has_mask;
-        let app = rctx.app.clone();
-        let mut revision = rctx.revision;
-        let target_is_mask = is_mask_preview;
-        // MASK_PREVIEW supports modifier-clicks per OPACITY.md
-        // §Preview interactions:
-        //   * plain click → enter mask-editing mode (routed above)
-        //   * Alt/Option-click → toggle mask isolation (render only
-        //     the mask subtree on the canvas)
-        //   * Shift-click → toggle mask.disabled
-        let on_click = EventHandler::new(move |evt: Event<MouseData>| {
-            if !click_enabled {
-                return;
-            }
-            let mods = evt.data().modifiers();
-            let alt = mods.alt();
-            let shift = mods.shift();
-            let app = app.clone();
-            spawn(async move {
-                use crate::workspace::app_state::EditingTarget;
-                let mut st = app.borrow_mut();
-                if target_is_mask && shift {
-                    // Shift-click: toggle mask.disabled on every
-                    // selected mask via the existing Controller.
-                    if let Some(tab) = st.tab_mut() {
-                        crate::document::controller::Controller::toggle_mask_disabled_on_selection(&mut tab.model);
-                    }
-                } else if target_is_mask && alt {
-                    // Alt-click: toggle mask isolation on the first
-                    // selected element's mask. Enters isolation if
-                    // off; exits otherwise.
-                    if let Some(tab) = st.tab_mut() {
-                        let first_path = tab.model.document().selection.first()
-                            .map(|es| es.path.clone());
-                        tab.model.mask_isolation_path = match (&tab.model.mask_isolation_path, first_path) {
-                            (Some(_), _) => None,
-                            (None, Some(p)) => Some(p),
-                            (None, None) => None,
-                        };
-                    }
-                } else {
-                    // Plain click: flip editing target between
-                    // content and the first selected element's mask
-                    // subtree.
-                    if let Some(tab) = st.tab_mut() {
-                        tab.model.editing_target = if target_is_mask {
-                            tab.model.document().selection.first()
-                                .map(|es| EditingTarget::Mask(es.path.clone()))
-                                .unwrap_or(EditingTarget::Content)
-                        } else {
-                            EditingTarget::Content
-                        };
-                    }
-                }
-                revision += 1;
-            });
-        });
-        let cursor = if click_enabled { "pointer" } else { "default" };
-        return rsx! {
-            div {
-                id: "{id}",
-                style: "padding:12px;color:var(--jas-text-dim,#999);font-size:12px;text-align:center;min-height:30px;outline:{border};outline-offset:-2px;cursor:{cursor};",
-                title: "{summary}",
-                onclick: move |evt| on_click.call(evt),
-                "[{summary}]"
-            }
-        };
-    }
-
+    // A placeholder may carry `bind.checked` (drawn as a persistent highlight:
+    // the Opacity previews mark the active editing target), `bind.disabled`,
+    // and declared click behaviors. All three are generic; until row 169
+    // slice 3 the previews' were a web special case keyed on their ids.
+    let bind = |k: &str| el.get("bind").and_then(|b| b.get(k)).and_then(|v| v.as_str())
+        .map(|e| expr::eval(e, ctx).to_bool()).unwrap_or(false);
+    let (checked, disabled) = (bind("checked"), bind("disabled"));
+    let border = if checked { "2px solid #4a90d9" } else { "2px solid transparent" };
+    let on_click = if disabled { None } else { build_click_handler(el, ctx, rctx) };
+    let cursor = if on_click.is_some() { "pointer" } else { "default" };
+    let dim = if disabled { "opacity:0.5;" } else { "opacity:1;" };
     rsx! {
         div {
-            style: "padding:12px;color:var(--jas-text-dim,#999);font-size:12px;text-align:center;min-height:30px;",
+            id: "{id}",
+            style: "padding:12px;color:var(--jas-text-dim,#999);font-size:12px;text-align:center;min-height:30px;outline:{border};outline-offset:-2px;cursor:{cursor};{dim}",
+            title: "{summary}",
+            onclick: move |evt| if let Some(h) = &on_click { h.call(evt) },
             "[{summary}]"
         }
     }
@@ -9845,10 +10141,302 @@ pub fn YamlPanelBody(content: serde_json::Value, eval_ctx: serde_json::Value) ->
 }
 
 #[cfg(test)]
+mod hue_strip_tests {
+    use super::{hue_bar_value, HUE_BAR_H_GRADIENT};
+
+    /// THE PICTURE AND THE PICK ARE ONE FUNCTION (the 10-30 finding-13 read):
+    /// at each of the H gradient's evenly spaced stops, the hue the pick
+    /// returns there draws as that stop's colour. Before the fix the stop one
+    /// sixth down was drawn yellow and picked magenta. A tolerance of 8 per
+    /// channel covers the pick's 359 maximum against the picture's 360.
+    #[test]
+    fn the_hue_strip_picks_the_hue_it_draws() {
+        let inner = HUE_BAR_H_GRADIENT.trim_start_matches("linear-gradient(to bottom, ")
+            .trim_end_matches(')');
+        let stops: Vec<(u8, u8, u8)> = inner.split(", ").map(|hex| {
+            let d = |c: char| u8::from_str_radix(&c.to_string(), 16).unwrap() * 17;
+            let c: Vec<char> = hex.trim_start_matches('#').chars().collect();
+            (d(c[0]), d(c[1]), d(c[2]))
+        }).collect();
+        assert_eq!(stops.len(), 7, "{HUE_BAR_H_GRADIENT}");
+        for (k, want) in stops.iter().enumerate() {
+            let y = k as f64 / 6.0 * 180.0;
+            let hue = hue_bar_value(y, 180.0, 359.0);
+            let got = crate::interpreter::color_util::hsb_to_rgb(hue, 100.0, 100.0);
+            let near = |a: u8, b: u8| (a as i32 - b as i32).abs() <= 8;
+            assert!(near(got.0, want.0) && near(got.1, want.1) && near(got.2, want.2),
+                    "stop {k} at y {y}: drawn {want:?}, picked hue {hue:.1} = {got:?}");
+        }
+    }
+}
+
+
+/// Row 78: the Layers reveal, run only when the canvas selection CHANGED
+/// since it last ran (`AppState::layers_reveal_seen`). The law is actions.yaml
+/// `scroll_to_selected`'s: every strict ancestor of a selected path opens, a
+/// selected container itself stays collapsed. Re-running it on every render
+/// reopened a group the user had just collapsed. Swift runs the same law from
+/// its Model's document setter; moving this call out of the render is row 78
+/// step 3.
+pub(crate) fn reveal_layers_selection_if_changed(st: &mut crate::workspace::app_state::AppState, selected_paths: &[Vec<usize>]) {
+    if st.layers_reveal_seen.as_deref() == Some(selected_paths) {
+        return;
+    }
+    for p in selected_paths {
+        for i in 1..p.len() {
+            st.layers_collapsed.remove(&p[..i].to_vec());
+        }
+    }
+    st.layers_reveal_seen = Some(selected_paths.to_vec());
+}
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::geometry::element::{Color, Fill, Stroke};
     use crate::workspace::app_state::AppState;
+
+    /// Row 302 slice 2 (ruling 1054 condition 1, the web's generic renderer):
+    /// a templated id becomes what the engine's plan carries. One that reads
+    /// only the row's own variable resolves; any other is WITHHELD (no DOM
+    /// id), and its template is named beside the element as data, never as
+    /// an id. A static id is carried as is.
+    #[test]
+    fn a_dom_id_resolves_from_the_row_or_is_withheld_and_named() {
+        use crate::interpreter::foreach::ROW_AS;
+        let ctx = serde_json::json!({"it": {"k": "a"}, "g": {"k": "G"}, ROW_AS: "it"});
+        let id = |raw: &str| dom_id(&serde_json::json!({"type": "container", "id": raw}), &ctx);
+        assert_eq!(id("x_{{it.k}}"), ("x_a".to_string(), None), "the row's own variable resolves");
+        assert_eq!(id("y_{{g.k}}_{{it.k}}"), (String::new(), Some("y_{{g.k}}_{{it.k}}".to_string())),
+                   "an outer loop's variable is withheld, and the template named");
+        assert_eq!(id("z"), ("z".to_string(), None), "a static id is carried as is");
+        assert_eq!(dom_id(&serde_json::json!({"type": "text"}), &ctx), (String::new(), None), "no id, nothing named");
+    }
+
+    /// Row 302 slice 2: the web's own foreach expansion records the row's
+    /// variable, as the engine's `row_scopes` does, so the renderer resolves
+    /// in the same scope the plan resolves in.
+    #[test]
+    fn a_web_repeat_row_records_its_own_variable() {
+        use crate::interpreter::foreach::{row_id, ROW_AS};
+        let base: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_value(serde_json::json!({"keep": 1, ROW_AS: "outer"})).unwrap();
+        let row = repeat_row_ctx(&base, "brush", &serde_json::json!({"slug": "s"}), 2);
+        assert_eq!(row[ROW_AS], "brush", "innermost wins");
+        assert_eq!(row["brush"], serde_json::json!({"slug": "s", "_index": 2}));
+        assert_eq!(row["keep"], 1, "the outer scope is kept");
+        assert_eq!(row_id("t_{{brush.slug}}_{{brush._index}}", &row).as_deref(), Some("t_s_2"));
+    }
+
+    /// Row 316 (309d) step 2: a container with a summary is a NAMED GROUP on
+    /// the web (`role="group"` + `aria-label`), the twin of the Windows hit
+    /// surface's Group peer and its Name (row 309b). The label is
+    /// `foreach::ax_label`'s; the role travels with it because ARIA prohibits
+    /// a name on a generic `div`. A container with no label carries neither,
+    /// so its DOM is unchanged. The rows are the brush tile and the Artboards
+    /// row as a web foreach expands them.
+    #[test]
+    fn a_container_with_a_summary_is_a_named_group() {
+        use crate::interpreter::foreach::ROW_AS;
+        let tile = serde_json::json!({"type": "container", "summary": "{{brush.name}}"});
+        let brush = serde_json::json!({"brush": {"name": "3 pt. Round"}, "lib": {"id": "basic"}, ROW_AS: "brush"});
+        assert_eq!(container_ax(&tile, &brush), (Some("group"), Some("3 pt. Round".to_string())),
+                   "the brush tile, resolved by the row rule");
+        let row = serde_json::json!({"type": "container", "layout": "row", "summary": "{{ab.name}}"});
+        let ab = serde_json::json!({"ab": {"name": "Artboard 1"}, ROW_AS: "ab"});
+        assert_eq!(container_ax(&row, &ab), (Some("group"), Some("Artboard 1".to_string())), "the Artboards row");
+        let lit = serde_json::json!({"type": "container", "summary": "Brush libraries"});
+        assert_eq!(container_ax(&lit, &ab), (Some("group"), Some("Brush libraries".to_string())), "a literal");
+        let outer = serde_json::json!({"type": "container", "summary": "{{lib.id}}"});
+        assert_eq!(container_ax(&outer, &brush), (None, None), "an outer loop's variable: no label, no role");
+        let plain = serde_json::json!({"type": "container", "layout": "row"});
+        assert_eq!(container_ax(&plain, &ab), (None, None), "no summary: the DOM is unchanged");
+        // A SCROLLING container is not named, in every port: on the Mac a label
+        // on one hides its whole subtree from the accessibility tree (measured
+        // on a slot 11-28: "Brush libraries" read as a leaf, its library header
+        // and its 9 tiles gone), and Windows names neither (no hit surface).
+        for key in ["overflow_y", "overflow", "overflow_x"] {
+            for v in ["auto", "scroll"] {
+                let s = serde_json::json!({"type": "container", "summary": "Brush libraries", "style": {key: v}});
+                assert_eq!(container_ax(&s, &ab), (None, None), "{key}: {v} scrolls, so it is not named");
+            }
+        }
+        let clip = serde_json::json!({"type": "container", "summary": "Brush libraries", "style": {"overflow": "hidden"}});
+        assert_eq!(container_ax(&clip, &ab).1.as_deref(), Some("Brush libraries"), "a clipped container does not scroll");
+    }
+
+    /// Row 316 (309d) step 3: the web's NATIVE Layers tree names each row and
+    /// its select square from the SPEC's templates (`lp_tree`'s `do.summary`
+    /// and `lp_select.summary`, read here from the shipped bundle), resolved
+    /// against the engine's own row (`element_tree`'s shape) bound as `node`.
+    /// The words live in layers.yaml: a tree whose spec carries no summary
+    /// labels nothing, and a row the engine has no entry for is unlabelled.
+    #[test]
+    fn a_native_layers_row_and_its_square_are_named_by_the_specs_templates() {
+        let ws = super::super::workspace::Workspace::load().expect("bundle loads");
+        let tree = node_with_id(ws.panels(), "lp_tree").expect("lp_tree is in the bundle");
+        let unnamed = serde_json::json!({"name": "", "type_label": "Rectangle", "name_or_type": "Rectangle"});
+        let [row, sq] = tree_row_ax(tree, Some(&unnamed));
+        assert_eq!(row, (Some("group"), Some("Rectangle".to_string())), "an unnamed element's row reads its type");
+        assert_eq!(sq, (Some("group"), Some("Select Rectangle".to_string())), "its square says what a click does");
+        let named = serde_json::json!({"name": "Layer 1", "type_label": "Layer", "name_or_type": "Layer 1"});
+        let [row, sq] = tree_row_ax(tree, Some(&named));
+        assert_eq!((row.1.as_deref(), sq.1.as_deref()), (Some("Layer 1"), Some("Select Layer 1")), "a named row");
+        assert_eq!(tree_row_ax(tree, None), [(None, None), (None, None)], "no engine row, no label");
+        let bare = serde_json::json!({"type": "tree_view",
+            "do": {"type": "container", "children": [{"id": "lp_select", "type": "container"}]}});
+        assert_eq!(tree_row_ax(&bare, Some(&named)), [(None, None), (None, None)], "no summary in the spec, no label");
+    }
+
+    /// Row 189: a `spacer` that declares `style.width` is exactly that wide and
+    /// does not grow; only a spacer with no width is flexible. The width may be
+    /// a template (the Layers indent, `{{node.depth * 16}}`). JasSwift's
+    /// `YamlSpacerWidthRenderTest` pins the same law by pixels; the planner
+    /// already states it (`panel_layout`: a spacer with a width "must not grow").
+    #[test]
+    fn a_spacer_with_a_width_is_fixed_and_one_without_grows() {
+        let ctx = serde_json::json!({"node": {"depth": 2}});
+        let lit = serde_json::json!({"type": "spacer", "style": {"width": 16}});
+        let tmpl = serde_json::json!({"type": "spacer", "style": {"width": "{{node.depth * 16}}"}});
+        let bare = serde_json::json!({"type": "spacer"});
+        assert_eq!(spacer_style(&lit, &ctx), "width:16px;flex:0 0 16px;");
+        assert_eq!(spacer_style(&tmpl, &ctx), "width:32px;flex:0 0 32px;");
+        assert_eq!(spacer_style(&bare, &ctx), "flex:1;");
+    }
+
+    #[test]
+    fn the_layers_row_menu_opens_inside_the_viewport() {
+        // Row 269, found by the web layers check (#1113, run 45720004220): the
+        // row menu opened at the pointer with no viewport clamp, so on a row
+        // near the bottom of the dock its Duplicate item sat at y 914 of a
+        // 900-px viewport, where no click could reach it.
+        let item = || RowMenuEntry::Item { label: "x".into(), enabled: true, action: "a".into(),
+                                           params: serde_json::Map::new() };
+        let entries = vec![item(), item(), item(), RowMenuEntry::Separator, item(), RowMenuEntry::Separator,
+                           item(), item()];
+        let (w, h) = row_menu_size(&entries);
+        assert_eq!(h, 6.0 * ROW_MENU_ITEM_H + 2.0 * ROW_MENU_SEPARATOR_H + ROW_MENU_CHROME_H);
+        assert!(w >= 160.0, "the CSS min-width");
+        // Fits: it opens at the pointer.
+        assert_eq!(row_menu_origin(100.0, 100.0, w, h, 1440.0, 900.0), (100.0, 100.0));
+        // The measured case: no room below, room above: it flips above the pointer.
+        let (_, y) = row_menu_origin(1273.0, 887.0, w, h, 1440.0, 900.0);
+        assert_eq!(y, 887.0 - h, "flips above the pointer");
+        assert!(y + h <= 900.0 && y >= 0.0);
+        // No room right: it flips left of the pointer.
+        let (x, _) = row_menu_origin(1400.0, 100.0, w, h, 1440.0, 900.0);
+        assert_eq!(x, 1400.0 - w);
+        // Room on neither side: clamped inside, never negative.
+        assert_eq!(row_menu_origin(50.0, 60.0, w, h, 120.0, 100.0), (0.0, 0.0));
+        let (x, y) = row_menu_origin(10.0, 90.0, w, h, 400.0, 120.0);
+        assert!(y >= 0.0 && y + h <= 120.0_f64.max(h) && x == 10.0, "({x}, {y})");
+    }
+
+    #[test]
+    fn a_combo_whose_bind_is_computed_still_runs_its_declared_change() {
+        // Row 268: the Gradient Location combo's bind became an `if … then …`
+        // expression (row 198), which names no panel field, so the web's
+        // onchange took `BindTarget::None => {}` and dropped the declared
+        // `change` behavior with it: gradient.stop_location failed on every
+        // web level-2 run from 11-21 08:55Z. The behavior must run with
+        // `event.value` the committed value.
+        let el = serde_json::json!({
+            "type": "combo_box",
+            "bind": { "value": "if panel.selected_midpoint_index >= 0 then 1 else 0" },
+            "behavior": [{ "event": "change",
+                           "effects": [{ "set": { "gradient_stop_picking": "event.value" } }] }]
+        });
+        assert!(matches!(classify_bind(el["bind"]["value"].as_str().unwrap()), BindTarget::None),
+                "the precondition: a computed bind names no field");
+        let mut st = crate::workspace::app_state::AppState::new();
+        assert!(!st.gradient_panel.picking, "positive control: the key starts false");
+        let ctx = serde_json::json!({ "panel": { "selected_midpoint_index": -1 } });
+        commit_computed_bind(&el, "true", &ctx, &mut st);
+        assert!(st.gradient_panel.picking, "the declared change behavior ran with event.value");
+        // A computed bind with NO declared behavior is a no-op, never a panic.
+        let bare = serde_json::json!({ "type": "combo_box", "bind": { "value": "1 + 1" } });
+        commit_computed_bind(&bare, "5", &ctx, &mut st);
+    }
+
+    /// Row 270: a dialog select's declared `change` behavior, its action's
+    /// effects included, as the web must run it. Read from the SHIPPED
+    /// Artboard Options widgets, so a YAML change cannot drift past this.
+    #[test]
+    fn a_dialog_selects_change_writes_its_dialog_fields() {
+        fn find<'a>(n: &'a serde_json::Value, id: &str) -> Option<&'a serde_json::Value> {
+            match n {
+                serde_json::Value::Object(m) => {
+                    if m.get("id").and_then(|v| v.as_str()) == Some(id) { return Some(n); }
+                    m.values().find_map(|v| find(v, id))
+                }
+                serde_json::Value::Array(a) => a.iter().find_map(|v| find(v, id)),
+                _ => None,
+            }
+        }
+        let ws = crate::interpreter::workspace::Workspace::load().expect("bundle");
+        let dlg = &ws.dialogs()["artboard_options"];
+        let fill = find(dlg, "ao_fill_dropdown").expect("the fill select");
+        let preset = find(dlg, "ao_preset").expect("the preset select");
+        let dialog = serde_json::json!({ "fill": "transparent", "width": 100.0, "height": 100.0 });
+        let dialog = dialog.as_object().unwrap();
+        let params = serde_json::Map::new();
+        let (w, rest) = dialog_behavior_effects(fill, &serde_json::json!("white"), dialog, &params);
+        assert_eq!(w, vec![("fill".to_string(), serde_json::json!("#ffffff"))], "White writes dialog.fill");
+        assert!(rest.is_empty(), "{rest:?}");
+        let (w, _) = dialog_behavior_effects(fill, &serde_json::json!("transparent"), dialog, &params);
+        assert_eq!(w, vec![("fill".to_string(), serde_json::json!("transparent"))]);
+        let (w, rest) = dialog_behavior_effects(fill, &serde_json::json!("custom"), dialog, &params);
+        assert!(w.is_empty(), "Custom writes no field itself: {w:?}");
+        assert!(rest.iter().any(|(e, _)| e.get("dispatch").is_some()), "Custom opens the picker: {rest:?}");
+        // A `dialog.preset` bind: the select's Dialog arm writes the pick into
+        // the dialog FIRST, and the behavior's `preset: "dialog.preset"` reads it.
+        let mut picked = dialog.clone();
+        picked.insert("preset".into(), serde_json::json!("letter"));
+        let (w, _) = dialog_behavior_effects(preset, &serde_json::json!("letter"), &picked, &params);
+        let got: std::collections::HashMap<_, _> = w.into_iter().collect();
+        assert_eq!((got.get("width").and_then(|v| v.as_f64()), got.get("height").and_then(|v| v.as_f64())),
+                   (Some(612.0), Some(792.0)), "Letter is 612 x 792, the option's own label");
+    }
+
+    /// Row 117: the web's Layers tree is `render_tree_view`, never the generic
+    /// foreach expansion, although `lp_tree` carries `foreach` + `do` for the
+    /// plan. Read from the shipped workspace, so a re-typed widget reds this.
+    #[test]
+    fn a_tree_view_with_a_foreach_is_the_native_tree_on_the_web() {
+        let ws = crate::interpreter::workspace::Workspace::load().expect("workspace");
+        fn find<'a>(n: &'a serde_json::Value, id: &str) -> Option<&'a serde_json::Value> {
+            if n.get("id").and_then(|v| v.as_str()) == Some(id) { return Some(n); }
+            for k in ["children", "content", "do"] {
+                if let Some(c) = n.get(k) {
+                    if let Some(a) = c.as_array() {
+                        if let Some(f) = a.iter().find_map(|x| find(x, id)) { return Some(f); }
+                    } else if let Some(f) = find(c, id) { return Some(f); }
+                }
+            }
+            None
+        }
+        let tree = find(ws.panel("layers_panel_content").expect("layers"), "lp_tree").expect("lp_tree");
+        assert!(tree.get("foreach").is_some() && tree.get("do").is_some(),
+                "the fixture must carry the shape that took the wrong branch: {tree}");
+        assert!(!expands_as_foreach(tree), "lp_tree must reach render_tree_view");
+        // The control: an ordinary foreach still expands.
+        let list = serde_json::json!({"type": "container", "foreach": {"source": "x", "as": "i"}, "do": {"type": "text"}});
+        assert!(expands_as_foreach(&list));
+        assert!(!expands_as_foreach(&serde_json::json!({"type": "container"})), "no foreach, no expansion");
+    }
+
+    /// Row 111 (web): the dock scrolls by the SMALLEST amount, and not at all
+    /// when the group is already in view. Coordinates are one space; the view
+    /// is [100, 500].
+    #[test]
+    fn nearest_scroll_delta_is_the_smallest_scroll() {
+        assert_eq!(nearest_scroll_delta(200.0, 240.0, 100.0, 500.0), 0.0, "inside: no scroll");
+        assert_eq!(nearest_scroll_delta(100.0, 500.0, 100.0, 500.0), 0.0, "exactly the view: no scroll");
+        assert_eq!(nearest_scroll_delta(560.0, 600.0, 100.0, 500.0), 100.0, "below: bring its bottom to the view's");
+        assert_eq!(nearest_scroll_delta(40.0, 80.0, 100.0, 500.0), -60.0, "above: bring its top to the view's");
+        assert_eq!(nearest_scroll_delta(480.0, 520.0, 100.0, 500.0), 20.0, "half below: the 20 px it overhangs");
+        assert_eq!(nearest_scroll_delta(600.0, 1100.0, 100.0, 500.0), 500.0, "taller than the view: align its top");
+        assert_eq!(nearest_scroll_delta(40.0, 600.0, 100.0, 500.0), -60.0, "taller and above: align its top");
+    }
 
     /// The web's value loops honour a behavior's `condition`. Driven on the
     /// SHIPPED orientation group: in a portrait dialog, committing "portrait"
@@ -10002,6 +10590,38 @@ mod tests {
     /// obliges `xmlns:jas`, and records that an undeclared prefix "makes the
     /// strict parser reject the whole file". The lesson was pinned for one
     /// prefix and not for the class.
+    /// The thumbnail's viewBox is in the units its content is written in:
+    /// `element_svg` writes px (pt x 96/72), so an unscaled viewBox is a third
+    /// too small and the thumbnail shows its upper-left corner. Twin of the
+    /// Mac's `LayersThumbnailBoxTests` (the Mac had exactly that defect).
+    /// Both sides are read from the emitted SVG.
+    #[test]
+    fn a_rect_sits_inside_its_thumbnails_view_box() {
+        use crate::geometry::element::{CommonProps, Element, RectElem};
+        let rect = Element::Rect(RectElem {
+            x: 10.0, y: 10.0, width: 30.0, height: 30.0, rx: 0.0, ry: 0.0,
+            fill: None, stroke: None, common: CommonProps::default(),
+            fill_gradient: None, stroke_gradient: None,
+        });
+        let svg = tree_preview_svg(&rect);
+        let attr = |tag: &str, name: &str| -> f64 {
+            let at = svg.find(tag).unwrap_or_else(|| panic!("no {tag} in {svg}"));
+            let key = format!(" {name}=\"");
+            let i = svg[at..].find(&key).unwrap_or_else(|| panic!("no {name} on {tag}: {svg}")) + at + key.len();
+            let j = svg[i..].find('"').unwrap() + i;
+            svg[i..j].parse().unwrap_or_else(|_| panic!("{name} is not a number: {svg}"))
+        };
+        let vb: Vec<f64> = {
+            let i = svg.find("viewBox=\"").expect("a viewBox") + "viewBox=\"".len();
+            let j = svg[i..].find('"').unwrap() + i;
+            svg[i..j].split(' ').map(|n| n.parse().expect("a number")).collect()
+        };
+        assert_eq!(vb.len(), 4, "{svg}");
+        let (x, y, w, h) = (attr("<rect", "x"), attr("<rect", "y"), attr("<rect", "width"), attr("<rect", "height"));
+        assert!(x >= vb[0] && y >= vb[1], "content starts inside the box: {svg}");
+        assert!(x + w <= vb[0] + vb[2] + 1e-9 && y + h <= vb[1] + vb[3] + 1e-9, "content ends inside the box: {svg}");
+    }
+
     #[test]
     fn a_named_elements_thumbnail_declares_every_prefix_it_uses() {
         use crate::geometry::element::{CommonProps, Element, RectElem};
@@ -10027,6 +10647,24 @@ mod tests {
                         xmlns:{prefix}; emitted: {svg}");
             }
         }
+    }
+
+    /// The CLASS, not the instance: a gradient fill writes `jas:fill-gradient`,
+    /// so the thumbnail must declare `xmlns:jas` too. Twin of the Mac's
+    /// `everyPrefixAThumbnailUsesIsDeclared`; both prefix sets are read from
+    /// the emitted bytes.
+    #[test]
+    fn a_gradient_thumbnail_declares_the_jas_prefix() {
+        use crate::geometry::element::{Color, CommonProps, Element, Gradient, RectElem};
+        let g = Gradient::seed(Some(Color::rgb(1.0, 0.0, 0.0)));
+        let graded = Element::Rect(RectElem {
+            x: 0.0, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
+            fill: None, stroke: None, common: CommonProps::default(),
+            fill_gradient: Some(Box::new(g)), stroke_gradient: None,
+        });
+        let svg = tree_preview_svg(&graded);
+        assert!(svg.contains(" jas:"), "the case must exercise the jas: prefix: {svg}");
+        assert!(svg.contains("xmlns:jas="), "a jas:-prefixed attribute obliges xmlns:jas: {svg}");
     }
 
     /// A SELF-REFERENTIAL PARAM MUST RESOLVE TO THE NEW VALUE.
@@ -10117,6 +10755,7 @@ mod tests {
                 common: named(Some("Layer 1")),
                 isolated_blending: false,
                 knockout_group: false,
+                color: None,
             })
         }
 
@@ -10234,6 +10873,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
+            color: None,
         });
         st.tabs[st.active_tab].model.set_document_for_test(Document {
             layers: vec![layer],
@@ -10290,6 +10930,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
+            color: None,
         });
         st.tabs[st.active_tab].model.set_document_for_test(Document {
             layers: vec![layer],
@@ -10345,6 +10986,40 @@ mod tests {
         assert_eq!(st.stroke_panel.weight, 7.5,
                    "the global weight write must reach the panel field");
         assert_eq!(st.app_default_stroke.unwrap().width, 7.5);
+    }
+
+    /// The Stroke panel's Swap button, on the web's typed slot, run as the
+    /// bundle declares its click: one press trades the start arrowhead and its
+    /// scale with the end's. Until 2026-10-25 the button declared four effects
+    /// inline: the array-form `swap_panel_state` swapped this slot and the
+    /// `swap` of the `stroke_*` state keys (which write the same slot) swapped
+    /// it back, so on the web the button did nothing (measured: this arm, run
+    /// over those four effects, read the seed unchanged). It now runs
+    /// `swap_arrowheads`, whose `swap_panel_state` names its panel and so goes
+    /// to the store, leaving one swap on this slot.
+    #[test]
+    fn the_stroke_swap_button_trades_start_and_end_once_on_the_typed_slot() {
+        let ws = crate::interpreter::workspace::Workspace::load().expect("workspace");
+        fn find<'a>(n: &'a serde_json::Value, id: &str) -> Option<&'a serde_json::Value> {
+            if n.get("id").and_then(|v| v.as_str()) == Some(id) { return Some(n); }
+            n.get("children")?.as_array()?.iter().find_map(|c| find(c, id))
+        }
+        let button = find(&ws.panel("stroke_panel_content").unwrap()["content"], "stk_swap_arrowheads")
+            .expect("the swap button");
+        let click = button["behavior"].as_array().unwrap().iter()
+            .find(|b| b["event"] == "click").expect("a click behavior").clone();
+        let mut st = AppState::new();
+        st.stroke_panel.start_arrowhead = "simple_arrow".into();
+        st.stroke_panel.start_arrowhead_scale = 150.0;
+        if let Some(action) = click.get("action").and_then(|a| a.as_str()) {
+            let _ = dispatch_action(action, &serde_json::Map::new(), &mut st);
+        } else {
+            run_yaml_effects(click["effects"].as_array().unwrap(), &serde_json::json!({}), &mut st);
+        }
+        assert_eq!(
+            (st.stroke_panel.start_arrowhead.as_str(), st.stroke_panel.end_arrowhead.as_str(),
+             st.stroke_panel.start_arrowhead_scale, st.stroke_panel.end_arrowhead_scale),
+            ("none", "simple_arrow", 100.0, 150.0));
     }
 
     #[test]
@@ -10488,6 +11163,77 @@ mod tests {
         // The chain highlight must survive a scale edit (feature 2).
         assert!(st.stroke_panel.link_arrowhead_scale,
                 "the UI-only link flag is not clobbered by the mirror");
+    }
+
+    /// A commit runs a behavior declared under `change`, the synonym
+    /// (`widget_commit::COMMIT_EVENTS`): the same mirror, renamed. Before
+    /// 2026-11-06 this hook ran `commit` alone, so the Gradient panel's value
+    /// widgets, which declare `change`, changed nothing on the web.
+    #[test]
+    fn a_commit_runs_a_behavior_declared_under_change() {
+        let mut el = start_scale_combo();
+        for b in el["behavior"].as_array_mut().expect("the combo declares behavior") {
+            assert_eq!(b["event"], "commit", "the fixture's own event, so the rename below is a real change");
+            b["event"] = serde_json::json!("change");
+        }
+        assert!(declares_commit_behavior(&el));
+        let mut st = make_state_with_colors("ffffff", "000000");
+        st.stroke_panel.start_arrowhead_scale = 200.0;
+        st.stroke_panel.end_arrowhead_scale = 100.0;
+        st.stroke_panel.link_arrowhead_scale = true;
+        let render_ctx = serde_json::json!({
+            "panel": {"link_arrowhead_scale": true,
+                      "start_arrowhead_scale": 100.0,
+                      "end_arrowhead_scale": 100.0},
+            "state": {},
+        });
+        run_input_commit_behavior(&el, "start_arrowhead_scale",
+                                  &serde_json::json!(200.0), &render_ctx, &mut st);
+        assert_eq!(st.stroke_panel.end_arrowhead_scale, 200.0,
+                   "a `change` behavior runs on a commit, as a `commit` one does");
+    }
+
+    /// A boolean kind's press context carries the NEW checked state as
+    /// `event.value`, and the click's modifiers are merged in without
+    /// dropping it. Both halves were missing: the dither checkbox wrote null.
+    #[test]
+    fn a_boolean_press_carries_event_value_through_the_modifiers() {
+        let ctx = serde_json::json!({"panel": {"dither": false}});
+        let mut c = boolean_press_ctx(&ctx, false);
+        assert_eq!(c["event"]["value"], serde_json::json!(true), "unchecked → the press checks");
+        assert_eq!(boolean_press_ctx(&ctx, true)["event"]["value"], serde_json::json!(false));
+        merge_event_modifiers(&mut c, true, false, false, false);
+        assert_eq!(c["event"]["value"], serde_json::json!(true), "the modifiers keep event.value");
+        assert_eq!(c["event"]["alt"], serde_json::json!(true));
+        assert_eq!(c["panel"]["dither"], serde_json::json!(false), "the rest of the context is untouched");
+        let mut bare = serde_json::json!({});
+        merge_event_modifiers(&mut bare, false, true, false, false);
+        assert_eq!(bare["event"]["shift"], serde_json::json!(true), "no event object: one is made");
+        // And the declared param resolves to it at render time.
+        let el = serde_json::json!({"type": "checkbox", "behavior": [
+            {"event": "change", "action": "x", "params": {"v": "event.value"}}]});
+        let r = resolve_click_behaviors(&el, &boolean_press_ctx(&ctx, false), "click");
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].1.get("v"), Some(&serde_json::json!(true)));
+    }
+
+    /// On a boolean kind a click runs a behavior declared under `change`
+    /// (`PRESS_EVENTS`), and on any other kind it does not.
+    #[test]
+    fn a_boolean_kinds_click_answers_change_and_no_other_kinds_does() {
+        let behavior = serde_json::json!([{"event": "change", "action": "noop_for_test"}]);
+        let ctx = serde_json::json!({});
+        for kind in ["checkbox", "toggle"] {
+            let el = serde_json::json!({"type": kind, "behavior": behavior});
+            assert_eq!(resolve_click_behaviors(&el, &ctx, "click").len(), 1, "{kind}");
+        }
+        for kind in ["button", "icon_button"] {
+            let el = serde_json::json!({"type": kind, "behavior": behavior});
+            assert_eq!(resolve_click_behaviors(&el, &ctx, "click").len(), 0, "{kind}");
+        }
+        // The control: a declared click answers on every kind.
+        let el = serde_json::json!({"type": "button", "behavior": [{"event": "click", "action": "x"}]});
+        assert_eq!(resolve_click_behaviors(&el, &ctx, "click").len(), 1);
     }
 
     #[test]
@@ -10766,6 +11512,7 @@ mod tests {
                     name: Some(name),
                     id: None,
                 },
+                color: None,
             })
         }).collect();
         let mut new_doc = st.tabs[st.active_tab].model.document().clone();
@@ -11713,6 +12460,7 @@ mod tests {
         let mk_layer = |name: &str| Element::Layer(LayerElem {
             children: Vec::new(), isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some(name.into()), ..Default::default() },
+            color: None,
         });
         let group = Element::Group(GroupElem {
             children: vec![Rc::new(mk_layer("c1")), Rc::new(mk_layer("c2"))],
@@ -11915,14 +12663,17 @@ mod tests {
         let layer_a = Element::Layer(LayerElem { children: Vec::new(),
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("A".into()), ..Default::default() },
+            color: None,
         });
         let child1 = Element::Layer(LayerElem { children: Vec::new(),
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("c1".into()), ..Default::default() },
+            color: None,
         });
         let child2 = Element::Layer(LayerElem { children: Vec::new(),
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("c2".into()), ..Default::default() },
+            color: None,
         });
         let group = Element::Group(GroupElem {
             children: vec![Rc::new(child1), Rc::new(child2)],
@@ -11932,6 +12683,7 @@ mod tests {
         let layer_b = Element::Layer(LayerElem { children: Vec::new(),
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("B".into()), ..Default::default() },
+            color: None,
         });
         let mut new_doc = st.tabs[st.active_tab].model.document().clone();
         new_doc.layers = vec![layer_a, group, layer_b];
@@ -12000,17 +12752,83 @@ mod tests {
         assert_eq!(tab_layer(&st, 1).name(), "B");
     }
 
+    /// The breadcrumb's action keeps `level_index` levels: the first crumb
+    /// (1) keeps the outermost, the chevron (0) exits, and a level at or
+    /// above the depth pops nothing. It was a `log` stub, so the breadcrumb
+    /// truncated the stack natively and this route never ran.
+    #[test]
+    fn exit_isolation_to_level_via_yaml_keeps_that_many_levels() {
+        for (level, want) in [(1, vec![vec![0]]), (0, vec![]), (2, vec![vec![0], vec![0, 0]])] {
+            let mut st = make_state_with_layers(vec![
+                ("A".into(), Visibility::Preview, false),
+            ]);
+            *st.isolation_stack_mut().unwrap() = vec![vec![0], vec![0, 0]];
+            let mut params = serde_json::Map::new();
+            params.insert("level_index".into(), serde_json::json!(level));
+            dispatch_action("exit_isolation_to_level", &params, &mut st);
+            assert_eq!(st.isolation_stack(), &want[..], "level_index {level}");
+        }
+    }
+
     #[test]
     fn enter_isolation_mode_via_yaml_with_container_id() {
         let mut st = make_state_with_layers(vec![
             ("A".into(), Visibility::Preview, false),
         ]);
-        assert!(st.layers_isolation_stack.is_empty());
+        assert!(st.isolation_stack().is_empty());
         let mut params = serde_json::Map::new();
         params.insert("container_id".into(), serde_json::Value::String("0".into()));
         dispatch_action("enter_isolation_mode", &params, &mut st);
-        assert_eq!(st.layers_isolation_stack.len(), 1);
-        assert_eq!(st.layers_isolation_stack[0], vec![0]);
+        assert_eq!(st.isolation_stack().len(), 1);
+        assert_eq!(st.isolation_stack()[0], vec![0]);
+    }
+
+    /// Row 211: an isolation level must be a CONTAINER in the document. An
+    /// empty `container_id` resolves to the root path and an out-of-range one
+    /// to no element; both were pushed (the Mac app then trapped). Swift's twin
+    /// is `enterIsolationModePushesOnlyAContainerPath`.
+    #[test]
+    fn enter_isolation_mode_pushes_only_a_container_path() {
+        for bad in ["", "9", "0.5"] {
+            let mut st = make_state_with_layers(vec![
+                ("A".into(), Visibility::Preview, false),
+                ("B".into(), Visibility::Preview, false),
+            ]);
+            let mut params = serde_json::Map::new();
+            params.insert("container_id".into(), serde_json::Value::String(bad.into()));
+            dispatch_action("enter_isolation_mode", &params, &mut st);
+            assert!(st.isolation_stack().is_empty(), "container_id {bad:?} pushed {:?}", st.isolation_stack());
+        }
+        let mut st = make_state_with_layers(vec![
+            ("A".into(), Visibility::Preview, false),
+            ("B".into(), Visibility::Preview, false),
+        ]);
+        let mut params = serde_json::Map::new();
+        params.insert("container_id".into(), serde_json::Value::String("1".into()));
+        dispatch_action("enter_isolation_mode", &params, &mut st);
+        assert_eq!(st.isolation_stack(), &[vec![1]], "a real layer is pushed");
+    }
+
+    /// Isolation belongs to the DOCUMENT, so it lives on each tab's `Model`
+    /// (route 4 slice 3b, fork 1; JasSwift already keeps it on `Model`):
+    /// isolating a group in one tab does not isolate anything in another, and
+    /// switching back finds it still isolated. Before, one stack on
+    /// `AppState` served every tab.
+    #[test]
+    fn isolation_is_per_tab_and_does_not_leak_across_tabs() {
+        let mut st = make_state_with_layers(vec![
+            ("A".into(), Visibility::Preview, false),
+        ]);
+        let mut params = serde_json::Map::new();
+        params.insert("container_id".into(), serde_json::Value::String("0".into()));
+        dispatch_action("enter_isolation_mode", &params, &mut st);
+        assert_eq!(st.isolation_stack(), &[vec![0]]);
+        st.tabs.push(crate::workspace::app_state::TabState::new());
+        st.active_tab = 1;
+        assert!(st.isolation_stack().is_empty(), "the second tab is not isolated");
+        st.active_tab = 0;
+        assert_eq!(st.isolation_stack(), &[vec![0]], "the first tab still is");
+        assert_eq!(st.tabs[0].model.isolation_stack, vec![vec![0]]);
     }
 
     #[test]
@@ -12022,8 +12840,8 @@ mod tests {
         st.layers_panel_selection = vec![vec![1]];
         let params = serde_json::Map::new();
         dispatch_action("enter_isolation_mode", &params, &mut st);
-        assert_eq!(st.layers_isolation_stack.len(), 1);
-        assert_eq!(st.layers_isolation_stack[0], vec![1]);
+        assert_eq!(st.isolation_stack().len(), 1);
+        assert_eq!(st.isolation_stack()[0], vec![1]);
     }
 
     #[test]
@@ -12457,6 +13275,29 @@ mod tests {
         assert_eq!(e.mode(), BlendMode::Multiply);
     }
 
+    /// An Opacity panel commit reaches the SELECTION, through the mapping the
+    /// engine's panel door uses (`properties_host::opacity_prop_key`). The web
+    /// arm was panel-local until 2026-11-06 (web level 2: the 2 opacity scripts).
+    /// The panel's other keys reach no element, so a write to one changes nothing.
+    #[test]
+    fn opacity_fields_commit_to_the_selection() {
+        use crate::geometry::element::BlendMode;
+        let mut st = AppState::new();
+        select_first_rect(&mut st, None);
+        let before = st.tab().unwrap().model.document().get_element(&vec![0, 0]).unwrap().opacity();
+        assert!((before - 1.0).abs() < 1e-6, "the fixture starts opaque, so the edit below is a change");
+        commit_panel_field(&mut st, Some(PanelKind::Opacity), "opacity", &serde_json::json!(40.0));
+        commit_panel_field(&mut st, Some(PanelKind::Opacity), "blend_mode", &serde_json::json!("multiply"));
+        let doc = st.tab().unwrap().model.document();
+        let e = doc.get_element(&vec![0, 0]).unwrap();
+        assert!((e.opacity() - 0.4).abs() < 1e-6, "opacity PERCENT 40 reads 0.4 on the element: {}", e.opacity());
+        assert_eq!(e.mode(), BlendMode::Multiply);
+        let snapshot = crate::geometry::test_json::document_to_test_json(doc);
+        commit_panel_field(&mut st, Some(PanelKind::Opacity), "thumbnails_hidden", &serde_json::json!(true));
+        assert_eq!(crate::geometry::test_json::document_to_test_json(st.tab().unwrap().model.document()), snapshot,
+                   "a panel-local key writes no element");
+    }
+
     // ── Part B.2: Properties panel field editing ──────────────────────
     #[test]
     fn props_apply_x_moves() {
@@ -12677,6 +13518,389 @@ mod tests {
         assert_eq!(st.gradient_panel.stops[1].color, Color::WHITE);
     }
 
+    /// The stop combos' `set:` on the web app: the panel's stops (synced
+    /// from the selection) take the stop-edit law at the panel's selected
+    /// index, the index follows the moved stop, and the panel is applied.
+    /// A location crossing the right neighbour re-sorts (GRADIENT.md
+    /// Combo-driven reorder); an opacity edit is a plain set.
+    #[test]
+    fn a_stop_combo_set_edits_the_selected_stop_and_applies_it() {
+        use crate::geometry::element::{Color, Gradient, GradientStop};
+        let stop = |c: Color, l: f64| GradientStop { color: c, opacity: 100.0, location: l, midpoint_to_next: 50.0 };
+        let red = Color::rgb(1.0, 0.0, 0.0);
+        let mut st = AppState::new();
+        st.fill_on_top = true;
+        select_first_rect(&mut st, Some(Gradient {
+            stops: vec![stop(red, 0.0), stop(Color::BLACK, 50.0), stop(Color::WHITE, 100.0)],
+            ..Gradient::default()
+        }));
+        st.sync_gradient_panel_from_selection();
+        st.gradient_panel.selected_stop_index = 0;
+        let set = |k: &str, v: serde_json::Value| {
+            let mut m = serde_json::Map::new();
+            m.insert(k.into(), v);
+            m
+        };
+        apply_set_effects(&set("gradient_stop_location", serde_json::json!(70)), &mut st);
+        let g = st.tabs[st.active_tab].model.document().get_element(&vec![0usize, 0]).unwrap()
+            .fill_gradient().cloned().expect("fill_gradient should be set");
+        let order: Vec<(Color, f64)> = g.stops.iter().map(|s| (s.color, s.location)).collect();
+        assert_eq!(order, vec![(Color::BLACK, 50.0), (red, 70.0), (Color::WHITE, 100.0)]);
+        assert_eq!(st.gradient_panel.selected_stop_index, 1, "the index follows the moved stop");
+        apply_set_effects(&set("gradient_stop_opacity", serde_json::json!(25)), &mut st);
+        let g = st.tabs[st.active_tab].model.document().get_element(&vec![0usize, 0]).unwrap()
+            .fill_gradient().cloned().unwrap();
+        assert_eq!(g.stops.iter().map(|s| s.opacity).collect::<Vec<_>>(), vec![100.0, 25.0, 100.0]);
+    }
+
+    #[test]
+    fn the_sliders_whole_list_key_writes_the_selections_stops() {
+        // WIDGET_EVENTS.md §The stops kind: a finished slider gesture sets
+        // `gradient_stops` to the new list, which the selection takes whole.
+        use crate::geometry::element::{Color, Gradient, GradientStop};
+        let stop = |c: Color, loc: f64| GradientStop { color: c, opacity: 100.0, location: loc, midpoint_to_next: 40.0 };
+        let mut st = AppState::new();
+        st.fill_on_top = true;
+        select_first_rect(&mut st, Some(Gradient {
+            stops: vec![stop(Color::BLACK, 0.0), stop(Color::WHITE, 100.0)],
+            ..Gradient::default()
+        }));
+        st.sync_gradient_panel_from_selection();
+        let mut m = serde_json::Map::new();
+        m.insert("gradient_stops".into(), serde_json::json!([
+            {"color": "#000000", "opacity": 100, "location": 0, "midpoint_to_next": 50},
+            {"color": "#ff0000", "opacity": 75, "location": 25, "midpoint_to_next": 50},
+            {"color": "#ffffff", "opacity": 100, "location": 100, "midpoint_to_next": 40}]));
+        apply_set_effects(&m, &mut st);
+        let g = st.tabs[st.active_tab].model.document().get_element(&vec![0usize, 0]).unwrap()
+            .fill_gradient().cloned().expect("fill_gradient should be set");
+        assert_eq!(g.stops.iter().map(|s| (s.location, s.opacity, s.midpoint_to_next)).collect::<Vec<_>>(),
+                   vec![(0.0, 100.0, 50.0), (25.0, 75.0, 50.0), (100.0, 100.0, 40.0)]);
+        assert_eq!(g.stops[1].color, Color::rgb(1.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn the_slider_pointer_reports_percent_along_the_box_and_dy_from_the_bar_centre() {
+        // A 200 px slider at client (100, 50): its bar's centre line is y = 72.
+        assert_eq!(slider_point(150.0, 72.0, 100.0, 50.0, 200.0), (25.0, 0.0));
+        assert_eq!(slider_point(100.0, 93.0, 100.0, 50.0, 200.0), (0.0, 21.0));
+        // Past either end the location is reported, not clamped (the law clamps).
+        assert_eq!(slider_point(340.0, 50.0, 100.0, 50.0, 200.0), (120.0, -22.0));
+        // An unmeasured box reports 0, never a division by zero.
+        assert_eq!(slider_point(5.0, 22.0, 0.0, 0.0, 0.0), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_midpoint_diamond_takes_a_press_in_the_band_above_the_bar() {
+        // A 200 px slider, one diamond at 50 % (x = 100). The drawn diamond is
+        // 10 px rotated; its target is the band above the bar, 14 px wide.
+        let one = [50.0];
+        let at = |x: f64, y: f64| slider_midpoint_at(x, y, 200.0, &one);
+        // Off its middle row and off its centre: the drawn square misses these.
+        assert_eq!((at(100.0, 7.0), at(103.0, 10.0), at(105.0, 1.0)), (Some(0), Some(0), Some(0)));
+        // Half the target either side, and no further.
+        assert_eq!((at(93.0, 7.0), at(107.0, 7.0)), (Some(0), Some(0)));
+        assert_eq!((at(92.5, 7.0), at(107.5, 7.0)), (None, None));
+        // The bar's rows are the bar's (an add), and above the widget is nothing.
+        assert_eq!((at(100.0, 14.0), at(100.0, 22.0), at(100.0, -0.5)), (None, None, None));
+        // An unmeasured box takes no press.
+        assert_eq!(slider_midpoint_at(0.0, 7.0, 0.0, &one), None);
+    }
+
+    #[test]
+    fn overlapping_diamond_targets_go_to_the_nearer_diamond_both_ways() {
+        // Diamonds at 2.5 % and 7.5 % of 200 px: x = 5 and 15, 10 px apart.
+        let two = [2.5, 7.5];
+        let at = |x: f64| slider_midpoint_at(x, 7.0, 200.0, &two);
+        assert_eq!((at(5.0), at(9.9), at(10.1), at(15.0)), (Some(0), Some(0), Some(1), Some(1)));
+        // Equidistant: the first diamond, as on Windows (`MidpointAt`).
+        assert_eq!(at(10.0), Some(0));
+    }
+
+    #[test]
+    fn the_slider_keys_are_the_tables_and_nothing_else() {
+        let named: Vec<_> = ["ArrowLeft", "ArrowRight", "Home", "End", "Delete", "Backspace"]
+            .iter().map(|k| slider_key(k)).collect();
+        assert_eq!(named, vec![Some("Left"), Some("Right"), Some("Home"), Some("End"),
+                               Some("Delete"), Some("Backspace")]);
+        assert_eq!(slider_key("ArrowUp"), None);
+        assert_eq!(slider_key("q"), None);
+    }
+
+    #[test]
+    fn a_web_slider_gesture_drags_the_panel_and_commits_the_document_once() {
+        // WIDGET_EVENTS.md §The stops kind, in the web app: the panel struct
+        // is the slider's store, a drag moves it and leaves the document, and
+        // the release applies it to the selection once.
+        use crate::geometry::element::{Color, Gradient, GradientStop};
+        use serde_json::json;
+        let stop = |c: Color, loc: f64| GradientStop { color: c, opacity: 100.0, location: loc, midpoint_to_next: 40.0 };
+        let mut st = AppState::new();
+        st.fill_on_top = true;
+        select_first_rect(&mut st, Some(Gradient {
+            stops: vec![stop(Color::BLACK, 0.0), stop(Color::WHITE, 100.0)],
+            ..Gradient::default()
+        }));
+        st.sync_gradient_panel_from_selection();
+        let doc = |st: &AppState| -> Vec<f64> {
+            st.tabs[st.active_tab].model.document().get_element(&vec![0usize, 0]).unwrap()
+                .fill_gradient().unwrap().stops.iter().map(|s| s.location).collect()
+        };
+        assert_eq!(st.gradient_slider_gesture("release", &json!({"location": 30, "dy": 0})), Err("NoPress"));
+        assert_eq!(st.gradient_slider_gesture("press", &json!({"index": 0, "location": 0})), Ok(true));
+        assert_eq!(st.gradient_slider_gesture("drag", &json!({"location": 30, "dy": 0})), Ok(true));
+        assert_eq!(st.gradient_panel.stops[0].location, 30.0);
+        assert_eq!(doc(&st), vec![0.0, 100.0], "a drag does not write the document");
+        assert_eq!(st.gradient_slider_gesture("release", &json!({"location": 35, "dy": 0})), Ok(true));
+        assert_eq!(doc(&st), vec![35.0, 100.0]);
+        assert!(st.gradient_panel.press.is_null(), "the release clears the snapshot");
+        // A key on the selected stop commits at once; an unknown key is inert.
+        assert_eq!(st.gradient_slider_gesture("key", &json!({"key": "Right", "shift": true})), Ok(true));
+        assert_eq!(doc(&st), vec![45.0, 100.0]);
+        assert_eq!(st.gradient_slider_gesture("key", &json!({"key": "q"})), Ok(false));
+    }
+
+    /// Row 198, the web's half of a double click on a stop: `double_press`
+    /// selects the stop (the midpoint goes to -1) and writes neither stops nor
+    /// document, and the slider's shipped double_click behavior, resolved with
+    /// event.value the stop's colour as the stop marker resolves it, is
+    /// open_color_picker with target gradient_stop and that colour.
+    #[test]
+    fn a_web_double_click_on_a_stop_selects_it_and_resolves_the_picker_with_its_colour() {
+        use crate::geometry::element::{Color, Gradient, GradientStop};
+        use serde_json::json;
+        let stop = |c: Color, loc: f64| GradientStop { color: c, opacity: 100.0, location: loc, midpoint_to_next: 40.0 };
+        let mut st = AppState::new();
+        st.fill_on_top = true;
+        select_first_rect(&mut st, Some(Gradient {
+            stops: vec![stop(Color::BLACK, 0.0), stop(Color::WHITE, 100.0)],
+            ..Gradient::default()
+        }));
+        st.sync_gradient_panel_from_selection();
+        st.gradient_panel.selected_midpoint_index = 0;
+        let stops_of = |st: &AppState| st.tabs[st.active_tab].model.document().get_element(&vec![0usize, 0]).unwrap()
+            .fill_gradient().unwrap().stops.clone();
+        let before = stops_of(&st);
+        assert_eq!(st.gradient_slider_gesture("double_press", &json!({"index": 1})), Ok(true));
+        assert_eq!((st.gradient_panel.selected_stop_index, st.gradient_panel.selected_midpoint_index), (1, -1));
+        assert_eq!(stops_of(&st), before, "a double press writes no stops");
+        assert_eq!(st.gradient_slider_gesture("double_press", &json!({"index": 2})), Err("LawRefused"));
+        fn by_id<'a>(n: &'a serde_json::Value, id: &str) -> Option<&'a serde_json::Value> {
+            if n.get("id").and_then(|v| v.as_str()) == Some(id) {
+                return Some(n);
+            }
+            match n {
+                serde_json::Value::Object(m) => m.values().find_map(|v| by_id(v, id)),
+                serde_json::Value::Array(a) => a.iter().find_map(|v| by_id(v, id)),
+                _ => None,
+            }
+        }
+        let ws = crate::interpreter::workspace::Workspace::load().expect("workspace");
+        let slider = by_id(ws.panel("gradient_panel_content").unwrap(), "grad_slider").expect("the shipped slider");
+        let ctx = json!({"event": {"value": "#ffffff"}, "panel": {}});
+        let resolved = resolve_click_behaviors(slider, &ctx, "double_click");
+        assert_eq!(resolved.len(), 1, "one double_click behavior");
+        assert_eq!(resolved[0].0.as_deref(), Some("open_color_picker"));
+        assert_eq!(resolved[0].1.get("target"), Some(&json!("gradient_stop")));
+        assert_eq!(resolved[0].1.get("color"), Some(&json!("#ffffff")), "seeded with the stop's colour");
+        assert!(resolve_click_behaviors(slider, &ctx, "click").is_empty(), "a single click runs nothing");
+    }
+
+    /// Row 198, step 4, the web's eyedropper press: with the pick armed, a press
+    /// on a blue rect writes blue to stop 0 of the selected red rect's gradient
+    /// and disarms; the selection is untouched. Unarmed, the same press is not
+    /// the pick's (the tool would see it). The point is mapped through the
+    /// tab's own view, as the canvas hands it over.
+    #[test]
+    fn a_web_eyedropper_press_writes_the_sampled_colour_to_the_selected_stop() {
+        use crate::geometry::element::{Color, CommonProps, Fill, RectElem};
+        let mut st = AppState::new();
+        st.fill_on_top = true;
+        select_first_rect(&mut st, None);
+        let blue = Element::Rect(RectElem {
+            x: 200.0, y: 0.0, width: 40.0, height: 40.0, rx: 0.0, ry: 0.0,
+            fill: Some(Fill::new(Color::rgb(0.0, 0.0, 1.0))), stroke: None,
+            common: CommonProps::default(), fill_gradient: None, stroke_gradient: None,
+        });
+        let mut doc = st.tabs[st.active_tab].model.document().clone();
+        if let Some(Element::Layer(layer)) = doc.layers.get_mut(0) {
+            layer.children.push(std::rc::Rc::new(blue));
+        }
+        st.tabs[st.active_tab].model.with_txn(|m| m.set_document(doc));
+        let m = &st.tabs[st.active_tab].model;
+        let (x, y) = (220.0 * m.zoom_level + m.view_offset_x, 20.0 * m.zoom_level + m.view_offset_y);
+        assert!(!st.try_pick_gradient_stop(x, y), "unarmed, the press is the tool's");
+        st.gradient_panel.selected_stop_index = 0;
+        // The shipped button arms it, through the web's click route.
+        fn by_id<'a>(n: &'a serde_json::Value, id: &str) -> Option<&'a serde_json::Value> {
+            if n.get("id").and_then(|v| v.as_str()) == Some(id) {
+                return Some(n);
+            }
+            match n {
+                serde_json::Value::Object(m) => m.values().find_map(|v| by_id(v, id)),
+                serde_json::Value::Array(a) => a.iter().find_map(|v| by_id(v, id)),
+                _ => None,
+            }
+        }
+        let ws = crate::interpreter::workspace::Workspace::load().expect("workspace");
+        let button = by_id(ws.panel("gradient_panel_content").unwrap(), "grad_eyedropper_button").expect("the button");
+        let ctx = serde_json::json!({"panel": {}});
+        let _ = run_click_behaviors(&resolve_click_behaviors(button, &ctx, "click"), &ctx, &mut st);
+        assert!(st.gradient_panel.picking, "the eyedropper button arms the pick");
+        assert!(st.try_pick_gradient_stop(x, y), "armed, the press is the pick's");
+        assert!(!st.gradient_panel.picking, "one shot");
+        let doc = st.tabs[st.active_tab].model.document();
+        let g = doc.get_element(&vec![0usize, 0]).unwrap().fill_gradient().cloned().expect("a gradient on the red rect");
+        assert_eq!(g.stops.iter().map(|s| s.color.to_hex()).collect::<Vec<_>>(), vec!["0000ff", "ffffff"]);
+        assert_eq!(doc.selection.len(), 1, "the selection is untouched");
+    }
+
+    #[test]
+    fn a_web_slider_drag_edits_the_selections_stops_not_the_panels_last_ones() {
+        // The web panel shows the selection's gradient (`live_panel_state_table`),
+        // so a drag on it must edit THOSE stops. Nothing here syncs the panel
+        // struct first, as nothing does in the app.
+        use crate::geometry::element::{Color, Gradient, GradientStop};
+        use serde_json::json;
+        let red = Color::rgb(1.0, 0.0, 0.0);
+        let blue = Color::rgb(0.0, 0.0, 1.0);
+        let stop = |c: Color, loc: f64| GradientStop { color: c, opacity: 100.0, location: loc, midpoint_to_next: 40.0 };
+        let mut st = AppState::new();
+        st.fill_on_top = true;
+        select_first_rect(&mut st, Some(Gradient {
+            stops: vec![stop(red, 0.0), stop(blue, 100.0)],
+            ..Gradient::default()
+        }));
+        assert_eq!(st.gradient_slider_gesture("press", &json!({"index": 0, "location": 0})), Ok(true));
+        assert_eq!(st.gradient_slider_gesture("release", &json!({"location": 30, "dy": 0})), Ok(true));
+        let g = st.tabs[st.active_tab].model.document().get_element(&vec![0usize, 0]).unwrap()
+            .fill_gradient().cloned().unwrap();
+        assert_eq!(g.stops.iter().map(|s| (s.color, s.location, s.midpoint_to_next)).collect::<Vec<_>>(),
+                   vec![(red, 30.0, 40.0), (blue, 100.0, 40.0)]);
+    }
+
+    #[test]
+    fn a_web_stop_combo_edits_the_selections_stops_not_the_panels_last_ones() {
+        use crate::geometry::element::{Color, Gradient, GradientStop};
+        let red = Color::rgb(1.0, 0.0, 0.0);
+        let blue = Color::rgb(0.0, 0.0, 1.0);
+        let stop = |c: Color, loc: f64| GradientStop { color: c, opacity: 100.0, location: loc, midpoint_to_next: 40.0 };
+        let mut st = AppState::new();
+        st.fill_on_top = true;
+        select_first_rect(&mut st, Some(Gradient {
+            stops: vec![stop(red, 0.0), stop(blue, 100.0)],
+            ..Gradient::default()
+        }));
+        st.gradient_panel.selected_stop_index = 0;
+        let mut m = serde_json::Map::new();
+        m.insert("gradient_stop_opacity".into(), serde_json::json!(25));
+        apply_set_effects(&m, &mut st);
+        let g = st.tabs[st.active_tab].model.document().get_element(&vec![0usize, 0]).unwrap()
+            .fill_gradient().cloned().unwrap();
+        assert_eq!(g.stops.iter().map(|s| (s.color, s.opacity)).collect::<Vec<_>>(),
+                   vec![(red, 25.0), (blue, 100.0)]);
+    }
+
+    #[test]
+    fn the_web_slider_shows_its_drag_preview_and_its_selected_stop() {
+        // The web slider draws `panel.*` from `live_panel_state_table`, which
+        // lays the selection's gradient over the panel. While a gesture
+        // stands, the panel struct is its preview (as the engine scope lets
+        // the store's stops stand over the document's), and the selected
+        // stop and midpoint are the struct's at all times: the keys act on
+        // them, so the slider must show them.
+        use crate::geometry::element::{Color, Gradient, GradientStop};
+        use crate::interpreter::gradient_host::GRADIENT_PANEL;
+        use crate::workspace::dock_panel::live_panel_state_table;
+        use serde_json::json;
+        let stop = |c: Color, loc: f64| GradientStop { color: c, opacity: 100.0, location: loc, midpoint_to_next: 40.0 };
+        let mut st = AppState::new();
+        st.fill_on_top = true;
+        select_first_rect(&mut st, Some(Gradient {
+            stops: vec![stop(Color::rgb(1.0, 0.0, 0.0), 0.0), stop(Color::rgb(0.0, 0.0, 1.0), 100.0)],
+            ..Gradient::default()
+        }));
+        let shown = |st: &AppState, k: &str| live_panel_state_table(st)[GRADIENT_PANEL][k].clone();
+        let first_location = |st: &AppState| shown(st, "stops")[0]["location"].as_f64();
+        assert_eq!(st.gradient_slider_gesture("press", &json!({"index": 0, "location": 0})), Ok(true));
+        assert_eq!(st.gradient_slider_gesture("drag", &json!({"location": 30, "dy": 0})), Ok(true));
+        assert_eq!(first_location(&st), Some(30.0), "mid-drag the slider shows the preview");
+        assert_eq!(shown(&st, "selected_stop_index"), json!(0));
+        assert_eq!(st.gradient_slider_gesture("release", &json!({"location": 35, "dy": 0})), Ok(true));
+        assert_eq!(first_location(&st), Some(35.0), "after the release, the document's");
+        assert_eq!(shown(&st, "selected_stop_index"), json!(0), "the pressed stop stays selected");
+        // With no gesture standing the stops are the selection's, never the
+        // struct's last ones: a gradient set by another route shows at once.
+        select_first_rect(&mut st, Some(Gradient {
+            stops: vec![stop(Color::BLACK, 10.0), stop(Color::WHITE, 90.0)],
+            ..Gradient::default()
+        }));
+        assert_eq!(first_location(&st), Some(10.0));
+        assert_eq!(st.gradient_slider_gesture("press_midpoint", &json!({"pair": 0, "location": 50})), Ok(true));
+        assert_eq!((shown(&st, "selected_stop_index"), shown(&st, "selected_midpoint_index")), (json!(-1), json!(0)));
+    }
+
+    /// GRADIENT.md §Multi-selection on the web: a field edit on a MIXED
+    /// selection sets that field on each member's own gradient, and a stop
+    /// combo starts from the first member's stops and overwrites only stops.
+    #[test]
+    fn a_web_edit_on_a_mixed_selection_keeps_each_members_own_fields() {
+        use crate::geometry::element::{Color, Element, Gradient, GradientStop};
+        let red = Color::rgb(1.0, 0.0, 0.0);
+        let blue = Color::rgb(0.0, 0.0, 1.0);
+        let stop = |c: Color, loc: f64| GradientStop { color: c, opacity: 100.0, location: loc, midpoint_to_next: 50.0 };
+        let mut st = AppState::new();
+        st.fill_on_top = true;
+        select_first_rect(&mut st, Some(Gradient { stops: vec![stop(red, 0.0), stop(blue, 100.0)], angle: 30.0, ..Gradient::default() }));
+        let mut doc = st.tabs[st.active_tab].model.document().clone();
+        let mut second = (*doc.get_element(&vec![0, 0]).unwrap()).clone();
+        if let Element::Rect(ref mut r) = second {
+            r.fill_gradient = Some(Box::new(Gradient { stops: vec![stop(blue, 0.0), stop(red, 100.0)], ..Gradient::default() }));
+        }
+        if let Some(Element::Layer(layer)) = doc.layers.get_mut(0) {
+            layer.children.push(std::rc::Rc::new(second));
+        }
+        doc.selection = vec![ElementSelection::all(vec![0, 0]), ElementSelection::all(vec![0, 1])];
+        st.tabs[st.active_tab].model.set_document_for_test(doc);
+        let gradient = |st: &AppState, i: usize| st.tabs[st.active_tab].model.document()
+            .get_element(&vec![0usize, i]).unwrap().fill_gradient().cloned().unwrap();
+        let set = |k: &str, v: serde_json::Value| { let mut m = serde_json::Map::new(); m.insert(k.into(), v); m };
+        apply_set_effects(&set("gradient_dither", serde_json::json!(true)), &mut st);
+        assert_eq!((gradient(&st, 0).dither, gradient(&st, 0).stops[0].color, gradient(&st, 0).angle), (true, red, 30.0));
+        assert_eq!((gradient(&st, 1).dither, gradient(&st, 1).stops[0].color, gradient(&st, 1).angle), (true, blue, 0.0));
+        st.gradient_panel.selected_stop_index = 0;
+        apply_set_effects(&set("gradient_stop_opacity", serde_json::json!(25)), &mut st);
+        for i in 0..2 {
+            assert_eq!(gradient(&st, i).stops.iter().map(|s| (s.color, s.opacity)).collect::<Vec<_>>(),
+                       vec![(red, 25.0), (blue, 100.0)], "member {i} takes the first member's stops");
+        }
+        assert_eq!((gradient(&st, 0).angle, gradient(&st, 1).angle), (30.0, 0.0), "only the stops are overwritten");
+    }
+
+    #[test]
+    fn a_web_gradient_field_edit_keeps_the_selections_stops() {
+        use crate::geometry::element::{Color, Gradient, GradientStop};
+        let red = Color::rgb(1.0, 0.0, 0.0);
+        let blue = Color::rgb(0.0, 0.0, 1.0);
+        let stop = |c: Color, loc: f64| GradientStop { color: c, opacity: 100.0, location: loc, midpoint_to_next: 40.0 };
+        let mut st = AppState::new();
+        st.fill_on_top = true;
+        select_first_rect(&mut st, Some(Gradient {
+            stops: vec![stop(red, 0.0), stop(blue, 100.0)],
+            dither: true,
+            ..Gradient::default()
+        }));
+        let mut m = serde_json::Map::new();
+        m.insert("gradient_angle".into(), serde_json::json!(45));
+        apply_set_effects(&m, &mut st);
+        let g = st.tabs[st.active_tab].model.document().get_element(&vec![0usize, 0]).unwrap()
+            .fill_gradient().cloned().unwrap();
+        assert_eq!(g.angle, 45.0);
+        assert!(g.dither, "an angle edit leaves the other fields");
+        assert_eq!(g.stops.iter().map(|s| (s.color, s.location)).collect::<Vec<_>>(),
+                   vec![(red, 0.0), (blue, 100.0)]);
+    }
+
     #[test]
     fn apply_gradient_panel_writes_fill_gradient() {
         use crate::geometry::element::{
@@ -12697,7 +13921,9 @@ mod tests {
             GradientStop { color: Color::rgb(0.0, 1.0, 0.0), opacity: 100.0, location: 100.0, midpoint_to_next: 50.0 },
         ];
         st.gradient_panel.preview_state = true; // pretend we're promoting
-        st.apply_gradient_panel_to_selection();
+        st.apply_gradient_panel_keys(&["gradient_type", "gradient_angle", "gradient_aspect_ratio",
+                                       "gradient_method", "gradient_dither", "gradient_stroke_sub_mode",
+                                       "gradient_stops"]);
         // Preview-state cleared after first edit.
         assert!(!st.gradient_panel.preview_state);
         // Element gained a fill_gradient with the panel values.
@@ -13085,6 +14311,43 @@ mod tests {
         assert_eq!(view["selection_has_compound_shape"], serde_json::json!(false));
     }
 
+    /// The Symbols panel's Place Instance runs its YAML (`doc.place_instance`
+    /// with `panel.selected_symbol`, which the web's app scope supplies from
+    /// `symbols_selected`): a minted reference to that master is appended and
+    /// selected, as ONE undo step. No master selected: nothing.
+    #[test]
+    fn place_instance_appends_a_reference_to_the_panel_selected_master() {
+        use crate::document::test_fixture::{model_with, rect};
+        let mut st = make_state_with_layers(vec![("A".into(), Visibility::Preview, false)]);
+        let mut doc = model_with(vec![rect(0.0, 0.0, 10.0, 10.0)], &[]).document().clone();
+        let mut master = rect(50.0, 0.0, 10.0, 10.0);
+        master.common_mut().id = Some("m1".into());
+        doc.symbols.push(master);
+        st.tabs[st.active_tab].model.set_document_for_test(doc);
+        let before = st.tabs[st.active_tab].model.document().clone();
+
+        st.symbols_selected = None;
+        let _ = dispatch_action("place_instance", &serde_json::Map::new(), &mut st);
+        assert_eq!(st.tabs[st.active_tab].model.document().layers, before.layers, "no master: nothing");
+
+        st.symbols_selected = Some("m1".into());
+        let _ = dispatch_action("place_instance", &serde_json::Map::new(), &mut st);
+        let doc = st.tabs[st.active_tab].model.document().clone();
+        let kids = doc.layers[0].children().unwrap();
+        assert_eq!(kids.len(), 2, "the instance is appended");
+        match &*kids[1] {
+            Element::Live(crate::geometry::live::LiveVariant::Reference(r)) => {
+                assert_eq!(r.target.0, "m1");
+                let id = r.common.id.clone().expect("a minted id");
+                assert_ne!(id, "m1");
+            }
+            other => panic!("not a reference: {other:?}"),
+        }
+        assert_eq!(doc.selection.iter().map(|es| es.path.clone()).collect::<Vec<_>>(), vec![vec![0, 1]]);
+        st.tabs[st.active_tab].model.undo();
+        assert_eq!(st.tabs[st.active_tab].model.document().layers, before.layers, "one undo");
+    }
+
     /// W2b-18. The web view publishes the Brushes panel's two gates, from the
     /// ONE definition the engine's scope also calls; with no tab, both are false.
     #[test]
@@ -13102,6 +14365,28 @@ mod tests {
         let empty = build_active_document_view(&st);
         assert_eq!(empty["selection_has_brushed_stroke"], serde_json::json!(false));
         assert_eq!(empty["selection_is_single_brushed_stroke"], serde_json::json!(false));
+    }
+
+    /// The reference-aware delete's question (`delete_selection` in
+    /// actions.yaml): how many live references deleting the selection would
+    /// strand. The referenced rect: 1; it and its reference together: 0; with
+    /// no tab: 0.
+    #[test]
+    fn active_document_view_publishes_the_selection_orphan_count() {
+        use crate::document::controller::Controller;
+        use crate::document::test_fixture::{model_with, rect};
+        let mut st = make_state_with_layers(vec![("A".into(), Visibility::Preview, false)]);
+        let mut m = model_with(vec![rect(0.0, 0.0, 10.0, 10.0)], &[0]);
+        crate::workspace::menu_native::make_instance(&mut m);
+        let target = vec![0, 0];
+        Controller::select_element(&mut m, &target);
+        st.tabs[st.active_tab].model.set_document_for_test(m.document().clone());
+        assert_eq!(build_active_document_view(&st)["selection_orphan_count"], serde_json::json!(1));
+        Controller::set_selection(&mut m, vec![ElementSelection::all(vec![0, 0]), ElementSelection::all(vec![0, 1])]);
+        st.tabs[st.active_tab].model.set_document_for_test(m.document().clone());
+        assert_eq!(build_active_document_view(&st)["selection_orphan_count"], serde_json::json!(0));
+        st.tabs.clear();
+        assert_eq!(build_active_document_view(&st)["selection_orphan_count"], serde_json::json!(0));
     }
 
     #[test]
@@ -13122,33 +14407,10 @@ mod tests {
     }
 
     // ── Layers eye-button visibility cycle (LYR) ──────────────────
-    #[test]
-    fn cycle_visibility_advances_preview_outline_invisible_preview() {
-        use crate::geometry::element::Visibility;
-        assert_eq!(cycle_visibility(Visibility::Preview), Visibility::Outline);
-        assert_eq!(cycle_visibility(Visibility::Outline), Visibility::Invisible);
-        assert_eq!(cycle_visibility(Visibility::Invisible), Visibility::Preview);
-    }
-
-    #[test]
-    fn cycle_element_visibility_at_cycles_and_deselects_on_invisible() {
-        use crate::document::document::ElementSelection;
-        use crate::geometry::element::Visibility;
-        let st = make_state_with_layers(vec![("A".into(), Visibility::Preview, false)]);
-        let mut doc = st.tabs[st.active_tab].model.document().clone();
-        doc.selection = vec![ElementSelection::all(vec![0usize])];
-        // Preview -> Outline; selection intact.
-        let d1 = cycle_element_visibility_at(&doc, &vec![0usize]);
-        assert_eq!(d1.get_element(&vec![0usize]).unwrap().visibility(), Visibility::Outline);
-        assert_eq!(d1.selection.len(), 1);
-        // Outline -> Invisible; element dropped from selection.
-        let d2 = cycle_element_visibility_at(&d1, &vec![0usize]);
-        assert_eq!(d2.get_element(&vec![0usize]).unwrap().visibility(), Visibility::Invisible);
-        assert!(d2.selection.is_empty());
-        // Invisible -> Preview.
-        let d3 = cycle_element_visibility_at(&d2, &vec![0usize]);
-        assert_eq!(d3.get_element(&vec![0usize]).unwrap().visibility(), Visibility::Preview);
-    }
+    // The cycle's three transitions and its deselect-on-invisible law are
+    // pinned by the shared op fixture `test_fixtures/operations/layers_row_ops.json`
+    // (item 38) in all three op layers; the eye button dispatches
+    // `cycle_element_visibility`, which runs that op.
 
     /// The Concepts menu shows "Place Instance" and it reaches the native verb.
     /// Until 2026-09-26 the Concepts menu rendered no items in this app.
@@ -13308,6 +14570,126 @@ mod tests {
             t.e.abs() < 1e-6 && t.f.abs() < 1e-6,
             "canonical hexagon places at the origin: {t:?}"
         );
+    }
+
+    /// The Concepts panel's Place Instance runs its YAML
+    /// (`doc.place_concept_instance` with `panel.selected_concept`, which the
+    /// web's app scope supplies from `concepts_selected`): a generated instance
+    /// with the concept's declared defaults and a minted id is appended and
+    /// selected, as ONE undo step. No concept, or one the registry does not
+    /// declare: nothing.
+    #[test]
+    fn place_concept_instance_appends_the_panel_selected_concept_with_its_defaults() {
+        let mut st = make_state_with_layers(vec![("A".into(), Visibility::Preview, false)]);
+        let before = st.tabs[st.active_tab].model.document().clone();
+        for none in [None, Some("no_such_concept")] {
+            st.concepts_selected = none.map(String::from);
+            let _ = dispatch_action("place_concept_instance", &serde_json::Map::new(), &mut st);
+            assert_eq!(st.tabs[st.active_tab].model.document().layers, before.layers, "{none:?}: nothing");
+        }
+        st.concepts_selected = Some("star".into());
+        let _ = dispatch_action("place_concept_instance", &serde_json::Map::new(), &mut st);
+        let doc = st.tabs[st.active_tab].model.document().clone();
+        let kids = doc.layers[0].children().unwrap();
+        assert_eq!(kids.len(), 1, "the instance is appended");
+        match &*kids[0] {
+            Element::Live(crate::geometry::live::LiveVariant::Generated(g)) => {
+                assert_eq!(g.concept_id, "star");
+                assert_eq!(g.params, serde_json::json!({"points": 5, "outer": 50, "inner": 20}),
+                    "the concept's declared defaults (workspace/concepts/star.yaml)");
+                assert!(g.common.id.is_some(), "a minted id");
+            }
+            other => panic!("not a generated instance: {other:?}"),
+        }
+        assert_eq!(doc.selection.iter().map(|es| es.path.clone()).collect::<Vec<_>>(), vec![vec![0, 0]]);
+        st.tabs[st.active_tab].model.undo();
+        assert_eq!(st.tabs[st.active_tab].model.document().layers, before.layers, "one undo");
+    }
+
+    /// A Concepts-panel parameter field's commit runs its YAML
+    /// (`doc.set_concept_param` with `param.name` and `param.value`): the one
+    /// selected generated instance's param becomes the value, a numeric string
+    /// read as its number, as ONE undo step. A value that is not a finite
+    /// number, or a selection that is not one generated instance: nothing.
+    #[test]
+    fn set_concept_param_writes_the_one_selected_generated_instance() {
+        let mut st = make_state_with_layers(vec![("A".into(), Visibility::Preview, false)]);
+        st.concepts_selected = Some("star".into());
+        let _ = dispatch_action("place_concept_instance", &serde_json::Map::new(), &mut st);
+        let points = |st: &AppState| match &*st.tabs[st.active_tab].model.document().layers[0].children().unwrap()[0] {
+            Element::Live(crate::geometry::live::LiveVariant::Generated(g)) => g.params["points"].clone(),
+            other => panic!("not a generated instance: {other:?}"),
+        };
+        let set = |st: &mut AppState, value: serde_json::Value| {
+            let mut p = serde_json::Map::new();
+            p.insert("name".into(), serde_json::json!("points"));
+            p.insert("value".into(), value);
+            let _ = dispatch_action("set_concept_param", &p, st);
+        };
+        set(&mut st, serde_json::json!(7));
+        assert_eq!(points(&st).as_f64(), Some(7.0));
+        set(&mut st, serde_json::json!("9"));
+        assert_eq!(points(&st).as_f64(), Some(9.0), "a numeric string is its number");
+        for bad in [serde_json::json!("seven"), serde_json::json!("inf"), serde_json::json!("1e999"), serde_json::Value::Null] {
+            set(&mut st, bad.clone());
+            assert_eq!(points(&st).as_f64(), Some(9.0), "{bad}: nothing");
+        }
+        st.tabs[st.active_tab].model.undo();
+        assert_eq!(points(&st).as_f64(), Some(7.0), "one undo per commit");
+        let mut doc = st.tabs[st.active_tab].model.document().clone();
+        doc.selection.clear();
+        st.tabs[st.active_tab].model.set_document_for_test(doc);
+        set(&mut st, serde_json::json!(11));
+        assert_eq!(points(&st).as_f64(), Some(7.0), "nothing selected: nothing");
+    }
+
+    /// STATUS-jas item 24. The web's Layers menu labels resolve from the
+    /// YAML's `{{if …}}` templates over the `active_document.any_layer_*`
+    /// facts, in the menu's own context (no native table): "Hide All Layers"
+    /// on a visible document, "Show All Layers" once every layer is hidden.
+    #[test]
+    fn the_layers_menu_labels_resolve_from_their_templates_on_the_web() {
+        use crate::panels::panel_menu::{menu_items_from_yaml, panel_menu_ctx, PanelMenuItem};
+        let mut st = make_state_with_layers(vec![("A".into(), Visibility::Preview, false)]);
+        let label = |st: &AppState, cmd: &str| {
+            let items = menu_items_from_yaml("layers_panel_content");
+            let raw = items.iter().find(|i| i.command() == Some(cmd)).and_then(PanelMenuItem::label)
+                .unwrap_or_else(|| panic!("no {cmd} row")).to_string();
+            assert!(raw.contains("{{"), "the control: the YAML label is a template: {raw}");
+            super::super::expr::eval_text(&raw, &panel_menu_ctx("layers_panel_content", st))
+        };
+        assert_eq!(label(&st, "toggle_all_layers_visibility"), "Hide All Layers");
+        assert_eq!(label(&st, "toggle_all_layers_lock"), "Lock All Layers");
+        let _ = dispatch_action("toggle_all_layers_visibility", &serde_json::Map::new(), &mut st);
+        assert_eq!(label(&st, "toggle_all_layers_visibility"), "Show All Layers", "every layer is hidden");
+        assert_eq!(label(&st, "toggle_all_layers_outline"), "Preview All Layers", "none is in preview");
+    }
+
+    /// Make Symbol runs its YAML on the web (`doc.new_symbol` + `as: master` +
+    /// `set_panel_state`): the selected element becomes a master (keeping its
+    /// own id when it has one, a minted one otherwise), a reference stays in
+    /// its place, and the Symbols panel selects the master, ONE undo.
+    #[test]
+    fn new_symbol_promotes_and_panel_selects_the_master_on_the_web() {
+        use crate::document::test_fixture::{model_with, rect};
+        for own_id in [Some("r1"), None] {
+            let mut st = make_state_with_layers(vec![("A".into(), Visibility::Preview, false)]);
+            let mut r = rect(0.0, 0.0, 10.0, 10.0);
+            r.common_mut().id = own_id.map(String::from);
+            st.tabs[st.active_tab].model.set_document_for_test(model_with(vec![r], &[0]).document().clone());
+            let before = st.tabs[st.active_tab].model.document().clone();
+            st.symbols_selected = None;
+            let _ = dispatch_action("new_symbol", &serde_json::Map::new(), &mut st);
+            let doc = st.tabs[st.active_tab].model.document().clone();
+            assert_eq!(doc.symbols.len(), 1, "{own_id:?}: one master");
+            let master = doc.symbols[0].common().id.clone().expect("the master has an id");
+            if let Some(id) = own_id {
+                assert_eq!(master, id, "an element keeps its own id as the master's");
+            }
+            assert_eq!(st.symbols_selected.as_deref(), Some(master.as_str()), "{own_id:?}: the panel selects it");
+            st.tabs[st.active_tab].model.undo();
+            assert_eq!(st.tabs[st.active_tab].model.document().layers, before.layers, "{own_id:?}: one undo");
+        }
     }
 
     #[test]
@@ -13998,6 +15380,7 @@ mod tests {
                 | "button"                // render_button
                 | "toggle" | "checkbox"   // render_toggle
                 | "tree_view"             // render_tree_view (native)
+                | "placeholder"           // render_placeholder (row 169 slice 3)
         )
     }
 
@@ -14073,18 +15456,10 @@ mod tests {
     }
 
     /// Walk the bundle for the first node with `id == want` (ids may carry
-    /// `{{...}}` templating, so match on the literal template form).
+    /// `{{...}}` templating, so match on the literal template form): the
+    /// production walk, `node_with_id`.
     fn find_by_id<'a>(node: &'a serde_json::Value, want: &str) -> Option<&'a serde_json::Value> {
-        match node {
-            serde_json::Value::Object(map) => {
-                if map.get("id").and_then(|v| v.as_str()) == Some(want) {
-                    return Some(node);
-                }
-                map.values().find_map(|v| find_by_id(v, want))
-            }
-            serde_json::Value::Array(items) => items.iter().find_map(|v| find_by_id(v, want)),
-            _ => None,
-        }
+        node_with_id(node, want)
     }
 
     // BRUSHES-SPECIFIC PIN. The brush tile must be a container that
@@ -14181,6 +15556,64 @@ mod tests {
         assert!(!super::layers_filter_item_in_force(&el, "path", &ctx, &st));
     }
 
+    /// STATUS-jas row 146: the web Layers tree draws a layer's STORED colour
+    /// (#962), and keeps the nine-colour index cycle only for a layer that has
+    /// none. Before, every top-level layer drew `LAYER_COLORS[i % 9]`, so a
+    /// stored colour was drawn as a different one. `#ff8000` is no preset, so
+    /// no index can produce it by accident.
+    #[test]
+    fn the_web_tree_draws_a_stored_layer_colour_and_cycles_only_without_one() {
+        use crate::geometry::element::{GroupElem, LayerElem};
+        use std::rc::Rc;
+        let rect = || Rc::new(Element::Group(GroupElem::default()));
+        let layers = vec![
+            Element::Layer(LayerElem { children: vec![rect()], color: Some("#ff8000".into()), ..Default::default() }),
+            Element::Layer(LayerElem { children: vec![rect()], ..Default::default() }),
+        ];
+        let empty = TreeHashSet::new();
+        let rows = tree_flatten_layers(&layers, &empty, &empty, &[], &None);
+        let colour = |path: &[usize]| rows.iter().find(|r| r.path == path)
+            .unwrap_or_else(|| panic!("no row {path:?}")).layer_color.clone();
+        assert_eq!(colour(&[0]), "#ff8000", "the stored colour wins");
+        assert_eq!(colour(&[0, 0]), "#ff8000", "and its contents carry it");
+        assert_eq!(colour(&[1]), LAYER_COLORS[1], "a layer with none keeps its index colour");
+        assert_eq!(colour(&[1, 0]), LAYER_COLORS[1]);
+    }
+
+    /// The web route's `list_toggle` takes the keyed form too (the
+    /// brush-library design, A.1): a library already open is CLOSED even
+    /// though its `collapsed` differs from `insert`, and an absent one opens
+    /// expanded. Driven through `run_yaml_effects` with the Brushes panel as
+    /// the menu's panel, the route the panel menu takes; read back through
+    /// `panel_menu_ctx`, what the menu's next expression reads.
+    #[test]
+    fn the_web_route_toggles_a_keyed_library_in_both_directions() {
+        let mut st = AppState::new();
+        st.menu_panel = Some("brushes_panel_content".to_string());
+        let open = |st: &AppState| crate::panels::panel_menu::panel_menu_ctx("brushes_panel_content", st)
+            ["panel"]["open_libraries"].clone();
+        let before = open(&st);
+        let first = before.as_array().and_then(|a| a.first()).and_then(|o| o["id"].as_str())
+            .expect("the Brushes panel opens with a library").to_string();
+        let toggle = |lib: &str| serde_json::json!({"list_toggle": {"target": "panel.open_libraries",
+            "value": format!("\"{lib}\""), "key": "id", "insert": {"collapsed": false}}});
+        // Collapse the open one first, so `collapsed` differs from `insert`.
+        let mut collapsed = before.clone();
+        collapsed[0]["collapsed"] = serde_json::json!(true);
+        let mut sps = serde_json::Map::new();
+        sps.insert("panel".into(), serde_json::json!("brushes_panel_content"));
+        sps.insert("key".into(), serde_json::json!("open_libraries"));
+        sps.insert("value".into(), collapsed);
+        apply_set_panel_state_with_ctx(&sps, &mut st, None);
+        run_yaml_effects(&[toggle(&first)], &serde_json::json!({}), &mut st);
+        assert!(!open(&st).as_array().unwrap().iter().any(|o| o["id"] == first.as_str()),
+                "a collapsed open library closes: {}", open(&st));
+        run_yaml_effects(&[toggle(&first)], &serde_json::json!({}), &mut st);
+        assert!(open(&st).as_array().unwrap().iter()
+                    .any(|o| o["id"] == first.as_str() && o["collapsed"] == false),
+                "and reopens expanded: {}", open(&st));
+    }
+
     // ── Brush-library edits run in the web app (BRUSH_LIBRARY_UNDO.md) ──
     //
     // The web runner handed only `doc.*` keys to the shared runner, so every
@@ -14236,6 +15669,332 @@ mod tests {
         assert_eq!(actions.len(), 1, "one click behavior");
         super::run_click_behaviors(&actions, &ctx, &mut st);
         assert_eq!(brush_names(&st), vec!["a", "c"]);
+    }
+
+    // ── The Opacity mask column runs its YAML on the web (row 169 slice 1b) ──
+    //
+    // Make Mask and the link indicator had NATIVE web intercepts that ran the
+    // Controller directly and never read the `doc.op` behaviors the YAML
+    // declares (the ones Windows and the engine run). These drive the
+    // declared behaviors through the web's own click loop, with the panel
+    // body's real context, and pin that the intercepts are gone.
+
+    fn opacity_web_state(clipping: bool) -> AppState {
+        let svg = include_str!("../../../test_fixtures/svg/rect_with_stroke.svg");
+        let mut st = AppState::new();
+        st.add_tab(crate::workspace::app_state::TabState::new());
+        st.tabs[st.active_tab].model = crate::document::model::Model::new(
+            crate::geometry::svg::svg_to_document(svg), None);
+        crate::document::controller::Controller::select_all(&mut st.tabs[st.active_tab].model);
+        st.opacity_panel.new_masks_clipping = clipping;
+        st
+    }
+
+    fn opacity_click(st: &mut AppState, widget: &str) {
+        fn find<'a>(node: &'a serde_json::Value, id: &str) -> Option<&'a serde_json::Value> {
+            match node {
+                serde_json::Value::Object(m) if m.get("id").and_then(|v| v.as_str()) == Some(id) => Some(node),
+                serde_json::Value::Object(m) => m.values().find_map(|v| find(v, id)),
+                serde_json::Value::Array(a) => a.iter().find_map(|v| find(v, id)),
+                _ => None,
+            }
+        }
+        let ctx = crate::workspace::dock_panel::panel_body_eval_ctx_for(st, "opacity_panel_content")
+            .expect("the Opacity body context");
+        let ws = crate::interpreter::workspace::Workspace::load().expect("bundle");
+        let el = find(ws.panel("opacity_panel_content").expect("opacity"), widget).expect(widget).clone();
+        // A boolean kind's press runs with `event.value` the new checked state,
+        // as `render_toggle` builds its handler.
+        let ctx = if super::is_boolean_kind(&el) {
+            let checked = el["bind"]["checked"].as_str().expect("a checked bind");
+            super::boolean_press_ctx(&ctx, expr::eval(checked, &ctx).to_bool())
+        } else {
+            ctx
+        };
+        let actions = super::resolve_click_behaviors(&el, &ctx, "click");
+        assert_eq!(actions.len(), 1, "{widget}: one declared click behavior");
+        super::run_click_behaviors(&actions, &ctx, st);
+    }
+
+    /// One click with modifiers, merged into the context as the web's mouse
+    /// handler merges them (`merge_event_modifiers`).
+    fn opacity_click_with(st: &mut AppState, widget: &str, shift: bool, alt: bool) {
+        fn find<'a>(node: &'a serde_json::Value, id: &str) -> Option<&'a serde_json::Value> {
+            match node {
+                serde_json::Value::Object(m) if m.get("id").and_then(|v| v.as_str()) == Some(id) => Some(node),
+                serde_json::Value::Object(m) => m.values().find_map(|v| find(v, id)),
+                serde_json::Value::Array(a) => a.iter().find_map(|v| find(v, id)),
+                _ => None,
+            }
+        }
+        let mut ctx = crate::workspace::dock_panel::panel_body_eval_ctx_for(st, "opacity_panel_content")
+            .expect("the Opacity body context");
+        let ws = crate::interpreter::workspace::Workspace::load().expect("bundle");
+        let el = find(ws.panel("opacity_panel_content").expect("opacity"), widget).expect(widget).clone();
+        let actions = super::resolve_click_behaviors(&el, &ctx, "click");
+        assert!(!actions.is_empty(), "{widget}: a declared click behavior");
+        super::merge_event_modifiers(&mut ctx, alt, shift, false, false);
+        super::run_click_behaviors(&actions, &ctx, st);
+    }
+
+    fn first_mask(st: &AppState) -> Option<(bool, bool, bool)> {
+        let doc = st.tabs[st.active_tab].model.document();
+        let path = doc.selection.first().expect("a selection").path.clone();
+        doc.get_element(&path).expect("the element").common().mask.as_ref()
+            .map(|m| (m.clip, m.invert, m.linked))
+    }
+
+    #[test]
+    fn make_mask_on_the_web_runs_its_yaml_and_reads_the_clipping_preference() {
+        for clipping in [true, false] {
+            let mut st = opacity_web_state(clipping);
+            assert_eq!(first_mask(&st), None, "the control: no mask before the click");
+            opacity_click(&mut st, "op_make_mask");
+            assert_eq!(first_mask(&st), Some((clipping, false, true)), "Make Mask, clipping={clipping}");
+            opacity_click(&mut st, "op_link_indicator");
+            assert_eq!(first_mask(&st), Some((clipping, false, false)), "the link indicator unlinks");
+            opacity_click(&mut st, "op_clip");
+            assert_eq!(first_mask(&st), Some((!clipping, false, false)), "Clip flips the shown value");
+            opacity_click(&mut st, "op_invert_mask");
+            assert_eq!(first_mask(&st), Some((!clipping, true, false)), "Invert Mask flips the shown value");
+            opacity_click(&mut st, "op_make_mask");
+            assert_eq!(first_mask(&st), None, "a second click releases");
+        }
+    }
+
+    /// The previews on the web (row 169 slice 3): a plain click on the mask
+    /// preview edits the mask, the content preview edits the content, and
+    /// Shift on the mask preview toggles `mask.disabled`, each from its YAML
+    /// through the web's click loop with the click's modifiers merged in.
+    #[test]
+    fn the_previews_on_the_web_run_their_yaml() {
+        use crate::document::model::EditingTarget;
+        let mut st = opacity_web_state(true);
+        opacity_click(&mut st, "op_make_mask");
+        let path = st.tabs[st.active_tab].model.document().selection[0].path.clone();
+        let target = |st: &AppState| st.tabs[st.active_tab].model.editing_target.clone();
+        opacity_click_with(&mut st, "op_mask_preview", false, false);
+        assert_eq!(target(&st), EditingTarget::Mask(path.clone()), "a plain click edits the mask");
+        opacity_click_with(&mut st, "op_preview", false, false);
+        assert_eq!(target(&st), EditingTarget::Content, "the content preview edits the content");
+        let disabled = |st: &AppState| { let doc = st.tabs[st.active_tab].model.document();
+            doc.get_element(&path).and_then(|e| e.common().mask.as_ref().map(|m| m.disabled)) };
+        opacity_click_with(&mut st, "op_mask_preview", true, false);
+        assert_eq!(disabled(&st), Some(true), "Shift toggles mask.disabled");
+        assert_eq!(target(&st), EditingTarget::Content, "and leaves the target");
+        opacity_click_with(&mut st, "op_mask_preview", false, true);
+        assert_eq!(st.tabs[st.active_tab].model.mask_isolation_path, Some(path.clone()), "Alt isolates");
+    }
+
+    /// Row 175: a panel slider that is not a Color field commits through the
+    /// panel's own write, as the field beside it does. The Opacity slider
+    /// writes the selection's opacity; until 2026-11-19 the web dropped any
+    /// non-colour panel slider's value.
+    #[test]
+    fn a_non_colour_panel_slider_commits_through_the_panel_write() {
+        let mut st = opacity_web_state(true);
+        super::commit_panel_slider_value(&mut st, Some(PanelKind::Opacity), "opacity", 40.0);
+        let doc = st.tabs[st.active_tab].model.document();
+        let path = doc.selection[0].path.clone();
+        let o = doc.get_element(&path).expect("the element").common().opacity;
+        assert!((o - 0.4).abs() < 1e-9, "the element reads {o}");
+    }
+
+    /// The intercepts that bypassed the YAML are gone from the renderer. The
+    /// needles are built at run time so this test's own text cannot match.
+    #[test]
+    fn the_web_renderer_has_no_native_opacity_mask_intercept() {
+        let src = include_str!("renderer.rs");
+        for widget in ["op_make_mask", "op_link_indicator"] {
+            let needle = format!("id == {}{widget}{}", '"', '"');
+            assert_eq!(src.matches(&needle).count(), 0, "a native intercept for {widget} remains");
+        }
+        // The two previews were keyed on their ids in render_placeholder.
+        let needle = format!("(id == {q}op_preview{q} || id == {q}op_mask_preview{q})", q = '"');
+        assert_eq!(src.matches(&needle).count(), 0, "a native intercept for the previews remains");
+        // Clip and Invert Mask were keyed on their checkbox's bind.
+        for bind in ["selection_mask_clip", "selection_mask_invert"] {
+            let needle = format!("{}{bind}{} =>", '"', '"');
+            assert_eq!(src.matches(&needle).count(), 0, "a native intercept for {bind} remains");
+        }
+    }
+
+    // ── Save / Open Brush Library on the web route (STATUS-jas row 8) ──
+    // The engine and Swift routes are pinned by the dialog-action corpus;
+    // these drive the web runner, which hands library edits to the shared
+    // runner by key and must carry its host queues back out.
+
+    #[test]
+    fn save_brush_library_runs_in_the_web_app_and_queues_one_write() {
+        let mut st = AppState::new();
+        st.brush_libraries = brush_lib(&["a", "b"]);
+        let eff = serde_json::json!({"brush.save_library": {"library": "\"lib\"", "name": "\"My Set\""}});
+        super::run_yaml_effects(std::slice::from_ref(&eff), &serde_json::json!({}), &mut st);
+        assert_eq!(st.brush_libraries["my_set"]["name"], serde_json::json!("My Set"), "a new library");
+        assert_eq!(st.brush_libraries["lib"]["name"], serde_json::json!("Lib"), "the source untouched");
+        assert_eq!(brushes_panel_key(&st, "selected_library"), serde_json::json!("my_set"));
+        assert_eq!(st.pending_writes.len(), 1, "one host write: {:?}", st.pending_writes);
+        assert_eq!(st.pending_writes[0]["slug"], serde_json::json!("my_set"));
+        assert_eq!(st.pending_writes[0]["manifest"]["name"], serde_json::json!("My Set"));
+        // A second save QUEUES beside the first: the carry appends, it does not replace.
+        let eff = serde_json::json!({"brush.save_library": {"library": "\"lib\"", "name": "\"Lib\""}});
+        super::run_yaml_effects(std::slice::from_ref(&eff), &serde_json::json!({}), &mut st);
+        assert_eq!(st.pending_writes.iter().map(|w| w["slug"].clone()).collect::<Vec<_>>(),
+                   vec![serde_json::json!("my_set"), serde_json::json!("lib")]);
+    }
+
+    /// The web's own route for both Save menu rows: the deferred `open_dialog`
+    /// carries the selected library and its NAME, which the action reads from
+    /// `data.<kind>_libraries` (the engine and Swift routes are pinned by the
+    /// dialog-action corpus).
+    #[test]
+    fn the_save_library_rows_open_their_dialog_with_the_library_name_on_the_web() {
+        for (content, action, lib, name) in [
+            ("swatches_panel_content", "save_swatch_library", "web_colors", "Web Colors"),
+            ("brushes_panel_content", "save_brush_library", "default_brushes", "Default Brushes"),
+            ("gradient_panel_content", "gradient_save_library", "neutrals", "Neutrals"),
+        ] {
+            let mut st = AppState::new();
+            st.panel_state.entry("brushes_panel_content".into()).or_default()
+                .insert("selected_library".into(), serde_json::json!("default_brushes"));
+            let addr = crate::workspace::workspace::PanelAddr {
+                group: crate::workspace::workspace::GroupAddr { dock_id: crate::workspace::workspace::DockId(0), group_idx: 0 },
+                panel_idx: 0,
+            };
+            let deferred = crate::panels::panel_menu::dispatch_yaml_menu(content, action, addr, &mut st);
+            let od = deferred.iter().find_map(|e| e.get("open_dialog")).unwrap_or_else(|| panic!("{action}: {deferred:?}"));
+            assert_eq!(od["params"]["library"], serde_json::json!(lib), "{action}: {od}");
+            assert_eq!(od["params"]["name"], serde_json::json!(name), "{action}: {od}");
+        }
+    }
+
+    /// Row 147: the Gradient menu's transforms run in `panel_menu_ctx`'s panel,
+    /// which must be the selection's gradient as the body draws it
+    /// (`live_panel_state_table`), not the panel struct's black→white default.
+    /// The struct is NOT synced first, as nothing syncs it on a selection.
+    #[test]
+    fn gradient_menu_transforms_read_the_selection_in_the_web_app() {
+        use crate::geometry::element::{Color, Gradient, GradientStop, GradientType, GradientMethod, StrokeSubMode};
+        use crate::interpreter::gradient_host::{self, GRADIENT_PANEL};
+        use crate::panels::panel_menu::{dispatch_yaml_menu, is_enabled_from_yaml, panel_menu_ctx};
+        let g = Gradient {
+            gtype: GradientType::Linear, angle: 0.0, aspect_ratio: 100.0,
+            method: GradientMethod::Classic, dither: false, stroke_sub_mode: StrokeSubMode::Within,
+            stops: vec![
+                GradientStop { color: Color::rgb(0.0, 1.0, 0.0), opacity: 100.0, location: 0.0, midpoint_to_next: 30.0 },
+                GradientStop { color: Color::rgb(0.0, 0.0, 1.0), opacity: 100.0, location: 100.0, midpoint_to_next: 50.0 },
+            ],
+            nodes: Vec::new(),
+        };
+        let addr = crate::workspace::workspace::PanelAddr {
+            group: crate::workspace::workspace::GroupAddr { dock_id: crate::workspace::workspace::DockId(0), group_idx: 0 },
+            panel_idx: 0,
+        };
+        let mut st = AppState::new();
+        st.fill_on_top = true;
+        select_first_rect(&mut st, Some(g));
+        let ctx = panel_menu_ctx(GRADIENT_PANEL, &st);
+        assert_eq!(ctx["panel"]["stops"][0]["color"], serde_json::json!("#00ff00"), "{}", ctx["panel"]);
+        assert_eq!(ctx["panel"]["preview_state"], serde_json::json!(false));
+        assert!(is_enabled_from_yaml(GRADIENT_PANEL, "gradient_reverse", &ctx));
+        dispatch_yaml_menu(GRADIENT_PANEL, "gradient_reverse", addr, &mut st);
+        let fill = |st: &AppState| gradient_host::live_values(st.tab().unwrap().model.document(), true)["stops"].clone();
+        // green@0 (mid 30), blue@100 reversed: blue@0 (mid 70), green@100.
+        let got = fill(&st);
+        assert_eq!((&got[0]["color"], &got[0]["midpoint_to_next"], &got[1]["color"]),
+                   (&serde_json::json!("#0000ff"), &serde_json::json!(70.0), &serde_json::json!("#00ff00")), "{got}");
+        // A solid selection shows a seeded preview: the three rows are disabled.
+        let mut solid = AppState::new();
+        select_first_rect(&mut solid, None);
+        let ctx = panel_menu_ctx(GRADIENT_PANEL, &solid);
+        assert_eq!(ctx["panel"]["preview_state"], serde_json::json!(true), "{}", ctx["panel"]);
+        for row in ["gradient_reverse", "gradient_distribute_stops", "gradient_reset_midpoints"] {
+            assert!(!is_enabled_from_yaml(GRADIENT_PANEL, row, &ctx), "{row} on a solid selection");
+        }
+    }
+
+    #[test]
+    fn save_gradient_library_runs_in_the_web_app_and_the_new_library_becomes_active() {
+        let mut st = AppState::new();
+        let before = st.gradient_libraries["neutrals"].clone();
+        let eff = serde_json::json!({"gradient.save_library": {"library": "\"neutrals\"", "name": "\"Warm Tones\""}});
+        super::run_yaml_effects(std::slice::from_ref(&eff), &serde_json::json!({}), &mut st);
+        assert_eq!(st.gradient_libraries["warm_tones"]["name"], serde_json::json!("Warm Tones"));
+        assert_eq!(st.gradient_libraries["neutrals"], before, "the source untouched");
+        assert_eq!(crate::panels::panel_menu::panel_menu_ctx("gradient_panel_content", &st)["panel"]["active_library_id"],
+                   serde_json::json!("warm_tones"));
+        let mut got = Vec::new();
+        super::drain_pending_writes(&mut st, |f, _| got.push(f.to_string()));
+        assert_eq!(got, vec!["warm_tones.json".to_string()], "a gradient library leaves as <id>.json");
+    }
+
+    #[test]
+    fn save_swatch_library_runs_in_the_web_app_opens_selects_and_queues() {
+        let mut st = AppState::new();
+        let before = st.swatch_libraries["web_colors"].clone();
+        let eff = serde_json::json!({"swatch.save_library": {"library": "\"web_colors\"", "name": "\"Sunset Palette\""}});
+        super::run_yaml_effects(std::slice::from_ref(&eff), &serde_json::json!({}), &mut st);
+        assert_eq!(st.swatch_libraries["sunset_palette"]["name"], serde_json::json!("Sunset Palette"));
+        assert_eq!(st.swatch_libraries["web_colors"], before, "the source untouched");
+        assert_eq!(st.swatches_panel.selected_library, "sunset_palette");
+        assert_eq!(st.swatches_panel.open_libraries, serde_json::json!(
+            [{"id": "web_colors", "collapsed": false}, {"id": "sunset_palette", "collapsed": false}]));
+        assert_eq!(st.pending_writes.iter().map(|w| (w["kind"].clone(), w["slug"].clone())).collect::<Vec<_>>(),
+                   vec![(serde_json::json!("swatch_library"), serde_json::json!("sunset_palette"))]);
+        let mut got = Vec::new();
+        super::drain_pending_writes(&mut st, |f, body| got.push((f.to_string(),
+            serde_json::from_str::<serde_json::Value>(body).unwrap()["name"].clone())));
+        assert_eq!(got, vec![("sunset_palette.json".to_string(), serde_json::json!("Sunset Palette"))],
+                   "a swatch library leaves as <id>.json, the workspace/swatches/ shape");
+    }
+
+    #[test]
+    fn drain_pending_writes_hands_each_write_to_the_sink_once_as_slug_json() {
+        let mut st = AppState::new();
+        st.pending_writes = vec![
+            serde_json::json!({"kind": "brush_library", "slug": "my_set", "manifest": {"name": "My Set"}}),
+            serde_json::json!({"kind": "brush_library", "slug": "lib", "manifest": {"name": "Lib"}}),
+        ];
+        let mut got: Vec<(String, serde_json::Value)> = Vec::new();
+        super::drain_pending_writes(&mut st, |file, body| {
+            got.push((file.to_string(), serde_json::from_str(body).expect("the body is JSON")));
+        });
+        assert_eq!(got, vec![
+            ("my_set.json".to_string(), serde_json::json!({"name": "My Set"})),
+            ("lib.json".to_string(), serde_json::json!({"name": "Lib"})),
+        ]);
+        assert!(st.pending_writes.is_empty(), "drained");
+        super::drain_pending_writes(&mut st, |f, _| panic!("a drained queue wrote {f}"));
+    }
+
+    #[test]
+    fn open_menu_runs_in_the_web_app_and_records_the_request() {
+        let mut st = AppState::new();
+        assert_eq!(st.pending_menu, None);
+        let eff = serde_json::json!({"open_menu": {"id": "bp_menu_open_library"}});
+        super::run_yaml_effects(std::slice::from_ref(&eff), &serde_json::json!({}), &mut st);
+        assert_eq!(st.pending_menu.as_deref(), Some("bp_menu_open_library"));
+    }
+
+    #[test]
+    fn the_brush_libraries_button_asks_for_the_open_library_submenu() {
+        let mut st = AppState::new();
+        super::dispatch_action_in("open_brush_libraries_menu", &serde_json::Map::new(), None, &mut st);
+        assert_eq!(st.pending_menu.as_deref(), Some("bp_menu_open_library"));
+    }
+
+    /// The Gradient panel body's preset strip reads
+    /// `data.gradient_libraries[panel.active_library_id].gradients`; the body
+    /// context published only the brush and swatch libraries, so the strip
+    /// read null on the web (the engine's twin was #969).
+    #[test]
+    fn the_gradient_panel_body_reads_the_bundles_gradient_libraries() {
+        let st = AppState::new();
+        let ctx = crate::workspace::dock_panel::panel_body_eval_ctx_for(&st, "gradient_panel_content")
+            .expect("the body context");
+        let strip = expr::eval("data.gradient_libraries[panel.active_library_id].gradients", &ctx);
+        let n = super::super::effects::value_to_json(&strip).as_array().map(|a| a.len()).unwrap_or(0);
+        assert!(n > 0, "the default library's gradients: {:?}", ctx["data"].as_object().map(|m| m.keys().collect::<Vec<_>>()));
     }
 
     #[test]
@@ -14460,6 +16219,7 @@ mod tests {
                 isolated_blending: false,
                 knockout_group: false,
                 common: CommonProps::default(),
+                color: None,
             })],
             selected_layer: 0,
             selection: vec![ElementSelection::all(vec![0, 0])],
@@ -14503,11 +16263,111 @@ mod tests {
                 isolated_blending: false,
                 knockout_group: false,
                 common: CommonProps::default(),
+                color: None,
             })],
             selected_layer: 0,
             selection: vec![ElementSelection::all(vec![0, 0])],
             ..Document::default()
         });
+    }
+
+    #[test]
+    fn the_action_scope_carries_the_layers_collapse_and_rename() {
+        // An action's `tree_visible_rows(..)` reads these two keys; without them
+        // a Shift-click range ran over a collapsed group's hidden children.
+        let mut st = make_state_with_colors("ffffff", "000000");
+        let empty = build_appstate_ctx(&serde_json::Map::new(), &st);
+        assert!(matches!(expr::eval("panel.collapsed_paths.length", &empty), Value::Number(n) if n == 0.0));
+        assert!(matches!(expr::eval("panel.renaming_element", &empty), Value::Null));
+        st.layers_collapsed.insert(vec![1]);
+        st.layers_collapsed.insert(vec![0, 2]);
+        st.layers_renaming = Some(vec![0, 1]);
+        let ctx = build_appstate_ctx(&serde_json::Map::new(), &st);
+        assert!(matches!(expr::eval("panel.collapsed_paths.length", &ctx), Value::Number(n) if n == 2.0));
+        assert!(matches!(expr::eval("\"\" + as_path(panel.collapsed_paths[0])", &ctx), Value::Str(ref s) if s == "0.2"),
+                "sorted, as markers");
+        assert!(matches!(expr::eval("\"\" + as_path(panel.renaming_element)", &ctx), Value::Str(ref s) if s == "0.1"));
+    }
+
+    /// Row 78: the reveal runs when the selection CHANGES. A user's collapse
+    /// of a container holding an unchanged selection sticks (it reopened on
+    /// every render before), and a selected container itself stays collapsed.
+    /// Twin of Swift's LayersRevealTests.
+    #[test]
+    fn the_layers_reveal_runs_on_a_selection_change_only() {
+        let mut st = AppState::new();
+        st.layers_collapsed.insert(vec![0]);
+        st.layers_collapsed.insert(vec![1]);
+        st.layers_collapsed.insert(vec![0, 1]);
+        let sel = vec![vec![0, 1]];
+        reveal_layers_selection_if_changed(&mut st, &sel);
+        let mut got: Vec<Vec<usize>> = st.layers_collapsed.iter().cloned().collect();
+        got.sort();
+        assert_eq!(got, vec![vec![0, 1], vec![1]], "[0] opens; the selected [0,1] and the unrelated [1] stay");
+        // The user collapses [0] again; the same selection does not reopen it.
+        st.layers_collapsed.insert(vec![0]);
+        reveal_layers_selection_if_changed(&mut st, &sel);
+        assert!(st.layers_collapsed.contains(&vec![0]), "an unchanged selection does not reveal");
+        // A changed selection does.
+        reveal_layers_selection_if_changed(&mut st, &[vec![0, 0, 3]]);
+        assert!(!st.layers_collapsed.contains(&vec![0]), "a new selection under [0] opens it");
+        assert!(st.layers_collapsed.contains(&vec![1]));
+    }
+
+    /// Row 74, on the declared breadcrumb (row 210 removed the web's own bar,
+    /// whose `tree_breadcrumb` this used to pin): a segment is labelled as its
+    /// tree row, by `lp_breadcrumb_segment`'s own expression (read from
+    /// layers.yaml's bytes, never retyped), in the Layers body's real render
+    /// scope. A named layer shows its name, a named group its name, an
+    /// unnamed one `<Group>`, and a path with no element has no segment.
+    #[test]
+    fn the_isolation_breadcrumb_names_a_named_group() {
+        use crate::document::document::Document;
+        use crate::geometry::element::{CommonProps, Element, GroupElem, LayerElem};
+        use std::rc::Rc;
+        let named = |n: &str| CommonProps { name: Some(n.into()), ..Default::default() };
+        let group = |c: CommonProps| Element::Group(GroupElem {
+            children: Vec::new(), isolated_blending: false, knockout_group: false, common: c,
+        });
+        let layer = Element::Layer(LayerElem {
+            children: vec![Rc::new(group(named("Wheels"))), Rc::new(group(CommonProps::default()))],
+            isolated_blending: false, knockout_group: false, common: named("Car"),
+            color: None,
+        });
+        let mut st = AppState::new();
+        if st.tabs.is_empty() {
+            st.tabs.push(crate::workspace::app_state::TabState::new());
+            st.active_tab = 0;
+        }
+        st.tabs[st.active_tab].model.set_document_for_test(Document { layers: vec![layer], ..Document::default() });
+        for p in [vec![0], vec![0, 0], vec![0, 1], vec![0, 9]] {
+            st.isolation_stack_mut().expect("a tab").push(p);
+        }
+        let ctx = crate::workspace::dock_panel::panel_body_eval_ctx_for(&st, "layers_panel_content")
+            .expect("the workspace loads");
+        let yaml = std::fs::read_to_string("../workspace/panels/layers.yaml").expect("layers.yaml");
+        let seg = &yaml[yaml.find("id: lp_breadcrumb_segment").expect("the declared segment")..];
+        let open = seg.find("content: \"{{").expect("the segment's content") + "content: \"{{".len();
+        let expr = &seg[open..open + seg[open..].find("}}").expect("its close")];
+        let rows = ctx["active_document"]["element_tree"].as_array().expect("element_tree").clone();
+        let mut got = Vec::new();
+        for path in [&[0u64][..], &[0, 0], &[0, 1], &[0, 9]] {
+            let want = serde_json::json!(path);
+            let row = rows.iter().find(|r| {
+                r.get("path").map(|v| v.get("__path__").unwrap_or(v).clone()) == Some(want.clone())
+            });
+            if let Some(r) = row {
+                let mut c = ctx.clone();
+                c["level"] = r.clone();
+                got.push(format!("{:?}", crate::interpreter::expr::eval(expr, &c)));
+            }
+        }
+        assert!(crate::interpreter::menu_state::eval_bool(
+            "tree_rows_at(active_document.element_tree, panel.isolation_stack).length == 3", &ctx),
+            "three of the four paths have a row; the fourth draws no segment");
+        assert_eq!(got.len(), 3, "rows: {got:?}");
+        assert!(got[0].contains("Car") && got[1].contains("Wheels") && got[2].contains("<Group>"),
+                "segment labels {got:?} from expression {expr:?}");
     }
 
     #[test]
@@ -14557,6 +16417,7 @@ mod tests {
                 isolated_blending: false,
                 knockout_group: false,
                 common: CommonProps::default(),
+                color: None,
             })],
             selected_layer: 0,
             selection: vec![ElementSelection::all(vec![0, 0]),
@@ -14697,6 +16558,94 @@ mod tests {
                     the colour the user can SEE");
     }
 
+    // The independent witness for the shared `element_tree` fixture: the web
+    // tree's own walker (older than the fixture) agrees on every row's path,
+    // order, depth, display name, container-ness and selection.
+    #[test]
+    fn the_web_tree_walker_agrees_with_the_element_tree_fixture() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "layers/element_tree.json"));
+        let fx: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let mut compared = 0;
+        for case in fx["cases"].as_array().unwrap() {
+            let doc = crate::geometry::test_json::test_json_to_document(&case["document"].to_string());
+            let rows = tree_flatten_layers(&doc.layers, &doc.selected_paths().into_iter().collect(),
+                                           &TreeHashSet::default(), &[], &None);
+            let want = case["expected"].as_array().unwrap();
+            assert_eq!(rows.len(), want.len(), "{}", case["name"]);
+            for (r, w) in rows.iter().zip(want) {
+                let path: Vec<usize> = serde_json::from_value(w["path"].clone()).unwrap();
+                assert_eq!(r.path, path, "{}", case["name"]);
+                assert_eq!(r.depth as u64, w["depth"].as_u64().unwrap());
+                let name = w["name"].as_str().unwrap();
+                let shown = if name.is_empty() { format!("<{}>", w["type_label"].as_str().unwrap()) } else { name.to_string() };
+                assert_eq!(r.display_name, shown);
+                assert_eq!(r.is_container, w["is_container"].as_bool().unwrap());
+                assert_eq!(r.is_selected, w["element_selected"].as_bool().unwrap(), "{:?}", r.path);
+                compared += 1;
+            }
+        }
+        assert!(compared >= 5, "rows compared: {compared}");
+    }
+
+    // The Layers-row rename commits on EVERY target (it used to exit without
+    // committing on non-wasm builds, which could not read the DOM): the input's
+    // draft, or the initial name when nothing was typed; empty clears the name.
+    #[test]
+    fn a_layer_rename_commits_its_draft_as_one_undo_step() {
+        use crate::workspace::app_state::TabState;
+        let mut st = make_state_with_colors("ffffff", "000000");
+        if st.tabs.is_empty() {
+            st.tabs.push(TabState::new());
+            st.active_tab = 0;
+        }
+        let name = |st: &AppState| st.tab().unwrap().model.document().layers[0].common().name.clone();
+        let before = name(&st);
+        // Not the row being renamed: nothing.
+        st.layers_rename_draft = Some("Other".into());
+        commit_layer_rename(&mut st, &[0], "Initial");
+        assert_eq!(name(&st), before, "no rename in progress: nothing commits");
+        st.layers_renaming = Some(vec![0]);
+        st.layers_rename_draft = Some("Renamed".into());
+        commit_layer_rename(&mut st, &[0], "Initial");
+        assert_eq!(name(&st).as_deref(), Some("Renamed"));
+        assert!(st.layers_renaming.is_none() && st.layers_rename_draft.is_none(), "rename mode ends");
+        st.tab_mut().unwrap().model.undo();
+        assert_eq!(name(&st), before, "one undo step");
+        st.layers_renaming = Some(vec![0]);
+        commit_layer_rename(&mut st, &[0], "Initial");
+        assert_eq!(name(&st).as_deref(), Some("Initial"), "nothing typed: the initial name");
+        st.layers_renaming = Some(vec![0]);
+        st.layers_rename_draft = Some(String::new());
+        commit_layer_rename(&mut st, &[0], "Initial");
+        assert_eq!(name(&st), None, "empty clears the name");
+    }
+
+    // STATUS-jas item 36: Edit > Undo / Redo run their actions' YAML
+    // (`doc.op: {op: undo|redo}`), as the menu, the keyboard and the engine's
+    // key door now do, rather than a native `model.undo()` per route.
+    #[test]
+    fn undo_and_redo_run_their_yaml() {
+        use crate::workspace::app_state::TabState;
+        let mut st = make_state_with_colors("ffffff", "000000");
+        if st.tabs.is_empty() {
+            st.tabs.push(TabState::new());
+            st.active_tab = 0;
+        }
+        let before = st.tab().unwrap().model.document().layers.len();
+        {
+            let m = &mut st.tab_mut().unwrap().model;
+            let mut doc = m.document().clone();
+            doc.layers.push(doc.layers[0].clone());
+            m.edit_document(doc);
+        }
+        assert_eq!(st.tab().unwrap().model.document().layers.len(), before + 1,
+                   "the control: the edit landed");
+        dispatch_action("undo", &serde_json::Map::new(), &mut st);
+        assert_eq!(st.tab().unwrap().model.document().layers.len(), before, "undo ran");
+        dispatch_action("redo", &serde_json::Map::new(), &mut st);
+        assert_eq!(st.tab().unwrap().model.document().layers.len(), before + 1, "redo ran");
+    }
+
     // …and the tier is a seed, not a floor: the YAML None route clears BOTH
     // tiers, so `active_color()` still answers None there and color.yaml's
     // menu keeps Invert / Complement disabled (COLOR.md, None state).
@@ -14833,7 +16782,7 @@ mod tests {
             16, super::swatch_face_color("", true),
             super::swatch_border("", true, false), false, "", "");
         assert!(style.contains("background:#fff;"), "white face, got: {style}");
-        assert!(style.contains("border:1px solid var(--jas-border,#666);"),
+        assert!(style.contains("border-width:1px; border-style:solid; border-top-color:var(--jas-border,#666); border-right-color:var(--jas-border,#666); border-bottom-color:var(--jas-border,#666); border-left-color:var(--jas-border,#666);"),
                 "a real swatch's solid border, got: {style}");
         assert!(style.contains("width:16px;height:16px;"), "got: {style}");
     }
@@ -14844,7 +16793,7 @@ mod tests {
             16, super::swatch_face_color("", false),
             super::swatch_border("", false, false), false, "", "");
         assert!(style.contains("background:transparent;"), "got: {style}");
-        assert!(style.contains("border:1px dashed var(--jas-border,#555);"),
+        assert!(style.contains("border-width:1px; border-style:dashed; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);"),
                 "an empty slot keeps the dashed placeholder border, got: {style}");
     }
 
@@ -14912,6 +16861,51 @@ mod tests {
         let open = deferred.iter().find_map(|e| e.get("open_dialog")).expect("a dialog opens");
         assert_eq!(open["id"], serde_json::json!("save_changes_tab"));
         assert_eq!(open["params"]["index"], serde_json::json!(1), "{open}");
+    }
+
+    /// `remove_tab` (actions.yaml) selects the tab to the LEFT of the one it
+    /// removed, else the new first tab: `active_tab = param.index - 1` when
+    /// the index is above 0, else 0. The tab removed is the active one, since
+    /// `request_close_tab` shows a tab before closing it. Until 2026-10-16
+    /// `close_tab` kept the index, so the tab to the RIGHT was selected.
+    #[test]
+    fn closing_the_active_tab_selects_the_tab_to_its_left() {
+        let names = |st: &AppState| -> Vec<String> { st.tabs.iter().map(|t| t.model.filename.clone()).collect() };
+        let named = || {
+            let mut st = three_tabs();
+            for (i, t) in st.tabs.iter_mut().enumerate() {
+                t.model.filename = format!("t{i}");
+            }
+            st
+        };
+        // The middle tab: its left neighbour, t0, is selected (not t2).
+        let mut st = named();
+        let _ = request_close_tab(&mut st, 1);
+        assert_eq!(names(&st), ["t0", "t2"]);
+        assert_eq!(st.tabs[st.active_tab].model.filename, "t0", "the tab to the left");
+        // The first tab: nothing to its left, so the new first tab, t1.
+        let mut st = named();
+        let _ = request_close_tab(&mut st, 0);
+        assert_eq!(st.tabs[st.active_tab].model.filename, "t1", "no left neighbour: the new first tab");
+        // The last tab: its left neighbour, t1.
+        let mut st = named();
+        let _ = request_close_tab(&mut st, 2);
+        assert_eq!(st.tabs[st.active_tab].model.filename, "t1", "the tab to the left");
+        // The control: `remove_tab` on a tab that is NOT shown keeps the
+        // shown one shown, whether it sits before or after the removed tab.
+        let remove = |st: &mut AppState, i: usize| {
+            let params = serde_json::json!({ "index": i });
+            dispatch_action_in("remove_tab", params.as_object().unwrap(), None, st);
+        };
+        let mut st = named();
+        st.active_tab = 2;
+        remove(&mut st, 0);
+        assert_eq!(names(&st), ["t1", "t2"]);
+        assert_eq!(st.tabs[st.active_tab].model.filename, "t2", "a tab before the shown one");
+        let mut st = named();
+        st.active_tab = 0;
+        remove(&mut st, 2);
+        assert_eq!(st.tabs[st.active_tab].model.filename, "t0", "a tab after the shown one");
     }
 
     #[test]
@@ -15082,5 +17076,553 @@ mod tests {
         crate::interpreter::dialog_view::nest_over(&mut lone, parent, Some("fill"));
         assert!(lone.parent.is_none());
         assert!(crate::interpreter::dialog_view::return_to_parent(lone, None).is_none());
+    }
+}
+
+/// The web Layers tree's keys run the panel's `keyboard:` rows (STATUS-jas
+/// item 8 class L, step 2b): `layers_tree_key` resolves a chord against
+/// layers.yaml's rows and dispatches the result, so the tree's native key arms
+/// are no longer a second copy of the YAML.
+#[cfg(test)]
+mod layers_tree_key_tests {
+    use super::layers_tree_key;
+    use crate::workspace::app_state::{AppState, TabState};
+    use crate::workspace::resolve_key::KeyChord;
+
+    /// multi_layer.svg: rows, top first, [1] [1,0] [0] [0,0].
+    fn two_layers() -> AppState {
+        let mut st = AppState::new();
+        if st.tabs.is_empty() {
+            st.tabs.push(TabState::new());
+            st.active_tab = 0;
+        }
+        let svg = std::fs::read_to_string("../test_fixtures/svg/multi_layer.svg").expect("fixture");
+        let doc = crate::geometry::svg::svg_to_document(&svg);
+        assert_eq!(doc.layers.len(), 2, "positive control: two layers");
+        st.tabs[st.active_tab].model.set_document_for_test(doc);
+        st
+    }
+
+    fn key(name: &str) -> KeyChord { KeyChord::new(name, false, false, false, false) }
+
+    #[test]
+    fn down_moves_the_selection_and_the_target_layer() {
+        let mut st = two_layers();
+        st.layers_panel_selection = vec![vec![1]];
+        assert!(layers_tree_key(&mut st, &key("ArrowDown")).is_some(), "a row resolved");
+        assert_eq!(st.layers_panel_selection, vec![vec![1, 0]]);
+        assert_eq!(st.tab().unwrap().model.document().selected_layer, 1);
+    }
+
+    #[test]
+    fn up_with_nothing_selected_selects_the_last_row() {
+        let mut st = two_layers();
+        st.layers_panel_selection.clear();
+        assert!(layers_tree_key(&mut st, &key("ArrowUp")).is_some());
+        assert_eq!(st.layers_panel_selection, vec![vec![0, 0]]);
+    }
+
+    #[test]
+    fn f2_starts_the_rename_of_the_one_selected_row() {
+        let mut st = two_layers();
+        st.layers_panel_selection = vec![vec![1, 0]];
+        assert!(layers_tree_key(&mut st, &key("F2")).is_some());
+        assert_eq!(st.layers_renaming, Some(vec![1, 0]));
+    }
+
+    #[test]
+    fn escape_pops_one_isolation_level() {
+        let mut st = two_layers();
+        st.layers_panel_selection = vec![vec![1]];
+        st.isolation_stack_mut().expect("a tab").push(vec![1]);
+        assert!(layers_tree_key(&mut st, &key("Escape")).is_some());
+        assert!(st.isolation_stack().is_empty());
+    }
+
+    #[test]
+    fn an_unbound_key_is_left_to_the_host() {
+        let mut st = two_layers();
+        st.layers_panel_selection = vec![vec![1]];
+        assert!(layers_tree_key(&mut st, &key("X")).is_none());
+        assert_eq!(st.layers_panel_selection, vec![vec![1]], "nothing moved");
+    }
+
+    #[test]
+    fn ctrl_a_selects_every_visible_row() {
+        // `layers_select_all` runs its YAML now; the native Ctrl/Command+A arm
+        // that collected every element path is gone.
+        let mut st = two_layers();
+        st.layers_panel_selection = vec![vec![1]];
+        let ctrl_a = KeyChord::new("a", true, false, false, false);
+        assert!(layers_tree_key(&mut st, &ctrl_a).is_some(), "the Ctrl+A row resolved");
+        assert_eq!(st.layers_panel_selection, vec![vec![1], vec![1, 0], vec![0], vec![0, 0]]);
+    }
+
+    #[test]
+    fn ctrl_a_in_isolation_selects_only_the_isolated_subtree() {
+        let mut st = two_layers();
+        st.layers_panel_selection = vec![vec![1]];
+        st.isolation_stack_mut().expect("a tab").push(vec![1]);
+        let ctrl_a = KeyChord::new("a", true, false, false, false);
+        assert!(layers_tree_key(&mut st, &ctrl_a).is_some());
+        assert_eq!(st.layers_panel_selection, vec![vec![1, 0]]);
+    }
+    /// Row 214: every drivable `set_panel_state` writer (its value a `param.`
+    /// or a `not panel.` flip), dispatched on the web, is visible in the panel
+    /// body's render scope, or else in the panel-menu scope with no body reader.
+    /// The case list is CHECKED against actions.yaml: a new drivable writer reds
+    /// this test until it is added (construction, not memory). One writer is
+    /// body-UNCHANGED by design, named with its reason: `set_layers_search`
+    /// (the web draws the search field natively from `AppState`; measured live,
+    /// its text holds). It is asserted visible in the menu scope instead.
+    /// (`toggle_snap_to_glyph_visible` was the second until row 215 gave the
+    /// key a body reader, the Snap to Glyph section's `visible`.)
+    #[test]
+    fn every_drivable_panel_state_writer_is_visible_where_it_is_read() {
+        use serde_json::json;
+        let cases: Vec<(&str, serde_json::Value, &str, &str)> = vec![
+            ("set_color_panel_mode", json!({"mode": "cmyk"}), "color", "mode"),
+            ("set_swatch_thumbnail_size", json!({"size": "large"}), "swatches", "thumbnail_size"),
+            ("set_stroke_cap", json!({"cap": "round"}), "stroke", "cap"),
+            ("set_stroke_join", json!({"join": "bevel"}), "stroke", "join"),
+            ("set_stroke_align", json!({"align": "outside"}), "stroke", "align_stroke"),
+            ("set_arrow_align", json!({"align": "center_at_end"}), "stroke", "arrow_align"),
+            ("set_stroke_profile", json!({"profile": "taper_both"}), "stroke", "profile"),
+            ("set_layers_search", json!({"query": "fore"}), "layers", "search_query"),
+            ("set_align_to", json!({"target": "artboard"}), "align", "align_to"),
+            ("rename_artboard", json!({"artboard_id": "ab_x"}), "artboards", "renaming_artboard"),
+            ("set_artboard_reference_point", json!({"anchor": "top_left"}), "artboards", "reference_point"),
+            ("set_brush_view_mode", json!({"view_mode": "list"}), "brushes", "view_mode"),
+            ("set_brush_thumbnail_size", json!({"size": "large"}), "brushes", "thumbnail_size"),
+            ("symbols_panel_select", json!({"symbol_id": "sym_x"}), "symbols", "selected_symbol"),
+            ("concepts_panel_select", json!({"concept_id": "con_x"}), "concepts", "selected_concept"),
+            ("toggle_opacity_thumbnails", json!({}), "opacity", "thumbnails_hidden"),
+            ("toggle_opacity_slider", json!({}), "opacity", "slider_shown"),
+            ("toggle_opacity_options", json!({}), "opacity", "options_shown"),
+            ("toggle_new_masks_clipping", json!({}), "opacity", "new_masks_clipping"),
+            ("toggle_new_masks_inverted", json!({}), "opacity", "new_masks_inverted"),
+            ("toggle_all_caps", json!({}), "character", "all_caps"),
+            ("toggle_small_caps", json!({}), "character", "small_caps"),
+            ("toggle_superscript", json!({}), "character", "superscript"),
+            ("toggle_subscript", json!({}), "character", "subscript"),
+            ("toggle_snap_to_glyph_visible", json!({}), "character", "snap_to_glyph_visible"),
+            ("toggle_dashed_line", json!({}), "stroke", "dashed"),
+            ("toggle_link_arrowhead_scale", json!({}), "stroke", "link_arrowhead_scale"),
+            ("flip_stroke_profile", json!({}), "stroke", "profile_flipped"),
+            ("toggle_use_preview_bounds", json!({}), "align", "use_preview_bounds"),
+        ];
+        // The population, from the bundle: every action with a set_panel_state
+        // effect whose value is `param.<p>` or `not panel.<k>`.
+        let ws = crate::interpreter::workspace::Workspace::load().expect("the bundle");
+        let mut drivable: Vec<String> = Vec::new();
+        for (name, a) in ws.actions().as_object().expect("actions") {
+            for e in a["effects"].as_array().into_iter().flatten() {
+                let v = e["set_panel_state"]["value"].as_str().unwrap_or("");
+                if v.starts_with("param.") || v.starts_with("not panel.") {
+                    drivable.push(name.clone());
+                }
+            }
+        }
+        drivable.sort();
+        drivable.dedup();
+        let listed: std::collections::BTreeSet<&str> = cases.iter().map(|c| c.0).collect();
+        // Writers whose `param.` value cannot be driven by a literal: the
+        // gradient library id needs a loaded library (read by its own arms).
+        let excused = ["set_gradient_active_library"];
+        let missing: Vec<&String> = drivable.iter()
+            .filter(|n| !listed.contains(n.as_str()) && !excused.contains(&n.as_str())).collect();
+        assert!(missing.is_empty(), "drivable writers not in this census: {missing:?}");
+        assert!(drivable.len() >= cases.len(), "CONTROL: the bundle census found {} writers", drivable.len());
+        let menu_only = ["set_layers_search"];
+        let mut report = Vec::new();
+        let mut bad = Vec::new();
+        for (action, params, panel, key) in cases {
+            let mut st = two_layers();
+            let cid = format!("{panel}_panel_content");
+            let before = crate::workspace::dock_panel::panel_body_eval_ctx_for(&st, &cid).unwrap()["panel"][key].clone();
+            let p = params.as_object().unwrap().clone();
+            let _ = super::dispatch_action(action, &p, &mut st);
+            let after = crate::workspace::dock_panel::panel_body_eval_ctx_for(&st, &cid).unwrap()["panel"][key].clone();
+            let want = params.as_object().unwrap().values().next().cloned()
+                .unwrap_or_else(|| json!(!before.as_bool().unwrap_or(false)));
+            let verdict = if after == want { "CARRIED" } else if after == before { "UNCHANGED" } else { "OTHER" };
+            let menu = crate::panels::panel_menu::panel_menu_ctx(&cid, &st)["panel"][key].clone();
+            report.push(format!("{verdict} {action}: body {before}->{after}, menu {menu}, want {want}"));
+            let ok = if menu_only.contains(&action) { verdict == "UNCHANGED" && menu == want }
+                     else { verdict == "CARRIED" };
+            if !ok { bad.push(action); }
+        }
+        assert!(bad.is_empty(), "not visible where read: {bad:?}\n{}", report.join("\n"));
+    }
+
+    /// Row 212: the Concepts panel body's render scope carries the
+    /// panel-selected concept, which is APP-held (`AppState::concepts_selected`,
+    /// written by the select action), never the panel table. Without it the
+    /// row highlight and the Place Instance button's `disabled` read the
+    /// declared default `null` on the web. The census that found it
+    /// (11-22) drove each app-held key a panel YAML reads, at a non-default
+    /// value: Symbols, Artboards and Swatches already carried theirs; Layers'
+    /// keys read defaults but the web draws those widgets natively from
+    /// `AppState` (measured live: the filter's checks and the search text hold).
+    #[test]
+    fn the_concepts_render_scope_carries_the_panel_selected_concept() {
+        let mut st = two_layers();
+        let ctl = crate::workspace::dock_panel::panel_body_eval_ctx_for(&st, "concepts_panel_content").unwrap();
+        assert_eq!(ctl["panel"]["selected_concept"], serde_json::Value::Null, "CONTROL: nothing selected");
+        st.concepts_selected = Some("con_x".into());
+        let ctx = crate::workspace::dock_panel::panel_body_eval_ctx_for(&st, "concepts_panel_content").unwrap();
+        assert_eq!(ctx["panel"]["selected_concept"], serde_json::json!("con_x"),
+                   "the render scope does not see the app-held selection");
+        assert!(crate::interpreter::menu_state::eval_bool("panel.selected_concept != null", &ctx),
+                "Place Instance's enabled_when reads false with a concept selected");
+    }
+
+    /// Row 210, the web twin: the Layers panel BODY's render scope (the one
+    /// the dock evaluates `lp_breadcrumb`'s `visible` in) must carry the
+    /// model-held isolation stack, or the declared breadcrumb never shows.
+    #[test]
+    fn the_layers_render_scope_carries_the_model_held_isolation_stack() {
+        let mut st = two_layers();
+        let ctl = crate::workspace::dock_panel::panel_body_eval_ctx_for(&st, "layers_panel_content")
+            .expect("the workspace loads");
+        assert_eq!(ctl["panel"]["isolation_stack"], serde_json::json!([]), "CONTROL: not isolated");
+        assert!(!crate::interpreter::menu_state::eval_bool("panel.isolation_stack.length > 0", &ctl));
+        st.isolation_stack_mut().expect("a tab").push(vec![1]);
+        let ctx = crate::workspace::dock_panel::panel_body_eval_ctx_for(&st, "layers_panel_content")
+            .expect("the workspace loads");
+        eprintln!("row210 web render scope: panel.isolation_stack = {}", ctx["panel"]["isolation_stack"]);
+        assert_eq!(ctx["panel"]["isolation_stack"], serde_json::json!([{"__path__": [1]}]),
+                   "the render scope does not see the model's stack");
+        assert!(crate::interpreter::menu_state::eval_bool("panel.isolation_stack.length > 0", &ctx),
+                "lp_breadcrumb's visible reads false in isolation");
+        // Its segments: one row per level, resolved in the same scope.
+        let seg = "tree_rows_at(active_document.element_tree, panel.isolation_stack).length";
+        assert!(crate::interpreter::menu_state::eval_bool(&format!("{seg} == 1"), &ctx),
+                "the breadcrumb's segment source does not resolve one row for one level");
+        assert!(crate::interpreter::menu_state::eval_bool(&format!("{seg} == 0"), &ctl), "CONTROL");
+    }
+}
+
+
+#[cfg(test)]
+mod layers_row_menu_tests {
+    use super::{layers_row_menu, layers_row_secondary_press, RowMenuEntry};
+
+    /// `lp_tree` as the workspace declares it, and a scope with the shared
+    /// element_tree fixture's first case as `active_document.element_tree`
+    /// (rows [1] Front, [0] Back, [0,1] G, [0,1,0] a leaf) and the panel's
+    /// declared defaults.
+    fn holder_and_ctx(isolated: bool) -> (serde_json::Value, serde_json::Value) {
+        let ws = crate::interpreter::workspace::Workspace::load().expect("workspace loads");
+        fn find(n: &serde_json::Value) -> Option<serde_json::Value> {
+            if n.get("id").and_then(|v| v.as_str()) == Some("lp_tree") {
+                return Some(n.clone());
+            }
+            match n {
+                serde_json::Value::Object(m) => m.values().find_map(find),
+                serde_json::Value::Array(a) => a.iter().find_map(find),
+                _ => None,
+            }
+        }
+        let holder = find(&ws.panel("layers_panel_content").expect("layers panel")["content"]).expect("lp_tree");
+        let raw = include_str!(concat!("../../../test_fixtures/", "layers/element_tree.json"));
+        let fixture: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let rows = fixture["cases"][0]["expected"].clone();
+        let mut panel: serde_json::Map<String, serde_json::Value> =
+            ws.panel_state_defaults("layers_panel_content").into_iter().collect();
+        if isolated {
+            panel.insert("isolation_stack".into(), serde_json::json!([[0]]));
+        }
+        let ctx = serde_json::json!({"panel": panel, "active_document": {"element_tree": rows}});
+        (holder, ctx)
+    }
+
+    fn item<'a>(es: &'a [RowMenuEntry], label: &str) -> Option<&'a RowMenuEntry> {
+        es.iter().find(|e| matches!(e, RowMenuEntry::Item { label: l, .. } if l == label))
+    }
+
+    fn labels(es: &[RowMenuEntry]) -> Vec<String> {
+        es.iter().map(|e| match e {
+            RowMenuEntry::Separator => "-".to_string(),
+            RowMenuEntry::Item { label, .. } => label.clone(),
+        }).collect()
+    }
+
+    /// Row 261 (row 257's web half): the web's right-click runs the row's
+    /// `secondary_press` from layers.yaml on its own AppState, as every other
+    /// shell sends it; the shell no longer decides. An unselected row becomes
+    /// the sole selection; a press inside a selection keeps it whole.
+    #[test]
+    fn a_secondary_press_runs_the_rows_yaml_rule_on_app_state() {
+        let (holder, mut ctx) = holder_and_ctx(false);
+        let mut st = crate::workspace::app_state::AppState::new();
+        let set = |ctx: &mut serde_json::Value, st: &mut crate::workspace::app_state::AppState, sel: &[Vec<usize>]| {
+            st.layers_panel_selection = sel.to_vec();
+            ctx["panel"]["layers_panel_selection"] = serde_json::Value::Array(
+                sel.iter().map(|p| serde_json::json!({"__path__": p})).collect());
+        };
+        set(&mut ctx, &mut st, &[vec![1]]);
+        assert!(layers_row_secondary_press(&holder, &ctx, &[0], &mut st).is_some(), "row [0] is a row");
+        assert_eq!(st.layers_panel_selection, vec![vec![0]], "an unselected row becomes the sole selection");
+        set(&mut ctx, &mut st, &[vec![1], vec![0]]);
+        layers_row_secondary_press(&holder, &ctx, &[0], &mut st);
+        assert_eq!(st.layers_panel_selection, vec![vec![1], vec![0]], "a press inside the selection keeps it whole");
+        assert!(layers_row_secondary_press(&holder, &ctx, &[7], &mut st).is_none(), "a path that is no row sends nothing");
+    }
+
+    #[test]
+    fn the_row_menu_is_the_yamls_menu_in_the_rows_scope() {
+        let (holder, ctx) = holder_and_ctx(false);
+        let (es, _) = layers_row_menu(&holder, &ctx, &[0]).expect("row [0] has a menu");
+        assert_eq!(labels(&es), ["Options for Layer...", "Duplicate", "Delete Selection", "-",
+                                 "Enter Isolation Mode", "-", "Flatten Artwork", "Collect in New Layer"]);
+        // The row is bound as `node`: a layer row enables the layer-only item
+        // (an unbound node disables it everywhere), a group row does not.
+        assert!(matches!(item(&es, "Options for Layer..."), Some(RowMenuEntry::Item { enabled: true, .. })), "{es:?}");
+        let (group, _) = layers_row_menu(&holder, &ctx, &[0, 1]).expect("row [0,1] has a menu");
+        assert!(matches!(item(&group, "Options for Layer..."), Some(RowMenuEntry::Item { enabled: false, .. })), "{group:?}");
+        // The params are resolved in the row's scope: the isolation item names THIS row.
+        match item(&group, "Enter Isolation Mode") {
+            Some(RowMenuEntry::Item { action, params, .. }) => {
+                assert_eq!(action, "enter_isolation_mode");
+                assert!(params.get("container_id").and_then(|v| v.as_str()).is_some_and(|c| c.contains('0') && c.contains('1')),
+                        "the row's own path: {params:?}");
+            }
+            other => panic!("no isolation item: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_isolation_item_follows_the_isolation_stack() {
+        let (holder, ctx) = holder_and_ctx(true);
+        let (es, _) = layers_row_menu(&holder, &ctx, &[0, 1]).expect("row [0,1] has a menu");
+        match item(&es, "Exit Isolation Mode") {
+            Some(RowMenuEntry::Item { action, enabled, .. }) => {
+                assert_eq!(action, "exit_isolation_mode");
+                assert!(*enabled);
+            }
+            other => panic!("no Exit item while isolated: {other:?} in {es:?}"),
+        }
+    }
+
+    #[test]
+    fn a_row_that_is_not_in_the_tree_has_no_menu() {
+        let (holder, ctx) = holder_and_ctx(false);
+        assert!(layers_row_menu(&holder, &ctx, &[7]).is_none());
+    }
+}
+
+#[cfg(test)]
+mod number_display_tests {
+    use super::*;
+
+    /// Row 183: the number text, and the render showing it rather than the raw
+    /// float (the render itself is a wasm DOM node; its body is read instead).
+    #[test]
+    fn a_number_input_shows_its_number_without_float_noise() {
+        assert_eq!(number_input_text(15.999975000000001), "16");
+        assert_eq!(number_input_text(14.399999999999999), "14.4");
+        assert_eq!(number_input_text(100.0), "100");
+        assert_eq!(number_input_text(0.125), "0.125");
+        let src = include_str!("renderer.rs");
+        let at = src.find("fn render_number_input").expect("the render");
+        let end = at + 3 + src[at + 3..].find("\nfn ").expect("its end");
+        let body = &src[at..end];
+        assert_eq!(body.matches(r#"value: "{shown}""#).count(), 2,
+                   "both branches show the formatted text");
+        assert!(!body.contains(r#"value: "{value}""#), "a branch shows the raw float");
+    }
+}
+
+#[cfg(test)]
+mod text_entry_tests {
+    //! Row 179: a `text_input`'s declared `keydown` and `blur` behaviors run on
+    //! the generic route (WIDGET_EVENTS.md, "Typing in a text field": the
+    //! field's text is `event.value`, and `event.key` names the key on
+    //! `keydown`; no bind is written). The Artboards rename field reached them
+    //! only through an id check that filled the params by hand. These arms
+    //! drive the YAML's own node through [`run_text_entry_behavior`].
+    use super::*;
+
+    fn find<'a>(v: &'a serde_json::Value, id: &str) -> Option<&'a serde_json::Value> {
+        if v.get("id").and_then(|x| x.as_str()) == Some(id) {
+            return Some(v);
+        }
+        match v {
+            serde_json::Value::Object(o) => o.values().find_map(|c| find(c, id)),
+            serde_json::Value::Array(a) => a.iter().find_map(|c| find(c, id)),
+            _ => None,
+        }
+    }
+
+    fn rename_field() -> serde_json::Value {
+        let ws = crate::interpreter::workspace::Workspace::load().expect("the workspace loads");
+        find(ws.panel("artboards_panel_content").expect("the Artboards panel"), "ap_name_edit")
+            .expect("artboards.yaml declares ap_name_edit").clone()
+    }
+
+    /// An app with one document, the row's artboard being renamed.
+    fn renaming() -> (crate::workspace::app_state::AppState, String, serde_json::Value) {
+        let mut st = crate::workspace::app_state::AppState::new();
+        st.add_tab(crate::workspace::app_state::TabState::new());
+        let ab = st.tabs[st.active_tab].model.document().artboards.first()
+            .expect("a new document has an artboard").clone();
+        st.artboards_renaming = Some(ab.id.clone());
+        let ctx = serde_json::json!({
+            "ab": {"id": ab.id, "name": ab.name},
+            "panel": {"renaming_artboard": ab.id},
+        });
+        (st, ab.id, ctx)
+    }
+
+    fn name_of(st: &crate::workspace::app_state::AppState, id: &str) -> String {
+        st.tabs[st.active_tab].model.document().artboards.iter()
+            .find(|a| a.id == id).map(|a| a.name.clone()).expect("the artboard")
+    }
+
+    #[test]
+    fn enter_confirms_the_rename_with_the_fields_text() {
+        let (mut st, id, ctx) = renaming();
+        let before = name_of(&st, &id);
+        assert_ne!(before, "Cover", "the control: the name is not already the new one");
+        run_text_entry_behavior(&rename_field(), "Cover", Some("Enter"), &ctx, &mut st, "keydown");
+        assert_eq!(name_of(&st, &id), "Cover");
+    }
+
+    #[test]
+    fn escape_cancels_and_another_key_does_nothing() {
+        let (mut st, id, ctx) = renaming();
+        let before = name_of(&st, &id);
+        run_text_entry_behavior(&rename_field(), "Cov", Some("v"), &ctx, &mut st, "keydown");
+        assert_eq!(name_of(&st, &id), before, "a letter is not Enter");
+        assert_eq!(st.artboards_renaming.as_deref(), Some(id.as_str()), "and the field stays open");
+        run_text_entry_behavior(&rename_field(), "Cov", Some("Escape"), &ctx, &mut st, "keydown");
+        assert_eq!(name_of(&st, &id), before, "Escape writes no name");
+        assert_eq!(st.artboards_renaming, None, "and closes the field");
+    }
+
+    #[test]
+    fn blur_confirms_only_while_the_row_is_renaming() {
+        let (mut st, id, ctx) = renaming();
+        run_text_entry_behavior(&rename_field(), "Back", None, &ctx, &mut st, "blur");
+        assert_eq!(name_of(&st, &id), "Back", "a blur while renaming confirms");
+        // A blur after Enter finds the row no longer renaming (artboards.yaml).
+        let mut closed = ctx.clone();
+        closed["panel"]["renaming_artboard"] = serde_json::Value::Null;
+        run_text_entry_behavior(&rename_field(), "Late", None, &closed, &mut st, "blur");
+        assert_eq!(name_of(&st, &id), "Back", "a blur on a closed field does nothing");
+    }
+
+    /// A BARE `id == "<literal>"`: the widget-id shape, not a field compare
+    /// like `a.id == "ab2"` (a `.` or an identifier character before `id`).
+    fn keys_on_a_widget_id(line: &str) -> bool {
+        let needle = "id == \"";
+        line.match_indices(needle).any(|(at, _)| {
+            line[..at].chars().next_back()
+                .map_or(true, |c| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'))
+        })
+    }
+
+    /// The renderer keys no behavior on a widget's id: the rule is what the
+    /// widget DECLARES. Read from the source, so an id check added later reds.
+    #[test]
+    fn the_renderer_keys_no_behavior_on_a_widget_id() {
+        // The instrument first: the removed intercept's own line is caught,
+        // and a field compare is not.
+        assert!(keys_on_a_widget_id(
+            r#"    let is_artboard_rename = panel_kind == Some(PanelKind::Artboards) && id == "ap_name_edit";"#));
+        assert!(!keys_on_a_widget_id(r#"find(|a| a.id == "ab2")"#));
+        assert!(!keys_on_a_widget_id(r#"if layer_id == "x""#));
+        let src = include_str!("renderer.rs");
+        let body = &src[..src.find("mod text_entry_tests").expect("this module")];
+        assert!(body.lines().count() > 10_000, "read only part of renderer.rs");
+        let hits: Vec<&str> = body.lines().filter(|l| keys_on_a_widget_id(l)).collect();
+        assert!(hits.is_empty(), "id-keyed checks in renderer.rs: {hits:#?}");
+    }
+}
+
+/// Row 66 (2): a slider in a row must be able to shrink below the browser's
+/// intrinsic range width (129 px in Chrome). With CSS's default `min-width:auto`
+/// it could not, so the Color panel's H/S/B row (172.5 px wide) laid out about
+/// 216 px of children and pushed its 64-px number inputs 22 px past the dock.
+#[cfg(test)]
+mod slider_shrink_tests {
+    use super::slider_style;
+
+    #[test]
+    fn a_slider_can_shrink_below_its_intrinsic_width() {
+        let s = slider_style("");
+        let decls: Vec<(&str, &str)> = s.split(';').filter_map(|d| d.split_once(':')).map(|(k, v)| (k.trim(), v.trim())).collect();
+        assert!(decls.contains(&("min-width", "0")), "{s}");
+        assert!(decls.contains(&("flex", "1")), "{s}");
+    }
+
+    #[test]
+    fn a_declared_style_still_comes_last() {
+        assert!(slider_style("opacity:0.5;").ends_with("opacity:0.5;"));
+    }
+}
+
+/// Row 66 (3): a dropdown or a number input never draws wider than the box
+/// that holds it. On main the Stroke panel's arrowhead dropdowns drew 111 px
+/// in 70-px Path B cells and `distribute_spacing_value` 135 px in a 103-px
+/// cell; each cell's `overflow:hidden` cut off the control's right edge.
+#[cfg(test)]
+mod control_fits_cell_tests {
+    use super::{number_input_style, select_style};
+
+    fn has(s: &str, k: &str, v: &str) -> bool {
+        s.split(';').filter_map(|d| d.split_once(':')).any(|(a, b)| a.trim() == k && b.trim() == v)
+    }
+
+    #[test]
+    fn a_dropdown_never_draws_wider_than_its_box() {
+        let s = select_style("");
+        assert!(has(&s, "max-width", "100%") && has(&s, "box-sizing", "border-box"), "{s}");
+    }
+
+    #[test]
+    fn a_number_input_never_draws_wider_than_its_box() {
+        let s = number_input_style("width:135px;");
+        assert!(has(&s, "max-width", "100%") && has(&s, "box-sizing", "border-box"), "{s}");
+        assert!(s.ends_with("width:135px;"), "the declared width still comes last: {s}");
+    }
+}
+
+/// Row 66 (b): a Path B body beside a classic dock scrollbar. Measured on main
+/// a0f939ea with 16-px bars: the dock's client box is 222 and the body 228, so
+/// the dock scrolled sideways by 6 px on any classic-scrollbar platform.
+#[cfg(test)]
+mod path_b_scrollbar_tests {
+    use super::{path_b_avail_w, PATH_B_DOCK_W};
+
+    #[test]
+    fn with_no_scrollbar_the_width_is_the_canonical_228() {
+        assert_eq!(path_b_avail_w(0), PATH_B_DOCK_W);
+        assert_eq!(PATH_B_DOCK_W, 228);
+    }
+
+    #[test]
+    fn a_classic_scrollbar_takes_its_width_from_the_body() {
+        assert_eq!(path_b_avail_w(16), 212);
+        assert_eq!(path_b_avail_w(11), 217);
+    }
+}
+
+/// Row 193: a length input never draws wider than its box. Measured on the PR
+/// bundle of #1023 with every dock tab shown: the Properties panel's X, Y, W
+/// and H inputs drew 131 px in 79-90-px Path B cells, each cell's
+/// `overflow:hidden` cutting the right edge. Their `flex:1` cannot apply in a
+/// block-level cell, so the input kept its intrinsic width.
+#[cfg(test)]
+mod length_input_fits_tests {
+    use super::length_input_style;
+
+    #[test]
+    fn a_length_input_never_draws_wider_than_its_box() {
+        let s = length_input_style("flex:1;");
+        let has = |k: &str, v: &str| s.split(';').filter_map(|d| d.split_once(':')).any(|(a, b)| a.trim() == k && b.trim() == v);
+        assert!(has("max-width", "100%") && has("box-sizing", "border-box"), "{s}");
+        assert!(s.ends_with("flex:1;"), "the declared style still comes last: {s}");
     }
 }

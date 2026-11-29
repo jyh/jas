@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import JasLib
 
@@ -463,4 +464,48 @@ private func appendToLayer0(_ doc: Document, _ elem: Element) -> Document {
     model.redo()
     #expect(model.idIndex["r2"] != nil, "redo restores r2")
     #expect(model.idIndex == rebuildIdIndex(model.document))
+}
+
+// MARK: - The store starts from the bundle's state defaults
+
+@Test func aFreshModelsStoreCarriesTheBundlesStateDefaults() throws {
+    // The reference's and the engine's stores start from the bundle's `state`
+    // defaults, so an `init:` reading `state.scale_uniform` sees true, not null.
+    let defaults = try #require(WorkspaceData.load()?.stateDefaults())
+    #expect(defaults.count > 50, "the bundle declares \(defaults.count) state key(s)")
+    let store = Model().stateStore
+    var missing: [String] = []
+    for (key, value) in defaults where !(value is NSNull) {
+        if store.get(key) == nil { missing.append(key) }
+    }
+    #expect(missing.isEmpty, "\(missing.count) of \(defaults.count) default(s) absent: \(missing.sorted().prefix(8))")
+    #expect(store.get("scale_uniform") as? Bool == true)
+    #expect(store.get("eyedropper_fill") as? Bool == true)
+}
+
+@Test func aFreshModelsStoreIsItsOwn() {
+    // Seeding copies the defaults; one document's write never reaches another's.
+    let a = Model(), b = Model()
+    a.stateStore.set("scale_uniform", false)
+    #expect(b.stateStore.get("scale_uniform") as? Bool == true)
+}
+
+@Test func aFreshModelsStoreCarriesTheBundlesLibraries() throws {
+    // The engine seeds `data` with the bundle's brush libraries
+    // (`panel_scope::seed_library_data`), because the library effects write
+    // there: Brush Options' create appends to `data.brush_libraries`, and the
+    // canvas brush registry reads it. A store that starts empty appends to a
+    // library holding only the new brush, and the canvas has no brushes.
+    let ws = try #require(WorkspaceData.load())
+    let store = Model().stateStore
+    // Swatches are not seeded here: the Mac keeps them in `Model.swatchLibraries`,
+    // and a second copy in the store would be two truths.
+    for key in ["brush_libraries"] {
+        let want = try #require(ws.data[key] as? [String: Any])
+        #expect(!want.isEmpty, "the bundle has \(key)")
+        let have = store.getDataPath(key) as? [String: Any]
+        #expect(have?.keys.sorted() == want.keys.sorted(), "\(key): \(String(describing: have?.keys.sorted()))")
+    }
+    let brushes = (store.getDataPath("brush_libraries.default_brushes.brushes") as? [Any])?.count
+    #expect(brushes == 9, "default_brushes holds \(String(describing: brushes))")
 }

@@ -201,18 +201,6 @@
       {
         "path": [
           1,
-          0,
-          4,
-          1
-        ],
-        "id": "cp_gradient_btn",
-        "key": "bind.disabled",
-        "type": "bool",
-        "value": "true"
-      },
-      {
-        "path": [
-          1,
           1,
           0
         ],
@@ -1231,18 +1219,6 @@
       {
         "path": [
           1,
-          0,
-          4,
-          1
-        ],
-        "id": "cp_gradient_btn",
-        "key": "bind.disabled",
-        "type": "bool",
-        "value": "true"
-      },
-      {
-        "path": [
-          1,
           1,
           0
         ],
@@ -2167,18 +2143,6 @@
       },
       {
         "path": [
-          0,
-          0,
-          4,
-          1
-        ],
-        "id": "sp_gradient_btn",
-        "key": "bind.disabled",
-        "type": "bool",
-        "value": "true"
-      },
-      {
-        "path": [
           2,
           0
         ],
@@ -2304,7 +2268,7 @@
           0,
           0
         ],
-        "id": "",
+        "id": "sp_swatch_tile",
         "key": "bind.color",
         "type": "color",
         "value": "#ff0000"
@@ -2316,7 +2280,7 @@
           0,
           0
         ],
-        "id": "",
+        "id": "sp_swatch_tile",
         "key": "bind.selected_in",
         "type": "list",
         "value": "[lib1:0]"
@@ -2328,7 +2292,7 @@
           0,
           1
         ],
-        "id": "",
+        "id": "sp_swatch_tile",
         "key": "bind.color",
         "type": "color",
         "value": "#00ff00"
@@ -2340,7 +2304,7 @@
           0,
           1
         ],
-        "id": "",
+        "id": "sp_swatch_tile",
         "key": "bind.selected_in",
         "type": "list",
         "value": "[lib1:0]"
@@ -2372,7 +2336,7 @@
           0,
           0
         ],
-        "id": "",
+        "id": "sp_swatch_tile",
         "key": "bind.color",
         "type": "color",
         "value": "#808080"
@@ -2384,7 +2348,7 @@
           0,
           0
         ],
-        "id": "",
+        "id": "sp_swatch_tile",
         "key": "bind.selected_in",
         "type": "list",
         "value": "[lib1:0]"
@@ -2904,18 +2868,6 @@
       },
       {
         "path": [
-          0,
-          0,
-          4,
-          1
-        ],
-        "id": "sp_gradient_btn",
-        "key": "bind.disabled",
-        "type": "bool",
-        "value": "true"
-      },
-      {
-        "path": [
           2,
           0
         ],
@@ -3041,7 +2993,7 @@
           0,
           0
         ],
-        "id": "",
+        "id": "sp_swatch_tile",
         "key": "bind.color",
         "type": "color",
         "value": "#ff0000"
@@ -3053,7 +3005,7 @@
           0,
           0
         ],
-        "id": "",
+        "id": "sp_swatch_tile",
         "key": "bind.selected_in",
         "type": "list",
         "value": "[lib1:0,lib1:1,lib2:0]"
@@ -3065,7 +3017,7 @@
           0,
           1
         ],
-        "id": "",
+        "id": "sp_swatch_tile",
         "key": "bind.color",
         "type": "color",
         "value": "#00ff00"
@@ -3077,7 +3029,7 @@
           0,
           1
         ],
-        "id": "",
+        "id": "sp_swatch_tile",
         "key": "bind.selected_in",
         "type": "list",
         "value": "[lib1:0,lib1:1,lib2:0]"
@@ -3109,7 +3061,7 @@
           0,
           0
         ],
-        "id": "",
+        "id": "sp_swatch_tile",
         "key": "bind.color",
         "type": "color",
         "value": "#808080"
@@ -3121,7 +3073,7 @@
           0,
           0
         ],
-        "id": "",
+        "id": "sp_swatch_tile",
         "key": "bind.selected_in",
         "type": "list",
         "value": "[lib1:0,lib1:1,lib2:0]"
@@ -3225,18 +3177,6 @@
       },
       {
         "path": [
-          0,
-          0,
-          4,
-          1
-        ],
-        "id": "sp_gradient_btn",
-        "key": "bind.disabled",
-        "type": "bool",
-        "value": "true"
-      },
-      {
-        "path": [
           2,
           0
         ],
@@ -3362,7 +3302,7 @@
           0,
           0
         ],
-        "id": "",
+        "id": "sp_swatch_tile",
         "key": "bind.color",
         "type": "color",
         "value": "#ff0000"
@@ -3374,7 +3314,7 @@
           0,
           0
         ],
-        "id": "",
+        "id": "sp_swatch_tile",
         "key": "bind.selected_in",
         "type": "list",
         "value": "[[lib1:0,lib1:1],[],[lib2:0,[deep]]]"
@@ -3399,7 +3339,7 @@
             "text"
           ],
           "isolation_stack": [],
-          "twirl_states": null,
+          "collapsed_paths": [],
           "renaming_element": null,
           "drag_active": false,
           "search_query": ""
@@ -3475,6 +3415,15 @@
           3
         ],
         "id": "lp_tree",
+        "key": "bind.collapsed_paths",
+        "type": "list",
+        "value": "[]"
+      },
+      {
+        "path": [
+          3
+        ],
+        "id": "lp_tree",
         "key": "bind.drag_active",
         "type": "bool",
         "value": "false"
@@ -3538,7 +3487,212 @@
           3
         ],
         "id": "lp_tree",
-        "key": "bind.twirl_states",
+        "key": "bind.type_filter",
+        "type": "list",
+        "value": "[path,text]"
+      }
+    ]
+  },
+  {
+    "name": "layers@element_tree_rows",
+    "function": "bind_values",
+    "args": {
+      "panel": "layers_panel_content",
+      "ctx": {
+        "state": {},
+        "panel": {
+          "layers_panel_selection": [],
+          "type_filter": [],
+          "isolation_stack": [],
+          "collapsed_paths": [],
+          "renaming_element": null,
+          "drag_active": false,
+          "search_query": ""
+        },
+        "active_document": {
+          "element_tree": [
+            {
+              "path": [
+                1
+              ],
+              "depth": 0,
+              "id": null,
+              "name": "Front",
+              "type": "layer",
+              "type_label": "Layer",
+              "name_or_type": "Front",
+              "visibility": "invisible",
+              "locked": true,
+              "is_container": true,
+              "element_selected": false,
+              "ancestor_layer_color": ""
+            },
+            {
+              "path": [
+                0
+              ],
+              "depth": 0,
+              "id": null,
+              "name": "Back",
+              "type": "layer",
+              "type_label": "Layer",
+              "name_or_type": "Back",
+              "visibility": "preview",
+              "locked": false,
+              "is_container": true,
+              "element_selected": false,
+              "ancestor_layer_color": ""
+            },
+            {
+              "path": [
+                0,
+                1
+              ],
+              "depth": 1,
+              "id": null,
+              "name": "G",
+              "type": "group",
+              "type_label": "Group",
+              "name_or_type": "G",
+              "visibility": "preview",
+              "locked": false,
+              "is_container": true,
+              "element_selected": true,
+              "ancestor_layer_color": ""
+            },
+            {
+              "path": [
+                0,
+                1,
+                0
+              ],
+              "depth": 2,
+              "id": null,
+              "name": "",
+              "type": "ellipse",
+              "type_label": "Circle",
+              "name_or_type": "Circle",
+              "visibility": "preview",
+              "locked": false,
+              "is_container": false,
+              "element_selected": true,
+              "ancestor_layer_color": ""
+            },
+            {
+              "path": [
+                0,
+                0
+              ],
+              "depth": 1,
+              "id": null,
+              "name": "",
+              "type": "rect",
+              "type_label": "Rectangle",
+              "name_or_type": "Rectangle",
+              "visibility": "preview",
+              "locked": false,
+              "is_container": false,
+              "element_selected": false,
+              "ancestor_layer_color": ""
+            }
+          ],
+          "element_selection": [
+            {
+              "__path__": [
+                0,
+                1
+              ]
+            },
+            {
+              "__path__": [
+                0,
+                2,
+                3
+              ]
+            },
+            {
+              "__path__": [
+                1
+              ]
+            }
+          ],
+          "artboards_panel_selection_ids": []
+        }
+      }
+    },
+    "expected": [
+      {
+        "path": [
+          0
+        ],
+        "id": "lp_breadcrumb",
+        "key": "bind.visible",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          1,
+          0
+        ],
+        "id": "",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          1,
+          1
+        ],
+        "id": "lp_search_input",
+        "key": "bind.value",
+        "type": "string",
+        "value": ""
+      },
+      {
+        "path": [
+          1,
+          2
+        ],
+        "id": "lp_filter_button",
+        "key": "bind.checked_in",
+        "type": "list",
+        "value": "[]"
+      },
+      {
+        "path": [
+          3
+        ],
+        "id": "lp_tree",
+        "key": "bind.collapsed_paths",
+        "type": "list",
+        "value": "[]"
+      },
+      {
+        "path": [
+          3
+        ],
+        "id": "lp_tree",
+        "key": "bind.drag_active",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          3
+        ],
+        "id": "lp_tree",
+        "key": "bind.element_selection",
+        "type": "list",
+        "value": "[0.1,0.2.3,1]"
+      },
+      {
+        "path": [
+          3
+        ],
+        "id": "lp_tree",
+        "key": "bind.isolation_root",
         "type": "null",
         "value": ""
       },
@@ -3547,9 +3701,2566 @@
           3
         ],
         "id": "lp_tree",
+        "key": "bind.panel_selection",
+        "type": "list",
+        "value": "[]"
+      },
+      {
+        "path": [
+          3
+        ],
+        "id": "lp_tree",
+        "key": "bind.renaming_element",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          3
+        ],
+        "id": "lp_tree",
+        "key": "bind.search_query",
+        "type": "string",
+        "value": ""
+      },
+      {
+        "path": [
+          3
+        ],
+        "id": "lp_tree",
+        "key": "bind.source",
+        "type": "list",
+        "value": "[{\"ancestor_layer_color\":\"\",\"depth\":0,\"element_selected\":false,\"id\":null,\"is_container\":true,\"locked\":true,\"name\":\"Front\",\"name_or_type\":\"Front\",\"path\":[1],\"type\":\"layer\",\"type_label\":\"Layer\",\"visibility\":\"invisible\"},{\"ancestor_layer_color\":\"\",\"depth\":0,\"element_selected\":false,\"id\":null,\"is_container\":true,\"locked\":false,\"name\":\"Back\",\"name_or_type\":\"Back\",\"path\":[0],\"type\":\"layer\",\"type_label\":\"Layer\",\"visibility\":\"preview\"},{\"ancestor_layer_color\":\"\",\"depth\":1,\"element_selected\":true,\"id\":null,\"is_container\":true,\"locked\":false,\"name\":\"G\",\"name_or_type\":\"G\",\"path\":[0,1],\"type\":\"group\",\"type_label\":\"Group\",\"visibility\":\"preview\"},{\"ancestor_layer_color\":\"\",\"depth\":2,\"element_selected\":true,\"id\":null,\"is_container\":false,\"locked\":false,\"name\":\"\",\"name_or_type\":\"Circle\",\"path\":[0,1,0],\"type\":\"ellipse\",\"type_label\":\"Circle\",\"visibility\":\"preview\"},{\"ancestor_layer_color\":\"\",\"depth\":1,\"element_selected\":false,\"id\":null,\"is_container\":false,\"locked\":false,\"name\":\"\",\"name_or_type\":\"Rectangle\",\"path\":[0,0],\"type\":\"rect\",\"type_label\":\"Rectangle\",\"visibility\":\"preview\"}]"
+      },
+      {
+        "path": [
+          3
+        ],
+        "id": "lp_tree",
         "key": "bind.type_filter",
         "type": "list",
-        "value": "[path,text]"
+        "value": "[]"
+      },
+      {
+        "path": [
+          3,
+          0
+        ],
+        "id": "",
+        "key": "bind.background",
+        "type": "string",
+        "value": "transparent"
+      },
+      {
+        "path": [
+          3,
+          0
+        ],
+        "id": "",
+        "key": "bind.opacity",
+        "type": "number",
+        "value": "1"
+      },
+      {
+        "path": [
+          3,
+          0,
+          1
+        ],
+        "id": "lp_eye",
+        "key": "bind.icon",
+        "type": "string",
+        "value": "eye_invisible"
+      },
+      {
+        "path": [
+          3,
+          0,
+          2
+        ],
+        "id": "lp_lock",
+        "key": "bind.icon",
+        "type": "string",
+        "value": "lock_locked"
+      },
+      {
+        "path": [
+          3,
+          0,
+          3
+        ],
+        "id": "lp_twirl",
+        "key": "bind.icon",
+        "type": "string",
+        "value": "twirl_open"
+      },
+      {
+        "path": [
+          3,
+          0,
+          3
+        ],
+        "id": "lp_twirl",
+        "key": "bind.visible",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          3,
+          0,
+          4
+        ],
+        "id": "",
+        "key": "bind.visible",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          3,
+          0,
+          5
+        ],
+        "id": "lp_preview",
+        "key": "bind.element_path",
+        "type": "list",
+        "value": "[1]"
+      },
+      {
+        "path": [
+          3,
+          0,
+          6
+        ],
+        "id": "lp_name",
+        "key": "bind.visible",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          3,
+          0,
+          6
+        ],
+        "id": "lp_name",
+        "key": "content",
+        "type": "string",
+        "value": "Front"
+      },
+      {
+        "path": [
+          3,
+          0,
+          7
+        ],
+        "id": "lp_name_edit",
+        "key": "bind.value",
+        "type": "string",
+        "value": "Front"
+      },
+      {
+        "path": [
+          3,
+          0,
+          7
+        ],
+        "id": "lp_name_edit",
+        "key": "bind.visible",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          3,
+          0,
+          8
+        ],
+        "id": "lp_select",
+        "key": "bind.background",
+        "type": "string",
+        "value": "transparent"
+      },
+      {
+        "path": [
+          3,
+          0,
+          8
+        ],
+        "id": "lp_select",
+        "key": "bind.border",
+        "type": "string",
+        "value": "1px solid "
+      },
+      {
+        "path": [
+          3,
+          1
+        ],
+        "id": "",
+        "key": "bind.background",
+        "type": "string",
+        "value": "transparent"
+      },
+      {
+        "path": [
+          3,
+          1
+        ],
+        "id": "",
+        "key": "bind.opacity",
+        "type": "number",
+        "value": "1"
+      },
+      {
+        "path": [
+          3,
+          1,
+          1
+        ],
+        "id": "lp_eye",
+        "key": "bind.icon",
+        "type": "string",
+        "value": "eye_preview"
+      },
+      {
+        "path": [
+          3,
+          1,
+          2
+        ],
+        "id": "lp_lock",
+        "key": "bind.icon",
+        "type": "string",
+        "value": "lock_unlocked"
+      },
+      {
+        "path": [
+          3,
+          1,
+          3
+        ],
+        "id": "lp_twirl",
+        "key": "bind.icon",
+        "type": "string",
+        "value": "twirl_open"
+      },
+      {
+        "path": [
+          3,
+          1,
+          3
+        ],
+        "id": "lp_twirl",
+        "key": "bind.visible",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          3,
+          1,
+          4
+        ],
+        "id": "",
+        "key": "bind.visible",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          3,
+          1,
+          5
+        ],
+        "id": "lp_preview",
+        "key": "bind.element_path",
+        "type": "list",
+        "value": "[0]"
+      },
+      {
+        "path": [
+          3,
+          1,
+          6
+        ],
+        "id": "lp_name",
+        "key": "bind.visible",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          3,
+          1,
+          6
+        ],
+        "id": "lp_name",
+        "key": "content",
+        "type": "string",
+        "value": "Back"
+      },
+      {
+        "path": [
+          3,
+          1,
+          7
+        ],
+        "id": "lp_name_edit",
+        "key": "bind.value",
+        "type": "string",
+        "value": "Back"
+      },
+      {
+        "path": [
+          3,
+          1,
+          7
+        ],
+        "id": "lp_name_edit",
+        "key": "bind.visible",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          3,
+          1,
+          8
+        ],
+        "id": "lp_select",
+        "key": "bind.background",
+        "type": "string",
+        "value": "transparent"
+      },
+      {
+        "path": [
+          3,
+          1,
+          8
+        ],
+        "id": "lp_select",
+        "key": "bind.border",
+        "type": "string",
+        "value": "1px solid "
+      },
+      {
+        "path": [
+          3,
+          2
+        ],
+        "id": "",
+        "key": "bind.background",
+        "type": "string",
+        "value": "transparent"
+      },
+      {
+        "path": [
+          3,
+          2
+        ],
+        "id": "",
+        "key": "bind.opacity",
+        "type": "number",
+        "value": "1"
+      },
+      {
+        "path": [
+          3,
+          2,
+          1
+        ],
+        "id": "lp_eye",
+        "key": "bind.icon",
+        "type": "string",
+        "value": "eye_preview"
+      },
+      {
+        "path": [
+          3,
+          2,
+          2
+        ],
+        "id": "lp_lock",
+        "key": "bind.icon",
+        "type": "string",
+        "value": "lock_unlocked"
+      },
+      {
+        "path": [
+          3,
+          2,
+          3
+        ],
+        "id": "lp_twirl",
+        "key": "bind.icon",
+        "type": "string",
+        "value": "twirl_open"
+      },
+      {
+        "path": [
+          3,
+          2,
+          3
+        ],
+        "id": "lp_twirl",
+        "key": "bind.visible",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          3,
+          2,
+          4
+        ],
+        "id": "",
+        "key": "bind.visible",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          3,
+          2,
+          5
+        ],
+        "id": "lp_preview",
+        "key": "bind.element_path",
+        "type": "list",
+        "value": "[0,1]"
+      },
+      {
+        "path": [
+          3,
+          2,
+          6
+        ],
+        "id": "lp_name",
+        "key": "bind.visible",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          3,
+          2,
+          6
+        ],
+        "id": "lp_name",
+        "key": "content",
+        "type": "string",
+        "value": "G"
+      },
+      {
+        "path": [
+          3,
+          2,
+          7
+        ],
+        "id": "lp_name_edit",
+        "key": "bind.value",
+        "type": "string",
+        "value": "G"
+      },
+      {
+        "path": [
+          3,
+          2,
+          7
+        ],
+        "id": "lp_name_edit",
+        "key": "bind.visible",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          3,
+          2,
+          8
+        ],
+        "id": "lp_select",
+        "key": "bind.background",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          3,
+          2,
+          8
+        ],
+        "id": "lp_select",
+        "key": "bind.border",
+        "type": "string",
+        "value": "1px solid "
+      },
+      {
+        "path": [
+          3,
+          3
+        ],
+        "id": "",
+        "key": "bind.background",
+        "type": "string",
+        "value": "transparent"
+      },
+      {
+        "path": [
+          3,
+          3
+        ],
+        "id": "",
+        "key": "bind.opacity",
+        "type": "number",
+        "value": "1"
+      },
+      {
+        "path": [
+          3,
+          3,
+          1
+        ],
+        "id": "lp_eye",
+        "key": "bind.icon",
+        "type": "string",
+        "value": "eye_preview"
+      },
+      {
+        "path": [
+          3,
+          3,
+          2
+        ],
+        "id": "lp_lock",
+        "key": "bind.icon",
+        "type": "string",
+        "value": "lock_unlocked"
+      },
+      {
+        "path": [
+          3,
+          3,
+          3
+        ],
+        "id": "lp_twirl",
+        "key": "bind.icon",
+        "type": "string",
+        "value": "twirl_open"
+      },
+      {
+        "path": [
+          3,
+          3,
+          3
+        ],
+        "id": "lp_twirl",
+        "key": "bind.visible",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          3,
+          3,
+          4
+        ],
+        "id": "",
+        "key": "bind.visible",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          3,
+          3,
+          5
+        ],
+        "id": "lp_preview",
+        "key": "bind.element_path",
+        "type": "list",
+        "value": "[0,1,0]"
+      },
+      {
+        "path": [
+          3,
+          3,
+          6
+        ],
+        "id": "lp_name",
+        "key": "bind.visible",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          3,
+          3,
+          6
+        ],
+        "id": "lp_name",
+        "key": "content",
+        "type": "string",
+        "value": "<Circle>"
+      },
+      {
+        "path": [
+          3,
+          3,
+          7
+        ],
+        "id": "lp_name_edit",
+        "key": "bind.value",
+        "type": "string",
+        "value": ""
+      },
+      {
+        "path": [
+          3,
+          3,
+          7
+        ],
+        "id": "lp_name_edit",
+        "key": "bind.visible",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          3,
+          3,
+          8
+        ],
+        "id": "lp_select",
+        "key": "bind.background",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          3,
+          3,
+          8
+        ],
+        "id": "lp_select",
+        "key": "bind.border",
+        "type": "string",
+        "value": "1px solid "
+      },
+      {
+        "path": [
+          3,
+          4
+        ],
+        "id": "",
+        "key": "bind.background",
+        "type": "string",
+        "value": "transparent"
+      },
+      {
+        "path": [
+          3,
+          4
+        ],
+        "id": "",
+        "key": "bind.opacity",
+        "type": "number",
+        "value": "1"
+      },
+      {
+        "path": [
+          3,
+          4,
+          1
+        ],
+        "id": "lp_eye",
+        "key": "bind.icon",
+        "type": "string",
+        "value": "eye_preview"
+      },
+      {
+        "path": [
+          3,
+          4,
+          2
+        ],
+        "id": "lp_lock",
+        "key": "bind.icon",
+        "type": "string",
+        "value": "lock_unlocked"
+      },
+      {
+        "path": [
+          3,
+          4,
+          3
+        ],
+        "id": "lp_twirl",
+        "key": "bind.icon",
+        "type": "string",
+        "value": "twirl_open"
+      },
+      {
+        "path": [
+          3,
+          4,
+          3
+        ],
+        "id": "lp_twirl",
+        "key": "bind.visible",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          3,
+          4,
+          4
+        ],
+        "id": "",
+        "key": "bind.visible",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          3,
+          4,
+          5
+        ],
+        "id": "lp_preview",
+        "key": "bind.element_path",
+        "type": "list",
+        "value": "[0,0]"
+      },
+      {
+        "path": [
+          3,
+          4,
+          6
+        ],
+        "id": "lp_name",
+        "key": "bind.visible",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          3,
+          4,
+          6
+        ],
+        "id": "lp_name",
+        "key": "content",
+        "type": "string",
+        "value": "<Rectangle>"
+      },
+      {
+        "path": [
+          3,
+          4,
+          7
+        ],
+        "id": "lp_name_edit",
+        "key": "bind.value",
+        "type": "string",
+        "value": ""
+      },
+      {
+        "path": [
+          3,
+          4,
+          7
+        ],
+        "id": "lp_name_edit",
+        "key": "bind.visible",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          3,
+          4,
+          8
+        ],
+        "id": "lp_select",
+        "key": "bind.background",
+        "type": "string",
+        "value": "transparent"
+      },
+      {
+        "path": [
+          3,
+          4,
+          8
+        ],
+        "id": "lp_select",
+        "key": "bind.border",
+        "type": "string",
+        "value": "1px solid "
+      }
+    ]
+  },
+  {
+    "name": "gradient@midpoint_selected",
+    "function": "bind_values",
+    "args": {
+      "panel": "gradient_panel_content",
+      "ctx": {
+        "state": {
+          "fill_on_top": true
+        },
+        "panel": {
+          "stops": [
+            {
+              "color": "#0000ff",
+              "opacity": 100,
+              "location": 20,
+              "midpoint_to_next": 30
+            },
+            {
+              "color": "#ffffff",
+              "opacity": 100,
+              "location": 60,
+              "midpoint_to_next": 50
+            }
+          ],
+          "selected_stop_index": -1,
+          "selected_midpoint_index": 0
+        }
+      }
+    },
+    "expected": [
+      {
+        "path": [
+          0,
+          1
+        ],
+        "id": "grad_library_dropdown",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          0,
+          2
+        ],
+        "id": "grad_size_dropdown",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          3,
+          0,
+          0
+        ],
+        "id": "grad_fill_swatch",
+        "key": "bind.color",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          3,
+          0,
+          0
+        ],
+        "id": "grad_fill_swatch",
+        "key": "bind.z_index",
+        "type": "number",
+        "value": "2"
+      },
+      {
+        "path": [
+          3,
+          0,
+          1
+        ],
+        "id": "grad_stroke_swatch",
+        "key": "bind.color",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          3,
+          0,
+          1
+        ],
+        "id": "grad_stroke_swatch",
+        "key": "bind.z_index",
+        "type": "number",
+        "value": "1"
+      },
+      {
+        "path": [
+          3,
+          1,
+          0,
+          1,
+          0
+        ],
+        "id": "grad_linear_button",
+        "key": "bind.checked",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          3,
+          1,
+          0,
+          1,
+          1
+        ],
+        "id": "grad_radial_button",
+        "key": "bind.checked",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          3,
+          1,
+          0,
+          1,
+          2
+        ],
+        "id": "grad_freeform_button",
+        "key": "bind.checked",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          3,
+          1,
+          1,
+          1,
+          0
+        ],
+        "id": "grad_stroke_within_button",
+        "key": "bind.checked",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          3,
+          1,
+          1,
+          1,
+          1
+        ],
+        "id": "grad_stroke_along_button",
+        "key": "bind.checked",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          3,
+          1,
+          1,
+          1,
+          2
+        ],
+        "id": "grad_stroke_across_button",
+        "key": "bind.checked",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          3,
+          1,
+          2,
+          1
+        ],
+        "id": "grad_angle_combo",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          3,
+          1,
+          3,
+          1
+        ],
+        "id": "grad_aspect_combo",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          3,
+          1,
+          4,
+          1
+        ],
+        "id": "grad_method_dropdown",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          3,
+          1,
+          5,
+          1
+        ],
+        "id": "grad_dither_checkbox",
+        "key": "bind.checked",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          4,
+          1
+        ],
+        "id": "grad_slider",
+        "key": "bind.selected_midpoint_index",
+        "type": "number",
+        "value": "0"
+      },
+      {
+        "path": [
+          4,
+          1
+        ],
+        "id": "grad_slider",
+        "key": "bind.selected_stop_index",
+        "type": "number",
+        "value": "-1"
+      },
+      {
+        "path": [
+          4,
+          1
+        ],
+        "id": "grad_slider",
+        "key": "bind.stops",
+        "type": "list",
+        "value": "[{\"color\":\"#0000ff\",\"location\":20,\"midpoint_to_next\":30,\"opacity\":100},{\"color\":\"#ffffff\",\"location\":60,\"midpoint_to_next\":50,\"opacity\":100}]"
+      },
+      {
+        "path": [
+          4,
+          2
+        ],
+        "id": "grad_trash_button",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          5,
+          0
+        ],
+        "id": "grad_eyedropper_button",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          5,
+          1,
+          0,
+          1
+        ],
+        "id": "grad_stop_opacity_combo",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          5,
+          1,
+          0,
+          1
+        ],
+        "id": "grad_stop_opacity_combo",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          5,
+          1,
+          1,
+          1
+        ],
+        "id": "grad_stop_location_combo",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          5,
+          1,
+          1,
+          1
+        ],
+        "id": "grad_stop_location_combo",
+        "key": "bind.value",
+        "type": "number",
+        "value": "32"
+      }
+    ]
+  },
+  {
+    "name": "gradient@stop_selected",
+    "function": "bind_values",
+    "args": {
+      "panel": "gradient_panel_content",
+      "ctx": {
+        "state": {
+          "fill_on_top": true
+        },
+        "panel": {
+          "stops": [
+            {
+              "color": "#0000ff",
+              "opacity": 100,
+              "location": 20,
+              "midpoint_to_next": 30
+            },
+            {
+              "color": "#ffffff",
+              "opacity": 100,
+              "location": 60,
+              "midpoint_to_next": 50
+            }
+          ],
+          "selected_stop_index": 1,
+          "selected_midpoint_index": -1
+        }
+      }
+    },
+    "expected": [
+      {
+        "path": [
+          0,
+          1
+        ],
+        "id": "grad_library_dropdown",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          0,
+          2
+        ],
+        "id": "grad_size_dropdown",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          3,
+          0,
+          0
+        ],
+        "id": "grad_fill_swatch",
+        "key": "bind.color",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          3,
+          0,
+          0
+        ],
+        "id": "grad_fill_swatch",
+        "key": "bind.z_index",
+        "type": "number",
+        "value": "2"
+      },
+      {
+        "path": [
+          3,
+          0,
+          1
+        ],
+        "id": "grad_stroke_swatch",
+        "key": "bind.color",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          3,
+          0,
+          1
+        ],
+        "id": "grad_stroke_swatch",
+        "key": "bind.z_index",
+        "type": "number",
+        "value": "1"
+      },
+      {
+        "path": [
+          3,
+          1,
+          0,
+          1,
+          0
+        ],
+        "id": "grad_linear_button",
+        "key": "bind.checked",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          3,
+          1,
+          0,
+          1,
+          1
+        ],
+        "id": "grad_radial_button",
+        "key": "bind.checked",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          3,
+          1,
+          0,
+          1,
+          2
+        ],
+        "id": "grad_freeform_button",
+        "key": "bind.checked",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          3,
+          1,
+          1,
+          1,
+          0
+        ],
+        "id": "grad_stroke_within_button",
+        "key": "bind.checked",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          3,
+          1,
+          1,
+          1,
+          1
+        ],
+        "id": "grad_stroke_along_button",
+        "key": "bind.checked",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          3,
+          1,
+          1,
+          1,
+          2
+        ],
+        "id": "grad_stroke_across_button",
+        "key": "bind.checked",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          3,
+          1,
+          2,
+          1
+        ],
+        "id": "grad_angle_combo",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          3,
+          1,
+          3,
+          1
+        ],
+        "id": "grad_aspect_combo",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          3,
+          1,
+          4,
+          1
+        ],
+        "id": "grad_method_dropdown",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          3,
+          1,
+          5,
+          1
+        ],
+        "id": "grad_dither_checkbox",
+        "key": "bind.checked",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          4,
+          1
+        ],
+        "id": "grad_slider",
+        "key": "bind.selected_midpoint_index",
+        "type": "number",
+        "value": "-1"
+      },
+      {
+        "path": [
+          4,
+          1
+        ],
+        "id": "grad_slider",
+        "key": "bind.selected_stop_index",
+        "type": "number",
+        "value": "1"
+      },
+      {
+        "path": [
+          4,
+          1
+        ],
+        "id": "grad_slider",
+        "key": "bind.stops",
+        "type": "list",
+        "value": "[{\"color\":\"#0000ff\",\"location\":20,\"midpoint_to_next\":30,\"opacity\":100},{\"color\":\"#ffffff\",\"location\":60,\"midpoint_to_next\":50,\"opacity\":100}]"
+      },
+      {
+        "path": [
+          4,
+          2
+        ],
+        "id": "grad_trash_button",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          5,
+          0
+        ],
+        "id": "grad_eyedropper_button",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          5,
+          1,
+          0,
+          1
+        ],
+        "id": "grad_stop_opacity_combo",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          5,
+          1,
+          0,
+          1
+        ],
+        "id": "grad_stop_opacity_combo",
+        "key": "bind.value",
+        "type": "number",
+        "value": "100"
+      },
+      {
+        "path": [
+          5,
+          1,
+          1,
+          1
+        ],
+        "id": "grad_stop_location_combo",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          5,
+          1,
+          1,
+          1
+        ],
+        "id": "grad_stop_location_combo",
+        "key": "bind.value",
+        "type": "number",
+        "value": "60"
+      }
+    ]
+  },
+  {
+    "name": "artboard_options@fill_transparent",
+    "function": "bind_values",
+    "args": {
+      "dialog": "artboard_options",
+      "ctx": {
+        "dialog": {
+          "fill": "transparent"
+        }
+      }
+    },
+    "expected": [
+      {
+        "path": [
+          0,
+          1,
+          0
+        ],
+        "id": "ao_name_input",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          1,
+          1,
+          0
+        ],
+        "id": "ao_preset",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          2,
+          1,
+          0
+        ],
+        "id": "ao_width",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          2,
+          2,
+          0
+        ],
+        "id": "ao_chain_link",
+        "key": "bind.icon",
+        "type": "string",
+        "value": "chain_broken"
+      },
+      {
+        "path": [
+          2,
+          3,
+          0
+        ],
+        "id": "ao_reference_point",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          2,
+          5,
+          0
+        ],
+        "id": "ao_x",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          3,
+          1,
+          0
+        ],
+        "id": "ao_height",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          3,
+          4,
+          0
+        ],
+        "id": "ao_y",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          4,
+          1,
+          0
+        ],
+        "id": "ao_orientation",
+        "key": "bind.value",
+        "type": "string",
+        "value": "landscape"
+      },
+      {
+        "path": [
+          4,
+          4,
+          0
+        ],
+        "id": "ao_fill_dropdown",
+        "key": "bind.value",
+        "type": "string",
+        "value": "transparent"
+      },
+      {
+        "path": [
+          4,
+          5,
+          0
+        ],
+        "id": "ao_fill_swatch",
+        "key": "bind.color",
+        "type": "string",
+        "value": "transparent"
+      },
+      {
+        "path": [
+          7
+        ],
+        "id": "ao_show_center_mark",
+        "key": "bind.checked",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          8
+        ],
+        "id": "ao_show_cross_hairs",
+        "key": "bind.checked",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          9
+        ],
+        "id": "ao_show_video_safe_areas",
+        "key": "bind.checked",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          10,
+          1,
+          0
+        ],
+        "id": "ao_video_par",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          13
+        ],
+        "id": "ao_fade_region",
+        "key": "bind.checked",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          14
+        ],
+        "id": "ao_update_while_dragging",
+        "key": "bind.checked",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          14
+        ],
+        "id": "ao_update_while_dragging",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          16
+        ],
+        "id": "",
+        "key": "content",
+        "type": "string",
+        "value": "Artboards: "
+      },
+      {
+        "path": [
+          17,
+          0
+        ],
+        "id": "ao_delete",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "false"
+      }
+    ]
+  },
+  {
+    "name": "artboard_options@fill_white",
+    "function": "bind_values",
+    "args": {
+      "dialog": "artboard_options",
+      "ctx": {
+        "dialog": {
+          "fill": "#ffffff"
+        }
+      }
+    },
+    "expected": [
+      {
+        "path": [
+          0,
+          1,
+          0
+        ],
+        "id": "ao_name_input",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          1,
+          1,
+          0
+        ],
+        "id": "ao_preset",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          2,
+          1,
+          0
+        ],
+        "id": "ao_width",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          2,
+          2,
+          0
+        ],
+        "id": "ao_chain_link",
+        "key": "bind.icon",
+        "type": "string",
+        "value": "chain_broken"
+      },
+      {
+        "path": [
+          2,
+          3,
+          0
+        ],
+        "id": "ao_reference_point",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          2,
+          5,
+          0
+        ],
+        "id": "ao_x",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          3,
+          1,
+          0
+        ],
+        "id": "ao_height",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          3,
+          4,
+          0
+        ],
+        "id": "ao_y",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          4,
+          1,
+          0
+        ],
+        "id": "ao_orientation",
+        "key": "bind.value",
+        "type": "string",
+        "value": "landscape"
+      },
+      {
+        "path": [
+          4,
+          4,
+          0
+        ],
+        "id": "ao_fill_dropdown",
+        "key": "bind.value",
+        "type": "string",
+        "value": "white"
+      },
+      {
+        "path": [
+          4,
+          5,
+          0
+        ],
+        "id": "ao_fill_swatch",
+        "key": "bind.color",
+        "type": "color",
+        "value": "#ffffff"
+      },
+      {
+        "path": [
+          7
+        ],
+        "id": "ao_show_center_mark",
+        "key": "bind.checked",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          8
+        ],
+        "id": "ao_show_cross_hairs",
+        "key": "bind.checked",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          9
+        ],
+        "id": "ao_show_video_safe_areas",
+        "key": "bind.checked",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          10,
+          1,
+          0
+        ],
+        "id": "ao_video_par",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          13
+        ],
+        "id": "ao_fade_region",
+        "key": "bind.checked",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          14
+        ],
+        "id": "ao_update_while_dragging",
+        "key": "bind.checked",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          14
+        ],
+        "id": "ao_update_while_dragging",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          16
+        ],
+        "id": "",
+        "key": "content",
+        "type": "string",
+        "value": "Artboards: "
+      },
+      {
+        "path": [
+          17,
+          0
+        ],
+        "id": "ao_delete",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "false"
+      }
+    ]
+  },
+  {
+    "name": "artboard_options@fill_black",
+    "function": "bind_values",
+    "args": {
+      "dialog": "artboard_options",
+      "ctx": {
+        "dialog": {
+          "fill": "#000000"
+        }
+      }
+    },
+    "expected": [
+      {
+        "path": [
+          0,
+          1,
+          0
+        ],
+        "id": "ao_name_input",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          1,
+          1,
+          0
+        ],
+        "id": "ao_preset",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          2,
+          1,
+          0
+        ],
+        "id": "ao_width",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          2,
+          2,
+          0
+        ],
+        "id": "ao_chain_link",
+        "key": "bind.icon",
+        "type": "string",
+        "value": "chain_broken"
+      },
+      {
+        "path": [
+          2,
+          3,
+          0
+        ],
+        "id": "ao_reference_point",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          2,
+          5,
+          0
+        ],
+        "id": "ao_x",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          3,
+          1,
+          0
+        ],
+        "id": "ao_height",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          3,
+          4,
+          0
+        ],
+        "id": "ao_y",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          4,
+          1,
+          0
+        ],
+        "id": "ao_orientation",
+        "key": "bind.value",
+        "type": "string",
+        "value": "landscape"
+      },
+      {
+        "path": [
+          4,
+          4,
+          0
+        ],
+        "id": "ao_fill_dropdown",
+        "key": "bind.value",
+        "type": "string",
+        "value": "black"
+      },
+      {
+        "path": [
+          4,
+          5,
+          0
+        ],
+        "id": "ao_fill_swatch",
+        "key": "bind.color",
+        "type": "color",
+        "value": "#000000"
+      },
+      {
+        "path": [
+          7
+        ],
+        "id": "ao_show_center_mark",
+        "key": "bind.checked",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          8
+        ],
+        "id": "ao_show_cross_hairs",
+        "key": "bind.checked",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          9
+        ],
+        "id": "ao_show_video_safe_areas",
+        "key": "bind.checked",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          10,
+          1,
+          0
+        ],
+        "id": "ao_video_par",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          13
+        ],
+        "id": "ao_fade_region",
+        "key": "bind.checked",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          14
+        ],
+        "id": "ao_update_while_dragging",
+        "key": "bind.checked",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          14
+        ],
+        "id": "ao_update_while_dragging",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          16
+        ],
+        "id": "",
+        "key": "content",
+        "type": "string",
+        "value": "Artboards: "
+      },
+      {
+        "path": [
+          17,
+          0
+        ],
+        "id": "ao_delete",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "false"
+      }
+    ]
+  },
+  {
+    "name": "artboard_options@fill_custom",
+    "function": "bind_values",
+    "args": {
+      "dialog": "artboard_options",
+      "ctx": {
+        "dialog": {
+          "fill": "#123456"
+        }
+      }
+    },
+    "expected": [
+      {
+        "path": [
+          0,
+          1,
+          0
+        ],
+        "id": "ao_name_input",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          1,
+          1,
+          0
+        ],
+        "id": "ao_preset",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          2,
+          1,
+          0
+        ],
+        "id": "ao_width",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          2,
+          2,
+          0
+        ],
+        "id": "ao_chain_link",
+        "key": "bind.icon",
+        "type": "string",
+        "value": "chain_broken"
+      },
+      {
+        "path": [
+          2,
+          3,
+          0
+        ],
+        "id": "ao_reference_point",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          2,
+          5,
+          0
+        ],
+        "id": "ao_x",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          3,
+          1,
+          0
+        ],
+        "id": "ao_height",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          3,
+          4,
+          0
+        ],
+        "id": "ao_y",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          4,
+          1,
+          0
+        ],
+        "id": "ao_orientation",
+        "key": "bind.value",
+        "type": "string",
+        "value": "landscape"
+      },
+      {
+        "path": [
+          4,
+          4,
+          0
+        ],
+        "id": "ao_fill_dropdown",
+        "key": "bind.value",
+        "type": "string",
+        "value": "custom"
+      },
+      {
+        "path": [
+          4,
+          5,
+          0
+        ],
+        "id": "ao_fill_swatch",
+        "key": "bind.color",
+        "type": "color",
+        "value": "#123456"
+      },
+      {
+        "path": [
+          7
+        ],
+        "id": "ao_show_center_mark",
+        "key": "bind.checked",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          8
+        ],
+        "id": "ao_show_cross_hairs",
+        "key": "bind.checked",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          9
+        ],
+        "id": "ao_show_video_safe_areas",
+        "key": "bind.checked",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          10,
+          1,
+          0
+        ],
+        "id": "ao_video_par",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          13
+        ],
+        "id": "ao_fade_region",
+        "key": "bind.checked",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          14
+        ],
+        "id": "ao_update_while_dragging",
+        "key": "bind.checked",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          14
+        ],
+        "id": "ao_update_while_dragging",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          16
+        ],
+        "id": "",
+        "key": "content",
+        "type": "string",
+        "value": "Artboards: "
+      },
+      {
+        "path": [
+          17,
+          0
+        ],
+        "id": "ao_delete",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "false"
+      }
+    ]
+  },
+  {
+    "name": "color_picker@channels",
+    "function": "bind_values",
+    "args": {
+      "dialog": "color_picker",
+      "ctx": {
+        "dialog": {
+          "color": "#12ab34",
+          "hex": "12ab34",
+          "r": 18,
+          "g": 171,
+          "bl": 52,
+          "web_only": true
+        }
+      }
+    },
+    "expected": [
+      {
+        "path": [
+          1,
+          0,
+          0,
+          0
+        ],
+        "id": "cp_gradient",
+        "key": "bind.brightness",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          1,
+          0,
+          0,
+          0
+        ],
+        "id": "cp_gradient",
+        "key": "bind.hue",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          1,
+          0,
+          0,
+          0
+        ],
+        "id": "cp_gradient",
+        "key": "bind.saturation",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          1,
+          0,
+          0,
+          1
+        ],
+        "id": "cp_colorbar",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          1,
+          0,
+          1
+        ],
+        "id": "cp_web_only",
+        "key": "bind.checked",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          1,
+          1,
+          0,
+          0,
+          0
+        ],
+        "id": "cp_preview",
+        "key": "bind.color",
+        "type": "color",
+        "value": "#12ab34"
+      },
+      {
+        "path": [
+          1,
+          1,
+          0,
+          0,
+          1,
+          2
+        ],
+        "id": "cp_h",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          1,
+          1,
+          0,
+          0,
+          2,
+          2
+        ],
+        "id": "cp_s",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          1,
+          1,
+          0,
+          0,
+          3,
+          2
+        ],
+        "id": "cp_b",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          1,
+          1,
+          2,
+          0,
+          0,
+          2
+        ],
+        "id": "cp_r",
+        "key": "bind.value",
+        "type": "number",
+        "value": "18"
+      },
+      {
+        "path": [
+          1,
+          1,
+          2,
+          0,
+          1,
+          2
+        ],
+        "id": "cp_g",
+        "key": "bind.value",
+        "type": "number",
+        "value": "171"
+      },
+      {
+        "path": [
+          1,
+          1,
+          2,
+          0,
+          2,
+          2
+        ],
+        "id": "cp_bl",
+        "key": "bind.value",
+        "type": "number",
+        "value": "52"
+      },
+      {
+        "path": [
+          1,
+          1,
+          2,
+          0,
+          3,
+          1
+        ],
+        "id": "cp_hex",
+        "key": "bind.value",
+        "type": "string",
+        "value": "12ab34"
+      },
+      {
+        "path": [
+          1,
+          1,
+          2,
+          1,
+          0,
+          1
+        ],
+        "id": "cp_c",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          1,
+          1,
+          2,
+          1,
+          1,
+          1
+        ],
+        "id": "cp_m",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          1,
+          1,
+          2,
+          1,
+          2,
+          1
+        ],
+        "id": "cp_y",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          1,
+          1,
+          2,
+          1,
+          3,
+          1
+        ],
+        "id": "cp_k",
+        "key": "bind.value",
+        "type": "null",
+        "value": ""
       }
     ]
   }

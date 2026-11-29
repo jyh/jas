@@ -12,9 +12,8 @@ use super::app_state::AppState;
 use super::clipboard::{
     clipboard_read_and_paste, clipboard_write, download_file, open_file_dialog, selection_to_svg,
 };
-use crate::document::controller::Controller;
 use crate::geometry::svg::document_to_svg;
-use crate::tools::tool::{ToolKind, PASTE_OFFSET};
+use crate::tools::tool::ToolKind;
 
 /// Check if the keyboard event originated from a text input element.
 /// When true, non-modifier keys (Backspace, Delete, letters) should
@@ -88,6 +87,13 @@ fn focus_on_app_surface() -> bool {
     }
     // Native builds have no browser default action to suppress.
     false
+}
+
+/// Do the arrow keys belong to the canvas? On the web, only while focus rests
+/// on the app's own surface ([`focus_on_app_surface`]): a focused panel
+/// control keeps its own arrows. A native build has no focused DOM control.
+fn arrows_reach_the_canvas() -> bool {
+    cfg!(not(target_arch = "wasm32")) || focus_on_app_surface()
 }
 
 /// Check if any specific element currently holds focus (i.e. not just
@@ -180,17 +186,35 @@ pub(crate) fn make_keydown_handler(
             evt.prevent_default();
         }
 
-        // If the active tool is in a text-editing session, route the
-        // event there first. The tool's `on_key_event` consumes printable
-        // characters, navigation, deletion, and the in-session shortcuts
-        // (Cmd+A/C/X/Z). Cmd+V still goes through the async clipboard
-        // path below; we then call `paste_text` on the tool.
+        // Whether the active tool is in a text-editing session (read here,
+        // before the Escape order below asks it).
         let tool_captures = {
             let st = app_for_keys.borrow();
             st.tab().and_then(|tab| {
                 tab.tools.get(&st.active_tool).map(|t| t.captures_keyboard())
             }).unwrap_or(false)
         };
+
+        // The Gradient eyedropper's armed pick takes an Escape FIRST and
+        // nothing else sees it (row 198; the engine's key door and the Mac
+        // do the same), by [`escape_taker`]'s order (row 201). Not gated on
+        // the app surface: right after the click that armed it, focus is on
+        // the eyedropper button itself.
+        if matches!(key, Key::Escape)
+            && escape_taker(app_for_keys.borrow().gradient_panel.picking, tool_captures) == EscapeTaker::Pick
+        {
+            evt.prevent_default();
+            (act.borrow_mut())(Box::new(|st: &mut AppState| {
+                st.try_cancel_gradient_pick();
+            }));
+            return;
+        }
+
+        // If the active tool is in a text-editing session, route the
+        // event there first. The tool's `on_key_event` consumes printable
+        // characters, navigation, deletion, and the in-session shortcuts
+        // (Cmd+A/C/X/Z). Cmd+V still goes through the async clipboard
+        // path below; we then call `paste_text` on the tool.
         if tool_captures {
             // Cmd+V is handled by the async clipboard path so the tool
             // can receive the actual text.
@@ -230,12 +254,9 @@ pub(crate) fn make_keydown_handler(
                 }
             } else {
                 evt.prevent_default();
-                clipboard_read_and_paste(
-                    app_for_keys.clone(),
-                    revision_for_keys,
-                    0.0,
-                    false,
-                );
+                // Reached when the session declined the text: lands in place,
+                // as this site always has (offset 0).
+                clipboard_read_and_paste(app_for_keys.clone(), revision_for_keys, "paste_in_place");
                 return;
             }
         }
@@ -290,35 +311,27 @@ pub(crate) fn make_keydown_handler(
             // --- Modifier shortcuts ---
             Key::Character(ref c) if (c == "z" || c == "Z") && cmd => {
                 evt.prevent_default();
-                if mods.shift() {
-                    (act.borrow_mut())(Box::new(|st: &mut AppState| {
-                        if let Some(tab) = st.tab_mut() {
-                            // Recorder: history nav segments an open
-                            // gesture case (pre-nav doc is the oracle).
-                            crate::recorder::hooks::history_nav(&tab.model);
-                            tab.model.redo();
-                        }
-                    }));
-                } else {
-                    (act.borrow_mut())(Box::new(|st: &mut AppState| {
-                        if let Some(tab) = st.tab_mut() {
-                            crate::recorder::hooks::history_nav(&tab.model);
-                            tab.model.undo();
-                        }
-                    }));
-                }
+                // The action's YAML (`doc.op: {op: undo|redo}`), as the menu
+                // runs it (STATUS-jas item 36).
+                let action: &'static str = if mods.shift() { "redo" } else { "undo" };
+                (act.borrow_mut())(Box::new(move |st: &mut AppState| {
+                    if let Some(tab) = st.tab() {
+                        // Recorder: history nav segments an open
+                        // gesture case (pre-nav doc is the oracle).
+                        crate::recorder::hooks::history_nav(&tab.model);
+                    }
+                    let _ = crate::interpreter::renderer::dispatch_action(
+                        action, &serde_json::Map::new(), st);
+                }));
             }
             Key::Character(ref c) if (c == "c" || c == "C") && cmd => {
                 evt.prevent_default();
+                // As the menu runs it: the action's YAML
+                // (`doc.copy_selection_to_clipboard`) writes the selection's
+                // payload to the SYSTEM clipboard, the only clipboard (D4/D5).
                 (act.borrow_mut())(Box::new(|st: &mut AppState| {
-                    if st.tab().is_none() { return; }
-                    // The SYSTEM clipboard is the only clipboard (D4/D5,
-                    // ratified 2026-07-28). This site used to also snapshot the
-                    // selection into `TabState.clipboard`; see `TabState` for
-                    // why that buffer is gone.
-                    if let Some(svg) = selection_to_svg(st) {
-                        clipboard_write(svg);
-                    }
+                    let _ = crate::interpreter::renderer::dispatch_action(
+                        "copy", &serde_json::Map::new(), st);
                 }));
             }
             Key::Character(ref c) if (c == "x" || c == "X") && cmd => {
@@ -381,36 +394,29 @@ pub(crate) fn make_keydown_handler(
             }
             Key::Character(ref c) if (c == "v" || c == "V") && cmd => {
                 evt.prevent_default();
-                let offset = if mods.shift() { 0.0 } else { PASTE_OFFSET };
-                // Try async clipboard read first, fall back to internal
+                // Ctrl+Shift+V is Paste in Place; each runs its action's YAML,
+                // which holds the offset, as the engine's key route does.
                 // R2: the keyboard paste is always the FLATTENING one. R3 is
                 // menu-only by design (see workspace/shortcuts.yaml).
-                clipboard_read_and_paste(
-                    app_for_keys.clone(),
-                    revision_for_keys,
-                    offset,
-                    false,
-                );
+                let action = if mods.shift() { "paste_in_place" } else { "paste" };
+                clipboard_read_and_paste(app_for_keys.clone(), revision_for_keys, action);
             }
             Key::Character(ref c) if (c == "a" || c == "A") && cmd => {
                 evt.prevent_default();
+                // As the menu runs it (its YAML), never a direct call.
                 (act.borrow_mut())(Box::new(|st: &mut AppState| {
-                    if let Some(tab) = st.tab_mut() { Controller::select_all(&mut tab.model); }
+                    super::menu_bar::run_model_verb("select_all", st);
                 }));
             }
             Key::Character(ref c) if (c == "2") && cmd => {
                 evt.prevent_default();
                 if mods.alt() {
                     (act.borrow_mut())(Box::new(|st: &mut AppState| {
-                        if let Some(tab) = st.tab_mut() {
-                            tab.model.with_txn(|m| Controller::unlock_all(m));
-                        }
+                        super::menu_bar::run_model_verb("unlock_all", st);
                     }));
                 } else {
                     (act.borrow_mut())(Box::new(|st: &mut AppState| {
-                        if let Some(tab) = st.tab_mut() {
-                            tab.model.with_txn(|m| Controller::lock_selection(m));
-                        }
+                        super::menu_bar::run_model_verb("lock", st);
                     }));
                 }
             }
@@ -418,15 +424,11 @@ pub(crate) fn make_keydown_handler(
                 evt.prevent_default();
                 if mods.alt() {
                     (act.borrow_mut())(Box::new(|st: &mut AppState| {
-                        if let Some(tab) = st.tab_mut() {
-                            tab.model.with_txn(|m| Controller::show_all(m));
-                        }
+                        super::menu_bar::run_model_verb("show_all", st);
                     }));
                 } else {
                     (act.borrow_mut())(Box::new(|st: &mut AppState| {
-                        if let Some(tab) = st.tab_mut() {
-                            tab.model.with_txn(|m| Controller::hide_selection(m));
-                        }
+                        super::menu_bar::run_model_verb("hide", st);
                     }));
                 }
             }
@@ -473,15 +475,11 @@ pub(crate) fn make_keydown_handler(
                 evt.prevent_default();
                 if mods.shift() {
                     (act.borrow_mut())(Box::new(|st: &mut AppState| {
-                        if let Some(tab) = st.tab_mut() {
-                            tab.model.with_txn(|m| Controller::ungroup_selection(m));
-                        }
+                        super::menu_bar::run_model_verb("ungroup", st);
                     }));
                 } else {
                     (act.borrow_mut())(Box::new(|st: &mut AppState| {
-                        if let Some(tab) = st.tab_mut() {
-                            tab.model.with_txn(|m| Controller::group_selection(m));
-                        }
+                        super::menu_bar::run_model_verb("group", st);
                     }));
                 }
             }
@@ -562,24 +560,10 @@ pub(crate) fn make_keydown_handler(
                     st.set_tool(ToolKind::Hand);
                 }));
             }
-            Key::Escape | Key::Enter => {
-                (act.borrow_mut())(Box::new(|st: &mut AppState| {
-                    let kind = st.active_tool;
-                    if let Some(tab) = st.tab_mut() {
-                        if let Some(tool) = tab.tools.get_mut(&kind) {
-                            tool.on_key(&mut tab.model, "Escape");
-                        }
-                        // OPACITY.md §Preview interactions: Escape
-                        // exits mask-isolation first (if active);
-                        // otherwise exits mask-editing mode back to
-                        // content-mode.
-                        use crate::document::model::EditingTarget;
-                        if tab.model.mask_isolation_path.is_some() {
-                            tab.model.mask_isolation_path = None;
-                        } else if let EditingTarget::Mask(_) = tab.model.editing_target {
-                            tab.model.editing_target = EditingTarget::Content;
-                        }
-                    }
+            ref k @ (Key::Escape | Key::Enter) => {
+                let escape = *k == Key::Escape;
+                (act.borrow_mut())(Box::new(move |st: &mut AppState| {
+                    escape_or_enter(st, escape);
                 }));
             }
             // --- Fill/Stroke shortcuts ---
@@ -600,55 +584,93 @@ pub(crate) fn make_keydown_handler(
                     st.swap_fill_stroke();
                 }));
             }
-            Key::Delete | Key::Backspace => {
-                // Reference-aware delete (warn-then-orphan). Phase A:
-                // compute the pure orphaned_references predicate over the
-                // current selection. Empty -> delete inline exactly as
-                // before (no dialog). Non-empty -> open the confirm dialog
-                // with the orphan count and return WITHOUT mutating; the
-                // dialog's Delete button runs the snapshot + delete_selection.
-                // Selection is left intact so the OK action deletes the same
-                // elements.
-                let orphan_count: usize = {
-                    let st = app_for_keys.borrow();
-                    match st.tab() {
-                        Some(tab) => {
-                            let doc = tab.model.document();
-                            let paths: Vec<Vec<usize>> = doc
-                                .selection
-                                .iter()
-                                .map(|es| es.path.clone())
-                                .collect();
-                            crate::document::dependency_index::orphaned_references(
-                                doc, &paths,
-                            )
-                            .len()
-                        }
-                        None => 0,
-                    }
+            // --- Nudge (actions.yaml nudge_selection) ---
+            // An arrow, or Shift with one, takes the engine's key order
+            // (`route_key`): a tool editing text took it above; otherwise the
+            // shortcuts.yaml binding is `nudge_selection`, dispatched as the
+            // menu would. Only on the app's own surface: a focused panel
+            // control (the gradient slider, a button) keeps its arrows. With
+            // nothing selected the browser keeps its default too.
+            Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown
+                if !cmd && arrows_reach_the_canvas() =>
+            {
+                let name = match key {
+                    Key::ArrowLeft => "ArrowLeft",
+                    Key::ArrowRight => "ArrowRight",
+                    Key::ArrowUp => "ArrowUp",
+                    _ => "ArrowDown",
                 };
-                if orphan_count == 0 {
-                    (act.borrow_mut())(Box::new(|st: &mut AppState| {
-                        if let Some(tab) = st.tab_mut() {
-                            crate::document::op_apply::journal_delete_selection(
-                                &mut tab.model, "delete_selection");
+                let km = crate::tools::tool::KeyMods {
+                    shift: mods.shift(), ctrl: false, alt: mods.alt(), meta: false,
+                };
+                let (route, selected) = {
+                    let st = app_for_keys.borrow();
+                    let tool = st.tab().and_then(|tab| tab.tools.get(&st.active_tool));
+                    let route = crate::workspace::resolve_key::route_key(name, km, |k| {
+                        tool.is_some_and(|t| t.captures_keyboard() || t.claims_key(k))
+                    });
+                    (route, st.tab().is_some_and(|tab| !tab.model.document().selection.is_empty()))
+                };
+                if let crate::workspace::resolve_key::KeyRoute::Action(cmd) = route
+                    && selected
+                {
+                    evt.prevent_default();
+                    (act.borrow_mut())(Box::new(move |st: &mut AppState| {
+                        crate::interpreter::renderer::dispatch_action(&cmd.action, &cmd.params, st);
+                    }));
+                }
+            }
+            Key::Delete | Key::Backspace => {
+                // A tool that CLAIMS the key (`claims_keys`: the Artboard
+                // tool's Delete, ARTBOARD_TOOL.md §Delete behavior) takes it,
+                // and its handler owns the fall-through to `delete_selection`.
+                // It runs on its own store, so it is handed the Artboards
+                // panel's selection; a dialog it opens (an orphaning delete)
+                // moves to the app's dialog signal, as a pointer event's does.
+                let name: &'static str = if matches!(key, Key::Delete) { "Delete" } else { "Backspace" };
+                let claimed = {
+                    let st = app_for_keys.borrow();
+                    st.tab().and_then(|tab| tab.tools.get(&st.active_tool).map(|t| t.claims_key(name)))
+                        .unwrap_or(false)
+                };
+                if claimed {
+                    evt.prevent_default();
+                    let km = crate::tools::tool::KeyMods {
+                        shift: mods.shift(), ctrl: mods.ctrl(), alt: mods.alt(), meta: mods.meta(),
+                    };
+                    let mut dialog_sig = dialog_sig;
+                    (act.borrow_mut())(Box::new(move |st: &mut AppState| {
+                        let kind = st.active_tool;
+                        let facts = st.artboard_tool_facts();
+                        let opened = if let Some(tab) = st.tab_mut()
+                            && let Some(tool) = tab.tools.get_mut(&kind) {
+                                tool.set_document_facts(&facts);
+                                tool.on_key_event(&mut tab.model, name, km);
+                                tool.take_opened_dialog()
+                            } else {
+                                None
+                            };
+                        if let Some((id, params)) = opened {
+                            let live_state = crate::workspace::dock_panel::build_live_state_map(st);
+                            crate::interpreter::dialog_view::open_dialog(&mut dialog_sig, &id, &params, &live_state);
                         }
                     }));
-                } else {
-                    let live_state = {
-                        let st = app_for_keys.borrow();
-                        crate::workspace::dock_panel::build_live_state_map(&st)
-                    };
-                    let mut params = serde_json::Map::new();
-                    params.insert("count".to_string(), serde_json::json!(orphan_count));
-                    let mut sig = dialog_sig;
-                    crate::interpreter::dialog_view::open_dialog(
-                        &mut sig,
-                        "delete_orphan_confirm",
-                        &params,
-                        &live_state,
-                    );
+                    return;
                 }
+                // Through the YAML `delete_selection`, the reference-aware
+                // delete: a delete that would strand a live reference defers
+                // `open_dialog: delete_orphan_confirm`, applied once the
+                // AppState borrow is released.
+                let deferred = Rc::new(RefCell::new(Vec::new()));
+                let out = deferred.clone();
+                (act.borrow_mut())(Box::new(move |st: &mut AppState| {
+                    *out.borrow_mut() = crate::interpreter::renderer::dispatch_action(
+                        "delete_selection", &serde_json::Map::new(), st);
+                }));
+                let mut sig = dialog_sig;
+                let effects = deferred.borrow().clone();
+                crate::interpreter::renderer::apply_deferred_dialog_effects(
+                    &effects, &app_for_keys, &mut sig);
             }
             // --- Tool shortcuts (bundle-driven, §5 rec 3) ---
             // Any bare/Shift character key not consumed by a special arm
@@ -737,9 +759,106 @@ pub(crate) fn make_keyup_handler(
     }
 }
 
+/// Who takes an Escape, in `keydown`'s order (row 201): the armed eyedropper
+/// pick first (row 198), then a tool's text-editing session, then the canvas
+/// ([`escape_or_enter`]: the tool, then the mask law). The Mac's `keyDown` and
+/// the engine's key door keep the same order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EscapeTaker {
+    Pick,
+    ToolSession,
+    Canvas,
+}
+
+pub(crate) fn escape_taker(picking: bool, tool_captures: bool) -> EscapeTaker {
+    if picking {
+        EscapeTaker::Pick
+    } else if tool_captures {
+        EscapeTaker::ToolSession
+    } else {
+        EscapeTaker::Canvas
+    }
+}
+
+/// Escape or Enter on the canvas: the active tool takes it (as "Escape").
+/// Then, on ESCAPE only, the mask law runs (`Model::exit_mask_mode_on_escape`;
+/// OPACITY.md §Preview interactions names Escape alone, and the Mac and the
+/// engine's key door run it on Escape only; rows 186, 187).
+fn escape_or_enter(st: &mut AppState, escape: bool) {
+    let kind = st.active_tool;
+    if let Some(tab) = st.tab_mut() {
+        if let Some(tool) = tab.tools.get_mut(&kind) {
+            tool.on_key(&mut tab.model, "Escape");
+        }
+        if escape {
+            tab.model.exit_mask_mode_on_escape();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Row 187: only ESCAPE runs the mask law. OPACITY.md §Preview
+    /// interactions names Escape alone, and the Mac and the engine's key door
+    /// (row 186) run it on Escape only; the web ran it on Enter too.
+    #[test]
+    fn enter_leaves_mask_isolation_and_mask_editing_alone_and_escape_exits_them() {
+        use crate::document::model::EditingTarget;
+        use crate::workspace::app_state::TabState;
+        let mut st = AppState::new();
+        st.tabs.push(TabState::new());
+        st.active_tab = st.tabs.len() - 1;
+        let set = |st: &mut AppState| {
+            let m = &mut st.tab_mut().unwrap().model;
+            m.mask_isolation_path = Some(vec![0, 0]);
+            m.editing_target = EditingTarget::Mask(vec![0, 0]);
+        };
+        let read = |st: &mut AppState| {
+            let m = &st.tab_mut().unwrap().model;
+            (m.mask_isolation_path.clone(), m.editing_target.clone())
+        };
+        set(&mut st);
+        escape_or_enter(&mut st, false);
+        assert_eq!(read(&mut st), (Some(vec![0, 0]), EditingTarget::Mask(vec![0, 0])),
+                   "Enter changes neither mask mode");
+        escape_or_enter(&mut st, true);
+        assert_eq!(read(&mut st), (None, EditingTarget::Mask(vec![0, 0])),
+                   "the control: Escape exits isolation first");
+    }
+
+    /// Row 201: the Escape ORDER. An armed pick takes it before a capturing
+    /// tool and before the canvas (whose path runs the mask law); all four
+    /// input pairs, so moving the pick below either reds.
+    #[test]
+    fn an_armed_pick_takes_the_escape_before_a_tool_session_and_the_canvas() {
+        assert_eq!(escape_taker(true, true), EscapeTaker::Pick, "before a tool's session");
+        assert_eq!(escape_taker(true, false), EscapeTaker::Pick, "before the canvas and its mask law");
+        assert_eq!(escape_taker(false, true), EscapeTaker::ToolSession);
+        assert_eq!(escape_taker(false, false), EscapeTaker::Canvas);
+    }
+
+    /// Row 198 (GRADIENT.md EYEDROPPER_BUTTON): an Escape while the
+    /// eyedropper's pick is armed cancels the pick and nothing else sees it,
+    /// as the engine's key door does
+    /// (`escape_through_the_key_door_cancels_an_armed_eyedropper_pick_first`).
+    /// `keydown` asks `try_cancel_gradient_pick` before any other Escape path.
+    #[test]
+    fn an_armed_eyedropper_pick_takes_the_escape_and_isolation_stays() {
+        use crate::workspace::app_state::TabState;
+        let mut st = AppState::new();
+        st.tabs.push(TabState::new());
+        st.active_tab = st.tabs.len() - 1;
+        st.tab_mut().unwrap().model.mask_isolation_path = Some(vec![0, 0]);
+        assert!(!st.try_cancel_gradient_pick(), "unarmed, the Escape is not the pick's");
+        st.gradient_panel.picking = true;
+        assert!(st.try_cancel_gradient_pick(), "armed, the Escape is the pick's");
+        assert!(!st.gradient_panel.picking, "and it cancels the pick");
+        assert_eq!(st.tab_mut().unwrap().model.mask_isolation_path, Some(vec![0, 0]),
+                   "nothing else saw it: isolation stays");
+        assert!(!st.try_cancel_gradient_pick(), "the next Escape is ordinary");
+    }
 
     // The allowlist's two members, and the reason each is on it.
     #[test]

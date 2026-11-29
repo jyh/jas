@@ -34,7 +34,7 @@ struct PanelWidgetEvents {
             WidgetEvent.commit(widget: widget, text: text, store: model.stateStore,
                                panel: panel, actions: ws?.actions(),
                                dialogs: ws?.dialogs(),
-                               platformEffects: alignPlatformEffects(model: model),
+                               platformEffects: platformEffects,
                                host: host)
         }
     }
@@ -45,7 +45,72 @@ struct PanelWidgetEvents {
         run { host, panel, ws in
             WidgetEvent.press(widget: widget, store: model.stateStore, panel: panel,
                               actions: ws?.actions(), dialogs: ws?.dialogs(),
-                              platformEffects: alignPlatformEffects(model: model),
+                              platformEffects: platformEffects,
+                              host: host)
+        }
+    }
+
+    /// One slider gesture on a stops widget (WIDGET_EVENTS.md §The stops
+    /// kind): `name` is the gesture and `params` its raw parameters.
+    @discardableResult
+    func gesture(_ widget: [String: Any], name: String, params: [String: Any]) -> WidgetEvent.Result {
+        run { host, panel, ws in
+            WidgetEvent.gesture(widget: widget, name: name, params: params, store: model.stateStore,
+                                panel: panel, actions: ws?.actions(), dialogs: ws?.dialogs(),
+                                platformEffects: platformEffects, model: model,
+                                host: host)
+        }
+    }
+
+    /// Click a button or icon button (WIDGET_EVENTS.md, "Clicking a button").
+    /// `modifiers` are the click's `shift`/`ctrl`/`meta`/`alt`.
+    /// Any node's declared entries for `event` (``WidgetEvent/behaviorEvent``),
+    /// in this route's scope: a Layers row's container reached by a script's
+    /// `row` step, with the row's `node` in ``scope``.
+    @discardableResult
+    func behavior(_ widget: [String: Any], event: String,
+                  modifiers: [String: Any] = [:]) -> WidgetEvent.Result {
+        run { host, _, ws in
+            WidgetEvent.behaviorEvent(widget: widget, event: event, store: model.stateStore,
+                                      modifiers: modifiers, actions: ws?.actions(),
+                                      dialogs: ws?.dialogs(), platformEffects: platformEffects,
+                                      model: model, host: host)
+        }
+    }
+
+    /// Deliver `input`, `keydown` or `blur` to a text field
+    /// (``WidgetEvent/textEntry``) in this route's scope: a Layers row's
+    /// rename field, reached by a script's `row` step, has the row's `node`
+    /// in ``scope``.
+    @discardableResult
+    func textEntry(_ widget: [String: Any], event: String, text: String?, key: String? = nil,
+                   modifiers: [String: Any] = [:]) -> WidgetEvent.Result {
+        run { host, panel, ws in
+            WidgetEvent.textEntry(widget: widget, event: event, store: model.stateStore,
+                                  panel: panel, text: text, key: key, modifiers: modifiers,
+                                  actions: ws?.actions(), dialogs: ws?.dialogs(),
+                                  platformEffects: platformEffects, model: model, host: host)
+        }
+    }
+
+    /// Run item `index` of `widget`'s `context_menu:` in this route's scope
+    /// (``WidgetEvent/contextMenuItem``): a Layers row's, with its `node`.
+    @discardableResult
+    func contextMenuItem(_ widget: [String: Any], index: Int) -> WidgetEvent.Result {
+        run { host, _, ws in
+            WidgetEvent.contextMenuItem(widget: widget, index: index, store: model.stateStore,
+                                        actions: ws?.actions(), dialogs: ws?.dialogs(),
+                                        platformEffects: platformEffects, model: model, host: host)
+        }
+    }
+
+    @discardableResult
+    func click(_ widget: [String: Any], modifiers: [String: Any] = [:]) -> WidgetEvent.Result {
+        run { host, panel, ws in
+            WidgetEvent.click(widget: widget, event: "click", store: model.stateStore,
+                              panel: panel, modifiers: modifiers,
+                              actions: ws?.actions(), dialogs: ws?.dialogs(),
+                              platformEffects: platformEffects,
                               host: host)
         }
     }
@@ -59,9 +124,25 @@ struct PanelWidgetEvents {
                              event: alt ? "alt_toggle" : "toggle",
                              store: model.stateStore, panel: panel,
                              actions: ws?.actions(), dialogs: ws?.dialogs(),
-                             platformEffects: alignPlatformEffects(model: model),
+                             platformEffects: platformEffects,
                              host: host)
         }
+    }
+
+    /// The platform effects an event runs with. A panel's are Align's. A
+    /// dialog's are also the tool table's, which carries
+    /// `doc.{scale,rotate,shear}.apply` and `doc.preview.{restore,clear}`:
+    /// the dialog's `on_change` (`rotate_options_preview`) runs inside the
+    /// event, and without them it changed nothing on the canvas. A dialog's
+    /// OK already runs with that table (``LayersPanel/dispatchYamlAction``).
+    private var platformEffects: [String: PlatformEffect] {
+        var table = alignPlatformEffects(model: model)
+        if panelId == nil {
+            for (key, handler) in buildYamlToolEffects(model: model) where table[key] == nil {
+                table[key] = handler
+            }
+        }
+        return table
     }
 
     private func run(
@@ -74,10 +155,26 @@ struct PanelWidgetEvents {
             // `panel.` targets and `set_panel_state` write the active panel.
             store.setActivePanel(pid)
             Self.seedTwoWayGlobals(panel: panel, panelId: pid, store: store)
+            Self.seedLayoutHeldPanelState(scope: scope, panelId: pid, store: store)
         }
         let dialogBefore = store.getDialogId()
-        let host = WidgetEvent.Host(scope: scope, writeBind: writeBind, dispatch: dispatch)
+        // Row 277: a behavior's `dialog.*` writes land in the store, and the
+        // dialog VIEW re-syncs only on `onDialogWrite`, which `writeBind` fires
+        // for the widget's own bound field alone. So the view, whose context
+        // OK's params resolve against, never heard a Size preset's width.
+        let dialogStateBefore = dialogBefore != nil ? store.getDialogState() : [:]
+        var heard = Set<String>()
+        let host = WidgetEvent.Host(scope: scope, writeBind: { scope, key, value, global in
+            if scope != "panel" { heard.insert(key) }
+            self.writeBind(scope: scope, key: key, value: value, global: global)
+        }, dispatch: dispatch)
         let result = event(host, panel, ws)
+        if let id = dialogBefore, store.getDialogId() == id, let onDialogWrite = onDialogWrite {
+            for (key, value) in store.getDialogState() where !heard.contains(key)
+                && !Self.sameValue(dialogStateBefore[key], value) {
+                onDialogWrite(key, value)
+            }
+        }
         if result.outcome == "committed" {
             // A behavior's store writes bypass commitPanelField's bump, and
             // a bound widget re-reads only when the version moves.
@@ -87,6 +184,15 @@ struct PanelWidgetEvents {
             onDialogClosed?()
         }
         return result
+    }
+
+    /// Value equality for store values (JSON-shaped `Any?`).
+    static func sameValue(_ a: Any?, _ b: Any?) -> Bool {
+        switch (a, b) {
+        case (nil, nil): return true
+        case (nil, _), (_, nil): return false
+        case let (x?, y?): return NSDictionary(dictionary: ["v": x]).isEqual(to: ["v": y])
+        }
     }
 
     private func writeBind(scope: String, key: String, value: Any?, global: String?) {
@@ -143,6 +249,24 @@ struct PanelWidgetEvents {
     }
 }
 
+extension PanelWidgetEvents {
+    /// The `panel.*` keys this app holds on the LAYOUT (Opacity's New Opacity
+    /// Masks preferences, ``opacityHeldPanelState``), taken from the scope the
+    /// view rendered into the store before an event. A behavior reads
+    /// `panel.*` from the store (``WidgetEvent/scopeLocals`` leaves `panel` to
+    /// it), and the Mac's menu writes the layout, so without this Make Mask's
+    /// `doc.op` read the bundle's default whatever the menu showed (row 169
+    /// slice 1b). The engine's store holds these keys itself.
+    static func seedLayoutHeldPanelState(scope: [String: Any], panelId: String,
+                                         store: StateStore) {
+        guard panelId == "opacity_panel_content",
+              let shown = scope["panel"] as? [String: Any] else { return }
+        for key in opacityHeldPanelState(OpacityPanelState()).keys.sorted() {
+            if let v = shown[key] { store.setPanel(panelId, key, v) }
+        }
+    }
+}
+
 // MARK: - The panel-write host and the panel action dispatcher
 
 /// Commit a write to the panel state: store → bump version →
@@ -162,6 +286,15 @@ struct PanelWidgetEvents {
 /// `terminal` marks a finished edit (slider pointer-up, Enter / blur in a
 /// value box) as opposed to a live drag tick; it is passed straight through
 /// to ``notifyPanelStateChanged``, whose Color branch is the only reader.
+/// The Properties field an Opacity panel key writes, or nil.
+func opacityPropertiesField(_ key: String) -> String? {
+    switch key {
+    case "opacity": return "opacity"
+    case "blend_mode": return "blend"
+    default: return nil
+    }
+}
+
 func commitPanelField(
     model: Model, panelId pid: String, key: String, value: Any?,
     terminal: Bool = false, mirror: String? = nil
@@ -200,6 +333,16 @@ func commitPanelField(
         applyPropertiesField(controller: Controller(model: model),
                              field: String(key.dropFirst("prop_".count)),
                              value: value)
+    }
+    // The Opacity panel's two inputs write the SAME two element attributes
+    // the Properties panel writes, so they run the SAME law (Rust's engine:
+    // `panel_behavior::opacity_prop_key`, W2b-8). `panel.opacity` is PERCENT,
+    // which `applyPropertiesField` divides by 100 and clamps. Until
+    // 2026-10-17 nothing here mapped them, so in this app the blend-mode
+    // select and the opacity field changed the panel and never the
+    // selection; the `opacity.blend_mode` input script found it.
+    if pid == "opacity_panel_content", let field = opacityPropertiesField(key) {
+        applyPropertiesField(controller: Controller(model: model), field: field, value: value)
     }
     model.panelStateVersion &+= 1
     // Name the committed field: the Stroke panel's apply is
@@ -251,6 +394,20 @@ func commitPanelWidgetValue(
         }
         ColorPanel.setActiveColor(color, model: model)
     }
+}
+
+/// Whether `effects` name a `doc.*` effect that `table` has no handler for,
+/// at any depth: inside an `if:` branch, a `foreach`'s body, or any other
+/// nested effect list (row 283). Such an action must run through the Layers
+/// registry, which holds the `doc.*` handlers.
+func effectsNeedDocRegistry(_ effects: Any?, table: [String: PlatformEffect]) -> Bool {
+    if let d = effects as? [String: Any] {
+        return d.contains { k, v in
+            (k.hasPrefix("doc.") && table[k] == nil) || effectsNeedDocRegistry(v, table: table)
+        }
+    }
+    if let a = effects as? [Any] { return a.contains { effectsNeedDocRegistry($0, table: table) } }
+    return false
 }
 
 /// Dispatch a YAML action by looking it up in the actions catalog
@@ -306,53 +463,48 @@ func dispatchPanelAction(
             }
         }
         return
-    case "new_symbol", "place_instance", "delete_symbol_action":
-        // Symbols panel footer buttons. Native intercept: mint ids by
-        // the value-in-op rule and call the shared symbol Controller
-        // ops (the YAML actions are `log` stubs). Mirrors the Rust
-        // `dispatch_action` symbol arms; the reference-aware delete
-        // confirm is a synchronous native modal. The panel's
-        // `selected_symbol` is already pinned in the store as the
-        // active panel, so SymbolsPanel reads / writes it directly.
-        SymbolsPanel.dispatchSymbolAction(name, model: model)
+    case "place_instance", "new_symbol":
+        // Their YAML says what they do (`doc.place_instance`,
+        // `doc.new_symbol`), through the dispatcher that holds the `doc.*`
+        // handlers.
+        LayersPanel.dispatchYamlAction(name, model: model)
         return
-    case "place_concept_instance", "promote_to_concept":
-        // Concepts panel: native intercept (the YAML action is a `log`
-        // stub). `place_concept_instance` builds a Generated from the
-        // panel-selected concept + its default params (id minted value-in-op);
-        // `promote_to_concept` (CONCEPTS.md §10 — the fitter / promote)
-        // detects + replaces the single selected raw shape with a Generated.
-        // WITHOUT this native arm, `promote_to_concept` falls through to its
-        // YAML `log` stub and never fires — the Swift analogue of the Rust
-        // dispatch-gate bug. Mirrors the Rust dispatch arm.
-        ConceptsPanel.dispatch(name, model: model)
+    case "delete_symbol_action":
+        // Symbols panel footer button: its YAML, with the confirm presented
+        // as the Mac's NSAlert (``SymbolsPanel/runDeleteSymbol(_:confirm:)``).
+        SymbolsPanel.runDeleteSymbol(model)
         return
-    case "set_concept_param":
-        // Concepts panel Slice 2: native intercept (the YAML action is a
-        // `log` stub). The committed field value arrives as `event.value`
-        // (params.value) alongside the declared `param.name` (params.name);
-        // write it onto the single selected Generated instance so it
-        // re-generates live. Mirrors the Rust `set_concept_param` arm.
-        if let pname = params["name"] as? String {
-            let value: Double = {
-                if let d = params["value"] as? Double { return d }
-                if let i = params["value"] as? Int { return Double(i) }
-                if let s = params["value"] as? String, let d = Double(s) { return d }
-                return 0
-            }()
-            ConceptsPanel.setParam(model: model, name: pname, value: value)
+    case "place_concept_instance", "set_concept_param", "apply_concept_operation":
+        // Their YAML says what they do (`doc.place_concept_instance`,
+        // `doc.set_concept_param`, `doc.apply_concept_operation`), through the
+        // dispatcher that holds the `doc.*` handlers; the widget's `params`
+        // ride as `param.*`.
+        LayersPanel.dispatchYamlAction(name, model: model, params: params)
+        return
+    case "promote_to_concept":
+        // Its YAML says what it does (`doc.promote_to_concept`), through the
+        // dispatcher that holds the `doc.*` handlers.
+        LayersPanel.dispatchYamlAction(name, model: model)
+        return
+    case "delete_layer_selection":
+        // The reference-aware gate (delete_layer_orphan_confirm.yaml), in the
+        // DISPATCH, as the web keeps it (`renderer.rs`), so every route that
+        // reaches the action meets it (STATUS-jas row 141 part 2b). The
+        // deletion paths are the PANEL selection. Orphans: open the confirm with
+        // their count and run nothing; its OK runs the distinct
+        // `delete_layer_orphan_confirm_ok`, so this does not re-fire. None:
+        // fall through to the action.
+        let orphans = DependencyIndex.orphanedReferences(
+            model.document, layersPanelSelection(model: model)).count
+        if orphans > 0 {
+            let ws = WorkspaceData.load()
+            runEffects([["open_dialog": ["id": "delete_layer_orphan_confirm",
+                                         "params": ["count": orphans]] as [String: Any]]],
+                       ctx: ctx, store: store, actions: actions,
+                       dialogs: ws?.data["dialogs"] as? [String: Any])
+            onDialogOpened?()
+            return
         }
-        return
-    case "apply_concept_operation":
-        // Concepts panel Slice 3 (CONCEPTS.md §9): native intercept (the YAML
-        // action is a `log` stub). The operation id arrives as `params.op_id`;
-        // resolve its `set:` expressions over the single selected Generated
-        // instance's current params and bake the result into the op.
-        // Mirrors the Rust `apply_concept_operation` arm.
-        if let opId = params["op_id"] as? String {
-            ConceptsPanel.applyOperation(model: model, opId: opId)
-        }
-        return
     default:
         break
     }
@@ -363,6 +515,21 @@ func dispatchPanelAction(
         return
     }
     var ctxWithParams = ctx
+    // Row 210: the `panel.*` keys this app holds on the MODEL (the Layers
+    // `isolation_stack`, ``modelHeldPanelState``). A behavior's ctx comes from
+    // ``WidgetEvent/scopeLocals``, which drops the render scope's `panel` in
+    // favour of the store's, so the action read the store's `[]` and the
+    // declared breadcrumb's `exit_isolation_to_level` popped nothing while
+    // reporting committed. Overlay them on the active panel, as
+    // ``LayersPanel/dispatchYamlAction`` builds its own `panel`.
+    if let pid = store.getActivePanelId() {
+        let held = modelHeldPanelState(pid, model: model)
+        if !held.isEmpty {
+            var panel = (ctx["panel"] as? [String: Any]) ?? store.getActivePanelState()
+            for (k, v) in held { panel[k] = v }
+            ctxWithParams["panel"] = panel
+        }
+    }
     // Declared param defaults under the caller's params, same law as the
     // other two generic dispatchers (``LayersPanel/dispatchYamlAction``,
     // ``runYamlActionByName``) and as Rust's `dispatch_action`. Stated once
@@ -377,9 +544,27 @@ func dispatchPanelAction(
     let ws = WorkspaceData.load()
     let dialogs = ws?.data["dialogs"] as? [String: Any]
     let beforeDlg = store.getDialogId()
-    runEffects(effects, ctx: ctxWithParams, store: store,
-               actions: actions, dialogs: dialogs,
-               platformEffects: platformEffects)
+    // An effect Align's table cannot run goes to the Layers registry, in this
+    // caller's scope (the row it was pressed in). The test is the EFFECTS, not
+    // the category label: until row 179 only `category: layers` went there, so
+    // the Artboards panel's rename confirm (`doc.set_artboard_field`) and its
+    // Move Up / Down (`doc.move_artboards_*`) ran their YAML here, found no
+    // handler, and changed nothing. And at ANY DEPTH (row 283): New Artboard
+    // and Delete Artboards hold `doc.create_artboard` / `doc.delete_artboard_by_id`
+    // inside an `if:`, so a top-level test sent them to Align's table, and the
+    // Mac's `ap_new` and `ap_delete` reported committed and did nothing.
+    let needsDocRegistry = effectsNeedDocRegistry(effects, table: platformEffects)
+    if actionDef["category"] as? String == "layers" || needsDocRegistry {
+        // A Layers action writes the document (`snapshot`, `doc.op`), and
+        // Align's table holds no `doc.*` handler, so run it through the
+        // Layers registry, in this caller's scope (the row it was pressed in).
+        LayersPanel.runEffectsInScope(actionName: name, effects: effects, ctx: ctxWithParams,
+                                      model: model, actions: actions, dialogs: dialogs)
+    } else {
+        runEffects(effects, ctx: ctxWithParams, store: store,
+                   actions: actions, dialogs: dialogs,
+                   platformEffects: platformEffects)
+    }
     // Bridge a store-level dialog transition to the SwiftUI
     // overlay — without this, open_dialog effects from widget
     // clicks left the dialog state in the store but nothing

@@ -2,20 +2,27 @@ id: character_panel_content
 type: panel
 summary: "Character"
 description: >
-  Character formatting panel — initial placeholder implementation.
-  Provides font family, style-name, font size, leading, kerning,
-  tracking, vertical and horizontal scale, baseline shift, character
-  rotation, six character toggle buttons (All Caps, Small Caps,
-  Superscript, Subscript, Underline, Strikethrough), language, and
-  anti-aliasing mode, all bound to panel-local state.
+  Character formatting panel: font family, style name, font size,
+  leading, kerning, tracking, vertical and horizontal scale, baseline
+  shift, character rotation, six character toggle buttons (All Caps,
+  Small Caps, Superscript, Subscript, Underline, Strikethrough),
+  language, and anti-aliasing mode.
 
-  Everything here is a placeholder bound to panel-local state — no
-  control is yet wired to per-tspan attributes on the selection.
-  Real editing arrives alongside the tspan-aware Character panel
-  work (set_character_attribute via the unified TSPAN.md algorithm,
-  mixed-value display for character-range selections, parens-default
-  display for computed defaults, and the Snap to Glyph section) once
-  that plumbing is in place across all four native apps.
+  Its controls display panel state, and a committed edit writes to the
+  selected text by the field-scoped apply law (transcripts/CHARACTER.md
+  "The field-scoped apply law"; the reference's field-to-group table is
+  workspace_interpreter/character_law.py): the edited field writes only
+  the attribute group it owns, and every other character attribute is
+  kept as each element has it. A field that owns no attribute (the
+  Snap to Glyph flags, the section toggles) writes nothing, not even an
+  undo step. With a text element selected as an object, the edit
+  writes that element's attributes, element by element. With a
+  character range selected in an editing session, it writes per-tspan
+  overrides on the range (TSPAN.md), so a range can carry its own
+  rotation or baseline shift; kerning and the two glyph scales have no
+  per-tspan form and write nothing on a range. With a bare caret, it
+  sets the formatting of the next typed character and changes no
+  document. With no text selected, the panel is disabled.
 
 state:
   font_family:
@@ -68,19 +75,19 @@ state:
   all_caps:
     type: bool
     default: false
-    description: "All Caps. Mutually exclusive with Small Caps in the full spec; not enforced yet."
+    description: "All Caps. Mutually exclusive with Small Caps: turning one on clears the other on the selection. With a text selected the field shows the selection (text-transform uppercase), so the menu check and the toggle never show both on; a toggle writes the negation of that shown value."
   small_caps:
     type: bool
     default: false
-    description: "Small Caps."
+    description: "Small Caps (font-variant small-caps). Mutually exclusive with All Caps; with a text selected the field shows the selection."
   superscript:
     type: bool
     default: false
-    description: "Superscript. Mutually exclusive with Subscript in the full spec; not enforced yet."
+    description: "Superscript. Mutually exclusive with Subscript: turning one on clears the other on the selection. With a text selected the field shows the selection (baseline-shift super), so the menu check and the toggle never show both on; a toggle writes the negation of that shown value."
   subscript:
     type: bool
     default: false
-    description: "Subscript."
+    description: "Subscript (baseline-shift sub). Mutually exclusive with Superscript; with a text selected the field shows the selection."
   underline:
     type: bool
     default: false
@@ -399,7 +406,7 @@ content:
               description: "Render the selection in uppercase."
               style: { width: 24, height: 24 }
               bind:
-                value: "panel.all_caps"
+                checked: "panel.all_caps"
         - type: container
           col: 2
           style: { alignment: center }
@@ -411,7 +418,7 @@ content:
               description: "Render lowercase letters as x-height-sized capitals."
               style: { width: 24, height: 24 }
               bind:
-                value: "panel.small_caps"
+                checked: "panel.small_caps"
         - type: container
           col: 2
           style: { alignment: center }
@@ -423,7 +430,7 @@ content:
               description: "Position the selection above the baseline."
               style: { width: 24, height: 24 }
               bind:
-                value: "panel.superscript"
+                checked: "panel.superscript"
         - type: container
           col: 2
           style: { alignment: center }
@@ -435,7 +442,7 @@ content:
               description: "Position the selection below the baseline."
               style: { width: 24, height: 24 }
               bind:
-                value: "panel.subscript"
+                checked: "panel.subscript"
         - type: container
           col: 2
           style: { alignment: center }
@@ -447,7 +454,7 @@ content:
               description: "Underline the selected text."
               style: { width: 24, height: 24 }
               bind:
-                value: "panel.underline"
+                checked: "panel.underline"
         - type: container
           col: 2
           style: { alignment: center }
@@ -459,7 +466,7 @@ content:
               description: "Strike through the selected text."
               style: { width: 24, height: 24 }
               bind:
-                value: "panel.strikethrough"
+                checked: "panel.strikethrough"
 
     # ── Language (col-6) + Anti-aliasing (col-6) ──────────────
     - type: row
@@ -522,9 +529,15 @@ content:
                 value: "panel.anti_aliasing"
 
     - type: separator
+      # Row 215: the section shows only while "Show Snap to Glyph Options"
+      # is checked (panel.snap_to_glyph_visible, declared in state above).
+      bind: { visible: "panel.snap_to_glyph_visible" }
 
     # ── Snap to Glyph header (col-6 label + col-2 indicator + col-1 info; 3-col right pad intentional) ──
     - type: row
+      # Row 215: the section shows only while "Show Snap to Glyph Options"
+      # is checked (panel.snap_to_glyph_visible, declared in state above).
+      bind: { visible: "panel.snap_to_glyph_visible" }
       children:
         - type: container
           col: 6
@@ -550,6 +563,9 @@ content:
 
     # ── 6 Snap-to-Glyph category toggles (each col-2) ─────────
     - type: row
+      # Row 215: the section shows only while "Show Snap to Glyph Options"
+      # is checked (panel.snap_to_glyph_visible, declared in state above).
+      bind: { visible: "panel.snap_to_glyph_visible" }
       children:
         - type: container
           col: 2
@@ -562,7 +578,7 @@ content:
               description: "Snap to the invisible baseline letters sit on."
               style: { width: 24, height: 24 }
               bind:
-                value: "panel.snap_baseline"
+                checked: "panel.snap_baseline"
         - type: container
           col: 2
           style: { alignment: center }
@@ -574,7 +590,7 @@ content:
               description: "Snap to the top of lowercase letters (x, a, e, ...)."
               style: { width: 24, height: 24 }
               bind:
-                value: "panel.snap_x_height"
+                checked: "panel.snap_x_height"
         - type: container
           col: 2
           style: { alignment: center }
@@ -586,7 +602,7 @@ content:
               description: "Snap to the left/right/top/bottom edges of a specific letter."
               style: { width: 24, height: 24 }
               bind:
-                value: "panel.snap_glyph_bounds"
+                checked: "panel.snap_glyph_bounds"
         - type: container
           col: 2
           style: { alignment: center }
@@ -598,7 +614,7 @@ content:
               description: "Snap to guides near the Baseline, x-Height, and Glyph Bounds, based on the glyph's shape and layout."
               style: { width: 24, height: 24 }
               bind:
-                value: "panel.snap_proximity_guides"
+                checked: "panel.snap_proximity_guides"
         - type: container
           col: 2
           style: { alignment: center }
@@ -610,7 +626,7 @@ content:
               description: "Snap to the slant lines of letters like V or A."
               style: { width: 24, height: 24 }
               bind:
-                value: "panel.snap_angular_guides"
+                checked: "panel.snap_angular_guides"
         - type: container
           col: 2
           style: { alignment: center }
@@ -622,4 +638,4 @@ content:
               description: "Snap to the actual mathematical anchor points on glyph outlines."
               style: { width: 24, height: 24 }
               bind:
-                value: "panel.snap_anchor_point"
+                checked: "panel.snap_anchor_point"

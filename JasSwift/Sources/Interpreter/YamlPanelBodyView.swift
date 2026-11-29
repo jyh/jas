@@ -101,8 +101,26 @@ func resolveIconButtonSize(
     return flyoutDefault ?? 20
 }
 
+/// Where a click hands a menu its action asked the HOST for (`open_menu`,
+/// ``StateStore/pendingMenu``, STATUS-jas row 8). The dock installs it with
+/// its layout and model; it is nil outside a dock, where nothing pops up.
+/// It is handed the requesting widget's own view when the widget carries one
+/// (``WidgetEvent/clickRequestsMenu(_:actions:)``, row 282), so the menu
+/// drops below the widget however it was pressed.
+private struct MenuRequestKey: EnvironmentKey {
+    static let defaultValue: ((String, NSView?) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var onMenuRequest: ((String, NSView?) -> Void)? {
+        get { self[MenuRequestKey.self] }
+        set { self[MenuRequestKey.self] = newValue }
+    }
+}
+
 /// Renders a YAML element tree as a SwiftUI view.
 struct YamlElementView: View {
+    @Environment(\.onMenuRequest) private var onMenuRequest
     let element: [String: Any]
     let context: [String: Any]
     var model: Model?
@@ -189,8 +207,93 @@ struct YamlElementView: View {
     /// Anonymous widgets get `""`, which is the default anyway — the id is the
     /// YAML's own, so it is exactly the name a scenario file would use.
     var body: some View {
-        bodyContent
-            .accessibilityIdentifier((element["id"] as? String) ?? "")
+        // Row 316 (309d): a container's label, decided by its TYPE as the
+        // web's dispatch decides (`render_container`), never by whether it
+        // has children: a Path B chrome entry is a container stripped of them.
+        let axLabel = Self.containerAxLabel(element, context)
+        if element["children"] != nil {
+            // A container is its own accessibility element CONTAINING its
+            // children, so each child keeps its own identifier. Without this
+            // the container's identifier spread down onto every descendant on
+            // the flex path: in the Color panel all 32 elements read
+            // `cp_content` and `cp_hex` could not be found (level-2 script
+            // `color.hex`, docs/TESTING.md section 6).
+            // Row 302 slice 2: the identifier the engine's plan carries (a
+            // row's own template resolved, any other withheld), never a raw
+            // template shared by every row.
+            // Row 316 (309d): and its label, from its summary by the same
+            // rule (`yamlAxLabel`), the twin of the web's named group and the
+            // Windows hit surface's Name; none when it gives none.
+            bodyContent
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier(yamlAxIdentifier(element, context))
+                .modifier(YamlAxLabelModifier(label: axLabel))
+                .fifoTarget(yamlAxIdentifier(element, context))
+        } else if axLabel != nil {
+            // Row 316 (309d): a labelled container with no children is a Path
+            // B chrome entry (`strippedChromeNode`): the row's own element,
+            // named by its summary, the twin of the Windows hit surface.
+            bodyContent
+                .accessibilityElement(children: .ignore)
+                .accessibilityIdentifier(yamlAxIdentifier(element, context))
+                .modifier(YamlAxLabelModifier(label: axLabel))
+                .fifoTarget(yamlAxIdentifier(element, context))
+        } else {
+            bodyContent
+                .accessibilityIdentifier(yamlAxIdentifier(element, context))
+                .fifoTarget(yamlAxIdentifier(element, context))
+        }
+    }
+
+    /// Row 316 (309d): the element types the web renders as a container
+    /// (`render_el_settled`'s `"container" | "row" | "col"` arm), whose
+    /// summary is their accessible label.
+    static func isContainerType(_ el: [String: Any]) -> Bool {
+        ["container", "row", "col"].contains(el["type"] as? String ?? "")
+    }
+
+    /// Row 316 (309d): whether a container's content scrolls, by its declared
+    /// `style` (`overflow`, `overflow_x` or `overflow_y` of `auto` or
+    /// `scroll`). Twin of Rust `container_scrolls` (renderer.rs).
+    static func containerScrolls(_ el: [String: Any]) -> Bool {
+        let style = el["style"] as? [String: Any] ?? [:]
+        return ["overflow", "overflow_x", "overflow_y"].contains {
+            ["auto", "scroll"].contains(style[$0] as? String ?? "")
+        }
+    }
+
+    /// Row 316 (309d): a container's accessible label, the twin of Rust
+    /// `container_ax`'s: `yamlAxLabel` for a container that does not scroll,
+    /// none for a leaf or a scrolling container. A label on a scrolling
+    /// container hides its whole subtree from the accessibility tree (measured
+    /// on a slot 11-28: `bp_brush_tiles` read as a leaf, its 9 tiles gone).
+    static func containerAxLabel(_ el: [String: Any], _ context: [String: Any]) -> String? {
+        guard isContainerType(el), !containerScrolls(el) else { return nil }
+        return yamlAxLabel(el, context)
+    }
+
+    /// Row 316 (309d): a container's accessible label when `yamlAxLabel` gives
+    /// one; with none, the container is left as it was, so VoiceOver reads it
+    /// as it did before.
+    struct YamlAxLabelModifier: ViewModifier {
+        let label: String?
+        @ViewBuilder func body(content: Content) -> some View {
+            if let label { content.accessibilityLabel(SwiftUI.Text(label)) } else { content }
+        }
+    }
+
+    /// Whether this node renders by expanding its `foreach` + `do`.
+    ///
+    /// NOT a `tree_view`: the Mac's Layers tree is `TreeViewContent`, which
+    /// builds its rows from the live document and carries the tree's own law
+    /// (the row context menu, the right-click that selects its row, the Delete
+    /// orphan gate, keyboard rows, drag-and-drop). `lp_tree` gained `foreach` +
+    /// `do` on 10-27 (567b4031) for the PLAN a native shell expands, and this
+    /// branch, which runs before the type dispatch, then took it first, so
+    /// none of that ran on the live Mac panel (row 117 (Mac), measured 11-22).
+    /// The web's twin is `expands_as_foreach` (renderer.rs, #923).
+    static func expandsAsForeach(_ el: [String: Any]) -> Bool {
+        el["foreach"] != nil && el["do"] != nil && el["type"] as? String != "tree_view"
     }
 
     @ViewBuilder
@@ -198,7 +301,7 @@ struct YamlElementView: View {
         // Check bind.visible — if the expression evaluates to false, hide the element.
         if !isVisible() {
             EmptyView()
-        } else if element["foreach"] != nil && element["do"] != nil {
+        } else if Self.expandsAsForeach(element) {
             // Repeat directive: expand template for each item in source list.
             renderRepeat()
         } else if let tmpl = element["_template"] as? String,
@@ -242,9 +345,9 @@ struct YamlElementView: View {
             case "text":
                 renderText()
             case "button":
-                renderButton()
+                renderButton().background(menuAnchorBackground)
             case "icon_button":
-                renderIconButton()
+                renderIconButton().background(menuAnchorBackground)
             case "slider":
                 renderSlider()
             case "number_input":
@@ -282,7 +385,7 @@ struct YamlElementView: View {
             case "separator":
                 renderSeparator()
             case "spacer":
-                Spacer()
+                renderSpacer()
             case "disclosure":
                 renderDisclosure()
             case "panel":
@@ -467,6 +570,7 @@ struct YamlElementView: View {
                 ForEach(0..<items.count, id: \.self) { i in
                     let childScope = scope.extend(itemBindings(varName, item: items[i], index: i))
                     YamlElementView(element: template, context: childScope.toDict(), model: model, panelId: panelId, onWidgetAction: onWidgetAction, theme: theme, flyoutIconDefault: flyoutIconDefault, onDialogWrite: onDialogWrite, onStoreDialogOpened: onStoreDialogOpened, onStoreDialogClosed: onStoreDialogClosed)
+                        .modifier(RepeatIterationAx(id: repeatIterationAxId(foreachId: element["id"] as? String, index: i)))
                 }
             }
         } else if layout == "row" {
@@ -474,22 +578,26 @@ struct YamlElementView: View {
                 ForEach(0..<items.count, id: \.self) { i in
                     let childScope = scope.extend(itemBindings(varName, item: items[i], index: i))
                     YamlElementView(element: template, context: childScope.toDict(), model: model, panelId: panelId, onWidgetAction: onWidgetAction, theme: theme, flyoutIconDefault: flyoutIconDefault, onDialogWrite: onDialogWrite, onStoreDialogOpened: onStoreDialogOpened, onStoreDialogClosed: onStoreDialogClosed)
+                        .modifier(RepeatIterationAx(id: repeatIterationAxId(foreachId: element["id"] as? String, index: i)))
                 }
             }
         } else {
-            VStack(spacing: gap) {
+            // LEADING, as `containerBody`'s column is: rows of different
+            // widths (the Layers tree's indented rows) must share a left
+            // edge, or a deeper row's indent is partly cancelled by
+            // centring (row 189).
+            VStack(alignment: .leading, spacing: gap) {
                 ForEach(0..<items.count, id: \.self) { i in
                     let childScope = scope.extend(itemBindings(varName, item: items[i], index: i))
                     YamlElementView(element: template, context: childScope.toDict(), model: model, panelId: panelId, onWidgetAction: onWidgetAction, theme: theme, flyoutIconDefault: flyoutIconDefault, onDialogWrite: onDialogWrite, onStoreDialogOpened: onStoreDialogOpened, onStoreDialogClosed: onStoreDialogClosed)
+                        .modifier(RepeatIterationAx(id: repeatIterationAxId(foreachId: element["id"] as? String, index: i)))
                 }
             }
         }
     }
 
     private func itemBindings(_ varName: String, item: [String: Any], index: Int) -> [String: Any] {
-        var data = item
-        data["_index"] = index
-        return [varName: data]
+        repeatItemBindings(varName, item: item, index: index)
     }
 
     /// Evaluate a source expression and return the result as a list of dictionaries.
@@ -624,6 +732,40 @@ struct YamlElementView: View {
     @ViewBuilder
     private func containerStyledBody(width w: CGFloat?, height h: CGFloat?,
                                      style: [String: Any], selected: Bool) -> some View {
+        containerChrome(width: w, height: h, style: style, selected: selected)
+            .background(containerBackgroundColor(style) ?? SwiftUI.Color.clear)
+    }
+
+    /// A container's background (row 190), as `render_container` resolves it:
+    /// `bind.background` is template-substituted (`{{...}}`) and then evaluated
+    /// as an expression (the panel-selection highlights, e.g. layers.yaml's
+    /// `if node.panel_selected then theme.colors.selection else 'transparent'`).
+    /// A non-empty string or color from it WINS, `transparent` included (on the
+    /// web it is the later CSS declaration); when it yields nothing,
+    /// `style.background` (evaluated as text) applies. Only a `#hex` paints.
+    /// This path drew the border and never the background, so a selected
+    /// Layers, Artboards, Symbols or Concepts row showed no highlight.
+    private func containerBackgroundColor(_ style: [String: Any]) -> SwiftUI.Color? {
+        var raw: String? = nil
+        if let bind = element["bind"] as? [String: Any],
+           let expr = bind["background"] as? String {
+            switch evaluate(evaluateText(expr, context: context), context: context) {
+            case .string(let v), .color(let v): raw = v.isEmpty ? nil : v
+            default: raw = nil
+            }
+        }
+        if raw == nil, let t = style["background"] as? String {
+            raw = evaluateText(t, context: context)
+        }
+        guard let r = raw?.trimmingCharacters(in: .whitespaces), r.hasPrefix("#") else {
+            return nil
+        }
+        return cssHexColor(r)
+    }
+
+    @ViewBuilder
+    private func containerChrome(width w: CGFloat?, height h: CGFloat?,
+                                 style: [String: Any], selected: Bool) -> some View {
         let hasBorder = style["border"] != nil
         if selected {
             if hasBorder {
@@ -928,6 +1070,8 @@ struct YamlElementView: View {
         let hasMouseDown = behaviors.contains { ($0["event"] as? String) == "mouse_down" }
         let hasMouseUp = behaviors.contains { ($0["event"] as? String) == "mouse_up" }
         let hasPress = hasMouseDown || hasMouseUp
+        // WIDGET_EVENTS.md, "A press-and-hold consumes its click".
+        let holdIds = PressHoldGate.holdTimerIds(element)
         // Double-click a TOOLBAR tool slot → open the active tool's
         // options. Scoped to tool slots only: ``isToolButtonElement``
         // keys on a ``click`` event dispatching ``select_tool`` (the same
@@ -955,8 +1099,8 @@ struct YamlElementView: View {
             .help(summary)
             .disabled(isDisabled)
             .modifier(PressDispatchModifier(
-                onPress: { loc in if hasPress { handleBehaviorClick(eventName: "mouse_down", pressLocation: loc) } },
-                onRelease: { if hasPress { handleBehaviorClick(eventName: "mouse_up") } }
+                onPress: { loc in if hasPress { PressHoldGate.shared.pressed(holdIds); handleBehaviorClick(eventName: "mouse_down", pressLocation: loc) } },
+                onRelease: { if hasPress { PressHoldGate.shared.released(holdIds); handleBehaviorClick(eventName: "mouse_up") } }
             ))
             .modifier(ToolOptionsDblClickModifier(
                 enabled: wantsToolOptionsDblClick, onDoubleClick: toolOptionsAction))
@@ -975,8 +1119,8 @@ struct YamlElementView: View {
                 }
                 .disabled(isDisabled)
                 .modifier(PressDispatchModifier(
-                    onPress: { loc in if hasPress { handleBehaviorClick(eventName: "mouse_down", pressLocation: loc) } },
-                    onRelease: { if hasPress { handleBehaviorClick(eventName: "mouse_up") } }
+                    onPress: { loc in if hasPress { PressHoldGate.shared.pressed(holdIds); handleBehaviorClick(eventName: "mouse_down", pressLocation: loc) } },
+                    onRelease: { if hasPress { PressHoldGate.shared.released(holdIds); handleBehaviorClick(eventName: "mouse_up") } }
                 ))
                 .modifier(ToolOptionsDblClickModifier(
                     enabled: wantsToolOptionsDblClick, onDoubleClick: toolOptionsAction))
@@ -1078,52 +1222,17 @@ struct YamlElementView: View {
     ///    buttons whose behavior is a short effect list rather than
     ///    a named action.
     private func handleWidgetClick() {
-        // Opacity panel: op_make_mask dispatches Controller make or
-        // release based on selection_has_mask. The button has no
-        // ``action`` in yaml — routing is resolved here against the
-        // panel id and the element id. Mirrors the Rust special-case
-        // in ``render_button``.
-        if panelId == "opacity_panel_content",
-           let id = element["id"] as? String, id == "op_make_mask",
-           let m = model {
-            let hasMask = evaluate("selection_has_mask", context: context).toBool()
-            let ctrl = Controller(model: m)
-            if hasMask {
-                ctrl.releaseMaskOnSelection()
-            } else {
-                let clip = (context["_opacity_new_masks_clipping"] as? Bool) ?? true
-                let invert = (context["_opacity_new_masks_inverted"] as? Bool) ?? false
-                ctrl.makeMaskOnSelection(clip: clip, invert: invert)
-            }
-            return
-        }
-        // Opacity panel: op_link_indicator toggles mask.linked on
-        // every selected mask via Controller. OPACITY.md §Document
-        // model. Mirrors the Rust special-case in
-        // ``render_icon_button``.
-        if panelId == "opacity_panel_content",
-           let id = element["id"] as? String, id == "op_link_indicator",
-           let m = model {
-            Controller(model: m).toggleMaskLinkedOnSelection()
-            return
-        }
+        // WIDGET_EVENTS.md, "A press-and-hold consumes its click": the
+        // release of a press whose hold timer fired (the flyout opened) is
+        // not a click.
+        if PressHoldGate.shared.consumesClick(PressHoldGate.holdTimerIds(element)) { return }
         // WIDGET_EVENTS.md, "Clicking a button": a declared `click` behavior
         // IS the click, so the node's `action` runs only when none is declared.
         if WidgetEvent.clickRunsNodeAction(element),
            let actionName = element["action"] as? String {
             let rawParams = (element["params"] as? [String: Any]) ?? [:]
-            var resolved: [String: Any] = [:]
-            for (k, v) in rawParams {
-                if let exprStr = v as? String {
-                    let result = evaluate(exprStr, context: context)
-                    if let any = result.toAny() {
-                        resolved[k] = any
-                    }
-                } else {
-                    resolved[k] = v
-                }
-            }
-            onWidgetAction?(actionName, resolved)
+            onWidgetAction?(actionName,
+                            DialogWidgetActions.resolveParams(rawParams, context: context))
             return
         }
         handleClickBehavior()
@@ -1148,8 +1257,36 @@ struct YamlElementView: View {
     /// effects through the shared `runEffects` pipeline. The
     /// platform-effects registry is scoped to Align for now; other
     /// panels can extend this when they wire up their own handlers.
+    /// The view a menu this widget's click requests is dropped below (row
+    /// 282): an empty AppKit view behind the button, present only when its
+    /// click can request one, so the other buttons carry nothing.
+    @State private var menuAnchor = MenuAnchorBox()
+
+    @ViewBuilder private var menuAnchorBackground: some View {
+        if WidgetEvent.clickRequestsMenu(element, actions: WorkspaceData.load()?.actions() ?? [:]) {
+            MenuAnchorView(anchor: menuAnchor)
+        }
+    }
+
     private func handleClickBehavior() {
         guard let model = model else { return }
+        // A CLICK KIND (`button`, `icon_button`) runs the contract's click
+        // through the app's widget route (``PanelWidgetEvents/click``), the
+        // same route the level-1 input scripts drive, so what a script pins
+        // is what this button does. Other kinds that carry a `click`
+        // behavior (a container row, a text row, a colour swatch) are not
+        // click kinds in WIDGET_EVENTS.md and keep the path below.
+        if let kind = element["type"] as? String, WidgetEvent.clickKinds.contains(kind),
+           let route = widgetEvents {
+            route.click(element, modifiers: currentEventModifiers())
+            // A menu the click asked the host for: taken once, here, and
+            // handed to the dock, which pops it up at the click.
+            if let id = model.stateStore.pendingMenu {
+                model.stateStore.pendingMenu = nil
+                onMenuRequest?(id, menuAnchor.view)
+            }
+            return
+        }
         guard let behavior = element["behavior"] as? [[String: Any]] else { return }
         let ws = WorkspaceData.load()
         let actions = ws?.data["actions"] as? [String: Any]
@@ -1380,7 +1517,7 @@ struct YamlElementView: View {
             // Same number → string rule the expression language uses (and so
             // the same string jas_dioxus's `value: "{value}"` renders from an
             // f64): 12 shows as "12", 12.5 as "12.5".
-            externalValue: numberToCanonicalString(currentValue),
+            externalValue: numberInputText(currentValue),
             commit: { newVal in
                 // WIDGET_EVENTS.md: the number grammar and the declared bounds
                 // decide the value (anything else writes nothing), the bind
@@ -1426,11 +1563,27 @@ struct YamlElementView: View {
         // sees their typed characters disappear. Buffer in a local
         // @State and commit only on Enter / blur so the typed text
         // survives the round-trip.
+        // A field that DECLARES `keydown` or `blur` behaviors gets them
+        // through the text-entry door (WIDGET_EVENTS.md, "Typing in a text
+        // field"; `event.key` names the key). Row 179: the Artboards rename
+        // field declares Enter, Escape and blur, and until this the view sent
+        // only a commit, so a rename could be neither confirmed nor cancelled.
+        let declared = Set(((element["behavior"] as? [[String: Any]]) ?? [])
+            .compactMap { $0["event"] as? String })
+        let entry = widgetEvents
+        let el = element
         BufferedTextField(
             placeholder: placeholder,
             externalValue: currentValue,
             // The text is the value, verbatim (WIDGET_EVENTS.md).
-            commit: { newVal in widgetEvents?.commit(element, text: newVal) }
+            commit: { newVal in widgetEvents?.commit(element, text: newVal) },
+            keydown: declared.contains("keydown")
+                ? { text, key in entry?.textEntry(el, event: "keydown", text: text, key: key) }
+                : nil,
+            blur: declared.contains("blur")
+                ? { text in entry?.textEntry(el, event: "blur", text: text) }
+                : nil,
+            autofocus: (element["autofocus"] as? Bool) ?? false
         )
             .textFieldStyle(.roundedBorder)
             // Text follows the window color scheme (see renderNumberInput):
@@ -1470,13 +1623,20 @@ struct YamlElementView: View {
         let keyValue = ptValue.map { String(format: "%.6f", $0) } ?? "null"
         let stableId = "\(element["id"] as? String ?? "")-\(keyValue)"
 
-        TextField(placeholder, text: Binding<String>(
-            get: { displayValue },
-            // A blank entry clears a nullable field and is refused otherwise;
-            // a refused entry writes nothing, and the remount on the next
-            // write redisplays the prior value.
-            set: { newVal in widgetEvents?.commit(element, text: newVal) }
-        ))
+        // Buffered: the text commits on Enter or blur, never per keystroke.
+        // A `Binding.set` here committed EVERY keystroke, and the commit's new
+        // value changed `stableId`, so the remount took focus away after one
+        // character: typing "50" into X committed 5 (found by the level-2
+        // script `properties.x`, docs/TESTING.md section 6). number_input
+        // buffers for the same reason.
+        // A blank entry clears a nullable field and is refused otherwise;
+        // a refused entry writes nothing, and the remount on the next
+        // write redisplays the prior value.
+        BufferedTextField(
+            placeholder: placeholder,
+            externalValue: displayValue,
+            commit: { newVal in widgetEvents?.commit(element, text: newVal) }
+        )
             .id(stableId)
             .textFieldStyle(.roundedBorder)
             // Text follows the window color scheme (see renderNumberInput):
@@ -1672,8 +1832,7 @@ struct YamlElementView: View {
         }()
         let onDialogWriteCb = onDialogWrite
         let writeAt: (CGFloat, CGFloat) -> Void = { x, y in
-            let s = max(0, min(100, Double(x) / Double(size) * 100))
-            let b = max(0, min(100, (1.0 - Double(y) / Double(size)) * 100))
+            let (s, b) = gradientSB(u: Double(x) / Double(size), v: Double(y) / Double(size))
             onDialogWriteCb?("s", s.rounded())
             onDialogWriteCb?("b", b.rounded())
         }
@@ -1768,8 +1927,8 @@ struct YamlElementView: View {
         case "bl":
             stops = [sui(r, g, 255), sui(r, g, 0)]
             value = Double(bl); maxValue = 255
-        default:  // h: rainbow
-            stops = [.red, .yellow, .green, .cyan, .blue, .purple, .red]
+        default:  // h: rainbow, TOP = MAX like every channel above
+            stops = hueBarHStops.map { sui($0.0, $0.1, $0.2) }
             value = h; maxValue = 359
         }
 
@@ -1777,8 +1936,7 @@ struct YamlElementView: View {
         let channelKey = channel
         let max = maxValue
         let writeAt: (CGFloat) -> Void = { y in
-            let v = Swift.max(0, Swift.min(max, max - Double(y) / Double(height) * max))
-            onDialogWriteCb?(channelKey, v.rounded())
+            onDialogWriteCb?(channelKey, hueBarValue(y: Double(y), height: Double(height), max: max).rounded())
         }
         // Indicator y from current channel value (top = max).
         let indicatorY = (maxValue - value) / maxValue * Double(height)
@@ -2195,9 +2353,13 @@ struct YamlElementView: View {
 
     /// gradient_slider — 1-D stops editor.
     ///
-    /// Phase 0 scope: visual tree + tap-to-select gestures on stop and
-    /// midpoint markers. Full drag state (drag, drag-off-bar delete) and
-    /// keyboard handling are deferred to Phase 5.
+    /// Its pointer reports slider gestures (WIDGET_EVENTS.md §The stops kind)
+    /// through ``PanelWidgetEvents/gesture(_:name:params:)``: a drag on a stop
+    /// or midpoint marker is press, drags, release, and a tap on the bar is
+    /// an add, each with the raw location and `dy` from
+    /// ``gradientSliderPoint(_:width:)``. A key on the focused slider is a
+    /// `key` gesture named by ``gradientSliderKey(_:)``, on macOS 14 and later
+    /// only (`onKeyPress`; this package targets 13, where keys do nothing).
     @ViewBuilder
     private func renderGradientSlider() -> some View {
         let bind = element["bind"] as? [String: Any]
@@ -2235,6 +2397,10 @@ struct YamlElementView: View {
                     .frame(width: geo.size.width, height: 16)
                     .border(SwiftUI.Color.gray, width: 1)
                     .offset(x: 0, y: 14)
+                    .onTapGesture(count: 1, coordinateSpace: .named(gradientSliderSpace)) { p in
+                        let (location, _) = gradientSliderPoint(p, width: geo.size.width)
+                        widgetEvents?.gesture(element, name: "add", params: ["location": location])
+                    }
                 } else {
                     Rectangle().fill(SwiftUI.Color.gray)
                         .frame(width: geo.size.width, height: 16)
@@ -2261,10 +2427,18 @@ struct YamlElementView: View {
                                 .rotationEffect(.degrees(45))
                                 .offset(x: x, y: 2)
                         )
-                        .onTapGesture {
-                            onWidgetAction?("gradient_slider_midpoint_click", ["midpoint_index": i])
-                        }
+                        .allowsHitTesting(false)
                 }
+
+                // The band above the bar takes the diamonds' press
+                // (``gradientSliderMidpointAt``), so a press near a diamond
+                // need not land on its drawn square.
+                Rectangle().fill(SwiftUI.Color.clear)
+                    .contentShape(Rectangle())
+                    .frame(width: geo.size.width, height: 14)
+                    .gesture(sliderDrag(midpoint: true, width: geo.size.width) { [midpoints = sliderMidpoints(stopsRaw), width = geo.size.width] p in
+                        gradientSliderMidpointAt(p, width: width, midpoints: midpoints)
+                    })
 
                 // Stop markers (circles, below bar)
                 ForEach(0..<stopsRaw.count, id: \.self) { i in
@@ -2276,8 +2450,56 @@ struct YamlElementView: View {
                     )
                 }
             }
+            .coordinateSpace(name: gradientSliderSpace)
         }
         .frame(height: 44)
+        .focusable()
+        .modifier(GradientSliderKeys { key, shift in
+            widgetEvents?.gesture(element, name: "key", params: ["key": key, "shift": shift])
+        })
+    }
+
+    /// A marker's drag as slider gestures: its first change is the press (no
+    /// snapshot stands yet), later changes are drags, and its end the release.
+    /// `index` names the marker a press at the drag's start takes; a press it
+    /// names none for reports nothing.
+    private func sliderDrag(midpoint: Bool, width: CGFloat,
+                            index: @escaping (CGPoint) -> Int?) -> some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .named(gradientSliderSpace))
+            .onChanged { value in
+                guard let index = index(value.startLocation) else { return }
+                let (location, dy) = gradientSliderPoint(value.location, width: width)
+                let held = model?.stateStore.getPanel(panelId ?? "", "stops__press")
+                if held == nil || held is NSNull {
+                    // The press carries where the pointer went down, so the
+                    // marker moves by how far it moved, never to it.
+                    let (start, _) = gradientSliderPoint(value.startLocation, width: width)
+                    widgetEvents?.gesture(element, name: midpoint ? "press_midpoint" : "press",
+                                          params: midpoint ? ["pair": index, "location": start]
+                                                           : ["index": index, "location": start])
+                } else {
+                    widgetEvents?.gesture(element, name: midpoint ? "drag_midpoint" : "drag",
+                                          params: midpoint ? ["location": location]
+                                                           : ["location": location, "dy": dy])
+                }
+            }
+            .onEnded { value in
+                guard index(value.startLocation) != nil else { return }
+                let (location, dy) = gradientSliderPoint(value.location, width: width)
+                widgetEvents?.gesture(element, name: midpoint ? "release_midpoint" : "release",
+                                      params: midpoint ? ["location": location]
+                                                       : ["location": location, "dy": dy])
+            }
+    }
+
+    /// Each diamond's location in percent along the bar.
+    private func sliderMidpoints(_ stopsRaw: [[String: Any]]) -> [Double] {
+        (0..<max(stopsRaw.count - 1, 0)).map { i in
+            let left = (stopsRaw[i]["location"] as? Double) ?? 0.0
+            let right = (stopsRaw[i + 1]["location"] as? Double) ?? 100.0
+            let pct = (stopsRaw[i]["midpoint_to_next"] as? Double) ?? 50.0
+            return left + (right - left) * (pct / 100.0)
+        }
     }
 
     @ViewBuilder
@@ -2301,12 +2523,15 @@ struct YamlElementView: View {
                 )
             )
             .offset(x: x, y: 30)
-            .onTapGesture(count: 2) {
-                onWidgetAction?("gradient_slider_stop_dblclick", ["stop_index": index])
-            }
-            .onTapGesture(count: 1) {
-                onWidgetAction?("gradient_slider_stop_click", ["stop_index": index])
-            }
+            // Row 198: a double click on a stop is the stops kind's
+            // `double_press` gesture (WIDGET_EVENTS.md), which selects it and
+            // runs the slider's double_click behaviors: the colour picker
+            // seeded with the stop's colour. It replaces an onWidgetAction
+            // signal nothing in the Swift app handled.
+            .simultaneousGesture(TapGesture(count: 2).onEnded {
+                widgetEvents?.gesture(element, name: "double_press", params: ["index": index])
+            })
+            .gesture(sliderDrag(midpoint: false, width: width) { _ in index })
     }
 
     // MARK: - Separator
@@ -2404,12 +2629,50 @@ struct YamlElementView: View {
     @ViewBuilder
     private func renderTreeView() -> some View {
         if let model = model {
-            TreeViewContent(model: model)
+            TreeViewContent(model: model, onDialogWrite: onDialogWrite,
+                            onStoreDialogOpened: onStoreDialogOpened, onStoreDialogClosed: onStoreDialogClosed,
+                            treeSpec: element)
         } else {
             SwiftUI.Text("[Element hierarchy]")
                 .foregroundColor(.gray)
                 .frame(minHeight: 30)
         }
+    }
+
+    // MARK: - Spacer
+
+    /// A `spacer` that declares `style.width` is exactly that wide; only a
+    /// spacer with no width grows. The width may be a template (the Layers
+    /// indent is `{{node.depth * 16}}`). This is the planner's law
+    /// (`PanelLayout.flexWeight`); drawing every spacer flexible made the
+    /// Layers indent and the leaf's twirl gap stretch, pushing the icons
+    /// right (the Captain's Mac reading, 11-20; row 189).
+    @ViewBuilder
+    private func renderSpacer() -> some View {
+        if let w = YamlElementView.spacerWidth(element, context: context) {
+            SwiftUI.Color.clear.frame(width: w, height: 0)
+        } else {
+            Spacer()
+        }
+    }
+
+    /// The declared width of a spacer, or nil when it declares none (then it
+    /// is flexible). A number is taken as is; a string is evaluated as text
+    /// (`{{...}}`) and parsed. A width that does not resolve to a number is
+    /// 0, not flexible: the author declared a width.
+    static func spacerWidth(_ element: [String: Any], context: [String: Any]) -> CGFloat? {
+        guard let style = element["style"] as? [String: Any],
+              let raw = style["width"], !(raw is NSNull) else { return nil }
+        if let n = raw as? Int { return CGFloat(max(n, 0)) }
+        if let n = raw as? Double { return CGFloat(max(n, 0)) }
+        if let n = raw as? CGFloat { return max(n, 0) }
+        if let t = raw as? String {
+            let resolved = evaluateText(t, context: context)
+                .trimmingCharacters(in: .whitespaces)
+            let digits = resolved.hasSuffix("px") ? String(resolved.dropLast(2)) : resolved
+            return CGFloat(max(Double(digits) ?? 0, 0))
+        }
+        return 0
     }
 
     // MARK: - Element Preview
@@ -2754,67 +3017,34 @@ struct YamlElementView: View {
         let summary = element["summary"] as? String
             ?? element["type"] as? String
             ?? "?"
-        // Opacity panel previews (OPACITY.md §Preview interactions):
-        // op_preview / op_mask_preview handle click to switch the
-        // editing target and render a persistent highlight on the
-        // active target. Mirrors the Rust special-case in
-        // ``render_placeholder``.
-        let id = element["id"] as? String
-        if panelId == "opacity_panel_content",
-           let id, id == "op_preview" || id == "op_mask_preview" {
-            let editingMask = evaluate("editing_target_is_mask", context: context).toBool()
-            let hasMask = evaluate("selection_has_mask", context: context).toBool()
-            let isMaskPreview = id == "op_mask_preview"
-            // Highlight the preview that matches the current editing
-            // target: op_preview when content-mode, op_mask_preview
-            // when mask-mode.
-            let highlight = editingMask == isMaskPreview
-            // MASK_PREVIEW click requires the selection to have a
-            // mask; otherwise the click is a no-op.
-            let clickEnabled = !isMaskPreview || hasMask
-            SwiftUI.Text("[\(summary)]")
-                .foregroundColor(.gray)
-                .frame(minHeight: 30)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 2)
-                        .stroke(highlight
-                                ? SwiftUI.Color(red: 74 / 255, green: 144 / 255, blue: 217 / 255)
-                                : SwiftUI.Color.clear,
-                                lineWidth: 2)
-                )
-                .contentShape(SwiftUI.Rectangle())
-                .onTapGesture {
-                    guard clickEnabled, let m = model else { return }
-                    // MASK_PREVIEW supports modifier-clicks per
-                    // OPACITY.md §Preview interactions. Query the
-                    // current NSEvent modifier flags at tap time.
-                    let flags = NSEvent.modifierFlags
-                    let shift = flags.contains(.shift)
-                    let alt = flags.contains(.option)
-                    if isMaskPreview && shift {
-                        // Shift-click: toggle mask.disabled on every
-                        // selected mask via Controller.
-                        Controller(model: m).toggleMaskDisabledOnSelection()
-                    } else if isMaskPreview && alt {
-                        // Alt-click: toggle mask isolation on the
-                        // first selected element's mask.
-                        if m.maskIsolationPath != nil {
-                            m.maskIsolationPath = nil
-                        } else {
-                            m.maskIsolationPath = m.document.selection.first?.path
-                        }
-                    } else {
-                        // Plain click: flip editing target.
-                        m.editingTarget = isMaskPreview
-                            ? .mask(m.document.selection.first?.path ?? [])
-                            : .content
-                    }
-                }
-        } else {
-            SwiftUI.Text("[\(summary)]")
-                .foregroundColor(.gray)
-                .frame(minHeight: 30)
+        // A placeholder may carry `bind.checked` (drawn as a persistent
+        // highlight: the Opacity previews mark the active editing target),
+        // `bind.disabled`, and declared click behaviors, all generic. Until
+        // row 169 slice 3 the previews' were a special case keyed on their ids.
+        let bind = element["bind"] as? [String: Any]
+        let flag = { (k: String) -> Bool in
+            (bind?[k] as? String).map { evaluate($0, context: context).toBool() } ?? false
         }
+        let checked = flag("checked")
+        let disabled = flag("disabled")
+        let clicks = (element["behavior"] as? [[String: Any]])?
+            .contains { ($0["event"] as? String ?? "click") == "click" } ?? false
+        SwiftUI.Text("[\(summary)]")
+            .foregroundColor(.gray)
+            .frame(minHeight: 30)
+            .opacity(disabled ? 0.5 : 1)
+            .overlay(
+                RoundedRectangle(cornerRadius: 2)
+                    .stroke(checked
+                            ? SwiftUI.Color(red: 74 / 255, green: 144 / 255, blue: 217 / 255)
+                            : SwiftUI.Color.clear,
+                            lineWidth: 2)
+            )
+            .contentShape(SwiftUI.Rectangle())
+            .onTapGesture {
+                guard clicks, !disabled else { return }
+                widgetEvents?.behavior(element, event: "click", modifiers: currentEventModifiers())
+            }
     }
 
     // MARK: - Select
@@ -2974,30 +3204,7 @@ struct YamlElementView: View {
             }
             return false
         }()
-        // Opacity panel selection-mask bindings route write-backs to
-        // the document controller (the flag lives on the selected
-        // element's mask, not on a panel-state key). See OPACITY.md §
-        // States. Mirrors the Rust ``render_toggle`` special-case.
-        let maskRoute: String? = {
-            guard panelId == "opacity_panel_content" else { return nil }
-            switch stateExpr?.trimmingCharacters(in: .whitespaces) {
-            case "selection_mask_clip": return "clip"
-            case "selection_mask_invert": return "invert"
-            default: return nil
-            }
-        }()
-        let capturedModel = model
-
         let onToggle: (Bool) -> Void = { newVal in
-            if let route = maskRoute, let m = capturedModel {
-                let ctrl = Controller(model: m)
-                if route == "clip" {
-                    ctrl.setMaskClipOnSelection(newVal)
-                } else {
-                    ctrl.setMaskInvertOnSelection(newVal)
-                }
-                return
-            }
             // WIDGET_EVENTS.md: a declared `click` / `change` behavior IS the
             // press (Magic Wand's flips, Stroke's Dashed); otherwise the
             // negated value is written. The value negated is the one this
@@ -3090,8 +3297,19 @@ struct YamlElementView: View {
             return ""
         }()
 
-        // SwiftUI doesn't have a native combo box with free entry;
-        // use Picker as a dropdown with the current value displayed.
+        // A combo is free entry plus presets, as the Rust web combo is an
+        // `<input>` with a `<datalist>`: a text field the person can type ANY
+        // value into, beside a menu of the declared options. Both commit
+        // through the one door (WIDGET_EVENTS.md: a number by the number
+        // grammar, clamped to the declared bounds, else the text; the bind
+        // write first, then every `commit` / `change` behavior). The field
+        // shows the RAW value ("100") and the menu lists the option LABELS
+        // ("100%"), as the reference's input and datalist do. The field
+        // commits on Enter or focus loss and only when the text changed, the
+        // HTML `change` event's rule (BufferedTextField). Until 2026-11-09 this
+        // was a menu alone, so a value that is not an option (or any value of
+        // a combo with no options: the Gradient Location) could not be
+        // committed in the Mac app at all.
         let entries = pickerEntries(element["options"])
         // When the YAML declares style.width: "100%" (the convention for
         // panel rows where the dropdown shares a col cell with sibling
@@ -3099,44 +3317,53 @@ struct YamlElementView: View {
         // take intrinsic width so the combo doesn't ballow into empty
         // space.
         let fillsParent = (element["style"] as? [String: Any])?["width"] as? String == "100%"
-        // The field shows the RAW value ("100"); the menu lists the option
-        // LABELS ("100%"). Mirrors the Rust reference (input value = raw
-        // value, datalist carries the labels). A plain Picker shows the
-        // selected option's label in the closed field, so use a Menu whose
-        // label is the raw value.
         let textColor: SwiftUI.Color = theme.map { SwiftUI.Color(nsColor: $0.text) } ?? .primary
-        let menu = Menu {
-            ForEach(entries) { e in
-                if e.isDivider {
-                    Divider()
-                } else {
-                    Button(e.displayLabel) {
-                        // WIDGET_EVENTS.md: a number by the number grammar,
-                        // clamped to the declared bounds, else the text; the
-                        // bind write first (panel or dialog), then every
-                        // `commit` / `change` behavior (Stroke's linked-scale
-                        // mirror, Gradient's render keys).
-                        widgetEvents?.commit(element, text: e.val)
+        let combo = HStack(spacing: 0) {
+            BufferedTextField(
+                placeholder: "",
+                externalValue: currentValue,
+                commit: { typed in widgetEvents?.commit(element, text: typed) }
+            )
+                .textFieldStyle(.plain)
+                .foregroundColor(textColor)
+                .frame(minWidth: 36)
+            if !entries.isEmpty {
+                Menu {
+                    ForEach(entries) { e in
+                        if e.isDivider {
+                            Divider()
+                        } else {
+                            Button(e.displayLabel) {
+                                widgetEvents?.commit(element, text: e.val)
+                            }
+                        }
                     }
+                } label: {
+                    SwiftUI.Text("\u{2304}").foregroundColor(textColor).opacity(0.6)
                 }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
             }
-        } label: {
-            HStack(spacing: 2) {
-                SwiftUI.Text(currentValue).lineLimit(1).foregroundColor(textColor)
-                Spacer(minLength: 0)
-                SwiftUI.Text("\u{2304}").foregroundColor(textColor).opacity(0.6)
-            }
+        }
             .padding(.horizontal, 4)
             .padding(.vertical, 1)
             .overlay(RoundedRectangle(cornerRadius: 3)
                 .stroke(SwiftUI.Color(white: 0.33), lineWidth: 1))
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
+            // One accessibility element CONTAINING the field and the menu, so
+            // the widget's identifier (YamlElementView.body) names the combo
+            // once and does not spread onto both children: the level-2 driver
+            // requires a unique identifier and types into the one text field.
+            .accessibilityElement(children: .contain)
+            // `bind.disabled`, read as Rust's render_combo_box reads it. The
+            // commit door refuses a disabled widget either way
+            // (WidgetEvent.disabled); this makes the field say so, and the
+            // level-2 driver reads AXEnabled.
+            .disabled(evalBindDisabled())
         if fillsParent {
-            menu.frame(maxWidth: .infinity).padding(.trailing, 24)
+            combo.frame(maxWidth: .infinity).padding(.trailing, 24)
         } else {
-            menu.fixedSize(horizontal: true, vertical: false)
+            combo.frame(minWidth: 60).fixedSize(horizontal: true, vertical: false)
         }
     }
 
@@ -3233,13 +3460,16 @@ func widgetHasPointerBehavior(_ element: [String: Any]) -> Bool {
     }
 }
 
-/// Evaluate a tile widget's `bind.selected_in` membership: true when the
-/// element's per-item identity (read from its click behavior's first
-/// `select.target`, so authors don't repeat it) is a member of the bound list
-/// expression. Shared by tile-shaped widgets (`color_swatch` and the
-/// Brushes-panel brush-tile `container`) so the accent-outline selection cue
-/// is drawn identically wherever a `selected_in` bind appears. Mirrors
-/// jas_dioxus renderer.rs `eval_selected_in`.
+/// Evaluate a tile widget's `bind.selected_in` membership. Its identity is
+/// its click behaviour's first `select.target`, so authors do not repeat it.
+/// The tile is selected when that identity is a member of the bound list,
+/// AND, when that `select` names a `scope` (a panel key) with a
+/// `scope_value`, when `panel.<scope>` equals the tile's `scope_value`: the
+/// `select` effect resets the list whenever the scope changes, so the same
+/// index in another library is a different swatch. Shared by tile-shaped
+/// widgets (`color_swatch` and the Brushes-panel brush-tile `container`).
+/// Mirrors jas_dioxus `interpreter::tile_selection::selected_in`; both are
+/// pinned by `test_fixtures/algorithms/tile_selected_in.json`.
 func widgetSelectedIn(_ element: [String: Any], context: [String: Any]) -> Bool {
     guard let bind = element["bind"] as? [String: Any],
           let listExpr = bind["selected_in"] as? String
@@ -3248,23 +3478,24 @@ func widgetSelectedIn(_ element: [String: Any], context: [String: Any]) -> Bool 
     guard case .list(let items) = listVal else { return false }
 
     guard let behaviors = element["behavior"] as? [[String: Any]] else { return false }
-    var idExpr: String? = nil
+    var select: [String: Any]? = nil
     outer: for b in behaviors {
         guard let effects = b["effects"] as? [[String: Any]] else { continue }
         for e in effects {
-            if let sel = e["select"] as? [String: Any],
-               let target = sel["target"] as? String {
-                idExpr = target
+            if let sel = e["select"] as? [String: Any], sel["target"] is String {
+                select = sel
                 break outer
             }
         }
     }
-    guard let expr = idExpr else { return false }
-    let idVal = evaluate(expr, context: context)
-    let idAny: Any? = idVal.toAny()
-    return items.contains { item in
-        widgetSelectedInIdEquals(item.value, idAny)
-    }
+    guard let sel = select, let expr = sel["target"] as? String else { return false }
+    let idAny: Any? = evaluate(expr, context: context).toAny()
+    guard items.contains(where: { widgetSelectedInIdEquals($0.value, idAny) }) else { return false }
+    guard let scope = sel["scope"] as? String, !scope.isEmpty else { return true }
+    let current: Any? = evaluate("panel.\(scope)", context: context).toAny()
+    if current == nil || current is NSNull { return false }
+    let mine: Any? = evaluate(sel["scope_value"] as? String ?? "", context: context).toAny()
+    return widgetSelectedInIdEquals(current, mine)
 }
 
 /// Loose typed equality used by `selected_in` lookup. Compares numeric /
@@ -3414,6 +3645,13 @@ private struct BufferedTextField: View {
     let placeholder: String
     let externalValue: String
     let commit: (String) -> Void
+    /// The declared `keydown` behaviors, given the text and the key's name
+    /// ("Enter", "Escape"); nil when the widget declares none.
+    var keydown: ((String, String) -> Void)? = nil
+    /// The declared `blur` behaviors, given the text; nil when none.
+    var blur: ((String) -> Void)? = nil
+    /// The widget's declared `autofocus`: take focus when it appears.
+    var autofocus: Bool = false
     @State private var text: String = ""
     @State private var syncOnNextChange: Bool = false
     @FocusState private var focused: Bool
@@ -3421,7 +3659,15 @@ private struct BufferedTextField: View {
     var body: some View {
         TextField(placeholder, text: $text)
             .focused($focused)
-            .onAppear { text = externalValue }
+            .onAppear {
+                text = externalValue
+                if autofocus { DispatchQueue.main.async { focused = true } }
+            }
+            .onSubmit { keydown?(text, "Enter") }
+            .onExitCommand { keydown?(text, "Escape") }
+            .onChange(of: focused) { isFocused in
+                if !isFocused { blur?(text) }
+            }
             .onChange(of: externalValue) { newValue in
                 // After a commit we always pull the post-commit
                 // (possibly transformed, e.g. Web Safe snap) value
@@ -3499,32 +3745,20 @@ private let layerColors = [
     "#d94ad9", "#4ad9d9", "#b0b0b0", "#2a7a2a",
 ]
 
-private func elementTypeLabel(_ elem: Element) -> String {
-    switch elem {
-    case .line: return "Line"
-    case .rect: return "Rectangle"
-    // DERIVED, so the auto-generated label agrees with the type token rather
-    // than contradicting it: a round ellipse reads `<Circle>`. This does NOT
-    // re-couple the two axes JYH separated -- the label is still just a label,
-    // a user-given name still wins, and the filter still reads the ELEMENT.
-    // They agree because both are computed from the same fact.
-    case .ellipse(let e): return e.rx == e.ry ? "Circle" : "Ellipse"
-    case .polyline: return "Polyline"
-    case .polygon: return "Polygon"
-    case .path: return "Path"
-    case .text: return "Text"
-    case .textPath: return "Text Path"
-    case .group: return "Group"
-    case .layer: return "Layer"
-    case .live(let v):
-        switch v {
-        case .compoundShape: return "Compound Shape"
-        case .reference: return "Reference"
-        case .recorded: return "Recorded"
-        case .generated: return "Generated"
-        }
-    }
+/// The colour a native tree row draws for `elem` (STATUS-jas row 146): a
+/// layer's STORED colour (#962) wins; a top-level layer with none takes the
+/// nine-colour index cycle (`indexAtTop`), a nested one with none inherits;
+/// anything else inherits. Only the fallback is synthesised, so a stored
+/// colour is never drawn as a different one. Internal so a test reaches it
+/// without rendering the view. Mirrors Rust's `native_layer_color`.
+func rowLayerColor(_ elem: Element, indexAtTop: Int?, inherited: String) -> String {
+    guard case .layer(let l) = elem else { return inherited }
+    if let c = l.color { return c }
+    if let i = indexAtTop { return layerColors[i % layerColors.count] }
+    return inherited
 }
+
+private func elementTypeLabel(_ elem: Element) -> String { treeTypeLabel(elem) }
 
 /// The Layers-panel row label: the artist's own name when the element has
 /// one, else a `<Type>` bracket placeholder.
@@ -3734,25 +3968,51 @@ private func cycleVisibility(_ vis: Visibility) -> Visibility {
     vis.cycled
 }
 
+/// The thumbnail's body with the gradients it paints with, in a `<defs>`
+/// (flask STATUS-flask §911: without them a gradient fill drew blank). Each
+/// gradient id is renamed `jt<FNV-1a of its own markup>-<n>`: the web inlines
+/// every row into one page, where ids are global, and an id derived from the
+/// gradient itself makes two thumbnails collide only when they define the same
+/// gradient, which is harmless. Twin of Rust's `element_preview::body_with_defs`.
+func thumbnailBodyWithDefs(_ elem: Element) -> String {
+    let (body0, defs0) = elementSvgWithDefs(elem, indent: "")
+    if defs0.isEmpty { return body0 }
+    var body = body0
+    var defs: [String] = []
+    for (i, d) in defs0.enumerated() {
+        var h: UInt32 = 0x811c9dc5
+        for byte in d.utf8 { h = (h ^ UInt32(byte)) &* 0x01000193 }
+        let old = "jas-g\(i + 1)"
+        let new = "jt" + String(h, radix: 16) + "-\(i + 1)"
+        defs.append(d.replacingOccurrences(of: "id=\"\(old)\"", with: "id=\"\(new)\""))
+        body = body.replacingOccurrences(of: "url(#\(old))", with: "url(#\(new))")
+    }
+    return "<defs>" + defs.joined() + "</defs>" + body
+}
+
 /// Build a fitted-viewBox SVG fragment for a single element.
 /// Internal rather than `private` so `LayersThumbnailNamespaceTests` can
 /// assert its output. Being unreachable is why the undeclared-prefix defect
 /// shipped: nothing could look at what this function emitted.
 func buildPreviewSvg(_ elem: Element) -> String {
     let b = elem.bounds
-    let w = b.width, h = b.height
-    if !w.isFinite || !h.isFinite || w <= 0 || h <= 0 {
+    if !b.width.isFinite || !b.height.isFinite || b.width <= 0 || b.height <= 0 {
         return ""
     }
+    // `elementSvg` writes every coordinate in px (pt x 96/72), so the viewBox
+    // takes the same scale or the content overruns it by a third (the twin of
+    // jas_dioxus's `tree_preview_svg`; LayersThumbnailBoxTests).
+    let ptToPx = 96.0 / 72.0
+    let x = b.x * ptToPx, y = b.y * ptToPx, w = b.width * ptToPx, h = b.height * ptToPx
     let pad = max(max(w, h) * 0.02, 0.5)
-    let vb = "\(b.x - pad) \(b.y - pad) \(w + 2 * pad) \(h + 2 * pad)"
-    let inner = elementSvg(elem, indent: "")
+    let vb = "\(x - pad) \(y - pad) \(w + 2 * pad) \(h + 2 * pad)"
+    let inner = thumbnailBodyWithDefs(elem)
     // DECLARES xmlns:inkscape: the element serializer emits `inkscape:label`
     // for any NAMED element, and an undeclared prefix is invalid XML that a
     // strict parser rejects whole. Same lesson this codebase already recorded
     // for `jas:`; found by JYH when console noise appeared right after
     // renaming became possible on every element.
-    return #"<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox=""# + vb + #"" preserveAspectRatio="xMidYMid meet">"# + inner + "</svg>"
+    return #"<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:jas="urn:jas:1" viewBox=""# + vb + #"" preserveAspectRatio="xMidYMid meet">"# + inner + "</svg>"
 }
 
 /// SwiftUI view that renders an element as a fitted SVG thumbnail.
@@ -3778,71 +4038,6 @@ struct ElementThumbnail: View {
     }
 }
 
-/// Wrapper that makes an ElementPath Identifiable for use with .sheet(item:).
-struct IdentifiablePath: Identifiable {
-    let id: String
-    let path: ElementPath
-}
-
-/// Modal sheet for editing a layer's name, lock state, and visibility.
-struct LayerOptionsSheet: View {
-    @ObservedObject var model: Model
-    let path: ElementPath
-    let onClose: () -> Void
-
-    @State private var name: String = ""
-    @State private var lock: Bool = false
-    @State private var show: Bool = true
-    @State private var preview: Bool = true
-
-    var body: some View {
-        let e = model.document.getElement(path)
-        VStack(alignment: .leading, spacing: 10) {
-            SwiftUI.Text("Layer Options").font(.headline)
-            HStack {
-                SwiftUI.Text("Name:")
-                TextField("", text: $name)
-            }
-            Toggle("Lock", isOn: $lock)
-            Toggle("Show", isOn: $show)
-            Toggle("Preview", isOn: $preview).disabled(!show)
-            HStack {
-                Spacer()
-                Button("Cancel") { onClose() }
-                Button("OK") {
-                    // Route through the YAML layer_options_confirm action
-                    // so Swift shares the commit logic with the spec.
-                    let layerIdStr = path.map(String.init)
-                        .joined(separator: ".")
-                    LayersPanel.dispatchYamlAction(
-                        "layer_options_confirm",
-                        model: model,
-                        params: [
-                            "layer_id": layerIdStr,
-                            "name": name,
-                            "lock": lock,
-                            "show": show,
-                            "preview": preview,
-                        ],
-                        onCloseDialog: onClose
-                    )
-                }
-                .keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(20)
-        .frame(width: 320)
-        .onAppear {
-            if case .layer(let le) = e {
-                name = le.name ?? ""
-                lock = le.locked
-                show = le.visibility != .invisible
-                preview = le.visibility == .preview
-            }
-        }
-    }
-}
-
 /// Flat row descriptor used when rendering the tree. Pre-computing this
 /// list lets us apply filters (search, type, isolation) without recursive
 /// SwiftUI views.
@@ -3862,17 +4057,45 @@ struct FlatRow: Identifiable {
     /// render dimmed. Twin of jas_dioxus's `TreeRow::ancestor_only`.
     ///
     /// layers.yaml has declared the convention since April and no port ever
-    /// implemented it — the `opacity` bind lives in `row_template`, which NO
-    /// port reads, so it has never executed anywhere.
+    /// implemented it — the `opacity` bind lives in `lp_tree`'s row template
+    /// (`do`), which this native tree does not read. (Since item 38 the panel
+    /// plan expands it, but the first cut binds no search state.)
     var ancestorOnly: Bool = false
 }
 
 struct TreeViewContent: View {
     @ObservedObject var model: Model
-    @State private var collapsed: Set<ElementPath> = []
-    @State private var panelSelection: Set<ElementPath> = []
+    /// The dock's dialog callbacks, so a row menu item that opens a dialog
+    /// (Options for Layer...) opens the yaml dialog as the panel menu does.
+    var onDialogWrite: ((String, Any?) -> Void)? = nil
+    var onStoreDialogOpened: ((CGPoint?) -> Void)? = nil
+    var onStoreDialogClosed: (() -> Void)? = nil
+    /// Row 316 (309d) step 3: the spec's `lp_tree` node, whose templates name
+    /// each row and its select square (`treeRowAxLabels`); empty names none.
+    var treeSpec: [String: Any] = [:]
+    /// The collapsed containers, the panel selection and the row being renamed
+    /// are the Layers panel's STORE values (`panel.collapsed_paths`,
+    /// `panel.layers_panel_selection`, `panel.renaming_element`), the ones
+    /// layers.yaml's actions and keyboard rows read and write. They were
+    /// view-lived `@State` until 2026-10-28, with only the selection mirrored
+    /// out, so a YAML twirl, rename or arrow key changed state this tree never
+    /// drew (STATUS-jas item 8 class L, step 2b). Each write bumps
+    /// `panelStateVersion`, which redraws this view.
+    private var collapsed: Set<ElementPath> {
+        get { layersCollapsedPaths(model: model) }
+        nonmutating set { setLayersCollapsedPaths(model: model, newValue) }
+    }
+    private var panelSelection: Set<ElementPath> {
+        get { Set(layersPanelSelection(model: model)) }
+        nonmutating set { setLayersPanelSelection(model: model, newValue) }
+    }
+    private var renamingPath: ElementPath? {
+        get { layersRenamingPath(model: model) }
+        nonmutating set { setLayersRenamingPath(model: model, newValue) }
+    }
+    /// The Shift-click range anchor stays view state: layers.yaml declares no
+    /// key for it.
     @State private var panelSelectionAnchor: ElementPath? = nil
-    @State private var renamingPath: ElementPath? = nil
     /// The rename field must TAKE the keyboard when it appears. jas_dioxus sets
     /// `autofocus` on its rename input AND calls `.focus()` explicitly, with a
     /// comment noting the browser blocks autofocus when something else already
@@ -3894,10 +4117,26 @@ struct TreeViewContent: View {
         Set((model.stateStore.getPanel("layers_panel_content", "type_filter")
              as? [String]) ?? [])
     }
-    @State private var isolationStack: [ElementPath] = []
-    @State private var soloState: (path: ElementPath, saved: [ElementPath: Visibility])? = nil
-    @State private var showLayerOptionsFor: ElementPath? = nil
+    /// The Layers isolation stack is the DOCUMENT's (`Model.layersIsolationStack`),
+    /// the same one the panel-menu actions write and the Partial Selection
+    /// probe reads. It was a view-private `@State` until route 4 slice 3b, so
+    /// entering isolation from this tree's context menu never reached the
+    /// canvas, and entering from the panel menu never scoped this tree. Rust
+    /// keeps one stack per tab's `Model` likewise.
+    private var isolationStack: [ElementPath] {
+        get { model.layersIsolationStack }
+        nonmutating set { model.layersIsolationStack = newValue }
+    }
     @FocusState private var treeFocused: Bool
+    /// Whether the tree's Delete monitor holds the keys (row 208 R4). An
+    /// `@State`, not `treeFocused`: the monitor is an escaping closure made in
+    /// `onAppear`, and a build that set `treeFocused` from it on a row press
+    /// still ignored Delete on the Mac test box (11-24); `hoveredRow`, an
+    /// `@State`, reads live in the same closure.
+    @State private var treeHasKeys = false
+    /// The row under the pointer, so the event monitor can select it on a
+    /// secondary press (row 142). Cleared when the pointer leaves that row.
+    @State private var hoveredRow: ElementPath? = nil
     // Tracks current modifier keys from an NSEvent monitor (macOS).
     @State private var modifierFlags: NSEvent.ModifierFlags = []
 
@@ -3929,12 +4168,7 @@ struct TreeViewContent: View {
                 let path = prefix + [i]
                 let isCont = isContainerElem(elem)
                 let isColl = collapsed.contains(path)
-                let myColor: String = {
-                    if case .layer = elem, path.count == 1 {
-                        return layerColors[i % layerColors.count]
-                    }
-                    return color
-                }()
+                let myColor = rowLayerColor(elem, indexAtTop: path.count == 1 ? i : nil, inherited: color)
                 let id = path.map(String.init).joined(separator: "_")
                 out.append(FlatRow(id: id, path: path, elem: elem, depth: depth,
                                    isContainer: isCont, isCollapsed: isColl, layerColor: myColor))
@@ -4006,20 +4240,17 @@ struct TreeViewContent: View {
     var body: some View {
         let doc = model.document
         let selectedPaths = doc.selectedPaths
-        // Auto-expand ancestors of selected paths
-        for p in selectedPaths where p.count > 1 {
-            for i in 1..<p.count {
-                let anc = Array(p.prefix(i))
-                if collapsed.contains(anc) {
-                    // Note: mutating @State during body is discouraged; use a
-                    // DispatchQueue hop to defer the change
-                    DispatchQueue.main.async {
-                        collapsed.remove(anc)
-                    }
-                }
-            }
-        }
+        // The reveal (a selection inside a collapsed group opens its
+        // ancestors) is NOT done here: the draw never writes the store. A
+        // selection change runs actions.yaml's `scroll_to_selected` from
+        // `Model.document`'s setter (row 78, `revealLayersSelection`).
         let rows = applyFilters(flatten(doc))
+        // Row 316 (309d): each row's and square's accessible names, from the
+        // spec's templates over the engine's own row for that path.
+        var axLabels: [ElementPath: (row: String?, square: String?)] = [:]
+        for r in elementTree(doc) {
+            if let p = r["path"] as? [Int] { axLabels[p] = treeRowAxLabels(treeSpec, row: r) }
+        }
         let firstSelected = selectedPaths.sorted(by: { $0.lexicographicallyPrecedes($1) }).first
         return VStack(spacing: 0) {
             // NO SEARCH BAR HERE. `layers.yaml` declares `lp_search_bar` --
@@ -4028,15 +4259,17 @@ struct TreeViewContent: View {
             // artist saw the search box twice and two filter controls, one of
             // them the inert grey placeholder the YAML widget rendered as.
             // Council Q3.2: the declared widgets are the only ones now.
-
-            if !isolationStack.isEmpty {
-                breadcrumbBar
-            }
+            //
+            // NO BREADCRUMB HERE either (row 210): `lp_breadcrumb` is declared
+            // above this tree, and with the native tree running again (#1056)
+            // both drew. Its chevron's exit reaches the model-held stack since
+            // row 210's dispatch fix (formsTheDeclaredBreadcrumbChevronExitsIsolation).
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 0) {
                         ForEach(rows) { row in
-                            rowView(row: row, selectedPaths: selectedPaths)
+                            rowView(row: row, selectedPaths: selectedPaths,
+                                    ax: axLabels[row.path] ?? (nil, nil))
                                 .id(row.id)
                         }
                     }
@@ -4051,90 +4284,72 @@ struct TreeViewContent: View {
         }
         .focusable()
         .focused($treeFocused)
-        // Mirror the tree selection into the store under the key layers.yaml
-        // declares (`panel.layers_panel_selection`), so readers outside this view —
-        // the hamburger menu's `enabled_when` rows through
-        // `layersPanelSelection(model:)`, the dock's body context — see the
-        // selection the artist made. Sorted so the published list is
-        // deterministic; a Set has no order and the YAML indexes `[0]`.
-        .onChange(of: panelSelection) { sel in
-            let store = model.stateStore
-            if !store.hasPanel("layers_panel_content") {
-                let defaults = WorkspaceData.load()?.panelStateDefaults("layers_panel_content") ?? [:]
-                store.initPanel("layers_panel_content", defaults: defaults)
-            }
-            let paths = sel.map { Array($0) }
-                .sorted(by: { $0.lexicographicallyPrecedes($1) })
-            store.setPanel("layers_panel_content", "layers_panel_selection", paths)
-            model.panelStateVersion &+= 1
-        }
+        // layers.yaml's `keyboard:` rows (STATUS-jas item 8 class L, step 2b):
+        // the arrows, F2, Enter, Escape and ⌘A resolve and dispatch through
+        // `LayersPanel.treeKey`, writing the store this view draws from. Not
+        // while the rename field holds the keyboard (the web's input guard).
+        // Delete/Backspace stay in the monitor below: its Delete confirms
+        // orphaning a reference first, which `delete_layer_selection` does not.
+        .modifier(LayersTreeKeys { chord in
+            guard !renameFieldFocused else { return false }
+            return LayersPanel.treeKey(chord, model: model)
+        })
         .onAppear {
             // NSEvent local monitor to capture modifier keys during mouse events.
-            // Also handles Delete/Cmd-A/Escape key shortcuts when the tree is focused.
-            NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .leftMouseDown, .keyDown]) { evt in
+            // Also handles Delete when the tree is focused. Escape and Cmd-A are
+            // layers.yaml's rows now (`LayersTreeKeys` above): Escape cancels a
+            // rename or pops one isolation level exactly as this arm did, and
+            // Cmd-A selects the visible rows within the isolation, where this
+            // arm took every element path.
+            NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .leftMouseDown, .rightMouseDown, .keyDown]) { evt in
                 modifierFlags = evt.modifierFlags
-                if evt.type == .keyDown && treeFocused {
+                // Row 142 / row 257 D3: a secondary press (right-click, or
+                // Control-click) sends the row's `secondary_press` BEFORE
+                // AppKit builds the row's context menu; layers.yaml decides
+                // the selection the menu acts on.
+                let secondary = evt.type == .rightMouseDown
+                    || (evt.type == .leftMouseDown && evt.modifierFlags.contains(.control))
+                if secondary, let row = hoveredRow {
+                    LayersRowMenu.secondaryPress(row, model: model)
+                }
+                // Row 208 R4: a press on a row gives the tree the keys, a press
+                // elsewhere takes them away, and a rename keeps them in its
+                // field. `renamingPath` is the store's, so it reads live here.
+                let keys = LayersTreeFocus.afterEvent(evt.type, onRow: hoveredRow != nil,
+                                                      focused: treeHasKeys,
+                                                      renaming: renamingPath != nil)
+                if keys != treeHasKeys { treeHasKeys = keys }
+                if evt.type == .keyDown && treeHasKeys {
                     if evt.keyCode == 51 || evt.keyCode == 117 {
                         // 51 = Delete (backspace), 117 = Forward Delete
                         performDeleteSelection()
                         return nil
-                    } else if evt.keyCode == 0 && evt.modifierFlags.contains(.command) {
-                        // 0 = 'a' — Cmd-A selects all
-                        selectAll()
+                    }
+                    // The layers.yaml keys (arrows, F2, Enter, Escape, ⌘A): a
+                    // click gives the tree no SwiftUI focus, so `LayersTreeKeys`'
+                    // `onKeyPress` never runs after one (row 208, read live).
+                    // Sent here through the same table; consumed only when a
+                    // row takes it.
+                    if renamingPath == nil,
+                       let chord = layersTreeKeyChord(characters: evt.charactersIgnoringModifiers ?? "",
+                                                      flags: evt.modifierFlags),
+                       LayersPanel.treeKey(chord, model: model) {
                         return nil
-                    } else if evt.keyCode == 53 {
-                        // 53 = Escape
-                        if renamingPath != nil { renamingPath = nil; return nil }
-                        if !isolationStack.isEmpty { isolationStack.removeLast(); return nil }
                     }
                 }
                 return evt
             }
         }
-        .sheet(item: Binding<IdentifiablePath?>(
-            get: { showLayerOptionsFor.map { IdentifiablePath(id: $0.map(String.init).joined(separator: "_"), path: $0) } },
-            set: { showLayerOptionsFor = $0?.path }
-        )) { ip in
-            LayerOptionsSheet(model: model, path: ip.path, onClose: { showLayerOptionsFor = nil })
-        }
     }
 
     private func performDrop(onto target: ElementPath) -> Bool {
-        guard let src = dragSource, src != target else {
-            dragSource = nil; dragTarget = nil
+        defer { dragSource = nil; dragTarget = nil }
+        guard let src = dragSource,
+              let doc = LayersPanel.dropped(model.document, src: src, onto: target) else {
             return false
-        }
-        // Constraints
-        let isCycle = target.count >= src.count && Array(target.prefix(src.count)) == src
-        let parentPath = Array(target.dropLast())
-        var parentLocked = false
-        if !parentPath.isEmpty {
-            parentLocked = model.document.getElement(parentPath).isLocked
-        }
-        if isCycle || parentLocked {
-            dragSource = nil; dragTarget = nil
-            return false
-        }
-        let moved = model.document.getElement(src)
-        var doc = model.document.deleteElement(src)
-        var tgt = target
-        let sameLevel = (src.count == tgt.count) && (Array(src.dropLast()) == Array(tgt.dropLast()))
-        let srcLast = src.last ?? 0
-        let tgtLast = tgt.last ?? 0
-        if sameLevel && srcLast < tgtLast {
-            tgt[tgt.count - 1] = tgtLast - 1
-        }
-        let tl = tgt.last ?? 0
-        if tl > 0 {
-            var insertAfter = tgt
-            insertAfter[insertAfter.count - 1] = tl - 1
-            doc = doc.insertElementAfter(insertAfter, element: moved)
-        } else {
-            doc = doc.insertElementAfter(tgt, element: moved)
         }
         // Undoable layer reorder: editDocument self-brackets one undo step.
         model.editDocument(doc)
-        dragSource = nil; dragTarget = nil
         return true
     }
 
@@ -4163,123 +4378,18 @@ struct TreeViewContent: View {
     }
 
     private func handleEyeTap(path: ElementPath) {
-        let opt = modifierFlags.contains(.option)
-        let e = model.document.getElement(path)
-        if opt {
-            // Option-click: solo/unsolo among siblings
-            let parentPrefix = Array(path.dropLast())
-            let siblings: [ElementPath] = {
-                if parentPrefix.isEmpty {
-                    return (0..<model.document.layers.count).map { [$0] }
-                }
-                let parent = model.document.getElement(parentPrefix)
-                let kids: [Element]
-                switch parent {
-                case .group(let g): kids = g.children
-                case .layer(let l): kids = l.children
-                default: return []
-                }
-                return (0..<kids.count).map { parentPrefix + [$0] }
-            }()
-            if let s = soloState, s.path == path {
-                // Unsolo: restore. editDocument self-brackets one undo step.
-                var d = model.document
-                for (sp, vis) in s.saved {
-                    let e2 = d.getElement(sp)
-                    d = d.replaceElement(sp, with: e2.withVisibility(vis))
-                }
-                model.editDocument(d)
-                soloState = nil
-            } else {
-                var saved: [ElementPath: Visibility] = [:]
-                for sp in siblings where sp != path {
-                    saved[sp] = model.document.getElement(sp).visibility
-                }
-                var d = model.document
-                if e.visibility == .invisible {
-                    d = d.replaceElement(path, with: e.withVisibility(.preview))
-                }
-                for sp in siblings where sp != path {
-                    let e2 = d.getElement(sp)
-                    d = d.replaceElement(sp, with: e2.withVisibility(.invisible))
-                }
-                model.editDocument(d)
-                soloState = (path: path, saved: saved)
-            }
-        } else {
-            soloState = nil
-            // Cycle visibility + deselect-on-invisible, one undoable edit.
-            model.editDocument(model.document.cyclingElementVisibility(at: path))
-        }
+        LayersPanel.eyeClick(path: path, option: modifierFlags.contains(.option), model: model)
     }
 
+    /// Delete/Backspace in the tree: through the panel dispatch, where the
+    /// one orphan gate lives (``LayersPanel/keyboardDelete``, STATUS-jas row 141).
     private func performDeleteSelection() {
-        guard !panelSelection.isEmpty else { return }
-        let topDeletes = panelSelection.filter { $0.count == 1 }.count
-        if topDeletes >= model.document.layers.count { return }
-        // Reference-aware delete (warn-then-orphan): if deleting these tree
-        // rows via the in-panel keyboard Delete/Backspace would leave live
-        // instances pointing at a now-gone target, confirm first. Mirrors the
-        // context-menu `deleteSelection()` guard. Empty orphan set -> delete as
-        // today (no dialog). Uses the PANEL selection paths, not doc.selection.
-        let paths = panelSelection.map { Array($0) }
-        let orphaned = DependencyIndex.orphanedReferences(model.document, paths)
-        if !orphaned.isEmpty && !JasCommands.confirmOrphaningDelete(orphaned.count) {
-            return
-        }
-        LayersPanel.dispatchYamlAction(
-            "delete_layer_selection",
-            model: model,
-            panelSelection: paths
-        )
-        panelSelection.removeAll()
-    }
-
-    private func selectAll() {
-        panelSelection.removeAll()
-        func collect(_ children: [Element], prefix: ElementPath) {
-            for (i, e) in children.enumerated() {
-                let p = prefix + [i]
-                panelSelection.insert(p)
-                switch e {
-                case .group(let g): collect(g.children, prefix: p)
-                case .layer(let l): collect(l.children, prefix: p)
-                default: break
-                }
-            }
-        }
-        let tops = model.document.layers.map { Element.layer($0) }
-        collect(tops, prefix: [])
+        LayersPanel.keyboardDelete(model: model, onDialogOpened: { onStoreDialogOpened?(nil) })
     }
 
     @ViewBuilder
-    private var breadcrumbBar: some View {
-        HStack(spacing: 4) {
-            SwiftUI.Text("⌂")
-                .font(.system(size: 11))
-                .onTapGesture { isolationStack.removeAll() }
-            ForEach(Array(isolationStack.enumerated()), id: \.offset) { idx, p in
-                SwiftUI.Text(">")
-                    .font(.system(size: 9))
-                    .foregroundColor(.gray)
-                let label: String = {
-                    let e = model.document.getElement(p)
-                    let (n, _) = elementDisplayName(e)
-                    return n
-                }()
-                SwiftUI.Text(label)
-                    .font(.system(size: 11))
-                    .onTapGesture { isolationStack = Array(isolationStack.prefix(idx + 1)) }
-            }
-            Spacer()
-        }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2)
-        .background(SwiftUI.Color(white: 0.16))
-    }
-
-    @ViewBuilder
-    private func rowView(row: FlatRow, selectedPaths: Set<ElementPath>) -> some View {
+    private func rowView(row: FlatRow, selectedPaths: Set<ElementPath>,
+                         ax: (row: String?, square: String?) = (nil, nil)) -> some View {
         let elem = row.elem
         let path = row.path
         // AT OR UNDER a selected path, not an exact match: selecting a group
@@ -4301,6 +4411,7 @@ struct TreeViewContent: View {
             SwiftUI.Text(visIcon(vis))
                 .frame(width: 16, height: 16)
                 .onTapGesture { handleEyeTap(path: path) }
+                .fifoTarget("layers_eye_" + path.map(String.init).joined(separator: "_"))
             // Lock
             SwiftUI.Text(locked ? "\u{1F512}" : "\u{1F513}")
                 .frame(width: 16, height: 16)
@@ -4350,7 +4461,10 @@ struct TreeViewContent: View {
                 .font(.system(size: 11))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .focused($renameFieldFocused)
-                .onAppear { renameFieldFocused = true }
+                // Deferred one turn: written inside onAppear the focus did not
+                // take, so the field never had the keyboard (row 208, read live
+                // 11-24: Escape did not cancel and Return did not commit).
+                .onAppear { DispatchQueue.main.async { renameFieldFocused = true } }
                 .onExitCommand { renamingPath = nil }
             } else {
                 SwiftUI.Text(name)
@@ -4386,6 +4500,16 @@ struct TreeViewContent: View {
                 .fill(isSelected ? SwiftUI.Color.blue : SwiftUI.Color.clear)
                 .overlay(Rectangle().stroke(SwiftUI.Color.gray, lineWidth: 1))
                 .frame(width: 12, height: 12)
+                // Row 308 (M9 sitting, desk AIA): a CLEAR fill is not
+                // hit-testable, so a click inside an unselected square fell
+                // through to the row's own tap (panel selection) and only the
+                // 1-pt border or a selected (filled) square took it. The whole
+                // square is the target.
+                .contentShape(Rectangle())
+                // Row 316 (309d): the square's accessible name, the spec's
+                // `lp_select` summary for this row ("Select Layer 1").
+                .accessibilityElement(children: .ignore)
+                .modifier(YamlElementView.YamlAxLabelModifier(label: ax.square))
                 .onTapGesture {
                     // Selection-only row-select: non-undoable (OP_LOG.md §7/§8).
                     // Copy-with-selection so the row click carries the FULL
@@ -4409,27 +4533,38 @@ struct TreeViewContent: View {
                 : nil
         )
         .contentShape(Rectangle())
+        // Row 316 (309d): the row is its own accessibility element CONTAINING
+        // its controls, named by the spec's row summary for this row.
+        .accessibilityElement(children: .contain)
+        .modifier(YamlElementView.YamlAxLabelModifier(label: ax.row))
+        // A harness finds a row by this (row 208: the FIFO's `events` posts a
+        // right-click at its centre). Inert without `--test-fifo`.
+        .fifoTarget("layers_row_" + path.map(String.init).joined(separator: "_"))
         .onTapGesture {
             handleRowTap(path: path)
         }
+        .onHover { inside in
+            if inside { hoveredRow = path } else if hoveredRow == path { hoveredRow = nil }
+            FifoLive.layersHoveredRow = hoveredRow  // the FIFO's `hover` (row 208)
+        }
         .contextMenu {
-            if case .layer = elem {
-                Button("Options for Layer...") { showLayerOptionsFor = path }
-            } else {
-                Button("Options for Layer...") {}.disabled(true)
+            // Row 141 part 3: layers.yaml's `context_menu:`, drawn in this
+            // row's scope and run through the engine's door (LayersRowMenu).
+            if let menu = LayersRowMenu.at(path, model: model) {
+                ForEach(Array(menu.entries.enumerated()), id: \.offset) { _, entry in
+                    switch entry {
+                    case .separator:
+                        Divider()
+                    case .item(let label, let enabled, let index):
+                        Button(label) {
+                            menu.pick(index, model: model, onDialogWrite: onDialogWrite,
+                                      onDialogOpened: { onStoreDialogOpened?(nil) },
+                                      onDialogClosed: onStoreDialogClosed)
+                        }
+                        .disabled(!enabled)
+                    }
+                }
             }
-            Button("Duplicate") { duplicateSelection() }
-            Button("Delete Selection") { deleteSelection() }
-            Divider()
-            if isolationStack.isEmpty {
-                Button("Enter Isolation Mode") { isolationStack.append(path) }
-                    .disabled(!row.isContainer)
-            } else {
-                Button("Exit Isolation Mode") { isolationStack.removeLast() }
-            }
-            Divider()
-            Button("Flatten Artwork") { flattenArtwork() }
-            Button("Collect in New Layer") { collectInNewLayer() }
         }
         .onDrag {
             dragSource = path
@@ -4462,61 +4597,6 @@ struct TreeViewContent: View {
     }
 
     // MARK: - Context menu actions
-
-    private func deleteSelection() {
-        guard !panelSelection.isEmpty else { return }
-        let topDeletes = panelSelection.filter { $0.count == 1 }.count
-        if topDeletes >= model.document.layers.count { return }
-        // Reference-aware delete (warn-then-orphan): if deleting these tree
-        // rows would leave live instances pointing at a now-gone target,
-        // confirm first. Empty orphan set -> delete as today (no dialog).
-        let paths = panelSelection.map { Array($0) }
-        let orphaned = DependencyIndex.orphanedReferences(model.document, paths)
-        if !orphaned.isEmpty && !JasCommands.confirmOrphaningDelete(orphaned.count) {
-            return
-        }
-        LayersPanel.dispatchYamlAction(
-            "delete_layer_selection",
-            model: model,
-            panelSelection: paths
-        )
-        panelSelection.removeAll()
-    }
-
-    private func duplicateSelection() {
-        guard !panelSelection.isEmpty else { return }
-        LayersPanel.dispatchYamlAction(
-            "duplicate_layer_selection",
-            model: model,
-            panelSelection: panelSelection.map { Array($0) }
-        )
-    }
-
-    private func flattenArtwork() {
-        guard !panelSelection.isEmpty else { return }
-        // OP_LOG.md §9 Phase P5 — route through the `flatten_artwork` YAML action
-        // (a foreach of `doc.unpack_group_at` over reverse(selection)) so the
-        // gesture JOURNALS one `unpack_group_at` op per group through the SHARED
-        // `opApply` dispatcher (one named undo step). Behavior is unchanged: the
-        // action's reverse-order unpack matches the prior native loop, and the
-        // shared `apply_unpack_group_at` body re-inserts children in place.
-        LayersPanel.dispatchYamlAction(
-            "flatten_artwork",
-            model: model,
-            panelSelection: panelSelection.map { Array($0) }
-        )
-        panelSelection.removeAll()
-    }
-
-    private func collectInNewLayer() {
-        guard !panelSelection.isEmpty else { return }
-        LayersPanel.dispatchYamlAction(
-            "collect_in_new_layer",
-            model: model,
-            panelSelection: panelSelection.map { Array($0) }
-        )
-        panelSelection.removeAll()
-    }
 
     @available(*, deprecated, message: "unused, kept as stub")
     @ViewBuilder
@@ -4593,7 +4673,10 @@ struct TreeViewContent: View {
                 .font(.system(size: 11))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .focused($renameFieldFocused)
-                .onAppear { renameFieldFocused = true }
+                // Deferred one turn: written inside onAppear the focus did not
+                // take, so the field never had the keyboard (row 208, read live
+                // 11-24: Escape did not cancel and Return did not commit).
+                .onAppear { DispatchQueue.main.async { renameFieldFocused = true } }
                 .onExitCommand {
                     renamingPath = nil
                 }
@@ -4631,6 +4714,12 @@ struct TreeViewContent: View {
                 .fill(isSelected ? SwiftUI.Color.blue : SwiftUI.Color.clear)
                 .overlay(Rectangle().stroke(SwiftUI.Color.gray, lineWidth: 1))
                 .frame(width: 12, height: 12)
+                // Row 308 (M9 sitting, desk AIA): a CLEAR fill is not
+                // hit-testable, so a click inside an unselected square fell
+                // through to the row's own tap (panel selection) and only the
+                // 1-pt border or a selected (filled) square took it. The whole
+                // square is the target.
+                .contentShape(Rectangle())
                 .onTapGesture {
                     // Selection-only row-select: non-undoable (OP_LOG.md §7/§8).
                     // Copy-with-selection so the row click carries the FULL
@@ -4770,6 +4859,9 @@ struct YamlPanelBodyView: View {
         let y: Int
         let w: Int
         let h: Int
+        /// The identified foreach iterations this leaf is drawn in, outermost
+        /// first (``iterationChain(leafPath:repeats:)``), e.g. `["ap_list#1"]`.
+        var chain: [String] = []
     }
 
     /// The full Path B layout for this panel: the chrome boxes (layout-only
@@ -4806,9 +4898,51 @@ struct YamlPanelBodyView: View {
         }
         let leaves = plan.leaves.enumerated().map { (idx, leaf) in
             PathBLeaf(id: idx, node: leaf.node, ctx: leaf.ctx,
-                      x: leaf.x, y: leaf.y, w: leaf.w, h: leaf.h)
+                      x: leaf.x, y: leaf.y, w: leaf.w, h: leaf.h,
+                      chain: iterationChain(leafPath: leaf.path, repeats: plan.repeats))
         }
         return PathBLayout(chrome: chrome, leaves: leaves, panelH: plan.height)
+    }
+
+    /// The Path B leaves at one depth of iteration layers (row 281). Leaves
+    /// in no further identified iteration render directly, as they always
+    /// have; the rest are grouped by their next `<foreach id>#<k>` into a
+    /// full-panel layer that is its own accessibility container with that
+    /// identifier, so a level-2 driver finds `ap_list#1` and then the one
+    /// `ap_name` inside it. Each layer keeps the panel's coordinates, so every
+    /// leaf stays at its plan rect. A panel with no identified repeat draws
+    /// exactly what it drew before.
+    private func pathBLayer(_ leaves: [PathBLeaf], depth: Int, panelH: Int) -> AnyView {
+        let direct = leaves.filter { $0.chain.count == depth }
+        var order: [String] = []
+        var groups: [String: [PathBLeaf]] = [:]
+        for leaf in leaves where leaf.chain.count > depth {
+            let key = leaf.chain[depth]
+            if groups[key] == nil { order.append(key) }
+            groups[key, default: []].append(leaf)
+        }
+        return AnyView(SwiftUI.Group {
+            ForEach(direct) { leaf in
+                YamlElementView(
+                    element: leaf.node, context: leaf.ctx, model: model,
+                    panelId: panelId, theme: theme,
+                    flyoutIconDefault: flyoutIconDefault,
+                    onDialogWrite: onDialogWrite,
+                    onStoreDialogOpened: onStoreDialogOpened,
+                    onStoreDialogClosed: onStoreDialogClosed
+                )
+                .frame(width: CGFloat(leaf.w), height: CGFloat(leaf.h), alignment: .topLeading)
+                .offset(x: CGFloat(leaf.x), y: CGFloat(leaf.y))
+            }
+            ForEach(order, id: \.self) { key in
+                ZStack(alignment: .topLeading) {
+                    pathBLayer(groups[key] ?? [], depth: depth + 1, panelH: panelH)
+                }
+                .frame(width: 228, height: CGFloat(panelH), alignment: .topLeading)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier(key)
+            }
+        })
     }
 
     /// Strip a chrome node's content keys (`children` / `do` / `foreach`) so the
@@ -4843,18 +4977,7 @@ struct YamlPanelBodyView: View {
                     .frame(width: CGFloat(box.w), height: CGFloat(box.h), alignment: .topLeading)
                     .offset(x: CGFloat(box.x), y: CGFloat(box.y))
                 }
-                ForEach(layout.leaves) { leaf in
-                    YamlElementView(
-                        element: leaf.node, context: leaf.ctx, model: model,
-                        panelId: panelId, theme: theme,
-                        flyoutIconDefault: flyoutIconDefault,
-                        onDialogWrite: onDialogWrite,
-                        onStoreDialogOpened: onStoreDialogOpened,
-                        onStoreDialogClosed: onStoreDialogClosed
-                    )
-                    .frame(width: CGFloat(leaf.w), height: CGFloat(leaf.h), alignment: .topLeading)
-                    .offset(x: CGFloat(leaf.x), y: CGFloat(leaf.y))
-                }
+                pathBLayer(layout.leaves, depth: 0, panelH: layout.panelH)
             }
             .frame(width: 228, height: CGFloat(layout.panelH), alignment: .topLeading)
             // Default foreground = theme.text, cascaded to all leaves. The flat
@@ -5047,6 +5170,169 @@ struct IconSelectButton: View {
                 }
             }
             .padding(.vertical, 4)
+        }
+    }
+}
+
+/// The gradient slider's coordinate space: the 44 pt widget, origin top-left.
+let gradientSliderSpace = "gradient_slider"
+
+/// A point in ``gradientSliderSpace`` as the slider law's raw parameters: the
+/// location in percent along the bar (not clamped: the law clamps a drag and
+/// refuses an add outside [0, 100]) and `dy` from the bar's centre line, which
+/// is drawn at y 14…30. Mirrors `renderer.rs` `slider_point`.
+func gradientSliderPoint(_ p: CGPoint, width: CGFloat) -> (Double, Double) {
+    let location = width > 0 ? Double(p.x / width) * 100 : 0
+    return (location, Double(p.y) - 22)
+}
+
+/// The midpoint diamond a press at `p` in ``gradientSliderSpace`` takes, given
+/// each diamond's location in percent along a `width`-pt bar: the nearest one
+/// within half the target (14 pt, a stop marker's width; the diamond is drawn
+/// 10 pt rotated) in the band above the bar (y 0..<14); nil elsewhere, and the
+/// first on an exact tie. Mirrors `renderer.rs` `slider_midpoint_at`.
+func gradientSliderMidpointAt(_ p: CGPoint, width: CGFloat, midpoints: [Double]) -> Int? {
+    guard width > 0, p.y >= 0, p.y < 14 else { return nil }
+    var best: Int? = nil
+    var bestDistance = 7.0
+    for (i, m) in midpoints.enumerated() {
+        let distance = abs(Double(p.x) - m / 100 * Double(width))
+        if distance < bestDistance || (best == nil && distance == bestDistance) {
+            (best, bestDistance) = (i, distance)
+        }
+    }
+    return best
+}
+
+/// A key on the focused slider in GRADIENT.md's keyboard table's names; nil
+/// for a key the table does not name. Mirrors `renderer.rs` `slider_key`: the
+/// Mac's delete key is Backspace and its forward delete is Delete.
+func gradientSliderKey(_ key: KeyEquivalent) -> String? {
+    switch key {
+    case .leftArrow: return "Left"
+    case .rightArrow: return "Right"
+    case .home: return "Home"
+    case .end: return "End"
+    case .delete: return "Backspace"
+    case .deleteForward: return "Delete"
+    default: return nil
+    }
+}
+
+/// The Layers tree's key press as the chord `LayersPanel.treeKey` resolves, or
+/// nil for a key the tree hook leaves alone. The names are the `keyboard:`
+/// rows' tokens; ⌘ is `ctrl`, the command chord (`KeyMods.ctrl`'s rule).
+/// Delete/Backspace are NOT named: the tree's native monitor keeps them (see
+/// `TreeViewContent`).
+/// The same table for an `NSEvent`'s `charactersIgnoringModifiers` and
+/// modifier flags, so the tree's event monitor sends the keys a click on a row
+/// gives it (row 208: the click gives no SwiftUI focus, so `onKeyPress` never
+/// runs). AppKit's function-key characters are `KeyEquivalent`'s own values.
+func layersTreeKeyChord(characters: String, flags: NSEvent.ModifierFlags) -> KeyChord? {
+    guard let c = characters.first else { return nil }
+    var mods: EventModifiers = []
+    if flags.contains(.command) { mods.insert(.command) }
+    if flags.contains(.shift) { mods.insert(.shift) }
+    if flags.contains(.option) { mods.insert(.option) }
+    return layersTreeKeyChord(KeyEquivalent(c), mods)
+}
+
+func layersTreeKeyChord(_ key: KeyEquivalent, _ modifiers: EventModifiers) -> KeyChord? {
+    let name: String
+    switch key {
+    case .upArrow: name = "ArrowUp"
+    case .downArrow: name = "ArrowDown"
+    case .leftArrow: name = "ArrowLeft"
+    case .rightArrow: name = "ArrowRight"
+    case .return: name = "Enter"
+    case .escape: name = "Escape"
+    case KeyEquivalent(Character(UnicodeScalar(NSF2FunctionKey)!)): name = "F2"
+    // ⌘A, the Ctrl+A row (`layers_select_all`). A plain letter is not the
+    // tree's: it passes on.
+    case "a" where modifiers.contains(.command): name = "A"
+    default: return nil
+    }
+    return KeyChord(key: name, ctrl: modifiers.contains(.command),
+                    shift: modifiers.contains(.shift), alt: modifiers.contains(.option))
+}
+
+/// The tree's keys, where `onKeyPress` exists (macOS 14); on 13 the view is
+/// unchanged. `send` answers whether a row took the key: a chord no row binds
+/// (or one the caller refuses) passes on.
+struct LayersTreeKeys: ViewModifier {
+    let send: (KeyChord) -> Bool
+
+    func body(content: Content) -> some View {
+        if #available(macOS 14, *) {
+            content.onKeyPress { press in
+                guard let chord = layersTreeKeyChord(press.key, press.modifiers) else { return .ignored }
+                return send(chord) ? .handled : .ignored
+            }
+        } else {
+            content
+        }
+    }
+}
+
+/// The slider's keys, where `onKeyPress` exists (macOS 14); on 13 the view is
+/// unchanged. A key the table names is sent and handled; any other passes on.
+struct GradientSliderKeys: ViewModifier {
+    let send: (String, Bool) -> Void
+
+    func body(content: Content) -> some View {
+        if #available(macOS 14, *) {
+            content.onKeyPress { press in
+                guard let name = gradientSliderKey(press.key) else { return .ignored }
+                send(name, press.modifiers.contains(.shift))
+                return .handled
+            }
+        } else {
+            content
+        }
+    }
+}
+
+/// The hue strip's H-mode picture, top to bottom, as RGB: red, magenta, blue,
+/// cyan, green, yellow, red. TOP IS MAX, as the strip's pick reads every
+/// channel (`hueBarValue`). Until 2026-10-30 it was drawn the other way up
+/// (red, yellow, ...), so a click on the drawn yellow picked magenta; only
+/// the two ends agreed, both being red. Twin of Rust's `HUE_BAR_H_GRADIENT`.
+let hueBarHStops: [(Int, Int, Int)] = [
+    (255, 0, 0), (255, 0, 255), (0, 0, 255), (0, 255, 255), (0, 255, 0), (255, 255, 0), (255, 0, 0),
+]
+
+/// A pointer `y` on the hue strip as its channel's value: top (`y = 0`) is
+/// `max`, the bottom is 0, for every channel. Twin of Rust's `hue_bar_value`.
+func hueBarValue(y: Double, height: Double, max: Double) -> Double {
+    stripValue(v: y / height, max: max)
+}
+
+
+// MARK: - Repeat iteration identity (row 281)
+
+/// The accessibility identifier of one foreach iteration: `<foreach id>#<index>`,
+/// or nil when the foreach has no id. Every iteration draws the same template,
+/// so its widgets share one identifier; this per-iteration container is what a
+/// level-2 driver addresses by `at` (the Artboards list: `ap_list#1`, then the
+/// one `ap_name` inside it). Ordering by frame was rejected: it is a guess
+/// about layout.
+func repeatIterationAxId(foreachId: String?, index: Int) -> String? {
+    guard let id = foreachId, !id.isEmpty else { return nil }
+    return "\(id)#\(index)"
+}
+
+/// Wraps one iteration in an accessibility container carrying its identifier,
+/// keeping the template's own elements (and their identifiers) inside it.
+/// With no identifier it changes nothing.
+struct RepeatIterationAx: ViewModifier {
+    let id: String?
+    func body(content: Content) -> some View {
+        if let id {
+            content
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier(id)
+        } else {
+            content
         }
     }
 }

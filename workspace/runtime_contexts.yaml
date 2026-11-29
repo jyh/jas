@@ -19,11 +19,17 @@ runtime_contexts:
       layers_panel_selection_count: 0
       layers_panel_selection_is_container: false
       layers_panel_selection_has_group: false
+      any_layer_visible: false
+      any_layer_preview: false
+      any_layer_unlocked: false
       selection_has_brushed_stroke: false
       selection_is_single_brushed_stroke: false
+      selection_orphan_count: 0
+      symbol_usage: {}
+      document_setup: {}
       artboards_count: 0
       artboards_panel_selection_ids: []
-      element_tree: null
+      element_tree: []
       element_selection: []
       recent_colors: []
     properties:
@@ -99,10 +105,23 @@ runtime_contexts:
         description: "Number of items selected in the layers panel"
       layers_panel_selection_is_container:
         type: bool
-        description: "True when the sole selected layer item is a container (group or layer)"
+        description: "True when the sole selected layer item is a container: a group, a layer, or a Transformed wrapper (entered to edit its child)"
       layers_panel_selection_has_group:
         type: bool
         description: "True when at least one selected layer item is a group"
+      # The Layers menu's three toggle-all labels (layers.yaml) say what the
+      # action will do to THIS document. Until 2026-10-26 no port built these
+      # three, so each app resolved the labels with a native table and the
+      # Windows flyout showed the raw template (STATUS-jas item 24).
+      any_layer_visible:
+        type: bool
+        description: "True when at least one top-level layer is not invisible (Hide All Layers, else Show All Layers); false with no layers"
+      any_layer_preview:
+        type: bool
+        description: "True when at least one top-level layer is in preview (Outline All Layers, else Preview All Layers); false with no layers"
+      any_layer_unlocked:
+        type: bool
+        description: "True when at least one top-level layer is unlocked (Lock All Layers, else Unlock All Layers); false with no layers"
       # Canvas-selection brush rollups (BRUSHES.md § Bottom toolbar), read by
       # brushes.yaml's Remove Brush Stroke and Brush Options for Selection
       # gates. Until W2b-18 those gates read two bare names that no port built,
@@ -120,6 +139,37 @@ runtime_contexts:
           non-empty stroke_brush. Brush Options for Selection edits that one
           stroke's per-instance overrides, so a selection that also holds
           other elements does not qualify.
+      selection_orphan_count:
+        type: int
+        description: >
+          How many live references (instances) deleting the canvas selection
+          would leave pointing at a deleted target: the references whose
+          target is in the selection, or below a selected container, and which
+          are not themselves deleted (REFERENCE_GRAPH.md). 0 when nothing is
+          selected. delete_selection asks before a delete that strands one.
+      symbol_usage:
+        type: object
+        description: >
+          Every symbol master's id mapped to how many live references
+          (instances) target it (SYMBOLS.md §8): its reverse-dependency count
+          in the dependency index, 0 for a master no instance uses. Every
+          master in the store is present, so `symbol_usage[id] > 0` reads a
+          number for any master that exists. Empty when there are no masters.
+          delete_symbol_action asks before it empties an instance.
+      document_setup:
+        type: object
+        description: >
+          The document's own setup record (PRINT.md §1A; OPACITY.md §Page-level
+          items), one key per field: bleed_top/right/bottom/left, bleed_uniform,
+          show_images_outline, highlight_substituted_glyphs, grid_size,
+          grid_color, paper_color, simulate_colored_paper,
+          transparency_flattener_preset, discard_white_overprint,
+          page_isolated_blending and page_knockout_group. Built by every
+          active port's active-document view; the Document Setup dialog seeds
+          from it and the Opacity panel menu's Page Isolated Blending item is
+          checked from it. Empty when no document is open, so every field
+          reads as absent there. Declared here when that menu item became the
+          first panel-menu read of it (row 192).
       # Artboards-panel rollups (ARTBOARDS.md § Artboard data model). Built by
       # every port's active-document view since the artboards work landed and
       # read by artboards.yaml's menu, context menu and keyboard rows; declared
@@ -134,9 +184,17 @@ runtime_contexts:
           Ids of the artboards selected in the Artboards panel, in selection
           order. Empty when nothing is selected there.
       element_tree:
-        type: object
-        nullable: true
-        description: "Hierarchical tree of document elements for panel rendering (tree_view source)"
+        type: list
+        item_type: object
+        description: >
+          The document's rows for the Layers panel's tree_view (lp_tree's
+          source): topmost first (reverse z), depth first, one row per element
+          with {path, depth, id, name ('' when unnamed), type (the test-JSON
+          type), type_label, name_or_type (the name, or the type_label when
+          unnamed), visibility, locked, is_container, element_selected
+          (at or under a selected path)}. Collapse, panel selection, renaming,
+          filters and isolation are the widget's own binds, not row fields.
+          Shared fixture: test_fixtures/layers/element_tree.json.
       element_selection:
         type: list
         item_type: string
@@ -151,8 +209,11 @@ runtime_contexts:
         item_type: object
         description: >
           Top-level Layer elements as flat dicts with keys
-          {kind, name, common: {visibility, locked}, path}. Used by
-          bulk-toggle actions (toggle_all_layers_*) to iterate.
+          {kind, name, common: {visibility, locked}, path, color}.
+          Used by bulk-toggle actions (toggle_all_layers_*) to iterate.
+          color is the layer's own colour (#rrggbb) or null when it has
+          none (STATUS-jas row 53(b)); Layer Options' edit mode reads it
+          through element_at.
       top_level_layer_paths:
         type: list
         item_type: path
@@ -302,6 +363,9 @@ lexical_contexts:
       type_label:
         type: string
         description: "Human-readable type label for display"
+      name_or_type:
+        type: string
+        description: "The element's name, or its type_label when it has none (no angle brackets): the name a row's accessible label is read from"
       is_container:
         type: bool
         description: "Whether the element is a container (group or layer)"

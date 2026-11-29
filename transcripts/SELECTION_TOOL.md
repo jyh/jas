@@ -80,7 +80,13 @@ translate.
   is held).
 - **Drag from empty space** — rubber-band marquee that selects
   any element whose bounding box intersects the rectangle on
-  release.
+  release. The test is made where the element is DRAWN: for an
+  element under a transformed layer or group, the rectangle is
+  mapped into the element's parent space and tested there (with
+  the element's own transform applied as usual). A group is
+  selected whole when any unlocked, visible member meets the band;
+  a hidden member does not answer for its group. An
+  element whose frame is singular is never selected.
 - **Drag on selected element** — translates the selection. The
   document is snapshotted once on press so the whole drag is a
   single undoable step.
@@ -127,6 +133,18 @@ it's been drawn.
 3. **Empty space** — starts a marquee that selects whatever CPs
    fall inside on release. An empty-ish marquee (< 1px square)
    without Shift clears the selection.
+
+**Where things are drawn.** The probe and the marquee both compare
+in document space, where an element is drawn. A control point is
+compared through the element's full frame: every ancestor's
+transform and its own. The marquee's body test, for an element
+whose CPs all miss, maps the marquee rect into the element's parent
+space and tests the element there, so an element inside a scaled or
+rotated group is selected under the marquee the user drags, and
+nowhere else. A Transformed live element is one element unless it
+is the innermost isolation entry; then the probe and the marquee
+reach its child, under the frame the element gives its child. An
+element whose frame is singular is never selected by the marquee.
 
 **Drag behavior:**
 

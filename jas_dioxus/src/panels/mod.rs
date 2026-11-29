@@ -67,47 +67,34 @@ pub fn panel_menu(kind: PanelKind) -> Vec<PanelMenuItem> {
     }
 }
 
-/// Dispatch a menu command for a panel kind.
+/// Dispatch a menu command for a panel kind. Returns the dialog effects the
+/// action deferred (`open_dialog`, `close_dialog`), which the caller applies
+/// once the `AppState` borrow is released (`apply_deferred_dialog_effects`).
 pub(crate) fn panel_dispatch(
     kind: PanelKind,
     cmd: &str,
     addr: PanelAddr,
     state: &mut AppState,
-) {
+) -> Vec<serde_json::Value> {
     match kind {
         PanelKind::Layers => layers_panel::dispatch(cmd, addr, state),
-        PanelKind::Color => color_panel::dispatch(cmd, addr, state),
+        PanelKind::Color => { color_panel::dispatch(cmd, addr, state); Vec::new() }
         PanelKind::Swatches => swatches_panel::dispatch(cmd, addr, state),
         PanelKind::Brushes => brushes_panel::dispatch(cmd, addr, state),
-        PanelKind::Stroke => stroke_panel::dispatch(cmd, addr, state),
-        PanelKind::Properties => properties_panel::dispatch(cmd, addr, state),
-        PanelKind::Character => character_panel::dispatch(cmd, addr, state),
+        PanelKind::Stroke => { stroke_panel::dispatch(cmd, addr, state); Vec::new() }
+        PanelKind::Properties => { properties_panel::dispatch(cmd, addr, state); Vec::new() }
+        PanelKind::Character => { character_panel::dispatch(cmd, addr, state); Vec::new() }
         PanelKind::Paragraph => paragraph_panel::dispatch(cmd, addr, state),
         PanelKind::Artboards => artboards_panel::dispatch(cmd, addr, state),
-        PanelKind::Align => align_panel::dispatch(cmd, addr, state),
+        PanelKind::Align => { align_panel::dispatch(cmd, addr, state); Vec::new() }
         PanelKind::Boolean => boolean_panel::dispatch(cmd, addr, state),
-        PanelKind::Opacity => opacity_panel::dispatch(cmd, addr, state),
-        PanelKind::MagicWand => magic_wand_panel::dispatch(cmd, addr, state),
-        PanelKind::Symbols => symbols_panel::dispatch(cmd, addr, state),
+        PanelKind::Opacity => { opacity_panel::dispatch(cmd, addr, state); Vec::new() }
+        PanelKind::MagicWand => { magic_wand_panel::dispatch(cmd, addr, state); Vec::new() }
+        PanelKind::Symbols => { symbols_panel::dispatch(cmd, addr, state); Vec::new() }
         // No native module (YAML-rendered): no bespoke menu commands, so the
         // generic route runs each item's YAML action in the panel's scope.
         PanelKind::Gradient | PanelKind::Concepts => panel_menu::dispatch_yaml_menu(
             panel_kind_to_content_id(kind), cmd, addr, state),
-    }
-}
-
-/// Override the static menu label for a panel command, if the panel
-/// declares a dynamic label for that command. Returns None to use
-/// the static label from `panel_menu`. Used by the menu view to show
-/// state-dependent labels like "Hide All Layers" / "Show All Layers".
-pub(crate) fn panel_dynamic_label(
-    kind: PanelKind,
-    cmd: &str,
-    state: &AppState,
-) -> Option<String> {
-    match kind {
-        PanelKind::Layers => layers_panel::dynamic_label(cmd, state),
-        _ => None,
     }
 }
 
@@ -423,6 +410,118 @@ mod tests {
         assert!(panel_is_checked(PanelKind::Brushes, "set_brush_view_mode:list", &state));
     }
 
+    /// Swatch Options' OK on the web is the YAML's `swatch.store` (its native
+    /// arm in `apply_dialog_confirm` is gone; with both, create mode appended
+    /// twice). Edit replaces the named swatch; create appends.
+    #[test]
+    fn swatch_options_confirm_stores_through_the_yaml() {
+        let layout = WorkspaceLayout::default_layout();
+        let mut state = test_app_state(layout);
+        let sw = |n: &str, c: &str| serde_json::json!({"name": n, "color": c, "color_mode": "rgb",
+                                                        "color_type": "process", "global": false});
+        state.swatch_libraries = serde_json::json!({"lib_a": {"name": "A", "swatches": [sw("A", "#ff0000"), sw("B", "#00ff00")]}});
+        let params = |mode: &str, name: &str, index: serde_json::Value| -> serde_json::Map<String, serde_json::Value> {
+            serde_json::json!({"mode": mode, "swatch_name": name, "color": "#00ff00", "color_mode": "rgb",
+                               "library": "lib_a", "index": index}).as_object().unwrap().clone()
+        };
+        crate::interpreter::renderer::dispatch_action("swatch_options_confirm", &params("edit", "Bee", serde_json::json!(1)), &mut state);
+        assert_eq!(state.swatch_libraries["lib_a"]["swatches"][1], sw("Bee", "#00ff00"));
+        crate::interpreter::renderer::dispatch_action("swatch_options_confirm", &params("create", "New", serde_json::Value::Null), &mut state);
+        let names: Vec<_> = state.swatch_libraries["lib_a"]["swatches"].as_array().unwrap().iter()
+            .map(|s| s["name"].as_str().unwrap().to_string()).collect();
+        assert_eq!(names, ["A", "Bee", "New"], "create appends exactly once");
+    }
+
+    /// The five "Show <Type> Brushes" checkboxes toggle their type in
+    /// `panel.category_filter` (`list_toggle`). They ran a `log:` stub in every
+    /// port, so unchecking one changed nothing and its check mark never moved.
+    /// The command is the one the menu builder produced for the row.
+    #[test]
+    fn a_show_brushes_checkbox_toggles_its_type() {
+        let layout = WorkspaceLayout::default_layout();
+        let mut state = test_app_state(layout);
+        let addr = PanelAddr {
+            group: GroupAddr { dock_id: crate::workspace::workspace::DockId(0), group_idx: 0 },
+            panel_idx: 0,
+        };
+        use super::panel_menu::PanelMenuItem;
+        let cmd: String = brushes_panel::menu_items().into_iter()
+            .find_map(|i| match i {
+                PanelMenuItem::Action { label, command, .. }
+                | PanelMenuItem::Toggle { label, command, .. }
+                | PanelMenuItem::Radio { label, command, .. } if label.contains("Scatter") => Some(command.to_string()),
+                _ => None,
+            })
+            .expect("a Show Scatter Brushes row");
+        assert!(panel_is_checked(PanelKind::Brushes, &cmd, &state), "checked by default");
+        brushes_panel::dispatch(&cmd, addr, &mut state);
+        assert!(!panel_is_checked(PanelKind::Brushes, &cmd, &state), "unchecked after one click ({cmd})");
+        brushes_panel::dispatch(&cmd, addr, &mut state);
+        assert!(panel_is_checked(PanelKind::Brushes, &cmd, &state), "checked again after a second");
+    }
+
+    /// A panel-menu row whose YAML opens a dialog hands its `open_dialog` back
+    /// to the caller (the menu view applies it with the dialog signal). Until
+    /// 2026-10-25 `panel_dispatch` returned nothing, so on the web New Swatch,
+    /// Swatch Options, Artboard Options and Brush Options from a panel menu ran
+    /// their action and dropped the dialog it deferred.
+    #[test]
+    fn a_menu_row_that_opens_a_dialog_hands_it_back() {
+        let layout = WorkspaceLayout::default_layout();
+        let mut state = test_app_state(layout);
+        let addr = PanelAddr {
+            group: GroupAddr { dock_id: crate::workspace::workspace::DockId(0), group_idx: 0 },
+            panel_idx: 0,
+        };
+        let opened = |effects: &[serde_json::Value]| -> Vec<String> {
+            effects.iter()
+                .filter_map(|e| e.get("open_dialog")?.get("id")?.as_str().map(str::to_string))
+                .collect()
+        };
+        let fx = panel_dispatch(PanelKind::Swatches, "new_swatch", addr, &mut state);
+        assert_eq!(opened(&fx), ["swatch_options"], "New Swatch: {fx:?}");
+        let mode = fx[0]["open_dialog"]["params"]["mode"].clone();
+        assert_eq!(mode, serde_json::json!("create"), "the params arrive resolved");
+        state.artboards_panel_selection.push("ab-1".into());
+        let fx = panel_dispatch(PanelKind::Artboards, "open_artboard_options", addr, &mut state);
+        assert_eq!(opened(&fx), ["artboard_options"], "Artboard Options: {fx:?}");
+        let fx = panel_dispatch(PanelKind::Swatches, "set_swatch_thumbnail_size:medium", addr, &mut state);
+        assert!(fx.is_empty(), "a row that opens nothing hands back nothing: {fx:?}");
+    }
+
+    /// The four dialogs the web menu view used to open from its own table
+    /// (Justification, Hyphenation, Save Swatch Library, Boolean Options)
+    /// come back from their YAML like every other row, so the table can go.
+    /// Boolean Options' params are the panel's options, read from
+    /// `state.boolean_*` as the table seeded them from `boolean_panel`.
+    #[test]
+    fn the_menu_tables_four_dialogs_come_back_from_their_yaml() {
+        let layout = WorkspaceLayout::default_layout();
+        let mut state = test_app_state(layout);
+        let addr = PanelAddr {
+            group: GroupAddr { dock_id: crate::workspace::workspace::DockId(0), group_idx: 0 },
+            panel_idx: 0,
+        };
+        let opened = |fx: &[serde_json::Value]| -> Vec<String> {
+            fx.iter().filter_map(|e| e.get("open_dialog")?.get("id")?.as_str().map(str::to_string)).collect()
+        };
+        for (kind, cmd, id) in [
+            (PanelKind::Paragraph, "open_paragraph_justification", "paragraph_justification"),
+            (PanelKind::Paragraph, "open_paragraph_hyphenation", "paragraph_hyphenation"),
+            (PanelKind::Swatches, "save_swatch_library", "swatch_library_save"),
+            (PanelKind::Boolean, "open_boolean_options", "boolean_options"),
+        ] {
+            let fx = panel_dispatch(kind, cmd, addr, &mut state);
+            assert_eq!(opened(&fx), [id], "{cmd}: {fx:?}");
+        }
+        state.boolean_panel.precision = 0.125;
+        state.boolean_panel.remove_redundant_points = false;
+        let fx = panel_dispatch(PanelKind::Boolean, "open_boolean_options", addr, &mut state);
+        let p = &fx[0]["open_dialog"]["params"];
+        assert_eq!((p["precision"].as_f64(), p["remove_redundant_points"].as_bool()), (Some(0.125), Some(false)),
+                   "the params are the panel's options: {p}");
+    }
+
     /// Two panels declare a `thumbnail_size` and both write it through the SAME
     /// generic `set_panel_state` effect. A handler that dispatches on the
     /// effect's `key` alone — which is what this app did — cannot tell them
@@ -451,7 +550,7 @@ mod tests {
     /// Where this app WRITES a declared panel key and where it READS one back
     /// have to be the same place.
     ///
-    /// `panel_menu::typed_panel_slot_keys` names the five (panel, key) pairs a
+    /// `panel_menu::typed_panel_slot_keys` names the eight (panel, key) pairs a
     /// panel-named `set_panel_state` is routed into a typed `AppState` slot for
     /// instead of into the generic per-panel table; `panel_menu_ctx` builds the
     /// scope a panel menu evaluates against. This drives each pair END TO END —
@@ -461,7 +560,7 @@ mod tests {
     #[test]
     fn every_typed_write_target_round_trips_through_the_menu_context() {
         let claimed = panel_menu::typed_panel_slot_keys();
-        assert_eq!(claimed.len(), 5, "the typed-slot census changed; add a probe below");
+        assert_eq!(claimed.len(), 17, "the typed-slot census changed; add a probe below");
         for (content_id, key) in claimed {
             // A value the key's own enum / type accepts and that is NOT the
             // declared default, so a write that silently does nothing reds.
@@ -469,12 +568,26 @@ mod tests {
                 ("color_panel_content", "mode") => ("\"cmyk\"", serde_json::json!("cmyk")),
                 ("swatches_panel_content", "thumbnail_size") =>
                     ("\"large\"", serde_json::json!("large")),
+                // The keyed toggle writes a whole list (row 8, §3.4).
+                ("swatches_panel_content", "open_libraries") =>
+                    ("[]", serde_json::json!([])),
                 ("symbols_panel_content", "selected_symbol") =>
                     ("\"star\"", serde_json::json!("star")),
                 ("concepts_panel_content", "selected_concept") =>
                     ("\"triangle\"", serde_json::json!("triangle")),
                 ("layers_panel_content", "type_filter") =>
                     ("[\"path\"]", serde_json::json!(["path"])),
+                ("layers_panel_content", "collapsed_paths") =>
+                    ("[[1, 0]]", serde_json::json!([[1, 0]])),
+                ("layers_panel_content", "renaming_element") =>
+                    ("[1, 0]", serde_json::json!([1, 0])),
+                // The Opacity and Character menus' toggles (row 174): their
+                // actions.yaml entries write these, and the web renders them
+                // from typed AppState fields.
+                ("opacity_panel_content", "new_masks_clipping") => ("false", serde_json::json!(false)),
+                ("opacity_panel_content", k) => { let _ = k; ("true", serde_json::json!(true)) }
+                ("character_panel_content", "snap_to_glyph_visible") => ("false", serde_json::json!(false)),
+                ("character_panel_content", k) => { let _ = k; ("true", serde_json::json!(true)) }
                 other => panic!("no probe for {other:?}"),
             };
             let layout = WorkspaceLayout::default_layout();
@@ -529,6 +642,9 @@ mod tests {
             app_default_stroke: Some(crate::geometry::element::Stroke::new(crate::geometry::element::Color::BLACK, 1.0)),
             swatch_libraries: serde_json::json!({}),
             brush_libraries: serde_json::json!({}),
+            gradient_libraries: serde_json::json!({}),
+            pending_writes: Vec::new(),
+            pending_menu: None,
             stroke_panel: crate::workspace::app_state::StrokePanelState::default(),
             gradient_panel: crate::workspace::app_state::GradientPanelState::default(),
             character_panel: crate::workspace::app_state::CharacterPanelState::default(),
@@ -538,14 +654,14 @@ mod tests {
             opacity_panel: crate::workspace::app_state::OpacityPanelState::default(),
             swatches_panel: crate::workspace::app_state::SwatchesPanelState::default(),
             layers_renaming: None,
+            layers_rename_draft: None,
             layers_collapsed: std::collections::HashSet::new(),
+            layers_reveal_seen: None,
             layers_panel_selection: Vec::new(),
             layers_drag_target: None,
             layers_drag_source: None,
             layers_context_menu: None,
             layers_search_query: String::new(),
-            layers_isolation_stack: Vec::new(),
-            layers_solo_state: None,
             layers_type_filter: std::collections::HashSet::new(),
             layers_filter_dropdown_open: false,
             artboards_panel_selection: Vec::new(),
@@ -557,6 +673,7 @@ mod tests {
             properties_constrain: false,
             concepts_selected: None,
             panel_state: std::collections::HashMap::new(),
+            menu_panel: None,
         }
     }
 
@@ -589,6 +706,7 @@ mod tests {
             common: CommonProps { name: Some("L0".into()), ..Default::default() },
             isolated_blending: false,
             knockout_group: false,
+            color: None,
         });
         let doc = Document {
             layers: vec![layer],
@@ -645,7 +763,12 @@ mod tests {
 
         // layers.yaml: "Exit Isolation Mode" reads `panel.isolation_stack.length`.
         assert!(!panel_is_enabled(PanelKind::Layers, "exit_isolation_mode", &st));
-        st.layers_isolation_stack.push(vec![0]);
+        // Isolation lives on the active tab's Model, so it needs a document.
+        if st.tabs.is_empty() {
+            st.tabs.push(crate::workspace::app_state::TabState::new());
+            st.active_tab = 0;
+        }
+        st.isolation_stack_mut().expect("a tab").push(vec![0]);
         assert!(panel_is_enabled(PanelKind::Layers, "exit_isolation_mode", &st));
 
         // artboards.yaml: `active_document.artboards_panel_selection_ids.length`.
@@ -686,10 +809,10 @@ mod tests {
         assert!(!panel_is_enabled(PanelKind::Layers, "flatten_artwork", &sel),
                 "a layer is not a group");
         assert!(panel_is_enabled(PanelKind::Layers, "collect_in_new_layer", &sel));
-        sel.layers_isolation_stack.push(vec![0]);
+        sel.isolation_stack_mut().expect("a tab").push(vec![0]);
         assert!(!panel_is_enabled(PanelKind::Layers, "collect_in_new_layer", &sel),
                 "not while isolated: the conjunction's second half");
-        sel.layers_isolation_stack.clear();
+        sel.isolation_stack_mut().expect("a tab").clear();
         sel.layers_panel_selection = vec![vec![0, 0]];
         assert!(!panel_is_enabled(PanelKind::Layers, "enter_isolation_mode", &sel),
                 "a rect is not a container");
@@ -829,6 +952,39 @@ mod tests {
     /// context, and layers.yaml's `panel.layers_panel_selection[0]` was a
     /// read of a key this port never published until this arm went red on
     /// it.
+    /// Every `keyboard:` row a panel declares, at ANY depth: the panel's own
+    /// (artboards) and any element's (layers.yaml puts its ten on the
+    /// tree_view, `lp_tree`). Until 2026-10-28 the census read only the
+    /// panel's top level, so the Layers rows it names were never read.
+    fn keyboard_rows<'a>(node: &'a serde_json::Value, out: &mut Vec<&'a serde_json::Value>) {
+        match node {
+            serde_json::Value::Object(m) => {
+                if let Some(rows) = m.get("keyboard").and_then(|v| v.as_array()) {
+                    out.extend(rows.iter());
+                }
+                for (k, v) in m {
+                    if k != "keyboard" {
+                        keyboard_rows(v, out);
+                    }
+                }
+            }
+            serde_json::Value::Array(a) => a.iter().for_each(|v| keyboard_rows(v, out)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn the_census_reads_a_keyboard_owned_by_an_element() {
+        let ws = crate::interpreter::workspace::Workspace::load().expect("bundle");
+        let layers = &ws.data()["panels"]["layers_panel_content"];
+        let mut rows = Vec::new();
+        keyboard_rows(layers, &mut rows);
+        let f2 = rows.iter().find(|r| r["key"] == "F2").expect("the Layers tree's F2 row");
+        assert_eq!(f2["params"]["path"], "panel.layers_panel_selection[0]");
+        assert!(rows.len() >= 10, "positive control: only {} Layers keyboard rows", rows.len());
+        assert!(layers.get("keyboard").is_none(), "the rows are the tree_view's, not the panel's");
+    }
+
     #[test]
     fn every_panel_menu_predicate_read_is_published_to_the_menu_context() {
         let ws = crate::interpreter::workspace::Workspace::load().expect("bundle");
@@ -847,7 +1003,9 @@ mod tests {
                     }
                 }
             }
-            for e in panel.get("keyboard").and_then(|m| m.as_array()).into_iter().flatten() {
+            let mut key_rows: Vec<&serde_json::Value> = Vec::new();
+            keyboard_rows(panel, &mut key_rows);
+            for e in key_rows {
                 let Some(obj) = e.as_object() else { continue };
                 if let Some(expr) = obj.get("enabled_when").and_then(|v| v.as_str()) {
                     exprs.push(("keyboard enabled_when".to_string(), expr.to_string()));

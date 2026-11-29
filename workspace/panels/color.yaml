@@ -6,8 +6,9 @@ description: >
   swatch is in front, per fill_on_top). The panel has five color modes
   (Grayscale, RGB, HSB, CMYK, Web Safe RGB) stored as panel-local state.
   Changing the mode shows the appropriate slider set without changing the
-  current color. The mode is re-initialized from the active color when the
-  panel first opens.
+  current color. The mode starts as HSB and is kept for the session: a
+  closed and re-opened panel shows the mode it was closed in, and only the
+  channel values are re-populated from the active color on each open.
 
   Layout (top to bottom):
 
@@ -140,16 +141,17 @@ menu:
   - label: "Create New Swatch..."
     enabled_when: "false"
     description: >
-      Disabled. The stated reason USED to be "when the Swatches panel is
-      implemented" — that landed, so the reason expired and was corrected
-      2026-07-29. The live blocker is one step further on: the `new_swatch`
-      action itself is real (it opens the Swatch Options dialog in create mode,
-      seeded from the active colour), but that dialog's OK button runs
-      `swatch_options_confirm`, whose entire effect list is `- log:`. So
-      enabling this item would open a dialog that cannot commit — a control that
+      Disabled. Its stated reason has expired twice. First it was "when the
+      Swatches panel is implemented" (landed; corrected 2026-07-29). Then it
+      was "when `swatch_options_confirm` gains real effects", which it did on
+      2026-10-25 (`swatch.store`, every port). The live blocker, measured
+      2026-10-31: OK appends to `param.library`, and `new_swatch` passes the
+      CALLER's `panel.selected_library`. That works from the Swatches panel.
+      From this panel it is null, so OK would append nothing: a control that
       looks functional and does nothing, which this project holds to be worse
       than a visible placeholder.
-      ENABLE WHEN `swatch_options_confirm` gains real effects, not before.
+      ENABLE WHEN `new_swatch` can name a library from outside the Swatches
+      panel (its selected library, or a declared default), not before.
   - separator
   - label: "Close Color"
     action: close_panel
@@ -368,7 +370,7 @@ content:
                 visible: 'panel.mode == "grayscale"'
               children:
                 - template: slider_row
-                  params: { label: "K", id_prefix: cp_k, max: 100, bind: "panel.k", unit: "%", label_width: 10, input_width: 64,
+                  params: { name: "Black", label: "K", id_prefix: cp_k, max: 100, bind: "panel.k", unit: "%", label_width: 10, input_width: 64,
                             disabled: "if state.fill_on_top then state.fill_color == null else state.stroke_color == null" }
 
             # HSB: H (0–360 °), S (0–100 %), B (0–100 %)
@@ -380,13 +382,13 @@ content:
                 visible: 'panel.mode == "hsb"'
               children:
                 - template: slider_row
-                  params: { label: "H", id_prefix: cp_h, max: 359, bind: "panel.h", unit: "\u00b0", label_width: 10, input_width: 64,
+                  params: { name: "Hue", label: "H", id_prefix: cp_h, max: 359, bind: "panel.h", unit: "\u00b0", label_width: 10, input_width: 64,
                             disabled: "if state.fill_on_top then state.fill_color == null else state.stroke_color == null" }
                 - template: slider_row
-                  params: { label: "S", id_prefix: cp_s, max: 100, bind: "panel.s", unit: "%", label_width: 10, input_width: 64,
+                  params: { name: "Saturation", label: "S", id_prefix: cp_s, max: 100, bind: "panel.s", unit: "%", label_width: 10, input_width: 64,
                             disabled: "if state.fill_on_top then state.fill_color == null else state.stroke_color == null" }
                 - template: slider_row
-                  params: { label: "B", id_prefix: cp_b, max: 100, bind: "panel.b", unit: "%", label_width: 10, input_width: 64,
+                  params: { name: "Brightness", label: "B", id_prefix: cp_b, max: 100, bind: "panel.b", unit: "%", label_width: 10, input_width: 64,
                             disabled: "if state.fill_on_top then state.fill_color == null else state.stroke_color == null" }
 
             # RGB: R, G, B (0–255)
@@ -398,13 +400,13 @@ content:
                 visible: 'panel.mode == "rgb"'
               children:
                 - template: slider_row
-                  params: { label: "R", id_prefix: cp_r, max: 255, bind: "panel.r", label_width: 10, input_width: 64,
+                  params: { name: "Red", label: "R", id_prefix: cp_r, max: 255, bind: "panel.r", label_width: 10, input_width: 64,
                             disabled: "if state.fill_on_top then state.fill_color == null else state.stroke_color == null" }
                 - template: slider_row
-                  params: { label: "G", id_prefix: cp_g, max: 255, bind: "panel.g", label_width: 10, input_width: 64,
+                  params: { name: "Green", label: "G", id_prefix: cp_g, max: 255, bind: "panel.g", label_width: 10, input_width: 64,
                             disabled: "if state.fill_on_top then state.fill_color == null else state.stroke_color == null" }
                 - template: slider_row
-                  params: { label: "B", id_prefix: cp_bl, max: 255, bind: "panel.bl", label_width: 10, input_width: 64,
+                  params: { name: "Blue", label: "B", id_prefix: cp_bl, max: 255, bind: "panel.bl", label_width: 10, input_width: 64,
                             disabled: "if state.fill_on_top then state.fill_color == null else state.stroke_color == null" }
 
             # CMYK: C, M, Y, K (0–100 %)
@@ -416,16 +418,16 @@ content:
                 visible: 'panel.mode == "cmyk"'
               children:
                 - template: slider_row
-                  params: { label: "C", id_prefix: cp_c, max: 100, bind: "panel.c", unit: "%", label_width: 10, input_width: 64,
+                  params: { name: "Cyan", label: "C", id_prefix: cp_c, max: 100, bind: "panel.c", unit: "%", label_width: 10, input_width: 64,
                             disabled: "if state.fill_on_top then state.fill_color == null else state.stroke_color == null" }
                 - template: slider_row
-                  params: { label: "M", id_prefix: cp_m, max: 100, bind: "panel.m", unit: "%", label_width: 10, input_width: 64,
+                  params: { name: "Magenta", label: "M", id_prefix: cp_m, max: 100, bind: "panel.m", unit: "%", label_width: 10, input_width: 64,
                             disabled: "if state.fill_on_top then state.fill_color == null else state.stroke_color == null" }
                 - template: slider_row
-                  params: { label: "Y", id_prefix: cp_y, max: 100, bind: "panel.y", unit: "%", label_width: 10, input_width: 64,
+                  params: { name: "Yellow", label: "Y", id_prefix: cp_y, max: 100, bind: "panel.y", unit: "%", label_width: 10, input_width: 64,
                             disabled: "if state.fill_on_top then state.fill_color == null else state.stroke_color == null" }
                 - template: slider_row
-                  params: { label: "K", id_prefix: cp_k_cmyk, max: 100, bind: "panel.k", unit: "%", label_width: 10, input_width: 64,
+                  params: { name: "Black", label: "K", id_prefix: cp_k_cmyk, max: 100, bind: "panel.k", unit: "%", label_width: 10, input_width: 64,
                             disabled: "if state.fill_on_top then state.fill_color == null else state.stroke_color == null" }
 
             # Web Safe RGB: R, G, B (step=51, snaps to 0/51/102/153/204/255)
@@ -437,13 +439,13 @@ content:
                 visible: 'panel.mode == "web_safe_rgb"'
               children:
                 - template: slider_row
-                  params: { label: "R", id_prefix: cp_r_ws, max: 255, step: 51, bind: "panel.r", label_width: 10, input_width: 64,
+                  params: { name: "Red", label: "R", id_prefix: cp_r_ws, max: 255, step: 51, bind: "panel.r", label_width: 10, input_width: 64,
                             disabled: "if state.fill_on_top then state.fill_color == null else state.stroke_color == null" }
                 - template: slider_row
-                  params: { label: "G", id_prefix: cp_g_ws, max: 255, step: 51, bind: "panel.g", label_width: 10, input_width: 64,
+                  params: { name: "Green", label: "G", id_prefix: cp_g_ws, max: 255, step: 51, bind: "panel.g", label_width: 10, input_width: 64,
                             disabled: "if state.fill_on_top then state.fill_color == null else state.stroke_color == null" }
                 - template: slider_row
-                  params: { label: "B", id_prefix: cp_bl_ws, max: 255, step: 51, bind: "panel.bl", label_width: 10, input_width: 64,
+                  params: { name: "Blue", label: "B", id_prefix: cp_bl_ws, max: 255, step: 51, bind: "panel.bl", label_width: 10, input_width: 64,
                             disabled: "if state.fill_on_top then state.fill_color == null else state.stroke_color == null" }
 
     # ── Row 3: Hex field ─────────────────────────────────────────

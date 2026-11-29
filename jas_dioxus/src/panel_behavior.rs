@@ -27,7 +27,9 @@
 //!    half-applied behavior is worse than a refused one. The dry run is exact
 //!    for THIS click: the report is dynamic, and a clone is the real state.
 //!    ⛔ It is sound only because no panel behavior reaches an effect whose
-//!    state lives outside the model and the store. An arm below walks every
+//!    state lives outside the model and the store, and a host that holds such
+//!    state (the engine's lent layout, a menu action's `layout:` effect)
+//!    restores it in [`EffectHost::rewind`] before the real run. An arm below walks every
 //!    panel and fails if one ever does.
 //! 5. **The batch runs for real**, and the runner's owner rule makes it one
 //!    undo step. The host runs `snapshot` as `begin_txn`, as the web renderer
@@ -77,9 +79,8 @@ use serde_json::{json, Map, Value};
 use crate::document::model::Model;
 use crate::interpreter::align_host::{self, AlignInput};
 use crate::interpreter::colour_host;
-use crate::interpreter::effects::{
-    close_dialog_in, open_dialog_in, run_effects_hosted, EffectHost, Unhandled,
-};
+use crate::interpreter::gradient_host::{self, GRADIENT_PANEL};
+use crate::interpreter::effects::{run_effects_hosted, EffectHost, Unhandled};
 use crate::interpreter::expr::eval;
 use crate::interpreter::state_store::StateStore;
 use crate::interpreter::character_host::{self, CHARACTER_PANEL};
@@ -88,25 +89,12 @@ use crate::interpreter::paragraph_host::{self, PARAGRAPH_PANEL};
 /// The Opacity panel's id: `workspace/panels/opacity.yaml`'s own top-level id.
 const OPACITY_PANEL: &str = "opacity_panel_content";
 
-/// The Opacity panel's two document-writing keys, mapped onto the Properties
-/// law that already implements them. Returns `None` for the panel's other four
-/// declared keys, which reach no element attribute: `thumbnails_hidden` and
-/// `options_shown` are panel-local UI, and `new_masks_clipping` /
-/// `new_masks_inverted` are document PREFERENCES parked on panel state until
-/// the document model grows somewhere to keep them. A write to any of the four
-/// must not push an undo step that changes nothing.
-fn opacity_prop_key(key: &str) -> Option<&'static str> {
-    match key {
-        "opacity" => Some("prop_opacity"),
-        "blend_mode" => Some("prop_blend"),
-        _ => None,
-    }
-}
 use crate::interpreter::properties_host::{self, PROPERTIES_PANEL};
 use crate::interpreter::stroke_host::{self, StrokePanelState};
 use crate::interpreter::widget_commit::{
     self, BOOLEAN_KINDS, CHECK_KINDS, CHOOSE_EVENTS, COMMIT_EVENTS, INPUT_KINDS, ITEM_KINDS,
-    OPTION_KINDS, PICK_EVENTS, PRESS_EVENTS,
+    OPTION_KINDS, PICK_EVENTS, PRESS_EVENTS, STOPS_EVENTS, STOPS_GESTURES, STOPS_KINDS,
+    TEXT_ENTRY_EVENTS,
 };
 pub use crate::panel_scope::COLOUR_PANEL;
 
@@ -156,6 +144,9 @@ pub struct UserEvent {
     /// exactly as the shell sent it: `None` when absent. The engine parses it;
     /// the shell never does.
     pub value: Option<Value>,
+    /// A `keydown`'s key name (`Enter`, `Escape`, a character), as the shell
+    /// sent it: `None` when absent (WIDGET_EVENTS.md, "Typing in a text field").
+    pub key: Option<String>,
 }
 
 /// Read the shell's event JSON. `event` defaults to `click`, as a behavior's
@@ -190,6 +181,7 @@ pub fn parse_event(v: &Value) -> Result<UserEvent, Refusal> {
         modifiers: json!({"alt": flag("alt"), "shift": flag("shift"),
                           "meta": flag("meta"), "ctrl": flag("ctrl")}),
         value: obj.get("value").cloned(),
+        key: obj.get("key").and_then(Value::as_str).map(str::to_string),
     })
 }
 
@@ -213,6 +205,28 @@ pub fn parse_event(v: &Value) -> Result<UserEvent, Refusal> {
 ///   shell does), so the host records the index in [`EngineHost::removed_tab`]
 ///   and the FFI reply carries it for the shell to act on (design 2026-10-14
 ///   §10). Its YAML (`remove_child`, the tab count) is the shell's to do.
+/// * `close_window` is claimed and NAMED the same way: the engine owns no
+///   window, so the host records it in [`EngineHost::closed_window`] and the
+///   reply carries `"close_window": true` (flask STATUS # 298, jas # 299).
+/// * `save_all_then_close` is claimed and NAMED the same way: the engine can
+///   neither save nor close, so the host records it in
+///   [`EngineHost::save_all_then_close`] and the reply carries
+///   `"save_all_then_close": true` (jas STATUS # 303). It never sets
+///   `closed_window`: the shell closes only after its saves succeed.
+///
+/// * `paragraph_justification_confirm` and `paragraph_hyphenation_confirm`
+///   are INTERCEPTED, never claimed: the host writes the dialog's values to
+///   the selection through `paragraph_host`, then declines, so their YAML
+///   (clear the snapshot, close the dialog) runs as always.
+/// * `doc.copy_selection_to_clipboard` (Cut's orphan-confirm OK) is claimed
+///   and NAMED: the host records the selection's payload in
+///   [`EngineHost::clipboard_write`] and the reply carries it for the shell
+///   to write to the system clipboard.
+/// * `geometry.export_pdf` (Print > Print) is claimed and NAMED: the host
+///   records the file name in [`EngineHost::export_pdf`], and the shell saves
+///   the bytes `jas_document_pdf` gives.
+/// * `delete_selection` is not claimed: its YAML runs (an orphan, read from
+///   `active_document.selection_orphan_count`, opens `delete_orphan_confirm`).
 ///
 /// Everything else is declined, so the runner reports it.
 #[derive(Default)]
@@ -221,19 +235,158 @@ pub struct EngineHost {
     /// The tab a `remove_tab` asked the shell to remove. Set, never appended:
     /// the pre-flight and the real run each record the same index.
     pub removed_tab: Option<i64>,
+    /// A `close_window` asked the shell to close the application window.
+    pub closed_window: bool,
+    /// A `save_all_then_close` asked the shell to save every document, then close.
+    pub save_all_then_close: bool,
+    /// The payload a `doc.copy_selection_to_clipboard` asked the shell to put
+    /// on the system clipboard. Set, never appended, as `removed_tab` is.
+    pub clipboard_write: Option<String>,
+    /// The file name a `geometry.export_pdf` (Print > Print) asked the shell
+    /// to save the document's PDF under. Set, never appended.
+    pub export_pdf: Option<String>,
+    /// The layout the engine holds, lent for the run, so a `layout:` effect
+    /// (Window > Toolbar, the canvas maximize) acts on it. `None`: the engine
+    /// holds no layout, and the effect is refused unknown.
+    pub layout: Option<crate::workspace::workspace::WorkspaceLayout>,
+    /// A `layout:` effect changed [`EngineHost::layout`].
+    pub layout_ran: bool,
+    /// The layout as lent, before the pre-flight acted on it
+    /// ([`EffectHost::rewind`] restores it for the real run).
+    layout_lent: Option<Option<crate::workspace::workspace::WorkspaceLayout>>,
+    /// This host claims `start_timer` / `cancel_timer` (finding 1 of the 10-30
+    /// sitting). Only a door that hands the timers on to its shell sets it
+    /// ([`EngineHost::accepting_timers`]); every other door still refuses the
+    /// effects by name rather than dropping a timer nobody will run.
+    accepts_timers: bool,
+    /// The timer acts this run asked for, in order. Cleared by
+    /// [`EffectHost::rewind`], so the pre-flight's copies are not kept.
+    pub timers: Vec<TimerOp>,
+    /// The panel a panel-menu item's `close_panel` closes, resolved by the
+    /// panel-menu door ([`EngineHost::for_panel_menu`]): the panel the item's
+    /// params name, else the menu's own, as each panel's `dispatch` closes
+    /// its own address on the web and the Mac (row 205).
+    pub menu_panel: Option<crate::workspace::workspace::PanelKind>,
+}
+
+/// One timer act a behavior asked for (`start_timer` / `cancel_timer`). The
+/// engine holds the pending effects; the shell holds only the clock.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TimerOp {
+    /// Run `effects` after `delay_ms`, unless cancelled first. Starting an id
+    /// that is already pending replaces it.
+    Start { id: String, delay_ms: u64, effects: Vec<Value> },
+    Cancel(String),
+}
+
+impl EngineHost {
+    /// A host lent the engine's layout, for a run whose `layout:` effects act on it.
+    pub fn with_layout(layout: Option<crate::workspace::workspace::WorkspaceLayout>) -> EngineHost {
+        EngineHost { layout_lent: Some(layout.clone()), layout, ..Default::default() }
+    }
+
+    /// A host that claims `start_timer` / `cancel_timer` and records them in
+    /// [`EngineHost::timers`], for a door that passes them on to its shell.
+    pub fn accepting_timers() -> EngineHost {
+        EngineHost { accepts_timers: true, ..Default::default() }
+    }
+
+    /// This host runs a panel-menu item whose Close target is `panel`: a
+    /// `close_panel` closes that panel in the lent layout.
+    pub fn for_panel_menu(mut self, panel: Option<crate::workspace::workspace::PanelKind>) -> EngineHost {
+        self.menu_panel = panel;
+        self
+    }
+
+    /// This host also claims `start_timer` / `cancel_timer`, as
+    /// [`EngineHost::accepting_timers`] does: the panel door lends a layout
+    /// AND passes timers on (jas §869 item 5).
+    pub fn and_timers(mut self) -> EngineHost {
+        self.accepts_timers = true;
+        self
+    }
 }
 
 impl EffectHost for EngineHost {
+    /// One verb on the lent layout, checked: a verb the runtime refuses (an
+    /// unknown verb, a missing field) is refused by name and changes nothing.
+    fn layout_op(&mut self, op: &Value) -> Option<Option<Unhandled>> {
+        let layout = self.layout.as_mut()?;
+        let mut next = layout.clone();
+        if !crate::workspace::layout_apply::layout_apply_checked(&mut next, op) {
+            let verb = op["op"].as_str().unwrap_or("");
+            return Some(Some(Unhandled::UnknownEffect(format!("layout:{verb}"))));
+        }
+        *layout = next;
+        self.layout_ran = true;
+        Some(None)
+    }
+
+    fn rewind(&mut self) {
+        self.timers.clear();
+        if let Some(lent) = &self.layout_lent {
+            self.layout = lent.clone();
+            self.layout_ran = false;
+        }
+    }
+
+
     fn run(
         &mut self,
         key: &str,
-        _arg: &Value,
+        arg: &Value,
         store: &mut StateStore,
         model: Option<&mut Model>,
     ) -> bool {
+        // `start_timer: {id, delay_ms, effects}` and `cancel_timer: <id>`, by
+        // the arguments as written (the id is a literal). A malformed one is
+        // not claimed, so the runner refuses it by name.
+        if self.accepts_timers && key == "start_timer" {
+            let id = arg.get("id").and_then(Value::as_str);
+            let delay_ms = arg.get("delay_ms").and_then(Value::as_u64);
+            let effects = arg.get("effects").and_then(Value::as_array);
+            let (Some(id), Some(delay_ms), Some(effects)) = (id, delay_ms, effects) else {
+                return false;
+            };
+            self.timers.push(TimerOp::Start { id: id.to_string(), delay_ms, effects: effects.clone() });
+            return true;
+        }
+        if self.accepts_timers && key == "cancel_timer" {
+            let Some(id) = arg.as_str() else { return false };
+            self.timers.push(TimerOp::Cancel(id.to_string()));
+            return true;
+        }
+        // Close <panel> from a panel menu (row 205): closed at its address in
+        // the lent layout (`op_close_panel`), as each panel's `dispatch`
+        // closes its own on the web and the Mac. The argument is the raw
+        // `{panel: "param.panel"}` (a host is handed effects unevaluated), so
+        // the DOOR resolves the target from the item. Any other `close_panel`
+        // stays unclaimed and is refused by name. A panel not in the layout
+        // closes nothing.
+        if key == "close_panel" {
+            use crate::workspace::layout_apply::{find_panel, op_close_panel};
+            let (Some(kind), Some(layout)) = (self.menu_panel, self.layout.as_ref()) else { return false };
+            let Some(addr) = find_panel(layout, kind) else { return true };
+            return matches!(self.layout_op(&op_close_panel(addr)), Some(None));
+        }
         let Some(model) = model else { return false };
         if key == "snapshot" {
             model.begin_txn();
+            return true;
+        }
+        // `cut_orphan_confirm_ok`'s copy: the engine owns no system clipboard,
+        // so the payload is NAMED for the shell, as `close_window` is.
+        if key == "doc.copy_selection_to_clipboard" {
+            self.clipboard_write = crate::document::op_apply::selection_clipboard_svg(model.document());
+            return true;
+        }
+        // Print > Print: the engine owns no file system, so the save is NAMED
+        // for the shell, with the file name the web downloads under
+        // (`filename_hint`, else the document's name as `.pdf`).
+        if key == "geometry.export_pdf" {
+            let hint = arg.get("filename_hint").and_then(Value::as_str).filter(|s| !s.is_empty());
+            self.export_pdf = Some(hint.map(str::to_string)
+                .unwrap_or_else(|| crate::geometry::pdf::pdf_filename_for(&model.filename)));
             return true;
         }
         if align_host::hosts(key) {
@@ -247,13 +400,44 @@ impl EffectHost for EngineHost {
             let options = crate::interpreter::boolean_host::options_from_store(store);
             return crate::interpreter::boolean_host::run(model, key, &options);
         }
+        // The Boolean panel MENU's Make and Release Compound Shape (row 205):
+        // no button names them, so W2b-13's census left them unhosted, and the
+        // Windows panel-menu door then refused Make `UnknownEffect` (flask
+        // STATUS §986). The web runs the same two `Controller` laws
+        // (`renderer.rs`); each action's `snapshot` makes it one undo step.
+        if key == "make_compound_shape" {
+            crate::document::controller::Controller::make_compound_shape(model);
+            return true;
+        }
+        if key == "release_compound_shape" {
+            crate::document::controller::Controller::release_compound_shape(model);
+            return true;
+        }
+        // Repeat Boolean Operation: the operation `state.last_boolean_op`
+        // names (`union`, `union_compound`, ...), as its `boolean_<op>` key; a
+        // null is a no-op. Expand is not repeatable, so `from_key` refuses it
+        // here too. Swift's `repeat_boolean_operation` reads the same key.
+        // Until 2026-10-25 the engine refused the row (flask STATUS 547 F).
+        if key == "repeat_boolean_operation" {
+            use crate::interpreter::boolean_host::{options_from_store, run, BooleanKey};
+            let Some(last) = store.get("last_boolean_op").as_str().map(str::to_string) else {
+                return true;
+            };
+            let op = format!("boolean_{last}");
+            if !matches!(BooleanKey::from_key(&op), Some(BooleanKey::Destructive(_) | BooleanKey::Compound(_))) {
+                return true;
+            }
+            let options = options_from_store(store);
+            run(model, &op, &options);
+            return true;
+        }
         false
     }
 
-    /// W2b-17: the Symbols and Concepts panels' native verbs, through
-    /// `symbols_host`, the one implementation the web calls too. The panel
-    /// selection is read from the STORE, where the YAML's `set_panel_state`
-    /// writes it. The orphan confirm opens in the engine's store (the dialog door).
+    /// The actions the engine claims or intercepts by name. Since 2026-10-26
+    /// none of the Symbols and Concepts panels' verbs is one: each runs its
+    /// YAML (`doc.*` effects through `symbols_host`'s op builders), and Delete
+    /// Symbol's orphan confirm opens through the runner's `open_dialog` arm.
     fn run_action(
         &mut self,
         action: &str,
@@ -261,9 +445,36 @@ impl EffectHost for EngineHost {
         store: &mut StateStore,
         model: Option<&mut Model>,
     ) -> Option<Option<Unhandled>> {
-        use crate::interpreter::symbols_host::{run, Outcome, ACTIONS};
         // An index that is not an integer is declined, so the YAML runs and
         // its `remove_child` refuses by name rather than removing a guess.
+        if action == "close_window" {
+            self.closed_window = true;
+            return Some(None);
+        }
+        // The paragraph dialogs' OK (PARAGRAPH.md §Justification Dialog,
+        // §Hyphenation Dialog): the values are written to the document HERE,
+        // through `paragraph_host`, the law the web app calls too, and then
+        // the host DECLINES, so the action's YAML still clears the preview
+        // snapshot and closes the dialog. That is an INTERCEPT, as the native
+        // apps' `apply_dialog_confirm` is: act before the YAML, never instead
+        // of it. Until 2026-10-15 OK on the engine closed and wrote nothing.
+        if action == "paragraph_justification_confirm" || action == "paragraph_hyphenation_confirm" {
+            if let Some(model) = model {
+                use crate::interpreter::paragraph_host as ph;
+                // A null field is a blank one (the paragraphs differ).
+                let get = |k: &str| Some(store.get_dialog(k).clone()).filter(|v| !v.is_null());
+                if action == "paragraph_justification_confirm" {
+                    ph::apply_justification_dialog(model, &ph::JustificationDialogValues::from_dialog(get));
+                } else {
+                    ph::apply_hyphenation_dialog(model, &ph::HyphenationDialogValues::from_dialog(get));
+                }
+            }
+            return None;
+        }
+        if action == "save_all_then_close" {
+            self.save_all_then_close = true;
+            return Some(None);
+        }
         if action == "remove_tab" {
             if let Some(i) = params.get("index").and_then(Value::as_i64) {
                 self.removed_tab = Some(i);
@@ -271,42 +482,7 @@ impl EffectHost for EngineHost {
             }
             return None;
         }
-        if !ACTIONS.contains(&action) {
-            return None;
-        }
-        let Some(model) = model else { return Some(Some(Unhandled::NoModel(action.into()))) };
-        let read = |panel: &str, key: &str| {
-            store.panel_scope(panel).and_then(|p| p.get(key)).and_then(Value::as_str)
-                .map(str::to_string)
-        };
-        let (sym, con) = (read("symbols", "selected_symbol"), read("concepts", "selected_concept"));
-        match run(model, action, params, sym.as_deref(), con.as_deref()) {
-            // The dialog door (design 2026-10-14): the confirm opens in the
-            // engine's store with the params the verb computed, exactly as
-            // an `open_dialog` effect opens one.
-            Some(Outcome::Dialog { id, params }) => {
-                let ws = crate::interpreter::workspace::Workspace::load();
-                let Some(def) = ws.as_ref().and_then(|w| w.dialog(&id)) else {
-                    return Some(Some(Unhandled::UnknownDialog(id)));
-                };
-                let params = params.as_object()
-                    .map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect());
-                open_dialog_in(&id, def, params, None, &Value::Null, store, Some(model));
-                Some(None)
-            }
-            Some(Outcome::SelectSymbol(id)) => {
-                store.set_panel("symbols", "selected_symbol", id.map(Value::String).unwrap_or(Value::Null));
-                Some(None)
-            }
-            Some(Outcome::CloseDialog { cleared_selection }) => {
-                close_dialog_in(store, Some(model));
-                if cleared_selection {
-                    store.set_panel("symbols", "selected_symbol", Value::Null);
-                }
-                Some(None)
-            }
-            Some(Outcome::Done) | None => Some(None),
-        }
+        None
     }
 
     /// A11: a write to a Stroke render key applies that field of the Stroke
@@ -322,6 +498,57 @@ impl EffectHost for EngineHost {
                 model.begin_txn();
             }
             colour_host::apply_active_colour(model, key, store.get(key));
+            return;
+        }
+        // The Gradient panel (`gradient_host`, GRADIENT.md §Fill-type
+        // coupling): the selection's own gradient, or the seed when it is
+        // solid/none, with the written key applied. A library tile writes six
+        // keys, so six calls; each reads the gradient the last one wrote.
+        if gradient_host::is_render_key(key) {
+            let fill_on_top = store.get("fill_on_top").as_bool().unwrap_or(true);
+            let value = store.get(key).clone();
+            if !model.in_txn() {
+                model.begin_txn();
+            }
+            gradient_host::apply_render_key(model, fill_on_top, key, &value);
+            return;
+        }
+        // The slider's finished gesture (WIDGET_EVENTS.md §The stops kind): the
+        // whole stops list, onto the same base as the keys above.
+        if key == gradient_host::STOPS_KEY {
+            let fill_on_top = store.get("fill_on_top").as_bool().unwrap_or(true);
+            let stops = store.get(key).clone();
+            if !model.in_txn() {
+                model.begin_txn();
+            }
+            gradient_host::apply_stops(model, fill_on_top, &stops);
+            return;
+        }
+        // A stop combo (GRADIENT.md STOP_OPACITY_COMBO, STOP_LOCATION_COMBO):
+        // the selected stop of the same base, by the stop-edit law, and the
+        // selected index follows the stop when a location re-sorts them.
+        if let Some(field) = gradient_host::stop_field(key) {
+            let fill_on_top = store.get("fill_on_top").as_bool().unwrap_or(true);
+            let value = store.get(key).clone();
+            let index = store.get_panel(GRADIENT_PANEL, "selected_stop_index").as_i64().unwrap_or(-1);
+            if !model.in_txn() {
+                model.begin_txn();
+            }
+            if let Some(moved) = gradient_host::apply_stop_edit(model, fill_on_top, field, &value, index) {
+                store.set_panel(GRADIENT_PANEL, "selected_stop_index", serde_json::json!(moved));
+            }
+            return;
+        }
+        // The Location combo with a midpoint selected: the selected pair, by
+        // the slider law's drag_midpoint.
+        if key == gradient_host::MIDPOINT_KEY {
+            let fill_on_top = store.get("fill_on_top").as_bool().unwrap_or(true);
+            let value = store.get(key).clone();
+            let pair = store.get_panel(GRADIENT_PANEL, "selected_midpoint_index").as_i64().unwrap_or(-1);
+            if !model.in_txn() {
+                model.begin_txn();
+            }
+            gradient_host::apply_midpoint_edit(model, fill_on_top, &value, pair);
             return;
         }
         if !stroke_host::is_render_key(key) {
@@ -389,7 +616,7 @@ impl EffectHost for EngineHost {
         // `properties_host` divides by 100 and clamps. Passing the percent
         // through unconverted is correct, and an arm pins it.
         if panel_id == OPACITY_PANEL {
-            if let Some(prop) = opacity_prop_key(key) {
+            if let Some(prop) = properties_host::opacity_prop_key(key) {
                 if !model.in_txn() {
                     model.begin_txn();
                 }
@@ -456,12 +683,105 @@ fn resolve_path(content: &Value, path: &[usize], scope: &Value) -> Result<(Value
     Ok((cur, sc))
 }
 
+/// The node whose `context_menu:` a pick at `path` runs: the NEAREST node
+/// along the path that declares one (Layers declares it on `lp_tree`, the
+/// foreach, not on the row), or the addressed `node` itself when there is no
+/// path. The pick and the export (`context_menu_entries`) both use this, so
+/// the list a shell draws is the list the pick indexes.
+fn context_menu_holder(content: &Value, path: Option<&[usize]>, node: &Value, panel_scope: &Value) -> Option<Value> {
+    match path {
+        Some(p) => (0..=p.len()).rev().find_map(|k| resolve_path(content, &p[..k], panel_scope).ok()
+            .map(|r| r.0).filter(|n| n.get("context_menu").is_some())),
+        None => Some(node.clone()).filter(|n| n.get("context_menu").is_some()),
+    }
+}
+
+/// The entries a shell draws for the context menu at `path` in panel `spec`
+/// (row 257): the holder the pick would use, read in the scope at the END of
+/// the path (so `node` is the row), each with its index in the declared list.
+/// Refuses as the pick would: `NoRow`/`MissingTarget` for a path that names
+/// nothing, `NoContextMenu` when no node on it declares a menu.
+pub fn context_menu_entries(spec: &Value, path: &[usize], panel_scope: &Value)
+    -> Result<Vec<crate::interpreter::row_menu::RowMenuEntry>, Refusal> {
+    let canonical = crate::panel_plan::canonical_tabs(spec, panel_scope);
+    let content = canonical.get("content").unwrap_or(&Value::Null);
+    let (node, scope) = resolve_path(content, path, panel_scope)?;
+    let holder = context_menu_holder(content, Some(path), &node, panel_scope)
+        .ok_or_else(|| Refusal::new("NoContextMenu", format!("{path:?}")))?;
+    let items = holder.get("context_menu").and_then(Value::as_array)
+        .ok_or_else(|| Refusal::new("NoContextMenu", format!("{path:?}")))?;
+    Ok(crate::interpreter::row_menu::entries(items, &scope))
+}
+
 /// The first node with id `widget` under `node`, and whether it sits under a
 /// `foreach`. First wins, as `panel_scope::binding_of` has it.
 /// The node `widget` names in `spec`'s content, addressed by id (the first
 /// match), or `None`.
 pub(crate) fn widget_node<'a>(spec: &'a Value, widget: &str) -> Option<&'a Value> {
     find_widget(spec.get("content")?, widget, false).map(|(n, _)| n)
+}
+
+/// Row 304: the name a PATH-addressed event carries (in its refusals and its
+/// reply): the id the plan carries for the node at the path. A template that
+/// reads only the row's own variable is named by its resolution in the row
+/// scope the path resolved (ruling 1054); any other keeps its raw name, which
+/// is what the plan withholds.
+fn event_name(id: &str, row_scope: &Value) -> String {
+    if !id.contains("{{") {
+        return id.to_string();
+    }
+    crate::interpreter::foreach::row_id(id, row_scope).unwrap_or_else(|| id.to_string())
+}
+
+/// Ruling 1054 condition 2: whether `widget` is what an id template under a
+/// `foreach` resolves to: the template's literal parts, in order, around at least
+/// one character per `{{...}}`.
+fn names_a_row_id(node: &Value, widget: &str, in_foreach: bool) -> bool {
+    let under = in_foreach || node.get("foreach").is_some();
+    if under {
+        if let Some(t) = node.get("id").and_then(Value::as_str) {
+            if t.contains("{{") && template_matches(t, widget) {
+                return true;
+            }
+        }
+    }
+    ["children", "do"].iter().any(|k| match node.get(*k) {
+        Some(Value::Array(items)) => items.iter().any(|c| names_a_row_id(c, widget, under)),
+        Some(c @ Value::Object(_)) => names_a_row_id(c, widget, under),
+        _ => false,
+    })
+}
+
+/// Also the exactness test's model of a resolved `summary` (panel_plan, row 309a).
+pub(crate) fn template_matches(template: &str, s: &str) -> bool {
+    let mut lits: Vec<&str> = vec![];
+    let mut rest = template;
+    while let Some(i) = rest.find("{{") {
+        lits.push(&rest[..i]);
+        let Some(j) = rest[i..].find("}}") else { return false };
+        rest = &rest[i + j + 2..];
+    }
+    lits.push(rest);
+    if lits.len() < 2 || !s.is_ascii() {
+        return false;
+    }
+    let (first, last) = (lits[0], lits[lits.len() - 1]);
+    if !s.starts_with(first) || !s.ends_with(last) || s.len() < first.len() + last.len() {
+        return false;
+    }
+    let end = s.len() - last.len();
+    let mut pos = first.len();
+    for mid in &lits[1..lits.len() - 1] {
+        let from = pos + 1;
+        if from > end {
+            return false;
+        }
+        match s[from..end].find(mid) {
+            Some(k) => pos = from + k + mid.len(),
+            None => return false,
+        }
+    }
+    end > pos
 }
 
 fn find_widget<'a>(node: &'a Value, widget: &str, in_foreach: bool) -> Option<(&'a Value, bool)> {
@@ -536,6 +856,22 @@ pub fn run_dialog_widget_behavior(
     run_widget_behavior_in(None, spec, ev, scope, store, model, actions, dialogs, host)
 }
 
+/// Run a fired timer's stored `effects` in panel `panel_id`'s scope, with the
+/// same pre-flight as any behavior: a refusal runs nothing.
+#[allow(clippy::too_many_arguments)]
+pub fn run_timer_effects(
+    panel_id: &str,
+    effects: &[Value],
+    scope: &Value,
+    store: &mut StateStore,
+    model: &mut Model,
+    actions: &Value,
+    dialogs: &Value,
+    host: &mut dyn EffectHost,
+) -> Result<Ran, Refusal> {
+    run_batch(Some(panel_id), effects, json!({}), scope, store, model, actions, dialogs, host)
+}
+
 /// The steps both doors share. `panel_id` is the widget's panel, or `None`
 /// for a widget of the open dialog.
 #[allow(clippy::too_many_arguments)]
@@ -550,22 +886,32 @@ fn run_widget_behavior_in(
     dialogs: &Value,
     host: &mut dyn EffectHost,
 ) -> Result<Ran, Refusal> {
+    // A `tabs` node is walked as its strip and its active page, in the scope
+    // the plan used, so a path the plan gave names the same node here.
+    let canonical = crate::panel_plan::canonical_tabs(spec, scope);
+    let spec = &canonical;
     let content = spec.get("content").unwrap_or(&Value::Null);
     // W2b-16: an event addressed by `path` resolves the node AND the row scope
     // it runs in; one addressed by id finds the first node with that id, which
     // under a `foreach` names a template, not a row.
+    let panel_scope: &Value = scope;
     let resolved: (Value, Value);
     let (node, scope, ev): (&Value, &Value, std::borrow::Cow<UserEvent>) = match &ev.path {
         Some(path) => {
             resolved = resolve_path(content, path, scope)?;
             let mut named = ev.clone();
             if let Some(id) = resolved.0.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-                named.widget = id.to_string();
+                named.widget = event_name(id, &resolved.1);
             }
             (&resolved.0, &resolved.1, std::borrow::Cow::Owned(named))
         }
         None => {
             let Some((node, in_foreach)) = find_widget(content, &ev.widget, false) else {
+                // Ruling 1054 condition 2: a RESOLVED row id is identity, never
+                // an address, refused by name as the raw template is.
+                if names_a_row_id(content, &ev.widget, false) {
+                    return Err(Refusal::new("NotAddressable", ev.widget.clone()));
+                }
                 return Err(Refusal::new("MissingTarget", ev.widget.clone()));
             };
             if in_foreach {
@@ -577,6 +923,43 @@ fn run_widget_behavior_in(
     let ev: &UserEvent = &ev;
     if widget_disabled(node, scope) {
         return Err(Refusal::new("Disabled", ev.widget.clone()));
+    }
+
+    // Design section 8 form 2 (row 139): `event: "context_menu"`, with `value`
+    // an item index, runs that item of the `context_menu:` declared on the
+    // NEAREST node along the addressed path (Layers declares it on `lp_tree`,
+    // the foreach, not on the row), in the scope at the END of the path, so
+    // `node` is the row. A separator, an index past the list, or an item whose
+    // `enabled_when` fails is refused by name. The action is resolved as a
+    // template (`{{…}}`, as a menu label is), and the item's declared params
+    // ride in a `dispatch` effect, which the effects runner evaluates exactly
+    // as a behaviour's.
+    if ev.event == "context_menu" {
+        let holder = context_menu_holder(content, ev.path.as_deref(), node, panel_scope)
+            .ok_or_else(|| Refusal::new("NoContextMenu", ev.widget.clone()))?;
+        let items = holder.get("context_menu").and_then(Value::as_array)
+            .ok_or_else(|| Refusal::new("NoContextMenu", ev.widget.clone()))?;
+        let at = ev.value.as_ref().and_then(Value::as_u64)
+            .ok_or_else(|| Refusal::new("MissingValue", ev.widget.clone()))?;
+        let Some(item) = items.get(at as usize).and_then(Value::as_object) else {
+            return Err(Refusal::new("NoContextMenuItem", format!("{} {at}", ev.widget)));
+        };
+        if let Some(cond) = item.get("enabled_when").and_then(Value::as_str) {
+            if !eval(cond, scope).to_bool() {
+                return Err(Refusal::new("Disabled", format!("{} context_menu {at}", ev.widget)));
+            }
+        }
+        let action = item.get("action").and_then(Value::as_str)
+            .map(|a| crate::interpreter::expr::eval_text(a, scope))
+            .filter(|a| !a.is_empty())
+            .ok_or_else(|| Refusal::new("EmptyBehavior", ev.widget.clone()))?;
+        let mut d = Map::new();
+        d.insert("action".into(), Value::String(action));
+        if let Some(params) = item.get("params") {
+            d.insert("params".into(), params.clone());
+        }
+        let batch = vec![json!({"dispatch": Value::Object(d)})];
+        return run_batch(panel_id, &batch, ev.modifiers.clone(), scope, store, model, actions, dialogs, host);
     }
 
     // The value events (WIDGET_EVENTS.md). A commit on an input kind and a
@@ -614,10 +997,38 @@ fn run_widget_behavior_in(
     if OPTION_KINDS.contains(&kind) {
         return choose(panel_id, spec, node, ev, scope, store, model, actions, dialogs, host);
     }
+    // EVERY event on a stops kind is a slider gesture or a refusal.
+    if STOPS_KINDS.contains(&kind) {
+        return stops_gesture(panel_id, node, ev, scope, store, model, actions, dialogs, host);
+    }
 
+    // WIDGET_EVENTS.md, "Typing in a text field": a `text_input`'s `input`,
+    // `keydown` and `blur` carry `event.value` (the text) and, on `keydown`
+    // only, `event.key`. Without its text, or a keydown without its key, the
+    // event is refused before anything runs. Every other event reads the
+    // modifiers alone.
+    let text_entry = kind == "text_input" && TEXT_ENTRY_EVENTS.contains(&ev.event.as_str());
+    let event = if text_entry {
+        let text = match &ev.value {
+            Some(Value::String(t)) => t.clone(),
+            _ => return Err(Refusal::new("MissingValue", ev.widget.clone())),
+        };
+        let mut event = value_event(ev, Value::String(text));
+        if ev.event == "keydown" {
+            let Some(key) = &ev.key else {
+                return Err(Refusal::new("MissingValue", ev.widget.clone()));
+            };
+            if let Some(m) = event.as_object_mut() {
+                m.insert("key".into(), Value::String(key.clone()));
+            }
+        }
+        event
+    } else {
+        ev.modifiers.clone()
+    };
     let mut cond_scope = scope.clone();
     if let Some(m) = cond_scope.as_object_mut() {
-        m.insert("event".into(), ev.modifiers.clone());
+        m.insert("event".into(), event.clone());
     }
     let mut batch: Vec<Value> = vec![];
     let mut chosen = 0usize;
@@ -627,17 +1038,20 @@ fn run_widget_behavior_in(
             continue;
         }
         declared += 1;
+        let effects = b.get("effects").and_then(Value::as_array);
+        let action = b.get("action").and_then(Value::as_str);
+        // A body-less entry owns the event (`declared`) but runs nothing and is
+        // not chosen (WIDGET_EVENTS.md, "A behavior with no body"), so one beside
+        // a bodied entry no longer refuses the event.
+        if effects.map_or(true, |e| e.is_empty()) && action.is_none() {
+            continue;
+        }
         if let Some(cond) = b.get("condition").and_then(Value::as_str) {
             if !eval(cond, &cond_scope).to_bool() {
                 continue;
             }
         }
         chosen += 1;
-        let effects = b.get("effects").and_then(Value::as_array);
-        let action = b.get("action").and_then(Value::as_str);
-        if effects.map_or(true, |e| e.is_empty()) && action.is_none() {
-            return Err(Refusal::new("EmptyBehavior", ev.widget.clone()));
-        }
         batch.extend(effects.into_iter().flatten().cloned());
         if let Some(action) = action {
             let mut d = Map::new();
@@ -668,8 +1082,7 @@ fn run_widget_behavior_in(
     if chosen == 0 {
         return Err(Refusal::new("EmptyBehavior", ev.widget.clone()));
     }
-    run_batch(panel_id, &batch, ev.modifiers.clone(), scope, store, model, actions, dialogs,
-              host)
+    run_batch(panel_id, &batch, event, scope, store, model, actions, dialogs, host)
 }
 
 /// Pre-flight `batch` on copies, then run it for real (module doc, steps 4
@@ -695,6 +1108,10 @@ fn run_batch(
     let mut ctx = json!({
         "active_document": scope.get("active_document").cloned().unwrap_or(Value::Null),
         "event": event,
+        // `preferences.*` is not in the store, so the context carries it, as
+        // the web's action context does (`build_appstate_ctx`): the View
+        // actions read `preferences.viewport.zoom_step` and `fit_padding_px`.
+        "preferences": crate::interpreter::preferences::current(),
     });
     // W2b-16: a row addressed by path carries its loop variables (`ab`,
     // `brush`, ...), which a behavior's params read (`artboard_id: "ab.id"`).
@@ -715,12 +1132,14 @@ fn run_batch(
         return Err(Refusal::new("PlatformEffect", unhandled_detail(first)));
     }
 
+    host.rewind();
     if panel_id.is_some() { store.set_active_panel(panel_id); }
     let state_before = store.eval_context();
     // Every panel's scope, not only the active one's: a menu dispatch has no
     // active panel, and a write to a panel's own scope (the Color mode) is
     // still a change.
     let panels_before = store.panel_scopes().clone();
+    let menu_before = store.pending_menu.clone();
     let model_state_before = model_state(model);
     let generation = model.generation();
     let report = run_effects_hosted(batch, &ctx, store, Some(&mut *model), Some(actions),
@@ -731,6 +1150,9 @@ fn run_batch(
         doc_changed: model.generation() != generation,
         state_changed: store.eval_context() != state_before
             || *store.panel_scopes() != panels_before
+            // A menu the batch asked the shell for (`open_menu`) is an
+            // outcome the reply names (`"menu"`), not a no-op.
+            || store.pending_menu != menu_before
             || model_state(model) != model_state_before,
     })
 }
@@ -740,10 +1162,21 @@ fn run_batch(
 /// new-element defaults (`colour_host`). Neither is the document, so the
 /// generation does not see them, and neither is the store. Without this a
 /// swatch that only moved the recent strip reported `Unchanged` (2026-10-12,
-/// the white swatch on an engine already at white).
-fn model_state(model: &Model) -> (Vec<String>, Option<crate::geometry::element::Fill>,
-                                   Option<crate::geometry::element::Stroke>) {
-    (model.recent_colors.clone(), model.default_fill, model.default_stroke)
+/// the white swatch on an engine already at white). The Layers isolation stack
+/// too (G11, 2026-11-07): it moved to the model (`effects::ISOLATION_STACK`),
+/// and Enter Isolation Mode then read as `Unchanged`.
+/// The model state outside the document that an event can change, so a write
+/// to it is a change. Row 182 (flask §946): the mask preview's Alt-click toggles
+/// `mask_isolation_path`, and without it here the door answered `Unchanged`, so
+/// a shell that redraws on a change never learned of it. `editing_target` is
+/// the plain click's write, counted by the same rule.
+type ModelState = (Vec<String>, Option<crate::geometry::element::Fill>,
+                   Option<crate::geometry::element::Stroke>, Vec<Vec<usize>>,
+                   crate::document::model::EditingTarget, Option<Vec<usize>>);
+
+fn model_state(model: &Model) -> ModelState {
+    (model.recent_colors.clone(), model.default_fill, model.default_stroke, model.isolation_stack.clone(),
+     model.editing_target.clone(), model.mask_isolation_path.clone())
 }
 
 /// A value event's behaviors, in declaration order: each one's effects and
@@ -751,8 +1184,7 @@ fn model_state(model: &Model) -> (Vec<String>, Option<crate::geometry::element::
 /// behavior, so it is evaluated when that behavior's turn comes, after the
 /// bind write and the behaviors before it, as the reference evaluates it.
 /// Returns the batch and how many behaviors the widget DECLARES for `events`.
-fn value_behaviors(node: &Value, events: &[&str], widget: &str)
-                   -> Result<(Vec<Value>, usize), Refusal> {
+fn value_behaviors(node: &Value, events: &[&str]) -> (Vec<Value>, usize) {
     let mut batch = vec![];
     let mut declared = 0;
     for b in node.get("behavior").and_then(Value::as_array).into_iter().flatten() {
@@ -772,14 +1204,17 @@ fn value_behaviors(node: &Value, events: &[&str], widget: &str)
             body.push(json!({"dispatch": Value::Object(d)}));
         }
         if body.is_empty() {
-            return Err(Refusal::new("EmptyBehavior", widget.to_string()));
+            // Body-less: it owns the event (`declared`) and runs nothing
+            // (WIDGET_EVENTS.md, "A behavior with no body"). The caller's
+            // empty batch is then `EmptyBehavior`, the door's `inert`.
+            continue;
         }
         match b.get("condition").and_then(Value::as_str) {
             Some(cond) => batch.push(json!({"if": {"condition": cond, "then": body}})),
             None => batch.extend(body),
         }
     }
-    Ok((batch, declared))
+    (batch, declared)
 }
 
 /// The bind write as effects: the evaluated `event.value` into the widget's
@@ -829,6 +1264,45 @@ pub(crate) fn run_action(
     }
     let mut d = Map::new();
     d.insert("action".into(), Value::String(action.to_string()));
+    // A param the caller leaves out reads the action's declared `default`, as
+    // the web's `dispatch_action` merges it: without it, a menu's `zoom_in`
+    // read `param.anchor_x` as null and anchored at the corner, not at the -1
+    // "viewport centre" sentinel.
+    let declared = actions[action].get("params").and_then(Value::as_object);
+    let mut merged = None;
+    if let Some(ps) = declared.filter(|ps| !ps.is_empty()) {
+        let mut m = params.and_then(Value::as_object).cloned().unwrap_or_default();
+        for (name, spec) in ps {
+            if m.contains_key(name) { continue; }
+            // A bare scalar declaration (`n: 3`) is its own default, as Swift's
+            // `mergeDeclaredParamDefaults` reads it; a mapping with no `default`
+            // contributes nothing.
+            let default = match spec.as_object() {
+                Some(o) => match o.get("default") { Some(d) => d, None => continue },
+                None => spec,
+            };
+            // Among a menu's EXPRESSION params a string default goes in as a
+            // string literal: `'...'`, or `"..."` when it holds `'`. One holding
+            // both cannot be written as an expression and is refused by name,
+            // never dropped (a dropped default reads null, silently).
+            let v = match (default, params.is_some() && !params_are_values) {
+                (Value::String(t), true) if !t.contains('\'') => Value::String(format!("'{t}'")),
+                (Value::String(t), true) if !t.contains('"') => Value::String(format!("\"{t}\"")),
+                (Value::String(_), true) => {
+                    return Err(Refusal::new("BadParamDefault", format!("{action}.{name}")));
+                }
+                (other, _) => other.clone(),
+            };
+            m.insert(name.clone(), v);
+        }
+        merged = Some(Value::Object(m));
+    }
+    // No caller params: the defaults alone are values.
+    let (params, params_are_values) = match (&merged, params) {
+        (Some(m), None) => (Some(m), true),
+        (Some(m), Some(_)) => (Some(m), params_are_values),
+        (None, p) => (p, params_are_values),
+    };
     // Params a menu's YAML declares are EXPRESSIONS, which the dispatch arm
     // evaluates. Params a CALLER passes are VALUES, as the web's
     // `dispatch_action` takes them: they are bound as `param` directly, so
@@ -861,12 +1335,39 @@ fn value_event(ev: &UserEvent, value: Value) -> Value {
     event
 }
 
+/// The Color Picker's strip and field (finding 13, step 2b; WIDGET_EVENTS.md
+/// §The bound target): a commit writes the PICK, not the point.
+pub const PICKER_PICK_KINDS: [&str; 2] = ["color_hue_bar", "color_gradient"];
+/// The strip's hue max, the pick's own (`test_fixtures/algorithms/picker_picks.json`).
+const PICKER_HUE_MAX: f64 = 359.0;
+
+/// What a strip or field commit writes: each bound expression with the pick
+/// for it, rounded half away from zero (`f64::round`). The strip's
+/// `bind.value` takes `strip_value(v, 359)`; the field's `bind.saturation` and
+/// `bind.brightness` take the two halves of `gradient_sb(u, v)`. `value` is the
+/// parsed commit (`v`, or `[u, v]`). A bind the widget does not declare is
+/// skipped.
+pub fn picker_pick_writes(node: &Value, value: &Value) -> Vec<(String, f64)> {
+    use crate::interpreter::color_util::{gradient_sb, strip_value};
+    let bind = |key: &str| node.get("bind").and_then(|b| b.get(key)).and_then(Value::as_str).map(str::to_string);
+    let picks: Vec<(Option<String>, f64)> = if node.get("type").and_then(Value::as_str) == Some("color_hue_bar") {
+        vec![(bind("value"), strip_value(value.as_f64().unwrap_or(0.0), PICKER_HUE_MAX))]
+    } else {
+        let (u, v) = (value[0].as_f64().unwrap_or(0.0), value[1].as_f64().unwrap_or(0.0));
+        let (s, b) = gradient_sb(u, v);
+        vec![(bind("saturation"), s), (bind("brightness"), b)]
+    };
+    picks.into_iter().filter_map(|(expr, pick)| expr.map(|e| (e, pick.round()))).collect()
+}
+
 /// A commit on an input kind (WIDGET_EVENTS.md, "Committing a value"). The
 /// disabled refusal has already run. `MissingValue` for no text (or JSON
 /// null), `BadValue` for text the kind refuses or a value that is not text.
 /// Then ONE batch: the bind write, then every `commit`/`change` behavior.
 /// A widget with neither is refused as `EmptyBehavior` (the contract's
-/// `inert`).
+/// `inert`). A Color Picker strip or field (`PICKER_PICK_KINDS`) writes its
+/// pick instead of its point, and only in H mode (`dialog.radio_channel`,
+/// absent meaning h); off H it is refused `WrongMode`, naming the mode.
 #[allow(clippy::too_many_arguments)]
 fn commit_value(
     panel_id: Option<&str>,
@@ -888,14 +1389,103 @@ fn commit_value(
     let Some(value) = widget_commit::parse_commit(node, text) else {
         return Err(Refusal::new("BadValue", ev.widget.clone()));
     };
-    let mut batch: Vec<Value> = bind_write(node, spec, panel_id);
-    let (behaviors, _) = value_behaviors(node, &COMMIT_EVENTS, &ev.widget)?;
+    let kind = node.get("type").and_then(Value::as_str).unwrap_or("");
+    let mut batch: Vec<Value> = if PICKER_PICK_KINDS.contains(&kind) {
+        if let crate::interpreter::expr_types::Value::Str(mode) = eval("dialog.radio_channel", scope) {
+            if mode != "h" {
+                return Err(Refusal::new("WrongMode", format!("radio_channel={mode}")));
+            }
+        }
+        picker_pick_writes(node, &value).into_iter()
+            .filter_map(|(expr, pick)| match (widget_commit::writable_target(&expr), panel_id) {
+                (Some(("dialog", key)), None) => Some(json!({"set": {format!("dialog.{key}"): format!("{pick}")}})),
+                _ => None,
+            })
+            .collect()
+    } else {
+        bind_write(node, spec, panel_id)
+    };
+    let (behaviors, _) = value_behaviors(node, &COMMIT_EVENTS);
     batch.extend(behaviors);
     if batch.is_empty() {
         return Err(Refusal::new("EmptyBehavior", ev.widget.clone()));
     }
     run_batch(panel_id, &batch, value_event(ev, value), scope, store, model, actions, dialogs,
               host)
+}
+
+/// The suffix of the panel key a slider press snapshots into, beside the
+/// bound stops (WIDGET_EVENTS.md §The stops kind; the reference's
+/// `widget_event.PRESS_SUFFIX`).
+pub const PRESS_SUFFIX: &str = "__press";
+
+/// A gesture on a stops kind (WIDGET_EVENTS.md §The stops kind). The widget's
+/// three binds must be `panel.` fields of a panel (`NotWritable`). The current
+/// stops and selection are the SCOPE's, which is the selection's gradient
+/// (`panel_scope::engine_scope`) except while a press snapshot stands. The
+/// step is written to the store; a finished gesture then runs its `commit`
+/// behaviors in one batch with `event.value` the new stops.
+#[allow(clippy::too_many_arguments)]
+fn stops_gesture(
+    panel_id: Option<&str>,
+    node: &Value,
+    ev: &UserEvent,
+    scope: &Value,
+    store: &mut StateStore,
+    model: &mut Model,
+    actions: &Value,
+    dialogs: &Value,
+    host: &mut dyn EffectHost,
+) -> Result<Ran, Refusal> {
+    let refuse = |class: &'static str| Refusal::new(class, ev.widget.clone());
+    let bind = |name: &str| node.get("bind").and_then(|b| b.get(name)).and_then(Value::as_str)
+        .and_then(|e| e.strip_prefix("panel.")).filter(|k| !k.is_empty()
+            && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+    let (Some(pid), Some(stops_key), Some(stop_key), Some(mid_key)) = (
+        panel_id, bind("stops"), bind("selected_stop_index"), bind("selected_midpoint_index"),
+    ) else {
+        return Err(refuse("NotWritable"));
+    };
+    let press_key = format!("{stops_key}{PRESS_SUFFIX}");
+    let panel = &scope["panel"];
+    let index = |k: &str| panel.get(k).and_then(Value::as_i64).unwrap_or(-1);
+    let params = ev.value.clone().unwrap_or(Value::Null);
+    let snapshot = store.get_panel(pid, &press_key).clone();
+    let step = match gradient_host::stops_step(&ev.event, &params, &panel[stops_key], index(stop_key),
+                                index(mid_key), &snapshot) {
+        Ok(Some(step)) => step,
+        Ok(None) => return Err(refuse("EmptyBehavior")),
+        Err(class) => return Err(refuse(class)),
+    };
+    store.set_panel(pid, stops_key, step.stops.clone());
+    store.set_panel(pid, stop_key, json!(step.stop));
+    store.set_panel(pid, mid_key, json!(step.midpoint));
+    if let Some(snap) = step.snapshot {
+        store.set_panel(pid, &press_key, snap);
+    }
+    let wrote = Ran { doc_changed: false, state_changed: true };
+    // Which behaviors the step runs: a finished gesture's `commit` ones with
+    // the new stops, or a double press's `double_click` ones with the stop's
+    // colour (row 198). A release never runs a double_click behavior.
+    let (event, value) = match (step.commit, step.double_click) {
+        (true, _) => (STOPS_EVENTS[0], step.stops),
+        (false, Some(color)) => (STOPS_EVENTS[1], color),
+        (false, None) => return Ok(wrote),
+    };
+    let (batch, _) = value_behaviors(node, &[event]);
+    if batch.is_empty() {
+        return Ok(wrote);
+    }
+    // The behaviors read the selection the step just wrote (a double press
+    // selects the stop its params name), not the scope's from before it.
+    let mut scope = scope.clone();
+    if let Some(panel) = scope.get_mut("panel").and_then(Value::as_object_mut) {
+        panel.insert(stop_key.to_string(), json!(step.stop));
+        panel.insert(mid_key.to_string(), json!(step.midpoint));
+    }
+    let ran = run_batch(Some(pid), &batch, value_event(ev, value), &scope, store, model,
+                        actions, dialogs, host)?;
+    Ok(Ran { doc_changed: ran.doc_changed, state_changed: true })
 }
 
 /// A press on a boolean kind (WIDGET_EVENTS.md, "Pressing a boolean"). The
@@ -917,7 +1507,7 @@ fn press(
 ) -> Result<Ran, Refusal> {
     let current = widget_commit::bound_target(node).is_some_and(|e| eval(e, scope).to_bool());
     let value = Value::Bool(!current);
-    let (behaviors, declared) = value_behaviors(node, &PRESS_EVENTS, &ev.widget)?;
+    let (behaviors, declared) = value_behaviors(node, &PRESS_EVENTS);
     let batch = if declared > 0 {
         behaviors
     } else {
@@ -956,7 +1546,7 @@ fn check(
         Some(effects) if !effects.is_empty() => effects.clone(),
         _ => bind_write(node, spec, panel_id),
     };
-    batch.extend(value_behaviors(node, &PRESS_EVENTS, &ev.widget)?.0);
+    batch.extend(value_behaviors(node, &PRESS_EVENTS).0);
     if batch.is_empty() {
         return Err(Refusal::new("EmptyBehavior", ev.widget.clone()));
     }
@@ -1003,7 +1593,7 @@ fn choose(
         return Err(Refusal::new("AlreadyChecked", ev.widget.clone()));
     }
     let mut batch = bind_write(node, spec, panel_id);
-    batch.extend(value_behaviors(node, &CHOOSE_EVENTS, &ev.widget)?.0);
+    batch.extend(value_behaviors(node, &CHOOSE_EVENTS).0);
     if batch.is_empty() {
         return Err(Refusal::new("EmptyBehavior", ev.widget.clone()));
     }
@@ -1069,7 +1659,7 @@ fn pick(
         }
         vec![json!({"dispatch": Value::Object(d)})]
     } else {
-        value_behaviors(node, &[ev.event.as_str()], &ev.widget)?.0
+        value_behaviors(node, &[ev.event.as_str()]).0
     };
     if batch.is_empty() {
         return Err(Refusal::new("EmptyBehavior", ev.widget.clone()));
@@ -1095,6 +1685,18 @@ pub(crate) use crate::document::test_fixture;
 
 #[cfg(test)]
 mod tests {
+
+    /// Row 304: a path-addressed event's name. A row's own template resolves;
+    /// an outer loop's keeps its raw name (the plan withholds it); a static id
+    /// is itself.
+    #[test]
+    fn a_path_addressed_event_is_named_as_the_plan_names_its_node() {
+        use crate::interpreter::foreach::ROW_AS;
+        let scope = serde_json::json!({"doc": {"index": 0}, "lib": {"id": "L"}, ROW_AS: "doc"});
+        assert_eq!(event_name("canvas_tab_close_{{doc.index}}", &scope), "canvas_tab_close_0");
+        assert_eq!(event_name("bp_tile_{{lib.id}}", &scope), "bp_tile_{{lib.id}}");
+        assert_eq!(event_name("align_left_button", &scope), "align_left_button");
+    }
     use super::test_fixture::{misaligned, model_with, rect};
     use super::*;
     use crate::interpreter::workspace::Workspace;
@@ -1306,10 +1908,13 @@ mod tests {
         model.commit_txn();
         assert!(model.can_undo(), "the align move landed in the transaction");
         // `boolean_union` sat in this list until W2b-13 hosted it (and the arm
-        // below shows it is claimed). `make_compound_shape` is a Boolean MENU
-        // key no button reaches, unhosted by design (census 2b-iii §3a).
+        // below shows it is claimed). `make_compound_shape` sat here too, "a
+        // Boolean MENU key no button reaches" (census 2b-iii §3a), until the
+        // panel-menu door reached it on Windows (row 205): it is claimed now.
         assert!(host.run("boolean_union", &Value::Null, &mut store, Some(&mut model)));
-        for declined in ["make_compound_shape", "set", "doc.snapshot", "zz_planted"] {
+        assert!(host.run("make_compound_shape", &Value::Null, &mut store, Some(&mut model)));
+        assert!(host.run("release_compound_shape", &Value::Null, &mut store, Some(&mut model)));
+        for declined in ["set", "doc.snapshot", "zz_planted"] {
             assert!(!host.run(declined, &Value::Null, &mut store, Some(&mut model)),
                     "the engine host claimed {declined}");
             assert_eq!(host.refuse(declined, &Value::Null), None,
@@ -1405,6 +2010,38 @@ mod tests {
         ]}})
     }
 
+    /// An action's declared string DEFAULT reaches the action through a menu's
+    /// expression params whatever quote it holds (#759's review nit, 10-29):
+    /// one holding `'` is quoted with `"`, where it was SILENTLY dropped and
+    /// the param read null; one holding both quotes cannot be written as an
+    /// expression and is refused by name. A bare-scalar declaration is its own
+    /// default, as Swift's `mergeDeclaredParamDefaults` reads it.
+    #[test]
+    fn an_actions_string_default_reaches_it_whatever_quote_it_holds() {
+        let actions = json!({
+            "say": {"params": {"text": {"type": "string", "default": "it's"}},
+                    "effects": [{"set": {"said": "param.text"}}]},
+            "both": {"params": {"text": {"type": "string", "default": "it's \"x\""}},
+                     "effects": [{"set": {"said": "param.text"}}]},
+            "bare": {"params": {"n": 3}, "effects": [{"set": {"said": "param.n"}}]},
+        });
+        let go = |action: &str, store: &mut StateStore| {
+            // A menu's params are EXPRESSIONS (`params_are_values` false).
+            run_action(None, action, Some(&json!({})), false, &json!({"state": {}, "panel": {}}),
+                       store, &mut Model::default(), &actions, &json!({}), &mut EngineHost::default())
+        };
+        let mut store = StateStore::new();
+        assert!(go("say", &mut store).is_ok());
+        assert_eq!(store.get("said"), &json!("it's"), "a default holding ' is quoted with \"");
+        let mut store = StateStore::new();
+        assert_eq!(go("both", &mut store).err().map(|r| (r.class, r.detail)),
+                   Some(("BadParamDefault", "both.text".to_string())), "both quotes: refused by name");
+        assert_eq!(store.get("said"), &Value::Null, "a refusal runs nothing");
+        let mut store = StateStore::new();
+        assert!(go("bare", &mut store).is_ok());
+        assert_eq!(store.get("said"), &json!(3), "a bare scalar declaration is the default");
+    }
+
     struct MarkHost {
         engine: EngineHost,
         marks: usize,
@@ -1433,6 +2070,47 @@ mod tests {
                             &synthetic_actions(), &json!({}), host)
     }
 
+    /// WIDGET_EVENTS.md, "Typing in a text field" (STATUS-jas item 40): a
+    /// `text_input`'s `keydown` carries `event.key` and `event.value` (the
+    /// text), `blur` and `input` carry `event.value` and no key; only the
+    /// event's own behaviors run; a keydown with no key or any of the three
+    /// with no text is `MissingValue`. The reference's `TestTextEntry`.
+    #[test]
+    fn a_text_field_carries_its_key_and_its_text() {
+        let spec = json!({"content": {"type": "container", "id": "root", "children": [
+            {"id": "f", "type": "text_input", "bind": {"value": "panel.name"}, "behavior": [
+                {"event": "keydown", "condition": "event.key == 'Enter'",
+                 "effects": [{"set": {"confirmed": "event.value"}}]},
+                {"event": "keydown", "condition": "event.key == 'Escape'",
+                 "effects": [{"set": {"cancelled": "true"}}]},
+                {"event": "blur", "effects": [{"set": {"blurred": "event.value", "blur_key": "event.key"}}]},
+                {"event": "input", "effects": [{"set": {"typed": "event.value"}}]},
+            ]}]}});
+        let go = |ev: Value, store: &mut StateStore| {
+            let ev = parse_event(&ev).unwrap();
+            run_widget_behavior("zz_panel", &spec, &ev, &json!({"state": {}, "panel": {}}),
+                                store, &mut Model::default(), &json!({}), &json!({}),
+                                &mut EngineHost::default())
+        };
+        let mut store = StateStore::new();
+        assert!(go(json!({"widget": "f", "event": "keydown", "key": "Enter", "value": "Sun"}), &mut store).is_ok());
+        assert_eq!((store.get("confirmed"), store.get("cancelled")), (&json!("Sun"), &Value::Null));
+        assert!(go(json!({"widget": "f", "event": "keydown", "key": "Escape", "value": "x"}), &mut store).is_ok());
+        assert_eq!(store.get("cancelled"), &json!(true));
+        assert!(go(json!({"widget": "f", "event": "blur", "key": "Enter", "value": "Sun"}), &mut store).is_ok());
+        assert_eq!((store.get("blurred"), store.get("blur_key")), (&json!("Sun"), &Value::Null),
+                   "a key rides on keydown only");
+        assert!(go(json!({"widget": "f", "event": "input", "value": "S"}), &mut store).is_ok());
+        assert_eq!(store.get("typed"), &json!("S"));
+
+        let class = |ev: Value| go(ev, &mut StateStore::new()).err().map(|r| r.class);
+        assert_eq!(class(json!({"widget": "f", "event": "keydown", "value": "x"})), Some("MissingValue"),
+                   "a keydown names its key");
+        assert_eq!(class(json!({"widget": "f", "event": "blur"})), Some("MissingValue"));
+        assert_eq!(class(json!({"widget": "f", "event": "keydown", "key": "n", "value": "Su"})),
+                   Some("EmptyBehavior"), "another key runs nothing");
+    }
+
     /// WIDGET_EVENTS.md, "Clicking a button": a declared `click` behavior IS
     /// the click, so a node-level `action` never runs beside it, even when
     /// every behavior's condition is false (the reference's `click`; the web
@@ -1458,6 +2136,37 @@ mod tests {
         let held = json!([{"event": "mouse_down", "effects": [{"set": {"other": "true"}}]}]);
         assert!(run(held, &mut store).is_ok(), "the control: a mouse_down is not a click");
         assert_eq!(store.get("hit"), &json!(true));
+    }
+
+    /// WIDGET_EVENTS.md, "A behavior with no body" (STATUS-jas row 138): an
+    /// entry with no `action` and no non-empty `effects` runs nothing and is
+    /// not counted, but still owns its event. Alone it is `EmptyBehavior` (the
+    /// door's `inert`) and the node action does not run. Beside an entry with
+    /// a body it is skipped, and does not refuse the event.
+    #[test]
+    fn a_bodyless_click_entry_owns_the_click_and_is_skipped_beside_a_bodied_one() {
+        let spec = |behavior: Value| json!({"content": {"type": "container", "id": "root",
+            "children": [{"id": "b", "type": "button", "action": "rec", "behavior": behavior}]}});
+        let actions = json!({"rec": {"effects": [{"set": {"hit": "true"}}]}});
+        let run = |behavior: Value, store: &mut StateStore| {
+            let ev = parse_event(&json!({"widget": "b", "event": "click"})).unwrap();
+            let mut model = Model::default();
+            run_widget_behavior("zz_panel", &spec(behavior), &ev,
+                                &json!({"state": {}, "panel": {}}), store, &mut model,
+                                &actions, &json!({}), &mut EngineHost::default())
+        };
+        let mut store = StateStore::new();
+        store.init_panel("zz_panel", std::collections::HashMap::new());
+        let alone = json!([{"event": "click", "description": "the shell does it"}]);
+        assert_eq!(run(alone, &mut store).unwrap_err(), Refusal::new("EmptyBehavior", "b"));
+        let empty = json!([{"event": "click", "effects": []}]);
+        assert_eq!(run(empty, &mut store).unwrap_err(), Refusal::new("EmptyBehavior", "b"));
+        assert_eq!(store.get("hit"), &Value::Null, "the node action did not run");
+        let beside = json!([{"event": "click", "description": "the shell does it"},
+                            {"event": "click", "effects": [{"set": {"other": "true"}}]}]);
+        assert!(run(beside, &mut store).is_ok(), "the bodied sibling runs");
+        assert_eq!(store.get("other"), &json!(true));
+        assert_eq!(store.get("hit"), &Value::Null, "and the node action still does not");
     }
 
     /// A pick's item list may carry bare `separator` strings, as `options`
@@ -1606,6 +2315,39 @@ mod tests {
         model.commit_txn();
         assert!(model.can_undo());
         assert_eq!(caps_and_joins(&model), vec!["Square/Miter", "Square/Miter"]);
+    }
+
+    /// The engine host's stop arm, called directly: a location that crosses
+    /// the right neighbour re-sorts the selected rect's stops by the
+    /// stop-edit law, and the panel's selected index follows the moved stop
+    /// (0 -> 1). The corpus pins the law; this pins the index write-back.
+    #[test]
+    fn the_engine_host_edits_the_selected_stop_and_the_index_follows_it() {
+        use crate::geometry::element::{Color, Gradient, GradientStop};
+        let stop = |c: Color, l: f64| GradientStop { color: c, opacity: 100.0, location: l, midpoint_to_next: 50.0 };
+        let red = Color::from_hex("#ff0000").unwrap();
+        let three = vec![stop(red, 0.0), stop(Color::BLACK, 50.0), stop(Color::WHITE, 100.0)];
+        let mut host = EngineHost::default();
+        let mut model = misaligned(&[0]);
+        gradient_host::apply_gradient_to_selection(&mut model, true,
+            Gradient { stops: three, ..Gradient::default() });
+        let mut store = StateStore::new();
+        store.init_panel(GRADIENT_PANEL, [("selected_stop_index".to_string(), json!(0))].into_iter().collect());
+        store.set("gradient_stop_location", json!(70));
+        host.global_written("gradient_stop_location", &mut store, Some(&mut model));
+        assert!(model.in_txn(), "the apply opened the batch's transaction");
+        model.commit_txn();
+        let g = model.document().layers[0].children().unwrap()[0].fill_gradient().cloned()
+            .expect("the selected rect keeps a gradient");
+        let order: Vec<(Option<Color>, f64)> = g.stops.iter().map(|s| (Some(s.color), s.location)).collect();
+        assert_eq!(order, vec![(Some(Color::BLACK), 50.0), (Some(red), 70.0), (Some(Color::WHITE), 100.0)]);
+        assert_eq!(store.get_panel(GRADIENT_PANEL, "selected_stop_index"), &json!(1));
+        // A refused edit (index -1: no stop selected) writes nothing.
+        store.set_panel(GRADIENT_PANEL, "selected_stop_index", json!(-1));
+        store.set("gradient_stop_opacity", json!(10));
+        host.global_written("gradient_stop_opacity", &mut store, Some(&mut model));
+        let g2 = model.document().layers[0].children().unwrap()[0].fill_gradient().cloned().unwrap();
+        assert_eq!(g2, g, "a refused stop edit changes nothing");
     }
 
     /// The engine host's active-colour arm, called directly: a write of
@@ -1872,6 +2614,26 @@ mod tests {
         assert_eq!(store.get_panel(PROBE, "on"), &json!(true));
     }
 
+    /// The value-kind half of row 138: a press whose click entries are one
+    /// body-less and one with a body runs the bodied one (it refused the
+    /// whole press before), and a press whose only entry is body-less owns
+    /// the press, writes no bind, and is `EmptyBehavior`.
+    #[test]
+    fn a_bodyless_press_entry_is_skipped_and_still_owns_the_press() {
+        let node = |behavior: Value| json!({"type": "toggle", "id": "b",
+            "bind": {"checked": "panel.on"}, "behavior": behavior});
+        let (r, store) = door(node(json!([
+            {"event": "click", "description": "native"},
+            {"event": "click", "effects": [{"set_panel_state": {"key": "hit", "value": "true"}}]}])),
+            json!({"widget": "b"}), json!({"on": false, "hit": false}));
+        assert!(r.is_ok(), "{r:?}");
+        assert_eq!(store.get_panel(PROBE, "hit"), &json!(true));
+        let (r, store) = door(node(json!([{"event": "click", "description": "native"}])),
+                              json!({"widget": "b"}), json!({"on": false}));
+        assert_eq!(r, Err(Refusal::new("EmptyBehavior", "b")));
+        assert_eq!(store.get_panel(PROBE, "on"), &json!(false), "no bind write behind it");
+    }
+
     #[test]
     fn an_inert_value_widget_is_refused_as_empty() {
         let (r, _) = door(json!({"type": "number_input", "id": "w"}),
@@ -1917,16 +2679,77 @@ mod tests {
         let node = json!({"type": "text_input", "id": "t", "bind": {"value": "panel.q"},
             "behavior": [{"event": "input", "effects": [
                 {"set_panel_state": {"key": "typed", "value": "true"}}]}]});
-        // `input` keeps the click path: its own behavior runs, nothing is parsed.
-        let (r, store) = door(node.clone(), json!({"widget": "t", "event": "input"}),
+        // `input` runs its own behavior and writes no bind; it carries the
+        // field's text (WIDGET_EVENTS.md, "Typing in a text field"), and
+        // without it the event is refused (until 2026-10-27 it ran textless).
+        let (r, store) = door(node.clone(), json!({"widget": "t", "event": "input", "value": "a"}),
                               json!({"q": "", "typed": false}));
         assert!(r.is_ok(), "{r:?}");
         assert_eq!(store.get_panel(PROBE, "typed"), &json!(true));
+        assert_eq!(store.get_panel(PROBE, "q"), &json!(""), "no bind write");
+        let (r, _) = door(node.clone(), json!({"widget": "t", "event": "input"}),
+                          json!({"q": "", "typed": false}));
+        assert_eq!(r.err().map(|e| e.class), Some("MissingValue"));
         // A commit writes the bind and does not run the `input` behavior.
         let (r, store) = door(node, json!({"widget": "t", "event": "commit", "value": "abc"}),
                               json!({"q": "", "typed": false}));
         assert!(r.is_ok(), "{r:?}");
         assert_eq!(store.get_panel(PROBE, "q"), &json!("abc"));
         assert_eq!(store.get_panel(PROBE, "typed"), &json!(false));
+    }
+
+    /// FINDING 13, STEP 2b (WIDGET_EVENTS.md §The bound target): a commit on
+    /// the Color Picker's strip or field writes the PICK, rounded half away
+    /// from zero, to the widget's own binds. Replays every vector of step 1's
+    /// corpus: the strip's hue vectors against `bind.value`, the field's
+    /// against `bind.saturation` and `bind.brightness`.
+    #[test]
+    fn a_picker_commit_writes_the_corpus_written_pick_to_its_binds() {
+        let text = std::fs::read_to_string("../test_fixtures/algorithms/picker_picks.json").unwrap();
+        let doc: Value = serde_json::from_str(&text).unwrap();
+        let strip = json!({"type": "color_hue_bar", "bind": {"value": "dialog.h"}});
+        let field = json!({"type": "color_gradient",
+                           "bind": {"hue": "dialog.h", "saturation": "dialog.s", "brightness": "dialog.b"}});
+        let (mut strips, mut fields) = (0, 0);
+        for vec in doc["vectors"].as_array().unwrap() {
+            if vec["function"] == "strip_value" && vec["max"] == json!(359.0) {
+                let v = vec["v"].as_f64().unwrap().clamp(0.0, 1.0);
+                assert_eq!(picker_pick_writes(&strip, &json!(v)),
+                           vec![("dialog.h".to_string(), vec["written"].as_f64().unwrap())], "{}", vec["name"]);
+                strips += 1;
+            } else if vec["function"] == "gradient_sb" {
+                let (u, v) = (vec["u"].as_f64().unwrap().clamp(0.0, 1.0), vec["v"].as_f64().unwrap().clamp(0.0, 1.0));
+                assert_eq!(picker_pick_writes(&field, &json!([u, v])),
+                           vec![("dialog.s".to_string(), vec["written"][0].as_f64().unwrap()),
+                                ("dialog.b".to_string(), vec["written"][1].as_f64().unwrap())], "{}", vec["name"]);
+                fields += 1;
+            }
+        }
+        assert!(strips >= 6 && fields >= 11, "the corpus reached the arm ({strips}, {fields})");
+    }
+
+    /// `picker_commits.json`'s writes, exactly: each written vector's bind
+    /// roles against `picker_pick_writes` on the parsed `value`.
+    #[test]
+    fn a_picker_commit_writes_replay_picker_commits_json() {
+        let text = std::fs::read_to_string("../test_fixtures/algorithms/picker_commits.json").unwrap();
+        let doc: Value = serde_json::from_str(&text).unwrap();
+        let strip = json!({"type": "color_hue_bar", "bind": {"value": "dialog.h"}});
+        let field = json!({"type": "color_gradient",
+                           "bind": {"hue": "dialog.h", "saturation": "dialog.s", "brightness": "dialog.b"}});
+        let mut seen = 0;
+        for vec in doc["vectors"].as_array().unwrap() {
+            let Some(writes) = vec.get("writes") else { continue };
+            let (node, roles): (&Value, &[(&str, &str)]) = if vec["kind"] == "color_hue_bar" {
+                (&strip, &[("value", "dialog.h")])
+            } else {
+                (&field, &[("saturation", "dialog.s"), ("brightness", "dialog.b")])
+            };
+            let want: Vec<(String, f64)> = roles.iter()
+                .map(|(role, target)| (target.to_string(), writes[*role].as_f64().unwrap())).collect();
+            assert_eq!(picker_pick_writes(node, &vec["value"]), want, "{}", vec["name"]);
+            seen += 1;
+        }
+        assert!(seen >= 9, "the fixture's written vectors reached the arm ({seen})");
     }
 }

@@ -592,6 +592,9 @@ public class Controller {
             // port hand-listed six fields and could not list `name` at all,
             // so a promoted element silently came back unnamed.
             name: existing.name,
+            // A promote re-describes the shape, it does not repaint it.
+            fill: existing.fill,
+            stroke: existing.stroke,
             id: existing.id,
             transform: transform,
             opacity: opacity,
@@ -801,7 +804,20 @@ public class Controller {
     /// Flat 2-level selection with group expansion. Used by `selectRect`
     /// and `selectPolygon` — the only difference between them is the
     /// hit-test predicate.
-    private func selectFlat(_ model: Model, predicate: (Element) -> Bool, extend: Bool) {
+    /// A DOCUMENT-space polygon mapped into the space `parent` maps to document
+    /// space; `nil` when the frame is singular. Twin of Rust
+    /// `polygon_in_parent_space`.
+    private func polygonInParentSpace(_ poly: [(Double, Double)], _ parent: Transform) -> [(Double, Double)]? {
+        guard let inv = parent.inverse() else { return nil }
+        return poly.map { inv.applyPoint($0.0, $0.1) }
+    }
+
+    /// The predicate's second argument is the element's PARENT frame: the
+    /// transform mapping its parent's space to document space (`nil` is the
+    /// identity) — the layer's transform for a layer child, layer · group for
+    /// a group member (transform-correct path verbs S6). Twin of Rust
+    /// `select_flat`.
+    private func selectFlat(_ model: Model, predicate: (Element, Transform?) -> Bool, extend: Bool) {
         let doc = model.document
         var selection: Selection = []
         for (li, layer) in doc.layers.enumerated() {
@@ -822,6 +838,7 @@ public class Controller {
             // suite green). The GRANDCHILD read below is the behavioural
             // change, and it does red.
             if doc.effectiveLocked([li]) || layerVis == .invisible { continue }
+            let layerFrame = layer.transform
             for (ci, child) in layer.children.enumerated() {
                 if doc.effectiveLocked([li, ci]) { continue }
                 let childVis = min(layerVis, child.visibility)
@@ -841,14 +858,24 @@ public class Controller {
                     // each member INTO the source group, so marquee-then-
                     // duplicate left the SOURCE holding four children instead
                     // of two. Move and delete survived it only by accident.
+                    let groupFrame: Transform? = {
+                        switch (layerFrame, g.transform) {
+                        case let (l?, t?): return l.multiply(t)
+                        case let (l, t): return l ?? t
+                        }
+                    }()
+                    // A hidden member does not answer for its group
+                    // (INVISIBLE, 2026-10-17). Twin of Rust `select_flat`.
                     let anyHit = g.children.enumerated().contains {
-                        !doc.effectiveLocked([li, ci, $0.offset]) && predicate($0.element)
+                        !doc.effectiveLocked([li, ci, $0.offset])
+                            && min(childVis, $0.element.visibility) != .invisible
+                            && predicate($0.element, groupFrame)
                     }
                     if anyHit {
                         selection.append(ElementSelection.all([li, ci]))
                     }
                 } else {
-                    if predicate(child) {
+                    if predicate(child, layerFrame) {
                         selection.append(ElementSelection.all([li, ci]))
                     }
                 }
@@ -859,33 +886,110 @@ public class Controller {
         model.setDocumentUnbracketed(doc.replacing(selection: finalSel), intent: .selection)
     }
 
+    /// `selectFlat` with the isolation ROOT's children as the units (G11 step 4;
+    /// seat design 2026-11-08 g11-marquee-scope). The descent to `root`
+    /// composes each ancestor's visibility cap and transform; a root that does
+    /// not resolve to a layer or group selects NOTHING, never the layer walk.
+    /// Each child answers as a layer child does in `selectFlat`: a group with
+    /// the group alone (§16.4), a leaf on the predicate in the root's frame. No
+    /// guard on the root's own lock or visibility: each child's
+    /// `effectiveLocked` reads the root's lock down the path and its visibility
+    /// folds the root's (measured by mutant in the reference). Twin of Rust
+    /// `select_flat_in`.
+    private func selectFlatIn(_ model: Model, root: ElementPath,
+                              predicate: (Element, Transform?) -> Bool, extend: Bool) {
+        let doc = model.document
+        var selection: Selection = []
+        var kids: [Element]? = nil
+        var vis: Visibility = .preview
+        var frame: Transform? = nil
+        if root[0] >= 0, root[0] < doc.layers.count {
+            let layer = doc.layers[root[0]]
+            kids = layer.children; vis = layer.visibility; frame = layer.transform
+            for idx in root.dropFirst() {
+                guard let k = kids, idx >= 0, idx < k.count, case .group(let g) = k[idx] else {
+                    kids = nil; break
+                }
+                kids = g.children
+                vis = min(vis, g.visibility)
+                switch (frame, g.transform) {
+                case let (f?, t?): frame = f.multiply(t)
+                case let (f, t): frame = f ?? t
+                }
+            }
+        }
+        for (ci, child) in (kids ?? []).enumerated() {
+            let path = root + [ci]
+            if doc.effectiveLocked(path) { continue }
+            let childVis = min(vis, child.visibility)
+            if childVis == .invisible { continue }
+            if case .group(let g) = child {
+                let groupFrame: Transform? = {
+                    switch (frame, g.transform) {
+                    case let (f?, t?): return f.multiply(t)
+                    case let (f, t): return f ?? t
+                    }
+                }()
+                let anyHit = g.children.enumerated().contains {
+                    !doc.effectiveLocked(path + [$0.offset])
+                        && min(childVis, $0.element.visibility) != .invisible
+                        && predicate($0.element, groupFrame)
+                }
+                if anyHit { selection.append(ElementSelection.all(path)) }
+            } else if predicate(child, frame) {
+                selection.append(ElementSelection.all(path))
+            }
+        }
+        let finalSel = extend ? toggleSelection(doc.selection, selection) : selection
+        model.setDocumentUnbracketed(doc.replacing(selection: finalSel), intent: .selection)
+    }
+
     /// Recursive selection with customizable leaf handling. Used by
     /// `groupSelectRect` and `directSelectRect` — they differ only in
     /// what happens when a leaf element is reached.
+    ///
+    /// The handler's third argument is the element's PARENT frame: the
+    /// transform mapping its parent's space to DOCUMENT space (`nil` is the
+    /// identity), composed from every ancestor. When `isolated` is given, a
+    /// Transformed wrapper that IS that entry is entered and its child is the
+    /// leaf, under the frame `W·M` (the `findElementCpNear` rule); otherwise a
+    /// wrapper is one leaf. Twin of Rust `select_recursive`.
     private func selectRecursive(_ model: Model,
-                                 leafHandler: ([Int], Element) -> ElementSelection?,
+                                 isolated: [Int]? = nil,
+                                 leafHandler: ([Int], Element, Transform?) -> ElementSelection?,
                                  extend: Bool) {
         let doc = model.document
         var selection: Selection = []
 
-        func check(_ path: [Int], _ elem: Element, _ ancestorVis: Visibility) {
+        func compose(_ outer: Transform?, _ inner: Transform?) -> Transform? {
+            guard let o = outer else { return inner }
+            guard let i = inner else { return o }
+            return o.multiply(i)
+        }
+        func check(_ path: [Int], _ elem: Element, _ ancestorVis: Visibility, _ frame: Transform?) {
             if elem.isLocked { return }
             let effective = min(ancestorVis, elem.visibility)
             if effective == .invisible { return }
+            if case .live(.transformed(let t)) = elem, let iso = isolated, iso == path {
+                check(path + [0], t.child, effective, compose(frame, elem.childFrameTransform))
+                return
+            }
             switch elem {
             case .layer(let v):
-                for (i, child) in v.children.enumerated() { check(path + [i], child, effective) }
+                let childFrame = compose(frame, v.transform)
+                for (i, child) in v.children.enumerated() { check(path + [i], child, effective, childFrame) }
             case .group(let v):
-                for (i, child) in v.children.enumerated() { check(path + [i], child, effective) }
+                let childFrame = compose(frame, v.transform)
+                for (i, child) in v.children.enumerated() { check(path + [i], child, effective, childFrame) }
             default:
-                if let es = leafHandler(path, elem) {
+                if let es = leafHandler(path, elem, frame) {
                     selection.append(es)
                 }
             }
         }
 
         for (li, layer) in doc.layers.enumerated() {
-            check([li], .layer(layer), .preview)
+            check([li], .layer(layer), .preview, nil)
         }
         let finalSel = extend ? toggleSelection(doc.selection, selection) : selection
         // Selection-only: a non-undoable write (OP_LOG.md §7/§8).
@@ -913,23 +1017,44 @@ public class Controller {
                                         generation: model.generation))
     }
 
-    public func selectRect(x: Double, y: Double, width: Double, height: Double, extend: Bool = false) {
+    /// With `root` (the innermost isolation entry, G11) the units are that
+    /// container's children and a band outside it selects nothing
+    /// (`selectFlatIn`); `nil` or an empty root is the layer walk. Twin of Rust
+    /// `select_rect_in` and the reference `select_rect(…, root=)`.
+    public func selectRect(x: Double, y: Double, width: Double, height: Double, extend: Bool = false,
+                           root: ElementPath? = nil) {
         let resolver = hitResolver
-        selectFlat(model,
-                   predicate: { elementIntersectsRectWith($0, x, y, width, height, resolver) },
-                   extend: extend)
+        // Compared where each element is DRAWN (transform-correct path verbs
+        // S6): with a parent frame the rect's corners are mapped into the
+        // parent space and tested as a polygon; with none this is the old call.
+        let corners = [(x, y), (x + width, y), (x + width, y + height), (x, y + height)]
+        let predicate: (Element, Transform?) -> Bool = { [self] elem, parent in
+            guard let p = parent else { return elementIntersectsRectWith(elem, x, y, width, height, resolver) }
+            guard let poly = polygonInParentSpace(corners, p) else { return false }
+            return elementIntersectsPolygonWith(elem, poly, resolver)
+        }
+        if let r = root, !r.isEmpty {
+            selectFlatIn(model, root: r, predicate: predicate, extend: extend)
+        } else {
+            selectFlat(model, predicate: predicate, extend: extend)
+        }
     }
 
     public func selectPolygon(polygon: [(Double, Double)], extend: Bool = false) {
         let resolver = hitResolver
+        // Where each element is DRAWN (S6), as `selectRect` above.
         selectFlat(model,
-                   predicate: { elementIntersectsPolygonWith($0, polygon, resolver) },
+                   predicate: { elem, parent in
+                       guard let p = parent else { return elementIntersectsPolygonWith(elem, polygon, resolver) }
+                       guard let poly = polygonInParentSpace(polygon, p) else { return false }
+                       return elementIntersectsPolygonWith(elem, poly, resolver)
+                   },
                    extend: extend)
     }
 
     public func groupSelectRect(x: Double, y: Double, width: Double, height: Double, extend: Bool = false) {
         let resolver = hitResolver
-        selectRecursive(model, leafHandler: { path, elem in
+        selectRecursive(model, leafHandler: { path, elem, _ in
             elementIntersectsRectWith(elem, x, y, width, height, resolver)
                 ? ElementSelection.all(path) : nil
         }, extend: extend)
@@ -937,18 +1062,42 @@ public class Controller {
 
     public func directSelectRect(x: Double, y: Double, width: Double, height: Double, extend: Bool = false) {
         let resolver = hitResolver
-        selectRecursive(model, leafHandler: { path, elem in
+        selectRecursive(model, isolated: model.layersIsolationStack.last, leafHandler: { path, elem, parent in
+            // The marquee is in DOCUMENT space and is compared where the
+            // element is DRAWN (transform-correct path verbs S3): each control
+            // point through the full frame (`parent` · own), the body by mapping
+            // the rect's corners into the PARENT space, where
+            // `elementIntersectsPolygonWith` applies the element's own
+            // transform. With no parent frame this is exactly the old call. A
+            // singular frame selects nothing. Twin of Rust `partial_select_rect`.
+            let full: Transform? = {
+                switch (parent, elem.transform) {
+                case let (p?, o?): return p.multiply(o)
+                case let (p, o): return p ?? o
+                }
+            }()
+            if let f = full, f.inverse() == nil { return nil }
             // RESOLVED: the resolver-less form collapses a symbol instance's
             // four corners onto the document ORIGIN, so a direct-select
             // marquee dropped anywhere near (0,0) partially-selected every
             // instance in the document.
             let cps = elem.controlPointPositions(resolvedBy: resolver)
-            let hitCPs: [Int] = cps.enumerated().compactMap { (i, pt) in
-                pointInRect(pt.0, pt.1, x, y, width, height) ? i : nil
+            let hitCPs: [Int] = cps.enumerated().compactMap { (i, local) in
+                let pt = full.map { $0.applyPoint(local.0, local.1) } ?? local
+                return pointInRect(pt.0, pt.1, x, y, width, height) ? i : nil
             }
+            let bodyHit: Bool = {
+                guard let p = parent else {
+                    return elementIntersectsRectWith(elem, x, y, width, height, resolver)
+                }
+                guard let inv = p.inverse() else { return false }
+                let poly = [inv.applyPoint(x, y), inv.applyPoint(x + width, y),
+                            inv.applyPoint(x + width, y + height), inv.applyPoint(x, y + height)]
+                return elementIntersectsPolygonWith(elem, poly, resolver)
+            }()
             if !hitCPs.isEmpty {
                 return ElementSelection.partial(path, hitCPs)
-            } else if elementIntersectsRectWith(elem, x, y, width, height, resolver) {
+            } else if bodyHit {
                 // Marquee covers the body but no CPs. Select the
                 // element with an empty CP set — the Direct
                 // Selection tool must not promote "body
@@ -1068,6 +1217,10 @@ public class Controller {
         var doc = model.document
         let elem = doc.getElement(path)
         if case .path(let v) = elem {
+            // The drag arrives in DOCUMENT space; handles live in the path's
+            // LOCAL space (the S-3 mapping `moveSelection` uses). Twin of Rust
+            // `Controller::move_path_handle`.
+            let (dx, dy) = documentDeltaToPathLocal(doc, path, dx, dy)
             let newD = JasLib.movePathHandle(v.d, anchorIdx: anchorIdx, handleType: handleType, dx: dx, dy: dy)
             // Rust's twin is `PathElem { d: new_cmds, ..elem.clone() }`
             // (geometry/element.rs, move_path_handle) and so preserves
@@ -1475,6 +1628,68 @@ public class Controller {
         model.editDocument(doc.replacing(layers: newLayers, selection: newSelection))
     }
 
+    /// Recursively flatten every unlocked group across all layers (locked
+    /// groups are kept, but their children are still flattened). Moved here
+    /// from `MenuActions` 2026-10-25 so the op layer (`ungroup_all`, reached by
+    /// the YAML's `doc.op`) runs this law; Rust `Controller::ungroup_all`. No-op (no undo
+    /// step) when nothing changed. Undoable: editDocument self-brackets one undo
+    /// step.
+    ///
+    /// PRESERVATION. Ungroup All speaks to group NESTING and to the selection.
+    /// Everything else — a kept locked group's name, id, mask, blend mode and
+    /// opacity flags; every layer's own attributes; the document's symbols,
+    /// artboards, artboard options, Document Setup and print preferences — is a
+    /// bystander and comes back untouched. That is structural here, not a
+    /// checklist: the three writes below are clone-then-mutate
+    /// (``Group/withChildren(_:)``, ``Layer/withChildren(_:)``,
+    /// ``Document/replacing(layers:symbols:selectedLayer:selection:artboards:artboardOptions:documentSetup:printPreferences:)``),
+    /// so there is no field list that can fall behind the structs.
+    ///
+    /// This body used to rebuild all three through their memberwise
+    /// initializers naming 4 of 11, 5 of 11 and 3 of 8 fields — the Swift
+    /// copy-site omission class (EDIT_SEMANTICS_FREEZE.md §3.1), landing at a
+    /// shipping menu action. Ungroup All DELETED every artboard and reset the
+    /// Print dialog; a kept locked group lost its name, id and mask. Rust never
+    /// had the defect (`(**child).clone()` / `new_doc.layers = new_layers`,
+    /// `controller.rs:2348,2376` — the same in-place shape). Gated by
+    /// `UngroupAllPreservationTests`, which asserts BY VALUE.
+    ///
+    /// "Unlocked" is INHERITED (transcripts/LAYER_STRUCTURE.md §13): a Group
+    /// inside a locked layer or a locked group is left alone, structure
+    /// included, exactly as one with its own flag set is.
+    public func ungroupAll() {
+        let doc = model.document
+        var changed = false
+
+        // `ancestorLocked` is the INHERITED half of the lock read
+        // (transcripts/LAYER_STRUCTURE.md §13): a Group survives when its own
+        // flag is set OR when anything it sits inside is locked. This is the
+        // same `effectiveLocked` fold, threaded through a walk that already has
+        // the ancestors in hand. It is NOT a new guard — `ungroup_all` always
+        // read lock; §13 changed what the word means.
+        func flatten(_ children: [Element], _ ancestorLocked: Bool) -> [Element] {
+            var result: [Element] = []
+            for child in children {
+                switch child {
+                case .group(let g) where !(ancestorLocked || g.locked):
+                    changed = true
+                    result.append(contentsOf: flatten(g.children, false))
+                case .group(let g):
+                    // Locked group: recurse into children but keep the group
+                    result.append(.group(g.withChildren(flatten(g.children, true))))
+                default:
+                    result.append(child)
+                }
+            }
+            return result
+        }
+
+        let newLayers = doc.layers.map { $0.withChildren(flatten($0.children, $0.locked)) }
+        guard changed else { return }
+        // Undoable: editDocument self-brackets one undo step.
+        model.editDocument(doc.replacing(layers: newLayers, selection: []))
+    }
+
     /// Group the selected elements into a new Group. **R1 — group ALWAYS
     /// flattens** (transcripts/LAYER_STRUCTURE.md §3, ratified 2026-07-28).
     ///
@@ -1530,8 +1745,10 @@ public class Controller {
     public func groupSelection() {
         let doc = model.document
         guard !doc.selection.isEmpty else { return }
-        // `Selection` is a Set here and a Vec in Rust, so this sort is what
-        // makes the two ports agree on document order at all.
+        // Group in DOCUMENT order, whatever order the selection was made in:
+        // Rust's `group_selection` sorts its paths the same way. (This said
+        // "`Selection` is a Set here" until 2026-11-09; it has been an array
+        // since D6, LAYER_STRUCTURE.md.)
         let sorted = doc.selection.map(\.path).sorted { $0.lexicographicallyPrecedes($1) }
         var paths: [ElementPath] = []
         for p in sorted where paths.last != p { paths.append(p) }
@@ -1639,41 +1856,42 @@ public class Controller {
         }
         guard !groupPaths.isEmpty else { return }
         groupPaths.sort { $0.lexicographicallyPrecedes($1) }
-        // Process in reverse order to preserve indices
+        // Reverse path order ungroups a descendant before its ancestor, and
+        // ungrouping a path edits only its parent at indices >= its own. The
+        // members splice into the group's OWN parent (MENU.md), and the
+        // selection is remapped in the same walk (STATUS-jas item 20: a
+        // separate offset pass carried one parent's shift into the next).
         var newDoc = doc
-        for gpath in groupPaths.reversed() {
-            let groupElem = newDoc.getElement(gpath)
-            guard case .group(let g) = groupElem else { continue }
-            let children = g.children
-            // Delete the group
+        var recorded: [ElementPath] = []
+        for gpath in groupPaths.reversed() where gpath.count >= 2 {
+            guard case .group(let g) = newDoc.getElement(gpath) else { continue }
+            let n = g.children.count
+            let parent = Array(gpath.dropLast())
+            let idx = gpath[gpath.count - 1]
             newDoc = newDoc.deleteElement(gpath)
-            let layerIdx = gpath[0]
-            let childIdx = gpath.count > 1 ? gpath[1] : 0
-            let layer = newDoc.layers[layerIdx]
-            var newChildren = layer.children
-            newChildren.insert(contentsOf: children, at: childIdx)
-            // T4 bystander clause: see `addElement`. Same four-of-eleven
-            // literal, same seven fields lost, once per iteration.
-            let newLayer = layer.withChildren(newChildren)
-            var newLayers = newDoc.layers
-            newLayers[layerIdx] = newLayer
-            newDoc = newDoc.replacing(layers: newLayers, selection: [])
-        }
-        // Build selection for all unpacked children
-        var newSelection: Selection = []
-        var offset = 0
-        for gpath in groupPaths {
-            let groupElem = doc.getElement(gpath)
-            guard case .group(let g) = groupElem else { continue }
-            let nChildren = g.children.count
-            let layerIdx = gpath[0]
-            let childIdx = (gpath.count > 1 ? gpath[1] : 0) + offset
-            for j in 0..<nChildren {
-                let path: ElementPath = [layerIdx, childIdx + j]
-                newSelection.append(ElementSelection.all(path))
+            var siblings = childrenOfPath(newDoc, parent)
+            siblings.insert(contentsOf: g.children, at: idx)
+            // setChildrenOfPath rebuilds the container with withChildren, so a
+            // layer keeps every field (the T4 bystander clause).
+            newDoc = setChildrenOfPath(newDoc, parent, siblings)
+            recorded = recorded.map { p in
+                if p.count > gpath.count && Array(p.prefix(gpath.count)) == gpath {
+                    return parent + [idx + p[gpath.count]] + Array(p.dropFirst(gpath.count + 1))
+                }
+                if p.count > parent.count && Array(p.prefix(parent.count)) == parent && p[parent.count] > idx {
+                    var q = p
+                    q[parent.count] += n - 1
+                    return q
+                }
+                return p
             }
-            offset += nChildren - 1
+            recorded += (0..<n).map { parent + [idx + $0] }
         }
+        var seen = Set<ElementPath>()
+        let newSelection: Selection = recorded
+            .filter { seen.insert($0).inserted }
+            .sorted { $0.lexicographicallyPrecedes($1) }
+            .map { ElementSelection.all($0) }
         model.editDocument(newDoc.replacing(selection: newSelection))
     }
 
@@ -1761,6 +1979,33 @@ public class Controller {
         default: return
         }
         makeCompoundShape(operation: op)
+    }
+
+    /// RELEASE TRANSFORM (council 2026-10-16, ruling 4; route 4 slice 3):
+    /// every selected Transformed wrapper, through groups and layers, is
+    /// replaced IN PLACE by `TransformedElem.released()`. 1 -> 1, so the
+    /// selection is kept. One undo step; nothing to release is a no-op with
+    /// no step. Mirrors jas_dioxus `Controller::release_transform`.
+    public func releaseTransform() {
+        let doc = model.document
+        func wrappers(_ elem: Element, _ path: ElementPath, _ out: inout [ElementPath]) {
+            switch elem {
+            case .live(.transformed): out.append(path)
+            case .group(let g): for (i, c) in g.children.enumerated() { wrappers(c, path + [i], &out) }
+            case .layer(let l): for (i, c) in l.children.enumerated() { wrappers(c, path + [i], &out) }
+            default: break
+            }
+        }
+        var paths: [ElementPath] = []
+        for es in doc.selection { wrappers(doc.getElement(es.path), es.path, &paths) }
+        guard !paths.isEmpty else { return }
+        var newDoc = doc
+        for path in Set(paths) {
+            if case .live(.transformed(let t)) = newDoc.getElement(path) {
+                newDoc = newDoc.replaceElement(path, with: t.released())
+            }
+        }
+        model.editDocument(newDoc)
     }
 
     /// Release every selected compound shape. Each is replaced with
@@ -2470,6 +2715,45 @@ public class Controller {
             doc = doc.replaceElement(es.path, with: newElem)
         }
         model.editDocument(doc)
+    }
+
+    /// Every selected paintable member whose active attribute (fill when
+    /// `fillOnTop`, else stroke) holds no gradient takes the seed of its own
+    /// solid colour; a member holding one keeps it (the fill/stroke widget's
+    /// Gradient button, GRADIENT.md §Fill-type coupling). Nothing to promote:
+    /// the document is not edited. Rust's
+    /// `Controller::promote_selection_to_gradient`.
+    public func promoteSelectionToGradient(fillOnTop: Bool) {
+        var doc = model.document
+        var changed = false
+        for es in doc.selection {
+            guard let elem = doc.tryGetElement(es.path) else { continue }
+            let promoted = elem.mapPaintable { promoteLeafToGradient($0, fillOnTop: fillOnTop) }
+            if promoted != elem {
+                doc = doc.replaceElement(es.path, with: promoted)
+                changed = true
+            }
+        }
+        if changed { model.editDocument(doc) }
+    }
+
+    /// Every selected paintable member whose active attribute holds a
+    /// gradient takes its first stop as the solid and loses the gradient (the
+    /// fill/stroke widget's Color button, GRADIENT.md §Demotion to solid).
+    /// Nothing to demote: the document is not edited. Rust's
+    /// `Controller::demote_selection_to_solid`.
+    public func demoteSelectionToSolid(fillOnTop: Bool) {
+        var doc = model.document
+        var changed = false
+        for es in doc.selection {
+            guard let elem = doc.tryGetElement(es.path) else { continue }
+            let demoted = elem.mapPaintable { demoteLeafToSolid($0, fillOnTop: fillOnTop) }
+            if demoted != elem {
+                doc = doc.replaceElement(es.path, with: demoted)
+                changed = true
+            }
+        }
+        if changed { model.editDocument(doc) }
     }
 
     /// Set the strokeGradient of every element in the current selection.

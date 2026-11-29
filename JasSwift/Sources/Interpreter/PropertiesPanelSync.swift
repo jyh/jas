@@ -16,13 +16,9 @@
 
 import Foundation
 
-private func propChildren(_ e: Element) -> [Element] {
-    switch e {
-    case .group(let g): return g.children
-    case .layer(let l): return l.children
-    default: return []
-    }
-}
+/// Path children, including a Transformed wrapper's single child (route 4
+/// slice 3b); see `Element.pathChildren`.
+private func propChildren(_ e: Element) -> [Element] { e.pathChildren }
 
 /// Document-space AABB of the element at `path` (its own + ancestor transforms
 /// folded into the geometric-bounds corners). `nil` when `path` does not resolve.
@@ -42,7 +38,7 @@ public func elementEvaluatedBBox(_ doc: Document, _ path: ElementPath) -> BBox? 
             let kids = propChildren(node)
             guard idx < kids.count else { return nil }
             node = kids[idx]
-            ancestors.append(node.transform)
+            ancestors.append(node.childFrameTransform)
         }
         let kids = propChildren(node)
         guard let last = path.last, last < kids.count else { return nil }
@@ -103,7 +99,7 @@ public func accumulatedTransform(
             let kids = propChildren(node)
             guard idx < kids.count else { return nil }
             node = kids[idx]
-            ancestors.append(node.transform)
+            ancestors.append(node.childFrameTransform)
         }
         let kids = propChildren(node)
         guard let last = path.last, last < kids.count else { return nil }
@@ -116,6 +112,29 @@ public func accumulatedTransform(
         combined = combined.map { t.multiply($0) } ?? t
     }
     return combined
+}
+
+/// Map a DOCUMENT-space delta into the LOCAL space of the element at `path`,
+/// through the inverse of its full frame. Only the linear part takes part (a
+/// translation moves points, never the vectors between them). Unchanged when
+/// nothing on the path carries a transform or the frame is singular. Twin of
+/// Rust `document_delta_to_path_local`.
+public func documentDeltaToPathLocal(
+    _ doc: Document, _ path: ElementPath, _ dx: Double, _ dy: Double
+) -> (Double, Double) {
+    guard let inv = accumulatedTransform(doc, path, includeOwn: true)?.inverse() else { return (dx, dy) }
+    return (inv.a * dx + inv.c * dy, inv.b * dx + inv.d * dy)
+}
+
+/// Map a DOCUMENT-space point into the LOCAL space of the element at `path`,
+/// through the full affine inverse of its frame. Unchanged when nothing on the
+/// path carries a transform or the frame is singular. Twin of Rust
+/// `document_point_to_path_local`.
+public func documentPointToPathLocal(
+    _ doc: Document, _ path: ElementPath, _ x: Double, _ y: Double
+) -> (Double, Double) {
+    guard let inv = accumulatedTransform(doc, path, includeOwn: true)?.inverse() else { return (x, y) }
+    return inv.applyPoint(x, y)
 }
 
 /// Union AABB of every selected element's evaluated bbox, document space.

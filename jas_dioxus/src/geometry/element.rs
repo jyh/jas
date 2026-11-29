@@ -478,6 +478,20 @@ impl Default for Gradient {
     }
 }
 
+impl Gradient {
+    /// The seed table's gradient (GRADIENT.md §Promotion to gradient): from a
+    /// solid colour `C`, `[C@0, #ffffff@100]`; from none,
+    /// `[#000000@0, #ffffff@100]`; linear, 0°, 100 %, classic, no dither,
+    /// within. The reference's `seed_gradient`, Swift's `seedGradient`.
+    pub fn seed(solid: Option<Color>) -> Gradient {
+        let stop = |color, location| GradientStop { color, opacity: 100.0, location, midpoint_to_next: 50.0 };
+        Gradient {
+            stops: vec![stop(solid.unwrap_or(Color::BLACK), 0.0), stop(Color::WHITE, 100.0)],
+            ..Gradient::default()
+        }
+    }
+}
+
 /// SVG fill presentation attribute.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Fill {
@@ -1407,6 +1421,26 @@ pub struct LayerElem {
     /// See [`GroupElem::knockout_group`].
     #[serde(default)]
     pub knockout_group: bool,
+    /// The layer's own colour (STATUS-jas row 53(b)): a lowercase `#rrggbb`,
+    /// or `None` for a layer that has none. No reader invents one; the
+    /// Layers row falls back to the selection colour. Layer Options writes
+    /// it. Group has no such field. Every codec reads through
+    /// [`normalize_layer_color`].
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
+/// A layer colour as stored: `#rrggbb` lowercased, or `None` for anything
+/// else (absent, empty, a name, a short form), so an unparsable value drops
+/// the colour and keeps the layer. Mirrors the reference
+/// `normalize_layer_color` and Swift `normalizeLayerColor`.
+pub fn normalize_layer_color(v: Option<&str>) -> Option<String> {
+    let v = v?;
+    let hex = v.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(format!("#{}", hex.to_ascii_lowercase()))
 }
 
 impl LayerElem {
@@ -1496,6 +1530,45 @@ impl Element {
             Element::Group(g) => Some(&mut g.children),
             Element::Layer(l) => Some(&mut l.children),
             _ => None,
+        }
+    }
+
+    /// The children a PATH can address: a Group's or Layer's children, and a
+    /// Transformed wrapper's single child (`[.., w, 0]`, route 4 slice 3b).
+    ///
+    /// Deliberately NOT [`Self::children`]: generic walks (translate, scale,
+    /// render, the Layers tree) treat a wrapper as one leaf and must not
+    /// descend into its child, while path resolution must. Compound-shape
+    /// operands stay unaddressable, as before.
+    pub fn path_children(&self) -> Option<&[Rc<Element>]> {
+        match self {
+            Element::Live(super::live::LiveVariant::Transformed(t)) => Some(std::slice::from_ref(&t.child)),
+            _ => self.children(),
+        }
+    }
+
+    /// The mutable slot at `idx` of [`Self::path_children`]. A wrapper's slot
+    /// can be REPLACED through this and never inserted into or removed from:
+    /// insertion and removal stay on [`Self::children_mut`], which a wrapper
+    /// does not offer, so a wrapper never gains or loses its child.
+    pub fn path_child_mut(&mut self, idx: usize) -> Option<&mut Rc<Element>> {
+        match self {
+            Element::Live(super::live::LiveVariant::Transformed(t)) => (idx == 0).then_some(&mut t.child),
+            _ => self.children_mut()?.get_mut(idx),
+        }
+    }
+
+    /// The frame this element gives its path children: its own transform,
+    /// and for a Transformed wrapper its transform times its matrix (`W·M`:
+    /// the child is drawn at `W·M·C·p` under BOTH Scale Strokes values).
+    /// `None` is the identity.
+    pub fn child_frame_transform(&self) -> Option<Transform> {
+        match self {
+            Element::Live(super::live::LiveVariant::Transformed(t)) => Some(match t.common.transform {
+                Some(w) => w.multiply(&t.matrix),
+                None => t.matrix,
+            }),
+            _ => self.transform().copied(),
         }
     }
 
@@ -2461,6 +2534,11 @@ pub fn clear_ids(elem: &mut Element) {
             clear_ids(Rc::make_mut(operand));
         }
     }
+    // The live transform operation OWNS its child (`children_mut` is `None`
+    // until editing through the wrapper lands), so it is walked here too.
+    if let Element::Live(super::live::LiveVariant::Transformed(t)) = elem {
+        clear_ids(Rc::make_mut(&mut t.child));
+    }
 }
 
 pub fn move_control_points(
@@ -3260,6 +3338,16 @@ pub fn translate_element(elem: &Element, dx: f64, dy: f64) -> Element {
                 new_ge.common.transform = Some(existing.translated(dx, dy));
                 Element::Live(super::live::LiveVariant::Generated(new_ge))
             }
+            // A move is its own operation, so it rides the wrapper's
+            // common.transform and leaves the scale operation's matrix (and
+            // the child) untouched. A translation scales no stroke, so this is
+            // exact under either Scale Strokes choice.
+            super::live::LiveVariant::Transformed(t) => {
+                let mut new_t = t.clone();
+                let existing = new_t.common.transform.unwrap_or_default();
+                new_t.common.transform = Some(existing.translated(dx, dy));
+                Element::Live(super::live::LiveVariant::Transformed(new_t))
+            }
         },
     }
 }
@@ -3425,6 +3513,52 @@ pub fn with_fill_gradient(elem: &Element, gradient: Option<Box<Gradient>>) -> El
     }
 }
 
+/// `elem` with its active attribute (fill when `fill_on_top`, else stroke)
+/// promoted from its own solid colour's seed ([`Gradient::seed`]), or a copy of
+/// `elem` when that attribute already holds a gradient or `elem` cannot carry
+/// one. The solid fill/stroke is kept: it is the demote target. The
+/// reference's `promote_leaf_to_gradient`.
+pub fn promote_leaf_to_gradient(elem: &Element, fill_on_top: bool) -> Element {
+    if fill_on_top {
+        if elem.fill_gradient().is_some() {
+            return elem.clone();
+        }
+        with_fill_gradient(elem, Some(Box::new(Gradient::seed(elem.fill().map(|f| f.color)))))
+    } else {
+        if elem.stroke_gradient().is_some() {
+            return elem.clone();
+        }
+        with_stroke_gradient(elem, Some(Box::new(Gradient::seed(elem.stroke().map(|s| s.color)))))
+    }
+}
+
+/// `elem` with its active attribute's gradient (fill when `fill_on_top`, else
+/// stroke) demoted to a solid of the gradient's FIRST stop (GRADIENT.md
+/// §Demotion to solid), or a copy of `elem` when that attribute holds no
+/// gradient. The solid's other properties (a fill's opacity, a stroke's width,
+/// caps, dashes) are kept; a member with no solid under the gradient gets one
+/// with the defaults. A gradient with no stops is discarded and the solid left
+/// as it was. The reference's `demote_leaf_to_solid`.
+pub fn demote_leaf_to_solid(elem: &Element, fill_on_top: bool) -> Element {
+    if fill_on_top {
+        let Some(g) = elem.fill_gradient() else { return elem.clone() };
+        let first = g.stops.first().map(|s| s.color);
+        let out = with_fill_gradient(elem, None);
+        match first {
+            Some(c) => with_fill(&out, Some(elem.fill().map_or(Fill::new(c), |f| Fill { color: c, ..*f }))),
+            None => out,
+        }
+    } else {
+        let Some(g) = elem.stroke_gradient() else { return elem.clone() };
+        let first = g.stops.first().map(|s| s.color);
+        let out = with_stroke_gradient(elem, None);
+        match first {
+            Some(c) => with_stroke(&out, Some(elem.stroke().map_or(Stroke::new(c, 1.0), |s| Stroke { color: c, ..*s }))),
+            None => out,
+        }
+    }
+}
+
 /// Return a copy of the element with its `stroke_gradient` replaced.
 /// Elements that do not support a stroke gradient (Text, TextPath,
 /// Group, Layer, Live) are returned unchanged.
@@ -3475,6 +3609,14 @@ pub fn with_fill(elem: &Element, fill: Option<Fill>) -> Element {
                 super::live::LiveVariant::Generated(super::live::GeneratedElem {
                     fill,
                     ..ge.clone()
+                }),
+            ),
+            // The wrapper's paint IS its child's (it is an operation, not a
+            // shape), so the paint goes to the child.
+            super::live::LiveVariant::Transformed(t) => Element::Live(
+                super::live::LiveVariant::Transformed(super::live::TransformedElem {
+                    child: Rc::new(with_fill(&t.child, fill)),
+                    ..t.clone()
                 }),
             ),
         },
@@ -3608,6 +3750,14 @@ pub fn with_stroke(elem: &Element, stroke: Option<Stroke>) -> Element {
                     ..ge.clone()
                 }),
             ),
+            // The wrapper's paint IS its child's (it is an operation, not a
+            // shape), so the paint goes to the child.
+            super::live::LiveVariant::Transformed(t) => Element::Live(
+                super::live::LiveVariant::Transformed(super::live::TransformedElem {
+                    child: Rc::new(with_stroke(&t.child, stroke)),
+                    ..t.clone()
+                }),
+            ),
         },
     }
 }
@@ -3668,6 +3818,7 @@ mod tests {
                 children: vec![Rc::new(leaf.clone())],
                 isolated_blending: false, knockout_group: false,
                 common: CommonProps::default(),
+                color: None,
             })),
             ("nested group", Element::Group(GroupElem {
                 children: vec![Rc::new(Element::Group(GroupElem {
@@ -3721,6 +3872,7 @@ mod tests {
             children: kids.into_iter().map(Rc::new).collect(),
             isolated_blending: false, knockout_group: false,
             common: CommonProps::default(),
+            color: None,
         });
         let cases: Vec<(&str, Element)> = vec![
             ("leaf", rect(1.0)),
@@ -4177,6 +4329,20 @@ mod tests {
         let e = point_text("", 0.0, 0.0, 18.0);
         let (_, _, _, h) = e.bounds();
         assert_eq!(h, 18.0);
+    }
+
+    /// Row 202: CHARWIDTH's second half. The old native arm counted
+    /// `l.len()`, UTF-8 BYTES, so non-ASCII content inflated the box; the
+    /// fixture below uses ASCII `"hello"`, where bytes and chars agree, so it
+    /// could not see that half. `"héllo"` is 5 chars and 6 bytes.
+    #[test]
+    fn point_text_bounds_width_counts_characters_not_utf8_bytes() {
+        let font_size = 16.0;
+        let content = "héllo";
+        assert_eq!((content.chars().count(), content.len()), (5, 6), "fixture: chars and bytes differ");
+        let (_, _, w, _) = point_text(content, 0.0, 0.0, font_size).bounds();
+        let (_, _, ascii, _) = point_text("hello", 0.0, 0.0, font_size).bounds();
+        assert!((w - ascii).abs() < 1e-9, "five characters measure as five, not six: {w} vs {ascii}");
     }
 
     #[test]
@@ -4915,6 +5081,7 @@ mod tests {
                                   visibility: Visibility::Outline, mask: None,
                                   tool_origin: None,
                                   name: Some("Layer 1".into()), id: None },
+                                  color: None,
         });
         let json = serde_json::to_value(&elem).unwrap();
         let back: Element = serde_json::from_value(json).unwrap();

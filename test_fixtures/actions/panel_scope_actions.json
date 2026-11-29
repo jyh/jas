@@ -16,7 +16,9 @@
    "color_panel_content": {
     "mode": "rgb"
    }
-  }
+  },
+  "expected_can_undo": false,
+  "expected_can_redo": false
  },
  {
   "name": "set_brush_view_mode_list",
@@ -34,7 +36,9 @@
    "brushes_panel_content": {
     "view_mode": "list"
    }
-  }
+  },
+  "expected_can_undo": false,
+  "expected_can_redo": false
  },
  {
   "name": "set_brush_thumbnail_size_large",
@@ -52,7 +56,9 @@
    "brushes_panel_content": {
     "thumbnail_size": "large"
    }
-  }
+  },
+  "expected_can_undo": false,
+  "expected_can_redo": false
  },
  {
   "name": "set_swatch_thumbnail_size_medium",
@@ -70,7 +76,9 @@
    "swatches_panel_content": {
     "thumbnail_size": "medium"
    }
-  }
+  },
+  "expected_can_undo": false,
+  "expected_can_redo": false
  },
  {
   "name": "set_layers_search_query",
@@ -88,7 +96,9 @@
    "layers_panel_content": {
     "search_query": "Rect"
    }
-  }
+  },
+  "expected_can_undo": false,
+  "expected_can_redo": false
  },
  {
   "name": "solo_layers_type_filter_path",
@@ -108,7 +118,9 @@
      "path"
     ]
    }
-  }
+  },
+  "expected_can_undo": false,
+  "expected_can_redo": false
  },
  {
   "_doc": "Soloing the type that is already the only one in the filter turns the solo off: the filter returns to empty (all types shown).",
@@ -133,7 +145,9 @@
    "layers_panel_content": {
     "type_filter": []
    }
-  }
+  },
+  "expected_can_undo": false,
+  "expected_can_redo": false
  },
  {
   "name": "clear_layers_type_filter_after_solo",
@@ -155,7 +169,9 @@
    "layers_panel_content": {
     "type_filter": []
    }
-  }
+  },
+  "expected_can_undo": false,
+  "expected_can_redo": false
  },
  {
   "name": "set_artboard_reference_point_top_left",
@@ -173,7 +189,9 @@
    "artboards_panel_content": {
     "reference_point": "top_left"
    }
-  }
+  },
+  "expected_can_undo": false,
+  "expected_can_redo": false
  },
  {
   "name": "reset_artboards_panel_restores_centre",
@@ -196,7 +214,9 @@
     "reference_point": "center",
     "artboards_panel_selection": []
    }
-  }
+  },
+  "expected_can_undo": false,
+  "expected_can_redo": false
  },
  {
   "_doc": "Select All in the Artboards panel menu selects every artboard in the panel (its row selection is panel-local state). The document does not change.",
@@ -217,7 +237,9 @@
      "ab3"
     ]
    }
-  }
+  },
+  "expected_can_undo": false,
+  "expected_can_redo": false
  },
  {
   "_doc": "Rename (a double-click on an artboard's name) puts that row into rename mode: the panel's renaming_artboard names it. The document does not change until the rename is confirmed.",
@@ -236,7 +258,9 @@
    "artboards_panel_content": {
     "renaming_artboard": "ab2"
    }
-  }
+  },
+  "expected_can_undo": false,
+  "expected_can_redo": false
  },
  {
   "_doc": "Escape cancels a rename: rename mode ends (renaming_artboard null) and the artboard keeps its name.",
@@ -259,7 +283,9 @@
    "artboards_panel_content": {
     "renaming_artboard": null
    }
-  }
+  },
+  "expected_can_undo": false,
+  "expected_can_redo": false
  },
  {
   "_doc": "Enter confirms a rename: the artboard takes the new name in the document and rename mode ends.",
@@ -285,7 +311,9 @@
    "artboards_panel_content": {
     "renaming_artboard": null
    }
-  }
+  },
+  "expected_can_undo": true,
+  "expected_can_redo": false
  },
  {
   "_doc": "A click on a symbol's tile selects it in the Symbols panel (panel-local state). The verb records the id it is given; the document does not change.",
@@ -304,6 +332,890 @@
    "symbols_panel_content": {
     "selected_symbol": "sym_star"
    }
+  },
+  "expected_can_undo": false,
+  "expected_can_redo": false
+ },
+ {
+  "_doc": "The eye on a Layers row (STATUS-jas item 38 step 3b): cycle_element_visibility on the circle's path moves it preview -> outline through the op layer (doc.op with an evaluated path); the panel's state does not change.",
+  "name": "cycle_element_visibility_on_the_circle",
+  "setup_svg": "multi_layer.svg",
+  "actions": [
+   {
+    "action": "cycle_element_visibility",
+    "params": {
+     "path": [
+      1,
+      0
+     ]
+    }
+   }
+  ],
+  "expected_json": "cycle_element_visibility_on_the_circle_expected.json",
+  "expected_panel_scope": {
+   "layers_panel_content": {
+    "renaming_element": null,
+    "collapsed_paths": []
+   }
+  },
+  "expected_can_undo": true,
+  "expected_can_redo": false
+ },
+ {
+  "_doc": "The lock on a Layers row: toggle_element_lock on the Background layer's path locks that layer only (lock is inherited, nothing is written onto its contents).",
+  "name": "toggle_element_lock_on_a_layer",
+  "setup_svg": "multi_layer.svg",
+  "actions": [
+   {
+    "action": "toggle_element_lock",
+    "params": {
+     "path": [
+      0
+     ]
+    }
+   }
+  ],
+  "expected_json": "toggle_element_lock_on_a_layer_expected.json",
+  "expected_can_undo": true,
+  "expected_can_redo": false
+ },
+ {
+  "_doc": "The twirl on a Layers row: toggle_element_twirl adds the container's path to collapsed_paths; the document does not change.",
+  "name": "toggle_element_twirl_collapses_a_layer",
+  "setup_svg": "multi_layer.svg",
+  "actions": [
+   {
+    "action": "toggle_element_twirl",
+    "params": {
+     "path": [
+      1
+     ]
+    }
+   }
+  ],
+  "expected_json": "toggle_element_twirl_collapses_a_layer_expected.json",
+  "expected_panel_scope": {
+   "layers_panel_content": {
+    "collapsed_paths": [
+     [
+      1
+     ]
+    ]
+   }
+  },
+  "expected_can_undo": false,
+  "expected_can_redo": false
+ },
+ {
+  "_doc": "Twirling the same container twice expands it again: its path leaves collapsed_paths, and a second container's entry stays.",
+  "name": "toggle_element_twirl_twice_expands_it",
+  "setup_svg": "multi_layer.svg",
+  "actions": [
+   {
+    "action": "toggle_element_twirl",
+    "params": {
+     "path": [
+      0
+     ]
+    }
+   },
+   {
+    "action": "toggle_element_twirl",
+    "params": {
+     "path": [
+      1
+     ]
+    }
+   },
+   {
+    "action": "toggle_element_twirl",
+    "params": {
+     "path": [
+      0
+     ]
+    }
+   }
+  ],
+  "expected_json": "toggle_element_twirl_twice_expands_it_expected.json",
+  "expected_panel_scope": {
+   "layers_panel_content": {
+    "collapsed_paths": [
+     [
+      1
+     ]
+    ]
+   }
+  },
+  "expected_can_undo": false,
+  "expected_can_redo": false
+ },
+ {
+  "_doc": "Rename (a double-click on a row's name) puts that row into rename mode: renaming_element is the row's path. The document does not change until the rename is confirmed.",
+  "name": "rename_element_enters_rename_mode",
+  "setup_svg": "multi_layer.svg",
+  "layers_panel_selection": [
+   [
+    1,
+    0
+   ]
+  ],
+  "actions": [
+   {
+    "action": "rename_element",
+    "params": {
+     "path": [
+      1,
+      0
+     ]
+    }
+   }
+  ],
+  "expected_json": "rename_element_enters_rename_mode_expected.json",
+  "expected_panel_scope": {
+   "layers_panel_content": {
+    "renaming_element": [
+     1,
+     0
+    ]
+   }
+  },
+  "expected_can_undo": false,
+  "expected_can_redo": false
+ },
+ {
+  "_doc": "Enter confirms a rename: the element takes the typed name through the op layer (set_element_name) and rename mode ends.",
+  "name": "confirm_rename_names_the_element",
+  "setup_svg": "multi_layer.svg",
+  "layers_panel_selection": [
+   [
+    1,
+    0
+   ]
+  ],
+  "actions": [
+   {
+    "action": "rename_element",
+    "params": {
+     "path": [
+      1,
+      0
+     ]
+    }
+   },
+   {
+    "action": "confirm_rename",
+    "params": {
+     "path": [
+      1,
+      0
+     ],
+     "name": "Sun"
+    }
+   }
+  ],
+  "expected_json": "confirm_rename_names_the_element_expected.json",
+  "expected_panel_scope": {
+   "layers_panel_content": {
+    "renaming_element": null
+   }
+  },
+  "expected_can_undo": true,
+  "expected_can_redo": false
+ },
+ {
+  "_doc": "Escape cancels a rename: rename mode ends and the element keeps its name.",
+  "name": "cancel_rename_leaves_the_name",
+  "setup_svg": "multi_layer.svg",
+  "layers_panel_selection": [
+   [
+    1,
+    0
+   ]
+  ],
+  "actions": [
+   {
+    "action": "rename_element",
+    "params": {
+     "path": [
+      1,
+      0
+     ]
+    }
+   },
+   {
+    "action": "cancel_rename",
+    "params": {}
+   }
+  ],
+  "expected_json": "cancel_rename_leaves_the_name_expected.json",
+  "expected_panel_scope": {
+   "layers_panel_content": {
+    "renaming_element": null
+   }
+  },
+  "expected_can_undo": false,
+  "expected_can_redo": false
+ },
+ {
+  "_doc": "A confirm with no name (the row template's Enter or blur, whose typed value is not yet a defined event field) ends rename mode and leaves the name as it was; it never clears it.",
+  "name": "confirm_rename_without_a_name_keeps_it",
+  "setup_svg": "multi_layer.svg",
+  "layers_panel_selection": [
+   [
+    0
+   ]
+  ],
+  "actions": [
+   {
+    "action": "rename_element",
+    "params": {
+     "path": [
+      0
+     ]
+    }
+   },
+   {
+    "action": "confirm_rename",
+    "params": {
+     "path": [
+      0
+     ]
+    }
+   }
+  ],
+  "expected_json": "confirm_rename_without_a_name_keeps_it_expected.json",
+  "expected_panel_scope": {
+   "layers_panel_content": {
+    "renaming_element": null
+   }
+  },
+  "expected_can_undo": false,
+  "expected_can_redo": false
+ },
+ {
+  "_doc": "A click on a Layers row (STATUS-jas item 38 step 3c): the row becomes the whole panel selection, stored as a path. The document's element selection does not change; its target layer (selected_layer) becomes the row's layer, 1 (STATUS-jas 38 (iii)).",
+  "name": "layers_panel_select_selects_the_row",
+  "setup_svg": "multi_layer.svg",
+  "layers_panel_selection": [
+   [
+    0
+   ]
+  ],
+  "actions": [
+   {
+    "action": "layers_panel_select",
+    "params": {
+     "path": [
+      1,
+      0
+     ]
+    }
+   }
+  ],
+  "expected_json": "layers_panel_select_selects_the_row_expected.json",
+  "expected_panel_scope": {
+   "layers_panel_content": {
+    "layers_panel_selection": [
+     {
+      "__path__": [
+       1,
+       0
+      ]
+     }
+    ]
+   }
+  },
+  "expected_can_undo": false,
+  "expected_can_redo": false
+ },
+ {
+  "_doc": "A click on a row's select square: the row's element becomes the whole element selection.",
+  "name": "layers_element_select_selects_the_element",
+  "setup_svg": "multi_layer.svg",
+  "actions": [
+   {
+    "action": "layers_element_select",
+    "params": {
+     "path": [
+      1,
+      0
+     ]
+    }
+   }
+  ],
+  "expected_json": "layers_element_select_selects_the_element_expected.json",
+  "expected_can_undo": false,
+  "expected_can_redo": false
+ },
+ {
+  "_doc": "Command- or Ctrl-click on an unselected row adds it, after the rows already selected. (STATUS-jas item 38 step 3c)",
+  "name": "layers_panel_select_toggle_adds_a_row",
+  "setup_svg": "multi_layer.svg",
+  "layers_panel_selection": [
+   [
+    1
+   ]
+  ],
+  "actions": [
+   {
+    "action": "layers_panel_select",
+    "params": {
+     "path": [
+      0
+     ],
+     "modifier": "toggle"
+    }
+   }
+  ],
+  "expected_json": "layers_panel_select_toggle_adds_a_row_expected.json",
+  "expected_panel_scope": {
+   "layers_panel_content": {
+    "layers_panel_selection": [
+     {
+      "__path__": [
+       1
+      ]
+     },
+     {
+      "__path__": [
+       0
+      ]
+     }
+    ]
+   }
+  },
+  "expected_can_undo": false,
+  "expected_can_redo": false
+ },
+ {
+  "_doc": "Command- or Ctrl-click on a selected row takes it out. (STATUS-jas item 38 step 3c)",
+  "name": "layers_panel_select_toggle_removes_a_row",
+  "setup_svg": "multi_layer.svg",
+  "layers_panel_selection": [
+   [
+    1
+   ],
+   [
+    0
+   ]
+  ],
+  "actions": [
+   {
+    "action": "layers_panel_select",
+    "params": {
+     "path": [
+      1
+     ],
+     "modifier": "toggle"
+    }
+   }
+  ],
+  "expected_json": "layers_panel_select_toggle_removes_a_row_expected.json",
+  "expected_panel_scope": {
+   "layers_panel_content": {
+    "layers_panel_selection": [
+     {
+      "__path__": [
+       0
+      ]
+     }
+    ]
+   }
+  },
+  "expected_can_undo": false,
+  "expected_can_redo": false
+ },
+ {
+  "_doc": "Shift-click selects the visible rows from the selection's last row to the clicked one, inclusive, in row order (topmost layer first: [1], [1,0], [0], [0,0]). (STATUS-jas item 38 step 3c)",
+  "name": "layers_panel_select_shift_extends_in_row_order",
+  "setup_svg": "multi_layer.svg",
+  "layers_panel_selection": [
+   [
+    1
+   ]
+  ],
+  "actions": [
+   {
+    "action": "layers_panel_select",
+    "params": {
+     "path": [
+      0
+     ],
+     "modifier": "shift"
+    }
+   }
+  ],
+  "expected_json": "layers_panel_select_shift_extends_in_row_order_expected.json",
+  "expected_panel_scope": {
+   "layers_panel_content": {
+    "layers_panel_selection": [
+     {
+      "__path__": [
+       1
+      ]
+     },
+     {
+      "__path__": [
+       1,
+       0
+      ]
+     },
+     {
+      "__path__": [
+       0
+      ]
+     }
+    ]
+   }
+  },
+  "expected_can_undo": false,
+  "expected_can_redo": false
+ },
+ {
+  "_doc": "Shift-click with nothing selected is a plain click. (STATUS-jas item 38 step 3c)",
+  "name": "layers_panel_select_shift_with_nothing_selected",
+  "setup_svg": "multi_layer.svg",
+  "layers_panel_selection": [],
+  "actions": [
+   {
+    "action": "layers_panel_select",
+    "params": {
+     "path": [
+      0
+     ],
+     "modifier": "shift"
+    }
+   }
+  ],
+  "expected_json": "layers_panel_select_shift_with_nothing_selected_expected.json",
+  "expected_panel_scope": {
+   "layers_panel_content": {
+    "layers_panel_selection": [
+     {
+      "__path__": [
+       0
+      ]
+     }
+    ]
+   }
+  },
+  "expected_can_undo": false,
+  "expected_can_redo": false
+ },
+  {
+    "_doc": "The square of a GROUPED child selects that child, not its group (both native trees; STATUS-flask §619/§623). The expected document is the op golden select_path_grouped_child_expected.json.",
+    "name": "layers_element_select_keeps_a_grouped_child",
+    "setup_svg": "group_nested.svg",
+    "actions": [
+      {
+        "action": "layers_element_select",
+        "params": {
+          "path": [0, 0, 1]
+        }
+      }
+    ],
+    "expected_json": "layers_element_select_keeps_a_grouped_child_expected.json",
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": "Shift-click across a COLLAPSED group selects its hidden descendants too (layers_panel_select: \"selecting a collapsed group includes all its descendants\"): [1] is collapsed, so the range [1] .. [0] is [1], [1,0], [0]. The document does not change (the twirl case's golden).",
+    "name": "layers_panel_select_shift_includes_a_collapsed_groups_descendants",
+    "setup_svg": "multi_layer.svg",
+    "layers_panel_selection": [[1]],
+    "actions": [
+      {"action": "toggle_element_twirl", "params": {"path": [1]}},
+      {"action": "layers_panel_select", "params": {"path": [0], "modifier": "shift"}}
+    ],
+    "expected_json": "toggle_element_twirl_collapses_a_layer_expected.json",
+    "expected_panel_scope": {
+      "layers_panel_content": {
+        "layers_panel_selection": [{"__path__": [1]}, {"__path__": [1, 0]}, {"__path__": [0]}]
+      }
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": "Toggling the only selected row out leaves the selection empty, and the target layer stays where the click put it (the web reads the LAST entry and does nothing when there is none).",
+    "name": "layers_panel_toggle_to_empty_keeps_the_target_layer",
+    "setup_svg": "multi_layer.svg",
+    "actions": [
+      {"action": "layers_panel_select", "params": {"path": [1, 0]}},
+      {"action": "layers_panel_select", "params": {"path": [1, 0], "modifier": "toggle"}}
+    ],
+    "expected_json": "layers_panel_select_selects_the_row_expected.json",
+    "expected_panel_scope": {
+      "layers_panel_content": {
+        "layers_panel_selection": []
+      }
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": "Down arrow on a Layers row (layers_nav_down): the next visible row becomes the whole panel selection, through layers_panel_select, so its layer becomes the target layer. Visible rows, top first: [1], [1,0], [0], [0,0]. [1] -> [1,0], layer 1.",
+    "name": "layers_nav_down_moves_to_the_next_row",
+    "setup_svg": "multi_layer.svg",
+    "layers_panel_selection": [[1]],
+    "actions": [
+      {"action": "layers_nav_down", "params": {}}
+    ],
+    "expected_json": "layers_panel_select_selects_the_row_expected.json",
+    "expected_panel_scope": {
+      "layers_panel_content": {"layers_panel_selection": [{"__path__": [1, 0]}]}
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": "Down arrow on the last visible row ([0,0] of [1], [1,0], [0], [0,0]) changes nothing: the selection stays, the target layer stays 0.",
+    "name": "layers_nav_down_at_the_last_row_is_a_no_op",
+    "setup_svg": "multi_layer.svg",
+    "layers_panel_selection": [[0, 0]],
+    "actions": [
+      {"action": "layers_nav_down", "params": {}}
+    ],
+    "expected_json": "toggle_element_twirl_collapses_a_layer_expected.json",
+    "expected_panel_scope": {
+      "layers_panel_content": {"layers_panel_selection": [{"__path__": [0, 0]}]}
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": "Up arrow (layers_nav_up): the previous visible row becomes the selection. [0] -> [1,0] of [1], [1,0], [0], [0,0], layer 1.",
+    "name": "layers_nav_up_moves_to_the_previous_row",
+    "setup_svg": "multi_layer.svg",
+    "layers_panel_selection": [[0]],
+    "actions": [
+      {"action": "layers_nav_up", "params": {}}
+    ],
+    "expected_json": "layers_panel_select_selects_the_row_expected.json",
+    "expected_panel_scope": {
+      "layers_panel_content": {"layers_panel_selection": [{"__path__": [1, 0]}]}
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": "Up arrow on the first visible row ([1] of [1], [1,0], [0], [0,0]) changes nothing.",
+    "name": "layers_nav_up_at_the_first_row_is_a_no_op",
+    "setup_svg": "multi_layer.svg",
+    "layers_panel_selection": [[1]],
+    "actions": [
+      {"action": "layers_nav_up", "params": {}}
+    ],
+    "expected_json": "toggle_element_twirl_collapses_a_layer_expected.json",
+    "expected_panel_scope": {
+      "layers_panel_content": {"layers_panel_selection": [{"__path__": [1]}]}
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": "With several rows selected, the focus is the LAST selected one: [[0,0],[1]] focuses [1], the first row, so Up is a no-op and the selection is kept whole.",
+    "name": "layers_nav_up_follows_the_last_selected_row",
+    "setup_svg": "multi_layer.svg",
+    "layers_panel_selection": [[0, 0], [1]],
+    "actions": [
+      {"action": "layers_nav_up", "params": {}}
+    ],
+    "expected_json": "toggle_element_twirl_collapses_a_layer_expected.json",
+    "expected_panel_scope": {
+      "layers_panel_content": {"layers_panel_selection": [{"__path__": [0, 0]}, {"__path__": [1]}]}
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": "Right arrow on a collapsed container (layers_nav_right) expands it; the selection does not move.",
+    "name": "layers_nav_right_expands_a_collapsed_container",
+    "setup_svg": "multi_layer.svg",
+    "layers_panel_selection": [[1]],
+    "actions": [
+      {"action": "toggle_element_twirl", "params": {"path": [1]}},
+      {"action": "layers_nav_right", "params": {}}
+    ],
+    "expected_json": "toggle_element_twirl_collapses_a_layer_expected.json",
+    "expected_panel_scope": {
+      "layers_panel_content": {"layers_panel_selection": [{"__path__": [1]}], "collapsed_paths": []}
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": "Right arrow on an expanded container moves the selection to its first child: [1] -> [1,0], layer 1.",
+    "name": "layers_nav_right_enters_an_expanded_container",
+    "setup_svg": "multi_layer.svg",
+    "layers_panel_selection": [[1]],
+    "actions": [
+      {"action": "layers_nav_right", "params": {}}
+    ],
+    "expected_json": "layers_panel_select_selects_the_row_expected.json",
+    "expected_panel_scope": {
+      "layers_panel_content": {"layers_panel_selection": [{"__path__": [1, 0]}], "collapsed_paths": []}
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": "Right arrow on a leaf ([1,0]) changes nothing.",
+    "name": "layers_nav_right_on_a_leaf_is_a_no_op",
+    "setup_svg": "multi_layer.svg",
+    "layers_panel_selection": [[1, 0]],
+    "actions": [
+      {"action": "layers_nav_right", "params": {}}
+    ],
+    "expected_json": "toggle_element_twirl_collapses_a_layer_expected.json",
+    "expected_panel_scope": {
+      "layers_panel_content": {"layers_panel_selection": [{"__path__": [1, 0]}], "collapsed_paths": []}
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": "Left arrow on an expanded container (layers_nav_left) collapses it; the selection does not move.",
+    "name": "layers_nav_left_collapses_an_expanded_container",
+    "setup_svg": "multi_layer.svg",
+    "layers_panel_selection": [[1]],
+    "actions": [
+      {"action": "layers_nav_left", "params": {}}
+    ],
+    "expected_json": "toggle_element_twirl_collapses_a_layer_expected.json",
+    "expected_panel_scope": {
+      "layers_panel_content": {"layers_panel_selection": [{"__path__": [1]}], "collapsed_paths": [[1]]}
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": "Left arrow on a leaf moves the selection to its parent: [1,0] -> [1], layer 1.",
+    "name": "layers_nav_left_moves_a_leaf_to_its_parent",
+    "setup_svg": "multi_layer.svg",
+    "layers_panel_selection": [[1, 0]],
+    "actions": [
+      {"action": "layers_nav_left", "params": {}}
+    ],
+    "expected_json": "layers_panel_select_selects_the_row_expected.json",
+    "expected_panel_scope": {
+      "layers_panel_content": {"layers_panel_selection": [{"__path__": [1]}], "collapsed_paths": []}
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": "Left arrow on a collapsed TOP-LEVEL layer: it has no parent, so nothing changes.",
+    "name": "layers_nav_left_on_a_collapsed_top_level_layer_is_a_no_op",
+    "setup_svg": "multi_layer.svg",
+    "layers_panel_selection": [[1]],
+    "actions": [
+      {"action": "toggle_element_twirl", "params": {"path": [1]}},
+      {"action": "layers_nav_left", "params": {}}
+    ],
+    "expected_json": "toggle_element_twirl_collapses_a_layer_expected.json",
+    "expected_panel_scope": {
+      "layers_panel_content": {"layers_panel_selection": [{"__path__": [1]}], "collapsed_paths": [[1]]}
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": "Right arrow on an EXPANDED container with no children: there is no first child, so nothing changes. Rows, top first: [1] (the empty Foreground), [0], [0,0]; the row after [1] is [0], a sibling, not a child.",
+    "name": "layers_nav_right_on_an_empty_container_is_a_no_op",
+    "setup_svg": "two_layers_top_empty.svg",
+    "layers_panel_selection": [[1]],
+    "actions": [
+      {"action": "layers_nav_right", "params": {}}
+    ],
+    "expected_json": "layers_nav_right_on_an_empty_container_is_a_no_op_expected.json",
+    "expected_panel_scope": {
+      "layers_panel_content": {"layers_panel_selection": [{"__path__": [1]}], "collapsed_paths": []}
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": "Down arrow with no row selected selects the FIRST visible row ([1] of [1], [1,0], [0], [0,0]), as the web tree always did; its layer, 1, becomes the target layer.",
+    "name": "layers_nav_down_with_nothing_selected_selects_the_first_row",
+    "setup_svg": "multi_layer.svg",
+    "layers_panel_selection": [],
+    "actions": [
+      {"action": "layers_nav_down", "params": {}}
+    ],
+    "expected_json": "layers_panel_select_selects_the_row_expected.json",
+    "expected_panel_scope": {
+      "layers_panel_content": {"layers_panel_selection": [{"__path__": [1]}]}
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": "Up arrow with no row selected selects the LAST visible row ([0,0]); its layer, 0, becomes the target layer.",
+    "name": "layers_nav_up_with_nothing_selected_selects_the_last_row",
+    "setup_svg": "multi_layer.svg",
+    "layers_panel_selection": [],
+    "actions": [
+      {"action": "layers_nav_up", "params": {}}
+    ],
+    "expected_json": "toggle_element_twirl_collapses_a_layer_expected.json",
+    "expected_panel_scope": {
+      "layers_panel_content": {"layers_panel_selection": [{"__path__": [0, 0]}]}
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": "Ctrl/Command+A in the Layers tree (layers_select_all): every visible row becomes the panel selection, top first, as the tree draws them: [1], [1,0], [0], [0,0]. Panel state only, so the document and its target layer do not change.",
+    "name": "layers_select_all_selects_every_visible_row",
+    "setup_svg": "multi_layer.svg",
+    "layers_panel_selection": [[1]],
+    "actions": [
+      {"action": "layers_select_all", "params": {}}
+    ],
+    "expected_json": "toggle_element_twirl_collapses_a_layer_expected.json",
+    "expected_panel_scope": {
+      "layers_panel_content": {"layers_panel_selection": [{"__path__": [1]}, {"__path__": [1, 0]}, {"__path__": [0]}, {"__path__": [0, 0]}]}
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": "layers_select_all with layer [1] collapsed: [1,0] is not a visible row, so it is not selected (a selected collapsed container already covers its descendants, layers.yaml). Rows: [1], [0], [0,0].",
+    "name": "layers_select_all_skips_the_rows_a_collapse_hides",
+    "setup_svg": "multi_layer.svg",
+    "layers_panel_selection": [[1]],
+    "actions": [
+      {"action": "toggle_element_twirl", "params": {"path": [1]}},
+      {"action": "layers_select_all", "params": {}}
+    ],
+    "expected_json": "toggle_element_twirl_collapses_a_layer_expected.json",
+    "expected_panel_scope": {
+      "layers_panel_content": {"layers_panel_selection": [{"__path__": [1]}, {"__path__": [0]}, {"__path__": [0, 0]}], "collapsed_paths": [[1]]}
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": "layers_select_all in isolation mode selects only the visible rows INSIDE the isolated container (the action's description). enter_isolation_mode isolates the one selected container, [1]; its one row inside is [1,0].",
+    "name": "layers_select_all_in_isolation_selects_only_the_isolated_subtree",
+    "setup_svg": "multi_layer.svg",
+    "layers_panel_selection": [[1]],
+    "actions": [
+      {"action": "enter_isolation_mode", "params": {}},
+      {"action": "layers_select_all", "params": {}}
+    ],
+    "expected_json": "toggle_element_twirl_collapses_a_layer_expected.json",
+    "expected_panel_scope": {
+      "layers_panel_content": {"layers_panel_selection": [{"__path__": [1, 0]}]}
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": "Option-click on [0,0]'s eye (solo_element_visibility): its sibling [0,1] is hidden and its visibility saved as a [path, visibility] pair; [0,0], already Preview, is untouched.",
+    "name": "solo_element_visibility_hides_the_sibling",
+    "setup_svg": "two_rects.svg",
+    "actions": [
+      {"action": "solo_element_visibility", "params": {"path": [0, 0]}}
+    ],
+    "expected_json": "solo_element_visibility_hides_the_sibling_expected.json",
+    "expected_panel_scope": {
+      "layers_panel_content": {"solo_path": {"__path__": [0, 0]}, "solo_saved": [[{"__path__": [0, 1]}, "preview"]]}
+    },
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": "A second Option-click on the same element restores every saved sibling and clears the solo: the document is back where it started.",
+    "name": "solo_element_visibility_twice_restores_the_siblings",
+    "setup_svg": "two_rects.svg",
+    "actions": [
+      {"action": "solo_element_visibility", "params": {"path": [0, 0]}},
+      {"action": "solo_element_visibility", "params": {"path": [0, 0]}}
+    ],
+    "expected_json": "view_state_two_rects_unchanged_expected.json",
+    "expected_panel_scope": {
+      "layers_panel_content": {"solo_path": null, "solo_saved": []}
+    },
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": "An Outline sibling comes back Outline, not Preview: the solo saved it exactly. [0,1] cycled to Outline, then solo and unsolo of [0,0].",
+    "name": "solo_element_visibility_restores_an_outline_sibling",
+    "setup_svg": "two_rects.svg",
+    "actions": [
+      {"action": "cycle_element_visibility", "params": {"path": [0, 1]}},
+      {"action": "solo_element_visibility", "params": {"path": [0, 0]}},
+      {"action": "solo_element_visibility", "params": {"path": [0, 0]}}
+    ],
+    "expected_json": "solo_restores_an_outline_sibling_expected.json",
+    "expected_panel_scope": {
+      "layers_panel_content": {"solo_path": null, "solo_saved": []}
+    },
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": "A plain eye click between the two Option-clicks discards the solo (the description's manual change): [0,1] stays hidden, [0,0] cycles to Outline, and nothing is saved.",
+    "name": "an_eye_click_discards_a_pending_solo",
+    "setup_svg": "two_rects.svg",
+    "actions": [
+      {"action": "solo_element_visibility", "params": {"path": [0, 0]}},
+      {"action": "cycle_element_visibility", "params": {"path": [0, 0]}}
+    ],
+    "expected_json": "two_rects_first_outline_second_hidden_expected.json",
+    "expected_panel_scope": {
+      "layers_panel_content": {"solo_path": null, "solo_saved": []}
+    },
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": "Soloing a hidden element shows it: [0,0] cycled to Invisible, then soloed, is Preview again, and [0,1] is hidden.",
+    "name": "solo_element_visibility_shows_a_hidden_element",
+    "setup_svg": "two_rects.svg",
+    "actions": [
+      {"action": "cycle_element_visibility", "params": {"path": [0, 0]}},
+      {"action": "cycle_element_visibility", "params": {"path": [0, 0]}},
+      {"action": "solo_element_visibility", "params": {"path": [0, 0]}}
+    ],
+    "expected_json": "solo_element_visibility_hides_the_sibling_expected.json",
+    "expected_panel_scope": {
+      "layers_panel_content": {"solo_path": {"__path__": [0, 0]}, "solo_saved": [[{"__path__": [0, 1]}, "preview"]]}
+    },
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": "Soloing an Outline element leaves it Outline (both native trees' rule); only the sibling is hidden.",
+    "name": "solo_element_visibility_keeps_an_outline_element_outline",
+    "setup_svg": "two_rects.svg",
+    "actions": [
+      {"action": "cycle_element_visibility", "params": {"path": [0, 0]}},
+      {"action": "solo_element_visibility", "params": {"path": [0, 0]}}
+    ],
+    "expected_json": "two_rects_first_outline_second_hidden_expected.json",
+    "expected_panel_scope": {
+      "layers_panel_content": {"solo_path": {"__path__": [0, 0]}, "solo_saved": [[{"__path__": [0, 1]}, "preview"]]}
+    },
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": "Delete Empty Artboards with nothing deletable (the one artboard is empty, and position 1 is always kept) deletes nothing, so it leaves the Artboards panel selection and the Rearrange badge (rearrange_dirty, true when the artboards list has changed) as they were. Row 221.",
+    "name": "delete_empty_artboards_nothing_deletable_keeps_selection_and_badge",
+    "setup_svg": "recorded_rect_1_setup.svg",
+    "actions": [
+      {"action": "artboards_panel_select", "params": {"artboard_id": "i1c7xnhr", "modifier": "none"}},
+      {"action": "delete_empty_artboards", "params": {}}
+    ],
+    "expected_json": "delete_empty_artboards_nothing_deletable_expected.json",
+    "expected_panel_scope": {
+      "artboards_panel_content": {"artboards_panel_selection": ["i1c7xnhr"], "rearrange_dirty": false}
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
   }
- }
 ]

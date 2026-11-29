@@ -16,7 +16,7 @@ from geometry.element import (
     APPROX_CHAR_WIDTH_FACTOR,
     ArcTo, Circle, ClosePath, Color, RgbColor, CompoundOperation,
     CompoundShape, CurveTo, Element,
-    Ellipse, Fill, Group, Layer, Line, LineCap, LineJoin, LineTo, MoveTo, Path,
+    Ellipse, Fill, Group, Layer, normalize_layer_color, Line, LineCap, LineJoin, LineTo, MoveTo, Path,
     PathCommand, Polygon, Polyline, QuadTo, Rect, RecordedElem, ReferenceElem,
     GeneratedElem,
     SmoothCurveTo,
@@ -149,6 +149,14 @@ def _container_blend_attrs(isolated_blending: bool, knockout_group: bool) -> str
     if knockout_group:
         out += ' jas:knockout-group="true"'
     return out
+
+
+def _layer_color_attr(color: str | None) -> str:
+    """A layer's own colour (STATUS-jas row 53(b)) as ``jas:layer-color``,
+    only when it has one. Other SVG editors ignore the attribute, so the
+    colour survives a jas round trip and not a foreign save. Mirrors the
+    Rust ``layer_color_attr``."""
+    return f' jas:layer-color="{color}"' if color is not None else ""
 
 
 # An attribute value is double-quoted, so a JSON value's quotes must be escaped.
@@ -489,7 +497,7 @@ def _element_svg(elem: Element, indent: str) -> str:
         case Layer(children=children, name=name, opacity=opacity,
                    transform=transform, id=eid):
             label = f' inkscape:label="{escape(name)}"' if name else ""
-            lines = [f'{indent}<g inkscape:groupmode="layer"{label}{_opacity_attr(opacity)}{_transform_attr(transform)}{_id_lock_attrs(eid, elem.locked)}{_container_blend_attrs(elem.isolated_blending, elem.knockout_group)}>']
+            lines = [f'{indent}<g inkscape:groupmode="layer"{label}{_opacity_attr(opacity)}{_transform_attr(transform)}{_id_lock_attrs(eid, elem.locked)}{_container_blend_attrs(elem.isolated_blending, elem.knockout_group)}{_layer_color_attr(elem.color)}>']
             for child in children:
                 lines.append(_element_svg(child, indent + "  "))
             lines.append(f'{indent}</g>')
@@ -514,8 +522,14 @@ def _element_svg(elem: Element, indent: str) -> str:
             # but NOT name (live elements never emit inkscape:label).
             attrs = (f'{_opacity_attr(opacity)}{_transform_attr(transform)}'
                      f'{_id_lock_attrs(eid, elem.locked)}')
+            # The wrapper's own paint (BOOLEAN.md: a compound "carries paint
+            # of its own on the wrapper"), written only when present so an
+            # unpainted compound's markup is unchanged, after the operation
+            # as Rust and Swift place it.
+            paint = ((_fill_attrs(elem.fill) if elem.fill is not None else '')
+                     + (_stroke_attrs(elem.stroke) if elem.stroke is not None else ''))
             lines = [f'{indent}<g data-jas-live="compound_shape"'
-                     f' data-jas-operation="{operation.value}"{attrs}>']
+                     f' data-jas-operation="{operation.value}"{paint}{attrs}>']
             for child in operands:
                 lines.append(_element_svg(child, indent + "  "))
             lines.append(f'{indent}</g>')
@@ -1488,7 +1502,7 @@ def _parse_element(node: ET.Element) -> Element | None:
             }.get(op_str, CompoundOperation.UNION)
             return CompoundShape(
                 operation=operation, operands=tuple(children),
-                fill=None, stroke=None,
+                fill=_parse_fill(node), stroke=_parse_stroke(node),
                 opacity=opacity, transform=transform, id=eid, locked=locked)
         # Layer detection: only inkscape:groupmode="layer" promotes a
         # <g> to a Layer. inkscape:label alone is a Group name now
@@ -1505,7 +1519,8 @@ def _parse_element(node: ET.Element) -> Element | None:
         if group_mode == "layer":
             return Layer(children=tuple(children), name=label or "",
                          opacity=opacity, transform=transform, id=eid,
-                         locked=locked, isolated_blending=iso, knockout_group=ko)
+                         locked=locked, isolated_blending=iso, knockout_group=ko,
+                         color=normalize_layer_color(_jas_get(node, "layer-color")))
         return Group(children=tuple(children),
                      opacity=opacity, transform=transform,
                      name=name, id=eid,

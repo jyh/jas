@@ -233,6 +233,8 @@ pub fn apply_print_config_field(
                 "highlight_substituted_glyphs" => match as_bool { Some(b) => { d.highlight_substituted_glyphs = b; true } None => false },
                 "simulate_colored_paper" => match as_bool { Some(b) => { d.simulate_colored_paper = b; true } None => false },
                 "discard_white_overprint" => match as_bool { Some(b) => { d.discard_white_overprint = b; true } None => false },
+                "page_isolated_blending" => match as_bool { Some(b) => { d.page_isolated_blending = b; true } None => false },
+                "page_knockout_group" => match as_bool { Some(b) => { d.page_knockout_group = b; true } None => false },
                 "grid_size" => match as_num { Some(n) => { d.grid_size = n; true } None => false },
                 // grid_color/paper_color accept any string (the inline block
                 // accepted both Value::Str and the hex-coerced Value::Color,
@@ -828,6 +830,7 @@ pub fn apply_wrap_in_layer(
         common,
         isolated_blending: false,
         knockout_group: false,
+        color: None,
     });
     new_doc.layers.push(new_layer);
     model.edit_document(new_doc);
@@ -935,6 +938,7 @@ fn preserving_layer_target(
                     },
                     isolated_blending: false,
                     knockout_group: false,
+                    color: None,
                 }));
                 return new_doc.layers.len() - 1;
             }
@@ -1178,6 +1182,39 @@ pub fn apply_paste(
 // closure is also what makes it TESTABLE — `test_fixtures/operations/
 // paste_clipboard_text.json` drives these two functions through the `paste`
 // verb's `text` param in both ports.
+
+/// The clipboard COPY payload: the selected elements, in SELECTION order, as
+/// the children of ONE unnamed layer, serialised as SVG. `None` when nothing
+/// is selected (or nothing selected resolves). This is the one definition the
+/// web app's `selection_to_svg` and the engine's copy reply both use, and it
+/// is the shape JasSwift's `copySelection` writes. Not web-gated, so the
+/// engine build (the Windows shell's clipboard channel) has it.
+pub fn selection_clipboard_svg(doc: &crate::document::document::Document) -> Option<String> {
+    use crate::geometry::element::{CommonProps, Element, LayerElem};
+    let elements: Vec<std::rc::Rc<Element>> = doc.selection.iter()
+        .filter_map(|es| doc.get_element(&es.path).map(|e| std::rc::Rc::new(e.clone())))
+        .collect();
+    if elements.is_empty() {
+        return None;
+    }
+    let temp = crate::document::document::Document {
+        layers: vec![Element::Layer(LayerElem {
+            children: elements,
+            common: CommonProps::default(),
+            isolated_blending: false,
+            knockout_group: false,
+            color: None,
+        })],
+        selected_layer: 0,
+        selection: Vec::new(),
+        // NO artboard: `Document::default()` mints one with a fresh id, which
+        // made two copies of one selection differ and restarted the paste
+        // run on a re-copy. JasSwift's `copySelection` carries none either.
+        artboards: Vec::new(),
+        ..crate::document::document::Document::default()
+    };
+    Some(crate::geometry::svg::document_to_svg(&temp))
+}
 
 /// Does this clipboard payload announce itself as SVG?
 ///
@@ -1476,11 +1513,117 @@ pub fn compose_matrix_over_paths(
     new_doc
 }
 
+/// ROUTE 4 SLICE 5 (the helm, 2026-10-16 20:27): apply a scale by WRAPPING
+/// each element at `paths` in a Transformed wrapper (`matrix`, `scale_strokes`)
+/// instead of composing it into a stored transform. The wrapper draws the
+/// stroke by its own flag, so neither stored-transform stroke law is reached
+/// and no stroke compensation is written. Pure, so preview and confirm run the
+/// identical compose (as `compose_matrix_over_paths` does for rotate/shear).
+///
+/// - A leaf or group: the element, untouched, becomes the child. Scale
+///   Corners OFF (`corners` is `Some`) divides the child's radii first, since
+///   the wrapper maps them by the matrix. The wrapper carries no id; the child
+///   keeps its own (Release Transform hands it back).
+/// - An existing wrapper with the SAME flag whose own transform is at most a
+///   translation ABSORBS the scale: matrix `S·W·M`, own transform cleared.
+///   Any other wrapper is wrapped again. The test is the same for ON and OFF.
+/// - A layer path (length 1) is never wrapped (a document's top level holds
+///   layers); its children are.
+/// - Each selection entry naming a wrapped path becomes `All` (a partial
+///   entry's indices would otherwise name the wrapper's points).
+/// Twin: JasSwift `wrapScaleOverPaths`.
+pub fn wrap_scale_over_paths(
+    doc: &crate::document::document::Document,
+    paths: &[ElementPath],
+    matrix: &crate::geometry::element::Transform,
+    scale_strokes: bool,
+    corners: Option<(f64, f64)>,
+) -> crate::document::document::Document {
+    use crate::document::document::{ElementSelection, SelectionKind};
+    use crate::geometry::element::Element;
+    use crate::geometry::live::{LiveVariant, TransformedElem};
+    let mut targets: Vec<ElementPath> = Vec::new();
+    for path in paths {
+        if path.len() == 1 {
+            let n = doc.get_element(path).and_then(|l| l.children()).map_or(0, |c| c.len());
+            targets.extend((0..n).map(|i| vec![path[0], i]));
+        } else {
+            targets.push(path.clone());
+        }
+    }
+    let mut new_doc = doc.clone();
+    for path in &targets {
+        let Some(elem) = new_doc.get_element(path).cloned() else { continue };
+        let wrapped = match elem {
+            Element::Live(LiveVariant::Transformed(mut t))
+                if t.scale_strokes == scale_strokes
+                    && t.common.transform.is_none_or(|w| w.a == 1.0 && w.b == 0.0 && w.c == 0.0 && w.d == 1.0) =>
+            {
+                let w = t.common.transform.take().unwrap_or_default();
+                t.matrix = matrix.multiply(&w).multiply(&t.matrix);
+                if let Some((sx_abs, sy_abs)) = corners {
+                    scale_elem_corners(std::rc::Rc::make_mut(&mut t.child), sx_abs, sy_abs);
+                }
+                Element::Live(LiveVariant::Transformed(t))
+            }
+            mut child => {
+                if let Some((sx_abs, sy_abs)) = corners {
+                    scale_elem_corners(&mut child, sx_abs, sy_abs);
+                }
+                Element::Live(LiveVariant::Transformed(TransformedElem::new(
+                    std::rc::Rc::new(child), *matrix, scale_strokes)))
+            }
+        };
+        new_doc = new_doc.replace_element(path, wrapped);
+    }
+    new_doc.selection = new_doc.selection.iter().map(|es| {
+        if targets.contains(&es.path) {
+            ElementSelection { path: es.path.clone(), kind: SelectionKind::All }
+        } else {
+            es.clone()
+        }
+    }).collect();
+    new_doc
+}
+
+/// The factor the STORED stroke width is multiplied by, so the DRAWN width is
+/// what SCALE_TOOL.md § Apply behavior says. The scale is stored as a transform,
+/// and a stroke is drawn in the transformed space (drawn = stored ×
+/// √|det CTM|), so the transform alone already scales the drawn stroke by
+/// √|sx·sy|. Scale Strokes ON: leave the width (`None`). OFF: divide by
+/// √|sx·sy|. Exact for a uniform scale; a non-uniform scale under a stored
+/// transform draws the stroke anisotropically, which only mapping the
+/// coordinates could avoid (a spec question, his: 10-17 pack ask 4).
+pub fn stroke_compensation(sx: f64, sy: f64, scale_strokes: bool) -> Option<f64> {
+    let f = crate::algorithms::transform_apply::stroke_width_factor(sx, sy);
+    // A degenerate scale (a zero factor) collapses the shape: nothing to
+    // compensate, and 1/0 would write an infinite width.
+    if scale_strokes || f == 0.0 { None } else { Some(1.0 / f) }
+}
+
+/// The factors a rounded rect's STORED rx/ry are multiplied by, so the DRAWN
+/// radius is what SCALE_TOOL.md § Apply behavior says (Scale Corners ON: the
+/// radii scale with the shape; OFF: they keep their size). Under the stored
+/// transform the radii are already drawn ×|sx|, ×|sy|: ON leaves them (`None`),
+/// OFF divides. Exact for an axis-aligned scale, non-uniform included.
+pub fn corner_compensation(sx: f64, sy: f64, scale_corners: bool) -> Option<(f64, f64)> {
+    // A degenerate scale (a zero factor) collapses the shape: there is nothing
+    // to compensate, and dividing by it would write an infinite radius.
+    if scale_corners || sx == 0.0 || sy == 0.0 { None } else { Some((1.0 / sx.abs(), 1.0 / sy.abs())) }
+}
+
 /// Multiply an element's stroke-width by `factor` in place (no-op without a
-/// stroke). Document-layer twin of effects.rs's `scale_element_stroke_width`, kept
+/// stroke). A container has no stroke of its own: the factor reaches every
+/// leaf under it, since the container's transform scales them all. Document-layer twin of effects.rs's `scale_element_stroke_width`, kept
 /// here so the shared compose does not reach up into the interpreter layer.
 fn scale_elem_stroke_width(elem: &mut crate::geometry::element::Element, factor: f64) {
     use crate::geometry::element::Element;
+    if let Some(kids) = elem.children_mut() {
+        for k in kids.iter_mut() {
+            scale_elem_stroke_width(std::rc::Rc::make_mut(k), factor);
+        }
+        return;
+    }
     let strokes = match elem {
         Element::Line(e) => e.stroke.as_mut(),
         Element::Rect(e) => e.stroke.as_mut(),
@@ -1501,6 +1644,14 @@ fn scale_elem_stroke_width(elem: &mut crate::geometry::element::Element, factor:
 /// radii are only modeled on the RectElem variant.
 fn scale_elem_corners(elem: &mut crate::geometry::element::Element, sx_abs: f64, sy_abs: f64) {
     use crate::geometry::element::Element;
+    // A container's transform scales the rects under it, so the factor reaches
+    // them, as the stroke factor does.
+    if let Some(kids) = elem.children_mut() {
+        for k in kids.iter_mut() {
+            scale_elem_corners(std::rc::Rc::make_mut(k), sx_abs, sy_abs);
+        }
+        return;
+    }
     if let Element::Rect(e) = elem {
         e.rx *= sx_abs;
         e.ry *= sy_abs;
@@ -1529,6 +1680,7 @@ pub fn apply_scale(
     ry: f64,
     scale_strokes: bool,
     scale_corners: bool,
+    wrap: bool,
 ) -> (bool, Vec<String>) {
     use crate::algorithms::transform_apply;
     if is_scale_identity(sx, sy) {
@@ -1536,20 +1688,16 @@ pub fn apply_scale(
     }
     let targets = controller::selection_to_ids(model.document());
     let matrix = transform_apply::scale_matrix(sx, sy, rx, ry);
-    let stroke_factor = if scale_strokes {
-        Some(transform_apply::stroke_width_factor(sx, sy))
-    } else {
-        None
-    };
-    let corners = if scale_corners { Some((sx.abs(), sy.abs())) } else { None };
+    let stroke_factor = stroke_compensation(sx, sy, scale_strokes);
+    let corners = corner_compensation(sx, sy, scale_corners);
     let paths = selection_paths(model.document());
-    let new_doc = compose_matrix_over_paths(
-        model.document(),
-        &paths,
-        &matrix,
-        stroke_factor,
-        corners,
-    );
+    // `wrap` (route 4 slice 5, opt-in on the op so recorded ops without it
+    // replay as they always did): a wrapper, and no stroke compensation.
+    let new_doc = if wrap {
+        wrap_scale_over_paths(model.document(), &paths, &matrix, scale_strokes, corners)
+    } else {
+        compose_matrix_over_paths(model.document(), &paths, &matrix, stroke_factor, corners)
+    };
     model.edit_document(new_doc);
     (true, targets)
 }
@@ -1735,7 +1883,8 @@ fn selection_for_ids(
 fn is_selection_only_verb(name: &str) -> bool {
     matches!(
         name,
-        "select_rect" | "select_by_ids" | "select_element" | "select_all" | "add_to_selection"
+        "select_rect" | "select_by_ids" | "select_element" | "select_path" | "select_all"
+            | "add_to_selection" | "set_target_layer"
     )
 }
 
@@ -1956,13 +2105,27 @@ pub fn op_apply(model: &mut Model, op: &serde_json::Value) -> Result<(), OpError
             Controller::copy_selection(model, num_field(op, "dx"), num_field(op, "dy"));
         }
         "select_rect" => {
-            Controller::select_rect(
+            // `root` (G11): the innermost isolation entry, written by the
+            // marquee effect ONLY while isolated, so every op recorded outside
+            // isolation carries no key. A present root must be an array of
+            // non-negative integers; anything else is BadParamType and the op
+            // does not run unscoped (the reference skips it the same way).
+            let root: Option<Vec<usize>> = match op.get("root") {
+                None => None,
+                Some(v) => Some(
+                    v.as_array()
+                        .and_then(|a| a.iter().map(|i| i.as_u64().map(|n| n as usize)).collect())
+                        .ok_or(OpError::BadParamType { name: "root" })?,
+                ),
+            };
+            Controller::select_rect_in(
                 model,
                 num_field(op, "x"),
                 num_field(op, "y"),
                 num_field(op, "width"),
                 num_field(op, "height"),
                 op["extend"].as_bool().unwrap_or(false),
+                root.as_deref(),
             );
             // Keystone: the resolved selection is this op's targets, so
             // `capture_recipe` can seed its working set (empty targets ⇒
@@ -1988,6 +2151,39 @@ pub fn op_apply(model: &mut Model, op: &serde_json::Value) -> Result<(), OpError
             }
             Controller::select_element(model, &path);
             targets = controller::selection_to_ids(model.document());
+        }
+        // The Layers select square's DIRECT selection (STATUS-jas item 38): the
+        // selection becomes exactly the element at `path`. Unlike `select_element`
+        // it never lifts a grouped child to its group, as both native trees'
+        // squares do not. An absent or empty path is MissingTarget, as for select_element.
+        "select_path" => {
+            let Some(path) = parse_path(op.get("path")) else {
+                return Err(req_err(op, "path"));
+            };
+            if path.is_empty() || model.document().get_element(&path).is_none() {
+                return Err(OpError::MissingTarget { id: format!("{path:?}") });
+            }
+            Controller::set_selection(
+                model,
+                vec![crate::document::document::ElementSelection::all(path)],
+            );
+            targets = controller::selection_to_ids(model.document());
+        }
+        // The document's TARGET layer, where a new element lands (STATUS-jas
+        // item 38 (iii)): the top-level index of `path`, the layer a Layers row
+        // belongs to. Selection-class, so a row click costs no undo step, as
+        // the web's has since 05-01. An empty path or an absent layer is
+        // MissingTarget.
+        "set_target_layer" => {
+            let Some(path) = parse_path(op.get("path")) else {
+                return Err(req_err(op, "path"));
+            };
+            let Some(&layer) = path.first().filter(|&&i| i < model.document().layers.len()) else {
+                return Err(OpError::MissingTarget { id: format!("{path:?}") });
+            };
+            let mut doc = model.document().clone();
+            doc.selected_layer = layer;
+            model.set_document_unbracketed(doc, crate::document::model::NonUndoableIntent::ActiveLayer);
         }
         // SELECT ALL — transcripts/LAYER_STRUCTURE.md §16 (RULED 2026-07-28):
         // it selects TOP-LEVEL objects, a group counting as ONE. Before this
@@ -2131,6 +2327,27 @@ pub fn op_apply(model: &mut Model, op: &serde_json::Value) -> Result<(), OpError
                 .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()));
             let transform = parse_transform(op.get("transform"));
             Controller::promote_to_concept(model, &path, concept_id, params, transform);
+        }
+        // The fill/stroke widget's Gradient button (GRADIENT.md §Fill-type
+        // coupling): every selected member whose active attribute holds no
+        // gradient takes its own solid colour's seed. Selection-relative: the
+        // seed is a function of the document the op applies to, so replay
+        // rebuilds it.
+        "promote_to_gradient" => {
+            let Some(fill_on_top) = op.get("fill_on_top").and_then(serde_json::Value::as_bool) else {
+                return Err(req_err(op, "fill_on_top"));
+            };
+            Controller::promote_selection_to_gradient(model, fill_on_top);
+        }
+        // The fill/stroke widget's Color button (GRADIENT.md §Demotion to
+        // solid): every selected member whose active attribute holds a
+        // gradient takes its first stop as the solid. Selection-relative, as
+        // promote_to_gradient.
+        "demote_to_solid" => {
+            let Some(fill_on_top) = op.get("fill_on_top").and_then(serde_json::Value::as_bool) else {
+                return Err(req_err(op, "fill_on_top"));
+            };
+            Controller::demote_selection_to_solid(model, fill_on_top);
         }
         "detach" => {
             let Some(path) = parse_path(op.get("path")) else {
@@ -2369,17 +2586,107 @@ pub fn op_apply(model: &mut Model, op: &serde_json::Value) -> Result<(), OpError
             let new_doc = model.document().toggling_element_lock(&path);
             model.edit_document(new_doc);
         }
+        // The Layers row's eye and rename commit (STATUS-jas item 38), through
+        // the pure `Document::cycling_element_visibility` / `naming_element`.
+        "cycle_element_visibility" | "set_element_name" => {
+            let Some(path) = parse_path(op.get("path")) else {
+                return Err(req_err(op, "path"));
+            };
+            if model.document().get_element(&path).is_none() {
+                return Err(OpError::MissingTarget { id: format!("{path:?}") });
+            }
+            let new_doc = if name == "cycle_element_visibility" {
+                model.document().cycling_element_visibility(&path)
+            } else {
+                let n = op.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                model.document().naming_element(&path, n)
+            };
+            model.edit_document(new_doc);
+        }
+        // The Layers solo's write (STATUS-jas item 8): one element's own
+        // visibility, by name. A path naming no element is a MissingTarget, as
+        // the eye's is; an unknown name is a missing required argument.
+        "set_element_visibility" => {
+            use crate::geometry::element::Visibility;
+            let Some(path) = parse_path(op.get("path")) else {
+                return Err(req_err(op, "path"));
+            };
+            let vis = match op.get("visibility").and_then(|v| v.as_str()) {
+                Some("preview") => Visibility::Preview,
+                Some("outline") => Visibility::Outline,
+                Some("invisible") => Visibility::Invisible,
+                _ => return Err(req_err(op, "visibility")),
+            };
+            if model.document().get_element(&path).is_none() {
+                return Err(OpError::MissingTarget { id: format!("{path:?}") });
+            }
+            let new_doc = model.document().setting_element_visibility(&path, vis);
+            model.edit_document(new_doc);
+        }
         "lock_selection" => {
             Controller::lock_selection(model);
         }
         "unlock_all" => {
             Controller::unlock_all(model);
         }
+        // Row 169: the opacity-mask verbs by name (`doc.op`), each the
+        // Controller law the Opacity panel's Make Mask / Release run. `clip`
+        // and `invert` are the op's, defaulting false; an element that already
+        // has a mask keeps it (`make_mask_on_selection`).
+        "make_mask" => {
+            let flag = |k: &str| op.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+            Controller::make_mask_on_selection(model, flag("clip"), flag("invert"));
+        }
+        "release_mask" => {
+            Controller::release_mask_on_selection(model);
+        }
+        // The Opacity menu's Disable / Unlink Opacity Mask (row 172): first-wins
+        // toggles of every selected mask, the Controller law.
+        // The Opacity panel's Clip and Invert Mask checkboxes (row 169 slice 2):
+        // set the field on every selected mask; an element with none is skipped.
+        "set_mask_clip" => {
+            let clip = op.get("clip").and_then(|v| v.as_bool()).unwrap_or(false);
+            Controller::set_mask_clip_on_selection(model, clip);
+        }
+        "set_mask_invert" => {
+            let invert = op.get("invert").and_then(|v| v.as_bool()).unwrap_or(false);
+            Controller::set_mask_invert_on_selection(model, invert);
+        }
+        "toggle_mask_disabled" => {
+            Controller::toggle_mask_disabled_on_selection(model);
+        }
+        "toggle_mask_linked" => {
+            Controller::toggle_mask_linked_on_selection(model);
+        }
+        // The Opacity panel's Make Mask / Release button as ONE verb: release
+        // when every selected element has a mask (`selection_has_mask`,
+        // `mask_facts`), else make. A behavior `condition:` may read only the
+        // event, so the branch on document state lives here.
+        "toggle_mask" => {
+            let flag = |k: &str| op.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+            if crate::interpreter::mask_facts::mask_facts(model.document()).0 {
+                Controller::release_mask_on_selection(model);
+            } else {
+                Controller::make_mask_on_selection(model, flag("clip"), flag("invert"));
+            }
+        }
         "hide_selection" => {
             Controller::hide_selection(model);
         }
         "show_all" => {
             Controller::show_all(model);
+        }
+        // The Object menu's composite verbs by name (`doc.op`), each the
+        // production Controller law; none mints an id, so replay re-derives
+        // the same edit from the journaled selection.
+        "group_selection" => {
+            Controller::group_selection(model);
+        }
+        "ungroup_selection" => {
+            Controller::ungroup_selection(model);
+        }
+        "ungroup_all" => {
+            Controller::ungroup_all(model);
         }
         "set_character_attribute" => {
             let Some(path) = parse_path(op.get("path")) else {
@@ -2457,7 +2764,10 @@ pub fn op_apply(model: &mut Model, op: &serde_json::Value) -> Result<(), OpError
             // on, scale_corners off) — but the op always carries them resolved.
             let scale_strokes = op.get("scale_strokes").and_then(|v| v.as_bool()).unwrap_or(true);
             let scale_corners = op.get("scale_corners").and_then(|v| v.as_bool()).unwrap_or(false);
-            let (changed, t) = apply_scale(model, sx, sy, rx, ry, scale_strokes, scale_corners);
+            // `wrap` absent is the stored-transform scale every recorded op
+            // before route 4 slice 5 meant; present and true, the wrapper.
+            let wrap = op.get("wrap").and_then(|v| v.as_bool()).unwrap_or(false);
+            let (changed, t) = apply_scale(model, sx, sy, rx, ry, scale_strokes, scale_corners, wrap);
             if !changed {
                 // Benign no-op: an identity transform is Ok by the S3 taxonomy.
                 return Ok(());
@@ -2738,6 +3048,7 @@ mod paste_layer_structure_tests {
             },
             isolated_blending: false,
             knockout_group: false,
+            color: None,
         })
     }
 
@@ -3171,6 +3482,7 @@ mod paste_stacking_tests {
                 },
                 isolated_blending: false,
                 knockout_group: false,
+                color: None,
             })],
             selected_layer: 0,
             selection: Vec::new(),
@@ -3308,5 +3620,191 @@ mod paste_stacking_tests {
             vec![24.0, 24.0, 24.0],
             "single-slot run: A's count did not survive B"
         );
+    }
+}
+
+#[cfg(test)]
+mod stroke_compensation_tests {
+    use super::stroke_compensation;
+
+    #[test]
+    fn on_leaves_the_width_off_divides_and_a_zero_scale_compensates_nothing() {
+        assert_eq!(stroke_compensation(1.5, 1.5, true), None);
+        assert!((stroke_compensation(1.5, 1.5, false).unwrap() - 1.0 / 1.5).abs() < 1e-12);
+        // A 0 % scale collapses the shape; 1/0 would write an infinite width.
+        assert_eq!(stroke_compensation(0.0, 2.0, false), None);
+        assert_eq!(stroke_compensation(2.0, 0.0, false), None);
+    }
+}
+
+/// ROUTE 4 SLICE 5: the Scale dialog emits a Transformed WRAPPER (the helm's
+/// 20:27 ruling) instead of baking the scale into a stored transform, so the
+/// two stored-transform stroke laws never meet a scaled element. These pin
+/// `wrap_scale_over_paths`, the pure compose both preview and confirm run.
+#[cfg(test)]
+mod wrap_scale_tests {
+    use super::*;
+    use crate::document::document::{Document, ElementSelection};
+    use crate::geometry::element::{Color, CommonProps, Element, LayerElem, RectElem, Stroke, Transform};
+    use crate::geometry::live::{LiveVariant, TransformedElem};
+    use std::rc::Rc;
+
+    fn rounded(id: &str) -> Element {
+        Element::Rect(RectElem {
+            x: 0.0, y: 0.0, width: 10.0, height: 10.0, rx: 2.0, ry: 2.0, fill: None,
+            stroke: Some(Stroke::new(Color::BLACK, 1.0)),
+            common: CommonProps { id: Some(id.into()), ..CommonProps::default() },
+            fill_gradient: None, stroke_gradient: None,
+        })
+    }
+
+    fn doc_of(children: Vec<Element>, selection: Vec<ElementSelection>) -> Document {
+        Document {
+            layers: vec![Element::Layer(LayerElem {
+                children: children.into_iter().map(Rc::new).collect(),
+                isolated_blending: false, knockout_group: false, common: CommonProps::default(),
+                color: None,
+            })],
+            selection,
+            ..Document::default()
+        }
+    }
+
+    fn wrapper_at(doc: &Document, path: &[usize]) -> TransformedElem {
+        match doc.get_element(&path.to_vec()) {
+            Some(Element::Live(LiveVariant::Transformed(t))) => t.clone(),
+            other => panic!("a wrapper at {path:?}: {other:?}"),
+        }
+    }
+
+    /// A plain leaf is replaced by a wrapper around the UNTOUCHED element: the
+    /// matrix is the scale, the flag is the dialog's, the stroke keeps its
+    /// authored width under both flags (the wrapper draws it), and the
+    /// selection now names the wrapper whole.
+    #[test]
+    fn a_scaled_leaf_becomes_a_wrapper_around_the_untouched_element() {
+        for flag in [false, true] {
+            let doc = doc_of(vec![rounded("r")], vec![ElementSelection::partial(vec![0, 0], [1usize])]);
+            let s = Transform::scale(1.5, 1.5);
+            let out = wrap_scale_over_paths(&doc, &[vec![0, 0]], &s, flag, None);
+            let w = wrapper_at(&out, &[0, 0]);
+            assert_eq!(*w.child, rounded("r"), "the child is the element, untouched");
+            assert_eq!((w.matrix, w.scale_strokes, w.common.transform, w.common.id.clone()), (s, flag, None, None));
+            assert_eq!(out.selection, vec![ElementSelection::all(vec![0, 0])], "a partial entry becomes the whole wrapper");
+        }
+    }
+
+    /// Scale Corners OFF keeps the DRAWN radius: the wrapper maps the radii by
+    /// the matrix, so the child's radii are divided by |sx|, |sy| first.
+    #[test]
+    fn corners_off_divides_the_childs_radii() {
+        let doc = doc_of(vec![rounded("r")], vec![ElementSelection::all(vec![0, 0])]);
+        let out = wrap_scale_over_paths(&doc, &[vec![0, 0]], &Transform::scale(2.0, 4.0), false,
+                                        corner_compensation(2.0, 4.0, false));
+        let Element::Rect(r) = &*wrapper_at(&out, &[0, 0]).child else { panic!("a rect child") };
+        assert_eq!((r.rx, r.ry), (1.0, 0.5));
+    }
+
+    /// An existing wrapper with the SAME flag whose own transform is at most a
+    /// translation ABSORBS the scale (one wrapper, matrix S·W·M, no own
+    /// transform); a different flag, or a non-translation own transform, wraps
+    /// AGAIN. The test is the same for both flags (the re-price guard).
+    #[test]
+    fn a_wrapper_absorbs_a_matching_scale_and_otherwise_is_wrapped_again() {
+        let m = Transform::scale(2.0, 3.0);
+        let s = Transform::scale(1.5, 1.5);
+        for flag in [false, true] {
+            let mut w = TransformedElem::new(Rc::new(rounded("r")), m, flag);
+            w.common.transform = Some(Transform::translate(5.0, 7.0));
+            let doc = doc_of(vec![Element::Live(LiveVariant::Transformed(w))], vec![ElementSelection::all(vec![0, 0])]);
+            let out = wrap_scale_over_paths(&doc, &[vec![0, 0]], &s, flag, None);
+            let a = wrapper_at(&out, &[0, 0]);
+            assert_eq!(*a.child, rounded("r"), "absorbed: still ONE wrapper, flag={flag}");
+            assert_eq!(a.matrix, s.multiply(&Transform::translate(5.0, 7.0)).multiply(&m));
+            assert_eq!(a.common.transform, None);
+            let out = wrap_scale_over_paths(&doc, &[vec![0, 0]], &s, !flag, None);
+            let outer = wrapper_at(&out, &[0, 0]);
+            assert_eq!((outer.matrix, outer.scale_strokes), (s, !flag));
+            assert!(matches!(&*outer.child, Element::Live(LiveVariant::Transformed(_))), "a different flag nests");
+        }
+        let mut rot = TransformedElem::new(Rc::new(rounded("r")), m, false);
+        rot.common.transform = Some(Transform::rotate(30.0));
+        let doc = doc_of(vec![Element::Live(LiveVariant::Transformed(rot))], vec![ElementSelection::all(vec![0, 0])]);
+        let out = wrap_scale_over_paths(&doc, &[vec![0, 0]], &s, false, None);
+        assert!(matches!(&*wrapper_at(&out, &[0, 0]).child, Element::Live(LiveVariant::Transformed(_))),
+                "a rotated own transform is wrapped again");
+    }
+}
+
+/// The clipboard COPY payload, outside the web build (Windows clipboard
+/// parity, slice 1): the engine and the web app must write the same bytes.
+#[cfg(test)]
+mod clipboard_payload_tests {
+    use super::*;
+    use crate::document::document::{Document, ElementSelection};
+    use crate::geometry::element::{Color, CommonProps, Element, Fill, LayerElem, RectElem};
+    use std::rc::Rc;
+
+    fn rect(x: f64) -> Element {
+        Element::Rect(RectElem {
+            x, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
+            fill: Some(Fill::new(Color::BLACK)), stroke: None,
+            common: CommonProps::default(), fill_gradient: None, stroke_gradient: None,
+        })
+    }
+
+    fn doc_with(selection: Vec<ElementSelection>) -> Document {
+        Document {
+            layers: vec![Element::Layer(LayerElem {
+                children: vec![Rc::new(rect(0.0)), Rc::new(rect(50.0)), Rc::new(rect(100.0))],
+                common: CommonProps { name: Some("L".to_string()), ..CommonProps::default() },
+                isolated_blending: false, knockout_group: false,
+                color: None,
+            })],
+            selected_layer: 0, selection, ..Document::default()
+        }
+    }
+
+    /// The payload is a function of the SELECTION: two copies of one selection
+    /// are byte-identical. The paste run is keyed to the payload ("the Nth
+    /// paste of the same clipboard content", `actions.yaml` §paste), so a
+    /// payload that minted a fresh artboard id per copy made a re-copy of the
+    /// same selection a DIFFERENT clipboard and restarted the run at +24. It
+    /// carries no artboard, as JasSwift's `copySelection` writes it (its
+    /// temporary `Document(layers:)` has none).
+    #[test]
+    fn two_copies_of_one_selection_are_byte_identical() {
+        let doc = doc_with(vec![ElementSelection::all(vec![0, 1])]);
+        let a = selection_clipboard_svg(&doc).expect("a payload");
+        let b = selection_clipboard_svg(&doc).expect("a payload");
+        assert_eq!(a, b, "two copies of one selection differ");
+        assert!(!a.contains("inkscape:page"), "the payload carries an artboard: {a}");
+        assert!(a.contains("<rect"), "the control: the selected rect is there: {a}");
+    }
+
+    /// The payload is ONE unnamed layer holding the selected elements in
+    /// SELECTION order (not document order), as the web app and JasSwift's
+    /// `copySelection` write it. Selected: [0,2] then [0,0], so the payload's
+    /// children are the rects at x 100 then x 0.
+    #[test]
+    fn the_copy_payload_is_one_layer_of_the_selection_in_selection_order() {
+        let doc = doc_with(vec![ElementSelection::all(vec![0, 2]), ElementSelection::all(vec![0, 0])]);
+        let svg = selection_clipboard_svg(&doc).expect("a selection copies");
+        assert!(clipboard_text_is_svg(&svg), "the payload pastes as artwork: {svg}");
+        let back = crate::geometry::svg::svg_to_document(&svg);
+        assert_eq!(back.layers.len(), 1, "{svg}");
+        let kids = back.layers[0].children().unwrap();
+        assert_eq!(kids.len(), 2, "{svg}");
+        let xs: Vec<f64> = kids.iter().map(|k| match &**k { Element::Rect(r) => r.x, other => panic!("{other:?}") }).collect();
+        // 1e-3, not exact: the SVG round trip converts pt to px and back at the
+        // writer's precision (100 comes back as 99.999975, the same factor as the
+        // corpus's stroke width 0.999975). The ORDER is the claim here.
+        assert!((xs[0] - 100.0).abs() < 1e-3 && xs[1].abs() < 1e-3, "selection order: {xs:?}");
+        assert_eq!(back.layers[0].common().name, None, "the payload's layer is unnamed: {svg}");
+    }
+
+    #[test]
+    fn an_empty_selection_copies_nothing() {
+        assert_eq!(selection_clipboard_svg(&doc_with(vec![])), None);
     }
 }

@@ -32,7 +32,6 @@ use wasm_bindgen::JsCast;
 use super::app_state::{AppState, TabState};
 use crate::document::document::Document;
 use crate::document::model::Model;
-use crate::document::op_apply::apply_paste_clipboard_text;
 use crate::geometry::element::{CommonProps, LayerElem, Element as GeoElement};
 use crate::geometry::svg::{document_to_svg, svg_to_document};
 use crate::geometry::tspan::Tspan;
@@ -466,8 +465,7 @@ pub(crate) fn clipboard_write(text: String) {
 pub(crate) fn clipboard_read_and_paste(
     app: Rc<RefCell<AppState>>,
     mut revision: Signal<u64>,
-    offset: f64,
-    preserve_layers: bool,
+    action: &'static str,
 ) {
     wasm_bindgen_futures::spawn_local(async move {
         let clipboard_text = async {
@@ -500,64 +498,24 @@ pub(crate) fn clipboard_read_and_paste(
                     }
             }
 
-        let Some(tab) = st.tab_mut() else { return; };
-
-        // THE WHOLE DECISION, in one call. `apply_paste_clipboard_text` takes
-        // the clipboard payload EXACTLY as read — `None` for an unreadable
-        // clipboard, `Some("")` for an empty one — and either edits the document
-        // or answers `false`.
-        //
-        // `apply_paste_clipboard_text`, NOT the pure `paste_clipboard_text_into`
-        // it wraps: the CUMULATIVE-OFFSET RUN (`actions.yaml` §paste, "Repeated
-        // pastes stack with cumulative offsets") lives in the Model-level
-        // wrapper, so calling the pure body here would leave the corpus green
-        // while production pasted every copy on the same spot. That is the exact
-        // decoy the `paste` op verb was built to rule out, one layer up.
-        //
-        // One paste = one undo step (OP_LOG.md Increment 1): the wrapper writes
-        // through `edit_document`, which self-brackets — begin captures the
-        // pre-paste document AND the pre-paste run, commit clears redo — exactly
-        // as the explicit bracket here used to.
-        if !apply_paste_clipboard_text(
-            &mut tab.model,
-            clipboard_text.as_deref(),
-            offset,
-            preserve_layers,
-        ) {
-            return;
-        }
+        // The paste itself is the ACTION's YAML (`doc.paste`): the read goes
+        // in as `param.clipboard` EXACTLY as read (null for an unreadable
+        // clipboard, "" for an empty one), and the op layer's one paste law
+        // (the run, the SVG-or-text rule, the lock, one undo step) does the
+        // rest. The offsets are the YAML's, so no web site carries one.
+        let mut params = serde_json::Map::new();
+        params.insert("clipboard".into(),
+            clipboard_text.map_or(serde_json::Value::Null, serde_json::Value::String));
+        let _ = crate::interpreter::renderer::dispatch_action(action, &params, &mut st);
         drop(st);
         revision += 1;
     });
 }
 
-/// Build SVG string from selected elements for clipboard export.
+/// Build SVG string from selected elements for clipboard export. The payload
+/// itself is `op_apply::selection_clipboard_svg`, shared with the engine build.
 pub(crate) fn selection_to_svg(st: &AppState) -> Option<String> {
-    let tab = st.tab()?;
-    let doc = tab.model.document();
-    if doc.selection.is_empty() {
-        return None;
-    }
-    let mut elements = Vec::new();
-    for es in &doc.selection {
-        if let Some(elem) = doc.get_element(&es.path) {
-            elements.push(elem.clone());
-        }
-    }
-    if elements.is_empty() {
-        return None;
-    }
-    let temp_doc = Document {
-        layers: vec![GeoElement::Layer(LayerElem {
-            children: elements.into_iter().map(Rc::new).collect(),
-            common: CommonProps::default(),
-            isolated_blending: false,
-            knockout_group: false,
-        })],
-        selected_layer: 0,
-        selection: Vec::new(),
-     ..Document::default()};
-    Some(document_to_svg(&temp_doc))
+    crate::document::op_apply::selection_clipboard_svg(st.tab()?.model.document())
 }
 
 /// Save a string to a user-chosen file path via the File System Access
@@ -906,29 +864,7 @@ pub(crate) fn open_file_dialog(app: Rc<RefCell<AppState>>, revision: Signal<u64>
 }
 
 /// Find the address of a panel kind in the layout (first occurrence).
-pub(crate) fn find_panel(layout: &super::workspace::WorkspaceLayout, kind: super::workspace::PanelKind) -> Option<super::workspace::PanelAddr> {
-    for (_, dock) in &layout.anchored {
-        for (gi, group) in dock.groups.iter().enumerate() {
-            if let Some(pi) = group.panels.iter().position(|&k| k == kind) {
-                return Some(super::workspace::PanelAddr {
-                    group: super::workspace::GroupAddr { dock_id: dock.id, group_idx: gi },
-                    panel_idx: pi,
-                });
-            }
-        }
-    }
-    for fd in &layout.floating {
-        for (gi, group) in fd.dock.groups.iter().enumerate() {
-            if let Some(pi) = group.panels.iter().position(|&k| k == kind) {
-                return Some(super::workspace::PanelAddr {
-                    group: super::workspace::GroupAddr { dock_id: fd.dock.id, group_idx: gi },
-                    panel_idx: pi,
-                });
-            }
-        }
-    }
-    None
-}
+pub(crate) use super::layout_apply::find_panel;
 
 #[cfg(test)]
 mod save_as_tests {
@@ -971,6 +907,7 @@ mod save_as_tests {
                 common: CommonProps::default(),
                 isolated_blending: false,
                 knockout_group: false,
+                color: None,
             })],
             ..Document::default()
         };
@@ -1099,6 +1036,7 @@ mod revert_tests {
                 common: CommonProps::default(),
                 isolated_blending: false,
                 knockout_group: false,
+                color: None,
             })],
             ..Document::default()
         };

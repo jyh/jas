@@ -50,11 +50,18 @@ pub mod fill_stroke_widget;
 // Keyboard event plumbing bound to web_sys KeyboardEvent.
 #[cfg(feature = "web")]
 pub(crate) mod keyboard;
+// The level-2 test hook (`window.__jasTest`, installed only under `?jas_test=1`).
+// Gated: its commands operate on AppState/TabState.
+#[cfg(feature = "web")]
+pub(crate) mod test_hook;
 // The single runtime LAYOUT-op dispatcher (OP_LOG.md §12, Fork 5, Increment
 // 3d-2): production layout mutations and the cross-language harness share this
 // one per-verb body. Promoted from the web-gated harness `apply_workspace_op`.
 // NOT gated: it is the shared body a cross-language corpus pins.
 pub mod layout_apply;
+// Where the Left and Bottom anchored docks are drawn (WORKSPACE.md
+// §"Anchored Docks by Edge"). NOT gated: it is arithmetic over the layout.
+pub mod edge_dock;
 // NOT gated: the menu STRUCTURE is data; only its rendering is a view.
 pub mod menu;
 // NOT gated: the menu's model-pure verbs, shared by every route.

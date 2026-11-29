@@ -476,6 +476,17 @@ fn container_blend_attrs(isolated_blending: bool, knockout_group: bool) -> Strin
     s
 }
 
+/// A layer's own colour (STATUS-jas row 53(b)) as `jas:layer-color`, only
+/// when it has one. Other SVG editors ignore the attribute, so the colour
+/// survives a jas round trip and not a foreign save. Mirrors the reference
+/// `_layer_color_attr` and JasSwift's `layerColorAttr`.
+fn layer_color_attr(color: &Option<String>) -> String {
+    match color {
+        Some(c) => format!(" jas:layer-color=\"{}\"", c),
+        None => String::new(),
+    }
+}
+
 fn id_lock_attrs(id: &Option<String>, locked: bool) -> String {
     let id_part = match id {
         None => String::new(),
@@ -750,7 +761,14 @@ fn std_gradient_to_jas(def: &StdGradientDef, bbox: (f64, f64, f64, f64)) -> Opti
         let angle = (-(y1 - y0)).atan2(x1 - x0).to_degrees() + 0.0;
         let side = d / std::f64::consts::SQRT_2;
         let parent = ((x0 + x1) / 2.0 - side / 2.0, (y0 + y1) / 2.0 - side / 2.0, side, side);
-        let stops = crate::algorithms::gradient_remap::remap_linear_stops(&def.stops, angle, parent, bbox);
+        // The remap's arithmetic depends on where the shape sits, so one
+        // gradient on same-sized shapes came back with locations differing in
+        // the last bits (flask STATUS §530) and read as a mixed selection.
+        // Snapped to 1e-9 percent, far below anything a painter resolves.
+        let stops = crate::algorithms::gradient_remap::remap_linear_stops(&def.stops, angle, parent, bbox)
+            .into_iter()
+            .map(|s| GradientStop { location: (s.location * 1e9).round() / 1e9, ..s })
+            .collect();
         return Some(Gradient { gtype: GradientType::Linear, angle, stops, ..Gradient::default() });
     }
     let half = bw.max(bh) / 2.0;
@@ -910,8 +928,24 @@ fn apply_gradient_attrs(node: &XmlNode, elem: Element) -> Element {
     elem
 }
 
+/// One element's SVG together with the standard gradients it paints with, for
+/// a STANDALONE thumbnail (the Layers row, `element_preview`): the same scope
+/// `document_to_svg` opens, so the fill points at a `<linearGradient>` the
+/// caller puts in a `<defs>`. Twin of Swift's `elementSvgWithDefs`.
+pub fn element_svg_with_defs(elem: &Element, indent: &str) -> (String, Vec<String>) {
+    let defs = ExportDefsScope::enter();
+    let body = element_svg(elem, indent);
+    (body, defs.take())
+}
+
 pub fn element_svg(elem: &Element, indent: &str) -> String {
-    let out = element_svg_body(elem, indent);
+    let mut out = element_svg_body(elem, indent);
+    // A leaf's body ends in a newline and its container joins with one, so
+    // the newline is dropped here, once, for every element: no blank line
+    // after an element, as JasSwift's `documentToSvg` writes.
+    if out.ends_with('\n') {
+        out.pop();
+    }
     let attrs = gradient_attrs(elem);
     if attrs.is_empty() {
         return out;
@@ -1229,10 +1263,11 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
             // inkscape:groupmode="layer" lets the parser distinguish
             // a Layer from a named Group (both carry inkscape:label).
             let mut lines = vec![format!(
-                "{}<g inkscape:groupmode=\"layer\"{}{}{}{}{}>",
+                "{}<g inkscape:groupmode=\"layer\"{}{}{}{}{}{}>",
                 indent, id_lock_attrs(&e.common.id, e.common.locked), name_attr(&e.common.name),
                 opacity_attr(e.common.opacity), transform_attr(&e.common.transform),
                 container_blend_attrs(e.isolated_blending, e.knockout_group),
+                layer_color_attr(&e.color),
             )];
             let child_indent = format!("{}  ", indent);
             for child in &e.children {
@@ -1266,10 +1301,17 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
                     crate::geometry::live::CompoundOperation::Intersection => "intersection",
                     crate::geometry::live::CompoundOperation::Exclude => "exclude",
                 };
+                // The wrapper's own paint (BOOLEAN.md: a compound "carries
+                // paint of its own on the wrapper"). Written only when present,
+                // so an unpainted compound's markup is unchanged.
+                let mut paint = String::new();
+                if cs.fill.is_some() { paint.push_str(&fill_attrs(&cs.fill)); }
+                if cs.stroke.is_some() { paint.push_str(&stroke_attrs(&cs.stroke)); }
                 let mut lines = vec![format!(
-                    "{}<g data-jas-live=\"compound_shape\" data-jas-operation=\"{}\"{}>",
+                    "{}<g data-jas-live=\"compound_shape\" data-jas-operation=\"{}\"{}{}>",
                     indent,
                     op,
+                    paint,
                     common_attrs(&cs.common),
                 )];
                 let child_indent = format!("{}  ", indent);
@@ -1328,6 +1370,40 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
                     escape_xml(&ge.concept_id),
                     escape_xml(&params),
                     common_attrs(&ge.common),
+                )
+            }
+            crate::geometry::live::LiveVariant::Transformed(t) => {
+                // A transformed element exports as a data-jas-live group around
+                // its child, with the operation's matrix as a standard
+                // `transform`, so a foreign viewer draws Scale Strokes ON
+                // exactly. ⚠️ NOT YET FOR OFF: a foreign viewer scales the
+                // stroke under `transform`, so OFF draws scaled there until the
+                // export slice writes mapped geometry.
+                // One `transform` attribute: the wrapper's own transform
+                // (outside) composed with the operation's matrix (inside). The
+                // reader cannot split W·M back, and under OFF the split is the
+                // picture (W scales the stroke, M does not), so the two ride
+                // exactly beside it: `data-jas-matrix` (M, always) and
+                // `data-jas-own-transform` (W, when there is one).
+                let child_indent = format!("{}  ", indent);
+                let outer = match t.common.transform {
+                    Some(c) => c.multiply(&t.matrix),
+                    None => t.matrix,
+                };
+                let own = match &t.common.transform {
+                    Some(w) => format!(" data-jas-own-transform=\"{}\"", matrix_value(w)),
+                    None => String::new(),
+                };
+                let common = CommonProps { transform: Some(outer), ..t.common.clone() };
+                format!(
+                    "{}<g data-jas-live=\"transformed\" data-jas-scale-strokes=\"{}\" data-jas-matrix=\"{}\"{}{}>\n{}\n{}</g>",
+                    indent,
+                    t.scale_strokes,
+                    matrix_value(&t.matrix),
+                    own,
+                    common_attrs(&common),
+                    element_svg(&t.child, &child_indent),
+                    indent,
                 )
             }
         },
@@ -1422,6 +1498,18 @@ pub fn document_to_svg(doc: &Document) -> String {
         lines.splice(at..at, block);
     }
     lines.push("</svg>".to_string());
+    // The namespaces a document USES, as JasSwift's `documentToSvg` declares
+    // them: `sodipodi` only with a namedview, `jas` with a namedview or any
+    // ` jas:` attribute in the body (an undeclared prefix makes a strict XML
+    // parser refuse the whole file). A plain document declares neither, so
+    // the two writers' bytes agree (the copy-payload corpus pins it).
+    let has_jas_attr = lines[2..].iter().any(|l| l.contains(" jas:"));
+    if !want_namedview {
+        lines[1] = lines[1].replacen(&format!(" xmlns:sodipodi=\"{}\"", SODIPODI_NS), "", 1);
+        if !has_jas_attr {
+            lines[1] = lines[1].replacen(&format!(" xmlns:jas=\"{}\"", JAS_NS), "", 1);
+        }
+    }
     lines.join("\n")
 }
 
@@ -1490,7 +1578,14 @@ fn parse_xml_node(input: &str) -> Option<(XmlNode, &str)> {
     let _close_tag = format!("</{}", tag.split(':').next_back().unwrap_or(&tag));
     // Also handle namespaced close tags
     loop {
-        rest = rest.trim_start();
+        // Skip a run of only whitespace before a tag (indentation), but keep
+        // it when text follows: it is the start of the text, and a tspan's
+        // leading space is content (`<tspan> world</tspan>`). Trimming it
+        // here made a range-styled word lose the space before it.
+        let trimmed = rest.trim_start();
+        if trimmed.is_empty() || trimmed.starts_with('<') {
+            rest = trimmed;
+        }
         if rest.is_empty() {
             break;
         }
@@ -1625,6 +1720,42 @@ fn tspan_svg(t: &crate::geometry::tspan::Tspan) -> String {
     if let Some(v) = t.rotate {
         attrs.push_str(&format!(" rotate=\"{}\"", fmt(v)));
     }
+    // The per-range character attributes. Each length carries the model's
+    // unit, which SVG reads as written and which reopens exactly: a baseline
+    // shift in pt (+ is up), tracking and a dx in em; leading is a
+    // multiplier, as CSS's unitless `line-height` is.
+    if let Some(v) = t.baseline_shift {
+        attrs.push_str(&format!(" baseline-shift=\"{}pt\"", fmt(v)));
+    }
+    if let Some(v) = t.dx {
+        attrs.push_str(&format!(" dx=\"{}em\"", fmt(v)));
+    }
+    if let Some(v) = t.letter_spacing {
+        attrs.push_str(&format!(" letter-spacing=\"{}em\"", fmt(v)));
+    }
+    if let Some(v) = t.line_height {
+        attrs.push_str(&format!(" line-height=\"{}\"", fmt(v)));
+    }
+    for (name, v) in [
+        ("font-variant", &t.font_variant),
+        ("text-transform", &t.text_transform),
+        ("text-rendering", &t.text_rendering),
+        ("xml:lang", &t.xml_lang),
+        ("jas:style-name", &t.style_name),
+        ("jas:aa-mode", &t.jas_aa_mode),
+        ("jas:kerning-mode", &t.jas_kerning_mode),
+    ] {
+        if let Some(v) = v {
+            attrs.push_str(&format!(" {}=\"{}\"", name, escape_xml(v)));
+        }
+    }
+    if let Some(v) = t.jas_fractional_widths {
+        attrs.push_str(&format!(" jas:fractional-widths=\"{}\"", v));
+    }
+    if let Some(v) = t.jas_no_break {
+        attrs.push_str(&format!(" jas:no-break=\"{}\"", v));
+    }
+    attrs.push_str(&transform_attr(&t.transform));
     if let Some(v) = &t.jas_role {
         attrs.push_str(&format!(" jas:role=\"{}\"", escape_xml(v)));
     }
@@ -1715,6 +1846,42 @@ fn tspan_svg(t: &crate::geometry::tspan::Tspan) -> String {
     format!("<tspan{}>{}</tspan>", attrs, escape_xml(&t.content))
 }
 
+/// The clipboard's `image/svg+xml` form of a tspan list (TSPAN.md "Cut /
+/// copy"): the same tspans serialized per the SVG serialization rules, each
+/// exactly as [`tspan_svg`] writes it into a document, in a `<text>` root that
+/// declares the `jas:` prefix those attributes use. Parent attributes are left
+/// to the receiver, which decides how to apply them.
+pub fn tspans_to_svg_fragment(tspans: &[crate::geometry::tspan::Tspan]) -> String {
+    let body: String = tspans.iter().map(tspan_svg).collect();
+    format!(
+        r#"<text xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" xml:space="preserve">{body}</text>"#
+    )
+}
+
+/// Read an `image/svg+xml` clipboard fragment as the document reader reads a
+/// file: the first `<text>` at or under the root, its `<tspan>` children
+/// through [`parse_tspan`] (so a bare length is in user units, px), with
+/// fresh ids from 0. `None` when there is no `<text>` or it has no `<tspan>`.
+pub fn tspans_from_svg_fragment(svg: &str) -> Option<Vec<crate::geometry::tspan::Tspan>> {
+    fn find_text(n: &XmlNode) -> Option<&XmlNode> {
+        if strip_ns(&n.tag) == "text" {
+            return Some(n);
+        }
+        n.children.iter().find_map(find_text)
+    }
+    let root = parse_xml(svg)?;
+    let text = find_text(&root)?;
+    let tspans: Vec<_> = text
+        .children
+        .iter()
+        .filter(|c| strip_ns(&c.tag) == "tspan")
+        .flat_map(parse_tspan)
+        .enumerate()
+        .map(|(idx, mut t)| { t.id = idx as u32; t })
+        .collect();
+    if tspans.is_empty() { None } else { Some(tspans) }
+}
+
 /// A jas attribute by its local name: `jas:<name>` (written since 2026-10-15,
 /// a valid QName under the declared `xmlns:jas`), else `urn:jas:1:<name>`
 /// (the spelling every earlier file carries), so old files still read.
@@ -1729,6 +1896,22 @@ fn jas_attr<'a>(attrs: &'a HashMap<String, String>, name: &str) -> Option<&'a St
 /// angle). The single-value case returns a one-element vec. Ids are
 /// left at `0`; the caller assigns fresh sequential ids across the
 /// whole tspan list.
+/// A tspan's own baseline shift in pt (+ is up): `3.5pt` as `tspan_svg`
+/// writes it, or a bare number in user units (px), as another application
+/// writes it. A keyword or a percentage is not a tspan's numeric shift.
+fn tspan_baseline_shift(s: &str) -> Option<f64> {
+    let s = s.trim();
+    match s.strip_suffix("pt") {
+        Some(v) => v.trim().parse::<f64>().ok(),
+        None => s.strip_suffix("px").unwrap_or(s).trim().parse::<f64>().ok().map(pt),
+    }
+}
+
+/// A length in em (`0.1em`), the unit tracking and a dx are stored in.
+fn em_value(s: &str) -> Option<f64> {
+    s.trim().strip_suffix("em")?.trim().parse::<f64>().ok()
+}
+
 fn parse_tspan(node: &XmlNode) -> Vec<crate::geometry::tspan::Tspan> {
     use crate::geometry::tspan::Tspan;
     let base = Tspan {
@@ -1738,7 +1921,7 @@ fn parse_tspan(node: &XmlNode) -> Vec<crate::geometry::tspan::Tspan> {
         font_size: node
             .attrs
             .get("font-size")
-            .and_then(|s| s.parse::<f64>().ok())
+            .and_then(|s| absolute_length_px(s))
             .map(pt),
         font_weight: node.attrs.get("font-weight").cloned(),
         font_style: node.attrs.get("font-style").cloned(),
@@ -1751,6 +1934,21 @@ fn parse_tspan(node: &XmlNode) -> Vec<crate::geometry::tspan::Tspan> {
             parts.sort();
             parts
         }),
+        // The per-range character attributes, as `tspan_svg` writes them.
+        baseline_shift: node.attrs.get("baseline-shift").and_then(|s| tspan_baseline_shift(s)),
+        dx: node.attrs.get("dx").and_then(|s| em_value(s)),
+        letter_spacing: node.attrs.get("letter-spacing").and_then(|s| em_value(s)),
+        line_height: node.attrs.get("line-height").and_then(|s| s.trim().parse::<f64>().ok()),
+        font_variant: node.attrs.get("font-variant").cloned(),
+        text_transform: node.attrs.get("text-transform").cloned(),
+        text_rendering: node.attrs.get("text-rendering").cloned(),
+        xml_lang: node.attrs.get("xml:lang").cloned(),
+        style_name: jas_attr(&node.attrs, "style-name").cloned(),
+        jas_aa_mode: jas_attr(&node.attrs, "aa-mode").cloned(),
+        jas_kerning_mode: jas_attr(&node.attrs, "kerning-mode").cloned(),
+        jas_fractional_widths: jas_attr(&node.attrs, "fractional-widths").map(|v| v == "true"),
+        jas_no_break: jas_attr(&node.attrs, "no-break").map(|v| v == "true"),
+        transform: parse_transform(node),
         jas_role: jas_attr(&node.attrs, "role").cloned(),
         jas_left_indent: jas_attr(&node.attrs, "left-indent")
             .and_then(|s| s.parse::<f64>().ok()),
@@ -2511,7 +2709,9 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
         }
         "text" => {
             let ff = get_s(node, "font-family", "sans-serif").to_string();
-            let fs = pt(get_f(node, "font-size", 16.0));
+            // A CSS px is one user unit, so `16px` and `12pt` read as `16`
+            // does; a relative size (`em`, `%`) keeps the default.
+            let fs = pt(node.attrs.get("font-size").and_then(|s| absolute_length_px(s)).unwrap_or(16.0));
             let fw = get_s(node, "font-weight", "normal").to_string();
             let fst = get_s(node, "font-style", "normal").to_string();
             let td = get_s(node, "text-decoration", "none").to_string();
@@ -2686,9 +2886,29 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                 };
                 return Some(Element::Live(crate::geometry::live::LiveVariant::CompoundShape(
                     crate::geometry::live::CompoundShape {
-                        operation, operands: children, fill: None, stroke: None, common,
+                        operation, operands: children,
+                        fill: parse_fill(node), stroke: parse_stroke(node), common,
                     },
                 )));
+            }
+            // A Transformed wrapper is <g data-jas-live="transformed"> around
+            // exactly ONE child (route 4). Its `transform` is W·M; the split
+            // rides `data-jas-matrix` (M) and `data-jas-own-transform` (W).
+            // Without the split (a hand-written file) the whole `transform`
+            // is the matrix and there is no wrapper transform: the same
+            // picture. Any other child count is not a wrapper and falls
+            // through to a plain group.
+            if node.attrs.get("data-jas-live").map(|s| s.as_str()) == Some("transformed")
+                && children.len() == 1
+            {
+                let (matrix, own) = match parse_matrix_attr(node, "data-jas-matrix") {
+                    Some(m) => (m, parse_matrix_attr(node, "data-jas-own-transform")),
+                    None => (common.transform.unwrap_or(Transform::IDENTITY), None),
+                };
+                let scale_strokes = node.attrs.get("data-jas-scale-strokes").map(|v| v == "true").unwrap_or(false);
+                let mut t = crate::geometry::live::TransformedElem::new(children.remove(0), matrix, scale_strokes);
+                t.common = CommonProps { transform: own, ..common };
+                return Some(Element::Live(crate::geometry::live::LiveVariant::Transformed(t)));
             }
             // Layer detection: only inkscape:groupmode="layer"
             // promotes a <g> to a Layer. inkscape:label alone is a
@@ -2706,6 +2926,8 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
             if group_mode.as_deref() == Some("layer") {
                 Some(Element::Layer(LayerElem {
                     children, common, isolated_blending: iso, knockout_group: ko,
+                    color: normalize_layer_color(
+                        node.attrs.get("jas:layer-color").map(|s| s.as_str())),
                 }))
             } else {
                 Some(Element::Group(GroupElem {
@@ -3036,6 +3258,8 @@ pub fn try_svg_to_document(svg: &str) -> Option<Document> {
                     common: g.common.clone(),
                     isolated_blending: g.isolated_blending,
                     knockout_group: g.knockout_group,
+                    // A Group carries no colour; a promoted layer has none.
+                    color: None,
                 }));
             }
             _ => {
@@ -3048,6 +3272,7 @@ pub fn try_svg_to_document(svg: &str) -> Option<Document> {
                         common: CommonProps::default(),
                         isolated_blending: false,
                         knockout_group: false,
+                        color: None,
                     }));
                 } else if let Some(Element::Layer(le)) = layers.last_mut() {
                     le.children.push(Rc::new(elem));
@@ -3105,6 +3330,24 @@ pub fn try_svg_to_document(svg: &str) -> Option<Document> {
 /// and where a Letter default used to be invented instead.
 pub fn open_svg_document(svg: &str) -> Document {
     let mut doc = svg_to_document(svg);
+    open_pages(&mut doc, svg);
+    doc
+}
+
+/// [`open_svg_document`] for a caller that must REFUSE a file it cannot read
+/// (the native shell's `jas_load_svg`): `None` where [`try_svg_to_document`]
+/// refuses, else the opened document with its pages. Until 2026-10-15 that
+/// export read the codec alone, so every drawing opened on WinUI had NO
+/// artboard and its Artboards panel drew no rows (flask STATUS § 313).
+pub fn try_open_svg_document(svg: &str) -> Option<Document> {
+    let mut doc = try_svg_to_document(svg)?;
+    open_pages(&mut doc, svg);
+    Some(doc)
+}
+
+/// The pages a person gets on open: the root's stated sheet when the file
+/// declares none, then the at-least-one-artboard invariant (ARTBOARDS.md).
+fn open_pages(doc: &mut Document, svg: &str) {
     if doc.artboards.is_empty() {
         if let Some(root) = parse_xml(svg) {
             let _unit = UserUnitScope::enter(root_user_unit_pt(&root));
@@ -3112,7 +3355,6 @@ pub fn open_svg_document(svg: &str) -> Document {
         }
     }
     crate::document::artboard::ensure_artboards_invariant(&mut doc.artboards, None);
-    doc
 }
 
 /// The page a file states on its root when it declares none of its own: the
@@ -3217,7 +3459,7 @@ fn document_setup_to_xml(
 ) -> String {
     use crate::document::print_preferences::flattener_preset_str;
     format!(
-        "{indent}<jas:document-setup bleed-top=\"{bt}\" bleed-right=\"{br}\" bleed-bottom=\"{bb}\" bleed-left=\"{bl}\" bleed-uniform=\"{bu}\" show-images-outline=\"{sio}\" highlight-substituted-glyphs=\"{hsg}\" grid-size=\"{gs}\" grid-color=\"{gc}\" paper-color=\"{pc}\" simulate-colored-paper=\"{scp}\" transparency-flattener-preset=\"{tfp}\" discard-white-overprint=\"{dwo}\"/>",
+        "{indent}<jas:document-setup bleed-top=\"{bt}\" bleed-right=\"{br}\" bleed-bottom=\"{bb}\" bleed-left=\"{bl}\" bleed-uniform=\"{bu}\" show-images-outline=\"{sio}\" highlight-substituted-glyphs=\"{hsg}\" grid-size=\"{gs}\" grid-color=\"{gc}\" paper-color=\"{pc}\" simulate-colored-paper=\"{scp}\" transparency-flattener-preset=\"{tfp}\" discard-white-overprint=\"{dwo}\"{page}/>",
         indent = indent,
         bt = fmt(s.bleed_top), br = fmt(s.bleed_right),
         bb = fmt(s.bleed_bottom), bl = fmt(s.bleed_left),
@@ -3230,6 +3472,11 @@ fn document_setup_to_xml(
         scp = bool_str(s.simulate_colored_paper),
         tfp = flattener_preset_str(&s.transparency_flattener_preset),
         dwo = bool_str(s.discard_white_overprint),
+        // The page flags (row 192 A1) are written only when true, so every
+        // document written before they existed keeps its bytes.
+        page = format!("{}{}",
+            if s.page_isolated_blending { " page-isolated-blending=\"true\"" } else { "" },
+            if s.page_knockout_group { " page-knockout-group=\"true\"" } else { "" }),
     )
 }
 
@@ -3268,6 +3515,12 @@ fn parse_document_setup(
         discard_white_overprint: get_attr(node, "discard-white-overprint")
             .map(|s| parse_bool(s, d.discard_white_overprint))
             .unwrap_or(d.discard_white_overprint),
+        page_isolated_blending: get_attr(node, "page-isolated-blending")
+            .map(|s| parse_bool(s, d.page_isolated_blending))
+            .unwrap_or(d.page_isolated_blending),
+        page_knockout_group: get_attr(node, "page-knockout-group")
+            .map(|s| parse_bool(s, d.page_knockout_group))
+            .unwrap_or(d.page_knockout_group),
     }
 }
 
@@ -3744,6 +3997,63 @@ mod tests {
     use super::*;
     use crate::geometry::element::*;
 
+    /// The namespaces a document declares are the ones it USES, as JasSwift's
+    /// writer declares them, and no element is followed by a blank line.
+    /// Three shapes: a plain document (neither), a `jas:` attribute in the
+    /// body (`jas` only), a namedview (both).
+    #[test]
+    fn a_document_declares_the_namespaces_it_uses_and_no_blank_lines() {
+        const SODI: &str = "xmlns:sodipodi=";
+        const JAS: &str = "xmlns:jas=";
+        let rect = |x: f64| Element::Rect(RectElem {
+            x, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
+            fill: None, stroke: None, common: CommonProps::default(),
+            fill_gradient: None, stroke_gradient: None,
+        });
+        let mut plain = make_doc(vec![rect(0.0), rect(20.0)]);
+        plain.artboards.clear();
+        let svg = document_to_svg(&plain);
+        assert!(!svg.contains(SODI) && !svg.contains(JAS), "{svg}");
+        assert!(!svg.contains("\n\n"), "a blank line: {svg}");
+        assert_eq!(svg.matches("<rect ").count(), 2, "{svg}");
+
+        let mut stroke = Stroke::new(Color::rgb(0.0, 0.0, 0.0), 2.0);
+        stroke.start_arrow = Arrowhead::SimpleArrow;
+        let mut arrowed = make_doc(vec![Element::Line(LineElem {
+            x1: 0.0, y1: 0.0, x2: 100.0, y2: 0.0, stroke: Some(stroke),
+            width_points: vec![], common: CommonProps::default(), stroke_gradient: None,
+        })]);
+        arrowed.artboards.clear();
+        let svg = document_to_svg(&arrowed);
+        assert!(svg.contains(" jas:start-arrow=") && svg.contains(JAS) && !svg.contains(SODI), "{svg}");
+
+        let paged = try_open_svg_document(&document_to_svg(&plain)).expect("opens");
+        assert!(!paged.artboards.is_empty());
+        let svg = document_to_svg(&paged);
+        assert!(svg.contains("<sodipodi:namedview") && svg.contains(SODI) && svg.contains(JAS), "{svg}");
+        assert!(!svg.contains("\n\n"), "a blank line: {svg}");
+    }
+
+    /// The shell's open (`jas_load_svg`) OPENS, it does not merely decode: a
+    /// drawing that declares no page gets its root's sheet and at least one
+    /// artboard, and a file the codec refuses is still refused (flask STATUS
+    /// § 313: until 2026-10-15 WinUI opened every drawing with none).
+    #[test]
+    fn try_open_svg_document_has_pages_and_still_refuses() {
+        let svg = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"),
+            "/../test_fixtures/svg/complex_document.svg")).expect("fixture");
+        assert!(try_svg_to_document(&svg).expect("decodes").artboards.is_empty(),
+                "the control: the codec alone gives no page");
+        let doc = try_open_svg_document(&svg).expect("opens");
+        assert_eq!(doc.artboards.len(), 1, "opening gives the page");
+        // Ids are minted per open, so compare the pages without them.
+        let page = |a: &crate::document::artboard::Artboard| (a.name.clone(), a.x, a.y, a.width, a.height);
+        assert_eq!(doc.artboards.iter().map(page).collect::<Vec<_>>(),
+                   open_svg_document(&svg).artboards.iter().map(page).collect::<Vec<_>>(),
+                   "the same pages as the app's open");
+        assert!(try_open_svg_document("not xml at all").is_none(), "a bad file is still refused");
+    }
+
     fn make_rect(x: f64, y: f64, w: f64, h: f64) -> Element {
         Element::Rect(RectElem {
             x, y, width: w, height: h, rx: 0.0, ry: 0.0,
@@ -3784,6 +4094,7 @@ mod tests {
                     name: Some("Layer".to_string()),
                     ..Default::default()
                 },
+                color: None,
             })],
             selected_layer: 0,
             selection: vec![],
@@ -3866,6 +4177,32 @@ mod tests {
     /// jas ramp (the bbox diagonal), so a naive copy of the offsets would be
     /// visibly wrong. And the fallback colour after `url(#g)` is the element's
     /// own fill.
+    /// One `<linearGradient>` filling shapes of the same size at different
+    /// places imports as ONE gradient (flask STATUS §530): the remap's float
+    /// noise (10.000000000000004 against 9.999999999999998) made two such
+    /// shapes read as a mixed selection, whose edits then wrote the store's
+    /// gradient over both. Imported stop locations are snapped.
+    #[test]
+    fn one_standard_gradient_on_same_sized_shapes_imports_as_one_gradient() {
+        let rects: String = [(0.0, 0.0), (37.3, 11.1), (61.7, 52.9), (13.13, 70.07), (88.8, 3.3)].iter()
+            .map(|(x, y)| format!(r#"<rect x="{x}" y="{y}" width="23.7" height="11.9" fill="url(#rb)"/>"#)).collect();
+        let svg = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 90" width="120" height="90">
+          <defs><linearGradient id="rb" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0" stop-color="rgb(255,0,0)"/><stop offset="1" stop-color="rgb(0,0,255)"/>
+          </linearGradient></defs><g>{rects}</g></svg>"##);
+        let doc = svg_to_document(&svg);
+        let mut gradients = Vec::new();
+        for layer in &doc.layers {
+            crate::geometry::element::for_each_paintable(layer, &mut |leaf| gradients.push(leaf.fill_gradient().cloned()));
+        }
+        assert_eq!(gradients.len(), 5);
+        let first = gradients[0].clone().expect("a gradient");
+        assert!(first.stops.len() >= 2);
+        for (i, g) in gradients.iter().enumerate() {
+            assert_eq!(g.as_ref(), Some(&first), "shape {i}'s gradient differs from shape 0's");
+        }
+    }
+
     #[test]
     fn a_standard_linear_gradient_imports_as_the_same_painted_ramp() {
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
@@ -4848,6 +5185,57 @@ mod tests {
         }
     }
 
+    /// A Transformed wrapper ROUND-TRIPS through SVG, both Scale Strokes
+    /// values, with its own transform W and its matrix M kept apart. The
+    /// standard `transform` stays W·M, so a foreign viewer draws Scale Strokes
+    /// ON exactly; `data-jas-matrix` (M) and `data-jas-own-transform` (W) carry
+    /// the split, which a reader cannot recover from W·M alone and which the
+    /// picture depends on under OFF (W scales the stroke, M does not).
+    /// Coordinates are multiples of 3 pt, so the px wire values are exact.
+    #[test]
+    fn a_transformed_wrapper_round_trips_through_svg() {
+        use crate::geometry::live::{LiveVariant, TransformedElem};
+        for (own, scale_strokes) in [(Some(Transform::translate(6.0, 9.0)), false), (None, true)] {
+            let child = Element::Rect(RectElem {
+                x: 3.0, y: 3.0, width: 12.0, height: 12.0, rx: 0.0, ry: 0.0,
+                fill: None, stroke: Some(Stroke::new(Color::rgb(0.0, 0.0, 0.0), 3.0)),
+                common: CommonProps { id: Some("c".into()), ..CommonProps::default() },
+                fill_gradient: None, stroke_gradient: None,
+            });
+            let mut w = TransformedElem::new(Rc::new(child), Transform::scale(2.0, 3.0), scale_strokes);
+            w.common.transform = own;
+            w.common.id = Some("w".into());
+            let doc = make_doc(vec![Element::Live(LiveVariant::Transformed(w))]);
+            let svg = document_to_svg(&doc);
+            let outer = own.map_or(Transform::scale(2.0, 3.0), |o| o.multiply(&Transform::scale(2.0, 3.0)));
+            assert!(svg.contains(&format!(" transform=\"{}\"", matrix_value(&outer))), "W·M for foreign viewers: {svg}");
+            assert_eq!(svg_to_document(&svg).layers, doc.layers, "round trip, own={own:?}: {svg}");
+        }
+    }
+
+    /// A transformed group with NO split attributes (hand-written, or from an
+    /// older writer) reads its `transform` as the operation's matrix, with no
+    /// wrapper transform: the same picture.
+    #[test]
+    fn a_transformed_group_without_the_split_reads_its_transform_as_the_matrix() {
+        use crate::geometry::live::LiveVariant;
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape">
+  <g inkscape:groupmode="layer" inkscape:label="L">
+    <g data-jas-live="transformed" data-jas-scale-strokes="false" transform="matrix(2,0,0,3,0,0)">
+      <rect x="4" y="4" width="16" height="16"/>
+    </g>
+  </g>
+</svg>"#;
+        let doc = svg_to_document(svg);
+        let Some(Element::Live(LiveVariant::Transformed(t))) = doc.get_element(&vec![0, 0]) else {
+            panic!("a wrapper: {:?}", doc.get_element(&vec![0, 0]));
+        };
+        assert_eq!(t.matrix, Transform::scale(2.0, 3.0));
+        assert_eq!(t.common.transform, None);
+        assert!(!t.scale_strokes);
+        assert!(matches!(&*t.child, Element::Rect(r) if (r.x, r.width) == (3.0, 12.0)));
+    }
+
     #[test]
     fn plain_stroke_emits_no_jas_arrow_attrs() {
         // Byte-cleanliness: a stroke with no arrowheads emits none of the
@@ -4903,6 +5291,38 @@ mod tests {
         }
     }
 
+    /// ⭐ A FONT SIZE READS ITS UNIT. `font-size="16px"` is 16 user units, as
+    /// a bare `16` is, and `12pt` is 16 px; both readers took the attribute
+    /// with a bare number parse, so a unit made the element's size the 16
+    /// default and a tspan's size none. Each expectation is the unitless
+    /// reading of the same length, so no number here is typed by hand.
+    #[test]
+    fn a_font_size_with_a_unit_reads_as_the_same_length_without_one() {
+        let text = |el: &str, ts: &str| {
+            let doc = svg_to_document(&format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><text x="0" y="20" font-size="{el}"><tspan font-size="{ts}">a</tspan><tspan>b</tspan></text></svg>"#));
+            match &doc.layers[0] {
+                Element::Layer(l) => match &*l.children[0] {
+                    Element::Text(t) => (t.font_size, t.tspans[0].font_size),
+                    other => panic!("expected Text, got {other:?}"),
+                },
+                other => panic!("expected Layer, got {other:?}"),
+            }
+        };
+        let bare = text("16", "16");
+        // The control moves: a different bare number reads differently.
+        assert_ne!(text("9", "9"), bare, "the reader must see the attribute at all");
+        assert_eq!(text("16px", "16px"), bare, "px is a user unit");
+        assert_eq!(text("12pt", "12pt"), bare, "12pt is 16px");
+        assert_eq!(text(" 16px ", "16 px"), bare, "whitespace around and inside");
+        // Off the element's 16 default, which a dropped unit falls back to.
+        assert_eq!(text("12px", "12px"), text("12", "12"), "px off the default");
+        assert_eq!(text("9pt", "9pt"), text("12", "12"), "9pt is 12px, off the default");
+        // A relative size says nothing absolute: the element keeps its default,
+        // the tspan reads none, as before.
+        assert_eq!(text("1.2em", "1.2em"), (bare.0, None));
+    }
+
     // ── tspan rotate roundtrip ───────────────────────────────────────
 
     /// Build a minimal SVG string of the form produced by our writer,
@@ -4912,6 +5332,142 @@ mod tests {
             r#"<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><text x="0" y="20" font-size="12">{}</text></svg>"#,
             tspan_markup
         )
+    }
+
+    /// EVERY tspan field survives a save and reopen (SVG is the save format,
+    /// and the clipboard's): a range's baseline shift, case, small caps,
+    /// tracking, leading, language and the rest were written by nothing and
+    /// read by nothing, so they vanished on Save. The literal names every
+    /// field and has no `..`, so a NEW field does not compile here until it
+    /// is given a value and so a round trip; `id` is the only field the file
+    /// does not carry (it is in-memory, renumbered on load).
+    /// A tspan with EVERY field set. The literal names every field and has
+    /// no `..`, so a NEW field does not compile here until it is given a
+    /// value, and so a round trip in each arm that uses it.
+    fn every_field_tspan() -> crate::geometry::tspan::Tspan {
+        use crate::geometry::tspan::Tspan;
+        Tspan {
+            id: 0,
+            content: "Word".into(),
+            baseline_shift: Some(3.5),
+            dx: Some(0.25),
+            font_family: Some("Helvetica".into()),
+            font_size: Some(12.0),
+            font_style: Some("italic".into()),
+            font_variant: Some("small-caps".into()),
+            font_weight: Some("bold".into()),
+            jas_aa_mode: Some("crisp".into()),
+            jas_fractional_widths: Some(false),
+            jas_kerning_mode: Some("optical".into()),
+            jas_no_break: Some(true),
+            jas_role: Some("paragraph".into()),
+            jas_left_indent: Some(4.0),
+            jas_right_indent: Some(5.0),
+            jas_hyphenate: Some(true),
+            jas_hanging_punctuation: Some(true),
+            jas_list_style: Some("bullet-disc".into()),
+            text_align: Some("center".into()),
+            text_align_last: Some("left".into()),
+            text_indent: Some(6.0),
+            jas_space_before: Some(7.0),
+            jas_space_after: Some(8.0),
+            jas_word_spacing_min: Some(80.0),
+            jas_word_spacing_desired: Some(100.0),
+            jas_word_spacing_max: Some(133.0),
+            jas_letter_spacing_min: Some(-5.0),
+            jas_letter_spacing_desired: Some(0.0),
+            jas_letter_spacing_max: Some(5.0),
+            jas_glyph_scaling_min: Some(98.0),
+            jas_glyph_scaling_desired: Some(100.0),
+            jas_glyph_scaling_max: Some(102.0),
+            jas_auto_leading: Some(120.0),
+            jas_single_word_justify: Some("left".into()),
+            jas_hyphenate_min_word: Some(6.0),
+            jas_hyphenate_min_before: Some(2.0),
+            jas_hyphenate_min_after: Some(3.0),
+            jas_hyphenate_limit: Some(2.0),
+            jas_hyphenate_zone: Some(36.0),
+            jas_hyphenate_bias: Some(1.0),
+            jas_hyphenate_capitalized: Some(false),
+            letter_spacing: Some(0.1),
+            line_height: Some(1.5),
+            rotate: Some(15.0),
+            style_name: Some("Condensed Bold".into()),
+            text_decoration: Some(vec!["line-through".into(), "underline".into()]),
+            text_rendering: Some("optimizeLegibility".into()),
+            text_transform: Some("uppercase".into()),
+            transform: Some(Transform { a: 1.5, b: 0.0, c: 0.0, d: 0.8, e: 0.0, f: 0.0 }),
+            xml_lang: Some("fr".into()),
+        }
+    }
+
+    #[test]
+    fn every_tspan_field_survives_a_save_and_reopen() {
+        use crate::geometry::tspan::Tspan;
+        let t = every_field_tspan();
+        let doc = svg_to_document(&tspan_svg_doc(&tspan_svg(&t)));
+        let children = doc.layers[0].children().unwrap();
+        let Element::Text(back) = &*children[0] else { panic!("expected Text") };
+        assert_eq!(back.tspans.len(), 1, "{:?}", back.tspans);
+        let got = Tspan { id: t.id, ..back.tspans[0].clone() };
+        assert_eq!(got, t, "written: {}", tspan_svg(&t));
+        // Through the DOCUMENT writer Save uses, and back again.
+        let again = svg_to_document(&document_to_svg(&doc));
+        let Element::Text(saved) = &*again.layers[0].children().unwrap()[0] else { panic!("expected Text") };
+        assert_eq!(Tspan { id: t.id, ..saved.tspans[0].clone() }, t, "saved: {}", document_to_svg(&doc));
+        // And ONE field alone on a text's only tspan, which the writer could
+        // otherwise take for an override-free flat text: each survives.
+        let alone: [(&str, Tspan); 3] = [
+            ("baseline shift", Tspan { content: "W".into(), baseline_shift: Some(-2.0), ..Tspan::default_tspan() }),
+            ("all caps", Tspan { content: "W".into(), text_transform: Some("uppercase".into()), ..Tspan::default_tspan() }),
+            ("language", Tspan { content: "W".into(), xml_lang: Some("de".into()), ..Tspan::default_tspan() }),
+        ];
+        for (name, one) in alone {
+            let d = svg_to_document(&tspan_svg_doc(&tspan_svg(&one)));
+            let d2 = svg_to_document(&document_to_svg(&d));
+            let Element::Text(x) = &*d2.layers[0].children().unwrap()[0] else { panic!("expected Text") };
+            assert_eq!(Tspan { id: one.id, ..x.tspans[0].clone() }, one, "{name} alone");
+        }
+    }
+
+    /// The clipboard's `image/svg+xml` fragment carries "the same tspans
+    /// serialized per the SVG serialization rules" (TSPAN.md "Cut / copy"):
+    /// each tspan exactly as the DOCUMENT writes it, under a `<text>` root
+    /// that declares the `jas:` prefix its attributes use. The fragment had
+    /// its own writer, which spelled a font size in pt where the document
+    /// writes px, a baseline shift, dx and tracking with no unit, dropped
+    /// `transform`, and used `jas:` with no declaration, so a
+    /// namespace-aware reader refused the whole fragment.
+    #[test]
+    fn the_clipboard_fragment_is_the_documents_tspans() {
+        use crate::geometry::tspan::{Tspan, tspans_from_svg_fragment, tspans_to_svg_fragment};
+        let t = every_field_tspan();
+        let plain = Tspan { content: "<&> next".into(), ..Tspan::default_tspan() };
+        let frag = tspans_to_svg_fragment(&[t.clone(), plain.clone()]);
+        let root = r#"<text xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" xml:space="preserve">"#;
+        assert_eq!(frag, format!("{root}{}{}</text>", tspan_svg(&t), tspan_svg(&plain)));
+        let back = tspans_from_svg_fragment(&frag).expect("the fragment reads");
+        assert_eq!(back.len(), 2, "{back:?}");
+        assert_eq!((back[0].id, back[1].id), (0, 1));
+        assert_eq!(Tspan { id: t.id, ..back[0].clone() }, t, "fragment: {frag}");
+        assert_eq!(Tspan { id: plain.id, ..back[1].clone() }, plain, "fragment: {frag}");
+    }
+
+    /// A fragment another application writes is read as the document reader
+    /// reads its file: a bare length is in user units (px), so 16 is a
+    /// 12 pt size and a 4 px raise is 3 pt; a tracking in em is read.
+    #[test]
+    fn a_foreign_clipboard_fragment_reads_its_lengths_as_a_file_does() {
+        use crate::geometry::tspan::tspans_from_svg_fragment;
+        let frag = r#"<svg xmlns="http://www.w3.org/2000/svg"><text><tspan font-size="16" baseline-shift="4" letter-spacing="0.1em">A</tspan></text></svg>"#;
+        let back = tspans_from_svg_fragment(frag).expect("the fragment reads");
+        assert_eq!(back.len(), 1, "{back:?}");
+        assert_eq!(back[0].content, "A");
+        assert_eq!(back[0].font_size, Some(12.0));
+        assert_eq!(back[0].baseline_shift, Some(3.0));
+        assert_eq!(back[0].letter_spacing, Some(0.1));
+        assert!(tspans_from_svg_fragment("<span>hi</span>").is_none());
+        assert!(tspans_from_svg_fragment(r#"<text xmlns="http://www.w3.org/2000/svg">hi</text>"#).is_none());
     }
 
     #[test]
@@ -4932,6 +5488,31 @@ mod tests {
         assert_eq!(t.tspans.len(), 1);
         assert_eq!(t.tspans[0].content, "abc");
         assert_eq!(t.tspans[0].rotate, Some(30.0));
+    }
+
+    /// A tspan's content keeps its LEADING whitespace: `<tspan> world</tspan>`
+    /// after `<tspan>Hello</tspan>` is "Hello world", not "Helloworld". The
+    /// XML reader trimmed the start of every text run, so a range-styled word
+    /// lost the space before it on import, and so on every save and reopen;
+    /// Swift's parser keeps it. Indentation between elements (a run of only
+    /// whitespace before a tag) is still skipped, and the round trip through
+    /// the writer is the second arm.
+    #[test]
+    fn a_tspan_keeps_its_leading_whitespace_on_import() {
+        let svg = tspan_svg_doc(r#"<tspan>Hello</tspan><tspan font-weight="bold"> world</tspan><tspan>  two</tspan>"#);
+        let doc = svg_to_document(&svg);
+        let Element::Text(t) = &*doc.layers[0].children().unwrap()[0] else { panic!("expected Text"); };
+        let contents: Vec<&str> = t.tspans.iter().map(|x| x.content.as_str()).collect();
+        assert_eq!(contents, vec!["Hello", " world", "  two"]);
+        // Through the writer and back: the spaces survive a save and reopen.
+        let again = svg_to_document(&document_to_svg(&doc));
+        let Element::Text(t2) = &*again.layers[0].children().unwrap()[0] else { panic!("expected Text"); };
+        let contents2: Vec<&str> = t2.tspans.iter().map(|x| x.content.as_str()).collect();
+        assert_eq!(contents2, contents);
+        // Indentation between elements is not content.
+        let indented = "<?xml version=\"1.0\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\">\n  <g>\n    <rect x=\"0\" y=\"0\" width=\"1\" height=\"1\"/>\n  </g>\n</svg>";
+        let d = svg_to_document(indented);
+        assert_eq!(d.layers.len(), 1, "an indented document still imports one layer");
     }
 
     #[test]
@@ -5486,6 +6067,53 @@ mod tests {
     }
 
     #[test]
+    fn compound_wrapper_paint_round_trips_through_svg() {
+        // BOOLEAN.md: a compound shape "carries paint of its own on the
+        // wrapper", inherited from the frontmost operand at creation and
+        // independently editable after. The codec used to write no paint on
+        // the wrapper and read it back as `fill: None, stroke: None`, so a
+        // saved compound reopened unpainted and Expand carried no paint.
+        // The operands are unpainted on purpose: the wrapper's paint must
+        // not come from them. The stroke width is 1.5 pt = 2 px exactly, so
+        // the pt/px conversion adds no rounding to the comparison.
+        use crate::geometry::live::{LiveVariant, CompoundShape, CompoundOperation};
+        use crate::geometry::element::{RectElem, CommonProps, Color, Fill, Stroke};
+        let rect_at = |x: f64| RectElem {
+            x, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
+            fill: None, stroke: None,
+            common: CommonProps::default(), fill_gradient: None, stroke_gradient: None,
+        };
+        let blue = Color::rgb(0.0, 0.0, 1.0);
+        let red = Color::rgb(1.0, 0.0, 0.0);
+        let compound = |fill: Option<Fill>, stroke: Option<Stroke>| CompoundShape {
+            operation: CompoundOperation::Union,
+            operands: vec![
+                std::rc::Rc::new(Element::Rect(rect_at(0.0))),
+                std::rc::Rc::new(Element::Rect(rect_at(5.0))),
+            ],
+            fill, stroke, common: CommonProps::default(),
+        };
+        let round_trip = |cs: CompoundShape| {
+            let mut doc = Document::default();
+            doc.artboards.clear();
+            doc.layers[0].children_mut().unwrap()
+                .push(std::rc::Rc::new(Element::Live(LiveVariant::CompoundShape(cs))));
+            let parsed = svg_to_document(&document_to_svg(&doc));
+            match parsed.layers[0].children().unwrap()[0].as_ref() {
+                Element::Live(LiveVariant::CompoundShape(c)) => (c.fill, c.stroke.clone()),
+                other => panic!("expected a CompoundShape, got {other:?}"),
+            }
+        };
+        let painted = round_trip(compound(Some(Fill::new(blue)), Some(Stroke::new(red, 1.5))));
+        assert_eq!(painted.0.map(|f| f.color), Some(blue), "wrapper fill round-trips");
+        assert_eq!(painted.1.as_ref().map(|s| (s.color, s.width)), Some((red, 1.5)),
+            "wrapper stroke round-trips");
+        // The control: an unpainted wrapper stays unpainted, so the arm above
+        // is not satisfied by a reader that paints every compound.
+        assert_eq!(round_trip(compound(None, None)), (None, None), "no paint stays no paint");
+    }
+
+    #[test]
     fn idless_element_emits_no_id_attr() {
         // An element with no id (the default) must not emit an `id`
         // attribute — this is what keeps id-less SVG byte-identical to
@@ -5531,6 +6159,26 @@ mod tests {
         assert!(!svg.contains("<jas:document-setup"), "svg:\n{svg}");
         assert!(!svg.contains("<jas:print-preferences"), "svg:\n{svg}");
         assert!(!svg.contains("<sodipodi:namedview"), "svg:\n{svg}");
+    }
+
+    /// Row 192 A1: the page flags ride on `<jas:document-setup>`, written
+    /// only when true, each independently, and read back.
+    #[test]
+    fn the_page_flags_round_trip_through_svg_and_are_absent_by_default() {
+        let mut doc = Document::default();
+        doc.document_setup.bleed_top = 9.0;
+        let plain = document_to_svg(&doc);
+        assert!(plain.contains("<jas:document-setup"), "{plain}");
+        assert!(!plain.contains("page-isolated-blending") && !plain.contains("page-knockout-group"), "{plain}");
+        for (iso, ko) in [(true, false), (false, true), (true, true)] {
+            let mut e = doc.clone();
+            e.document_setup.page_isolated_blending = iso;
+            e.document_setup.page_knockout_group = ko;
+            let svg = document_to_svg(&e);
+            assert_eq!(svg.contains("page-isolated-blending=\"true\""), iso, "{svg}");
+            assert_eq!(svg.contains("page-knockout-group=\"true\""), ko, "{svg}");
+            assert_eq!(svg_to_document(&svg).document_setup, e.document_setup, "iso={iso} ko={ko}");
+        }
     }
 
     #[test]

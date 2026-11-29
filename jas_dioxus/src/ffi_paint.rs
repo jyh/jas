@@ -518,10 +518,12 @@ pub unsafe extern "C" fn jas_load_svg(engine: *mut c_void, svg: *const u8, len: 
     let Ok(text) = core::str::from_utf8(bytes) else {
         return JAS_PAINT_BAD_SVG;
     };
-    let Some(doc) = crate::geometry::svg::try_svg_to_document(text) else {
+    // OPENED, not merely decoded: the pages and the at-least-one-artboard
+    // invariant, as every app's open does (flask STATUS § 313); and the text
+    // kept as what File > Revert returns to (`JasEngine::open_svg`).
+    if !engine.open_svg(text) {
         return JAS_PAINT_BAD_SVG;
-    };
-    engine.replace_document(doc);
+    }
     JAS_PAINT_OK
 }
 
@@ -567,6 +569,7 @@ fn first_unpaintable(doc: &Document, caps: Caps) -> Option<usize> {
 unsafe fn paint_document_into(
     surface: *mut c_void,
     doc: &Document,
+    precision: f64,
 ) -> i32 {
     if surface.is_null() {
         return JAS_PAINT_NULL_SURFACE;
@@ -612,17 +615,11 @@ unsafe fn paint_document_into(
         // `JAS_PAINT_OK`. See `document::paint`, which owns the install so a
         // caller cannot forget it.
         //
-        // ⚠️ `DEFAULT_PRECISION` IS NAMED HERE, AT THE CALL SITE, BECAUSE IT IS A
-        // KNOWN DIVERGENCE AND NOT A DEFAULT WORTH HIDING. The web walk
-        // evaluates live geometry at the Boolean panel's precision; this host
-        // has no such control yet, so a document whose panel is off the default
-        // tessellates differently on the two ports. When the WinUI host grows a
-        // precision it passes it here and the divergence closes.
-        crate::document::paint::emit_document(
-            &mut painter,
-            doc,
-            crate::geometry::live::DEFAULT_PRECISION,
-        );
+        // Row 203: the caller's precision. The live export passes the engine
+        // store's `boolean_precision` (`ffi_pointer::engine_paint_precision`),
+        // which is what the web walk paints at; the no-engine test seam passes
+        // `DEFAULT_PRECISION`.
+        crate::document::paint::emit_document(&mut painter, doc, precision);
         // EndDraw on EVERY path, including the error one: leaving a render
         // target open poisons the NEXT frame with a failure a frame older.
         if let Err(e) = rt.EndDraw(None, None) {
@@ -640,7 +637,7 @@ unsafe fn jas_paint_document_for_test(
     _width: f32,
     _height: f32,
 ) -> i32 {
-    unsafe { paint_document_into(surface, doc) }
+    unsafe { paint_document_into(surface, doc, crate::geometry::live::DEFAULT_PRECISION) }
 }
 
 /// Paint the ENGINE'S LIVE DOCUMENT into a caller-owned DXGI surface.
@@ -675,7 +672,8 @@ pub unsafe extern "C" fn jas_paint_document(
     // DIP-vs-physical scaling booked as jyh/jas#16) needs it, and widening a C
     // ABI later is a change every caller makes in step.
     let _ = (width, height);
-    engine.with_document(|doc| unsafe { paint_document_into(surface, doc) })
+    let precision = crate::ffi_pointer::engine_paint_precision(engine);
+    engine.with_document(|doc| unsafe { paint_document_into(surface, doc, precision) })
 }
 
 /// Paint ONE FRAME: the engine's live document, then the active tool's overlay
@@ -741,9 +739,13 @@ unsafe fn paint_frame_into(surface: *mut c_void, engine: &crate::ffi::JasEngine)
         return JAS_PAINT_DOCUMENT_INCOMPLETE;
     }
 
+    // The pasteboard: the theme's `pane_bg` under everything, in screen space,
+    // as the web canvas fills its viewport (layer 1), so the page's white shows
+    // against it. Transparent, as before, when the workspace states none.
+    let (r, g, b, a) = crate::ffi_pointer::pasteboard_color().map_or((0.0, 0.0, 0.0, 0.0), |c| c.to_rgba());
     unsafe {
         rt.BeginDraw();
-        rt.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
+        rt.Clear(Some(&D2D1_COLOR_F { r: r as f32, g: g as f32, b: b as f32, a: a as f32 }));
         let mut painter = Direct2DPainter::new(rt);
         crate::ffi_pointer::emit_frame(engine, &mut painter);
         if let Err(e) = rt.EndDraw(None, None) {
@@ -1922,6 +1924,153 @@ mod tests {
                     presents the back buffer either way");
     }
 
+    /// ⭐ NODE 15 (jas section 397): tracked flat text reaches the surface WITH
+    /// its spacing. The same `text_basic.svg` painted untracked and at `0.1em`
+    /// must differ in pixels; "returned OK" would pass a walk that dropped the
+    /// spacing, which is exactly what the WinUI certificate measured.
+    #[test]
+    fn tracked_text_paints_differently_from_untracked_text() {
+        let svg = std::fs::read_to_string("../test_fixtures/svg/text_basic.svg").expect("fixture");
+        let paint = |spacing: &str| {
+            let mut doc = crate::geometry::svg::svg_to_document(&svg);
+            fn track(e: &mut Element, spacing: &str) {
+                match e {
+                    // RED: the fixture's black text on a cleared surface reads as
+                    // the background, so the control below could not see it.
+                    Element::Text(t) => {
+                        t.letter_spacing = spacing.into();
+                        t.fill = Some(crate::geometry::element::Fill {
+                            color: crate::geometry::element::Color::rgb(1.0, 0.0, 0.0), opacity: 1.0,
+                        });
+                    }
+                    Element::Layer(l) => for c in l.children.iter_mut() { track(std::rc::Rc::make_mut(c), spacing) },
+                    _ => {}
+                }
+            }
+            for l in doc.layers.iter_mut() { track(l, spacing); }
+            let (dev, ctx) = warp();
+            let t = tex(&dev, false);
+            let surface: IDXGISurface = t.cast().expect("surface");
+            let rc = unsafe { jas_paint_document_for_test(surface.as_raw(), &doc, W as f32, H as f32) };
+            assert_eq!(rc, JAS_PAINT_OK, "tracked flat text must paint, not refuse (spacing {spacing:?})");
+            read(&dev, &ctx, &t)
+        };
+        let blank = {
+            let (dev, ctx) = warp();
+            let t = tex(&dev, false);
+            read(&dev, &ctx, &t)
+        };
+        let plain = paint("");
+        assert_ne!(blank, plain, "control: the untracked text must reach the surface at all");
+        let tracked = paint("0.1em");
+        assert_ne!(plain, tracked, "the spacing must move the glyphs");
+    }
+
+    /// ⭐ NODE 19 (jas section 414): a 150% horizontal scale reaches the surface.
+    /// STATUS-flask section 411 measured the frame after a 150% commit EQUAL to
+    /// the frame before it; this is that measurement made a test. Red text, so
+    /// the control can see it.
+    #[test]
+    fn a_scaled_text_paints_differently_from_an_unscaled_one() {
+        let svg = std::fs::read_to_string("../test_fixtures/svg/text_basic.svg").expect("fixture");
+        let paint = |h_scale: &str| {
+            let mut doc = crate::geometry::svg::svg_to_document(&svg);
+            fn scale(e: &mut Element, h_scale: &str) {
+                match e {
+                    Element::Text(t) => {
+                        t.horizontal_scale = h_scale.into();
+                        t.fill = Some(crate::geometry::element::Fill {
+                            color: crate::geometry::element::Color::rgb(1.0, 0.0, 0.0), opacity: 1.0,
+                        });
+                    }
+                    Element::Layer(l) => for c in l.children.iter_mut() { scale(std::rc::Rc::make_mut(c), h_scale) },
+                    _ => {}
+                }
+            }
+            for l in doc.layers.iter_mut() { scale(l, h_scale); }
+            let (dev, ctx) = warp();
+            let t = tex(&dev, false);
+            let surface: IDXGISurface = t.cast().expect("surface");
+            let rc = unsafe { jas_paint_document_for_test(surface.as_raw(), &doc, W as f32, H as f32) };
+            assert_eq!(rc, JAS_PAINT_OK, "scaled flat text must paint, not refuse (h_scale {h_scale:?})");
+            read(&dev, &ctx, &t)
+        };
+        let blank = { let (dev, ctx) = warp(); let t = tex(&dev, false); read(&dev, &ctx, &t) };
+        let plain = paint("");
+        assert_ne!(blank, plain, "control: the unscaled text must reach the surface at all");
+        assert_ne!(plain, paint("150"), "a 150% horizontal scale must change the frame");
+    }
+
+    /// ⭐ NODE 20 (jas section 414): an underlined text paints, and differently
+    /// from plain text. Before node 20 the walk refused it (DOCUMENT
+    /// INCOMPLETE). Red text, so the control can see it.
+    #[test]
+    fn an_underlined_text_paints_differently_from_a_plain_one() {
+        let svg = std::fs::read_to_string("../test_fixtures/svg/text_basic.svg").expect("fixture");
+        let paint = |decoration: &str| {
+            let mut doc = crate::geometry::svg::svg_to_document(&svg);
+            fn decorate(e: &mut Element, decoration: &str) {
+                match e {
+                    Element::Text(t) => {
+                        t.text_decoration = decoration.into();
+                        t.fill = Some(crate::geometry::element::Fill {
+                            color: crate::geometry::element::Color::rgb(1.0, 0.0, 0.0), opacity: 1.0,
+                        });
+                    }
+                    Element::Layer(l) => for c in l.children.iter_mut() { decorate(std::rc::Rc::make_mut(c), decoration) },
+                    _ => {}
+                }
+            }
+            for l in doc.layers.iter_mut() { decorate(l, decoration); }
+            let (dev, ctx) = warp();
+            let t = tex(&dev, false);
+            let surface: IDXGISurface = t.cast().expect("surface");
+            let rc = unsafe { jas_paint_document_for_test(surface.as_raw(), &doc, W as f32, H as f32) };
+            assert_eq!(rc, JAS_PAINT_OK, "decorated flat text must paint, not refuse ({decoration:?})");
+            read(&dev, &ctx, &t)
+        };
+        let blank = { let (dev, ctx) = warp(); let t = tex(&dev, false); read(&dev, &ctx, &t) };
+        let plain = paint("none");
+        assert_ne!(blank, plain, "control: the plain text must reach the surface at all");
+        assert_ne!(plain, paint("underline"), "an underline must change the frame");
+    }
+
+    /// ⭐ A STACKED STYLE PAINTS (the 10-20 feel sitting, finding 10: every
+    /// repaint after superscript + underline read DOCUMENT INCOMPLETE). The
+    /// shift lays the text out, and what the line draw lacks now takes the
+    /// shared plan, so the frame paints, and the underline changes it.
+    #[test]
+    fn a_superscript_underlined_text_paints_and_differs_from_superscript_alone() {
+        let svg = std::fs::read_to_string("../test_fixtures/svg/text_basic.svg").expect("fixture");
+        let paint = |decoration: &str| {
+            let mut doc = crate::geometry::svg::svg_to_document(&svg);
+            fn style(e: &mut Element, decoration: &str) {
+                match e {
+                    Element::Text(t) => {
+                        t.baseline_shift = "super".into();
+                        t.text_decoration = decoration.into();
+                        t.fill = Some(crate::geometry::element::Fill {
+                            color: crate::geometry::element::Color::rgb(1.0, 0.0, 0.0), opacity: 1.0,
+                        });
+                    }
+                    Element::Layer(l) => for c in l.children.iter_mut() { style(std::rc::Rc::make_mut(c), decoration) },
+                    _ => {}
+                }
+            }
+            for l in doc.layers.iter_mut() { style(l, decoration); }
+            let (dev, ctx) = warp();
+            let t = tex(&dev, false);
+            let surface: IDXGISurface = t.cast().expect("surface");
+            let rc = unsafe { jas_paint_document_for_test(surface.as_raw(), &doc, W as f32, H as f32) };
+            assert_eq!(rc, JAS_PAINT_OK, "superscript text must paint, not refuse ({decoration:?})");
+            read(&dev, &ctx, &t)
+        };
+        let blank = { let (dev, ctx) = warp(); let t = tex(&dev, false); read(&dev, &ctx, &t) };
+        let sup = paint("none");
+        assert_ne!(blank, sup, "control: the superscript text must reach the surface at all");
+        assert_ne!(sup, paint("underline"), "the underline must change the frame");
+    }
+
     /// An EMPTY document is complete, not incomplete. Nothing to draw is a
     /// legitimate state (a new file), and refusing it would make the app unable
     /// to open one.
@@ -1984,6 +2133,22 @@ mod tests {
     /// would open a truncated file, show a blank canvas, and report success --
     /// and the user would conclude their artwork was lost rather than that the
     /// file was bad. Those are opposite diagnoses.
+    /// A drawing opened through the shell's door has its artboards (flask
+    /// STATUS § 313): `complex_document.svg` declares no page, and until
+    /// 2026-10-15 it opened with NONE, so the Artboards panel drew no rows.
+    #[test]
+    fn an_opened_drawing_has_its_artboards() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let svg = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"),
+            "/../test_fixtures/svg/complex_document.svg")).expect("fixture");
+        let e = crate::ffi::jas_engine_new();
+        let rc = unsafe { jas_load_svg(e.cast(), svg.as_ptr(), svg.len()) };
+        assert_eq!(rc, JAS_PAINT_OK, "the fixture opens");
+        let n = unsafe { &*e }.with_document(|d| d.artboards.len());
+        assert!(n >= 1, "the opened drawing has an artboard: {n}");
+        unsafe { crate::ffi::jas_engine_free(e) };
+    }
+
     #[test]
     fn a_malformed_file_is_refused_rather_than_opened_as_a_blank_drawing() {
         // ⭐ ROW EK: the ONE crate-level counter lock. This test reaches an
@@ -2178,7 +2343,28 @@ mod tests {
             }
         }
 
-        assert_eq!(total, 84, "the fixture corpus changed size");
+        assert_eq!(total, 105, "the fixture corpus changed size");
+        // ⛔ 104 → 105 (jas, 2026-11-18, row 150): `gradient_three_stops.svg`,
+        // gradient_fill_only.svg with a third (green@25) stop on its linear
+        // fill, for the Gradient menu's Distribute case. Expected to present
+        // as its two-stop source does; NOT measured here (Windows-only lane).
+        // Both pins bumped in the same edit.
+        // ⛔ 103 → 104 (jas, 2026-11-18, row 147's Gradient menu cases):
+        // `gradient_fill_only.svg`, gradient_fill_and_stroke.svg with its path
+        // removed, so the one rect and its linear fill gradient are the whole
+        // selection. A strict subset of a file that presents, so expected to
+        // present; NOT measured here (this lane is Windows-only). Both pins
+        // bumped in the same edit.
+        // ⛔ 100 → 101 (jas, 2026-10-28, the layers_nav_right empty-container
+        // case): `two_layers_top_empty.svg`, multi_layer.svg with the circle
+        // removed, so its top layer is empty: one rect, no gradient, no text.
+        // Expected to present; measured by this test's presentable arm. Both
+        // pins bumped in the same edit.
+        // ⛔ 99 → 100 (jas, 2026-10-27, promote_to_concept's action case):
+        // `regular_square_polygon.svg`, one layer holding one polygon (solid
+        // fill, no stroke) whose four points are a regular square: no
+        // gradient, no text. Expected to present; that it does is measured
+        // by this test's own presentable arm. Both pins bumped in the same edit.
 
         // ⭐⭐ ROW DR CAPABILITY 2 (2026-09-02): THE SET IS EMPTY. Every document
         // in the SVG corpus now presents through the Windows surface — 71 of 71.
@@ -2264,6 +2450,95 @@ mod tests {
         // hyphenate (min-word 8, min-after 3, capitalized) and differ in
         // min-before (4 and 5). Plain area text, as the two above.
         //
+        // ⛔ 84 → 85 (jas, 2026-10-16, the Scale Corners cases):
+        // `rounded_rect_named.svg`, one named rounded rect with an id (rx 8,
+        // filled, no stroke). A plain rect, so it presents. Both pins bumped in
+        // the same edit.
+        //
+        // ⛔ 85 → 86 (jas, 2026-10-16, the control-point probe's gesture pin):
+        // `group_scaled_rect.svg`, one filled rect in a group carrying
+        // matrix(2,0,0,2,80,40). A plain rect in a transformed group, so it
+        // presents. Both pins bumped in the same edit.
+        //
+        // ⛔ 86 → 87 (jas, 2026-10-16, the Release Transform corpus case):
+        // `transformed_wrapper.svg`, one Transformed wrapper (scale(2,3), Scale
+        // Strokes OFF) around a filled, stroked rect. The native seam draws a
+        // wrapper (route 4 slice 1) and the rect needs no legacy path, so it
+        // presents. Both pins bumped in the same edit.
+        //
+        // ⛔ 87 → 88 (jas, 2026-10-17, the Anchor Point tool's frame pin):
+        // `group_scaled_path.svg`, one stroked open path in a group carrying
+        // matrix(2,0,0,3,80,40). A plain path in a transformed group, so it
+        // presents. Both pins bumped in the same edit.
+        //
+        // ⛔ 88 → 89 (jas, 2026-10-17, the Smooth tool's frame pin):
+        // `group_scaled_zigzag.svg`, one stroked open zigzag in a group
+        // carrying matrix(2,0,0,3,300,200). A plain path in a transformed
+        // group, so it presents. Both pins bumped in the same edit.
+        //
+        // ⛔ 89 → 90 (jas, 2026-10-17, the Path Eraser's frame pin):
+        // `transformed_line.svg`, one stroked line carrying its own
+        // matrix(2,0,0,3,80,40). A plain path with a transform, so it presents.
+        // Both pins bumped in the same edit.
+        // ⛔ 90 → 91 (jas, 2026-10-17, F3, the Path Eraser into groups):
+        // `group_scaled_line_between_rects.svg`, a stroked line between two
+        // filled rects in a group carrying a non-uniform matrix. Plain
+        // shapes in a group, so it presents. Both pins bumped in the same edit.
+        // ⛔ 91 → 93 (jas, 2026-10-17, sweep 7, distribute and merge setups):
+        // `three_rects_unequal.svg`, three filled rects of three sizes, and
+        // `overlapping_rects_same_fill.svg`, two red rects and a blue one.
+        // Plain rects, so both present. Both pins bumped in the same edit.
+        // ⛔ 93 → 94 (jas, 2026-10-18, sweep 8, boolean.expand's setup):
+        // `compound_painted_and_rect.svg`, `compound_and_rect.svg` with a fill
+        // on the compound wrapper, which the reader now keeps. The unpainted
+        // twin already presents; that this one does is read, not measured
+        // here (this test runs only on the Windows d2d lane). Both pins
+        // bumped in the same edit.
+        // ⛔ 94 → 95 (jas, 2026-10-18, node 24, the justify scripts' setup):
+        // `text_area_basic.svg`, `text_basic.svg` with a 120 px inline-size,
+        // so its text is area text. Plain text, which presents; that this
+        // one does is read, not measured here. Both pins bumped in the same
+        // edit.
+        // ⛔ 95 → 96 (jas, 2026-10-18, sweep 11, the area-text Paragraph
+        // scripts' setup): `text_area_two_para.svg`, two paragraph wrappers
+        // and a first paragraph that wraps at its 240 px inline-size. Flat
+        // text (empty wrappers), which presents; that it does is read, not
+        // measured here. Both pins bumped in the same edit.
+        // ⛔ 96 → 97 (jas, 2026-10-18, the multi-tspan plan's first fixture):
+        // `text_area_styled_wrap.svg`, area text whose bold middle run is long
+        // enough to wrap. NON-flat text with a font override only, which the
+        // walk's segmented lowering carries where a measurer exists, so it
+        // presents (on one line, which is the point of the fixture); that it
+        // does is read, not measured here. Both pins bumped in the same edit.
+        // ⛔ 97 → 98 (jas, 2026-10-19, save keeps every tspan field):
+        // `text_tspan_character_attrs.svg`, AREA text whose middle tspan
+        // carries a baseline shift, case, small caps, tracking, leading,
+        // language and the jas: text modes, and whose last carries a bare
+        // (px) shift. It is area text on purpose: a POINT text tspan with a
+        // shift takes `tspan_needs_legacy` and would refuse, while the plan
+        // (`runs_plan_excludes`) admits a tspan's shift with no decoration.
+        // No `dx` or `transform` for the same reason (the plan refuses both);
+        // the two ports' every-field arms carry those. Expected to present;
+        // that it does is read, not measured here. Both pins bumped in the
+        // same edit.
+        // ⛔ 98 → 99 (jas, 2026-10-26, the Gradient button's op corpus):
+        // `gradient_promote_setup.svg`, one layer holding a rect (solid fill,
+        // solid stroke), a path (no fill) and a line: solid paint only, no
+        // gradient, no text. Expected to present; that it does is read, not
+        // measured here. Both pins bumped in the same edit.
+        // ⛔ 101 → 102 (jas, 2026-11-08, G11 step 4's marquee corpus):
+        // `isolation_marquee.svg`, one layer holding a group (two rects and a
+        // nested group of one rect) and a rect: solid fills, no stroke, no
+        // gradient, no text, no transform. Expected to present; that it does
+        // is read, not measured here (no cargo on the authoring box, O54).
+        // Both pins bumped in the same edit.
+        // ⛔ 102 → 103 (jas, 2026-11-17, STATUS-jas row 53(b)):
+        // `layer_color.svg`, four layers each holding one solid-fill rect, three
+        // of them carrying `jas:layer-color` (one valid, one uppercase, one
+        // unparsable): no stroke, no gradient, no text, no transform. Measured
+        // to present by this test's own run on the authoring box. Both pins
+        // bumped in the same edit.
+        //
         // ⛔ EMPTY IS STILL ASSERTED AS A SET, NOT A COUNT, and the message
         // matters MORE now than when the list had entries: a later change that
         // pushed one document back out would otherwise read as "69, close
@@ -2274,6 +2549,6 @@ mod tests {
             Vec::<(String, &'static str)>::new(),
             "a document left the presentable set. The Windows app drew EVERY one              of the 70 SVG fixtures as of row DR capability 2; an entry here              names the document and the capability it regressed on."
         );
-        assert_eq!(total - refusing.len(), 84, "the whole corpus presents");
+        assert_eq!(total - refusing.len(), 105, "the whole corpus presents");
     }
 }

@@ -7,8 +7,10 @@ no Qt dependency.
 
 from __future__ import annotations
 
+import math
+
 from workspace_interpreter.expr import evaluate
-from workspace_interpreter.state_store import StateStore
+from workspace_interpreter.state_store import StateStore, _native_view
 from workspace_interpreter.stroke_law import DASH_DEFAULT
 
 
@@ -51,6 +53,31 @@ def _set_by_scoped_target(store: StateStore, raw_target: str, value) -> None:
         store.set(rest, value)
     else:
         store.set(target, value)
+
+
+def run_dialog_on_change(ctx: dict, store: StateStore,
+                         actions: dict | None = None,
+                         platform_effects: dict | None = None,
+                         dialogs: dict | None = None,
+                         schema=None,
+                         diagnostics: list | None = None,
+                         **_ignored) -> None:
+    """Dialog on_change post-batch hook. Fires the action declared on
+    the open dialog's on_change field whenever the batch mutated
+    dialog state. Per-batch debounced (one fire per UI tick batch).
+    Re-entrancy guarded so the action's effects do not re-fire.
+    See SCALE_TOOL.md §Preview. ``run_effects`` runs it after every
+    batch, and a widget event after its bind write (``widget_event``),
+    which is a batch of its own that may run no effects at all."""
+    if not store.is_firing_on_change() and store.take_dialog_dirty():
+        on_change_action = store.get_dialog_on_change()
+        if on_change_action:
+            store.set_firing_on_change(True)
+            try:
+                _run_one({"dispatch": on_change_action}, ctx, store, actions,
+                         platform_effects, dialogs, schema, diagnostics)
+            finally:
+                store.set_firing_on_change(False)
 
 
 def run_effects(effects: list, ctx: dict, store: StateStore,
@@ -128,20 +155,8 @@ def run_effects(effects: list, ctx: dict, store: StateStore,
             if as_name is not None and return_value is not None:
                 ctx = {**ctx, as_name: return_value}
 
-    # Dialog on_change post-batch hook. Fires the action declared on
-    # the open dialog's on_change field whenever this batch mutated
-    # dialog state. Per-batch debounced (one fire per UI tick batch).
-    # Re-entrancy guarded so the action's effects do not re-fire.
-    # See SCALE_TOOL.md §Preview.
-    if not store.is_firing_on_change() and store.take_dialog_dirty():
-        on_change_action = store.get_dialog_on_change()
-        if on_change_action:
-            store.set_firing_on_change(True)
-            try:
-                _run_one({"dispatch": on_change_action}, ctx, store, actions,
-                         platform_effects, dialogs, schema, diagnostics)
-            finally:
-                store.set_firing_on_change(False)
+    run_dialog_on_change(ctx, store, actions, platform_effects, dialogs,
+                         schema, diagnostics)
 
     # OP_LOG.md §9, Increment 3b-B: commit the transaction this batch opened (if
     # any), making the whole action one undo step. Name it with the action/event
@@ -178,6 +193,81 @@ def _dispatch_param(v, store: StateStore, ctx: dict):
     return value
 
 
+def _stored(v):
+    """A value as the store holds it: a PATH (alone, or as an element of a list
+    literal such as ``[as_path(param.path)]``) is the ``__path__`` marker, as
+    ``list_toggle`` writes it and as Rust's ``value_to_json`` and Swift's
+    ``valueToAny`` do (STATUS-jas item 38 step 3c)."""
+    from workspace_interpreter.expr_types import Value, ValueType
+    if isinstance(v, Value):
+        return {"__path__": list(v.value)} if v.type == ValueType.PATH else _stored(v.value)
+    if isinstance(v, tuple):
+        return {"__path__": list(v)}
+    if isinstance(v, list):
+        return [_stored(e) for e in v]
+    return v
+
+
+def _brush_library_slug(name: str) -> str:
+    """Save Brush Library's slug: lower-case ASCII letters and digits kept,
+    every other run of characters one `_`, the ends trimmed, `library` when
+    nothing is left (`brush.save_library`)."""
+    import re
+    # ASCII-only lower-casing: str.lower() is Unicode-wide (the Kelvin sign
+    # U+212A becomes "k"), and the ports must not depend on that table.
+    ascii_lower = name.translate({c: c + 32 for c in range(ord("A"), ord("Z") + 1)})
+    return re.sub(r"[^a-z0-9]+", "_", ascii_lower).strip("_") or "library"
+
+
+
+def _save_library(store, kind, panel, lib, name):
+    """Save library `lib` of `<kind>_libraries` under `name` (the
+    `brush.save_library` / `swatch.save_library` law, above)."""
+    import copy
+    libs = store.get_data_path(f"{kind}_libraries")
+    if (not isinstance(lib, str) or not isinstance(name, str) or not name
+            or not isinstance(libs, dict) or not isinstance(libs.get(lib), dict)):
+        return
+    slug = _brush_library_slug(name)
+    if slug != lib and slug in libs:
+        n = 2
+        while f"{slug}_{n}" in libs:
+            n += 1
+        slug = f"{slug}_{n}"
+    saved = copy.deepcopy(libs[lib])
+    saved["name"] = name
+    store.set_data_path(f"{kind}_libraries.{slug}", saved)
+    if slug != lib and kind == "gradient":
+        store.set_panel(panel, "active_library_id", slug)
+    elif slug != lib:
+        store.list_toggle(panel, "open_libraries", slug,
+                          key_field="id", insert={"collapsed": False})
+        store.set_panel(panel, "selected_library", slug)
+    store.pending_writes.append(
+        {"kind": f"{kind}_library", "slug": slug, "manifest": copy.deepcopy(saved)})
+
+def _doc_op_args(spec: dict, eval_ctx: dict) -> dict:
+    """A `doc.op` spec as the op layer reads it: `op` verbatim, every other
+    string field evaluated as an expression in the action's scope, other
+    values verbatim. A PATH value passes as its index list (the op layer's
+    `parse_path` form, not the store's `__path__` marker); a closure as null.
+    Rust `doc_op_args` and Swift `docOpArgs` are the same."""
+    from workspace_interpreter.expr_types import ValueType
+    op = {}
+    for key, v in spec.items():
+        if key == "op" or not isinstance(v, str):
+            op[key] = v
+            continue
+        result = evaluate(v, eval_ctx)
+        if result.type == ValueType.PATH:
+            op[key] = list(result.value)
+        elif result.type == ValueType.CLOSURE:
+            op[key] = None
+        else:
+            op[key] = result.value
+    return op
+
+
 def _used_stroke_brushes(document: dict | None) -> set[str]:
     """Every non-empty ``stroke_brush`` id on any element of the document, at
     any depth (layers and groups nest through ``children``), selected or not.
@@ -189,6 +279,77 @@ def _used_stroke_brushes(document: dict | None) -> set[str]:
             brush = node.get("stroke_brush")
             if isinstance(brush, str) and brush:
                 used.add(brush)
+            for child in node.get("children") or []:
+                walk(child)
+
+    for layer in (document or {}).get("layers") or []:
+        walk(layer)
+    return used
+
+
+def _colour_hex(colour) -> str | None:
+    """A colour as lower-case 6-digit hex without the ``#``, as the ports'
+    ``Color::to_hex`` gives it: a hex string as written, or a structured colour
+    (``space`` rgb / hsb / cmyk, components in 0..1, hue in degrees) converted
+    to RGB and rounded half away from zero (Rust's ``f64::round``, not Python's
+    half-to-even ``round``). ``None`` for anything else."""
+    if isinstance(colour, str):
+        return colour.lstrip("#").lower()
+    if not isinstance(colour, dict):
+        return None
+    space = colour.get("space", "rgb")
+    num = lambda k: float(colour.get(k) or 0.0)
+    if space == "rgb":
+        r, g, b = num("r"), num("g"), num("b")
+    elif space == "cmyk":
+        c, m, y, k = num("c"), num("m"), num("y"), num("k")
+        r, g, b = (1 - c) * (1 - k), (1 - m) * (1 - k), (1 - y) * (1 - k)
+    elif space == "hsb":
+        h, s, v = num("h") % 360.0, num("s"), num("b")
+        cc = v * s
+        x = cc * (1 - abs((h / 60.0) % 2 - 1))
+        m = v - cc
+        r, g, b = [(cc, x, 0), (x, cc, 0), (0, cc, x), (0, x, cc), (x, 0, cc), (cc, 0, x)][int(h // 60) % 6]
+        r, g, b = r + m, g + m, b + m
+    else:
+        return None
+    to = lambda v: max(0, min(255, int(math.floor(v * 255.0 + 0.5))))
+    return f"{to(r):02x}{to(g):02x}{to(b):02x}"
+
+
+def _new_container(kind: str, name: str | None, children: list) -> dict:
+    """A new Layer (``kind`` "layer") or Group holding ``children``, in the
+    form the store holds its document: the op bridge's test JSON, written by
+    the op layer's own codec rather than typed here. The children are already
+    in that form (clones of the store's own elements). A native-form element
+    inserted into a store that has run an op left it holding two forms, and its
+    next op raised (STATUS-jas item 34)."""
+    import json
+    from document.document import Document
+    from geometry.element import Group, Layer
+    from geometry.test_json import document_to_test_json
+    inner = Layer(name=name) if kind == "layer" else Group()
+    doc = Document(layers=(inner,) if kind == "layer" else (Layer(children=(inner,)),))
+    top = json.loads(document_to_test_json(doc))["layers"][0]
+    elem = top if kind == "layer" else top["children"][0]
+    elem["children"] = children
+    return elem
+
+
+def _document_colours(document: dict | None) -> set[str]:
+    """Every fill and stroke colour of every element of the document, at any
+    depth (layers and groups nest through ``children``), as ``_colour_hex``
+    gives it. The swatch.select_unused and swatch.add_used_colors arms read it."""
+    used: set[str] = set()
+
+    def walk(node):
+        if isinstance(node, dict):
+            for slot in ("fill", "stroke"):
+                paint = node.get(slot)
+                if isinstance(paint, dict):
+                    h = _colour_hex(paint.get("color"))
+                    if h is not None:
+                        used.add(h)
             for child in node.get("children") or []:
                 walk(child)
 
@@ -309,17 +470,7 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
         eval_ctx = store.eval_context(ctx)
         name_val = evaluate(str(name_expr), eval_ctx)
         name = name_val.value if name_val.type == ValueType.STRING else "Layer"
-        layer = {
-            "kind": "Layer",
-            "name": name,
-            "children": [],
-            "common": {
-                "visibility": "preview",
-                "locked": False,
-                "opacity": 1.0,
-            },
-        }
-        return None, layer
+        return None, _new_container("layer", name, [])
 
     # doc.create_artboard: { [field]: expr, ... } — ARTBOARDS.md §Menu — New Artboard
     # Factory-and-insert: mints a fresh 8-char base36 id, picks the
@@ -406,6 +557,20 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
         store.move_artboards_down(val.value)
         return None
 
+    # preferences.toggle_member: { key, value } — STATUS-jas item 37
+    # Toggles `value` (an expression) in the LIST preference at `key` (a
+    # literal dotted path), as a user override over the bundle's default.
+    if "preferences.toggle_member" in effect:
+        from workspace_interpreter.expr_types import ValueType
+        spec = effect["preferences.toggle_member"]
+        if not isinstance(spec, dict) or not isinstance(spec.get("key"), str):
+            return None
+        value_result = evaluate(str(spec.get("value")), store.eval_context(ctx))
+        if value_result.type in (ValueType.NULL, ValueType.CLOSURE):
+            return None
+        store.toggle_preference_member(spec["key"], value_result.value)
+        return None
+
     # doc.set_artboard_options_field: { field, value }
     # — ARTBOARDS.md §Artboard Options Dialogue — Global section
     # Writes a document-wide artboard option
@@ -450,6 +615,133 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
         else:
             value = value_expr
         store.set_artboard_field(id_val.value, field, value)
+        return None
+
+    # doc.op: { op: <name>, ...fields } — one journaled op by name, through
+    # the op layer every port has (the model verbs: unlock_all, show_all).
+    # Applied to the store's document (StateStore.apply_op). Every field but
+    # `op` is an expression in the action's scope, so a row action names its
+    # row (`path: param.path`, STATUS-jas item 38); see _doc_op_args.
+    if "doc.op" in effect:
+        spec = effect["doc.op"]
+        if isinstance(spec, dict) and isinstance(spec.get("op"), str):
+            store.apply_op(_doc_op_args(spec, store.eval_context(ctx)))
+        return None
+
+    # doc.make_instance: { offset: <number> } — Object > Make Instance, an
+    # offset by-id reference to the one selected element; its two ids are
+    # minted before the ops (value-in-op). StateStore.make_instance.
+    if "doc.make_instance" in effect:
+        spec = effect["doc.make_instance"]
+        if isinstance(spec, dict) and isinstance(spec.get("offset"), (int, float)):
+            store.make_instance(float(spec["offset"]))
+        return None
+
+    # doc.copy_selection_to_clipboard — Edit > Copy (and Cut's orphan OK): the
+    # selection's payload, recorded for the shell's system clipboard
+    # (StateStore.copy_selection_to_clipboard). Edits nothing.
+    if "doc.copy_selection_to_clipboard" in effect:
+        store.copy_selection_to_clipboard()
+        return None
+
+    # doc.paste: { text: <expr>, offset: <number>, preserve_layers: <bool> } —
+    # the paste actions: the clipboard text the expression names (the shell's
+    # read, `param.clipboard`; null when the read failed) through the op
+    # layer's one paste law, as the `paste` op (the run, the SVG-or-text rule,
+    # the locked-layer refusal). `offset` is the run's base step.
+    if "doc.paste" in effect:
+        spec = effect["doc.paste"]
+        if isinstance(spec, dict) and isinstance(spec.get("offset"), (int, float)):
+            text = evaluate(str(spec.get("text", "")), store.eval_context(ctx)).value
+            store.apply_op({"op": "paste", "text": text if isinstance(text, str) else None,
+                            "offset": float(spec["offset"]),
+                            "preserve_layers": spec.get("preserve_layers") is True})
+        return None
+
+    # doc.place_instance: { master: <expr> } — the Symbols panel's Place
+    # Instance: a minted by-id reference to the master the expression names
+    # (`panel.selected_symbol`), appended and selected. StateStore.place_instance.
+    if "doc.place_instance" in effect:
+        spec = effect["doc.place_instance"]
+        if isinstance(spec, dict):
+            master = evaluate(str(spec.get("master", "")), store.eval_context(ctx))
+            store.place_instance(master.value if isinstance(master.value, str) else None)
+        return None
+
+    # doc.place_concept_instance: { concept: <expr> } — the Concepts panel's
+    # Place Instance: a generated instance of the concept the expression names
+    # (`panel.selected_concept`), with its declared defaults and a minted id,
+    # appended and selected. StateStore.place_concept_instance.
+    if "doc.place_concept_instance" in effect:
+        spec = effect["doc.place_concept_instance"]
+        if isinstance(spec, dict):
+            concept = evaluate(str(spec.get("concept", "")), store.eval_context(ctx))
+            store.place_concept_instance(concept.value if isinstance(concept.value, str) else None)
+        return None
+
+    # doc.promote_to_gradient: { fill_on_top: <expr> } — the fill/stroke
+    # widget's Gradient button: the active attribute of every selected member
+    # without a gradient is promoted from its own seed. StateStore.promote_to_gradient.
+    if "doc.promote_to_gradient" in effect:
+        spec = effect["doc.promote_to_gradient"]
+        if isinstance(spec, dict):
+            fill_on_top = evaluate(str(spec.get("fill_on_top", "")), store.eval_context(ctx)).value
+            if isinstance(fill_on_top, bool):
+                store.promote_to_gradient(fill_on_top)
+        return None
+
+    # doc.demote_to_solid: { fill_on_top: <expr> } — the fill/stroke widget's
+    # Color button: the active attribute of every selected member holding a
+    # gradient becomes its first stop. StateStore.demote_to_solid.
+    if "doc.demote_to_solid" in effect:
+        spec = effect["doc.demote_to_solid"]
+        if isinstance(spec, dict):
+            fill_on_top = evaluate(str(spec.get("fill_on_top", "")), store.eval_context(ctx)).value
+            if isinstance(fill_on_top, bool):
+                store.demote_to_solid(fill_on_top)
+        return None
+
+    # doc.promote_to_concept: {} — Object > Promote to Concept: the one
+    # selected shape a concept's fitter matches becomes a Generated instance
+    # at its path. StateStore.promote_to_concept.
+    if "doc.promote_to_concept" in effect:
+        store.promote_to_concept()
+        return None
+
+    # doc.new_symbol: {} — Make Symbol: the one wholly selected element becomes
+    # a master; returns the master's id (read after the op) for `as:`.
+    # StateStore.new_symbol.
+    if "doc.new_symbol" in effect:
+        return None, store.new_symbol()
+
+    # doc.delete_symbol: { master: <expr> } — Delete Symbol: the master the
+    # expression names leaves the store. StateStore.delete_symbol.
+    if "doc.delete_symbol" in effect:
+        spec = effect["doc.delete_symbol"]
+        if isinstance(spec, dict):
+            store.delete_symbol(evaluate(str(spec.get("master", "")), store.eval_context(ctx)).value)
+        return None
+
+    # doc.apply_concept_operation: { op_id: <expr> } — a Concepts-panel
+    # operation button: the operation's `set:` resolved over the one selected
+    # generated instance's params. StateStore.apply_concept_operation.
+    if "doc.apply_concept_operation" in effect:
+        spec = effect["doc.apply_concept_operation"]
+        if isinstance(spec, dict):
+            op_id = evaluate(str(spec.get("op_id", "")), store.eval_context(ctx)).value
+            store.apply_concept_operation(op_id)
+        return None
+
+    # doc.set_concept_param: { name: <expr>, value: <expr> } — a Concepts-panel
+    # parameter field's commit: params[name] = value on the one selected
+    # generated instance. StateStore.set_concept_param.
+    if "doc.set_concept_param" in effect:
+        spec = effect["doc.set_concept_param"]
+        if isinstance(spec, dict):
+            ectx = store.eval_context(ctx)
+            name = evaluate(str(spec.get("name", "")), ectx).value
+            value = evaluate(str(spec.get("value", "")), ectx).value
+            store.set_concept_param(name, value)
         return None
 
     # doc.delete_at: path_expr — PHASE3 §5.5
@@ -552,15 +844,7 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
         for p in reversed(sorted_paths):
             store.delete_element_at(p)
         # Construct the group element
-        group = {
-            "kind": "Group",
-            "children": children,
-            "common": {
-                "visibility": "preview",
-                "locked": False,
-                "opacity": 1.0,
-            },
-        }
+        group = _new_container("group", None, children)
         # Insert at the topmost-source position under the shared parent
         store.insert_at(insert_path_parent, insert_index, group)
         return None
@@ -580,7 +864,7 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
             return None
         # Fetch the element to check it's a Group
         elem = store.get_element(path)
-        if not isinstance(elem, dict) or elem.get("kind") != "Group":
+        if not isinstance(elem, dict) or _native_view(elem).get("kind") != "Group":
             return None
         children = elem.get("children", [])
         # Remove the group at path
@@ -640,16 +924,7 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
         # Delete in reverse (keeps indices valid during deletion)
         for p in reversed(sorted_paths):
             store.delete_element_at(p)
-        new_layer = {
-            "kind": "Layer",
-            "name": name,
-            "children": children,
-            "common": {
-                "visibility": "preview",
-                "locked": False,
-                "opacity": 1.0,
-            },
-        }
+        new_layer = _new_container("layer", name, children)
         # Append at end — collect_in_new_layer semantics: "above all
         # existing layers" = highest index (visually topmost).
         if store.document() is not None:
@@ -827,6 +1102,149 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
             ])
             return None
 
+    # brush.save_library: { library, name } -- Save Brush Library's confirm
+    # (the 2026-10-28 jas brush-library design, B.2). Both operands are
+    # EXPRESSIONS. The slug keeps lower-case ASCII letters and digits, turns
+    # every other run into one `_`, trims the ends, and is `library` when
+    # nothing is left. The source's own slug saves IN PLACE; another existing
+    # slug takes the first free `_2`, `_3`, ... . The library written is a
+    # deep copy of the source with `name` set; a NEW one opens expanded and
+    # becomes the selected library (the brush selection is kept, slugs being
+    # copied unchanged). One `{kind, slug, manifest}` request goes on the
+    # store's `pending_writes` for the host. An empty name or a missing source
+    # is a no-op.
+    # swatch.save_library: { library, name } -- the same law over
+    # data.swatch_libraries and the Swatches panel (design §3.4), queuing a
+    # `swatch_library` write. One implementation: `_save_library`.
+    # gradient.save_library: the same law, but the Gradient panel shows ONE
+    # library, so a new one becomes panel.active_library_id (design
+    # 2026-11-17 gradient-library tier, §2).
+    for key, kind, panel in (("brush.save_library", "brush", "brushes"),
+                             ("swatch.save_library", "swatch", "swatches"),
+                             ("gradient.save_library", "gradient", "gradient")):
+        if key in effect:
+            spec = effect[key] if isinstance(effect[key], dict) else {}
+            _save_library(store, kind, panel, _eval(spec.get("library"), store, ctx),
+                          _eval(spec.get("name"), store, ctx))
+            return None
+
+    # swatch.duplicate_selected / swatch.delete_selected: { library, indices }
+    # and swatch.sort_by_name / swatch.select_unused / swatch.add_used_colors:
+    # { library } — the Swatches panel's five library verbs (swatches.yaml
+    # § menu). Both operands are EXPRESSIONS (the actions pass
+    # panel.selected_library and panel.selected_swatches, which holds INDICES
+    # into that library). The swatches are data.swatch_libraries.<library>
+    # .swatches; a missing library, or one with no swatch list, is a no-op.
+    # * duplicate: indices ascending, negative or out-of-range skipped; each
+    #   copy goes right after its original (a running offset tracks the
+    #   inserts), named "<name> copy", and the copies become the selection.
+    # * delete: indices descending, negative or out-of-range skipped; the
+    #   selection is cleared.
+    # * sort: by name, STABLE, by code point (Python's str order; a missing
+    #   name is ""); the selection is cleared, since indices move.
+    # * select unused: every index whose colour (lower-case hex, no "#") is
+    #   no element's fill or stroke colour, at any depth.
+    # * add used colours: each document colour the library lacks, sorted by
+    #   hex, appended as {"name": "R=r G=g B=b", "color": "#hex",
+    #   "color_mode": "rgb", "color_type": "process", "global": false}.
+    for key in ("swatch.duplicate_selected", "swatch.delete_selected", "swatch.sort_by_name",
+                "swatch.select_unused", "swatch.add_used_colors"):
+        if key in effect:
+            spec = effect[key] if isinstance(effect[key], dict) else {}
+            lib = _eval(spec.get("library"), store, ctx)
+            if not isinstance(lib, str) or not lib:
+                return None
+            path = f"swatch_libraries.{lib}.swatches"
+            swatches = store.get_data_path(path)
+            if not isinstance(swatches, list):
+                return None
+            swatches = list(swatches)
+            if key in ("swatch.duplicate_selected", "swatch.delete_selected"):
+                raw = _eval(spec.get("indices"), store, ctx)
+                indices = [i for i in (raw if isinstance(raw, list) else [])
+                           if isinstance(i, (int, float)) and not isinstance(i, bool) and i >= 0]
+                indices = [int(i) for i in indices]
+                if key == "swatch.delete_selected":
+                    for i in sorted(indices, reverse=True):
+                        if i < len(swatches):
+                            del swatches[i]
+                    store.set_data_path(path, swatches)
+                    store.set_panel("swatches", "selected_swatches", [])
+                    return None
+                offset, picked = 0, []
+                for i in sorted(indices):
+                    pos = i + offset
+                    if pos >= len(swatches):
+                        continue
+                    original = swatches[pos]
+                    copy = dict(original) if isinstance(original, dict) else {}
+                    name = copy.get("name") if isinstance(copy.get("name"), str) else ""
+                    copy["name"] = f"{name} copy"
+                    swatches.insert(pos + 1, copy)
+                    picked.append(pos + 1)
+                    offset += 1
+                store.set_data_path(path, swatches)
+                store.set_panel("swatches", "selected_swatches", picked)
+                return None
+            if key == "swatch.sort_by_name":
+                def name(s):
+                    n = s.get("name") if isinstance(s, dict) else None
+                    return n if isinstance(n, str) else ""
+                store.set_data_path(path, sorted(swatches, key=name))
+                store.set_panel("swatches", "selected_swatches", [])
+                return None
+            used = _document_colours(store.document())
+            def hex_of(s):
+                c = s.get("color") if isinstance(s, dict) else None
+                return c.lstrip("#").lower() if isinstance(c, str) else ""
+            if key == "swatch.select_unused":
+                store.set_panel("swatches", "selected_swatches",
+                                [i for i, s in enumerate(swatches) if hex_of(s) not in used])
+                return None
+            have = {hex_of(s) for s in swatches}
+            for h in sorted(used):
+                if h in have or len(h) != 6:
+                    continue
+                r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+                swatches.append({"name": f"R={r} G={g} B={b}", "color": f"#{h}",
+                                 "color_mode": "rgb", "color_type": "process", "global": False})
+            store.set_data_path(path, swatches)
+            return None
+
+    # swatch.store: { mode, library, index, name, color, color_mode } — Swatch
+    # Options' OK (swatch_options_confirm). Every operand is an EXPRESSION.
+    # The swatch is {name, color, color_mode, color_type: "process", global:
+    # false}, with `color` as "#rrggbb" lower-case. Edit REPLACES the swatch at
+    # `index` (a non-integer, negative or out-of-range index is a no-op);
+    # create appends. A missing library is a no-op.
+    if "swatch.store" in effect:
+        spec = effect["swatch.store"] if isinstance(effect["swatch.store"], dict) else {}
+        lib = _eval(spec.get("library"), store, ctx)
+        if not isinstance(lib, str) or not lib:
+            return None
+        path = f"swatch_libraries.{lib}.swatches"
+        swatches = store.get_data_path(path)
+        if not isinstance(swatches, list):
+            return None
+        name = _eval(spec.get("name"), store, ctx)
+        colour = _colour_hex(_eval(spec.get("color"), store, ctx)) or "000000"
+        mode = _eval(spec.get("color_mode"), store, ctx)
+        swatch = {"name": name if isinstance(name, str) else "", "color": f"#{colour}",
+                  "color_mode": mode if isinstance(mode, str) and mode else "rgb",
+                  "color_type": "process", "global": False}
+        swatches = list(swatches)
+        if _eval(spec.get("mode"), store, ctx) == "edit":
+            index = _eval(spec.get("index"), store, ctx)
+            if (isinstance(index, (int, float)) and not isinstance(index, bool)
+                    and index >= 0 and int(index) == index and int(index) < len(swatches)):
+                swatches[int(index)] = swatch
+            else:
+                return None
+        else:
+            swatches.append(swatch)
+        store.set_data_path(path, swatches)
+        return None
+
     # foreach: { source, as } do: [...] — PHASE3 §5.3
     # Evaluates source once; each iteration runs do: in a fresh scope
     # with `as:` bound to the item. Bindings inside do: do not leak
@@ -937,7 +1355,7 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
     if "set_panel_state" in effect:
         sps = effect["set_panel_state"]
         key = sps.get("key", "")
-        value = _eval(sps.get("value", "null"), store, ctx)
+        value = _stored(_eval(sps.get("value", "null"), store, ctx))
         panel_id = sps.get("panel") or store.get_active_panel_id()
         if panel_id:
             store.set_panel(panel_id, key, value)
@@ -1065,7 +1483,11 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
                                         "reason": "field_not_writable"})
         return
 
-    # list_toggle: { target, value } -- set membership, the checkbox primitive
+    # list_toggle: { target, value, panel?, key?, insert? } -- set membership,
+    # the checkbox primitive; `panel.<key>` on the named panel when `panel` is
+    # given (as set_panel_state), else the active one. With `key`, membership
+    # is `item[key] == value` over a list of objects and the item added is
+    # `{key: value}` beside the YAML-literal `insert` fields.
     if "list_toggle" in effect:
         lt = effect["list_toggle"]
         target = lt.get("target", "")
@@ -1082,9 +1504,10 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
         else:
             value = result.value
         if len(parts) == 2 and parts[0] == "panel":
-            panel_id = store.get_active_panel_id()
+            panel_id = lt.get("panel") or store.get_active_panel_id()
             if panel_id:
-                store.list_toggle(panel_id, parts[1], value)
+                store.list_toggle(panel_id, parts[1], value,
+                                  key_field=lt.get("key"), insert=lt.get("insert"))
         return
 
     # dispatch: action_name or { action, params }
@@ -1110,6 +1533,18 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
         return
 
     # open_dialog: { id, params }
+    # open_menu: { id } -- ask the host to pop up the declared menu item `id`'s
+    # submenu (the 2026-10-28 jas brush-library design, A.3). The id is a
+    # LITERAL, as open_dialog's is. It is recorded as the store's
+    # `pending_menu`, the latest request winning; an empty or non-string id
+    # records nothing.
+    if "open_menu" in effect:
+        om = effect["open_menu"]
+        menu_id = om.get("id") if isinstance(om, dict) else om
+        if isinstance(menu_id, str) and menu_id:
+            store.pending_menu = menu_id
+        return
+
     if "open_dialog" in effect:
         od = effect["open_dialog"]
         dlg_id = od.get("id", "") if isinstance(od, dict) else str(od)

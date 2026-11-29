@@ -14,6 +14,148 @@ import Foundation
 /// computed fields like `new_layer_insert_index` and
 /// `layers_panel_selection_count` see live panel state. Pass `[]`
 /// from callers that don't have layers-panel context.
+/// The Layers tree's display label for an element (the panel's tree and
+/// `element_tree` share it). A round ellipse reads `Circle`.
+func treeTypeLabel(_ elem: Element) -> String {
+    switch elem {
+    case .line: return "Line"
+    case .rect: return "Rectangle"
+    case .ellipse(let e): return e.rx == e.ry ? "Circle" : "Ellipse"
+    case .polyline: return "Polyline"
+    case .polygon: return "Polygon"
+    case .path: return "Path"
+    case .text: return "Text"
+    case .textPath: return "Text Path"
+    case .group: return "Group"
+    case .layer: return "Layer"
+    case .live(let v):
+        switch v {
+        case .compoundShape: return "Compound Shape"
+        case .reference: return "Reference"
+        case .recorded: return "Recorded"
+        case .generated: return "Generated"
+        case .transformed: return "Transformed"
+        }
+    }
+}
+
+/// An element's test-JSON `type`, which the row template compares.
+private func treeTypeName(_ elem: Element) -> String {
+    switch elem {
+    case .line: return "line"
+    case .rect: return "rect"
+    case .ellipse: return "ellipse"
+    case .polyline: return "polyline"
+    case .polygon: return "polygon"
+    case .path: return "path"
+    case .text: return "text"
+    case .textPath: return "text_path"
+    case .group: return "group"
+    case .layer: return "layer"
+    case .live: return "live"
+    }
+}
+
+/// One element as `element_at` reads it below a top-level layer (STATUS-jas
+/// row 75): `kind`, `name`, `common` {visibility, locked}, and a container's
+/// `children`, recursively. The reference's view carries the document's own
+/// subtree; without `children` here a sublayer's Layer Options read null.
+/// The shared fixture is `element_tree.json`'s `element_at_cases`.
+func elementNodeView(_ elem: Element) -> [String: Any] {
+    let vis: String
+    switch elem.visibility {
+    case .invisible: vis = "invisible"
+    case .outline: vis = "outline"
+    case .preview: vis = "preview"
+    }
+    var view: [String: Any] = [
+        "kind": treeTypeLabel(elem),
+        "name": elem.name as Any? ?? NSNull(),
+        "common": ["visibility": vis, "locked": elem.isLocked],
+    ]
+    if case .group(let g) = elem { view["children"] = g.children.map(elementNodeView) }
+    if case .layer(let l) = elem { view["children"] = l.children.map(elementNodeView) }
+    return view
+}
+
+/// `active_document.element_tree` (STATUS-jas item 38): the document's rows
+/// for the Layers panel's `tree_view`, topmost first (REVERSE z) and depth
+/// first. A row is selected when its path is at or under a selected path.
+/// Collapse, panel selection, renaming, filters and isolation are the widget's
+/// own binds. Mirrors Rust `document_views::element_tree`; the shared fixture
+/// is `test_fixtures/layers/element_tree.json`.
+public func elementTree(_ doc: Document) -> [[String: Any]] {
+    var rows: [[String: Any]] = []
+    let selected = doc.selectedPaths
+    // `layerColor`: the nearest LAYER's colour at or above the row (row
+    // 53(b)), a layer row's own; "" when that layer has none, never invented.
+    func walk(_ children: [Element], _ prefix: [Int], _ depth: Int, _ layerColor: String) {
+        for i in children.indices.reversed() {
+            let elem = children[i]
+            let path = prefix + [i]
+            var color = layerColor
+            if case .layer(let l) = elem { color = l.color ?? "" }
+            let vis: String = {
+                switch elem.visibility {
+                case .invisible: return "invisible"
+                case .outline: return "outline"
+                case .preview: return "preview"
+                }
+            }()
+            var kids: [Element]? = nil
+            if case .group(let g) = elem { kids = g.children }
+            if case .layer(let l) = elem { kids = l.children }
+            let name = elem.name ?? ""
+            let typeLabel = treeTypeLabel(elem)
+            rows.append([
+                "path": path, "depth": depth, "id": elem.id as Any? ?? NSNull(),
+                "name": name, "type": treeTypeName(elem), "type_label": typeLabel,
+                // Row 309c: the name a label is read from, so a row template's
+                // summary resolves on every row (the visible text marks an
+                // unnamed element with <type_label>; this carries no brackets).
+                "name_or_type": name.isEmpty ? typeLabel : name,
+                "visibility": vis, "locked": elem.isLocked, "is_container": kids != nil,
+                "element_selected": pathIsSelectedOrUnder(selected, path),
+                "ancestor_layer_color": color,
+            ])
+            if let kids { walk(kids, path, depth + 1, color) }
+        }
+    }
+    walk(doc.layers.map { Element.layer($0) }, [], 0, "")
+    return rows
+}
+
+/// The Layers tree's ROWS TO DRAW (STATUS-jas item 38 step 1b, flask §591):
+/// `element_tree`'s rows resolved against the `tree_view` widget's binds, in
+/// the core, so a materializer draws them verbatim. A row under a collapsed
+/// CONTAINER is hidden; the container keeps its row. Each row gains
+/// `collapsed` (true only on a container), `panel_selected` and `renaming`
+/// (exact path matches). The binds are PATHS, as both ports key them; a leaf
+/// or a path no row has in `collapsed` is inert. Mirrors the reference's
+/// `tree_visible_rows`; the shared fixture is `element_tree.json`'s
+/// `visible_cases`.
+public func treeVisibleRows(
+    _ rows: [[String: Any]],
+    collapsed: [[Int]],
+    panelSelection: [[Int]],
+    renaming: [Int]?
+) -> [[String: Any]] {
+    var hiddenUnder: [[Int]] = []
+    var out: [[String: Any]] = []
+    for row in rows {
+        let path = row["path"] as? [Int] ?? []
+        if hiddenUnder.contains(where: { path.starts(with: $0) }) { continue }
+        let folded = (row["is_container"] as? Bool ?? false) && collapsed.contains(path)
+        var r = row
+        r["collapsed"] = folded
+        r["panel_selected"] = panelSelection.contains(path)
+        r["renaming"] = renaming == path
+        if folded { hiddenUnder.append(path) }
+        out.append(r)
+    }
+    return out
+}
+
 public func buildActiveDocumentView(
     model: Model?,
     layersPanelSelection: [[Int]] = [],
@@ -22,14 +164,23 @@ public func buildActiveDocumentView(
     guard let m = model else {
         return [
             "top_level_layers": [] as [Any],
+            "element_tree": [] as [Any],
             "top_level_layer_paths": [] as [Any],
             "next_layer_name": "Layer 1",
             "new_layer_insert_index": 0,
             "layers_panel_selection_count": layersPanelSelection.count,
             "layers_panel_selection_is_container": false,
             "layers_panel_selection_has_group": false,
+            // The Layers menu's toggle-all facts: no layers, all false.
+            "any_layer_visible": false,
+            "any_layer_preview": false,
+            "any_layer_unlocked": false,
             "selection_has_brushed_stroke": false,
             "selection_is_single_brushed_stroke": false,
+            // Nothing is selected, so a delete strands nothing.
+            "selection_orphan_count": 0,
+            // No document: no masters to count.
+            "symbol_usage": [String: Any](),
             "has_selection": false,
             "selection_count": 0,
             "element_selection": [] as [Any],
@@ -78,6 +229,10 @@ public func buildActiveDocumentView(
                 "locked": layer.locked,
             ],
             "path": pathJson,
+            // The layer's own colour (row 53(b)), null when it has none;
+            // Layer Options' edit mode reads it through element_at.
+            "color": layer.color as Any? ?? NSNull(),
+            "children": layer.children.map(elementNodeView),
         ])
         topLevelLayerPaths.append(pathJson)
         if let n = layer.name { layerNames.insert(n) }
@@ -97,7 +252,9 @@ public func buildActiveDocumentView(
         guard layersPanelSelection.count == 1,
               let e = m.document.tryGetElement(layersPanelSelection[0]) else { return false }
         switch e {
-        case .group, .layer: return true
+        // A Transformed wrapper is entered to edit its child (route 4 slice
+        // 3b). Rust's `active_document_view` agrees.
+        case .group, .layer, .live(.transformed): return true
         default: return false
         }
     }()
@@ -188,14 +345,26 @@ public func buildActiveDocumentView(
     }.count
     return [
         "top_level_layers": topLevelLayers,
+        "element_tree": elementTree(m.document),
         "top_level_layer_paths": topLevelLayerPaths,
         "next_layer_name": nextLayerName,
         "new_layer_insert_index": newLayerInsertIndex,
         "layers_panel_selection_count": layersPanelSelection.count,
         "layers_panel_selection_is_container": layersPanelSelectionIsContainer,
         "layers_panel_selection_has_group": layersPanelSelectionHasGroup,
+        // The Layers menu's toggle-all labels read these (`layers.yaml`).
+        "any_layer_visible": layerFacts(m.document.layers).visible,
+        "any_layer_preview": layerFacts(m.document.layers).preview,
+        "any_layer_unlocked": layerFacts(m.document.layers).unlocked,
         "has_selection": !m.document.selection.isEmpty,
         "selection_count": m.document.selection.count,
+        // How many live references deleting the selection would strand
+        // (`runtime_contexts.yaml`); `delete_selection` asks before one.
+        "selection_orphan_count": m.document.selection.isEmpty ? 0
+            : DependencyIndex.orphanedReferences(m.document, m.document.selection.map(\.path)).count,
+        // Every master's live instance count (`runtime_contexts.yaml`);
+        // `delete_symbol_action` asks before it empties an instance.
+        "symbol_usage": symbolUsage(m.document),
         "element_selection": elementSelection,
         // The per-document recent colours, the one writable document list
         // (`runtime_contexts.yaml`), which Color and Swatches both read.
@@ -339,6 +508,8 @@ private func documentSetupView(_ s: DocumentSetup) -> [String: Any] {
         "simulate_colored_paper": s.simulateColoredPaper,
         "transparency_flattener_preset": s.transparencyFlattenerPreset.rawValue,
         "discard_white_overprint": s.discardWhiteOverprint,
+        "page_isolated_blending": s.pageIsolatedBlending,
+        "page_knockout_group": s.pageKnockoutGroup,
     ]
 }
 
@@ -482,4 +653,29 @@ public func buildSelectionPredicates(model: Model?) -> [String: Any] {
         "selection_mask_linked": first?.linked ?? true,
         "editing_target_is_mask": editingMask,
     ]
+}
+
+/// The Layers menu's three toggle-all facts over the top-level layers
+/// (`runtime_contexts.yaml`): any layer not invisible, any layer in preview,
+/// any layer unlocked; all false with no layers. Rust
+/// `document_views::layer_facts`, the reference's `_layer_facts`.
+func layerFacts(_ layers: [Layer]) -> (visible: Bool, preview: Bool, unlocked: Bool) {
+    (layers.contains { $0.visibility != .invisible },
+     layers.contains { $0.visibility == .preview },
+     layers.contains { !$0.locked })
+}
+
+/// `active_document.symbol_usage` (`runtime_contexts.yaml`): every master's id
+/// mapped to how many live references target it, 0 for an unused one, so
+/// `symbol_usage[id] > 0` reads a number for any master. Empty with no
+/// masters. Rust `document_views::symbol_usage`.
+func symbolUsage(_ doc: Document) -> [String: Any] {
+    if doc.symbols.isEmpty { return [:] }
+    let rdeps = DependencyIndex.build(doc).rdeps
+    var out: [String: Any] = [:]
+    for master in doc.symbols {
+        guard let id = master.id else { continue }
+        out[id] = rdeps[id]?.count ?? 0
+    }
+    return out
 }

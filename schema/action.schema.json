@@ -48,6 +48,11 @@
     "tier": {
       "type": "integer"
     },
+    "native": {
+      "type": "string",
+      "minLength": 1,
+      "description": "A host act a YAML cannot express (an OS dialog, the window, the dock), with its reason. The effects stay a log stub; scripts/check_action_implementations.py verifies the action is native in both active ports."
+    },
     "enabled_when": {
       "type": "string",
       "description": "An expression in the workspace expression language, evaluated against the surface's context (panel / state / active_document / \u2026)."
@@ -69,7 +74,8 @@
               "enum",
               "bool",
               "color",
-              "state_ref"
+              "state_ref",
+              "path"
             ]
           },
           "values": {
@@ -140,6 +146,7 @@
             "brush.delete_selected": {},
             "brush.duplicate_selected": {},
             "brush.options_confirm": {},
+            "brush.save_library": {},
             "brush.select_unused": {},
             "brush.sort_by_name": {},
             "clear_dialog_snapshot": {},
@@ -166,8 +173,64 @@
             "doc.duplicate_artboard": {},
             "doc.insert_after": {},
             "doc.insert_at": {},
+            "doc.make_instance": {
+              "type": "object",
+              "required": ["offset"],
+              "properties": { "offset": { "type": "number" } }
+            },
+            "doc.paste": {
+              "type": "object",
+              "required": ["text", "offset"],
+              "properties": {
+                "text": { "type": "string" },
+                "offset": { "type": "number" },
+                "preserve_layers": { "type": "boolean" }
+              }
+            },
+            "doc.place_instance": {
+              "type": "object",
+              "required": ["master"],
+              "properties": { "master": { "type": "string" } }
+            },
+            "doc.place_concept_instance": {
+              "type": "object",
+              "required": ["concept"],
+              "properties": { "concept": { "type": "string" } }
+            },
+            "doc.delete_symbol": {
+              "type": "object",
+              "required": ["master"],
+              "properties": { "master": { "type": "string" } }
+            },
+            "doc.apply_concept_operation": {
+              "type": "object",
+              "required": ["op_id"],
+              "properties": { "op_id": { "type": "string" } }
+            },
+            "doc.promote_to_concept": { "type": "object" },
+            "doc.demote_to_solid": {
+              "type": "object",
+              "required": ["fill_on_top"],
+              "properties": { "fill_on_top": { "type": "string" } }
+            },
+            "doc.promote_to_gradient": {
+              "type": "object",
+              "required": ["fill_on_top"],
+              "properties": { "fill_on_top": { "type": "string" } }
+            },
+            "doc.new_symbol": { "type": "object" },
+            "doc.set_concept_param": {
+              "type": "object",
+              "required": ["name", "value"],
+              "properties": { "name": { "type": "string" }, "value": { "type": "string" } }
+            },
             "doc.move_artboards_down": {},
             "doc.move_artboards_up": {},
+            "doc.op": {
+              "type": "object",
+              "required": ["op"],
+              "properties": { "op": { "type": "string" } }
+            },
             "doc.preview.clear": {},
             "doc.preview.restore": {},
             "doc.rotate.apply": {},
@@ -186,6 +249,7 @@
             "doc.set_print_preferences_field": {},
             "doc.shear.apply": {},
             "doc.snapshot": {},
+            "doc.translate_selection": {},
             "doc.unpack_group_at": {},
             "doc.wrap_in_group": {},
             "doc.wrap_in_layer": {},
@@ -197,8 +261,10 @@
             "expand_compound_shape": {},
             "foreach": {},
             "geometry.export_pdf": {},
+            "gradient.save_library": {},
             "if": {},
             "increment": {},
+            "layout": {},
             "let": {},
             "list_push": {},
             "list_toggle": {},
@@ -207,8 +273,11 @@
             "make_compound_shape": {},
             "maximize": {},
             "open_dialog": {},
+            "open_menu": {},
             "pop": {},
+            "preferences.toggle_member": {},
             "release_compound_shape": {},
+            "release_transform": {},
             "remove_child": {},
             "repeat_boolean_operation": {},
             "reset_boolean_panel": {},
@@ -223,6 +292,13 @@
             "show_panel": {},
             "swap": {},
             "swap_panel_state": {},
+            "swatch.add_used_colors": {},
+            "swatch.delete_selected": {},
+            "swatch.duplicate_selected": {},
+            "swatch.save_library": {},
+            "swatch.select_unused": {},
+            "swatch.sort_by_name": {},
+            "swatch.store": {},
             "switch_appearance": {},
             "tile": {},
             "toggle": {},

@@ -55,7 +55,12 @@ impl JasBytes {
     /// Leak a `String` into a caller-owned span. The capacity is dropped to the
     /// length first so `jas_free` can reconstitute the exact allocation.
     fn from_string(s: String) -> Self {
-        let mut boxed = s.into_bytes().into_boxed_slice();
+        Self::from_vec(s.into_bytes())
+    }
+
+    /// [`from_string`](Self::from_string) for bytes that are not text (a PDF).
+    fn from_vec(v: Vec<u8>) -> Self {
+        let mut boxed = v.into_boxed_slice();
         let ptr = boxed.as_mut_ptr();
         let len = boxed.len();
         std::mem::forget(boxed);
@@ -144,6 +149,11 @@ pub struct JasEngine {
     /// While it is clear, the scope reads no tab (`tab_count` 0, `active_tab`
     /// -1, an empty `open_documents`), which is `remove_tab`'s own spec.
     document_open: std::cell::Cell<bool>,
+    /// The bytes File > Revert returns to: the file last opened
+    /// ([`JasEngine::open_svg`]) or saved ([`jas_document_mark_saved`]), as
+    /// the web's `TabState::saved_svg`. `None` for a document the engine was
+    /// handed any other way, which has nothing on disk to return to.
+    saved_svg: RefCell<Option<String>>,
     last_error: RefCell<Option<String>>,
     /// The panel state a materialized panel binds to (S-C.1).
     ///
@@ -174,6 +184,11 @@ pub struct JasEngine {
     /// every colour tick (`panel_scope::sync_colour_state`), so an effect that
     /// reads them reads what the panels show.
     store: RefCell<StateStore>,
+    /// The canvas selection the Layers reveal last ran for (row 78 step 3).
+    /// Each pointer, action and event crossing ends by running the reveal if
+    /// the selection CHANGED since, so the level-1 runner sees it as the
+    /// shell does. `None` until the first crossing.
+    layers_reveal_seen: RefCell<Option<Vec<Vec<usize>>>>,
     /// ⭐ ROW DU: physical pixels per DIP, as the shell's display reports it.
     ///
     /// ⛔ IT LIVES HERE, NOT IN THE SHELL. The shell sends the physical pixels
@@ -182,10 +197,32 @@ pub struct JasEngine {
     /// single most common Windows-app defect there is -- on the far side of the
     /// boundary, which is what BL1 exists to prevent.
     dpi_scale: std::cell::Cell<f64>,
+    /// The shell's surface in PHYSICAL pixels, `None` until it states one. Kept
+    /// in the shell's units for the same reason as `dpi_scale`: the model's
+    /// viewport is DIPs, derived here whenever either changes, so a scale
+    /// change alone re-sizes it and C# never divides.
+    surface_px: std::cell::Cell<Option<(f64, f64)>>,
     /// The tool the pointer drives, by index into `ffi_pointer::TOOL_IDS`.
     /// Built lazily: a `YamlTool` costs a workspace lookup and a state-store
     /// init, and most engines never take a pointer at all.
     tool: RefCell<Option<(usize, Box<dyn crate::tools::tool::CanvasTool>)>>,
+    /// The dock layout a shell draws (FP-2): `None` until `jas_layout_load`.
+    layout: RefCell<Option<crate::workspace::workspace::WorkspaceLayout>>,
+    /// The PENDING timers (finding 1 of the 10-30 sitting), by (panel, timer
+    /// id): the effects a `start_timer` keeps until the shell's tick. The
+    /// shell holds only the clock, so a tick for an id not here (cancelled,
+    /// already fired, never started) runs nothing. Each start has a `seq`
+    /// (jas §864 item 4): every press re-arms the SAME id, so only a tick that
+    /// echoes the pending start's `seq` runs it.
+    timers: RefCell<std::collections::BTreeMap<(String, String), (u64, Vec<serde_json::Value>)>>,
+    /// The last timer `seq` handed out; the next start takes one more.
+    timer_seq: std::cell::Cell<u64>,
+    /// The agent session beside the document (O25 A6 R2): the attached
+    /// client's subscription and proposal counter. It BORROWS `model` per call
+    /// (`mcp::SessionState`), so the engine stays the document's one owner and
+    /// a proposal is drawn, accepted and undone in the document the shell
+    /// paints. Reset by [`jas_mcp_attach`] for each client.
+    mcp: RefCell<crate::mcp::SessionState>,
 }
 
 impl JasEngine {
@@ -204,6 +241,14 @@ impl JasEngine {
     /// `jas_document_json`).
     pub(crate) fn with_document<R>(&self, f: impl FnOnce(&crate::document::document::Document) -> R) -> R {
         f(self.model.borrow().document())
+    }
+
+    /// The artboard facts the Artboards panel reads (`artboards_panel_selection_ids`,
+    /// `current_artboard`, …), from the engine's store and document: what a
+    /// tool running on its own store is handed before a claimed key.
+    pub(crate) fn artboard_facts(&self) -> serde_json::Value {
+        serde_json::Value::Object(crate::panel_scope::artboard_facts(
+            &self.store.borrow(), self.model.borrow().document()))
     }
 
     /// Open `doc` as the session's document — a NEW model, not a mutation.
@@ -235,10 +280,57 @@ impl JasEngine {
         f(&mut self.model.borrow_mut())
     }
 
+    /// The engine's store, for a sibling module (the pointer route's Align
+    /// key-object intercept reads and writes the Align panel's scope).
+    pub(crate) fn with_store_mut<R>(&self, f: impl FnOnce(&mut StateStore) -> R) -> R {
+        f(&mut self.store.borrow_mut())
+    }
+
+    /// Row 78: the Layers reveal, when the canvas selection CHANGED since it
+    /// last ran: actions.yaml `scroll_to_selected`'s law
+    /// (`tree_reveal_keep`) over the Layers panel's `collapsed_paths`. Run at
+    /// the end of every pointer, action and event crossing, never from a draw.
+    pub(crate) fn reveal_layers_selection_if_changed(&self) {
+        let mut sel: Vec<Vec<usize>> = self.model.borrow().document().selection
+            .iter().map(|es| es.path.clone()).collect();
+        sel.sort();
+        if self.layers_reveal_seen.borrow().as_ref() == Some(&sel) {
+            return;
+        }
+        *self.layers_reveal_seen.borrow_mut() = Some(sel.clone());
+        let mut store = self.store.borrow_mut();
+        let Some(items) = store.get_panel("layers_panel_content", "collapsed_paths").as_array().cloned() else {
+            return;
+        };
+        let before = items.len();
+        let kept = crate::interpreter::expr_eval::tree_reveal_keep(items, &sel);
+        if kept.len() != before {
+            store.set_panel("layers_panel_content", "collapsed_paths", serde_json::Value::Array(kept));
+        }
+    }
+
     /// Name a refusal for [`jas_last_error_json`] from a sibling module.
     pub(crate) fn set_last_error(&self, json: String) { *self.last_error.borrow_mut() = Some(json); }
     pub(crate) fn dpi_scale(&self) -> f64 { self.dpi_scale.get() }
-    pub(crate) fn set_dpi_scale(&self, s: f64) { self.dpi_scale.set(s); }
+    pub(crate) fn set_dpi_scale(&self, s: f64) {
+        self.dpi_scale.set(s);
+        self.sync_viewport();
+    }
+    pub(crate) fn set_surface_px(&self, w: f64, h: f64) {
+        self.surface_px.set(Some((w, h)));
+        self.sync_viewport();
+    }
+    /// The model's viewport, in DIPs, from the surface the shell stated. Before
+    /// it states one the model keeps its default.
+    fn sync_viewport(&self) {
+        if let Some((w, h)) = self.surface_px.get() {
+            let s = self.dpi_scale.get();
+            self.with_model_mut(|m| {
+                m.viewport_w = w / s;
+                m.viewport_h = h / s;
+            });
+        }
+    }
     pub(crate) fn tool_slot(
         &self,
     ) -> std::cell::RefMut<'_, Option<(usize, Box<dyn crate::tools::tool::CanvasTool>)>> {
@@ -254,9 +346,110 @@ impl JasEngine {
         self.store.borrow_mut().set("active_tool", serde_json::Value::String(name.to_string()));
     }
 
+    /// The scope a panel behaviour runs in, as [`jas_panel_behavior`] assembles
+    /// it (the panel seeded first). For the input-script runner's `row` form
+    /// (TESTING.md §6), which evaluates a `foreach.source` in this scope with
+    /// the engine's own evaluator rather than building a row by hand.
+    pub(crate) fn script_panel_scope(&self, panel_id: &str) -> Option<serde_json::Value> {
+        let ws = Workspace::load()?;
+        ws.panel(panel_id)?;
+        Some(panel_ctx(self, &ws, panel_id))
+    }
+
+    /// A panel's DECLARED `state:` keys and their store values, for the
+    /// runner's `read: panel` and its `app_state` seed. A key the panel does
+    /// not declare is never returned, so a port's private store keys never
+    /// enter a script. `None` when the workspace does not hold the panel.
+    /// The open dialog's id, or `None`: the level-1 runner's `read: dialog`
+    /// and the check a dialog step makes before it addresses a widget.
+    pub(crate) fn script_dialog_id(&self) -> Option<String> {
+        self.store.borrow().dialog_id().map(str::to_string)
+    }
+
+    pub(crate) fn script_panel_state(&self, panel_id: &str) -> Option<serde_json::Map<String, serde_json::Value>> {
+        let ws = Workspace::load()?;
+        ws.panel(panel_id)?;
+        seed_panel(self, &ws, panel_id);
+        let store = self.store.borrow();
+        Some(ws.panel_state_defaults(panel_id).into_keys()
+            .map(|k| { let v = store.get_panel(panel_id, &k).clone(); (k, v) })
+            .collect())
+    }
+
+    /// Write one DECLARED `state:` key of a panel (the runner's `app_state`
+    /// seed). `Err` names an undeclared key or a panel the workspace lacks.
+    pub(crate) fn script_seed_panel(&self, panel_id: &str, key: &str, value: serde_json::Value) -> Result<(), SeedRefusal> {
+        crate::interpreter::panel_seed::check_seed(panel_id, key)?;
+        // Row 319: of the colour panel's declared keys only `mode` is held in
+        // the store; the rest are channels the slice derives, so they are
+        // refused by name rather than acknowledged and masked.
+        if panel_id == crate::panel_scope::COLOUR_PANEL && key != "mode" {
+            return Err(crate::interpreter::panel_seed::SeedRefusal::SliceOwnedKey(panel_id.to_string(), key.to_string()));
+        }
+        let ws = Workspace::load().ok_or(SeedRefusal::NoWorkspace)?;
+        seed_panel(self, &ws, panel_id);
+        self.store.borrow_mut().set_panel(panel_id, key, value);
+        // Row 319: a key the colour SLICE owns (`mode`) is adopted by the slice,
+        // as after an action. Without this the next plan's `sync_colour_state`
+        // wrote the slice's mode back over the seed, so a seed the door had
+        // acknowledged was never drawn (flask §1099).
+        if self.panel.borrow_mut().adopt_store_state(&self.store.borrow(), Some(&self.model.borrow())) {
+            crate::panel_scope::sync_colour_state(&mut self.store.borrow_mut(), &self.panel.borrow());
+        }
+        Ok(())
+    }
+
     pub(crate) fn replace_document(&self, doc: crate::document::document::Document) {
         *self.model.borrow_mut() = Model::new(doc, None);
         self.document_open.set(true);
+        *self.saved_svg.borrow_mut() = None;
+    }
+
+    /// Open a file's text as the document, as File > Open does: OPENED, not
+    /// merely decoded (the pages and the at-least-one-artboard invariant), and
+    /// the text kept as what Revert returns to. `false`, and nothing changed,
+    /// when it does not open.
+    pub(crate) fn open_svg(&self, text: &str) -> bool {
+        let Some(doc) = crate::geometry::svg::try_open_svg_document(text) else { return false };
+        self.replace_document(doc);
+        *self.saved_svg.borrow_mut() = Some(text.to_string());
+        true
+    }
+
+    /// File > Revert, the web's `apply_revert`: re-open the saved bytes and
+    /// install them as ONE undoable transaction (so Undo takes a revert back),
+    /// then mark the document clean. Runs only when the document is modified
+    /// and there are bytes to return to; otherwise it changes nothing. Never
+    /// the shell's own open, which would not be one undo step.
+    fn revert(&self) -> crate::panel_behavior::Ran {
+        let baseline = self.saved_svg.borrow().clone();
+        let mut model = self.model.borrow_mut();
+        let Some(svg) = baseline.filter(|_| model.is_modified()) else {
+            return crate::panel_behavior::Ran { doc_changed: false, state_changed: false };
+        };
+        let doc = crate::geometry::svg::open_svg_document(&svg);
+        model.with_txn(|m| m.set_document(doc));
+        model.mark_saved();
+        crate::panel_behavior::Ran { doc_changed: true, state_changed: false }
+    }
+
+    /// File > New on the one-document engine (flask STATUS 1030, jas 1031):
+    /// the engine is the Windows shell's document host, so `new_document`'s
+    /// `create_child` (a new canvas tab) is the engine's to run, as `revert` is.
+    /// With no document open (the last tab closed) it opens a fresh, untitled,
+    /// unmodified document, whose tab the canvas bar draws from the engine. With
+    /// one open it is refused by name, `OneDocument`: this engine holds one.
+    fn new_document(&self) -> Result<crate::panel_behavior::Ran, crate::panel_behavior::Refusal> {
+        if self.document_open.get() {
+            return Err(crate::panel_behavior::Refusal {
+                class: "OneDocument",
+                detail: "new_document: this engine holds one document, and one is open; close its tab first".into(),
+            });
+        }
+        *self.model.borrow_mut() = Model::default();
+        self.document_open.set(true);
+        *self.saved_svg.borrow_mut() = None;
+        Ok(crate::panel_behavior::Ran { doc_changed: true, state_changed: true })
     }
 
     fn new() -> Self {
@@ -277,13 +470,20 @@ impl JasEngine {
         crate::panel_scope::seed_library_data(&mut store);
         JasEngine {
             model: RefCell::new(Model::default()),
+            layers_reveal_seen: RefCell::new(None),
             document_open: std::cell::Cell::new(true),
+            saved_svg: RefCell::new(None),
             last_error: RefCell::new(None),
             panel: RefCell::new(panel),
             registry: RefCell::new(PanelRegistry::default()),
             store: RefCell::new(store),
             dpi_scale: std::cell::Cell::new(1.0),
+            surface_px: std::cell::Cell::new(None),
             tool: RefCell::new(None),
+            layout: RefCell::new(None),
+            timers: RefCell::new(std::collections::BTreeMap::new()),
+            timer_seq: std::cell::Cell::new(0),
+            mcp: RefCell::new(crate::mcp::SessionState::new()),
         }
     }
 }
@@ -472,10 +672,13 @@ pub extern "C" fn jas_menu_structure() -> JasBytes {
 /// * the **engine** supplies `active_document.{has_selection, selection_count,
 ///   can_undo, can_redo, is_modified}` and **WINS** on them — a shell that could
 ///   assert `can_undo` would be holding document state, which is **BL1**;
+/// * once a layout is loaded ([`jas_layout_load`]) the engine also supplies
+///   `panes.*` from the pane layout it holds, and **WINS** on it: the Window
+///   menu's Toolbar / Panels run on that layout, so their checkmarks read it;
 /// * the **shell** supplies everything else (`state.tab_count`,
 ///   `active_document.has_filename`, `workspace.has_saved_layout`, `panels.*`,
-///   `panes.*`) — tabs, filenames and chrome visibility are session facts and
-///   have never been the engine's.
+///   and `panes.*` before a layout load) — tabs, filenames and the rest of the
+///   chrome are session facts and are not the engine's.
 ///
 /// A NULL or empty ctx is therefore **not** "empty scope": it is "the shell
 /// supplies nothing", and every session predicate falls to the evaluator's own
@@ -519,6 +722,14 @@ pub unsafe extern "C" fn jas_menu_state(
     // carries too, so a menu item and a panel button cannot disagree.
     active.extend(crate::panel_scope::document_facts(&engine.model.borrow()));
     ctx.insert("active_document".into(), serde_json::Value::Object(active));
+    // The panes, once the engine holds a pane layout ([`jas_layout_load`]):
+    // the layout's, and they win over the shell's, as the document facts do.
+    let held_panes = engine.layout.borrow().as_ref()
+        .map(|l| crate::layout_seed::shell_state(l)["panes"].clone())
+        .filter(|p| p.is_object());
+    if let Some(panes) = held_panes {
+        ctx.insert("panes".into(), panes);
+    }
 
     let Some(ws) = crate::interpreter::workspace::Workspace::load() else {
         return JasBytes::empty();
@@ -604,7 +815,13 @@ fn panel_ctx(engine: &JasEngine, ws: &Workspace, panel_id: &str) -> serde_json::
     // selection's, as the web's action context does (`action_fill_stroke_values`).
     crate::panel_scope::sync_colour_state(
         &mut engine.store.borrow_mut(), &engine.panel.borrow().effective(&engine.model.borrow()));
-    engine_scope_of(engine, panel_id)
+    let mut scope = engine_scope_of(engine, panel_id);
+    // A row's `background` reads `theme.colors.selection` (flask §630). The
+    // web's panel scope carries the theme's BASE colours (`dock_panel.rs`).
+    let colors = ws.theme().get("base").and_then(|b| b.get("colors")).cloned()
+        .unwrap_or(serde_json::Value::Null);
+    scope["theme"] = serde_json::json!({"colors": colors});
+    scope
 }
 
 /// Give `panel_id` a store scope, seeded from its declared `state:` defaults,
@@ -621,6 +838,23 @@ fn seed_panel(engine: &JasEngine, ws: &Workspace, panel_id: &str) {
     let mut store = engine.store.borrow_mut();
     if !store.has_panel(panel_id) {
         store.init_panel(panel_id, ws.panel_state_defaults(panel_id));
+    }
+}
+
+/// Apply the panel-state writes a tool queued during one event (the Artboard
+/// tool's click selection, `doc.artboard.probe_hit`) to the engine's store,
+/// seeding the panel's scope first, since `set_panel` drops a write to a panel
+/// with none. The web's canvas routing does the same after every event
+/// (`apply_pending_panel_writes`). Until 2026-10-16 the pointer route never
+/// drained them, so a canvas click never reached the Artboards panel.
+pub(crate) fn apply_tool_panel_writes(engine: &JasEngine, writes: Vec<(String, String, serde_json::Value)>) {
+    if writes.is_empty() {
+        return;
+    }
+    let Some(ws) = Workspace::load() else { return };
+    for (panel, key, value) in writes {
+        seed_panel(engine, &ws, &crate::interpreter::state_store::panel_content_id(&panel));
+        engine.store.borrow_mut().set_panel(&panel, &key, value);
     }
 }
 
@@ -681,8 +915,8 @@ pub unsafe extern "C" fn jas_bind_values(
 ///    assumed the two were separate calls; folding them is why this comes in
 ///    under it.
 /// 2. **Only rows that CHANGED are sent.** The trivial alternative is to re-read
-///    the panel whole, which is 7,038 bytes on the colour panel and is where
-///    gate ③'s ceiling comes from.
+///    the panel whole, which was 7,038 bytes on the colour panel when gate ③'s
+///    ceiling was taken from it (6,945 since 2026-10-26).
 /// 3. ⭐ **Every OPEN panel is re-resolved, not just the edited one.** Refreshing
 ///    only the edited panel is cheaper and is WRONG in general — a colour change
 ///    with a selection moves what other panels display. The cost of being right
@@ -825,7 +1059,11 @@ pub unsafe extern "C" fn jas_panel_plan(
         return JasBytes::empty();
     };
     let ctx = panel_ctx(engine, &ws, id);
-    let (plan, rows) = crate::panel_plan::panel_plan(spec, avail_w, avail_h, &ctx, ws.icons(), ws.actions());
+    let (mut plan, rows) = crate::panel_plan::panel_plan(spec, avail_w, avail_h, &ctx, ws.icons(), ws.actions());
+    // Row 52: an `element_preview` leaf carries its element's thumbnail. The
+    // plan builder never sees the document, so the engine, which holds it,
+    // fills the thumbnails in here.
+    crate::element_preview::attach_to_plan(&mut plan, engine.model.borrow().document());
     engine.registry.borrow_mut().record(id, &rows);
     let out = JasBytes::from_string(serde_json::to_string(&plan).unwrap_or_default());
     ffi_instr::record_out(Crossing::PanelPlan, out.len);
@@ -885,6 +1123,240 @@ pub unsafe extern "C" fn jas_dock_layout(name: *const u8, len: usize) -> JasByte
     out
 }
 
+/// The engine's layout as a shell draws it, or the empty span with
+/// `{"panel_event":"NoLayout"}` before a load.
+/// The viewport the engine's pane layout is seeded at. Nominal: no reply
+/// carries pane geometry, only visibility and maximization. A shell that needs
+/// geometry passes its own cell ([`jas_layout_edge_rects`], jas 823).
+const ENGINE_PANE_VIEWPORT: (f64, f64) = (1200.0, 900.0);
+
+fn layout_reply(engine: &JasEngine) -> JasBytes {
+    match engine.layout.borrow().as_ref() {
+        Some(l) => JasBytes::from_string(crate::layout_seed::shell_state(l).to_string()),
+        None => {
+            set_panel_event_error(engine, "NoLayout", "");
+            JasBytes::empty()
+        }
+    }
+}
+
+/// **Load the dock layout** named `name` from `default_layouts.yaml` into the
+/// engine (floating panels, FP-2), replacing any layout it held, and answer it
+/// as [`jas_layout_state`] does. Seeded through the same strict reader as
+/// [`jas_dock_layout`], so the groups are the ones that call answers.
+///
+/// A refusal is the empty span and leaves any held layout unchanged:
+/// `BadUtf8`, or `LayoutRefused` (detail: the name) for a layout the bundle
+/// does not hold or declares defectively.
+/// **BL4**: the span is Rust-owned. Copy it, then release with [`jas_free`].
+///
+/// # Safety
+/// `e` must be NULL or an engine from [`jas_engine_new`]; `name` NULL or valid
+/// for `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jas_layout_load(e: *mut JasEngine, name: *const u8, len: usize) -> JasBytes {
+    ffi_instr::record(Crossing::LayoutLoad, len, 0);
+    let Some(engine) = (unsafe { e.as_ref() }) else { return JasBytes::empty() };
+    let Ok(name) = (unsafe { utf8(name, len) }) else {
+        set_panel_event_error(engine, "BadUtf8", "");
+        return JasBytes::empty();
+    };
+    let seeded = crate::interpreter::workspace::Workspace::load()
+        .and_then(|ws| crate::layout_seed::from_default_layout(ws.data(), name));
+    let Some(mut layout) = seeded else {
+        set_panel_event_error(engine, "LayoutRefused", name);
+        return JasBytes::empty();
+    };
+    // The engine holds the PANE layout too, so the pane verbs act at
+    // `jas_layout_apply` and the reply carries the panes' state. Its geometry
+    // is nominal (the reply carries none: the shell lays out its columns).
+    layout.ensure_pane_layout(ENGINE_PANE_VIEWPORT.0, ENGINE_PANE_VIEWPORT.1);
+    *engine.layout.borrow_mut() = Some(layout);
+    let out = layout_reply(engine);
+    ffi_instr::record_out(Crossing::LayoutLoad, out.len);
+    out
+}
+
+/// **The dock layout** the engine holds, as a shell draws it:
+/// `{"name", "anchored":[{"id","edge","collapsed","width","groups":[{"panels":
+/// ["<content id>"...],"active","collapsed"}]}], "floating":[{... "x","y","z"}],
+/// "z_order":[<dock id>...]}`; a floating dock also carries `z`, its stacking
+/// index (draw in ascending `z`). With a pane layout it also carries `panes`,
+/// `canvas_maximized` and `pane_widths: {"dock": <w>}`, the dock pane's width
+/// as `resize_pane` clamped it (150-500, row 312), which is the width a shell
+/// draws. The empty span with `NoLayout` before a load.
+/// **BL4**: the span is Rust-owned. Copy it, then release with [`jas_free`].
+///
+/// # Safety
+/// `e` must be NULL or an engine from [`jas_engine_new`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jas_layout_state(e: *mut JasEngine) -> JasBytes {
+    ffi_instr::record(Crossing::LayoutState, 0, 0);
+    let Some(engine) = (unsafe { e.as_ref() }) else { return JasBytes::empty() };
+    let out = layout_reply(engine);
+    ffi_instr::record_out(Crossing::LayoutState, out.len);
+    out
+}
+
+/// **One layout verb** (`{"op":"detach_group","dock_id":0,"group_idx":1,
+/// "x":..,"y":..}`), run by the same `layout_apply` the cross-language corpus
+/// pins, answered with the layout after it as [`jas_layout_state`] does.
+///
+/// The dispatcher SKIPS what it does not know; this entry REFUSES it, because
+/// a shell would read an unchanged layout as an answer. A refusal is the empty
+/// span and changes nothing: `BadUtf8`, `BadJson`, `NoLayout`, or
+/// `BadLayoutOp` (detail: the verb) for an op that is not an object, has no
+/// `op`, names no verb, or lacks a field its verb requires.
+/// **BL4**: the span is Rust-owned. Copy it, then release with [`jas_free`].
+///
+/// # Safety
+/// `e` must be NULL or an engine from [`jas_engine_new`]; `op` NULL or valid
+/// for `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jas_layout_apply(e: *mut JasEngine, op: *const u8, len: usize) -> JasBytes {
+    ffi_instr::record(Crossing::LayoutApply, len, 0);
+    let Some(engine) = (unsafe { e.as_ref() }) else { return JasBytes::empty() };
+    let Ok(raw) = (unsafe { utf8(op, len) }) else {
+        set_panel_event_error(engine, "BadUtf8", "");
+        return JasBytes::empty();
+    };
+    let Ok(op) = serde_json::from_str::<serde_json::Value>(raw) else {
+        set_panel_event_error(engine, "BadJson", "");
+        return JasBytes::empty();
+    };
+    {
+        let mut held = engine.layout.borrow_mut();
+        let Some(layout) = held.as_mut() else {
+            drop(held);
+            set_panel_event_error(engine, "NoLayout", "");
+            return JasBytes::empty();
+        };
+        // Applied to a copy, so a refused op changes nothing.
+        let mut next = layout.clone();
+        if !crate::workspace::layout_apply::layout_apply_checked(&mut next, &op) {
+            drop(held);
+            set_panel_event_error(engine, "BadLayoutOp", op["op"].as_str().unwrap_or(""));
+            return JasBytes::empty();
+        }
+        *layout = next;
+    }
+    let out = layout_reply(engine);
+    ffi_instr::record_out(Crossing::LayoutApply, out.len);
+    out
+}
+
+/// **The edge-dock rectangles** (WORKSPACE.md "Where each edge dock is
+/// drawn") cut from the SHELL's own canvas cell: `cell` is
+/// `{"x","y","w","h","viewport_w","viewport_h"}` in DIPs, and the answer is
+/// `{"edge_rects":{"left","bottom","canvas"}}`, an edge with no dock as
+/// `null`. The engine's pane layout is nominal ([`ENGINE_PANE_VIEWPORT`]), so
+/// the cell is the shell's to pass, on every call; it is never stored, so it
+/// cannot go stale (jas 823). Rule 8 reads the held `canvas_maximized`.
+///
+/// A query: it changes nothing. A refusal is the empty span: `BadUtf8`,
+/// `BadJson`, `NoLayout`, or `BadCell` (detail: the key) for a key that is
+/// missing, not a number, or (for `w`, `h`) negative.
+/// **BL4**: the span is Rust-owned. Copy it, then release with [`jas_free`].
+///
+/// # Safety
+/// `e` must be NULL or an engine from [`jas_engine_new`]; `cell` NULL or valid
+/// for `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jas_layout_edge_rects(e: *mut JasEngine, cell: *const u8, len: usize) -> JasBytes {
+    ffi_instr::record(Crossing::LayoutEdgeRects, len, 0);
+    let Some(engine) = (unsafe { e.as_ref() }) else { return JasBytes::empty() };
+    let Ok(raw) = (unsafe { utf8(cell, len) }) else {
+        set_panel_event_error(engine, "BadUtf8", "");
+        return JasBytes::empty();
+    };
+    let Ok(cell) = serde_json::from_str::<serde_json::Value>(raw) else {
+        set_panel_event_error(engine, "BadJson", "");
+        return JasBytes::empty();
+    };
+    let answer = match engine.layout.borrow().as_ref() {
+        Some(l) => crate::workspace::edge_dock::edge_rects_reply(l, &cell),
+        None => Err(("NoLayout", String::new())),
+    };
+    let out = match answer {
+        Ok(v) => JasBytes::from_string(v.to_string()),
+        Err((class, detail)) => {
+            set_panel_event_error(engine, class, &detail);
+            JasBytes::empty()
+        }
+    };
+    ffi_instr::record_out(Crossing::LayoutEdgeRects, out.len);
+    out
+}
+
+/// The entries a native shell draws for the context menu at a row (STATUS-jas
+/// row 257): `path_json` is the row widget's plan path (the path the shell
+/// sends with that row's events), as a JSON array of indices. The reply is a
+/// JSON array in the declared order: `{"separator": true, "index": n}` or
+/// `{"index": n, "label": "…", "enabled": bool, "action": "…", "params": {…}}`,
+/// with the label and action resolved in the row's scope and the params as
+/// declared. A pick sends `{"widget": "context_menu", "path": <the same path>,
+/// "event": "context_menu", "value": <index>}` through [`jas_panel_behavior`],
+/// which uses the same holder and scope, so it runs the item drawn.
+///
+/// # ⛔ A refusal draws NOTHING
+///
+/// A path that names nothing, or names no node with a `context_menu:`, returns
+/// the empty span, and [`jas_last_error_json`] reads
+/// `{"panel_event":"<class>","detail":"<detail>"}` (`NoRow`, `MissingTarget`,
+/// `NoContextMenu`, `MissingTarget` for an unknown panel, `BadUtf8`,
+/// `BadJson`).
+///
+/// **BL4**: copy the span, then release with [`jas_free`].
+///
+/// # Safety
+/// `e` must be NULL or live; both spans must be NULL or valid for their
+/// stated lengths.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jas_panel_row_menu(
+    e: *mut JasEngine,
+    panel_id: *const u8,
+    panel_len: usize,
+    path_json: *const u8,
+    path_len: usize,
+) -> JasBytes {
+    ffi_instr::record(Crossing::PanelRowMenu, panel_len + path_len, 0);
+    let Some(engine) = (unsafe { e.as_ref() }) else {
+        return JasBytes::empty();
+    };
+    let (Ok(id), Ok(raw)) = (unsafe { utf8(panel_id, panel_len) }, unsafe { utf8(path_json, path_len) }) else {
+        set_panel_event_error(engine, "BadUtf8", "");
+        return JasBytes::empty();
+    };
+    let Ok(path) = serde_json::from_str::<Vec<usize>>(raw) else {
+        set_panel_event_error(engine, "BadJson", raw);
+        return JasBytes::empty();
+    };
+    let Some(ws) = Workspace::load() else {
+        return JasBytes::empty();
+    };
+    let Some(spec) = ws.panel(id) else {
+        set_panel_event_error(engine, "MissingTarget", id);
+        return JasBytes::empty();
+    };
+    let scope = panel_ctx(engine, &ws, id);
+    let entries = match crate::panel_behavior::context_menu_entries(spec, &path, &scope) {
+        Ok(es) => es,
+        Err(r) => {
+            set_panel_event_error(engine, r.class, &r.detail);
+            return JasBytes::empty();
+        }
+    };
+    use crate::interpreter::row_menu::RowMenuEntry;
+    let out: Vec<serde_json::Value> = entries.into_iter().map(|e| match e {
+        RowMenuEntry::Separator { index } => serde_json::json!({"separator": true, "index": index}),
+        RowMenuEntry::Item { index, label, enabled, action, params } =>
+            serde_json::json!({"index": index, "label": label, "enabled": enabled, "action": action, "params": params}),
+    }).collect();
+    let out = JasBytes::from_vec(serde_json::to_vec(&out).unwrap_or_default());
+    ffi_instr::record_out(Crossing::PanelRowMenu, out.len);
+    out
+}
+
 /// **A widget's behavior**, run in the engine (wave 2, A6).
 ///
 /// `{"widget":"align_left_button","event":"click","alt":false}`: the shell
@@ -907,11 +1379,35 @@ pub unsafe extern "C" fn jas_dock_layout(name: *const u8, len: usize) -> JasByte
 /// # The reply
 ///
 /// `{"changed": [<row>...], "doc_changed": <bool>, "dialog": <id> | null,
-/// "remove_tab": <index> | null}` ([`act_reply`]). `remove_tab` names a tab
+/// "remove_tab": <index> | null, "close_window": <bool>,
+/// "save_all_then_close": <bool>, "clipboard_write": <text> | null,
+/// "export_pdf": <file name> | null, "layout": <layout> | null,
+/// "menu": <menu item id> | null, "writes": [<write>...]}` ([`act_reply`];
+/// `clipboard_write` and `layout` are [`jas_dispatch_action`]'s, and `export_pdf`
+/// is the Print button's).
+/// `close_window` names a window close the shell must do (the engine owns no
+/// window): `quit` with nothing edited, or Save Changes' Don't Save.
+/// `save_all_then_close` (Save Changes' Save All) names "save every modified
+/// document, then close the window only if every save succeeded"; it never
+/// comes with `close_window`, so a shell cannot close before saving. `remove_tab` names a tab
 /// the shell must remove (the engine owns no tabs): an unedited `close_tab`,
 /// or Save Changes' Discard (design 2026-10-14 §10). Each row is a
 /// [`jas_panel_event`] delta row, tagged with its `panel`, across every open
 /// panel. `doc_changed` says the document moved, so the shell repaints.
+///
+/// # A timer (`start_timer` / `cancel_timer`)
+///
+/// A behavior that starts a timer (a tool slot's press-and-hold, `mouse_down`)
+/// makes the reply carry `"timers": [{"start": <id>, "delay_ms": <n>, "seq": <n>}]`, and
+/// one that cancels it (`mouse_up`) carries `{"cancel": <id>}`. The key is
+/// present only when the act started or cancelled one. The ENGINE keeps the
+/// timer's effects; the shell keeps only the clock and, when it fires, sends
+/// `{"event": "timer", "value": <id>, "seq": <seq>}` through this door with
+/// the same panel id, echoing the start's `seq`. That tick runs the kept
+/// effects (the reply is the act reply) if THAT start is still pending; one
+/// cancelled, already fired, never started, or re-armed by a later press of
+/// the same slot (a different `seq`, or none) is the empty span with
+/// `StaleTimer`, so a tick that races a release runs nothing.
 ///
 /// # ⛔ A refusal runs NOTHING
 ///
@@ -963,30 +1459,76 @@ pub unsafe extern "C" fn jas_panel_behavior(
         set_panel_event_error(engine, r.class, &r.detail);
         JasBytes::empty()
     };
-    let ev = match crate::panel_behavior::parse_event(&ev) {
-        Ok(ev) => ev,
-        Err(r) => return refuse(r),
+    // A TICK of a timer this panel started (finding 1): run the effects the
+    // engine kept for it, or nothing if it is no longer pending.
+    let tick = ev.get("event").and_then(|v| v.as_str()) == Some("timer");
+    let (parsed, stored) = if tick {
+        let timer = ev.get("value").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        // Only the PENDING start's tick runs it (jas §864 item 4): a tick that
+        // names another `seq` (an earlier press of the same slot, whose clock
+        // outran its release) or none at all leaves the pending timer alone.
+        let seq = ev.get("seq").and_then(serde_json::Value::as_u64);
+        let key = (id.to_string(), timer.clone());
+        let mut pending = engine.timers.borrow_mut();
+        let effects = match pending.get(&key) {
+            Some((s, _)) if Some(*s) == seq => pending.remove(&key).map(|(_, fx)| fx),
+            _ => None,
+        };
+        drop(pending);
+        let Some(effects) = effects else {
+            set_panel_event_error(engine, "StaleTimer", &timer);
+            return JasBytes::empty();
+        };
+        (None, Some((timer, effects)))
+    } else {
+        match crate::panel_behavior::parse_event(&ev) {
+            Ok(ev) => (Some(ev), None),
+            Err(r) => return refuse(r),
+        }
+    };
+    // jas §864 item 2: a DOUBLE-CLICK on a toolbar tool slot opens the ACTIVE
+    // tool's options. Its destination becomes effects, run as a timer's kept
+    // effects are, so a dialog comes back as the reply's `dialog`.
+    let (parsed, stored) = match tool_options_effects(engine, spec, parsed.as_ref()) {
+        Some(Ok(run)) => (None, Some(run)),
+        Some(Err(r)) => return refuse(r),
+        None => (parsed, stored),
     };
 
-    if id == crate::panel_scope::COLOUR_PANEL && is_value_commit(spec, &ev) {
-        return colour_value_commit(engine, &ws, spec, &ev);
+    if let Some(ev) = &parsed {
+        if id == crate::panel_scope::COLOUR_PANEL && is_value_commit(spec, ev) {
+            return colour_value_commit(engine, &ws, spec, ev);
+        }
     }
     // Every other Color event (a swatch, a chip, swap) runs its declared
     // behaviour in the colour scope like any panel's; the value branches of
     // `run_widget_behavior` still refuse Color by name.
     let scope = panel_ctx(engine, &ws, id);
-    let (ran, removed_tab) = {
+    let (ran, named, timer_ops) = {
         let mut store = engine.store.borrow_mut();
         let mut model = engine.model.borrow_mut();
-        let mut host = crate::panel_behavior::EngineHost::default();
-        let ran = crate::panel_behavior::run_widget_behavior(
-            id, spec, &ev, &scope, &mut store, &mut model, ws.actions(), ws.dialogs(), &mut host);
-        (ran, host.removed_tab)
+        // The panel door lends the engine's layout (jas §869 item 5: a tool's
+        // PANEL options run `layout: show_panel`, as the Window menu does).
+        let mut host = crate::panel_behavior::EngineHost::with_layout(engine.layout.borrow().clone()).and_timers();
+        let ran = match (&parsed, &stored) {
+            (Some(ev), _) => crate::panel_behavior::run_widget_behavior(
+                id, spec, ev, &scope, &mut store, &mut model, ws.actions(), ws.dialogs(), &mut host),
+            (None, Some((_, effects))) => crate::panel_behavior::run_timer_effects(
+                id, effects, &scope, &mut store, &mut model, ws.actions(), ws.dialogs(), &mut host),
+            (None, None) => unreachable!("a tick or a parsed event"),
+        };
+        let timer_ops = std::mem::take(&mut host.timers);
+        // A `layout:` effect ran on the lent copy: the engine holds it now.
+        if ran.is_ok() && host.layout_ran {
+            *engine.layout.borrow_mut() = host.layout.clone();
+        }
+        (ran, Named::of(host), timer_ops)
     };
     let ran = match ran {
         Ok(ran) => ran,
         Err(r) => return refuse(r),
     };
+    let timers = apply_timers(engine, id, &timer_ops);
     // A toolbar click wrote `active_tool`; the pointer must now drive that tool.
     let tool = crate::ffi_pointer::sync_tool_to_state(engine);
     // A behavior writes the store's copy of the colour slice's three
@@ -1001,15 +1543,84 @@ pub unsafe extern "C" fn jas_panel_behavior(
     let moved = sync.changed.as_array().map_or(false, |rows| !rows.is_empty());
     // A tool write that was REFUSED was also undone, so it changed nothing.
     let state_changed = ran.state_changed && tool != crate::ffi_pointer::ToolSync::Refused;
-    if ran.doc_changed || state_changed || moved {
+    if ran.doc_changed || state_changed || moved || !timers.is_empty() {
         *engine.last_error.borrow_mut() = None;
     } else {
-        set_panel_event_error(engine, "Unchanged", &ev.widget);
+        let what = match (&parsed, &stored) {
+            (Some(ev), _) => ev.widget.as_str(),
+            (None, Some((timer, _))) => timer.as_str(),
+            (None, None) => "",
+        };
+        set_panel_event_error(engine, "Unchanged", what);
     }
-    let reply = act_reply(engine, &sync.changed, ran.doc_changed, removed_tab);
+    let mut reply = act_reply(engine, &sync.changed, ran.doc_changed, named);
+    // `timers` only when this act started or cancelled one, so every reply
+    // shape without a timer is unchanged.
+    if !timers.is_empty() {
+        reply["timers"] = serde_json::Value::Array(timers);
+    }
     let out = JasBytes::from_string(serde_json::to_string(&reply).unwrap_or_default());
     ffi_instr::record_out(Crossing::PanelBehavior, out.len);
     out
+}
+
+/// The effects a toolbar DOUBLE-CLICK runs (jas §864 item 2), or `None` when
+/// `ev` is not a `double_click` on a TOOL SLOT (`is_toolbar_tool_slot`, the web's
+/// scope), so the event takes the ordinary path.
+///
+/// The destination is the ACTIVE tool's (`tool_options_dest_for_yaml_id`, the
+/// resolver the web's toolbar reads): a dialog is `open_dialog`, an action is
+/// `dispatch`, and a tool with no options is no effects, which the door reports
+/// as `Unchanged`. A PANEL destination is `layout: show_panel` (jas §869 item
+/// 5), so the reply's `layout` is the dock the shell redraws. An engine with
+/// no layout loaded refuses that effect by name, as it refuses the Window
+/// menu's. A panel id no literal can carry is `ToolOptionsPanel`.
+fn tool_options_effects(engine: &JasEngine, spec: &serde_json::Value,
+                        ev: Option<&crate::panel_behavior::UserEvent>)
+                        -> Option<Result<(String, Vec<serde_json::Value>), crate::panel_behavior::Refusal>> {
+    use crate::interpreter::tool_options::{is_toolbar_tool_slot, tool_options_dest_for_yaml_id, ToolOptionsDest};
+    let ev = ev?;
+    if ev.event != "double_click" { return None; }
+    if !is_toolbar_tool_slot(crate::panel_behavior::widget_node(spec, &ev.widget)?) { return None; }
+    let tool = engine.active_tool_state().unwrap_or_default();
+    let effects = match tool_options_dest_for_yaml_id(&tool) {
+        None => vec![],
+        Some(ToolOptionsDest::Dialog(d)) => vec![serde_json::json!({"open_dialog": {"id": d}})],
+        Some(ToolOptionsDest::Action(a)) => vec![serde_json::json!({"dispatch": {"action": a, "params": {}}})],
+        // A panel is SHOWN through the `layout:` effect the Window menu's
+        // panel items run (`show_panel`, never a toggle). The id is a quoted
+        // literal: an effect's values are expressions.
+        Some(ToolOptionsDest::Panel(p)) if !p.contains('\'') => {
+            vec![serde_json::json!({"layout": {"op": "show_panel", "kind": format!("'{p}'")}})]
+        }
+        Some(ToolOptionsDest::Panel(p)) => {
+            return Some(Err(crate::panel_behavior::Refusal { class: "ToolOptionsPanel", detail: p }));
+        }
+    };
+    Some(Ok((ev.widget.clone(), effects)))
+}
+
+/// Apply a run's timer acts to the engine's pending set for `panel`, and
+/// return them as the reply's `timers`: `{"start": <id>, "delay_ms": <n>,
+/// "seq": <n>}` (the shell starts, or restarts, a timer of that id, and echoes
+/// `seq` on its tick) and `{"cancel": <id>}` (the shell stops it). The effects
+/// stay in the engine.
+fn apply_timers(engine: &JasEngine, panel: &str,
+                ops: &[crate::panel_behavior::TimerOp]) -> Vec<serde_json::Value> {
+    use crate::panel_behavior::TimerOp;
+    let mut pending = engine.timers.borrow_mut();
+    ops.iter().map(|op| match op {
+        TimerOp::Start { id, delay_ms, effects } => {
+            let seq = engine.timer_seq.get() + 1;
+            engine.timer_seq.set(seq);
+            pending.insert((panel.to_string(), id.clone()), (seq, effects.clone()));
+            serde_json::json!({"start": id, "delay_ms": delay_ms, "seq": seq})
+        }
+        TimerOp::Cancel(id) => {
+            pending.remove(&(panel.to_string(), id.clone()));
+            serde_json::json!({"cancel": id})
+        }
+    }).collect()
 }
 
 /// A Color panel event through the behaviour door (flask §228, 2026-10-12).
@@ -1087,7 +1698,7 @@ fn colour_value_commit(
         let sync = engine.registry.borrow_mut().sync(ws, &|pid| panel_ctx(engine, ws, pid));
         ffi_instr::record_engine(sync.rows_evaluated, sync.panels_evaluated);
         *engine.last_error.borrow_mut() = None;
-        let reply = act_reply(engine, &sync.changed, doc_changed, None);
+        let reply = act_reply(engine, &sync.changed, doc_changed, Named::default());
         let out = JasBytes::from_string(serde_json::to_string(&reply).unwrap_or_default());
         ffi_instr::record_out(Crossing::PanelBehavior, out.len);
         return out;
@@ -1153,22 +1764,270 @@ fn colour_value_commit(
     } else {
         *engine.last_error.borrow_mut() = None;
     }
-    let reply = act_reply(engine, &sync.changed, doc_changed, None);
+    let reply = act_reply(engine, &sync.changed, doc_changed, Named::default());
     let out = JasBytes::from_string(serde_json::to_string(&reply).unwrap_or_default());
     ffi_instr::record_out(Crossing::PanelBehavior, out.len);
     out
 }
 
+/// One clipboard verb, as the web menu runs it (`menu_bar.rs`), with the
+/// system clipboard on the far side of the reply:
+///
+/// * Copy is not run here: its YAML is (`doc.copy_selection_to_clipboard`,
+///   which [`EngineHost`] claims and names as `clipboard_write`).
+/// * Cut names the payload and deletes the selection as ONE undo step
+///   (`journal_delete_selection`, `cut_selection`), unless deleting would
+///   ORPHAN a live instance: then it opens `cut_orphan_confirm` with its
+///   `count` and writes nothing, so Cancel is a true no-op (its OK runs
+///   `doc.copy_selection_to_clipboard`, which [`EngineHost`] names). The
+///   YAML `cut` is NOT run: it would write the payload, then open the DELETE
+///   confirm.
+/// * A paste is not run here: its YAML is (`doc.paste`, the action's
+///   `param.clipboard`), after [`paste_into_session`] has offered the text to
+///   an open text session.
+///
+/// [`EngineHost`]: crate::panel_behavior::EngineHost
+fn run_clipboard_verb(engine: &JasEngine, verb: crate::workspace::menu_native::ClipVerb,
+                      clipboard: Option<&serde_json::Value>) -> (crate::panel_behavior::Ran, Named) {
+    use crate::panel_behavior::Ran;
+    use crate::workspace::menu_native::ClipVerb;
+    let still = Ran { doc_changed: false, state_changed: false };
+    match verb {
+        ClipVerb::Copy => unreachable!("a copy runs its YAML (`doc.copy_selection_to_clipboard`)"),
+        ClipVerb::Cut => {
+            let mut store = engine.store.borrow_mut();
+            let mut model = engine.model.borrow_mut();
+            let paths: Vec<Vec<usize>> = model.document().selection.iter().map(|es| es.path.clone()).collect();
+            let Some(payload) = crate::document::op_apply::selection_clipboard_svg(model.document()) else {
+                return (still, Named::default());
+            };
+            let orphans = crate::document::dependency_index::orphaned_references(model.document(), &paths).len();
+            if orphans > 0 {
+                const ID: &str = "cut_orphan_confirm";
+                let ws = Workspace::load();
+                if let Some(def) = ws.as_ref().and_then(|w| w.dialog(ID)) {
+                    let params = [("count".to_string(), serde_json::Value::from(orphans))].into_iter().collect();
+                    crate::interpreter::effects::open_dialog_in(
+                        ID, def, Some(params), None, &serde_json::Value::Null, &mut store, Some(&mut model));
+                }
+                return (Ran { doc_changed: false, state_changed: true }, Named::default());
+            }
+            crate::document::op_apply::journal_delete_selection(&mut model, "cut_selection");
+            (Ran { doc_changed: true, state_changed: false },
+             Named { clipboard_write: Some(payload), ..Named::default() })
+        }
+        ClipVerb::Paste => unreachable!("a paste runs its YAML: paste_into_session, then the action"),
+    }
+}
+
+/// A paste's HOST half: a tool editing text takes the clipboard's TEXT at its
+/// caret (the web's `paste_clipboard`, before the element paste), so a paste
+/// into a session adds no element. `None` when no session took it; the paste
+/// then runs its action's YAML (`doc.paste`, fed `param.clipboard`), where
+/// the offset and the law live.
+fn paste_into_session(engine: &JasEngine, clipboard: Option<&serde_json::Value>)
+    -> Option<crate::panel_behavior::Ran>
+{
+    let text = clipboard.and_then(serde_json::Value::as_str).filter(|t| !t.is_empty())?;
+    let mut slot = engine.tool_slot();
+    let (_, tool) = slot.as_mut().filter(|(_, t)| t.is_editing())?;
+    engine.with_model_mut(|m| tool.paste_text(m, text))
+        .then_some(crate::panel_behavior::Ran { doc_changed: true, state_changed: false })
+}
+
 /// The reply to an act (a click, a commit, an action): `{"changed": [<row>...],
-/// "doc_changed": <bool>, "dialog": <id> | null}`. `dialog` is the dialog open
+/// "doc_changed": <bool>, "dialog": <id> | null, "remove_tab": <index> | null,
+/// "close_window": <bool>, "save_all_then_close": <bool>, "clipboard_write": <text> |
+/// null, "export_pdf": <file name> | null, "layout": <layout> | null,
+/// "menu": <menu item id> | null, "writes": [{kind, slug, manifest}...]}`.
+/// `writes` are the file writes a library save queued (`brush.save_library`,
+/// `swatch.save_library`): the engine owns no file system, so the shell writes
+/// each (a `brush_library` as `brushes/<slug>/library.json`, a `swatch_library`
+/// as `swatches/<slug>.json`); they too are taken by the reply that names
+/// them. `menu` names a declared panel-menu item whose
+/// submenu the shell must pop up at the act (an `open_menu` effect: the Brushes
+/// toolbar's library button names `bp_menu_open_library`, STATUS-jas row 8);
+/// the shell reads that item's rows from [`jas_panel_menu`]. It is TAKEN from
+/// the store by the reply that names it, so a request is named once. `layout` is
+/// the engine's layout after a `layout:` effect moved it (Window > Toolbar), as
+/// [`jas_layout_state`] answers it, for the shell to apply. `export_pdf` names a PDF save the
+/// shell must do (Print > Print; the engine owns no file system): the file name
+/// to save [`jas_document_pdf`]'s bytes under. `dialog` is the dialog open
 /// in the engine's store after the act (the dialog door, design 2026-10-14):
 /// a shell that reads an id there asks for that dialog's plan, and `null`
 /// means none is open, so a shell showing one closes it.
 fn act_reply<T: serde::Serialize>(engine: &JasEngine, changed: &T, doc_changed: bool,
-                                   remove_tab: Option<i64>) -> serde_json::Value {
+                                   named: Named) -> serde_json::Value {
     let dialog = engine.store.borrow().dialog_id().map(str::to_string);
+    let menu = engine.store.borrow_mut().pending_menu.take();
+    let writes = std::mem::take(&mut engine.store.borrow_mut().pending_writes);
     serde_json::json!({"changed": changed, "doc_changed": doc_changed, "dialog": dialog,
-                       "remove_tab": remove_tab})
+                       "menu": menu, "writes": writes,
+                       "remove_tab": named.remove_tab, "close_window": named.close_window,
+                       "save_all_then_close": named.save_all_then_close,
+                       "clipboard_write": named.clipboard_write, "export_pdf": named.export_pdf,
+                       "layout": named.layout})
+}
+
+/// The acts the host NAMES for the shell to do, because the engine owns no tabs
+/// and no window and cannot save ([`EngineHost`]): each becomes a reply field.
+#[derive(Clone, Default)]
+struct Named {
+    remove_tab: Option<i64>,
+    close_window: bool,
+    save_all_then_close: bool,
+    /// The payload a Copy or Cut asks the shell to put on the system clipboard.
+    clipboard_write: Option<String>,
+    /// The file name a Print asks the shell to save the document's PDF under
+    /// (`geometry.export_pdf`); the bytes are [`jas_document_pdf`]'s.
+    export_pdf: Option<String>,
+    /// The layout after a `layout:` effect (Window > Toolbar), as
+    /// [`jas_layout_state`] answers it; the engine has already committed it.
+    layout: Option<serde_json::Value>,
+}
+
+impl Named {
+    fn of(host: crate::panel_behavior::EngineHost) -> Named {
+        Named { remove_tab: host.removed_tab, close_window: host.closed_window,
+                save_all_then_close: host.save_all_then_close, clipboard_write: host.clipboard_write,
+                export_pdf: host.export_pdf,
+                layout: host.layout.filter(|_| host.layout_ran).map(|l| crate::layout_seed::shell_state(&l)) }
+    }
+}
+
+/// A KEY by [`jas_dispatch_action`]: `{"key": <name>, "mods": {"shift": b,
+/// "alt": b, "ctrl": b}}` (flask STATUS § 310, jas § 311). `<name>` is
+/// `Delete`, `Backspace`, `Enter`, `Escape` or one character; anything else is
+/// refused `BadKey`. The ENGINE resolves it, so the shell holds no binding:
+///
+/// * an unmodified Delete or Backspace that the active tool neither captures
+///   nor claims runs the ACTION `delete_selection` (its reply names
+///   `delete_orphan_confirm` when deleting would orphan an instance);
+/// * every other key goes through [`crate::ffi_pointer::jas_key_event`]'s
+///   order: the active tool, then `shortcuts.yaml`.
+///
+/// The reply is the act reply, after the same aftermath as an action. A key
+/// nothing handled and that changed nothing replies EMPTY with
+/// `{"panel_event":"KeyUnhandled","detail":<name>}`, so the shell may apply
+/// its own default.
+unsafe fn dispatch_key(e: *mut JasEngine, engine: &JasEngine, ws: &Workspace, name: &str,
+                       mods: Option<&serde_json::Value>, clipboard: Option<&serde_json::Value>) -> JasBytes {
+    use crate::ffi_pointer::{KEY_ARROW_DOWN, KEY_ARROW_LEFT, KEY_ARROW_RIGHT, KEY_ARROW_UP, KEY_BACKSPACE,
+                             KEY_DELETE, KEY_END, KEY_ENTER, KEY_ESCAPE, KEY_HOME, KEY_TAB,
+                             MOD_ALT, MOD_CMD, MOD_SHIFT};
+    let code = match name {
+        "Delete" => KEY_DELETE,
+        "Backspace" => KEY_BACKSPACE,
+        "Enter" => KEY_ENTER,
+        "Escape" => KEY_ESCAPE,
+        "ArrowUp" => KEY_ARROW_UP,
+        "ArrowDown" => KEY_ARROW_DOWN,
+        "ArrowLeft" => KEY_ARROW_LEFT,
+        "ArrowRight" => KEY_ARROW_RIGHT,
+        "Home" => KEY_HOME,
+        "End" => KEY_END,
+        "Tab" => KEY_TAB,
+        _ => {
+            let mut chars = name.chars();
+            match (chars.next(), chars.next()) {
+                (Some(c), None) => c as u32,
+                _ => {
+                    set_panel_event_error(engine, "BadKey", name);
+                    return JasBytes::empty();
+                }
+            }
+        }
+    };
+    let flag = |k: &str| mods.and_then(|m| m.get(k)).and_then(serde_json::Value::as_bool).unwrap_or(false);
+    let mask = if flag("shift") { MOD_SHIFT } else { 0 }
+        | if flag("alt") { MOD_ALT } else { 0 }
+        | if flag("ctrl") { MOD_CMD } else { 0 };
+    // A clipboard chord runs its ACTION, so the key and the menu item give the
+    // same reply and the same `NeedsClipboard`; the shell's resend carries
+    // `clipboard` on the key request and it is passed through.
+    if mask & MOD_CMD != 0 {
+        let km = crate::tools::tool::KeyMods { shift: mask & MOD_SHIFT != 0, ctrl: true,
+                                               alt: mask & MOD_ALT != 0, meta: false };
+        match crate::workspace::resolve_key::route_key(name, km, |_| false) {
+            crate::workspace::resolve_key::KeyRoute::Clipboard(action) => {
+                let mut req = serde_json::json!({"action": action});
+                if let Some(clip) = clipboard {
+                    req["clipboard"] = clip.clone();
+                }
+                let req = req.to_string();
+                return unsafe { jas_dispatch_action(e, req.as_ptr(), req.len()) };
+            }
+            // Undo / Redo run their actions' YAML (`doc.op`), as the menu
+            // does (STATUS-jas item 36).
+            route @ (crate::workspace::resolve_key::KeyRoute::Undo
+            | crate::workspace::resolve_key::KeyRoute::Redo) => {
+                let action = if route == crate::workspace::resolve_key::KeyRoute::Redo { "redo" } else { "undo" };
+                let req = serde_json::json!({"action": action}).to_string();
+                return unsafe { jas_dispatch_action(e, req.as_ptr(), req.len()) };
+            }
+            _ => {}
+        }
+    }
+    if matches!(code, KEY_DELETE | KEY_BACKSPACE) && mask & MOD_CMD == 0 {
+        let taken = engine.tool_slot().as_ref()
+            .is_some_and(|(_, t)| t.captures_keyboard() || t.claims_key(name));
+        if !taken {
+            const DELETE: &str = r#"{"action":"delete_selection"}"#;
+            return unsafe { jas_dispatch_action(e, DELETE.as_ptr(), DELETE.len()) };
+        }
+    }
+    // A bound caret key no tool takes (an arrow, or Shift with one, is
+    // `nudge_selection`) runs its ACTION, as the menu would. With nothing
+    // selected it changes nothing, so the shell keeps its own default.
+    if mask & MOD_CMD == 0 {
+        let km = crate::tools::tool::KeyMods { shift: mask & MOD_SHIFT != 0, ctrl: false,
+                                               alt: mask & MOD_ALT != 0, meta: false };
+        let route = {
+            let slot = engine.tool_slot();
+            crate::workspace::resolve_key::route_key(name, km, |key| {
+                slot.as_ref().is_some_and(|(_, t)| t.captures_keyboard() || t.claims_key(key))
+            })
+        };
+        if let crate::workspace::resolve_key::KeyRoute::Action(cmd) = route {
+            if engine.with_document(|d| d.selection.is_empty()) {
+                set_panel_event_error(engine, "KeyUnhandled", name);
+                return JasBytes::empty();
+            }
+            let req = serde_json::json!({"action": cmd.action, "params": cmd.params}).to_string();
+            return unsafe { jas_dispatch_action(e, req.as_ptr(), req.len()) };
+        }
+    }
+    let generation = engine.model.borrow().generation();
+    let status = unsafe { crate::ffi_pointer::jas_key_event(e, code, mask) };
+    let doc_changed = engine.model.borrow().generation() != generation;
+    if status != JasStatus::Ok && !doc_changed {
+        // flask §556 finding H: a command chord the engine does not run
+        // (W5-3c) is the menu's, and the shell has already kept it from the
+        // menu's accelerator, so the refusal names the action `shortcuts.yaml`
+        // binds and the shell runs that menu item. Reached only after the tool
+        // declined it, so a text session's Ctrl+A never names one.
+        let bound = (mask & MOD_CMD != 0).then(|| {
+            let chord = crate::workspace::resolve_key::KeyChord::new(
+                name, true, mask & MOD_SHIFT != 0, mask & MOD_ALT != 0, false);
+            crate::workspace::resolve_key::resolve_key(&chord)
+        }).flatten();
+        match bound {
+            Some(cmd) => *engine.last_error.borrow_mut() = Some(serde_json::json!({
+                "panel_event": "KeyUnhandled", "detail": name,
+                "menu_action": cmd.action, "params": cmd.params,
+            }).to_string()),
+            None => set_panel_event_error(engine, "KeyUnhandled", name),
+        }
+        return JasBytes::empty();
+    }
+    let _ = crate::ffi_pointer::sync_tool_to_state(engine);
+    let sync = engine.registry.borrow_mut().sync(ws, &|pid| panel_ctx(engine, ws, pid));
+    ffi_instr::record_engine(sync.rows_evaluated, sync.panels_evaluated);
+    *engine.last_error.borrow_mut() = None;
+    let reply = act_reply(engine, &sync.changed, doc_changed, Named::default());
+    let out = JasBytes::from_string(serde_json::to_string(&reply).unwrap_or_default());
+    ffi_instr::record_out(Crossing::DispatchAction, out.len);
+    out
 }
 
 /// Run one workspace ACTION, as a menu item runs it: `{"menu_item": <id>}`, the
@@ -1176,7 +2035,26 @@ fn act_reply<T: serde::Serialize>(engine: &JasEngine, changed: &T, doc_changed: 
 /// item was chosen, BL1, and never authors params; the menu structure carries
 /// none), or `{"action": <id>, "params": {...}}` directly, `params` optional.
 /// The core runs the action's effects as `jas_panel_behavior` runs a widget's,
-/// with no panel made active.
+/// with no panel made active. `{"panel": <content id>, "action": <id>,
+/// "params": {...}}` (no `menu_index`) runs it with that panel active and in
+/// its scope, as the panel's own widget runs it (a Layers breadcrumb's
+/// `exit_isolation_to_level`, on no menu); its params are values, as above.
+///
+/// `{"key": <name>, "mods": {"shift": b, "alt": b, "ctrl": b}}` is a KEY: the
+/// engine resolves it (the active tool, then `shortcuts.yaml`; an unclaimed
+/// Delete or Backspace is the action `delete_selection`) and replies as for an
+/// action. `<name>` is `Delete`, `Backspace`, `Enter`, `Escape` or one
+/// character; anything else is refused `BadKey`. A key nothing handled replies
+/// EMPTY with `KeyUnhandled`, so the shell may apply its own default.
+///
+/// `{"panel": <content id>, "key": <name>, "mods": {...}}` is a key on a focused
+/// PANEL: it resolves against that panel's `keyboard:` rows in the panel's scope
+/// (`mods.ctrl` or `mods.meta` is the rows' `Ctrl`) and runs the row's action as
+/// `{"panel", "action", "params"}` does. A COMMAND chord (`ctrl` or `meta`) no
+/// row binds continues as the plain key above, so the menubar's shortcuts
+/// (Ctrl+Z's Undo) reach a focused panel. An UNMODIFIED key no row binds
+/// replies EMPTY with `UnboundPanelKey` (`"<panel>: <key>"`): the tool
+/// letters belong to the canvas.
 ///
 /// The owner's notes (2026-10-11): the Windows menus drew every item live and
 /// ran five; File > New made no tab, because nothing ran `new_document`.
@@ -1186,14 +2064,33 @@ fn act_reply<T: serde::Serialize>(engine: &JasEngine, changed: &T, doc_changed: 
 /// [`jas_panel_behavior`]'s ([`act_reply`]), so the shell repaints and
 /// re-reads exactly as after a click, and opens the dialog it names.
 ///
+/// # The clipboard
+///
+/// The engine owns no system clipboard; the shell does. Copy and Cut (the
+/// menu items, the actions, Ctrl+C and Ctrl+X) reply
+/// `"clipboard_write": <text>`: the selection as SVG markup, plain text, which
+/// the shell puts on the system clipboard as it is, never looking inside. Every
+/// other reply carries `"clipboard_write": null`, and a Cut that would orphan
+/// an instance names `cut_orphan_confirm` in `dialog` and writes nothing until
+/// that dialog's OK, whose reply carries the payload.
+/// A paste (`paste`, `paste_in_place`, `paste_preserving_layers`, Ctrl+V,
+/// Ctrl+Shift+V) sent WITHOUT a `"clipboard"` field is refused
+/// `NeedsClipboard`, the action as detail, before anything runs: the shell
+/// reads its clipboard's text and sends the SAME request again with
+/// `"clipboard": <text>`, or `"clipboard": null` when it cannot read one.
+/// Nothing to paste (null or "") replies normally and reads `Unchanged`.
+///
 /// # ⛔ A refusal runs NOTHING
 ///
 /// The empty span, and [`jas_last_error_json`] reads `{"panel_event":
 /// "<class>","detail":"<detail>"}`: `BadUtf8`, `BadJson`, `UnknownMenuItem` (a
 /// menu item id the menubar does not hold, named), `MissingAction` (no
 /// `action` string), `UnknownAction` (an id the workspace does not define,
-/// named), or `PlatformEffect` (an effect only the shell can run, such as a
-/// native dialog, found by the pre-flight before anything moved). An action
+/// named), `NeedsClipboard` (a paste sent without its `clipboard` field, the
+/// action named), `BadParamDefault` (a declared string default holding both
+/// quote characters, which an expression param cannot carry, named
+/// `<action>.<param>`), or `PlatformEffect` (an effect only the shell can run, such
+/// as a native dialog, found by the pre-flight before anything moved). An action
 /// that ran and changed nothing replies normally and ALSO reads `Unchanged`.
 ///
 /// **BL4**: copy the span, then release with [`jas_free`].
@@ -1202,6 +2099,18 @@ fn act_reply<T: serde::Serialize>(engine: &JasEngine, changed: &T, doc_changed: 
 /// `e` must be NULL or live; the span must be NULL or valid for its length.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jas_dispatch_action(
+    e: *mut JasEngine,
+    action_json: *const u8,
+    action_len: usize,
+) -> JasBytes {
+    // Row 78 step 3: the crossing, then the Layers reveal if it moved the selection.
+    let out = unsafe { jas_dispatch_action_inner(e, action_json, action_len) };
+    if let Some(engine) = unsafe { e.as_ref() } { engine.reveal_layers_selection_if_changed(); }
+    out
+}
+
+/// [`jas_dispatch_action`]'s body; the extern wraps it with the Layers reveal.
+unsafe fn jas_dispatch_action_inner(
     e: *mut JasEngine,
     action_json: *const u8,
     action_len: usize,
@@ -1221,8 +2130,52 @@ pub unsafe extern "C" fn jas_dispatch_action(
     let Some(ws) = Workspace::load() else {
         return JasBytes::empty();
     };
+    // `{"panel": <content id>, "key": <name>, "mods"?}`: a key on a focused
+    // PANEL (STATUS-jas item 8 class L, step 2b; the Windows Layers tree sends
+    // it). It resolves against that panel's `keyboard:` rows in the panel's
+    // scope (`resolve_panel_key`, the law the web's `layers_tree_key` and the
+    // Mac's `LayersPanel.treeKey` run) and then runs as `{"panel", "action",
+    // "params"}` below. An UNMODIFIED key no row binds is refused by name: the
+    // tool letters are the canvas's, not a focused panel's. A COMMAND chord no
+    // row binds falls through to the key route (row 119, row 76's ruling).
+    let panel_key = match (req.get("panel").and_then(serde_json::Value::as_str),
+                           req.get("key").and_then(serde_json::Value::as_str)) {
+        (Some(pid), Some(name)) => {
+            let Some(spec) = ws.panel(pid) else {
+                set_panel_event_error(engine, "UnknownPanel", pid);
+                return JasBytes::empty();
+            };
+            let mods = req.get("mods");
+            let held = |k: &str| mods.and_then(|m| m.get(k)).and_then(serde_json::Value::as_bool).unwrap_or(false);
+            let chord = crate::workspace::resolve_key::KeyChord::new(
+                name, held("ctrl") || held("meta"), held("shift"), held("alt"), false);
+            let scope = panel_ctx(engine, &ws, pid);
+            match crate::workspace::resolve_key::resolve_panel_key(spec, &chord, &scope) {
+                Some(cmd) => Some(serde_json::json!({"panel": pid, "action": cmd.action, "params": cmd.params})),
+                // Row 119: a COMMAND chord no row binds is the menubar's (Ctrl+Z
+                // on a focused tree undoes, as on the web and in the Mac's menus),
+                // so it continues as the plain key below.
+                None if held("ctrl") || held("meta") => Some(serde_json::json!({
+                    "key": name, "mods": mods.cloned().unwrap_or_else(|| serde_json::json!({}))})),
+                None => {
+                    set_panel_event_error(engine, "UnboundPanelKey", &format!("{pid}: {name}"));
+                    return JasBytes::empty();
+                }
+            }
+        }
+        _ => None,
+    };
+    let req = panel_key.unwrap_or(req);
+    // `{"key": <name>, "mods": {"shift","alt","ctrl"}}`: a KEY, resolved in the
+    // engine and answered with the act reply (flask STATUS § 310, jas § 311).
+    if let Some(name) = req.get("key").and_then(serde_json::Value::as_str) {
+        return unsafe { dispatch_key(e, engine, &ws, name, req.get("mods"), req.get("clipboard")) };
+    }
     // `{"panel": <content id>, "menu_index": <i>}`: that PANEL menu's item i,
     // run with its panel active and in its panel's scope.
+    // `{"panel": <content id>, "action": <id>, "params"?}`, with no index: an
+    // action a panel's own widget runs (a breadcrumb's, on no menu), run the
+    // same way, its params bound as values as a menubar caller's are.
     let panel = req.get("panel").and_then(serde_json::Value::as_str);
     if let Some(pid) = panel {
         if ws.panel(pid).is_none() {
@@ -1240,9 +2193,25 @@ pub unsafe extern "C" fn jas_dispatch_action(
                 return JasBytes::empty();
             }
         },
+        (None, Some(_)) if req.get("menu_index").is_none() && req.get("action").is_some() => None,
         (None, Some(menu)) => {
             let at = req.get("menu_index").and_then(serde_json::Value::as_u64);
+            // `"row": <j>`: row j of an `items_from` item (row 8), its action
+            // with its evaluated params.
+            let row = req.get("row").and_then(serde_json::Value::as_u64);
             match at.and_then(|i| menu.get(i as usize)) {
+                Some(node) if row.is_some() => {
+                    let j = row.unwrap_or_default();
+                    let ctx = panel_ctx(engine, &ws, panel.unwrap_or(""));
+                    match submenu_row(node, j, &ctx) {
+                        Some(r) => Some(r),
+                        None => {
+                            set_panel_event_error(engine, "UnknownMenuItem",
+                                &format!("{}[{}].row[{j}]", panel.unwrap_or(""), at.unwrap_or_default()));
+                            return JasBytes::empty();
+                        }
+                    }
+                }
                 Some(node) => Some(node.clone()),
                 None => {
                     let named = req.get("menu_index").map_or("(none)".to_string(), |v| v.to_string());
@@ -1259,6 +2228,18 @@ pub unsafe extern "C" fn jas_dispatch_action(
         return JasBytes::empty();
     };
     let params = source.get("params");
+    // The clipboard verbs (the Windows clipboard node): the menubar's, never a
+    // panel menu's. A paste needs the system clipboard, which the shell owns,
+    // so a paste request with no `clipboard` field is refused `NeedsClipboard`
+    // BEFORE anything runs; the shell resends it with `"clipboard": <text> |
+    // null` (null: unreadable).
+    let clip_verb = panel.is_none().then(|| crate::workspace::menu_native::clipboard_verb(action)).flatten();
+    if matches!(clip_verb, Some(crate::workspace::menu_native::ClipVerb::Paste))
+        && req.get("clipboard").is_none()
+    {
+        set_panel_event_error(engine, "NeedsClipboard", action);
+        return JasBytes::empty();
+    }
     // Every panel gets its store scope first: an action may write a panel the
     // shell has never opened (`set_brush_view_mode`, the colour panel's mode),
     // and `StateStore::set_panel` drops a write to a panel with no scope.
@@ -1276,36 +2257,81 @@ pub unsafe extern "C" fn jas_dispatch_action(
     // New Swatch and the Color Picker are menubar actions that read
     // `state.fill_color`, and until 2026-10-15 this arm read the stale copy.
     let scope = match panel {
-        Some(pid) => panel_ctx(engine, &ws, pid),
+        Some(pid) => {
+            // The Gradient menu's transforms read `panel.stops`, which the
+            // runner takes from the store: give it the selection's gradient.
+            if pid == crate::interpreter::gradient_host::GRADIENT_PANEL {
+                let fill_on_top = engine.panel.borrow().effective(&engine.model.borrow()).fill_on_top;
+                crate::panel_scope::sync_gradient_state(
+                    &mut engine.store.borrow_mut(), &engine.model.borrow(), fill_on_top);
+            }
+            // The Character menu's toggles negate `panel.<key>` (§944).
+            if pid == crate::interpreter::character_host::CHARACTER_PANEL {
+                crate::panel_scope::sync_character_state(
+                    &mut engine.store.borrow_mut(), &engine.model.borrow());
+            }
+            panel_ctx(engine, &ws, pid)
+        }
         None => {
             crate::panel_scope::sync_colour_state(
                 &mut engine.store.borrow_mut(), &engine.panel.borrow().effective(&engine.model.borrow()));
             engine_scope_of(engine, "")
         }
     };
-    // The menu's model-pure verbs (flask STATUS §242: Select All was refused
-    // `Logged:select_all`). Their `actions.yaml` entries are `log` stubs; the
-    // menu runs them in every app, through one table (`menu_native`), and so
-    // does this route. A panel menu never names one, so only the menubar's.
-    let native = panel.is_none().then(|| {
-        let mut model = engine.model.borrow_mut();
-        let generation = model.generation();
-        crate::workspace::menu_native::run(action, &mut model).then(|| crate::panel_behavior::Ran {
-            doc_changed: model.generation() != generation,
-            state_changed: false,
-        })
-    }).flatten();
-    let (ran, removed_tab) = if let Some(ran) = native {
-        (Ok(ran), None)
+    // File > Revert (finding 12 of the 10-20 sitting): a `log` stub in
+    // `actions.yaml`, and its bytes are the engine's, so the engine runs it.
+    let revert = (panel.is_none() && action == "revert").then(|| engine.revert());
+    // File > New (flask STATUS 1030): the one-document engine runs it, as Revert.
+    let new_doc = (panel.is_none() && action == "new_document").then(|| engine.new_document());
+    // A paste's clipboard read is its action's VALUE param (`null`:
+    // unreadable): the YAML's `doc.paste` hands it to the paste law.
+    let is_paste = matches!(clip_verb, Some(crate::workspace::menu_native::ClipVerb::Paste));
+    let session = if is_paste { paste_into_session(engine, req.get("clipboard")) } else { None };
+    let paste_params = is_paste.then(|| serde_json::json!({
+        "clipboard": req.get("clipboard").cloned().unwrap_or(serde_json::Value::Null)}));
+    let (params, params_are_values) = match &paste_params {
+        Some(p) => (Some(p), true),
+        None => (params, item.is_none()),
+    };
+    let (ran, named) = if let Some(ran) = session {
+        (Ok(ran), Named::default())
+    // Copy runs its YAML too (`doc.copy_selection_to_clipboard`, which
+    // [`EngineHost`] claims and NAMES as `clipboard_write`); only Cut stays
+    // here, because its YAML would open the DELETE confirm.
+    } else if let Some(verb) = clip_verb.filter(|v| *v == crate::workspace::menu_native::ClipVerb::Cut) {
+        let (ran, named) = run_clipboard_verb(engine, verb, req.get("clipboard"));
+        (Ok(ran), named)
+    } else if let Some(ran) = revert {
+        (Ok(ran), Named::default())
+    } else if let Some(ran) = new_doc {
+        (ran, Named::default())
     } else {
         let mut store = engine.store.borrow_mut();
         let mut model = engine.model.borrow_mut();
-        let mut host = crate::panel_behavior::EngineHost::default();
+        // A panel-menu item's Close target (row 205): the panel its params
+        // name (`{panel: artboards}`, a literal kind, checked by the inverse
+        // because `parse_panel_kind` answers Layers for a name it does not
+        // know), else the panel whose menu it is (Boolean's Close has none).
+        // A named panel that is no panel leaves no target, so the effect is
+        // refused by name.
+        let close_target = panel.and_then(|pid| match params.and_then(|p| p.get("panel")).filter(|v| !v.is_null()) {
+            Some(v) => v.as_str().and_then(|s| {
+                let k = crate::workspace::layout_apply::parse_panel_kind(s);
+                (crate::workspace::layout_apply::panel_kind_str(k) == s).then_some(k)
+            }),
+            None => crate::layout_seed::kind_of_content_id(pid),
+        });
+        let mut host = crate::panel_behavior::EngineHost::with_layout(engine.layout.borrow().clone())
+            .for_panel_menu(close_target);
         let ran = crate::panel_behavior::run_action(
-            panel, action, params, item.is_none(), &scope, &mut store, &mut model, ws.actions(),
+            panel, action, params, params_are_values, &scope, &mut store, &mut model, ws.actions(),
             ws.dialogs(),
             &mut host);
-        (ran, host.removed_tab)
+        // A `layout:` effect ran on the lent copy: the engine holds it now.
+        if ran.is_ok() && host.layout_ran {
+            *engine.layout.borrow_mut() = host.layout.clone();
+        }
+        (ran, Named::of(host))
     };
     let ran = match ran {
         Ok(ran) => ran,
@@ -1324,12 +2350,12 @@ pub unsafe extern "C" fn jas_dispatch_action(
     ffi_instr::record_engine(sync.rows_evaluated, sync.panels_evaluated);
     let moved = sync.changed.as_array().map_or(false, |rows| !rows.is_empty());
     let state_changed = ran.state_changed && tool != crate::ffi_pointer::ToolSync::Refused;
-    if ran.doc_changed || state_changed || moved {
+    if ran.doc_changed || state_changed || moved || named.clipboard_write.is_some() || named.layout.is_some() {
         *engine.last_error.borrow_mut() = None;
     } else {
         set_panel_event_error(engine, "Unchanged", action);
     }
-    let reply = act_reply(engine, &sync.changed, ran.doc_changed, removed_tab);
+    let reply = act_reply(engine, &sync.changed, ran.doc_changed, named);
     let out = JasBytes::from_string(serde_json::to_string(&reply).unwrap_or_default());
     ffi_instr::record_out(Crossing::DispatchAction, out.len);
     out
@@ -1368,6 +2394,8 @@ pub unsafe extern "C" fn jas_document_modified(e: *mut JasEngine) -> u8 {
 pub unsafe extern "C" fn jas_document_mark_saved(e: *mut JasEngine) -> u8 {
     let Some(engine) = (unsafe { e.as_ref() }) else { return 255 };
     engine.with_model_mut(Model::mark_saved);
+    // What the shell wrote is `jas_document_svg`'s bytes, so Revert returns here.
+    *engine.saved_svg.borrow_mut() = Some(engine.with_document(crate::geometry::svg::document_to_svg));
     1
 }
 
@@ -1390,6 +2418,168 @@ pub unsafe extern "C" fn jas_dialog_dismiss(e: *mut JasEngine) -> u8 {
     }
     engine.with_model_mut(|m| crate::interpreter::effects::close_dialog_in(&mut store, Some(m)));
     1
+}
+
+/// **The document as a PDF** (Print > Print): the bytes a shell saves under
+/// the file name a reply's `export_pdf` names, from `geometry::pdf`, the
+/// builder the web's Print downloads. The engine owns no file system, so the
+/// shell does the save. NULL handle: the empty span.
+/// **BL4**: copy the span, then release with [`jas_free`].
+///
+/// # Safety
+/// `e` must be NULL or a pointer from `jas_engine_new` that is still live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jas_document_pdf(e: *mut JasEngine) -> JasBytes {
+    let Some(engine) = (unsafe { e.as_ref() }) else {
+        return JasBytes::empty();
+    };
+    JasBytes::from_vec(crate::geometry::pdf::document_to_pdf(engine.model.borrow().document()))
+}
+
+
+/// **Lay the user's saved libraries over the bundle's** (row 149): `root` is
+/// the shell's saved-libraries directory, UTF-8, the folder that holds
+/// `brushes/<slug>/library.json`, `swatches/<id>.json` and
+/// `gradients/<id>.json` (the layout the shell's library writes use, and the
+/// Mac's). Each library the user saved replaces the bundle's of the same
+/// slug, and a new slug is added, as the Mac does at launch
+/// (`BrushLibraryStore.merged`). A file that is not a JSON object is skipped.
+/// Call it once, after [`jas_engine_new`] and before the first plan.
+///
+/// Answers `{"brush_libraries":N,"swatch_libraries":N,"gradient_libraries":N}`,
+/// the count of user libraries taken per kind (an absent root takes 0 of
+/// each and changes nothing). A NULL engine or bad UTF-8 is the empty span.
+/// **BL4**: the span is Rust-owned. Copy it, then release with [`jas_free`].
+///
+/// # Safety
+/// `e` must be NULL or a live engine; `root` must be NULL or valid for `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jas_engine_load_user_libraries(e: *mut JasEngine, root: *const u8, len: usize) -> JasBytes {
+    let Some(engine) = (unsafe { e.as_ref() }) else { return JasBytes::empty() };
+    let Ok(root) = (unsafe { utf8(root, len) }) else { return JasBytes::empty() };
+    let user = crate::interpreter::user_libraries::load_user_libraries(std::path::Path::new(root));
+    let mut store = engine.store.borrow_mut();
+    let mut data = store.data().as_object().cloned().unwrap_or_default();
+    let mut taken = serde_json::Map::new();
+    for (kind, _) in crate::interpreter::user_libraries::USER_LIBRARY_KINDS {
+        let mine = &user[kind];
+        let n = mine.as_object().map_or(0, |m| m.len());
+        if n > 0 {
+            let bundle = data.get(kind).cloned().unwrap_or_else(|| serde_json::json!({}));
+            data.insert(kind.into(), crate::interpreter::user_libraries::merged_libraries(&bundle, mine));
+        }
+        taken.insert(kind.into(), serde_json::json!(n));
+    }
+    store.set_data(serde_json::Value::Object(data));
+    JasBytes::from_string(serde_json::Value::Object(taken).to_string())
+}
+
+// The seed's ruled check, refusal and stored form are shared with the web's
+// level-2 hook (`interpreter::panel_seed`, row 291).
+pub(crate) use crate::interpreter::panel_seed::{seed_panel_value, SeedRefusal};
+
+/// Row 284 (jas STATUS-flask 1027 item 2): THE SCRIPT SEED DOOR, A SCRIPT
+/// SEAM: no person's act reaches it; a driver seeds a script's starting state
+/// through it before the first act, as Rust's replay does. A script's
+/// `app_state.panels.<content id>.<key>` reaches a native shell's engine as it
+/// reaches Rust's replay: `{"panel": <content id>, "key": <key>, "value": ...}`
+/// sets one key the panel's `state:` declares ([`JasEngine::script_seed_panel`],
+/// the value as [`seed_panel_value`] stores it), so the shell reads it back as
+/// it would a person's own selection. `Ok` and no error on a set. Refused by
+/// name on [`jas_last_error_json`], with nothing changed: `MissingParam` (no
+/// panel, key or value), `BadParamType` (not an object), `BadJson`, `BadUtf8`,
+/// and `MissingTarget` carrying `UnknownPanel` or `UndeclaredPanelKey`.
+///
+/// # Safety
+/// `e` must be NULL or a live engine; `json` must be readable for `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jas_script_seed_panel(e: *mut JasEngine, json: *const u8, len: usize) -> JasStatus {
+    let Some(engine) = (unsafe { e.as_ref() }) else { return JasStatus::NullHandle };
+    *engine.last_error.borrow_mut() = None;
+    let Ok(raw) = (unsafe { utf8(json, len) }) else {
+        set_panel_event_error(engine, "BadUtf8", "");
+        return JasStatus::BadUtf8;
+    };
+    let Ok(seed) = serde_json::from_str::<serde_json::Value>(raw) else {
+        set_panel_event_error(engine, "BadJson", "");
+        return JasStatus::BadJson;
+    };
+    if !seed.is_object() {
+        set_panel_event_error(engine, "BadParamType", "the seed is not an object");
+        return JasStatus::BadParamType;
+    }
+    let (Some(panel), Some(key), Some(value)) =
+        (seed.get("panel").and_then(serde_json::Value::as_str), seed.get("key").and_then(serde_json::Value::as_str), seed.get("value"))
+    else {
+        set_panel_event_error(engine, "MissingParam", "a seed names a panel, a key and a value");
+        return JasStatus::MissingParam;
+    };
+    match engine.script_seed_panel(panel, key, seed_panel_value(value)) {
+        Ok(()) => JasStatus::Ok,
+        Err(why) => {
+            set_panel_event_error(engine, why.kind(), &why.to_string());
+            JasStatus::MissingTarget
+        }
+    }
+}
+
+/// Open a dialog BY ID in the engine's store (jas STATUS-flask 756, piece 2;
+/// the level-2 dialog pass, flask STATUS 749): the same `open_dialog` effect
+/// a tool's dialog takes ([`open_tool_dialog`]), with `params_json` a JSON
+/// object whose values are strings, numbers, booleans or null, each passed
+/// as a literal. A test seam: a shell opens a dialog through its own opener.
+///
+/// `Ok` only when the named dialog is then the TOP open dialog. Every refusal
+/// is named in [`jas_last_error_json`] and opens nothing: `MissingTarget` (no
+/// spec defines the id), `BadParamType` (params not an object, or a value no
+/// literal carries: the detail names `dialog.param`), `BadUtf8`, `BadJson`,
+/// and `NullHandle`.
+///
+/// # Safety
+/// `e` must be NULL or a live engine; `id` and `params_json` must be readable
+/// for `id_len` and `params_len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jas_dialog_open(e: *mut JasEngine, id: *const u8, id_len: usize,
+                                         params_json: *const u8, params_len: usize) -> JasStatus {
+    let Some(engine) = (unsafe { e.as_ref() }) else { return JasStatus::NullHandle };
+    // A success leaves no error readable, as every other success here (jas §759).
+    *engine.last_error.borrow_mut() = None;
+    let (Ok(id), Ok(raw)) = (unsafe { utf8(id, id_len) }, unsafe { utf8(params_json, params_len) }) else {
+        set_panel_event_error(engine, "BadUtf8", "");
+        return JasStatus::BadUtf8;
+    };
+    let Ok(params) = serde_json::from_str::<serde_json::Value>(raw) else {
+        set_panel_event_error(engine, "BadJson", "");
+        return JasStatus::BadJson;
+    };
+    let Some(params) = params.as_object() else {
+        set_panel_event_error(engine, "BadParamType", "params_json is not an object");
+        return JasStatus::BadParamType;
+    };
+    let Some(ws) = Workspace::load() else {
+        set_panel_event_error(engine, "MissingTarget", "the workspace spec did not load");
+        return JasStatus::MissingTarget;
+    };
+    if ws.dialog(id).is_none() {
+        set_panel_event_error(engine, "MissingTarget", &format!("no dialog spec defines `{id}`"));
+        return JasStatus::MissingTarget;
+    }
+    // A value no literal carries is refused BEFORE anything opens, by name.
+    if let Some((k, _)) = params.iter().find(|(_, v)| tool_param_literal(v).is_none()) {
+        set_panel_event_error(engine, "UnliteralParam", &format!("{id}.{k}"));
+        return JasStatus::BadParamType;
+    }
+    open_tool_dialog(engine, id, params);
+    // Ok is a READING, never assumed: the named dialog must now be on top.
+    if engine.store.borrow().dialog_id() == Some(id) {
+        JasStatus::Ok
+    } else {
+        // Cleared at entry, so an error here is THIS call's (open_tool_dialog's own).
+        if engine.last_error.borrow().is_none() {
+            set_panel_event_error(engine, "MissingTarget", &format!("`{id}` did not open"));
+        }
+        JasStatus::MissingTarget
+    }
 }
 
 /// **The open dialog's plan** (the dialog door, design 2026-10-14): the panel
@@ -1477,6 +2667,9 @@ fn dialog_ctx(engine: &JasEngine, store_ctx: &serde_json::Value) -> serde_json::
 /// AFTER the act: `null` when the click closed it, the parent's id when a
 /// nested dialog returned to it, a new id when the click opened one. The
 /// shell then re-reads [`jas_dialog_plan`].
+/// Its `doc_changed` is also true when the act moved the store's
+/// `boolean_precision` (Boolean Options' OK), which live geometry paints at,
+/// so the shell repaints though the document did not move.
 ///
 /// # ⛔ A refusal runs NOTHING
 ///
@@ -1526,18 +2719,25 @@ pub unsafe extern "C" fn jas_dialog_event(e: *mut JasEngine, event_json: *const 
         Err(r) => return refuse(r),
     };
     let scope = dialog_ctx(engine, &store_ctx);
-    let (ran, removed_tab) = {
+    // Live geometry paints at the store's `boolean_precision` (row 203), and
+    // Boolean Options' OK writes it, so an act that moves it changes the
+    // picture with the document unmoved (row 204, flask STATUS §986).
+    let precision = crate::ffi_pointer::engine_paint_precision(engine);
+    let (ran, named) = {
         let mut store = engine.store.borrow_mut();
         let mut model = engine.model.borrow_mut();
         let mut host = crate::panel_behavior::EngineHost::default();
         let ran = crate::panel_behavior::run_dialog_widget_behavior(
             spec, &ev, &scope, &mut store, &mut model, ws.actions(), ws.dialogs(), &mut host);
-        (ran, host.removed_tab)
+        (ran, Named::of(host))
     };
     let ran = match ran {
         Ok(ran) => ran,
         Err(r) => return refuse(r),
     };
+    // A tool-alternates flyout's pick wrote `active_tool`; the pointer must
+    // now drive that tool, as after a toolbar click.
+    let tool = crate::ffi_pointer::sync_tool_to_state(engine);
     // A dialog's OK can write the colour slice's `state.*` keys (the picker's
     // fill/stroke targets), so the slice adopts them as after a panel click.
     if engine.panel.borrow_mut().adopt_store_state(&engine.store.borrow(), Some(&engine.model.borrow())) {
@@ -1545,12 +2745,17 @@ pub unsafe extern "C" fn jas_dialog_event(e: *mut JasEngine, event_json: *const 
     }
     let sync = engine.registry.borrow_mut().sync(&ws, &|pid| panel_ctx(engine, &ws, pid));
     let moved = sync.changed.as_array().map_or(false, |rows| !rows.is_empty());
-    if ran.doc_changed || ran.state_changed || moved {
+    // A tool write that was REFUSED was also undone, so it changed nothing.
+    let state_changed = ran.state_changed && tool != crate::ffi_pointer::ToolSync::Refused;
+    // The reply's `doc_changed` is the repaint signal (`jas_document_modified`
+    // is the dirty flag), so a moved paint precision sets it.
+    let repaint = ran.doc_changed || crate::ffi_pointer::engine_paint_precision(engine) != precision;
+    if repaint || state_changed || moved {
         *engine.last_error.borrow_mut() = None;
     } else {
         set_panel_event_error(engine, "Unchanged", &ev.widget);
     }
-    let reply = act_reply(engine, &sync.changed, ran.doc_changed, removed_tab);
+    let reply = act_reply(engine, &sync.changed, repaint, named);
     JasBytes::from_string(serde_json::to_string(&reply).unwrap_or_default())
 }
 
@@ -1568,6 +2773,20 @@ pub unsafe extern "C" fn jas_dialog_event(e: *mut JasEngine, event_json: *const 
 pub unsafe extern "C" fn jas_document_close(e: *mut JasEngine) -> u8 {
     let Some(engine) = (unsafe { e.as_ref() }) else { return 255 };
     u8::from(engine.document_open.replace(false))
+}
+
+/// **Whether the engine holds an open document** (jas STATUS-flask 1031): 1
+/// when one is open, 0 when none is (the last tab closed, [`jas_document_close`]),
+/// 255 for a null engine. A shell covers its surface while none is open, and an
+/// act can open one (File > New after the last tab closed), so the shell ASKS
+/// after an act rather than guess from a changed document.
+///
+/// # Safety
+/// `e` must be NULL or a pointer from `jas_engine_new` that is still live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jas_document_is_open(e: *mut JasEngine) -> u8 {
+    let Some(engine) = (unsafe { e.as_ref() }) else { return 255 };
+    u8::from(engine.document_open.get())
 }
 
 /// **The shell names the document it opened or saved** (flask §256): the
@@ -1604,8 +2823,9 @@ pub unsafe extern "C" fn jas_document_set_filename(e: *mut JasEngine, name: *con
 /// the Windows dock had no panel menu). A JSON array with ONE ROW PER NODE of
 /// the panel's `menu:`, in order, each `{"index", "kind"}`: `kind` is `item`
 /// or `separator` (any other node is `unknown`, never guessed at). An item
-/// also carries `label`, `action`, `enabled` and `checked` (a bool for a
-/// checkable item, null otherwise).
+/// also carries `id` (the node's `id`, or null), `label`, `action`, `enabled`
+/// and `checked` (a bool for a checkable item, null otherwise). An act reply's
+/// `menu` names an item by its `id`.
 ///
 /// ⭐ THE STATE IS THE SHARED WALK'S, NOT THIS FUNCTION'S. `enabled` and
 /// `checked` are [`menu_state`]'s rows for the menu, evaluated in the panel's
@@ -1659,14 +2879,29 @@ pub unsafe extern "C" fn jas_panel_menu(
             serde_json::Value::String(s) if s == "separator" => serde_json::json!({"index": i, "kind": "separator"}),
             serde_json::Value::Object(o) if !o.contains_key("items") => {
                 let st = by_index.get(&(i as i64));
-                serde_json::json!({
+                let mut row = serde_json::json!({
                     "index": i,
                     "kind": "item",
-                    "label": o.get("label").cloned().unwrap_or(serde_json::Value::Null),
+                    // The walk's label: its `{{expr}}` regions evaluated in the
+                    // panel's engine scope (a raw template reached the Windows
+                    // flyout until 2026-10-26, flask §564 finding J).
+                    "label": st.map_or_else(
+                        || o.get("label").cloned().unwrap_or(serde_json::Value::Null),
+                        |r| r["label"].clone()),
+                    // The node's `id`, or null: an act reply's `menu` names an
+                    // item by it (row 8), and the shell finds the row here.
+                    "id": o.get("id").cloned().unwrap_or(serde_json::Value::Null),
                     "action": o.get("action").cloned().unwrap_or(serde_json::Value::Null),
                     "enabled": st.map_or(serde_json::Value::Bool(true), |r| r["enabled"].clone()),
                     "checked": st.map_or(serde_json::Value::Null, |r| r["checked"].clone()),
-                })
+                });
+                // An `items_from` item (row 8) carries its rows, evaluated now
+                // in the panel's engine scope; a shell sends one back as
+                // `{"panel", "menu_index", "row"}`.
+                if let Some(spec) = o.get("items_from") {
+                    row["rows"] = submenu_plan_rows(spec, &ctx);
+                }
+                row
             }
             _ => serde_json::json!({"index": i, "kind": "unknown"}),
         })
@@ -1675,6 +2910,26 @@ pub unsafe extern "C" fn jas_panel_menu(
     let out = JasBytes::from_string(serde_json::Value::Array(rows).to_string());
     ffi_instr::record_out(Crossing::PanelMenu, out.len);
     out
+}
+
+/// An `items_from` item's rows as a shell draws them:
+/// `[{"index", "label", "action", "enabled", "checked"}]`, from the shared
+/// `menu_state::items_from_entries` (which also yields each row's params; a
+/// click re-evaluates them, see [`submenu_row`]).
+fn submenu_plan_rows(spec: &serde_json::Value, ctx: &serde_json::Value) -> serde_json::Value {
+    let rows = crate::interpreter::menu_state::items_from_entries(spec, ctx);
+    serde_json::Value::Array(rows.as_array().into_iter().flatten().enumerate().map(|(j, r)| serde_json::json!({
+        "index": j, "label": r["label"], "action": r["action"],
+        "enabled": r["enabled"], "checked": r["checked"],
+    })).collect())
+}
+
+/// Row `j` of an `items_from` menu node, evaluated in `ctx` NOW (the click's
+/// scope, as the menu's static rows are): `{action, params, ...}`, or `None`
+/// when the node has no `items_from` or no row `j`.
+fn submenu_row(node: &serde_json::Value, j: u64, ctx: &serde_json::Value) -> Option<serde_json::Value> {
+    let rows = crate::interpreter::menu_state::items_from_entries(node.get("items_from")?, ctx);
+    rows.as_array()?.get(j as usize).cloned()
 }
 
 /// The menubar item whose `id` is `id`, at any depth (a menu's `items`, a
@@ -1758,6 +3013,18 @@ pub extern "C" fn jas_instr_counters_json() -> JasBytes {
 /// `op_json` must be NULL or valid for `len` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jas_dispatch_event(
+    e: *mut JasEngine,
+    op_json: *const u8,
+    len: usize,
+) -> JasStatus {
+    // Row 78 step 3: the crossing, then the Layers reveal if it moved the selection.
+    let out = unsafe { jas_dispatch_event_inner(e, op_json, len) };
+    if let Some(engine) = unsafe { e.as_ref() } { engine.reveal_layers_selection_if_changed(); }
+    out
+}
+
+/// [`jas_dispatch_event`]'s body; the extern wraps it with the Layers reveal.
+unsafe fn jas_dispatch_event_inner(
     e: *mut JasEngine,
     op_json: *const u8,
     len: usize,
@@ -1888,6 +3155,140 @@ pub unsafe extern "C" fn jas_widget_tree(
 // Tests — the Rust half of the boundary, provable without a shell
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// The agent API (O25 A6 R2): an MCP session beside the engine's model
+// ---------------------------------------------------------------------------
+//
+// The shell is the TRANSPORT (a named pipe on Windows, as the Mac's app serves
+// a Unix socket): it reads one JSON-RPC line from the client, hands it to
+// `jas_mcp_handle` on the thread that owns this engine (BL2), and writes back
+// what it returns. The accept bar reads `jas_mcp_pending` and its two buttons
+// call `jas_mcp_accept` / `jas_mcp_reject`. ACCEPT IS THE ARTIST'S: no client
+// line can accept (`mcp::tool_list` offers no such tool).
+//
+// Every `JasBytes` these return is zero or more JSON-RPC lines, each ending in
+// `\n`, ready to write to the client as they are. Empty means nothing is owed.
+
+/// The lines `lines` as one span, each newline-terminated.
+fn mcp_lines(lines: Vec<String>) -> JasBytes {
+    let mut s = String::new();
+    for l in lines {
+        s.push_str(&l);
+        s.push('\n');
+    }
+    JasBytes::from_string(s)
+}
+
+/// **A client attached: start a fresh session** for it, as the Mac makes one
+/// `McpSession` per client. The previous client's subscription and proposal
+/// counter are gone; a proposal it left pending stays in the document until
+/// the artist decides it. 1 when reset, 255 for a null engine.
+///
+/// # Safety
+/// `e` must be NULL or a pointer from `jas_engine_new` that is still live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jas_mcp_attach(e: *mut JasEngine) -> u8 {
+    let Some(engine) = (unsafe { e.as_ref() }) else { return 255 };
+    let mut st = crate::mcp::SessionState::new();
+    engine.with_model(|m| st.observe(m));
+    *engine.mcp.borrow_mut() = st;
+    1
+}
+
+/// **One line from the client**: what changed outside the session since it
+/// last looked ([`jas_mcp_observe`]'s lines), then the reply and its
+/// notifications. A line that is not UTF-8 is answered as a JSON-RPC parse
+/// error, never dropped. NULL handle: the empty span.
+///
+/// # Safety
+/// `e` must be NULL or a live engine pointer; `line` must be NULL or valid
+/// for `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jas_mcp_handle(e: *mut JasEngine, line: *const u8, len: usize) -> JasBytes {
+    let Some(engine) = (unsafe { e.as_ref() }) else { return JasBytes::empty() };
+    let bytes: &[u8] = if line.is_null() || len == 0 { &[] } else {
+        unsafe { std::slice::from_raw_parts(line, len) }
+    };
+    let text = String::from_utf8_lossy(bytes);
+    let mut st = engine.mcp.borrow_mut();
+    let out = engine.with_model_mut(|m| {
+        let mut out = st.observe(m);
+        out.extend(st.handle(m, &text));
+        out
+    });
+    mcp_lines(out)
+}
+
+/// **The bar's Accept**: the pending proposal lands as ONE undoable
+/// transaction under the client's actor (`ai`), and the client is told its
+/// fate. Nothing pending: the empty span (any outside change is still
+/// reported). NULL handle: the empty span.
+///
+/// # Safety
+/// `e` must be NULL or a pointer from `jas_engine_new` that is still live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jas_mcp_accept(e: *mut JasEngine) -> JasBytes {
+    unsafe { mcp_decide(e, true) }
+}
+
+/// **The bar's Reject**: the document returns to what it was before the
+/// preview, nothing is journaled, and the client is told. As
+/// [`jas_mcp_accept`] otherwise.
+///
+/// # Safety
+/// `e` must be NULL or a pointer from `jas_engine_new` that is still live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jas_mcp_reject(e: *mut JasEngine) -> JasBytes {
+    unsafe { mcp_decide(e, false) }
+}
+
+/// The body of the bar's two buttons.
+unsafe fn mcp_decide(e: *mut JasEngine, accept: bool) -> JasBytes {
+    let Some(engine) = (unsafe { e.as_ref() }) else { return JasBytes::empty() };
+    let mut st = engine.mcp.borrow_mut();
+    let out = engine.with_model_mut(|m| {
+        let mut out = st.observe(m);
+        if let Some(id) = m.pending_proposal_id().map(str::to_string) {
+            out.extend(if accept { st.artist_accept(m, &id) } else { st.artist_reject(m, &id) });
+        }
+        out
+    });
+    mcp_lines(out)
+}
+
+/// **What the artist did outside the session, for the client**: a pending
+/// proposal withdrawn by an edit or an undo, and, to a subscriber, a change to
+/// the settled document, each reported once. The shell calls this after each
+/// crossing that can edit (a pointer, an action, a dispatch) while a client is
+/// attached, and writes the lines to it: no callback crosses this ABI (BL3),
+/// so the shell pulls what the Mac's model pushes. NULL handle: the empty span.
+///
+/// # Safety
+/// `e` must be NULL or a pointer from `jas_engine_new` that is still live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jas_mcp_observe(e: *mut JasEngine) -> JasBytes {
+    let Some(engine) = (unsafe { e.as_ref() }) else { return JasBytes::empty() };
+    let mut st = engine.mcp.borrow_mut();
+    mcp_lines(engine.with_model(|m| st.observe(m)))
+}
+
+/// **What the accept bar shows**: `{"id": "...", "name": "..."}` for the
+/// pending proposal, or `null` when none is. The bar draws "Proposed: <name>"
+/// with Accept and Reject while this is not null, as the Mac's does. NULL
+/// handle: the empty span. **BL4**: copy, then [`jas_free`].
+///
+/// # Safety
+/// `e` must be NULL or a pointer from `jas_engine_new` that is still live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jas_mcp_pending(e: *mut JasEngine) -> JasBytes {
+    let Some(engine) = (unsafe { e.as_ref() }) else { return JasBytes::empty() };
+    let v = engine.with_model(|m| match (m.pending_proposal_id(), m.pending_proposal_name()) {
+        (Some(id), Some(name)) => serde_json::json!({"id": id, "name": name}),
+        _ => serde_json::Value::Null,
+    });
+    JasBytes::from_string(v.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1898,6 +3299,16 @@ mod tests {
         }
         let s = unsafe { std::slice::from_raw_parts(b.ptr, b.len) };
         let out = String::from_utf8(s.to_vec()).unwrap();
+        unsafe { jas_free(b) };
+        out
+    }
+
+    /// [`take`] for a span that is not text (a PDF).
+    fn take_bytes(b: JasBytes) -> Vec<u8> {
+        if b.ptr.is_null() {
+            return Vec::new();
+        }
+        let out = unsafe { std::slice::from_raw_parts(b.ptr, b.len) }.to_vec();
         unsafe { jas_free(b) };
         out
     }
@@ -2387,6 +3798,34 @@ mod tests {
 
     const PLAN_SIZES: [(i64, i64); 3] = [(228, 0), (228, 600), (0, 0)];
 
+    /// Row 281 (flask STATUS-flask 1017): the REAL Artboards plan names its
+    /// `ap_list` repeat with the live row count, through the shells' own door,
+    /// so a shell resolves `at: [k]` from the plan alone. New Artboard runs by
+    /// the panel menu's pick (`jas_dispatch_action({"panel", "menu_index"})`),
+    /// as the forms runner's `panel_menu` step does. Control: the Layers tree's
+    /// repeat is document elements (`row`'s address, never `at`'s).
+    #[test]
+    fn the_real_artboards_plan_names_its_repeat_with_the_live_row_count() {
+        use serde_json::{json, Value};
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("paragraph_justified.svg");
+        let repeat_of = |e: *mut JasEngine, pid: &str, id: &str| -> Value {
+            let plan: Value = serde_json::from_str(&plan_of(e, pid, 228, 0)).unwrap();
+            plan["repeats"].as_array().into_iter().flatten().find(|r| r["id"] == id).cloned()
+                .unwrap_or_else(|| panic!("{pid} names no repeat `{id}`: {}", plan["repeats"]))
+        };
+        assert_eq!(repeat_of(e, "artboards_panel_content", "ap_list")["rows"], 1, "the fixture opens with one artboard");
+        let req = json!({"panel": "artboards_panel_content", "menu_index": 0}).to_string();
+        take(unsafe { jas_dispatch_action(e, req.as_ptr(), req.len()) });
+        let ab = repeat_of(e, "artboards_panel_content", "ap_list");
+        assert_eq!((ab["rows"].clone(), ab["elements"].clone()), (json!(2), json!(false)), "{ab}");
+        unsafe { jas_engine_free(e) };
+        let l = engine_on("complex_document.svg");
+        let tree = repeat_of(l, "layers_panel_content", "lp_tree");
+        assert_eq!(tree["elements"], true, "the Layers tree is `row`'s: {tree}");
+        unsafe { jas_engine_free(l) };
+    }
+
     /// The panel files' own `id:` and `summary:` lines, read from the YAML
     /// SOURCE with a line reader: a second method beside the compiled bundle
     /// `jas_panel_list` reads. Only column-0 keys count, so a widget's nested
@@ -2788,6 +4227,46 @@ mod tests {
         unsafe { jas_engine_free(e) };
     }
 
+    /// **A selected tile says so in its plan row** (jas §927 item 1). The plan
+    /// carried `bind.selected_in` as the LIST, which the shell cannot test
+    /// membership in (it evaluates nothing), so Windows drew no selection
+    /// outline. The row's `selected` is the web's own law
+    /// (`tile_selection::selected_in`, #990, shared): a tap on tile k marks k and
+    /// leaves its neighbour plain, and a
+    /// ctrl-tap on a second tile marks both. Swatches and Brushes alike.
+    #[test]
+    fn a_tapped_tile_reads_selected_in_its_plan_row_and_its_neighbour_does_not() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        for panel in ["swatches_panel_content", "brushes_panel_content"] {
+            let e = jas_engine_new();
+            let tiles = |e| -> Vec<serde_json::Value> {
+                let plan: serde_json::Value = serde_json::from_str(&plan_of(e, panel, 228, 600)).unwrap();
+                ["chrome", "containers", "leaves"].iter()
+                    .filter_map(|k| plan[*k].as_array()).flatten()
+                    .filter(|r| r["values"].get("bind.selected_in").is_some())
+                    .cloned().collect()
+            };
+            let before = tiles(e);
+            assert!(before.len() > 4, "{panel}: fixture: too few tiles: {}", before.len());
+            assert!(before.iter().all(|t| t["selected"] == false), "{panel}: a tile reads selected before any tap: {before:?}");
+            let tap = |e, t: &serde_json::Value, ctrl: bool| {
+                let ev = format!(r#"{{"widget":"","path":{},"event":"click","ctrl":{ctrl}}}"#, t["path"]);
+                let (reply, err) = behave(e, panel, &ev);
+                assert!(!reply.is_empty(), "{panel}: the tap was refused: {err}");
+            };
+            let (k, n, m) = (1usize, 2usize, 3usize);
+            tap(e, &before[k], false);
+            let after = tiles(e);
+            assert_eq!(after[k]["selected"], true, "{panel}: the tapped tile: {}", after[k]);
+            assert_eq!(after[n]["selected"], false, "{panel}: its neighbour: {}", after[n]);
+            tap(e, &before[m], true);
+            let after = tiles(e);
+            let marked: Vec<usize> = (0..after.len()).filter(|&i| after[i]["selected"] == true).collect();
+            assert_eq!(marked, vec![k, m], "{panel}: after a ctrl-tap on {m}");
+            unsafe { jas_engine_free(e) };
+        }
+    }
+
     /// **A library swatch is tapped by its plan path** (STATUS-flask §114: 216
     /// of 228 tiles drew and sent nothing, because the library template has no
     /// id). The door ran the tile's `select` and refused it `UnknownEffect`;
@@ -2811,7 +4290,10 @@ mod tests {
         assert!(before.len() > 4, "fixture: too few library tiles: {}", before.len());
         let k = 3usize;
         let tile = &before[k];
-        assert_eq!(tile["id"], "", "fixture: a library tile has no id, which is the point");
+        // The template's one id (`sp_swatch_tile`, O96 72(a)) names EVERY tile,
+        // so it cannot pick the row: the PATH does, which is the point.
+        assert!(before.iter().all(|t| t["id"] == tile["id"]),
+                "fixture: every library tile shares the template's id: {tile}");
         assert_eq!(tile["path"].as_array().and_then(|p| p.last()), Some(&serde_json::json!(k)),
                    "fixture: the tile's last path index is its row: {tile}");
         let colour = tile["values"]["bind.color"].as_str().expect("the tile's colour").to_string();
@@ -2820,7 +4302,7 @@ mod tests {
         let lib = engine_of(e).store.borrow().get_panel(P, "open_libraries")[0]["id"].clone();
         assert!(lib.is_string(), "fixture: an open library: {lib}");
 
-        let ev = format!(r#"{{"widget":"","path":{},"event":"click"}}"#, tile["path"]);
+        let ev = format!(r#"{{"widget":{},"path":{},"event":"click"}}"#, tile["id"], tile["path"]);
         let (reply, err) = behave(e, P, &ev);
         assert!(!reply.is_empty(), "the tap was refused: {err}");
         {
@@ -2861,6 +4343,385 @@ mod tests {
         e
     }
 
+    /// STATUS-jas item 23. A param field is a `number_input` a `foreach`
+    /// stamps out, so it has NO id; the shell can address it only by its plan
+    /// path. A `commit` sent by that path runs the field's behavior with the
+    /// row's item in scope (`p.name`), so the shell's address is the whole
+    /// remaining gap (the field is read-only on Windows, flask §563 finding I).
+    #[test]
+    fn a_template_param_field_commits_by_its_plan_path() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        const CONCEPTS: &str = "concepts_panel_content";
+        let e = engine_with(crate::document::test_fixture::model_with(vec![], &[]));
+        {
+            let en = unsafe { e.as_ref() }.unwrap();
+            let mut store = en.store.borrow_mut();
+            if store.panel_scope("concepts").is_none() {
+                store.init_panel("concepts", std::collections::HashMap::new());
+            }
+            store.set_panel("concepts", "selected_concept", serde_json::json!("star"));
+        }
+        let (reply, err) = behave(e, CONCEPTS, r#"{"widget":"concept_place","event":"click"}"#);
+        assert!(reply.contains(r#""doc_changed":true"#), "the control: a placed, selected star: {reply} {err}");
+        let plan: serde_json::Value = serde_json::from_str(&plan_of(e, CONCEPTS, 228, 600)).expect("plan JSON");
+        let inputs: Vec<&serde_json::Value> = plan["leaves"].as_array().expect("leaves").iter()
+            .filter(|l| l["type"] == "number_input").collect();
+        assert_eq!(inputs.len(), 3, "one field per star param: {inputs:?}");
+        let first = inputs[0];
+        assert!(first.get("id").and_then(|v| v.as_str()).unwrap_or("").is_empty(), "the field has no id: {first}");
+        let path = first["path"].clone();
+        assert!(path.is_array(), "it has a plan path: {first}");
+        let points = |e: *mut JasEngine| {
+            let en = unsafe { e.as_ref() }.unwrap();
+            let doc = en.model.borrow().document().clone();
+            match &*doc.layers[0].children().unwrap()[0] {
+                crate::geometry::element::Element::Live(crate::geometry::live::LiveVariant::Generated(g)) => g.params.clone(),
+                other => panic!("not a generated instance: {other:?}"),
+            }
+        };
+        let before = points(e);
+        // The bytes the Windows shell sends for an id-less field
+        // (`PanelWire.EventJson("", "commit", text, …, path)`).
+        let ev = serde_json::json!({
+            "widget": "", "event": "commit", "value": "8",
+            "alt": false, "shift": false, "ctrl": false, "meta": false, "path": path,
+        }).to_string();
+        let (_reply, err) = behave(e, CONCEPTS, &ev);
+        let after = points(e);
+        let changed: Vec<&String> = after.as_object().unwrap().iter()
+            .filter(|(k, v)| before.get(k.as_str()) != Some(*v)).map(|(k, _)| k).collect();
+        assert_eq!(changed.len(), 1, "exactly the row's param is set: {before} -> {after} ({err})");
+        assert_eq!(after[changed[0].as_str()].as_f64(), Some(8.0), "to the committed value");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// STATUS-jas item 22. The Layers panel's actions run their YAML in the
+    /// engine: each `doc.*` verb they use (`create_layer insert_at insert_after
+    /// clone_at delete_at set unpack_group_at wrap_in_group wrap_in_layer`) and
+    /// the `as:` binding two of them return through are the shared runner's.
+    /// Until 2026-10-26 they lived only in the web's runner and the engine
+    /// refused every one (`UnknownDocEffect:doc.create_layer`). Each action
+    /// changes the document as stated, and ONE undo restores it.
+    #[test]
+    fn the_layers_panel_actions_run_their_yaml_in_the_engine() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        use crate::document::test_fixture::{model_with, rect};
+        use crate::geometry::element::{Element, Visibility};
+        const LAYERS: &str = "layers_panel_content";
+        let layers = |e: *mut JasEngine| unsafe { e.as_ref() }.unwrap().model.borrow().document().layers.clone();
+        let kids = |e: *mut JasEngine, i: usize| layers(e)[i].children().map(|c| c.to_vec()).unwrap_or_default();
+        let select = |e: *mut JasEngine, paths: &[&[usize]]| {
+            let en = unsafe { e.as_ref() }.unwrap();
+            let mut store = en.store.borrow_mut();
+            if store.panel_scope("layers").is_none() {
+                store.init_panel("layers", std::collections::HashMap::new());
+            }
+            let v: Vec<serde_json::Value> = paths.iter().map(|p| serde_json::json!({"__path__": p})).collect();
+            store.set_panel("layers", "layers_panel_selection", serde_json::Value::Array(v));
+        };
+        let run = |e: *mut JasEngine, action: &str, params: serde_json::Value| {
+            let req = serde_json::json!({"panel": LAYERS, "action": action, "params": params}).to_string();
+            let (_reply, err) = dispatch(e, &req);
+            assert!(!err.contains("Unknown"), "{action}: {err}");
+        };
+        let undo = |e: *mut JasEngine| unsafe { e.as_ref() }.unwrap().model.borrow_mut().undo();
+        let fresh = || {
+            let e = engine_with(model_with(vec![rect(0.0, 0.0, 10.0, 10.0)], &[]));
+            e
+        };
+
+        // New Layer: a layer named by `next_layer_name`, one undo.
+        let e = fresh();
+        let before = layers(e);
+        run(e, "new_layer", serde_json::json!({}));
+        assert_eq!(layers(e).len(), before.len() + 1, "new_layer adds a layer");
+        undo(e);
+        assert_eq!(layers(e), before, "new_layer: one undo");
+
+        // New Group, then Flatten Artwork back.
+        select(e, &[&[0, 0]]);
+        run(e, "new_group", serde_json::json!({}));
+        assert!(matches!(&*kids(e, 0)[0], Element::Group(_)), "new_group wraps the selection");
+        select(e, &[&[0, 0]]);
+        run(e, "flatten_artwork", serde_json::json!({}));
+        assert!(matches!(&*kids(e, 0)[0], Element::Rect(_)), "flatten_artwork unpacks the group");
+        undo(e);
+        assert!(matches!(&*kids(e, 0)[0], Element::Group(_)), "flatten_artwork: one undo");
+        undo(e);
+        assert_eq!(layers(e), before, "new_group: one undo");
+
+        // Duplicate and Delete.
+        select(e, &[&[0, 0]]);
+        run(e, "duplicate_layer_selection", serde_json::json!({}));
+        assert_eq!(kids(e, 0).len(), 2, "duplicate_layer_selection adds a copy");
+        undo(e);
+        assert_eq!(layers(e), before, "duplicate: one undo");
+        select(e, &[&[0, 0]]);
+        run(e, "delete_layer_selection", serde_json::json!({}));
+        assert_eq!(kids(e, 0).len(), 0, "delete_layer_selection removes it");
+        undo(e);
+        assert_eq!(layers(e), before, "delete: one undo");
+
+        // Collect in New Layer.
+        select(e, &[&[0, 0]]);
+        run(e, "collect_in_new_layer", serde_json::json!({}));
+        assert_eq!(layers(e).len(), 2, "collect_in_new_layer adds a layer");
+        assert_eq!(kids(e, 0).len(), 0, "and moves the selection into it");
+        undo(e);
+        assert_eq!(layers(e), before, "collect: one undo");
+
+        // The three toggle-all actions.
+        run(e, "toggle_all_layers_lock", serde_json::json!({}));
+        assert!(layers(e)[0].common().locked, "toggle_all_layers_lock locks");
+        undo(e);
+        run(e, "toggle_all_layers_visibility", serde_json::json!({}));
+        assert_eq!(layers(e)[0].common().visibility, Visibility::Invisible, "toggle_all_layers_visibility hides");
+        undo(e);
+        run(e, "toggle_all_layers_outline", serde_json::json!({}));
+        assert_eq!(layers(e)[0].common().visibility, Visibility::Outline, "toggle_all_layers_outline outlines");
+        undo(e);
+        assert_eq!(layers(e), before, "the toggles: one undo each");
+
+        // Layer Options OK with no layer: a new named layer.
+        run(e, "layer_options_confirm",
+            serde_json::json!({"layer_id": null, "name": "Inks", "show": true, "preview": true, "lock": true}));
+        let ls = layers(e);
+        assert_eq!(ls.len(), 2, "layer_options_confirm adds a layer");
+        assert!(ls.iter().any(|l| l.common().name.as_deref() == Some("Inks") && l.common().locked),
+            "named and locked as the dialog said: {ls:?}");
+        undo(e);
+        assert_eq!(layers(e), before, "layer options: one undo");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// A Concepts-panel operation button runs its YAML in the engine
+    /// (`doc.apply_concept_operation`): `add_side` on the selected
+    /// regular_polygon (sides 5) writes sides 6, ONE undo; `remove_side` on a
+    /// triangle clamps at 3 (`max(param.sides - 1, 3)` reads the CURRENT
+    /// params); an unknown operation: nothing.
+    #[test]
+    fn apply_concept_operation_runs_its_yaml_in_the_engine() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        use crate::geometry::element::{CommonProps, Element};
+        use crate::geometry::live::{GeneratedElem, LiveVariant};
+        let instance = |sides: f64| Element::Live(LiveVariant::Generated(GeneratedElem::new(
+            "regular_polygon".into(),
+            serde_json::json!({"sides": sides, "radius": 40.0}),
+            CommonProps::default(),
+        )));
+        let sides = |e: *mut JasEngine| {
+            let en = unsafe { e.as_ref() }.unwrap();
+            let doc = en.model.borrow().document().clone();
+            match &*doc.layers[0].children().unwrap()[0] {
+                Element::Live(LiveVariant::Generated(g)) => (g.params["sides"].as_f64(), g.params["radius"].as_f64()),
+                other => panic!("not a generated instance: {other:?}"),
+            }
+        };
+        let req = |op: &str| format!(r#"{{"action":"apply_concept_operation","params":{{"op_id":"{op}"}}}}"#);
+
+        let e = engine_with(crate::document::test_fixture::model_with(vec![instance(5.0)], &[0]));
+        let (_reply, err) = dispatch(e, &req("add_side"));
+        assert_eq!(sides(e), (Some(6.0), Some(40.0)), "add_side ({err})");
+        unsafe { e.as_ref() }.unwrap().model.borrow_mut().undo();
+        assert_eq!(sides(e), (Some(5.0), Some(40.0)), "one undo");
+        let _ = dispatch(e, &req("no_such_operation"));
+        assert_eq!(sides(e), (Some(5.0), Some(40.0)), "an unknown operation: nothing");
+        unsafe { jas_engine_free(e) };
+
+        let tri = engine_with(crate::document::test_fixture::model_with(vec![instance(3.0)], &[0]));
+        let _ = dispatch(tri, &req("remove_side"));
+        assert_eq!(sides(tri), (Some(3.0), Some(40.0)), "remove_side clamps at 3");
+        unsafe { jas_engine_free(tri) };
+
+        // An operation that changes nothing records nothing: from 4, Remove
+        // Side gives 3, a second one is a no-op, and ONE Undo gives 4 back
+        // (flask STATUS § 568; an empty step would leave it at 3).
+        let quad = engine_with(crate::document::test_fixture::model_with(vec![instance(4.0)], &[0]));
+        let _ = dispatch(quad, &req("remove_side"));
+        let journal = unsafe { quad.as_ref() }.unwrap().model.borrow().journal().len();
+        let (reply, err) = dispatch(quad, &req("remove_side"));
+        assert!(reply.contains(r#""doc_changed":false"#), "a no-op does not report a change: {reply} {err}");
+        assert_eq!(sides(quad), (Some(3.0), Some(40.0)));
+        assert_eq!(unsafe { quad.as_ref() }.unwrap().model.borrow().journal().len(), journal, "a no-op journals nothing");
+        unsafe { quad.as_ref() }.unwrap().model.borrow_mut().undo();
+        assert_eq!(sides(quad), (Some(4.0), Some(40.0)), "ONE undo undoes the last REAL change");
+        unsafe { jas_engine_free(quad) };
+    }
+
+    /// The fill/stroke widget's Gradient button runs its YAML in the engine
+    /// (`set_fill_type_gradient` -> `doc.promote_to_gradient`, GRADIENT.md
+    /// §Fill-type coupling): each selected member without a gradient takes its
+    /// OWN seed (red -> `[red, white]`, none -> `[black, white]`), a member
+    /// holding one keeps it, the solid fill stays; ONE undo. A second click
+    /// has nothing to promote: it journals nothing and reads `Unchanged`.
+    #[test]
+    fn set_fill_type_gradient_promotes_each_member_in_the_engine() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        use crate::geometry::element::{Color, CommonProps, Element, Fill, Gradient, RectElem};
+        use crate::interpreter::gradient_host::seed_gradient;
+        let red = Color::rgb(1.0, 0.0, 0.0);
+        let rect = |fill: Option<Color>, g: Option<Gradient>| Element::Rect(RectElem {
+            x: 0.0, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
+            fill: fill.map(Fill::new), stroke: None, common: CommonProps::default(),
+            fill_gradient: g.map(Box::new), stroke_gradient: None,
+        });
+        let held = Gradient { angle: 30.0, ..seed_gradient(Some(Color::rgb(0.0, 0.0, 1.0))) };
+        let e = engine_with(crate::document::test_fixture::model_with(
+            vec![rect(Some(red), None), rect(None, None), rect(Some(red), Some(held.clone()))], &[0, 1, 2]));
+        let kids = |e: *mut JasEngine| {
+            let en = unsafe { e.as_ref() }.unwrap();
+            let doc = en.model.borrow().document().clone();
+            doc.layers[0].children().unwrap().iter().map(|c| (**c).clone()).collect::<Vec<_>>()
+        };
+        let before = kids(e);
+        let req = r#"{"action":"set_fill_type_gradient"}"#;
+        let (_reply, err) = dispatch(e, req);
+        let after = kids(e);
+        assert_eq!(after[0].fill_gradient(), Some(&seed_gradient(Some(red))), "red promotes from red ({err})");
+        assert_eq!(after[0].fill(), before[0].fill(), "the solid fill stays: the demote target");
+        assert_eq!(after[1].fill_gradient(), Some(&seed_gradient(None)), "none promotes from black");
+        assert_eq!(after[2].fill_gradient(), Some(&held), "a held gradient is kept");
+        let journal = unsafe { e.as_ref() }.unwrap().model.borrow().journal().len();
+        let (_reply, err) = dispatch(e, req);
+        assert!(err.contains("Unchanged"), "nothing left to promote reads Unchanged: {err}");
+        assert_eq!(unsafe { e.as_ref() }.unwrap().model.borrow().journal().len(), journal, "and journals nothing");
+        unsafe { e.as_ref() }.unwrap().model.borrow_mut().undo();
+        assert_eq!(kids(e), before, "one undo");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// The fill/stroke widget's Color button demotes in the engine
+    /// (`set_fill_type_solid` -> `doc.demote_to_solid`, then its null guard,
+    /// GRADIENT.md §Demotion to solid): a gradient's FIRST stop becomes the
+    /// solid and the gradient goes, the fill's opacity kept; ONE undo. The
+    /// YAML's KNOWN LIMIT is pinned too: a member with NO solid under its
+    /// gradient ends black, the null guard's, because the guard reads the
+    /// colour from before the click and runs after the demote. Swift agrees;
+    /// the other order would split the two ports (the §3.6 delta).
+    #[test]
+    fn set_fill_type_solid_demotes_a_gradient_in_the_engine() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        use crate::geometry::element::{Color, CommonProps, Element, Fill, Gradient, RectElem};
+        let (red, green, blue) = (Color::rgb(1.0, 0.0, 0.0), Color::rgb(0.0, 1.0, 0.0), Color::rgb(0.0, 0.0, 1.0));
+        let rect = |fill: Option<Fill>, g: Color| Element::Rect(RectElem {
+            x: 0.0, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
+            fill, stroke: None, common: CommonProps::default(),
+            fill_gradient: Some(Box::new(Gradient::seed(Some(g)))), stroke_gradient: None,
+        });
+        let first = |e: *mut JasEngine| {
+            let en = unsafe { e.as_ref() }.unwrap();
+            let doc = en.model.borrow().document().clone();
+            (*doc.layers[0].children().unwrap()[0]).clone()
+        };
+        let req = r#"{"action":"set_fill_type_solid"}"#;
+
+        let e = engine_with(crate::document::test_fixture::model_with(
+            vec![rect(Some(Fill { color: red, opacity: 0.5 }), green)], &[0]));
+        let before = first(e);
+        let (_reply, err) = dispatch(e, req);
+        assert_eq!(first(e).fill_gradient(), None, "the gradient goes ({err})");
+        assert_eq!(first(e).fill(), Some(&Fill { color: green, opacity: 0.5 }), "the first stop, opacity kept");
+        unsafe { e.as_ref() }.unwrap().model.borrow_mut().undo();
+        assert_eq!(first(e), before, "one undo");
+        unsafe { jas_engine_free(e) };
+
+        let bare = engine_with(crate::document::test_fixture::model_with(vec![rect(None, blue)], &[0]));
+        let _ = dispatch(bare, req);
+        assert_eq!(first(bare).fill_gradient(), None);
+        assert_eq!(first(bare).fill().map(|f| f.color), Some(Color::BLACK),
+                   "the KNOWN LIMIT: no solid under the gradient ends on the null guard's black");
+        unsafe { jas_engine_free(bare) };
+    }
+
+    /// Object > Promote to Concept runs its YAML in the engine
+    /// (`doc.promote_to_concept`): the selected square (the fitter corpus's
+    /// `[4, 10, 100, 20, 0]` case) becomes a Generated `regular_polygon` at
+    /// translate(100, 20), ONE undo; a non-regular shape: nothing.
+    #[test]
+    fn promote_to_concept_runs_its_yaml_in_the_engine() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        use crate::geometry::element::{CommonProps, Element, PolygonElem};
+        let poly = |pts: &[(f64, f64)]| Element::Polygon(PolygonElem {
+            points: pts.to_vec(), fill: None, stroke: None, common: CommonProps::default(),
+            fill_gradient: None, stroke_gradient: None,
+        });
+        let first = |e: *mut JasEngine| {
+            let en = unsafe { e.as_ref() }.unwrap();
+            let doc = en.model.borrow().document().clone();
+            doc.layers[0].children().unwrap()[0].clone()
+        };
+        let req = r#"{"action":"promote_to_concept"}"#;
+        let oblong = engine_with(crate::document::test_fixture::model_with(
+            vec![poly(&[(0.0, 0.0), (20.0, 0.0), (20.0, 10.0), (0.0, 10.0)])], &[0]));
+        let before = first(oblong);
+        let _ = dispatch(oblong, req);
+        assert_eq!(first(oblong), before, "no fitter matches an oblong: nothing");
+        unsafe { jas_engine_free(oblong) };
+
+        let e = engine_with(crate::document::test_fixture::model_with(
+            vec![poly(&[(110.0, 20.0), (100.0, 30.0), (90.0, 20.0), (100.0, 10.0)])], &[0]));
+        let before = first(e);
+        let (_reply, err) = dispatch(e, req);
+        match &*first(e) {
+            Element::Live(crate::geometry::live::LiveVariant::Generated(g)) => {
+                assert_eq!(g.concept_id, "regular_polygon");
+                assert_eq!((g.params["sides"].as_f64(), g.params["radius"].as_f64()), (Some(4.0), Some(10.0)));
+                let t = g.common.transform.expect("a placement");
+                assert_eq!((t.e, t.f), (100.0, 20.0));
+            }
+            other => panic!("not promoted: {other:?} ({err})"),
+        }
+        unsafe { e.as_ref() }.unwrap().model.borrow_mut().undo();
+        assert_eq!(first(e), before, "one undo");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// The Concepts panel's Place Instance and a parameter field's commit run
+    /// their YAML in the engine (`doc.place_concept_instance` reading the
+    /// STORE's `selected_concept`, `doc.set_concept_param` reading
+    /// `param.*`), each ONE undo step. No concept selected: nothing.
+    #[test]
+    fn the_concept_verbs_run_their_yaml_in_the_engine() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        const CONCEPTS: &str = "concepts_panel_content";
+        let e = engine_with(crate::document::test_fixture::model_with(vec![], &[]));
+        let kids = |e: *mut JasEngine| {
+            let en = unsafe { e.as_ref() }.unwrap();
+            let doc = en.model.borrow().document().clone();
+            doc.layers[0].children().map(|c| c.to_vec()).unwrap_or_default()
+        };
+        let (_reply, _err) = behave(e, CONCEPTS, r#"{"widget":"concept_place","event":"click"}"#);
+        assert!(kids(e).is_empty(), "no concept selected: nothing");
+
+        {
+            let en = unsafe { e.as_ref() }.unwrap();
+            let mut store = en.store.borrow_mut();
+            if store.panel_scope("concepts").is_none() {
+                store.init_panel("concepts", std::collections::HashMap::new());
+            }
+            store.set_panel("concepts", "selected_concept", serde_json::json!("star"));
+        }
+        let (reply, err) = behave(e, CONCEPTS, r#"{"widget":"concept_place","event":"click"}"#);
+        assert!(reply.contains(r#""doc_changed":true"#), "place: {reply} {err}");
+        let points = |e: *mut JasEngine| match &*kids(e)[0] {
+            crate::geometry::element::Element::Live(crate::geometry::live::LiveVariant::Generated(g)) => {
+                assert_eq!(g.concept_id, "star");
+                g.params["points"].as_f64()
+            }
+            other => panic!("not a generated instance: {other:?}"),
+        };
+        assert_eq!(kids(e).len(), 1, "the instance is appended");
+        assert_eq!(points(e), Some(5.0), "the concept's declared default");
+
+        let (_reply, err) = dispatch(e, r#"{"action":"set_concept_param","params":{"name":"points","value":8}}"#);
+        assert_eq!(points(e), Some(8.0), "the param is set: {err}");
+        let _ = dispatch(e, r#"{"action":"set_concept_param","params":{"name":"points","value":"eight"}}"#);
+        assert_eq!(points(e), Some(8.0), "not a number: nothing");
+        unsafe { e.as_ref() }.unwrap().model.borrow_mut().undo();
+        assert_eq!(points(e), Some(5.0), "one undo");
+        unsafe { jas_engine_free(e) };
+    }
+
     /// **W2b-17 (F-J).** The Symbols panel's verbs run in the engine through
     /// `symbols_host`, the web's own implementation, instead of reporting their
     /// `log` stubs. New Symbol promotes the selection and panel-selects the new
@@ -2868,8 +4729,8 @@ mod tests {
     /// Delete on a master that still has instances OPENS the orphan confirm in
     /// the engine's store (the dialog door; until 2026-10-14 it was refused by
     /// the dialog's name), with the instance count as its param, and changes
-    /// nothing; the confirm's OK action then deletes the master, closes the
-    /// dialog and clears the panel selection.
+    /// nothing; the confirm's Delete button then deletes that master, closes
+    /// the dialog and clears the panel selection.
     #[test]
     fn the_symbol_verbs_run_in_the_engine_and_the_orphan_confirm_opens() {
         let _counters = crate::ffi_instr::test_lock::lock();
@@ -2904,13 +4765,242 @@ mod tests {
         {
             let ctx = engine_of(e).store.borrow().eval_context();
             assert_eq!(ctx["param"]["count"], 2, "the confirm names the two instances: {ctx}");
+            assert_eq!(ctx["param"]["master"], serde_json::json!(master), "and the master it asks about");
         }
-        let (reply, err) = dispatch(e, r#"{"action":"delete_symbol_orphan_confirm_ok"}"#);
+        // The shell answers by clicking the dialog's Delete button, which
+        // passes the dialog's `master` to the OK action as `param.master`.
+        let (reply, err) = dialog_event(e, r#"{"widget":"delete_symbol_orphan_ok_btn","event":"click"}"#);
         let v: serde_json::Value = serde_json::from_str(&reply).unwrap_or_else(|_| panic!("{reply} {err}"));
         assert_eq!(v["dialog"], serde_json::Value::Null, "OK closes the confirm");
         let (doc, sel) = state(e);
         assert!(doc.symbols.is_empty(), "OK deletes the master");
         assert_eq!(sel, Some(serde_json::Value::Null), "and clears the panel selection");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Delete Symbol on a master NO instance uses runs its YAML's other branch:
+    /// the master is deleted at once, with no confirm, as ONE undo step, and
+    /// the panel selection clears (`active_document.symbol_usage` reads 0).
+    /// A selected id that names no master deletes nothing.
+    #[test]
+    fn delete_symbol_deletes_an_unused_master_at_once() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        use crate::document::test_fixture::{model_with, rect};
+        let mut model = model_with(vec![rect(0.0, 0.0, 10.0, 10.0)], &[]);
+        let mut doc = model.document().clone();
+        for id in ["m1", "m2"] {
+            let mut master = rect(50.0, 0.0, 10.0, 10.0);
+            master.common_mut().id = Some(id.into());
+            doc.symbols.push(master);
+        }
+        model.set_document_for_test(doc);
+        let e = engine_with(model);
+        let select = |id: serde_json::Value| engine_of(e).store.borrow_mut().set_panel("symbols", "selected_symbol", id);
+        let ids = || engine_of(e).model.borrow().document().symbols.iter()
+            .map(|m| m.common().id.clone().unwrap()).collect::<Vec<_>>();
+
+        select(serde_json::json!("no_such_master"));
+        let (reply, err) = behave(e, "symbols_panel_content", r#"{"widget":"sym_delete","event":"click"}"#);
+        assert_eq!(ids(), ["m1", "m2"], "an unknown id: nothing ({reply} {err})");
+
+        select(serde_json::json!("m1"));
+        let (reply, err) = behave(e, "symbols_panel_content", r#"{"widget":"sym_delete","event":"click"}"#);
+        let v: serde_json::Value = serde_json::from_str(&reply).unwrap_or_else(|_| panic!("{reply} {err}"));
+        assert_eq!(v["dialog"], serde_json::Value::Null, "no instance: no confirm");
+        assert_eq!(ids(), ["m2"], "the master is deleted at once");
+        let sel = engine_of(e).store.borrow().panel_scope("symbols")
+            .and_then(|p| p.get("selected_symbol")).cloned();
+        assert_eq!(sel, Some(serde_json::Value::Null), "and the panel selection clears");
+        engine_of(e).model.borrow_mut().undo();
+        assert_eq!(ids(), ["m1", "m2"], "one undo");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// THE ARTBOARD TOOL'S DELETE (ARTBOARD_TOOL.md §Delete behavior): with
+    /// artboards selected in the Artboards panel, Delete deletes THEM; with
+    /// none, it falls through to `delete_selection` (the elements). The tool
+    /// says so in `artboard.yaml`'s `on_keydown`, and claims the two keys with
+    /// `claims_keys`. Until 2026-10-15 every port ran the global delete first,
+    /// so the tool's branch never ran (flask STATUS § 310).
+    #[test]
+    fn the_artboard_tools_delete_deletes_the_panel_selected_artboards() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        use crate::document::artboard::Artboard;
+        use crate::ffi_pointer::{jas_key_event, jas_set_tool, selectable_index, KEY_DELETE};
+        let setup = |panel_row: bool| -> *mut JasEngine {
+            let e = engine_on("rect_with_stroke.svg");
+            engine_of(e).with_model_mut(|m| {
+                let mut doc = m.document().clone();
+                doc.artboards = (0..3).map(|i| Artboard::default_with_id(format!("ab{i:04}"))).collect();
+                m.set_document_unbracketed(doc, crate::document::model::NonUndoableIntent::TestOnly);
+            });
+            let _ = dispatch(e, r#"{"action":"select_all","params":{}}"#);
+            unsafe { assert_eq!(jas_set_tool(e, selectable_index("artboard").expect("artboard")), JasStatus::Ok) };
+            if panel_row {
+                let plan: serde_json::Value =
+                    serde_json::from_str(&plan_of(e, "artboards_panel_content", 228, 600)).expect("plan JSON");
+                let row: serde_json::Value = ["chrome", "containers", "leaves"].iter()
+                    .filter_map(|k| plan[*k].as_array()).flatten()
+                    .filter(|r| r["id"] == "ap_number").map(|r| r["path"].clone()).nth(1).expect("row 1");
+                let (reply, err) = behave(e, "artboards_panel_content", &format!(r#"{{"path":{row},"event":"click"}}"#));
+                assert!(!reply.is_empty(), "row 1 refused: {err}");
+            }
+            e
+        };
+        let counts = |e: *mut JasEngine| engine_of(e).with_document(|d| (d.artboards.len(), d.selection.len()));
+
+        let e = setup(true);
+        let before = counts(e);
+        assert!(before.1 > 0, "the control: elements are selected too");
+        unsafe { jas_key_event(e, KEY_DELETE, 0) };
+        assert_eq!(counts(e), (2, before.1), "the panel-selected artboard is deleted, the elements stay");
+        unsafe { jas_engine_free(e) };
+
+        let e = setup(false);
+        unsafe { jas_key_event(e, KEY_DELETE, 0) };
+        assert_eq!(counts(e), (3, 0), "nothing panel-selected: the elements are deleted");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// THE ARTBOARD TOOL ON THE POINTER ROUTE SEES AND WRITES THE ARTBOARDS
+    /// PANEL'S SELECTION (ARTBOARD_TOOL.md §Mousedown disambiguation order,
+    /// §Click-to-activate). The tool runs on its own store, so the engine hands
+    /// it the panel's facts before every pointer event and takes the selection
+    /// writes it queues after. Until 2026-10-16 the pointer route did neither:
+    /// a panel-selected artboard showed no live handles to the tool (a press on
+    /// its corner MOVED it), and a canvas click never reached the panel.
+    #[test]
+    fn the_artboard_tool_on_the_pointer_route_sees_and_writes_the_panel_selection() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        use crate::document::artboard::Artboard;
+        use crate::ffi_pointer::{
+            jas_pointer_event, jas_set_tool, selectable_index, KIND_MOVE, KIND_PRESS, KIND_RELEASE,
+            MOD_DRAGGING, MOD_SHIFT,
+        };
+        // Three Letter artboards side by side: ab0000 at x 0, ab0001 at 700,
+        // ab0002 at 1400. Zoom 1, no pan, so a pointer point is a document point.
+        let setup = |row: Option<usize>| -> *mut JasEngine {
+            let mut doc = crate::document::document::Document::default();
+            doc.artboards = (0..3).map(|i| {
+                let mut ab = Artboard::default_with_id(format!("ab{i:04}"));
+                ab.x = 700.0 * i as f64;
+                ab
+            }).collect();
+            let mut model = Model::new(doc, None);
+            model.zoom_level = 1.0;
+            model.view_offset_x = 0.0;
+            model.view_offset_y = 0.0;
+            let e = engine_with(model);
+            unsafe { assert_eq!(jas_set_tool(e, selectable_index("artboard").expect("artboard")), JasStatus::Ok) };
+            if let Some(n) = row {
+                let plan: serde_json::Value =
+                    serde_json::from_str(&plan_of(e, "artboards_panel_content", 228, 600)).expect("plan JSON");
+                let path: serde_json::Value = ["chrome", "containers", "leaves"].iter()
+                    .filter_map(|k| plan[*k].as_array()).flatten()
+                    .filter(|r| r["id"] == "ap_number").map(|r| r["path"].clone()).nth(n).expect("row");
+                let (reply, err) = behave(e, "artboards_panel_content", &format!(r#"{{"path":{path},"event":"click"}}"#));
+                assert!(!reply.is_empty(), "row {n} refused: {err}");
+            }
+            e
+        };
+        let gesture = |e: *mut JasEngine, from: (f64, f64), to: (f64, f64), mods: u32| unsafe {
+            assert_eq!(jas_pointer_event(e, KIND_PRESS, from.0, from.1, mods), JasStatus::Ok);
+            if from != to {
+                assert_eq!(jas_pointer_event(e, KIND_MOVE, to.0, to.1, mods | MOD_DRAGGING), JasStatus::Ok);
+            }
+            assert_eq!(jas_pointer_event(e, KIND_RELEASE, to.0, to.1, mods), JasStatus::Ok);
+        };
+        let bounds = |e: *mut JasEngine, i: usize| engine_of(e).with_document(|d| {
+            let ab = &d.artboards[i];
+            (ab.x, ab.y, ab.width, ab.height)
+        });
+        let panel_selection = |e: *mut JasEngine| -> Vec<String> {
+            engine_of(e).artboard_facts()["artboards_panel_selection_ids"].as_array()
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                .unwrap_or_default()
+        };
+
+        // 1. A press on the SE handle of the panel-selected artboard RESIZES it.
+        let e = setup(Some(1));
+        assert_eq!(panel_selection(e), vec!["ab0001".to_string()], "the control: row 1 is selected");
+        gesture(e, (1312.0, 792.0), (1362.0, 842.0), 0);
+        assert_eq!(bounds(e, 1), (700.0, 0.0, 662.0, 842.0), "the SE handle resizes; the NW corner stays");
+        assert_eq!(bounds(e, 0), (0.0, 0.0, 612.0, 792.0), "the control: ab0000 is untouched");
+        unsafe { jas_engine_free(e) };
+
+        // 2. A click inside an artboard on the canvas selects it in the panel.
+        let e = setup(None);
+        assert!(panel_selection(e).is_empty(), "the control: nothing is selected");
+        gesture(e, (1000.0, 400.0), (1000.0, 400.0), 0);
+        assert_eq!(panel_selection(e), vec!["ab0001".to_string()], "the click reaches the panel");
+        assert_eq!(bounds(e, 1), (700.0, 0.0, 612.0, 792.0), "a click moves nothing");
+        unsafe { jas_engine_free(e) };
+
+        // 3. A Shift-click ranges from the anchor the panel's row click set.
+        let e = setup(Some(0));
+        gesture(e, (1700.0, 400.0), (1700.0, 400.0), MOD_SHIFT);
+        assert_eq!(panel_selection(e), vec!["ab0000".to_string(), "ab0001".to_string(), "ab0002".to_string()],
+            "the range runs from the row's anchor to the clicked artboard");
+        unsafe { jas_engine_free(e) };
+
+        // 4. MULTI-SELECT MOVE (§Drag-to-move): with two artboards selected, a
+        //    plain drag on either moves BOTH. The click's selection write
+        //    resolves at MOUSEUP (§Click-to-activate), so a press on an
+        //    artboard already selected must not narrow the selection first.
+        let two = |e: *mut JasEngine| {
+            gesture(e, (1000.0, 400.0), (1000.0, 400.0), MOD_SHIFT); // anchor ab0000 (row 0) .. ab0001
+            assert_eq!(panel_selection(e), vec!["ab0000".to_string(), "ab0001".to_string()],
+                "the control: two artboards are selected");
+        };
+        let e = setup(Some(0));
+        two(e);
+        gesture(e, (1000.0, 400.0), (1050.0, 430.0), 0);
+        assert_eq!(bounds(e, 0), (50.0, 30.0, 612.0, 792.0), "the other selected artboard moves too");
+        assert_eq!(bounds(e, 1), (750.0, 30.0, 612.0, 792.0), "the grabbed artboard moves");
+        assert_eq!(bounds(e, 2), (1400.0, 0.0, 612.0, 792.0), "the control: an unselected artboard stays");
+        assert_eq!(panel_selection(e), vec!["ab0000".to_string(), "ab0001".to_string()],
+            "a drag keeps the selection it moved");
+        unsafe { jas_engine_free(e) };
+
+        // 5. A plain CLICK (no drag) on an artboard already selected narrows
+        //    the selection to it, at mouseup.
+        let e = setup(Some(0));
+        two(e);
+        gesture(e, (1000.0, 400.0), (1000.0, 400.0), 0);
+        assert_eq!(panel_selection(e), vec!["ab0001".to_string()], "a click narrows to the clicked artboard");
+        assert_eq!(bounds(e, 1), (700.0, 0.0, 612.0, 792.0), "a click moves nothing");
+        unsafe { jas_engine_free(e) };
+
+        // 6. A plain drag on an artboard NOT selected selects it and moves it alone.
+        let e = setup(Some(0));
+        gesture(e, (1700.0, 400.0), (1750.0, 400.0), 0);
+        assert_eq!(panel_selection(e), vec!["ab0002".to_string()], "the grabbed artboard becomes the selection");
+        assert_eq!(bounds(e, 2), (1450.0, 0.0, 612.0, 792.0), "it moves");
+        assert_eq!(bounds(e, 0), (0.0, 0.0, 612.0, 792.0), "the previously selected artboard stays");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// A PLAN ENTRY NAMES THE EVENTS ITS NODE ANSWERS (flask STATUS § 315):
+    /// `"events"` lists the `event`s of the node's `behavior`, in declared order
+    /// and once each, with `click` for a node-level `action`. A shell routes a
+    /// press on any leaf whose events hold `click` (WinUI built a `text` leaf
+    /// with no pointer handler, so an Artboards row could not be selected).
+    #[test]
+    fn a_plan_entry_names_the_events_its_node_answers() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        use crate::document::artboard::Artboard;
+        let mut doc = crate::document::document::Document::default();
+        doc.artboards = (0..2).map(|i| Artboard::default_with_id(format!("ab{i:04}"))).collect();
+        let e = engine_with(Model::new(doc, None));
+        let plan: serde_json::Value =
+            serde_json::from_str(&plan_of(e, "artboards_panel_content", 228, 600)).expect("plan JSON");
+        let all: Vec<&serde_json::Value> = ["chrome", "containers", "leaves"].iter()
+            .filter_map(|k| plan[*k].as_array()).flatten().collect();
+        let events_of = |id: &str| all.iter().find(|r| r["id"] == id).map(|r| r["events"].clone());
+        assert_eq!(events_of("ap_number"), Some(serde_json::json!(["click"])));
+        assert_eq!(events_of("ap_name"), Some(serde_json::json!(["click", "click_and_wait"])), "declared order, once each");
+        assert!(all.iter().all(|r| r["events"].is_array()), "every entry carries the key");
+        assert!(all.iter().any(|r| r["events"] == serde_json::json!([])), "the control: a leaf that answers nothing");
         unsafe { jas_engine_free(e) };
     }
 
@@ -2968,6 +5058,276 @@ mod tests {
         unsafe { jas_engine_free(e) };
     }
 
+    /// STATUS-jas item 40: the Artboards rename field's Enter, sent as the
+    /// shell sends it (`keydown` with `key` and the field's text as `value`,
+    /// WIDGET_EVENTS.md "Typing in a text field"), renames THAT row's artboard
+    /// and ends rename mode; the blur that follows finds the row no longer
+    /// renaming and runs nothing; one undo restores the name.
+    #[test]
+    fn a_rename_fields_enter_renames_its_row_and_the_blur_after_it_does_nothing() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        use crate::document::artboard::Artboard;
+        let mut doc = crate::document::document::Document::default();
+        doc.artboards = (0..3).map(|i| {
+            let mut a = Artboard::default_with_id(format!("ab{i:04}"));
+            a.name = format!("Board {}", i + 1);
+            a
+        }).collect();
+        let e = engine_with(Model::new(doc, None));
+        let (reply, err) = dispatch(e, r#"{"action":"rename_artboard","params":{"artboard_id":"ab0001"}}"#);
+        assert!(!reply.is_empty(), "rename_artboard refused: {err}");
+        let plan: serde_json::Value =
+            serde_json::from_str(&plan_of(e, "artboards_panel_content", 228, 600)).expect("plan JSON");
+        let edit: Vec<serde_json::Value> = ["chrome", "containers", "leaves"].iter()
+            .filter_map(|k| plan[*k].as_array()).flatten()
+            .filter(|r| r["id"] == "ap_name_edit" && r["values"]["bind.visible"] == "true")
+            .map(|r| r["path"].clone()).collect();
+        assert_eq!(edit, [serde_json::json!([0, 1, 2])], "only row 1 shows its field");
+        let names = |e: *mut JasEngine| {
+            let en = unsafe { e.as_ref() }.unwrap();
+            let m = en.model.borrow();
+            m.document().artboards.iter().map(|a| a.name.clone()).collect::<Vec<_>>()
+        };
+
+        let enter = format!(r#"{{"path":{},"event":"keydown","key":"Enter","value":"Poster"}}"#, edit[0]);
+        let (reply, err) = behave(e, "artboards_panel_content", &enter);
+        assert!(!reply.is_empty(), "Enter refused: {err}");
+        assert_eq!(names(e), ["Board 1", "Poster", "Board 3"]);
+        let blur = format!(r#"{{"path":{},"event":"blur","value":"Poster"}}"#, edit[0]);
+        let (reply, err) = behave(e, "artboards_panel_content", &blur);
+        assert_eq!(reply, "", "the blur after Enter runs nothing");
+        assert!(err.contains(r#""panel_event":"EmptyBehavior""#), "{err}");
+        let (_reply, err) = dispatch(e, r#"{"action":"undo"}"#);
+        assert_eq!(names(e), ["Board 1", "Board 2", "Board 3"], "one undo restores it: {err}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// STATUS-jas item 38 step 3c (flask §610 (2), jas §612): a Layers row is
+    /// a plan entry that answers its own events, as an Artboards row does, so
+    /// a shell can give it a hit surface. Until 3c its behaviours sat on the
+    /// `tree_view` node, which is layout-only, and every row read `events: []`.
+    #[test]
+    fn a_layers_row_answers_its_click_double_click_and_drags() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_with(Model::new(crate::document::document::Document::default(), None));
+        let plan: serde_json::Value =
+            serde_json::from_str(&plan_of(e, "layers_panel_content", 228, 600)).expect("plan JSON");
+        let rows: Vec<serde_json::Value> = ["chrome", "containers", "leaves"].iter()
+            .filter_map(|k| plan[*k].as_array()).flatten()
+            .filter(|r| r["type"] == "container" && r["values"].get("bind.opacity").is_some())
+            .map(|r| r["events"].clone()).collect();
+        assert_eq!(rows, [serde_json::json!(["click", "secondary_press", "double_click", "drag_start", "drag_move", "drag_end"])],
+                   "the one row's container, declared order: {plan}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// flask §630: a panel-selected Layers row draws the theme's selection
+    /// colour. The row binds `background` to `theme.colors.selection`, so the
+    /// engine's panel scope must carry `theme.colors`, from the BASE colours
+    /// as the web's panel scope does (`dock_panel.rs`). Until then the plan
+    /// carried `transparent` for an unselected row and withheld the selected
+    /// one's value, so no row was ever highlighted on Windows.
+    #[test]
+    fn a_panel_selected_layers_row_carries_the_selection_colour() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let ws = Workspace::load().unwrap();
+        let want = ws.theme()["base"]["colors"]["selection"].clone();
+        assert!(want.as_str().is_some_and(|s| s.starts_with('#')), "the theme's selection: {want}");
+        let e = engine_with(Model::new(crate::document::document::Document::default(), None));
+        let row = || {
+            let plan: serde_json::Value =
+                serde_json::from_str(&plan_of(e, "layers_panel_content", 228, 600)).expect("plan JSON");
+            let row = ["chrome", "containers", "leaves"].iter()
+                .filter_map(|k| plan[*k].as_array()).flatten()
+                .find(|r| r["values"].get("bind.opacity").is_some())
+                .cloned().unwrap_or_else(|| panic!("no row in {plan}"));
+            assert!(!plan["withheld"].to_string().contains("bind.background"), "withheld: {plan}");
+            row
+        };
+        // The control: an unselected row reads transparent.
+        assert_eq!(row()["values"]["bind.background"], "transparent");
+        let (reply, err) = behave(e, "layers_panel_content",
+                                  &format!(r#"{{"path":{},"event":"click"}}"#, row()["path"]));
+        assert!(!reply.is_empty(), "the row click refused: {err}");
+        assert_eq!(row()["values"]["bind.background"], want, "the selected row");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// STATUS-jas item 38 step 3c, the gesture chain flask drives on the box
+    /// (§610 (2)): a click on the row panel-selects it, and then a
+    /// double-click on its name puts it in rename mode, which
+    /// `rename_element`'s `enabled_when` (one panel-selected row) allowed only
+    /// once the click could select.
+    #[test]
+    fn a_layers_row_click_then_a_name_double_click_starts_a_rename() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_with(Model::new(crate::document::document::Document::default(), None));
+        let entry = |id: &str, key: Option<&str>| {
+            let plan: serde_json::Value =
+                serde_json::from_str(&plan_of(e, "layers_panel_content", 228, 600)).expect("plan JSON");
+            ["chrome", "containers", "leaves"].iter()
+                .filter_map(|k| plan[*k].as_array()).flatten()
+                .find(|r| r["id"] == id && key.map_or(true, |k| r["values"].get(k).is_some()))
+                .cloned().unwrap_or_else(|| panic!("no {id} in {plan}"))
+        };
+        let row = entry("", Some("bind.opacity"));
+        let (reply, err) = behave(e, "layers_panel_content",
+                                  &format!(r#"{{"path":{},"event":"click"}}"#, row["path"]));
+        assert!(!reply.is_empty(), "the row click refused: {err}");
+        let sel = unsafe { e.as_ref() }.unwrap().store.borrow()
+            .get_panel("layers_panel_content", "layers_panel_selection").clone();
+        assert_eq!(sel, serde_json::json!([{"__path__": [0]}]), "the row is panel-selected");
+
+        let name = entry("lp_name", None);
+        let (reply, err) = behave(e, "layers_panel_content",
+                                  &format!(r#"{{"path":{},"event":"double_click"}}"#, name["path"]));
+        assert!(!reply.is_empty(), "the name double-click refused: {err}");
+        assert_eq!(entry("lp_name_edit", None)["values"]["bind.visible"], "true", "rename mode");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// STATUS-jas item 38 step 3c part 3: the row's click is three behaviours
+    /// split on the click's modifiers. A plain click on one row, a Shift-click
+    /// on another (the range, in row order, topmost layer first), then a
+    /// Ctrl-click that takes the first back out.
+    #[test]
+    fn a_layers_row_click_reads_its_modifiers() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let mut doc = crate::document::document::Document::default();
+        let second = doc.layers[0].clone();
+        doc.layers.push(second);
+        let e = engine_with(Model::new(doc, None));
+        let rows = || {
+            let plan: serde_json::Value =
+                serde_json::from_str(&plan_of(e, "layers_panel_content", 228, 600)).expect("plan JSON");
+            ["chrome", "containers", "leaves"].iter()
+                .filter_map(|k| plan[*k].as_array()).flatten()
+                .filter(|r| r["type"] == "container" && r["values"].get("bind.opacity").is_some())
+                .map(|r| r["path"].clone()).collect::<Vec<_>>()
+        };
+        let sel = || unsafe { e.as_ref() }.unwrap().store.borrow()
+            .get_panel("layers_panel_content", "layers_panel_selection").clone();
+        let click = |row: &serde_json::Value, mods: &str| {
+            let (reply, err) = behave(e, "layers_panel_content",
+                                      &format!(r#"{{"path":{row},"event":"click"{mods}}}"#));
+            assert!(!reply.is_empty(), "the click{mods} refused: {err}");
+        };
+        let r = rows();
+        assert_eq!(r.len(), 2, "two layer rows");
+        click(&r[0], "");
+        assert_eq!(sel(), serde_json::json!([{"__path__": [1]}]), "row 0 is the topmost layer");
+        click(&r[1], r#","shift":true"#);
+        assert_eq!(sel(), serde_json::json!([{"__path__": [1]}, {"__path__": [0]}]), "the range");
+        click(&r[0], r#","ctrl":true"#);
+        assert_eq!(sel(), serde_json::json!([{"__path__": [0]}]), "Ctrl takes it back out");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 257 D3 (design §4, fork (b)): the right-click rule is the spec's, not a
+    /// shell's. A `secondary_press` on a row that is not panel-selected makes it
+    /// the sole selection, so the context menu acts on it; one on a selected row
+    /// keeps a multi-selection whole, so "Delete Selection" still sees all of it.
+    /// The Mac and the web used to carry this rule in shell code; the Windows
+    /// shell sends the event and opens `jas_panel_row_menu`.
+    #[test]
+    fn a_layers_row_secondary_press_selects_only_an_unselected_row() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let mut doc = crate::document::document::Document::default();
+        let layer = doc.layers[0].clone();
+        doc.layers.push(layer.clone());
+        doc.layers.push(layer);
+        let e = engine_with(Model::new(doc, None));
+        let rows = || {
+            let plan: serde_json::Value =
+                serde_json::from_str(&plan_of(e, "layers_panel_content", 228, 600)).expect("plan JSON");
+            ["chrome", "containers", "leaves"].iter()
+                .filter_map(|k| plan[*k].as_array()).flatten()
+                .filter(|r| r["type"] == "container" && r["values"].get("bind.opacity").is_some())
+                .map(|r| r["path"].clone()).collect::<Vec<_>>()
+        };
+        let sel = || unsafe { e.as_ref() }.unwrap().store.borrow()
+            .get_panel("layers_panel_content", "layers_panel_selection").clone();
+        let send = |row: &serde_json::Value, event: &str, mods: &str| {
+            let (reply, err) = behave(e, "layers_panel_content",
+                                      &format!(r#"{{"path":{row},"event":"{event}"{mods}}}"#));
+            assert!(!reply.is_empty(), "the {event}{mods} refused: {err}");
+        };
+        let r = rows();
+        assert_eq!(r.len(), 3, "three layer rows");
+        send(&r[0], "click", "");
+        send(&r[1], "click", r#","shift":true"#);
+        let range = serde_json::json!([{"__path__": [2]}, {"__path__": [1]}]);
+        assert_eq!(sel(), range, "rows 0 and 1 (layers 2 and 1) selected");
+        // On a selected row the behaviour's condition is false, so nothing runs
+        // and the door answers EmptyBehavior with an empty reply, as a blur
+        // after Enter does. The shell opens the menu either way.
+        let inert = |row: &serde_json::Value| {
+            let (reply, err) = behave(e, "layers_panel_content",
+                                      &format!(r#"{{"path":{row},"event":"secondary_press"}}"#));
+            assert_eq!(reply, "", "a secondary press on a selected row runs nothing");
+            assert!(err.contains(r#""panel_event":"EmptyBehavior""#), "{err}");
+        };
+        inert(&r[1]);
+        assert_eq!(sel(), range, "a secondary press inside the selection keeps it whole");
+        send(&r[2], "secondary_press", "");
+        assert_eq!(sel(), serde_json::json!([{"__path__": [0]}]),
+                   "a secondary press on an unselected row makes it the sole selection");
+        inert(&r[2]);
+        assert_eq!(sel(), serde_json::json!([{"__path__": [0]}]), "and again keeps it");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// STATUS-jas item 40, the Layers row: with the default document's one
+    /// layer in rename mode, Enter in `lp_name_edit` names THAT layer and ends
+    /// rename mode, and the blur that follows runs nothing. Rename mode is
+    /// seeded in the store, because `rename_element`'s `enabled_when` needs a
+    /// panel selection and `layers_panel_select` is still a stub.
+    #[test]
+    fn the_layers_rename_fields_enter_names_its_row() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_with(Model::new(crate::document::document::Document::default(), None));
+        let renaming = |e: *mut JasEngine| {
+            unsafe { e.as_ref() }.unwrap().store.borrow()
+                .get_panel("layers_panel_content", "renaming_element").clone()
+        };
+        // The first plan initialises the panel's state in the store; a write
+        // before it lands nowhere (`StateStore::set_panel` on an absent panel).
+        let _ = plan_of(e, "layers_panel_content", 228, 600);
+        unsafe { e.as_ref() }.unwrap().store.borrow_mut()
+            .set_panel("layers_panel_content", "renaming_element", serde_json::json!([0]));
+        assert_eq!(renaming(e), serde_json::json!([0]), "seeded");
+        let plan: serde_json::Value =
+            serde_json::from_str(&plan_of(e, "layers_panel_content", 228, 600)).expect("plan JSON");
+        let edit: Vec<serde_json::Value> = ["chrome", "containers", "leaves"].iter()
+            .filter_map(|k| plan[*k].as_array()).flatten()
+            .filter(|r| r["id"] == "lp_name_edit" && r["values"]["bind.visible"] == "true")
+            .map(|r| r["path"].clone()).collect();
+        assert_eq!(edit.len(), 1, "the one renaming row shows its field: {plan}");
+        let name = |e: *mut JasEngine| {
+            let en = unsafe { e.as_ref() }.unwrap();
+            let m = en.model.borrow();
+            m.document().layers[0].common().name.clone()
+        };
+
+        let enter = format!(r#"{{"path":{},"event":"keydown","key":"Enter","value":"Sky"}}"#, edit[0]);
+        let (reply, err) = behave(e, "layers_panel_content", &enter);
+        assert!(!reply.is_empty(), "Enter refused: {err}");
+        assert_eq!(name(e).as_deref(), Some("Sky"));
+        assert_eq!(renaming(e), serde_json::Value::Null, "rename mode ends");
+        let blur = format!(r#"{{"path":{},"event":"blur","value":"Sky"}}"#, edit[0]);
+        let (reply, err) = behave(e, "layers_panel_content", &blur);
+        assert_eq!(reply, "", "the blur after Enter runs nothing");
+        assert!(err.contains(r#""panel_event":"EmptyBehavior""#), "{err}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// The tick a shell sends for the timer a press's reply started: its id
+    /// and its `seq` echoed (jas §864 item 4).
+    fn tick_for(reply: &str) -> String {
+        let t = &serde_json::from_str::<serde_json::Value>(reply).unwrap_or_default()["timers"][0];
+        serde_json::json!({"event": "timer", "value": t["start"], "seq": t["seq"]}).to_string()
+    }
+
     /// (reply, error channel) for one behavior crossing.
     fn behave(e: *mut JasEngine, panel: &str, event: &str) -> (String, String) {
         let reply = take(unsafe {
@@ -2988,19 +5348,113 @@ mod tests {
         (reply, take(unsafe { jas_last_error_json(e) }))
     }
 
+    /// Window > Toolbar BEFORE any layout is loaded is REFUSED BY NAME:
+    /// `toggle_pane` is a `layout:` effect, and an engine with no layout has
+    /// nothing to run it on (after `jas_layout_load` it runs:
+    /// `dispatch_toggle_pane_moves_the_engines_pane_layout`). Until 2026-10-28
+    /// the YAML toggled `state.toolbar_visible`, a key no renderer read, and
+    /// this test pinned THAT as "its state moves". The store stays where it
+    /// was, so a refusal that half-ran would red.
     #[test]
-    fn dispatch_action_runs_a_menu_action_and_its_state_moves() {
+    fn dispatch_action_names_the_pane_layout_it_cannot_run() {
         let _counters = crate::ffi_instr::test_lock::lock();
-        // Window > Toolbar, as the menu structure names it.
         let e = jas_engine_new();
         let before = engine_of(e).store.borrow().get("toolbar_visible").clone();
+        let (_reply, err) = dispatch(e, r#"{"action":"toggle_pane","params":{"pane":"toolbar"}}"#);
+        assert_eq!(err, refusal("PlatformEffect", "UnknownEffect:layout"), "toggle_pane is refused by name");
+        assert_eq!(engine_of(e).store.borrow().get("toolbar_visible"), &before, "and moved nothing");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Window > Toolbar / Panels and the canvas maximize, AFTER a layout load:
+    /// the action's `layout:` effect runs on the engine's held layout (design
+    /// step 4), and the act reply carries that layout under `layout` (as
+    /// `jas_layout_state` answers it), so the shell applies the panes from the
+    /// reply. A reply with no layout act carries `layout: null`.
+    #[test]
+    fn dispatch_toggle_pane_moves_the_engines_pane_layout() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let loaded = json(&layout_load(e, "Default"));
+        let before = engine_of(e).store.borrow().get("toolbar_visible").clone();
         let (reply, err) = dispatch(e, r#"{"action":"toggle_pane","params":{"pane":"toolbar"}}"#);
-        assert!(!reply.is_empty(), "toggle_pane ran (error: {err})");
-        assert!(err.is_empty(), "a run that moved state clears the channel: {err}");
-        let after = engine_of(e).store.borrow().get("toolbar_visible").clone();
-        assert_ne!(before, after, "the toggle moved state.toolbar_visible");
-        let _ = dispatch(e, r#"{"action":"toggle_pane","params":{"pane":"toolbar"}}"#);
-        assert_eq!(engine_of(e).store.borrow().get("toolbar_visible"), &before, "and back");
+        assert_eq!(err, "", "it ran: {reply}");
+        let reply = json(&reply);
+        assert_eq!(reply["layout"]["panes"], serde_json::json!({"toolbar": false, "canvas": true, "dock": true}),
+                   "{reply}");
+        assert_eq!(reply["layout"].to_string(), take(unsafe { jas_layout_state(e) }), "the reply is the held layout");
+        assert_eq!(reply["layout"]["anchored"], loaded["anchored"], "the docks are untouched");
+        assert_eq!(engine_of(e).store.borrow().get("toolbar_visible"), &before, "no shadow key moves");
+
+        let (reply, _) = dispatch(e, r#"{"menu_item":"menu_toolbar"}"#);
+        assert_eq!(json(&reply)["layout"]["panes"]["toolbar"], serde_json::json!(true), "the menu item toggles back");
+        let (reply, _) = dispatch(e, r#"{"menu_item":"menu_panels"}"#);
+        assert_eq!(json(&reply)["layout"]["panes"]["dock"], serde_json::json!(false), "Window > Panels hides the dock");
+        let (reply, err) = dispatch(e, r#"{"action":"toggle_canvas_maximize"}"#);
+        assert_eq!(err, "", "{reply}");
+        assert_eq!(json(&reply)["layout"]["canvas_maximized"], serde_json::json!(true), "{reply}");
+
+        let (reply, _) = dispatch(e, r#"{"action":"select_all"}"#);
+        assert_eq!(json(&reply)["layout"], serde_json::Value::Null, "an act with no layout effect carries null");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Window > <panel> after a layout load: `toggle_panel`'s `layout:` effect
+    /// runs on the dock the engine holds, and the act reply's `layout` is that
+    /// dock, so the shell redraws it as it does after a dock verb. Color is on
+    /// screen in the Default layout and closes; a second click brings it back
+    /// (appended to the last group, active).
+    #[test]
+    fn dispatch_toggle_panel_moves_the_engines_dock() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let loaded = json(&layout_load(e, "Default"));
+        let panels = |l: &serde_json::Value| -> Vec<String> {
+            l["anchored"][0]["groups"].as_array().unwrap().iter()
+                .flat_map(|g| g["panels"].as_array().unwrap().iter().map(|p| p.as_str().unwrap().to_string()))
+                .collect()
+        };
+        assert!(panels(&loaded).contains(&"color_panel_content".to_string()), "{loaded}");
+        let (reply, err) = dispatch(e, r#"{"menu_item":"menu_color"}"#);
+        assert_eq!(err, "", "it ran: {reply}");
+        let closed = json(&reply)["layout"].clone();
+        assert!(!panels(&closed).contains(&"color_panel_content".to_string()), "Color closed: {closed}");
+        assert_eq!(closed.to_string(), take(unsafe { jas_layout_state(e) }), "the engine holds what it answered");
+        assert_eq!(closed["panes"], loaded["panes"], "a dock verb leaves the panes alone");
+        let (reply, _) = dispatch(e, r#"{"menu_item":"menu_color"}"#);
+        let back = json(&reply)["layout"].clone();
+        let last = back["anchored"][0]["groups"].as_array().unwrap().last().unwrap().clone();
+        assert_eq!(last["panels"].as_array().unwrap().last().unwrap(), "color_panel_content", "{back}");
+        assert_eq!(last["panels"][last["active"].as_u64().unwrap() as usize], "color_panel_content", "and active");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// The Window menu's Toolbar / Panels checkmarks (`checked_when:
+    /// panes.<id>`) read the ENGINE's pane layout once it holds one, and the
+    /// engine wins over a `panes` the shell sends, as it does on the document
+    /// facts: a shell asserting pane visibility would be holding layout state.
+    /// Before a layout load the shell's `panes` still stands.
+    #[test]
+    fn menu_state_checks_the_window_menu_from_the_engines_panes() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        // [Toolbar, Panels]: the menubar's two `toggle_pane` items, in order.
+        let checked = |e, ctx: &str| -> Vec<serde_json::Value> {
+            let rows = json(&take(unsafe { jas_menu_state(e, ctx.as_ptr(), ctx.len()) }));
+            let got: Vec<_> = rows.as_array().unwrap().iter()
+                .filter(|r| r["action"] == "toggle_pane").map(|r| r["checked"].clone()).collect();
+            assert_eq!(got.len(), 2, "Toolbar and Panels: {rows}");
+            got
+        };
+        let (t, f) = (serde_json::json!(true), serde_json::json!(false));
+        let shell_says = r#"{"panes":{"toolbar":false,"dock":false}}"#;
+        assert_eq!(checked(e, shell_says), [f.clone(), f.clone()], "no layout: the shell's panes");
+        layout_load(e, "Default");
+        assert_eq!(checked(e, shell_says), [t.clone(), t.clone()], "the engine's panes win");
+        dispatch(e, r#"{"menu_item":"menu_toolbar"}"#);
+        assert_eq!(checked(e, ""), [f.clone(), t.clone()], "Toolbar hidden: unchecked; Panels still checked");
+        dispatch(e, r#"{"menu_item":"menu_panels"}"#);
+        assert_eq!(checked(e, ""), [f.clone(), f.clone()], "both hidden");
         unsafe { jas_engine_free(e) };
     }
 
@@ -3058,12 +5512,106 @@ mod tests {
         // structure carries no params, and a shell must not author them).
         let _counters = crate::ffi_instr::test_lock::lock();
         let e = jas_engine_new();
-        let before = engine_of(e).store.borrow().get("toolbar_visible").clone();
-        let (reply, err) = dispatch(e, r#"{"menu_item":"menu_toolbar"}"#);
-        assert!(!reply.is_empty() && err.is_empty(), "Window > Toolbar ran: {err}");
-        assert_ne!(engine_of(e).store.borrow().get("toolbar_visible"), &before);
+        // Window > Toolbar resolves to `toggle_pane {pane: toolbar}` and reaches
+        // its effect: the refusal names the `layout:` effect, never the item.
+        let (_reply, err) = dispatch(e, r#"{"menu_item":"menu_toolbar"}"#);
+        assert_eq!(err, refusal("PlatformEffect", "UnknownEffect:layout"), "Window > Toolbar reached its YAML");
         let (reply2, err2) = dispatch(e, r#"{"menu_item":"zz_no_such_item"}"#);
         assert!(reply2.is_empty() && err2.contains("UnknownMenuItem") && err2.contains("zz_no_such_item"), "{err2}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// The View menu's zoom, on the engine's route (the 10-30 feel sitting's
+    /// tour, line 1). `zoom_in` multiplies by `preferences.viewport.zoom_step`
+    /// and, from a menu, anchors at the viewport centre (its `anchor_x` /
+    /// `anchor_y` default to -1). Measured on the Windows box at `423cd822`:
+    /// the engine's action context carried no `preferences` and no param
+    /// defaults, so the factor read 0 and every Zoom In or Zoom Out pinned the
+    /// view at `min_zoom` (0.1) with its anchor at the corner.
+    #[test]
+    fn the_view_menus_zoom_steps_by_the_preference_about_the_viewport_centre() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let view = || {
+            let m = unsafe { e.as_ref() }.unwrap().model.borrow();
+            (m.zoom_level, m.view_offset_x, m.view_offset_y, m.viewport_w, m.viewport_h)
+        };
+        let (z0, x0, y0, w, h) = view();
+        assert_eq!(z0, 1.0, "a new engine is at 100%");
+        let (cx, cy) = (w / 2.0, h / 2.0);
+        // The document point under the viewport centre before each step.
+        let doc_at_centre = |z: f64, x: f64, y: f64| ((cx - x) / z, (cy - y) / z);
+        let before = doc_at_centre(z0, x0, y0);
+
+        let (_r, err) = dispatch(e, r#"{"menu_item":"menu_zoom_in"}"#);
+        assert!(err.is_empty() || err.contains("Unchanged"), "{err}");
+        let (z1, x1, y1, _, _) = view();
+        assert!((z1 - 1.2).abs() < 1e-9, "Zoom In steps by zoom_step 1.2 (got {z1})");
+        let after = doc_at_centre(z1, x1, y1);
+        assert!((after.0 - before.0).abs() < 1e-9 && (after.1 - before.1).abs() < 1e-9,
+                "the point under the viewport centre stays there: {before:?} -> {after:?}");
+
+        let (_r, err) = dispatch(e, r#"{"menu_item":"menu_zoom_out"}"#);
+        assert!(err.is_empty() || err.contains("Unchanged"), "{err}");
+        let (z2, x2, y2, _, _) = view();
+        assert!((z2 - 1.0).abs() < 1e-9, "Zoom Out undoes the step (got {z2})");
+        let back = doc_at_centre(z2, x2, y2);
+        assert!((back.0 - before.0).abs() < 1e-9 && (back.1 - before.1).abs() < 1e-9,
+                "Zoom Out keeps the centre too: {before:?} -> {back:?}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Fit Artboard centres the artboard in the canvas the shell HAS, not in
+    /// the model's 888x900 default (the 10-30 feel sitting's page, §3: "Fit
+    /// puts the artboard left of centre"; measured on the Windows box at
+    /// `ce4fa520` on a 2379x1333 surface at 150 %). The shell states its
+    /// surface in PHYSICAL pixels, as it states every pointer, and the core
+    /// divides by the scale it was told, so the viewport is in the DIPs the
+    /// view and the tools use. A scale change after the size re-derives it.
+    #[test]
+    fn fit_artboard_centres_in_the_surface_the_shell_states() {
+        use crate::ffi_pointer::{jas_set_dpi_scale, jas_set_viewport_size};
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let engine = || unsafe { e.as_ref() }.unwrap();
+        let viewport = || engine().with_model(|m| (m.viewport_w, m.viewport_h));
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
+
+        unsafe {
+            assert_eq!(jas_set_dpi_scale(e, 1.5), JasStatus::Ok);
+            assert_eq!(jas_set_viewport_size(e, 2379.0, 1333.0), JasStatus::Ok);
+        }
+        let (vw, vh) = viewport();
+        assert!(close(vw, 2379.0 / 1.5) && close(vh, 1333.0 / 1.5),
+                "the viewport is the surface in DIPs (got {vw}x{vh})");
+
+        let (_r, err) = dispatch(e, r#"{"menu_item":"menu_fit_artboard"}"#);
+        assert!(err.is_empty() || err.contains("Unchanged"), "{err}");
+        let (ax, ay, aw, ah) = engine().with_document(|d| {
+            let ab = d.artboards.first().expect("a new document has an artboard");
+            (ab.x, ab.y, ab.width, ab.height)
+        });
+        let (z, ox, oy) = engine().with_model(|m| (m.zoom_level, m.view_offset_x, m.view_offset_y));
+        let (sx, sy) = ((ax + aw / 2.0) * z + ox, (ay + ah / 2.0) * z + oy);
+        assert!(close(sx, vw / 2.0) && close(sy, vh / 2.0),
+                "the artboard's centre lands on the viewport's: ({sx}, {sy}) vs ({}, {})",
+                vw / 2.0, vh / 2.0);
+
+        // The display moves to 100 %: the same surface is more DIPs.
+        unsafe { assert_eq!(jas_set_dpi_scale(e, 1.0), JasStatus::Ok) };
+        let (vw1, vh1) = viewport();
+        assert!(close(vw1, 2379.0) && close(vh1, 1333.0),
+                "a scale change re-derives the viewport (got {vw1}x{vh1})");
+
+        // REFUSED, NOT CLAMPED, as `jas_set_dpi_scale` refuses: a size that
+        // cannot describe a surface is named at the boundary and changes nothing.
+        for (w, h) in [(0.0, 600.0), (800.0, -1.0), (f64::NAN, 600.0), (800.0, f64::INFINITY)] {
+            assert_eq!(unsafe { jas_set_viewport_size(e, w, h) }, JasStatus::BadParamType,
+                       "{w}x{h} is refused");
+            assert_eq!(viewport(), (vw1, vh1), "and a refusal leaves the viewport");
+        }
+        assert_eq!(unsafe { jas_set_viewport_size(std::ptr::null_mut(), 800.0, 600.0) },
+                   JasStatus::NullHandle);
         unsafe { jas_engine_free(e) };
     }
 
@@ -3193,6 +5741,367 @@ mod tests {
     /// new gap has to be declared here to pass.
     const ENGINE_DIALOG_VALUE_GAPS: [&str; 0] = [];
 
+    /// The path (child indices from `content`, the plan's scheme) of the ONE
+    /// static node whose every `address` key equals the node's own. A dialog's
+    /// buttons carry no id, and two buttons can share an action (Copy and OK),
+    /// so an address is a key subset; zero or two matches refuse by name.
+    /// A `foreach` row is not addressable statically and is not searched.
+    fn dialog_address_path(content: &serde_json::Value, address: &serde_json::Map<String, serde_json::Value>)
+        -> Result<Vec<usize>, String> {
+        fn walk(node: &serde_json::Value, path: &mut Vec<usize>,
+                address: &serde_json::Map<String, serde_json::Value>, out: &mut Vec<Vec<usize>>) {
+            if address.iter().all(|(k, v)| node.get(k) == Some(v)) {
+                out.push(path.clone());
+            }
+            if let Some(children) = node.get("children").and_then(|c| c.as_array()) {
+                for (i, child) in children.iter().enumerate() {
+                    path.push(i);
+                    walk(child, path, address, out);
+                    path.pop();
+                }
+            }
+        }
+        let mut found = Vec::new();
+        walk(content, &mut Vec::new(), address, &mut found);
+        match found.len() {
+            1 => Ok(found.remove(0)),
+            n => Err(format!("the address {address:?} matches {n} widget(s) of the dialog, want exactly 1: {found:?}")),
+        }
+    }
+
+    /// The resolver refuses an address two buttons share (Rotate's Copy and OK
+    /// both run `rotate_options_confirm`) and one nothing has, and a label
+    /// separates the two.
+    #[test]
+    fn a_dialog_address_names_exactly_one_widget() {
+        let ws = Workspace::load().expect("workspace");
+        let content = &ws.dialog("rotate_options").expect("rotate_options")["content"];
+        let addr = |v: serde_json::Value| v.as_object().unwrap().clone();
+        let shared = dialog_address_path(content, &addr(serde_json::json!({"action": "rotate_options_confirm"})));
+        assert!(shared.as_ref().is_err_and(|e| e.contains("matches 2")), "{shared:?}");
+        let none = dialog_address_path(content, &addr(serde_json::json!({"action": "no_such_action"})));
+        assert!(none.as_ref().is_err_and(|e| e.contains("matches 0")), "{none:?}");
+        let ok = dialog_address_path(content, &addr(serde_json::json!({"action": "rotate_options_confirm", "label": "OK"}))).unwrap();
+        let copy = dialog_address_path(content, &addr(serde_json::json!({"action": "rotate_options_confirm", "label": "Copy"}))).unwrap();
+        assert_ne!(ok, copy, "the label separates OK from Copy");
+    }
+
+    /// The dialog-action corpus's files, by name (the corpus-completeness gate
+    /// reads this list as the claim; Swift's `dialogActionFixtures` is its twin).
+    const DIALOG_ACTION_FIXTURES: &[&str] = &[
+        "dialog_actions/transform_options.json",
+        "dialog_actions/tool_options.json",
+        "dialog_actions/boolean_options.json",
+        "dialog_actions/paragraph_dialogs.json",
+        "dialog_actions/brush_options.json",
+        "dialog_actions/artboard_options.json",
+        "dialog_actions/document_setup.json",
+        "dialog_actions/print.json",
+        "dialog_actions/panel_menu_actions.json",
+        "dialog_actions/model_verbs.json",
+        "dialog_actions/symbol_actions.json",
+        "dialog_actions/layer_options.json",
+    ];
+
+    /// THE ACTION CORPUS, INSIDE AN OPEN DIALOG (design
+    /// `2026-10-24-jas-DESIGN-dialog-action-corpus`), on the engine's route,
+    /// which is the Windows shell's: `test_fixtures/dialog_actions/*.json`. A
+    /// step is an action (`jas_dispatch_action`), an `open_dialog` (what a
+    /// tool's double-click or an opener action performs), a `dialog_event`
+    /// (`jas_dialog_event`, addressed by [`dialog_address_path`]), or a
+    /// `panel_menu` click (`{"panel", "address"}`: the one row of that panel's
+    /// menu the address names, sent as `{"panel", "menu_index"}`), after any
+    /// `panel_state` seed (a panel's own state, as a tile click leaves it). Then:
+    /// `expected_dialog` is the dialog open AFTER the last step (`null` for
+    /// none; `state` is a subset), `expected_state` a subset of the globals,
+    /// `expected_document` `"unchanged"` / `"changed"` against the document
+    /// as the dialog opened, `expected_data` dotted paths into `data`,
+    /// `expected_panel` a subset of a panel's own state, and `expected_json` the
+    /// pinned golden, which Swift must match.
+    #[test]
+    fn dialog_action_corpus_runs_on_the_engine_route() {
+        use crate::geometry::test_json::document_to_test_json;
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/../test_fixtures");
+        let root = format!("{fixtures}/dialog_actions");
+        let ws = Workspace::load().expect("workspace");
+        let mut cases = Vec::new();
+        for file in DIALOG_ACTION_FIXTURES {
+            let doc: serde_json::Value = serde_json::from_str(
+                &std::fs::read_to_string(format!("{fixtures}/{file}")).unwrap()).unwrap();
+            cases.extend(doc.as_array().cloned().unwrap_or_default());
+        }
+        // The floor: the count on the day the file was cut. A floor is a minimum.
+        assert!(cases.len() >= 6, "the dialog-action corpus holds {} case(s)", cases.len());
+        let mut failures = Vec::new();
+        for tc in &cases {
+            let name = tc["name"].as_str().unwrap();
+            let e = engine_on(tc["setup_svg"].as_str().unwrap());
+            // `panel_state`: a panel's own state as the artist left it (a
+            // selection made by clicking tiles, which no verb sets), written
+            // over the panel's declared defaults. Swift seeds it the same way.
+            for (pid, keys) in tc.get("panel_state").and_then(|v| v.as_object()).into_iter().flatten() {
+                seed_panel(engine_of(e), &ws, pid);
+                for (k, v) in keys.as_object().into_iter().flatten() {
+                    // The Layers isolation stack is the MODEL's (G11,
+                    // `effects::ISOLATION_STACK`), as Swift's runner seeds it; the
+                    // panel bucket is seeded too (the mirror that route keeps).
+                    if pid == "layers_panel_content" && k == "isolation_stack" {
+                        engine_of(e).model.borrow_mut().isolation_stack = v.as_array().into_iter().flatten()
+                            .filter_map(|p| p.get("__path__").unwrap_or(p).as_array()
+                                .map(|a| a.iter().filter_map(|i| i.as_u64().map(|n| n as usize)).collect()))
+                            .collect();
+                    }
+                    engine_of(e).store.borrow_mut().set_panel(pid, k, v.clone());
+                }
+            }
+            // `state`: globals as an earlier session left them (the operation
+            // Repeat remembers), written before the first step. Swift the same.
+            for (k, v) in tc.get("state").and_then(|v| v.as_object()).into_iter().flatten() {
+                engine_of(e).store.borrow_mut().set(k, v.clone());
+            }
+            // `expected_document` compares against the document as the dialog
+            // OPENED (after the setup steps), never the setup file itself.
+            let mut at_open: Option<String> = None;
+            let mut step_failed = false;
+            let mut pdf_export: Option<String> = None;
+            for step in tc["actions"].as_array().unwrap() {
+                if let Some(od) = step.get("open_dialog") {
+                    let id = od["id"].as_str().unwrap();
+                    let Some(spec) = ws.dialog(id) else {
+                        failures.push(format!("{name}: no dialog {id:?} in the bundle"));
+                        step_failed = true;
+                        break;
+                    };
+                    let params = od.get("params").and_then(|p| p.as_object()).map(|m|
+                        m.iter().map(|(k, v)| (k.clone(), v.clone())).collect());
+                    let en = engine_of(e);
+                    at_open.get_or_insert_with(|| document_to_test_json(en.model.borrow().document()));
+                    let ctx = en.store.borrow().eval_context();
+                    crate::interpreter::effects::open_dialog_in(
+                        id, spec, params, None, &ctx,
+                        &mut en.store.borrow_mut(), Some(&mut *en.model.borrow_mut()));
+                } else if let Some(pm) = step.get("panel_menu") {
+                    // A panel-menu click, through the shell's own door: the ONE row
+                    // of the panel's menu whose every `address` key equals its own
+                    // (zero or two refuse by name), sent back by index.
+                    let pid = pm["panel"].as_str().unwrap_or_default();
+                    let address = pm["address"].as_object().cloned().unwrap_or_default();
+                    let hits: Vec<usize> = ws.panel_menu(pid).iter().enumerate()
+                        .filter(|(_, n)| n.is_object() && address.iter().all(|(k, v)| n.get(k) == Some(v)))
+                        .map(|(i, _)| i).collect();
+                    if hits.len() != 1 {
+                        failures.push(format!("{name}: the address {address:?} matches {} row(s) of {pid}'s menu, want exactly 1", hits.len()));
+                        step_failed = true;
+                        break;
+                    }
+                    let msg = serde_json::json!({"panel": pid, "menu_index": hits[0]}).to_string();
+                    let (reply, err) = dispatch(e, &msg);
+                    if reply.is_empty() {
+                        failures.push(format!("{name}: the panel menu refused {msg}: {err}"));
+                        step_failed = true;
+                        break;
+                    }
+                } else if let Some(pe) = step.get("panel_event") {
+                    // A panel widget's event, through the shell's own door
+                    // (`jas_panel_behavior`): the ONE static widget of the panel's
+                    // content whose every `address` key equals its own, by its id.
+                    let pid = pe["panel"].as_str().unwrap_or_default();
+                    let Some(panel) = ws.panel(pid) else {
+                        failures.push(format!("{name}: no panel {pid:?} in the bundle"));
+                        step_failed = true;
+                        break;
+                    };
+                    let address = pe["address"].as_object().cloned().unwrap_or_default();
+                    let node = dialog_address_path(&panel["content"], &address).map(|path|
+                        path.iter().fold(&panel["content"], |n, i| &n["children"][*i]).clone());
+                    let id = match node {
+                        Ok(n) => match n.get("id").and_then(|v| v.as_str()) {
+                            Some(id) => id.to_string(),
+                            None => { failures.push(format!("{name}: the addressed widget has no id")); step_failed = true; break; }
+                        },
+                        Err(why) => { failures.push(format!("{name}: {why}")); step_failed = true; break; }
+                    };
+                    let mut msg = serde_json::json!({"widget": id, "event": pe.get("event").cloned().unwrap_or(serde_json::json!("click"))});
+                    if let Some(v) = pe.get("value") { msg["value"] = v.clone(); }
+                    let (reply, err) = behave(e, pid, &msg.to_string());
+                    if reply.is_empty() && !err.contains("Unchanged") {
+                        failures.push(format!("{name}: the panel refused {msg}: {err}"));
+                        step_failed = true;
+                        break;
+                    }
+                } else if let Some(action) = step.get("action").and_then(|a| a.as_str()) {
+                    // An action through the shell's own door, so a dialog it opens
+                    // (`open_boolean_options`) resolves its params in the app's
+                    // scope, as the app does. The document is taken as it opens.
+                    let before = document_to_test_json(engine_of(e).model.borrow().document());
+                    // `panel`, when the step names one: the action runs in that
+                    // panel's scope, as its own widget runs it (a breadcrumb's).
+                    let mut msg = serde_json::json!({"action": action,
+                        "params": step.get("params").cloned().unwrap_or(serde_json::json!({}))});
+                    if let Some(pid) = step.get("panel") { msg["panel"] = pid.clone(); }
+                    let msg = msg.to_string();
+                    let (reply, err) = dispatch(e, &msg);
+                    if reply.is_empty() {
+                        failures.push(format!("{name}: the action {action} was refused: {err}"));
+                        step_failed = true;
+                        break;
+                    }
+                    if engine_of(e).store.borrow().dialog_id().is_some() {
+                        at_open.get_or_insert(before);
+                    }
+                } else if let Some(ev) = step.get("dialog_event") {
+                    let open = engine_of(e).store.borrow().dialog_id().map(str::to_string);
+                    let Some(spec) = open.as_deref().and_then(|id| ws.dialog(id)) else {
+                        failures.push(format!("{name}: a dialog_event with no dialog open ({open:?})"));
+                        step_failed = true;
+                        break;
+                    };
+                    // Addressed in the form the door walks: a `tabs` node is its strip
+                    // and its active page, in the dialog's own scope.
+                    let scope = dialog_ctx(engine_of(e), &engine_of(e).store.borrow().eval_context());
+                    let spec = crate::panel_plan::canonical_tabs(spec, &scope);
+                    let path = match dialog_address_path(&spec["content"], ev["address"].as_object().unwrap()) {
+                        Ok(p) => p,
+                        Err(why) => { failures.push(format!("{name}: {why}")); step_failed = true; break; }
+                    };
+                    let mut msg = serde_json::json!({"path": path, "event": ev["event"]});
+                    if let Some(v) = ev.get("value") { msg["value"] = v.clone(); }
+                    let msg = msg.to_string();
+                    let reply = take(unsafe { jas_dialog_event(e, msg.as_ptr(), msg.len()) });
+                    if let Some(f) = serde_json::from_str::<serde_json::Value>(&reply).ok()
+                        .and_then(|v| v["export_pdf"].as_str().map(str::to_string)) {
+                        pdf_export = Some(f);
+                    }
+                    if reply.is_empty() {
+                        let err = take(unsafe { jas_last_error_json(e) });
+                        // `Unchanged` is a run that moved nothing, not a refusal of the act.
+                        if !err.contains("Unchanged") {
+                            failures.push(format!("{name}: the dialog refused {msg}: {err}"));
+                            step_failed = true;
+                            break;
+                        }
+                    }
+                } else {
+                    failures.push(format!("{name}: a step this runner does not know: {step}"));
+                    step_failed = true;
+                    break;
+                }
+            }
+            if step_failed { unsafe { jas_engine_free(e) }; continue; }
+            // `expected_pdf_export`: a step's reply NAMED a PDF save (Print >
+            // Print's `geometry.export_pdf`), and no case names one unasked.
+            let want_pdf = tc.get("expected_pdf_export").and_then(|v| v.as_bool()).unwrap_or(false);
+            if want_pdf != pdf_export.is_some() {
+                failures.push(format!("{name}: a PDF export was named {pdf_export:?}, the corpus wants {want_pdf}"));
+            }
+            let en = engine_of(e);
+            let store = en.store.borrow();
+            match tc.get("expected_dialog") {
+                Some(serde_json::Value::Null) => if let Some(id) = store.dialog_id() {
+                    failures.push(format!("{name}: dialog {id:?} is still open, want none"));
+                },
+                Some(want) => {
+                    if store.dialog_id() != want["id"].as_str() {
+                        failures.push(format!("{name}: the open dialog is {:?}, want {}", store.dialog_id(), want["id"]));
+                    } else {
+                        let ctx = store.eval_context();
+                        for (key, value) in want.get("state").and_then(|s| s.as_object()).into_iter().flatten() {
+                            match ctx.get("dialog").and_then(|d| d.get(key)) {
+                                Some(have) if crate::cross_language_test::tests::json_value_eq(have, value) => {}
+                                have => failures.push(format!("{name}: dialog.{key} is {have:?}, the corpus pins {value}")),
+                            }
+                        }
+                    }
+                }
+                None => {}
+            }
+            for (key, value) in tc.get("expected_state").and_then(|s| s.as_object()).into_iter().flatten() {
+                let have = store.get(key);
+                if !crate::cross_language_test::tests::json_value_eq(have, value) {
+                    failures.push(format!("{name}: state.{key} is {have}, the corpus pins {value}"));
+                }
+            }
+            // `expected_data`: a dotted path into the store's `data` namespace
+            // (Brush Options writes `brush_libraries`), where an integer segment
+            // indexes an array and -1 is its last item. A path that does not
+            // resolve is a failure, never a match against null.
+            for (path, value) in tc.get("expected_data").and_then(|s| s.as_object()).into_iter().flatten() {
+                let mut cur = store.get_data_path("");
+                let mut ok = true;
+                for seg in path.split('.') {
+                    let next = match (&cur, seg.parse::<i64>()) {
+                        (serde_json::Value::Array(a), Ok(i)) => {
+                            let i = if i < 0 { a.len() as i64 + i } else { i };
+                            usize::try_from(i).ok().and_then(|i| a.get(i)).cloned()
+                        }
+                        _ => cur.get(seg).cloned(),
+                    };
+                    match next { Some(v) => cur = v, None => { ok = false; break; } }
+                }
+                if !ok {
+                    failures.push(format!("{name}: data.{path} does not resolve"));
+                } else if !crate::cross_language_test::tests::json_value_eq(&cur, value) {
+                    failures.push(format!("{name}: data.{path} is {cur}, the corpus pins {value}"));
+                }
+            }
+            // `expected_panel`: a subset of a panel's own state after the last
+            // step. A key the panel does not hold is a failure, never a null.
+            for (pid, keys) in tc.get("expected_panel").and_then(|v| v.as_object()).into_iter().flatten() {
+                for (key, value) in keys.as_object().into_iter().flatten() {
+                    // The isolation stack is read where it lives (the model), as Swift's runner does.
+                    let iso;
+                    let have = if pid == "layers_panel_content" && key == "isolation_stack" {
+                        iso = serde_json::json!(en.model.borrow().isolation_stack);
+                        &iso
+                    } else { store.get_panel(pid, key) };
+                    if have.is_null() || !crate::cross_language_test::tests::json_value_eq(have, value) {
+                        failures.push(format!("{name}: panel {pid}.{key} is {have}, the corpus pins {value}"));
+                    }
+                }
+            }
+            drop(store);
+            let after = document_to_test_json(en.model.borrow().document());
+            let before = at_open.unwrap_or_default();
+            match tc.get("expected_document").and_then(|v| v.as_str()) {
+                Some(_) if before.is_empty() =>
+                    failures.push(format!("{name}: expected_document needs an open_dialog step to compare from")),
+                Some("unchanged") if after != before =>
+                    failures.push(format!("{name}: the document changed, want unchanged:\n{after}")),
+                Some("changed") if after == before =>
+                    failures.push(format!("{name}: the document is unchanged, want changed")),
+                Some("unchanged") | Some("changed") | None => {}
+                Some(other) => failures.push(format!("{name}: expected_document {other:?} is neither unchanged nor changed")),
+            }
+            // `expected_can_undo`: whether the model holds an undo step after the
+            // last step. A confirm that changed nothing, and a live PREVIEW (the
+            // dialog still open: a NonUndoableIntent::PreviewReapply write,
+            // OP_LOG.md section 4), must leave none; a confirmed change one
+            // (row 239). Swift's runner the same.
+            if let Some(want) = tc.get("expected_can_undo") {
+                match want.as_bool() {
+                    None => failures.push(format!("{name}: expected_can_undo is not a bool: {want}")),
+                    Some(want) => {
+                        let got = en.model.borrow().can_undo();
+                        if got != want {
+                            failures.push(format!("{name}: can_undo is {got} but the corpus pins {want}"));
+                        }
+                    }
+                }
+            }
+            if let Some(file) = tc.get("expected_json").and_then(|v| v.as_str()) {
+                match std::fs::read_to_string(format!("{root}/{file}")) {
+                    Ok(want) if want.trim() == after => {}
+                    Ok(_) => failures.push(format!("{name}: canonical JSON mismatch against {file}; ACTUAL:\n{after}")),
+                    Err(_) => failures.push(format!("{name}: no golden {file}; ACTUAL:\n{after}")),
+                }
+            }
+            unsafe { jas_engine_free(e) };
+        }
+        assert!(failures.is_empty(), "{} failure(s) over {} case(s):\n{}",
+            failures.len(), cases.len(), failures.join("\n"));
+    }
+
     /// THE DIALOG DOOR, the shell's one non-YAML act: Escape or the window's
     /// close box. `jas_dialog_dismiss` closes the open dialog as `close_dialog`
     /// does (a preview snapshot no OK action cleared is restored), and says
@@ -3220,6 +6129,43 @@ mod tests {
         drop(store);
         assert_eq!(unsafe { jas_dialog_dismiss(e) }, 0, "none is open now");
         assert_eq!(unsafe { jas_dialog_dismiss(std::ptr::null_mut()) }, 255);
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// BOOLEAN OPTIONS' OK REPAINTS WHEN IT MOVES THE PAINT PRECISION (row 204,
+    /// flask STATUS §986). Live geometry paints at the store's
+    /// `boolean_precision` (row 203), so OK changing it changes the picture
+    /// while the document stays put; a reply's `doc_changed` is the repaint
+    /// signal (`jas_document_modified` is the dirty flag), and the WinUI
+    /// canvas drew the old precision until an unrelated repaint. The control:
+    /// an OK that leaves the precision where it was repaints nothing.
+    #[test]
+    fn boolean_options_ok_repaints_when_the_paint_precision_moves() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("complex_document.svg");
+        let before = crate::ffi_pointer::engine_paint_precision(engine_of(e));
+        let ok = |e| {
+            let ev = serde_json::json!({"path": dialog_leaf_path(e, "button", "OK"), "event": "click"}).to_string();
+            let (reply, err) = dialog_event(e, &ev);
+            let v: serde_json::Value = serde_json::from_str(&reply).unwrap_or_else(|_| panic!("{reply} {err}"));
+            assert_eq!(v["dialog"], serde_json::Value::Null, "OK closed the dialog: {reply}");
+            v
+        };
+        // The control first: OK at the precision the dialog opened with.
+        let (reply, err) = dispatch(e, r#"{"action":"open_boolean_options"}"#);
+        assert!(reply.contains("boolean_options"), "the dialog opened: {reply} {err}");
+        let v = ok(e);
+        assert_eq!(v["doc_changed"], false, "CONTROL: an OK that moves nothing repaints nothing: {v}");
+        assert_eq!(crate::ffi_pointer::engine_paint_precision(engine_of(e)), before, "CONTROL: unmoved");
+        // Now OK at 5 pt.
+        let (reply, err) = dispatch(e, r#"{"action":"open_boolean_options"}"#);
+        assert!(reply.contains("boolean_options"), "the dialog reopened: {reply} {err}");
+        let (reply, err) = dialog_event(e, r#"{"widget":"bo_precision_input","event":"commit","value":"5"}"#);
+        assert!(!reply.is_empty(), "the commit ran: {err}");
+        let v = ok(e);
+        assert_eq!(crate::ffi_pointer::engine_paint_precision(engine_of(e)), 5.0, "OK wrote the precision: {v}");
+        assert_eq!(v["doc_changed"], true, "OK moved the paint precision, so the shell repaints: {v}");
+        assert_eq!(unsafe { jas_document_modified(e) }, 0, "and the document is not an edit");
         unsafe { jas_engine_free(e) };
     }
 
@@ -3285,6 +6231,109 @@ mod tests {
         assert_eq!(unsafe { jas_dialog_dismiss(e) }, 1);
         let v = plan(e);
         assert_eq!((v["id"].clone(), v["depth"].clone()), (serde_json::json!("layer_options"), serde_json::json!(1)));
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// A TABBED dialog plans its tab strip and its ACTIVE page (flask §539
+    /// measured Print showing no fields on Windows: the plan walked only
+    /// `children`, so no page reached it). The strip is a `select` leaf whose
+    /// options are the bundle's tab ids and labels, read from the bundle here
+    /// and never typed, with the active tab selected. A change on the strip
+    /// re-plans with that page's widgets and none of the other's, in BOTH
+    /// directions (a radio-like control is driven both ways).
+    #[test]
+    fn dialog_plan_plans_a_tab_strip_and_the_active_page() {
+        use std::collections::BTreeSet;
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let ws = Workspace::load().expect("workspace");
+        fn find_tabs(n: &serde_json::Value) -> Option<&serde_json::Value> {
+            if n["type"] == "tabs" {
+                return Some(n);
+            }
+            n["children"].as_array().into_iter().flatten().find_map(find_tabs)
+        }
+        fn ids(n: &serde_json::Value, out: &mut BTreeSet<String>) {
+            if let Some(id) = n["id"].as_str() {
+                out.insert(id.to_string());
+            }
+            for c in n["children"].as_array().into_iter().flatten() {
+                ids(c, out);
+            }
+        }
+        let tabs = find_tabs(&ws.dialog("print").expect("print")["content"]).expect("Print has a tabs node").clone();
+        let pages = tabs["tabs"].as_array().expect("tabs.tabs").clone();
+        assert!(pages.len() >= 2, "two pages to switch between: {pages:?}");
+        let page_ids: Vec<BTreeSet<String>> = pages.iter().map(|p| {
+            let mut s = BTreeSet::new();
+            ids(&p["content"], &mut s);
+            s
+        }).collect();
+        // The page to switch to is the first other page with a widget of its own.
+        let (other, _) = page_ids.iter().enumerate().skip(1).find(|(_, s)| !s.is_empty())
+            .expect("a second page with an addressable widget");
+        assert!(page_ids[0].is_disjoint(&page_ids[other]), "the two pages share no id");
+
+        let e = engine_on("rect_with_stroke.svg");
+        let (reply, err) = dispatch(e, r#"{"action":"open_print_dialog","params":{}}"#);
+        assert!(reply.contains(r#""dialog":"print""#), "{reply} {err}");
+        let plan = |e| -> Vec<serde_json::Value> {
+            let v: serde_json::Value = serde_json::from_str(&take(unsafe { jas_dialog_plan(e, 720, 640) })).unwrap();
+            v["plan"]["leaves"].as_array().expect("an open dialog's plan").clone()
+        };
+        let planned = |leaves: &[serde_json::Value]| -> BTreeSet<String> {
+            leaves.iter().filter_map(|l| l["id"].as_str()).filter(|s| !s.is_empty()).map(str::to_string).collect()
+        };
+        let tab_id = tabs["id"].as_str().expect("the tabs node's id");
+        let strip_of = |leaves: &[serde_json::Value]| -> serde_json::Value {
+            leaves.iter().find(|l| l["id"] == tab_id).unwrap_or_else(|| panic!("no strip leaf {tab_id}: {leaves:?}")).clone()
+        };
+        let want = |active: usize| -> serde_json::Value {
+            serde_json::Value::Array(pages.iter().enumerate().map(|(i, p)| serde_json::json!({
+                "kind": "option", "value": p["id"], "label": p["label"], "selected": i == active})).collect())
+        };
+        let mut seen = vec![];
+        for (to, from) in [(other, 0), (0, other)] {
+            let leaves = plan(e);
+            let strip = strip_of(&leaves);
+            assert_eq!(strip["type"], "select", "{strip}");
+            assert_eq!(strip["options"], want(from), "the strip's options and its selection");
+            let ids = planned(&leaves);
+            assert!(page_ids[from].is_subset(&ids), "page {from} is planned: missing {:?}",
+                    page_ids[from].difference(&ids).collect::<Vec<_>>());
+            assert!(ids.is_disjoint(&page_ids[to]), "page {to} is not: {:?}",
+                    ids.intersection(&page_ids[to]).collect::<Vec<_>>());
+            let ev = serde_json::json!({"widget": tab_id, "event": "change", "value": pages[to]["id"]}).to_string();
+            let (reply, err) = dialog_event(e, &ev);
+            assert!(!reply.is_empty(), "the switch to {to} ran: {err}");
+            seen.push(engine_of(e).store.borrow().eval_context()["dialog"]["active_tab"].clone());
+        }
+        assert_eq!(seen, vec![pages[other]["id"].clone(), pages[0]["id"].clone()], "the bind wrote each tab id");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// STATUS-jas (Print > Print, recorded 10-25): the Print button runs
+    /// Done's field writes and closes the dialog, and `geometry.export_pdf` is
+    /// a NAMED host act: the reply carries the file name the shell saves under,
+    /// and `jas_document_pdf` gives the bytes. Until then the engine refused
+    /// the whole click (`PlatformEffect`, `UnknownEffect:geometry.export_pdf`).
+    #[test]
+    fn the_print_button_names_a_pdf_export_and_the_engine_gives_its_bytes() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("rect_with_stroke.svg");
+        let (_r, err) = dispatch(e, r#"{"action":"open_print_dialog"}"#);
+        let path = dialog_leaf_path(e, "button", "Print");
+        let (reply, err2) = dialog_event(e, &format!(r#"{{"path":{path},"event":"click"}}"#));
+        assert!(!reply.is_empty(), "the Print click refused: {err} {err2}");
+        let v: serde_json::Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(v["dialog"], serde_json::Value::Null, "the dialog closed: {v}");
+        let name = v["export_pdf"].as_str().unwrap_or_else(|| panic!("no export_pdf named: {v}"));
+        assert!(name.ends_with(".pdf"), "{name}");
+        let pdf = take_bytes(unsafe { jas_document_pdf(e) });
+        assert!(pdf.starts_with(b"%PDF"), "the engine's bytes are a PDF: {:?}", &pdf[..pdf.len().min(8)]);
+        // The control: an ordinary click names no export.
+        let (reply, _) = dispatch(e, r#"{"action":"select_all"}"#);
+        let v: serde_json::Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(v["export_pdf"], serde_json::Value::Null, "{v}");
         unsafe { jas_engine_free(e) };
     }
 
@@ -3393,6 +6442,202 @@ mod tests {
         assert_eq!(crate::panel_behavior::option_text(&crate::interpreter::expr::eval(
             "dialog.radio_channel", &engine_of(e).store.borrow().eval_context())).as_deref(), Some("2"),
             "a whole number reads as its integer text");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// FINDING 13, STEP 2a (STATUS-flask §691): the Color Picker's hue strip
+    /// (`cp_colorbar`) and field (`cp_gradient`) carry the ENGINE's pictures as
+    /// `display.picture`, each pixel the pick there
+    /// ([`crate::color_picker_picture`]), so a native shell draws what a click
+    /// picks. The strip's is static; the field's follows `dialog.h`. Off H mode
+    /// (`dialog.radio_channel` ≠ h) neither carries one: nothing is drawn that
+    /// a pick would contradict (§691 Q2 (b); the named refusal of a pick there
+    /// is step 2b's).
+    #[test]
+    fn the_color_pickers_strip_and_field_carry_the_engines_pictures_in_h_mode() {
+        use crate::color_picker_picture::{field_data_uri, strip_data_uri};
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("multi_layer.svg");
+        let _ = dispatch(e,
+            r##"{"action":"open_color_picker","params":{"target":"dialog.color","color":"#0000ff"}}"##);
+        assert_eq!(engine_of(e).store.borrow().dialog_id(), Some("color_picker"));
+        let picture = |e: *mut JasEngine, id: &str| -> serde_json::Value {
+            let v: serde_json::Value =
+                serde_json::from_str(&take(unsafe { jas_dialog_plan(e, 720, 640) })).unwrap();
+            let leaves = v["plan"]["leaves"].as_array().expect("an open dialog's plan");
+            let leaf = leaves.iter().find(|l| l["id"] == id).unwrap_or_else(|| panic!("no leaf {id}"));
+            leaf["display"]["picture"].clone()
+        };
+        assert_eq!(picture(e, "cp_colorbar"), serde_json::json!(strip_data_uri()), "the strip");
+        assert_eq!(picture(e, "cp_gradient"), serde_json::json!(field_data_uri(240.0)), "the field at blue's hue");
+        // The field follows the hue; the strip does not move.
+        let (reply, err) = dialog_event(e, r#"{"widget":"cp_h","event":"commit","value":"120"}"#);
+        assert!(!reply.is_empty(), "H committed: {err}");
+        assert_eq!(picture(e, "cp_gradient"), serde_json::json!(field_data_uri(120.0)), "the field at the new hue");
+        assert_eq!(picture(e, "cp_colorbar"), serde_json::json!(strip_data_uri()), "the strip is static");
+        // Off H mode: no picture on either.
+        let (reply, err) = dialog_event(e, r#"{"widget":"cp_radio_s","event":"toggle","value":"s"}"#);
+        assert!(!reply.is_empty(), "S picked: {err}");
+        assert_eq!(picture(e, "cp_colorbar"), serde_json::Value::Null, "no strip picture in S mode");
+        assert_eq!(picture(e, "cp_gradient"), serde_json::Value::Null, "no field picture in S mode");
+        // And back to H.
+        let (reply, err) = dialog_event(e, r#"{"widget":"cp_radio_h","event":"toggle","value":"h"}"#);
+        assert!(!reply.is_empty(), "H picked: {err}");
+        assert_eq!(picture(e, "cp_colorbar"), serde_json::json!(strip_data_uri()), "the strip again");
+        assert_eq!(picture(e, "cp_gradient"), serde_json::json!(field_data_uri(120.0)), "the field again");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// FINDING 13, STEP 2b (WIDGET_EVENTS.md): at the dialog door, the Color
+    /// Picker's strip takes ONE number `v` and writes `dialog.h`, and its field
+    /// takes `u,v` and writes `dialog.s` and `dialog.b`, each the pick rounded
+    /// half away from zero. `commit` and `change` parse and write alike. Off H
+    /// mode a pick is refused `WrongMode`, naming the mode, and writes nothing.
+    /// The points are ones the dialog's 8-bit colour reads back exactly.
+    #[test]
+    fn the_color_pickers_strip_and_field_commit_their_pick_in_h_mode_and_refuse_off_it() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("multi_layer.svg");
+        let _ = dispatch(e,
+            r##"{"action":"open_color_picker","params":{"target":"dialog.color","color":"#ff0000"}}"##);
+        assert_eq!(engine_of(e).store.borrow().dialog_id(), Some("color_picker"));
+        let hsb = |e: *mut JasEngine| -> (f64, f64, f64) {
+            let ctx = engine_of(e).store.borrow().eval_context();
+            let n = |k: &str| match crate::interpreter::expr::eval(&format!("dialog.{k}"), &ctx) {
+                crate::interpreter::expr_types::Value::Number(n) => n,
+                other => panic!("dialog.{k} is {other:?}"),
+            };
+            (n("h"), n("s"), n("b"))
+        };
+        let commit = |e: *mut JasEngine, widget: &str, event: &str, text: &str| {
+            dialog_event(e, &serde_json::json!({"widget": widget, "event": event, "value": text}).to_string())
+        };
+        // The strip's middle: v = 1/6 picks magenta, 299.
+        let (reply, err) = commit(e, "cp_colorbar", "commit", "0.16666666666666666");
+        assert!(!reply.is_empty(), "the strip committed: {err}");
+        assert_eq!(hsb(e), (299.0, 100.0, 100.0));
+        // A drag's `change` writes alike: v = 2/3 picks green, 120.
+        let (reply, err) = commit(e, "cp_colorbar", "change", "0.6666666666666666");
+        assert!(!reply.is_empty(), "the strip changed: {err}");
+        assert_eq!(hsb(e), (120.0, 100.0, 100.0));
+        // The field writes s and b, never h.
+        let (reply, err) = commit(e, "cp_gradient", "commit", "1,0.27");
+        assert!(!reply.is_empty(), "the field committed: {err}");
+        assert_eq!(hsb(e), (120.0, 100.0, 73.0));
+        // The parse refusals.
+        for (widget, text) in [("cp_colorbar", "0.5,0.5"), ("cp_gradient", "0.5")] {
+            let (reply, err) = commit(e, widget, "commit", text);
+            assert!(reply.is_empty() && err.contains("BadValue"), "{widget} {text:?}: {reply} {err}");
+        }
+        // Off H mode: refused by name, nothing written.
+        let _ = dialog_event(e, r#"{"widget":"cp_radio_s","event":"toggle","value":"s"}"#);
+        for (widget, text) in [("cp_colorbar", "0.5"), ("cp_gradient", "0.1,0.1")] {
+            let (reply, err) = commit(e, widget, "commit", text);
+            assert!(reply.is_empty() && err.contains(r#""panel_event":"WrongMode""#)
+                    && err.contains("radio_channel=s"), "{widget}: {reply} {err}");
+        }
+        assert_eq!(hsb(e), (120.0, 100.0, 73.0), "off H mode nothing was written");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// The dialog door replays `picker_commits.json` (finding 13, step 2b) on
+    /// the real Color Picker, opened fresh on red for each vector. A refusal is
+    /// pinned exactly (class, and `WrongMode`'s detail) with nothing written. A
+    /// write is read back through the dialog's getters, which round-trip ONE
+    /// 8-bit colour, so a read-back may sit 1 off the stored pick (s = 27 at
+    /// b = 27 reads 28); the exact picks are `picker_pick_writes`'s replay in
+    /// `panel_behavior`. Here the door's wiring is what is pinned: the mode,
+    /// the refusals, and each write landing in its own field.
+    #[test]
+    fn the_dialog_door_replays_picker_commits_json() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let text = std::fs::read_to_string("../test_fixtures/algorithms/picker_commits.json").unwrap();
+        let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let read = |e: *mut JasEngine, k: &str| -> f64 {
+            let ctx = engine_of(e).store.borrow().eval_context();
+            match crate::interpreter::expr::eval(&format!("dialog.{k}"), &ctx) {
+                crate::interpreter::expr_types::Value::Number(n) => n,
+                other => panic!("dialog.{k} is {other:?}"),
+            }
+        };
+        let mut seen = 0;
+        for vec in doc["vectors"].as_array().unwrap() {
+            let name = vec["name"].as_str().unwrap();
+            let e = engine_on("multi_layer.svg");
+            let _ = dispatch(e,
+                r##"{"action":"open_color_picker","params":{"target":"dialog.color","color":"#ff0000"}}"##);
+            if let Some(mode) = vec["radio_channel"].as_str().filter(|m| *m != "h") {
+                let (reply, err) = dialog_event(e, &serde_json::json!(
+                    {"widget": format!("cp_radio_{mode}"), "event": "toggle", "value": mode}).to_string());
+                assert!(!reply.is_empty(), "{name}: mode {mode}: {err}");
+            }
+            let widget = if vec["kind"] == "color_hue_bar" { "cp_colorbar" } else { "cp_gradient" };
+            let before = (read(e, "h"), read(e, "s"), read(e, "b"));
+            let (reply, err) = dialog_event(e, &serde_json::json!(
+                {"widget": widget, "event": "commit", "value": vec["text"]}).to_string());
+            if let Some(class) = vec["refusal"].as_str() {
+                assert!(reply.is_empty() && err.contains(&format!(r#""panel_event":"{class}""#)), "{name}: {reply} {err}");
+                if let Some(detail) = vec["detail"].as_str() {
+                    assert!(err.contains(detail), "{name}: the refusal names the mode: {err}");
+                }
+                assert_eq!((read(e, "h"), read(e, "s"), read(e, "b")), before, "{name}: nothing written");
+            } else {
+                assert!(!reply.is_empty(), "{name}: {err}");
+                for (role, key) in [("value", "h"), ("saturation", "s"), ("brightness", "b")] {
+                    if let Some(want) = vec["writes"][role].as_f64() {
+                        let got = read(e, key);
+                        assert!((got - want).abs() <= 1.0, "{name}: dialog.{key} reads {got}, the pick is {want}");
+                    }
+                }
+                if vec["kind"] == "color_gradient" && vec["writes"]["saturation"].as_f64() != Some(0.0) {
+                    assert_eq!(read(e, "h"), 0.0, "{name}: the field never writes the hue");
+                }
+            }
+            seen += 1;
+            unsafe { jas_engine_free(e) };
+        }
+        assert!(seen >= 20, "the fixture reached the door ({seen})");
+    }
+
+    /// ROW 62 and STATUS-flask 705 at the object: the Color Picker's plan, at
+    /// its DECLARED width (the one the Windows shell plans it at), lays out the
+    /// field at `min_width` × `w / aspect_ratio` (floored by `min_height`) and
+    /// the strip at its `width` × the field's height (705 (2): a heightless leaf
+    /// takes its row's height), every number read from the YAML here, not
+    /// typed. Until row 62 both were 20 tall; until 705 the row squeezed the
+    /// field below its `min_width` (135 at the shell's 420, 168 at 510) and left
+    /// the strip at its `min_height`.
+    #[test]
+    fn the_color_pickers_field_and_strip_are_laid_out_from_their_own_yaml() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("multi_layer.svg");
+        let _ = dispatch(e,
+            r##"{"action":"open_color_picker","params":{"target":"dialog.color","color":"#0000ff"}}"##);
+        let ws = crate::interpreter::workspace::Workspace::load().expect("the workspace");
+        let picker = ws.dialog("color_picker").expect("the Color Picker");
+        let node_of = |id: &str| -> serde_json::Value {
+            fn find(n: &serde_json::Value, id: &str) -> Option<serde_json::Value> {
+                if n["id"] == id { return Some(n.clone()); }
+                n["children"].as_array()?.iter().find_map(|c| find(c, id))
+            }
+            find(&picker["content"], id).unwrap_or_else(|| panic!("no node {id}"))
+        };
+        let declared = picker["width"].as_i64().expect("the picker declares its width (705 (1a))");
+        let plan: serde_json::Value = serde_json::from_str(&take(unsafe { jas_dialog_plan(e, declared, 640) })).unwrap();
+        let rect_of = |id: &str| -> (i64, i64) {
+            let leaf = plan["plan"]["leaves"].as_array().unwrap().iter().find(|l| l["id"] == id)
+                .unwrap_or_else(|| panic!("no leaf {id}"));
+            (leaf["rect"]["w"].as_i64().unwrap(), leaf["rect"]["h"].as_i64().unwrap())
+        };
+        let field = node_of("cp_gradient");
+        let fs = &field["style"];
+        let fw = fs["min_width"].as_i64().unwrap();
+        let fh = ((fw as f64 / fs["aspect_ratio"].as_f64().unwrap()).round() as i64).max(fs["min_height"].as_i64().unwrap());
+        assert_eq!(rect_of("cp_gradient"), (fw, fh));
+        assert_eq!((fw, fh), (180, 180), "the web draws the field 180 x 180 (measured 10-31)");
+        let strip = node_of("cp_colorbar");
+        assert_eq!(rect_of("cp_colorbar"), (strip["style"]["width"].as_i64().unwrap(), fh),
+                   "the strip keeps its width and takes the field's height");
         unsafe { jas_engine_free(e) };
     }
 
@@ -3546,6 +6791,41 @@ mod tests {
         unsafe { jas_engine_free(e) };
     }
 
+    /// The nested Color Picker's derived fields read their values in the plan
+    /// the shell draws (flask §545 finding E: over Artboard Options its setter
+    /// ran and every channel field read empty).
+    #[test]
+    fn the_nested_pickers_derived_fields_read_in_its_plan() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("multi_layer.svg");
+        let _ = dispatch(e, r#"{"action":"open_layer_options","params":{"mode":"create"}}"#);
+        let (reply, err) = dialog_event(e, r#"{"widget":"lo_color_swatch","event":"click"}"#);
+        assert!(reply.contains(r#""dialog":"color_picker""#), "the swatch opened the picker: {reply} {err}");
+        engine_of(e).store.borrow_mut().set_dialog("color", serde_json::json!("#12ab34"));
+        assert_eq!(engine_of(e).store.borrow().eval_context()["dialog"]["hex"], serde_json::json!("12ab34"),
+                   "the store's dialog scope carries the getter");
+        let plan = take(unsafe { jas_dialog_plan(e, 420, 640) });
+        let v: serde_json::Value = serde_json::from_str(&plan).unwrap();
+        let mut leaves = Vec::new();
+        fn walk(n: &serde_json::Value, out: &mut Vec<serde_json::Value>) {
+            match n {
+                serde_json::Value::Object(m) => {
+                    if m.get("id").and_then(|i| i.as_str()).is_some_and(|i| i == "cp_hex" || i == "cp_r") {
+                        out.push(n.clone());
+                    }
+                    m.values().for_each(|c| walk(c, out));
+                }
+                serde_json::Value::Array(a) => a.iter().for_each(|c| walk(c, out)),
+                _ => {}
+            }
+        }
+        walk(&v["plan"], &mut leaves);
+        assert_eq!(leaves.len(), 2, "the plan has cp_hex and cp_r: {leaves:?}");
+        let shown: Vec<String> = leaves.iter().map(|l| l["values"]["bind.value"].to_string()).collect();
+        assert_eq!(shown, [r#""18""#, r#""12ab34""#], "cp_r and cp_hex show the colour: {leaves:?}");
+        unsafe { jas_engine_free(e) };
+    }
+
     /// Document Setup's OK commits through the engine (flask STATUS §270: it
     /// was refused as `UnknownDocEffect:doc.set_document_setup_field`). The
     /// eight print-config `doc.*_field` effects reach the document through
@@ -3619,6 +6899,187 @@ mod tests {
         unsafe { jas_engine_free(e) };
     }
 
+    /// QUIT names the window close, as `close_tab` names a tab removal: the
+    /// engine owns no window, so `quit` with nothing edited, and Save Changes'
+    /// Don't Save, reply `"close_window": true` for the shell to act on. Until
+    /// 2026-10-15 the first was a log line (`PlatformEffect Logged:quit: close
+    /// window`), which a shell could read only as prose (flask STATUS # 298).
+    #[test]
+    fn quit_names_the_window_close_and_an_edit_asks_first() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("rect_with_stroke.svg");
+        let (reply, err) = dispatch(e, r#"{"action":"quit","params":{}}"#);
+        let v: serde_json::Value = serde_json::from_str(&reply).unwrap_or_else(|_| panic!("{reply} {err}"));
+        assert_eq!(v["close_window"], true, "nothing edited: the window closes ({reply} {err})");
+        assert_eq!(v["dialog"], serde_json::Value::Null);
+        unsafe { jas_engine_free(e) };
+
+        let e = engine_on("rect_with_stroke.svg");
+        let _ = dispatch(e, r#"{"action":"select_all","params":{}}"#);
+        let _ = dispatch(e, r#"{"action":"set_stroke_cap","params":{"cap":"square"}}"#);
+        let (reply, err) = dispatch(e, r#"{"action":"quit","params":{}}"#);
+        let v: serde_json::Value = serde_json::from_str(&reply).unwrap_or_else(|_| panic!("{reply} {err}"));
+        assert_eq!(v["dialog"], "save_changes_window", "an edit asks first: {reply} {err}");
+        assert_eq!(v["close_window"], false, "and does not close yet: {reply}");
+        let ev = serde_json::json!({"path": dialog_leaf_path(e, "button", "Don't Save"), "event": "click"}).to_string();
+        let (reply, err) = dialog_event(e, &ev);
+        let v: serde_json::Value = serde_json::from_str(&reply).unwrap_or_else(|_| panic!("{reply} {err}"));
+        assert_eq!(v["dialog"], serde_json::Value::Null, "Don't Save closed the dialog: {reply}");
+        assert_eq!(v["close_window"], true, "and names the window close: {reply} {err}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// The paragraph wrapper the engine's document holds for its first text.
+    fn first_wrapper(e: *mut JasEngine) -> crate::geometry::tspan::Tspan {
+        let model = engine_of(e).model.borrow();
+        crate::interpreter::paragraph_host::selected_wrappers(model.document())
+            .into_iter().next().expect("the selection holds a paragraph wrapper")
+    }
+
+    /// JUSTIFICATION'S OK WRITES THE DOCUMENT IN THE ENGINE, as the web app's
+    /// does. Until 2026-10-15 only the web renderer handled
+    /// `paragraph_justification_confirm`, so OK on the engine closed the dialog
+    /// and wrote nothing. A field the person changed is written; a field left
+    /// at the paragraph's own value stays; one undo takes the whole OK back.
+    #[test]
+    fn justification_ok_writes_the_wrappers_in_the_engine() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("paragraph_justified.svg");
+        let _ = dispatch(e, r#"{"action":"select_all","params":{}}"#);
+        assert_eq!(first_wrapper(e).jas_word_spacing_min, Some(70.0), "the fixture's own value");
+        let (reply, err) = dispatch(e, r#"{"action":"open_paragraph_justification","params":{}}"#);
+        assert!(reply.contains("paragraph_justification"), "the dialog opened: {reply} {err}");
+        let (reply, err) = dialog_event(e, r#"{"widget":"pj_word_spacing_min","event":"commit","value":"60"}"#);
+        assert!(!reply.is_empty(), "the commit ran: {err}");
+        let ev = serde_json::json!({"path": dialog_leaf_path(e, "button", "OK"), "event": "click"}).to_string();
+        let (reply, err) = dialog_event(e, &ev);
+        let v: serde_json::Value = serde_json::from_str(&reply).unwrap_or_else(|_| panic!("{reply} {err}"));
+        assert_eq!(v["dialog"], serde_json::Value::Null, "OK closed the dialog: {reply}");
+        assert_eq!(v["doc_changed"], true, "OK wrote the document: {reply} {err}");
+        let w = first_wrapper(e);
+        assert_eq!(w.jas_word_spacing_min, Some(60.0), "the changed field is written");
+        assert_eq!(w.jas_word_spacing_desired, Some(95.0), "an untouched field keeps the paragraph's value");
+        assert_eq!(w.jas_single_word_justify.as_deref(), Some("left"), "and so does the select");
+        undo(e); // the shell sends undo as an op
+        assert_eq!(first_wrapper(e).jas_word_spacing_min, Some(70.0), "one undo takes the OK back");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// ROW 198: A DOUBLE PRESS ON A STOP OPENS THE COLOUR PICKER SEEDED WITH
+    /// THAT STOP'S COLOUR, and OK writes it back (GRADIENT.md, "Double-click a
+    /// stop"). The rect's seed is blue to white; a double press on stop 1 (the
+    /// white) selects it, the picker opens with `#ffffff`, and OK after a
+    /// pick of red leaves the stops blue and red. The control: a double press
+    /// on a stop that does not exist opens nothing.
+    #[test]
+    fn a_double_press_on_a_stop_opens_the_picker_and_ok_writes_the_stop() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("rect_with_stroke.svg");
+        let _ = dispatch(e, r#"{"action":"select_all","params":{}}"#);
+        let (reply, err) = behave(e, "gradient_panel_content",
+            r#"{"widget":"grad_slider","event":"double_press","value":{"index":5}}"#);
+        assert!(reply.is_empty() && err.contains("LawRefused"), "no stop 5: {reply} {err}");
+        assert_eq!(engine_of(e).store.borrow().dialog_id(), None, "a refused press opens nothing");
+        let (reply, err) = behave(e, "gradient_panel_content",
+            r#"{"widget":"grad_slider","event":"double_press","value":{"index":1}}"#);
+        assert!(!reply.is_empty(), "the double press ran: {err}");
+        {
+            let store = engine_of(e).store.borrow();
+            assert_eq!(store.dialog_id(), Some("color_picker"), "the picker opened: {reply}");
+            assert_eq!(store.get_dialog("color"), &serde_json::json!("#ffffff"), "seeded with stop 1's colour");
+            assert_eq!(store.get_panel("gradient_panel_content", "selected_stop_index"), &serde_json::json!(1));
+        }
+        let (_, err) = dialog_event(e, r##"{"widget":"cp_hex","event":"commit","value":"ff0000"}"##);
+        let ev = serde_json::json!({"path": dialog_leaf_path(e, "button", "OK"), "event": "click"}).to_string();
+        let (reply, err2) = dialog_event(e, &ev);
+        let model = engine_of(e).model.borrow();
+        let g = model.document().layers[0].children().unwrap()[0].fill_gradient().cloned()
+            .unwrap_or_else(|| panic!("a gradient after OK: {reply} {err} {err2}"));
+        let hex: Vec<String> = g.stops.iter().map(|s| s.color.to_hex()).collect();
+        assert_eq!(hex, vec!["0000ff".to_string(), "ff0000".to_string()], "stop 1 takes the pick");
+        drop(model);
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// ROW 198: THE COLOUR PICKER'S OK FOR A STOP WRITES THAT STOP'S COLOUR
+    /// (GRADIENT.md: double-click a stop opens the picker seeded with its
+    /// colour; OK writes the colour to the stop). The target is
+    /// `gradient_stop`; OK sets `gradient_stop_color`, which the stop-colour law
+    /// applies to the selected stop (stop 0 by default), so the rect's seed
+    /// (its blue fill to white) reads red at stop 0 and white at stop 1.
+    #[test]
+    fn the_color_pickers_ok_for_a_stop_writes_the_stops_colour() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("rect_with_stroke.svg");
+        let _ = dispatch(e, r#"{"action":"select_all","params":{}}"#);
+        let (reply, err) = dispatch(e,
+            r##"{"action":"open_color_picker","params":{"target":"gradient_stop","color":"#ff0000"}}"##);
+        assert!(reply.contains(r#""dialog":"color_picker""#), "the picker opened: {reply} {err}");
+        let ev = serde_json::json!({"path": dialog_leaf_path(e, "button", "OK"), "event": "click"}).to_string();
+        let (reply, err) = dialog_event(e, &ev);
+        let v: serde_json::Value = serde_json::from_str(&reply).unwrap_or_else(|_| panic!("{reply} {err}"));
+        assert_eq!(v["dialog"], serde_json::Value::Null, "OK closed the picker: {reply}");
+        let model = engine_of(e).model.borrow();
+        let g = model.document().layers[0].children().unwrap()[0].fill_gradient().cloned()
+            .unwrap_or_else(|| panic!("OK gave the rect a gradient: {reply} {err}"));
+        let hex: Vec<String> = g.stops.iter().map(|s| s.color.to_hex()).collect();
+        assert_eq!(hex, vec!["ff0000".to_string(), "ffffff".to_string()], "stop 0 takes the picked colour");
+        drop(model);
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// HYPHENATION'S OK WRITES THE DOCUMENT IN THE ENGINE, the same law: the
+    /// master checkbox and a detail field reach the wrapper.
+    #[test]
+    fn hyphenation_ok_writes_the_wrappers_in_the_engine() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("paragraph_justified.svg");
+        let _ = dispatch(e, r#"{"action":"select_all","params":{}}"#);
+        assert_eq!(first_wrapper(e).jas_hyphenate, None, "the fixture does not hyphenate");
+        let (reply, err) = dispatch(e, r#"{"action":"open_paragraph_hyphenation","params":{}}"#);
+        assert!(reply.contains("paragraph_hyphenation"), "the dialog opened: {reply} {err}");
+        let (reply, err) = dialog_event(e, r#"{"widget":"ph_master","event":"click"}"#);
+        assert!(!reply.is_empty(), "the master press ran: {err}");
+        let (reply, err) = dialog_event(e, r#"{"widget":"ph_min_word","event":"commit","value":"8"}"#);
+        assert!(!reply.is_empty(), "the commit ran: {err}");
+        let ev = serde_json::json!({"path": dialog_leaf_path(e, "button", "OK"), "event": "click"}).to_string();
+        let (reply, err) = dialog_event(e, &ev);
+        let v: serde_json::Value = serde_json::from_str(&reply).unwrap_or_else(|_| panic!("{reply} {err}"));
+        assert_eq!(v["dialog"], serde_json::Value::Null, "OK closed the dialog: {reply}");
+        assert_eq!(v["doc_changed"], true, "OK wrote the document: {reply} {err}");
+        let w = first_wrapper(e);
+        assert_eq!(w.jas_hyphenate, Some(true), "the master is written");
+        assert_eq!(w.jas_hyphenate_min_word, Some(8.0), "and the changed detail field");
+        assert_eq!(w.jas_hyphenate_min_before, None, "a field at its default is omitted");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// SAVE ALL names "save every document, then close", as Don't Save names
+    /// the window close. The engine can neither save nor close, so Save
+    /// Changes' Save All replies `"save_all_then_close": true` and NOT
+    /// `close_window`: a shell that closed on `close_window` before saving
+    /// would lose the edits. Until 2026-10-15 Save All was a log line and did
+    /// nothing in the engine (flask STATUS # 301, jas # 303).
+    #[test]
+    fn save_all_names_save_then_close_and_never_the_bare_close() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("rect_with_stroke.svg");
+        let _ = dispatch(e, r#"{"action":"select_all","params":{}}"#);
+        let _ = dispatch(e, r#"{"action":"set_stroke_cap","params":{"cap":"square"}}"#);
+        let (reply, err) = dispatch(e, r#"{"action":"quit","params":{}}"#);
+        let v: serde_json::Value = serde_json::from_str(&reply).unwrap_or_else(|_| panic!("{reply} {err}"));
+        assert_eq!(v["dialog"], "save_changes_window", "an edit asks first: {reply} {err}");
+        assert_eq!(v["save_all_then_close"], false, "asking is not saving: {reply}");
+        let ev = serde_json::json!({"path": dialog_leaf_path(e, "button", "Save All"), "event": "click"}).to_string();
+        let (reply, err) = dialog_event(e, &ev);
+        let v: serde_json::Value = serde_json::from_str(&reply).unwrap_or_else(|_| panic!("{reply} {err}"));
+        assert_eq!(v["dialog"], serde_json::Value::Null, "Save All closed the dialog: {reply}");
+        assert_eq!(v["save_all_then_close"], true, "and names save-then-close: {reply} {err}");
+        assert_eq!(v["close_window"], false, "and never the bare close: {reply}");
+        assert_eq!(err, "", "nothing refused: {reply}");
+        unsafe { jas_engine_free(e) };
+    }
+
     /// The door's refusals run nothing: no dialog open is `NoDialog`; a
     /// disabled widget is `Disabled`; a bad event is `BadJson`; a null engine
     /// is the empty span.
@@ -3659,6 +7120,74 @@ mod tests {
         unsafe { jas_engine_free(e) };
     }
 
+    fn dialog_plan_of(e: *mut JasEngine) -> serde_json::Value {
+        let b = unsafe { jas_dialog_plan(e, 380, 640) };
+        // An empty span may carry a NULL pointer, and `from_raw_parts` on NULL
+        // aborts the whole test process (measured 11-09: it hid a sibling's red).
+        assert!(!b.ptr.is_null() && b.len > 0, "jas_dialog_plan answered the empty span");
+        let v = serde_json::from_slice(unsafe { std::slice::from_raw_parts(b.ptr, b.len) }).unwrap();
+        unsafe { jas_free(b) };
+        v
+    }
+
+    fn last_error_of(e: *mut JasEngine) -> String {
+        let b = unsafe { jas_last_error_json(e) };
+        if b.ptr.is_null() || b.len == 0 { unsafe { jas_free(b) }; return String::new(); }
+        let t = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(b.ptr, b.len) }).into_owned();
+        unsafe { jas_free(b) };
+        t
+    }
+
+    fn dialog_open(e: *mut JasEngine, id: &str, params: &str) -> JasStatus {
+        unsafe { jas_dialog_open(e, id.as_ptr(), id.len(), params.as_ptr(), params.len()) }
+    }
+
+    /// `jas_dialog_open` (jas STATUS-flask 756, piece 2): the test seam that
+    /// opens a dialog BY ID through the same `open_dialog` effect a tool's
+    /// dialog takes, so a level-2 run can read any dialog's live tree with no
+    /// person. Its plan then reads OPEN, with that id.
+    #[test]
+    fn jas_dialog_open_opens_a_dialog_by_id_and_its_plan_reads_it() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("complex_document.svg");
+        assert_eq!(dialog_plan_of(e)["open"], false, "the control: nothing is open before");
+        assert_eq!(dialog_open(e, "layer_options", "{}"), JasStatus::Ok);
+        let plan = dialog_plan_of(e);
+        assert_eq!((plan["open"].clone(), plan["id"].clone()), (serde_json::json!(true), serde_json::json!("layer_options")), "{plan}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Every refusal is NAMED, and nothing opens: an id no spec defines, a
+    /// param no literal can carry (it names `dialog.param`), params that are
+    /// not JSON or not an object, and a null engine.
+    #[test]
+    fn jas_dialog_open_refuses_by_name_and_opens_nothing() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("complex_document.svg");
+        assert_eq!(dialog_open(e, "no_such_dialog", "{}"), JasStatus::MissingTarget);
+        assert!(last_error_of(e).contains("no_such_dialog"), "{}", last_error_of(e));
+        assert_eq!(dialog_open(e, "layer_options", r#"{"name": ["x"]}"#), JasStatus::BadParamType);
+        assert!(last_error_of(e).contains("layer_options.name"), "{}", last_error_of(e));
+        assert_eq!(dialog_open(e, "layer_options", "{not json"), JasStatus::BadJson);
+        assert_eq!(dialog_open(e, "layer_options", "[1]"), JasStatus::BadParamType);
+        assert_eq!(dialog_plan_of(e)["open"], false, "no refusal opened anything");
+        assert_eq!(unsafe { jas_dialog_open(std::ptr::null_mut(), "x".as_ptr(), 1, "{}".as_ptr(), 2) }, JasStatus::NullHandle);
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// A success CLEARS the last error, as every other success in this file
+    /// does (jas STATUS-flask 759): a refusal, then an Ok, reads no error.
+    #[test]
+    fn jas_dialog_open_success_clears_the_last_error() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("complex_document.svg");
+        assert_eq!(dialog_open(e, "no_such_dialog", "{}"), JasStatus::MissingTarget);
+        assert!(!last_error_of(e).is_empty(), "the control: the refusal left an error");
+        assert_eq!(dialog_open(e, "layer_options", "{}"), JasStatus::Ok);
+        assert_eq!(last_error_of(e), "", "the Ok cleared the stale error");
+        unsafe { jas_engine_free(e) };
+    }
+
     fn engine_on(fixture: &str) -> *mut JasEngine {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
         let svg = std::fs::read_to_string(format!("{root}/test_fixtures/svg/{fixture}")).unwrap();
@@ -3667,11 +7196,1145 @@ mod tests {
         e
     }
 
+    /// Row 169 slice 1: MAKE MASK IS A YAML ACT. On Windows the click reached
+    /// the door and was refused `EmptyBehavior op_make_mask` (flask, 11-19), so
+    /// no mask could exist and the whole mask column was unreachable. A click
+    /// now makes a mask on the selection (clip and invert from the panel's
+    /// new-mask preferences), the label reads "Release", the mask controls
+    /// enable, and a second click releases it.
+    #[test]
+    fn make_mask_makes_then_releases_through_the_panel_door() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        const OP: &str = "opacity_panel_content";
+        let e = engine_on("two_rects.svg");
+        let _ = dispatch(e, r#"{"action":"select_all","params":{}}"#);
+        let masked = |e| engine_of(e).model.borrow().document().layers[0].children()
+            .map(|cs| cs.iter().filter(|c| c.common().mask.is_some()).count()).unwrap_or(0);
+        assert_eq!(masked(e), 0, "fixture: no mask before the click");
+        assert_eq!(leaf(e, OP, "op_make_mask")["values"]["bind.label"], "Make Mask");
+        let (reply, err) = behave(e, OP, r#"{"widget":"op_make_mask","event":"click"}"#);
+        assert!(!reply.is_empty(), "Make Mask was refused: {err}");
+        assert_eq!(masked(e), 2, "both selected rects gain a mask");
+        assert_eq!(leaf(e, OP, "op_make_mask")["values"]["bind.label"], "Release");
+        // Plan values carry a bind's result as its text.
+        assert_eq!(leaf(e, OP, "op_clip")["values"]["bind.disabled"], "false", "the mask controls enable");
+        let (reply, err) = behave(e, OP, r#"{"widget":"op_make_mask","event":"click"}"#);
+        assert!(!reply.is_empty(), "Release was refused: {err}");
+        assert_eq!(masked(e), 0, "the second click releases");
+        assert_eq!(leaf(e, OP, "op_make_mask")["values"]["bind.label"], "Make Mask");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 169 slice 2: CLIP, INVERT MASK AND THE LINK INDICATOR ACT. After #996
+    /// they were enabled on the box and changed nothing (flask §937): no YAML
+    /// behavior. A checkbox's `change` carries the new checked state as
+    /// `event.value` (gradient's Dither, the precedent); the link indicator's
+    /// click toggles. Each writes every selected mask.
+    #[test]
+    fn the_mask_controls_change_the_selected_masks() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        const OP: &str = "opacity_panel_content";
+        let e = engine_on("two_rects.svg");
+        let _ = dispatch(e, r#"{"action":"select_all","params":{}}"#);
+        let _ = behave(e, OP, r#"{"widget":"op_make_mask","event":"click"}"#);
+        let masks = |e| engine_of(e).model.borrow().document().layers[0].children()
+            .map(|cs| cs.iter().filter_map(|c| c.common().mask.as_ref().map(|m| (m.clip, m.invert, m.linked))).collect::<Vec<_>>())
+            .unwrap_or_default();
+        assert_eq!(masks(e), vec![(true, false, true); 2], "fixture: two masks at the declared defaults");
+        for (ev, want) in [
+            (r#"{"widget":"op_clip","event":"change","value":false}"#, (false, false, true)),
+            (r#"{"widget":"op_invert_mask","event":"change","value":true}"#, (false, true, true)),
+            (r#"{"widget":"op_link_indicator","event":"click"}"#, (false, true, false)),
+            (r#"{"widget":"op_clip","event":"change","value":true}"#, (true, true, false)),
+        ] {
+            let (reply, err) = behave(e, OP, ev);
+            assert!(!reply.is_empty(), "{ev} was refused: {err}");
+            assert_eq!(masks(e), vec![want; 2], "after {ev}");
+        }
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 205: A PANEL MENU'S "Close <panel>" CLOSES THAT PANEL IN THE ENGINE'S
+    /// LAYOUT. Sixteen panel menus end in `action: close_panel` with no params;
+    /// the web and the Mac close the panel whose menu it is (each panel's
+    /// `dispatch`, `op_close_panel(addr)`), and the engine refused
+    /// `UnknownEffect:close_panel` (the Boolean menu census, row 205). The
+    /// reply names the layout after it, for the shell to apply.
+    #[test]
+    fn a_panel_menus_close_item_closes_that_panel_in_the_engine_layout() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        use crate::workspace::workspace::PanelKind;
+        let e = engine_on("circle_ellipse_mix.svg");
+        let on = |e, k| engine_of(e).layout.borrow().as_ref().map(|l| l.panel_on_screen(k));
+        let name = "Default";
+        assert!(!take(unsafe { jas_layout_load(e, name.as_ptr(), name.len()) }).is_empty(), "fixture: a layout");
+        // Show it first (Window > Boolean), so the close has something to close.
+        let (reply, err) = dispatch(e, r#"{"menu_item":"menu_boolean"}"#);
+        assert_eq!(on(e, PanelKind::Boolean), Some(true), "fixture: Boolean on screen: {reply} {err}");
+        let layers_before = on(e, PanelKind::Layers);
+        let (rows, err) = panel_menu(e, "boolean_panel_content");
+        let close = rows.iter().find(|r| r["action"] == "close_panel")
+            .and_then(|r| r["index"].as_u64()).unwrap_or_else(|| panic!("no close row: {rows:?} {err}"));
+        let (reply, err) = dispatch(e, &format!(r#"{{"panel":"boolean_panel_content","menu_index":{close}}}"#));
+        assert!(!reply.is_empty(), "Close Boolean was refused: {err}");
+        let v: serde_json::Value = serde_json::from_str(&reply).unwrap();
+        assert!(!v["layout"].is_null(), "the reply names the layout for the shell: {reply}");
+        assert_eq!(on(e, PanelKind::Boolean), Some(false), "Close Boolean closed Boolean");
+        assert_eq!(on(e, PanelKind::Layers), layers_before, "and no other panel");
+        // Every panel menu with a Close item, not only Boolean's: each closes
+        // its own panel when it is on screen.
+        let ws = Workspace::load().unwrap();
+        let mut closed = 0;
+        for pid in ws.panels().as_object().unwrap().keys() {
+            let Some(kind) = crate::layout_seed::kind_of_content_id(pid) else { continue };
+            let (rows, _) = panel_menu(e, pid);
+            let Some(close) = rows.iter().find(|r| r["action"] == "close_panel").and_then(|r| r["index"].as_u64())
+                else { continue };
+            if on(e, kind) != Some(true) { continue; }
+            let (reply, err) = dispatch(e, &format!(r#"{{"panel":"{pid}","menu_index":{close}}}"#));
+            assert!(!reply.is_empty(), "Close on {pid} was refused: {err}");
+            assert_eq!(on(e, kind), Some(false), "Close on {pid} closed it");
+            closed += 1;
+        }
+        assert!(closed >= 3, "the census closed the Default layout's on-screen panels, not a filtered few: {closed}");
+        // A named panel is the target, not the menu's own: every shipped Close
+        // item names its own panel, so only this shape tells the two apart.
+        let _ = dispatch(e, r#"{"menu_item":"menu_boolean"}"#);
+        assert_eq!(on(e, PanelKind::Boolean), Some(true), "fixture: Boolean back on screen");
+        let (_, err) = dispatch(e, r#"{"panel":"layers_panel_content","action":"close_panel","params":{"panel":"boolean"}}"#);
+        assert_eq!(on(e, PanelKind::Boolean), Some(false), "the named panel closed: {err}");
+        let (reply, err) = dispatch(e, r#"{"panel":"layers_panel_content","action":"close_panel","params":{"panel":"zz_none"}}"#);
+        assert!(reply.is_empty() && err.contains("UnknownEffect:close_panel"),
+                "a name that is no panel is refused, never read as Layers: {reply} {err}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 205: THE BOOLEAN MENU'S MAKE AND RELEASE COMPOUND SHAPE RUN IN THE
+    /// ENGINE. On Windows, Boolean ▸ ≡ ▸ Make Compound Shape read `PlatformEffect`
+    /// `UnknownEffect:make_compound_shape` (flask STATUS §986): the engine host
+    /// hosted the panel's 14 button keys and declined the two menu-only
+    /// effects, which the web runs through `Controller` (`renderer.rs`). Sent
+    /// by index, as the Windows shell sends them, each index read from the
+    /// menu by its label. Make is one undo step.
+    #[test]
+    fn the_boolean_menus_make_and_release_compound_shape_run_in_the_engine() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        const BP: &str = "boolean_panel_content";
+        let e = engine_on("circle_ellipse_mix.svg");
+        let (rows, err) = panel_menu(e, BP);
+        let at = |label: &str| rows.iter().find(|r| r["label"] == label)
+            .and_then(|r| r["index"].as_u64()).unwrap_or_else(|| panic!("no {label} row: {rows:?} {err}"));
+        let (make, release) = (at("Make Compound Shape"), at("Release Compound Shape"));
+        let shape = |e| {
+            let model = engine_of(e).model.borrow();
+            let cs = model.document().layers[0].children().unwrap_or(&[]);
+            let compounds = cs.iter().filter(|c| matches!(&***c,
+                crate::geometry::element::Element::Live(crate::geometry::live::LiveVariant::CompoundShape(_)))).count();
+            (cs.len(), compounds, model.document().selection.len())
+        };
+        assert_eq!(shape(e), (3, 0, 0), "fixture: three plain shapes, none selected");
+        let _ = dispatch(e, r#"{"action":"select_all","params":{}}"#);
+        let item = |e, at: u64| {
+            let (reply, err) = dispatch(e, &format!(r#"{{"panel":"{BP}","menu_index":{at}}}"#));
+            assert!(!reply.is_empty(), "menu item {at} was refused: {err}");
+            let v: serde_json::Value = serde_json::from_str(&reply).unwrap();
+            assert_eq!(v["doc_changed"], true, "menu item {at} changed the document: {reply}");
+        };
+        item(e, make);
+        assert_eq!(shape(e), (1, 1, 1), "Make: one compound shape, selected");
+        item(e, release);
+        assert_eq!(shape(e), (3, 0, 3), "Release: the three operands back, selected");
+        undo(e);
+        assert_eq!(shape(e).1, 1, "Undo takes Release back");
+        undo(e);
+        assert_eq!(shape(e).0, 3, "and one more takes Make back");
+        assert_eq!(shape(e).1, 0, "with no compound left");
+        // Every item of the menu, not only the one the box hit: none names an
+        // effect the engine does not know (a Repeat with nothing to repeat
+        // may answer `Unchanged`, which is not this refusal). Close needs the
+        // layout a shell loads.
+        let name = "Default";
+        assert!(!take(unsafe { jas_layout_load(e, name.as_ptr(), name.len()) }).is_empty(), "fixture: a layout");
+        let _ = dispatch(e, r#"{"action":"select_all","params":{}}"#);
+        item(e, make);
+        let mut ran = 0;
+        for r in rows.iter().filter(|r| r["kind"] == "item") {
+            let at = r["index"].as_u64().unwrap();
+            let (_, err) = dispatch(e, &format!(r#"{{"panel":"{BP}","menu_index":{at}}}"#));
+            assert!(!err.contains("UnknownEffect") && !err.contains("UnknownAction"),
+                    "menu item {at} {}: {err}", r["label"]);
+            let _ = unsafe { jas_dialog_dismiss(e) };
+            ran += 1;
+        }
+        assert!(ran >= 6, "the census ran the menu's items, not a filtered few: {ran} of {rows:?}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 172: EVERY LIVE OPACITY MENU ITEM RUNS IN THE ENGINE. Until 11-19 all
+    /// ten read `UnknownAction` through the panel door (probed), because they
+    /// named commands only the web's and the Mac's native dispatch knew. Sent
+    /// by index, as the Windows shell sends them (opacity.yaml `menu:`). The two
+    /// page-blending items (11, 12) are pending a renderer and are not here.
+    #[test]
+    fn every_live_opacity_menu_item_runs_in_the_engine() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        const OP: &str = "opacity_panel_content";
+        let e = engine_on("two_rects.svg");
+        let _ = dispatch(e, r#"{"action":"select_all","params":{}}"#);
+        let item = |e, at: u32| {
+            let (reply, err) = dispatch(e, &format!(r#"{{"panel":"{OP}","menu_index":{at}}}"#));
+            assert!(!reply.is_empty(), "menu item {at} was refused: {err}");
+        };
+        let panel = |e, k: &str| engine_of(e).store.borrow().get_panel(OP, k).clone();
+        let mask = |e| engine_of(e).model.borrow().document().layers[0].children()
+            .and_then(|cs| cs.first().and_then(|c| c.common().mask.as_ref().map(|m| (m.disabled, m.linked))));
+        for (at, key) in [(0, "thumbnails_hidden"), (1, "options_shown")] {
+            let before = panel(e, key);
+            item(e, at);
+            assert_ne!(panel(e, key), before, "menu item {at} did not flip {key}");
+        }
+        assert_eq!(mask(e), None, "fixture: no mask yet");
+        item(e, 3);
+        assert_eq!(mask(e), Some((false, true)), "Make Opacity Mask: enabled and linked");
+        item(e, 5);
+        assert_eq!(mask(e), Some((true, true)), "Disable Opacity Mask");
+        item(e, 6);
+        assert_eq!(mask(e), Some((true, false)), "Unlink Opacity Mask");
+        item(e, 4);
+        assert_eq!(mask(e), None, "Release Opacity Mask");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 169 slice 3: THE TWO OPACITY PREVIEWS ACT IN THE ENGINE. They were
+    /// `placeholder` leaves with no `behavior:`; their acts and highlight lived
+    /// only in the web's and the Mac's native code, so Windows could not run or
+    /// draw them. A plain click on the mask preview edits the mask, on the
+    /// content preview edits the content; Shift toggles `mask.disabled`; Alt
+    /// toggles mask isolation. `bind.checked` is the highlight, read off the plan.
+    #[test]
+    fn the_opacity_previews_act_in_the_engine() {
+        use crate::document::model::EditingTarget;
+        let _counters = crate::ffi_instr::test_lock::lock();
+        const OP: &str = "opacity_panel_content";
+        let e = engine_on("two_rects.svg");
+        let _ = dispatch(e, r#"{"action":"select_all","params":{}}"#);
+        let checked = |e, w: &str| leaf(e, OP, w)["values"]["bind.checked"].clone();
+        let target = |e| engine_of(e).model.borrow().editing_target.clone();
+        let isolation = |e| engine_of(e).model.borrow().mask_isolation_path.clone();
+        let disabled = |e| engine_of(e).model.borrow().document().layers[0].children()
+            .and_then(|cs| cs.first().and_then(|c| c.common().mask.as_ref().map(|m| m.disabled)));
+        let click = |e, w: &str, mods: &str| {
+            let (reply, err) = behave(e, OP, &format!(r#"{{"widget":"{w}","event":"click"{mods}}}"#));
+            assert!(!reply.is_empty(), "{w}{mods} was refused: {err}");
+        };
+
+        assert_eq!(leaf(e, OP, "op_mask_preview")["values"]["bind.disabled"], "true",
+                   "no mask yet: the mask preview is disabled");
+        assert_eq!((checked(e, "op_preview"), checked(e, "op_mask_preview")), ("true".into(), "false".into()),
+                   "the content preview is the highlighted target");
+        let _ = behave(e, OP, r#"{"widget":"op_make_mask","event":"click"}"#);
+        let first = engine_of(e).model.borrow().document().selection[0].path.clone();
+
+        click(e, "op_mask_preview", "");
+        assert_eq!(target(e), EditingTarget::Mask(first.clone()), "a plain click edits the mask");
+        assert_eq!((checked(e, "op_preview"), checked(e, "op_mask_preview")), ("false".into(), "true".into()));
+        click(e, "op_preview", "");
+        assert_eq!(target(e), EditingTarget::Content, "the content preview edits the content");
+
+        click(e, "op_mask_preview", r#","shift":true"#);
+        assert_eq!(disabled(e), Some(true), "Shift toggles mask.disabled");
+        assert_eq!(target(e), EditingTarget::Content, "and leaves the target");
+        click(e, "op_mask_preview", r#","alt":true"#);
+        assert_eq!(isolation(e), Some(first.clone()), "Alt isolates the mask");
+        assert_eq!(target(e), EditingTarget::Content, "and leaves the target");
+        click(e, "op_mask_preview", r#","alt":true"#);
+        assert_eq!(isolation(e), None, "Alt again exits isolation");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 177: a disabled placeholder REFUSES its click by name, as any
+    /// disabled widget does (WIDGET_EVENTS.md), and the document is unchanged.
+    /// The mask preview is disabled until the selection has a mask.
+    #[test]
+    fn a_disabled_placeholder_refuses_its_click() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        const OP: &str = "opacity_panel_content";
+        let e = engine_on("two_rects.svg");
+        let _ = dispatch(e, r#"{"action":"select_all","params":{}}"#);
+        assert_eq!(leaf(e, OP, "op_mask_preview")["values"]["bind.disabled"], "true", "the control");
+        let before = doc_json(e);
+        let (reply, err) = behave(e, OP, r#"{"widget":"op_mask_preview","event":"click"}"#);
+        assert!(reply.is_empty(), "a disabled click was accepted: {reply}");
+        assert!(err.contains("Disabled"), "refused, but not by name: {err}");
+        assert_eq!(doc_json(e), before);
+        assert_eq!(engine_of(e).model.borrow().editing_target,
+                   crate::document::model::EditingTarget::Content, "the target is unchanged");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 173: EVERY LIVE CHARACTER MENU ITEM RUNS IN THE ENGINE. Until 11-19
+    /// the five toggles read `UnknownAction` through the panel door: they named
+    /// commands only the web's and the Mac's native dispatch knew, while
+    /// `action_refs_baseline.json` called them "no-op in every app". Sent by
+    /// index, as the Windows shell sends them (character.yaml `menu:`; the
+    /// separators count). Read off the ELEMENT, never through the host.
+    #[test]
+    fn every_live_character_menu_item_runs_in_the_engine() {
+        use crate::geometry::element::Element;
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = untransformed_engine();
+        let item = |e, at: u32| {
+            let (reply, err) = dispatch(e, &format!(r#"{{"panel":"{CHARACTER}","menu_index":{at}}}"#));
+            assert!(!reply.is_empty(), "menu item {at} was refused: {err}");
+        };
+        let case = |e| engine_of(e).with_model(|m| {
+            let doc = m.document();
+            doc.selection.iter().find_map(|es| match doc.get_element(&es.path) {
+                Some(Element::Text(t)) =>
+                    Some((t.text_transform.clone(), t.font_variant.clone(), t.baseline_shift.clone())),
+                _ => None,
+            }).expect("the fixture selects a text element")
+        });
+        let s = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+        assert_eq!(case(e), s("", "", ""), "the control: no case or shift");
+        item(e, 2);
+        assert_eq!(case(e), s("uppercase", "", ""), "All Caps");
+        item(e, 3);
+        assert_eq!(case(e), s("", "small-caps", ""), "Small Caps clears All Caps");
+        item(e, 4);
+        assert_eq!(case(e), s("", "small-caps", "super"), "Superscript");
+        item(e, 5);
+        assert_eq!(case(e), s("", "small-caps", "sub"), "Subscript clears Superscript");
+        item(e, 5);
+        assert_eq!(case(e), s("", "small-caps", ""), "Subscript again turns it off");
+        item(e, 3);
+        assert_eq!(case(e), s("", "", ""), "Small Caps again turns it off");
+        let snap = |e| engine_of(e).store.borrow().get_panel(CHARACTER, "snap_to_glyph_visible").clone();
+        let before = snap(e);
+        item(e, 0);
+        assert_ne!(snap(e), before, "Show Snap to Glyph Options did not flip");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// STATUS-flask §944: THE EXCLUSION MUST REACH WHAT A PERSON SEES, NOT ONLY
+    /// THE DOCUMENT. After All Caps then Small Caps the element was right
+    /// (`small-caps`, no transform) while the menu and the panel still checked
+    /// All Caps: the scope read the store, and a toggle writes one key and never
+    /// clears its sibling. Since a toggle writes the NEGATION of what it reads,
+    /// the stale key also made the next All Caps a dead click (`not true`).
+    /// The scope now derives the fields from the selection, as Properties and
+    /// Paragraph do. Driven both ways, for both pairs (W2b-7: the forward
+    /// direction is the one an oracle naturally tests).
+    #[test]
+    fn an_exclusive_character_toggle_unchecks_its_sibling_and_the_next_click_acts() {
+        use crate::geometry::element::Element;
+        let _counters = crate::ffi_instr::test_lock::lock();
+        // flask's setup: one point text, Select All.
+        let e = engine_on("setup_text_hello.svg");
+        let _ = dispatch(e, r#"{"action":"select_all","params":{}}"#);
+        let item = |e, at: u32| {
+            let (reply, err) = dispatch(e, &format!(r#"{{"panel":"{CHARACTER}","menu_index":{at}}}"#));
+            assert!(!reply.is_empty(), "menu item {at} was refused: {err}");
+        };
+        let case = |e| engine_of(e).with_model(|m| {
+            let doc = m.document();
+            doc.selection.iter().find_map(|es| match doc.get_element(&es.path) {
+                Some(Element::Text(t)) =>
+                    Some((t.text_transform.clone(), t.font_variant.clone(), t.baseline_shift.clone())),
+                _ => None,
+            }).expect("the fixture selects a text element")
+        });
+        // [All Caps, Small Caps, Superscript, Subscript], from the menu the
+        // shell draws and from the scope the panel's toggles bind.
+        let menu = |e| {
+            let (rows, err) = panel_menu(e, CHARACTER);
+            assert!(err.is_empty(), "{err}");
+            [2, 3, 4, 5].map(|i| rows[i]["checked"] == true)
+        };
+        let panel = |e| {
+            let scope = engine_scope_of(engine_of(e), CHARACTER);
+            ["all_caps", "small_caps", "superscript", "subscript"]
+                .map(|k| scope["panel"][k] == true)
+        };
+        let both = |e, want: [bool; 4], what: &str| {
+            assert_eq!(menu(e), want, "the menu's checks, {what}");
+            assert_eq!(panel(e), want, "the panel's toggles, {what}");
+        };
+        let s = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+        both(e, [false; 4], "the control: nothing checked");
+        item(e, 2);
+        item(e, 3);
+        assert_eq!(case(e), s("", "small-caps", ""), "the document was already right");
+        both(e, [false, true, false, false], "after All Caps then Small Caps");
+        item(e, 2);
+        assert_eq!(case(e), s("uppercase", "", ""), "All Caps again acts (it was a dead click)");
+        both(e, [true, false, false, false], "after Small Caps then All Caps");
+        item(e, 4);
+        item(e, 5);
+        assert_eq!(case(e), s("uppercase", "", "sub"), "Subscript clears Superscript");
+        both(e, [true, false, false, true], "after Superscript then Subscript");
+        item(e, 4);
+        assert_eq!(case(e), s("uppercase", "", "super"), "Superscript again acts");
+        both(e, [true, false, true, false], "after Subscript then Superscript");
+        // The panel's own toggle, after the menu set its sibling: Small Caps
+        // from the menu, then the All Caps CHECKBOX.
+        item(e, 3);
+        both(e, [false, true, true, false], "after All Caps then Small Caps, again");
+        let (reply, err) = behave(e, CHARACTER, r#"{"widget":"ch_all_caps","event":"click"}"#);
+        assert!(!reply.is_empty(), "the All Caps toggle was refused: {err}");
+        assert_eq!(case(e), s("uppercase", "", "super"), "the panel's All Caps toggle acts");
+        both(e, [true, false, true, false], "after the All Caps toggle");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 182 (flask §946): an Alt-click on the mask preview toggles mask
+    /// isolation, and the door answered `Unchanged` both times, because the
+    /// change test compared neither `mask_isolation_path` nor `editing_target`.
+    /// A shell that redraws on a change never learned of it. Both directions.
+    #[test]
+    fn the_door_reports_a_mask_isolation_change() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        const OP: &str = "opacity_panel_content";
+        let e = engine_on("two_rects.svg");
+        let _ = dispatch(e, r#"{"action":"select_all","params":{}}"#);
+        let _ = behave(e, OP, r#"{"widget":"op_make_mask","event":"click"}"#);
+        let isolation = |e| engine_of(e).model.borrow().mask_isolation_path.clone();
+        assert_eq!(isolation(e), None, "the control: not isolated");
+        for (want_isolated, what) in [(true, "Alt isolates"), (false, "Alt again exits")] {
+            let (reply, err) = behave(e, OP, r#"{"widget":"op_mask_preview","event":"click","alt":true}"#);
+            assert!(!reply.is_empty(), "{what}: refused: {err}");
+            assert_eq!(isolation(e).is_some(), want_isolated, "{what}: the model");
+            // The verdict rides the error channel (`{"panel_event":"Unchanged"}`),
+            // not the reply: a needle on the reply passed this arm before the fix.
+            assert!(!err.contains("Unchanged"), "{what}: the door called it Unchanged: {err}");
+        }
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 185: the Windows frame DRAWS mask isolation. An Alt-click on the
+    /// mask preview isolates the mask, and the native frame (`emit_frame`, the
+    /// shell's renderer) then hides the content and shows only the mask subtree, as the web canvas
+    /// does; a second Alt-click restores the document. Before this row the
+    /// frame read no isolation state, so the model changed and the canvas did not.
+    #[test]
+    fn the_native_frame_draws_mask_isolation() {
+        use crate::geometry::element::Color;
+        use crate::painter::recording::{Command, RecordingPainter};
+        use crate::painter::Brush;
+        let _counters = crate::ffi_instr::test_lock::lock();
+        const OP: &str = "opacity_panel_content";
+        let e = engine_on("two_rects.svg");
+        let _ = dispatch(e, r#"{"action":"select_all","params":{}}"#);
+        let _ = behave(e, OP, r#"{"widget":"op_make_mask","event":"click"}"#);
+        let colors = |e| {
+            let mut p = RecordingPainter::new();
+            crate::ffi_pointer::emit_frame(engine_of(e), &mut p);
+            let mut out = Vec::new();
+            for c in p.commands() {
+                if let Command::FillPath { brush: Brush::Solid(col), .. } | Command::FillRect { brush: Brush::Solid(col), .. } = c {
+                    out.push(*col);
+                }
+            }
+            out
+        };
+        let (red, blue) = (Color::rgb(1.0, 0.0, 0.0), Color::rgb(0.0, 0.0, 1.0));
+        let before = colors(e);
+        assert!(before.contains(&red) && before.contains(&blue), "the control: both masked rects draw: {before:?}");
+        let alt = r#"{"widget":"op_mask_preview","event":"click","alt":true}"#;
+        let _ = behave(e, OP, alt);
+        assert!(engine_of(e).model.borrow().mask_isolation_path.is_some(), "Alt isolates");
+        let isolated = colors(e);
+        // Make Mask gives each rect an EMPTY mask, so the isolated canvas shows
+        // neither rect (a drawing subtree is `document::paint`'s unit test).
+        assert!(!isolated.contains(&red) && !isolated.contains(&blue),
+                "isolated: the content is hidden: {isolated:?}");
+        let _ = behave(e, OP, alt);
+        assert_eq!(colors(e), before, "Alt again: the document is back as it was");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 183 (WIDGET_EVENTS.md §Showing a number): a `number_input` shows its
+    /// bound number through `fmt_num`, at most four decimals and no float noise.
+    /// flask §947 3(a): with `text_basic.svg` selected (font-size 21.3333 px,
+    /// 15.999975 pt) the plan's `ch_font_size` read `15.999975000000001`.
+    #[test]
+    fn a_number_input_in_the_plan_shows_its_number_without_float_noise() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("text_basic.svg");
+        let _ = dispatch(e, r#"{"action":"select_all","params":{}}"#);
+        // What a shell SHOWS: `display` over `values` (sb_winui `PanelWire.DisplayText`).
+        let shown = |id: &str| leaf(e, CHARACTER, id)["display"]["bind.value"].as_str()
+            .unwrap_or_else(|| panic!("{id} carries no text")).to_string();
+        // The control: the store holds the unrounded derived value.
+        let raw = engine_of(e).with_model(|m| crate::interpreter::character_host::live_values(m.document()))
+            ["font_size"].as_f64().expect("the selection's font size");
+        assert!((raw - 15.999975).abs() < 1e-9 && raw.to_string().len() > 10,
+                "the fixture's value is the noisy one: {raw}");
+        assert_eq!(shown("ch_font_size"), "16");
+        // Every number_input leaf of the panel, by the same rule.
+        let plan: serde_json::Value = serde_json::from_str(&plan_of(e, CHARACTER, 228, 0)).unwrap();
+        let mut seen = 0;
+        for l in plan["leaves"].as_array().unwrap() {
+            if l["type"] != "number_input" { continue; }
+            let Some(t) = l["display"]["bind.value"].as_str()
+                .or_else(|| l["values"]["bind.value"].as_str()) else { continue };
+            seen += 1;
+            let decimals = t.split('.').nth(1).map_or(0, str::len);
+            assert!(decimals <= 4 && !t.ends_with('0') || !t.contains('.'), "{}: {t}", l["id"]);
+        }
+        assert!(seen >= 5, "read only {seen} number_input leaves");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 186 (flask STATUS §954; OPACITY.md §Preview interactions: "Escape
+    /// exits isolation first; a second Escape then leaves mask-editing mode"):
+    /// the engine's key door exits mask isolation, then mask-editing mode, on
+    /// Escape, as the web's `keyboard.rs` and the Mac's `CanvasSubwindow` do.
+    /// Before this row `jas_key_event` sent Escape to the tool only, so on
+    /// Windows only a second Alt-click on the mask preview left isolation.
+    #[test]
+    fn escape_through_the_key_door_exits_isolation_then_mask_editing() {
+        use crate::document::model::EditingTarget;
+        use crate::ffi_pointer::{jas_key_event, KEY_ESCAPE};
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("two_rects.svg");
+        let state = |e| {
+            let m = engine_of(e).model.borrow();
+            (m.mask_isolation_path.clone(), m.editing_target.clone())
+        };
+        // Both active: isolation goes first and mask-editing stays.
+        engine_of(e).with_model_mut(|m| {
+            m.mask_isolation_path = Some(vec![0, 0]);
+            m.editing_target = EditingTarget::Mask(vec![0, 0]);
+        });
+        let status = unsafe { jas_key_event(e, KEY_ESCAPE, 0) };
+        assert_eq!(status, JasStatus::Ok, "an Escape that exits isolation is handled");
+        assert_eq!(state(e), (None, EditingTarget::Mask(vec![0, 0])), "the first Escape exits isolation only");
+        // The second Escape leaves mask-editing mode.
+        let status = unsafe { jas_key_event(e, KEY_ESCAPE, 0) };
+        assert_eq!(status, JasStatus::Ok, "an Escape that leaves mask-editing is handled");
+        assert_eq!(state(e), (None, EditingTarget::Content), "the second Escape leaves mask-editing");
+        // The control: with neither active, Escape changes neither (the tool's answer stands).
+        let _ = unsafe { jas_key_event(e, KEY_ESCAPE, 0) };
+        assert_eq!(state(e), (None, EditingTarget::Content));
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 198 (GRADIENT.md EYEDROPPER_BUTTON): an Escape while the
+    /// eyedropper's pick is armed CANCELS the pick and nothing else sees it.
+    /// Mask isolation is the observable "else": armed, the first Escape clears
+    /// the pick and leaves isolation; the second Escape is the ordinary key
+    /// and exits isolation.
+    #[test]
+    fn escape_through_the_key_door_cancels_an_armed_eyedropper_pick_first() {
+        use crate::ffi_pointer::{jas_key_event, KEY_ESCAPE};
+        use crate::interpreter::gradient_host::PICKING_KEY;
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("two_rects.svg");
+        let picking = |e| engine_of(e).with_store_mut(|s| s.get(PICKING_KEY).clone());
+        let isolation = |e| engine_of(e).model.borrow().mask_isolation_path.clone();
+        engine_of(e).with_model_mut(|m| m.mask_isolation_path = Some(vec![0, 0]));
+        engine_of(e).with_store_mut(|s| s.set(PICKING_KEY, serde_json::json!(true)));
+        let status = unsafe { jas_key_event(e, KEY_ESCAPE, 0) };
+        assert_eq!(status, JasStatus::Ok, "an Escape that cancels the pick is handled");
+        assert_eq!(picking(e), serde_json::json!(false), "the first Escape cancels the pick");
+        assert_eq!(isolation(e), Some(vec![0, 0]), "and nothing else saw it: isolation stays");
+        let _ = unsafe { jas_key_event(e, KEY_ESCAPE, 0) };
+        assert_eq!(isolation(e), None, "the control: the second Escape is the ordinary key");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 181: the Paragraph menu's Hanging Punctuation reads the SELECTION,
+    /// in its check and in its toggle, after a selection change. The web's and
+    /// the Mac's menus read stored state there (both fixed with this arm); the
+    /// engine's scope and its `toggle_paragraph_field` arm already derived it,
+    /// and this measures that instead of reading it. Same fixture as the web's
+    /// `paragraph_panel::tests` and the Mac's `ParagraphMenuSelectionTests`.
+    #[test]
+    fn the_hanging_punctuation_row_reads_the_selection_after_a_selection_change() {
+        use crate::geometry::element::Element;
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" width="200" height="100"><text x="0" y="20" font-size="12" style="inline-size: 180px; white-space: pre-wrap;" xml:space="preserve"><tspan jas:role="paragraph"></tspan><tspan>First</tspan></text><text x="0" y="60" font-size="12" style="inline-size: 180px; white-space: pre-wrap;" xml:space="preserve"><tspan jas:role="paragraph" jas:hanging-punctuation="true" jas:left-indent="12"></tspan><tspan>Second</tspan></text></svg>"#;
+        let e = jas_engine_new();
+        engine_of(e).replace_document(crate::geometry::svg::try_svg_to_document(svg).unwrap());
+        let select = |e, i: usize| engine_of(e).with_model_mut(|m|
+            crate::document::controller::Controller::select_element(m, &vec![0, i]));
+        let wrapper = |e, i: usize| engine_of(e).with_model(|m| match m.document().get_element(&vec![0, i]) {
+            Some(Element::Text(t)) => t.tspans.iter()
+                .find(|s| s.jas_role.as_deref() == Some("paragraph"))
+                .map(|s| (s.jas_hanging_punctuation, s.jas_left_indent))
+                .expect("a paragraph wrapper"),
+            other => panic!("text {i} is not a text: {other:?}"),
+        });
+        let checked = |e| {
+            let (rows, err) = panel_menu(e, PARAGRAPH);
+            assert!(err.is_empty(), "{err}");
+            assert_eq!(rows[0]["action"], "toggle_hanging_punctuation", "paragraph.yaml's menu: row 0");
+            rows[0]["checked"] == true
+        };
+        let toggle = |e| {
+            let (reply, err) = dispatch(e, &format!(r#"{{"panel":"{PARAGRAPH}","menu_index":0}}"#));
+            assert!(!reply.is_empty(), "Hanging Punctuation was refused: {err}");
+        };
+        assert_eq!(wrapper(e, 1), (Some(true), Some(12.0)), "the control: the fixture's flagged paragraph");
+        select(e, 0);
+        assert!(!checked(e), "the first paragraph has no hanging punctuation");
+        select(e, 1);
+        assert!(checked(e), "the second paragraph has it: the check shows the selection");
+        toggle(e);
+        assert_eq!(wrapper(e, 1), (None, Some(12.0)), "the toggle turns it OFF and keeps the indent");
+        assert!(!checked(e), "and the check follows");
+        select(e, 0);
+        assert!(!checked(e), "back to the first paragraph: unchecked");
+        toggle(e);
+        assert_eq!(wrapper(e, 0), (Some(true), None),
+                   "the first paragraph gains the flag and NOT the second's indent");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 169: Make Mask reads the panel's NEW-MASK PREFERENCES as they stand.
+    /// The menu items "New Opacity Masks Are Clipping / Inverted" toggle them;
+    /// a mask made after each toggle carries the toggled value, never the
+    /// declared default (clip true, invert false).
+    #[test]
+    fn make_mask_reads_the_new_mask_preferences_the_menu_toggled() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        const OP: &str = "opacity_panel_content";
+        let e = engine_on("two_rects.svg");
+        let _ = dispatch(e, r#"{"action":"select_all","params":{}}"#);
+        let first_mask = |e| engine_of(e).model.borrow().document().layers[0].children()
+            .and_then(|cs| cs.first().and_then(|c| c.common().mask.as_ref().map(|m| (m.clip, m.invert))));
+        let _ = behave(e, OP, r#"{"widget":"op_make_mask","event":"click"}"#);
+        assert_eq!(first_mask(e), Some((true, false)), "the declared defaults");
+        let _ = behave(e, OP, r#"{"widget":"op_make_mask","event":"click"}"#);
+        assert_eq!(first_mask(e), None, "released");
+        // The menu items as the Windows shell sends them: by index (opacity.yaml
+        // `menu:`: 8 Clipping, 9 Inverted).
+        for at in [8, 9] {
+            let (reply, err) = dispatch(e, &format!(r#"{{"panel":"{OP}","menu_index":{at}}}"#));
+            assert!(!reply.is_empty(), "menu item {at} was refused: {err}");
+        }
+        let _ = behave(e, OP, r#"{"widget":"op_make_mask","event":"click"}"#);
+        assert_eq!(first_mask(e), Some((false, true)), "a mask made after both toggles");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// BRUSH OPTIONS IN LIBRARY_EDIT LOADS THE BRUSH IT EDITS, in the engine.
+    /// Its inits find the brush by `filter(...brushes, fun b -> b.slug == ...)[0]`;
+    /// until 2026-10-15 they read a `brushes_by_slug` index no port builds, so
+    /// every edit-mode init was null. Create mode keeps the declared defaults.
+    #[test]
+    fn brush_options_library_edit_loads_the_brush_in_the_engine() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("rect_with_stroke.svg");
+        let (reply, err) = dispatch(e, r#"{"action":"open_brush_options","params":{"mode":"library_edit","library":"default_brushes","brush_slug":"round_7pt"}}"#);
+        assert!(reply.contains("brush_options"), "the dialog opened: {reply} {err}");
+        let got: Vec<serde_json::Value> = ["brush_name", "brush_type", "angle", "roundness", "size"].iter()
+            .map(|k| engine_of(e).store.borrow().get_dialog(k).clone()).collect();
+        assert_eq!(serde_json::json!(got), serde_json::json!(["7 pt. Round", "calligraphic", 0, 100, 7]));
+        unsafe { jas_engine_free(e) };
+
+        let e = engine_on("rect_with_stroke.svg");
+        let _ = dispatch(e, r#"{"action":"open_brush_options","params":{"mode":"create"}}"#);
+        let got: Vec<serde_json::Value> = ["brush_name", "brush_type", "angle", "roundness", "size"].iter()
+            .map(|k| engine_of(e).store.borrow().get_dialog(k).clone()).collect();
+        assert_eq!(serde_json::json!(got), serde_json::json!(["", "calligraphic", 0, 100, 5]));
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// `delete_selection` BY ACTION, the route a tool's YAML takes (the
+    /// Artboard tool's Delete dispatches it) and the action corpus runs. Since
+    /// 2026-10-26 the engine runs its `actions.yaml` body: nothing selected
+    /// changes nothing; an orphan (`active_document.selection_orphan_count`)
+    /// opens `delete_orphan_confirm` and deletes nothing until its Delete;
+    /// otherwise one undo step. (Until 10-15 the body was a `log` and the
+    /// engine ran nothing; until 10-26 a native host ran the law.)
+    #[test]
+    fn delete_selection_by_action_runs_the_delete_keys_law() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        const DELETE: &str = r#"{"action":"delete_selection","params":{}}"#;
+        let e = engine_on("rect_with_stroke.svg");
+        let before = doc_json(e);
+        let (reply, err) = dispatch(e, DELETE);
+        assert_eq!(doc_json(e), before, "nothing selected: nothing deleted ({reply} {err})");
+
+        let _ = dispatch(e, r#"{"action":"select_all","params":{}}"#);
+        let path = engine_of(e).with_document(|d| d.selection.iter().next().map(|es| es.path.clone()))
+            .expect("the rect");
+        engine_of(e).with_model_mut(crate::workspace::menu_native::make_instance);
+        engine_of(e).with_model_mut(|m| crate::document::controller::Controller::select_element(m, &path));
+        let before = doc_json(e);
+        let (reply, err) = dispatch(e, DELETE);
+        let v: serde_json::Value = serde_json::from_str(&reply).unwrap_or_else(|_| panic!("{reply} {err}"));
+        assert_eq!(v["dialog"], "delete_orphan_confirm", "an orphan asks first: {reply} {err}");
+        assert_eq!(doc_json(e), before, "and deletes nothing yet");
+        assert_eq!(engine_of(e).store.borrow().dialog_params().and_then(|p| p.get("count")).cloned(),
+                   Some(serde_json::json!(1)), "the dialog names the count");
+        let ev = serde_json::json!({"path": dialog_leaf_path(e, "button", "Delete"), "event": "click"}).to_string();
+        let (reply, err) = dialog_event(e, &ev);
+        assert!(!reply.is_empty(), "its Delete ran: {err}");
+        assert_ne!(doc_json(e), before, "its Delete deletes");
+        unsafe { jas_engine_free(e) };
+
+        let e = engine_on("rect_with_stroke.svg");
+        let _ = dispatch(e, r#"{"action":"select_all","params":{}}"#);
+        let before = doc_json(e);
+        let (reply, err) = dispatch(e, DELETE);
+        let v: serde_json::Value = serde_json::from_str(&reply).unwrap_or_else(|_| panic!("{reply} {err}"));
+        assert_eq!(err, "", "nothing refused: {reply}");
+        assert_eq!(v["doc_changed"], true, "no orphan: deleted ({reply})");
+        assert_eq!(engine_of(e).with_document(|d| d.selection.len()), 0, "the selection is empty");
+        undo(e);
+        assert_eq!(doc_json(e), before, "one undo brings it back");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// A KEY BY `jas_dispatch_action` (flask STATUS § 310, jas § 311):
+    /// `{"key": <name>, "mods": {...}}` is resolved IN THE ENGINE (the active
+    /// tool, then `shortcuts.yaml`) and answered with the normal act reply, so
+    /// a dialog it opens arrives in `dialog` and the shell holds no binding.
+    /// Delete deletes, one undo step; an orphaning Delete names
+    /// `delete_orphan_confirm` and deletes nothing; Ctrl+Z undoes; a key name
+    /// the engine does not know is refused by name.
+    /// The Type tool's named gaps (#596), through the route a shell sends
+    /// keys by: in a text session the caret keys move the caret, and Cmd+V
+    /// pastes the clipboard's TEXT at it (the web's `tool.paste_text`, before
+    /// the element paste), so a paste adds no element. With no session a caret
+    /// key is `KeyUnhandled` (the shell's own default), never `BadKey`.
+    /// flask §556 finding H: a Ctrl chord the engine does not run itself
+    /// (anything but undo, redo and the clipboard verbs, W5-3c) stays the
+    /// menu's, but the shell has already kept the chord from the menu's
+    /// accelerator, so the refusal NAMES the action `shortcuts.yaml` binds:
+    /// `{"panel_event":"KeyUnhandled","detail":<key>,"menu_action":<action>}`,
+    /// and the shell runs that menu item. A chord the engine runs, a chord
+    /// nothing binds, and a chord a text session takes name nothing.
+    #[test]
+    fn an_unrun_command_chord_names_the_menu_action_it_binds() {
+        use crate::ffi_pointer::{jas_pointer_event, jas_set_tool, KIND_PRESS, KIND_RELEASE, TOOL_IDS};
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("rect_with_stroke.svg");
+        let named = |err: &str| serde_json::from_str::<serde_json::Value>(err).ok()
+            .and_then(|v| v["menu_action"].as_str().map(str::to_string));
+        for (key, shift, action) in [("a", false, "select_all"), ("g", false, "group"),
+                                     ("g", true, "ungroup"), ("s", false, "save"),
+                                     ("s", true, "save_as"), ("n", false, "new_document"),
+                                     ("o", false, "open_file"), ("p", false, "open_print_dialog"),
+                                     ("q", false, "quit")] {
+            let msg = format!(r#"{{"key":"{key}","mods":{{"ctrl":true,"shift":{shift}}}}}"#);
+            let (reply, err) = dispatch(e, &msg);
+            assert_eq!(reply, "", "{msg}: the engine does not run it");
+            assert!(err.contains("KeyUnhandled"), "{msg}: {err}");
+            assert_eq!(named(&err).as_deref(), Some(action), "{msg}: {err}");
+        }
+        let (_, err) = dispatch(e, r#"{"key":"k","mods":{"ctrl":true}}"#);
+        assert!(err.contains("KeyUnhandled") && named(&err).is_none(), "an unbound chord names nothing: {err}");
+        let (_, err) = dispatch(e, r#"{"key":"ArrowLeft"}"#);
+        assert!(err.contains("KeyUnhandled") && named(&err).is_none(), "a caret key names nothing: {err}");
+        let (_, err) = dispatch(e, r#"{"key":"z","mods":{"ctrl":true}}"#);
+        assert!(named(&err).is_none(), "undo is the engine's own: {err}");
+        let ty = TOOL_IDS.iter().position(|t| *t == "type").expect("the Type tool");
+        unsafe {
+            assert_eq!(jas_set_tool(e, ty), JasStatus::Ok);
+            jas_pointer_event(e, KIND_PRESS, 500.0, 500.0, 0);
+            jas_pointer_event(e, KIND_RELEASE, 500.0, 500.0, 0);
+        }
+        let (_, err) = dispatch(e, r#"{"key":"a","mods":{"ctrl":true}}"#);
+        assert!(!err.contains("KeyUnhandled") && named(&err).is_none(), "a text session takes Ctrl+A: {err}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    #[test]
+    fn a_text_session_takes_the_caret_keys_and_a_paste_of_text() {
+        use crate::ffi_pointer::{jas_pointer_event, jas_set_tool, KIND_PRESS, KIND_RELEASE, TOOL_IDS};
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("rect_with_stroke.svg");
+        let (reply, err) = dispatch(e, r#"{"key":"ArrowLeft"}"#);
+        assert_eq!(reply, "", "no session: nothing took it");
+        assert!(err.contains("KeyUnhandled"), "unhandled, not a bad name: {err}");
+        let texts = || engine_of(e).with_model(|m| {
+            fn walk(el: &crate::geometry::element::Element, out: &mut Vec<String>) {
+                if let crate::geometry::element::Element::Text(t) = el { out.push(t.content()); }
+                for c in el.children().unwrap_or(&[]) { walk(c, out); }
+            }
+            let mut out = vec![];
+            for l in &m.document().layers { walk(l, &mut out); }
+            out
+        });
+        let elements = || engine_of(e).with_model(|m| m.document().layers.iter()
+            .map(|l| l.children().map_or(0, |c| c.len())).sum::<usize>());
+        let ty = TOOL_IDS.iter().position(|t| *t == "type").expect("the Type tool");
+        unsafe {
+            assert_eq!(jas_set_tool(e, ty), JasStatus::Ok);
+            jas_pointer_event(e, KIND_PRESS, 500.0, 500.0, 0);
+            jas_pointer_event(e, KIND_RELEASE, 500.0, 500.0, 0);
+        }
+        for k in ["H", "i", "ArrowLeft"] {
+            let (_, err) = dispatch(e, &format!(r#"{{"key":"{k}"}}"#));
+            assert!(!err.contains("BadKey") && !err.contains("KeyUnhandled"), "{k}: {err}");
+        }
+        let count = elements();
+        let (_, err) = dispatch(e, r#"{"key":"v","mods":{"ctrl":true},"clipboard":"XY"}"#);
+        assert!(!err.contains("NeedsClipboard") && !err.contains("Unchanged"), "the paste ran: {err}");
+        assert_eq!(texts(), vec!["HXYi".to_string()], "the text went in at the caret");
+        assert_eq!(elements(), count, "a paste into a session adds no element");
+        unsafe { jas_engine_free(e) };
+    }
+
+    #[test]
+    fn a_key_by_dispatch_is_resolved_in_the_engine_and_replies() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("rect_with_stroke.svg");
+        let _ = dispatch(e, r#"{"action":"select_all","params":{}}"#);
+        let before = doc_json(e);
+        let (reply, err) = dispatch(e, r#"{"key":"Delete"}"#);
+        let v: serde_json::Value = serde_json::from_str(&reply).unwrap_or_else(|_| panic!("{reply} {err}"));
+        assert_eq!(v["doc_changed"], true, "Delete deleted: {reply} {err}");
+        assert_eq!(engine_of(e).with_document(|d| d.selection.len()), 0);
+        let (reply, err) = dispatch(e, r#"{"key":"z","mods":{"ctrl":true}}"#);
+        let v: serde_json::Value = serde_json::from_str(&reply).unwrap_or_else(|_| panic!("{reply} {err}"));
+        assert_eq!(v["doc_changed"], true, "Ctrl+Z undid: {reply} {err}");
+        assert_eq!(doc_json(e), before, "one undo brings it back");
+        let (reply, err) = dispatch(e, r#"{"key":"F13"}"#);
+        assert_eq!(reply, "", "an unknown key name is refused");
+        assert!(err.contains("BadKey"), "by name: {err}");
+        unsafe { jas_engine_free(e) };
+
+        let e = engine_on("rect_with_stroke.svg");
+        let _ = dispatch(e, r#"{"action":"select_all","params":{}}"#);
+        let path = engine_of(e).with_document(|d| d.selection.iter().next().map(|es| es.path.clone()))
+            .expect("the rect");
+        engine_of(e).with_model_mut(crate::workspace::menu_native::make_instance);
+        engine_of(e).with_model_mut(|m| crate::document::controller::Controller::select_element(m, &path));
+        let before = doc_json(e);
+        let (reply, err) = dispatch(e, r#"{"key":"Backspace"}"#);
+        let v: serde_json::Value = serde_json::from_str(&reply).unwrap_or_else(|_| panic!("{reply} {err}"));
+        assert_eq!(v["dialog"], "delete_orphan_confirm", "an orphaning key asks, in the reply: {reply} {err}");
+        assert_eq!(doc_json(e), before, "and deletes nothing yet");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// THE ARROW KEYS NUDGE (the helm's ruling on flask STATUS § 522): an
+    /// arrow by the key door moves the selection 1 pt, 10 with Shift, through
+    /// `nudge_selection`. Consecutive nudges of one selection are ONE undo step,
+    /// as a drag's frames are; an edit between them starts a new one. With
+    /// nothing selected it changes nothing and stays `KeyUnhandled`, so the
+    /// shell keeps its default.
+    #[test]
+    fn an_arrow_key_nudges_the_selection_and_a_run_of_nudges_is_one_undo_step() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("rect_with_stroke.svg");
+        let before = doc_json(e);
+        let (reply, err) = dispatch(e, r#"{"key":"ArrowRight"}"#);
+        assert_eq!(reply, "", "nothing selected: nothing took it");
+        assert!(err.contains("KeyUnhandled"), "unhandled, so the shell's default: {err}");
+        assert_eq!(doc_json(e), before, "and nothing moved");
+
+        let _ = dispatch(e, r#"{"action":"select_all","params":{}}"#);
+        // The rect's own x/y: a nudge moves it, so they move by the step.
+        let place = || engine_of(e).with_document(|d| {
+            let es = d.selection.iter().next().expect("the rect");
+            match d.get_element(&es.path) {
+                Some(crate::geometry::element::Element::Rect(r)) => (r.x, r.y),
+                other => panic!("the fixture's one element is a rect: {other:?}"),
+            }
+        });
+        let (x0, y0) = place();
+        let before = doc_json(e);
+        let (reply, err) = dispatch(e, r#"{"key":"ArrowRight"}"#);
+        let v: serde_json::Value = serde_json::from_str(&reply).unwrap_or_else(|_| panic!("{reply} {err}"));
+        assert_eq!(v["doc_changed"], true, "the arrow moved it: {reply} {err}");
+        let (x1, y1) = place();
+        assert_eq!((x1 - x0, y1 - y0), (1.0, 0.0), "one point right");
+        let (_, err) = dispatch(e, r#"{"key":"ArrowUp","mods":{"shift":true}}"#);
+        let (x2, y2) = place();
+        assert_eq!((x2 - x1, y2 - y1), (0.0, -10.0), "Shift: ten points up ({err})");
+        undo(e);
+        assert_eq!(doc_json(e), before, "one undo takes back the whole run of nudges");
+        // An edit between two nudges ends the run: the second is its own step.
+        let (_, err) = dispatch(e, r#"{"key":"ArrowRight"}"#);
+        assert_eq!(err, "", "a nudge");
+        let after_first = doc_json(e);
+        let _ = dispatch(e, r#"{"action":"swap_fill_stroke","params":{}}"#);
+        let swapped = doc_json(e);
+        assert_ne!(swapped, after_first, "CONTROL: the swap edited the document");
+        let _ = dispatch(e, r#"{"key":"ArrowRight"}"#);
+        undo(e);
+        assert_eq!(doc_json(e), swapped, "undo takes back the nudge after the edit only");
+        let (reply, err) = dispatch(e, r#"{"key":"ArrowLeft","mods":{"alt":true}}"#);
+        assert!(reply.is_empty() && err.contains("KeyUnhandled"), "Alt+arrow binds nothing: {reply} {err}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// THE KEY HAS ONE DOOR (flask STATUS § 317, #465): the shell sends a key
+    /// as `jas_dispatch_action({"key"})`, so `jas_key_event` and its `KEY_*`
+    /// codes are no longer part of the C surface. A second door would let a
+    /// shell bypass the reply that names a key's dialog.
+    #[test]
+    fn the_header_exports_one_key_door() {
+        // No export is called; the guard is taken because the gate reads this
+        // body's string literals as calls (`check_ffi_counter_lock`).
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let header = include_str!("../include/jas_ffi.h");
+        assert!(!header.contains("jas_key_event("), "jas_key_event is not exported");
+        assert!(!header.contains("KEY_DELETE"), "nor its key codes");
+        assert!(header.contains("jas_dispatch_action("), "the control: the one door is");
+    }
+
+    // -----------------------------------------------------------------------
+    // THE CLIPBOARD CHANNEL (the Windows clipboard node, slices 2-7). The
+    // engine owns no system clipboard, so Copy and Cut NAME the payload in the
+    // reply (`clipboard_write`), and a Paste with no `clipboard` field is
+    // refused `NeedsClipboard` before anything runs; the shell resends the same
+    // request with `"clipboard": <text> | null`.
+    // -----------------------------------------------------------------------
+
+    fn reply_of(reply: &str, err: &str) -> serde_json::Value {
+        serde_json::from_str(reply).unwrap_or_else(|_| panic!("a reply, not a refusal: {reply:?} {err:?}"))
+    }
+
+    /// The first layer's children, as the document's test JSON writes them.
+    fn children(e: *mut JasEngine) -> Vec<serde_json::Value> {
+        let doc: serde_json::Value = serde_json::from_str(&doc_json(e)).unwrap();
+        doc["layers"][0]["children"].as_array().cloned().unwrap_or_default()
+    }
+
+    /// Each child's `x`, to 1e-3: the payload is SVG in px, so a pasted edge
+    /// round-trips pt -> px -> pt at 4 decimals (34 reads 33.999975).
+    fn xs(e: *mut JasEngine) -> Vec<f64> {
+        children(e).iter().map(|c| (c["x"].as_f64().expect("a child with an x") * 1000.0).round() / 1000.0).collect()
+    }
+
+    /// Two black rects at x 10 and 50, both selected.
+    fn two_rects() -> *mut JasEngine {
+        use crate::document::test_fixture::{model_with, rect};
+        engine_with(model_with(vec![rect(10.0, 20.0, 30.0, 40.0), rect(50.0, 20.0, 30.0, 40.0)], &[0, 1]))
+    }
+
+    /// The payload a Copy names: the selection as ONE unnamed layer of SVG, the
+    /// bytes `selection_clipboard_svg` builds (the web's and Swift's shape).
+    fn copied(e: *mut JasEngine) -> String {
+        let (reply, err) = dispatch(e, r#"{"menu_item":"menu_copy"}"#);
+        let v = reply_of(&reply, &err);
+        assert_eq!(err, "", "a copy that named a payload is not Unchanged");
+        v["clipboard_write"].as_str().unwrap_or_else(|| panic!("copy names its payload: {reply}")).to_string()
+    }
+
+    fn paste_with(e: *mut JasEngine, item: &str, clip: serde_json::Value) -> (String, String) {
+        let req = serde_json::json!({"menu_item": item, "clipboard": clip});
+        dispatch(e, &req.to_string())
+    }
+
+    #[test]
+    fn clipboard_copy_names_the_selection_and_edits_nothing() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = two_rects();
+        let before = doc_json(e);
+        let payload = copied(e);
+        let expected = engine_of(e).with_document(crate::document::op_apply::selection_clipboard_svg);
+        assert_eq!(Some(payload.clone()), expected, "the shared builder's bytes, no second format");
+        let back = crate::geometry::svg::svg_to_document(&payload);
+        assert_eq!(back.layers.len(), 1, "one layer: {payload}");
+        assert_eq!(back.layers[0].children().map_or(0, |k| k.len()), 2, "both rects: {payload}");
+        assert_eq!(doc_json(e), before, "copy is not an edit");
+        assert!(!engine_of(e).with_model(|m| m.can_undo()), "copy recorded an undo step");
+        unsafe { jas_engine_free(e) };
+
+        // Nothing selected: nothing to copy, and the engine SAYS so.
+        use crate::document::test_fixture::{model_with, rect};
+        let e = engine_with(model_with(vec![rect(10.0, 20.0, 30.0, 40.0)], &[]));
+        let (reply, err) = dispatch(e, r#"{"menu_item":"menu_copy"}"#);
+        assert_eq!(reply_of(&reply, &err)["clipboard_write"], serde_json::Value::Null, "{reply}");
+        assert_eq!(err, refusal("Unchanged", "copy"));
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Cut = the payload, then the reference-aware delete as ONE undo step.
+    #[test]
+    fn clipboard_cut_names_the_payload_and_deletes_in_one_undo_step() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = two_rects();
+        let before = doc_json(e);
+        let expected = engine_of(e).with_document(crate::document::op_apply::selection_clipboard_svg);
+        let (reply, err) = dispatch(e, r#"{"menu_item":"menu_cut"}"#);
+        let v = reply_of(&reply, &err);
+        assert_eq!(v["clipboard_write"].as_str().map(str::to_string), expected, "{reply}");
+        assert_eq!(v["doc_changed"], true, "{reply}");
+        assert_eq!(v["dialog"], serde_json::Value::Null, "nothing to orphan, nothing to ask: {reply}");
+        assert!(children(e).is_empty(), "both rects are gone");
+        undo(e);
+        assert_eq!(doc_json(e), before, "one undo restores the cut");
+        assert!(!engine_of(e).with_model(|m| m.can_undo()), "the cut was ONE step");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// A cut that would orphan a live instance asks first (`cut_orphan_confirm`
+    /// with its `count`) and writes NOTHING, so Cancel is a true no-op; the
+    /// dialog's OK (`doc.copy_selection_to_clipboard` then the delete) names
+    /// the payload and deletes.
+    #[test]
+    fn clipboard_cut_that_would_orphan_asks_first_and_writes_nothing() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("rect_with_stroke.svg");
+        let _ = dispatch(e, r#"{"action":"select_all","params":{}}"#);
+        let path = engine_of(e).with_document(|d| d.selection.iter().next().map(|es| es.path.clone()))
+            .expect("the rect");
+        engine_of(e).with_model_mut(crate::workspace::menu_native::make_instance);
+        engine_of(e).with_model_mut(|m| crate::document::controller::Controller::select_element(m, &path));
+        let before = doc_json(e);
+        let expected = engine_of(e).with_document(crate::document::op_apply::selection_clipboard_svg);
+        assert!(expected.is_some(), "the control: the master is selected");
+        let (reply, err) = dispatch(e, r#"{"menu_item":"menu_cut"}"#);
+        let v = reply_of(&reply, &err);
+        assert_eq!(v["dialog"], "cut_orphan_confirm", "{reply} {err}");
+        assert_eq!(v["clipboard_write"], serde_json::Value::Null, "asking writes nothing: {reply}");
+        assert_eq!(doc_json(e), before, "and deletes nothing");
+        assert_eq!(engine_of(e).store.borrow().dialog_params().and_then(|p| p.get("count")).cloned(),
+                   Some(serde_json::json!(1)), "the orphan count");
+        let (reply, err) = dispatch(e, r#"{"action":"cut_orphan_confirm_ok"}"#);
+        let v = reply_of(&reply, &err);
+        assert_eq!(v["clipboard_write"].as_str().map(str::to_string), expected, "OK names the payload: {reply} {err}");
+        assert_eq!(v["dialog"], serde_json::Value::Null, "and closes: {reply}");
+        assert_ne!(doc_json(e), before, "and deletes");
+        undo(e);
+        assert_eq!(doc_json(e), before, "as one undo step");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Paste asks the shell for the clipboard (refused `NeedsClipboard`, the
+    /// action as detail, nothing run), then lands through the shared paste law:
+    /// +24, then +48 for the same content; in place at 0; empty and unreadable
+    /// change nothing; and undo restores the run.
+    #[test]
+    fn clipboard_paste_asks_then_lands_through_the_shared_paste_run() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = two_rects();
+        let payload = copied(e);
+        let before = doc_json(e);
+        for (item, action) in [("menu_paste", "paste"), ("menu_paste_in_place", "paste_in_place"),
+                               ("menu_paste_preserving_layers", "paste_preserving_layers")] {
+            assert_eq!(dispatch(e, &format!(r#"{{"menu_item":"{item}"}}"#)),
+                       (String::new(), refusal("NeedsClipboard", action)), "{item}");
+            assert_eq!(doc_json(e), before, "{item}: a refusal runs nothing");
+        }
+        assert!(!engine_of(e).with_model(|m| m.can_undo()));
+
+        let (reply, err) = paste_with(e, "menu_paste", payload.clone().into());
+        assert_eq!(reply_of(&reply, &err)["doc_changed"], true, "{reply} {err}");
+        assert_eq!(err, "");
+        assert_eq!(xs(e), vec![10.0, 50.0, 34.0, 74.0], "the first paste lands +24");
+        let _ = paste_with(e, "menu_paste", payload.clone().into());
+        assert_eq!(xs(e)[4..], [58.0, 98.0], "the second paste of the same content +48");
+        undo(e);
+        let _ = paste_with(e, "menu_paste", payload.clone().into());
+        assert_eq!(xs(e)[4..], [58.0, 98.0], "undo restored the run, so the redo-paste lands +48 again");
+        let (reply, err) = paste_with(e, "menu_paste_in_place", payload.clone().into());
+        assert_eq!(reply_of(&reply, &err)["doc_changed"], true, "{reply} {err}");
+        assert_eq!(xs(e)[6..], [10.0, 50.0], "in place lands at 0");
+        unsafe { jas_engine_free(e) };
+
+        let e = two_rects();
+        let before = doc_json(e);
+        for clip in [serde_json::Value::Null, "".into()] {
+            let (reply, err) = paste_with(e, "menu_paste", clip.clone());
+            assert_eq!(reply_of(&reply, &err)["doc_changed"], false, "{clip}: {reply}");
+            assert_eq!(err, refusal("Unchanged", "paste"), "{clip}");
+            assert_eq!(doc_json(e), before, "{clip}");
+            assert!(!engine_of(e).with_model(|m| m.can_undo()), "{clip}: no undo step");
+        }
+        // Another app's text is a Text element (the SVG-or-text rule).
+        let (reply, err) = paste_with(e, "menu_paste", "hello".into());
+        assert_eq!(reply_of(&reply, &err)["doc_changed"], true, "{reply} {err}");
+        assert_eq!(children(e).last().map(|c| c["type"].clone()), Some("text".into()), "text pastes as Text");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Paste, Preserving Layers passes its `preserve` to the shared law: a
+    /// payload carrying a NAMED layer lands as `apply_paste_clipboard_text(..,
+    /// 24, true)` says, and differs from plain Paste (the control).
+    #[test]
+    fn clipboard_paste_preserving_layers_is_the_shared_law_with_preserve() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        use crate::document::test_fixture::{model_with, rect};
+        let payload = r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"><g inkscape:groupmode="layer" inkscape:label="Other"><rect x="0" y="0" width="4" height="4"/></g></svg>"#;
+        let oracle = |preserve: bool| {
+            let mut m = model_with(vec![rect(10.0, 20.0, 30.0, 40.0)], &[]);
+            assert!(crate::document::op_apply::apply_paste_clipboard_text(&mut m, Some(payload), 24.0, preserve));
+            unboarded(m.document())
+        };
+        // The artboard's id is minted per document; the paste is about layers.
+        fn unboarded(d: &crate::document::document::Document) -> serde_json::Value {
+            let mut v: serde_json::Value =
+                serde_json::from_str(&crate::geometry::test_json::document_to_test_json(d)).unwrap();
+            v.as_object_mut().unwrap().remove("artboards");
+            v
+        }
+        assert_ne!(oracle(true), oracle(false), "the control: preserve changes where the paste lands");
+        for (item, preserve) in [("menu_paste_preserving_layers", true), ("menu_paste", false)] {
+            let e = engine_with(model_with(vec![rect(10.0, 20.0, 30.0, 40.0)], &[]));
+            let (reply, err) = paste_with(e, item, payload.into());
+            assert_eq!(reply_of(&reply, &err)["doc_changed"], true, "{item}: {reply} {err}");
+            assert_eq!(engine_of(e).with_document(unboarded), oracle(preserve), "{item}");
+            unsafe { jas_engine_free(e) };
+        }
+    }
+
+    /// The five clipboard items are the engine's now: none is refused as a
+    /// platform effect, and the three pastes refuse `NeedsClipboard` instead.
+    #[test]
+    fn clipboard_items_are_not_platform_effects() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        for (item, class) in [("menu_copy", None), ("menu_cut", None), ("menu_paste", Some("NeedsClipboard")),
+                              ("menu_paste_in_place", Some("NeedsClipboard")),
+                              ("menu_paste_preserving_layers", Some("NeedsClipboard"))] {
+            let e = two_rects();
+            let (reply, err) = dispatch(e, &format!(r#"{{"menu_item":"{item}"}}"#));
+            assert!(!err.contains("PlatformEffect"), "{item}: {err}");
+            match class {
+                Some(c) => assert!(err.contains(c), "{item}: {err}"),
+                None => assert_eq!(err, "", "{item}: {reply} {err}"),
+            }
+            unsafe { jas_engine_free(e) };
+        }
+    }
+
+    /// Ctrl+C / Ctrl+X / Ctrl+V / Ctrl+Shift+V resolve through `shortcuts.yaml`
+    /// in the engine into the same actions, with the same reply and the same
+    /// `NeedsClipboard`; the resend carries `clipboard` on the KEY request.
+    #[test]
+    fn clipboard_keys_resolve_to_the_same_actions() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = two_rects();
+        let (reply, err) = dispatch(e, r#"{"key":"c","mods":{"ctrl":true}}"#);
+        let payload = reply_of(&reply, &err)["clipboard_write"].as_str()
+            .unwrap_or_else(|| panic!("Ctrl+C names the payload: {reply} {err}")).to_string();
+        assert_eq!(dispatch(e, r#"{"key":"v","mods":{"ctrl":true}}"#),
+                   (String::new(), refusal("NeedsClipboard", "paste")));
+        assert_eq!(dispatch(e, r#"{"key":"V","mods":{"ctrl":true,"shift":true}}"#),
+                   (String::new(), refusal("NeedsClipboard", "paste_in_place")));
+        let req = serde_json::json!({"key": "v", "mods": {"ctrl": true}, "clipboard": payload});
+        let (reply, err) = dispatch(e, &req.to_string());
+        assert_eq!(reply_of(&reply, &err)["doc_changed"], true, "{reply} {err}");
+        assert_eq!(xs(e), vec![10.0, 50.0, 34.0, 74.0], "the key's paste is the menu's");
+        let (reply, err) = dispatch(e, r#"{"key":"x","mods":{"ctrl":true}}"#);
+        assert!(reply_of(&reply, &err)["clipboard_write"].is_string(), "Ctrl+X names the payload: {reply}");
+        assert_eq!(xs(e), vec![10.0, 50.0], "and cuts the pasted (selected) pair");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// The C surface documents the channel where a shell author reads it.
+    #[test]
+    fn the_header_documents_the_clipboard_channel() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let header = include_str!("../include/jas_ffi.h");
+        assert!(header.contains("clipboard_write"), "the reply key");
+        assert!(header.contains("NeedsClipboard"), "the refusal");
+        assert!(header.contains("jas_dispatch_action("), "the control");
+    }
+
     /// SELECT ALL FROM THE MENU (flask STATUS §242, 2026-10-13: Edit > Select
-    /// All on Windows read `PlatformEffect`, `Logged:select_all`). Its
-    /// `actions.yaml` entry is a `log` stub: the behaviour is the menu's own,
-    /// in every app (the reference's `_MENU_NATIVE_HANDLERS`, Swift's
-    /// `MenuActions`). The engine runs the same model verb.
+    /// All on Windows read `PlatformEffect`, `Logged:select_all`). Since
+    /// 2026-10-25 its `actions.yaml` entry says what it does, `doc.op: {op:
+    /// select_all}` with no `snapshot`, and the engine runs it from there.
     #[test]
     fn dispatch_menu_select_all_selects_and_records_no_undo_step() {
         let _counters = crate::ffi_instr::test_lock::lock();
@@ -3706,7 +8369,7 @@ mod tests {
 
     /// THE CLASS, NOT THE INSTANCE: every menubar item, run on a document with
     /// content and a selection, and every `PlatformEffect` refusal recorded as
-    /// `action -> detail`. The model-pure verbs (`menu_native::VERBS`) run;
+    /// `action -> detail`. The model verbs run (from their YAML);
     /// what remains is PINNED here by class, so a newly refused item, or one
     /// that starts running, moves this list in a diff someone reads.
     #[test]
@@ -3732,41 +8395,42 @@ mod tests {
         refused.sort();
         refused.dedup();
         let expected = [
-            // The clipboard: a platform's (the shell's own copy/paste).
-            "copy -> Logged:copy: selection to clipboard",
-            "cut -> Logged:copy: selection to clipboard",
-            "paste -> Logged:paste: offset 24pt",
-            "paste_in_place -> Logged:paste_in_place: offset 0",
-            "paste_preserving_layers -> Logged:paste_preserving_layers: offset 24pt",
-            // Files and the window: the Windows shell runs open_file, save,
-            // save_as and quit itself (`MainWindow.Invoke`); revert reads a file.
+            // The clipboard left this list on 2026-10-17: Copy and Cut name
+            // `clipboard_write` in the reply, and the pastes refuse
+            // `NeedsClipboard` (`clipboard_items_are_not_platform_effects`).
+            // Files: the Windows shell runs open_file, save and save_as itself
+            // (`MainWindow.Invoke`). `revert` left this list on 2026-10-20: it
+            // re-opens the bytes the engine kept at the open or save
+            // (`JasEngine::revert`). `quit` left this list
+            // on 2026-10-15: with nothing edited it names `close_window` in the
+            // reply, and with an edit it opens Save Changes.
             "open_file -> Logged:open_file: show native file dialog",
-            "quit -> Logged:quit: close window",
-            "revert -> Logged:revert: reload {{active_document.filename}}",
             "save -> Logged:save_as: show native save dialog",
             "save_as -> Logged:save_as: show native save dialog",
-            // Undo and redo: the shell sends them as ops (`{"op":"undo"}`).
-            "redo -> Logged:redo",
-            "undo -> Logged:undo",
+            // Undo and redo left this list on 2026-10-27: they run their YAML
+            // (`doc.op: {op: undo|redo}`, STATUS-jas item 36).
             // Dialogs open in the engine now (the dialog door, 2026-10-14), so
             // `open_document_setup`, `open_print_dialog`, `save_appearance_as`
             // and `save_workspace_as` left this list.
-            // Effects no engine runs yet: a new tab, the pane layout.
-            "new_document -> UnknownEffect:create_child",
+            // Effects no engine runs yet: the pane layout. `new_document` left
+            // this list on 2026-11-27: the one-document engine runs it after the
+            // last tab closes and refuses it by name (`OneDocument`) while one
+            // is open (`file_new_after_the_last_tab_closes_opens_a_fresh_untitled_document`).
             "reset_workspace -> UnknownEffect:reset_layout",
             "revert_workspace -> UnknownEffect:revert_layout",
             "tile_panes -> UnknownEffect:tile",
-            // The dock: the shell shows and hides its own panels.
-            "toggle_panel -> Logged:toggle_panel (native): {{param.panel}}",
+            // Window > Toolbar / Panels and Window > <panel>: `layout:`
+            // effects, refused by name because this census loads no layout
+            // (after `jas_layout_load` they run:
+            // `dispatch_toggle_pane_moves_the_engines_pane_layout`,
+            // `dispatch_toggle_panel_moves_the_engines_dock`).
+            "toggle_pane -> UnknownEffect:layout",
+            "toggle_panel -> UnknownEffect:layout",
         ];
         let mut expected: Vec<String> = expected.iter().map(|s| s.to_string()).collect();
         expected.sort();
         assert_eq!(refused, expected, "the menubar's PlatformEffect refusals moved");
-        for verb in crate::workspace::menu_native::VERBS {
-            assert!(!refused.iter().any(|r| r.starts_with(&format!("{verb} -> "))),
-                    "{verb} is the menu's own and the engine runs it");
-        }
-        assert!(ran >= 9, "at least the nine menu verbs ran; {ran} items ran");
+        assert!(ran >= 9, "at least the nine model verbs ran (each from its YAML); {ran} items ran");
     }
 
     /// WHETHER THE DOCUMENT IS MODIFIED, FOR A SHELL'S DIRTY FLAG (flask §246,
@@ -3826,6 +8490,173 @@ mod tests {
         unsafe { jas_engine_free(e) };
     }
 
+    /// The engine's document as JSON with every artboard id blanked: opening a
+    /// page-less file mints a fresh artboard id on each read, so two opens of
+    /// the same bytes differ only there (the web's `without_artboard_ids`).
+    fn doc_without_artboard_ids(e: *mut JasEngine) -> serde_json::Value {
+        let mut doc: serde_json::Value = serde_json::from_str(&doc_json(e)).unwrap();
+        for ab in doc["artboards"].as_array_mut().into_iter().flatten() {
+            ab["id"] = serde_json::json!("");
+        }
+        doc
+    }
+
+    /// Open `fixture` as the shell does (`jas_load_svg` is `open_svg`).
+    fn engine_loading(fixture: &str) -> *mut JasEngine {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+        let svg = std::fs::read_to_string(format!("{root}/test_fixtures/svg/{fixture}")).unwrap();
+        let e = jas_engine_new();
+        assert!(engine_of(e).open_svg(&svg), "{fixture} opens");
+        e
+    }
+
+    /// REVERT (finding 12 of the 10-20 sitting: `revert` was `Logged:` here).
+    /// The web's `apply_revert`: re-open the bytes last opened or saved, install
+    /// them as ONE undoable step, then mark the document clean. So Undo takes
+    /// the revert back, and the reverted document reads unmodified.
+    #[test]
+    fn revert_reopens_the_opened_bytes_as_one_undoable_step_and_reads_clean() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_loading("rect_with_stroke.svg");
+        let modified = || unsafe { jas_document_modified(e) };
+        let opened = doc_without_artboard_ids(e);
+        let _ = dispatch(e, r#"{"menu_item":"menu_select_all"}"#);
+        let (_, err) = dispatch(e, r#"{"action":"delete_selection"}"#);
+        assert!(err.is_empty(), "{err}");
+        let edited = doc_without_artboard_ids(e);
+        assert_ne!(edited, opened, "CONTROL: the delete is an edit");
+        assert_eq!(modified(), 1, "CONTROL: modified before the revert");
+        let (reply, err) = dispatch(e, r#"{"action":"revert"}"#);
+        assert!(err.is_empty(), "revert ran: {err}");
+        let reply: serde_json::Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(reply["doc_changed"], serde_json::json!(true), "{reply}");
+        assert_eq!(doc_without_artboard_ids(e), opened, "the document is the opened file again");
+        assert_eq!(modified(), 0, "a reverted document is clean");
+        undo(e);
+        assert_eq!(doc_without_artboard_ids(e), edited, "ONE undo step takes the revert back");
+        assert_eq!(modified(), 1, "and the edit is unsaved again");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// A save moves what Revert returns to: the bytes the shell wrote, which
+    /// are `jas_document_svg`'s, not the bytes first opened.
+    #[test]
+    fn revert_after_a_save_returns_to_the_save_not_the_open() {
+        use crate::document::test_fixture::{model_with, rect};
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_loading("rect_with_stroke.svg");
+        let opened = doc_without_artboard_ids(e);
+        // Two more rects, as one edit, then a save.
+        let svg = crate::geometry::svg::document_to_svg(
+            &model_with(vec![rect(10.0, 20.0, 30.0, 40.0), rect(50.0, 20.0, 30.0, 40.0)], &[]).document().clone());
+        assert!(engine_of(e).open_svg(&svg), "the two rects open");
+        let _ = dispatch(e, r#"{"menu_item":"menu_select_all"}"#);
+        let _ = dispatch(e, r#"{"action":"group"}"#);
+        assert_eq!(unsafe { jas_document_mark_saved(e) }, 1);
+        let saved = doc_without_artboard_ids(e);
+        assert_ne!(saved, opened, "CONTROL: the save is not the first open");
+        let _ = dispatch(e, r#"{"action":"ungroup"}"#);
+        assert_ne!(doc_without_artboard_ids(e), saved, "CONTROL: the ungroup is an edit");
+        let (_, err) = dispatch(e, r#"{"action":"revert"}"#);
+        assert!(err.is_empty(), "revert ran: {err}");
+        // A revert RE-OPENS, and an open selects nothing (the web's, too), so
+        // the group selected at the save is not selected after it.
+        let mut want = saved.clone();
+        want["selection"] = serde_json::json!([]);
+        assert_ne!(saved["selection"], want["selection"], "CONTROL: the save had a selection");
+        assert_eq!(doc_without_artboard_ids(e), want, "the saved document, grouped, nothing selected");
+        assert_eq!(unsafe { jas_document_modified(e) }, 0);
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Nothing to revert: an unmodified document, and a modified one with no
+    /// bytes behind it (a document the engine was handed, never opened or
+    /// saved). Each changes nothing and reads `Unchanged`.
+    #[test]
+    fn revert_with_nothing_to_return_to_changes_nothing() {
+        use crate::document::test_fixture::{model_with, rect};
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_loading("rect_with_stroke.svg");
+        let before = doc_json(e);
+        let (_, err) = dispatch(e, r#"{"action":"revert"}"#);
+        assert!(err.contains("Unchanged"), "an unmodified document: {err}");
+        assert_eq!(doc_json(e), before);
+        unsafe { jas_engine_free(e) };
+
+        let e = engine_with(model_with(vec![rect(10.0, 20.0, 30.0, 40.0)], &[]));
+        let _ = dispatch(e, r#"{"menu_item":"menu_select_all"}"#);
+        let _ = dispatch(e, r#"{"action":"delete_selection"}"#);
+        assert_eq!(unsafe { jas_document_modified(e) }, 1, "CONTROL: modified");
+        let before = doc_json(e);
+        let (_, err) = dispatch(e, r#"{"action":"revert"}"#);
+        assert!(err.contains("Unchanged"), "no baseline: {err}");
+        assert_eq!(doc_json(e), before, "nothing ran");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// A document installed any way but an open or a save has no file behind
+    /// it, even when a file was opened before it: Revert must not return to
+    /// THAT file's bytes, which belong to a different document.
+    #[test]
+    fn revert_never_returns_to_a_file_the_document_did_not_come_from() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_loading("rect_with_stroke.svg");
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+        let other = std::fs::read_to_string(format!("{root}/test_fixtures/svg/text_basic.svg")).unwrap();
+        engine_of(e).replace_document(crate::geometry::svg::try_open_svg_document(&other).unwrap());
+        let _ = dispatch(e, r#"{"menu_item":"menu_select_all"}"#);
+        let (_, err) = dispatch(e, r#"{"action":"delete_selection"}"#);
+        assert!(err.is_empty(), "{err}");
+        assert_eq!(unsafe { jas_document_modified(e) }, 1, "CONTROL: modified");
+        let before = doc_json(e);
+        let (_, err) = dispatch(e, r#"{"action":"revert"}"#);
+        assert!(err.contains("Unchanged"), "the opened file is not this document's: {err}");
+        assert_eq!(doc_json(e), before, "nothing ran");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// flask STATUS 1030 / jas 1031: FILE > NEW AFTER THE LAST TAB CLOSES. The
+    /// engine is the Windows shell's document host and holds exactly ONE
+    /// document, so `new_document` is the engine's to run, as `revert` is: with
+    /// no document open (the last tab closed) it opens a fresh, untitled,
+    /// unmodified document whose tab the bar draws again; with one open it is
+    /// refused by name (`OneDocument`), never half run. Until this the engine
+    /// refused it as `UnknownEffect:create_child`, so after the last tab
+    /// closed a person on Windows could make no document at all.
+    #[test]
+    fn file_new_after_the_last_tab_closes_opens_a_fresh_untitled_document() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("rect_with_stroke.svg");
+        let (reply, err) = dispatch(e, r#"{"menu_item":"menu_new"}"#);
+        assert!(reply.is_empty(), "the one-document engine refuses New while one is open: {reply}");
+        assert!(err.contains("OneDocument"), "{err}");
+        assert_eq!(canvas_tabs(e).len(), 1, "the refusal ran nothing");
+        // A shell covers the surface while no document is open, so it must be
+        // able to ASK (jas_document_is_open), not guess from a changed document.
+        assert_eq!(unsafe { jas_document_is_open(e) }, 1, "a document is open");
+        assert_eq!(unsafe { jas_document_close(e) }, 1, "the last tab closes");
+        assert_eq!(panel_ctx_of(e)["state"]["tab_count"], serde_json::json!(0), "no document, no tab");
+        assert_eq!(unsafe { jas_document_is_open(e) }, 0, "and the engine says none is open");
+        let (reply, err) = dispatch(e, r#"{"menu_item":"menu_new"}"#);
+        assert!(err.is_empty(), "New after the close runs: {err}");
+        let reply: serde_json::Value = serde_json::from_str(&reply).expect("an act reply");
+        assert_eq!(reply["doc_changed"], serde_json::json!(true), "{reply}");
+        assert_eq!(canvas_tabs(e).len(), 1, "the bar draws the new document's tab");
+        assert_eq!(panel_ctx_of(e)["state"]["tab_count"], serde_json::json!(1));
+        let name = unsafe { &*e }.model.borrow().filename.clone();
+        assert!(name.starts_with("Untitled-"), "the new document is untitled: {name:?}");
+        let doc: serde_json::Value = serde_json::from_str(&doc_json(e)).unwrap();
+        assert_eq!(doc["artboards"].as_array().map(Vec::len), Some(1), "a fresh document's one artboard: {doc}");
+        assert!(doc["layers"].as_array().unwrap().iter()
+                    .all(|l| l["children"].as_array().map_or(true, Vec::is_empty)), "and nothing drawn: {doc}");
+        assert_eq!(unsafe { jas_document_modified(e) }, 0, "a fresh document is unmodified");
+        assert_eq!(unsafe { jas_document_is_open(e) }, 1, "New opened it, and the engine says so");
+        assert_eq!(unsafe { jas_document_is_open(std::ptr::null_mut()) }, 255, "a null engine");
+        let (_, err) = dispatch(e, r#"{"menu_item":"menu_new"}"#);
+        assert!(err.contains("OneDocument"), "with it open, New is refused again: {err}");
+        unsafe { jas_engine_free(e) };
+    }
+
     #[test]
     fn dispatch_action_refuses_new_document_by_its_missing_effect_and_runs_nothing() {
         let _counters = crate::ffi_instr::test_lock::lock();
@@ -3835,7 +8666,7 @@ mod tests {
         let e = jas_engine_new();
         let (reply, err) = dispatch(e, r#"{"action":"new_document"}"#);
         assert!(reply.is_empty(), "a refused action replies nothing: {reply}");
-        assert!(err.contains("PlatformEffect") && err.contains("create_child"), "{err}");
+        assert!(err.contains("OneDocument"), "a fresh engine holds its one document, so New is refused by name: {err}");
         // Nothing ran: the tab bar still shows the engine's one document,
         // and only it (owner note 4b: tabs are drawn from the open documents).
         assert_eq!(canvas_tabs(e).len(), 1, "nothing ran");
@@ -3953,6 +8784,102 @@ mod tests {
         unsafe { jas_engine_free(e) };
     }
 
+    /// jas STATUS-flask 1050 item 2, ruled (A) in 1054: THE TAB'S CLOSE BUTTON
+    /// HAS AN IDENTITY, `canvas_tab_close_<index>`, resolved from the spec's id
+    /// template because it reads only the row's own loop variable (`doc`). The tab
+    /// itself carries `canvas_tab_<index>` the same way. Identity, not an address:
+    /// the door stays path-addressed (condition 2, below).
+    #[test]
+    fn the_canvas_tab_close_button_has_an_identity() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let tabs = canvas_tabs(e);
+        assert_eq!(tabs.len(), 1, "one tab for the one document: {tabs:?}");
+        let (tab, kids) = &tabs[0];
+        assert_eq!(tab["id"], "canvas_tab_0", "the tab's own id: {tab}");
+        let close: Vec<_> = kids.iter().filter(|k| k["type"] == "icon_button" && k["static"]["icon"] == "close").collect();
+        assert_eq!(close.len(), 1, "one close button: {kids:?}");
+        assert_eq!(close[0]["id"], "canvas_tab_close_0", "the close button's id: {}", close[0]);
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Ruling 1054 condition 2: A RESOLVED ID IS IDENTITY, NEVER AN ADDRESS. An
+    /// event that names a foreach leaf by its resolved id (with no plan path) is
+    /// refused by name, `NotAddressable`, as an event naming the raw template is.
+    #[test]
+    fn an_event_naming_a_resolved_row_id_is_not_addressable() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let before = doc_json(e);
+        let (reply, err) = behave(e, "canvas_pane", r#"{"widget":"canvas_tab_close_0","event":"click"}"#);
+        assert_eq!(err, refusal("NotAddressable", "canvas_tab_close_0"), "reply {reply}");
+        assert_eq!(doc_json(e), before, "a refused event edits nothing");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 304: a PATH-addressed event is NAMED by the id the plan carries
+    /// for that row, so a refusal on the canvas tab's close button names
+    /// `canvas_tab_close_0`, never the raw template `canvas_tab_close_{{doc.index}}`
+    /// (the door renamed the event to the resolved node's raw `id`).
+    #[test]
+    fn a_path_addressed_refusal_names_the_rows_resolved_id() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let tabs = canvas_tabs(e);
+        let (_, kids) = &tabs[0];
+        let close = kids.iter().find(|k| k["type"] == "icon_button" && k["static"]["icon"] == "close")
+            .expect("the close button is placed");
+        let ev = serde_json::json!({"widget": "", "event": "double_click", "path": close["path"]});
+        let (reply, err) = behave(e, "canvas_pane", &ev.to_string());
+        assert_eq!(err, refusal("EmptyBehavior", "canvas_tab_close_0"), "reply {reply}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 115: THE TAB MARKS A MODIFIED DOCUMENT, from the spec's label
+    /// (`{{doc.name}}{{if doc.is_modified then ' *' else ''}}`), so a shell
+    /// drawing the plan shows "name *" with no rule of its own.
+    #[test]
+    fn the_canvas_tab_marks_a_modified_document() {
+        use crate::document::test_fixture::{model_with, rect};
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_with(model_with(vec![rect(10.0, 20.0, 30.0, 40.0)], &[]));
+        let name = unsafe { &*e }.model.borrow().filename.clone();
+        let text_of = |e| canvas_tabs(e).into_iter().next().expect("one tab").1.into_iter()
+            .find(|k| k["type"] == "text").expect("the tab's text")["values"]["content"].clone();
+        assert_eq!(unsafe { jas_document_modified(e) }, 0, "CONTROL: clean");
+        assert_eq!(text_of(e), serde_json::json!(name), "a clean tab is the bare name");
+        let _ = dispatch(e, r#"{"menu_item":"menu_select_all"}"#);
+        let _ = dispatch(e, r#"{"action":"delete_selection"}"#);
+        assert_eq!(unsafe { jas_document_modified(e) }, 1, "CONTROL: modified");
+        assert_eq!(text_of(e), serde_json::json!(format!("{name} *")), "a modified tab carries the mark");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 52: THE LAYERS ROW'S THUMBNAIL REACHES THE SHELL. The plan's
+    /// `element_preview` leaves carry `display["thumbnail.svg"]`, a complete
+    /// SVG document of the element at the row's path, so a shell draws it
+    /// with no renderer of its own.
+    #[test]
+    fn the_layers_plan_carries_each_rows_thumbnail() {
+        use crate::document::test_fixture::{model_with, rect};
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_with(model_with(vec![rect(10.0, 20.0, 30.0, 40.0)], &[]));
+        let plan: serde_json::Value =
+            serde_json::from_str(&plan_of(e, "layers_panel_content", 400, 600)).expect("plan JSON");
+        let previews: Vec<&serde_json::Value> = plan["leaves"].as_array().expect("leaves").iter()
+            .filter(|l| l["type"] == "element_preview").collect();
+        assert!(!previews.is_empty(), "the Layers plan places a preview per row");
+        let thumbs: Vec<&str> = previews.iter()
+            .filter_map(|l| l["display"]["thumbnail.svg"].as_str()).collect();
+        assert!(!thumbs.is_empty(), "some row carries its thumbnail: {previews:?}");
+        for t in &thumbs {
+            assert!(t.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\""), "a whole document: {t}");
+            assert!(t.contains("xmlns:jas="), "self-declaring: {t}");
+        }
+        assert!(thumbs.iter().any(|t| t.contains("<rect")), "the rect's row draws the rect: {thumbs:?}");
+        unsafe { jas_engine_free(e) };
+    }
+
     #[test]
     fn dispatch_action_refuses_an_unknown_action_and_runs_nothing() {
         let _counters = crate::ffi_instr::test_lock::lock();
@@ -4026,19 +8953,408 @@ mod tests {
         unsafe { jas_engine_free(e) };
     }
 
-    /// The Type button names a tool no shell tool answers yet (the type tools
-    /// are native). Its checked state must not claim a tool the pointer is not
-    /// driving: `active_tool` stays the real tool, and the click says Unchanged.
+    /// jas §864 item 2 (flask §538): a DOUBLE-CLICK on a toolbar tool slot
+    /// opens the ACTIVE tool's options, as the web's toolbar does
+    /// (`tool_options_dest_for_yaml_id`). The engine resolves the tool to its
+    /// options and runs them, so the shell sends `double_click` and carries no YAML
+    /// knowledge (it sends `double_click`, the panels' name for it). A dialog destination comes back as the act reply's `dialog`.
     #[test]
-    fn a_toolbar_click_on_a_tool_the_shell_lacks_changes_nothing() {
+    fn a_double_click_on_a_tool_slot_opens_the_active_tools_options_dialog() {
+        let _g = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let _ = behave(e, TOOLBAR, r#"{"widget":"btn_rotate","event":"click"}"#);
+        assert_eq!(unsafe { &*e }.active_tool_state().as_deref(), Some("rotate"));
+        let (reply, err) = behave(e, TOOLBAR, r#"{"widget":"btn_rotate","event":"double_click"}"#);
+        let v: serde_json::Value = serde_json::from_str(&reply).unwrap_or_else(|_| panic!("{reply:?} {err}"));
+        assert_eq!(v["dialog"], "rotate_options", "the reply names the dialog: {reply}");
+        assert_eq!(unsafe { &*e }.store.borrow().dialog_id(), Some("rotate_options"), "and it is open in the engine");
+        assert!(!err.contains("panel_event"), "a dialog that opened is no refusal: {err}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 108 phase 1 (`layout.yaml`): a toolbar slot's click KEEPS its active
+    /// tool when one of the slot's tools is active, and selects the default
+    /// otherwise. Before it, every slot click selected its fixed default, so a
+    /// double-click (click, click, dblclick) reset Magic Wand, Paintbrush or
+    /// Blob Brush before their options could open, on every port. Twin of
+    /// JasSwift `aSlotClickKeepsItsActiveAlternate`.
+    #[test]
+    fn a_slot_click_keeps_its_active_alternate() {
+        use crate::ffi_pointer::{jas_set_tool, TOOL_IDS};
+        let _g = crate::ffi_instr::test_lock::lock();
+        for (slot, tool, after_other) in [("btn_arrow_slot", "magic_wand", "partial_selection"),
+                                          ("btn_pencil_slot", "paintbrush", "pencil"),
+                                          ("btn_pencil_slot", "blob_brush", "pencil"),
+                                          ("btn_text_slot", "type_on_path", "type")] {
+            let e = jas_engine_new();
+            let at = TOOL_IDS.iter().position(|t| *t == tool).expect("a shell tool");
+            assert_eq!(unsafe { jas_set_tool(e, at) }, JasStatus::Ok);
+            let (_, err) = behave(e, TOOLBAR, &format!(r#"{{"widget":"{slot}","event":"click"}}"#));
+            assert_eq!(unsafe { &*e }.active_tool_state().as_deref(), Some(tool), "{slot} kept {tool}: {err}");
+            // The control: from ANOTHER slot's tool, the click selects the default.
+            assert_eq!(unsafe { jas_set_tool(e, 0) }, JasStatus::Ok);
+            let _ = behave(e, TOOLBAR, &format!(r#"{{"widget":"{slot}","event":"click"}}"#));
+            assert_eq!(unsafe { &*e }.active_tool_state().as_deref(), Some(after_other), "{slot} from selection");
+            unsafe { jas_engine_free(e) };
+        }
+    }
+
+    /// Row 108: the slot's ICON is its active tool's, through `bind.icon`, which
+    /// the plan resolves. So the Windows shell, which draws what the plan names,
+    /// shows it; before it, every slot kept its default icon on Windows
+    /// (measured, STATUS-flask 877).
+    #[test]
+    fn the_toolbar_plan_names_a_slots_active_tool_icon() {
+        use crate::ffi_pointer::{jas_set_tool, TOOL_IDS};
+        let _g = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let icon_of = |e: *mut JasEngine| {
+            let plan: serde_json::Value = serde_json::from_str(&plan_of(e, TOOLBAR, 72, 900)).expect("plan JSON");
+            plan["leaves"].as_array().expect("leaves").iter()
+                .find(|r| r["id"] == "btn_arrow_slot").map(|r| r["values"]["bind.icon"].clone())
+        };
+        assert_eq!(icon_of(e), Some(serde_json::json!("partial_selection_arrow")), "the default at rest");
+        let wand = TOOL_IDS.iter().position(|t| *t == "magic_wand").expect("the Magic Wand tool");
+        assert_eq!(unsafe { jas_set_tool(e, wand) }, JasStatus::Ok);
+        assert_eq!(icon_of(e), Some(serde_json::json!("magic_wand")), "the active alternate's icon");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 108 end to end, the gesture a person makes: with Magic Wand active,
+    /// click, click, double-click on its slot shows the Magic Wand panel (it
+    /// opened nothing before, because the clicks reset the tool).
+    #[test]
+    fn click_click_double_click_on_magic_wands_slot_shows_its_panel() {
+        use crate::ffi_pointer::{jas_set_tool, TOOL_IDS};
+        let _g = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let _ = layout_load(e, "Default");
+        let wand = TOOL_IDS.iter().position(|t| *t == "magic_wand").expect("the Magic Wand tool");
+        assert_eq!(unsafe { jas_set_tool(e, wand) }, JasStatus::Ok);
+        for _ in 0..2 { let _ = behave(e, TOOLBAR, r#"{"widget":"btn_arrow_slot","event":"click"}"#); }
+        let (reply, err) = behave(e, TOOLBAR, r#"{"widget":"btn_arrow_slot","event":"double_click"}"#);
+        assert!(!reply.is_empty(), "the double-click ran: {err}");
+        let shown = json(&reply)["layout"].to_string().contains("magic_wand_panel_content");
+        assert!(shown, "the Magic Wand panel is shown: {reply}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// The PLAN tells the shell a tool slot answers `double_click`, so the
+    /// shell wires the gesture from the plan alone (a slot declares no
+    /// `double_click` in YAML: the engine supplies it). A non-slot button
+    /// on the same pane does not answer it.
+    #[test]
+    fn the_toolbar_plan_names_double_click_on_each_tool_slot_only() {
+        let _g = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let plan: serde_json::Value = serde_json::from_str(&plan_of(e, TOOLBAR, 72, 900)).expect("plan JSON");
+        let leaves = plan["leaves"].as_array().expect("leaves");
+        let answers = |id: &str| leaves.iter().find(|r| r["id"] == id)
+            .and_then(|r| r["events"].as_array())
+            .is_some_and(|evs| evs.iter().any(|v| v == "double_click"));
+        for slot in ["btn_selection", "btn_rotate", "btn_pencil_slot", "btn_hand_slot", "btn_text_slot"] {
+            assert!(answers(slot), "{slot} answers double_click");
+        }
+        assert!(!answers("swap_btn"), "a non-slot button does not");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// The destination is the ACTIVE tool's, not the slot's: with Paintbrush
+    /// active, the pencil slot's double-click names Paintbrush's options. (By
+    /// hand the slot's own clicks select Pencil first, as in a browser's
+    /// click, click, dblclick, so this pins the resolver's input, not a
+    /// gesture a person makes.)
+    #[test]
+    fn a_double_click_opens_the_active_alternates_options_not_the_slots_default() {
+        use crate::ffi_pointer::{jas_set_tool, TOOL_IDS};
+        let _g = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let brush = TOOL_IDS.iter().position(|t| *t == "paintbrush").expect("the Paintbrush tool");
+        assert_eq!(unsafe { jas_set_tool(e, brush) }, JasStatus::Ok);
+        let (reply, err) = behave(e, TOOLBAR, r#"{"widget":"btn_pencil_slot","event":"double_click"}"#);
+        let v: serde_json::Value = serde_json::from_str(&reply).unwrap_or_else(|_| panic!("{reply:?} {err}"));
+        assert_eq!(v["dialog"], "paintbrush_tool_options", "{reply}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// A tool that declares no options opens nothing, and says so
+    /// (`Unchanged`), as the web's double-click is then a no-op.
+    #[test]
+    fn a_double_click_on_a_tool_with_no_options_opens_nothing_by_name() {
+        let _g = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let _ = behave(e, TOOLBAR, r#"{"widget":"btn_selection","event":"click"}"#);
+        let (reply, err) = behave(e, TOOLBAR, r#"{"widget":"btn_selection","event":"double_click"}"#);
+        assert_eq!(unsafe { &*e }.store.borrow().dialog_id(), None, "nothing opened: {reply}");
+        assert!(err.contains(r#""panel_event":"Unchanged""#), "{err}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Only a TOOL SLOT takes it (a button whose behavior selects a tool), as
+    /// the web scopes it (`is_toolbar_tool_slot`): a double-click on the
+    /// toolbar's Swap button opens no tool's options.
+    #[test]
+    fn a_double_click_on_a_non_tool_button_opens_no_tool_options() {
+        let _g = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let _ = behave(e, TOOLBAR, r#"{"widget":"btn_rotate","event":"click"}"#);
+        let (reply, err) = behave(e, TOOLBAR, r#"{"widget":"swap_btn","event":"double_click"}"#);
+        assert_eq!(unsafe { &*e }.store.borrow().dialog_id(), None, "Rotate's options did not open: {reply} {err}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// An ACTION destination runs the action, as the menu runs it: Hand's
+    /// `tool_options_action` is `fit_active_artboard`, so a double-click on the
+    /// Hand slot after a Zoom In lands the view where View > Fit Artboard does.
+    #[test]
+    fn a_double_click_whose_options_are_an_action_runs_it_as_the_menu_does() {
+        use crate::ffi_pointer::jas_set_viewport_size;
+        let _g = crate::ffi_instr::test_lock::lock();
+        let view = |e: *mut JasEngine| unsafe { &*e }.with_model(|m| (m.zoom_level, m.view_offset_x, m.view_offset_y));
+        let fitted = {
+            let e = jas_engine_new();
+            assert_eq!(unsafe { jas_set_viewport_size(e, 2379.0, 1333.0) }, JasStatus::Ok);
+            let _ = dispatch(e, r#"{"menu_item":"menu_fit_artboard"}"#);
+            let v = view(e);
+            unsafe { jas_engine_free(e) };
+            v
+        };
+        let e = jas_engine_new();
+        assert_eq!(unsafe { jas_set_viewport_size(e, 2379.0, 1333.0) }, JasStatus::Ok);
+        let _ = dispatch(e, r#"{"menu_item":"menu_zoom_in"}"#);
+        let zoomed = view(e);
+        assert_ne!(zoomed, fitted, "the arm needs a view Fit would move");
+        let _ = behave(e, TOOLBAR, r#"{"widget":"btn_hand_slot","event":"click"}"#);
+        assert_eq!(unsafe { &*e }.active_tool_state().as_deref(), Some("hand"));
+        let (reply, err) = behave(e, TOOLBAR, r#"{"widget":"btn_hand_slot","event":"double_click"}"#);
+        assert!(!reply.is_empty(), "it ran: {err}");
+        assert_eq!(view(e), fitted, "the view is Fit Artboard's: {err}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// jas §869 item 5 (STATUS-jas row 107): a PANEL destination (Magic Wand's
+    /// `tool_options_panel`) SHOWS that panel, through the `layout:` effect the
+    /// Window menu's panel items run, as `show_panel`, never a toggle. So a
+    /// second double-click keeps it shown, as the web's does. The act reply's
+    /// `layout` is the dock the shell redraws.
+    #[test]
+    fn a_double_click_whose_options_are_a_panel_shows_that_panel() {
+        use crate::ffi_pointer::{jas_set_tool, TOOL_IDS};
+        let _g = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let shown = |l: &serde_json::Value| l["anchored"].as_array().into_iter().flatten()
+            .flat_map(|d| d["groups"].as_array().into_iter().flatten())
+            .flat_map(|g| g["panels"].as_array().into_iter().flatten())
+            .any(|p| p == "magic_wand_panel_content");
+        let wand = TOOL_IDS.iter().position(|t| *t == "magic_wand").expect("the Magic Wand tool");
+        assert_eq!(unsafe { jas_set_tool(e, wand) }, JasStatus::Ok);
+        // Before a layout load there is no dock to show it in: refused by name,
+        // as the Window menu's `layout:` effect is.
+        let (reply, err) = behave(e, TOOLBAR, r#"{"widget":"btn_arrow_slot","event":"double_click"}"#);
+        assert_eq!(reply, "", "nothing ran with no layout");
+        assert!(err.contains("UnknownEffect:layout"), "{err}");
+        let loaded = json(&layout_load(e, "Default"));
+        assert!(!shown(&loaded), "the arm needs a layout without the panel: {loaded}");
+        for n in 1..=2 {
+            let (reply, err) = behave(e, TOOLBAR, r#"{"widget":"btn_arrow_slot","event":"double_click"}"#);
+            assert!(!reply.is_empty(), "double-click {n} ran: {err}");
+            let layout = json(&reply)["layout"].clone();
+            assert!(shown(&layout), "double-click {n} shows the Magic Wand panel: {reply}");
+        }
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// FINDING 1 (the 10-30 Windows feel sitting): no toolbar flyouts. A tool
+    /// slot opens its alternates on a 250 ms press-and-hold (`mouse_down` runs
+    /// `start_timer`, `mouse_up` runs `cancel_timer`, `layout.yaml`), and the
+    /// native door refused `start_timer`. The engine now NAMES the timer for
+    /// the shell to run (`"timers"`), keeps its effects, and runs them on the
+    /// shell's tick, `{"event":"timer","value":<id>}`.
+    #[test]
+    fn a_press_and_hold_on_a_tool_slot_opens_its_alternates_on_the_tick() {
+        let _g = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let (reply, err) = behave(e, TOOLBAR, r#"{"widget":"btn_arrow_slot","event":"mouse_down"}"#);
+        assert!(!reply.is_empty(), "the press ran: {err}");
+        let r = json(&reply);
+        let seq = r["timers"][0]["seq"].clone();
+        assert!(seq.is_u64(), "the start names its seq: {reply}");
+        assert_eq!(r["timers"], serde_json::json!([{"start": "long_press_btn_arrow_slot", "delay_ms": 250, "seq": seq}]),
+                   "the shell is told to run one 250 ms timer: {reply}");
+        assert_eq!(r["dialog"], serde_json::Value::Null, "nothing opens before the tick");
+        let tick = tick_for(&reply);
+        let (reply, err) = behave(e, TOOLBAR, &tick);
+        assert!(!reply.is_empty(), "the tick ran: {err}");
+        assert_eq!(json(&reply)["dialog"], serde_json::json!("arrow_alternates"), "{reply}");
+        // A fired timer is no longer pending, so a second tick runs nothing.
+        let (reply, err) = behave(e, TOOLBAR, &tick);
+        assert_eq!(reply, "", "a spent timer's tick runs nothing");
+        assert!(err.contains(r#""panel_event":"StaleTimer""#), "{err}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// A release before the delay CANCELS: the engine owns which timers are
+    /// pending, so a tick that races the release (the shell's timer fired
+    /// just as the finger lifted) runs nothing, and no flyout opens under a
+    /// finger that has gone.
+    #[test]
+    fn a_release_before_the_tick_cancels_the_flyout() {
+        let _g = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let (down, _) = behave(e, TOOLBAR, r#"{"widget":"btn_arrow_slot","event":"mouse_down"}"#);
+        let (reply, err) = behave(e, TOOLBAR, r#"{"widget":"btn_arrow_slot","event":"mouse_up"}"#);
+        assert!(!reply.is_empty(), "the release ran: {err}");
+        assert_eq!(json(&reply)["timers"], serde_json::json!([{"cancel": "long_press_btn_arrow_slot"}]), "{reply}");
+        let (reply, err) = behave(e, TOOLBAR, &tick_for(&down));
+        assert_eq!(reply, "", "the raced tick runs nothing");
+        assert!(err.contains(r#""panel_event":"StaleTimer""#), "{err}");
+        assert!(unsafe { &*e }.store.borrow().dialog_id().is_none(), "no flyout opened");
+        // A tick for an id nobody started is the same no-op.
+        let (reply, err) = behave(e, TOOLBAR, r#"{"event":"timer","value":"never_started"}"#);
+        assert_eq!(reply, "");
+        assert!(err.contains(r#""panel_event":"StaleTimer""#), "{err}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// jas §864 item 4 (flask §866): a quick double press on a press-and-hold
+    /// slot opened its flyout. Every press re-arms the SAME timer id, so the
+    /// FIRST press's tick, arriving after the second press re-armed that id,
+    /// ran the second press's timer (measured on the Windows box: the shell
+    /// started press 1's clock from the reply, and the engine's queue put that
+    /// tick after `mouse_down` 2). Each start names a `seq`, the shell echoes
+    /// it on the tick, and a tick whose `seq` is not the pending timer's is
+    /// `StaleTimer`.
+    #[test]
+    fn a_tick_from_an_earlier_press_does_not_run_a_later_presss_timer() {
+        let _g = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let tick = |seq: &serde_json::Value| format!(
+            r#"{{"event":"timer","value":"long_press_btn_arrow_slot","seq":{seq}}}"#);
+        let (r1, _) = behave(e, TOOLBAR, r#"{"widget":"btn_arrow_slot","event":"mouse_down"}"#);
+        let seq1 = json(&r1)["timers"][0]["seq"].clone();
+        let _ = behave(e, TOOLBAR, r#"{"widget":"btn_arrow_slot","event":"mouse_up"}"#);
+        let (r2, _) = behave(e, TOOLBAR, r#"{"widget":"btn_arrow_slot","event":"mouse_down"}"#);
+        let seq2 = json(&r2)["timers"][0]["seq"].clone();
+        let (reply, err) = behave(e, TOOLBAR, &tick(&seq1));
+        assert_eq!(reply, "", "the first press's tick runs nothing: {err}");
+        assert!(err.contains(r#""panel_event":"StaleTimer""#), "{err}");
+        assert!(unsafe { &*e }.store.borrow().dialog_id().is_none(), "no flyout opened");
+        assert!(seq1.is_u64() && seq2.is_u64() && seq1 != seq2, "each start names its own seq: {r1} {r2}");
+        // The second press's own tick still opens the flyout (a real hold).
+        let (reply, err) = behave(e, TOOLBAR, &tick(&seq2));
+        assert_eq!(json(&reply)["dialog"], serde_json::json!("arrow_alternates"), "{reply} {err}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// A timer is the PANEL's: a tick through another panel's door does not
+    /// run the toolbar's pending effects.
+    #[test]
+    fn a_tick_runs_only_the_timer_its_own_panel_started() {
+        let _g = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let (down, _) = behave(e, TOOLBAR, r#"{"widget":"btn_arrow_slot","event":"mouse_down"}"#);
+        let (reply, err) = behave(e, "layers_panel_content", &tick_for(&down));
+        assert_eq!(reply, "", "another panel's door: {err}");
+        assert!(err.contains(r#""panel_event":"StaleTimer""#), "{err}");
+        let (reply, _) = behave(e, TOOLBAR, &tick_for(&down));
+        assert_eq!(json(&reply)["dialog"], serde_json::json!("arrow_alternates"), "still pending on its own door");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// A FLYOUT'S PICK DRIVES THE POINTER (found live on the Windows box, with
+    /// #786). A tool-alternates item `set`s `active_tool` through the DIALOG
+    /// door, and only the panel, action and key doors made the pointer follow.
+    /// So the toolbar checked Zoom while a canvas click still ran the
+    /// Selection tool (it deselected and did not zoom). The dialog door now
+    /// syncs the pointer as the panel door does.
+    #[test]
+    fn a_flyout_pick_makes_the_pointer_drive_that_tool() {
+        let _g = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let _ = behave(e, TOOLBAR, r#"{"widget":"btn_selection","event":"click"}"#);
+        assert_eq!(slot_tool(e), Some("selection"), "the pointer starts on the Selection tool");
+        let (down, _) = behave(e, TOOLBAR, r#"{"widget":"btn_hand_slot","event":"mouse_down"}"#);
+        let (reply, err) = behave(e, TOOLBAR, &tick_for(&down));
+        assert_eq!(json(&reply)["dialog"], serde_json::json!("hand_alternates"), "the flyout opened: {reply} {err}");
+        let zoom = dialog_leaf_path(e, "icon_button", "Zoom");
+        let (reply, err) = dialog_event(e, &serde_json::json!({"path": zoom, "event": "click"}).to_string());
+        assert!(!reply.is_empty(), "the pick ran: {err}");
+        assert_eq!(json(&reply)["dialog"], serde_json::Value::Null, "the pick closed the flyout: {reply}");
+        assert_eq!(unsafe { &*e }.active_tool_state().as_deref(), Some("zoom"), "the toolbar checks Zoom");
+        assert_eq!(slot_tool(e), Some("zoom"), "and the pointer drives the Zoom tool");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// ROW 56 at the object: the Hand slot's flyout, opened by its own
+    /// press-and-hold, plans each labelled row with `parts` whose rects come
+    /// from that row's OWN YAML numbers (its `padding`, `gap` and `size`, read
+    /// from the workspace here, not typed), in the same coordinates as its
+    /// `rect`: the icon at the left padding, centred in the inner height; the
+    /// label from the icon's right + gap to the right padding.
+    #[test]
+    fn a_shipped_flyout_row_plans_its_icon_and_label_parts_from_its_own_yaml() {
+        let _g = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let (down, _) = behave(e, TOOLBAR, r#"{"widget":"btn_hand_slot","event":"mouse_down"}"#);
+        let (reply, _) = behave(e, TOOLBAR, &tick_for(&down));
+        assert_eq!(json(&reply)["dialog"], serde_json::json!("hand_alternates"), "{reply}");
+        let ws = crate::interpreter::workspace::Workspace::load().expect("the workspace");
+        let spec = ws.dialog("hand_alternates").expect("the Hand flyout");
+        let width = spec["width"].as_i64().expect("the flyout declares its width (#791)");
+        let plan: serde_json::Value =
+            serde_json::from_str(&take(unsafe { jas_dialog_plan(e, width, 640) })).unwrap();
+        let rows: Vec<&serde_json::Value> = spec["content"]["children"].as_array().unwrap().iter().collect();
+        let mut seen = 0;
+        for leaf in plan["plan"]["leaves"].as_array().unwrap() {
+            let Some(label) = leaf["static"]["label"].as_str() else { continue };
+            let node = rows.iter().find(|n| n["label"] == label).unwrap_or_else(|| panic!("no YAML row {label}"));
+            let style = &node["style"];
+            let pad: Vec<i64> = style["padding"].as_str().unwrap().split_whitespace()
+                .map(|p| p.parse().unwrap()).collect();
+            let (vertical, horizontal) = (pad[0], pad[1]);
+            let (gap, size) = (style["gap"].as_i64().unwrap(), style["size"].as_i64().unwrap());
+            let r = &leaf["rect"];
+            let (x, y, w, h) = (r["x"].as_i64().unwrap(), r["y"].as_i64().unwrap(),
+                                r["w"].as_i64().unwrap(), r["h"].as_i64().unwrap());
+            let inner_h = h - 2 * vertical;
+            assert_eq!(leaf["parts"]["icon"], serde_json::json!(
+                {"x": x + horizontal, "y": y + vertical + (inner_h - size) / 2, "w": size, "h": size}), "{label}");
+            let label_x = x + horizontal + size + gap;
+            assert_eq!(leaf["parts"]["label"], serde_json::json!(
+                {"x": label_x, "y": y + vertical, "w": x + w - horizontal - label_x, "h": inner_h}), "{label}");
+            assert!(leaf["parts"]["label"]["w"].as_i64().unwrap() > 0, "{label}: room for the label");
+            seen += 1;
+        }
+        assert_eq!(seen, 2, "the Hand flyout's two labelled rows (Hand, Zoom)");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// A reply with no timer act carries no `timers` key, so every reply shape
+    /// pinned before finding 1 is unchanged.
+    #[test]
+    fn a_plain_click_reply_carries_no_timers() {
+        let _g = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let (reply, err) = behave(e, TOOLBAR, r#"{"widget":"btn_shape_slot","event":"click"}"#);
+        assert!(!reply.is_empty(), "{err}");
+        assert!(json(&reply).get("timers").is_none(), "{reply}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// The Type button selects the Type tool. Until 2026-10-20 no shell tool
+    /// answered `type`, so this click said Unchanged and the checked button
+    /// stayed the real tool; all ten of his clicks in the 10-20 feel sitting
+    /// read `outcome=unchanged` (finding 3). Now the pointer drives it, and the
+    /// checked state says so.
+    #[test]
+    fn a_toolbar_click_on_the_type_button_selects_the_type_tool() {
         let _g = crate::ffi_instr::test_lock::lock();
         let e = jas_engine_new();
         assert_eq!(unsafe { crate::ffi_pointer::jas_set_tool(e, 0) }, JasStatus::Ok);
-        let (_, err) = behave(e, TOOLBAR, r#"{"widget":"btn_text_slot","event":"click"}"#);
-        assert_eq!(slot_tool(e), Some("selection"));
-        assert_eq!(unsafe { &*e }.active_tool_state().as_deref(), Some("selection"),
-                   "the toolbar's checked button stays the tool the pointer drives");
-        assert!(err.contains("Unchanged"), "{err}");
+        let (reply, _) = behave(e, TOOLBAR, r#"{"widget":"btn_text_slot","event":"click"}"#);
+        assert!(!reply.is_empty(), "the click ran: {}", take(unsafe { jas_last_error_json(e) }));
+        assert_eq!(slot_tool(e), Some("type"), "the pointer now drives the Type tool");
+        assert_eq!(unsafe { &*e }.active_tool_state().as_deref(), Some("type"));
         unsafe { jas_engine_free(e) };
     }
 
@@ -4063,7 +9379,9 @@ mod tests {
         };
         assert_eq!(ids(&groups[0]), ["color_panel_content", "swatches_panel_content", "brushes_panel_content"]);
         assert_eq!(ids(&groups[1]), ["align_panel_content", "boolean_panel_content"]);
-        assert_eq!(ids(&groups[4]), ["artboards_panel_content", "layers_panel_content"]);
+        // Symbols joined the last group in the spec (row 160, catching up with
+        // Symbols P3b): a Windows-visible change, typed here on purpose.
+        assert_eq!(ids(&groups[4]), ["artboards_panel_content", "layers_panel_content", "symbols_panel_content"]);
         assert!(groups.iter().all(|g| g["active"] == 0), "every group opens on its first panel");
     }
 
@@ -4094,6 +9412,384 @@ mod tests {
         format!(r#"{{"panel_event":"{class}","detail":"{detail}"}}"#)
     }
 
+    // -----------------------------------------------------------------------
+    // THE ENGINE'S DOCK LAYOUT (floating panels, FP-2): seeded from the YAML,
+    // driven by `layout_apply`, refused by name where the dispatcher skips
+    // -----------------------------------------------------------------------
+
+    fn layout_op(e: *mut JasEngine, op: &str) -> String {
+        take(unsafe { jas_layout_apply(e, op.as_ptr(), op.len()) })
+    }
+
+    fn layout_load(e: *mut JasEngine, name: &str) -> String {
+        take(unsafe { jas_layout_load(e, name.as_ptr(), name.len()) })
+    }
+
+    fn json(s: &str) -> serde_json::Value {
+        serde_json::from_str(s).unwrap_or_else(|_| panic!("not JSON: {s:?}"))
+    }
+
+    /// The loaded layout's anchored groups are the groups `jas_dock_layout`
+    /// answers, so the shell can move onto the engine's layout (FP-3) without
+    /// its dock changing.
+    #[test]
+    fn a_loaded_layout_carries_the_dock_readers_groups() {
+        let _g = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let state = json(&layout_load(e, "Default"));
+        let dock = json(&dock_of("Default"));
+        let groups = state["anchored"][0]["groups"].as_array().unwrap();
+        assert_eq!(groups.len(), dock["groups"].as_array().unwrap().len());
+        for (g, d) in groups.iter().zip(dock["groups"].as_array().unwrap()) {
+            assert_eq!((&g["panels"], &g["active"]), (&d["panels"], &d["active"]));
+        }
+        assert_eq!(state["floating"], serde_json::json!([]));
+        assert_eq!(take(unsafe { jas_layout_state(e) }), state.to_string(), "state reads back the load");
+        unsafe { jas_engine_free(e) };
+    }
+
+    #[test]
+    fn a_verb_changes_the_held_layout_and_answers_it() {
+        let _g = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        layout_load(e, "Default");
+        let after = json(&layout_op(e, r#"{"op":"detach_group","dock_id":0,"group_idx":1,"x":40.0,"y":60.0}"#));
+        assert_eq!(after["floating"].as_array().unwrap().len(), 1, "{after}");
+        assert_eq!(after["floating"][0]["x"].as_f64(), Some(40.0));
+        assert_eq!(take(unsafe { jas_layout_state(e) }), after.to_string(), "the engine holds what it answered");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// The engine holds a PANE layout beside its dock layout (design step 4,
+    /// flask §639's plan), so the pane verbs ACT at its door, and its reply
+    /// carries what a shell needs to show the panes: `panes` (each pane's
+    /// visibility, the vocabulary of the menus' `panes.<id>` scope) and
+    /// `canvas_maximized`. Until this, every pane verb was accepted and changed
+    /// nothing (the "no pane layout" arm returned true before reading a field).
+    /// A pane verb missing its required field is refused by name, as a dock
+    /// verb is.
+    #[test]
+    fn pane_verbs_act_on_the_engines_pane_layout() {
+        let _g = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let held = json(&layout_load(e, "Default"));
+        assert_eq!(held["panes"], serde_json::json!({"toolbar": true, "canvas": true, "dock": true}), "{held}");
+        assert_eq!(held["canvas_maximized"], serde_json::json!(false), "{held}");
+
+        let hid = json(&layout_op(e, r#"{"op":"toggle_pane","kind":"toolbar"}"#));
+        assert_eq!(hid["panes"], serde_json::json!({"toolbar": false, "canvas": true, "dock": true}), "{hid}");
+        assert_eq!(hid["anchored"], held["anchored"], "a pane verb leaves the docks alone");
+        let shown = json(&layout_op(e, r#"{"op":"toggle_pane","kind":"toolbar"}"#));
+        assert_eq!(shown["panes"], held["panes"], "toggled twice is where it started");
+        let dock = json(&layout_op(e, r#"{"op":"toggle_pane","kind":"dock"}"#));
+        assert_eq!(dock["panes"], serde_json::json!({"toolbar": true, "canvas": true, "dock": false}), "{dock}");
+
+        let max = json(&layout_op(e, r#"{"op":"set_canvas_maximized","value":true}"#));
+        assert_eq!(max["canvas_maximized"], serde_json::json!(true), "{max}");
+        assert_eq!(json(&layout_op(e, r#"{"op":"set_canvas_maximized","value":true}"#))["canvas_maximized"],
+                   serde_json::json!(true), "set is idempotent");
+        assert_eq!(json(&layout_op(e, r#"{"op":"toggle_canvas_maximized"}"#))["canvas_maximized"],
+                   serde_json::json!(false), "the toggle restores it");
+
+        let before = take(unsafe { jas_layout_state(e) });
+        for (op, verb) in [(r#"{"op":"toggle_pane"}"#, "toggle_pane"),
+                           (r#"{"op":"set_canvas_maximized"}"#, "set_canvas_maximized")] {
+            assert_eq!(layout_op(e, op), "", "{op} lacks its required field");
+            assert_eq!(take(unsafe { jas_last_error_json(e) }), refusal("BadLayoutOp", verb));
+        }
+        assert_eq!(take(unsafe { jas_layout_state(e) }), before, "a refused verb changes nothing");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// The dock-collapse verbs act on the dock the engine DOES hold (unlike the
+    /// pane verbs above): `set_dock_collapsed` collapses the anchored right dock
+    /// and a second `set` keeps it collapsed; `toggle_dock_collapsed` expands it
+    /// again. An unknown edge is refused by name and changes nothing.
+    #[test]
+    fn the_dock_collapse_verbs_act_on_the_engines_dock() {
+        let _g = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let held = json(&layout_load(e, "Default"));
+        let collapsed = |v: &serde_json::Value| v["anchored"][0]["collapsed"].clone();
+        assert_eq!(collapsed(&held), serde_json::json!(false), "{held}");
+        let set = r#"{"op":"set_dock_collapsed","edge":"right","value":true}"#;
+        assert_eq!(collapsed(&json(&layout_op(e, set))), serde_json::json!(true));
+        assert_eq!(collapsed(&json(&layout_op(e, set))), serde_json::json!(true), "set is idempotent");
+        let back = json(&layout_op(e, r#"{"op":"toggle_dock_collapsed","edge":"right"}"#));
+        assert_eq!(back, held, "the toggle expands it to the layout it was loaded as");
+        assert_eq!(layout_op(e, r#"{"op":"toggle_dock_collapsed","edge":"top"}"#), "");
+        assert_eq!(take(unsafe { jas_last_error_json(e) }), refusal("BadLayoutOp", "toggle_dock_collapsed"));
+        assert_eq!(json(&take(unsafe { jas_layout_state(e) })), held, "the refusal changed nothing");
+        unsafe { jas_engine_free(e) };
+    }
+
+    fn edge_rects_of(e: *mut JasEngine, cell: &str) -> String {
+        take(unsafe { jas_layout_edge_rects(e, cell.as_ptr(), cell.len()) })
+    }
+
+    /// jas 823: the edge-dock rectangles are cut from the cell the SHELL
+    /// passes, never from the engine's nominal pane layout (flask 822 measured
+    /// `canvas = 72,0 888x900` for every window). A Left dock made by a real
+    /// snap is drawn in the shell's cell, and the held layout is not changed.
+    #[test]
+    fn edge_rects_are_cut_from_the_shells_cell() {
+        let _g = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        layout_load(e, "Default");
+        layout_op(e, r#"{"op":"detach_group","dock_id":0,"group_idx":0,"x":100.0,"y":200.0}"#);
+        let held = json(&layout_op(e, r#"{"op":"snap_to_edge","dock_id":1,"edge":"left"}"#));
+        let width = held["anchored"].as_array().unwrap().iter()
+            .find(|d| d["edge"] == "left").and_then(|d| d["width"].as_f64()).expect("a Left dock");
+        let got = json(&edge_rects_of(e, r#"{"x":0.0,"y":40.0,"w":1000.0,"h":600.0,"viewport_w":1300.0,"viewport_h":700.0}"#));
+        let rect = |x: f64, y: f64, w: f64, h: f64| serde_json::json!({"x": x, "y": y, "w": w, "h": h});
+        assert_eq!(got["edge_rects"]["left"], rect(0.0, 40.0, width, 600.0), "{got}");
+        assert_eq!(got["edge_rects"]["bottom"], serde_json::Value::Null, "{got}");
+        assert_eq!(got["edge_rects"]["canvas"], rect(width, 40.0, 1000.0 - width, 600.0), "{got}");
+        assert_eq!(take(unsafe { jas_layout_state(e) }), held.to_string(), "a query changes nothing");
+        assert!(held.as_object().is_some_and(|o| !o.contains_key("edge_rects")), "the reply carries none: {held}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Each refusal is the empty span and names its class: `NoLayout` before a
+    /// load, `BadUtf8`, `BadJson`, and `BadCell` with the key.
+    #[test]
+    fn an_edge_rects_query_is_refused_by_name() {
+        let _g = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let good = r#"{"x":0.0,"y":0.0,"w":100.0,"h":100.0,"viewport_w":100.0,"viewport_h":100.0}"#;
+        assert_eq!(edge_rects_of(e, good), "", "nothing before a load");
+        assert_eq!(take(unsafe { jas_last_error_json(e) }), refusal("NoLayout", ""));
+        layout_load(e, "Default");
+        let bad = [0xffu8, 0xfe];
+        assert_eq!(take(unsafe { jas_layout_edge_rects(e, bad.as_ptr(), bad.len()) }), "");
+        assert_eq!(take(unsafe { jas_last_error_json(e) }), refusal("BadUtf8", ""));
+        assert_eq!(edge_rects_of(e, "{"), "");
+        assert_eq!(take(unsafe { jas_last_error_json(e) }), refusal("BadJson", ""));
+        assert_eq!(edge_rects_of(e, &good.replace(r#""h":100.0,"#, "")), "");
+        assert_eq!(take(unsafe { jas_last_error_json(e) }), refusal("BadCell", "h"));
+        assert_ne!(edge_rects_of(e, good), "", "the control cell is answered");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 257 D4: the export's REAL bytes for the default document's layer
+    /// row, pinned in `test_fixtures/panel_row_menu/layers_layer_row.json`,
+    /// the file the WinUI shell's wire test (`RowMenuWire`) parses. So the
+    /// shell's fixture is the engine's output, never a hand-typed reading of
+    /// the header. `JAS_WRITE_ROW_MENU_FIXTURE=1` rewrites it from the export.
+    #[test]
+    fn the_layer_row_menu_export_is_the_shells_fixture() {
+        let _g = crate::ffi_instr::test_lock::lock();
+        let e = engine_with(Model::new(crate::document::document::Document::default(), None));
+        let plan: serde_json::Value =
+            serde_json::from_str(&plan_of(e, "layers_panel_content", 228, 600)).expect("plan JSON");
+        let row = ["chrome", "containers", "leaves"].iter()
+            .filter_map(|k| plan[*k].as_array()).flatten()
+            .find(|r| r["type"] == "container" && r["values"].get("bind.opacity").is_some())
+            .map(|r| r["path"].to_string()).expect("a layer row");
+        let panel = "layers_panel_content";
+        let got = take(unsafe { jas_panel_row_menu(e, panel.as_ptr(), panel.len(), row.as_ptr(), row.len()) });
+        assert!(!got.is_empty(), "the export answered: {}", take(unsafe { jas_last_error_json(e) }));
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../test_fixtures").join("panel_row_menu/layers_layer_row.json");
+        if std::env::var("JAS_WRITE_ROW_MENU_FIXTURE").as_deref() == Ok("1") {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let v: serde_json::Value = serde_json::from_str(&got).unwrap();
+            std::fs::write(&file, serde_json::to_string_pretty(&v).unwrap() + "\n").unwrap();
+        }
+        let want: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file)
+            .unwrap_or_else(|e| panic!("{}: {e} (JAS_WRITE_ROW_MENU_FIXTURE=1 writes it)", file.display())))
+            .expect("fixture JSON");
+        let got: serde_json::Value = serde_json::from_str(&got).expect("export JSON");
+        assert_eq!(got, want, "the export moved; the WinUI wire test reads the fixture");
+        let items = want.as_array().map_or(0, |a| a.iter().filter(|x| x.get("label").is_some()).count());
+        let seps = want.as_array().map_or(0, |a| a.iter().filter(|x| x.get("separator").is_some()).count());
+        assert!(items >= 3 && seps >= 1, "the fixture carries items and a separator: {items} {seps}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 287 (STATUS-flask 1025, the class audit after #1137's web red): the
+    /// engine's REAL bytes for the shapes a shell reads that no shipped corpus
+    /// holds, pinned in `test_fixtures/engine_exports/`, so a shell's reader can
+    /// be driven over the producer's own output and a producer that renames or
+    /// drops a field reds HERE, beside the change, not in a live run. Each file
+    /// names the export and its subject. `JAS_WRITE_ENGINE_EXPORTS=1` rewrites
+    /// them from the exports.
+    #[test]
+    fn the_engine_exports_a_shell_reads_are_pinned() {
+        let _g = crate::ffi_instr::test_lock::lock();
+        use crate::document::artboard::Artboard;
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../test_fixtures");
+        let write = std::env::var("JAS_WRITE_ENGINE_EXPORTS").as_deref() == Ok("1");
+        let mut moved: Vec<String> = Vec::new();
+        let mut pin = |name: &str, got: String, e: *mut JasEngine| {
+            assert!(!got.is_empty(), "{name}: the export answered nothing: {}", take(unsafe { jas_last_error_json(e) }));
+            let got: serde_json::Value = serde_json::from_str(&got).unwrap_or_else(|x| panic!("{name}: {x}"));
+            let file = dir.join(name);
+            if write {
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(&file, serde_json::to_string_pretty(&got).unwrap() + "\n").unwrap();
+            }
+            match std::fs::read_to_string(&file) {
+                Ok(t) => if serde_json::from_str::<serde_json::Value>(&t).ok().as_ref() != Some(&got) { moved.push(name.to_string()) },
+                Err(_) => moved.push(format!("{name} (absent)")),
+            }
+        };
+        // The Layers panel at the default document: tree rows, their binds
+        // (`bind.source`, `bind.element_path`) and hit surfaces.
+        let e = engine_with(Model::new(crate::document::document::Document::default(), None));
+        pin("engine_exports/layers_panel_plan.json", plan_of(e, "layers_panel_content", 228, 600), e);
+        let dock = "Default";
+        pin("engine_exports/dock_layout_default.json", take(unsafe { jas_dock_layout(dock.as_ptr(), dock.len()) }), e);
+        unsafe { jas_engine_free(e) };
+        // The Artboards panel with two artboards: the `repeats` key, each row's
+        // NAMED leaves with their `path`, the panel menu, a row click's reply,
+        // and the Artboard Options dialog's plan.
+        let mut doc = crate::document::document::Document::default();
+        doc.artboards = (0..2).map(|i| {
+            let mut a = Artboard::default_with_id(format!("ab{i:04}"));
+            a.name = format!("Board {}", i + 1);
+            a
+        }).collect();
+        let e = engine_with(Model::new(doc, None));
+        let plan_text = plan_of(e, "artboards_panel_content", 228, 600);
+        let plan: serde_json::Value = serde_json::from_str(&plan_text).expect("plan JSON");
+        pin("engine_exports/artboards_panel_plan_two.json", plan_text, e);
+        let ab = "artboards_panel_content";
+        pin("engine_exports/artboards_panel_menu.json", take(unsafe { jas_panel_menu(e, ab.as_ptr(), ab.len()) }), e);
+        let row1 = ["chrome", "containers", "leaves"].iter().filter_map(|k| plan[*k].as_array()).flatten()
+            .filter(|r| r["id"] == "ap_number").map(|r| r["path"].clone()).nth(1).expect("row 1's ap_number");
+        pin("engine_exports/artboards_row_click_reply.json",
+            behave(e, ab, &format!(r#"{{"path":{row1},"event":"click"}}"#)).0, e);
+        assert_eq!(dialog_open(e, "artboard_options", r#"{"artboard_id":"ab0001"}"#), JasStatus::Ok,
+                   "{}", take(unsafe { jas_last_error_json(e) }));
+        pin("engine_exports/artboard_options_dialog_plan.json", take(unsafe { jas_dialog_plan(e, 0, 0) }), e);
+        unsafe { jas_engine_free(e) };
+        // Floors on what each pin is FOR, derived from the export, so a pin
+        // that lost the shape a shell's arm needs fails here, not by passing
+        // over nothing (a fixture shorter than the cut hides the cut).
+        let rows = |p: &serde_json::Value| -> Vec<serde_json::Value> {
+            ["chrome", "containers", "leaves"].iter().filter_map(|k| p[*k].as_array()).flatten().cloned().collect()
+        };
+        let layers: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.join("engine_exports/layers_panel_plan.json")).unwrap_or_default()).unwrap_or_default();
+        let lr = rows(&layers);
+        assert!(lr.iter().filter(|r| r.get("events").is_some()).count() >= 1, "the Layers pin has a hit surface");
+        assert!(lr.iter().any(|r| r.to_string().contains("bind.source")), "the Layers pin has a tree row's bind.source");
+        let ab: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.join("engine_exports/artboards_panel_plan_two.json")).unwrap_or_default()).unwrap_or_default();
+        assert_eq!(ab["repeats"][0]["rows"], 2, "the Artboards pin repeats its two rows: {}", ab["repeats"]);
+        assert_eq!(rows(&ab).iter().filter(|r| r["id"] == "ap_number").count(), 2, "one named ap_number per row");
+        assert!(moved.is_empty(), "the engine's exports moved from their pins: {moved:?}; a shell's \
+                wire test reads these files (JAS_WRITE_ENGINE_EXPORTS=1 rewrites them; read the diff first)");
+    }
+
+    /// Row 309c (flask STATUS 1075/1077): a Layers row, its select square and
+    /// an Artboards row each reach a shell with a RESOLVED summary, the name a
+    /// screen reader announces it by. A Layers row reads `node.name_or_type`, so
+    /// an unnamed element's row is named by its type ("Rectangle") rather than
+    /// withheld; nothing in either plan withholds a summary.
+    #[test]
+    fn layers_and_artboards_rows_carry_their_resolved_summaries() {
+        let _g = crate::ffi_instr::test_lock::lock();
+        use crate::document::artboard::Artboard;
+        use crate::document::test_fixture::{model_with, rect};
+        let summaries = |plan: &serde_json::Value| -> Vec<String> {
+            ["chrome", "containers", "leaves"].iter().filter_map(|k| plan[*k].as_array()).flatten()
+                .filter_map(|r| r["static"]["summary"].as_str().map(String::from)).collect()
+        };
+        let held = |plan: &serde_json::Value| -> usize {
+            plan["withheld"].as_array().map_or(0, |a| a.iter().filter(|w| w["key"] == "summary").count())
+        };
+        // One layer "L" holding one unnamed rect: rows "L" then "Rectangle".
+        let e = engine_with(model_with(vec![rect(0.0, 0.0, 10.0, 10.0)], &[]));
+        let plan: serde_json::Value = serde_json::from_str(&plan_of(e, "layers_panel_content", 228, 600)).expect("plan JSON");
+        let got = summaries(&plan);
+        for want in ["L", "Rectangle", "Select L", "Select Rectangle"] {
+            assert_eq!(got.iter().filter(|s| *s == want).count(), 1, "the Layers plan carries {want:?} once: {got:?}");
+        }
+        assert_eq!(held(&plan), 0, "no Layers summary is withheld: {}", plan["withheld"]);
+        unsafe { jas_engine_free(e) };
+        let mut doc = crate::document::document::Document::default();
+        doc.artboards = (0..2).map(|i| {
+            let mut a = Artboard::default_with_id(format!("ab{i:04}"));
+            a.name = format!("Board {}", i + 1);
+            a
+        }).collect();
+        let e = engine_with(Model::new(doc, None));
+        let plan: serde_json::Value = serde_json::from_str(&plan_of(e, "artboards_panel_content", 228, 600)).expect("plan JSON");
+        let got = summaries(&plan);
+        for want in ["Board 1", "Board 2"] {
+            assert_eq!(got.iter().filter(|s| *s == want).count(), 1, "the Artboards plan carries {want:?} once: {got:?}");
+        }
+        assert_eq!(held(&plan), 0, "no Artboards summary is withheld: {}", plan["withheld"]);
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 257: a row-menu query the engine cannot answer draws nothing and
+    /// names its class. (The answered case, and that its indices run the item
+    /// drawn, is witnessed by the replay's context-menu arms, which now read
+    /// this export: an export that refused everything fails them.)
+    #[test]
+    fn a_row_menu_query_is_refused_by_name() {
+        let _g = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let menu = |panel: &str, path: &[u8]| take(unsafe {
+            jas_panel_row_menu(e, panel.as_ptr(), panel.len(), path.as_ptr(), path.len()) });
+        let class = || take(unsafe { jas_last_error_json(e) });
+        let layers = "layers_panel_content";
+        assert_eq!(menu(layers, &[0xff, 0xfe]), "");
+        assert_eq!(class(), refusal("BadUtf8", ""));
+        assert_eq!(menu(layers, b"{"), "");
+        assert_eq!(class(), refusal("BadJson", "{"));
+        assert_eq!(menu("no_such_panel", b"[]"), "");
+        assert_eq!(class(), refusal("MissingTarget", "no_such_panel"));
+        assert_eq!(menu(layers, b"[]"), "", "the panel root declares no context menu");
+        assert_eq!(class(), refusal("NoContextMenu", "[]"));
+        assert_eq!(menu(layers, b"[999]"), "", "a path past the content names nothing");
+        assert!(class().contains("MissingTarget") || class().contains("NoRow"), "{}", class());
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Every refusal is the empty span, names its class, and leaves the held
+    /// layout byte-identical; the control op between them DOES change it, so an
+    /// entry that refused everything could not pass.
+    #[test]
+    fn a_layout_op_the_dispatcher_would_skip_is_refused_by_name() {
+        let _g = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        assert_eq!(take(unsafe { jas_layout_state(e) }), "", "nothing before a load");
+        assert_eq!(take(unsafe { jas_last_error_json(e) }), refusal("NoLayout", ""));
+        assert_eq!(layout_op(e, r#"{"op":"redock","dock_id":1}"#), "");
+        assert_eq!(take(unsafe { jas_last_error_json(e) }), refusal("NoLayout", ""));
+        let held = layout_load(e, "Default");
+        for (op, class, detail) in [
+            (r#"{"op":"no_such_verb"}"#, "BadLayoutOp", "no_such_verb"),
+            (r#"{"dock_id":0}"#, "BadLayoutOp", ""),
+            (r#"["detach_group"]"#, "BadLayoutOp", ""),
+            (r#"{"op":"show_panel"}"#, "BadLayoutOp", "show_panel"),
+            ("{not json", "BadJson", ""),
+        ] {
+            assert_eq!(layout_op(e, op), "", "{op} is refused");
+            assert_eq!(take(unsafe { jas_last_error_json(e) }), refusal(class, detail), "{op}");
+            assert_eq!(take(unsafe { jas_layout_state(e) }), held, "{op} changed nothing");
+        }
+        assert_ne!(layout_op(e, r#"{"op":"toggle_group_collapsed","dock_id":0,"group_idx":0}"#), held,
+                   "the control op changes the layout");
+        unsafe { jas_engine_free(e) };
+    }
+
+    #[test]
+    fn a_layout_the_bundle_lacks_is_refused_and_the_held_one_kept() {
+        let _g = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let held = layout_load(e, "Minimal");
+        assert!(!held.is_empty());
+        assert_eq!(layout_load(e, "No Such Layout"), "");
+        assert_eq!(take(unsafe { jas_last_error_json(e) }), refusal("LayoutRefused", "No Such Layout"));
+        assert_eq!(take(unsafe { jas_layout_state(e) }), held);
+        unsafe { jas_engine_free(e) };
+    }
+
     fn doc_json(e: *mut JasEngine) -> String {
         take(unsafe { jas_document_json(e) })
     }
@@ -4103,12 +9799,127 @@ mod tests {
         assert_eq!(unsafe { jas_dispatch_event(e, op.as_ptr(), op.len()) }, JasStatus::Ok);
     }
 
+    fn script_seed(e: *mut JasEngine, json: &str) -> (JasStatus, String) {
+        let s = unsafe { jas_script_seed_panel(e, json.as_ptr(), json.len()) };
+        (s, last_error_of(e))
+    }
+
+    /// Row 319 (flask STATUS-flask 1099): a seed the door ACKNOWLEDGES is what
+    /// the panel PLANS. Measured on Windows: `mode = "rgb"` on the Colour panel
+    /// read `SEED … ok` and the panel still drew HSB. The control asserts the
+    /// default first, so a plan that drew nothing cannot pass.
+    #[test]
+    fn a_seeded_colour_mode_is_the_mode_the_panel_plans() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let plans = |e: *mut JasEngine, id: &str| plan_of(e, "color_panel_content", 228, 0).contains(&format!("\"{id}\""));
+        assert!(plans(e, "cp_h") && !plans(e, "cp_r"), "the control: the default mode plans HSB");
+        assert_eq!(script_seed(e, r#"{"panel":"color_panel_content","key":"mode","value":"rgb"}"#),
+                   (JasStatus::Ok, String::new()));
+        assert!(plans(e, "cp_r") && !plans(e, "cp_h"), "the seeded mode is the planned mode");
+        // The colour panel's other declared keys are CHANNELS the slice derives
+        // from the active colour. A store copy of one would mask the slice in
+        // every later plan, so the door REFUSES it by name and writes nothing.
+        let kind = |err: &str| serde_json::from_str::<serde_json::Value>(err).ok()
+            .and_then(|v| v["panel_event"].as_str().map(str::to_string)).unwrap_or_default();
+        let before = plan_of(e, "color_panel_content", 228, 0);
+        for key in ["h", "r", "hex", "k"] {
+            let (s, err) = script_seed(e, &format!(r#"{{"panel":"color_panel_content","key":"{key}","value":"1"}}"#));
+            assert_eq!(s, JasStatus::MissingTarget, "{key}");
+            assert_eq!(kind(&err), "SliceOwnedKey", "{key}: {err}");
+        }
+        assert_eq!(plan_of(e, "color_panel_content", 228, 0), before, "no refusal changed the plan");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 284 (jas STATUS-flask 1027 item 2): THE SCRIPT SEED DOOR. A script's
+    /// `app_state.panels.<content id>.<key>` reaches a native shell's engine as
+    /// it reaches Rust's replay (`script_seed_panel`): a key the panel's
+    /// `state:` declares is set, read back as a person's own selection would be
+    /// (the Artboards menu's Options enables), and anything else is refused by
+    /// name, with no state changed.
+    #[test]
+    fn a_script_seed_sets_a_declared_panel_key_as_the_replay_does() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+        let svg = std::fs::read_to_string(format!("{root}/test_fixtures/svg/paragraph_justified.svg")).unwrap();
+        let e = jas_engine_new();
+        assert!(engine_of(e).open_svg(&svg), "the fixture opens as the shell opens it");
+        let options = |e: *mut JasEngine| panel_menu(e, "artboards_panel_content").0.iter()
+            .find(|r| r["action"] == "open_artboard_options").map(|r| r["enabled"].clone());
+        assert_eq!(options(e), Some(serde_json::json!(false)), "the control: nothing selected, Options is disabled");
+        assert_eq!(script_seed(e, r#"{"panel":"artboards_panel_content","key":"artboards_panel_selection","value":["zs8ap4x3"]}"#),
+                   (JasStatus::Ok, String::new()));
+        assert_eq!(options(e), Some(serde_json::json!(true)), "the seed is the selection a person makes");
+        // The channel's KIND is read exactly (the detail repeats the word, so
+        // a `contains` could not tell a wrong kind from the right one).
+        let kind = |err: &str| serde_json::from_str::<serde_json::Value>(err).ok()
+            .and_then(|v| v["panel_event"].as_str().map(str::to_string)).unwrap_or_default();
+        let (s, err) = script_seed(e, r#"{"panel":"no_such_panel_content","key":"k","value":1}"#);
+        assert_eq!(s, JasStatus::MissingTarget);
+        assert_eq!(kind(&err), "UnknownPanel", "{err}");
+        let (s, err) = script_seed(e, r#"{"panel":"artboards_panel_content","key":"not_a_declared_key","value":1}"#);
+        assert_eq!(s, JasStatus::MissingTarget);
+        assert_eq!(kind(&err), "UndeclaredPanelKey", "{err}");
+        assert_eq!(script_seed(e, "{nope").0, JasStatus::BadJson);
+        let (s, err) = script_seed(e, r#"{"key":"artboards_panel_selection","value":[]}"#);
+        assert_eq!(s, JasStatus::MissingParam);
+        assert!(err.contains("MissingParam"), "{err}");
+        assert_eq!(options(e), Some(serde_json::json!(true)), "no refusal changed the state");
+        assert_eq!(script_seed(e, r#"{"panel":"artboards_panel_content","key":"artboards_panel_selection","value":[]}"#).0, JasStatus::Ok);
+        assert_eq!(options(e), Some(serde_json::json!(false)), "and an empty seed empties it again");
+        assert_eq!(unsafe { jas_script_seed_panel(std::ptr::null_mut(), b"{}".as_ptr(), 2) }, JasStatus::NullHandle);
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// The seed door's refusal is TYPED (the #1153 review): its kind is the
+    /// name the FFI seam reports, never the message's first word ("no
+    /// workspace" read as the kind `no`), and its message is the one the
+    /// replay has always carried, byte for byte.
+    #[test]
+    fn a_seed_refusal_names_its_kind_and_keeps_the_replays_message() {
+        use super::SeedRefusal as R;
+        let cases = [
+            (R::NoWorkspace, "NoWorkspace", "no workspace"),
+            (R::UnknownPanel("p".into()), "UnknownPanel", "UnknownPanel p"),
+            (R::UndeclaredPanelKey("p".into(), "k".into()), "UndeclaredPanelKey", "UndeclaredPanelKey p.k"),
+        ];
+        for (r, kind, msg) in cases {
+            assert_eq!((r.kind(), r.to_string().as_str()), (kind, msg));
+        }
+    }
+
     fn panel_menu(e: *mut JasEngine, panel: &str) -> (Vec<serde_json::Value>, String) {
         let raw = take(unsafe { jas_panel_menu(e, panel.as_ptr(), panel.len()) });
         let rows = if raw.is_empty() { vec![] } else {
             serde_json::from_str::<serde_json::Value>(&raw).unwrap().as_array().unwrap().clone()
         };
         (rows, take(unsafe { jas_last_error_json(e) }))
+    }
+
+    /// STATUS-jas item 24 (flask §564 finding J). A panel-menu label that is a
+    /// `{{…}}` template arrives RESOLVED: the Layers menu's toggle-all rows say
+    /// what they will do to this document. Until 2026-10-26 the raw template
+    /// reached the Windows flyout. The menu is read again after Hide All
+    /// Layers, so a label stuck in either direction reds.
+    #[test]
+    fn a_panel_menu_label_template_arrives_resolved() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let label = |e: *mut JasEngine, action: &str| {
+            let (rows, err) = panel_menu(e, "layers_panel_content");
+            rows.iter().find(|r| r["action"] == action).map(|r| r["label"].clone())
+                .unwrap_or_else(|| panic!("no {action} row: {err}"))
+        };
+        assert_eq!(label(e, "toggle_all_layers_visibility"), "Hide All Layers");
+        assert_eq!(label(e, "toggle_all_layers_lock"), "Lock All Layers");
+        let req = r#"{"panel":"layers_panel_content","action":"toggle_all_layers_visibility"}"#;
+        let _reply = take(unsafe { jas_dispatch_action(e, req.as_ptr(), req.len()) });
+        let err = take(unsafe { jas_last_error_json(e) });
+        assert!(!err.contains("Unknown"), "hide all: {err}");
+        assert_eq!(label(e, "toggle_all_layers_visibility"), "Show All Layers", "every layer is hidden now");
+        assert_eq!(label(e, "toggle_all_layers_lock"), "Lock All Layers", "the control: nothing was locked");
+        unsafe { jas_engine_free(e) };
     }
 
     #[test]
@@ -4176,6 +9987,119 @@ mod tests {
         assert_eq!(engine_of(f).store.borrow().get_panel(pid, "use_preview_bounds"), &was,
             "without its panel the action cannot reach the panel's state");
         unsafe { jas_engine_free(f) };
+    }
+
+    #[test]
+    fn dispatch_runs_an_action_by_id_in_a_named_panels_scope() {
+        // `{"panel", "action"}`: an action a panel's own widget runs (a
+        // breadcrumb's `exit_isolation_to_level`, on no menu), with that panel
+        // active and in its scope, as the widget's click runs it. The same
+        // action with no panel cannot reach the panel's state (the control in
+        // the test above).
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let pid = "align_panel_content";
+        let _ = panel_menu(e, pid);
+        let before = engine_of(e).store.borrow().get_panel(pid, "use_preview_bounds").clone();
+        let (reply, err) = dispatch(e, r#"{"panel":"align_panel_content","action":"toggle_use_preview_bounds"}"#);
+        assert!(!reply.is_empty() && err.is_empty(), "the action ran in its panel: {err}");
+        let after = engine_of(e).store.borrow().get_panel(pid, "use_preview_bounds").clone();
+        assert_ne!(before, after, "the panel's own flag moved: {before} -> {after}");
+        // Neither a menu index nor an action names nothing to run.
+        let (r2, e2) = dispatch(e, r#"{"panel":"align_panel_content"}"#);
+        assert!(r2.is_empty() && e2.contains("UnknownMenuItem"), "{e2}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// `{"panel", "key", "mods"?}`: a key on a focused panel, resolved against
+    /// that panel's `keyboard:` rows (`resolve_panel_key`, STATUS-jas item 8
+    /// class L step 2b) in its scope, then run as `{"panel", "action"}` runs.
+    /// The Windows tree sends it; the web and the Mac resolve the same rows.
+    fn layers_selection(e: *mut JasEngine) -> serde_json::Value {
+        engine_of(e).store.borrow().get_panel("layers_panel_content", "layers_panel_selection").clone()
+    }
+
+    fn with_layers_selection(e: *mut JasEngine, paths: serde_json::Value) {
+        let _ = panel_menu(e, "layers_panel_content");
+        engine_of(e).store.borrow_mut().set_panel("layers_panel_content", "layers_panel_selection", paths);
+    }
+
+    /// G11 (STATUS-jas row 73): Enter Isolation Mode in the ENGINE must reach
+    /// the MODEL's stack, which the anchor tools read (Partial / Interior
+    /// Selection's hit, `effects.rs`), not only the Layers panel's store bucket.
+    /// Read 2026-11-07: nothing copies the bucket to the model, so the Windows
+    /// app could show the breadcrumb while its tools ignore isolation. This
+    /// arm is that measurement (STATUS-flask §744 asks the same of the app).
+    #[test]
+    fn enter_isolation_in_the_engine_reaches_the_models_stack() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("multi_layer.svg");
+        with_layers_selection(e, serde_json::json!([{"__path__": [1]}]));
+        let (reply, err) = dispatch(e, r#"{"panel":"layers_panel_content","action":"enter_isolation_mode"}"#);
+        assert!(!reply.is_empty() && err.is_empty(), "Enter Isolation Mode ran: {err}");
+        let bucket = engine_of(e).store.borrow().get_panel("layers_panel_content", "isolation_stack").clone();
+        let model = engine_of(e).model.borrow().isolation_stack.clone();
+        assert_eq!(model, vec![vec![1usize]], "the MODEL's stack; the panel bucket reads {bucket}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    #[test]
+    fn a_panel_key_runs_the_panels_keyboard_row() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("multi_layer.svg");
+        with_layers_selection(e, serde_json::json!([{"__path__": [1]}]));
+        let (reply, err) = dispatch(e, r#"{"panel":"layers_panel_content","key":"ArrowDown"}"#);
+        assert!(!reply.is_empty() && err.is_empty(), "the Down row ran: {err}");
+        assert_eq!(layers_selection(e), serde_json::json!([{"__path__": [1, 0]}]));
+        unsafe { jas_engine_free(e) };
+    }
+
+    #[test]
+    fn a_panel_key_carries_its_mods() {
+        // Ctrl+A is `layers_select_all`: the visible rows, top first.
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("multi_layer.svg");
+        with_layers_selection(e, serde_json::json!([{"__path__": [1]}]));
+        let (reply, err) = dispatch(e, r#"{"panel":"layers_panel_content","key":"a","mods":{"ctrl":true}}"#);
+        assert!(!reply.is_empty() && err.is_empty(), "the Ctrl+A row ran: {err}");
+        assert_eq!(layers_selection(e), serde_json::json!([
+            {"__path__": [1]}, {"__path__": [1, 0]}, {"__path__": [0]}, {"__path__": [0, 0]}]));
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 119 (row 76's fall-through ruling): a COMMAND chord no panel row
+    /// binds reaches the menubar's route, as on the web and in the Mac's menus.
+    /// Ctrl+Z on a focused Layers tree undoes; an unbound command chord with no
+    /// menubar binding is the key route's own `KeyUnhandled`, never a panel
+    /// refusal.
+    #[test]
+    fn a_command_chord_no_panel_row_binds_falls_through_to_the_menubar_route() {
+        // The undo itself (eye click, Ctrl+Z, the document restored) is the
+        // replay arm `an_unbound_panel_key_falls_through_to_the_menubar_shortcut`.
+        // This arm pins the ROUTE: a command chord leaves the panel door.
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("multi_layer.svg");
+        let (_, err) = dispatch(e, r#"{"panel":"layers_panel_content","key":"Z","mods":{"ctrl":true}}"#);
+        assert!(!err.contains("UnboundPanelKey"), "Ctrl+Z was refused as a panel key: {err}");
+        // Meta is the vocabulary's Ctrl too. Ctrl+J binds nothing anywhere, so
+        // the key route's own answer comes back, not the panel's refusal.
+        let (reply, err) = dispatch(e, r#"{"panel":"layers_panel_content","key":"J","mods":{"meta":true}}"#);
+        assert!(reply.is_empty() && err.contains("KeyUnhandled") && !err.contains("UnboundPanelKey"), "{err}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    #[test]
+    fn a_panel_key_no_row_binds_is_refused_by_name_and_runs_nothing() {
+        // An UNMODIFIED key is not the menubar's: it never falls through to
+        // the app's shortcuts (`A` alone is the Direct Selection tool there).
+        // A command chord does (row 119, the next arm).
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("multi_layer.svg");
+        with_layers_selection(e, serde_json::json!([{"__path__": [1]}]));
+        let (reply, err) = dispatch(e, r#"{"panel":"layers_panel_content","key":"a"}"#);
+        assert!(reply.is_empty() && err.contains("UnboundPanelKey") && err.contains("layers_panel_content"), "{err}");
+        assert_eq!(layers_selection(e), serde_json::json!([{"__path__": [1]}]), "nothing moved");
+        unsafe { jas_engine_free(e) };
     }
 
     #[test]
@@ -4263,7 +10187,7 @@ mod tests {
         let reply: serde_json::Value = serde_json::from_str(&reply)
             .unwrap_or_else(|_| panic!("the reply must be JSON: {reply:?} (error {err:?})"));
         let keys: Vec<&String> = reply.as_object().unwrap().keys().collect();
-        assert_eq!(keys, vec!["changed", "dialog", "doc_changed", "remove_tab"], "{reply}");
+        assert_eq!(keys, vec!["changed", "clipboard_write", "close_window", "dialog", "doc_changed", "export_pdf", "layout", "menu", "remove_tab", "save_all_then_close", "writes"], "{reply}");
         assert_eq!(reply["doc_changed"], false);
         assert_eq!(err, "", "rows moved, so this is not Unchanged");
         let changed = reply["changed"].as_array().expect("changed is an array");
@@ -4287,7 +10211,7 @@ mod tests {
             vec![rect(10.0, 0.0, 5.0, 5.0), rect(10.0, 20.0, 5.0, 5.0)], &[0, 1]));
         let before = doc_json(e);
         let (reply, err) = behave(e, ALIGN, LEFT);
-        assert_eq!(reply, r#"{"changed":[],"dialog":null,"doc_changed":false,"remove_tab":null}"#);
+        assert_eq!(reply, r#"{"changed":[],"clipboard_write":null,"close_window":false,"dialog":null,"doc_changed":false,"export_pdf":null,"layout":null,"menu":null,"remove_tab":null,"save_all_then_close":false,"writes":[]}"#);
         assert_eq!(err, refusal("Unchanged", "align_left_button"));
         assert_eq!(doc_json(e), before);
         assert!(!engine_of(e).with_model(|m| m.can_undo()), "an empty step was recorded");
@@ -4343,13 +10267,13 @@ mod tests {
 
         // -> H1: the behavior runs and moves the document.
         let (reply, err) = behave(e, ALIGN, &click);
-        assert_eq!((reply.as_str(), err.as_str()), (r#"{"changed":[],"dialog":null,"doc_changed":true,"remove_tab":null}"#, ""));
+        assert_eq!((reply.as_str(), err.as_str()), (r#"{"changed":[],"clipboard_write":null,"close_window":false,"dialog":null,"doc_changed":true,"export_pdf":null,"layout":null,"menu":null,"remove_tab":null,"save_all_then_close":false,"writes":[]}"#, ""));
         let h1 = doc_json(e);
         assert_ne!(h1, hs, "the click reported a change and the document did not move");
 
         // -> H1B: the selection is aligned now, and the engine SAYS so.
         assert_eq!(behave(e, ALIGN, &click),
-                   (r#"{"changed":[],"dialog":null,"doc_changed":false,"remove_tab":null}"#.to_string(), refusal("Unchanged", widget)));
+                   (r#"{"changed":[],"clipboard_write":null,"close_window":false,"dialog":null,"doc_changed":false,"export_pdf":null,"layout":null,"menu":null,"remove_tab":null,"save_all_then_close":false,"writes":[]}"#.to_string(), refusal("Unchanged", widget)));
         assert_eq!(doc_json(e), h1);
 
         // -> H2: ONE undo restores the post-select document, so the second
@@ -4657,7 +10581,8 @@ mod tests {
         let _counters = crate::ffi_instr::test_lock::lock();
         let ws = Workspace::load().unwrap();
         let mut clicks: Vec<(String, Vec<String>)> = vec![];
-        fn walk(node: &serde_json::Value, out: &mut Vec<(String, Vec<String>)>) {
+        fn walk(node: &serde_json::Value, actions: &serde_json::Value,
+                out: &mut Vec<(String, Vec<String>)>) {
             if let (Some(id), Some(behaviors)) = (node["id"].as_str(), node["behavior"].as_array()) {
                 for b in behaviors {
                     if b["event"].as_str().unwrap_or("click") != "click" {
@@ -4665,8 +10590,14 @@ mod tests {
                     }
                     // A render key is written by `set:` or by `swap:` (Swap
                     // Arrowheads, whose batch the engine refused until it
-                    // hosted `swap_panel_state`).
-                    let effects = || b["effects"].as_array().into_iter().flatten();
+                    // hosted `swap_panel_state`). A behavior that names an
+                    // `action` writes what that action's effects write (the
+                    // Swap button, since 2026-10-25).
+                    let body = match b["action"].as_str() {
+                        Some(a) => &actions[a]["effects"],
+                        None => &b["effects"],
+                    };
+                    let effects = || body.as_array().into_iter().flatten();
                     let keys: Vec<String> = effects()
                         .filter_map(|eff| eff["set"].as_object())
                         .flat_map(|m| m.keys().cloned())
@@ -4681,11 +10612,11 @@ mod tests {
             }
             for k in ["children", "do"] {
                 if let Some(items) = node[k].as_array() {
-                    items.iter().for_each(|c| walk(c, out));
+                    items.iter().for_each(|c| walk(c, actions, out));
                 }
             }
         }
-        walk(&ws.panel(STROKE).unwrap()["content"], &mut clicks);
+        walk(&ws.panel(STROKE).unwrap()["content"], ws.actions(), &mut clicks);
         assert!(clicks.len() >= 10, "the census read {} clicks: {clicks:?}", clicks.len());
         assert!(clicks.iter().any(|(w, _)| w == "stk_swap_arrowheads"),
                 "the `swap:` writes are not in the census: {clicks:?}");
@@ -4913,6 +10844,24 @@ mod tests {
                 })
                 .collect()
         })
+    }
+
+    /// flask STATUS 549 finding G: on Windows the Paragraph panel's Hyphenate
+    /// checkbox read Off with two hyphenated paragraphs selected. The panel
+    /// was opened BEFORE Select All, as flask's was, so this reads the plan the
+    /// shell draws after the selection changed.
+    #[test]
+    fn the_paragraph_panel_hyphenate_checkbox_reads_the_selected_paragraphs() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("paragraph_hyphenated_mixed.svg");
+        assert_eq!(leaf(e, PARAGRAPH, "pg_hyphenate")["values"]["bind.checked"], "false",
+                   "nothing selected: the panel shows its default");
+        let (reply, err) = dispatch(e, r#"{"action":"select_all","params":{}}"#);
+        assert!(!reply.is_empty(), "select_all: {err}");
+        assert_eq!(engine_of(e).with_model(|m| m.document().selection.len()), 2);
+        assert_eq!(leaf(e, PARAGRAPH, "pg_hyphenate")["values"]["bind.checked"], "true",
+                   "both selected paragraphs are hyphenated");
+        unsafe { jas_engine_free(e) };
     }
 
     /// **W2b-7's oracle.** An alignment commit on a selected paragraph puts
@@ -5146,6 +11095,45 @@ mod tests {
         }
         undo(e);
         assert_eq!(doc_json(e), doc_before, "ONE undo must restore the document");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 175: THE CHEVRON REVEALS AN OPACITY SLIDER, AND THE SLIDER COMMITS
+    /// AS THE FIELD DOES. `op_disclosure` named `open_opacity_slider_popover`,
+    /// which no port defined, so it was dead everywhere. Now it toggles
+    /// `panel.slider_shown`, which shows `op_slider_row`, and the row's slider
+    /// is bound to `panel.opacity`: its commit runs the Opacity field's law.
+    #[test]
+    fn the_opacity_chevron_reveals_a_slider_that_commits_like_the_field() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = untransformed_engine();
+        // A shown container is in `containers` with its `bind.visible`; a
+        // hidden one is listed by PATH in `hidden` (row 1b is child 1).
+        let shown = |e| {
+            let plan: serde_json::Value = serde_json::from_str(&plan_of(e, OPACITY, 228, 0)).unwrap();
+            let listed = plan["containers"].as_array().unwrap().iter()
+                .any(|c| c["id"] == "op_slider_row" && c["values"]["bind.visible"] == "true");
+            let hidden = plan["hidden"].as_array().unwrap().iter().any(|p| *p == serde_json::json!([1]));
+            assert_ne!(listed, hidden, "op_slider_row must be exactly one of shown or hidden");
+            if listed { "true" } else { "false" }
+        };
+        assert_eq!(shown(e), "false", "the slider row starts hidden");
+        let (reply, err) = behave(e, OPACITY, r#"{"widget":"op_disclosure","event":"click"}"#);
+        assert!(!reply.is_empty(), "the chevron was refused: {err}");
+        assert_eq!(shown(e), "true", "the chevron reveals the slider row");
+
+        assert!(selected_opacities(e).iter().all(|(o, _)| (*o - 0.4).abs() > 1e-9),
+                "the commit could not be seen: something is already at 0.4");
+        let doc_before = doc_json(e);
+        let (reply, err) = behave(e, OPACITY, r#"{"widget":"op_opacity_slider","event":"commit","value":"40"}"#);
+        assert_eq!(err, "", "{reply}");
+        for (i, (o, _)) in selected_opacities(e).iter().enumerate() {
+            assert!((o - 0.4).abs() < 1e-9, "element {i} reads {o} after the slider's commit");
+        }
+        undo(e);
+        assert_eq!(doc_json(e), doc_before, "ONE undo restores the document");
+        let _ = behave(e, OPACITY, r#"{"widget":"op_disclosure","event":"click"}"#);
+        assert_eq!(shown(e), "false", "a second click hides it");
         unsafe { jas_engine_free(e) };
     }
 
@@ -5443,17 +11431,196 @@ mod tests {
     }
 
     /// **D6/D7.** A log-only action is a stub for work a platform supplies, and
-    /// it is refused as one. (Its example was `sym_new` until W2b-17 hosted the
-    /// Symbols verbs; `open_brush_libraries_menu` is still a stub.)
+    /// it is refused as one, by the shared batch runner both doors use. Its
+    /// example was `sym_new` until W2b-17 hosted the Symbols verbs, then the
+    /// Brushes library button until STATUS-jas row 8 wired it to `open_menu`.
+    /// No ENABLED widget dispatches a log-only action since (Rearrange's is
+    /// `disabled: true` and reads `Disabled`), so the stub is driven through
+    /// the panel-menu door: Artboards ▸ Convert to Artboards, its index read
+    /// from the bundle.
     #[test]
-    fn panel_behavior_refuses_a_log_only_action_by_name() {
+    fn a_log_only_panel_action_is_refused_by_name() {
+        use crate::panel_behavior::test_fixture::misaligned;
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let ws = Workspace::load().expect("workspace");
+        let menu = ws.panel_menu("artboards_panel_content");
+        let at = menu.iter().position(|m| m.get("action").and_then(|a| a.as_str()) == Some("convert_to_artboards"))
+            .expect("the Artboards menu carries Convert to Artboards");
+        let logged = ws.actions().get("convert_to_artboards").and_then(|a| a["effects"][0]["log"].as_str())
+            .expect("convert_to_artboards is still a log-only stub; pick another")
+            .to_string();
+        let e = engine_with(misaligned(&[0]));
+        let (reply, err) = dispatch(e, &format!(r#"{{"panel":"artboards_panel_content","menu_index":{at}}}"#));
+        assert_eq!(reply, "");
+        assert_eq!(err, refusal("PlatformEffect", &format!("Logged:{logged}")));
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// An `items_from` item's rows, for a shell to draw (row 8): the plan row
+    /// of Brushes ▸ Open Brush Library carries `"rows"`, each
+    /// `{"index", "label", "action", "enabled", "checked"}` evaluated in the
+    /// panel's engine scope, and a row goes back as
+    /// `{"panel", "menu_index", "row"}`. A plain item carries no `rows`.
+    #[test]
+    fn an_items_from_menu_item_plans_its_rows_and_dispatches_one_by_index() {
+        use crate::panel_behavior::test_fixture::misaligned;
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_with(misaligned(&[0]));
+        let plan_row = |e| {
+            let (rows, err) = panel_menu(e, "brushes_panel_content");
+            assert_eq!(err, "", "the plan: {err}");
+            rows.into_iter().find(|r| r["label"] == "Open Brush Library").expect("the item is planned")
+        };
+        let item = plan_row(e);
+        assert_eq!(item["rows"], serde_json::json!([{"index": 0, "label": "Default Brushes",
+            "action": "toggle_brush_library_open", "enabled": true, "checked": true}]), "{item}");
+        let (rows, _) = panel_menu(e, "brushes_panel_content");
+        let plain = rows.iter().find(|r| r["action"] == "save_brush_library").expect("Save Brush Library");
+        assert!(plain.get("rows").is_none(), "a plain item has no rows: {plain}");
+
+        let at = item["index"].as_u64().unwrap();
+        let (reply, err) = dispatch(e, &format!(r#"{{"panel":"brushes_panel_content","menu_index":{at},"row":0}}"#));
+        assert_eq!(err, "", "{reply}");
+        assert_eq!(plan_row(e)["rows"][0]["checked"], serde_json::json!(false), "the row closed its library");
+        let (reply, err) = dispatch(e, &format!(r#"{{"panel":"brushes_panel_content","menu_index":{at},"row":0}}"#));
+        assert_eq!(err, "", "{reply}");
+        assert_eq!(plan_row(e)["rows"][0]["checked"], serde_json::json!(true), "and reopened it");
+
+        // A row past the end, and a row on an item with no rows, name nothing.
+        let (_r, err) = dispatch(e, &format!(r#"{{"panel":"brushes_panel_content","menu_index":{at},"row":1}}"#));
+        assert_eq!(err, refusal("UnknownMenuItem", &format!("brushes_panel_content[{at}].row[1]")));
+        let plain_at = plain["index"].as_u64().unwrap();
+        let (_r, err) = dispatch(e, &format!(r#"{{"panel":"brushes_panel_content","menu_index":{plain_at},"row":0}}"#));
+        assert_eq!(err, refusal("UnknownMenuItem", &format!("brushes_panel_content[{plain_at}].row[0]")));
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Open Gradient Library (§3.4) plans its rows on the engine too: the
+    /// store's `data` carries the bundle's gradient libraries, as it carries
+    /// the brush and swatch ones. One row per library, `neutrals` checked.
+    #[test]
+    fn the_gradient_library_item_plans_one_row_per_bundled_library() {
+        use crate::panel_behavior::test_fixture::misaligned;
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_with(misaligned(&[0]));
+        let (rows, err) = panel_menu(e, "gradient_panel_content");
+        assert_eq!(err, "", "{err}");
+        let item = rows.into_iter().find(|r| r["label"] == "Open Gradient Library").expect("planned");
+        let labels: Vec<_> = item["rows"].as_array().unwrap_or_else(|| panic!("no rows: {item}"))
+            .iter().map(|r| (r["label"].clone(), r["checked"].clone())).collect();
+        assert_eq!(labels.len(), 3, "{item}");
+        assert_eq!(labels[0].1, serde_json::json!(true), "neutrals is the default: {item}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// The Brushes toolbar's library button runs `open_menu` (row 8): a HOST
+    /// request. The engine owns no menus, so the act reply NAMES it,
+    /// `"menu": <item id>`, for the shell to pop up the declared item's rows
+    /// (its `jas_panel_menu` plan); every other reply carries `"menu": null`.
+    /// The request is taken by the reply that names it, so it is named once.
+    /// A library save queues a file write the engine cannot do (it owns no
+    /// file system), so the act reply NAMES it: `"writes": [{kind, slug,
+    /// manifest}...]`, taken from the store by the reply that names it; every
+    /// other reply carries `[]`. The Windows shell writes each (row 8, §3.4).
+    #[test]
+    fn a_library_save_names_its_file_write_in_the_reply_once() {
+        use crate::panel_behavior::test_fixture::misaligned;
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_with(misaligned(&[0]));
+        let (reply, err) = dispatch(e, r#"{"action":"save_brush_library_confirm","params":{"library":"default_brushes","name":"My Set"}}"#);
+        assert_eq!(err, "", "{reply}");
+        let v: serde_json::Value = serde_json::from_str(&reply).expect("an act reply");
+        let writes = v["writes"].as_array().unwrap_or_else(|| panic!("no writes key: {reply}"));
+        assert_eq!(writes.len(), 1, "{reply}");
+        assert_eq!(writes[0]["kind"], serde_json::json!("brush_library"));
+        assert_eq!(writes[0]["slug"], serde_json::json!("my_set"));
+        assert_eq!(writes[0]["manifest"]["name"], serde_json::json!("My Set"));
+        let (reply, err) = dispatch(e, r#"{"action":"toggle_brush_library_open","params":{"library":"default_brushes"}}"#);
+        assert_eq!(err, "", "{reply}");
+        let v: serde_json::Value = serde_json::from_str(&reply).expect("an act reply");
+        assert_eq!(v["writes"], serde_json::json!([]), "taken by the reply that named it: {reply}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 149: a library saved on Windows survives a relaunch. The shell hands
+    /// the engine its saved root once, after `jas_engine_new`; the engine lays
+    /// the user's libraries over the bundle's by slug (the Mac's launch merge,
+    /// `BrushLibraryStore.merged`), and the reply counts what it took.
+    #[test]
+    fn the_saved_libraries_root_lays_the_users_libraries_over_the_bundles() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let before = engine_of(e).store.borrow().data().clone();
+        let first_swatch = before["swatch_libraries"].as_object().and_then(|m| m.keys().next().cloned())
+            .expect("the bundle has a swatch library");
+        let root = std::env::temp_dir().join(format!("jas-row149-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("brushes/mine")).unwrap();
+        std::fs::write(root.join("brushes/mine/library.json"), r#"{"name": "Mine", "brushes": []}"#).unwrap();
+        std::fs::create_dir_all(root.join("swatches")).unwrap();
+        std::fs::write(root.join(format!("swatches/{first_swatch}.json")), r#"{"name": "Shadowed", "swatches": []}"#).unwrap();
+        std::fs::write(root.join("swatches/junk.json"), "[1]").unwrap();
+
+        let r = root.to_str().unwrap();
+        let reply = unsafe { jas_engine_load_user_libraries(e, r.as_ptr(), r.len()) };
+        let v: serde_json::Value = serde_json::from_str(&take(reply)).expect("a JSON reply");
+        assert_eq!(v, serde_json::json!({"brush_libraries": 1, "swatch_libraries": 1, "gradient_libraries": 0}));
+        {
+            let store = engine_of(e).store.borrow();
+            let data = store.data();
+            assert_eq!(data["brush_libraries"]["mine"]["name"], "Mine");
+            for slug in before["brush_libraries"].as_object().unwrap().keys() {
+                assert!(data["brush_libraries"].get(slug).is_some(), "the bundle's {slug} is kept");
+            }
+            assert_eq!(data["swatch_libraries"][first_swatch.as_str()]["name"], "Shadowed", "the user's wins");
+            assert!(data["swatch_libraries"].get("junk").is_none(), "a non-object file is skipped");
+            assert_eq!(data["gradient_libraries"], before["gradient_libraries"]);
+        }
+
+        // An absent root takes nothing and changes nothing.
+        let after_one = engine_of(e).store.borrow().data().clone();
+        let missing = root.join("absent");
+        let m = missing.to_str().unwrap();
+        let reply = unsafe { jas_engine_load_user_libraries(e, m.as_ptr(), m.len()) };
+        let v: serde_json::Value = serde_json::from_str(&take(reply)).unwrap();
+        assert_eq!(v, serde_json::json!({"brush_libraries": 0, "swatch_libraries": 0, "gradient_libraries": 0}));
+        assert_eq!(engine_of(e).store.borrow().data(), &after_one);
+
+        // Bad UTF-8 is refused with the empty span; a NULL engine too.
+        let bad = [0xffu8, 0xfe];
+        let reply = unsafe { jas_engine_load_user_libraries(e, bad.as_ptr(), bad.len()) };
+        assert_eq!(reply.len, 0);
+        let reply = unsafe { jas_engine_load_user_libraries(std::ptr::null_mut(), r.as_ptr(), r.len()) };
+        assert_eq!(reply.len, 0);
+        let _ = std::fs::remove_dir_all(&root);
+        unsafe { jas_engine_free(e) };
+    }
+
+    #[test]
+    fn the_brush_libraries_button_names_its_menu_in_the_reply() {
         use crate::panel_behavior::test_fixture::misaligned;
         let _counters = crate::ffi_instr::test_lock::lock();
         let e = engine_with(misaligned(&[0]));
         let (reply, err) = behave(e, "brushes_panel_content",
                                   r#"{"widget":"bp_libraries_menu_btn","event":"click"}"#);
-        assert_eq!(reply, "");
-        assert_eq!(err, refusal("PlatformEffect", "Logged:open_brush_libraries_menu"));
+        assert_eq!(err, "", "a menu request is not Unchanged");
+        let v: serde_json::Value = serde_json::from_str(&reply).expect("an act reply");
+        assert_eq!(v["menu"], serde_json::json!("bp_menu_open_library"), "{reply}");
+        assert_eq!(v["doc_changed"], serde_json::json!(false));
+        // The named id is a plan row's `id`, so a shell finds the rows to pop up
+        // without knowing any panel's ids (flask, row 8 shell half).
+        let (rows, err) = panel_menu(e, "brushes_panel_content");
+        assert_eq!(err, "", "the plan: {err}");
+        let named = rows.iter().find(|r| r["id"] == v["menu"]).unwrap_or_else(|| panic!("no plan row has id {}", v["menu"]));
+        assert_eq!(named["label"], serde_json::json!("Open Brush Library"), "{named}");
+        assert!(named["rows"].is_array(), "the named row carries its rows: {named}");
+        assert!(rows.iter().filter(|r| r["kind"] == "item").all(|r| r.get("id").is_some()),
+                "every item row carries `id` (null when the node has none)");
+        // The next act names no menu: the request was taken by the reply above.
+        let (reply, err) = dispatch(e, r#"{"action":"toggle_brush_library_open","params":{"library":"default_brushes"}}"#);
+        assert_eq!(err, "", "{reply}");
+        let v: serde_json::Value = serde_json::from_str(&reply).expect("an act reply");
+        assert_eq!(v["menu"], serde_json::Value::Null, "{reply}");
         unsafe { jas_engine_free(e) };
     }
 
@@ -6365,6 +12532,172 @@ mod tests {
         }
     }
 
+    // `test_fixtures/widget_events/stops_gestures.json` is GENERATED by the
+    // reference (`widget_event.gesture`, WIDGET_EVENTS.md §The stops kind) over
+    // the shipped `grad_slider`. Each case is a SEQUENCE of gestures over one
+    // store, sent through `jas_panel_behavior` as a shell sends them: the
+    // gesture is the event and its raw parameters are `value`. Nothing is
+    // selected, so the panel's stops are the store's (`engine_scope` overlays
+    // the selection's gradient only when there is one).
+    //
+    // Compared after every step: the refusal class (the reference's `inert` is
+    // the door's `EmptyBehavior`), the panel's stops and selection, whether a
+    // press snapshot stands, and the list the `commit` behavior wrote to
+    // `gradient_stops` (null when none ran). Numbers compare as numbers.
+    #[test]
+    fn stops_gesture_corpus_through_the_door() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        use std::collections::HashMap;
+        use crate::interpreter::gradient_host::GRADIENT_PANEL;
+        use serde_json::json;
+        const CORPUS: &str = "widget_events/stops_gestures.json";
+        let raw = std::fs::read_to_string(format!(
+            "{}/../test_fixtures/{CORPUS}", env!("CARGO_MANIFEST_DIR")))
+            .expect("the stops gesture corpus");
+        let corpus: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let cases = corpus["cases"].as_array().expect("cases");
+        assert!(cases.len() >= 10, "the corpus must not be empty");
+        let mut failures: Vec<String> = vec![];
+        let mut steps = 0;
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let e = jas_engine_new();
+            {
+                let mut store = engine_of(e).store.borrow_mut();
+                let setup = &c["setup"];
+                let scope: HashMap<String, serde_json::Value> = HashMap::from([
+                    ("stops".into(), setup["stops"].clone()),
+                    ("selected_stop_index".into(), setup.get("stop").cloned().unwrap_or(json!(-1))),
+                    ("selected_midpoint_index".into(), setup.get("midpoint").cloned().unwrap_or(json!(-1))),
+                ]);
+                store.init_panel(GRADIENT_PANEL, scope);
+            }
+            for (k, step) in c["steps"].as_array().unwrap().iter().enumerate() {
+                steps += 1;
+                let at = format!("{name} step {k} ({})", step["gesture"]);
+                engine_of(e).store.borrow_mut().set("gradient_stops", serde_json::Value::Null);
+                let ev = json!({"widget": corpus["widget"], "event": step["gesture"],
+                                "value": step["params"]});
+                let (_reply, err) = behave(e, GRADIENT_PANEL, &ev.to_string());
+                let class = serde_json::from_str::<serde_json::Value>(&err).ok()
+                    .and_then(|v| v["panel_event"].as_str().map(str::to_string))
+                    .unwrap_or_default();
+                let x = &step["expected"];
+                let want = match x["outcome"].as_str().unwrap() {
+                    "refused" => x["reason"].as_str().unwrap().to_string(),
+                    "inert" => "EmptyBehavior".to_string(),
+                    _ => String::new(),
+                };
+                if class != want && !(want.is_empty() && class == "Unchanged") {
+                    failures.push(format!("{at}: refusal {class:?}, expected {want:?}"));
+                }
+                let store = engine_of(e).store.borrow();
+                for (field, key) in [("stops", "stops"), ("stop", "selected_stop_index"),
+                                     ("midpoint", "selected_midpoint_index")] {
+                    let got = store.get_panel(GRADIENT_PANEL, key);
+                    if !same_json(got, &x[field]) {
+                        failures.push(format!("{at}: {key} {got} != {}", x[field]));
+                    }
+                }
+                let pressed = !store.get_panel(GRADIENT_PANEL, "stops__press").is_null();
+                if pressed != x["pressed"].as_bool().unwrap() {
+                    failures.push(format!("{at}: pressed {pressed}"));
+                }
+                if !same_json(store.get("gradient_stops"), &x["committed"]) {
+                    failures.push(format!("{at}: committed {} != {}", store.get("gradient_stops"), x["committed"]));
+                }
+                // A double press runs double_click, not commit, so the line
+                // above cannot see it (row 198): its shipped behavior opens the
+                // colour picker exactly when the corpus says behaviors ran.
+                if step["gesture"] == "double_press" {
+                    let ran = x["behaviors_run"].as_i64().unwrap_or(0) > 0;
+                    let open = store.dialog_id() == Some("color_picker");
+                    if open != ran {
+                        failures.push(format!("{at}: picker open {open}, behaviors_run {}", x["behaviors_run"]));
+                    }
+                    drop(store);
+                    if open {
+                        unsafe { jas_dialog_dismiss(e) };
+                    }
+                }
+            }
+            unsafe { jas_engine_free(e) };
+        }
+        assert!(steps >= 30, "only {steps} steps ran");
+        assert!(failures.is_empty(), "{} failure(s):\n{}", failures.len(), failures.join("\n"));
+    }
+
+    /// WIDGET_EVENTS.md §The stops kind, over a SELECTED element, which the
+    /// corpus above cannot reach (it selects nothing). While a press snapshot
+    /// stands, the panel scope shows the store's preview over the selection's
+    /// gradient, and the document is untouched; the release writes the
+    /// document once, and the scope then derives from it again.
+    #[test]
+    fn a_slider_drag_previews_in_the_scope_and_commits_the_document_once() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        use crate::document::test_fixture::{model_with, rect};
+        use crate::interpreter::gradient_host::GRADIENT_PANEL;
+        let e = engine_with(model_with(vec![rect(0.0, 0.0, 10.0, 10.0)], &[0]));
+        let ws = Workspace::load().unwrap();
+        let scope_locations = |e: *mut JasEngine| -> Vec<f64> {
+            panel_ctx(engine_of(e), &ws, GRADIENT_PANEL)["panel"]["stops"].as_array().unwrap()
+                .iter().map(|s| s["location"].as_f64().unwrap()).collect()
+        };
+        let doc_locations = |e: *mut JasEngine| -> Option<Vec<f64>> {
+            engine_of(e).model.borrow().document().get_element(&vec![0, 0])
+                .and_then(|el| el.fill_gradient().map(|g| g.stops.iter().map(|s| s.location).collect()))
+        };
+        let gesture = |e, g: &str, v: &str| behave(e, GRADIENT_PANEL,
+            &format!(r#"{{"widget":"grad_slider","event":"{g}","value":{v}}}"#));
+        // The solid selection reads as the seed: two stops at 0 and 100.
+        assert_eq!(scope_locations(e), vec![0.0, 100.0]);
+        let before = doc_locations(e);
+        gesture(e, "press", r#"{"index":0,"location":0}"#);
+        gesture(e, "drag", r#"{"location":30,"dy":0}"#);
+        assert_eq!(scope_locations(e), vec![30.0, 100.0], "the preview stands over the document");
+        assert_eq!(doc_locations(e), before, "a drag does not write the document");
+        let (_reply, err) = gesture(e, "release", r#"{"location":35,"dy":0}"#);
+        assert!(!err.contains("panel_event") || err.contains("Unchanged"), "{err}");
+        assert_eq!(doc_locations(e), Some(vec![35.0, 100.0]));
+        assert_eq!(scope_locations(e), vec![35.0, 100.0], "after the release the scope is the document's");
+        undo(e);
+        assert_eq!(doc_locations(e), before, "one gesture is one undo step");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// flask §518: a release that leaves the stops as they were (a plain click
+    /// on a stop, or a two-stop drag off the bar, which clamps onto itself)
+    /// changes nothing, so its reply must not say `doc_changed`. It once did:
+    /// `apply_stops` wrote the selection's gradient whether or not it differed,
+    /// and the write moved the model's generation.
+    #[test]
+    fn a_release_that_moves_no_stop_changes_no_document() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        use crate::document::test_fixture::{model_with, rect};
+        use crate::interpreter::gradient_host::GRADIENT_PANEL;
+        let e = engine_with(model_with(vec![rect(0.0, 0.0, 10.0, 10.0)], &[0]));
+        let gesture = |e, g: &str, v: &str| behave(e, GRADIENT_PANEL,
+            &format!(r#"{{"widget":"grad_slider","event":"{g}","value":{v}}}"#));
+        let doc_changed = |reply: &str| serde_json::from_str::<serde_json::Value>(reply)
+            .ok().and_then(|v| v["doc_changed"].as_bool());
+        // A real move first, so the selection holds a gradient (not the seed).
+        gesture(e, "press", r#"{"index":0,"location":0}"#);
+        let (moved, _) = gesture(e, "release", r#"{"location":35,"dy":0}"#);
+        assert_eq!(doc_changed(&moved), Some(true), "the control: a move changes the document");
+        let generation = engine_of(e).model.borrow().generation();
+        // A plain click on stop 0: press, then release where it already is.
+        gesture(e, "press", r#"{"index":0,"location":35}"#);
+        let (click, _) = gesture(e, "release", r#"{"location":35,"dy":0}"#);
+        assert_eq!(doc_changed(&click), Some(false), "a click on a stop: {click}");
+        // Two stops, stop 1 dragged far below the bar: an ordinary move,
+        // clamped to 100, where it already is.
+        gesture(e, "press", r#"{"index":1,"location":100}"#);
+        let (off, _) = gesture(e, "release", r#"{"location":100.1,"dy":46.3}"#);
+        assert_eq!(doc_changed(&off), Some(false), "a two-stop drag off the bar: {off}");
+        assert_eq!(engine_of(e).model.borrow().generation(), generation, "no write moved the generation");
+        unsafe { jas_engine_free(e) };
+    }
+
     #[test]
     fn widget_event_corpus_through_the_door() {
         // ⭐ ROW EK: the ONE crate-level counter lock. This test reaches an
@@ -6505,6 +12838,187 @@ mod tests {
             let vb = l["display"]["preview.viewbox"].as_str();
             assert_eq!(vb, w.as_ref().map(|_| crate::brush_preview::VIEWBOX), "leaf {i}");
         }
+        unsafe { jas_engine_free(e) };
+    }
+}
+
+/// A6 R2: the agent API's session beside the engine's model, through the C ABI.
+#[cfg(test)]
+mod mcp_tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    fn fixture(rel: &str) -> String {
+        std::fs::read_to_string(format!("{}/../test_fixtures/{rel}", env!("CARGO_MANIFEST_DIR")))
+            .unwrap_or_else(|e| panic!("fixture {rel}: {e}"))
+    }
+
+    /// Copy a returned span and free it (BL4), split into its lines.
+    fn take_lines(b: JasBytes) -> Vec<Value> {
+        let text = if b.ptr.is_null() { String::new() } else {
+            String::from_utf8(unsafe { std::slice::from_raw_parts(b.ptr, b.len) }.to_vec()).unwrap()
+        };
+        unsafe { jas_free(b) };
+        assert!(text.is_empty() || text.ends_with('\n'), "every line is newline-terminated: {text:?}");
+        text.lines().map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}"))).collect()
+    }
+
+    fn take_json(b: JasBytes) -> Value {
+        let text = String::from_utf8(unsafe { std::slice::from_raw_parts(b.ptr, b.len) }.to_vec()).unwrap();
+        unsafe { jas_free(b) };
+        serde_json::from_str(&text).unwrap()
+    }
+
+    fn send(e: *mut JasEngine, msg: &Value) -> Vec<Value> {
+        let line = msg.to_string();
+        take_lines(unsafe { jas_mcp_handle(e, line.as_ptr(), line.len()) })
+    }
+
+    fn propose(e: *mut JasEngine, id: u64, name: &str) -> Vec<Value> {
+        send(e, &json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": "propose",
+            "arguments": {"name": name, "ops": [
+                {"op": "select_rect", "x": 0, "y": 0, "width": 50, "height": 50, "extend": false},
+                {"op": "move_selection", "dx": 10, "dy": 20}]}}}))
+    }
+
+    fn two_rects_engine() -> *mut JasEngine {
+        let e = jas_engine_new();
+        let doc = crate::geometry::svg::svg_to_document(&fixture("svg/two_rects.svg"));
+        unsafe { &*e }.replace_document(doc);
+        e
+    }
+
+    /// The transport corpus, replayed through the ENGINE: every case of
+    /// `operations/mcp_exchanges.json`, with the artist's accept and reject
+    /// through `jas_mcp_accept` / `jas_mcp_reject` (the bar's two buttons), and
+    /// the artist's edit and undo made OUTSIDE the session, on the engine's
+    /// model, as a shell's ordinary crossing makes them, then reported by
+    /// `jas_mcp_observe`. The outgoing lines must match the corpus, which
+    /// `mcp::Session` (`cross_language_test::mcp_exchanges`) and Swift's
+    /// `McpSession` also replay. Anti-vacuity: the case count, the outside
+    /// acts that ran, and every step's outgoing count.
+    #[test]
+    fn mcp_exchanges_replay_through_the_engine() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let file: Value = serde_json::from_str(&fixture("operations/mcp_exchanges.json")).unwrap();
+        let cases = file["cases"].as_array().unwrap();
+        assert!(cases.len() >= 8, "mcp_exchanges has {} cases", cases.len());
+        let mut outside = 0;
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let doc = crate::geometry::svg::svg_to_document(
+                &fixture(&format!("svg/{}", case["setup_svg"].as_str().unwrap())));
+            let settled: Value = serde_json::from_str(&crate::geometry::test_json::document_to_test_json(&doc)).unwrap();
+            let e = jas_engine_new();
+            let engine = unsafe { &*e };
+            engine.replace_document(doc);
+            assert_eq!(unsafe { jas_mcp_attach(e) }, 1);
+            for (i, step) in case["steps"].as_array().unwrap().iter().enumerate() {
+                let out = if let Some(msg) = step.get("client") {
+                    send(e, msg)
+                } else {
+                    let act = step["artist"].as_str().unwrap();
+                    if let Some(pid) = step["proposal"].as_str() {
+                        assert_eq!(engine.with_model(|m| m.pending_proposal_id().map(str::to_string)).as_deref(),
+                            Some(pid), "{name} step {i}: the bar acts on the pending proposal");
+                    }
+                    match act {
+                        "accept" => take_lines(unsafe { jas_mcp_accept(e) }),
+                        "reject" => take_lines(unsafe { jas_mcp_reject(e) }),
+                        "undo" => {
+                            engine.with_model_mut(|m| m.undo());
+                            outside += 1;
+                            take_lines(unsafe { jas_mcp_observe(e) })
+                        }
+                        "edit" => {
+                            let ops = step["ops"].as_array().unwrap().clone();
+                            engine.with_model_mut(|m| m.with_txn(|m| for op in &ops {
+                                op_apply(m, op).expect("an edit op applies");
+                            }));
+                            outside += 1;
+                            take_lines(unsafe { jas_mcp_observe(e) })
+                        }
+                        other => panic!("{name}: unknown artist act {other}"),
+                    }
+                };
+                let want = step["expect"].as_array().unwrap();
+                assert_eq!(want.len(), out.len(), "{name} step {i}: outgoing count; got {out:?}");
+                for (k, (w, g)) in want.iter().zip(&out).enumerate() {
+                    crate::mcp::exchange_match(w, g, &settled, &format!("{name} step {i} message {k}"));
+                }
+            }
+            unsafe { jas_engine_free(e) };
+        }
+        assert!(outside >= 2, "the corpus exercised {outside} outside act(s); the edit and the undo are both owed");
+    }
+
+    /// What the accept bar reads: the pending proposal's id and name, or null.
+    #[test]
+    fn mcp_pending_reads_what_the_bar_shows() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = two_rects_engine();
+        unsafe { jas_mcp_attach(e) };
+        assert_eq!(take_json(unsafe { jas_mcp_pending(e) }), Value::Null);
+        propose(e, 1, "nudge");
+        assert_eq!(take_json(unsafe { jas_mcp_pending(e) }), json!({"id": "p-0", "name": "nudge"}));
+        let out = take_lines(unsafe { jas_mcp_accept(e) });
+        assert_eq!(out[0]["params"], json!({"proposal": "p-0", "state": "accepted"}), "{out:?}");
+        assert_eq!(take_json(unsafe { jas_mcp_pending(e) }), Value::Null);
+        let journal = unsafe { &*e }.with_model(|m| m.journal()[..m.journal_head()].iter()
+            .map(|t| t.actor.clone()).collect::<Vec<_>>());
+        assert_eq!(journal, vec!["ai".to_string()], "the accept is ONE ai transaction");
+        // With nothing pending, the bar's buttons do nothing and say nothing.
+        assert!(take_lines(unsafe { jas_mcp_accept(e) }).is_empty());
+        assert!(take_lines(unsafe { jas_mcp_reject(e) }).is_empty());
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Each client attach starts a fresh session (the Mac makes one
+    /// `McpSession` per client): the proposal counter and the subscription are
+    /// the previous client's, not this one's.
+    #[test]
+    fn mcp_attach_starts_a_fresh_session() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = two_rects_engine();
+        unsafe { jas_mcp_attach(e) };
+        send(e, &json!({"jsonrpc": "2.0", "id": 1, "method": "resources/subscribe", "params": {"uri": "jas://document"}}));
+        assert_eq!(propose(e, 2, "a")[0]["result"]["structuredContent"]["proposal"], "p-0");
+        take_lines(unsafe { jas_mcp_reject(e) });
+        assert_eq!(propose(e, 3, "b")[0]["result"]["structuredContent"]["proposal"], "p-1");
+        take_lines(unsafe { jas_mcp_reject(e) });
+        assert_eq!(unsafe { jas_mcp_attach(e) }, 1);
+        assert_eq!(propose(e, 1, "c")[0]["result"]["structuredContent"]["proposal"], "p-0",
+            "a new client's counter starts again");
+        let out = take_lines(unsafe { jas_mcp_accept(e) });
+        assert!(out.iter().all(|m| m["method"] != "notifications/resources/updated"),
+            "the new client never subscribed: {out:?}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// A null engine: 255 from the u8 entry, the empty span from the rest.
+    #[test]
+    fn mcp_entries_on_a_null_engine() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let n = std::ptr::null_mut();
+        assert_eq!(unsafe { jas_mcp_attach(n) }, 255);
+        let line = "{}";
+        for b in [unsafe { jas_mcp_handle(n, line.as_ptr(), line.len()) }, unsafe { jas_mcp_accept(n) },
+                  unsafe { jas_mcp_reject(n) }, unsafe { jas_mcp_observe(n) }, unsafe { jas_mcp_pending(n) }] {
+            assert!(b.ptr.is_null() && b.len == 0);
+        }
+    }
+
+    /// A line that is not UTF-8 is answered as JSON-RPC's parse error, as the
+    /// socket would answer it, never dropped.
+    #[test]
+    fn mcp_handle_answers_bad_bytes_with_a_parse_error() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = two_rects_engine();
+        unsafe { jas_mcp_attach(e) };
+        let bad = [0xff_u8, 0xfe];
+        let out = take_lines(unsafe { jas_mcp_handle(e, bad.as_ptr(), bad.len()) });
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(out[0]["error"]["code"], -32700);
         unsafe { jas_engine_free(e) };
     }
 }

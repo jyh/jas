@@ -63,6 +63,23 @@ public enum PanelLayout {
         public let h: Int
         public let node: [String: Any]
         public let ctx: [String: Any]
+        /// The leaf's path in the plan's one scheme: a child's index under
+        /// its parent, and under a foreach, iteration k sits at
+        /// `repeat.path + [k]` (``RenderRepeat``).
+        public var path: [Int] = []
+    }
+
+    /// One foreach the plan expands (row 281), as the Rust panel plan's
+    /// `repeats` key lists it (`panel_plan.rs` `repeats_of`): its path,
+    /// its `id` (nil when it has none), its row count, and whether its rows
+    /// are document elements (each row carries a `path`), which `row`
+    /// addresses and `at` must not. Iteration k's leaves sit under
+    /// `path + [k]`.
+    public struct RenderRepeat: Equatable {
+        public let path: [Int]
+        public let id: String?
+        public let rows: Int
+        public let elements: Bool
     }
 
     /// The render-side projection of the layout pass: the canonical panel
@@ -73,6 +90,8 @@ public enum PanelLayout {
         public let height: Int
         public let chrome: [RenderLeaf]
         public let leaves: [RenderLeaf]
+        /// Each foreach this plan expands, outermost first in document order.
+        public var repeats: [RenderRepeat] = []
     }
 
     /// Layout-only node types: they position their children but draw no widget
@@ -81,6 +100,16 @@ public enum PanelLayout {
     private static let layoutContainerTypes: Set<String> = [
         "container", "row", "col", "grid", "panel", "disclosure",
     ]
+
+    /// A layout-only node, which the render plan never sends as a leaf: the
+    /// container types, and a `tree_view` laid out as its foreach expansion
+    /// (STATUS-jas item 38; flask §603 measured the shell drawing a
+    /// `tree_view` placeholder behind the rows when this test read the type
+    /// alone).
+    private static func isLayoutOnly(_ n: [String: Any]) -> Bool {
+        if nodeType(n) == "tree_view" { return isContainer(n) }
+        return layoutContainerTypes.contains(nodeType(n))
+    }
 
     /// A layout-only container still worth drawing — it carries a border /
     /// background (static `style.border` / `style.background` / `style.bg`, or a
@@ -141,8 +170,8 @@ public enum PanelLayout {
         var out: [RenderLeaf] = []
         for it in items {
             let entry = RenderLeaf(x: it.x, y: it.y, w: it.w, h: it.h,
-                                   node: it.node, ctx: it.ctx)
-            if layoutContainerTypes.contains(nodeType(it.node)) {
+                                   node: it.node, ctx: it.ctx, path: it.path)
+            if isLayoutOnly(it.node) {
                 // Layout-only container: omitted unless it carries chrome
                 // (a border / background) worth drawing behind the leaves.
                 if hasChrome(it.node) { chrome.append(entry) }
@@ -150,7 +179,42 @@ public enum PanelLayout {
                 out.append(entry)
             }
         }
-        return RenderPlanResult(height: height, chrome: chrome, leaves: out)
+        var reps: [RenderRepeat] = []
+        repeatsOf(root, path: [], ctx: ctx, out: &reps)
+        return RenderPlanResult(height: height, chrome: chrome, leaves: out, repeats: reps)
+    }
+
+    /// The foreach repeats under `node`, as Rust's `repeats_of` walks them: a
+    /// hidden node (static or dynamic) places nothing and lists nothing; a
+    /// foreach lists itself and walks its template once per row in that
+    /// row's scope, at `path + [k]`; any other node walks its children.
+    private static func repeatsOf(_ node: [String: Any], path: [Int], ctx: [String: Any],
+                                  out: inout [RenderRepeat]) {
+        if hidden(node, ctx) { return }
+        if let spec = node["foreach"] as? [String: Any], let template = node["do"] as? [String: Any] {
+            let src = (spec["source"] as? String) ?? ""
+            let varName = (spec["as"] as? String) ?? "item"
+            var rows: [Any] = []
+            if !src.isEmpty, case .list(let arr) = evaluate(src, context: ctx) {
+                rows = arr.map { $0.value }
+            }
+            let elements = rows.contains { ($0 as? [String: Any])?["path"] != nil }
+            out.append(RenderRepeat(path: path, id: node["id"] as? String, rows: rows.count, elements: elements))
+            for (k, row) in rows.enumerated() {
+                var data: [String: Any] = (row as? [String: Any]) ?? ["_value": row]
+                data["_index"] = k
+                var childCtx = ctx
+                childCtx[varName] = data
+                childCtx[rowAsKey] = varName  // row 316: as `foreach` records it
+                repeatsOf(template, path: path + [k], ctx: childCtx, out: &out)
+            }
+            return
+        }
+        if let ch = node["children"] as? [Any] {
+            for (i, c) in ch.enumerated() {
+                if let c = c as? [String: Any] { repeatsOf(c, path: path + [i], ctx: ctx, out: &out) }
+            }
+        }
     }
 
     // MARK: - value readers
@@ -210,6 +274,16 @@ public enum PanelLayout {
     /// (`"auto"`, junk) is ignored.
     /// Internal rather than private so `R9GuardedCastTests` can hold its two
     /// float branches to Rust's `f as i64` (interpreter/panel_layout.rs).
+    /// A style dimension as written, with a template (`"{{node.depth * 16}}"`,
+    /// the Layers row's indent, STATUS-jas item 38) evaluated in the node's
+    /// scope first, as a bound text is; `resolveDim` then reads the number. A
+    /// template that does not yield a number resolves to nil, as any
+    /// unparsable dimension does.
+    static func dim(_ v: Any?, _ ctx: [String: Any]) -> Any? {
+        if let s = v as? String, s.contains("{{") { return evaluateText(s, context: ctx) }
+        return v
+    }
+
     static func resolveDim(_ v: Any?, _ avail: Int) -> Int? {
         guard let v = v, !(v is NSNull) else { return nil }
         if let n = v as? NSNumber { return n.intValue }
@@ -238,7 +312,13 @@ public enum PanelLayout {
     }
 
     private static func isContainer(_ n: [String: Any]) -> Bool {
-        containerTypes.contains(nodeType(n))
+        // A `tree_view` that declares a `foreach` + `do` (the Layers tree,
+        // STATUS-jas item 38) is laid out as its expansion, like any foreach
+        // container; one without them stays a fixed leaf.
+        if nodeType(n) == "tree_view" {
+            return n["foreach"] is [String: Any] && n["do"] != nil && !(n["do"] is NSNull)
+        }
+        return containerTypes.contains(nodeType(n))
     }
 
     private static func resolvedLayout(_ n: [String: Any]) -> String {
@@ -268,6 +348,18 @@ public enum PanelLayout {
         return widths.reduce(0, +) + 6 * max(widths.count - 1, 0)
     }
 
+    /// A button's label as it draws: `bind.label` evaluated as an expression
+    /// when that yields a string, else the static `label` (Rust
+    /// `render_button`). Measuring the static key alone planned a bound label
+    /// at 0 (flask STATUS §569, finding L). Rust's `button_label_w`.
+    private static func buttonLabelW(_ n: [String: Any], _ ctx: [String: Any]) -> Int {
+        if let expr = (n["bind"] as? [String: Any])?["label"] as? String,
+           case .string(let s) = evaluate(expr, context: ctx) {
+            return s.unicodeScalars.count * charWidth
+        }
+        return textW(n, "label", ctx)
+    }
+
     private static func textW(_ n: [String: Any], _ key: String, _ ctx: [String: Any]) -> Int {
         guard let raw = n[key] as? String else { return 0 }
         let resolved = evaluateText(raw, context: ctx)
@@ -278,10 +370,12 @@ public enum PanelLayout {
         fillKinds.contains(kind)
     }
 
-    /// Flex weight: explicit `style.flex`, or implicit 1 for a `spacer`.
+    /// Flex weight: explicit `style.flex`, or implicit 1 for a `spacer` that
+    /// declares no width (the Layers indent is `width: depth * 16` and must
+    /// not grow on a short row).
     private static func flexWeight(_ n: [String: Any]) -> Int {
         let w = styleI(n, "flex") ?? 0
-        return (w == 0 && nodeType(n) == "spacer") ? 1 : w
+        return (w == 0 && nodeType(n) == "spacer" && style(n)["width"] == nil) ? 1 : w
     }
 
     private static func kindHeight(_ kind: String) -> Int {
@@ -362,12 +456,24 @@ public enum PanelLayout {
         }
     }
 
-    private static func visibleChildren(_ n: [String: Any]) -> [(Int, [String: Any])] {
+    /// True when a node draws nothing, so it takes no space (CSS `display:
+    /// none`): a static `visible: false`, or a dynamic `visible: <expr>` /
+    /// `bind.visible` that evaluates false in the node's scope (reference
+    /// `_hidden`). A bound-hidden child that kept its width over-subscribed
+    /// its row (the Layers rename field squeezed the indent, flask STATUS §617).
+    private static func hidden(_ n: [String: Any], _ ctx: [String: Any]) -> Bool {
+        if let vis = n["visible"] as? Bool, vis == false { return true }
+        let exprs = [n["visible"] as? String,
+                     (n["bind"] as? [String: Any])?["visible"] as? String]
+        return exprs.compactMap { $0 }.contains { !evaluate($0, context: ctx).toBool() }
+    }
+
+    private static func visibleChildren(_ n: [String: Any],
+                                        _ ctx: [String: Any]) -> [(Int, [String: Any])] {
         var out: [(Int, [String: Any])] = []
         guard let ch = n["children"] as? [Any] else { return out }
         for (i, c) in ch.enumerated() {
-            guard let c = c as? [String: Any] else { continue }
-            if let vis = c["visible"] as? Bool, vis == false { continue }
+            guard let c = c as? [String: Any], !hidden(c, ctx) else { continue }
             out.append((i, c))
         }
         return out
@@ -396,7 +502,7 @@ public enum PanelLayout {
             case "text":
                 w = textW(n, "content", ctx)
             case "button":
-                w = textW(n, "label", ctx) + 16
+                w = buttonLabelW(n, ctx) + 16
             case "checkbox", "toggle", "radio":
                 w = 16 + 4 + textW(n, "label", ctx)
             case "radio_group":
@@ -416,14 +522,126 @@ public enum PanelLayout {
                 w = 0
             }
         }
-        if let x = resolveDim(st["width"], availW) { w = x }
-        if let m = resolveDim(st["min_width"], availW) { w = max(w, m) }
+        if let x = resolveDim(dim(st["width"], ctx), availW) { w = x }
+        if let m = resolveDim(dim(st["min_width"], ctx), availW) { w = max(w, m) }
         return (w, h, fill)
     }
 
     /// B.9: a leaf's `style.size` (a number), truncated; else nil.
     private static func sizeI(_ n: [String: Any]) -> Int? {
         numI(style(n)["size"])
+    }
+
+    /// ROW 62 (STATUS-flask §703), the reference's `_leaf_h`: a leaf's height at
+    /// its FINAL width `w`. A declared `height` (or B.9's `size`) is the height;
+    /// else an `aspect_ratio` (width / height) gives `w / r`, rounded half away
+    /// from zero; else the kind's height. Then `min_height` floors it.
+    private static func leafH(_ n: [String: Any], _ w: Int) -> Int {
+        let st = style(n)
+        var h: Int
+        if let d = resolveDim(st["height"], 0) {
+            h = d
+        } else if let sz = sizeI(n) {
+            h = sz
+        } else if let r = aspectRatio(n) {
+            h = Int((Double(w) / r).rounded(.toNearestOrAwayFromZero))
+        } else {
+            h = kindHeight(nodeType(n))
+        }
+        if let floor = resolveDim(st["min_height"], 0) { h = max(h, floor) }
+        return h
+    }
+
+    /// Row 62: a leaf's `style.aspect_ratio` (width / height), a positive
+    /// number; else nil. A bool or a string is not a number here.
+    private static func aspectRatio(_ n: [String: Any]) -> Double? {
+        guard let v = style(n)["aspect_ratio"] as? NSNumber,
+              CFGetTypeID(v) != CFBooleanGetTypeID() else { return nil }
+        return v.doubleValue > 0 ? v.doubleValue : nil
+    }
+
+    /// STATUS-flask 705 (1b), the reference's `_floor_w`: the least width a row
+    /// may shrink `n` to, as CSS `min-width` beats `flex-shrink`. A leaf's floor
+    /// is its declared `min_width` (a percentage has nothing to resolve against
+    /// and is ignored). A container's is its content's, as a flex item's
+    /// automatic minimum is: a row sums its cells' floors and gaps, any other
+    /// container takes its widest child's, both plus padding. A node with no
+    /// floor anywhere inside it has 0 and shrinks as before.
+    private static func floorW(_ n: [String: Any], _ ctx: [String: Any]) -> Int {
+        if !(isContainer(n) || nodeType(n) == "disclosure") {
+            if let f = resolveDim(dim(style(n)["min_width"], ctx), -1), f > 0 { return f }
+            return 0
+        }
+        if n["foreach"] is [String: Any] { return 0 }
+        let (kids, _) = splitPositioned(visibleChildren(n, ctx))
+        let floors = kids.map { floorW($0.1, ctx) }
+        if floors.allSatisfy({ $0 == 0 }) { return 0 }
+        let (_, pr, _, pl) = parsePadding(style(n)["padding"])
+        let inner: Int
+        if nodeType(n) != "disclosure" && resolvedLayout(n) == "row" && !kids.contains(where: { hasCol($0.1) }) {
+            inner = floors.reduce(0, +) + gap(n) * (kids.count - 1)
+        } else {
+            inner = floors.max() ?? 0
+        }
+        return inner + pl + pr
+    }
+
+    /// STATUS-flask 705 (2), the reference's `_stretch_h`: a row's cross-axis
+    /// rule, CSS `align-items: stretch`. nil when the row declares an alignment
+    /// other than `stretch`: its leaves are centred, as before. Otherwise the
+    /// height its heightless leaves take: its declared height less its
+    /// padding, or 0 for "its tallest child".
+    private static func stretchH(_ n: [String: Any], _ pt: Int, _ pb: Int) -> Int? {
+        let a = style(n)["alignment"]
+        if let a = a, !(a is NSNull), (a as? String) != "stretch" { return nil }
+        if let h = resolveDim(style(n)["height"], 0) { return max(h - pt - pb, 0) }
+        return 0
+    }
+
+    /// STATUS-flask 705 (2), the reference's `_stretches`: a leaf that declares
+    /// no `height`, `size` or `aspect_ratio`.
+    private static func stretches(_ n: [String: Any]) -> Bool {
+        if isContainer(n) || nodeType(n) == "disclosure" { return false }
+        return resolveDim(style(n)["height"], 0) == nil && sizeI(n) == nil && aspectRatio(n) == nil
+    }
+
+    /// STATUS-flask 705 (1b), the reference's `_shrink`: shrink `nat` to sum to
+    /// `avail`, each cell in proportion to its natural width but never below
+    /// its floor. A cell whose share would fall below its floor is frozen there
+    /// and the rest are re-shared, until none is; the rounding remainder then
+    /// goes one pixel at a time to the unfrozen cells in order. When the floors
+    /// alone exceed `avail`, every cell shrinks in proportion as before.
+    private static func shrink(_ nat: [Int], _ floorsIn: [Int], _ avail: Int) -> [Int] {
+        let n = nat.count
+        var floors = (0..<n).map { min(floorsIn[$0], nat[$0]) }
+        if floors.reduce(0, +) > avail { floors = Array(repeating: 0, count: n) }
+        var widths = Array(repeating: 0, count: n)
+        var frozen = Array(repeating: false, count: n)
+        while true {
+            let free = (0..<n).filter { !frozen[$0] }
+            let space = avail - (0..<n).filter { frozen[$0] }.map { widths[$0] }.reduce(0, +)
+            let total = free.map { nat[$0] }.reduce(0, +)
+            func share(_ k: Int) -> Int { total > 0 ? nat[k] * space / total : 0 }
+            let over = free.filter { share($0) < floors[$0] }
+            if over.isEmpty {
+                for k in free { widths[k] = share(k) }
+                break
+            }
+            for k in over {
+                frozen[k] = true
+                widths[k] = floors[k]
+            }
+        }
+        var rem = avail - widths.reduce(0, +)
+        let unfrozen = (0..<n).filter { !frozen[$0] }
+        let order = unfrozen.isEmpty ? Array(0..<n) : unfrozen
+        var j = 0
+        while rem > 0 && !order.isEmpty {
+            widths[order[j]] += 1
+            rem -= 1
+            j = (j + 1) % order.count
+        }
+        return widths
     }
 
     /// B.8: a child's `style.position` as integer `(x, y)` when it is two
@@ -496,11 +714,11 @@ public enum PanelLayout {
         let st = style(node)
         // B.5: a declared width is the container's natural width. A percentage
         // has nothing to resolve against here and is ignored, as a leaf's is.
-        if let declared = resolveDim(st["width"], -1) { return declared }
+        if let declared = resolveDim(dim(st["width"], ctx), -1) { return declared }
         let (_, pr, _, pl) = parsePadding(st["padding"])
         let gap = gap(node)
         if nodeType(node) == "disclosure" {
-            let kids = visibleChildren(node)
+            let kids = visibleChildren(node, ctx)
             let inner = kids.map { naturalW($0.1, ctx) }.max() ?? 0
             return inner + pl + pr
         }
@@ -508,7 +726,7 @@ public enum PanelLayout {
             let template = (node["do"] as? [String: Any]) ?? [:]
             return naturalW(template, ctx) + pl + pr
         }
-        let (kids, placed) = splitPositioned(visibleChildren(node))
+        let (kids, placed) = splitPositioned(visibleChildren(node, ctx))
         // B.8: the natural width reaches the rightmost positioned child.
         let reach = placed.map { (positionI($0.1)?.0 ?? 0) + naturalW($0.1, ctx) }.max() ?? 0
         return max(flowNaturalW(node, kids, gap, ctx) + pl + pr, reach + pl)
@@ -545,7 +763,7 @@ public enum PanelLayout {
         // clamped to the width it is given; its children are laid out in it.
         var availW = availW
         if isContainer(n) || nodeType(n) == "disclosure",
-           let declared = resolveDim(st["width"], availW) {
+           let declared = resolveDim(dim(st["width"], ctx), availW) {
             availW = availW > 0 ? min(declared, availW) : declared
         }
         let innerW = availW - pl - pr
@@ -560,17 +778,18 @@ public enum PanelLayout {
                 (chItems, contentH) = foreach(n, foreachSpec: fe, path: path,
                                               innerW: innerW, gap: gap, ctx: ctx)
             } else if nodeType(n) == "grid" {
-                (chItems, contentH) = grid2d(visibleChildren(n), path: path, innerW: innerW,
+                (chItems, contentH) = grid2d(visibleChildren(n, ctx), path: path, innerW: innerW,
                                              gap: gap, cols: gridCols(n), ctx: ctx)
             } else {
-                let (children, placed) = splitPositioned(visibleChildren(n))
+                let (children, placed) = splitPositioned(visibleChildren(n, ctx))
                 let lay = resolvedLayout(n)
                 var flowItems: [MItem]
                 var flowH: Int
                 if lay == "row" && children.contains(where: { hasCol($0.1) }) {
                     (flowItems, flowH) = grid(children, path: path, innerW: innerW, gap: gap, ctx: ctx)
                 } else if lay == "row" {
-                    (flowItems, flowH) = flow(children, path: path, innerW: innerW, gap: gap, ctx: ctx)
+                    (flowItems, flowH) = flow(children, path: path, innerW: innerW, gap: gap, ctx: ctx,
+                                              stretch: stretchH(n, pt, pb))
                 } else {
                     (flowItems, flowH) = column(children, path: path, innerW: innerW,
                                                 gap: gap, availH: innerH, ctx: ctx)
@@ -603,10 +822,11 @@ public enum PanelLayout {
             }
             return (w, h, items)
         } else {
-            let (lw, h, _) = leafSize(n, availW: availW, ctx: ctx)
+            let (lw, _, _) = leafSize(n, availW: availW, ctx: ctx)
             // A leaf renders at its own width regardless of its slot; clamp it
             // to the width available so it cannot overrun a neighbour.
             let w = (availW > 0 && lw > availW) ? availW : lw
+            let h = leafH(n, w)
             return (w, h, [MItem(path: path, x: 0, y: 0, w: w, h: h, node: n, ctx: ctx)])
         }
     }
@@ -659,7 +879,8 @@ public enum PanelLayout {
     }
 
     private static func flow(_ children: [(Int, [String: Any])], path: [Int],
-                            innerW: Int, gap: Int, ctx: [String: Any]) -> ([MItem], Int) {
+                            innerW: Int, gap: Int, ctx: [String: Any],
+                            stretch: Int? = nil) -> ([MItem], Int) {
         let n = children.count
         let nat = children.map { naturalW($0.1, ctx) }
         let weights = children.map { flexWeight($0.1) }
@@ -668,18 +889,11 @@ public enum PanelLayout {
         var widths = nat
         if innerW > 0 && fixed > innerW {
             // Over-subscribed: shrink every cell proportionally to fit the row,
-            // then hand out the rounding remainder one pixel at a time.
+            // never below a floor it declares (STATUS-flask 705 (1b)).
             let avail = innerW - gap * (n > 0 ? n - 1 : 0)
             let total = nat.reduce(0, +)
             if total > 0 && avail > 0 {
-                widths = nat.map { $0 * avail / total }
-                var rem = avail - widths.reduce(0, +)
-                var k = 0
-                while rem > 0 && n > 0 {
-                    widths[k] += 1
-                    rem -= 1
-                    k = (k + 1) % n
-                }
+                widths = shrink(nat, children.map { floorW($0.1, ctx) }, avail)
             }
         } else if innerW > 0 && sumw > 0 {
             // Fits: distribute the leftover width to flex-weighted children.
@@ -710,12 +924,29 @@ public enum PanelLayout {
             placed.append((cit, ch))
             rowH = max(rowH, ch)
         }
+        // STATUS-flask 705 (2), CSS's align-items: stretch. A heightless leaf
+        // takes the row's inner height (its declared one, else its tallest
+        // child), floored by the leaf's own min_height, and sits at the top.
+        let stretched = children.indices.map { k in
+            stretch != nil && !placed[k].items.isEmpty && stretches(children[k].1)
+        }
+        if stretched.contains(true) {
+            let lineH: Int
+            if let st = stretch, st > 0 { lineH = st } else { lineH = rowH }
+            for k in children.indices where stretched[k] {
+                let floor = resolveDim(style(children[k].1)["min_height"], 0)
+                let sh = floor.map { max(lineH, $0) } ?? lineH
+                placed[k].items[0].h = sh
+                placed[k].h = sh
+                rowH = max(rowH, sh)
+            }
+        }
         var items: [MItem] = []
         var cx = 0
         for k in 0..<placed.count {
             let ch = placed[k].h
             var cit = placed[k].items
-            let dy = (rowH - ch) / 2
+            let dy = stretched[k] ? 0 : (rowH - ch) / 2
             for j in cit.indices {
                 cit[j].x += cx
                 cit[j].y += dy
@@ -763,6 +994,12 @@ public enum PanelLayout {
             var widths: [Int]
             if total <= avail || total <= 0 {
                 widths = desired
+            } else if avail > 0 {
+                // Over-subscribed row: shrink cells in proportion, never below
+                // a floor a cell declares, as `flow` does (STATUS-jas row 68).
+                // With no floor this is the proportional rule below, remainder
+                // order included.
+                widths = shrink(desired, line.map { floorW($0.1, ctx) }, avail)
             } else {
                 // Over-subscribed row: shrink cells proportionally to fit, then
                 // hand the rounding remainder out one pixel at a time.
@@ -868,7 +1105,7 @@ public enum PanelLayout {
 
     private static func disclosure(_ node: [String: Any], path: [Int],
                                   innerW: Int, gap: Int, ctx: [String: Any]) -> ([MItem], Int) {
-        let children = visibleChildren(node)
+        let children = visibleChildren(node, ctx)
         var (chItems, bodyH) = column(children, path: path, innerW: innerW,
                                       gap: gap, availH: 0, ctx: ctx)
         for j in chItems.indices {
@@ -913,6 +1150,10 @@ public enum PanelLayout {
             itemData["_index"] = i
             var childCtx = ctx
             childCtx[varName] = itemData
+            // Row 316 (309d): the row's OWN variable, recorded as the engine's
+            // `row_scopes` records it, so a row template (an id, a summary)
+            // resolves by `rowId` on Path B instead of being withheld.
+            childCtx[rowAsKey] = varName
             var (w, h, cit) = measure(template, path: path + [i], availW: avail,
                                       availH: 0, ctx: childCtx)
             if lay != "column" {
@@ -974,4 +1215,19 @@ public enum PanelLayout {
         }
         return (out, measured.isEmpty ? 0 : cy - gap)
     }
+}
+
+/// The identified iteration layers a Path B leaf is drawn in, outermost first
+/// (row 281): `<foreach id>#<k>` for each repeat whose `path + [k]` is a
+/// component-wise prefix of the leaf's path. A repeat with no id contributes
+/// no layer, so a level-2 driver refuses `at` there by name rather than guess
+/// by layout. The repeats come from ``PanelLayout/renderPlan(_:availW:availH:ctx:)``.
+func iterationChain(leafPath: [Int], repeats: [PanelLayout.RenderRepeat]) -> [String] {
+    var chain: [(depth: Int, name: String)] = []
+    for r in repeats {
+        guard leafPath.count > r.path.count, Array(leafPath.prefix(r.path.count)) == r.path,
+              let name = repeatIterationAxId(foreachId: r.id, index: leafPath[r.path.count]) else { continue }
+        chain.append((r.path.count, name))
+    }
+    return chain.sorted { $0.depth < $1.depth }.map(\.name)
 }

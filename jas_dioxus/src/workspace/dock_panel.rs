@@ -240,132 +240,17 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
     // into the panel eval context, so Character-panel controls reflect
     // the selection. Falls back to panel-local state when nothing is
     // selected.
-    struct TextAttrs {
-        font_family: String,
-        font_size: f64,
-        font_weight: String,
-        font_style: String,
-        text_decoration: String,
-        text_transform: String,
-        font_variant: String,
-        baseline_shift: String,
-        line_height: String,
-        letter_spacing: String,
-        xml_lang: String,
-        aa_mode: String,
-        rotate: String,
-        horizontal_scale: String,
-        vertical_scale: String,
-        kerning: String,
-    }
-    let sel_text: Option<TextAttrs> = st.tab().and_then(|tab| {
-        let doc = tab.model.document();
-        doc.selection.first().and_then(|es| {
-            let elem = doc.get_element(&es.path)?;
-            match elem {
-                crate::geometry::element::Element::Text(t) => Some(TextAttrs {
-                    font_family: t.font_family.clone(),
-                    font_size: t.font_size,
-                    font_weight: t.font_weight.clone(),
-                    font_style: t.font_style.clone(),
-                    text_decoration: t.text_decoration.clone(),
-                    text_transform: t.text_transform.clone(),
-                    font_variant: t.font_variant.clone(),
-                    baseline_shift: t.baseline_shift.clone(),
-                    line_height: t.line_height.clone(),
-                    letter_spacing: t.letter_spacing.clone(),
-                    xml_lang: t.xml_lang.clone(),
-                    aa_mode: t.aa_mode.clone(),
-                    rotate: t.rotate.clone(),
-                    horizontal_scale: t.horizontal_scale.clone(),
-                    vertical_scale: t.vertical_scale.clone(),
-                    kerning: t.kerning.clone(),
-                }),
-                crate::geometry::element::Element::TextPath(tp) => Some(TextAttrs {
-                    font_family: tp.font_family.clone(),
-                    font_size: tp.font_size,
-                    font_weight: tp.font_weight.clone(),
-                    font_style: tp.font_style.clone(),
-                    text_decoration: tp.text_decoration.clone(),
-                    text_transform: tp.text_transform.clone(),
-                    font_variant: tp.font_variant.clone(),
-                    baseline_shift: tp.baseline_shift.clone(),
-                    line_height: tp.line_height.clone(),
-                    letter_spacing: tp.letter_spacing.clone(),
-                    xml_lang: tp.xml_lang.clone(),
-                    aa_mode: tp.aa_mode.clone(),
-                    rotate: tp.rotate.clone(),
-                    horizontal_scale: tp.horizontal_scale.clone(),
-                    vertical_scale: tp.vertical_scale.clone(),
-                    kerning: tp.kerning.clone(),
-                }),
-                _ => None,
-            }
-        })
-    });
+    // The law is the shared host's (`character_host::live_values`), so the
+    // panel body, the menu and the engine read one derivation.
     let cp = &st.character_panel;
-    if let Some(a) = sel_text {
-        let (u, s) = super::app_state::text_decoration_flags(&a.text_decoration);
-        // Numeric baseline-shift: only read when super/sub isn't set.
-        let bshift_pt = if a.baseline_shift == "super" || a.baseline_shift == "sub" {
-            0.0
-        } else {
-            super::app_state::parse_pt(&a.baseline_shift).unwrap_or(0.0)
-        };
-        // Leading: empty = Auto (120% of font_size), else parsed pt.
-        let leading_pt = if a.line_height.is_empty() {
-            a.font_size * 1.2
-        } else {
-            super::app_state::parse_pt(&a.line_height).unwrap_or(a.font_size * 1.2)
-        };
-        // Tracking: parse "Nem" → N*1000 (panel stores 1/1000 em).
-        let tracking_val = if a.letter_spacing.is_empty() {
-            0.0
-        } else {
-            super::app_state::parse_em_as_thousandths(&a.letter_spacing).unwrap_or(0.0)
-        };
-        let style_name = super::app_state::format_style_name(&a.font_weight, &a.font_style);
-        // Anti-aliasing: empty element field → panel default "Sharp".
-        let aa_mode_display = if a.aa_mode.is_empty() {
-            "Sharp".to_string()
-        } else {
-            a.aa_mode.clone()
-        };
-        m.insert("font_family".into(), J::String(a.font_family));
-        m.insert("font_size".into(), serde_json::json!(a.font_size));
-        m.insert("style_name".into(), J::String(style_name));
-        m.insert("underline".into(), J::Bool(u));
-        m.insert("strikethrough".into(), J::Bool(s));
-        m.insert("all_caps".into(), J::Bool(a.text_transform == "uppercase"));
-        m.insert("small_caps".into(), J::Bool(a.font_variant == "small-caps"));
-        m.insert("superscript".into(), J::Bool(a.baseline_shift == "super"));
-        m.insert("subscript".into(), J::Bool(a.baseline_shift == "sub"));
-        m.insert("baseline_shift".into(), serde_json::json!(bshift_pt));
-        m.insert("leading".into(), serde_json::json!(leading_pt));
-        m.insert("tracking".into(), serde_json::json!(tracking_val));
-        // Character rotation: parse degrees; empty → 0.
-        let rotation = a.rotate.parse::<f64>().unwrap_or(0.0);
-        // V/H scale: parse percent; empty → 100 (identity).
-        let h_scale = a.horizontal_scale.parse::<f64>().unwrap_or(100.0);
-        let v_scale = a.vertical_scale.parse::<f64>().unwrap_or(100.0);
-        // Kerning: named modes pass through to the panel combo_box
-        // verbatim; numeric "{N}em" converts to a plain "{N*1000}"
-        // string (1/1000 em is the panel's numeric unit). Empty
-        // element attribute shows as "Auto" — the spec default.
-        let kerning_display = match a.kerning.as_str() {
-            "" | "Auto" => "Auto".to_string(),
-            "Optical" | "Metrics" => a.kerning.clone(),
-            other => match super::app_state::parse_em_as_thousandths(other) {
-                Some(n) => super::app_state::fmt_num(n),
-                None => a.kerning.clone(),
-            }
-        };
-        m.insert("language".into(), J::String(a.xml_lang));
-        m.insert("anti_aliasing".into(), J::String(aa_mode_display));
-        m.insert("character_rotation".into(), serde_json::json!(rotation));
-        m.insert("horizontal_scale".into(), serde_json::json!(h_scale));
-        m.insert("vertical_scale".into(), serde_json::json!(v_scale));
-        m.insert("kerning".into(), J::String(kerning_display));
+    // A panel-local UI flag, not a text attribute, so it stands whatever is
+    // selected: the Snap to Glyph section's `visible` reads it (row 215).
+    m.insert("snap_to_glyph_visible".into(), J::Bool(cp.snap_to_glyph_visible));
+    let live = st.tab()
+        .map(|tab| crate::interpreter::character_host::live_values(tab.model.document()))
+        .unwrap_or_default();
+    if !live.is_empty() {
+        m.extend(live);
     } else {
         m.insert("font_family".into(), J::String(cp.font_family.clone()));
         m.insert("font_size".into(), serde_json::json!(cp.font_size));
@@ -623,6 +508,18 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
         },
     );
 
+    // Concepts panel: the panel-selected concept id (or null), APP-held like
+    // the Symbols one. Drives the row highlight and Place Instance's
+    // bind.disabled. Absent until row 212 (11-22): on the web a selected
+    // concept never highlighted and Place stayed disabled.
+    m.insert(
+        "selected_concept".into(),
+        match &st.concepts_selected {
+            Some(id) => J::String(id.clone()),
+            None => J::Null,
+        },
+    );
+
     // Properties panel: the selection's EVALUATED bounding box (document
     // space, post-transform) in points — decision-5 Part B.1. The keys are
     // prop_-prefixed so they never collide with the Color panel's short y / h
@@ -651,6 +548,22 @@ pub(crate) fn build_live_state_map(st: &AppState) -> serde_json::Map<String, ser
     // Override with live values from AppState
     m.insert("fill_on_top".into(), J::Bool(st.fill_on_top));
     m.insert("active_tool".into(), J::String(tool_kind_name(st.active_tool).into()));
+    // The Align panel's four globals, which its actions read back as
+    // `state.align_*` (`toggle_use_preview_bounds` sets the negation of what it
+    // reads, so a stale default here meant it could never turn off) and its
+    // panel `init:` reads on open.
+    let ap = &st.align_panel;
+    m.insert("align_to".into(), J::String(ap.align_to.as_str().into()));
+    m.insert("align_key_object_path".into(), match &ap.key_object_path {
+        Some(p) => serde_json::json!({"__path__": p}),
+        None => J::Null,
+    });
+    // A whole spacing is written as the spec writes it (`0`, not `0.0`), so the
+    // starting map equals the reference's (`initial_state_map.json`).
+    let d = ap.distribute_spacing;
+    m.insert("align_distribute_spacing".into(),
+             if d.fract() == 0.0 && d.abs() < 1e15 { serde_json::json!(d as i64) } else { serde_json::json!(d) });
+    m.insert("align_use_preview_bounds".into(), J::Bool(ap.use_preview_bounds));
 
     // Override fill/stroke colors from the active selection's fill /
     // stroke summary (so the Color panel's swatch reflects whatever
@@ -670,6 +583,7 @@ pub(crate) fn build_live_state_map(st: &AppState) -> serde_json::Map<String, ser
     // Mutable brush libraries for rendering — the Brushes panel binds its
     // per-library disclosure label/tiles to data.brush_libraries[lib.id].
     m.insert("_brush_libraries".into(), st.brush_libraries.clone());
+    m.insert("_gradient_libraries".into(), st.gradient_libraries.clone());
 
     // Document generation counter — changes on every document mutation,
     // ensuring the layers panel re-renders when selection, visibility,
@@ -700,7 +614,7 @@ pub(crate) fn build_live_state_map(st: &AppState) -> serde_json::Map<String, ser
         m.insert("_layers_context_menu".into(), serde_json::Value::Bool(true));
     }
     m.insert("_layers_search_query".into(), serde_json::Value::String(st.layers_search_query.clone()));
-    m.insert("_layers_isolation_depth".into(), serde_json::Value::Number(st.layers_isolation_stack.len().into()));
+    m.insert("_layers_isolation_depth".into(), serde_json::Value::Number(st.isolation_stack().len().into()));
     m.insert("_layers_type_filter_count".into(), serde_json::Value::Number(st.layers_type_filter.len().into()));
     m.insert("_layers_filter_open".into(), serde_json::Value::Bool(st.layers_filter_dropdown_open));
 
@@ -924,6 +838,11 @@ pub(crate) struct DragState {
     pub was_dropped: Signal<bool>,
     pub last_drag_pos: Signal<(f64, f64)>,
     pub title_drag: Signal<Option<(DockId, f64, f64)>>,
+    /// Bumped by `layout_act`, which a title drag moves a floating dock
+    /// through and which does NOT bump `revision` (the 04-15 split for drag
+    /// performance). `FloatingDocksView` reads it, or a dragged floating dock
+    /// stays put until something else re-renders it (row 118, measured 11-13).
+    pub layout_revision: Signal<u64>,
 }
 
 /// The evaluation context a panel BODY renders with, and so the one its click
@@ -1002,6 +921,10 @@ pub(crate) fn panel_body_eval_ctx(
             .cloned().unwrap_or(serde_json::Value::Null),
         "brush_libraries": live_state_map.get("_brush_libraries")
             .cloned().unwrap_or(serde_json::Value::Null),
+        // The Gradient preset strip's libraries: the app tier
+        // (`AppState::gradient_libraries`, design 2026-11-17 §1).
+        "gradient_libraries": live_state_map.get("_gradient_libraries")
+            .cloned().unwrap_or(serde_json::Value::Null),
         "concepts": crate::interpreter::workspace::concepts_list(),
         "_doc_generation": live_state_map.get("_doc_generation")
             .cloned().unwrap_or(serde_json::Value::Null)
@@ -1016,6 +939,51 @@ pub(crate) fn panel_body_eval_ctx(
     serde_json::Value::Object(eval_map)
 }
 
+/// The per-panel table the panel bodies read LAST, with the Gradient panel's
+/// selection-derived fields laid over its own entry, so they beat a stale
+/// `set_panel_state` write the way `panel_scope::engine_scope` lets them beat
+/// the engine's store. `grad_dither_checkbox` writes `dither` there, and a
+/// boolean writes the negation of what it reads (W2b-7). Nothing selected, or
+/// a mixed selection, lays nothing, so the table stands.
+pub(crate) fn live_panel_state_table(st: &AppState)
+    -> std::collections::HashMap<String, serde_json::Map<String, serde_json::Value>> {
+    use crate::interpreter::gradient_host::{self, GRADIENT_PANEL};
+    let mut table = st.panel_state.clone();
+    if let Some(tab) = st.tab() {
+        let live = gradient_host::live_values(tab.model.document(), st.fill_on_top);
+        if !live.is_empty() {
+            table.entry(GRADIENT_PANEL.to_string()).or_default().extend(live);
+        }
+    }
+    // The panel struct is the web's slider store (`gradient_slider_gesture`):
+    // its selected stop and midpoint are what the keys act on, so they stand
+    // always, and while a gesture stands its stops are the preview and stand
+    // over the selection's until the release commits them, as the engine
+    // scope lets the store's stand (`panel_scope::engine_scope`).
+    let gp = &st.gradient_panel;
+    let entry = table.entry(GRADIENT_PANEL.to_string()).or_default();
+    entry.insert("selected_stop_index".into(), gp.selected_stop_index.into());
+    entry.insert("selected_midpoint_index".into(), gp.selected_midpoint_index.into());
+    if !gp.press.is_null() {
+        entry.insert("stops".into(), gradient_host::stops_to_json(&gp.stops));
+    }
+    // Row 210 (the web twin of the Mac's `modelHeldPanelState`): the Layers
+    // isolation stack is MODEL-held (each tab's `Model::isolation_stack`, the
+    // store every pusher and popper writes), never this table. Without this
+    // the body's render scope read the declared default `[]` in isolation, so
+    // `lp_breadcrumb`'s `visible` was false and the declared breadcrumb never
+    // drew. Path markers, the form `build_appstate_ctx` gives an action.
+    let isolation: Vec<serde_json::Value> = st.isolation_stack().iter()
+        .map(|p| serde_json::json!({ "__path__": p.iter().map(|&i| i as u64).collect::<Vec<_>>() }))
+        .collect();
+    table.entry(LAYERS_PANEL.to_string()).or_default()
+        .insert("isolation_stack".into(), serde_json::Value::Array(isolation));
+    table
+}
+
+/// The Layers panel's content id.
+const LAYERS_PANEL: &str = "layers_panel_content";
+
 /// [`panel_body_eval_ctx`] with its inputs read from `st`, as the dock reads
 /// them before rendering.
 pub(crate) fn panel_body_eval_ctx_for(st: &AppState, content_id: &str) -> Option<serde_json::Value> {
@@ -1024,7 +992,7 @@ pub(crate) fn panel_body_eval_ctx_for(st: &AppState, content_id: &str) -> Option
         content_id,
         &ws,
         &build_live_panel_overrides(st),
-        &st.panel_state,
+        &live_panel_state_table(st),
         &build_live_state_map(st),
         &build_selection_predicates(st),
         &crate::interpreter::renderer::build_active_document_view(st),
@@ -1060,7 +1028,6 @@ pub(crate) fn build_dock_groups(
     active_doc_view: &serde_json::Value,
 ) -> Vec<Result<VNode, RenderError>> {
     let did = dock_id;
-    let group_count = groups.len();
     // peek() reads drag_source / drop_target_sig without subscribing
     // the dock_panel render to them. Subscribing causes a full
     // dock_panel re-render mid-drag (when ondragstart writes the
@@ -1077,17 +1044,10 @@ pub(crate) fn build_dock_groups(
         let act_drop = act.clone();
         let group_collapsed = group.collapsed;
 
-        // Tab insertion indicator: which index has the drop caret?
-        let tab_drop_idx: Option<usize> = if cur_drag.is_some() {
-            match cur_drop {
-                Some(DropTarget::TabBar { group: g, index }) if g == (GroupAddr { dock_id: did, group_idx: gi }) => Some(index),
-                _ => None,
-            }
-        } else {
-            None
-        };
-        let panel_count = group.panels.len();
-
+        // The tab drop caret is the overlay's (`DockDropOverlay`, row 124): the
+        // tree reads the drag signals with `peek()` and does not re-render mid-drag,
+        // so an in-bar caret here never drew, and if anything did re-render the tree
+        // it would shift the tabs under the pointer (row 134).
         // Tab bar buttons — each tab is individually draggable
         let tab_nodes: Vec<Result<VNode, RenderError>> = group.panels.iter().enumerate().flat_map(|(pi, &kind)| {
             let act_click = act_tabs.clone();
@@ -1102,21 +1062,17 @@ pub(crate) fn build_dock_groups(
             });
             let outline = "";
 
-            // Insertion indicator before this tab
-            let show_caret = tab_drop_idx == Some(pi);
             let mut nodes: Vec<Result<VNode, RenderError>> = Vec::new();
-            if show_caret {
-                nodes.push(rsx! {
-                    div {
-                        key: "tab-caret-{gi}-{pi}",
-                        style: "width:3px; align-self:stretch; background:{THEME_ACCENT}; border-radius:1px; flex-shrink:0; transition:width 0.1s ease;",
-                    }
-                });
-            }
+            // The tab's DOM id derives from the panel's YAML content id,
+            // as the Mac tab's accessibility identifier does (test_hook.rs).
+            let tab_id = crate::workspace::test_hook::tab_dom_id(panel_kind_to_content_id(kind));
+            #[cfg_attr(not(target_arch = "wasm32"), allow(unused_variables))]
+            let tab_id_drop = tab_id.clone(); // the dragover's rect lookup (row 131)
             nodes.push(rsx! {
                 div {
                     key: "dock-tab-{gi}-{pi}",
-                    style: "padding:3px 8px; cursor:pointer; font-size:11px; color:{THEME_TEXT}; font-weight:{font_weight}; background:{bg}; border-bottom:{border_bottom}; user-select:none; {outline}",
+                    id: "{tab_id}",
+                    style: "{tab_style(font_weight, bg, &border_bottom, outline)}",
                     draggable: "true",
                     ondragstart: move |evt: Event<DragData>| {
                         evt.stop_propagation();
@@ -1137,10 +1093,23 @@ pub(crate) fn build_dock_groups(
                         evt.stop_propagation();
                         let coords = evt.data().page_coordinates();
                         last_drag_pos.set((coords.x, coords.y));
-                        // Left half → insert before this tab; right half → insert after
-                        let x = evt.data().element_coordinates().x;
-                        let mid = 30.0; // approximate tab half-width
-                        let idx = if x < mid { pi } else { pi + 1 };
+                        // Left half → insert before this tab; right half → insert after,
+                        // split at the tab's own midpoint (row 131). The offset is read
+                        // against the TAB's rect, not the event target's, which can be a
+                        // child (the close button).
+                        #[cfg(target_arch = "wasm32")]
+                        let (x, width) = {
+                            let c = evt.data().client_coordinates();
+                            web_sys::window()
+                                .and_then(|w| w.document())
+                                .and_then(|d| d.get_element_by_id(&tab_id_drop))
+                                .map(|el| { let r = el.get_bounding_client_rect(); (c.x - r.left(), r.width()) })
+                                .unwrap_or((evt.data().element_coordinates().x, 60.0))
+                        };
+                        // No DOM off the web, where no drag event arrives; the old 30 px half.
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let (x, width) = (evt.data().element_coordinates().x, 60.0);
+                        let idx = tab_drop_slot(pi, x, width);
                         drop_target_sig.set(Some(DropTarget::TabBar {
                             group: GroupAddr { dock_id: did, group_idx: gi },
                             index: idx,
@@ -1157,13 +1126,13 @@ pub(crate) fn build_dock_groups(
                             );
                         }));
                     },
-                    "{label}"
+                    span { style: "{tab_label_style()}", "{label}" }
                     // Close button
                     {
                         let act_close = act_click.clone();
                         rsx! {
                             span {
-                                style: "margin-left:4px; color:{THEME_TEXT_BODY}; cursor:pointer; font-size:10px; line-height:1;",
+                                style: "{tab_close_style()}",
                                 onclick: move |evt: Event<MouseData>| {
                                     evt.stop_propagation();
                                     (act_close.borrow_mut())(Box::new(move |st: &mut AppState| {
@@ -1182,15 +1151,6 @@ pub(crate) fn build_dock_groups(
                     }
                 }
             });
-            // After-last caret (only on the final tab)
-            if pi == panel_count - 1 && tab_drop_idx == Some(panel_count) {
-                nodes.push(rsx! {
-                    div {
-                        key: "tab-caret-{gi}-end",
-                        style: "width:3px; align-self:stretch; background:{THEME_ACCENT}; border-radius:1px; flex-shrink:0; transition:width 0.1s ease;",
-                    }
-                });
-            }
             nodes
         }).collect();
 
@@ -1206,46 +1166,40 @@ pub(crate) fn build_dock_groups(
         // Pre-compute active panel info for hamburger menu button
         let active_panel_info = group.active_panel().map(|kind| (kind, group.active));
 
-        // Drop indicator logic
-        let show_drop_before = cur_drag.is_some()
-            && cur_drop == Some(DropTarget::GroupSlot { dock_id: did, group_idx: gi });
-        let drop_indicator_style = if show_drop_before {
-            "height:3px; background:{THEME_ACCENT}; border-radius:1px; margin:1px 4px; transition:height 0.1s ease;"
-        } else {
-            "height:0px; margin:0 4px; transition:height 0.1s ease;"
-        };
-        let show_drop_after = gi == group_count - 1
-            && cur_drag.is_some()
-            && cur_drop == Some(DropTarget::GroupSlot { dock_id: did, group_idx: group_count });
-        let drop_after_style = if show_drop_after {
-            "height:3px; background:{THEME_ACCENT}; border-radius:1px; margin:1px 4px; transition:height 0.1s ease;"
-        } else {
-            "height:0px; margin:0 4px; transition:height 0.1s ease;"
-        };
         // Highlight tab bar when it's a TabBar drop target
         let tab_bar_drop = cur_drag.is_some()
             && matches!(cur_drop, Some(DropTarget::TabBar { group, .. }) if group == GroupAddr { dock_id: did, group_idx: gi });
         let tab_bar_border = if tab_bar_drop { format!("2px solid {THEME_ACCENT}") } else { format!("1px solid {THEME_BORDER}") };
 
-        let is_dragged_group = matches!(cur_drag,
-            Some(DragPayload::Group(addr)) if addr.dock_id == did && addr.group_idx == gi);
-        let opacity = if is_dragged_group { "0.4" } else { "1.0" };
+        let group_dom_id = crate::workspace::test_hook::dock_group_dom_id(did.0, gi);
+        #[cfg_attr(not(target_arch = "wasm32"), allow(unused_variables))]
+        let group_dom_id_drop = group_dom_id.clone(); // the dragover's rect lookup (row 132)
 
         rsx! {
             div {
                 key: "dock-group-{did:?}-{gi}",
-                style: "border-bottom:1px solid {THEME_BORDER}; opacity:{opacity};",
+                id: "{group_dom_id}",
+                style: "border-bottom-width:1px; border-bottom-style:solid; border-bottom-color:{THEME_BORDER};",
                 ondragover: move |evt: Event<DragData>| {
                     evt.prevent_default();
                     let coords = evt.data().page_coordinates();
                     last_drag_pos.set((coords.x, coords.y));
-                    let y = evt.data().element_coordinates().y;
-                    let mid = 30.0;
-                    if y < mid {
-                        drop_target_sig.set(Some(DropTarget::GroupSlot { dock_id: did, group_idx: gi }));
-                    } else {
-                        drop_target_sig.set(Some(DropTarget::GroupSlot { dock_id: did, group_idx: gi + 1 }));
-                    }
+                    // The side is read against the GROUP's own rect (row 132), not
+                    // the event target's: the target is whichever body widget is
+                    // under the pointer.
+                    #[cfg(target_arch = "wasm32")]
+                    let (y, height) = {
+                        let c = evt.data().client_coordinates();
+                        web_sys::window()
+                            .and_then(|w| w.document())
+                            .and_then(|d| d.get_element_by_id(&group_dom_id_drop))
+                            .map(|el| { let r = el.get_bounding_client_rect(); (c.y - r.top(), r.height()) })
+                            .unwrap_or((evt.data().element_coordinates().y, 60.0))
+                    };
+                    // No DOM off the web, where no drag event arrives; the old 30 px split.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let (y, height) = (evt.data().element_coordinates().y, 60.0);
+                    drop_target_sig.set(Some(DropTarget::GroupSlot { dock_id: did, group_idx: group_body_slot(gi, y, height) }));
                 },
                 ondrop: move |evt: Event<DragData>| {
                     evt.prevent_default();
@@ -1257,7 +1211,9 @@ pub(crate) fn build_dock_groups(
                             match (src, tgt) {
                                 (DragPayload::Group(from), DropTarget::GroupSlot { dock_id: to_dock, group_idx: to_idx }) => {
                                     if from.dock_id == to_dock {
-                                        st.workspace_layout.move_group_within_dock(to_dock, from.group_idx, to_idx);
+                                        // The slot is converted to the post-removal index,
+                                        // so the group lands at the bar (row 133).
+                                        st.workspace_layout.move_group_within_dock(to_dock, from.group_idx, group_slot_drop_index(from, to_dock, to_idx));
                                     } else {
                                         st.workspace_layout.move_group_to_dock(from, to_dock, to_idx);
                                     }
@@ -1270,15 +1226,19 @@ pub(crate) fn build_dock_groups(
                                 }
                                 (DragPayload::Panel(from), DropTarget::TabBar { group: to_group, index: to_idx }) => {
                                     if from.group == to_group {
-                                        // Same group: reorder
+                                        // Same group: reorder. The slot is converted to the
+                                        // post-removal index, so the panel lands at the caret (row 130).
+                                        let to = crate::workspace::layout_apply::reorder_to_for_drop_slot(from.panel_idx, to_idx);
                                         crate::workspace::layout_apply::layout_apply(
                                             &mut st.workspace_layout,
-                                            &crate::workspace::layout_apply::op_reorder_panel(to_group, from.panel_idx, to_idx),
+                                            &crate::workspace::layout_apply::op_reorder_panel(to_group, from.panel_idx, to),
                                         );
                                     } else {
                                         crate::workspace::layout_apply::layout_apply(
                                             &mut st.workspace_layout,
-                                            &crate::workspace::layout_apply::op_move_panel_to_group(from, to_group),
+                                            // The hovered position (row 128): the panel lands where
+                                            // the overlay's caret was drawn.
+                                            &crate::workspace::layout_apply::op_move_panel_to_group_at(from, to_group, to_idx),
                                         );
                                     }
                                 }
@@ -1290,12 +1250,11 @@ pub(crate) fn build_dock_groups(
                     drop_target_sig.set(None);
                 },
 
-                div { style: "{drop_indicator_style}" }
 
                 // Tab bar with grip handle
                 {let panel_count = group.panels.len();
                 rsx! { div {
-                    style: "display:flex; background:{THEME_BG_DARK}; border-bottom:{tab_bar_border}; align-items:center; overflow-x:auto; overflow-y:hidden; min-height:24px;",
+                    style: "{tab_bar_style(&tab_bar_border)}",
                     ondragover: move |evt: Event<DragData>| {
                         evt.prevent_default();
                         evt.stop_propagation();
@@ -1306,7 +1265,7 @@ pub(crate) fn build_dock_groups(
 
                     // Grip handle for dragging the whole group
                     div {
-                        style: "padding:2px 4px; cursor:grab; color:{THEME_TEXT_HINT}; font-size:10px; user-select:none;",
+                        style: "{tab_bar_grip_style()}",
                         draggable: "true",
                         ondragstart: move |evt: Event<DragData>| {
                             evt.stop_propagation();
@@ -1327,7 +1286,7 @@ pub(crate) fn build_dock_groups(
                     }
 
                     div {
-                        style: "margin-left:auto; padding:3px 6px; cursor:pointer; font-size:18px; color:{THEME_TEXT_BUTTON}; user-select:none; line-height:1;",
+                        style: "{tab_bar_chevron_style()}",
                         onclick: {
                             let act = act_chevron.clone();
                             move |_| {
@@ -1349,9 +1308,13 @@ pub(crate) fn build_dock_groups(
                     if !group_collapsed && active_panel_info.is_some() {
                         {
                             let (active_kind, active_idx) = active_panel_info.unwrap();
+                            // Row 291: the identity a level-2 driver presses.
+                            let menu_dom_id = crate::workspace::test_hook::panel_menu_dom_id(
+                                panel_kind_to_content_id(active_kind));
                             rsx! {
                                 div {
-                                    style: "padding:3px 6px; cursor:pointer; font-size:18px; color:{THEME_TEXT_BUTTON}; user-select:none; line-height:1;",
+                                    id: "{menu_dom_id}",
+                                    style: "{tab_bar_menu_style()}",
                                     onmousedown: move |evt: Event<MouseData>| {
                                         evt.stop_propagation();
                                         let coords = evt.data().page_coordinates();
@@ -1364,6 +1327,7 @@ pub(crate) fn build_dock_groups(
                                             addr,
                                             x: coords.x,
                                             y: coords.y,
+                                            only: None,
                                         }));
                                         menu_bar_open.set(None);
                                     },
@@ -1376,7 +1340,7 @@ pub(crate) fn build_dock_groups(
 
                 if !group_collapsed {
                     {
-                        let panel_body: Option<(serde_json::Value, serde_json::Value)> = group.active_panel().and_then(|kind| {
+                        let panel_body: Option<(&'static str, serde_json::Value, serde_json::Value)> = group.active_panel().and_then(|kind| {
                             let content_id = panel_kind_to_content_id(kind);
                             let ws = Workspace::load()?;
                             // Pass the whole panel object (type: panel, id, content)
@@ -1389,9 +1353,9 @@ pub(crate) fn build_dock_groups(
                             let eval_ctx = panel_body_eval_ctx(
                                 content_id, &ws, live_panel_overrides, panel_state_table,
                                 live_state_map, selection_preds, active_doc_view);
-                            Some((content, eval_ctx))
+                            Some((content_id, content, eval_ctx))
                         });
-                        if let Some((content, eval_ctx)) = panel_body {
+                        if let Some((content_id, content, eval_ctx)) = panel_body {
                             // Explicit dark background on the panel
                             // body wrapper. Without this, areas without
                             // an explicit background (e.g. the
@@ -1399,9 +1363,12 @@ pub(crate) fn build_dock_groups(
                             // the Swatches grid) render transparent and
                             // show the canvas through when the dock is
                             // floating.
+                            // The body's DOM id is the panel's YAML content id, as
+                            // on the Mac (AXIdentifier) and WinUI (AutomationId).
                             rsx! {
                                 div {
-                                    style: "background:{THEME_BG};",
+                                    id: "{content_id}",
+                                    style: "background-color:{THEME_BG};",
                                     crate::interpreter::renderer::MemoYamlElement {
                                         el: content,
                                         ctx: eval_ctx,
@@ -1419,7 +1386,6 @@ pub(crate) fn build_dock_groups(
                     }
                 }
 
-                div { style: "{drop_after_style}" }
             }
         }
     }).collect()
@@ -1429,12 +1395,15 @@ pub(crate) fn build_dock_groups(
 // DockGroupsView — anchored dock content
 // ---------------------------------------------------------------------------
 
-/// Renders the panel groups for the anchored right dock.
+/// Renders the panel groups for the anchored dock at `edge`.
 ///
 /// When the dock is collapsed, shows icon buttons for each panel.
 /// When expanded, renders full tabbed groups via [`build_dock_groups`].
+/// A `Bottom` dock lays its groups out left to right in equal shares of the
+/// row (WORKSPACE.md §"Anchored Docks by Edge", rule 6); `Left` and `Right`
+/// stack them top to bottom.
 #[component]
-pub(crate) fn DockGroupsView() -> Element {
+pub(crate) fn DockGroupsView(edge: DockEdge) -> Element {
     let act = use_context::<Act>();
     let app = use_context::<Rc<RefCell<AppState>>>();
     let ds = use_context::<DragState>();
@@ -1450,9 +1419,9 @@ pub(crate) fn DockGroupsView() -> Element {
          live_state_map, selection_preds, active_doc_view) = {
         let st = app.borrow();
         let focused = st.workspace_layout.focused_panel();
-        let dock = st.workspace_layout.anchored_dock(DockEdge::Right).cloned();
+        let dock = st.workspace_layout.anchored_dock(edge).cloned();
         let panel_ov = build_live_panel_overrides(&st);
-        let panel_table = st.panel_state.clone();
+        let panel_table = live_panel_state_table(&st);
         let state_map = build_live_state_map(&st);
         let preds = build_selection_predicates(&st);
         let active_doc = crate::interpreter::renderer::build_active_document_view(&st);
@@ -1473,7 +1442,7 @@ pub(crate) fn DockGroupsView() -> Element {
                     rsx! {
                         div {
                             key: "dock-icon-{gi}-{pi}",
-                            style: "width:28px; height:28px; margin:2px auto; background:{THEME_BG_TAB}; border-radius:3px; display:flex; align-items:center; justify-content:center; cursor:pointer; font-size:12px; font-weight:bold; color:{THEME_TEXT};",
+                            style: "width:28px; height:28px; margin:2px auto; background-color:{THEME_BG_TAB}; border-radius:3px; display:flex; align-items:center; justify-content:center; cursor:pointer; font-size:12px; font-weight:bold; color:{THEME_TEXT};",
                             title: "{label}",
                             onclick: move |_| {
                                 (act.borrow_mut())(Box::new(move |st: &mut AppState| {
@@ -1516,6 +1485,20 @@ pub(crate) fn DockGroupsView() -> Element {
 
     // (borrow already dropped above)
 
+    // Rule 6: a Bottom row gives each group an equal share; a group's
+    // `height` does not apply in a row.
+    if edge == DockEdge::Bottom {
+        return rsx! {
+            for (i, node) in nodes.into_iter().enumerate() {
+                div {
+                    key: "bottom-group-{i}",
+                    style: "flex:1 1 0; min-width:0; overflow-y:auto;",
+                    {node}
+                }
+            }
+        };
+    }
+
     rsx! {
         for node in nodes {
             {node}
@@ -1524,10 +1507,301 @@ pub(crate) fn DockGroupsView() -> Element {
 }
 
 // ---------------------------------------------------------------------------
+// DockDropOverlay — the dock's drop feedback, drawn OUTSIDE the dock tree
+// ---------------------------------------------------------------------------
+
+/// A drop-feedback rectangle in the pane area's frame: `(x, y, w, h)`.
+pub(crate) type FeedbackRect = (f64, f64, f64, f64);
+
+// The tab bar's styles (WORKSPACE.md "A Group's Tab Bar"), as functions so the
+// layout law can be tested without a browser.
+
+/// The row: grip, tabs, chevron, menu button.
+pub(crate) fn tab_bar_style(border_bottom: &str) -> String {
+    format!("display:flex; background-color:{THEME_BG_DARK}; border-bottom:{border_bottom}; align-items:center; overflow-x:hidden; overflow-y:hidden; min-height:24px; min-width:0;")
+}
+
+/// The grip that drags the whole group.
+pub(crate) fn tab_bar_grip_style() -> String {
+    format!("padding:2px 4px; cursor:grab; color:{THEME_TEXT_HINT}; font-size:10px; user-select:none; flex-shrink:0;")
+}
+
+/// One panel's tab.
+pub(crate) fn tab_style(font_weight: &str, bg: &str, border_bottom: &str, outline: &str) -> String {
+    format!("display:flex; align-items:center; flex-shrink:1; min-width:0; padding:3px 8px; cursor:pointer; font-size:11px; color:{THEME_TEXT}; font-weight:{font_weight}; background:{bg}; border-bottom:{border_bottom}; user-select:none; {outline}")
+}
+
+/// A tab's label, inside the tab.
+pub(crate) fn tab_label_style() -> String {
+    "overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0;".to_string()
+}
+
+/// A tab's close mark, after its label.
+pub(crate) fn tab_close_style() -> String {
+    format!("margin-left:4px; color:{THEME_TEXT_BODY}; cursor:pointer; font-size:10px; line-height:1; flex-shrink:0;")
+}
+
+/// The collapse chevron, pushed to the right end.
+pub(crate) fn tab_bar_chevron_style() -> String {
+    format!("margin-left:auto; padding:3px 6px; cursor:pointer; font-size:18px; color:{THEME_TEXT_BUTTON}; user-select:none; line-height:1; flex-shrink:0;")
+}
+
+/// The panel menu button.
+pub(crate) fn tab_bar_menu_style() -> String {
+    format!("padding:3px 6px; cursor:pointer; font-size:18px; color:{THEME_TEXT_BUTTON}; user-select:none; line-height:1; flex-shrink:0;")
+}
+
+/// Where a group-slot bar goes (STATUS-jas row 124). `rect_of(g)` is group
+/// `g`'s rectangle in the dock, `None` past its last group. A slot at an
+/// existing group draws a 3px bar on that group's TOP edge; the slot past the
+/// end draws it on the last group's BOTTOM edge; a dock with no groups draws
+/// nothing.
+pub(crate) fn slot_bar(rect_of: impl Fn(usize) -> Option<FeedbackRect>, group_idx: usize) -> Option<FeedbackRect> {
+    if let Some((x, y, w, _)) = rect_of(group_idx) {
+        return Some((x, y, w, 3.0));
+    }
+    let prev = group_idx.checked_sub(1)?;
+    let (x, y, w, h) = rect_of(prev)?;
+    Some((x, y + h - 3.0, w, 3.0))
+}
+
+/// Where a tab-bar caret goes (row 127): `rect_of(i)` is tab `i`'s rectangle,
+/// `None` past the last tab. An index at an existing tab draws a 3px caret on
+/// that tab's LEFT edge; the index past the end draws it on the last tab's
+/// RIGHT edge; a group with no tabs draws nothing.
+/// The `to` for a whole group dragged from `from` and dropped at dock `slot`
+/// of `to_dock` (a gap between groups, counted with the dragged group still in
+/// place). Within its own dock the move takes an index AFTER the group is
+/// removed, so a slot past it drops by one; into another dock the slot is the
+/// index. WORKSPACE.md "Moving a Panel to Another Group"; row 133.
+pub(crate) fn group_slot_drop_index(from: GroupAddr, to_dock: DockId, slot: usize) -> usize {
+    if from.dock_id == to_dock {
+        crate::workspace::layout_apply::reorder_to_for_drop_slot(from.group_idx, slot)
+    } else {
+        slot
+    }
+}
+
+/// The dock slot for a new group made by a drop on group `group_idx`'s body
+/// at `y` px below the GROUP's top edge, the group being `height` px tall:
+/// above the group in its upper half, below it from the midpoint on
+/// (WORKSPACE.md "Moving a Panel to Another Group"; row 132). The twin of
+/// Swift's `dockGroupDropTarget` body case.
+pub(crate) fn group_body_slot(group_idx: usize, y: f64, height: f64) -> usize {
+    if y < height / 2.0 { group_idx } else { group_idx + 1 }
+}
+
+/// The insertion slot for a drop at `x` px from the left edge of tab
+/// `tab_index`, `width` px wide: the left half inserts before the tab, and
+/// from its midpoint on, after it (WORKSPACE.md "Moving a Panel to Another
+/// Group"; row 131). The twin of Swift's `dockTabDropSlot`.
+pub(crate) fn tab_drop_slot(tab_index: usize, x: f64, width: f64) -> usize {
+    if x < width / 2.0 { tab_index } else { tab_index + 1 }
+}
+
+pub(crate) fn tab_caret(rect_of: impl Fn(usize) -> Option<FeedbackRect>, index: usize) -> Option<FeedbackRect> {
+    if let Some((x, y, _, h)) = rect_of(index) {
+        return Some((x, y, 3.0, h));
+    }
+    let prev = index.checked_sub(1)?;
+    let (x, y, w, h) = rect_of(prev)?;
+    Some((x + w - 3.0, y, 3.0, h))
+}
+
+/// The dock's drop feedback during a drag (row 124; design note
+/// `2026-11-13-jas-DESIGN-row124-dock-drop-overlay.md` in the seat record).
+///
+/// The dock tree reads the drag signals with `peek()` and MUST keep doing so:
+/// a subscribed dock re-render mid-drag destroys the drag's source element and
+/// the drag dies (`build_dock_groups`). This overlay is a SIBLING inside the
+/// pane area, so it is the one reader that subscribes; its re-render touches
+/// only itself. It draws the group-slot bar, the tab-bar caret (row 127) and a
+/// cover over the dragged group, reading the rectangles from the DOM at render
+/// time.
+#[component]
+pub(crate) fn DockDropOverlay() -> Element {
+    let ds = use_context::<DragState>();
+    #[allow(unused_variables)] // read only on wasm, for the tab-bar caret's panels
+    let app = use_context::<Rc<RefCell<AppState>>>();
+    let source = (ds.drag_source)();
+    let target = (ds.drop_target)();
+    // Filled only on wasm (the DOM read); native builds render none.
+    #[allow(unused_mut)]
+    let mut bars: Vec<FeedbackRect> = Vec::new();
+    #[allow(unused_mut)]
+    let mut covers: Vec<FeedbackRect> = Vec::new();
+    #[cfg(target_arch = "wasm32")]
+    if source.is_some() {
+        let doc = web_sys::window().and_then(|w| w.document());
+        let origin = doc.as_ref()
+            .and_then(|d| d.get_element_by_id("jas-pane-area"))
+            .map(|a| { let r = a.get_bounding_client_rect(); (r.left(), r.top()) })
+            .unwrap_or((0.0, 0.0));
+        let rect = |dock: usize, g: usize| -> Option<FeedbackRect> {
+            let el = doc.as_ref()?.get_element_by_id(&crate::workspace::test_hook::dock_group_dom_id(dock, g))?;
+            let r = el.get_bounding_client_rect();
+            Some((r.left() - origin.0, r.top() - origin.1, r.width(), r.height()))
+        };
+        if let Some(DropTarget::GroupSlot { dock_id, group_idx }) = target {
+            if let Some(b) = slot_bar(|g| rect(dock_id.0, g), group_idx) {
+                bars.push(b);
+            }
+        }
+        if let Some(DropTarget::TabBar { group, index }) = target {
+            // The tab at `index` in that group, by the dock's own tab id rule.
+            let kinds: Vec<crate::workspace::workspace::PanelKind> = app.borrow().workspace_layout
+                .dock(group.dock_id)
+                .and_then(|d| d.groups.get(group.group_idx))
+                .map(|g| g.panels.clone())
+                .unwrap_or_default();
+            let tab = |i: usize| -> Option<FeedbackRect> {
+                let kind = *kinds.get(i)?;
+                let id = crate::workspace::test_hook::tab_dom_id(panel_kind_to_content_id(kind));
+                let r = doc.as_ref()?.get_element_by_id(&id)?.get_bounding_client_rect();
+                Some((r.left() - origin.0, r.top() - origin.1, r.width(), r.height()))
+            };
+            // Every panel drop lands at `index` (a cross-group move passes it
+            // as `to_index` since row 128), so the caret is drawn there.
+            if let Some(c) = tab_caret(tab, index) {
+                bars.push(c);
+            }
+        }
+        if let Some(DragPayload::Group(addr)) = source {
+            if let Some(c) = rect(addr.dock_id.0, addr.group_idx) {
+                covers.push(c);
+            }
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    { let _ = (&source, &target); }
+    rsx! {
+        for (i, (x, y, w, h)) in bars.into_iter().enumerate() {
+            div {
+                key: "drop-bar-{i}",
+                style: "position:absolute; left:{x}px; top:{y}px; width:{w}px; height:{h}px; background-color:{THEME_ACCENT}; border-radius:1px; pointer-events:none; z-index:890;",
+            }
+        }
+        for (i, (x, y, w, h)) in covers.into_iter().enumerate() {
+            div {
+                key: "drag-cover-{i}",
+                style: "position:absolute; left:{x}px; top:{y}px; width:{w}px; height:{h}px; background-color:rgba(0,0,0,0.45); pointer-events:none; z-index:889;",
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod dock_drop_overlay_tests {
+    use super::slot_bar;
+
+    fn rects(g: usize) -> Option<(f64, f64, f64, f64)> {
+        // three groups stacked at x=10, width 200: heights 100, 50, 80
+        [(10.0, 0.0, 200.0, 100.0), (10.0, 100.0, 200.0, 50.0), (10.0, 150.0, 200.0, 80.0)].get(g).copied()
+    }
+
+    #[test]
+    fn a_slot_at_a_group_is_a_bar_on_its_top_edge() {
+        assert_eq!(slot_bar(rects, 0), Some((10.0, 0.0, 200.0, 3.0)));
+        assert_eq!(slot_bar(rects, 2), Some((10.0, 150.0, 200.0, 3.0)));
+    }
+
+    #[test]
+    fn the_slot_past_the_end_is_a_bar_on_the_last_groups_bottom_edge() {
+        assert_eq!(slot_bar(rects, 3), Some((10.0, 227.0, 200.0, 3.0)));
+    }
+
+    fn tabs(i: usize) -> Option<(f64, f64, f64, f64)> {
+        // two tabs in a row at y=20, height 25: widths 55 and 74
+        [(100.0, 20.0, 55.0, 25.0), (155.0, 20.0, 74.0, 25.0)].get(i).copied()
+    }
+
+    #[test]
+    fn a_tab_caret_is_on_the_tabs_left_edge_and_past_the_end_on_the_last_tabs_right() {
+        use super::tab_caret;
+        assert_eq!(tab_caret(tabs, 0), Some((100.0, 20.0, 3.0, 25.0)));
+        assert_eq!(tab_caret(tabs, 1), Some((155.0, 20.0, 3.0, 25.0)));
+        assert_eq!(tab_caret(tabs, 2), Some((226.0, 20.0, 3.0, 25.0)));
+        assert_eq!(tab_caret(|_| None, 0), None);
+        assert_eq!(tab_caret(tabs, 4), None);
+    }
+
+    /// Row 131: the half is the tab's own midpoint, not a fixed 30 px. Measured
+    /// on the web before the fix (probe `half131.py`): a 73.5 px Swatches tab
+    /// took a drop at +33 px, LEFT of its midpoint 36.75, as "after" it. The
+    /// twin of Swift's `dockTabDropSlot` arms (`theMidpointBelongsToTheRightHalf`).
+    #[test]
+    fn a_tab_drop_slot_splits_the_tab_at_its_own_midpoint() {
+        use super::tab_drop_slot;
+        assert_eq!(tab_drop_slot(1, 33.0, 73.5), 1, "left of a wide tab's midpoint: before it");
+        assert_eq!(tab_drop_slot(1, 36.75, 73.5), 2, "the midpoint belongs to the right half");
+        assert_eq!(tab_drop_slot(1, 36.7, 73.5), 1);
+        assert_eq!(tab_drop_slot(0, 2.0, 73.5), 0);
+        assert_eq!(tab_drop_slot(0, 70.0, 73.5), 1);
+        assert_eq!(tab_drop_slot(2, 25.0, 40.0), 3, "past a narrow tab's midpoint: after it");
+        assert_eq!(tab_drop_slot(2, 15.0, 40.0), 2, "before a narrow tab's midpoint: before it");
+    }
+
+    /// Row 132: a tab dropped on a group's body makes a new group above the
+    /// group in the upper half of the GROUP's own height, below it from the
+    /// midpoint on. Measured on the web before the fix (probe `body132.py`,
+    /// a 225 px group): drops at +138 and +166, in the LOWER half, went ABOVE,
+    /// because the side came from the hovered child widget's local y (10 px into
+    /// the hex row and the colour bar). After the fix both go below. (A drop at
+    /// the exact middle sits on the boundary and separates nothing.) Twin of Swift's
+    /// `dockGroupDropTarget` body arms, case for case.
+    #[test]
+    fn a_group_body_slot_splits_the_group_at_its_own_midpoint() {
+        use super::group_body_slot;
+        assert_eq!(group_body_slot(3, 28.0, 224.0), 3, "just under the tab bar: above");
+        assert_eq!(group_body_slot(3, 111.9, 224.0), 3);
+        assert_eq!(group_body_slot(3, 112.0, 224.0), 4, "the midpoint belongs to the lower half");
+        assert_eq!(group_body_slot(3, 214.0, 224.0), 4, "near the bottom: below");
+    }
+
+    /// Row 133: a whole group dropped at a dock slot lands at the bar. Measured
+    /// on the web before the fix (probe `group133.py`): group 0 onto group 2's
+    /// lower half (slot 3) landed below group 3, one past the bar; the backward
+    /// control was right. Twins of Swift's row 133 arms, case for case.
+    #[test]
+    fn a_group_dropped_at_a_slot_lands_at_the_bar() {
+        use super::group_slot_drop_index;
+        use crate::workspace::workspace::{DockId, GroupAddr, WorkspaceLayout};
+        let order = |l: &WorkspaceLayout| l.anchored[0].1.groups.iter().map(|g| g.panels.clone()).collect::<Vec<_>>();
+        let moved = |from: usize, slot: usize| {
+            let mut l = WorkspaceLayout::default_layout();
+            let did = l.anchored[0].1.id;
+            let f = GroupAddr { dock_id: did, group_idx: from };
+            l.move_group_within_dock(did, from, group_slot_drop_index(f, did, slot));
+            order(&l)
+        };
+        let g = order(&WorkspaceLayout::default_layout());
+        assert_eq!(moved(0, 3)[..4], [g[1].clone(), g[2].clone(), g[0].clone(), g[3].clone()], "forward, lower half of group 2");
+        assert_eq!(moved(3, 0)[..4], [g[3].clone(), g[0].clone(), g[1].clone(), g[2].clone()], "backward, upper half of group 0");
+        assert_eq!(moved(0, 2)[..4], [g[1].clone(), g[0].clone(), g[2].clone(), g[3].clone()], "forward, upper half of group 2");
+        assert_eq!(moved(3, 1)[..4], [g[0].clone(), g[3].clone(), g[1].clone(), g[2].clone()], "backward, lower half of group 0");
+        assert_eq!(moved(1, 1), g, "its own upper half");
+        assert_eq!(moved(1, 2), g, "its own lower half");
+        // Into another dock the slot is the index unchanged.
+        let other = DockId(99);
+        assert_eq!(group_slot_drop_index(GroupAddr { dock_id: DockId(1), group_idx: 0 }, other, 3), 3);
+    }
+
+    #[test]
+    fn a_dock_with_no_groups_and_a_slot_far_past_the_end_draw_nothing() {
+        assert_eq!(slot_bar(|_| None, 0), None);
+        assert_eq!(slot_bar(rects, 5), None);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // FloatingDocksView — all floating dock overlays
 // ---------------------------------------------------------------------------
 
-/// Renders every floating dock as a position:fixed overlay.
+/// Renders every floating dock as a position:absolute overlay in the pane
+/// area, whose frame its `x`, `y` are in (WORKSPACE.md "Floating dock
+/// positions", row 118). Until 11-13 it was position:fixed, in the WINDOW's
+/// frame, while `clamp_floating_docks` was handed the area's size, so a drop
+/// with the pointer over the menubar left the dock covering the menu titles.
 #[component]
 pub(crate) fn FloatingDocksView() -> Element {
     let act = use_context::<Act>();
@@ -1538,6 +1812,8 @@ pub(crate) fn FloatingDocksView() -> Element {
     // Subscribe to revision so we re-render when state changes.
     let revision = use_context::<Signal<u64>>();
     let _ = revision();
+    // A title drag moves the dock through `layout_act`, which bumps only this.
+    let _ = (ds.layout_revision)();
     let mut title_drag = ds.title_drag;
 
     let (focused_panel, floating_snapshot, live_panel_overrides, panel_state_table,
@@ -1546,7 +1822,7 @@ pub(crate) fn FloatingDocksView() -> Element {
         let focused = st.workspace_layout.focused_panel();
         let floating = st.workspace_layout.floating.clone();
         let panel_ov = build_live_panel_overrides(&st);
-        let panel_table = st.panel_state.clone();
+        let panel_table = live_panel_state_table(&st);
         let state_map = build_live_state_map(&st);
         let preds = build_selection_predicates(&st);
         let z = st.workspace_layout.z_order.clone();
@@ -1583,7 +1859,7 @@ pub(crate) fn FloatingDocksView() -> Element {
         rsx! {
             div {
                 key: "floating-{fid:?}",
-                style: "position:fixed; left:{fx}px; top:{fy}px; width:{fw}px; background:{THEME_BG}; border:1px solid {THEME_BORDER}; box-shadow:4px 4px 12px rgba(0,0,0,0.4); border-radius:4px; z-index:{z}; display:flex; flex-direction:column; overflow:hidden;",
+                style: "position:absolute; left:{fx}px; top:{fy}px; width:{fw}px; background-color:{THEME_BG}; border-width:1px; border-style:solid; border-top-color:{THEME_BORDER}; border-right-color:{THEME_BORDER}; border-bottom-color:{THEME_BORDER}; border-left-color:{THEME_BORDER}; box-shadow:4px 4px 12px rgba(0,0,0,0.4); border-radius:4px; z-index:{z}; display:flex; flex-direction:column; overflow:hidden;",
                 onmousedown: move |evt: Event<MouseData>| {
                     evt.stop_propagation();
                     (act_front.borrow_mut())(Box::new(move |st: &mut AppState| {
@@ -1593,9 +1869,15 @@ pub(crate) fn FloatingDocksView() -> Element {
 
                 // Title bar: drag to reposition, double-click to redock
                 div {
-                    style: "height:20px; background:{THEME_BG_DARK}; cursor:grab; display:flex; align-items:center; padding:0 6px; font-size:10px; color:{THEME_TEXT_DIM}; user-select:none;",
+                    style: "height:20px; background-color:{THEME_BG_DARK}; cursor:grab; display:flex; align-items:center; padding:0 6px; font-size:10px; color:{THEME_TEXT_DIM}; user-select:none;",
                     onmousedown: move |evt: Event<MouseData>| {
                         evt.stop_propagation();
+                        // No native drag from this press (row 118, measured 11-13): the
+                        // dock now redraws under the pointer during a title drag, and
+                        // Chrome resolves a drag's source at the PRESS point, where a
+                        // fast first move can have put this dock's tab. That started a
+                        // tab drag, and its dragend detached the panel into a new dock.
+                        evt.prevent_default();
                         let coords = evt.data().page_coordinates();
                         title_drag.set(Some((fid, coords.x - fx, coords.y - fy)));
                     },
@@ -1743,6 +2025,49 @@ mod stroke_panel_override_tests {
         let brushes_json = match brushes { Value::List(ref v) => serde_json::Value::Array(v.clone()), Value::Str(ref s) => serde_json::from_str(s).unwrap_or(serde_json::Value::Null), _ => serde_json::Value::Null };
         assert!(brushes_json.as_array().map(|a| !a.is_empty()).unwrap_or(false),
             "tile foreach source non-empty (got {:?})", brushes_json);
+    }
+
+    /// **The engine's Stroke overlay is this dock's, key for key and value for
+    /// value** (`stroke_host::live_values`, read by `panel_scope`'s engine
+    /// scope). The stroke differs from the panel's defaults in EVERY field the
+    /// selection supplies, so the keys whose web value changes when the element
+    /// is selected are exactly the selection-derived ones, and the engine's
+    /// keys must be that set. A field dropped from either side reds here.
+    #[test]
+    fn the_engines_stroke_overlay_is_the_docks() {
+        use crate::geometry::element::{ArrowAlign, Arrowhead, Color, LineCap, LineJoin, Stroke};
+        let unselected = build_live_panel_overrides(&AppState::new());
+        let mut stroke = Stroke::new(Color::BLACK, 3.5);
+        stroke.linecap = LineCap::Square;
+        stroke.linejoin = LineJoin::Bevel;
+        stroke.start_arrow = Arrowhead::SimpleArrow;
+        stroke.end_arrow = Arrowhead::OpenArrow;
+        stroke.start_arrow_scale = 150.0;
+        stroke.end_arrow_scale = 175.0;
+        stroke.arrow_align = ArrowAlign::CenterAtEnd;
+        let mut st = AppState::new();
+        select_element(&mut st, GeoEl::Rect(RectElem {
+            x: 0.0, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
+            fill: None, stroke: Some(stroke), common: CommonProps::default(),
+            fill_gradient: None, stroke_gradient: None,
+        }));
+        let web = build_live_panel_overrides(&st);
+        let engine = crate::interpreter::stroke_host::live_values(st.tab().unwrap().model.document());
+        // The candidates are the Stroke panel's declared fields (the spec's
+        // `state:` keys), never a list taken from either implementation.
+        let ws = crate::interpreter::workspace::Workspace::load().expect("workspace loads");
+        let declared = ws.panel_state_defaults(crate::interpreter::stroke_host::STROKE_PANEL);
+        assert!(declared.len() > 10, "the Stroke panel declares {} fields", declared.len());
+        let mut from_selection: Vec<&String> = web.keys()
+            .filter(|k| declared.contains_key(k.as_str()) && unselected.get(*k) != web.get(*k))
+            .collect();
+        from_selection.sort();
+        let mut engine_keys: Vec<&String> = engine.keys().collect();
+        engine_keys.sort();
+        assert_eq!(engine_keys, from_selection, "the engine overlays a different set of Stroke fields");
+        for k in engine.keys() {
+            assert_eq!(engine.get(k), web.get(k), "Stroke field {k}: the engine and the dock disagree");
+        }
     }
 
     // Part B.3: rotation / opacity / blend from the first selected element.
@@ -2090,5 +2415,128 @@ mod paragraph_gating_tests {
         t.tspans = vec![w1, c1, w2, c2];
         let st = state_with(vec![GeoEl::Text(t)], vec![vec![0, 0]]);
         assert_eq!(get_f64(&st, "left_indent"), 0.0);
+    }
+}
+
+#[cfg(test)]
+mod gradient_scope_tests {
+    use super::*;
+    use crate::document::document::ElementSelection;
+    use crate::geometry::element::{CommonProps, Color, Element as GeoEl, Fill, RectElem};
+    use crate::interpreter::gradient_host::{self, GRADIENT_PANEL};
+    use crate::workspace::app_state::{AppState, TabState};
+    use serde_json::json;
+
+    /// A blue rect under layer 0, selected when `selected`, with its fill
+    /// promoted to a radial gradient.
+    fn radial_state(selected: bool) -> AppState {
+        let mut st = AppState::new();
+        st.tabs.push(TabState::new());
+        st.active_tab = 0;
+        let mut doc = st.tabs[0].model.document().clone();
+        if let Some(GeoEl::Layer(layer)) = doc.layers.get_mut(0) {
+            layer.children = vec![std::rc::Rc::new(GeoEl::Rect(RectElem {
+                x: 0.0, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
+                fill: Some(Fill::new(Color::rgb(0.0, 0.0, 1.0))), stroke: None,
+                common: CommonProps::default(),
+                fill_gradient: None, stroke_gradient: None,
+            }))];
+        }
+        doc.selection = vec![ElementSelection::all(vec![0, 0])];
+        st.tabs[0].model.set_document_for_test(doc);
+        assert!(gradient_host::apply_render_key(&mut st.tabs[0].model, true, "gradient_type",
+                                                &json!("radial")));
+        if !selected {
+            let mut doc = st.tabs[0].model.document().clone();
+            doc.selection.clear();
+            st.tabs[0].model.set_document_for_test(doc);
+        }
+        st
+    }
+
+    /// The web Gradient panel's body reads the SELECTION, as the engine's does
+    /// (`panel_scope::engine_scope`), and it does so OVER the per-panel table:
+    /// `grad_dither_checkbox` writes `set_panel_state dither`, and a boolean
+    /// writes the negation of what it reads (W2b-7), so a stale table `dither`
+    /// would negate the wrong value. Until this the body drew the declared
+    /// black→white linear over a selected blue radial.
+    #[test]
+    fn the_gradient_body_reads_the_selection_over_the_table() {
+        let mut st = radial_state(true);
+        st.panel_state.insert(GRADIENT_PANEL.to_string(),
+            serde_json::Map::from_iter([("dither".to_string(), json!(true)),
+                                        ("type".to_string(), json!("linear"))]));
+        let ctx = panel_body_eval_ctx_for(&st, GRADIENT_PANEL).expect("the body context");
+        let p = &ctx["panel"];
+        assert_eq!((&p["type"], &p["dither"]), (&json!("radial"), &json!(false)), "{p}");
+        assert_eq!(p["stops"][0]["color"], json!("#0000ff"), "{p}");
+    }
+
+    /// Nothing selected: the table stands, as in the engine.
+    #[test]
+    fn with_nothing_selected_the_gradient_body_keeps_the_table() {
+        let mut st = radial_state(false);
+        st.panel_state.insert(GRADIENT_PANEL.to_string(),
+            serde_json::Map::from_iter([("dither".to_string(), json!(true))]));
+        let ctx = panel_body_eval_ctx_for(&st, GRADIENT_PANEL).expect("the body context");
+        assert_eq!(ctx["panel"]["dither"], json!(true));
+        assert_eq!(ctx["panel"]["type"], json!("linear"), "the declared default");
+    }
+}
+
+/// WORKSPACE.md "A Group's Tab Bar": the grip, the chevron and the menu button
+/// are always whole; the tab labels shrink and are cut with an ellipsis; the
+/// bar never scrolls sideways. Measured on main 295f6259 (row 66): every
+/// 3-tab group's chevron and menu button sat 22-33 px past a 238 px dock,
+/// reachable only by scrolling the bar.
+#[cfg(test)]
+mod tab_bar_fit_tests {
+    use super::*;
+
+    fn decls(style: &str) -> Vec<(String, String)> {
+        style.split(';').filter_map(|d| {
+            let (k, v) = d.split_once(':')?;
+            Some((k.trim().to_string(), v.trim().to_string()))
+        }).collect()
+    }
+
+    fn get(style: &str, key: &str) -> Option<String> {
+        decls(style).into_iter().rev().find(|(k, _)| k == key).map(|(_, v)| v)
+    }
+
+    #[test]
+    fn the_tab_bar_never_scrolls_sideways() {
+        let s = tab_bar_style("1px solid #000");
+        assert_eq!(get(&s, "overflow-x").as_deref(), Some("hidden"), "{s}");
+    }
+
+    #[test]
+    fn the_grip_chevron_and_menu_button_never_shrink() {
+        for (name, s) in [("grip", tab_bar_grip_style()), ("chevron", tab_bar_chevron_style()), ("menu", tab_bar_menu_style())] {
+            assert_eq!(get(&s, "flex-shrink").as_deref(), Some("0"), "{name}: {s}");
+        }
+    }
+
+    #[test]
+    fn a_tab_shrinks_below_its_label() {
+        let s = tab_style("bold", "#111", "2px solid #111", "");
+        assert_eq!(get(&s, "min-width").as_deref(), Some("0"), "{s}");
+        assert_eq!(get(&s, "flex-shrink").as_deref(), Some("1"), "{s}");
+        assert_eq!(get(&s, "display").as_deref(), Some("flex"), "the label and the close mark sit side by side: {s}");
+    }
+
+    #[test]
+    fn a_cut_label_ends_in_an_ellipsis() {
+        let s = tab_label_style();
+        assert_eq!(get(&s, "text-overflow").as_deref(), Some("ellipsis"), "{s}");
+        assert_eq!(get(&s, "white-space").as_deref(), Some("nowrap"), "{s}");
+        assert_eq!(get(&s, "overflow").as_deref(), Some("hidden"), "{s}");
+        assert_eq!(get(&s, "min-width").as_deref(), Some("0"), "{s}");
+    }
+
+    #[test]
+    fn the_close_mark_never_shrinks() {
+        let s = tab_close_style();
+        assert_eq!(get(&s, "flex-shrink").as_deref(), Some("0"), "{s}");
     }
 }

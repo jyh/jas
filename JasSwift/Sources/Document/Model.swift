@@ -95,6 +95,11 @@ func advanceNextUntitledPast(_ filenames: [String]) {
 public enum NonUndoableIntent {
     /// The new document differs from the old ONLY in selection state.
     case selection
+    /// The new document differs from the old ONLY in `selectedLayer`, the
+    /// target layer a Layers row click sets (`set_target_layer`, STATUS-jas
+    /// item 38 (iii)): a click must not cost an undo step. Mirrors Rust
+    /// `NonUndoableIntent::ActiveLayer`.
+    case activeLayer
     /// Dialog-preview re-apply off the captured preview snapshot; the
     /// CONFIRM path journals separately.
     case previewReapply
@@ -273,6 +278,11 @@ public class Model: ObservableObject {
             // reference-geometry recompute cache: any edit changes the
             // generation and drops the cache. Mirrors Rust `Model.generation`.
             generation &+= 1
+            // Row 78: a selection change reveals the selection in the Layers
+            // tree (collapsed ancestors open). Here, at the chokepoint, so a
+            // canvas click, an undo and a script step all reach it, and the
+            // tree's draw never writes the store.
+            if oldValue.selection != document.selection { revealLayersSelection(model: self) }
             notify()
         }
     }
@@ -350,8 +360,21 @@ public class Model: ObservableObject {
         let opened = !isInTxn
         if opened { beginTxn() }
         document = doc
-        if opened { commitTxn() }
+        if opened {
+            // A transaction opened HERE inside an action's batch takes the
+            // action's name (row 155): a panel host's key write (the Gradient
+            // menu's `gradient_stops`) reaches the document through this, so
+            // without it the journal held `{name: nil, ops: []}` where the
+            // engine holds `{name: gradient_reverse, ops: []}`.
+            if let name = batchActionName { nameTxn(name) }
+            commitTxn()
+        }
     }
+
+    /// The action whose effect batch is running, set by the batch's journal
+    /// owner (`runEffects`, OP_LOG.md §9) for its duration and read only by
+    /// ``editDocument(_:)``. `nil` outside an action.
+    public var batchActionName: String? = nil
 
     /// Committing write for sanctioned NON-undoable mutations — selection-only
     /// changes, dialog-preview re-apply, live drag, and test setup (OP_LOG.md
@@ -423,6 +446,9 @@ public class Model: ObservableObject {
     /// only ever receive a Model — can reach it. Not `@Published`: a plumbing
     /// reference swapped once at adoption time, exactly as `appDefaults` is.
     public var swatchLibraries = AppSwatchLibraries()
+    /// App-global editable gradient libraries (``AppGradientLibraries``),
+    /// carried and adopted exactly as ``swatchLibraries`` is.
+    public var gradientLibraries = AppGradientLibraries()
     /// The APP-level default fill / stroke — the tier BELOW ``defaultFill`` /
     /// ``defaultStroke``, which are per-document (Rust's `Model.default_fill`,
     /// seeded `nil` / black, exactly as above). Mirrors Rust's
@@ -485,8 +511,26 @@ public class Model: ObservableObject {
     /// `initPanel` on first render and `setPanel` on every widget
     /// write; the store survives across re-renders so edits persist.
     /// A panel-state mutation bumps `panelStateVersion` so SwiftUI
-    /// re-renders the bound views.
-    public let stateStore: StateStore = StateStore()
+    /// re-renders the bound views. It starts from the bundle's `state`
+    /// defaults, as the reference's and the engine's stores do, so an
+    /// `init:` reading `state.<key>` sees the declared default, not null.
+    public let stateStore: StateStore = {
+        let store = StateStore(defaults: WorkspaceData.load()?.stateDefaults())
+        // The bundle's brush libraries, as the engine's
+        // `panel_scope::seed_library_data` seeds them: the library effects
+        // (Brush Options, Duplicate, Delete) write here and the canvas brush
+        // registry reads here. Swatches live in `swatchLibraries` instead.
+        // The user's saved libraries shadow the bundle's by slug, and the
+        // app's writer drains Save Brush Library (``BrushLibraryStore``); both
+        // only when the app installed a live store, never under test.
+        // A workspace replaces this seed with its app-global tier at adoption
+        // (``AppBrushLibraries``, STATUS-jas row 59).
+        if WorkspaceData.load()?.brushLibraries() != nil {
+            store.setDataPath("brush_libraries", AppBrushLibraries.shippedSeed())
+        }
+        store.pendingWriteSink = BrushLibraryStore.live?.sink
+        return store
+    }()
     /// Mirror hook for ``state.active_tool`` writes that originate in
     /// YAML effects (the tool-alternates flyout's ``set: { active_tool }``).
     /// ContentView installs this so a flyout pick switches the live

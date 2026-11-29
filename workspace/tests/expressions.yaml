@@ -32,6 +32,18 @@ tests:
     type: bool
     note: "color vs string — different types"
 
+  - expr: "state.a == state.b"
+    state: {a: [0, 1], b: [0, 1]}
+    expected: true
+    type: bool
+    note: "lists compare by value (item 38: the Layers row template compares path lists); Swift read every pair of lists as unequal"
+
+  - expr: "state.a == state.c"
+    state: {a: [0, 1], c: [0, 2]}
+    expected: false
+    type: bool
+    note: "the control: lists that differ in one element"
+
   # Numeric comparison
   - expr: "state.count > 0"
     state: { count: 3 }
@@ -663,6 +675,68 @@ tests:
     type: number
     note: "filter keeps [3, 4]; fold sums to 7"
 
+  - expr: "filter(state.sel, fun p -> p.depth == 1).length"
+    state: {sel: [{"__path__": [0]}, {"__path__": [1, 0]}, {"__path__": [2]}]}
+    expected: 2
+    type: number
+    note: "a PATH reaches a lambda as a PATH (STATUS-jas row 143): the reference bound its bare tuple, which read back as the string '(0,)', so .depth was null and this was 0"
+
+  - expr: "any(state.sel, fun p -> p.depth == 2)"
+    state: {sel: [{"__path__": [0]}, {"__path__": [1, 0]}]}
+    expected: true
+    type: bool
+    note: "the same binding through any(); the control for an always-false lambda"
+
+  - expr: "reverse([1, 2, 3])[0]"
+    expected: 3
+    type: number
+    note: "reverse: the last item comes first (SCHEMA.md, List functions)"
+
+  - expr: "fold(reverse([1, 2, 3]), 0, fun (acc, x) -> acc * 10 + x)"
+    expected: 321
+    type: number
+    note: "reverse keeps every item, in reverse order"
+
+  - expr: "reverse([]).length"
+    expected: 0
+    type: number
+
+  - expr: "reverse(5) == null"
+    expected: true
+    type: bool
+    note: "reverse of a non-list is null"
+
+  - expr: "anchor_offset_x('top_right', 100)"
+    expected: 100
+    type: number
+    note: "a right anchor is the full width"
+
+  - expr: "anchor_offset_x('center', 100)"
+    expected: 50
+    type: number
+
+  - expr: "anchor_offset_x('nowhere', 100)"
+    expected: 0
+    type: number
+    note: "an unknown anchor reads as the left/top edge"
+
+  - expr: "anchor_offset_y('bottom_center', 80)"
+    expected: 80
+    type: number
+
+  - expr: "anchor_offset_y('middle_left', 80)"
+    expected: 40
+    type: number
+
+  - expr: "anchor_offset_y('top_right', 80)"
+    expected: 0
+    type: number
+
+  - expr: "anchor_offset_x(5, 10) == null"
+    expected: true
+    type: bool
+    note: "the anchor must be a string and the size a number"
+
   # Misuse of the higher-order builtins returns null — the same null-on-misuse
   # convention every other builtin follows (grayscale, path, ...). Pins finding
   # #19: all / any wrongly returned a bool on the arity / type-mismatch branch
@@ -922,3 +996,156 @@ tests:
     expected: "5"
     type: string
     note: "integer-valued: no trailing .0"
+
+  # as_path: a list of child indices (or a path marker) as a PATH value, for an
+  # effect that writes paths from a row's `node.path` (STATUS-jas item 38 step 3c)
+  - expr: "as_path(state.a) == path(1, 0)"
+    state: {a: [1, 0]}
+    expected: true
+    type: bool
+    note: "a list of indices is that path"
+
+  - expr: '"" + as_path(state.a)'
+    state: {a: [1, 0]}
+    expected: "1.0"
+    type: string
+    note: "and coerces to text as a path does (dot-joined), not as a list"
+
+  - expr: '"" + as_path(state.m)'
+    state: {m: {"__path__": [2, 3]}}
+    expected: "2.3"
+    type: string
+    note: "a path marker is the path it names"
+
+  - expr: "as_path(state.e) == path()"
+    state: {e: []}
+    expected: true
+    type: bool
+    note: "the empty list is the root path"
+
+  - expr: "as_path(state.neg) == null"
+    state: {neg: [1, -1]}
+    expected: true
+    type: bool
+    note: "a negative index is not a path"
+
+  - expr: "as_path(state.frac) == null"
+    state: {frac: [1.5]}
+    expected: true
+    type: bool
+    note: "nor is a fraction"
+
+  - expr: "as_path(state.s) == null"
+    state: {s: "1.0"}
+    expected: true
+    type: bool
+    note: "nor is a string"
+
+  # tree_row_range(rows, from, to): the rows' paths from one row to another,
+  # inclusive, in row order, as path markers; [] when either end is not a row
+  # (STATUS-jas item 38 step 3c: a Shift-click on a Layers row)
+  - expr: "tree_row_range(state.rows, path(0), path(1, 0)).length"
+    state: {rows: [{path: [0]}, {path: [1]}, {path: [1, 0]}, {path: [2]}]}
+    expected: 3
+    type: number
+    note: "inclusive at both ends"
+
+  - expr: '"" + as_path(tree_row_range(state.rows, path(1, 0), path(0))[0])'
+    state: {rows: [{path: [0]}, {path: [1]}, {path: [1, 0]}, {path: [2]}]}
+    expected: "0"
+    type: string
+    note: "row order whichever end is clicked first"
+
+  - expr: '"" + as_path(tree_row_range(state.rows, state.from, state.to)[1])'
+    state: {rows: [{path: [0]}, {path: [1]}, {path: [1, 0]}, {path: [2]}], from: {"__path__": [2]}, to: [1]}
+    expected: "1.0"
+    type: string
+    note: "an end may be a marker or a list"
+
+  - expr: "tree_row_range(state.rows, path(0), path(0)).length"
+    state: {rows: [{path: [0]}, {path: [1]}]}
+    expected: 1
+    type: number
+    note: "one row is a range of one"
+
+  - expr: "tree_row_range(state.rows, path(0), path(5)).length"
+    state: {rows: [{path: [0]}, {path: [1]}]}
+    expected: 0
+    type: number
+    note: "an end that is not a row (a hidden or absent one) gives nothing"
+
+  # tree_row_range(rows, from, to, all): with a fourth argument, the element
+  # tree's full row list, a COLLAPSED row in the range brings every row under it
+  # from `all`, right after it, in `all`'s order (layers_panel_select: "selecting
+  # a collapsed group includes all its descendants").
+  - expr: "tree_row_range(state.rows, path(0), path(1), state.all).length"
+    state: {rows: [{path: [0], collapsed: true}, {path: [1], collapsed: false}], all: [{path: [0]}, {path: [0, 0]}, {path: [0, 0, 0]}, {path: [0, 1]}, {path: [1]}, {path: [1, 0]}]}
+    expected: 5
+    type: number
+    note: "the collapsed [0] brings [0,0], [0,0,0] and [0,1]; the open [1] brings nothing"
+
+  - expr: '"" + as_path(tree_row_range(state.rows, path(1), path(0), state.all)[2])'
+    state: {rows: [{path: [0], collapsed: true}, {path: [1], collapsed: false}], all: [{path: [0]}, {path: [0, 0]}, {path: [0, 0, 0]}, {path: [0, 1]}, {path: [1]}, {path: [1, 0]}]}
+    expected: "0.0.0"
+    type: string
+    note: "descendants follow their row in the full tree's order, depth first"
+
+  - expr: '"" + as_path(tree_row_range(state.rows, path(0), path(1), state.all)[4])'
+    state: {rows: [{path: [0], collapsed: true}, {path: [1], collapsed: false}], all: [{path: [0]}, {path: [0, 0]}, {path: [0, 0, 0]}, {path: [0, 1]}, {path: [1]}, {path: [1, 0]}]}
+    expected: "1"
+    type: string
+    note: "the next visible row comes after the collapsed row's descendants"
+
+  - expr: "tree_row_range(state.rows, path(0), path(1)).length"
+    state: {rows: [{path: [0], collapsed: true}, {path: [1], collapsed: false}], all: [{path: [0]}, {path: [0, 0]}, {path: [0, 0, 0]}, {path: [0, 1]}, {path: [1]}, {path: [1, 0]}]}
+    expected: 2
+    type: number
+    note: "without the fourth argument nothing is expanded"
+
+  - expr: "tree_row_range(state.rows, path(0), path(1), state.all).length"
+    state: {rows: [{path: [0], collapsed: false}, {path: [1], collapsed: false}], all: [{path: [0]}, {path: [0, 0]}, {path: [0, 0, 0]}, {path: [0, 1]}, {path: [1]}, {path: [1, 0]}]}
+    expected: 2
+    type: number
+    note: "an open row brings nothing: its children are rows already"
+
+  - expr: "tree_row_range(state.rows, path(1), path(1), state.all).length"
+    state: {rows: [{path: [0], collapsed: true}, {path: [1], collapsed: false}], all: [{path: [0]}, {path: [0, 0]}, {path: [0, 0, 0]}, {path: [0, 1]}, {path: [1]}, {path: [1, 0]}]}
+    expected: 1
+    type: number
+    note: "a range of one open row stays one row"
+
+  # keys(m): a map's keys, sorted by code point; anything else (and a call
+  # with the wrong arity) is the empty list (row 75). A LIST case compares the
+  # VALUE in every runner, not only the type.
+  - expr: "keys(state.m)"
+    state: {m: {b: 1, a: 2, B: 3}}
+    expected: ["B", "a", "b"]
+    type: list
+    note: "sorted by code point: an upper-case key sorts before every lower-case one"
+
+  - expr: "keys(state.m)"
+    state: {m: {}}
+    expected: []
+    type: list
+
+  - expr: "keys(state.xs)"
+    state: {xs: [1, 2]}
+    expected: []
+    type: list
+    note: "a list is not a map"
+
+  - expr: "keys(state.missing)"
+    state: {x: 1}
+    expected: []
+    type: list
+
+  - expr: "keys(state.m, state.m)"
+    state: {m: {a: 1}}
+    expected: []
+    type: list
+    note: "the wrong arity is the empty list, not null"
+
+  - expr: "keys(state.m).length"
+    state: {m: {a: 1, b: 2}}
+    expected: 2
+    type: number

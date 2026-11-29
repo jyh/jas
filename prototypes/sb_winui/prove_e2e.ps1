@@ -44,12 +44,21 @@
 # the script's expected document, which the ports agree on at level 1, and no
 # baseline is needed for it.
 #
+# `paint` needs no baseline either: any `RUSTFAIL REPAINT-FAILED` row this run
+# wrote, or no drawn repaint at all, is a FAIL, and -Freeze refuses on it. A
+# refused repaint keeps the PREVIOUS frame on screen, so without this arm a
+# frame hash can freeze and then certify a picture of an earlier state
+# (flask STATUS 483: a stacked superscript + underline did exactly that).
+#
 # ASCII only: Windows PowerShell 5.1 reads a BOM-less script as cp1252.
 
 param(
     [string]$Baseline = '',
     [string]$Script = '',
     [switch]$Freeze,
+    # O97 rung A: write e2e_baselines/shell_gaps.json as the old ledger plus
+    # every gap this run read (harness_common.ps1 New-SbShellGapLedger).
+    [switch]$FreezeGaps,
     [int]$TimeoutSeconds = 60
 )
 
@@ -93,6 +102,40 @@ if ($Baseline -eq '') { $Baseline = Join-Path $PSScriptRoot "e2e_baselines\$item
 
 # The gesture, in document units, exactly as the script states it.
 $docX = $sc.DocX; $docY = $sc.DocY; $dx = $sc.Dx; $dy = $sc.Dy; $moves = $sc.Moves
+# Captured here for the same reason as `$tool`: `$sc` is reused for the scale.
+$shiftMode = if ($sc.Shift) { $sc.Shift } else { 'none' }
+$altMode = if ($sc.Alt) { $sc.Alt } else { 'none' }
+$keyText = "$($sc.KeyText)"; $keyCount = [int]$sc.Keys
+# PANEL STEPS (jas section 373): delivered last by the hand through UI
+# Automation, carried across -File as one base64 string.
+$panelText = "$($sc.PanelText)"; $panelCount = [int]$sc.Panels; $panelShow = "$($sc.PanelShow)"
+# MENU STEPS (jas sections 389/392) ride in the same list, in script order.
+$menuCount = [int]$sc.Menus
+# LATE CLICKS (flask section 443, node 29) ride the same list; each release
+# probes, so each is one more PROBE seq, and each writes its own POINTER row.
+$clickCount = [int]$sc.Clicks
+$clickPoints = @(ConvertFrom-SbPanelText $panelText | Where-Object { $_.click })
+# DIALOG STEPS (row 275 C2) ride the same list; each probes (jas 1006 A).
+$dialogCount = [int]$sc.Dialogs
+# PANEL_MENU STEPS (row 284) ride the same list; each probes (a panel-menu run).
+# A script with one is a DOCK script: the group menu exists only in the dock.
+$panelMenuCount = [int]$sc.PanelMenus
+$launchMode = "$($sc.Mode)"
+# Captured here: `$sc` is reused for the scale below.
+$dialogReads = @($sc.DialogReads); $expectedDialog = @($sc.ExpectedDialog)
+# ROW 284 (ruled 1029): a script with no pointer step sends no gesture, so its
+# late steps start at probe 0; and its app_state (the ruled form) is seeded by
+# the shell right after the open (SB_PANEL_SEED, jas_script_seed_panel).
+$noGesture = [bool]$sc.NoGesture
+$appStateSeed = "$($sc.AppState)"
+$gestureProbes = if ($noGesture) { 0 } else { 1 }
+$lateCount = $panelCount + $menuCount + $clickCount + $dialogCount + $panelMenuCount
+# G11 STEP 3: A DOUBLE-CLICK is the gesture's click and then one more click at
+# the same point inside the double-click time (`double`), and `then-click`
+# adds one more after that time. Each extra click is a release, so each writes
+# its own POINTER REAL row and its own PROBE seq.
+$doubleMode = if ($sc.Double) { "$($sc.Double)" } else { 'none' }
+$doubleClicks = switch ($doubleMode) { 'double' { 1 } 'then-click' { 2 } default { 0 } }
 
 function Out-Line([string]$s) { Write-Host $s }
 
@@ -117,6 +160,30 @@ $mark = if (Test-Path $log) { (Get-Item $log).Length } else { 0 }
 
 # ---- launch, holding, with the probe on ------------------------------------
 $env:SB_PROBE = 'sb-probe.json'
+# ROW 284: a script with a panel_menu step launches the Default dock, where
+# its panel's tab and group menu are; every other script launches as before.
+if ($launchMode -eq 'dock') { $env:SB_DOCK = 'Default' }
+# As base64: the knob crosses a scheduled task's command line, which strips a
+# JSON's double quotes (measured on the first seeded run).
+if ($appStateSeed.Length -gt 0) { $env:SB_PANEL_SEED = 'b64:' + [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($appStateSeed)) }
+# ROW E/F: a panel step's `row` or `at` is read from the plan the panel was drawn from,
+# so a script with one opens its panel by SB_PANEL (only that pane then writes
+# SB_PLAN_OUT) and hands the plan file to the hand. Scripts without a row
+# launch exactly as before.
+$rowSteps = @(ConvertFrom-SbPanelText $panelText | Where-Object { $null -ne $_.row -or $null -ne $_.at }).Count
+$planFile = ''
+if ($rowSteps -gt 0) {
+    $env:SB_PANEL = "$(@(ConvertFrom-SbPanelText $panelText | Where-Object { $_.panel } | ForEach-Object { $_.panel }) | Select-Object -First 1)"
+    $env:SB_PLAN_OUT = 'sb-e2e-plan.json'
+    $planFile = Join-Path $exeDir 'sb-e2e-plan.json'
+    Remove-Item $planFile -ErrorAction SilentlyContinue
+}
+# jas STATUS-flask 932: NO SAVED LIBRARY IS AN INPUT TO A CERTIFICATE. The shell
+# merges the libraries saved under its data root at launch (row 149), so this run
+# gets a fresh, empty root of its own, read back from the launch row below and
+# removed on every way out (`Remove-SbLibraryRoot` refuses any other directory).
+$libRoot = New-SbLibraryRoot
+$env:SB_LIBRARY_ROOT = $libRoot
 # The script's tool, by NAME: the shell resolves it against the core's list and
 # refuses an unknown one by name (`ToolKnob.Resolve`). Selection is the shell's
 # default, so the selection script launches exactly as it always has.
@@ -136,9 +203,11 @@ function Stop-OurApps {
 $up = Wait-SbRow -Log $log -Mark $mark -Patterns @('RUSTOK APP pid=', 'RUSTFAIL ') -TimeoutSeconds $TimeoutSeconds
 Remove-Item Env:\SB_PROBE
 Remove-Item Env:\SB_TOOL -ErrorAction SilentlyContinue
+Remove-Item Env:\SB_LIBRARY_ROOT
 if ($null -eq $up.Row -or $up.Row -match 'RUSTFAIL ') {
     Stop-OurApps
     if (-not $launcher.HasExited) { $launcher | Stop-Process -Force -ErrorAction SilentlyContinue }
+    Remove-SbLibraryRoot $libRoot | Out-Null
     $why = if ($null -ne $up.Row) { "the shell said: $($up.Row.Trim())" } else { "no APP row within $($up.Waited)s" }
     Out-Line "E2E-CERT v1 item=$item verdict=NOT RUN -- the app did not come up (after $($up.Waited)s); $why"
     exit 3
@@ -148,10 +217,27 @@ $launcher.WaitForExit(30000) | Out-Null
 
 $tasks = @('jas-e2e-hand', 'jas-e2e-shot')
 try {
+    # The launch row names the root the shell READ and what it took there: 0/0/0
+    # at this run's root, or the run proves nothing about the bundle alone.
+    $lib = Wait-SbRow -Log $log -Mark $mark -Patterns @('USER LIBRARIES ') -TimeoutSeconds 5
+    $libVerdict = Test-SbLibraryRow $(if ($null -ne $lib.Row) { ($lib.Row -split "`t")[-1].Trim() }) $libRoot
+    if ($libVerdict -ne 'PASS') {
+        Out-Line "E2E-CERT v1 item=$item verdict=NOT RUN -- the run's library root was not the only one read: $libVerdict"
+        exit 3
+    }
     $ht = Wait-SbRow -Log $log -Mark $mark -Patterns @('HITTARGET which=', 'RUSTFAIL ') -TimeoutSeconds $TimeoutSeconds
     if ($null -ne $ht.Row -and $ht.Row -match 'RUSTFAIL ') {
         Out-Line "E2E-CERT v1 item=$item verdict=NOT RUN -- the shell failed before the drive: $($ht.Row.Trim())"
         exit 3
+    }
+    # ROW 284: a seeded script drives nothing until the shell says it seeded
+    # (a refusal is a RUSTFAIL row, which the wait above already ends on).
+    if ($appStateSeed.Length -gt 0) {
+        $sd = Wait-SbRow -Log $log -Mark $mark -Patterns @('SEED DONE ', 'RUSTFAIL SEED') -TimeoutSeconds $TimeoutSeconds
+        if ($null -eq $sd.Row -or $sd.Row -notmatch 'SEED DONE ') {
+            Out-Line "E2E-CERT v1 item=$item verdict=NOT RUN -- the app_state seed was not applied: $(if ($sd.Row) { $sd.Row.Trim() } else { "no SEED DONE row within $($sd.Waited)s" })"
+            exit 3
+        }
     }
     $offX = 0.0; $offY = 0.0
     if ($null -ne $ht.Row -and (Get-SbField $ht.Row 'offset-dips') -match '^\(([-0-9.]+),([-0-9.]+)\)$') {
@@ -160,21 +246,39 @@ try {
 
     # ---- drive: a real SendInput drag, in session 1 -------------------------
     $handArg = ('-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $PSScriptRoot 'send_hand.ps1') + '"' +
-                " -ProcessId $appPid -DocX $docX -DocY $docY -DocDx $dx -DocDy $dy -Moves $moves" +
-                " -Out `"$receipt`" -TargetOffsetXDips $offX -TargetOffsetYDips $offY")
+                " -ProcessId $appPid -DocX $docX -DocY $docY -DocDx $dx -DocDy $dy -Moves $moves -Shift $shiftMode -Alt $altMode -Double $doubleMode -Keys `"$keyText`" -Panels `"$panelText`"" +
+                " -Out `"$receipt`" -TargetOffsetXDips $offX -TargetOffsetYDips $offY" + $(if ($noGesture) { ' -NoGesture' } else { '' }) +
+                $(if ($planFile) { " -PlanFile `"$planFile`"" } else { '' }))
     $principal = New-ScheduledTaskPrincipal -UserId (Get-SbUid) -LogonType Interactive -RunLevel Limited
     Register-ScheduledTask -TaskName $tasks[0] -Principal $principal -Force `
-        -Action (New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $handArg) | Out-Null
+        -Action (New-SbSession1Action $handArg) | Out-Null
     Start-ScheduledTask -TaskName $tasks[0]
 
     # ---- the shell's own reading, written after the release lands -----------
-    $pr = Wait-SbRow -Log $log -Mark $mark -Patterns @('PROBE seq=', 'RUSTFAIL ') -TimeoutSeconds $TimeoutSeconds
+    # The shell probes after the release, after each key (flask section 333) and
+    # after each panel step (jas section 373), so the reading that describes the
+    # script's end is probe 1 + keys + panel steps.
+    $wantSeq = $gestureProbes + $doubleClicks + $keyCount + $lateCount
+    # A panel step the hand REFUSES (an id not found, found twice, a disabled
+    # control, no pattern for the event) is written to its receipt and nothing
+    # more is sent, so no probe will come: the wait ends on the receipt too.
+    $handSw = [System.Diagnostics.Stopwatch]::StartNew()
+    do {
+        $pr = Wait-SbRow -Log $log -Mark $mark -Patterns @("PROBE seq=$wantSeq ", 'RUSTFAIL ') -TimeoutSeconds 1
+        $handRefused = if ($null -eq $pr.Row -and (Test-Path $receipt)) {
+            @(Get-Content $receipt | Where-Object { $_ -like 'PANEL REFUSED:*' }) | Select-Object -First 1
+        }
+    } while ($null -eq $pr.Row -and $null -eq $handRefused -and $handSw.Elapsed.TotalSeconds -lt $TimeoutSeconds)
+    if ($null -ne $handRefused) {
+        Out-Line "E2E-CERT v1 item=$item verdict=NOT RUN -- the hand refused a panel or menu step: $($handRefused.Trim())"
+        exit 4
+    }
     if ($null -ne $pr.Row -and $pr.Row -match 'RUSTFAIL ') {
         Out-Line "E2E-CERT v1 item=$item verdict=NOT RUN -- the shell failed during the drive: $($pr.Row.Trim())"
         exit 4
     }
     if ($null -eq $pr.Row -or -not (Test-Path $probe)) {
-        Out-Line "E2E-CERT v1 item=$item verdict=NOT RUN -- no PROBE row within $($pr.Waited)s (did the hand press? receipt: $(if (Test-Path $receipt) { Get-Content $receipt -Raw } else { 'none' }))"
+        Out-Line "E2E-CERT v1 item=$item verdict=NOT RUN -- no PROBE seq=$wantSeq row within $($pr.Waited)s (did the hand press$(if ($keyCount -gt 0) { ', and did the shell see its keys' })? receipt: $(if (Test-Path $receipt) { Get-Content $receipt -Raw } else { 'none' }))"
         exit 4
     }
     $r = Get-Content $probe -Raw | ConvertFrom-Json
@@ -184,7 +288,7 @@ try {
     $wrap = Join-Path $exeDir 'run-e2e-shot.ps1'
     "& '$capExe' '$shot' *> '$shot.log'" | Set-Content -Path $wrap -Encoding ascii
     Register-ScheduledTask -TaskName $tasks[1] -Principal $principal -Force `
-        -Action (New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-WindowStyle Hidden -NoProfile -ExecutionPolicy Bypass -File "' + $wrap + '"')) | Out-Null
+        -Action (New-SbSession1Action ('-WindowStyle Hidden -NoProfile -ExecutionPolicy Bypass -File "' + $wrap + '"')) | Out-Null
     Start-ScheduledTask -TaskName $tasks[1]
     for ($i = 0; $i -lt 40 -and -not (Test-Path $shot); $i++) { Start-Sleep -Milliseconds 250 }
 }
@@ -192,10 +296,15 @@ finally {
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'sitting.ps1') -Stop $appPid *> $null
     Stop-OurApps
     foreach ($t in $tasks) { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue }
+    $libGone = Remove-SbLibraryRoot $libRoot
     if (Get-Process -Id $appPid -ErrorAction SilentlyContinue) { Out-Line "E2E-CERT v1 item=$item verdict=NOT RUN -- the app (pid $appPid) is STILL ALIVE after -Stop"; exit 5 }
+    if ($libGone -ne 'removed' -or (Test-Path $libRoot)) { Out-Line "E2E-CERT v1 item=$item verdict=NOT RUN -- the run's library root was not removed ($libGone): $libRoot"; exit 5 }
 }
 
-$selCount = @($r.selection).Count
+# jas STATUS-flask 1047 item 1: a probe read with no document open is refused
+# by name before a selection or a read-back is taken from it.
+if ($why = Get-SbProbeDocRefusal $r) { Out-Line "E2E-CERT v1 item=$item verdict=NOT RUN -- $why"; exit 4 }
+$selCount = Get-SbProbeSelectionCount $r
 
 # ---- the INPUT SCRIPT's read-back, byte for byte (docs/TESTING.md section 6) --
 $got = if (Test-Path $probeDoc) { [System.IO.File]::ReadAllText($probeDoc, [System.Text.Encoding]::UTF8) } else { '' }
@@ -206,8 +315,24 @@ $readback = Compare-SbReadBack -Got $got -Want ([System.IO.File]::ReadAllText($e
 # shell then applies a different gesture than was asked (measured 2026-10-10:
 # move=212 against k=7, the line moved by (-72,2) instead of (37,23)). A run
 # whose drive cannot be accounted for proves nothing and is never certified.
-$ptr = Select-SbRow (Read-SbRows $log $mark) 'POINTER REAL '
+# THE GESTURE IS THE FIRST `POINTER REAL` ROW, NOT THE LAST: a late click
+# (node 29) writes a row of its own after it, and `Select-SbRow` returns the
+# last match. Each later row must be one late click: no move, and offset from
+# the gesture's press by exactly the script's offset.
+$ptrRows = @(Select-SbRows (Read-SbRows $log $mark) 'POINTER REAL ')
+$ptr = if ($ptrRows.Count -gt 0) { $ptrRows[0] } else { $null }
 $drive = 'UNREADABLE(no POINTER REAL row)'
+# ROW 284: a no-gesture script sends no pointer input, so the shell must
+# report none; any POINTER row is input this run did not send.
+if ($noGesture) {
+    $ptr = $null
+    $drive = if ($ptrRows.Count -eq 0) { 'PASS(no gesture: no POINTER row, as none was sent)' }
+             else { "DISTURBED(pointer-rows=$($ptrRows.Count) want=0: a script with no pointer step sends no pointer input)" }
+}
+if ($null -ne $ptr -and $ptrRows.Count -ne 1 + $doubleClicks + $clickCount) {
+    $drive = "DISTURBED(pointer-rows=$($ptrRows.Count) want=$(1 + $doubleClicks + $clickCount): one for the gesture, one per click of its double ($doubleClicks), one per late click)"
+    $ptr = $null
+}
 if ($null -ne $ptr) {
     $mv = Get-SbField $ptr 'move'; $sc = [double](Get-SbField $ptr 'scale')
     $pa = (Get-SbField $ptr 'press@') -replace '[()]', '' -split ','
@@ -217,6 +342,39 @@ if ($null -ne $ptr) {
     if ([int]$mv -ne $moves -or [math]::Abs($ddx - $dx) -gt $tol -or [math]::Abs($ddy - $dy) -gt $tol) {
         $drive = "DISTURBED(move=$mv want=$moves delta=($([math]::Round($ddx,2)),$([math]::Round($ddy,2))) want=($dx,$dy))"
     } else { $drive = "PASS(move=$mv delta=($([math]::Round($ddx,2)),$([math]::Round($ddy,2))))" }
+    # G11 STEP 3: the double's clicks, rows 1..$doubleClicks, are still clicks AT
+    # THE GESTURE'S POINT, and the shell names on each release whether it sent
+    # the engine a double after it: exactly the double's second release (row 1)
+    # says double=1, and every other row double=0. A shell that never sends the
+    # double reads DISTURBED here, before any document is compared.
+    for ($ri = 0; $ri -lt $ptrRows.Count -and $drive -like 'PASS*' -and $doubleMode -ne 'none'; $ri++) {
+        $want = if ($ri -eq 1) { '1' } else { '0' }
+        $dblGot = "$(Get-SbField $ptrRows[$ri] 'double')"
+        if ($dblGot -ne $want) { $drive = "DISTURBED(pointer row $($ri + 1) double=$(if ($dblGot) { $dblGot } else { '(absent)' }) want=${want}: the double goes after the second release only)" }
+    }
+    for ($di = 1; $di -le $doubleClicks -and $drive -like 'PASS*'; $di++) {
+        $drow = $ptrRows[$di]
+        $dpa = (Get-SbField $drow 'press@') -replace '[()]', '' -split ','
+        $dra = (Get-SbField $drow 'release@') -replace '[()]', '' -split ','
+        $dOffX = [math]::Abs([double]$dpa[0] - [double]$pa[0]); $dOffY = [math]::Abs([double]$dpa[1] - [double]$pa[1])
+        $still = [math]::Abs([double]$dra[0] - [double]$dpa[0]) -le 1.0 -and [math]::Abs([double]$dra[1] - [double]$dpa[1]) -le 1.0
+        if ([int](Get-SbField $drow 'move') -ne 0 -or -not $still -or $dOffX -gt 1.0 -or $dOffY -gt 1.0) {
+            $drive = "DISTURBED(double click $di move=$(Get-SbField $drow 'move') off-the-point=($([math]::Round($dOffX,2)),$([math]::Round($dOffY,2)))px)"
+        }
+    }
+    if ($doubleClicks -gt 0 -and $drive -like 'PASS*') { $drive = $drive -replace '\)$', " double=$doubleMode)" }
+    for ($ci = 0; $ci -lt $clickCount -and $drive -like 'PASS*'; $ci++) {
+        $crow = $ptrRows[1 + $doubleClicks + $ci]; $cp = $clickPoints[$ci]
+        $cpa = (Get-SbField $crow 'press@') -replace '[()]', '' -split ','
+        $cra = (Get-SbField $crow 'release@') -replace '[()]', '' -split ','
+        $ox = ([double]$cpa[0] - [double]$pa[0]) / $sc; $oy = ([double]$cpa[1] - [double]$pa[1]) / $sc
+        $wx = [double]$cp.x - $docX; $wy = [double]$cp.y - $docY
+        $still = [math]::Abs([double]$cra[0] - [double]$cpa[0]) -le 1.0 -and [math]::Abs([double]$cra[1] - [double]$cpa[1]) -le 1.0
+        if ([int](Get-SbField $crow 'move') -ne 0 -or -not $still -or [math]::Abs($ox - $wx) -gt $tol -or [math]::Abs($oy - $wy) -gt $tol) {
+            $drive = "DISTURBED(click $($ci + 1) move=$(Get-SbField $crow 'move') offset=($([math]::Round($ox,2)),$([math]::Round($oy,2))) want=($wx,$wy))"
+        }
+    }
+    if ($clickCount -gt 0 -and $drive -like 'PASS*') { $drive = $drive -replace '\)$', " clicks=$clickCount)" }
 }
 
 # ---- THE SPEC, independent of any baseline: the selected element moved by
@@ -242,11 +400,48 @@ function Get-SbCoords($node, [string]$pfx, $acc) {
     }
 }
 $moved = 'UNREADABLE'
+# A HELD SHIFT IS READ FROM THE HAND'S OWN RECEIPT: the shell's POINTER row does
+# not carry modifiers, so the hand saying it put shift down and lifted it after
+# the release is the drive's evidence; the read-back is the arrival's.
+$shiftTag = ''
+if ($shiftMode -ne 'none') {
+    # The hand writes its receipt AFTER the release that triggers the probe, so
+    # wait (bounded) for it rather than read a file that may not exist yet.
+    $hr = ''
+    for ($w = 0; $w -lt 50 -and -not $hr.Contains('shift-up='); $w++) {
+        if (Test-Path $receipt) { $hr = [string](Get-Content $receipt -Raw -Encoding UTF8) }
+        if (-not $hr.Contains('shift-up=')) { Start-Sleep -Milliseconds 100 }
+    }
+    $want = "shift=$shiftMode shift-down=before-$shiftMode shift-up=after-release"
+    $shiftTag = ",shift=$shiftMode"
+    if (-not $hr.Contains($want) -and $drive -like 'PASS*') { $drive = "FAIL(the hand's receipt lacks '$want')" }
+}
+if ($altMode -ne 'none') {
+    $hr = ''
+    for ($w = 0; $w -lt 50 -and -not $hr.Contains('alt-up='); $w++) {
+        if (Test-Path $receipt) { $hr = [string](Get-Content $receipt -Raw -Encoding UTF8) }
+        if (-not $hr.Contains('alt-up=')) { Start-Sleep -Milliseconds 100 }
+    }
+    $want = "alt=$altMode alt-down=before-$altMode alt-up=after-release"
+    $shiftTag += ",alt=$altMode"
+    if (-not $hr.Contains($want) -and $drive -like 'PASS*') { $drive = "FAIL(the hand's receipt lacks '$want')" }
+}
 if ($drive -notlike 'PASS*') { $ddx = [double]::NaN; $ddy = [double]::NaN }
 $openDoc = Join-Path $exeDir 'sb-doc-open.json'
 # The moved-by-delta arm is a SECOND METHOD for a selection drag only: another
 # tool's gesture draws or edits, and its whole claim is the read-back below.
+# KEYS AFTER THE DRAG (flask section 333) change what the drag left (Delete
+# removes it, Ctrl+Z puts it back), so the arm describes a moment the script
+# has moved past: with keys, the read-back is the whole claim.
+# An ALT drag copies (selection.yaml: alt_held at mousedown copies on the
+# first move), so the selected path names the COPY, not the element that was
+# under the press: the arm's before/after pairing does not hold either.
+$dragOnly = $isSelection -and $keyCount -eq 0 -and $lateCount -eq 0 -and $altMode -eq 'none' -and $doubleClicks -eq 0
 if (-not $isSelection) { $moved = "NOT APPLICABLE(tool=$($tool): the moved-by-delta arm is the selection tool's)" }
+elseif ($altMode -ne 'none') { $moved = "NOT APPLICABLE(alt=$($altMode): an alt drag copies, so the selection names the copy and the read-back is the claim)" }
+elseif ($doubleClicks -gt 0) { $moved = "NOT APPLICABLE(double=$($doubleMode): a double-click moves nothing, so the read-back is the claim)" }
+elseif ($keyCount -gt 0) { $moved = "NOT APPLICABLE(keys=$($keyText): the moved-by-delta arm describes the drag, and the keys after it change the document)" }
+elseif ($lateCount -gt 0) { $moved = "NOT APPLICABLE(panels=$($panelShow): the moved-by-delta arm describes the drag, and the panel or menu steps after it change the document)" }
 elseif ($selCount -eq 1 -and (Test-Path $openDoc)) {
     $selPath = @($r.selection)[0].path
     $before = @{}; $after = @{}
@@ -271,14 +466,43 @@ $build = (& git -C $repo rev-parse --short=8 HEAD).Trim()
 $os = [System.Environment]::OSVersion.Version
 $platform = "windows-winui-$($os.Major).$($os.Minor).$($os.Build)"
 $dirty = if ((& git -C $repo status --porcelain -- jas_dioxus/src prototypes/sb_winui | Measure-Object -Line).Lines -gt 0) { '+dirty' } else { '' }
+# No `doc_sha`: since #461 the open adds an artboard with a freshly minted id,
+# so the document's digest differs on every run (flask STATUS 325: ten runs,
+# ten values), and the read-back above already compares the same document,
+# byte for byte, against the corpus. A recorded field that moves on every
+# re-freeze and is compared nowhere only trains a reviewer to skim the diff.
+# `probe.json` is the shell's raw probe and still carries it.
 $reading = [ordered]@{
-    item = $item; surface = $r.surface; frame_hash = $r.frame_hash; doc_sha = $r.doc_sha
+    item = $item; surface = $r.surface; frame_hash = $r.frame_hash
     plan_panel = $r.plan_panel; plan_sha = $r.plan_sha; tab = $r.tab; tab_sha = $r.tab_sha; selection_count = $selCount
 }
 
+# The paint arm (harness_common.ps1 Get-SbPaintVerdict): a refused repaint
+# leaves the PREVIOUS frame on screen, so this run's frame hash would be a
+# picture of an earlier state. Read from this run's own rows, frozen or not.
+$paint = Get-SbPaintVerdict (Read-SbRows $log $mark)
+
+# The gap arm (O97 rung A, harness_common.ps1 Get-SbShellGapVerdict): the
+# shell's own counts of what it could not build, against the ledger of known
+# gaps. A new gap or a fixed one is NOT CERTIFIED; so is a missing ledger.
+$gapLedgerPath = Join-Path $PSScriptRoot 'e2e_baselines\shell_gaps.json'
+$gapRows = Read-SbRows $log $mark
+$gapLedger = if (Test-Path $gapLedgerPath) { Get-Content -Raw $gapLedgerPath | ConvertFrom-Json } else { $null }
+if ($FreezeGaps) {
+    $g = Get-SbShellGaps $gapRows
+    if ($null -ne $g.Refusal) {
+        Out-Line "E2E-GAPS-FROZEN v1 item=$item REFUSED -- $($g.Refusal)"
+        exit 7
+    }
+    $gapLedger = New-SbShellGapLedger $g $gapLedger
+    [System.IO.File]::WriteAllText($gapLedgerPath, (ConvertTo-SbLfText ($gapLedger | ConvertTo-Json)), [System.Text.Encoding]::ASCII)
+    Out-Line "E2E-GAPS-FROZEN v1 item=$item -> $gapLedgerPath (review it before committing it)"
+}
+$gaps = Get-SbShellGapVerdict $gapRows $gapLedger
+
 if ($Freeze) {
-    if ($drive -notlike 'PASS*' -or ($isSelection -and $moved -notlike 'PASS*') -or $readback -notlike 'PASS*') {
-        Out-Line "E2E-FROZEN v1 item=$item REFUSED -- a baseline is frozen only from a clean run: drive=$drive spec=$moved readback=$readback"
+    if ($drive -notlike 'PASS*' -or ($dragOnly -and $moved -notlike 'PASS*') -or $readback -notlike 'PASS*' -or $paint -notlike 'PASS*') {
+        Out-Line "E2E-FROZEN v1 item=$item REFUSED -- a baseline is frozen only from a clean run: drive=$drive spec=$moved readback=$readback paint=$paint"
         exit 7
     }
     if ($r.tab_sha -eq 'UNREADABLE') {
@@ -292,7 +516,7 @@ if ($Freeze) {
     # of the person's screen (other windows, URLs) and the baseline is
     # committed to a public repo. It stays in bin/ (git-ignored); the
     # certificate carries its hash only.
-    Out-Line "E2E-FROZEN v1 item=$item commit=$commit$dirty drive=$drive spec=$moved readback=$readback surface=$($r.surface) frame=$($r.frame_hash) doc-sha=$($r.doc_sha) plan-sha=$($r.plan_sha) tab-sha=$($r.tab_sha) selection=$selCount screenshot=$shotSha -> $Baseline"
+    Out-Line "E2E-FROZEN v1 item=$item commit=$commit$dirty drive=$drive spec=$moved readback=$readback paint=$paint surface=$($r.surface) frame=$($r.frame_hash) plan-sha=$($r.plan_sha) tab-sha=$($r.tab_sha) selection=$selCount screenshot=$shotSha -> $Baseline"
     exit 0
 }
 
@@ -301,7 +525,7 @@ if (-not (Test-Path $bfile)) { Out-Line "E2E-CERT v1 item=$item verdict=NOT RUN 
 $b = Get-Content $bfile -Raw | ConvertFrom-Json
 
 # The spec's own observable, independent of any baseline: one element selected.
-$core = if ($isSelection) {
+$core = if ($dragOnly) {
     if ($moved -like 'PASS*' -and $selCount -eq 1 -and $readback -like 'PASS*') { 'PASS' } else { "FAIL(selection=$selCount readback=$readback)" }
 } else {
     if ($readback -like 'PASS*') { 'PASS' } else { "FAIL(readback=$readback)" }
@@ -317,9 +541,37 @@ $tree = if ($planOk -and $tabOk) { 'PASS' }
         else { "FAIL(tab=$($r.tab_sha) want=$($b.tab_sha))" }
 $pix  = if ($r.surface -ne $b.surface) { "NOT COMPARABLE(surface=$($r.surface) baseline=$($b.surface))" }
         elseif ($r.frame_hash -eq $b.frame_hash) { 'PASS' } else { "FAIL(frame=$($r.frame_hash) want=$($b.frame_hash))" }
-$verdict = if ($drive -like 'PASS*' -and $core -eq 'PASS' -and $tree -eq 'PASS' -and $pix -eq 'PASS') { 'CERTIFIED' } else { 'NOT CERTIFIED' }
-$line = "E2E-CERT v1 spec=$specSha build=$build$dirty platform=$platform item=$item drive=SendInput(session=1,pid=$appPid,moves=$moves):$drive " +
-        "spec=$moved script=$Script readback=$readback core=$core tree=$tree pixels=$pix@$($r.surface) screenshot=$shotSha(archived,not compared) " +
+# Each panel step must have reached the SHELL as a person's click: one
+# `PANEL CLICK panel=<p> widget=<w> via=hand event=<e>` row per step, which only
+# the control's own handler writes. The hand's `PANEL SENT` is evidence of
+# sending, never of arrival.
+if ($lateCount -gt 0 -and $drive -like 'PASS*') {
+    $clickRows = @(Read-SbRows $log $mark | Where-Object { $_ -match 'PANEL CLICK panel=\S+ widget=\S+ via=hand ' -and $_ -notmatch 'PANEL CLICK (DROPPED|REFUSED)' })
+    # A menu step's arrival is the shell's `MENU ACTION RAN item=<id>` row.
+    $menuRows = @(Read-SbRows $log $mark | Where-Object { $_ -match 'MENU ACTION RAN item=' })
+    # A dialog step's (row 275 C2) is the shell's own `DIALOG EVENT via=hand` row.
+    $dialogRows = @(Read-SbRows $log $mark | Where-Object { $_ -match 'DIALOG EVENT via=hand widget=' })
+    # A panel_menu step's (row 284) is the shell's `PANEL MENU RAN … via=hand` row.
+    $pmRows = @(Read-SbRows $log $mark | Where-Object { $_ -match 'PANEL MENU RAN group=' })
+    # A late click (node 29) is not a panel step: its arrival is its own
+    # POINTER REAL row, which the drive check above already holds to the script.
+    $missing = @(ConvertFrom-SbPanelText $panelText | Where-Object { -not $_.click } | Where-Object {
+        if ($_.menu) { $want = "MENU ACTION RAN item=$($_.menu) "; @($menuRows | Where-Object { $_.Contains($want) }).Count -eq 0 }
+        elseif ($_.dialog) { $want = "DIALOG EVENT via=hand widget=$($_.widget) "; $ev = " event=$($_.event) "; @($dialogRows | Where-Object { $_.Contains($want) -and $_.Contains($ev) }).Count -eq 0 }
+        elseif ($_.panel_menu) { $pmp = " panel=$($_.panel_menu) "; @($pmRows | Where-Object { $_.Contains($pmp) -and $_.Contains(' via=hand ') }).Count -eq 0 }
+        else {
+            $want = "PANEL CLICK panel=$($_.panel) widget=$($_.widget) via=hand event=$($_.event) "
+            @($clickRows | Where-Object { $_.Contains($want) }).Count -eq 0 } } |
+        ForEach-Object { if ($_.menu) { "menu:$($_.menu)" } elseif ($_.panel_menu) { "panel_menu:$($_.panel_menu)/$($_.action)" } elseif ($_.dialog) { "dialog:$($_.dialog)/$($_.widget)" } else { "$($_.panel)/$($_.widget)" } })
+    if ($missing.Count -gt 0) { $drive = "FAIL(no shell PANEL CLICK, MENU ACTION RAN or DIALOG EVENT row for $($missing -join ','))" }
+}
+# {"read": "dialog"} (row 275 C2): each read is the dialog= field of the probe
+# the act before it wrote; the release (and a double's clicks) probe first.
+$dialogV = Get-SbDialogReadVerdict -Rows @(Read-SbRows $log $mark) -BaseSeq ($gestureProbes + $doubleClicks) -Reads $dialogReads -Expected $expectedDialog
+if ($dialogV -notlike 'PASS*' -and $dialogV -ne 'none') { $core = if ($core -eq 'PASS') { "FAIL(dialog=$dialogV)" } else { "$core dialog=$dialogV" } }
+$verdict = if ($drive -like 'PASS*' -and $core -eq 'PASS' -and $tree -eq 'PASS' -and $pix -eq 'PASS' -and $paint -like 'PASS*' -and $gaps -like 'PASS*') { 'CERTIFIED' } else { 'NOT CERTIFIED' }
+$line = "E2E-CERT v1 spec=$specSha build=$build$dirty platform=$platform item=$item drive=SendInput(session=1,pid=$appPid,moves=$moves$shiftTag$(if ($keyCount -gt 0) { ",keys=$keyText" })$(if ($lateCount -gt 0) { ",panels=$panelShow" })):$drive " +
+        "spec=$moved script=$Script readback=$readback dialog=$dialogV core=$core tree=$tree pixels=$pix@$($r.surface) paint=$paint gaps=$gaps screenshot=$shotSha(archived,not compared) " +
         "foreign-input=$(if ($drive -like 'PASS*') { 'none-reached-the-gesture' } else { 'DETECTED-or-unreadable' }) verdict=$verdict date=$((Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz'))"
 Out-Line $line
 Add-Content -Path (Join-Path $exeDir 'e2e-certificates.log') -Value $line -Encoding ascii

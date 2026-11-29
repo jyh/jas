@@ -15,7 +15,9 @@
         "params": {}
       }
     ],
-    "expected_json": "duplicate_artboards_second_expected.json"
+    "expected_json": "duplicate_artboards_second_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
   },
   {
     "name": "delete_artboards_second",
@@ -33,7 +35,9 @@
         "params": {}
       }
     ],
-    "expected_json": "delete_artboards_second_expected.json"
+    "expected_json": "delete_artboards_second_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
   },
   {
     "name": "move_artboard_up_third",
@@ -51,7 +55,9 @@
         "params": {}
       }
     ],
-    "expected_json": "move_artboard_up_third_expected.json"
+    "expected_json": "move_artboard_up_third_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
   },
   {
     "name": "move_artboard_down_first",
@@ -69,7 +75,9 @@
         "params": {}
       }
     ],
-    "expected_json": "move_artboard_down_first_expected.json"
+    "expected_json": "move_artboard_down_first_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
   },
   {
     "name": "delete_empty_artboards_all",
@@ -80,7 +88,9 @@
         "params": {}
       }
     ],
-    "expected_json": "delete_empty_artboards_all_expected.json"
+    "expected_json": "delete_empty_artboards_all_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
   },
   {
     "name": "open_document_setup_reads_back_what_confirm_wrote",
@@ -127,7 +137,9 @@
         "transparency_flattener_preset": "high_resolution",
         "discard_white_overprint": true
       }
-    }
+    },
+    "expected_can_undo": true,
+    "expected_can_redo": false
   },
   {
     "name": "open_artboard_options_reads_the_named_artboard",
@@ -160,7 +172,9 @@
         "fade_region_outside_artboard": true,
         "update_while_dragging": true
       }
-    }
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
   },
   {
     "name": "open_print_dialog_opens_on_the_declared_defaults",
@@ -243,7 +257,9 @@
         "adv_print_as_bitmap": false,
         "adv_overprint_flattener_preset": "medium_resolution"
       }
-    }
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
   },
   {
     "name": "save_appearance_as_opens_with_an_empty_name",
@@ -260,7 +276,9 @@
       "state": {
         "name": ""
       }
-    }
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
   },
   {
     "name": "save_workspace_as_opens_with_an_empty_name",
@@ -277,7 +295,9 @@
       "state": {
         "name": ""
       }
-    }
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
   },
   {
     "name": "open_paragraph_justification_shows_the_selections_values",
@@ -308,7 +328,9 @@
         "auto_leading": 110,
         "single_word_justify": "left"
       }
-    }
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
   },
   {
     "name": "open_paragraph_justification_leaves_a_differing_field_blank",
@@ -339,7 +361,9 @@
         "auto_leading": 110,
         "single_word_justify": "left"
       }
-    }
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
   },
   {
     "name": "open_paragraph_justification_with_nothing_selected_shows_the_defaults",
@@ -366,7 +390,9 @@
         "auto_leading": 120,
         "single_word_justify": "justify"
       }
-    }
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
   },
   {
     "name": "open_paragraph_hyphenation_shows_the_selections_values_and_blanks_a_difference",
@@ -394,7 +420,9 @@
         "hyphenate_bias": 0,
         "hyphenate_capitalized": true
       }
-    }
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
   },
   {
     "name": "open_paragraph_hyphenation_with_nothing_selected_shows_the_defaults",
@@ -418,7 +446,9 @@
         "hyphenate_bias": 0,
         "hyphenate_capitalized": false
       }
-    }
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
   },
   {
     "name": "close_tab_on_an_edited_document_asks_to_save",
@@ -444,7 +474,9 @@
     "expected_json": "close_tab_on_an_edited_document_expected.json",
     "expected_dialog": {
       "id": "save_changes_tab"
-    }
+    },
+    "expected_can_undo": true,
+    "expected_can_redo": false
   },
   {
     "name": "quit_with_an_edited_document_asks_to_save",
@@ -468,6 +500,68 @@
     "expected_json": "quit_with_an_edited_document_expected.json",
     "expected_dialog": {
       "id": "save_changes_window"
-    }
+    },
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "toggle_page_isolated_blending_turns_the_page_flag_on",
+    "setup_svg": "rect_with_stroke.svg",
+    "actions": [
+      {
+        "action": "toggle_page_isolated_blending",
+        "params": {}
+      }
+    ],
+    "expected_json": "toggle_page_isolated_blending_on_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "toggle_page_isolated_blending_twice_turns_it_back_off",
+    "setup_svg": "rect_with_stroke.svg",
+    "actions": [
+      {
+        "action": "toggle_page_isolated_blending",
+        "params": {}
+      },
+      {
+        "action": "toggle_page_isolated_blending",
+        "params": {}
+      }
+    ],
+    "expected_json": "toggle_page_isolated_blending_twice_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "toggle_page_knockout_group_turns_the_page_flag_on",
+    "setup_svg": "rect_with_stroke.svg",
+    "actions": [
+      {
+        "action": "toggle_page_knockout_group",
+        "params": {}
+      }
+    ],
+    "expected_json": "toggle_page_knockout_group_on_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "toggle_page_knockout_group_twice_turns_it_back_off",
+    "setup_svg": "rect_with_stroke.svg",
+    "actions": [
+      {
+        "action": "toggle_page_knockout_group",
+        "params": {}
+      },
+      {
+        "action": "toggle_page_knockout_group",
+        "params": {}
+      }
+    ],
+    "expected_json": "toggle_page_knockout_group_twice_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
   }
 ]

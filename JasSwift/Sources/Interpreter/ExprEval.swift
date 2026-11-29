@@ -866,23 +866,14 @@ private func evalPath(_ segments: [String], _ ctx: [String: Any]) -> Value {
 
     // If the namespace resolves to a Value (e.g. .path or .closure set by
     // foreach/let), handle the typed-value drill cases here.
-    if let v = obj as? Value {
-        if segments.count == 1 { return v }
-        // Drill into path Value by property name (.depth/.parent/.id/.indices)
-        if case .path(let indices) = v, segments.count == 2 {
-            switch segments[1] {
-            case "depth": return .number(Double(indices.count))
-            case "parent":
-                return indices.isEmpty ? .null : .path(Array(indices.dropLast()))
-            case "id": return .string(indices.map { String($0) }.joined(separator: "."))
-            case "indices": return .list(indices.map { AnyJSON($0) })
-            default: return .null
-            }
-        }
-        return .null
-    }
+    if let v = obj as? Value { return typedDrill(v, segments.dropFirst()) }
 
-    for seg in segments.dropFirst() {
+    for (i, seg) in segments.enumerated().dropFirst() {
+        // A typed Value met mid-walk: a behavior param resolved by `toAny()`,
+        // which keeps a PATH typed, read back as `param.<name>` (STATUS-jas
+        // row 144). It returned null here, so a row drop's `target_parent`
+        // reached `move_elements` as nothing.
+        if let v = obj as? Value { return typedDrill(v, segments[i...]) }
         if let dict = obj as? [String: Any] {
             guard let next = dict[seg] else { return .null }
             obj = next
@@ -924,7 +915,24 @@ private func evalPath(_ segments: [String], _ ctx: [String: Any]) -> Value {
         }
     }
 
+    if let v = obj as? Value { return v }
     return Value.fromJson(obj)
+}
+
+/// A typed Value reached by a dotted name, and the segments after it: the
+/// value itself when none remain, a PATH's member (`depth`, `parent`, `id`,
+/// `indices`) when one does, and null otherwise.
+private func typedDrill(_ v: Value, _ rest: ArraySlice<String>) -> Value {
+    guard let member = rest.first else { return v }
+    guard rest.count == 1, case .path(let indices) = v else { return .null }
+    switch member {
+    case "depth": return .number(Double(indices.count))
+    case "parent":
+        return indices.isEmpty ? .null : .path(Array(indices.dropLast()))
+    case "id": return .string(indices.map { String($0) }.joined(separator: "."))
+    case "indices": return .list(indices.map { AnyJSON($0) })
+    default: return .null
+    }
 }
 
 // MARK: - Dot access on computed values
@@ -1243,6 +1251,45 @@ private func evalFunc(_ name: String, _ args: [Expr], _ ctx: [String: Any]) -> V
         }
         return .path(indices)
 
+    // A list of child indices, or a path marker, as a PATH value; null for
+    // anything else (STATUS-jas item 38 step 3c: an effect writing paths from a
+    // row's `node.path`, which is a list). The reference's `as_path`.
+    case "as_path":
+        guard args.count == 1 else { return .null }
+        return indexPath(evalNode(args[0], ctx)).map { .path($0) } ?? .null
+
+    // The rows' paths from one row to another, inclusive, in row order, as path
+    // markers; [] when either end is not a row (STATUS-jas item 38 step 3c: a
+    // Shift-click on a Layers row). The reference's `tree_row_range`; an end is
+    // read as `as_path` reads one. An optional fourth argument is the element
+    // tree's full row list: a row in the range marked `collapsed` then brings
+    // every row under it from that list, right after it, in its order.
+    case "tree_row_range":
+        guard args.count == 3 || args.count == 4,
+              case .list(let rows) = evalNode(args[0], ctx) else { return .null }
+        let pathOf: (AnyJSON) -> [Int]? = { r in
+            (r.value as? [String: Any])?["path"].flatMap { indexPath(Value.fromJson($0)) }
+        }
+        let paths: [[Int]?] = rows.map(pathOf)
+        // `args[1...2]` keeps its indices 1 and 2, so read it through an Array.
+        let ends = Array(args[1...2]).map { indexPath(evalNode($0, ctx)) }
+        guard let from = ends[0], let to = ends[1],
+              let a = paths.firstIndex(where: { $0 == from }),
+              let b = paths.firstIndex(where: { $0 == to }) else { return .list([]) }
+        var every: [[Int]] = []
+        if args.count == 4, case .list(let full) = evalNode(args[3], ctx) {
+            every = full.compactMap(pathOf)
+        }
+        var out: [[Int]] = []
+        for k in min(a, b)...max(a, b) {
+            guard let p = paths[k] else { continue }
+            out.append(p)
+            if (rows[k].value as? [String: Any])?["collapsed"] as? Bool == true {
+                out += every.filter { $0.count > p.count && Array($0.prefix(p.count)) == p }
+            }
+        }
+        return .list(out.map { AnyJSON(["__path__": $0] as [String: Any]) })
+
     case "path_child":
         guard args.count == 2 else { return .null }
         let p = evalNode(args[0], ctx)
@@ -1253,6 +1300,78 @@ private func evalFunc(_ name: String, _ args: [Expr], _ ctx: [String: Any]) -> V
         }
         indices.append(saturatingInt(n))
         return .path(indices)
+
+    // The Layers reveal (row 78, layers.yaml "When an element is selected on
+    // the canvas ..."): `scroll_to_selected`'s value for collapsed_paths. The
+    // collapsed entries that are NOT a strict ancestor of a selected path, in
+    // stored order and stored form; a selected container itself stays
+    // collapsed, and an entry that is not a path is kept. Twin of the
+    // reference's and Rust's (`element_tree.json` `reveal_cases`).
+    case "tree_reveal":
+        guard args.count == 2 else { return .null }
+        let vals = args.map { evalNode($0, ctx) }
+        guard case .list(let collapsed) = vals[0], case .list(let selection) = vals[1] else { return .null }
+        func indexPath(_ v: Any) -> [Int]? {
+            let v = (v as? [String: Any]).flatMap { $0.count == 1 ? $0["__path__"] : nil } ?? v
+            guard let l = v as? [Any] else { return nil }
+            var out: [Int] = []
+            for i in l {
+                guard let n = i as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+                      n.doubleValue >= 0, n.doubleValue == n.doubleValue.rounded() else { return nil }
+                out.append(n.intValue)
+            }
+            return out
+        }
+        let selected = selection.compactMap { indexPath($0.value) }
+        return .list(collapsed.filter { e in
+            guard let c = indexPath(e.value) else { return true }
+            return !selected.contains { q in c.count < q.count && Array(q.prefix(c.count)) == c }
+        })
+
+    // The Layers tree's rows to draw (STATUS-jas item 38): `layers.yaml`
+    // `lp_tree`'s foreach source. Paths arrive as lists or path markers.
+    case "tree_visible_rows":
+        guard args.count == 4 else { return .null }
+        let vals = args.map { evalNode($0, ctx) }
+        func jsonPath(_ v: Any) -> [Int]? {
+            let v = (v as? [String: Any])?["__path__"] ?? v
+            return v as? [Int]
+        }
+        func asPath(_ v: Value) -> [Int]? {
+            switch v {
+            case .path(let p): return p
+            case .list(let l): return l.map { $0.value } as? [Int]
+            default: return nil
+            }
+        }
+        func paths(_ v: Value) -> [[Int]] {
+            guard case .list(let l) = v else { return [] }
+            return l.compactMap { jsonPath($0.value) }
+        }
+        guard case .list(let rows) = vals[0] else { return .null }
+        let out = treeVisibleRows(rows.compactMap { $0.value as? [String: Any] },
+                                  collapsed: paths(vals[1]), panelSelection: paths(vals[2]),
+                                  renaming: asPath(vals[3]))
+        return .list(out.map { AnyJSON($0) })
+
+    // The rows of `element_tree` at the given paths, IN THE ORDER OF THE
+    // PATHS; a path with no row is skipped (row 72(a): `layers.yaml`
+    // `lp_breadcrumb`'s foreach source, over `panel.isolation_stack`).
+    // Paths arrive as lists or path markers. Twin of the reference's.
+    case "tree_rows_at":
+        guard args.count == 2 else { return .null }
+        let vals = args.map { evalNode($0, ctx) }
+        func jsonPath(_ v: Any?) -> [Int]? {
+            let v = (v as? [String: Any])?["__path__"] ?? v
+            return v as? [Int]
+        }
+        guard case .list(let rows) = vals[0] else { return .null }
+        var byPath: [[Int]: AnyJSON] = [:]
+        for r in rows {
+            if let p = jsonPath((r.value as? [String: Any])?["path"]), byPath[p] == nil { byPath[p] = r }
+        }
+        guard case .list(let ps) = vals[1] else { return .list([]) }
+        return .list(ps.compactMap { jsonPath($0.value).flatMap { byPath[$0] } })
 
     case "path_from_id":
         guard args.count == 1 else { return .null }
@@ -1290,6 +1409,36 @@ private func evalFunc(_ name: String, _ args: [Expr], _ ctx: [String: Any]) -> V
         return Value.fromJson(cur)
 
     // reverse: list -> list
+    // keys: map -> list of strings, sorted by Unicode code point (no locale
+    // collation; the reference's `sorted`). A dict reaches here as its JSON
+    // text, the same convention dot access reads (`evalDotAccess`). A non-map
+    // gives []. Feeds the Open Brush Library submenu's `items_from`.
+    case "keys":
+        guard args.count == 1,
+              case .string(let s) = evalNode(args[0], ctx),
+              let data = s.data(using: .utf8),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return .list([])
+        }
+        return .list(obj.keys.sorted { Array($0.unicodeScalars.map(\.value)).lexicographicallyPrecedes(
+            $1.unicodeScalars.map(\.value)) }.map { AnyJSON($0) })
+
+    // gradient_reversed / gradient_distributed / gradient_midpoints_reset:
+    // stops -> stops, the Gradient panel menu's three transforms
+    // (GRADIENT.md §Panel menu; Effects.swift, pinned by
+    // test_fixtures/gradient_stop/menu_transform.json). Null when refused.
+    case "gradient_reversed", "gradient_distributed", "gradient_midpoints_reset":
+        guard args.count == 1 else { return .null }
+        guard case .list(let items) = evalNode(args[0], ctx) else { return .null }
+        let stops: [Any] = items.map(\.value)
+        let out: [[String: Any]]?
+        switch name {
+        case "gradient_reversed": out = gradientReverseStops(stops)
+        case "gradient_distributed": out = gradientDistributeStops(stops)
+        default: out = gradientResetMidpoints(stops)
+        }
+        return out.map { .list($0.map { AnyJSON($0) }) } ?? .null
+
     case "reverse":
         guard args.count == 1 else { return .null }
         let v = evalNode(args[0], ctx)
@@ -1507,14 +1656,25 @@ private func evalFunc(_ name: String, _ args: [Expr], _ ctx: [String: Any]) -> V
     // Document via registerDocument(). Outside dispatch they degrade
     // to .null / .bool(false).
 
+    // hit_test(x, y[, root]) — the third argument, the isolation root (G11,
+    // STATUS-jas row 73), scopes the scan to that container's children. null
+    // (or an empty path) is the plain scan; a non-path reads as null.
     case "hit_test":
-        guard args.count == 2 else { return .null }
+        guard args.count == 2 || args.count == 3 else { return .null }
         let vx = evalNode(args[0], ctx)
         let vy = evalNode(args[1], ctx)
         guard case .number(let x) = vx, case .number(let y) = vy else {
             return .null
         }
-        return docHitTest(x, y)
+        var root: [Int] = []
+        if args.count == 3 {
+            let vr = evalNode(args[2], ctx)
+            if vr != .null {
+                guard let p = indexPath(vr) else { return .null }
+                root = p
+            }
+        }
+        return root.isEmpty ? docHitTest(x, y) : docHitTest(x, y, root: root)
 
     case "hit_test_deep":
         guard args.count == 2 else { return .null }
@@ -1524,6 +1684,12 @@ private func evalFunc(_ name: String, _ args: [Expr], _ ctx: [String: Any]) -> V
             return .null
         }
         return docHitTestDeep(x, y)
+
+    // is_group(path) — true iff the registered document resolves the path to
+    // a Group (G11). False for a non-path, no document, or no such element.
+    case "is_group":
+        guard args.count == 1, case .path(let p) = evalNode(args[0], ctx) else { return .bool(false) }
+        return docIsGroup(p)
 
     case "selection_contains":
         guard args.count == 1 else { return .bool(false) }
@@ -1658,4 +1824,23 @@ private func evalLogicalOr(_ left: Expr, _ right: Expr, _ ctx: [String: Any]) ->
     let lv = evalNode(left, ctx)
     if lv.toBool() { return lv }
     return evalNode(right, ctx)
+}
+
+/// A PATH value, a list of non-negative integer indices, or a path marker
+/// (which `Value.fromJson` already reads as a PATH) as indices; nil for
+/// anything else. `as_path` and `tree_row_range` read their paths through it.
+private func indexPath(_ v: Value) -> [Int]? {
+    switch v {
+    case .path(let p): return p
+    case .list(let items):
+        var out: [Int] = []
+        for item in items {
+            // A JSON bool bridges to an NSNumber too: the CF type tells them apart.
+            guard let num = item.value as? NSNumber, CFGetTypeID(num) != CFBooleanGetTypeID(),
+                  num.doubleValue >= 0, let i = intIfIntegral(num.doubleValue) else { return nil }
+            out.append(i)
+        }
+        return out
+    default: return nil
+    }
 }

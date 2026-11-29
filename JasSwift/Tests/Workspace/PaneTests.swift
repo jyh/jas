@@ -120,6 +120,41 @@ import Testing
     #expect(p.height == minPaneDockHeight)
 }
 
+// Row 312 (layout.yaml dock_pane: "resizable between 150px and 500px",
+// max_width 500), the twin of Rust's arms in pane.rs.
+@Test func resizePaneClampsMaxDock() {
+    var pl = PaneLayout.defaultThreePane(viewportW: 2000, viewportH: 700)
+    let id = pl.paneByKind(.dock)!.id
+    pl.resizePane(id, width: 900, height: 400)
+    #expect(pl.pane(id)!.width == maxPaneDockWidth)
+    pl.resizePane(id, width: 320, height: 400)
+    #expect(pl.pane(id)!.width == 320, "a width inside the range is kept")
+}
+
+@Test func dragSharedBorderStopsTheDockAtItsMax() {
+    // Wide enough that the canvas minimum cannot be what stops the drag.
+    var pl = PaneLayout.defaultThreePane(viewportW: 2000, viewportH: 700)
+    let canvas = pl.paneByKind(.canvas)!
+    let (snapIdx, _) = pl.sharedBorderAt(x: canvas.x + canvas.width, y: 350, tolerance: borderHitTolerance)!
+    let canvasW = pl.paneByKind(.canvas)!.width
+    let dockW = pl.paneByKind(.dock)!.width
+    #expect(dockW < maxPaneDockWidth && canvasW - 1000 > minCanvasWidth,
+            "the fixture leaves room for the max to be what binds")
+    pl.dragSharedBorder(snapIdx: snapIdx, delta: -1000)  // narrow the canvas, widen the dock
+    let dock = pl.paneByKind(.dock)!
+    #expect(dock.width == maxPaneDockWidth)
+    #expect(abs(pl.paneByKind(.canvas)!.width + dock.width - (canvasW + dockW)) < 0.001,
+            "the border moves both panes by the same amount")
+}
+
+@Test func aViewportResizeDoesNotScaleTheDockPastItsMax() {
+    var pl = PaneLayout.defaultThreePane(viewportW: 1000, viewportH: 700)
+    let id = pl.paneByKind(.dock)!.id
+    pl.resizePane(id, width: 450, height: 600)
+    pl.onViewportResize(newW: 3000, newH: 700)
+    #expect(pl.pane(id)!.width == maxPaneDockWidth)
+}
+
 @Test func resizePaneAcceptsLargeValues() {
     var pl = PaneLayout.defaultThreePane(viewportW: 1000, viewportH: 700)
     let id = pl.paneByKind(.canvas)!.id
@@ -527,4 +562,27 @@ import Testing
     pl.dragSharedBorder(snapIdx: snapIdx, delta: 30.0)
     #expect(pl.pane(toolbarId)!.width == toolbarWBefore)
     #expect(abs(pl.pane(canvasId)!.width - (canvasWBefore - 30.0)) < 0.001)
+}
+
+// Row 312 (flask STATUS 1078): `resize_pane` by KIND, an absent `height`
+// keeps the pane's own, and an op naming no pane changes nothing instead of
+// resizing pane 0 (the toolbar). The twin of Rust's
+// `resize_pane_by_kind_clamps_keeps_height_and_refuses_no_pane`.
+@Test func resizePaneByKindClampsKeepsHeightAndRefusesNoPane() {
+    var l = WorkspaceLayout.defaultLayout()
+    l.ensurePaneLayout(viewportW: 2000, viewportH: 800)
+    func dims(_ k: PaneKind) -> (Double, Double) {
+        let p = l.paneLayout!.paneByKind(k)!
+        return (p.width, p.height)
+    }
+    let dockH = dims(.dock).1
+    let toolbar = dims(.toolbar)
+    layoutApply(&l, ["op": "resize_pane", "kind": "dock", "width": 900.0])
+    #expect(dims(.dock) == (maxPaneDockWidth, dockH), "by kind, clamped, height kept")
+    layoutApply(&l, ["op": "resize_pane", "width": 300.0, "height": 10.0])
+    #expect(dims(.toolbar) == toolbar, "no kind and no pane_id: pane 0 (the toolbar) is untouched")
+    #expect(dims(.dock).0 == maxPaneDockWidth, "and nothing else moved")
+    let dockId = l.paneLayout!.paneByKind(.dock)!.id.value
+    layoutApply(&l, ["op": "resize_pane", "pane_id": dockId, "width": 260.0, "height": 500.0])
+    #expect(dims(.dock) == (260, 500), "the pane_id form is unchanged")
 }

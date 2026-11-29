@@ -75,6 +75,17 @@ param(
     # Where the receipt goes. The caller reads it back from session 0.
     [Parameter(Mandatory = $true)][string]$Out,
     [int]$SettleMs = 40,
+    # SHIFT, HELD (§331 node 5): `press` puts it down before the press, `move`
+    # after the press and before the first move (draw_rect_shift.json's form);
+    # either way it comes up after the release. The reader refuses any other
+    # shape, so this never fakes a per-step modifier.
+    [ValidateSet('none', 'press', 'move')][string]$Shift = 'none',
+    # ALT, HELD (flask section 338 node 11), exactly as shift is.
+    [ValidateSet('none', 'press', 'move')][string]$Alt = 'none',
+    # KEYS (§333), delivered AFTER the release as real key events, so the
+    # shell's own key route runs. One string, chords split by ';' and keys by
+    # '+' (`Delete;ctrl+Z`): a comma list does not survive `-File`.
+    [string]$Keys = '',
     # ⛔⛔ THE HIT TARGET'S INSET FROM THE WINDOW CLIENT, IN DIP, MEASURED BY THE
     # SHELL AND PASSED IN -- NEVER GUESSED HERE.
     #
@@ -91,12 +102,40 @@ param(
     # caller forwards it, so the two sides can never drift apart without the row
     # saying so.
     [double]$TargetOffsetXDips = 0,
-    [double]$TargetOffsetYDips = 0
+    [double]$TargetOffsetYDips = 0,
+    # PANEL STEPS (jas section 373), delivered LAST through UI Automation: the
+    # script's panel steps as ONE base64 string of their JSON
+    # (`ConvertTo-SbPanelText`), because a commit's value is typed text and any
+    # separator could be inside it. The parsed count is echoed in the receipt.
+    [string]$Panels = '',
+    # How long a panel step re-reads a control the gesture is still enabling.
+    [int]$PanelWaitMs = 3000,
+    # G11 STEP 3: A DOUBLE-CLICK, only on a click (k=0, no delta). `double`
+    # sends a second click one settle after the first, inside the system
+    # double-click time, so WinUI raises DoubleTapped; `then-click` also sends
+    # one more click there AFTER that time has passed, so it is a click and not
+    # a third tap. Read-SbInputScript maps the corpus form onto these.
+    [ValidateSet('none', 'double', 'then-click')][string]$Double = 'none',
+    # ROW E: the shell's SB_PLAN_OUT file, for a panel step's `row` (the plan
+    # the panel was drawn from). Empty when no step names a row.
+    [string]$PlanFile = '',
+    # ROW 284 (ruled 1029): a script with no pointer step sends NO gesture; only
+    # its keys and late steps are delivered.
+    [switch]$NoGesture
 )
+
+# Select-SbPanelAction and ConvertFrom-SbPanelText: the panel steps' rules,
+# pure and self-tested beside the rest of the harness.
+. (Join-Path $PSScriptRoot 'harness_common.ps1')
 
 $ErrorActionPreference = 'Continue'
 $log = New-Object System.Collections.Generic.List[string]
-$log.Add("send_hand: pid=$ProcessId doc=($DocX,$DocY) delta=($DocDx,$DocDy) k=$Moves")
+$log.Add("send_hand: pid=$ProcessId doc=($DocX,$DocY) delta=($DocDx,$DocDy) k=$Moves shift=$Shift alt=$Alt keys=$Keys double=$Double")
+if ($Double -ne 'none' -and ($Moves -ne 0 -or $DocDx -ne 0 -or $DocDy -ne 0 -or $Shift -ne 'none' -or $Alt -ne 'none')) {
+    $log.Add("FAIL: -Double $Double is a double-click, delivered only on a click (k=0, no delta, no modifier held); got k=$Moves delta=($DocDx,$DocDy) shift=$Shift alt=$Alt")
+    $log | Set-Content -Path $Out -Encoding utf8
+    exit 2
+}
 
 $source = @'
 using System;
@@ -133,6 +172,9 @@ public static class SbHand
 
     [DllImport("user32.dll", SetLastError = true)]
     public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+    [DllImport("user32.dll")]
+    public static extern uint GetDoubleClickTime();
 
     [DllImport("user32.dll")]
     public static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
@@ -177,6 +219,32 @@ public static class SbHand
 
     [DllImport("user32.dll")]
     public static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
+
+    [DllImport("user32.dll")]
+    public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+
+    public const byte VK_SHIFT = 0x10;
+    public const uint KEYEVENTF_KEYUP = 0x0002;
+
+    public static void Shift(bool down)
+    {
+        Key(VK_SHIFT, down);
+    }
+
+    public static void Key(byte vk, bool down)
+    {
+        keybd_event(vk, 0, down ? 0u : KEYEVENTF_KEYUP, UIntPtr.Zero);
+    }
+
+    public const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
+
+    // An arrow is an EXTENDED key: without the flag, Shift+arrow is read as the
+    // numeric keypad's arrow and the shift is released under it.
+    public static void KeyEx(byte vk, bool down, bool extended)
+    {
+        uint flags = (down ? 0u : KEYEVENTF_KEYUP) | (extended ? KEYEVENTF_EXTENDEDKEY : 0u);
+        keybd_event(vk, 0, flags, UIntPtr.Zero);
+    }
 
     public const uint MOVE = 0x0001;
     public const uint LEFTDOWN = 0x0002;
@@ -352,16 +420,33 @@ $sent = 0
 # as moves after the press -- so a `move != k` reading now belongs to the app or
 # to the window manager and cannot be blamed on the instrument. The receipt below
 # carries the counts needed to tell those apart.
-if ($Moves -lt 1) { $Moves = 1 }
+# k = 0 is a CLICK (flask section 348): press and release at one point, no
+# move, because SendInput emits no motion for a move that does not move.
+# The reader admits k = 0 only when press == release.
+if ($Moves -lt 0) { $Moves = 0 }
+$shiftDown = $false; $altDown = $false; $collisions = 0; $doubleEvents = 0
+$dragSw = [System.Diagnostics.Stopwatch]::new(); $heldSw = [System.Diagnostics.Stopwatch]::new()
+if ($NoGesture) { $log.Add('gesture=none (a script with no pointer step)') }
+else {
 
 $n = ConvertTo-Normalized $px0 $py0
 $sent += [SbHand]::Send($moveFlags, $n[0], $n[1])
 Start-Sleep -Milliseconds $SettleMs
 
+# ⛔ A SHIFT LEFT DOWN WOULD MODIFY EVERY LATER INPUT ON THE DESKTOP, so the
+# key-up is in a `finally` that runs whatever happens between.
+$shiftDown = $false
+$altDown = $false
+try {
+if ($Shift -eq 'press') { [SbHand]::Shift($true); $shiftDown = $true; Start-Sleep -Milliseconds $SettleMs }
+if ($Alt -eq 'press') { [SbHand]::Key(0x12, $true); $altDown = $true; Start-Sleep -Milliseconds $SettleMs }
+
 # The press, AT THE CURSOR. No MOVE, no ABSOLUTE: dx/dy are ignored for motion.
 $heldSw = [System.Diagnostics.Stopwatch]::StartNew()
 $sent += [SbHand]::Send([SbHand]::LEFTDOWN, 0, 0)
 Start-Sleep -Milliseconds $SettleMs
+if ($Shift -eq 'move') { [SbHand]::Shift($true); $shiftDown = $true; Start-Sleep -Milliseconds $SettleMs }
+if ($Alt -eq 'move') { [SbHand]::Key(0x12, $true); $altDown = $true; Start-Sleep -Milliseconds $SettleMs }
 
 # ⭐ THE DRAG'S DURATION IS A RECEIPT FIELD NOW, BECAUSE IT IS THE VARIABLE THE
 # `move != k` DEFECT TURNED OUT TO BE ABOUT. Measured on kenai 2026-09-04 across
@@ -410,13 +495,483 @@ for ($i = 1; $i -le $Moves; $i++) {
 $dragSw.Stop()
 $sent += [SbHand]::Send([SbHand]::LEFTUP, 0, 0)
 $heldSw.Stop()
+# G11 STEP 3: the double's second click, AT THE CURSOR, one settle after the
+# first click's release -- well inside the system double-click time and on the
+# same point, so WinUI raises DoubleTapped on this press. `then-click` waits
+# that time out (plus a margin) before its click, so the click is not a tap
+# count of three.
+$doubleEvents = 0
+$doubleClickMs = [int][SbHand]::GetDoubleClickTime()
+if ($Double -ne 'none') {
+    Start-Sleep -Milliseconds $SettleMs
+    $sent += [SbHand]::Send([SbHand]::LEFTDOWN, 0, 0)
+    Start-Sleep -Milliseconds $SettleMs
+    $sent += [SbHand]::Send([SbHand]::LEFTUP, 0, 0)
+    $doubleEvents += 2
+    if ($Double -eq 'then-click') {
+        Start-Sleep -Milliseconds ($doubleClickMs + 150)
+        $sent += [SbHand]::Send([SbHand]::LEFTDOWN, 0, 0)
+        Start-Sleep -Milliseconds $SettleMs
+        $sent += [SbHand]::Send([SbHand]::LEFTUP, 0, 0)
+        $doubleEvents += 2
+    }
+}
+} finally {
+    if ($altDown) { Start-Sleep -Milliseconds $SettleMs; [SbHand]::Key(0x12, $false) }
+    if ($shiftDown) { Start-Sleep -Milliseconds $SettleMs; [SbHand]::Shift($false) }
+}
+}
+# THE KEYS, after the gesture: each chord's modifiers down, the key down and
+# up, the modifiers up in reverse. The reader admits only the names mapped here.
+$keyEvents = 0
+$chords = @($Keys -split ';' | Where-Object { $_ -ne '' })
+foreach ($chord in $chords) {
+    $parts = @($chord -split '\+')
+    $mods = @($parts | Select-Object -First ($parts.Count - 1) | ForEach-Object {
+        switch ($_) { 'ctrl' { [byte]0x11 } 'shift' { [byte]0x10 } 'alt' { [byte]0x12 } default { throw "unknown modifier $_" } }
+    })
+    $name = $parts[$parts.Count - 1]
+    # Get-SbKeyVk (harness_common.ps1) is the reader's table too.
+    $vk = Get-SbKeyVk $name
+    if ($null -eq $vk) { throw "no virtual key for $name" }
+    Start-Sleep -Milliseconds $SettleMs
+    foreach ($m in $mods) { [SbHand]::Key($m, $true); $keyEvents++ }
+    [SbHand]::KeyEx($vk.Vk, $true, $vk.Extended); [SbHand]::KeyEx($vk.Vk, $false, $vk.Extended); $keyEvents += 2
+    [array]::Reverse($mods)
+    foreach ($m in $mods) { [SbHand]::Key($m, $false); $keyEvents++ }
+}
+$log.Add("keys=$Keys chords=$($chords.Count) key-events=$keyEvents")
+# ROW E: a row step reads a plan the shell wrote AFTER the act before it.
+$lastActUtc = [DateTime]::UtcNow
+
+# THE PANEL STEPS (jas section 373), last, through UI Automation. Each finds
+# the panel by AutomationId (the panel content id, `PanelHost`), the widget by
+# AutomationId inside it (`PaneView` sets the widget id on every leaf that has
+# one), and acts through the pattern its control exposes, as a screen reader
+# or a person would: Invoke/Toggle/SelectionItem for a click, Value for a
+# commit followed by Enter, which is how a person commits a text field here.
+# `Select-SbPanelAction` (harness_common.ps1) decides the action or the
+# refusal; every refusal has a self-test arm. A refusal ends the hand with
+# `PANEL REFUSED` in the receipt and exit 6, and nothing after it is sent.
+$panelSteps = @(ConvertFrom-SbPanelText $Panels)
+$clicksSent = 0
+$log.Add("late-steps=$($panelSteps.Count) panels=$(@($panelSteps | Where-Object { $_.panel }).Count) menus=$(@($panelSteps | Where-Object { $_.menu }).Count) dialogs=$(@($panelSteps | Where-Object { $_.dialog }).Count) parsed-from-bytes=$($Panels.Length)")
+if ($panelSteps.Count -gt 0) {
+    Add-Type -AssemblyName UIAutomationClient
+    Add-Type -AssemblyName UIAutomationTypes
+    $AE = [System.Windows.Automation.AutomationElement]
+    $tree = [System.Windows.Automation.TreeScope]
+    $byPid = New-Object System.Windows.Automation.PropertyCondition($AE::ProcessIdProperty, $ProcessId)
+    $window = $AE::RootElement.FindFirst($tree::Children, $byPid)
+    # A refusal ends the hand: written to the receipt by name, exit 6.
+    function Stop-SbPanelHand([string]$Why) {
+        $log.Add("PANEL REFUSED: $Why")
+        $log | Set-Content -Path $Out -Encoding utf8
+        exit 6
+    }
+    # A CHOOSE (jas section 381), for a select's commit and for opening a panel
+    # in the pane's selector: open the list as a person does, find the item
+    # whose AutomationId is the VALUE (the shell sets it), select it, and close
+    # the list if it is still open. The items appear on the open, so they are
+    # re-read for PanelWaitMs. Returns null, or the refusal.
+    function Invoke-SbChoose($List, [string]$Value, [string]$Widget, [string]$Tag, [string]$By = 'id') {
+        $ec = $List.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+        $ec.Expand()
+        # By id (a select's items carry the option's value) or by NAME (an
+        # editable combo's text items, node 31).
+        # By NAME the item's own text element carries the same Name (measured:
+        # '45' found twice), so the search is held to list items.
+        $byValue = if ($By -eq 'name') {
+            New-Object System.Windows.Automation.AndCondition(
+                (New-Object System.Windows.Automation.PropertyCondition($AE::NameProperty, $Value)),
+                (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)))
+        } else {
+            New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, $Value)
+        }
+        $isw = [System.Diagnostics.Stopwatch]::StartNew()
+        do {
+            $items = $List.FindAll($tree::Descendants, $byValue)
+            if ($items.Count -eq 0) { Start-Sleep -Milliseconds 100 }
+        } while ($items.Count -eq 0 -and $isw.ElapsedMilliseconds -lt $PanelWaitMs)
+        $itemPats = if ($items.Count -eq 1) { @($items[0].GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName }) } else { @() }
+        $choice = Select-SbChoiceItem -Widget $Widget -Value $Value -ItemCount $items.Count -Patterns $itemPats -By $By
+        $log.Add("$Tag choose items=$($items.Count) item-patterns=[$($itemPats -join ',')] waited-ms=$($isw.ElapsedMilliseconds)")
+        if ($null -ne $choice.Refusal) {
+            try { $ec.Collapse() } catch { }
+            return $choice.Refusal
+        }
+        if ($choice.Action -eq 'Type') {
+            # NODE 32 (flask section 451): no item names the value, so it is
+            # TYPED, as a person types into the box. Measured on the Windows box:
+            # the combo's own Value reads '' while its template's text box
+            # (AutomationId EditableText) holds the shown text, so a SetValue on
+            # the combo reaches nothing, and SetValue then Enter on it fires no
+            # TextSubmitted. SetFocus on the combo puts keyboard focus IN that
+            # box; SetValue on the box, then Enter, is the combo's TextSubmitted,
+            # measured reaching the shell as a commit with the typed value.
+            try { $ec.Collapse() } catch { }
+            Start-Sleep -Milliseconds $SettleMs
+            $boxes = @($List.FindAll($tree::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, 'EditableText'))))
+            if ($boxes.Count -ne 1) { return "value '$Value' names no item, and the combo has $($boxes.Count) EditableText boxes, not one, so this driver will not guess where to type" }
+            # Focus the BOX itself: after the hand has opened and closed the
+            # list looking for an item, SetFocus on the combo did not reach it
+            # (measured: focus=False after 1 s).
+            $boxes[0].SetFocus()
+            # Focus lands on the UI thread's schedule (measured: the box held it
+            # 300 ms after SetFocus, not 40), so it is re-read for up to 1 s and
+            # the wait is written down; a box that never takes it is refused.
+            $fsw = [System.Diagnostics.Stopwatch]::StartNew()
+            while (-not $boxes[0].Current.HasKeyboardFocus -and $fsw.ElapsedMilliseconds -lt 1000) { Start-Sleep -Milliseconds 50 }
+            $log.Add("$Tag EditableText focus=$($boxes[0].Current.HasKeyboardFocus) after $($fsw.ElapsedMilliseconds) ms")
+            if (-not $boxes[0].Current.HasKeyboardFocus) { return "value '$Value' names no item, and the combo's EditableText box did not take keyboard focus within 1 s, so Enter would go elsewhere" }
+            $boxes[0].GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($Value)
+            Start-Sleep -Milliseconds $SettleMs
+            [SbHand]::Key(0x0D, $true); [SbHand]::Key(0x0D, $false)
+            $log.Add("$Tag typed '$Value' into the combo's EditableText box (no item names it) and pressed Enter")
+            return $null
+        }
+        $items[0].GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        Start-Sleep -Milliseconds $SettleMs
+        $state = $ec.Current.ExpandCollapseState
+        if ($state -ne [System.Windows.Automation.ExpandCollapseState]::Collapsed) { $ec.Collapse() }
+        $log.Add("$Tag chose '$Value' list-after-select=$state")
+        return $null
+    }
+    # The act a pick names, on the widget it found: shared by panel steps and
+    # dialog steps (row 275 C2), so the two can never act differently.
+    function Invoke-SbPanelPick($pick, $el, $ps, [string]$tag) {
+        switch ($pick.Action) {
+            'Invoke' { $el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+            'Toggle' { $el.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle() }
+            'SelectionItem' { $el.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select() }
+            'Choose' {
+                $why = Invoke-SbChoose -List $el -Value "$($ps.value)" -Widget "$($ps.widget)" -Tag $tag
+                if ($null -ne $why) { Stop-SbPanelHand "$tag -- $why" }
+            }
+            'ChooseByName' {
+                $why = Invoke-SbChoose -List $el -Value "$($ps.value)" -Widget "$($ps.widget)" -Tag $tag -By 'name'
+                if ($null -ne $why) { Stop-SbPanelHand "$tag -- $why" }
+            }
+            'Value' {
+                $el.SetFocus()
+                $el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue("$($ps.value)")
+                Start-Sleep -Milliseconds $SettleMs
+                [SbHand]::Key(0x0D, $true); [SbHand]::Key(0x0D, $false)
+            }
+        }
+    }
+    function Find-SbById($Under, [string]$Id) {
+        $Under.FindAll($tree::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, $Id)))
+    }
+    if ($null -eq $window) { Stop-SbPanelHand "no top-level UI Automation element for pid $ProcessId" }
+
+    # OPEN THE PANEL (jas section 383) as a person does: nothing when it is
+    # shown, else choose it in the pane's selector, `PanePicker`, whose items
+    # carry the panel content ids, and wait for its controls to be built. The
+    # reader admits one panel per script, so this runs once.
+    $firstPanel = @($panelSteps | Where-Object { $_.panel }) | Select-Object -First 1
+    $want = if ($null -ne $firstPanel) { "$($firstPanel.panel)" } else { '' }
+    $openTag = "open $want"
+    if ($want.Length -gt 0) {
+        $shown = Find-SbById $window $want
+        $pickers = Find-SbById $window 'PanePicker'
+        # ROW 284: in the DOCK there is no PanePicker; the panel opens by its tab
+        # (DockWire's `<group>_tab_<panel>`), chosen as a person chooses it.
+        if ($shown.Count -eq 0 -and $pickers.Count -eq 0) {
+            $tabEls = @($window.FindAll($tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.AutomationId -cmatch '_tab_' })
+            $tp = Select-SbDockTab -TabIds @($tabEls | ForEach-Object { $_.Current.AutomationId }) -Panel $want
+            if ($null -eq $tp.Refusal) {
+                $tabEl = @($tabEls | Where-Object { $_.Current.AutomationId -ceq "$($tp.Group)_tab_$want" })[0]
+                $sip = $null
+                if ($tabEl.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$sip)) { try { $sip.ScrollIntoView() } catch { } }
+                $tabEl.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                $osw = [System.Diagnostics.Stopwatch]::StartNew()
+                do {
+                    $shown = Find-SbById $window $want
+                    if ($shown.Count -eq 0) { Start-Sleep -Milliseconds 100 }
+                } while ($shown.Count -eq 0 -and $osw.ElapsedMilliseconds -lt $PanelWaitMs)
+                $log.Add("$openTag dock-tab=$($tp.Group)_tab_$want panel-appeared=$($shown.Count -eq 1) waited-ms=$($osw.ElapsedMilliseconds)")
+                $lastActUtc = [DateTime]::UtcNow
+            }
+        }
+        $pickerPats = if ($pickers.Count -eq 1) { @($pickers[0].GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName }) } else { @() }
+        $open = Select-SbPanelOpen -Panel $want -PanelCount $shown.Count -PickerCount $pickers.Count -PickerPatterns $pickerPats
+        $log.Add("$openTag shown=$($shown.Count) pickers=$($pickers.Count) action=$(if ($open.Action) { $open.Action } else { 'refused' })")
+        if ($null -ne $open.Refusal) { Stop-SbPanelHand "$openTag -- $($open.Refusal)" }
+        if ($open.Action -eq 'Choose') {
+            $why = Invoke-SbChoose -List $pickers[0] -Value $want -Widget 'PanePicker' -Tag $openTag
+            if ($null -ne $why) { Stop-SbPanelHand "$openTag -- $why" }
+            $osw = [System.Diagnostics.Stopwatch]::StartNew()
+            do {
+                $shown = Find-SbById $window $want
+                if ($shown.Count -eq 0) { Start-Sleep -Milliseconds 100 }
+            } while ($shown.Count -eq 0 -and $osw.ElapsedMilliseconds -lt $PanelWaitMs)
+            $log.Add("$openTag panel-appeared=$($shown.Count -eq 1) waited-ms=$($osw.ElapsedMilliseconds)")
+            if ($shown.Count -ne 1) { Stop-SbPanelHand "$openTag -- panel '$want' was chosen in PanePicker and $($shown.Count) such panels were shown after $($PanelWaitMs) ms" }
+            $lastActUtc = [DateTime]::UtcNow
+        }
+    }
+    $n = 0
+    foreach ($ps in $panelSteps) {
+        $n++
+        # A LATE CLICK (flask section 443, node 29): a press and a release at
+        # one document point, in script order with the panel and menu steps.
+        # Aimed with the gesture's own transform (document DIP -> canvas
+        # physical px -> screen px), positioned by one move, and the buttons
+        # sent AT THE CURSOR, exactly as the gesture's are. The reader admits
+        # only this shape here.
+        if ($ps.click) {
+            $ctag = "step $n click@($($ps.x),$($ps.y))"
+            $cx = $origin.X + (([double]$ps.x + $TargetOffsetXDips) * $scale)
+            $cy = $origin.Y + (([double]$ps.y + $TargetOffsetYDips) * $scale)
+            Start-Sleep -Milliseconds $SettleMs
+            $cn = ConvertTo-Normalized $cx $cy
+            $sent += [SbHand]::Send($moveFlags, $cn[0], $cn[1])
+            Start-Sleep -Milliseconds $SettleMs
+            $sent += [SbHand]::Send([SbHand]::LEFTDOWN, 0, 0)
+            Start-Sleep -Milliseconds $SettleMs
+            $sent += [SbHand]::Send([SbHand]::LEFTUP, 0, 0)
+            $clicksSent++
+            $log.Add("CLICK SENT: $ctag screen=($cx,$cy)")
+            $lastActUtc = [DateTime]::UtcNow
+            continue
+        }
+        # A PANEL_MENU STEP (row 284, jas STATUS-flask 1027): the person's route
+        # in the DOCK. The panel's tab (`<group>_tab_<panel>`, so it names its
+        # group), brought into view and chosen; that group's menu button
+        # (`<group>_menu`); then the one menu item whose AutomationId is the
+        # step's action. No tab (the single pane), two tabs, no item or two, or
+        # a disabled item is refused by name (Select-SbDockTab,
+        # Select-SbMenuItemByAction), and nothing after it is sent.
+        if ($ps.panel_menu) {
+            $tag = "step $n panel_menu:$($ps.panel_menu)/$($ps.action)"
+            $allEls = $window.FindAll($tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+            $tabEls = @($allEls | Where-Object { $_.Current.AutomationId -cmatch '_tab_' })
+            $tp = Select-SbDockTab -TabIds @($tabEls | ForEach-Object { $_.Current.AutomationId }) -Panel "$($ps.panel_menu)"
+            if ($null -ne $tp.Refusal) { Stop-SbPanelHand "$tag -- $($tp.Refusal)" }
+            $tabEl = @($tabEls | Where-Object { $_.Current.AutomationId -ceq "$($tp.Group)_tab_$($ps.panel_menu)" })[0]
+            $bring = {
+                param($el)
+                $sip = $null
+                if ($el.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$sip)) { try { $sip.ScrollIntoView() } catch { } }
+            }
+            & $bring $tabEl
+            Start-Sleep -Milliseconds $SettleMs
+            $tabEl.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            Start-Sleep -Milliseconds $SettleMs
+            $menus = @(Find-SbById $window "$($tp.Group)_menu")
+            if ($menus.Count -ne 1) { Stop-SbPanelHand "$tag -- group $($tp.Group)'s menu button is found $($menus.Count) times, not once" }
+            & $bring $menus[0]
+            Start-Sleep -Milliseconds $SettleMs
+            $menus[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            # The flyout is a popup of the process: its items are read from the root.
+            $itemCond = New-Object System.Windows.Automation.AndCondition(
+                (New-Object System.Windows.Automation.PropertyCondition($AE::ProcessIdProperty, $ProcessId)),
+                (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuItem)))
+            $isw = [System.Diagnostics.Stopwatch]::StartNew()
+            do {
+                $items = @($AE::RootElement.FindAll($tree::Descendants, $itemCond) | Where-Object { $_.Current.ClassName -cne 'Microsoft.UI.Xaml.Controls.MenuBarItem' })
+                if ($items.Count -eq 0) { Start-Sleep -Milliseconds 100 }
+            } while ($items.Count -eq 0 -and $isw.ElapsedMilliseconds -lt $PanelWaitMs)
+            $ip = Select-SbMenuItemByAction -ItemIds @($items | ForEach-Object { $_.Current.AutomationId }) -Action "$($ps.action)" -Panel "$($ps.panel_menu)"
+            $log.Add("$tag group=$($tp.Group) items=$($items.Count) waited-ms=$($isw.ElapsedMilliseconds)")
+            if ($null -ne $ip.Refusal) { Stop-SbPanelHand "$tag -- $($ip.Refusal)" }
+            $chosen = $items[$ip.Index]
+            if (-not $chosen.Current.IsEnabled) { Stop-SbPanelHand "$tag -- the item that dispatches '$($ps.action)' is disabled" }
+            Start-Sleep -Milliseconds $SettleMs
+            $chosen.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            $log.Add("PANEL MENU SENT: $tag group=$($tp.Group) item='$($chosen.Current.Name)' action=Invoke")
+            $lastActUtc = [DateTime]::UtcNow
+            continue
+        }
+        # A MENU STEP (jas sections 389/392): open each top menu of the menubar
+        # in turn, as a person looks for an item, until one shows an item whose
+        # AutomationId is the step's node id; then Invoke it. The flyout is a
+        # popup, so its items are searched under the window, not the top item.
+        if ($ps.menu) {
+            $mtag = "step $n menu:$($ps.menu)"
+            $byClass = New-Object System.Windows.Automation.PropertyCondition($AE::ClassNameProperty, 'Microsoft.UI.Xaml.Controls.MenuBarItem')
+            $tops = $window.FindAll($tree::Descendants, $byClass)
+            $hits = $null; $openTop = $null; $looked = @()
+            foreach ($top in $tops) {
+                $tec = $top.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+                $tec.Expand()
+                $looked += "$($top.Current.Name)"
+                $msw = [System.Diagnostics.Stopwatch]::StartNew()
+                do {
+                    $hits = Find-SbById $window "$($ps.menu)"
+                    if ($hits.Count -eq 0) { Start-Sleep -Milliseconds 100 }
+                } while ($hits.Count -eq 0 -and $msw.ElapsedMilliseconds -lt 600)
+                if ($hits.Count -gt 0) { $openTop = $tec; break }
+                $tec.Collapse()
+                Start-Sleep -Milliseconds $SettleMs
+            }
+            $found = if ($null -eq $hits) { 0 } else { $hits.Count }
+            $menuEnabled = $found -eq 1 -and $hits[0].Current.IsEnabled
+            $menuPats = if ($found -eq 1) { @($hits[0].GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName }) } else { @() }
+            $mpick = Select-SbMenuItem -Item "$($ps.menu)" -Found $found -Enabled $menuEnabled -Patterns $menuPats
+            $log.Add("$mtag tops=$($tops.Count) looked-in=[$($looked -join ',')] found=$found enabled=$menuEnabled patterns=[$($menuPats -join ',')]")
+            if ($null -ne $mpick.Refusal) {
+                if ($null -ne $openTop) { try { $openTop.Collapse() } catch { } }
+                Stop-SbPanelHand "$mtag -- $($mpick.Refusal)"
+            }
+            Start-Sleep -Milliseconds $SettleMs
+            $hits[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            $log.Add("MENU SENT: $mtag action=Invoke")
+            $lastActUtc = [DateTime]::UtcNow
+            continue
+        }
+        # A DIALOG STEP (row 275 C2, docs/TESTING.md section 6): a widget of
+        # the OPEN dialog, by its id. The shell draws a dialog's plan into the
+        # `DialogScroll` layer with the dialog's id on its host (PaneView), so
+        # the open dialog is the first id under that layer. It is checked
+        # against the step's `dialog` FIRST: with none open, or another one,
+        # the step is refused by name and never addressed into whatever is
+        # open. A dialog opens on the UI thread after the act before it, so it
+        # is re-read for PanelWaitMs.
+        if ($ps.dialog) {
+            $tag = "step $n dialog:$($ps.dialog)/$($ps.widget):$($ps.event)"
+            $named = New-Object System.Windows.Automation.NotCondition(
+                (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, '')))
+            $dsw = [System.Diagnostics.Stopwatch]::StartNew()
+            do {
+                $layers = Find-SbById $window 'DialogScroll'
+                $openId = ''
+                if ($layers.Count -eq 1) {
+                    $first = $layers[0].FindFirst($tree::Descendants, $named)
+                    if ($null -ne $first) { $openId = $first.Current.AutomationId }
+                }
+                $want = "$($ps.dialog)"
+                if ($openId -cne $want) { Start-Sleep -Milliseconds 100 }
+            } while ($openId -cne $want -and $dsw.ElapsedMilliseconds -lt $PanelWaitMs)
+            $log.Add("$tag layers=$($layers.Count) open=$(if ($openId) { $openId } else { 'none' }) waited-ms=$($dsw.ElapsedMilliseconds)")
+            if ($layers.Count -ne 1 -or $openId.Length -eq 0) { Stop-SbPanelHand "$tag -- no dialog is open after $($PanelWaitMs) ms (the shell's dialog layer shows none)" }
+            if ($openId -cne $want) { Stop-SbPanelHand "$tag -- dialog '$openId' is open, not '$want'" }
+            $hostEl = $layers[0].FindFirst($tree::Descendants, $named)
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            do {
+                $widgetHits = Find-SbById $hostEl "$($ps.widget)"
+                $el = $null; $enabled = $false; $ctype = ''; $pats = @()
+                if ($widgetHits.Count -eq 1) {
+                    $el = $widgetHits[0]
+                    $enabled = $el.Current.IsEnabled
+                    $ctype = $el.Current.ControlType.ProgrammaticName
+                    $pats = @($el.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName })
+                }
+                $pick = Select-SbPanelAction -Panel $want -Widget "$($ps.widget)" -Event "$($ps.event)" `
+                    -PanelCount 1 -WidgetCount $widgetHits.Count -Enabled $enabled -ControlType $ctype -Patterns $pats
+                $settled = $null -eq $pick.Refusal -or $widgetHits.Count -ne 1 -or $enabled
+                if (-not $settled) { Start-Sleep -Milliseconds 100 }
+            } while (-not $settled -and $sw.ElapsedMilliseconds -lt $PanelWaitMs)
+            $log.Add("$tag widget-hits=$($widgetHits.Count) type=$ctype enabled=$enabled patterns=[$($pats -join ',')] waited-ms=$($sw.ElapsedMilliseconds)")
+            if ($null -ne $pick.Refusal) { Stop-SbPanelHand "$tag -- $($pick.Refusal)" }
+            Start-Sleep -Milliseconds $SettleMs
+            Invoke-SbPanelPick $pick $el $ps $tag
+            $log.Add("DIALOG SENT: $tag action=$($pick.Action)")
+            $lastActUtc = [DateTime]::UtcNow
+            continue
+        }
+        $tag = "step $n $($ps.panel)/$($ps.widget)$(if ($null -ne $ps.row) { '@[' + (@($ps.row) -join ',') + ']' })$(if ($null -ne $ps.at) { '#[' + (@($ps.at) -join ',') + ']' }):$($ps.event)"
+        # ROW E (jas STATUS-flask 1013/1014): the row's drawn index from the plan
+        # the shell wrote AFTER the act before this one (join 1), then the widget
+        # by rect containment in that row's surface (join 2, in the loop below).
+        $planRow = $null; $rowWhy = $null
+        # ROW F: an `at` step resolves in the plan's `repeats` instead, and
+        # joins the same way (its iteration's surface; no label guard).
+        if ($null -ne $ps.row -or $null -ne $ps.at) {
+            if ($PlanFile.Length -eq 0) { Stop-SbPanelHand "$tag -- a row or at step needs the shell's plan, and no -PlanFile was passed" }
+            $psw = [System.Diagnostics.Stopwatch]::StartNew()
+            while (-not (Test-Path $PlanFile) -or (Get-Item $PlanFile).LastWriteTimeUtc -le $lastActUtc) {
+                if ($psw.ElapsedMilliseconds -ge $PanelWaitMs) { Stop-SbPanelHand "$tag -- the shell wrote no plan after the act before this step within $($PanelWaitMs) ms, so the row cannot be read from a current one" }
+                Start-Sleep -Milliseconds 100
+            }
+            Start-Sleep -Milliseconds $SettleMs
+            $planText = [System.IO.File]::ReadAllText($PlanFile, [System.Text.Encoding]::UTF8)
+            $planRow = if ($null -ne $ps.row) { Resolve-SbPlanRow -PlanJson $planText -Row @($ps.row) }
+                       else { Resolve-SbPlanAt -PlanJson $planText -At @($ps.at) -Widget "$($ps.widget)" }
+            if ($null -ne $planRow.Refusal) { Stop-SbPanelHand "$tag -- $($planRow.Refusal)" }
+            $log.Add("$tag plan-row k=$($planRow.K) surface=$($planRow.Surface) label=$($planRow.Label) rows=$($planRow.Rows) plan-waited-ms=$($psw.ElapsedMilliseconds)")
+        }
+        # A pane redraws on the UI thread after the gesture lands, so a control
+        # the gesture enables (Align once two things are selected) may still
+        # read disabled for a moment. It is re-read for up to PanelWaitMs; the
+        # wait is written down, and a control still disabled then is refused.
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        do {
+            $panelHits = $window.FindAll($tree::Descendants,
+                (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, "$($ps.panel)")))
+            $widgetHits = $null; $el = $null; $enabled = $false; $ctype = ''; $pats = @()
+            if ($panelHits.Count -eq 1) {
+                $widgetHits = $panelHits[0].FindAll($tree::Descendants,
+                    (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, "$($ps.widget)")))
+                if ($null -ne $planRow -and $widgetHits.Count -ge 1) {
+                    $rowWhy = $null
+                    # Row 309b: a row surface's plan path is its HelpText (`surface [p,k]`);
+                    # its Name is the plan summary a screen reader speaks, or empty.
+                    $named = @($panelHits[0].FindAll($tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
+                        Where-Object { $_.Current.HelpText -cmatch '^surface \[' })
+                    $surfs = @($named | ForEach-Object { $r = $_.Current.BoundingRectangle
+                        [pscustomobject]@{ Name = $_.Current.HelpText; X = $r.X; Y = $r.Y; W = $r.Width; H = $r.Height; Offscreen = $_.Current.IsOffscreen } })
+                    # The UI must draw the rows the plan does: a different count is a stale plan.
+                    $esc = [regex]::Escape($planRow.Foreach.TrimEnd(']'))
+                    $drawnRows = @($surfs | Where-Object { $_.Name -cmatch ('^surface ' + $esc + ',\d+\]$') }).Count
+                    if ($drawnRows -ne $planRow.Rows) { $rowWhy = "the plan draws $($planRow.Rows) rows of $($planRow.Foreach) and the panel shows ${drawnRows}: the plan is not the drawn one" }
+                    else {
+                        $wr = @($widgetHits | ForEach-Object { $r = $_.Current.BoundingRectangle
+                            [pscustomobject]@{ Name = $_.Current.AutomationId; X = $r.X; Y = $r.Y; W = $r.Width; H = $r.Height; Offscreen = $_.Current.IsOffscreen } })
+                        $rp = Select-SbRowWidget -Surfaces $surfs -Widgets $wr -Want $planRow.Surface -Widget "$($ps.widget)"
+                        if ($null -ne $rp.Refusal) { $rowWhy = $rp.Refusal }
+                        else {
+                            $one = $widgetHits[$rp.Index]
+                            # The label guard: the row shows the plan row's label. It
+                            # catches a stale plan, never a twin (two rows of one label).
+                            $tsurf = @($surfs | Where-Object { $_.Name -ceq $planRow.Surface })[0]
+                            if ($null -ne $planRow.Label) {
+                                $texts = @($panelHits[0].FindAll($tree::Descendants,
+                                        (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text))) |
+                                    Where-Object { $r = $_.Current.BoundingRectangle
+                                        Test-SbRectInside ([pscustomobject]@{ X = $r.X; Y = $r.Y; W = $r.Width; H = $r.Height }) $tsurf } |
+                                    ForEach-Object { $_.Current.Name })
+                                if ($texts -cnotcontains $planRow.Label) { $rowWhy = "row $($planRow.Surface) shows [$($texts -join ', ')], and the plan's row is '$($planRow.Label)': the plan is not the drawn one" }
+                            }
+                            if ($null -eq $rowWhy) { $widgetHits = @($one) }
+                        }
+                    }
+                    if ($null -ne $rowWhy) { break }
+                }
+                if ($widgetHits.Count -eq 1) {
+                    $el = $widgetHits[0]
+                    $enabled = $el.Current.IsEnabled
+                    $ctype = $el.Current.ControlType.ProgrammaticName
+                    $pats = @($el.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName })
+                }
+            }
+            $pick = Select-SbPanelAction -Panel "$($ps.panel)" -Widget "$($ps.widget)" -Event "$($ps.event)" `
+                -PanelCount $panelHits.Count -WidgetCount $(if ($null -eq $widgetHits) { 0 } else { $widgetHits.Count }) `
+                -Enabled $enabled -ControlType $ctype -Patterns $pats
+            $settled = $null -eq $pick.Refusal -or $panelHits.Count -ne 1 -or $null -eq $widgetHits -or $widgetHits.Count -ne 1 -or $enabled
+            if (-not $settled) { Start-Sleep -Milliseconds 100 }
+        } while (-not $settled -and $sw.ElapsedMilliseconds -lt $PanelWaitMs)
+        $log.Add("$tag panel-hits=$($panelHits.Count) widget-hits=$(if ($null -eq $widgetHits) { 0 } else { $widgetHits.Count }) type=$ctype enabled=$enabled patterns=[$($pats -join ',')] waited-ms=$($sw.ElapsedMilliseconds)")
+        if ($null -ne $rowWhy) { Stop-SbPanelHand "$tag -- $rowWhy" }
+        if ($null -ne $pick.Refusal) { Stop-SbPanelHand "$tag -- $($pick.Refusal)" }
+        Start-Sleep -Milliseconds $SettleMs
+        Invoke-SbPanelPick $pick $el $ps $tag
+        $log.Add("PANEL SENT: $tag action=$($pick.Action)")
+        $lastActUtc = [DateTime]::UtcNow
+    }
+}
+$log.Add("alt=$Alt alt-down=$(if ($Alt -eq 'none') { 'never' } else { "before-$Alt" }) alt-up=$(if ($altDown) { 'after-release' } else { 'never' })")
+$log.Add("shift=$Shift shift-down=$(if ($Shift -eq 'none') { 'never' } else { "before-$Shift" }) shift-up=$(if ($shiftDown) { 'after-release' } else { 'never' })")
 
 $log.Add("positioning-move=1 post-press-moves=$Moves normalized-collisions=$collisions button-events-carry-a-position=no")
 $log.Add(("post-press-ms={0} button-held-ms={1} settle-ms={2}" -f
           [int]$dragSw.Elapsed.TotalMilliseconds, [int]$heldSw.Elapsed.TotalMilliseconds, $SettleMs))
-$log.Add("events-inserted=$sent expected=$($Moves + 3)")
+$log.Add("double=$Double double-events=$doubleEvents double-click-ms=$doubleClickMs")
+$gestureEvents = if ($NoGesture) { 0 } else { $Moves + 3 }
+$log.Add("events-inserted=$sent expected=$($gestureEvents + 3 * $clicksSent + $doubleEvents) late-clicks=$clicksSent")
 $log.Add("NOTE: SendInput returning the expected count proves the events were INSERTED, not that they ARRIVED. UIPI discards are invisible here by design; the shell's counters are the only oracle for arrival.")
 $log.Add("NOTE: post-press-moves is what THIS injector sent, and as of 2026-09-06 it is also what the shell counts. The `move != k` extras are IDENTIFIED: they were RE-DELIVERIES of a pointer frame the shell had already applied -- same FrameId, same Timestamp, same position, raised again by XAML while the contact sat still, so they multiplied with the idle gap after each move (settle 10ms: 0 extras; 40/100/300ms: 1; 800ms: 5). NOT a system arrival: probe_hold.ps1 drives a bare Win32 window with THIS construction at these same configurations and reads arrivals == k exactly, in both input stacks. The shell now suppresses a repeated frame and reports the count as `dup-frames=` on its POINTER row. move<k with normalized-collisions=0 still means the window coalesced despite MOVE_NOCOALESCE.")
 $log | Set-Content -Path $Out -Encoding utf8
-if ($sent -ne ($Moves + 3)) { exit 5 }
+if ($sent -ne ($gestureEvents + 3 * $clicksSent + $doubleEvents)) { exit 5 }
 exit 0

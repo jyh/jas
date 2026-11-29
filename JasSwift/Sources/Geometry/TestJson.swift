@@ -215,6 +215,14 @@ private func strokeJson(_ stroke: Stroke?) -> String {
     if s.miterLimit != 10.0 {
         o.num("miter_limit", s.miterLimit)
     }
+    // The five arrowhead fields, under the same identity-omission convention
+    // (codec_field_survival's test_json column closed 2026-10-17). Defaults:
+    // no arrow, 100 %, tip at the end. Mirrors Rust `stroke_json`.
+    if s.startArrow != .none { o.str("start_arrow", s.startArrow.rawValue) }
+    if s.endArrow != .none { o.str("end_arrow", s.endArrow.rawValue) }
+    if s.startArrowScale != 100.0 { o.num("start_arrow_scale", s.startArrowScale) }
+    if s.endArrowScale != 100.0 { o.num("end_arrow_scale", s.endArrowScale) }
+    if s.arrowAlign != .tipAtEnd { o.str("arrow_align", "center_at_end") }
     return o.build()
 }
 
@@ -361,6 +369,9 @@ private func extendedElementFields(_ o: JsonObj, _ elem: Element) {
     let flags = containerBlendFlags(elem)
     if flags.isolatedBlending { o.bool("isolated_blending", true) }
     if flags.knockoutGroup { o.bool("knockout_group", true) }
+    // A layer's own colour (STATUS-jas row 53(b)), only when it has one,
+    // which keeps every shipped golden byte-identical.
+    if case .layer(let l) = elem, let c = l.color { o.str("color", c) }
 }
 
 private func linecapStr(_ lc: LineCap) -> String {
@@ -518,9 +529,37 @@ private func tspanJson(_ t: Tspan) -> String {
     o.optBool("jas_fractional_widths", t.jasFractionalWidths)
     o.optStr("jas_kerning_mode", t.jasKerningMode)
     o.optBool("jas_no_break", t.jasNoBreak)
-    // jas_role intentionally omitted from cross-language test JSON
-    // until the shared fixtures gain the field. Reader at parseTspan
-    // tolerates absent jas_role and defaults to nil.
+    // The paragraph attributes (the paragraph wrapper tspan carries them),
+    // null when absent like every key here. `build` sorts the keys.
+    o.optStr("jas_role", t.jasRole)
+    o.optStr("jas_list_style", t.jasListStyle)
+    o.optStr("text_align", t.textAlign)
+    o.optStr("text_align_last", t.textAlignLast)
+    o.optStr("jas_single_word_justify", t.jasSingleWordJustify)
+    o.optBool("jas_hyphenate", t.jasHyphenate)
+    o.optBool("jas_hanging_punctuation", t.jasHangingPunctuation)
+    o.optBool("jas_hyphenate_capitalized", t.jasHyphenateCapitalized)
+    o.optNum("jas_left_indent", t.jasLeftIndent)
+    o.optNum("jas_right_indent", t.jasRightIndent)
+    o.optNum("text_indent", t.textIndent)
+    o.optNum("jas_space_before", t.jasSpaceBefore)
+    o.optNum("jas_space_after", t.jasSpaceAfter)
+    o.optNum("jas_word_spacing_min", t.jasWordSpacingMin)
+    o.optNum("jas_word_spacing_desired", t.jasWordSpacingDesired)
+    o.optNum("jas_word_spacing_max", t.jasWordSpacingMax)
+    o.optNum("jas_letter_spacing_min", t.jasLetterSpacingMin)
+    o.optNum("jas_letter_spacing_desired", t.jasLetterSpacingDesired)
+    o.optNum("jas_letter_spacing_max", t.jasLetterSpacingMax)
+    o.optNum("jas_glyph_scaling_min", t.jasGlyphScalingMin)
+    o.optNum("jas_glyph_scaling_desired", t.jasGlyphScalingDesired)
+    o.optNum("jas_glyph_scaling_max", t.jasGlyphScalingMax)
+    o.optNum("jas_auto_leading", t.jasAutoLeading)
+    o.optNum("jas_hyphenate_min_word", t.jasHyphenateMinWord)
+    o.optNum("jas_hyphenate_min_before", t.jasHyphenateMinBefore)
+    o.optNum("jas_hyphenate_min_after", t.jasHyphenateMinAfter)
+    o.optNum("jas_hyphenate_limit", t.jasHyphenateLimit)
+    o.optNum("jas_hyphenate_zone", t.jasHyphenateZone)
+    o.optNum("jas_hyphenate_bias", t.jasHyphenateBias)
     o.optNum("letter_spacing", t.letterSpacing)
     o.optNum("line_height", t.lineHeight)
     o.optNum("rotate", t.rotate)
@@ -733,6 +772,14 @@ package func elementJson(_ elem: Element) -> String {
             commonFields(o, gen.opacity, gen.transform, gen.locked, gen.visibility, gen.name, gen.id)
             o.str("concept", gen.conceptId)
             o.raw("params", canonicalRecordedValue(gen.params))
+        case .transformed(let t):
+            // The live transform operation (council 2026-10-16, ruling 4):
+            // its common props, the child whole, the matrix and the Scale
+            // Strokes choice. Mirrors jas_dioxus test_json.rs.
+            commonFields(o, t.opacity, t.transform, t.locked, t.visibility, t.name, t.id)
+            o.raw("child", elementJson(t.child))
+            o.raw("matrix", transformJson(t.matrix))
+            o.bool("scale_strokes", t.scaleStrokes)
         }
     }
     extendedElementFields(o, elem)
@@ -813,6 +860,10 @@ private func documentSetupJson(_ s: DocumentSetup) -> String {
     o.str("grid_color", s.gridColor)
     o.num("grid_size", s.gridSize)
     o.bool("highlight_substituted_glyphs", s.highlightSubstitutedGlyphs)
+    // The page flags (row 192 A1) are written only when true, so every
+    // document written before they existed keeps its canonical bytes.
+    if s.pageIsolatedBlending { o.bool("page_isolated_blending", true) }
+    if s.pageKnockoutGroup { o.bool("page_knockout_group", true) }
     o.str("paper_color", s.paperColor)
     o.bool("show_images_outline", s.showImagesOutline)
     o.bool("simulate_colored_paper", s.simulateColoredPaper)
@@ -1028,20 +1079,21 @@ private func parseStroke(_ v: Any?) -> Stroke? {
     default: align = .center
     }
     let dashes = (d["dash_pattern"] as? [Any] ?? []).prefix(6).map { parseF($0) }
-    // ARROWHEADS ARE STILL DROPPED. `startArrow`, `endArrow`, the two scales
-    // and `arrowAlign` are the same shape of blindness this wave closed for
-    // the four fields above, and they are NOT in the shipped matrix's
-    // `fields` list, so nothing measures them in any codec. Carrying them
-    // here without measuring the binary and SVG columns would be a claim
-    // wider than the evidence, so they are BANKED, named: add the five rows
-    // to test_fixtures/expected/codec_field_survival.json and close whichever
-    // codecs then read DROPPED.
+    // The five arrowhead fields, absent when default (the writer's identity
+    // omission). Measured in all three codecs by codec_field_survival (rows
+    // added 2026-10-17); binary and SVG already carried them, and this reader
+    // and its writer close test_json. Mirrors Rust `test_json_to_stroke`.
     return Stroke(color: parseColor(d["color"]), width: parseF(d["width"]),
                   linecap: lc, linejoin: lj,
                   miterLimit: (d["miter_limit"] as? NSNumber)?.doubleValue ?? 10.0,
                   align: align,
                   dashPattern: Array(dashes),
                   dashAlignAnchors: d["dash_align_anchors"] as? Bool ?? false,
+                  startArrow: Arrowhead(rawValue: d["start_arrow"] as? String ?? "none") ?? .none,
+                  endArrow: Arrowhead(rawValue: d["end_arrow"] as? String ?? "none") ?? .none,
+                  startArrowScale: (d["start_arrow_scale"] as? NSNumber)?.doubleValue ?? 100.0,
+                  endArrowScale: (d["end_arrow_scale"] as? NSNumber)?.doubleValue ?? 100.0,
+                  arrowAlign: d["arrow_align"] as? String == "center_at_end" ? .centerAtEnd : .tipAtEnd,
                   opacity: opacity)
 }
 
@@ -1115,6 +1167,11 @@ private func applyExtendedElementFields(_ elem: Element, _ d: [String: Any]) -> 
     e = withContainerBlendFlags(e,
                                 isolatedBlending: d["isolated_blending"] as? Bool ?? false,
                                 knockoutGroup: d["knockout_group"] as? Bool ?? false)
+    // A layer's own colour, clone-then-mutate like the flags above.
+    if case .layer(var l) = e {
+        l.color = normalizeLayerColor(d["color"] as? String)
+        e = .layer(l)
+    }
     return e
 }
 
@@ -1281,7 +1338,7 @@ private func parseTspan(_ d: [String: Any]) -> Tspan {
         textDecoration: decor,
         textRendering: d["text_rendering"] as? String,
         textTransform: d["text_transform"] as? String,
-        transform: nil,
+        transform: parseTransform(d["transform"]),
         xmlLang: d["xml_lang"] as? String
     )
 }
@@ -1480,6 +1537,19 @@ private func parseElementBase(_ d: [String: Any]) -> Element {
                 conceptId: conceptId, params: params, name: name, id: id,
                 transform: transform, opacity: opacity,
                 locked: locked, visibility: visibility)))
+        case "transformed":
+            // Strict, like jas_dioxus: a wrapper with no matrix or no Scale
+            // Strokes choice is refused, never defaulted.
+            guard let matrix = parseTransform(d["matrix"]) else {
+                fatalError("transformed: no matrix in \(d)")
+            }
+            guard let scaleStrokes = d["scale_strokes"] as? Bool else {
+                fatalError("transformed: no scale_strokes in \(d)")
+            }
+            return .live(.transformed(TransformedElem(
+                child: parseElement(d["child"]), matrix: matrix, scaleStrokes: scaleStrokes,
+                name: name, id: id, transform: transform, opacity: opacity,
+                locked: locked, visibility: visibility)))
         default:
             fatalError("Unknown live kind: \(kind)")
         }
@@ -1563,7 +1633,9 @@ private func parseDocumentSetup(_ v: Any?) -> DocumentSetup {
         paperColor: (d["paper_color"] as? String) ?? def.paperColor,
         simulateColoredPaper: (d["simulate_colored_paper"] as? Bool) ?? def.simulateColoredPaper,
         transparencyFlattenerPreset: FlattenerPreset(rawValue: (d["transparency_flattener_preset"] as? String) ?? "") ?? def.transparencyFlattenerPreset,
-        discardWhiteOverprint: (d["discard_white_overprint"] as? Bool) ?? def.discardWhiteOverprint
+        discardWhiteOverprint: (d["discard_white_overprint"] as? Bool) ?? def.discardWhiteOverprint,
+        pageIsolatedBlending: (d["page_isolated_blending"] as? Bool) ?? def.pageIsolatedBlending,
+        pageKnockoutGroup: (d["page_knockout_group"] as? Bool) ?? def.pageKnockoutGroup
     )
 }
 

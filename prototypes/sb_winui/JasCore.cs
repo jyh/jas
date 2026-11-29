@@ -189,18 +189,36 @@ internal static unsafe class JasCore
     internal const uint PointerPress = 0;
     internal const uint PointerMove = 1;
     internal const uint PointerRelease = 2;
+    // G11 step 3: `ffi_pointer.rs`'s KIND_DOUBLE_CLICK, the tool's double-click
+    // handler. Sent after the release that closes a double-tap's gesture
+    // (`DoubleClickGate`), the corpus's press, release, press, release,
+    // double_click.
+    internal const uint PointerDoubleClick = 3;
 
     internal const uint ModShift = 1u << 0;
     internal const uint ModAlt = 1u << 1;
     internal const uint ModDragging = 1u << 2;
     internal const uint ModCmd = 1u << 3;
 
-    // W5-3a's named keys for `jas_key_event`, as ASCII control codes
-    // (`ffi_pointer.rs`, KEY_*). Any other code is the character a key produced.
+    // The shell's named keys, as ASCII control codes; `Canvas.ApplyKey` turns
+    // them into the key names of the `{"key"}` dispatch. Any other code is the
+    // character a key produced.
     internal const uint KeyBackspace = 0x08;
+    internal const uint KeyTab = 0x09;
     internal const uint KeyEnter = 0x0D;
     internal const uint KeyEscape = 0x1B;
     internal const uint KeyDelete = 0x7F;
+    // The caret keys, as the engine's own codes (`ffi_pointer::KEY_ARROW_*`):
+    // AppKit's function-key code points, Unicode private use, so no character
+    // a key produces collides with one. A text session moves its caret on them.
+    internal const uint KeyArrowUp = 0xF700;
+    internal const uint KeyArrowDown = 0xF701;
+    internal const uint KeyArrowLeft = 0xF702;
+    internal const uint KeyArrowRight = 0xF703;
+    /// <summary>jas §644: F2 (a panel row's rename), the platform function-key code.</summary>
+    internal const uint KeyF2 = 0xF705;
+    internal const uint KeyHome = 0xF729;
+    internal const uint KeyEnd = 0xF72B;
 
     /// <summary>
     /// One pointer transition. <paramref name="x"/> and <paramref name="y"/>
@@ -221,17 +239,17 @@ internal static unsafe class JasCore
     [DllImport(Lib)]
     internal static extern int jas_set_dpi_scale(IntPtr engine, double scale);
 
+    /// <summary>
+    /// Tell the core the surface's size in PHYSICAL pixels, so Fit and the View
+    /// menu's zoom centre on the canvas on screen. Same rule as the scale: the
+    /// core turns it into DIPs, not the shell.
+    /// </summary>
+    [DllImport(Lib)]
+    internal static extern int jas_set_viewport_size(IntPtr engine, double w, double h);
+
     /// <summary>Select the tool the pointer drives, by index.</summary>
     [DllImport(Lib)]
     internal static extern int jas_set_tool(IntPtr engine, nuint index);
-
-    /// <summary>
-    /// One key (W5-3a): Escape/Enter/Delete/Backspace reach the active tool, and a
-    /// bare character resolves against shortcuts.yaml in the core. Returns 0 when
-    /// handled, `UnknownVerb` (2) when nothing handled it.
-    /// </summary>
-    [DllImport(Lib)]
-    internal static extern int jas_key_event(IntPtr engine, uint code, uint mods);
 
     /// <summary>How many tools the core offers.</summary>
     [DllImport(Lib)]
@@ -400,6 +418,31 @@ internal static unsafe class JasCore
     internal static extern byte jas_dialog_dismiss(IntPtr engine);
 
     /// <summary>
+    /// Row 284: set one key a panel's `state:` declares, from a script's
+    /// `app_state` (`jas_script_seed_panel`, a SCRIPT SEAM): <paramref name="json"/>
+    /// is `{"panel", "key", "value"}`. Returns a <c>JasStatus</c>: 0 on a set; an
+    /// unknown panel or an undeclared key is refused by name in <c>jas_last_error_json</c>.
+    /// </summary>
+    [DllImport(Lib)]
+    internal static extern int jas_script_seed_panel(IntPtr engine, byte[] json, nuint len);
+
+    /// <summary>
+    /// jas STATUS-flask 1031: whether the engine holds an open document
+    /// (`jas_document_is_open`): 1 open, 0 closed, 255 for a null engine.
+    /// </summary>
+    [DllImport(Lib)]
+    internal static extern byte jas_document_is_open(IntPtr engine);
+
+    /// <summary>
+    /// Open a dialog BY ID in the engine (`jas_dialog_open`, a test seam for the
+    /// level-2 dialog pass): <paramref name="paramsJson"/> is a JSON object of
+    /// literal values. Returns a <c>JasStatus</c>: 0 only when that dialog is then
+    /// the top open one; every refusal is named in <c>jas_last_error_json</c>.
+    /// </summary>
+    [DllImport(Lib)]
+    internal static extern int jas_dialog_open(IntPtr engine, byte[] id, nuint idLen, byte[] paramsJson, nuint paramsLen);
+
+    /// <summary>
     /// The open dialog's plan: <c>{"open": false}</c>, or <c>{"open": true,
     /// "id", "summary", "modal", "depth", "plan"}</c> where <c>plan</c> is
     /// <see cref="jas_panel_plan"/>'s shape for the TOP dialog (<c>depth</c> is 2
@@ -435,6 +478,18 @@ internal static unsafe class JasCore
     internal static extern JasBytes jas_dialog_event(IntPtr engine, byte[] eventJson, nuint eventLen);
 
     /// <summary>
+    /// jas row 149 (#992): the saved libraries under <c>root</c> (UTF-8, no
+    /// terminator; the folder holding <c>brushes/</c>, <c>swatches/</c> and
+    /// <c>gradients/</c>), merged over the bundle's by slug. Called once, after
+    /// <c>jas_engine_new</c> and before the first plan. Answers
+    /// <c>{"brush_libraries":N,"swatch_libraries":N,"gradient_libraries":N}</c>;
+    /// an absent root takes 0 of each. Empty span for a NULL engine or bad
+    /// UTF-8. Copy the span, then release it with <c>jas_free</c>.
+    /// </summary>
+    [DllImport(Lib)]
+    internal static extern JasBytes jas_engine_load_user_libraries(IntPtr engine, byte[] root, nuint rootLen);
+
+    /// <summary>
     /// The shell names the document it opened or saved (#406): the model's
     /// <c>filename</c>, which the canvas tab shows. ⛔ UTF-8 BYTES, NOT A
     /// STRING (BL5), as <see cref="jas_load_svg"/>. 1 named; 0 refused (null,
@@ -458,6 +513,14 @@ internal static unsafe class JasCore
     /// </summary>
     [DllImport(Lib)]
     internal static extern JasBytes jas_document_svg(IntPtr engine);
+
+    /// <summary>
+    /// jas §637 (#733): the active document as PDF bytes, for the save a reply's
+    /// `export_pdf` names. BL2: a call for this engine, on the `jas-render`
+    /// thread; BL4: copy with <see cref="TakeBytes"/>, which frees.
+    /// </summary>
+    [DllImport(Lib)]
+    internal static extern JasBytes jas_document_pdf(IntPtr engine);
 
     /// <summary>
     /// The menubar's evaluated `enabled` / `checked` state: the canonical
@@ -571,6 +634,19 @@ internal static unsafe class JasCore
     internal static extern JasBytes jas_panel_menu(IntPtr engine, byte[] panelId, nuint panelLen);
 
     /// <summary>
+    /// Row 257: the entries a native shell draws for the context menu at a row
+    /// (`jas_panel_row_menu`): `pathJson` is the row's plan path as a JSON array,
+    /// the path its events carry. The reply is `[{separator, index} | {index,
+    /// label, enabled, action, params}]` in declared order; a pick goes back
+    /// through <see cref="jas_panel_behavior"/> as event `context_menu` with the
+    /// index as `value`. A refusal is the empty span, its class in
+    /// <see cref="jas_last_error_json"/>.
+    /// </summary>
+    [DllImport(Lib)]
+    internal static extern JasBytes jas_panel_row_menu(IntPtr engine, byte[] panelId, nuint panelLen,
+                                                       byte[] pathJson, nuint pathLen);
+
+    /// <summary>
     /// The panels the pane can offer (`jas_panel_list`, W2b-2):
     /// `[{"id","summary"}]`, sorted by content id, `summary` null where the
     /// core will not send one. Takes no engine, like
@@ -587,6 +663,67 @@ internal static unsafe class JasCore
     /// </summary>
     [DllImport(Lib)]
     internal static extern JasBytes jas_dock_layout(byte[] name, nuint len);
+
+    /// <summary>
+    /// Load the named layout of `default_layouts.yaml` into the engine and answer
+    /// it as <see cref="jas_layout_state"/> does (floating panels, FP-2). An empty
+    /// span is a refusal (`LayoutRefused`), and the held layout is kept.
+    /// </summary>
+    [DllImport(Lib)]
+    internal static extern JasBytes jas_layout_load(IntPtr engine, byte[] name, nuint len);
+
+    /// <summary>
+    /// The engine's dock layout as the shell draws it: anchored docks with their
+    /// edge, floating docks with x and y, panels by content id, and `z_order`.
+    /// Empty (`NoLayout`) before a load.
+    /// </summary>
+    [DllImport(Lib)]
+    internal static extern JasBytes jas_layout_state(IntPtr engine);
+
+    /// <summary>
+    /// One layout verb (`{"op":"detach_group",...}`), answered with the layout
+    /// after it. An empty span is a refusal that changed nothing; its class
+    /// (`BadLayoutOp`, `BadJson`, `NoLayout`) is in <see cref="jas_last_error_json"/>.
+    /// </summary>
+    [DllImport(Lib)]
+    internal static extern JasBytes jas_layout_apply(IntPtr engine, byte[] op, nuint len);
+
+    /// <summary>
+    /// The edge-dock rectangles cut from the shell's own canvas cell (jas 823):
+    /// `cell` is `PanelWire.LayoutWire.EdgeCell`'s JSON, the answer is
+    /// `{"edge_rects":{...}}`. A query that changes nothing. An empty span is a
+    /// refusal (`BadCell`, `BadJson`, `NoLayout`) in <see cref="jas_last_error_json"/>.
+    /// </summary>
+    [DllImport(Lib)]
+    internal static extern JasBytes jas_layout_edge_rects(IntPtr engine, byte[] cell, nuint len);
+
+    // -- the agent session (A6 R2; the shell's side is W1) -------------------
+    // Every reply is zero or more newline-terminated JSON-RPC lines, written
+    // to the client as they are (McpWire). The render thread makes every call.
+
+    /// <summary>A client attached: a fresh session for it. 1 when reset, 255 for a null engine.</summary>
+    [DllImport(Lib)]
+    internal static extern byte jas_mcp_attach(IntPtr engine);
+
+    /// <summary>One client line, as bytes: what changed outside the session, then the reply.</summary>
+    [DllImport(Lib)]
+    internal static extern JasBytes jas_mcp_handle(IntPtr engine, byte[] line, nuint len);
+
+    /// <summary>The bar's Accept: the pending proposal lands as ONE undoable `ai` transaction.</summary>
+    [DllImport(Lib)]
+    internal static extern JasBytes jas_mcp_accept(IntPtr engine);
+
+    /// <summary>The bar's Reject: the document returns to before the preview; nothing is journaled.</summary>
+    [DllImport(Lib)]
+    internal static extern JasBytes jas_mcp_reject(IntPtr engine);
+
+    /// <summary>What the artist did outside the session, for the client: called after each editing crossing while attached.</summary>
+    [DllImport(Lib)]
+    internal static extern JasBytes jas_mcp_observe(IntPtr engine);
+
+    /// <summary>What the bar shows: `{"id","name"}` or `null` (<see cref="McpWire.Pending"/>).</summary>
+    [DllImport(Lib)]
+    internal static extern JasBytes jas_mcp_pending(IntPtr engine);
 
     // -- events (BL1: the shell sends events, never state) -------------------
 
@@ -692,6 +829,25 @@ internal static unsafe class JasCore
     }
 
     /// <summary>
+    /// <see cref="TakeString"/>'s twin for binary spans (a PDF): the bytes are
+    /// copied as they are and the span freed, in a `finally`.
+    /// </summary>
+    internal static byte[] TakeBytes(JasBytes b)
+    {
+        try
+        {
+            if (b.Ptr == IntPtr.Zero || b.Len == 0) { return Array.Empty<byte>(); }
+            var copy = new byte[(int)b.Len];
+            System.Runtime.InteropServices.Marshal.Copy(b.Ptr, copy, 0, copy.Length);
+            return copy;
+        }
+        finally
+        {
+            jas_free(b);
+        }
+    }
+
+    /// <summary>
     /// Point the loader at the cdylib.
     ///
     /// The DLL is a cargo build artifact, not a NuGet asset, so it is not beside
@@ -704,7 +860,8 @@ internal static unsafe class JasCore
     internal static void Bind()
     {
         var explicitPath = Environment.GetEnvironmentVariable("JAS_CORE_DLL");
-        var dll = !string.IsNullOrWhiteSpace(explicitPath) ? explicitPath : FindCoreDll();
+        var dll = !string.IsNullOrWhiteSpace(explicitPath) ? explicitPath
+            : InstalledCoreDll() ?? FindCoreDll();
 
         if (!File.Exists(dll))
         {
@@ -717,6 +874,34 @@ internal static unsafe class JasCore
         NativeLibrary.SetDllImportResolver(
             Assembly.GetExecutingAssembly(),
             (name, _, _) => name == Lib ? NativeLibrary.Load(dll) : IntPtr.Zero);
+    }
+
+    /// <summary>
+    /// True in the INSTALLED layout: <c>jas-install.json</c> sits beside the exe.
+    /// Only the CI build that makes the zip writes it.
+    /// </summary>
+    internal static bool IsInstalled =>
+        File.Exists(Path.Combine(AppContext.BaseDirectory, "jas-install.json"));
+
+    /// <summary>
+    /// The INSTALLED layout (W5, the self-contained zip): the CI build that makes the zip writes
+    /// <c>jas-install.json</c> beside the exe, and only then is the cdylib taken
+    /// from beside the exe. A DLL that merely happens to sit there in a build
+    /// tree is NOT taken: the marker is explicit so that which binary runs is
+    /// never decided by a stray file. A marker with no DLL throws by name.
+    /// </summary>
+    private static string? InstalledCoreDll()
+    {
+        var dir = AppContext.BaseDirectory;
+        if (!IsInstalled) { return null; }
+        var dll = Path.Combine(dir, "jas_dioxus.dll");
+        if (!File.Exists(dll))
+        {
+            throw new FileNotFoundException(
+                $"this is an installed jas (jas-install.json is beside the exe) but " +
+                $"jas_dioxus.dll is not: the install is incomplete. Expected '{dll}'.", dll);
+        }
+        return dll;
     }
 
     /// <summary>

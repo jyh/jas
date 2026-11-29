@@ -14,7 +14,7 @@ private func commands(_ items: [PanelMenuItem]) -> [String] {
     items.compactMap { item in
         switch item {
         case .action(_, let c, _), .toggle(_, let c), .radio(_, let c, _): return c
-        case .separator: return nil
+        case .separator, .submenu: return nil
         }
     }
 }
@@ -37,7 +37,7 @@ private func commands(_ items: [PanelMenuItem]) -> [String] {
     let labels: [String] = items.compactMap { item in
         switch item {
         case .action(let l, _, _), .toggle(let l, _), .radio(let l, _, _): return l
-        case .separator: return nil
+        case .separator, .submenu: return nil
         }
     }
     #expect(labels.contains("New Symbol"))
@@ -69,13 +69,13 @@ private func commands(_ items: [PanelMenuItem]) -> [String] {
     #expect(commands(items).contains("close_panel"))
 }
 
-@Test func builderSwatchesSubmenuBecomesOpenLibraryAction() {
-    // The dynamic "Open Swatch Library" submenu entry has an explicit
-    // `action: open_swatch_library` in the YAML so the menu view's
-    // submenu host fires.
+@Test func builderSwatchesSubmenuIsAnItemsFromSubmenu() {
+    // "Open Swatch Library" declares `items_from` (design 2026-10-28 §3.4);
+    // until then it carried `action: open_swatch_library`, a placeholder here.
     let items = menuItemsFromYaml("swatches_panel_content")
-    let hasHost = items.contains { if case .action(_, "open_swatch_library", _) = $0 { return true }; return false }
-    #expect(hasHost, "swatches menu should expose open_swatch_library host")
+    let isSubmenu = items.contains { if case .submenu("Open Swatch Library", _) = $0 { return true }; return false }
+    #expect(isSubmenu, "swatches menu should build the items_from submenu")
+    #expect(!commands(items).contains("open_swatch_library"), "the placeholder's command is gone")
     // Thumbnail-size rows are a radio group with folded params.
     var radios: [String] = []
     for item in items { if case .radio(_, let cmd, _) = item { radios.append(cmd) } }
@@ -497,6 +497,35 @@ private func ctxHasPath(_ ctx: [String: Any], _ path: String) -> Bool {
 /// The positive control is the read count: a scanner that matched nothing
 /// would pass an empty census. Mirrors the Rust
 /// `every_panel_menu_predicate_read_is_published_to_the_menu_context`.
+/// Every `keyboard:` row a panel declares, at ANY depth: the panel's own
+/// (artboards) and any element's (layers.yaml puts its ten on the tree_view,
+/// `lp_tree`). Until 2026-10-28 the census read only the panel's top level,
+/// so the Layers rows were never read. Mirrors the Rust `keyboard_rows`.
+private func keyboardRows(_ node: Any) -> [Any] {
+    var out: [Any] = []
+    if let m = node as? [String: Any] {
+        if let rows = m["keyboard"] as? [Any] { out.append(contentsOf: rows) }
+        for (k, v) in m where k != "keyboard" { out.append(contentsOf: keyboardRows(v)) }
+    } else if let a = node as? [Any] {
+        for v in a { out.append(contentsOf: keyboardRows(v)) }
+    }
+    return out
+}
+
+@Test func theCensusReadsAKeyboardOwnedByAnElement() {
+    guard let ws = WorkspaceData.load(),
+          let panels = ws.data["panels"] as? [String: Any],
+          let layers = panels["layers_panel_content"] as? [String: Any] else {
+        Issue.record("Failed to load the workspace bundle")
+        return
+    }
+    let rows = keyboardRows(layers).compactMap { $0 as? [String: Any] }
+    let f2 = rows.first { ($0["key"] as? String) == "F2" }
+    #expect((f2?["params"] as? [String: Any])?["path"] as? String == "panel.layers_panel_selection[0]")
+    #expect(rows.count >= 10, "positive control: only \(rows.count) Layers keyboard rows")
+    #expect(layers["keyboard"] == nil, "the rows are the tree_view's, not the panel's")
+}
+
 @Test func everyPanelMenuPredicateReadIsPublishedToTheMenuContext() {
     guard let ws = WorkspaceData.load(),
           let panels = ws.data["panels"] as? [String: Any] else {
@@ -518,8 +547,9 @@ private func ctxHasPath(_ ctx: [String: Any], _ path: String) -> Bool {
             }
         }
         // The keyboard rows evaluate against the same panel context; see the
-        // Rust twin for why they are here.
-        for entry in (panel["keyboard"] as? [Any]) ?? [] {
+        // Rust twin for why they are here. At ANY depth: layers.yaml puts its
+        // rows on the tree_view (`keyboardRows`).
+        for entry in keyboardRows(panel) {
             guard let obj = entry as? [String: Any] else { continue }
             if let expr = obj["enabled_when"] as? String { exprs.append(("keyboard enabled_when", expr)) }
             for (pname, pv) in (obj["params"] as? [String: Any]) ?? [:] {
@@ -617,4 +647,18 @@ private func addressOf(_ kind: PanelKind, in layout: WorkspaceLayout) -> PanelAd
     guard case .live(.generated) = model.document.tryGetElement([0, 0]) else {
         Issue.record("Place Instance put no Generated element at [0,0]"); return
     }
+}
+
+// Row 148: a separator-holding menu reads through `panelMenuRaw`, the one
+// accessor; a `[[String: Any]]` cast of the whole array read `[]` for every such
+// menu, and that accessor (`WorkspaceData.panelMenu(_:)`, no callers) is gone.
+@Test func brushesMenuReadsItsRowsAndSeparatorsRaw() {
+    guard let ws = WorkspaceData.load() else { Issue.record("no workspace"); return }
+    let raw = ws.panelMenuRaw("brushes_panel_content")
+    let separators = raw.filter { ($0 as? String) == "separator" }.count
+    let rows = raw.compactMap { $0 as? [String: Any] }.count
+    #expect(separators >= 1, "the Brushes menu holds separators: \(raw.count) entries")
+    #expect(rows >= 3, "and object rows: \(rows)")
+    #expect(separators + rows == raw.count, "every entry is a row or a separator")
+    #expect(!panelMenu(.brushes).isEmpty, "the menu the view draws is not empty")
 }

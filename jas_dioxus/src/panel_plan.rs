@@ -33,15 +33,26 @@
 //!                             template, a templated display string or id:
 //!                             named, never sent raw
 //!  "icons":      {"<name>": {"viewbox": "...", "svg": "..."}, ...},
-//!  "icons_missing": ["<name>", ...]}
+//!  "icons_missing": ["<name>", ...],
+//!  "repeats":    [{"path": [...], "id": "..."|null, "rows": n, "elements": bool}...]}
+//!                             each `foreach` the plan expands: iteration k's
+//!                             widgets sit under path + [k] (see [`repeats_of`]).
+//!                             ABSENT when the panel expands none, so such a plan's
+//!                             bytes are unchanged by the key's arrival.
 //! entry = {"path": [...], "rect": {x,y,w,h}, "type": "...", "id": "...",
 //!          "values": {"<bind_values key>": "<resolved value>", ...},
 //!          "static": {"<STATIC_KEYS key>": "<the node's literal>", ...},
 //!          "flags": {"<FLAG_KEYS key>": <the node's literal bool>, ...},
 //!          "numbers": {"<NUMBER_KEYS key>": <the node's literal number>, ...},
+//!          "events": ["<event>", ...],  the events the node ANSWERS (see [`events_of`])
 //!          "display": {"<bind key>": "<the core-formatted display string>", ...},
 //!          "options": null | [{"kind": "option", "value", "label", "selected"[, "glyph"]}
-//!                             | {"kind": "separator"}, ...]}
+//!                             | {"kind": "separator"}, ...],
+//!          "parts": {"icon": {x,y,w,h}[, "label": {x,y,w,h}]},  only on a labelled
+//!                             `icon_button` (see [`parts_of`])
+//!          "selected": <bool>}  only on a node that declares `bind.selected_in`:
+//!                             its membership, by the web's law
+//!                             (`interpreter::tile_selection`)
 //! ```
 //!
 //! `options` is the node's declared list with its dividers told apart from its
@@ -137,6 +148,7 @@ pub const NUMBER_KEYS: [&str; 3] = ["max", "min", "step"];
 /// those two and the value is in the entry's `values`. Any other templated
 /// display string (a `summary`, measured on three widgets) is withheld and
 /// named, so a shell shows its fallback knowingly rather than a raw template.
+/// [`entry`] then resolves a templated `summary` by the id's row rule (row 309a).
 fn static_of(node: &Value) -> (Map<String, Value>, Vec<&'static str>) {
     let mut out = Map::new();
     let mut withheld = vec![];
@@ -159,6 +171,36 @@ fn flags_of(node: &Value) -> Map<String, Value> {
         if let Some(b) = node.get(key).and_then(Value::as_bool) {
             out.insert(key.to_string(), Value::Bool(b));
         }
+    }
+    out
+}
+
+/// The events a node ANSWERS, so a shell knows which leaves to route a press
+/// on without knowing their kind (flask STATUS § 315: WinUI built a `text`
+/// leaf with no pointer handler, so an Artboards row could not be selected):
+/// the `event` of each `behavior` entry, in declared order and once each, and
+/// `click` when the node carries a node-level `action` (WIDGET_EVENTS.md,
+/// "Clicking a button"). `[]` for a node that answers nothing.
+fn events_of(node: &Value) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    let mut add = |ev: &str| {
+        if !out.iter().any(|v| v == ev) {
+            out.push(Value::String(ev.to_string()));
+        }
+    };
+    for b in node.get("behavior").and_then(Value::as_array).into_iter().flatten() {
+        if let Some(ev) = b.get("event").and_then(Value::as_str) {
+            add(ev);
+        }
+    }
+    if node.get("action").and_then(Value::as_str).is_some() {
+        add("click");
+    }
+    // A toolbar TOOL SLOT answers `double_click` (the active tool's options,
+    // `interpreter::tool_options`), which the engine runs without a declared
+    // behavior, so the shell learns it here.
+    if crate::interpreter::tool_options::is_toolbar_tool_slot(node) {
+        add("double_click");
     }
     out
 }
@@ -210,6 +252,14 @@ fn numbers_of(node: &Value) -> Map<String, Value> {
 /// every pixel is the pick's own `color_bar_rgb`), and the shell scales it to
 /// the leaf's rect (STATUS-flask §249).
 ///
+/// The Color Picker's `color_hue_bar` and `color_gradient` are the same case
+/// (finding 13, step 2a): `picture` is the engine's own, each pixel the pick
+/// there ([`crate::color_picker_picture`]); the strip's is static, the field's
+/// is drawn at the leaf's `bind.hue` (no picture when that is not a number). Only in H mode (`dialog.radio_channel`,
+/// read as the web reads it, absent meaning h): in another mode the two widgets
+/// mean other channels, and no picture a pick would contradict is sent
+/// (STATUS-flask §691, Q2 (b)).
+///
 /// Empty for every other kind: a shell reads `display` first and must never
 /// find a stale or invented string shadowing a resolved value.
 fn display_of(node: &Value, values: &Map<String, Value>, ctx: &Value) -> Map<String, Value> {
@@ -236,6 +286,41 @@ fn display_of(node: &Value, values: &Map<String, Value>, ctx: &Value) -> Map<Str
     }
     if node.get("type").and_then(Value::as_str) == Some("color_bar") {
         out.insert("picture".to_string(), Value::String(crate::color_bar_picture::data_uri()));
+        return out;
+    }
+    let kind = node.get("type").and_then(Value::as_str);
+    if matches!(kind, Some("color_hue_bar" | "color_gradient")) {
+        use crate::interpreter::expr::eval;
+        use crate::interpreter::expr_types::Value as Ev;
+        let channel = match eval("dialog.radio_channel", ctx) { Ev::Str(s) => s, _ => "h".to_string() };
+        if channel == "h" {
+            // A field whose `bind.hue` is absent or not a number carries NO
+            // picture (#792's review): a field drawn at hue 0 would read as a
+            // valid red picture over a broken bind.
+            let picture = if kind == Some("color_hue_bar") {
+                Some(crate::color_picker_picture::strip_data_uri())
+            } else {
+                node.get("bind").and_then(|b| b.get("hue")).and_then(Value::as_str)
+                    .and_then(|e| match eval(e, ctx) { Ev::Number(n) => Some(n), _ => None })
+                    .map(crate::color_picker_picture::field_data_uri)
+            };
+            if let Some(picture) = picture {
+                out.insert("picture".to_string(), Value::String(picture));
+            }
+        }
+        return out;
+    }
+    // WIDGET_EVENTS.md §Showing a number (row 183): a `number_input` shows its
+    // number through `fmt_num` (at most four decimals, trailing zeros gone),
+    // as the web and the Mac do; the stored value is not rounded. Before this
+    // the canonical text carried float noise (`15.999975000000001`).
+    if node.get("type").and_then(Value::as_str) == Some("number_input") {
+        if let Some(n) = values.get("bind.value").and_then(Value::as_str)
+            .and_then(|s| s.parse::<f64>().ok()).filter(|n| n.is_finite())
+        {
+            out.insert("bind.value".to_string(),
+                       Value::String(crate::interpreter::character_host::fmt_num(n)));
+        }
         return out;
     }
     if node.get("type").and_then(Value::as_str) != Some("length_input") {
@@ -463,20 +548,86 @@ fn icon_names(entry: &Value, out: &mut Vec<String>) {
     }
 }
 
-fn entry(item: &RenderLeaf, values: Map<String, Value>, acts: &PanelActions, withheld: &mut Vec<Value>) -> Value {
-    // A templated id is not resolved by any port and a foreach widget is not
-    // addressable by id (D12), so it is sent empty and named, never raw.
-    let mut id = item.node.get("id").and_then(Value::as_str).unwrap_or("");
-    if id.contains("{{") {
-        id = "";
-        withheld.push(json!({"path": item.path, "key": "id"}));
+/// ROW 56 (STATUS-flask §692 (1), §700): the inner layout of an `icon_button`
+/// that carries a `label` (the tool-alternates flyout rows), so a native shell
+/// draws the icon, then the label, with no layout of its own. Plan
+/// coordinates, the same space as the entry's `rect`. The icon is `size` ×
+/// `size` (the inner height when there is no `size`) at the left padding,
+/// centred vertically in the inner height; the label runs from the icon's right
+/// edge + `gap` to the right padding, at the full inner height. Only for
+/// `justify: start` or none (no YAML uses `center` or `end`, so a shell falls
+/// back to icon-only rather than to a guess). A rect with no room for the
+/// label (its width ≤ 0) plans the `icon` part alone. `None` otherwise.
+/// The vertical centring is integer division, which truncates toward zero:
+/// an odd spare pixel goes below the icon, and an icon taller than the inner
+/// height (the flyouts' 28 in 20) overhangs it, by one more pixel at the
+/// bottom when the difference is odd.
+fn parts_of(node: &Value, x: i64, y: i64, w: i64, h: i64) -> Option<Value> {
+    use crate::interpreter::panel_layout::{parse_padding, style_i};
+    if node.get("type").and_then(Value::as_str) != Some("icon_button") {
+        return None;
     }
-    let (st, held) = static_of(&item.node);
-    withheld.extend(held.into_iter().map(|key| json!({"path": item.path, "key": key})));
+    let labelled = node.get("label").and_then(Value::as_str).is_some_and(|l| !l.is_empty())
+        || node.get("bind").and_then(|b| b.get("label")).is_some();
+    let justify = node.get("style").and_then(|s| s.get("justify")).and_then(Value::as_str);
+    if !labelled || !matches!(justify, None | Some("start")) {
+        return None;
+    }
+    let (pt, pr, pb, pl) = parse_padding(node.get("style").and_then(|s| s.get("padding")).unwrap_or(&Value::Null));
+    let gap = style_i(node, "gap").unwrap_or(0);
+    let (ix, iy, ih) = (x + pl, y + pt, h - pt - pb);
+    let size = style_i(node, "size").unwrap_or(ih);
+    let mut parts = Map::new();
+    parts.insert("icon".into(), json!({"x": ix, "y": iy + (ih - size) / 2, "w": size, "h": size}));
+    let label_x = ix + size + gap;
+    let label_w = x + w - pr - label_x;
+    if label_w > 0 {
+        parts.insert("label".into(), json!({"x": label_x, "y": iy, "w": label_w, "h": ih}));
+    }
+    Some(Value::Object(parts))
+}
+
+fn entry(item: &RenderLeaf, values: Map<String, Value>, acts: &PanelActions, withheld: &mut Vec<Value>,
+         resolved: &mut Vec<Vec<i64>>) -> Value {
+    // A templated id resolves only from the row's own loop variable (ruling
+    // 1054, `interpreter::foreach::row_id`); any other is not resolved by any port, so it is sent
+    // empty and named, never raw. Either way a foreach widget is addressed by
+    // its plan path, never by id (D12's addressing half, unchanged).
+    let raw = item.node.get("id").and_then(Value::as_str).unwrap_or("");
+    let resolved_id: String;
+    let mut id = raw;
+    if raw.contains("{{") {
+        match crate::interpreter::foreach::row_id(raw, &item.ctx) {
+            Some(s) => {
+                resolved.push(item.path.clone());
+                resolved_id = s;
+                id = &resolved_id;
+            }
+            None => {
+                id = "";
+                withheld.push(json!({"path": item.path, "key": "id"}));
+            }
+        }
+    }
+    let (mut st, held) = static_of(&item.node);
+    for key in held {
+        // Row 309a: a templated `summary` resolves by the id's rule (ruling
+        // 1054: only the row's own loop variable), so a hit surface can carry
+        // its row's name to a screen reader; anything else stays withheld.
+        if key == "summary"
+            && let Some(s) = item.node.get(key).and_then(Value::as_str)
+                .and_then(|t| crate::interpreter::foreach::row_id(t, &item.ctx))
+        {
+            st.insert(key.to_string(), Value::String(s));
+            continue;
+        }
+        withheld.push(json!({"path": item.path, "key": key}));
+    }
     let display = display_of(&item.node, &values, &item.ctx);
     let options = options_of(&item.node, &values, &item.ctx, &item.path, withheld);
     let items = items_of(&item.node, &item.ctx, &item.path, acts, withheld);
-    json!({
+    let parts = parts_of(&item.node, item.x, item.y, item.w, item.h);
+    let mut e = json!({
         "path": item.path,
         "rect": {"x": item.x, "y": item.y, "w": item.w, "h": item.h},
         "type": item.node.get("type").and_then(Value::as_str).unwrap_or(""),
@@ -485,10 +636,21 @@ fn entry(item: &RenderLeaf, values: Map<String, Value>, acts: &PanelActions, wit
         "static": st,
         "flags": flags_of(&item.node),
         "numbers": numbers_of(&item.node),
+        "events": events_of(&item.node),
         "display": display,
         "options": options,
         "items": items,
-    })
+    });
+    if let Some(parts) = parts {
+        e["parts"] = parts;
+    }
+    // A tile's selection, resolved here because the shell cannot test the
+    // list `bind.selected_in` carries (jas §927 item 1): the web's own law,
+    // library scope and all (#990).
+    if item.node.get("bind").and_then(|b| b.get("selected_in")).is_some() {
+        e["selected"] = Value::Bool(crate::interpreter::tile_selection::selected_in(&item.node, &item.ctx));
+    }
+    e
 }
 
 /// Build a panel's plan in `ctx` (see the module docs for the shape).
@@ -506,6 +668,8 @@ pub fn panel_plan(
 ) -> (Value, Value) {
     let panel_id = panel_node.get("id").and_then(Value::as_str).unwrap_or("");
     let acts = PanelActions { panel_id, actions };
+    let canonical = canonical_tabs(panel_node, ctx);
+    let panel_node = &canonical;
     let rows = bind_values(panel_node, ctx);
     // A node whose DYNAMIC visibility resolved false is laid out as the static
     // `visible: false` the layout pass already drops, so a hidden group takes
@@ -529,20 +693,39 @@ pub fn panel_plan(
         }
     }
 
+    let mut resolved: Vec<Vec<i64>> = vec![];
     let chrome: Vec<Value> = plan
         .chrome
         .iter()
-        .map(|it| entry(it, by_path.remove(&it.path).unwrap_or_default(), &acts, &mut withheld))
+        .map(|it| entry(it, by_path.remove(&it.path).unwrap_or_default(), &acts, &mut withheld, &mut resolved))
         .collect();
     let leaves: Vec<Value> = plan
         .leaves
         .iter()
-        .map(|it| entry(it, by_path.remove(&it.path).unwrap_or_default(), &acts, &mut withheld))
+        .map(|it| entry(it, by_path.remove(&it.path).unwrap_or_default(), &acts, &mut withheld, &mut resolved))
         .collect();
     let containers: Vec<Value> = omitted
         .iter()
-        .filter_map(|it| by_path.remove(&it.path).map(|v| entry(it, v, &acts, &mut withheld)))
+        .filter_map(|it| by_path.remove(&it.path).map(|v| entry(it, v, &acts, &mut withheld, &mut resolved)))
         .collect();
+    // Ruling 1054 condition 3: no two entries carry the same RESOLVED id. A
+    // resolved id that appears more than once (two rows, or a static id equal to
+    // it) is withheld from every carrier and named, never sent twice.
+    let (chrome, leaves, containers) = {
+        let mut lists = [chrome, leaves, containers];
+        let dup = crate::interpreter::foreach::duplicate_resolved_ids(lists.iter().flatten().map(|e| {
+            (e["id"].as_str().unwrap_or(""), resolved.contains(&path_of(&e["path"])))
+        }));
+        for e in lists.iter_mut().flatten() {
+            let Some(s) = e["id"].as_str().map(str::to_string) else { continue };
+            if dup.contains(&s) {
+                e["id"] = json!("");
+                withheld.push(json!({"path": e["path"], "key": "id"}));
+            }
+        }
+        let [c, l, k] = lists;
+        (c, l, k)
+    };
     // Whatever is left joined nothing, except the rows of a hidden node and its
     // descendants, which are not placed on purpose. Reported in row order.
     let is_hidden = |p: &[i64]| hidden.iter().any(|h| p.starts_with(h));
@@ -583,7 +766,135 @@ pub fn panel_plan(
         "icons": icons,
         "icons_missing": icons_missing,
     });
+    // Row 281: present ONLY when the panel expands a repeat, so a plan with none
+    // keeps its bytes (and every Windows e2e baseline's `plan_sha` with them).
+    let repeats = repeats_of(&laid_out, ctx, &hidden);
+    let mut out = out;
+    if !repeats.is_empty() {
+        out["repeats"] = Value::Array(repeats);
+    }
     (out, rows)
+}
+
+/// Row 281 (`at`, docs/TESTING.md section 6): every `foreach` repeat the plan
+/// expands, in walk order, as `{path, id, rows, elements}`. `path` is the
+/// repeat's own path, so iteration `k`'s widgets sit under `path + [k]` (the
+/// plan's one path scheme); `rows` is its iteration count; `elements` is true
+/// when its rows are document elements (they carry a `path`), which `row`
+/// addresses and `at` must not. A hidden repeat (static `visible: false`, or a
+/// dynamic visibility resolved false) places nothing and is not listed. A
+/// repeat nested in an iteration is walked in that iteration's scope.
+fn repeats_of(laid_out: &Value, ctx: &Value, hidden: &[Vec<i64>]) -> Vec<Value> {
+    fn walk(node: &Value, scope: &Value, path: &mut Vec<i64>, hidden: &[Vec<i64>], out: &mut Vec<Value>) {
+        if node.get("visible") == Some(&Value::Bool(false)) || hidden.iter().any(|h| path.starts_with(h)) {
+            return;
+        }
+        if let Some(rows) = crate::interpreter::foreach::row_scopes(node, scope) {
+            let var = node["foreach"].get("as").and_then(Value::as_str).unwrap_or("item");
+            out.push(json!({
+                "path": path.clone(),
+                "id": node.get("id").cloned().unwrap_or(Value::Null),
+                "rows": rows.len(),
+                "elements": rows.iter().any(|r| r[var].get("path").is_some()),
+            }));
+            for (k, r) in rows.iter().enumerate() {
+                path.push(k as i64);
+                walk(&node["do"], r, path, hidden, out);
+                path.pop();
+            }
+            return;
+        }
+        if let Some(Value::Array(children)) = node.get("children") {
+            for (i, c) in children.iter().enumerate() {
+                path.push(i as i64);
+                walk(c, scope, path, hidden, out);
+                path.pop();
+            }
+        }
+    }
+    let mut out = vec![];
+    walk(laid_out.get("content").unwrap_or(laid_out), ctx, &mut vec![], hidden, &mut out);
+    out
+}
+
+/// `spec` with every `tabs` node in the form the plan and the behavior door
+/// can walk (flask §539: the Windows Print dialog showed no fields, because
+/// both walk only `children` and a `tabs` node keeps its pages under `tabs`).
+///
+/// A `tabs` node becomes a column container whose `children` are
+/// `[<strip>, <the ACTIVE page's content>]`. The strip is a `select` with the
+/// tabs node's `id` and `bind`, and one option per tab (`value` its id, `label`
+/// its label), so a shell materialises it as it does any select and a change
+/// on it writes the tab id through `bind.value` as a select writes. The active
+/// page follows the web and Mac law: `bind.value` evaluated in `scope` when it
+/// is a non-empty string, else the first tab. Only the active page is
+/// present, as only it renders on the web and the Mac.
+///
+/// ⚠️ A widget's path therefore depends on the active tab: two pages put their
+/// content at the same index. A path is consistent within one plan, the only
+/// scope it is used in, because a shell re-reads the plan after every act and
+/// the behavior door canonicalises with the same scope the plan did.
+///
+/// ⚠️ A `tabs` node inside a `foreach` template is canonicalised in `scope`,
+/// not a row's scope. No dialog or panel has one.
+pub(crate) fn canonical_tabs(spec: &Value, scope: &Value) -> Value {
+    fn walk(node: &mut Value, scope: &Value) {
+        if node.get("type").and_then(Value::as_str) == Some("tabs") {
+            *node = canonical_tabs_node(node, scope);
+        }
+        for k in ["children", "do"] {
+            match node.get_mut(k) {
+                Some(Value::Array(items)) => items.iter_mut().for_each(|c| walk(c, scope)),
+                Some(c @ Value::Object(_)) => walk(c, scope),
+                _ => {}
+            }
+        }
+    }
+    let mut out = spec.clone();
+    if let Some(content) = out.get_mut("content") {
+        walk(content, scope);
+    }
+    out
+}
+
+/// One `tabs` node as [`canonical_tabs`] plans it.
+fn canonical_tabs_node(node: &Value, scope: &Value) -> Value {
+    use crate::interpreter::expr_types::Value as EVal;
+    let pages: Vec<Value> = node.get("tabs").and_then(Value::as_array).cloned().unwrap_or_default();
+    let id_of = |p: &Value| p.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+    let first = pages.first().map(id_of).unwrap_or_default();
+    let active = match node.get("bind").and_then(|b| b.get("value")).and_then(Value::as_str) {
+        Some(expr) if !expr.is_empty() => match crate::interpreter::expr::eval(expr, scope) {
+            EVal::Str(s) if !s.is_empty() => s,
+            _ => first,
+        },
+        _ => first,
+    };
+    let mut strip = json!({
+        "type": "select",
+        "options": pages.iter().map(|p| json!({
+            "value": id_of(p),
+            "label": p.get("label").cloned().unwrap_or_else(|| json!("")),
+        })).collect::<Vec<_>>(),
+    });
+    for k in ["id", "bind"] {
+        if let Some(v) = node.get(k) {
+            strip[k] = v.clone();
+        }
+    }
+    let page = pages.iter().find(|p| id_of(p) == active)
+        .and_then(|p| p.get("content")).cloned()
+        .unwrap_or_else(|| json!({"type": "container", "layout": "column", "children": []}));
+    // The container keeps the node's own layout keys (style, visibility) and
+    // drops what moved to the strip.
+    let mut container = node.as_object().cloned().unwrap_or_default();
+    for k in ["id", "bind", "tabs"] {
+        container.remove(k);
+    }
+    container.insert("type".to_string(), json!("container"));
+    container.insert("layout".to_string(), json!("column"));
+    container.insert("children".to_string(), json!([strip, page]));
+    Value::Object(container)
 }
 
 /// `panel_node` as the layout pass should see it in this scope: a clone in which
@@ -598,15 +909,34 @@ pub fn panel_plan(
 /// literal rather than removing the node keeps every child index, so a path
 /// names the same node in the plan, the rows and the panel events.
 ///
-/// ⚠️ A node inside a `foreach` item is not pruned: its row's path counts the
-/// expanded ITEM, which names no child of the template. Such a node is still
-/// placed, as before; no panel in the workspace binds one today.
+/// A node inside a `foreach` item cannot be marked: its row's path counts the
+/// expanded ITEM, which names no child of the template. The layout pass
+/// evaluates its visibility in the item's scope and drops it itself (the
+/// Layers rename field, the Artboards rename field), so its path is still
+/// listed as hidden and its rows are not reported unjoined.
+/// Whether a bind row's value is false under `to_bool` (expr_types.rs), the
+/// truthiness the layout pass hides a node by. A row carries its canonical
+/// `(type, value)` pair (`bind_values::canon_value`); one without a type is
+/// read as the literal it is.
+fn row_is_falsy(r: &Value) -> bool {
+    let v = r["value"].as_str().unwrap_or("");
+    match r["type"].as_str() {
+        Some("null") => true,
+        Some("bool") => v == "false",
+        Some("number") => v.parse::<f64>().is_ok_and(|n| n == 0.0),
+        Some("string") => v.is_empty(),
+        Some("list") | Some("path") => v == "[]",
+        Some(_) => false,
+        None => v == "false",
+    }
+}
+
 pub(crate) fn laid_out_node(panel_node: &Value, rows: &Value) -> (Value, Vec<Vec<i64>>) {
     let mut node = panel_node.clone();
     let mut hidden: Vec<Vec<i64>> = vec![];
     for r in rows.as_array().into_iter().flatten() {
         let key = r["key"].as_str().unwrap_or("");
-        if !(key == "bind.visible" || key == "visible") || r["value"] != json!("false") {
+        if !(key == "bind.visible" || key == "visible") || !row_is_falsy(r) {
             continue;
         }
         let path = path_of(&r["path"]);
@@ -616,8 +946,8 @@ pub(crate) fn laid_out_node(panel_node: &Value, rows: &Value) -> (Value, Vec<Vec
         }
         if let Some(Value::Object(m)) = at {
             m.insert("visible".to_string(), Value::Bool(false));
-            hidden.push(path);
         }
+        hidden.push(path);
     }
     (node, hidden)
 }
@@ -657,28 +987,15 @@ pub fn panel_list(panels: &Value) -> Value {
 /// that is not an index into its group, or a docked panel the bundle does not
 /// hold.
 pub fn dock_layout(data: &Value, name: &str) -> Option<Value> {
-    let groups = data.get("default_layouts")?.get(name)?.get("dock")?
-        .get("dock_main")?.get("groups")?.as_array()?;
-    let panels = data.get("panels")?;
-    let mut out = vec![];
-    for g in groups {
-        let mut ids = vec![];
-        for short in g.get("panels")?.as_array()? {
-            let id = format!("{}_panel_content", short.as_str()?);
-            panels.get(&id)?;
-            ids.push(Value::String(id));
-        }
-        // Refused, never repaired: an empty group, or an `active` that is not an
-        // index into the group. A shell is then never handed a value to clamp.
-        if ids.is_empty() { return None; }
-        let active = match g.get("active") {
-            None => 0,
-            Some(v) => v.as_i64().filter(|a| (0..ids.len() as i64).contains(a))?,
-        };
-        out.push(json!({"panels": ids, "active": active}));
-    }
-    // A dock with no groups is no dock: a shell would draw an empty column.
-    if out.is_empty() { return None; }
+    // The refusals (an empty group, an `active` outside its group, an undeclared
+    // panel, no groups) are the shared reader's, so the web's default dock and a
+    // shell's are read by ONE law (row 160). A shell is never handed a value to
+    // clamp, and a dock with no groups is no dock.
+    let groups = crate::workspace::layout_apply::spec_dock_groups(data, name)?;
+    let out: Vec<Value> = groups.into_iter().map(|(ids, active)| json!({
+        "panels": ids.into_iter().map(|s| format!("{s}_panel_content")).collect::<Vec<_>>(),
+        "active": active,
+    })).collect();
     Some(json!({"groups": out}))
 }
 
@@ -863,6 +1180,33 @@ pub(crate) mod checks {
 }
 
 #[cfg(test)]
+mod hidden_set_tests {
+    use serde_json::json;
+
+    /// Row 176: the plan's hidden set reads a row's visibility by `to_bool`,
+    /// the layout pass's own truthiness (`panel_layout::visible_children`).
+    /// Until 2026-11-19 only the literal "false" hid a node, so a visible bind
+    /// that evaluated NULL (a scope without its key) was laid out by neither
+    /// pass and reported as a lost row (found by #1003's slider row).
+    #[test]
+    fn a_falsy_visible_row_of_any_type_hides_its_node() {
+        let cases = [
+            ("null", "", true), ("bool", "false", true), ("number", "0", true),
+            ("string", "", true), ("list", "[]", true),
+            ("bool", "true", false), ("number", "3", false), ("string", "x", false),
+        ];
+        let children: Vec<_> = cases.iter().map(|_| json!({"type": "container"})).collect();
+        let panel = json!({"content": {"type": "container", "children": children}});
+        let rows: Vec<_> = cases.iter().enumerate().map(|(i, (ty, v, _))|
+            json!({"path": [i], "id": "", "key": "bind.visible", "type": ty, "value": v})).collect();
+        let (_, hidden) = super::laid_out_node(&panel, &json!(rows));
+        for (i, (ty, v, want)) in cases.iter().enumerate() {
+            assert_eq!(hidden.contains(&vec![i as i64]), *want, "{ty} {v:?}");
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use serde_json::{json, Value};
     use std::collections::{BTreeMap, BTreeSet};
@@ -954,12 +1298,27 @@ mod tests {
     }
 
     /// The pruned plan is shorter than the stacked one: the layout compacts,
-    /// rather than leaving the hidden groups' rows as gaps.
+    /// rather than leaving the hidden groups' rows as gaps. The layout pass now
+    /// drops a dynamically hidden node itself, so "stacked" is the panel with
+    /// every dynamic `visible` removed: all five groups shown.
     #[test]
     fn a_hidden_group_leaves_no_gap() {
+        fn strip_visible(v: &mut Value) {
+            match v {
+                Value::Object(m) => {
+                    if m.get("visible").is_some_and(Value::is_string) {
+                        m.remove("visible");
+                    }
+                    m.values_mut().for_each(strip_visible);
+                }
+                Value::Array(a) => a.iter_mut().for_each(strip_visible),
+                _ => {}
+            }
+        }
         let ws = Workspace::load().expect("workspace");
-        let spec = ws.panel("color_panel_content").expect("color panel");
-        let stacked = render_plan(spec, 228, 0, &engine_scope()).height;
+        let mut all_shown = ws.panel("color_panel_content").expect("color panel").clone();
+        strip_visible(&mut all_shown);
+        let stacked = render_plan(&all_shown, 228, 0, &engine_scope()).height;
         let one = colour_plan("rgb")["height"].as_i64().unwrap();
         assert!(one < stacked, "one group ({one}) must be shorter than five stacked ({stacked})");
     }
@@ -1018,6 +1377,9 @@ mod tests {
                     .map(|r| (r["path"].to_string(), r.clone()))
                     .collect();
                 let rows = bind_values(spec, ctx);
+                // A node whose visibility resolved false is not laid out, by the
+                // layout pass's own law; neither are its descendants.
+                let (_, hidden) = super::laid_out_node(spec, &rows);
                 let rows = rows.as_array().unwrap();
                 for (w, h) in SIZES {
                     let plan = render_plan(spec, w, h, ctx);
@@ -1079,8 +1441,11 @@ mod tests {
                             }
                             None => {
                                 entry.2 += 1;
+                                let p = super::path_of(&row["path"]);
                                 let cause = if layout.contains(&key) {
                                     "laid out, omitted from the plan"
+                                } else if hidden.iter().any(|h| p.starts_with(h)) {
+                                    "hidden, not laid out"
                                 } else {
                                     "not laid out"
                                 };
@@ -1113,7 +1478,7 @@ mod tests {
         assert!(joined > 0 && joined_in_foreach > 0, "vacuous: nothing joined under a foreach");
         assert!(disagreements.is_empty(), "{} disagreements", disagreements.len());
         assert!(
-            unmatched.keys().all(|k| k.starts_with("laid out, omitted")),
+            unmatched.keys().all(|k| k.starts_with("laid out, omitted") || k.starts_with("hidden,")),
             "a bound row is on a node the layout pass never placed: {unmatched:?}"
         );
     }
@@ -1206,6 +1571,19 @@ mod tests {
         assert!(withheld_total > 0, "vacuous: nothing was withheld on the real workspace");
     }
 
+    /// The declared node with `id` anywhere under `v` (the partition oracle's
+    /// own read of the spec).
+    fn spec_node_by_id<'a>(v: &'a Value, id: &str) -> Option<&'a Value> {
+        if v.get("id").and_then(Value::as_str) == Some(id) {
+            return Some(v);
+        }
+        match v {
+            Value::Object(m) => m.values().find_map(|c| spec_node_by_id(c, id)),
+            Value::Array(a) => a.iter().find_map(|c| spec_node_by_id(c, id)),
+            _ => None,
+        }
+    }
+
     /// ⭐ THE PARTITION, AGAINST A PREDICATE THAT DOES NOT COME FROM `render_plan`.
     ///
     /// Q1 takes its leaf and chrome lists FROM `render_plan`, so a defect in
@@ -1247,7 +1625,14 @@ mod tests {
                         let p = e["path"].to_string();
                         let rec = &wt[&p];
                         let t = rec["type"].as_str().unwrap_or("");
-                        if !LAYOUT_ONLY.contains(&t) {
+                        // A `tree_view` DECLARING `foreach` + `do` is laid out
+                        // as its expansion (item 38), read from the spec by id,
+                        // not from `render_plan`.
+                        let expanded_tree = t == "tree_view"
+                            && rec["id"].as_str().and_then(|id| spec_node_by_id(spec, id))
+                                .is_some_and(|n| n.get("foreach").is_some_and(Value::is_object)
+                                    && n.get("do").is_some_and(|d| !d.is_null()));
+                        if !LAYOUT_ONLY.contains(&t) && !expanded_tree {
                             leaves.push(p);
                         } else if ["border", "background", "bg"].iter().any(|k| has(&rec["style"], k))
                             || has(&rec["bind"], "background")
@@ -1274,6 +1659,167 @@ mod tests {
             chrome_total > 0 && leaves_total > 0 && containers_total > 0,
             "vacuous partition: chrome={chrome_total} leaves={leaves_total} containers={containers_total}"
         );
+    }
+
+    /// Row 281 (`at`, flask STATUS-flask 1017): the plan names each `foreach`
+    /// repeat it expanded, so a shell resolves `at: [k]` as the entries under
+    /// `path + [k]` without inferring which path component is an iteration.
+    /// The scheme is pinned by the plan's OWN leaves: each iteration's `name`
+    /// leaf sits under exactly `repeat.path + [k]`. A repeat whose rows are
+    /// document elements says so (`elements`), since `at` is refused there; a
+    /// hidden repeat is not listed, as its rows are not placed.
+    #[test]
+    fn the_plan_names_each_repeat_it_expands_with_its_row_count() {
+        let panel = json!({"content": {"type": "col", "children": [
+            {"type": "text", "id": "head", "content": "x"},
+            {"type": "col", "id": "list", "foreach": {"source": "items", "as": "it"},
+             "do": {"type": "row", "children": [{"type": "text", "id": "name", "content": "{{it.name}}"}]}},
+            {"type": "col", "id": "tree", "foreach": {"source": "els", "as": "e"},
+             "do": {"type": "text", "id": "el", "content": "{{e.name}}"}},
+            {"type": "col", "id": "gone", "visible": false, "foreach": {"source": "items", "as": "g"},
+             "do": {"type": "text", "id": "g", "content": "{{g.name}}"}},
+        ]}});
+        let ctx = json!({"items": [{"name": "a"}, {"name": "b"}],
+                         "els": [{"name": "p", "path": [0]}, {"name": "q", "path": [1]}, {"name": "r", "path": [1, 0]}]});
+        let (plan, _) = panel_plan(&panel, 228, 0, &ctx, &Value::Null, &Value::Null);
+        assert_eq!(plan["repeats"], json!([
+            {"path": [1], "id": "list", "rows": 2, "elements": false},
+            {"path": [2], "id": "tree", "rows": 3, "elements": true},
+        ]), "{plan}");
+        let names: Vec<Value> = plan["leaves"].as_array().unwrap().iter()
+            .filter(|l| l["id"] == "name").map(|l| l["path"].clone()).collect();
+        assert_eq!(names.len(), 2, "two iterations, two name leaves: {plan}");
+        for (k, p) in names.iter().enumerate() {
+            let p: Vec<i64> = p.as_array().unwrap().iter().map(|x| x.as_i64().unwrap()).collect();
+            assert!(p.starts_with(&[1, k as i64]), "iteration {k}'s leaf {p:?} sits under repeat [1] + [{k}]");
+        }
+        // A plan that expands no repeat carries no key, so its bytes are those
+        // it had before row 281 (the Windows e2e baselines pin `plan_sha`).
+        let flat = json!({"content": {"type": "col", "children": [{"type": "text", "id": "head", "content": "x"}]}});
+        let (plain, _) = panel_plan(&flat, 228, 0, &ctx, &Value::Null, &Value::Null);
+        assert!(plain.get("repeats").is_none(), "no repeat, no key: {plain}");
+        let (empty, _) = panel_plan(&panel, 228, 0, &json!({"items": [], "els": []}), &Value::Null, &Value::Null);
+        assert_eq!(empty["repeats"], json!([
+            {"path": [1], "id": "list", "rows": 0, "elements": false},
+            {"path": [2], "id": "tree", "rows": 0, "elements": false},
+        ]), "an expanded repeat with no rows is still named, with rows 0: {empty}");
+    }
+
+    /// Ruling 1054 (D12's withholding half narrowed): a foreach widget's id
+    /// template whose every reference is the ROW'S OWN loop variable resolves
+    /// per row, and is no longer withheld.
+    #[test]
+    fn a_row_id_template_resolves_from_the_rows_own_variable() {
+        let panel = json!({"content": {"type": "col", "children": [
+            {"type": "col", "id": "list", "foreach": {"source": "items", "as": "it"},
+             "do": {"type": "button", "id": "b_{{it.k}}_{{it.n}}", "label": "x"}},
+        ]}});
+        let ctx = json!({"items": [{"k": "a", "n": 0}, {"k": "b", "n": 1}]});
+        let (plan, _) = panel_plan(&panel, 228, 0, &ctx, &Value::Null, &Value::Null);
+        let ids: Vec<&Value> = plan["leaves"].as_array().unwrap().iter().filter(|l| l["type"] == "button").map(|l| &l["id"]).collect();
+        assert_eq!(ids, [&json!("b_a_0"), &json!("b_b_1")], "{plan}");
+        assert!(!plan["withheld"].as_array().unwrap().iter().any(|w| w["key"] == "id"), "a resolved id is not withheld: {plan}");
+    }
+
+    /// Row 309a (flask STATUS 1075): a templated `summary` resolves by the SAME
+    /// rule as a templated id (ruling 1054, `foreach::row_id`), so a Brushes
+    /// tile's `{{brush.name}}` reaches the shell as the brush's name, on a leaf
+    /// and on a container (a hit surface) alike. Anything else is still
+    /// withheld and named.
+    #[test]
+    fn a_row_summary_template_resolves_by_the_row_id_rule() {
+        let panel = json!({"content": {"type": "col", "children": [
+            {"type": "col", "id": "outer", "foreach": {"source": "libs", "as": "lib"},
+             "do": {"type": "col", "id": "inner", "foreach": {"source": "lib.brushes", "as": "brush"},
+                    // The real tile's shape (brushes.yaml `bp_tile_…`): a container
+                    // with a bind and a click, so the plan emits it as a hit surface.
+                    "do": {"type": "container", "id": "tile", "summary": "{{brush.name}}",
+                           "bind": {"selected_in": "panel.selected_brushes"},
+                           "behavior": [{"event": "click", "action": "noop"}],
+                           "children": [
+                        {"type": "button", "id": "own", "label": "x", "summary": "Use {{brush.name}}"},
+                        {"type": "button", "id": "out", "label": "x", "summary": "{{lib.name}}: {{brush.name}}"},
+                        {"type": "button", "id": "miss", "label": "x", "summary": "{{brush.nope}}"},
+                    ]}}},
+        ]}});
+        let ctx = json!({"libs": [{"name": "L", "brushes": [{"name": "Basic"}]}]});
+        let (plan, _) = panel_plan(&panel, 228, 0, &ctx, &Value::Null, &Value::Null);
+        let summaries: Vec<Value> = plan["leaves"].as_array().unwrap().iter()
+            .filter(|l| l["type"] == "button").map(|l| l["static"]["summary"].clone()).collect();
+        assert_eq!(summaries, [json!("Use Basic"), Value::Null, Value::Null],
+                   "the row's own resolves; an outer loop and a missing key do not: {plan}");
+        let tile = ["chrome", "containers", "leaves"].iter()
+            .flat_map(|l| plan[*l].as_array().into_iter().flatten())
+            .find(|c| c["type"] == "container" && c["id"] == "tile")
+            .unwrap_or_else(|| panic!("the tile is a hit surface: {plan}"));
+        assert_eq!(tile["static"]["summary"], json!("Basic"), "a hit surface carries its row's summary: {plan}");
+        let held = plan["withheld"].as_array().unwrap().iter().filter(|w| w["key"] == "summary").count();
+        assert_eq!(held, 2, "each unresolved summary is still named: {plan}");
+    }
+
+    /// Ruling 1054 condition 1: any OTHER reference (state, an outer loop's
+    /// variable, a missing key) is still withheld and named, as before.
+    #[test]
+    fn a_row_id_template_reading_anything_else_is_withheld() {
+        let panel = json!({"content": {"type": "col", "children": [
+            {"type": "col", "id": "outer", "foreach": {"source": "groups", "as": "g"},
+             "do": {"type": "col", "id": "inner", "foreach": {"source": "g.items", "as": "it"},
+                    "do": {"type": "row", "children": [
+                        {"type": "button", "id": "s_{{state.q}}", "label": "x"},
+                        {"type": "button", "id": "o_{{g.k}}_{{it.k}}", "label": "x"},
+                        {"type": "button", "id": "m_{{it.nope}}", "label": "x"},
+                        {"type": "button", "id": "ok_{{it.k}}", "label": "x"},
+                    ]}}},
+        ]}});
+        let ctx = json!({"state": {"q": "z"}, "groups": [{"k": "G", "items": [{"k": "a"}]}]});
+        let (plan, _) = panel_plan(&panel, 228, 0, &ctx, &Value::Null, &Value::Null);
+        let ids: Vec<String> = plan["leaves"].as_array().unwrap().iter().filter(|l| l["type"] == "button")
+            .map(|l| l["id"].as_str().unwrap_or("?").to_string()).collect();
+        assert_eq!(ids, ["", "", "", "ok_a"], "state, an outer loop and a missing key are withheld; the row's own resolves: {plan}");
+        let held = plan["withheld"].as_array().unwrap().iter().filter(|w| w["key"] == "id").count();
+        assert_eq!(held, 3, "each withheld id is named: {plan}");
+    }
+
+    /// Ruling 1054 condition 3: no two entries in one plan carry the same
+    /// resolved id. A duplicate (two rows templating the same string, or a static
+    /// id equal to a resolved one) is withheld from BOTH and named.
+    #[test]
+    fn a_resolved_id_is_never_sent_twice() {
+        let panel = json!({"content": {"type": "col", "children": [
+            {"type": "button", "id": "d_x", "label": "static"},
+            {"type": "col", "id": "list", "foreach": {"source": "items", "as": "it"},
+             "do": {"type": "button", "id": "d_{{it.k}}", "label": "x"}},
+        ]}});
+        let ctx = json!({"items": [{"k": "x"}, {"k": "y"}, {"k": "y"}]});
+        let (plan, _) = panel_plan(&panel, 228, 0, &ctx, &Value::Null, &Value::Null);
+        let ids: Vec<String> = plan["leaves"].as_array().unwrap().iter().filter(|l| l["type"] == "button")
+            .map(|l| l["id"].as_str().unwrap_or("?").to_string()).collect();
+        assert_eq!(ids, ["", "", "", ""], "d_x (static and resolved) and d_y (twice) are each withheld from every carrier: {plan}");
+        let held = plan["withheld"].as_array().unwrap().iter().filter(|w| w["key"] == "id").count();
+        assert_eq!(held, 4, "every withheld carrier is named: {plan}");
+    }
+
+    /// Ruling 1054 condition 3's POPULATION (row 302): the rule withholds a
+    /// collision a RESOLVED id takes part in. Two STATIC carriers of one id,
+    /// with no resolution among them, are not its subject, and keep their ids
+    /// exactly as before the ruling. The shipped-panel arm
+    /// `every_bound_row_is_joined_exactly_once_on_every_panel` also reds when
+    /// this breaks (a foreach template's static `ap_number` repeats per row);
+    /// this arm names the law on a synthetic panel.
+    #[test]
+    fn two_static_carriers_of_one_id_are_not_condition_3s() {
+        let panel = json!({"content": {"type": "col", "children": [
+            {"type": "button", "id": "s_x", "label": "one"},
+            {"type": "button", "id": "s_x", "label": "two"},
+            {"type": "col", "id": "list", "foreach": {"source": "items", "as": "it"},
+             "do": {"type": "button", "id": "r_{{it.k}}", "label": "x"}},
+        ]}});
+        let ctx = json!({"items": [{"k": "a"}]});
+        let (plan, _) = panel_plan(&panel, 228, 0, &ctx, &Value::Null, &Value::Null);
+        let ids: Vec<String> = plan["leaves"].as_array().unwrap().iter().filter(|l| l["type"] == "button")
+            .map(|l| l["id"].as_str().unwrap_or("?").to_string()).collect();
+        assert_eq!(ids, ["s_x", "s_x", "r_a"], "{plan}");
+        assert!(!plan["withheld"].as_array().unwrap().iter().any(|w| w["key"] == "id"), "nothing withheld: {plan}");
     }
 
     /// A bound widget the layout pass never places (a static `visible: false`)
@@ -1651,7 +2197,8 @@ mod tests {
     fn static_and_icons_are_complete_and_exact_on_every_panel() {
         let ws = Workspace::load().expect("workspace");
         let defs = ws.icons().as_object().expect("icons map");
-        let (mut carried, mut icons_seen, mut missing_seen) = (0usize, 0usize, 0usize);
+        let (mut carried, mut icons_seen) = (0usize, 0usize);
+        let mut missing_seen = BTreeSet::new();
         // ⛔ ITS OWN counter, NOT `carried`: the existing floor is satisfied by the
         // STATIC keys alone, so folding flags into it would give the new
         // assertions no anti-vacuity floor at all — they could carry ZERO and
@@ -1675,7 +2222,18 @@ mod tests {
                                 .unwrap_or_else(|| panic!("{at}: no static map on {e}"));
                             for (k, v) in st {
                                 assert!(super::STATIC_KEYS.contains(&k.as_str()), "{at}: {k} crossed");
-                                assert_eq!(Some(v), node.get(k), "{at}: {k} is not the node's own");
+                                match node.get(k).and_then(Value::as_str) {
+                                    // Row 309a: a templated summary crosses RESOLVED (the
+                                    // id's row rule), so it is the template's literal parts
+                                    // filled in, never the template, and no other key does.
+                                    Some(t) if t.contains("{{") => {
+                                        assert_eq!(k, "summary", "{at}: only a summary crosses resolved, not {k}");
+                                        let s = v.as_str().unwrap_or("");
+                                        assert!(!s.contains("{{") && crate::panel_behavior::template_matches(t, s),
+                                                "{at}: {s:?} is not a resolution of {t:?}");
+                                    }
+                                    _ => assert_eq!(Some(v), node.get(k), "{at}: {k} is not the node's own"),
+                                }
                                 carried += 1;
                             }
                             for k in super::STATIC_KEYS {
@@ -1746,7 +2304,7 @@ mod tests {
                             }
                             (None, true) => {
                                 assert!(!defs.contains_key(n), "{at}: {n} is defined");
-                                missing_seen += 1;
+                                missing_seen.insert(n.clone());
                             }
                             other => panic!("{at}: {n} is {other:?}"),
                         }
@@ -1755,8 +2313,13 @@ mod tests {
                 }
             }
         }
-        assert!(carried > 0 && icons_seen > 0 && missing_seen > 0,
-            "vacuous: carried={carried} icons={icons_seen} missing={missing_seen}");
+        assert!(carried > 0 && icons_seen > 0, "vacuous: carried={carried} icons={icons_seen}");
+        // ⛔ No panel names an icon the workspace does not define. A shell
+        // keeps an undefined icon's `summary` as a text face in an icon-sized
+        // button, so the person reads "Lin…" (flask §496: seven Gradient
+        // buttons). The missing branch itself is witnessed by the synthetic
+        // `zz_nowhere` arm above, so this real-workspace walk needs none.
+        assert!(missing_seen.is_empty(), "panels name undefined icons: {missing_seen:?}");
         assert!(numbers_carried > 0,
             "vacuous: not one NUMBER_KEYS number was carried, so the number \
              assertions above never ran");
@@ -2020,17 +2583,38 @@ mod tests {
     /// The channel does not leak: a kind whose value needs no core formatting
     /// carries an EMPTY display map, so a shell reading `display` first never
     /// shadows a value with a stale or invented one.
+    ///
+    /// ⚠️ This arm's subject was `number_input` until row 183 (WIDGET_EVENTS.md
+    /// §Showing a number), which gave that kind a display rule; a `text_input`
+    /// shows its text verbatim and is the kind that needs none.
     #[test]
     fn a_kind_that_needs_no_core_formatting_carries_an_empty_display_map() {
         let panel = json!({"content": {"type": "col", "children": [
-            {"type": "number_input", "id": "plain", "unit": "pt", "bind": {"value": "panel.v"}},
+            {"type": "text_input", "id": "plain", "bind": {"value": "panel.v"}},
         ]}});
-        let ctx = json!({"panel": {"v": 12.0}});
+        let ctx = json!({"panel": {"v": "Layer 1.50"}});
         let (plan, _) = panel_plan(&panel, 228, 0, &ctx, &Value::Null, &Value::Null);
         assert_eq!(plan["leaves"][0]["display"], json!({}), "{plan}");
         // The control: the same node DOES carry the resolved value, so the
         // empty display above is a scoping decision and not a dead walk.
-        assert_eq!(plan["leaves"][0]["values"]["bind.value"], json!("12"), "{plan}");
+        assert_eq!(plan["leaves"][0]["values"]["bind.value"], json!("Layer 1.50"), "{plan}");
+    }
+
+    /// Row 183: a `number_input` carries `display["bind.value"]`, the number by
+    /// the shared rule (`fmt_num`: at most four decimals, trailing zeros gone),
+    /// beside its canonical `values`, which stays unrounded.
+    #[test]
+    fn a_number_input_carries_its_shown_number_in_display() {
+        let panel = json!({"content": {"type": "col", "children": [
+            {"type": "number_input", "id": "n", "bind": {"value": "panel.v"}},
+        ]}});
+        for (v, shown) in [(12.0, "12"), (15.999975000000001, "16"), (14.399999999999999, "14.4")] {
+            let ctx = json!({"panel": {"v": v}});
+            let (plan, _) = panel_plan(&panel, 228, 0, &ctx, &Value::Null, &Value::Null);
+            assert_eq!(plan["leaves"][0]["display"]["bind.value"], json!(shown), "{v}: {plan}");
+            assert_eq!(plan["leaves"][0]["values"]["bind.value"].as_str().and_then(|t| t.parse::<f64>().ok()),
+                       Some(v), "{v}: the canonical value is not rounded");
+        }
     }
 
     /// THE COLOUR BAR'S PICTURE RIDES ON THE PLAN (STATUS-flask §249). A
@@ -2554,6 +3138,86 @@ mod tests {
         assert_eq!(reached.len(), 2, "vacuous: reached {reached:?}");
     }
 
+
+    /// #792's review (jas, LOW): a field whose `bind.hue` is absent, or does not
+    /// evaluate to a number, carries NO picture, as off H mode, never a field
+    /// drawn at hue 0 (red) that a broken bind would hide behind. The control:
+    /// a numeric hue draws.
+    #[test]
+    fn a_field_with_no_numeric_hue_carries_no_picture() {
+        use super::display_of;
+        use serde_json::{json, Map, Value};
+        let field = |bind: Value| json!({"type": "color_gradient", "bind": bind});
+        let ctx = json!({"dialog": {"h": 240, "radio_channel": "h", "word": "blue"}});
+        let empty = Map::new();
+        let picture = |node: &Value| display_of(node, &empty, &ctx).get("picture").cloned();
+        assert_eq!(picture(&field(json!({"hue": "dialog.h"}))),
+                   Some(json!(crate::color_picker_picture::field_data_uri(240.0))), "CONTROL: a numeric hue draws");
+        assert_eq!(picture(&field(json!({"saturation": "dialog.s"}))), None, "no bind.hue");
+        assert_eq!(picture(&field(json!({"hue": "dialog.word"}))), None, "a hue that is text");
+        assert_eq!(picture(&field(json!({"hue": "dialog.missing"}))), None, "a hue that resolves to nothing");
+    }
+
+    /// ROW 56 (STATUS-flask §692 (1), §700): a labelled `icon_button` carries
+    /// `parts`, its icon and label rects in plan coordinates, so a shell draws
+    /// icon then label with no layout of its own. The geometry: the icon
+    /// `size` × `size` at the left padding, centred vertically in the inner
+    /// height; the label from the icon's right edge + `gap` to the right
+    /// padding, the full inner height. Asymmetric padding here, so a
+    /// left/right swap cannot pass.
+    #[test]
+    fn a_labelled_icon_button_carries_its_icon_and_label_parts() {
+        use super::parts_of;
+        use serde_json::json;
+        let row = json!({"type": "icon_button", "label": "Zoom",
+                         "style": {"justify": "start", "gap": 8, "padding": "4 6 4 10", "size": 28}});
+        // rect (100, 50) 200 × 36: inner (110, 54) 184 × 28.
+        assert_eq!(parts_of(&row, 100, 50, 200, 36), Some(json!({
+            "icon": {"x": 110, "y": 54, "w": 28, "h": 28},
+            "label": {"x": 146, "y": 54, "w": 148, "h": 28}})));
+        // A taller row centres the icon in the inner height.
+        assert_eq!(parts_of(&row, 0, 0, 200, 48).unwrap()["icon"], json!({"x": 10, "y": 10, "w": 28, "h": 28}));
+        // No `justify` is start.
+        let mut plain = row.clone();
+        plain["style"].as_object_mut().unwrap().remove("justify");
+        assert_eq!(parts_of(&plain, 100, 50, 200, 36), parts_of(&row, 100, 50, 200, 36));
+        // No `size`: the icon is the inner height square.
+        let mut sizeless = row.clone();
+        sizeless["style"].as_object_mut().unwrap().remove("size");
+        assert_eq!(parts_of(&sizeless, 0, 0, 200, 40).unwrap()["icon"], json!({"x": 10, "y": 4, "w": 32, "h": 32}));
+    }
+
+    /// No parts: `center` or `end` (no YAML uses them, so a shell falls back
+    /// to icon-only, never to a guess), no `label`, or not an `icon_button`.
+    #[test]
+    fn no_parts_off_start_without_a_label_or_on_another_kind() {
+        use super::parts_of;
+        use serde_json::json;
+        for justify in ["center", "end"] {
+            let row = json!({"type": "icon_button", "label": "Zoom", "style": {"justify": justify, "size": 28}});
+            assert_eq!(parts_of(&row, 0, 0, 200, 36), None, "{justify}");
+        }
+        assert_eq!(parts_of(&json!({"type": "icon_button", "style": {"size": 28}}), 0, 0, 200, 36), None, "no label");
+        assert_eq!(parts_of(&json!({"type": "icon_button", "label": "", "style": {}}), 0, 0, 200, 36), None, "an empty label");
+        assert_eq!(parts_of(&json!({"type": "button", "label": "OK"}), 0, 0, 200, 36), None, "a button");
+    }
+
+    /// §700's addition: a rect too narrow for any label (padding + icon + gap
+    /// fill it) plans the ICON part only, never a label of width ≤ 0.
+    #[test]
+    fn a_rect_with_no_room_for_the_label_plans_the_icon_only() {
+        use super::parts_of;
+        use serde_json::json;
+        let row = json!({"type": "icon_button", "label": "Zoom",
+                         "style": {"gap": 8, "padding": "4 6 4 10", "size": 28}});
+        // 10 + 28 + 8 + 6 = 52: at width 52 the label is 0 wide, at 40 negative.
+        for w in [52, 40] {
+            let parts = parts_of(&row, 0, 0, w, 36).unwrap();
+            assert!(parts.get("label").is_none(), "width {w}: {parts}");
+            assert_eq!(parts["icon"], json!({"x": 10, "y": 4, "w": 28, "h": 28}), "width {w}");
+        }
+        assert_eq!(parts_of(&row, 0, 0, 53, 36).unwrap()["label"]["w"], json!(1), "one pixel of label");
+    }
 }
 
 /// `dock_layout` refuses rather than repairs: an `active` index outside its

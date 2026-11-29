@@ -29,6 +29,8 @@ import yaml
 from workspace_interpreter.effects import run_effects
 from workspace_interpreter.expr import evaluate
 from workspace_interpreter.state_store import StateStore
+from workspace_interpreter.tests.store_docs import (
+    Color, Group, Layer, LineTo, MoveTo, Path, Rect, Stroke, store_doc)
 
 _WS = os.path.join(os.path.dirname(__file__), "..", "..", "workspace")
 
@@ -42,28 +44,19 @@ ACTIONS = _yaml("actions.yaml")["actions"]
 BRUSHES = _yaml("panels", "brushes.yaml")
 
 
-def _path(x: float, brush: str | None) -> dict:
-    return {
-        "kind": "Path",
-        "d": [{"MoveTo": {"x": x, "y": 0.0}}, {"LineTo": {"x": x + 50.0, "y": 40.0}}],
-        "stroke": {"color": "#000000", "width": 2.0},
-        "stroke_brush": brush,
-    }
+def _path(x: float, brush: str | None) -> Path:
+    return Path(d=(MoveTo(x, 0.0), LineTo(x + 50.0, 40.0)),
+                stroke=Stroke(color=Color.from_hex("#000000"), width=2.0),
+                stroke_brush=brush)
 
 
-def _rect() -> dict:
-    return {"kind": "Rect", "x": 0.0, "y": 0.0, "width": 10.0, "height": 10.0}
+def _rect() -> Rect:
+    return Rect(x=0.0, y=0.0, width=10.0, height=10.0)
 
 
 def _store(children: list, selection: list) -> StateStore:
-    return StateStore(document={
-        "layers": [{
-            "kind": "Layer", "name": "L",
-            "common": {"visibility": "preview", "locked": False, "opacity": 1.0},
-            "children": children,
-        }],
-        "selection": selection,
-    })
+    return StateStore(document=store_doc(Layer(name="L", children=tuple(children)),
+                                         selected=selection))
 
 
 BRUSHED = "default_brushes/flat_10"
@@ -301,7 +294,7 @@ class TestSortBrushesByName:
 
 
 def _group(children: list) -> dict:
-    return {"kind": "Group", "children": children}
+    return Group(children=tuple(children))
 
 
 def _unused_store(children: list, selected: list[str]) -> StateStore:
@@ -446,3 +439,45 @@ class TestLibraryEditsAreNotUndoable:
             assert f"**{label}**" not in undoable, label
             assert f"**{label}**" in not_undoable, label
         assert "library_edit" not in undoable
+
+
+# ══════════════════════════════════════════════════════════════════
+# Show <Type> Brushes: toggle_brush_category
+# ══════════════════════════════════════════════════════════════════
+#
+# The panel menu's five "Show X Brushes" checkboxes ran a `log:` stub in every
+# port, so unchecking one changed nothing. The action toggles the type's
+# membership in panel.category_filter, through `list_toggle`.
+
+
+def _category_store(categories: list[str]) -> StateStore:
+    store = _store([], [])
+    store.init_panel("brushes", {"category_filter": list(categories)})
+    store.set_active_panel("brushes")
+    return store
+
+
+class TestToggleBrushCategory:
+    def test_the_action_toggles_its_type_in_the_filter(self):
+        assert ACTIONS["toggle_brush_category"]["effects"] == [
+            {"list_toggle": {"target": "panel.category_filter", "value": "param.type"}}]
+
+    def test_unchecking_removes_the_type_and_checking_restores_it(self):
+        store = _category_store(["calligraphic", "scatter", "art"])
+        run_effects(ACTIONS["toggle_brush_category"]["effects"], {"param": {"type": "scatter"}},
+                    store, actions=ACTIONS)
+        assert store.get_panel("brushes", "category_filter") == ["calligraphic", "art"]
+        run_effects(ACTIONS["toggle_brush_category"]["effects"], {"param": {"type": "scatter"}},
+                    store, actions=ACTIONS)
+        assert sorted(store.get_panel("brushes", "category_filter")) == ["art", "calligraphic", "scatter"]
+
+    def test_unchecking_all_leaves_an_empty_filter(self):
+        store = _category_store(["art"])
+        run_effects(ACTIONS["toggle_brush_category"]["effects"], {"param": {"type": "art"}},
+                    store, actions=ACTIONS)
+        assert store.get_panel("brushes", "category_filter") == []
+
+    def test_every_menu_row_passes_its_own_type(self):
+        rows = [m for m in BRUSHES["menu"] if isinstance(m, dict) and m.get("action") == "toggle_brush_category"]
+        types = [r["params"]["type"] for r in rows]
+        assert sorted(types) == sorted(BRUSHES["state"]["category_filter"]["default"])

@@ -309,49 +309,20 @@ public struct JasCommands: Commands {
             // handler existed before — the menu had no Quit item).
             NSApplication.shared.terminate(nil)
         // Edit
-        case "undo":
-            model?.undo()
-        case "redo":
-            model?.redo()
         case "cut":
             cutSelection()
         case "copy":
             copySelection()
-        case "paste":
-            // R2: plain Paste FLATTENS into the active layer.
-            pasteClipboard(offset: pasteOffset)
-        case "paste_in_place":
-            pasteClipboard(offset: 0.0)
-        // R3 (LAYER_STRUCTURE.md): the separate, explicit command. Menu-only by
-        // design — see workspace/shortcuts.yaml for why it takes no chord.
-        case "paste_preserving_layers":
-            pasteClipboard(offset: pasteOffset, preserveLayers: true)
-        case "select_all":
-            selectAll()
-        // Object
-        case "group":
-            groupSelection()
-        case "ungroup":
-            ungroupSelection()
-        case "ungroup_all":
-            ungroupAll()
-        case "lock":
-            lockSelection()
-        case "unlock_all":
-            unlockAll()
-        case "hide_selection":
-            hideSelection()
-        case "show_all":
-            showAll()
-        case "make_instance":
-            makeInstance()
-        case "promote_to_concept":
-            // CONCEPTS.md §10 — the fitter / promote. New menu route to the
-            // existing ConceptsPanel intercept (was only reachable from the
-            // panel before). No-op unless exactly one element is selected
-            // (the native enabled predicate already gates the menu item).
-            guard let model = model else { return }
-            ConceptsPanel.dispatch("promote_to_concept", model: model)
+        // Each runs its action's YAML (`doc.paste`), which holds the offset and
+        // the layer choice. R2: plain Paste FLATTENS into the active layer; R3
+        // (LAYER_STRUCTURE.md), the separate, explicit command, is menu-only by
+        // design (see workspace/shortcuts.yaml for why it takes no chord).
+        case "paste", "paste_in_place", "paste_preserving_layers":
+            if let model = model { EditClipboard.paste(action: action, model: model) }
+        // The Edit / Object model verbs run their declared action (`doc.op`,
+        // or `doc.make_instance`), as the engine's door and the web menu do.
+        case _ where MenuActions.yamlVerbs.contains(action):
+            if let model = model { LayersPanel.dispatchYamlAction(action, model: model) }
         // View — the six zoom / fit verbs go through the ONE seam the canvas
         // keyboard chords and the toolbar double-click also use
         // (``ViewActions``), so all three surfaces agree with each other and
@@ -363,53 +334,12 @@ public struct JasCommands: Commands {
             guard let model = model else { return }
             ViewActions.dispatch(action, model: model)
         // Window
-        case "tile_panes":
-            guard let ws = workspace else { return }
-            // OP_LOG 3d-2: dispatch through the shared layout-op runtime.
-            // Swift's menu Tile neither clears canvas maximization nor
-            // applies a collapsed-dock override, so both params are omitted —
-            // byte-identical to the prior `pl.tilePanes(collapsedOverride:
-            // nil)` call and matching the bare corpus `tile_panes` path.
-            layoutApply(&ws.workspaceLayout,
-                        opTilePanes(setCanvasMaximized: nil, overridePane: nil))
-            ws.workspaceLayout.saveIfNeeded()
-        case "toggle_pane":
+        case _ where WindowLayoutVerb.op(action, params: params) != nil:
+            // Window: Tile, Toolbar, Panels and every panel item apply their
+            // shared layout op (WindowLayoutVerb, also the FIFO's path).
             guard let ws = workspace,
-                  let paneId = params["pane"] as? String,
-                  let kind = paneKindForId(paneId) else { return }
-            // OP_LOG 3d-2: resolve live visibility against the pane layout,
-            // then dispatch hide/show through the shared layout-op runtime
-            // (only when a pane layout exists, matching the prior `panesMut`
-            // guard). Byte-identical to the prior `paneToggle` body.
-            if let visibleNow = ws.workspaceLayout.panes()?.isPaneVisible(kind) {
-                let op = visibleNow ? opHidePane(kind) : opShowPane(kind)
-                layoutApply(&ws.workspaceLayout, op)
-            }
-            ws.workspaceLayout.saveIfNeeded()
-        case "toggle_panel":
-            guard let ws = workspace,
-                  let panelId = params["panel"] as? String else { return }
-            guard let kind = panelKindForMenuId(panelId) else {
-                // Unknown panel id — graceful no-op.
-                return
-            }
-            // The ONE generic native toggle_panel path (actions.yaml contract),
-            // keyed by the panel-id string, identical to the Rust dispatch:
-            // SHOW -> make dock_main visible + expanded, append to its LAST
-            // group, activate (showPanelInLastGroup); HIDE -> close_panel + drop
-            // the emptied group (shared layout-op runtime). This makes Gradient
-            // and Concepts reachable, same as every other panel.
-            // Routed on `panelOnScreen`, NOT on group membership: a
-            // background tab is a member that is drawn nowhere, and routing it
-            // to the close branch deleted the panel the artist was asking to
-            // see (they saw nothing happen, then had to click twice).
-            if ws.workspaceLayout.panelOnScreen(kind) {
-                if let addr = findPanel(ws.workspaceLayout, kind) {
-                    layoutApply(&ws.workspaceLayout, opClosePanel(addr))
-                }
-            } else {
-                ws.workspaceLayout.revealPanel(kind)
-            }
+                  let op = WindowLayoutVerb.op(action, params: params) else { return }
+            layoutApply(&ws.workspaceLayout, op)
             ws.workspaceLayout.saveIfNeeded()
         default:
             break
@@ -425,12 +355,12 @@ public struct JasCommands: Commands {
         SwiftUI.Group {
             if let ws = workspace {
                 Menu("Workspace \u{25B6}") {
-                    let visibleLayouts = ws.appConfig.savedLayouts.filter { $0 != workspaceLayoutName }
-                    ForEach(visibleLayouts, id: \.self) { name in
-                        let isActive = name == ws.appConfig.activeLayout
-                        let prefix = isActive ? "\u{2713} " : "    "
-                        Button(prefix + name) {
-                            ws.switchLayout(name)
+                    // One rule, pinned by submenu_entries.json.
+                    ForEach(MenuState.workspaceEntries(saved: ws.appConfig.savedLayouts,
+                                                       active: ws.appConfig.activeLayout), id: \.name) { entry in
+                        let prefix = entry.checked ? "\u{2713} " : "    "
+                        Button(prefix + entry.label) {
+                            ws.switchLayout(entry.name)
                         }
                     }
 
@@ -496,33 +426,16 @@ public struct JasCommands: Commands {
     private func appearanceSubmenu() -> some View {
         if let ws = workspace {
             Menu("Appearance \u{25B6}") {
-                ForEach(predefinedAppearances, id: \.name) { entry in
-                    let isActive = entry.name == (activeAppearanceName ?? "dark_gray")
-                    let prefix = isActive ? "\u{2713} " : "    "
+                // One rule, pinned by submenu_entries.json.
+                ForEach(MenuState.appearanceEntries(predefinedAppearances.map { ($0.name, $0.label) },
+                                                    active: activeAppearanceName), id: \.name) { entry in
+                    let prefix = entry.checked ? "\u{2713} " : "    "
                     Button(prefix + entry.label) {
                         ws.switchAppearance(entry.name)
                     }
                 }
             }
         }
-    }
-
-    private func findPanel(_ layout: WorkspaceLayout, _ kind: PanelKind) -> PanelAddr? {
-        for (_, dock) in layout.anchored {
-            for (gi, group) in dock.groups.enumerated() {
-                if let pi = group.panels.firstIndex(of: kind) {
-                    return PanelAddr(group: GroupAddr(dockId: dock.id, groupIdx: gi), panelIdx: pi)
-                }
-            }
-        }
-        for fd in layout.floating {
-            for (gi, group) in fd.dock.groups.enumerated() {
-                if let pi = group.panels.firstIndex(of: kind) {
-                    return PanelAddr(group: GroupAddr(dockId: fd.dock.id, groupIdx: gi), panelIdx: pi)
-                }
-            }
-        }
-        return nil
     }
 
     private func save() {
@@ -638,79 +551,22 @@ public struct JasCommands: Commands {
         }
     }
 
-    private func pasteClipboard(offset: Double, preserveLayers: Bool = false) {
-        guard let model = model else { return }
-        // Shared with the canvas context menu — see ``EditClipboard``.
-        EditClipboard.pasteClipboard(model, offset: offset, preserveLayers: preserveLayers)
-    }
-
-    // The model-pure Object / Edit menu verbs delegate to the shared
-    // ``MenuActions`` handlers (extracted so the cross-language ACTION corpus
-    // drives the SAME implementation, not a reimplementation). Each wrapper only
-    // unwraps the focused, optional ``Model``; the behavior — `withTxn`
-    // bracketing, Controller calls, id minting — lives in ``MenuActions``.
-
-    private func groupSelection() {
-        guard let model = model else { return }
-        MenuActions.groupSelection(model)
-    }
-
-    private func makeInstance() {
-        guard let model = model else { return }
-        MenuActions.makeInstance(model)
-    }
-
-    private func ungroupSelection() {
-        guard let model = model else { return }
-        MenuActions.ungroupSelection(model)
-    }
-
-    private func ungroupAll() {
-        guard let model = model else { return }
-        MenuActions.ungroupAll(model)
-    }
-
-    private func lockSelection() {
-        guard let model = model else { return }
-        MenuActions.lockSelection(model)
-    }
-
-    private func unlockAll() {
-        guard let model = model else { return }
-        MenuActions.unlockAll(model)
-    }
-
-    private func hideSelection() {
-        guard let model = model else { return }
-        MenuActions.hideSelection(model)
-    }
-
-    private func showAll() {
-        guard let model = model else { return }
-        MenuActions.showAll(model)
-    }
-
-    private func deleteSelection() {
-        guard let model = model else { return }
-        let doc = model.document
-        guard !doc.selection.isEmpty else { return }
-        // Reference-aware delete (warn-then-orphan): if deleting the selection
-        // would leave live instances pointing at a now-gone target, confirm
-        // first. Empty -> delete as today (no dialog). Cut is intentionally
-        // left unguarded for now (it may orphan silently — follow-on work).
-        let paths = doc.selection.map(\.path)
-        let orphaned = DependencyIndex.orphanedReferences(doc, paths)
-        if !orphaned.isEmpty && !JasCommands.confirmOrphaningDelete(orphaned.count) {
-            return
-        }
-        // OP_LOG.md §9 Phase P4 — route the menu Delete through the SHARED
-        // `opApply` dispatcher (`apply_delete_selection`, the SAME
-        // Document.deleteSelection body) so the gesture JOURNALS a real
-        // `delete_selection` op (one named undo step). The synchronous orphan
-        // NSAlert above IS Swift's confirm path; only the mutation routes here.
-        model.withTxn {
-            model.nameTxn("delete_orphan_confirm_ok")
-            opApply(model, Controller(model: model), ["op": "delete_selection"])
+    /// The reference-aware delete every Swift Delete route runs (the canvas's
+    /// Delete key and context menu, a YAML tool's `dispatch: delete_selection`;
+    /// the menubar has no Delete item):
+    /// actions.yaml `delete_selection`. Nothing selected changes nothing; a
+    /// delete that would strand a live reference leaves `delete_orphan_confirm`
+    /// open in the store, which the Mac presents AS its NSAlert (`confirm`,
+    /// injectable for tests): the dialog is closed there, and a Delete runs
+    /// `delete_orphan_confirm_ok`'s YAML. Otherwise ONE undo step.
+    static func runDeleteSelection(_ model: Model,
+                                   confirm: (Int) -> Bool = JasCommands.confirmOrphaningDelete) {
+        LayersPanel.dispatchYamlAction("delete_selection", model: model)
+        guard model.stateStore.getDialogId() == "delete_orphan_confirm" else { return }
+        let count = (model.stateStore.getDialogParams()?["count"] as? Int) ?? 0
+        model.stateStore.closeDialog()
+        if confirm(count) {
+            LayersPanel.dispatchYamlAction("delete_orphan_confirm_ok", model: model)
         }
     }
 
@@ -750,11 +606,6 @@ public struct JasCommands: Commands {
         return alert.runModal() == .alertFirstButtonReturn
     }
 
-    private func selectAll() {
-        guard let model = model else { return }
-        MenuActions.selectAll(model)
-    }
-
     private func cutSelection() {
         guard let model = model else { return }
         // Shared with the canvas context menu — see ``EditClipboard``. The
@@ -765,8 +616,8 @@ public struct JasCommands: Commands {
 
     private func copySelection() {
         guard let model = model else { return }
-        // Shared with the canvas context menu — see ``EditClipboard``.
-        EditClipboard.copySelection(model)
+        // As the canvas context menu: the action's YAML (``EditClipboard/copy(model:pasteboard:)``).
+        EditClipboard.copy(model: model)
     }
 }
 
@@ -785,6 +636,34 @@ let menuPanelIds: [String] = [
 
 /// Map a bundle pane id (`"toolbar"`, `"dock"`) to ``PaneKind``. Free function
 /// shared by the menu dispatch and the menu-ctx builder.
+/// The Window menu's layout verbs: the ONE mapping from a Window menu action to
+/// its shared layout op. The menu applies the op (and saves the layout); the
+/// test FIFO applies the same op, so a harness drives the menu's own path.
+/// nil means the action is not a Window layout verb, or names no known pane or
+/// panel (a graceful no-op, as the menu always was).
+public enum WindowLayoutVerb {
+    public static func op(_ action: String, params: [String: Any]) -> [String: Any]? {
+        switch action {
+        case "tile_panes":
+            // Swift's menu Tile neither clears canvas maximization nor applies
+            // a collapsed-dock override, so both params are omitted (OP_LOG
+            // 3d-2: byte-identical to the bare corpus `tile_panes` path).
+            return opTilePanes(setCanvasMaximized: nil, overridePane: nil)
+        case "toggle_pane":
+            // Hide vs show is decided by the op from the live pane layout.
+            guard let id = params["pane"] as? String, let kind = paneKindForId(id) else { return nil }
+            return opTogglePane(kind)
+        case "toggle_panel":
+            // The action's YAML `layout:` effect: hide a panel that is on
+            // screen, else reveal it.
+            guard let id = params["panel"] as? String, let kind = panelKindForMenuId(id) else { return nil }
+            return opTogglePanel(kind)
+        default:
+            return nil
+        }
+    }
+}
+
 func paneKindForId(_ id: String) -> PaneKind? {
     switch id {
     case "toolbar": return .toolbar

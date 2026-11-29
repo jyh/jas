@@ -89,6 +89,22 @@ impl EffectsReport {
     }
 }
 
+/// The Layers isolation stack's effect target. It is the DOCUMENT's
+/// (`Model::isolation_stack`) wherever a model is present: the engine's Layers
+/// scope publishes it back as `panel.isolation_stack` (`panel_scope`), and the
+/// web's renderer routes it to the same stack before reaching here.
+pub(crate) const ISOLATION_STACK: &str = "panel.isolation_stack";
+
+/// A path value as indices: a PATH, or a list of non-negative integers (a
+/// panel selection seeded as plain lists evaluates to a list). `None` otherwise.
+fn index_path(v: &Value) -> Option<Vec<usize>> {
+    match v {
+        Value::Path(p) => Some(p.clone()),
+        Value::List(items) => items.iter().map(|i| i.as_u64().map(|n| n as usize)).collect(),
+        _ => None,
+    }
+}
+
 /// Execute a list of effects, and report what was not done.
 ///
 /// `model` is optional. When supplied, `doc.*` effects dispatch to
@@ -142,6 +158,21 @@ pub trait EffectHost {
         _store: &mut StateStore,
         _model: Option<&mut Model>,
     ) -> Option<Option<Unhandled>> {
+        None
+    }
+
+    /// The pre-flight passed and the real run follows: discard what the dry
+    /// run did to state this host holds OUTSIDE the store and the model (the
+    /// engine's lent layout), so the batch acts once. The default holds none.
+    fn rewind(&mut self) {}
+
+    /// Run one verb of the layout-op runtime, from a `layout: {op, ...}`
+    /// effect whose fields the runner has already evaluated (`op` literal,
+    /// every other string an expression). `Some(None)`: the host ran it.
+    /// `Some(Some(u))`: the host refuses it by name. `None` (the default): the
+    /// host holds no layout, and the effect is reported unknown, as before
+    /// this hook.
+    fn layout_op(&mut self, _op: &serde_json::Value) -> Option<Option<Unhandled>> {
         None
     }
 
@@ -267,8 +298,35 @@ fn run_effects_into<'h>(
                 }
             }
             serde_json::Value::Object(map) => {
+                // `as:` binds a Layers verb's return value for the rest of the
+                // batch (`layer_doc_effects::binding`), computed BEFORE the verb
+                // runs, so a deletion binds the element it removes.
+                let bound = match (map.get("as").and_then(|v| v.as_str()), model.as_deref()) {
+                    (Some(as_name), Some(m)) => map.iter()
+                        .find(|(k, _)| crate::interpreter::layer_doc_effects::VERBS.contains(&k.as_str()))
+                        .and_then(|(k, spec)| crate::interpreter::layer_doc_effects::binding(
+                            k, spec, &|e| eval_expr(e, store, &ctx), m))
+                        .map(|v| (as_name.to_string(), v)),
+                    _ => None,
+                };
+                // `doc.new_symbol` binds a value that exists only AFTER it runs
+                // (the master id), so with an `as:` name it runs here.
+                if let (true, Some(as_name), Some(m)) = (map.contains_key("doc.new_symbol"),
+                        map.get("as").and_then(|v| v.as_str()), model.as_deref_mut()) {
+                    let master = crate::interpreter::symbols_host::run_new_symbol(m);
+                    if let Some(c) = ctx.to_mut().as_object_mut() {
+                        c.insert(as_name.to_string(), master.map_or(serde_json::Value::Null, serde_json::Value::String));
+                    }
+                    report_writes(store, model.as_deref_mut(), host.as_deref_mut());
+                    continue;
+                }
                 run_one(map, &ctx, store, model.as_deref_mut(), actions, dialogs,
                         host.as_deref_mut(), report);
+                if let Some((as_name, v)) = bound {
+                    if let Some(m) = ctx.to_mut().as_object_mut() {
+                        m.insert(as_name, v);
+                    }
+                }
             }
             // `- snapshot` (every align and boolean action's first effect) is
             // a string. The reference runs a bare string as `{s: null}`
@@ -449,20 +507,30 @@ pub fn open_dialog_in(
     if let Some(key) = push_over {
         store.push_dialog(Some(key));
     }
-    // Extract state defaults
+    // Extract state defaults and the derived properties: a key with a `get`
+    // is computed on read and stores no default; one with a `set` runs its
+    // lambda on write (the reference's `open_dialog`).
     let mut defaults = std::collections::HashMap::new();
+    let mut props = std::collections::HashMap::new();
     if let Some(serde_json::Value::Object(state_defs)) = dlg_def.get("state") {
         for (key, defn) in state_defs {
-            let default_val = if let serde_json::Value::Object(d) = defn {
-                d.get("default").cloned().unwrap_or(serde_json::Value::Null)
+            if let serde_json::Value::Object(d) = defn {
+                let prop: serde_json::Map<String, serde_json::Value> = ["get", "set"].iter()
+                    .filter_map(|k| d.get(*k).map(|v| (k.to_string(), v.clone())))
+                    .collect();
+                if !prop.is_empty() {
+                    props.insert(key.clone(), serde_json::Value::Object(prop));
+                }
+                if !d.contains_key("get") {
+                    defaults.insert(key.clone(), d.get("default").cloned().unwrap_or(serde_json::Value::Null));
+                }
             } else {
-                defn.clone()
-            };
-            defaults.insert(key.clone(), default_val);
+                defaults.insert(key.clone(), defn.clone());
+            }
         }
     }
     // Init dialog
-    store.init_dialog(dlg_id, defaults, resolved_params);
+    store.init_dialog_with_props(dlg_id, defaults, resolved_params, props);
     // Evaluate init expressions (in order: a later init may read an earlier
     // one). The DIALOG's params must win over the opening action's: an init
     // reads `param.*` meaning its own dialog's. The reference drops the outer
@@ -574,9 +642,34 @@ fn run_one<'h>(
         }
     }
 
-    // ── Brush library edits (brush.*) — their own function, because only
-    // `options_confirm` needs the document (W2b-18).
-    if let Some((name, spec)) = effect.iter().find(|(k, _)| k.starts_with("brush.")) {
+    // ── layout: {op: <verb>, <field>: <expr>, ...} — one verb of the shared
+    // layout-op runtime, offered to a host that holds a layout. `op` is the
+    // literal verb; every other string is an expression, as the web route
+    // evaluates it (`renderer.rs` `run_yaml_effect`).
+    if let (Some(spec), Some(h)) = (effect.get("layout").and_then(|v| v.as_object()), host.as_deref_mut()) {
+        let op: serde_json::Map<String, serde_json::Value> = spec.iter().map(|(k, v)| {
+            let val = match v.as_str() {
+                Some(e) if k != "op" => value_to_json(&eval(e, ctx)),
+                _ => v.clone(),
+            };
+            (k.clone(), val)
+        }).collect();
+        match h.layout_op(&serde_json::Value::Object(op)) {
+            Some(None) => return,
+            Some(Some(refused)) => {
+                report.unhandled.push(refused);
+                return;
+            }
+            None => {} // no layout: reported unknown below, as before
+        }
+    }
+
+    // ── Brush and swatch library edits (brush.*, swatch.*, and
+    // gradient.save_library) — their own
+    // function, because only a few arms need the document (W2b-18).
+    if let Some((name, spec)) = effect.iter()
+        .find(|(k, _)| k.starts_with("brush.") || k.starts_with("swatch.") || k.as_str() == "gradient.save_library")
+    {
         run_brush_effect(name, spec, ctx, store, model.as_deref_mut(), report);
         return;
     }
@@ -604,6 +697,17 @@ fn run_one<'h>(
     // keys (no leading `state.`/`panel.`/`tool.`) continue to write
     // to the global state map — preserves existing call-site
     // behavior from before the tool-state scope was introduced.
+    // STATUS-jas item 37: toggle `value` (an expression) in the LIST
+    // preference at `key` (a literal dotted path), as a user override.
+    if let Some(serde_json::Value::Object(args)) = effect.get("preferences.toggle_member") {
+        let key = args.get("key").and_then(|v| v.as_str()).unwrap_or("");
+        let value = resolve_value_or_expr(args.get("value"), store, ctx);
+        if !key.is_empty() && !value.is_null() {
+            crate::interpreter::preferences::toggle_member(key, &value);
+        }
+        return;
+    }
+
     if let Some(serde_json::Value::Object(pairs)) = effect.get("set") {
         for (key, expr) in pairs {
             // A string is an expression; any other value is a bare YAML
@@ -850,6 +954,21 @@ fn run_one<'h>(
         let max_length = lp.get("max_length").and_then(|v| v.as_u64()).map(|n| n as usize);
 
         let parts: Vec<&str> = target.splitn(2, '.').collect();
+        if target == ISOLATION_STACK {
+            // G11 (STATUS-jas row 73): the isolation stack is the DOCUMENT's
+            // (`Model::isolation_stack`), which the anchor tools read. Until
+            // 2026-11-07 it landed ONLY in the active panel's store bucket, so
+            // the engine's Enter Isolation Mode filled the breadcrumb and no tool
+            // saw it, and a TOOL's dispatch (no active panel) reached nothing.
+            // The bucket below is still written, as a mirror kept by this one
+            // writer, for the readers that evaluate against the store.
+            // Row 211: a level must be a CONTAINER in the document. An empty
+            // `container_id` resolves to the root path and an out-of-range one
+            // to no element; both were pushed. Swift's twin guards its push.
+            if let (Some(m), Some(p)) = (model.as_deref_mut(), index_path(&value)) {
+                m.push_isolation_level(p);
+            }
+        }
         if parts.len() == 2 && parts[0] == "panel" {
             if let Some(active) = store.active_panel_id().map(|s| s.to_string()) {
                 store.list_push(&active, parts[1], value_to_json(&value), unique, max_length);
@@ -870,16 +989,40 @@ fn run_one<'h>(
         return;
     }
 
-    // list_toggle: { target, value } — set membership (the Layers type
-    // filter). Same target law as list_push: `panel.<key>` on the active panel.
+    // open_menu: { id } | id — ask the host to pop up the declared menu
+    // item's submenu (the brush-library design, A.3). The id is a LITERAL, as
+    // open_dialog's is; it is recorded as `pending_menu`, the latest request
+    // winning; an empty or non-string id records nothing. Mirrors the
+    // reference's arm and Swift's.
+    if let Some(om) = effect.get("open_menu") {
+        let id = match om {
+            serde_json::Value::Object(o) => o.get("id").and_then(|v| v.as_str()),
+            other => other.as_str(),
+        };
+        if let Some(id) = id.filter(|s| !s.is_empty()) {
+            store.pending_menu = Some(id.to_string());
+        }
+        return;
+    }
+
+    // list_toggle: { target, value, panel?, key?, insert? } — set membership
+    // (the Layers type filter, the Layers twirl's collapsed_paths; keyed over
+    // objects, the Brushes panel's open_libraries). `panel.<key>` on the
+    // named panel when `panel` is given, as set_panel_state, else the active.
     if let Some(serde_json::Value::Object(lt)) = effect.get("list_toggle") {
         let target = lt.get("target").and_then(|v| v.as_str()).unwrap_or("");
         let value_expr = lt.get("value").and_then(|v| v.as_str()).unwrap_or("null");
         let value = eval_expr(value_expr, store, ctx);
         let parts: Vec<&str> = target.splitn(2, '.').collect();
         if parts.len() == 2 && parts[0] == "panel" {
-            if let Some(active) = store.active_panel_id().map(|s| s.to_string()) {
-                store.list_toggle(&active, parts[1], value_to_json(&value));
+            let panel = match lt.get("panel").and_then(|v| v.as_str()) {
+                Some(named) => Some(named.to_string()),
+                None => store.active_panel_id().map(|s| s.to_string()),
+            };
+            if let Some(panel) = panel {
+                store.list_toggle_keyed(&panel, parts[1], value_to_json(&value),
+                                        lt.get("key").and_then(|v| v.as_str()),
+                                        lt.get("insert").and_then(|v| v.as_object()));
             }
         }
         return;
@@ -958,9 +1101,8 @@ fn run_one<'h>(
                     Some(action_name), host.as_deref_mut(), report);
             }
             // No effects list at all: nothing runs. The compiled workspace
-            // gives every action a list (a declared placeholder such as
-            // `set_fill_type_gradient` gets `[]`, the arm above), so only a
-            // hand-built catalog reaches this.
+            // gives every action a list (a declared placeholder gets `[]`,
+            // the arm above), so only a hand-built catalog reaches this.
             _ => report.unhandled.push(Unhandled::EmptyAction(action_name.to_string())),
         }
         return;
@@ -1103,6 +1245,74 @@ fn run_one<'h>(
         return;
     }
 
+    // pop: `panel.<key>` drops the last item of that list in the ACTIVE panel's
+    // scope; any other target, the last item of that global list. An empty or
+    // missing list is left alone (the reference's `pop`). The web's renderer
+    // pops its typed isolation stack before reaching here. Until 2026-10-25
+    // no arm existed and the engine refused Exit Isolation Mode.
+    if let Some(target) = effect.get("pop").and_then(|v| v.as_str()) {
+        let popped = |v: &serde_json::Value| match v.as_array() {
+            Some(a) if !a.is_empty() => Some(serde_json::Value::Array(a[..a.len() - 1].to_vec())),
+            _ => None,
+        };
+        if target == ISOLATION_STACK {
+            // G11: the document's stack, as `list_push` above; the bucket
+            // below is popped too (the mirror).
+            if let Some(m) = model.as_deref_mut() { m.isolation_stack.pop(); }
+        }
+        if let Some(key) = target.strip_prefix("panel.") {
+            if let Some(pid) = store.active_panel_id().map(str::to_string) {
+                if let Some(v) = popped(store.get_panel(&pid, key)) {
+                    store.set_panel(&pid, key, v);
+                }
+            }
+        } else if let Some(v) = popped(store.get(target)) {
+            store.set(target, v);
+        }
+        return;
+    }
+
+    // toggle_paragraph_field: <field> and reset_paragraph_panel: the Paragraph
+    // panel menu's Hanging Punctuation and Reset Panel. The panel is derived
+    // from the SELECTION (`paragraph_host::panel_from_document`, the base every
+    // paragraph write uses), the one field is flipped, or the panel reset to
+    // its defaults, and the whole panel is applied to the selected paragraphs.
+    // The web renderer runs its typed copy of the same law before reaching
+    // here. Until 2026-10-25 no arm existed and the engine refused both rows.
+    if let Some(field) = effect.get("toggle_paragraph_field").and_then(|v| v.as_str()) {
+        use super::paragraph_host;
+        if let Some(m) = model.as_deref_mut() {
+            let mut pp = paragraph_host::panel_from_document(m.document());
+            let cur = match field {
+                "hyphenate" => pp.hyphenate,
+                "hanging_punctuation" => pp.hanging_punctuation,
+                _ => {
+                    report.unhandled.push(Unhandled::UnknownEffect(format!("toggle_paragraph_field:{field}")));
+                    return;
+                }
+            };
+            pp.set_field(field, &serde_json::json!(!cur));
+            paragraph_host::apply_to_selection(m, &pp);
+        }
+        return;
+    }
+    if effect.contains_key("reset_paragraph_panel") {
+        if let Some(m) = model.as_deref_mut() {
+            super::paragraph_host::apply_to_selection(m, &Default::default());
+        }
+        return;
+    }
+
+    // reset_boolean_panel: the Boolean panel's Reset Panel. Its transient state
+    // is the last operation, which Repeat replays; outside the web app (whose
+    // renderer clears its typed `boolean_panel.last_op` before reaching here)
+    // that state is `state.last_boolean_op`, so it is cleared there. Until
+    // 2026-10-25 no arm existed and the engine refused the menu row.
+    if effect.contains_key("reset_boolean_panel") {
+        store.set("last_boolean_op", serde_json::Value::Null);
+        return;
+    }
+
     // log: message. It does nothing, and every `log` in actions.yaml marks
     // work a platform supplies, so it is reported as not done.
     if let Some(message) = effect.get("log") {
@@ -1206,6 +1416,79 @@ fn run_brush_effect(
                 None => report.unhandled.push(Unhandled::NoModel(name.to_string())),
             }
         }
+        "swatch.duplicate_selected" | "swatch.delete_selected" | "swatch.sort_by_name" => {
+            // The Swatches panel's library verbs (actions.yaml; the reference
+            // is `workspace_interpreter/effects.py`). `library` is an
+            // expression; `indices` (duplicate, delete) evaluates to the
+            // panel's selected INDICES. A missing library is a no-op.
+            if let serde_json::Value::Object(args) = spec {
+                let lib_id = eval_string(args.get("library"), store, ctx);
+                let indices = eval_index_list(args.get("indices"), store, ctx);
+                if !lib_id.is_empty() {
+                    swatch_library_verb(store, name, &lib_id, &indices);
+                }
+            }
+        }
+        "swatch.store" => {
+            // Swatch Options' OK (actions.yaml `swatch_options_confirm`; the
+            // reference is workspace_interpreter/effects.py). Edit replaces
+            // the swatch at `index`, create appends; every operand is an
+            // expression. A missing library or a bad edit index is a no-op.
+            if let serde_json::Value::Object(args) = spec {
+                let lib_id = eval_string(args.get("library"), store, ctx);
+                let path = format!("swatch_libraries.{lib_id}.swatches");
+                if let (false, serde_json::Value::Array(mut swatches)) =
+                    (lib_id.is_empty(), store.get_data_path(&path))
+                {
+                    let eval_json = |k: &str| match args.get(k) {
+                        Some(serde_json::Value::String(e)) => value_to_json(&eval_expr(e, store, ctx)),
+                        Some(other) => other.clone(),
+                        None => serde_json::Value::Null,
+                    };
+                    let hex = match eval_json("color") {
+                        serde_json::Value::String(c) => c.trim_start_matches('#').to_lowercase(),
+                        _ => "000000".to_string(),
+                    };
+                    let mode = eval_json("color_mode").as_str().filter(|m| !m.is_empty()).unwrap_or("rgb").to_string();
+                    let swatch = serde_json::json!({
+                        "name": eval_json("name").as_str().unwrap_or(""),
+                        "color": format!("#{hex}"),
+                        "color_mode": mode,
+                        "color_type": "process",
+                        "global": false,
+                    });
+                    let ok = if eval_json("mode") == serde_json::json!("edit") {
+                        match eval_json("index").as_f64() {
+                            Some(i) if i >= 0.0 && i.fract() == 0.0 && (i as usize) < swatches.len() => {
+                                swatches[i as usize] = swatch;
+                                true
+                            }
+                            _ => false,
+                        }
+                    } else {
+                        swatches.push(swatch);
+                        true
+                    };
+                    if ok {
+                        store.set_data_path(&path, serde_json::Value::Array(swatches));
+                    }
+                }
+            }
+        }
+        "swatch.select_unused" | "swatch.add_used_colors" => {
+            // Both read the document's fill and stroke colours.
+            let Some(m) = model else {
+                report.unhandled.push(Unhandled::NoModel(name.to_string()));
+                return;
+            };
+            if let serde_json::Value::Object(args) = spec {
+                let lib_id = eval_string(args.get("library"), store, ctx);
+                if !lib_id.is_empty() {
+                    let used = document_colours(m.document());
+                    swatch_colour_verb(store, name, &lib_id, &used);
+                }
+            }
+        }
         "brush.delete_selected" => {
             // Spec: { library, slugs } — filter library.brushes
             // against the selected slug list, clear panel selection.
@@ -1301,8 +1584,65 @@ fn run_brush_effect(
                 }
             }
         }
+        "brush.save_library" | "swatch.save_library" | "gradient.save_library" => {
+            // Spec: { library, name }, both EXPRESSIONS (the brush-library
+            // design, B.2; Swatches by §3.4). The slug is
+            // `brush_library_slug(name)`; the source's own slug saves IN
+            // PLACE, another existing slug takes the first free `_2`, `_3`,
+            // ...; the library written is a deep copy of the source with
+            // `name` set; a NEW one opens expanded and becomes the selected
+            // library (its selection kept); one `{kind, slug, manifest}`
+            // request goes on `pending_writes` for the host. An empty name or
+            // a missing source is a no-op. Mirrors the reference's
+            // `_save_library`.
+            if let serde_json::Value::Object(args) = spec {
+                // A new GRADIENT library becomes the active one (the panel shows
+                // one; design 2026-11-17 §2) rather than joining an open list.
+                let (kind, panel) = match name {
+                    "brush.save_library" => ("brush", "brushes"),
+                    "swatch.save_library" => ("swatch", "swatches"),
+                    _ => ("gradient", "gradient"),
+                };
+                let lib_id = eval_string(args.get("library"), store, ctx);
+                let lib_name = eval_string(args.get("name"), store, ctx);
+                save_library(store, kind, panel, &lib_id, lib_name);
+                if kind == "brush" {
+                    sync_canvas_brushes(store);
+                }
+            }
+        }
         _ => report.unhandled.push(Unhandled::UnknownEffect(name.to_string())),
     }
+}
+
+/// Save library `lib_id` of `data.<kind>_libraries` under `lib_name`: the
+/// `brush.save_library` / `swatch.save_library` law (the arm above).
+fn save_library(store: &mut StateStore, kind: &str, panel: &str, lib_id: &str, lib_name: String) {
+    let libs = store.get_data_path(&format!("{kind}_libraries"));
+    let Some(mut copy) = libs.get(lib_id).filter(|v| v.is_object()).cloned() else { return };
+    if lib_id.is_empty() || lib_name.is_empty() {
+        return;
+    }
+    let base = brush_library_slug(&lib_name);
+    let mut slug = base.clone();
+    if slug != lib_id && libs.get(&slug).is_some() {
+        let mut n = 2;
+        while libs.get(format!("{base}_{n}")).is_some() { n += 1; }
+        slug = format!("{base}_{n}");
+    }
+    copy["name"] = serde_json::Value::String(lib_name);
+    store.set_data_path(&format!("{kind}_libraries.{slug}"), copy.clone());
+    if slug != lib_id && kind == "gradient" {
+        store.set_panel(panel, "active_library_id", serde_json::Value::String(slug.clone()));
+    } else if slug != lib_id {
+        let mut insert = serde_json::Map::new();
+        insert.insert("collapsed".to_string(), serde_json::Value::Bool(false));
+        store.list_toggle_keyed(panel, "open_libraries",
+                                serde_json::Value::String(slug.clone()), Some("id"), Some(&insert));
+        store.set_panel(panel, "selected_library", serde_json::Value::String(slug.clone()));
+    }
+    store.pending_writes.push(serde_json::json!(
+        {"kind": format!("{kind}_library"), "slug": slug, "manifest": copy}));
 }
 
 /// The eight print-config field effects and the `op_apply` verb each one
@@ -1352,6 +1692,13 @@ fn run_doc_effect(
     model: &mut Model,
     report: &mut EffectsReport,
 ) {
+    // The Layers panel's structural verbs: one implementation, the web's too.
+    {
+        let snapshot = &*store;
+        if crate::interpreter::layer_doc_effects::run(name, spec, ctx, &|e| eval_expr(e, snapshot, ctx), model) {
+            return;
+        }
+    }
     match name {
         "doc.snapshot" => {
             model.begin_txn();
@@ -1385,6 +1732,31 @@ fn run_doc_effect(
             // call this so the close_dialog flow doesn't revert the
             // committed transform.
             model.clear_preview_snapshot();
+        }
+        // The Opacity panel's two previews (row 169 slice 3). VIEW STATE on the
+        // Model, never a document op: neither journals, so undo and replay
+        // never step through them. `mask: true` edits the first selected
+        // element's mask; false, or no selection, edits the content.
+        "doc.set_editing_target" => {
+            use crate::document::model::EditingTarget;
+            let mask = spec.get("mask").and_then(|v| v.as_str())
+                .map(|e| eval_expr(e, store, ctx).to_bool())
+                .or_else(|| spec.get("mask").and_then(|v| v.as_bool()))
+                .unwrap_or(false);
+            let first = model.document().selection.first().map(|es| es.path.clone());
+            model.editing_target = match (mask, first) {
+                (true, Some(path)) => EditingTarget::Mask(path),
+                _ => EditingTarget::Content,
+            };
+        }
+        // Alt on the mask preview: isolate the first selected element's mask,
+        // or leave isolation when it is on.
+        "doc.toggle_mask_isolation" => {
+            let first = model.document().selection.first().map(|es| es.path.clone());
+            model.mask_isolation_path = match &model.mask_isolation_path {
+                Some(_) => None,
+                None => first,
+            };
         }
         "doc.clear_selection" => {
             Controller::clear_selection(model);
@@ -1613,11 +1985,21 @@ fn run_doc_effect(
                 let ry = y1.min(y2);
                 let rw = (x2 - x1).abs();
                 let rh = (y2 - y1).abs();
-                let op = serde_json::json!({
+                let mut op = serde_json::json!({
                     "op": "select_rect",
                     "x": rx, "y": ry, "width": rw, "height": rh,
                     "extend": additive,
                 });
+                // G11: `root` (selection.yaml passes the innermost isolation
+                // entry) rides the op ONLY when non-empty, so an op recorded
+                // outside isolation is byte-identical to before.
+                let root = match args.get("root") {
+                    Some(serde_json::Value::String(e)) => index_path(&eval_expr(e, store, ctx)),
+                    _ => None,
+                };
+                if let Some(r) = root.filter(|r| !r.is_empty()) {
+                    op["root"] = serde_json::json!(r);
+                }
                 let _ = crate::document::op_apply::op_apply(model, &op);
             }
         }
@@ -1937,7 +2319,7 @@ fn run_doc_effect(
             // is silent.
             //
             // Snapshots before mutating so the delete is undoable.
-            artboard_delete_panel_selected(model, store);
+            artboard_delete_panel_selected(model, store, ctx);
         }
         "doc.artboard.duplicate_init" => {
             // Create the duplicate-in-progress at the source artboard's
@@ -1964,14 +2346,14 @@ fn run_doc_effect(
                 let vp_cursor_y = eval_number(args.get("cursor_y"), store, ctx);
                 let (press_x, press_y) = viewport_to_doc(model, vp_press_x, vp_press_y);
                 let (cursor_x, cursor_y) = viewport_to_doc(model, vp_cursor_x, vp_cursor_y);
-                artboard_move_apply(model, store, press_x, press_y,
+                artboard_move_apply(model, store, ctx, press_x, press_y,
                     cursor_x, cursor_y, false);
             }
         }
         "doc.artboard.duplicate_commit" => {
             // Re-applies translate with integer-pt rounded
             // displacement; same path as move_commit.
-            artboard_move_commit(model, store);
+            artboard_move_commit(model, store, ctx);
         }
         "doc.artboard.move_apply" => {
             // Live drag-to-move per ARTBOARD_TOOL.md §Drag-to-move.
@@ -1984,9 +2366,14 @@ fn run_doc_effect(
                 let (press_x, press_y) = viewport_to_doc(model, vp_press_x, vp_press_y);
                 let (cursor_x, cursor_y) = viewport_to_doc(model, vp_cursor_x, vp_cursor_y);
                 let shift_held = eval_bool(args.get("shift_held"), store, ctx);
-                artboard_move_apply(model, store, press_x, press_y,
+                artboard_move_apply(model, store, ctx, press_x, press_y,
                     cursor_x, cursor_y, shift_held);
             }
+        }
+        "doc.artboard.click_narrow" => {
+            // The mouseup half of a plain click on an artboard that was
+            // already selected (ARTBOARD_TOOL.md §Click-to-activate).
+            artboard_click_narrow(store);
         }
         "doc.artboard.move_commit" => {
             // Drag-to-move commit. The live-update path has already
@@ -1996,7 +2383,7 @@ fn run_doc_effect(
             // ARTBOARD_TOOL.md §Common rules — multi-select rounds
             // the displacement vector ONCE so relative spacing is
             // preserved). Tool state cleanup happens in YAML.
-            artboard_move_commit(model, store);
+            artboard_move_commit(model, store, ctx);
         }
         "doc.artboard.create_commit" => {
             // Drag-to-create commit per ARTBOARD_TOOL.md §Drag-to-create.
@@ -2030,14 +2417,12 @@ fn run_doc_effect(
             // converted to document coords via the canvas zoom + pan.
             // shift / cmd / alt are the modifier state at mousedown.
             //
-            // Phase 1.2 implements the hit-test math + tool-state
-            // writes; panel-selection AppState writes land in Phase
-            // 1.3 (the canvas → AppState write path requires routing
-            // through apply_artboards_panel_field, which lives outside
-            // run_doc_effect's reach today). Until then, a hit on an
-            // artboard interior still sets the tool mode, but the
-            // panel UI doesn't update visually until the next
-            // panel-side click.
+            // The panel-selection writes are QUEUED on the tool's store
+            // (`push_panel_state_write`); the host drains them after the
+            // event (`drain_pending_panel_writes`: the web's canvas
+            // routing, the engine's pointer route) and applies them to the
+            // Artboards panel. The selection it reads arrives the other way,
+            // in the call's `active_document` (`artboard_panel_selection`).
             if let serde_json::Value::Object(args) = spec {
                 let vp_x = eval_number(args.get("x"), store, ctx);
                 let vp_y = eval_number(args.get("y"), store, ctx);
@@ -2045,7 +2430,7 @@ fn run_doc_effect(
                 let shift = eval_bool(args.get("shift"), store, ctx);
                 let cmd = eval_bool(args.get("cmd"), store, ctx);
                 let alt = eval_bool(args.get("alt"), store, ctx);
-                artboard_probe_hit(model, store, doc_x, doc_y, shift, cmd, alt);
+                artboard_probe_hit(model, store, ctx, doc_x, doc_y, shift, cmd, alt);
             }
         }
         "doc.path.probe_partial_hit" => {
@@ -2096,7 +2481,11 @@ fn run_doc_effect(
                 let rw = (x2 - x1).abs();
                 let rh = (y2 - y1).abs();
                 if rw > 1.0 || rh > 1.0 {
-                    model.begin_txn();
+                    // Selection-only, so no transaction: partial_select_rect
+                    // writes unbracketed (NonUndoableIntent::Selection), and a
+                    // txn opened around it was KEPT (the selection is a net
+                    // document change), leaving an undo step a selection must
+                    // not have (OP_LOG.md section 4; row 243, measured).
                     Controller::partial_select_rect(model, rx, ry, rw, rh, additive);
                 } else if !additive {
                     Controller::set_selection(model, Vec::new());
@@ -2261,10 +2650,23 @@ fn run_doc_effect(
                     let shift = eval_bool(args.get("shift"), store, ctx);
                     drag_to_scale_factors(px, py, cx, cy, rx, ry, shift)
                 };
+                // The flags the caller PASSES win over state (the dialog's
+                // confirm and preview do): the action ctx's `state` map shadows
+                // the store, so a confirm's own `set` of state.scale_strokes is
+                // not readable here (2026-10-16).
+                let (st_strokes, st_corners) = resolve_scale_flags(store, ctx);
+                let flags = (
+                    if args.contains_key("scale_strokes") { eval_bool(args.get("scale_strokes"), store, ctx) } else { st_strokes },
+                    if args.contains_key("scale_corners") { eval_bool(args.get("scale_corners"), store, ctx) } else { st_corners },
+                );
+                // `wrap` (route 4 slice 5): emit a Transformed wrapper instead of
+                // a stored transform. Opt-in, so a caller that omits it keeps the
+                // stored-transform scale.
+                let wrap = eval_bool(args.get("wrap"), store, ctx);
                 if eval_bool(args.get("journal"), store, ctx) {
-                    scale_apply_journaled(model, store, ctx, sx, sy, copy);
+                    scale_apply_journaled(model, store, ctx, sx, sy, copy, flags, wrap);
                 } else {
-                    scale_apply(model, store, ctx, sx, sy, copy);
+                    scale_apply(model, store, ctx, sx, sy, copy, flags, wrap);
                 }
             }
         }
@@ -2631,8 +3033,9 @@ fn run_doc_effect(
         }
         "doc.path.insert_anchor_on_segment_near" => {
             // Mirrors the native AddAnchorPointTool's click-to-insert
-            // case. Walks all unlocked Path elements in the document,
-            // finds the closest (segment, t) to the cursor, and inserts
+            // case. Walks all unlocked Path elements in the document at
+            // any depth, finds the closest (segment, t) to the cursor
+            // where each path is drawn, and inserts
             // a new anchor there if within hit_radius of any segment.
             //
             // MVP scope: just click-to-insert. Native also supported
@@ -2648,8 +3051,8 @@ fn run_doc_effect(
         }
         "doc.path.delete_anchor_near" => {
             // Find the anchor under (x, y) within hit_radius on any
-            // unlocked Path in the document (searches layers +
-            // one level of Group nesting). If found, snapshot the
+            // unlocked Path in the document, at any Group depth, each
+            // anchor compared where it is drawn. If found, snapshot the
             // document, delete the anchor via
             // geometry::path_ops::delete_anchor_from_path, and
             // either replace the path element or (if the resulting
@@ -2714,13 +3117,248 @@ fn run_doc_effect(
         n if super::artboard_effects::KEYS.contains(&n) => {
             super::artboard_effects::run(n, spec, ctx, store, model);
         }
+        // doc.delete_selection: delete every selected element, the
+        // reference-aware delete's OK path (`delete_orphan_confirm_ok`). The
+        // YAML lists `snapshot` before it, and the selection is preserved
+        // across the confirm dialog, so this deletes exactly what the person
+        // was about to delete. Through the shared `op_apply` dispatcher, so the
+        // deletion JOURNALS as a real `delete_selection` op (OP_LOG.md §9 P4).
+        // Moved here from the web renderer 2026-10-15 so the engine runs it.
+        "doc.delete_selection" => {
+            let _ = crate::document::op_apply::op_apply(
+                model, &serde_json::json!({ "op": "delete_selection" }));
+        }
+        // doc.op: { op: <name>, ...fields }: one journaled op by name,
+        // the model verbs' route (unlock_all, show_all) to the layer the menu's
+        // native table reaches too. Every field but `op` is an expression in
+        // the action's scope (`doc_op_args`), so a row action names its row
+        // (`path: param.path`, STATUS-jas item 38). The reference's `StateStore.apply_op`
+        // applies the same op through `document.op_apply`. An op the layer
+        // refuses is reported, so a misspelt name is never silent.
+        // doc.make_instance: { offset }: Object > Make Instance, the two
+        // value-in-op ops `menu_native::make_instance_ops` mints (an offset
+        // by-id reference to the one selected element), each through the op
+        // layer under the action's `snapshot`. The reference's
+        // `StateStore.make_instance` the same. Nothing when the selection is
+        // not exactly one whole element.
+        "doc.make_instance" => {
+            match spec.get("offset").and_then(|v| v.as_f64()) {
+                Some(offset) => {
+                    if let Some(ops) = crate::workspace::menu_native::make_instance_ops(model.document(), offset) {
+                        for op in &ops {
+                            let _ = crate::document::op_apply::op_apply(model, op);
+                        }
+                    }
+                }
+                None => report.unhandled.push(Unhandled::UnknownDocEffect(format!("doc.make_instance:{spec}"))),
+            }
+        }
+        // doc.paste: { text: <expr>, offset, preserve_layers }: the three paste
+        // actions. `text` names the shell's clipboard read (`param.clipboard`;
+        // null when the read failed), handed to the op layer's `paste` op: the
+        // run (`offset` is its base step), the SVG-or-text rule and the
+        // locked-layer refusal are that one law, which self-brackets, so a
+        // paste of nothing journals nothing. The reference's `doc.paste` the same.
+        "doc.paste" => {
+            match spec.get("offset").and_then(|v| v.as_f64()) {
+                Some(offset) => {
+                    let text = match spec.get("text").and_then(|v| v.as_str()) {
+                        Some(expr) => match eval_expr(expr, store, ctx) {
+                            Value::Str(t) => serde_json::Value::String(t),
+                            _ => serde_json::Value::Null,
+                        },
+                        None => serde_json::Value::Null,
+                    };
+                    let preserve = spec.get("preserve_layers").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let op = serde_json::json!({"op": "paste", "text": text, "offset": offset,
+                                                "preserve_layers": preserve});
+                    if crate::document::op_apply::op_apply(model, &op).is_err() {
+                        report.unhandled.push(Unhandled::UnknownDocEffect(format!("doc.paste:{spec}")));
+                    }
+                }
+                None => report.unhandled.push(Unhandled::UnknownDocEffect(format!("doc.paste:{spec}"))),
+            }
+        }
+        // doc.place_instance: { master: <expr> }: the Symbols panel's Place
+        // Instance, the value-in-op op `symbols_host::place_instance_ops` mints
+        // for the master the expression names (`panel.selected_symbol`), under
+        // the action's `snapshot`. The reference's `StateStore.place_instance`
+        // the same. Nothing when the expression names no master.
+        "doc.place_instance" => {
+            match spec.get("master").and_then(|v| v.as_str()) {
+                Some(expr) => {
+                    if let Value::Str(master) = eval_expr(expr, store, ctx) {
+                        if !master.is_empty() {
+                            for op in crate::interpreter::symbols_host::place_instance_ops(model.document(), &master)
+                                .unwrap_or_default()
+                            {
+                                let _ = crate::document::op_apply::op_apply(model, &op);
+                            }
+                        }
+                    }
+                }
+                None => report.unhandled.push(Unhandled::UnknownDocEffect(format!("doc.place_instance:{spec}"))),
+            }
+        }
+        // doc.place_concept_instance: { concept: <expr> }: the Concepts panel's
+        // Place Instance, the value-in-op op
+        // `symbols_host::place_concept_instance_ops` builds for the concept the
+        // expression names (`panel.selected_concept`), under the action's
+        // `snapshot`. The reference's `StateStore.place_concept_instance` the
+        // same. Nothing when the expression names no declared concept.
+        "doc.place_concept_instance" => {
+            match spec.get("concept").and_then(|v| v.as_str()) {
+                Some(expr) => {
+                    if let Value::Str(concept) = eval_expr(expr, store, ctx) {
+                        for op in crate::interpreter::symbols_host::place_concept_instance_ops(model.document(), &concept)
+                            .unwrap_or_default()
+                        {
+                            let _ = crate::document::op_apply::op_apply(model, &op);
+                        }
+                    }
+                }
+                None => report.unhandled.push(Unhandled::UnknownDocEffect(format!("doc.place_concept_instance:{spec}"))),
+            }
+        }
+        // doc.promote_to_concept: {}: Object > Promote to Concept, the op
+        // `symbols_host::promote_to_concept_ops` builds for the one selected
+        // shape a fitter matches, under the action's `snapshot`. The
+        // reference's `StateStore.promote_to_concept` the same.
+        // doc.new_symbol: {}: Make Symbol, `symbols_host::run_new_symbol`. The
+        // batch loop runs it when an `as:` name binds its master, which
+        // exists only after the op; this arm is the unbound case.
+        "doc.new_symbol" => {
+            let _ = crate::interpreter::symbols_host::run_new_symbol(model);
+        }
+        // doc.promote_to_gradient: { fill_on_top: <expr> }: the fill/stroke
+        // widget's Gradient button, the op
+        // `gradient_host::promote_to_gradient_ops` builds for the active
+        // attribute, under the action's `snapshot`. The reference's
+        // `StateStore.promote_to_gradient`. Nothing when the expression is not
+        // a bool, or nothing would change.
+        "doc.promote_to_gradient" => match spec.get("fill_on_top").and_then(|v| v.as_str()) {
+            Some(expr) => {
+                if let Value::Bool(fill_on_top) = eval_expr(expr, store, ctx) {
+                    for op in crate::interpreter::gradient_host::promote_to_gradient_ops(model.document(), fill_on_top) {
+                        let _ = crate::document::op_apply::op_apply(model, &op);
+                    }
+                }
+            }
+            None => report.unhandled.push(Unhandled::UnknownDocEffect(format!("doc.promote_to_gradient:{spec}"))),
+        },
+        // doc.demote_to_solid: { fill_on_top: <expr> }: the fill/stroke widget's
+        // Color button, the op `gradient_host::demote_to_solid_ops` builds for
+        // the active attribute, after the action's null guard. The reference's
+        // `StateStore.demote_to_solid`.
+        "doc.demote_to_solid" => match spec.get("fill_on_top").and_then(|v| v.as_str()) {
+            Some(expr) => {
+                if let Value::Bool(fill_on_top) = eval_expr(expr, store, ctx) {
+                    for op in crate::interpreter::gradient_host::demote_to_solid_ops(model.document(), fill_on_top) {
+                        let _ = crate::document::op_apply::op_apply(model, &op);
+                    }
+                }
+            }
+            None => report.unhandled.push(Unhandled::UnknownDocEffect(format!("doc.demote_to_solid:{spec}"))),
+        },
+        "doc.promote_to_concept" => {
+            for op in crate::interpreter::symbols_host::promote_to_concept_ops(model.document()).unwrap_or_default() {
+                let _ = crate::document::op_apply::op_apply(model, &op);
+            }
+        }
+        // doc.delete_symbol: { master: <expr> }: Delete Symbol, the op
+        // `symbols_host::delete_symbol_ops` builds for the master the
+        // expression names, under the action's `snapshot`. The reference's
+        // `StateStore.delete_symbol`.
+        "doc.delete_symbol" => match spec.get("master").and_then(|v| v.as_str()) {
+            Some(master_expr) => {
+                if let Value::Str(master) = eval_expr(master_expr, store, ctx) {
+                    for op in crate::interpreter::symbols_host::delete_symbol_ops(model.document(), &master)
+                        .unwrap_or_default()
+                    {
+                        let _ = crate::document::op_apply::op_apply(model, &op);
+                    }
+                }
+            }
+            None => report.unhandled.push(Unhandled::UnknownDocEffect(format!("doc.delete_symbol:{spec}"))),
+        },
+        // doc.apply_concept_operation: { op_id: <expr> }: a Concepts-panel
+        // operation button, the op `symbols_host::apply_concept_operation_ops`
+        // resolves for the one selected generated instance, under the action's
+        // `snapshot`. The reference's `StateStore.apply_concept_operation`.
+        "doc.apply_concept_operation" => match spec.get("op_id").and_then(|v| v.as_str()) {
+            Some(op_id_expr) => {
+                if let Value::Str(op_id) = eval_expr(op_id_expr, store, ctx) {
+                    for op in crate::interpreter::symbols_host::apply_concept_operation_ops(model.document(), &op_id)
+                        .unwrap_or_default()
+                    {
+                        let _ = crate::document::op_apply::op_apply(model, &op);
+                    }
+                }
+            }
+            None => report.unhandled.push(Unhandled::UnknownDocEffect(format!("doc.apply_concept_operation:{spec}"))),
+        },
+        // doc.set_concept_param: { name: <expr>, value: <expr> }: a Concepts-panel
+        // parameter field's commit, the op `symbols_host::set_concept_param_ops`
+        // builds for the one selected generated instance, under the action's
+        // `snapshot`. The reference's `StateStore.set_concept_param` the same.
+        "doc.set_concept_param" => {
+            match (spec.get("name").and_then(|v| v.as_str()), spec.get("value").and_then(|v| v.as_str())) {
+                (Some(name_expr), Some(value_expr)) => {
+                    if let Value::Str(name) = eval_expr(name_expr, store, ctx) {
+                        let value = eval_expr(value_expr, store, ctx);
+                        for op in crate::interpreter::symbols_host::set_concept_param_ops(model.document(), &name, &value)
+                            .unwrap_or_default()
+                        {
+                            let _ = crate::document::op_apply::op_apply(model, &op);
+                        }
+                    }
+                }
+                _ => report.unhandled.push(Unhandled::UnknownDocEffect(format!("doc.set_concept_param:{spec}"))),
+            }
+        }
+        "doc.op" => {
+            let refused = match (spec.get("op").and_then(|v| v.as_str()), spec.as_object()) {
+                (Some(_), Some(fields)) => {
+                    let op = doc_op_args(fields, store, ctx);
+                    crate::document::op_apply::op_apply(model, &op).is_err()
+                }
+                _ => true,
+            };
+            if refused {
+                report.unhandled.push(Unhandled::UnknownDocEffect(format!("doc.op:{spec}")));
+            }
+        }
         _ => {
             // Effects not implemented in this phase change nothing, and are
-            // reported. doc.delete_selection, doc.add_element, doc.set_attr
-            // land in later phases alongside the tools that need them.
+            // reported. doc.add_element and doc.set_attr land in later phases
+            // alongside the tools that need them.
             report.unhandled.push(Unhandled::UnknownDocEffect(name.to_string()));
         }
     }
+}
+
+/// A `doc.op` spec as the op layer reads it: `op` verbatim, every other
+/// string field evaluated as an expression in the action's scope, and other
+/// values verbatim. A path value is passed as its index list, the op layer's
+/// path form (`op_apply::parse_path`), not the store's `__path__` marker. The
+/// reference's `effects.py` `doc.op` arm and Swift's `docOpArgs` are the same.
+fn doc_op_args(
+    fields: &serde_json::Map<String, serde_json::Value>,
+    store: &StateStore,
+    ctx: &serde_json::Value,
+) -> serde_json::Value {
+    let mut op = serde_json::Map::new();
+    for (k, v) in fields {
+        let arg = match v {
+            serde_json::Value::String(e) if k != "op" => match eval_expr(e, store, ctx) {
+                Value::Path(indices) => serde_json::json!(indices),
+                value => value_to_json(&value),
+            },
+            _ => v.clone(),
+        };
+        op.insert(k.clone(), arg);
+    }
+    serde_json::Value::Object(op)
 }
 
 /// Evaluate a `dx`/`dy`/`x1`/… argument that may be a number literal,
@@ -2744,6 +3382,26 @@ fn resolve_value_or_expr(
 
 /// Evaluate an arg as a string. Returns "" on null / missing /
 /// non-string result.
+/// Save Brush Library's slug (the brush-library design, B.2): lower-case
+/// ASCII letters and digits kept, every other run of characters one `_`, the
+/// ends trimmed, `library` when nothing is left. The lower-casing is ASCII
+/// ONLY (the Kelvin sign U+212A is not a `k`), as the reference pins.
+fn brush_library_slug(name: &str) -> String {
+    let mut out = String::new();
+    let mut gap = false;
+    for c in name.chars() {
+        let c = c.to_ascii_lowercase();
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            if gap && !out.is_empty() { out.push('_'); }
+            gap = false;
+            out.push(c);
+        } else {
+            gap = true;
+        }
+    }
+    if out.is_empty() { "library".to_string() } else { out }
+}
+
 fn eval_string(
     arg: Option<&serde_json::Value>,
     store: &StateStore,
@@ -2757,6 +3415,132 @@ fn eval_string(
         },
         _ => String::new(),
     }
+}
+
+/// Evaluate an arg as a list of swatch INDICES: a JSON array literal or an
+/// expression yielding a list. Non-numbers and negatives are dropped; a
+/// fractional index truncates, as the reference's `int()` does.
+fn eval_index_list(
+    arg: Option<&serde_json::Value>,
+    store: &StateStore,
+    ctx: &serde_json::Value,
+) -> Vec<usize> {
+    let items: Vec<serde_json::Value> = match arg {
+        Some(serde_json::Value::Array(items)) => items.clone(),
+        Some(serde_json::Value::String(s)) => match eval_expr(s, store, ctx) {
+            Value::List(items) => items,
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
+    };
+    items.iter().filter_map(|v| v.as_f64()).filter(|f| *f >= 0.0).map(|f| f as usize).collect()
+}
+
+/// `swatch.duplicate_selected`, `swatch.delete_selected` and
+/// `swatch.sort_by_name` on `swatch_libraries.<lib_id>.swatches` (the law is
+/// actions.yaml's; the reference is `workspace_interpreter/effects.py`).
+/// Duplicate takes the indices ascending with a running offset and selects
+/// the copies; delete takes them descending and clears the selection; sort is
+/// stable, by code point (`str`'s `Ord` compares UTF-8 bytes), a missing name
+/// sorting as "", and clears the selection. An out-of-range index is skipped.
+fn swatch_library_verb(store: &mut StateStore, verb: &str, lib_id: &str, indices: &[usize]) {
+    let path = format!("swatch_libraries.{lib_id}.swatches");
+    let serde_json::Value::Array(mut swatches) = store.get_data_path(&path) else { return };
+    let selection = match verb {
+        "swatch.delete_selected" => {
+            let mut order = indices.to_vec();
+            order.sort_unstable_by(|a, b| b.cmp(a));
+            for i in order {
+                if i < swatches.len() {
+                    swatches.remove(i);
+                }
+            }
+            vec![]
+        }
+        "swatch.duplicate_selected" => {
+            let mut order = indices.to_vec();
+            order.sort_unstable();
+            let (mut offset, mut picked) = (0usize, vec![]);
+            for i in order {
+                let pos = i + offset;
+                if pos >= swatches.len() {
+                    continue;
+                }
+                let mut copy = swatches[pos].clone();
+                if !copy.is_object() {
+                    copy = serde_json::json!({});
+                }
+                let name = copy.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
+                copy["name"] = serde_json::Value::String(format!("{name} copy"));
+                swatches.insert(pos + 1, copy);
+                picked.push(serde_json::json!(pos + 1));
+                offset += 1;
+            }
+            picked
+        }
+        _ => {
+            let key = |s: &serde_json::Value| s.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
+            swatches.sort_by_key(key);
+            vec![]
+        }
+    };
+    store.set_data_path(&path, serde_json::Value::Array(swatches));
+    store.set_panel("swatches", "selected_swatches", serde_json::Value::Array(selection));
+}
+
+/// `swatch.select_unused` and `swatch.add_used_colors`, given the document's
+/// colours as lower-case hex without the `#` ([`document_colours`]).
+fn swatch_colour_verb(store: &mut StateStore, verb: &str, lib_id: &str,
+                      used: &std::collections::BTreeSet<String>) {
+    let path = format!("swatch_libraries.{lib_id}.swatches");
+    let serde_json::Value::Array(mut swatches) = store.get_data_path(&path) else { return };
+    let hex_of = |s: &serde_json::Value| s.get("color").and_then(|c| c.as_str())
+        .map(|c| c.trim_start_matches('#').to_lowercase()).unwrap_or_default();
+    if verb == "swatch.select_unused" {
+        let unused: Vec<serde_json::Value> = swatches.iter().enumerate()
+            .filter(|(_, s)| !used.contains(&hex_of(s)))
+            .map(|(i, _)| serde_json::json!(i))
+            .collect();
+        store.set_panel("swatches", "selected_swatches", serde_json::Value::Array(unused));
+        return;
+    }
+    let have: std::collections::HashSet<String> = swatches.iter().map(hex_of).collect();
+    for h in used {
+        if have.contains(h) || h.len() != 6 {
+            continue;
+        }
+        let c = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(0);
+        swatches.push(serde_json::json!({
+            "name": format!("R={} G={} B={}", c(0), c(2), c(4)),
+            "color": format!("#{h}"),
+            "color_mode": "rgb",
+            "color_type": "process",
+            "global": false,
+        }));
+    }
+    store.set_data_path(&path, serde_json::Value::Array(swatches));
+}
+
+/// Every fill and stroke colour of every element of `doc`, at any depth, as
+/// lower-case hex without the `#` (`Color::to_hex`). Sorted, so
+/// `swatch.add_used_colors` appends in ascending hex order.
+fn document_colours(doc: &crate::document::document::Document) -> std::collections::BTreeSet<String> {
+    fn walk(e: &Element, out: &mut std::collections::BTreeSet<String>) {
+        if let Some(f) = e.fill() {
+            out.insert(f.color.to_hex());
+        }
+        if let Some(s) = e.stroke() {
+            out.insert(s.color.to_hex());
+        }
+        for child in e.children().unwrap_or(&[]) {
+            walk(child, out);
+        }
+    }
+    let mut out = std::collections::BTreeSet::new();
+    for layer in &doc.layers {
+        walk(layer, &mut out);
+    }
+    out
 }
 
 /// Evaluate an arg as a list of strings. Accepts a JSON array
@@ -3148,11 +3932,8 @@ pub(crate) fn read_pref_number(_ctx: &serde_json::Value, key: &str, default: f64
     if let Some(v) = viewport_pref_override(key) {
         return v;
     }
-    use crate::interpreter::workspace::Workspace;
-    let Some(ws) = Workspace::load() else { return default; };
-    ws.data()
-        .get("preferences")
-        .and_then(|p| p.get("viewport"))
+    crate::interpreter::preferences::current()
+        .get("viewport")
         .and_then(|v| v.get(key))
         .and_then(|n| n.as_f64())
         .unwrap_or(default)
@@ -3513,67 +4294,36 @@ fn evaluate_field_value(
     }
 }
 
-/// Walk the document layer by layer (including one level of Group
-/// nesting) looking for a Path whose command list has an anchor
-/// within `radius` of `(x, y)`. Returns (element path, command index).
-///
-/// A locked Path is skipped in BOTH positions — as a direct layer child
-/// and as a member of a group. Before S7 (SCOPE-effective-locked.md §4)
-/// only the group's own lock was consulted here, so an anchor could be
-/// dragged out of an element the artist had locked; JasSwift
-/// `findPathAnchorNear` guarded all three positions, and every other
-/// interactive probe in this file and in `doc_primitives` already did
-/// the same.
+/// Find a Path with an anchor within `radius` of `(x, y)`, comparing each
+/// anchor where it is DRAWN (see `find_in_editable_paths`, which also skips
+/// a locked Path at any depth). Returns (element path, command index).
 fn find_path_anchor_near(
     doc: &crate::document::document::Document,
+    isolated: Option<&[usize]>,
     x: f64, y: f64, radius: f64,
 ) -> Option<(ElementPath, usize)> {
-    for (li, layer) in doc.layers.iter().enumerate() {
-        if let Some(children) = layer.children() {
-            for (ci, child) in children.iter().enumerate() {
-                if let Element::Path(pe) = &**child {
-                    if pe.common.locked {
-                        continue;
-                    }
-                    if let Some(idx) = anchor_index_near(pe, x, y, radius) {
-                        return Some((vec![li, ci], idx));
-                    }
-                }
-                if let Element::Group(g) = &**child {
-                    if child.common().locked {
-                        continue;
-                    }
-                    for (gi, gc) in g.children.iter().enumerate() {
-                        if let Element::Path(pe) = &**gc {
-                            if pe.common.locked {
-                                continue;
-                            }
-                            if let Some(idx) = anchor_index_near(pe, x, y, radius) {
-                                return Some((vec![li, ci, gi], idx));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    None
+    find_in_editable_paths(doc, isolated, &mut |path, pe, frame| {
+        anchor_index_near(pe, frame, x, y, radius).map(|idx| (path.to_vec(), idx))
+    })
 }
 
-/// Find the command-index of the anchor on `pe` closest to `(x, y)`
-/// within `radius`. Only MoveTo/LineTo/CurveTo count as anchors.
+/// Find the command-index of the anchor on `pe` within `radius` of `(x, y)`,
+/// each anchor compared where `frame` draws it. Only MoveTo/LineTo/CurveTo
+/// count as anchors.
 fn anchor_index_near(
     pe: &crate::geometry::element::PathElem,
+    frame: Option<crate::geometry::element::Transform>,
     x: f64, y: f64, radius: f64,
 ) -> Option<usize> {
     use crate::geometry::element::PathCommand;
     for (i, cmd) in pe.d.iter().enumerate() {
-        let (ax, ay) = match cmd {
+        let p = match cmd {
             PathCommand::MoveTo { x, y } => (*x, *y),
             PathCommand::LineTo { x, y } => (*x, *y),
             PathCommand::CurveTo { x, y, .. } => (*x, *y),
             _ => continue,
         };
+        let (ax, ay) = drawn_point(frame, p);
         if (x - ax).hypot(y - ay) <= radius {
             return Some(i);
         }
@@ -3581,107 +4331,130 @@ fn anchor_index_near(
     None
 }
 
-/// Hit-test a bezier control handle on any Path element in the
-/// document. Returns (element path, PathElem clone, anchor index,
-/// "in" | "out").
-fn find_path_handle_near(
+/// Visit every Path the anchor tools may edit, in document order, with the
+/// FRAME that maps its LOCAL space to DOCUMENT space (every ancestor's frame
+/// and its own transform; `None` is the identity). The first `Some` the
+/// visitor returns stops the walk and is returned.
+///
+/// The walk is the Partial Selection probe's (`cp_recursive`): it descends
+/// through groups and layers at any depth, skips anything locked or hidden (a
+/// hidden ancestor hides it too: INVISIBLE, 2026-10-17), and enters
+/// a Transformed wrapper only when the wrapper IS `isolated` (the innermost
+/// isolation entry), under the frame `W·M` it gives its child. So the anchor
+/// tools reach whatever that probe can.
+///
+/// Two choices, stated because they are choices: the order stays FORWARD
+/// (the first hit is the bottom-most path), which is what these tools have
+/// always done and what their goldens pin; and a path whose frame is SINGULAR
+/// is skipped, as `element_intersects_rect_with` does, because a point drawn
+/// on a collapsed path cannot be mapped back to one local point.
+fn find_in_editable_paths<R>(
     doc: &crate::document::document::Document,
-    x: f64, y: f64, radius: f64,
-) -> Option<(ElementPath, crate::geometry::element::PathElem, usize, &'static str)> {
-    use crate::geometry::element::{path_handle_positions, control_points};
-    fn check(
-        pe: &crate::geometry::element::PathElem,
-        path: &[usize],
-        x: f64, y: f64, radius: f64,
-    ) -> Option<(ElementPath, crate::geometry::element::PathElem, usize, &'static str)> {
-        let anchors = control_points(&Element::Path(pe.clone()));
-        for (ai, _) in anchors.iter().enumerate() {
-            let (h_in, h_out) = path_handle_positions(&pe.d, ai);
-            if let Some((hx, hy)) = h_in {
-                if (x - hx).hypot(y - hy) < radius {
-                    return Some((path.to_vec(), pe.clone(), ai, "in"));
+    isolated: Option<&[usize]>,
+    visit: &mut dyn FnMut(&[usize], &PathElem, Option<crate::geometry::element::Transform>) -> Option<R>,
+) -> Option<R> {
+    use crate::geometry::element::{Transform, Visibility};
+    fn compose(outer: Option<Transform>, inner: Option<Transform>) -> Option<Transform> {
+        match (outer, inner) {
+            (Some(o), Some(i)) => Some(o.multiply(&i)),
+            (o, i) => o.or(i),
+        }
+    }
+    fn walk<R>(
+        elem: &Element, path: &[usize], ancestor_vis: Visibility, frame: Option<Transform>,
+        isolated: Option<&[usize]>,
+        visit: &mut dyn FnMut(&[usize], &PathElem, Option<Transform>) -> Option<R>,
+    ) -> Option<R> {
+        if elem.locked() { return None; }
+        // INVISIBLE (the helm's ruling, 2026-10-17): a hidden element, or one
+        // under a hidden ancestor, is not hit, as in `cp_recursive`.
+        let vis = std::cmp::min(ancestor_vis, elem.visibility());
+        if vis == Visibility::Invisible { return None; }
+        if let Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) = elem
+            && isolated == Some(path)
+        {
+            let mut child_path = path.to_vec();
+            child_path.push(0);
+            return walk(&t.child, &child_path, vis, compose(frame, elem.child_frame_transform()), isolated, visit);
+        }
+        if elem.is_group_or_layer() {
+            let child_frame = compose(frame, elem.transform().copied());
+            for (i, child) in elem.children().into_iter().flatten().enumerate() {
+                let mut child_path = path.to_vec();
+                child_path.push(i);
+                if let Some(r) = walk(child, &child_path, vis, child_frame, isolated, visit) {
+                    return Some(r);
                 }
             }
-            if let Some((hx, hy)) = h_out {
-                if (x - hx).hypot(y - hy) < radius {
-                    return Some((path.to_vec(), pe.clone(), ai, "out"));
-                }
-            }
+            return None;
+        }
+        if let Element::Path(pe) = elem {
+            let full = compose(frame, elem.transform().copied());
+            if full.is_some_and(|t| t.inverse().is_none()) { return None; }
+            return visit(path, pe, full);
         }
         None
     }
-    // Locked Paths are skipped in both positions — see `find_path_anchor_near`.
     for (li, layer) in doc.layers.iter().enumerate() {
-        if let Some(children) = layer.children() {
-            for (ci, child) in children.iter().enumerate() {
-                if let Element::Path(pe) = &**child {
-                    if pe.common.locked { continue; }
-                    if let Some(r) = check(pe, &[li, ci], x, y, radius) {
-                        return Some(r);
-                    }
-                }
-                if let Element::Group(g) = &**child {
-                    if child.common().locked { continue; }
-                    for (gi, gc) in g.children.iter().enumerate() {
-                        if let Element::Path(pe) = &**gc {
-                            if pe.common.locked { continue; }
-                            if let Some(r) = check(pe, &[li, ci, gi], x, y, radius) {
-                                return Some(r);
-                            }
-                        }
-                    }
-                }
+        for (ci, child) in layer.children().into_iter().flatten().enumerate() {
+            if let Some(r) = walk(child, &[li, ci], layer.visibility(), layer.transform().copied(), isolated, visit) {
+                return Some(r);
             }
         }
     }
     None
 }
 
-/// Hit-test a path anchor using the control_points() enumeration.
-/// Returns (element path, PathElem clone, anchor index).
+/// Where a path-local point is DRAWN, through the path's frame.
+fn drawn_point(frame: Option<crate::geometry::element::Transform>, p: (f64, f64)) -> (f64, f64) {
+    frame.map_or(p, |t| t.apply_point(p.0, p.1))
+}
+
+/// Hit-test a bezier control handle on any editable Path, comparing each
+/// handle where it is DRAWN (see `find_in_editable_paths`). Returns
+/// (element path, PathElem clone, anchor index, "in" | "out").
+fn find_path_handle_near(
+    doc: &crate::document::document::Document,
+    isolated: Option<&[usize]>,
+    x: f64, y: f64, radius: f64,
+) -> Option<(ElementPath, PathElem, usize, &'static str)> {
+    use crate::geometry::element::{path_handle_positions, control_points};
+    find_in_editable_paths(doc, isolated, &mut |path, pe, frame| {
+        let anchors = control_points(&Element::Path(pe.clone()));
+        for ai in 0..anchors.len() {
+            let (h_in, h_out) = path_handle_positions(&pe.d, ai);
+            for (h, kind) in [(h_in, "in"), (h_out, "out")] {
+                if let Some(h) = h {
+                    let (hx, hy) = drawn_point(frame, h);
+                    if (x - hx).hypot(y - hy) < radius {
+                        return Some((path.to_vec(), pe.clone(), ai, kind));
+                    }
+                }
+            }
+        }
+        None
+    })
+}
+
+/// Hit-test a path anchor using the control_points() enumeration, comparing
+/// each anchor where it is DRAWN (see `find_in_editable_paths`). Returns
+/// (element path, PathElem clone, anchor index).
 fn find_path_anchor_by_cp_index(
     doc: &crate::document::document::Document,
+    isolated: Option<&[usize]>,
     x: f64, y: f64, radius: f64,
-) -> Option<(ElementPath, crate::geometry::element::PathElem, usize)> {
+) -> Option<(ElementPath, PathElem, usize)> {
     use crate::geometry::element::control_points;
-    fn check(
-        pe: &crate::geometry::element::PathElem,
-        path: &[usize],
-        x: f64, y: f64, radius: f64,
-    ) -> Option<(ElementPath, crate::geometry::element::PathElem, usize)> {
+    find_in_editable_paths(doc, isolated, &mut |path, pe, frame| {
         let anchors = control_points(&Element::Path(pe.clone()));
-        for (i, &(ax, ay)) in anchors.iter().enumerate() {
+        for (i, &a) in anchors.iter().enumerate() {
+            let (ax, ay) = drawn_point(frame, a);
             if (x - ax).hypot(y - ay) < radius {
                 return Some((path.to_vec(), pe.clone(), i));
             }
         }
         None
-    }
-    // Locked Paths are skipped in both positions — see `find_path_anchor_near`.
-    for (li, layer) in doc.layers.iter().enumerate() {
-        if let Some(children) = layer.children() {
-            for (ci, child) in children.iter().enumerate() {
-                if let Element::Path(pe) = &**child {
-                    if pe.common.locked { continue; }
-                    if let Some(r) = check(pe, &[li, ci], x, y, radius) {
-                        return Some(r);
-                    }
-                }
-                if let Element::Group(g) = &**child {
-                    if child.common().locked { continue; }
-                    for (gi, gc) in g.children.iter().enumerate() {
-                        if let Element::Path(pe) = &**gc {
-                            if pe.common.locked { continue; }
-                            if let Some(r) = check(pe, &[li, ci, gi], x, y, radius) {
-                                return Some(r);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    None
+    })
 }
 
 /// Write a serialized Path into a tool-scope field under the
@@ -3724,7 +4497,7 @@ fn path_probe_anchor_hit(
     use crate::geometry::element::is_smooth_point;
     // 1. handle hit
     if let Some((path, _pe, anchor_idx, handle_type)) =
-        find_path_handle_near(model.document(), x, y, radius)
+        find_path_handle_near(model.document(), model.isolation_stack.last().map(|p| p.as_slice()), x, y, radius)
     {
         store.set_tool("anchor_point", "mode",
             serde_json::json!("pressed_handle"));
@@ -3737,7 +4510,7 @@ fn path_probe_anchor_hit(
     }
     // 2. anchor hit — branch on smooth vs corner
     if let Some((path, pe, anchor_idx)) =
-        find_path_anchor_by_cp_index(model.document(), x, y, radius)
+        find_path_anchor_by_cp_index(model.document(), model.isolation_stack.last().map(|p| p.as_slice()), x, y, radius)
     {
         let mode = if is_smooth_point(&pe.d, anchor_idx) {
             "pressed_smooth"
@@ -3798,9 +4571,14 @@ fn path_commit_anchor_edit(
             if moved <= 1.0 {
                 return;
             }
+            // The release point is in DOCUMENT space; the handle it places
+            // lives in the path's LOCAL space. The mirrored handle `2a - h`
+            // commutes with any affine map, so mapping the one point is exact.
+            let (hx, hy) = crate::document::evaluated_bounds::document_point_to_path_local(
+                model.document(), &path, target_x, target_y);
             model.begin_txn();
             let new_pe = convert_corner_to_smooth(
-                &pe, anchor_idx, target_x, target_y);
+                &pe, anchor_idx, hx, hy);
             let doc = model.document().replace_element(
                 &path, Element::Path(new_pe));
             model.set_document(doc);
@@ -3814,9 +4592,14 @@ fn path_commit_anchor_edit(
             if dx.abs() <= 0.5 && dy.abs() <= 0.5 {
                 return;
             }
+            // The drag is a DOCUMENT-space delta; the handle moves in the
+            // path's LOCAL space (the mapping `Controller::move_path_handle`
+            // uses). The threshold above stays a screen-space distance.
+            let (ldx, ldy) = crate::document::evaluated_bounds::document_delta_to_path_local(
+                model.document(), &path, dx, dy);
             model.begin_txn();
             let new_pe = move_path_handle_independent(
-                &pe, anchor_idx, &handle_type, dx, dy);
+                &pe, anchor_idx, &handle_type, ldx, ldy);
             let doc = model.document().replace_element(
                 &path, Element::Path(new_pe));
             model.set_document(doc);
@@ -3825,21 +4608,45 @@ fn path_commit_anchor_edit(
     }
 }
 
-/// Read the panel-selected artboard ids from the eval context. Used
-/// by canvas-side artboard effects that operate on the selection
-/// (move, resize, duplicate, delete). Empty when no artboards are
-/// panel-selected.
-fn read_artboard_panel_selection(store: &StateStore) -> Vec<String> {
-    store
-        .eval_context()
-        .get("active_document")
-        .and_then(|d| d.get("artboards_panel_selection_ids"))
+/// One `active_document` fact a canvas-side artboard effect reads (the
+/// Artboards panel's selection or anchor): the CALL's `active_document`
+/// first, then the store's own context. A tool runs on its own store, so its
+/// host hands it the panel's facts before every event (`set_document_facts`;
+/// the engine's pointer and key routes, 2026-10-16); the store's context is
+/// the fallback the other routes have always used.
+fn artboard_panel_fact(store: &StateStore, ctx: &serde_json::Value, key: &str) -> Option<serde_json::Value> {
+    ctx.get("active_document")
+        .and_then(|d| d.get(key))
+        .filter(|v| !v.is_null())
+        .cloned()
+        .or_else(|| store.eval_context().get("active_document").and_then(|d| d.get(key)).cloned())
+}
+
+/// Queue the panel writes that make `id` the whole selection and the anchor
+/// (a plain click, ARTBOARDS.md §Selection semantics).
+fn artboard_select_only(store: &mut StateStore, id: String) {
+    store.push_panel_state_write("artboards", "artboards_panel_selection", serde_json::json!([id.clone()]));
+    store.push_panel_state_write("artboards", "panel_selection_anchor", serde_json::Value::String(id));
+}
+
+/// Implementation of doc.artboard.click_narrow: the mouseup half of a plain
+/// click on an artboard that was already selected (`tool.artboard.click_narrows`,
+/// latched by probe_hit). Narrows the selection to it; a no-op when the press
+/// latched nothing.
+fn artboard_click_narrow(store: &mut StateStore) {
+    let id = store.eval_context().get("tool").and_then(|t| t.get("artboard"))
+        .and_then(|a| a.get("click_narrows")).and_then(|v| v.as_str()).map(String::from);
+    if let Some(id) = id {
+        artboard_select_only(store, id);
+    }
+}
+
+/// The panel-selected artboard ids (move, resize, duplicate, delete), by
+/// [`artboard_panel_fact`]. Empty when no artboards are panel-selected.
+fn artboard_panel_selection(store: &StateStore, ctx: &serde_json::Value) -> Vec<String> {
+    artboard_panel_fact(store, ctx, "artboards_panel_selection_ids")
         .and_then(|v| v.as_array().cloned())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|v| v.as_str().map(String::from))
-                .collect()
-        })
+        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
         .unwrap_or_default()
 }
 
@@ -4036,6 +4843,7 @@ fn artboard_contains_element_bounds(
 fn artboard_move_apply(
     model: &mut Model,
     store: &mut StateStore,
+    ctx: &serde_json::Value,
     press_x: f64,
     press_y: f64,
     cursor_x: f64,
@@ -4051,7 +4859,7 @@ fn artboard_move_apply(
             dx = 0.0;
         }
     }
-    let target_ids = read_artboard_panel_selection(store);
+    let target_ids = artboard_panel_selection(store, ctx);
     if target_ids.is_empty() {
         // Click-to-activate hadn't established a selection yet (the
         // panel-selection write path lands in a follow-up phase). Use
@@ -4077,12 +4885,12 @@ fn artboard_move_apply(
 /// whole-pt artboard positions. Multi-select rounds the displacement
 /// vector ONCE before applying so relative spacing between selected
 /// artboards is preserved per ARTBOARD_TOOL.md §Common rules.
-fn artboard_move_commit(model: &mut Model, store: &mut StateStore) {
+fn artboard_move_commit(model: &mut Model, store: &mut StateStore, ctx: &serde_json::Value) {
     // Read press / cursor from tool state to compute the final
     // displacement; the YAML state machine doesn't pass them to
     // commit because the live-update path already wrote them.
-    let ctx = store.eval_context();
-    let tool = ctx.get("tool").and_then(|t| t.get("artboard"));
+    let store_ctx = store.eval_context();
+    let tool = store_ctx.get("tool").and_then(|t| t.get("artboard"));
     let Some(t) = tool else { return; };
     let read_num = |k: &str| -> f64 {
         t.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0)
@@ -4110,7 +4918,7 @@ fn artboard_move_commit(model: &mut Model, store: &mut StateStore) {
     dx = dx.round();
     dy = dy.round();
 
-    let mut target_ids = read_artboard_panel_selection(store);
+    let mut target_ids = artboard_panel_selection(store, ctx);
     if target_ids.is_empty() {
         // Same single-artboard fallback as move_apply.
         let hit_id = t
@@ -4226,8 +5034,8 @@ fn artboard_delete_panel_selected_with_ids(model: &mut Model, target_ids: &[Stri
 /// Implementation of doc.artboard.delete_panel_selected. Removes
 /// every panel-selected artboard from document.artboards, subject
 /// to the at-least-one invariant. Snapshots for undo before mutating.
-fn artboard_delete_panel_selected(model: &mut Model, store: &mut StateStore) {
-    let target_ids = read_artboard_panel_selection(store);
+fn artboard_delete_panel_selected(model: &mut Model, store: &mut StateStore, ctx: &serde_json::Value) {
+    let target_ids = artboard_panel_selection(store, ctx);
     artboard_delete_panel_selected_with_ids(model, &target_ids);
 }
 
@@ -4722,15 +5530,12 @@ fn artboard_create_commit(model: &mut Model, x1: f64, y1: f64, x2: f64, y2: f64)
 /// YAML state machine to dispatch the correct gesture in
 /// on_mousemove / on_mouseup.
 ///
-/// Phase 1.2 scope: hit-test math and tool-state writes. Panel-
-/// selection writes (which require AppState mutation outside
-/// run_doc_effect's reach) are deferred to Phase 1.3 — the panel UI
-/// is unaffected by this handler today, but the gesture state
-/// machine transitions correctly so move / resize / duplicate
-/// dispatch in subsequent phases.
+/// It reads the panel selection and anchor by [`artboard_panel_fact`] and
+/// queues the click's selection writes for the host to drain.
 fn artboard_probe_hit(
     model: &mut Model,
     store: &mut StateStore,
+    ctx: &serde_json::Value,
     x: f64,
     y: f64,
     shift_held: bool,
@@ -4740,6 +5545,7 @@ fn artboard_probe_hit(
     // Reset hit-state defaults; specific arms below override.
     store.set_tool("artboard", "hit_artboard_id", serde_json::Value::Null);
     store.set_tool("artboard", "hit_handle_pos", serde_json::Value::Null);
+    store.set_tool("artboard", "click_narrows", serde_json::Value::Null);
 
     let doc = model.document();
 
@@ -4748,26 +5554,9 @@ fn artboard_probe_hit(
     //    artboard fills) and always win against any artboard interior
     //    at the same cursor position.
     //
-    //    Phase 1.2 reads panel-selection from the model's view of
-    //    artboards via store.eval_context (the `panel.<key>` and
-    //    `active_document.<key>` namespaces are populated at render
-    //    time). Until panel-selection writes land in Phase 1.3, this
-    //    branch fires only for selections established by the
-    //    Artboards Panel.
-    let sel = store
-        .eval_context()
-        .get("active_document")
-        .and_then(|d| d.get("artboards_panel_selection_ids"))
-        .cloned()
-        .unwrap_or(serde_json::Value::Array(vec![]));
-    let sel_ids: Vec<String> = sel
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|v| v.as_str().map(String::from))
-                .collect()
-        })
-        .unwrap_or_default();
+    //    The selection is the CALL's `active_document` first (the host
+    //    hands the tool the panel's facts), then the store's context.
+    let sel_ids = artboard_panel_selection(store, ctx);
     if sel_ids.len() == 1 {
         if let Some(ab) = doc.artboards.iter().find(|a| a.id == sel_ids[0]) {
             // Handle hit radius — viewport pixels divided by zoom for
@@ -4840,21 +5629,9 @@ fn artboard_probe_hit(
         //   Shift-click → range from anchor to clicked (anchor
         //                 unchanged). If no anchor, behaves as plain.
         //   Cmd-click   → toggle in / out (anchor unchanged).
-        let ctx = store.eval_context();
-        let active_doc = ctx.get("active_document");
-        let current_sel: Vec<String> = active_doc
-            .and_then(|d| d.get("artboards_panel_selection_ids"))
-            .and_then(|v| v.as_array().cloned())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|v| v.as_str().map(String::from))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let anchor: Option<String> = active_doc
-            .and_then(|d| d.get("artboards_panel_anchor"))
-            .and_then(|v| v.as_str())
-            .map(String::from);
+        let current_sel = artboard_panel_selection(store, ctx);
+        let anchor: Option<String> = artboard_panel_fact(store, ctx, "artboards_panel_anchor")
+            .and_then(|v| v.as_str().map(String::from));
 
         if shift_held {
             // Range select from anchor to hit_id, using
@@ -4899,18 +5676,16 @@ fn artboard_probe_hit(
                 serde_json::json!(new_sel),
             );
             // Anchor unchanged on cmd-click.
+        } else if current_sel.contains(&hit_id) {
+            // Plain press on an artboard ALREADY selected: leave the
+            // selection alone, so a drag moves every selected artboard
+            // (§Drag-to-move, multi-select). The click resolves at mouseup
+            // (§Click-to-activate): a release without a drag narrows the
+            // selection to this one (`doc.artboard.click_narrow`).
+            store.set_tool("artboard", "click_narrows", serde_json::Value::String(hit_id));
         } else {
-            // Plain click — replace, set anchor.
-            store.push_panel_state_write(
-                "artboards",
-                "artboards_panel_selection",
-                serde_json::json!([hit_id.clone()]),
-            );
-            store.push_panel_state_write(
-                "artboards",
-                "panel_selection_anchor",
-                serde_json::Value::String(hit_id),
-            );
+            // Plain click on an artboard not selected — replace, set anchor.
+            artboard_select_only(store, hit_id);
         }
         return;
     }
@@ -4947,7 +5722,7 @@ fn path_probe_partial_hit(
 ) {
     use crate::geometry::element::{
         control_point_count, control_points, path_handle_positions,
-        PathElem, Visibility,
+        PathElem, Transform, Visibility,
     };
     // 1. Handle hit on a selected Path element.
     {
@@ -4955,9 +5730,15 @@ fn path_probe_partial_hit(
         for es in &doc.selection {
             if let Some(Element::Path(pe)) = doc.get_element(&es.path) {
                 let pe: &PathElem = &pe;
+                // A handle is compared where it is DRAWN, through the path's
+                // full frame; `Controller::move_path_handle` maps the drag
+                // back through the same frame.
+                let frame = crate::document::evaluated_bounds::accumulated_transform(&doc, &es.path, true);
+                let drawn = |h: Option<(f64, f64)>| h.map(|(hx, hy)| frame.map_or((hx, hy), |t| t.apply_point(hx, hy)));
                 let anchors = control_points(&Element::Path(pe.clone()));
                 for (ai, _) in anchors.iter().enumerate() {
                     let (h_in, h_out) = path_handle_positions(&pe.d, ai);
+                    let (h_in, h_out) = (drawn(h_in), drawn(h_out));
                     if let Some((hx, hy)) = h_in {
                         if (x - hx).hypot(y - hy) < radius {
                             store.set_tool("partial_selection", "mode",
@@ -4996,31 +5777,56 @@ fn path_probe_partial_hit(
     }
 
     // 2. Control-point hit on any unlocked element (recurses into groups).
+    // `frame` maps the element's PARENT space to DOCUMENT space (`None` is
+    // the identity). A control point is compared where it is DRAWN, through
+    // the parent frame and the element's own transform, which is where
+    // `selection_handle_rects` draws its square.
+    //
+    // `isolated` is the innermost isolation entry. A Transformed wrapper is
+    // ONE element unless it IS that entry; then the probe reaches its child,
+    // under the frame `W·M` it gives the child (route 4 slice 3b).
     fn cp_recursive(
         elem: &Element, path: &[usize], ancestor_vis: Visibility,
+        frame: Option<Transform>, isolated: Option<&[usize]>,
         x: f64, y: f64, radius: f64,
         resolver: &dyn crate::geometry::live::ElementResolver,
     ) -> Option<(Vec<usize>, usize)> {
+        let compose = |outer: Option<Transform>, inner: Option<Transform>| match (outer, inner) {
+            (Some(o), Some(i)) => Some(o.multiply(&i)),
+            (o, i) => o.or(i),
+        };
         let eff = std::cmp::min(ancestor_vis, elem.visibility());
         if eff == Visibility::Invisible { return None; }
+        if let Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) = elem
+            && isolated == Some(path)
+        {
+            if t.child.locked() { return None; }
+            let mut child_path = path.to_vec();
+            child_path.push(0);
+            return cp_recursive(&t.child, &child_path, eff,
+                compose(frame, elem.child_frame_transform()), isolated, x, y, radius, resolver);
+        }
         if elem.is_group_or_layer() {
+            let child_frame = compose(frame, elem.transform().copied());
             if let Some(children) = elem.children() {
                 for (i, child) in children.iter().enumerate().rev() {
                     if child.locked() { continue; }
                     let mut child_path = path.to_vec();
                     child_path.push(i);
-                    if let Some(r) = cp_recursive(child, &child_path, eff, x, y, radius, resolver) {
+                    if let Some(r) = cp_recursive(child, &child_path, eff, child_frame, isolated, x, y, radius, resolver) {
                         return Some(r);
                     }
                 }
             }
             return None;
         }
+        let full = compose(frame, elem.transform().copied());
         // RESOLVED: the resolver-less form collapses a symbol instance's four
         // corners onto the document ORIGIN, so a click near (0,0) grabbed a
         // "handle" of an instance drawn somewhere else entirely.
         let cps = crate::geometry::element::control_points_with(elem, resolver);
-        for (i, &(px, py)) in cps.iter().enumerate() {
+        for (i, &(lx, ly)) in cps.iter().enumerate() {
+            let (px, py) = full.map_or((lx, ly), |t| t.apply_point(lx, ly));
             if (x - px).hypot(y - py) < radius {
                 return Some((path.to_vec(), i));
             }
@@ -5028,6 +5834,7 @@ fn path_probe_partial_hit(
         None
     }
     let cp_hit = {
+        let isolated = model.isolation_stack.last().map(|p| p.as_slice());
         let doc = model.document();
         let index = crate::document::id_index::rebuild_id_index(doc);
         let resolver = crate::document::id_index::IndexResolver(&index);
@@ -5040,7 +5847,7 @@ fn path_probe_partial_hit(
                     if child.locked() { continue; }
                     let child_vis = std::cmp::min(layer_vis, child.visibility());
                     if child_vis == Visibility::Invisible { continue; }
-                    if let Some(r) = cp_recursive(child, &[li, ci], child_vis, x, y, radius, &resolver) {
+                    if let Some(r) = cp_recursive(child, &[li, ci], child_vis, layer.transform().copied(), isolated, x, y, radius, &resolver) {
                         hit = Some(r);
                         break 'outer;
                     }
@@ -5157,11 +5964,6 @@ fn path_erase_at_rect(
     x: f64, y: f64,
     eraser_size: f64,
 ) {
-    use std::rc::Rc;
-    use crate::document::artboard::{generate_element_id, mint_unique_ids};
-    use crate::geometry::element::{flatten_path_commands, PathCommand, PathElem};
-    use crate::geometry::path_ops::{find_eraser_hit, split_path_at_eraser};
-
     let doc = model.document().clone();
     let mut new_doc = doc.clone();
     let half = eraser_size;
@@ -5177,124 +5979,27 @@ fn path_erase_at_rect(
     // avoiding them is merely conservative, never wrong.
     let mut existing_ids = doc.element_ids();
 
+    // F3 (the helm's ruling, 2026-10-17): the eraser DESCENDS into groups,
+    // by the anchor tools' rule: any group depth, anything locked or hidden
+    // skipped (with all it holds). The fragments of an erased path are
+    // spliced into the SAME parent at the erased path's index, under the
+    // parent's transform, and nothing is hoisted. A Transformed live element
+    // is ONE element and is not entered, even as the isolation entry: its
+    // child slot holds exactly one element, so a split could not be spliced
+    // there. The walk is FORWARD, so fragment ids are minted in document
+    // order, as Swift's `pathEraseAtRect` mints them.
+    let rect = (min_x, min_y, max_x, max_y);
     let mut changed = false;
     for (li, layer) in doc.layers.iter().enumerate() {
-        let children = match layer.children() {
-            Some(c) => c,
-            None => continue,
-        };
-        // Rebuild the child list FRONT-TO-BACK rather than editing it in
-        // place back-to-front. Both orders produce the same document, but the
-        // mint order is observable in the ids, and Swift's pathEraseAtRect
-        // rebuilds forward — so document order is the only order the two
-        // ports can agree on. Fragment ids are handed out in document order.
-        let mut new_children: Vec<Rc<Element>> = Vec::with_capacity(children.len());
-        let mut layer_changed = false;
-        for child in children.iter() {
-            let path_elem = match child.as_ref() {
-                Element::Path(pe) => pe,
-                _ => {
-                    new_children.push(child.clone());
-                    continue;
+        let Some(children) = layer.children() else { continue };
+        match erase_in_children(&doc, children, &[li], layer.visibility(), rect, eraser_size, &mut existing_ids) {
+            Err(()) => return,
+            Ok(None) => {}
+            Ok(Some(rebuilt)) => {
+                if let Some(layer_children) = new_doc.layers[li].children_mut() {
+                    *layer_children = rebuilt;
+                    changed = true;
                 }
-            };
-            if child.locked() {
-                new_children.push(child.clone());
-                continue;
-            }
-            let flat = flatten_path_commands(&path_elem.d);
-            if flat.len() < 2 {
-                new_children.push(child.clone());
-                continue;
-            }
-            let hit = match find_eraser_hit(&flat, min_x, min_y, max_x, max_y) {
-                Some(h) => h,
-                None => {
-                    new_children.push(child.clone());
-                    continue;
-                }
-            };
-            let bounds = child.bounds();
-            if bounds.2 <= eraser_size * 2.0 && bounds.3 <= eraser_size * 2.0 {
-                // bbox fits inside the eraser — drop entirely.
-                layer_changed = true;
-                continue;
-            }
-            let is_closed = path_elem
-                .d
-                .iter()
-                .any(|c| matches!(c, PathCommand::ClosePath));
-            let results: Vec<Vec<PathCommand>> =
-                split_path_at_eraser(&path_elem.d, &hit, is_closed)
-                    .into_iter()
-                    // Redundant by construction, kept only as a guard:
-                    // `split_path_at_eraser` already gates EVERY fragment it
-                    // emits at len >= 2 (both branches, every push), so this
-                    // filter provably never removes anything. Do not cite it
-                    // as the reason a short fragment disappears.
-                    .filter(|cmds| cmds.len() >= 2)
-                    .collect();
-            // ERASE DOES NOT REMOVE IDENTITY — "it is still the same object".
-            // Branch on the surviving-fragment count; Swift's pathEraseAtRect
-            // branches identically so the two ports agree in both arms.
-            //
-            // One fragment -> the one-element case: everything but `d`
-            // survives, `id` included. Several fragments -> each gets a FRESH
-            // id, minted HERE (the effect is where the document is in hand for
-            // the collision check; the initiator cannot mint, because the
-            // fragment count falls out of the geometry and is unknown until
-            // now). Copying the source's id instead would leave N live
-            // elements sharing one id and break the unique-id invariant of
-            // REFERENCE_GRAPH.md §2.5. A failed mint aborts the whole erase —
-            // never a half-identified split.
-            //
-            // LINEAR GRADIENTS ARE REMAPPED on the severing arm (S-2, ruled
-            // 2026-07-26). A gradient carries no position — linear resolves
-            // angle + stops against the element's OWN bbox centre and
-            // half-diagonal — so a fragment that inherited the parent's stops
-            // verbatim re-fitted the whole ramp to its own smaller box. Each
-            // fragment's stops are re-expressed on its own extent below; see
-            // algorithms::gradient_remap.
-            //
-            // RADIAL is deliberately left alone: its centre is forced to the
-            // bbox centre and the model has nowhere to record an anchor, so a
-            // fragment necessarily re-centres. JYH accepted that; "gradient
-            // anchor" is a separate stone. FREEFORM paints nothing
-            // (resolve_gradient returns None), so there is nothing to preserve.
-            let severed = results.len() > 1;
-            let fragment_ids: Vec<Option<String>> = if severed {
-                let Some(ids) = mint_unique_ids(
-                    results.len(),
-                    &mut existing_ids,
-                    &mut || generate_element_id(None),
-                ) else {
-                    return;
-                };
-                ids.into_iter().map(Some).collect()
-            } else {
-                vec![path_elem.common.id.clone()]
-            };
-            for (cmds, id) in results.into_iter().zip(fragment_ids) {
-                let mut frag = PathElem { d: cmds, ..path_elem.clone() };
-                frag.common.id = id;
-                if severed {
-                    // Only the severing arm needs this. A single surviving
-                    // fragment is the 1 -> 1 case, and even there the bbox
-                    // shrinks — but that arm is the Theseus law's, which
-                    // preserves everything but `d`, and re-fitting a ramp to a
-                    // trimmed outline is what a non-severing erase has always
-                    // done. Changing it is a separate ruling.
-                    let frag_bbox = Element::Path(frag.clone()).bounds();
-                    remap_linear_gradients(&mut frag, bounds, frag_bbox);
-                }
-                new_children.push(Rc::new(Element::Path(frag)));
-            }
-            layer_changed = true;
-        }
-        if layer_changed {
-            if let Some(layer_children) = new_doc.layers[li].children_mut() {
-                *layer_children = new_children;
-                changed = true;
             }
         }
     }
@@ -5302,6 +6007,181 @@ fn path_erase_at_rect(
         new_doc.selection.clear();
         model.edit_document(new_doc);
     }
+}
+
+/// The Path Eraser over one child list, whose parent's address is `prefix`:
+/// `Ok(Some(list))` when anything in it (at any group depth) was erased, the
+/// list rebuilt front to back; `Ok(None)` when nothing was; `Err` when an id
+/// could not be minted, which aborts the whole erase.
+fn erase_in_children(
+    doc: &crate::document::document::Document,
+    children: &[std::rc::Rc<Element>],
+    prefix: &[usize],
+    parent_vis: crate::geometry::element::Visibility,
+    rect: (f64, f64, f64, f64),
+    eraser_size: f64,
+    existing_ids: &mut std::collections::HashSet<String>,
+) -> Result<Option<Vec<std::rc::Rc<Element>>>, ()> {
+    use crate::geometry::element::Visibility;
+    let mut out: Vec<std::rc::Rc<Element>> = Vec::with_capacity(children.len());
+    let mut changed = false;
+    for (ci, child) in children.iter().enumerate() {
+        let mut path = prefix.to_vec();
+        path.push(ci);
+        // INVISIBLE (2026-10-17): a hidden element, or one under a hidden
+        // ancestor or layer, is not erased; nor is a locked one.
+        let vis = std::cmp::min(parent_vis, child.visibility());
+        if child.locked() || vis == Visibility::Invisible {
+            out.push(child.clone());
+            continue;
+        }
+        let replaced = match child.as_ref() {
+            Element::Group(_) => match child.children() {
+                Some(kids) => erase_in_children(doc, kids, &path, vis, rect, eraser_size, existing_ids)?
+                    .map(|rebuilt| {
+                        let mut group = child.as_ref().clone();
+                        if let Some(slot) = group.children_mut() {
+                            *slot = rebuilt;
+                        }
+                        vec![std::rc::Rc::new(group)]
+                    }),
+                None => None,
+            },
+            Element::Path(pe) => erase_one_path(doc, child, pe, &path, rect, eraser_size, existing_ids)?,
+            _ => None,
+        };
+        match replaced {
+            Some(items) => {
+                out.extend(items);
+                changed = true;
+            }
+            None => out.push(child.clone()),
+        }
+    }
+    Ok(changed.then_some(out))
+}
+
+/// Erase the eraser rectangle out of one path at `path`: `Ok(None)` when it
+/// is not hit, `Ok(Some(fragments))` when it is (empty when the whole path
+/// fits inside the eraser), `Err` when a fragment id could not be minted.
+fn erase_one_path(
+    doc: &crate::document::document::Document,
+    child: &Element,
+    path_elem: &PathElem,
+    path: &[usize],
+    rect: (f64, f64, f64, f64),
+    eraser_size: f64,
+    existing_ids: &mut std::collections::HashSet<String>,
+) -> Result<Option<Vec<std::rc::Rc<Element>>>, ()> {
+    use std::rc::Rc;
+    use crate::document::artboard::{generate_element_id, mint_unique_ids};
+    use crate::geometry::element::{flatten_path_commands, PathCommand};
+    use crate::geometry::path_ops::{find_eraser_hit, split_path_at_eraser};
+    let frame = crate::document::evaluated_bounds::accumulated_transform(doc, path, true);
+    let inv = match frame {
+        Some(t) => match t.inverse() {
+            Some(i) => Some(i),
+            None => return Ok(None),
+        },
+        None => None,
+    };
+    let mut flat = flatten_path_commands(&path_elem.d);
+    if let Some(t) = frame {
+        for p in flat.iter_mut() {
+            *p = t.apply_point(p.0, p.1);
+        }
+    }
+    if flat.len() < 2 {
+        return Ok(None);
+    }
+    let Some(mut hit) = find_eraser_hit(&flat, rect.0, rect.1, rect.2, rect.3) else {
+        return Ok(None);
+    };
+    if let Some(i) = inv {
+        hit.entry = i.apply_point(hit.entry.0, hit.entry.1);
+        hit.exit = i.apply_point(hit.exit.0, hit.exit.1);
+    }
+    // "Fits inside the eraser" is a DOCUMENT-space size: the local
+    // bounds boxed through the frame.
+    let bounds = match frame {
+        None => child.bounds(),
+        Some(t) => crate::geometry::element::aabb_through(child.bounds(), &t),
+    };
+    if bounds.2 <= eraser_size * 2.0 && bounds.3 <= eraser_size * 2.0 {
+        // bbox fits inside the eraser — drop entirely.
+        return Ok(Some(Vec::new()));
+    }
+    let is_closed = path_elem
+        .d
+        .iter()
+        .any(|c| matches!(c, PathCommand::ClosePath));
+    let results: Vec<Vec<PathCommand>> =
+        split_path_at_eraser(&path_elem.d, &hit, is_closed)
+            .into_iter()
+            // Redundant by construction, kept only as a guard:
+            // `split_path_at_eraser` already gates EVERY fragment it
+            // emits at len >= 2 (both branches, every push), so this
+            // filter provably never removes anything. Do not cite it
+            // as the reason a short fragment disappears.
+            .filter(|cmds| cmds.len() >= 2)
+            .collect();
+    // ERASE DOES NOT REMOVE IDENTITY — "it is still the same object".
+    // Branch on the surviving-fragment count; Swift's pathEraseAtRect
+    // branches identically so the two ports agree in both arms.
+    //
+    // One fragment -> the one-element case: everything but `d`
+    // survives, `id` included. Several fragments -> each gets a FRESH
+    // id, minted HERE (the effect is where the document is in hand for
+    // the collision check; the initiator cannot mint, because the
+    // fragment count falls out of the geometry and is unknown until
+    // now). Copying the source's id instead would leave N live
+    // elements sharing one id and break the unique-id invariant of
+    // REFERENCE_GRAPH.md §2.5. A failed mint aborts the whole erase —
+    // never a half-identified split.
+    //
+    // LINEAR GRADIENTS ARE REMAPPED on the severing arm (S-2, ruled
+    // 2026-07-26). A gradient carries no position — linear resolves
+    // angle + stops against the element's OWN bbox centre and
+    // half-diagonal — so a fragment that inherited the parent's stops
+    // verbatim re-fitted the whole ramp to its own smaller box. Each
+    // fragment's stops are re-expressed on its own extent below; see
+    // algorithms::gradient_remap.
+    //
+    // RADIAL is deliberately left alone: its centre is forced to the
+    // bbox centre and the model has nowhere to record an anchor, so a
+    // fragment necessarily re-centres. JYH accepted that; "gradient
+    // anchor" is a separate stone. FREEFORM paints nothing
+    // (resolve_gradient returns None), so there is nothing to preserve.
+    let severed = results.len() > 1;
+    let mut out: Vec<Rc<Element>> = Vec::with_capacity(results.len());
+    let fragment_ids: Vec<Option<String>> = if severed {
+        let Some(ids) = mint_unique_ids(
+            results.len(),
+            existing_ids,
+            &mut || generate_element_id(None),
+        ) else {
+            return Err(());
+        };
+        ids.into_iter().map(Some).collect()
+    } else {
+        vec![path_elem.common.id.clone()]
+    };
+    for (cmds, id) in results.into_iter().zip(fragment_ids) {
+        let mut frag = PathElem { d: cmds, ..path_elem.clone() };
+        frag.common.id = id;
+        if severed {
+            // Only the severing arm needs this. A single surviving
+            // fragment is the 1 -> 1 case, and even there the bbox
+            // shrinks — but that arm is the Theseus law's, which
+            // preserves everything but `d`, and re-fitting a ramp to a
+            // trimmed outline is what a non-severing erase has always
+            // done. Changing it is a separate ruling.
+            let frag_bbox = Element::Path(frag.clone()).bounds();
+            remap_linear_gradients(&mut frag, bounds, frag_bbox);
+        }
+        out.push(Rc::new(Element::Path(frag)));
+    }
+    Ok(Some(out))
 }
 
 /// Store a document element-path in a tool scope under `key`.
@@ -5372,11 +6252,19 @@ fn path_paintbrush_edit_start(
         if path_elem.d.len() < 2 {
             continue;
         }
+        // Compared where the path is DRAWN (transform-correct path verbs
+        // S4b): each flat point through the path's full frame. A singular
+        // frame is skipped. Twin of JasSwift `paintbrushEditStart`.
+        let frame = crate::document::evaluated_bounds::accumulated_transform(model.document(), &es.path, true);
+        if frame.is_some_and(|t| t.inverse().is_none()) {
+            continue;
+        }
         let (flat, _cmd_map) = flatten_with_cmd_map(&path_elem.d);
         if flat.is_empty() {
             continue;
         }
-        for (i, &(fx, fy)) in flat.iter().enumerate() {
+        for (i, &p) in flat.iter().enumerate() {
+            let (fx, fy) = frame.map_or(p, |t| t.apply_point(p.0, p.1));
             let dx = fx - x;
             let dy = fy - y;
             let dsq = dx * dx + dy * dy;
@@ -5451,7 +6339,27 @@ fn path_paintbrush_edit_commit(
         return;
     }
 
-    let (flat, cmd_map) = flatten_with_cmd_map(&target_path_elem.d);
+    // The drag buffer is in DOCUMENT space, so the exit search and the fit
+    // run there too (transform-correct path verbs S4b, fork F4): the flat
+    // points and the splice's start point are mapped through the path's full
+    // frame, and the fitted control points are mapped back through its
+    // inverse. Before S4b the fit mixed a LOCAL start point with DOCUMENT
+    // drag points. A singular frame is skipped; with no frame nothing is
+    // mapped. Twin of JasSwift `paintbrushEditCommit`.
+    let frame = crate::document::evaluated_bounds::accumulated_transform(&doc, &target_path, true);
+    let inv = match frame {
+        Some(t) => match t.inverse() {
+            Some(i) => Some(i),
+            None => return,
+        },
+        None => None,
+    };
+    let (mut flat, cmd_map) = flatten_with_cmd_map(&target_path_elem.d);
+    if let Some(t) = frame {
+        for p in flat.iter_mut() {
+            *p = t.apply_point(p.0, p.1);
+        }
+    }
     if flat.is_empty() || entry_idx >= flat.len() {
         return;
     }
@@ -5492,6 +6400,7 @@ fn path_paintbrush_edit_commit(
     // direction when the user dragged back-to-front so the splice
     // matches the path's flow.
     let start_point = cmd_start_point(&target_path_elem.d, c0);
+    let start_point = frame.map_or(start_point, |t| t.apply_point(start_point.0, start_point.1));
     let drag_iter: Vec<(f64, f64)> = if exit_idx < entry_idx {
         drag_points.iter().rev().cloned().collect()
     } else {
@@ -5513,12 +6422,10 @@ fn path_paintbrush_edit_commit(
     for cmd in &target_path_elem.d[..c0] {
         new_cmds.push(*cmd);
     }
+    let back = |x: f64, y: f64| inv.map_or((x, y), |i| i.apply_point(x, y));
     for seg in &segments {
-        new_cmds.push(PathCommand::CurveTo {
-            x1: seg.2, y1: seg.3,
-            x2: seg.4, y2: seg.5,
-            x: seg.6, y: seg.7,
-        });
+        let ((x1, y1), (x2, y2), (ex, ey)) = (back(seg.2, seg.3), back(seg.4, seg.5), back(seg.6, seg.7));
+        new_cmds.push(PathCommand::CurveTo { x1, y1, x2, y2, x: ex, y: ey });
     }
     for cmd in &target_path_elem.d[c1 + 1..] {
         new_cmds.push(*cmd);
@@ -6137,7 +7044,7 @@ fn magic_wand_apply(
     seed_path: &[usize],
     mode: &str,
 ) {
-    use crate::algorithms::magic_wand::{magic_wand_match, MagicWandConfig};
+    use crate::algorithms::magic_wand::magic_wand_match;
     use crate::document::controller::Controller;
     use crate::document::document::ElementSelection;
 
@@ -6478,7 +7385,28 @@ fn path_smooth_at_cursor(
         if path_elem.d.len() < 2 {
             continue;
         }
-        let (flat, cmd_map) = flatten_with_cmd_map(&path_elem.d);
+        // Hit and fit where the path is DRAWN (transform-correct path verbs
+        // S4, fork F4): the flattened points are mapped through the path's
+        // full frame, so the radius and `fit_error` are document-space
+        // tolerances, and the fitted control points are mapped back through
+        // the frame's inverse (a Bezier's image under an affine map is the
+        // Bezier of the mapped control points). The flattening's `t` is
+        // uniform, so `cmd_map` carries over unchanged. A singular frame is
+        // skipped. With no frame nothing is mapped, bit-for-bit as before.
+        let frame = crate::document::evaluated_bounds::accumulated_transform(&doc, path, true);
+        let inv = match frame {
+            Some(t) => match t.inverse() {
+                Some(i) => Some(i),
+                None => continue,
+            },
+            None => None,
+        };
+        let (mut flat, cmd_map) = flatten_with_cmd_map(&path_elem.d);
+        if let Some(t) = frame {
+            for p in flat.iter_mut() {
+                *p = t.apply_point(p.0, p.1);
+            }
+        }
         if flat.len() < 2 {
             continue;
         }
@@ -6524,6 +7452,7 @@ fn path_smooth_at_cursor(
             .map(|(_, &p)| p)
             .collect();
         let start_point = cmd_start_point(&path_elem.d, first_cmd);
+        let start_point = frame.map_or(start_point, |t| t.apply_point(start_point.0, start_point.1));
         let mut points_to_fit = vec![start_point];
         points_to_fit.extend_from_slice(&range_flat);
         if points_to_fit.len() < 2 {
@@ -6537,12 +7466,10 @@ fn path_smooth_at_cursor(
         for cmd in &path_elem.d[..first_cmd] {
             new_cmds.push(*cmd);
         }
+        let back = |x: f64, y: f64| inv.map_or((x, y), |i| i.apply_point(x, y));
         for seg in &segments {
-            new_cmds.push(PathCommand::CurveTo {
-                x1: seg.2, y1: seg.3,
-                x2: seg.4, y2: seg.5,
-                x: seg.6, y: seg.7,
-            });
+            let ((x1, y1), (x2, y2), (ex, ey)) = (back(seg.2, seg.3), back(seg.4, seg.5), back(seg.6, seg.7));
+            new_cmds.push(PathCommand::CurveTo { x1, y1, x2, y2, x: ex, y: ey });
         }
         for cmd in &path_elem.d[last_cmd + 1..] {
             new_cmds.push(*cmd);
@@ -6573,24 +7500,29 @@ fn path_insert_anchor_on_segment_near(
     model: &mut Model, x: f64, y: f64, radius: f64,
 ) {
     use crate::geometry::path_ops::{closest_segment_and_t, insert_point_in_path};
-    use crate::geometry::element::PathElem;
 
     // Scan all paths, keep the best (element-path, seg_idx, t, distance).
     let mut best: Option<(ElementPath, usize, f64, f64)> = None;
+    // `d` is the path's commands mapped to DOCUMENT space, so the closest
+    // segment, its `t` and the distance are all measured where the path is
+    // drawn. The `t` carries back to the local commands exactly: an affine
+    // map takes a segment's point at `t` to the image segment's point at `t`.
+    // Mapping the cursor into local space instead would be wrong under a
+    // non-uniform scale: both the closest `t` and the radius would change.
     fn try_path(
         best: &mut Option<(ElementPath, usize, f64, f64)>,
-        pe: &PathElem,
+        d: &[crate::geometry::element::PathCommand],
         doc_path: &[usize],
         x: f64, y: f64,
     ) {
-        if let Some((seg_idx, t)) = closest_segment_and_t(&pe.d, x, y) {
+        if let Some((seg_idx, t)) = closest_segment_and_t(d, x, y) {
             // Reproject to compute the actual distance for comparison.
             // closest_segment_and_t returned the best, but we need the
             // distance value to compare across paths — re-eval once.
             let mut cx = 0.0_f64;
             let mut cy = 0.0_f64;
             let mut dist = f64::INFINITY;
-            for (i, cmd) in pe.d.iter().enumerate() {
+            for (i, cmd) in d.iter().enumerate() {
                 use crate::geometry::element::PathCommand;
                 match cmd {
                     PathCommand::MoveTo { x: mx, y: my } => { cx = *mx; cy = *my; }
@@ -6628,29 +7560,18 @@ fn path_insert_anchor_on_segment_near(
     }
 
     {
-        // Locked Paths are skipped in both positions — see
-        // `find_path_anchor_near`. This is the fourth walker of the S7
-        // family and carried the identical asymmetry.
+        // Every editable Path at any depth (`find_in_editable_paths`, which
+        // skips anything locked). The visitor never stops the walk: the
+        // globally closest segment wins.
+        let isolated = model.isolation_stack.last().cloned();
         let doc = model.document();
-        for (li, layer) in doc.layers.iter().enumerate() {
-            if let Some(children) = layer.children() {
-                for (ci, child) in children.iter().enumerate() {
-                    if let Element::Path(pe) = &**child {
-                        if pe.common.locked { continue; }
-                        try_path(&mut best, pe, &[li, ci], x, y);
-                    }
-                    if let Element::Group(g) = &**child {
-                        if child.common().locked { continue; }
-                        for (gi, gc) in g.children.iter().enumerate() {
-                            if let Element::Path(pe) = &**gc {
-                                if pe.common.locked { continue; }
-                                try_path(&mut best, pe, &[li, ci, gi], x, y);
-                            }
-                        }
-                    }
-                }
+        find_in_editable_paths::<()>(doc, isolated.as_deref(), &mut |path, pe, frame| {
+            match frame {
+                Some(t) => try_path(&mut best, &crate::geometry::transformed::map_path_commands(&pe.d, &t), path, x, y),
+                None => try_path(&mut best, &pe.d, path, x, y),
             }
-        }
+            None
+        });
     }
 
     let (path, seg_idx, t, dist) = match best {
@@ -6679,7 +7600,8 @@ fn path_insert_anchor_on_segment_near(
 /// Implementation of doc.path.delete_anchor_near.
 fn path_delete_anchor_near(model: &mut Model, x: f64, y: f64, radius: f64) {
     use crate::geometry::path_ops::delete_anchor_from_path;
-    let (path, anchor_idx) = match find_path_anchor_near(model.document(), x, y, radius) {
+    let isolated = model.isolation_stack.last().cloned();
+    let (path, anchor_idx) = match find_path_anchor_near(model.document(), isolated.as_deref(), x, y, radius) {
         Some(hit) => hit,
         None => return,
     };
@@ -6809,9 +7731,12 @@ fn drag_to_scale_factors(
 fn drag_to_rotate_angle(
     px: f64, py: f64, cx: f64, cy: f64, rx: f64, ry: f64, shift: bool,
 ) -> f64 {
+    // `atan2` in the y-down document grows CLOCKWISE on screen, and the angle
+    // is counter-clockwise ([`transform_apply::rotate_matrix`]), so the swept
+    // angle is press minus cursor: the selection still follows the cursor.
     let theta_press = (py - ry).atan2(px - rx);
     let theta_cursor = (cy - ry).atan2(cx - rx);
-    let mut theta_deg = (theta_cursor - theta_press).to_degrees();
+    let mut theta_deg = (theta_press - theta_cursor).to_degrees();
     if shift {
         theta_deg = (theta_deg / 45.0).round() * 45.0;
     }
@@ -6894,6 +7819,8 @@ fn scale_apply(
     sx: f64,
     sy: f64,
     copy: bool,
+    (scale_strokes, scale_corners): (bool, bool),
+    wrap: bool,
 ) {
     use crate::algorithms::transform_apply;
     use crate::document::controller::Controller;
@@ -6906,13 +7833,15 @@ fn scale_apply(
     }
     let (rx, ry) = resolve_reference_point(model, store, ctx);
     let matrix = transform_apply::scale_matrix(sx, sy, rx, ry);
-    let (scale_strokes, scale_corners) = resolve_scale_flags(store, ctx);
-    let stroke_factor =
-        if scale_strokes { Some(transform_apply::stroke_width_factor(sx, sy)) } else { None };
-    let corners = if scale_corners { Some((sx.abs(), sy.abs())) } else { None };
+    let stroke_factor = crate::document::op_apply::stroke_compensation(sx, sy, scale_strokes);
+    let corners = crate::document::op_apply::corner_compensation(sx, sy, scale_corners);
     let paths = op_apply_selection_paths(model);
-    let new_doc = compose_matrix_over_paths(
-        model.document(), &paths, &matrix, stroke_factor, corners);
+    // The SAME compose the journaled confirm runs (`op_apply::apply_scale`).
+    let new_doc = if wrap {
+        crate::document::op_apply::wrap_scale_over_paths(model.document(), &paths, &matrix, scale_strokes, corners)
+    } else {
+        compose_matrix_over_paths(model.document(), &paths, &matrix, stroke_factor, corners)
+    };
     model.set_document_unbracketed(new_doc, NonUndoableIntent::PreviewReapply);
 }
 
@@ -6931,6 +7860,8 @@ fn scale_apply_journaled(
     sx: f64,
     sy: f64,
     copy: bool,
+    (scale_strokes, scale_corners): (bool, bool),
+    wrap: bool,
 ) {
     if (sx - 1.0).abs() < 1e-9 && (sy - 1.0).abs() < 1e-9 {
         return; // Identity — nothing to do (no copy, no op).
@@ -6943,12 +7874,16 @@ fn scale_apply_journaled(
     // resolves against the now-selected duplicates, matching the preview path,
     // which also resolves the ref point post-copy).
     let (rx, ry) = resolve_reference_point(model, store, ctx);
-    let (scale_strokes, scale_corners) = resolve_scale_flags(store, ctx);
-    let op = serde_json::json!({
+    let mut op = serde_json::json!({
         "op": "scale_transform",
         "sx": sx, "sy": sy, "rx": rx, "ry": ry,
         "scale_strokes": scale_strokes, "scale_corners": scale_corners,
     });
+    // Recorded only when set, so a stored-transform scale journals the bytes it
+    // always did.
+    if wrap {
+        op["wrap"] = serde_json::json!(true);
+    }
     let _ = crate::document::op_apply::op_apply(model, &op);
 }
 
@@ -7466,6 +8401,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
+            color: None,
         });
         let doc = Document {
             layers: vec![layer],
@@ -7776,6 +8712,140 @@ mod tests {
             &effects, &serde_json::json!({}), &mut store,
             Some(&mut model), None, None, None);
         assert_eq!(model.document().selection.len(), 0);
+    }
+
+    /// `doc.op` applies one journaled op by name through `op_apply`, the
+    /// layer the menu's native table also reaches (`menu_native`): the model
+    /// verbs' YAML says what they do. Unlock All keeps the selection
+    /// (UNLOCKSEL); Show All selects what it showed; an unknown name is
+    /// reported, never run.
+    #[test]
+    fn doc_op_runs_unlock_all_and_show_all_through_the_op_layer() {
+        let path = vec![0, 0];
+        let mut store = StateStore::new();
+        let mut model = make_model_two_rects();
+        Controller::select_element(&mut model, &path);
+        Controller::lock_selection(&mut model);
+        assert!(model.document().get_element(&path).unwrap().locked(), "seeded locked");
+        Controller::select_element(&mut model, &vec![0, 1]);
+        run_effects(&[serde_json::json!({"doc.op": {"op": "unlock_all"}})],
+            &serde_json::json!({}), &mut store, Some(&mut model), None, None, None);
+        assert!(!model.document().get_element(&path).unwrap().locked(), "unlocked");
+        assert!(model.document().get_element_selection(&vec![0, 1]).is_some(), "selection kept");
+
+        Controller::select_element(&mut model, &path);
+        Controller::hide_selection(&mut model);
+        assert_eq!(model.document().get_element(&path).unwrap().visibility(), crate::geometry::element::Visibility::Invisible);
+        run_effects(&[serde_json::json!({"doc.op": {"op": "show_all"}})],
+            &serde_json::json!({}), &mut store, Some(&mut model), None, None, None);
+        assert_eq!(model.document().get_element(&path).unwrap().visibility(), crate::geometry::element::Visibility::Preview);
+        assert!(model.document().get_element_selection(&path).is_some(), "selects what it showed");
+        assert_eq!(model.document().selection.len(), 1);
+
+        let generation = model.generation();
+        let report = run_effects(&[serde_json::json!({"doc.op": {"op": "zz_no_such_op"}})],
+            &serde_json::json!({}), &mut store, Some(&mut model), None, None, None);
+        assert_eq!(model.generation(), generation, "an unknown op changes nothing");
+        assert!(report.unhandled.iter().any(|u| matches!(u, Unhandled::UnknownDocEffect(d) if d.contains("zz_no_such_op"))),
+            "and is reported: {:?}", report.unhandled);
+    }
+
+    /// `doc.op` evaluates every field but `op` in the action's scope
+    /// (STATUS-jas item 38 step 3b): a PATH value (here the store's
+    /// `__path__` marker) reaches the op layer as its index list, a list as
+    /// itself, a string expression as its string; `op` stays verbatim, and a
+    /// non-string field is passed as written.
+    #[test]
+    fn doc_op_evaluates_its_fields_in_the_action_scope() {
+        let mut store = StateStore::new();
+        let mut model = make_model_two_rects();
+        let ctx = serde_json::json!({
+            "row": { "__path__": [0, 1] },
+            "param": { "path": [0, 0], "name": "Sun" }
+        });
+        run_effects(&[serde_json::json!({"doc.op": {"op": "toggle_element_lock", "path": "row"}})],
+            &ctx, &mut store, Some(&mut model), None, None, None);
+        assert!(model.document().get_element(&vec![0, 1]).unwrap().locked(), "a path value names the row");
+        assert!(!model.document().get_element(&vec![0, 0]).unwrap().locked(), "and only that row");
+
+        run_effects(&[serde_json::json!({"doc.op": {"op": "set_element_name", "path": "param.path", "name": "param.name"}})],
+            &ctx, &mut store, Some(&mut model), None, None, None);
+        assert_eq!(model.document().get_element(&vec![0, 0]).unwrap().common().name.as_deref(), Some("Sun"),
+            "a list param and a string param are evaluated");
+
+        let report = run_effects(&[serde_json::json!({"doc.op": {"op": "cycle_element_visibility", "path": [0, 1]}})],
+            &ctx, &mut store, Some(&mut model), None, None, None);
+        assert!(report.unhandled.is_empty(), "a literal path is passed as written: {:?}", report.unhandled);
+        assert_eq!(model.document().get_element(&vec![0, 1]).unwrap().visibility(),
+            crate::geometry::element::Visibility::Outline);
+    }
+
+    // ── Clipboard M′: `doc.paste`, as the three paste actions run it ──
+
+    const PASTE_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg"><rect x="0" y="0" width="10" height="10" fill="#f00"/></svg>"##;
+
+    /// Run the SHIPPED paste action `name` on `clipboard` (the shell's read).
+    fn run_paste_action(name: &str, clipboard: serde_json::Value, model: &mut Model) -> EffectsReport {
+        let ws = crate::interpreter::workspace::Workspace::load().unwrap();
+        let effects = ws.data()["actions"][name]["effects"].as_array().cloned().unwrap();
+        let mut store = StateStore::new();
+        run_effects(&effects, &serde_json::json!({"param": {"clipboard": clipboard}}),
+            &mut store, Some(model), None, None, None)
+    }
+
+    /// The x of every top-level element past the two seeded rects.
+    fn pasted_xs(model: &Model) -> Vec<f64> {
+        model.document().layers[0].children().unwrap()[2..].iter()
+            .map(|e| match &**e { Element::Rect(r) => r.x, other => panic!("pasted a non-rect: {other:?}") })
+            .collect()
+    }
+
+    /// Each paste action runs its YAML: `doc.paste` hands `param.clipboard` to
+    /// the op layer's one paste law, so the run stacks (24, 48), Paste in
+    /// Place lands at 0 and stays outside the run, and each paste is one undo.
+    #[test]
+    fn the_paste_actions_run_their_yaml_on_the_clipboard_param() {
+        for (name, xs) in [("paste", vec![24.0, 48.0]), ("paste_preserving_layers", vec![24.0, 48.0]),
+                           ("paste_in_place", vec![0.0, 0.0])] {
+            let mut model = make_model_two_rects();
+            for _ in 0..2 {
+                let report = run_paste_action(name, serde_json::json!(PASTE_SVG), &mut model);
+                assert!(report.unhandled.is_empty(), "{name}: {:?}", report.unhandled);
+            }
+            assert_eq!(pasted_xs(&model), xs, "{name}");
+            model.undo();
+            assert_eq!(pasted_xs(&model).len(), 1, "{name}: one paste is one undo step");
+        }
+        let mut model = make_model_two_rects();
+        for name in ["paste", "paste_in_place", "paste"] {
+            run_paste_action(name, serde_json::json!(PASTE_SVG), &mut model);
+        }
+        assert_eq!(pasted_xs(&model), vec![24.0, 0.0, 48.0], "in place neither advances nor restarts the run");
+    }
+
+    /// A failed read (null) and an empty clipboard paste nothing and record no
+    /// undo step.
+    #[test]
+    fn a_paste_of_nothing_changes_nothing() {
+        for clip in [serde_json::Value::Null, serde_json::json!("")] {
+            let mut model = make_model_two_rects();
+            let generation = model.generation();
+            let report = run_paste_action("paste", clip.clone(), &mut model);
+            assert!(report.unhandled.is_empty(), "{clip}: {:?}", report.unhandled);
+            assert_eq!(model.generation(), generation, "{clip}");
+            assert!(!model.can_undo(), "{clip}: no undo step");
+        }
+    }
+
+    /// Only the preserving paste brings a fragment's named layer across.
+    #[test]
+    fn only_paste_preserving_layers_brings_a_named_layer_across() {
+        let sky = r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"><g inkscape:groupmode="layer" inkscape:label="Sky"><rect x="0" y="0" width="10" height="10"/></g></svg>"##;
+        for (name, layers) in [("paste", 1), ("paste_preserving_layers", 2)] {
+            let mut model = make_model_two_rects();
+            run_paste_action(name, serde_json::json!(sky), &mut model);
+            assert_eq!(model.document().layers.len(), layers, "{name}");
+        }
     }
 
     // ── Scope-routed `set:` targets ────────────────────────────────
@@ -8188,6 +9258,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
+            color: None,
         });
         let doc = crate::document::document::Document {
             layers: vec![layer],
@@ -8488,6 +9559,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
+            color: None,
         });
         let doc = Document {
             layers: vec![layer],
@@ -8765,6 +9837,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
+            color: None,
         });
         let doc = Document {
             layers: vec![layer],
@@ -8820,6 +9893,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
+            color: None,
         });
         let doc = Document {
             layers: vec![layer],
@@ -8876,6 +9950,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
+            color: None,
         });
         let doc = Document {
             layers: vec![layer],
@@ -9003,6 +10078,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
+            color: None,
         });
         let doc = Document {
             layers: vec![layer],
@@ -9082,6 +10158,7 @@ mod tests {
             ],
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
+            color: None,
         });
         let doc = Document {
             layers: vec![layer], selected_layer: 0,
@@ -9190,6 +10267,7 @@ mod tests {
             ],
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
+            color: None,
         });
         let doc = Document {
             layers: vec![layer], selected_layer: 0,
@@ -9260,6 +10338,7 @@ mod tests {
             ],
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
+            color: None,
         });
         let doc = Document {
             layers: vec![layer], selected_layer: 0,
@@ -9582,6 +10661,7 @@ mod tests {
             common: CommonProps::default(),
             isolated_blending: false,
             knockout_group: false,
+            color: None,
         })];
         model.set_document_for_test(doc);
         assert_eq!(model.document().bounds(), (0.0, 0.0, 200.0, 100.0),
@@ -9635,6 +10715,7 @@ mod tests {
             common: CommonProps::default(),
             isolated_blending: false,
             knockout_group: false,
+            color: None,
         })];
         model.set_document_for_test(doc);
         let b = model.document().bounds();
@@ -11565,7 +12646,10 @@ mod tests {
             PathCommand::LineTo { x: 50.0, y: 0.0 },
             PathCommand::LineTo { x: 100.0, y: 0.0 },
         ]);
-        path_delete_anchor_near(&mut model, 50.0, 0.0, 8.0);
+        // The fixture's own transform is translate(40, 70), so the anchor
+        // (50, 0) is DRAWN at (90, 70): the tools hit where a path is drawn
+        // (transform-correct path verbs S2). Until S2 this clicked (50, 0).
+        path_delete_anchor_near(&mut model, 90.0, 70.0, 8.0);
         assert_only_d_changed(&src, &path_at(&model, &[0, 0]), "delete_anchor_near");
     }
 
@@ -11575,7 +12659,10 @@ mod tests {
             PathCommand::MoveTo { x: 0.0, y: 0.0 },
             PathCommand::LineTo { x: 100.0, y: 0.0 },
         ]);
-        path_insert_anchor_on_segment_near(&mut model, 50.0, 0.0, 8.0);
+        // The fixture's own transform is translate(40, 70), so the segment
+        // point (50, 0) is DRAWN at (90, 70): the tools hit where a path is drawn
+        // (transform-correct path verbs S2). Until S2 this clicked (50, 0).
+        path_insert_anchor_on_segment_near(&mut model, 90.0, 70.0, 8.0);
         assert_only_d_changed(
             &src, &path_at(&model, &[0, 0]), "insert_anchor_on_segment_near");
     }
@@ -11592,7 +12679,10 @@ mod tests {
         doc.selection.push(
             crate::document::document::ElementSelection::all(vec![0, 0]));
         model.set_document_unbracketed(doc, NonUndoableIntent::Selection);
-        path_smooth_at_cursor(&mut model, 15.0, 0.0, 50.0, 3.0);
+        // The fixture's own transform is translate(40, 70): the cursor (15, 0)
+        // in the path's space is DRAWN at (55, 70), where Smooth now hits
+        // (transform-correct path verbs S4). Until S4 this pressed (15, 0).
+        path_smooth_at_cursor(&mut model, 55.0, 70.0, 50.0, 3.0);
         assert_only_d_changed(&src, &path_at(&model, &[0, 0]), "smooth_at_cursor");
     }
 
@@ -11606,9 +12696,13 @@ mod tests {
         ]);
         let buffer = "theseus_paintbrush_edit";
         super::super::point_buffers::clear(buffer);
-        super::super::point_buffers::push(buffer, 50.0, 10.0);
-        super::super::point_buffers::push(buffer, 75.0, 20.0);
-        super::super::point_buffers::push(buffer, 100.0, 0.0);
+        // The drag is in DOCUMENT space and the fixture's own transform is
+        // translate(40, 70), so the drag runs where the path is DRAWN: the
+        // local drag (50,10) (75,20) (100,0) shifted by (40, 70)
+        // (transform-correct path verbs S4b). Until S4b the drag was local.
+        super::super::point_buffers::push(buffer, 90.0, 80.0);
+        super::super::point_buffers::push(buffer, 115.0, 90.0);
+        super::super::point_buffers::push(buffer, 140.0, 70.0);
         let mut store = StateStore::new();
         set_tool_path_generic(&mut store, "paintbrush", "edit_target_path", &vec![0, 0]);
         store.set_tool("paintbrush", "edit_entry_idx", serde_json::json!(1));
@@ -11631,7 +12725,8 @@ mod tests {
             PathCommand::LineTo { x: 0.0, y: 100.0 },
             PathCommand::ClosePath,
         ]);
-        path_erase_at_rect(&mut model, 50.0, 0.0, 50.0, 0.0, 2.0);
+        // (90, 70) is local (50, 0) drawn through the fixture's translate(40, 70): the eraser hits where the path is DRAWN (transform-correct path verbs S5).
+        path_erase_at_rect(&mut model, 90.0, 70.0, 90.0, 70.0, 2.0);
         let children = match model.document().layers[0].children() {
             Some(c) => c.len(),
             None => 0,
@@ -11655,7 +12750,8 @@ mod tests {
             PathCommand::LineTo { x: 100.0, y: 0.0 },
         ]);
         with_corpus_id_counter(|| {
-            path_erase_at_rect(&mut model, 50.0, 0.0, 50.0, 0.0, 2.0)
+            // (90, 70) is local (50, 0) drawn through the fixture's translate(40, 70): the eraser hits where the path is DRAWN (transform-correct path verbs S5).
+            path_erase_at_rect(&mut model, 90.0, 70.0, 90.0, 70.0, 2.0)
         });
         let n = model.document().layers[0].children().map_or(0, |c| c.len());
         assert_eq!(n, 2, "a severing erase of an open path yields two fragments");
@@ -11866,7 +12962,8 @@ mod tests {
             PathCommand::LineTo { x: 100.0, y: 0.0 },
         ]);
         with_corpus_id_counter(|| {
-            path_erase_at_rect(&mut model, 50.0, 0.0, 50.0, 0.0, 2.0)
+            // (90, 70) is local (50, 0) drawn through the fixture's translate(40, 70): the eraser hits where the path is DRAWN (transform-correct path verbs S5).
+            path_erase_at_rect(&mut model, 90.0, 70.0, 90.0, 70.0, 2.0)
         });
         assert_eq!(path_at(&model, &[0, 0]).common.id.as_deref(), Some("01234567"));
         assert_eq!(path_at(&model, &[0, 1]).common.id.as_deref(), Some("89abcdef"));
@@ -12096,8 +13193,10 @@ mod tests {
             PathCommand::LineTo { x: 0.0, y: 100.0 },
             PathCommand::ClosePath,
         ]);
-        path_erase_at_rect(&mut model, 50.0, 0.0, 50.0, 0.0, 2.0);
+        // (90, 70) is local (50, 0) drawn through the fixture's translate(40, 70): the eraser hits where the path is DRAWN (transform-correct path verbs S5).
+        path_erase_at_rect(&mut model, 90.0, 70.0, 90.0, 70.0, 2.0);
         let fragment = path_at(&model, &[0, 0]);
+        assert_ne!(fragment.d, src.d, "the erase must cut the path, or the chain below tests an unerased path");
         assert_eq!(fragment.common.tool_origin.as_deref(), Some("blob_brush"),
             "the erased fragment keeps tool_origin — that is what makes it a \
              merge candidate");
@@ -12684,6 +13783,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
+            color: None,
         });
         let doc = Document {
             layers: vec![layer], selected_layer: 0, selection: vec![],
@@ -12703,6 +13803,749 @@ mod tests {
             &serde_json::json!({}), &mut store,
             Some(&mut m), None, None, None);
         store.get_tool("anchor_point", "mode").as_str().unwrap_or("").to_string()
+    }
+
+    // ── the control-point probe hits a point WHERE IT IS DRAWN ─────────
+    //
+    // `doc.path.probe_partial_hit` compared each element's LOCAL control
+    // points to the DOCUMENT-space click, so inside a transformed group (or
+    // on a transformed element) a corner was grabbed at its untransformed
+    // position, where nothing is drawn, and missed where it is drawn. The
+    // handle squares are drawn through the full frame
+    // (`selection_handle_rects`), so the probe now maps through the same one.
+    // Twin: JasSwift `findElementCpNear`.
+
+    /// A layer holding a Group translated by (100, 0) whose child is a
+    /// rect (0, 0, 10 x 10) scaled 2x by its OWN transform: its corner
+    /// index 2, local (10, 10), is drawn at (120, 20).
+    fn cp_frame_model() -> Model {
+        let rect = Element::Rect(crate::geometry::element::RectElem {
+            x: 0.0, y: 0.0, width: 10.0, height: 10.0,
+            rx: 0.0, ry: 0.0, fill: None, stroke: None,
+            common: CommonProps { transform: Some(crate::geometry::element::Transform::scale(2.0, 2.0)), ..CommonProps::default() },
+            fill_gradient: None, stroke_gradient: None,
+        });
+        let group = Element::Group(crate::geometry::element::GroupElem {
+            children: vec![std::rc::Rc::new(rect)],
+            common: CommonProps { transform: Some(crate::geometry::element::Transform::translate(100.0, 0.0)), ..CommonProps::default() },
+            isolated_blending: false,
+            knockout_group: false,
+        });
+        let layer = Element::Layer(LayerElem {
+            children: vec![std::rc::Rc::new(group)],
+            isolated_blending: false, knockout_group: false,
+            common: CommonProps::default(),
+            color: None,
+        });
+        Model::new(Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() }, None)
+    }
+
+    fn cp_probe(model: &Model, x: f64, y: f64) -> (String, Vec<ElementSelection>) {
+        let mut store = StateStore::new();
+        let mut m = model.clone();
+        run_effects(
+            &vec![serde_json::json!({
+                "doc.path.probe_partial_hit": { "x": x, "y": y, "hit_radius": 4 }
+            })],
+            &serde_json::json!({}), &mut store,
+            Some(&mut m), None, None, None);
+        let mode = store.get_tool("partial_selection", "mode").as_str().unwrap_or("").to_string();
+        (mode, m.document().selection.clone())
+    }
+
+    /// ROUTE 4 SLICE 3b: the probe reaches a Transformed wrapper's CHILD only
+    /// while that wrapper is the innermost isolation entry, and then hits the
+    /// child's points where they are drawn (frame `W·M`). Outside isolation a
+    /// wrapper is one element and nothing inside it is hit. The wrapper
+    /// scales a rect (2, 2, 10 x 10) by (2, 3), so the child's corner 2
+    /// (local 12, 12) is drawn at (24, 36).
+    #[test]
+    fn the_probe_reaches_a_wrapped_childs_corner_only_while_isolated() {
+        use crate::geometry::live::{LiveVariant, TransformedElem};
+        let rect = Element::Rect(RectElem {
+            x: 2.0, y: 2.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0, fill: None, stroke: None,
+            common: CommonProps::default(), fill_gradient: None, stroke_gradient: None,
+        });
+        let w = TransformedElem::new(std::rc::Rc::new(rect), crate::geometry::element::Transform::scale(2.0, 3.0), false);
+        let layer = Element::Layer(LayerElem {
+            children: vec![std::rc::Rc::new(Element::Live(LiveVariant::Transformed(w)))],
+            isolated_blending: false, knockout_group: false, common: CommonProps::default(),
+            color: None,
+        });
+        let mut model = Model::new(Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() }, None);
+        let (_, sel) = cp_probe(&model, 24.0, 36.0);
+        assert!(sel.iter().all(|es| es.path != vec![0, 0, 0]), "not isolated: the child is not reachable: {sel:?}");
+        model.isolation_stack.push(vec![0, 0]);
+        let (mode, sel) = cp_probe(&model, 24.0, 36.0);
+        assert_eq!(mode, "moving_pending");
+        assert_eq!(sel, vec![ElementSelection::partial(vec![0, 0, 0], [2usize])], "isolated: the drawn corner");
+        let (mode, _) = cp_probe(&model, 12.0, 12.0);
+        assert_eq!(mode, "marquee", "isolated: the child's untransformed corner draws nothing");
+        model.isolation_stack = vec![vec![0]];
+        let (_, sel) = cp_probe(&model, 24.0, 36.0);
+        assert!(sel.iter().all(|es| es.path != vec![0, 0, 0]), "isolated into the LAYER only: {sel:?}");
+    }
+
+    /// A Bezier HANDLE is grabbed where it is DRAWN and dragged in DOCUMENT
+    /// space, as a pair: the probe maps each handle through the path's full
+    /// frame and the move maps the drag back through it. A curve whose middle
+    /// anchor (30, 0) has its in-handle at (20, 10), inside a group at
+    /// matrix(2,0,0,2,100,0): the handle is drawn at (140, 20), and a
+    /// (10, 10) drag moves it (5, 5) locally. Fixing only the hit would grab
+    /// the handle and drag it the wrong way, which is why they go together.
+    #[test]
+    fn a_bezier_handle_is_grabbed_where_drawn_and_dragged_in_document_space() {
+        let path = Element::Path(PathElem { d: s7_curve(0.0), ..PathElem::default() });
+        let group = Element::Group(crate::geometry::element::GroupElem {
+            children: vec![std::rc::Rc::new(path)],
+            common: CommonProps {
+                transform: Some(crate::geometry::element::Transform { a: 2.0, b: 0.0, c: 0.0, d: 2.0, e: 100.0, f: 0.0 }),
+                ..CommonProps::default()
+            },
+            isolated_blending: false, knockout_group: false,
+        });
+        let layer = Element::Layer(LayerElem {
+            children: vec![std::rc::Rc::new(group)],
+            isolated_blending: false, knockout_group: false, common: CommonProps::default(),
+            color: None,
+        });
+        let mut model = Model::new(Document {
+            layers: vec![layer], selected_layer: 0,
+            selection: vec![ElementSelection::all(vec![0, 0, 0])], ..Document::default()
+        }, None);
+        let mut store = StateStore::new();
+        run_effects(&vec![serde_json::json!({"doc.path.probe_partial_hit": {"x": 140.0, "y": 20.0, "hit_radius": 4}})],
+            &serde_json::json!({}), &mut store, Some(&mut model), None, None, None);
+        assert_eq!(*store.get_tool("partial_selection", "mode"), serde_json::json!("handle"), "the drawn handle is a hit");
+        assert_eq!(*store.get_tool("partial_selection", "handle_type"), serde_json::json!("in"));
+        assert_eq!(*store.get_tool("partial_selection", "handle_anchor_idx"), serde_json::json!(1));
+        run_effects(&vec![serde_json::json!({"doc.move_path_handle": {"dx": 10.0, "dy": 10.0}})],
+            &serde_json::json!({}), &mut store, Some(&mut model), None, None, None);
+        let d = path_at(&model, &[0, 0, 0]).d;
+        assert!(matches!(d[1], PathCommand::CurveTo { x2, y2, .. } if (x2, y2) == (25.0, 15.0)), "moved (5,5) locally: {:?}", d[1]);
+        let mut miss = StateStore::new();
+        let mut m2 = model.clone();
+        run_effects(&vec![serde_json::json!({"doc.path.probe_partial_hit": {"x": 25.0, "y": 15.0, "hit_radius": 4}})],
+            &serde_json::json!({}), &mut miss, Some(&mut m2), None, None, None);
+        assert_ne!(*miss.get_tool("partial_selection", "mode"), serde_json::json!("handle"), "the local position draws nothing");
+    }
+
+    // ── the Anchor Point tool hits and edits a path WHERE IT IS DRAWN ──
+    //
+    // Transform-correct path verbs, S1. `find_path_handle_near` and
+    // `find_path_anchor_by_cp_index` compared LOCAL points to the DOCUMENT
+    // click and walked one group level; now both walk every depth on
+    // `find_in_editable_paths` and compare through the path's frame, and
+    // `commit_anchor_edit` maps its release point (corner) and its drag
+    // (handle) back into local space. Twin: JasSwift `findInEditablePaths`.
+
+    /// The open path (0,0) -> (30,30) -> (60,0): a CORNER at (30,30).
+    fn s1_corner_path() -> Element {
+        Element::Path(PathElem {
+            d: vec![
+                PathCommand::MoveTo { x: 0.0, y: 0.0 },
+                PathCommand::LineTo { x: 30.0, y: 30.0 },
+                PathCommand::LineTo { x: 60.0, y: 0.0 },
+            ],
+            ..PathElem::default()
+        })
+    }
+
+    /// `elem` inside an identity Group inside a Group rotated 90 degrees about
+    /// the origin and moved to (100, 50): local (x, y) is drawn at
+    /// (100 - y, 50 + x). Two group levels, so the old one-level walk could
+    /// not reach it even untransformed.
+    fn s1_rotated_model(elem: Element) -> Model {
+        let inner = Element::Group(crate::geometry::element::GroupElem {
+            children: vec![std::rc::Rc::new(elem)],
+            common: CommonProps::default(), isolated_blending: false, knockout_group: false,
+        });
+        let outer = Element::Group(crate::geometry::element::GroupElem {
+            children: vec![std::rc::Rc::new(inner)],
+            common: CommonProps {
+                transform: Some(crate::geometry::element::Transform { a: 0.0, b: 1.0, c: -1.0, d: 0.0, e: 100.0, f: 50.0 }),
+                ..CommonProps::default()
+            },
+            isolated_blending: false, knockout_group: false,
+        });
+        let layer = Element::Layer(LayerElem {
+            children: vec![std::rc::Rc::new(outer)],
+            isolated_blending: false, knockout_group: false, common: CommonProps::default(),
+            color: None,
+        });
+        Model::new(Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() }, None)
+    }
+
+    /// Press at `from`, release at `to`: the Anchor Point tool's probe then
+    /// its commit. Returns the mode the probe chose.
+    fn s1_anchor_drag(model: &mut Model, from: (f64, f64), to: (f64, f64)) -> String {
+        let mut store = StateStore::new();
+        run_effects(&vec![
+            serde_json::json!({"doc.path.probe_anchor_hit": {"x": from.0, "y": from.1, "hit_radius": 5}}),
+        ], &serde_json::json!({}), &mut store, Some(model), None, None, None);
+        let mode = store.get_tool("anchor_point", "mode").as_str().unwrap_or("").to_string();
+        run_effects(&vec![
+            serde_json::json!({"doc.path.commit_anchor_edit": {
+                "origin_x": from.0, "origin_y": from.1, "target_x": to.0, "target_y": to.1}}),
+        ], &serde_json::json!({}), &mut store, Some(model), None, None, None);
+        mode
+    }
+
+    /// The corner (30,30) is drawn at (70,80). A release at (70,90) is local
+    /// (90-50, 100-70) = (40,30), so the out-handle lands there and the
+    /// in-handle mirrors to (20,30).
+    #[test]
+    fn the_anchor_point_tool_converts_a_corner_where_it_is_drawn_under_rotation() {
+        let mut model = s1_rotated_model(s1_corner_path());
+        assert_eq!(s1_anchor_drag(&mut model.clone(), (30.0, 30.0), (40.0, 30.0)), "idle",
+            "the local position draws nothing");
+        assert_eq!(s1_anchor_drag(&mut model, (70.0, 80.0), (70.0, 90.0)), "pressed_corner");
+        let d = path_at(&model, &[0, 0, 0, 0]).d;
+        assert!(matches!(d[1], PathCommand::CurveTo { x2, y2, x, y, .. } if (x2, y2, x, y) == (20.0, 30.0, 30.0, 30.0)),
+            "in-handle mirrored to local (20,30): {:?}", d[1]);
+        assert!(matches!(d[2], PathCommand::CurveTo { x1, y1, .. } if (x1, y1) == (40.0, 30.0)),
+            "out-handle at the release point's local image (40,30): {:?}", d[2]);
+    }
+
+    /// Anchor 1 (30,0) of `s7_curve` has its in-handle at local (20,10), drawn
+    /// at (90,70). A (0,10) document drag is the local delta (10,0) under the
+    /// inverse rotation, so the handle moves to (30,10); an unmapped drag
+    /// would give (20,20) and a transposed one (10,10).
+    #[test]
+    fn the_anchor_point_tool_drags_a_handle_in_document_space_under_rotation() {
+        let mut model = s1_rotated_model(Element::Path(PathElem { d: s7_curve(0.0), ..PathElem::default() }));
+        assert_eq!(s1_anchor_drag(&mut model, (90.0, 70.0), (90.0, 80.0)), "pressed_handle");
+        let d = path_at(&model, &[0, 0, 0, 0]).d;
+        assert!(matches!(d[1], PathCommand::CurveTo { x2, y2, .. } if (x2, y2) == (30.0, 10.0)),
+            "the in-handle moved (10,0) locally: {:?}", d[1]);
+    }
+
+    /// The Anchor Point tool reaches a Transformed wrapper's child only while
+    /// the wrapper is the innermost isolation entry (the `cp_recursive` rule),
+    /// under the frame W·M. The wrapper scales the corner path by (2,3), so
+    /// the corner (30,30) is drawn at (60,90).
+    #[test]
+    fn the_anchor_point_tool_reaches_a_wrapped_path_only_while_isolated() {
+        use crate::geometry::live::{LiveVariant, TransformedElem};
+        let w = TransformedElem::new(std::rc::Rc::new(s1_corner_path()), crate::geometry::element::Transform::scale(2.0, 3.0), false);
+        let layer = Element::Layer(LayerElem {
+            children: vec![std::rc::Rc::new(Element::Live(LiveVariant::Transformed(w)))],
+            isolated_blending: false, knockout_group: false, common: CommonProps::default(),
+            color: None,
+        });
+        let mut model = Model::new(Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() }, None);
+        assert_eq!(s7_probe_mode(&model, 60.0, 90.0), "idle", "not isolated: a wrapper is one element");
+        model.isolation_stack.push(vec![0, 0]);
+        assert_eq!(s7_probe_mode(&model, 60.0, 90.0), "pressed_corner", "isolated: the drawn corner");
+        assert_eq!(s7_probe_mode(&model, 30.0, 30.0), "idle", "isolated: the local corner draws nothing");
+    }
+
+    /// A path whose frame is SINGULAR (a group scaled to zero width) is
+    /// skipped: its corner collapses onto (0,30) and cannot be mapped back.
+    #[test]
+    fn the_anchor_point_tool_skips_a_path_with_a_singular_frame() {
+        let group = Element::Group(crate::geometry::element::GroupElem {
+            children: vec![std::rc::Rc::new(s1_corner_path())],
+            common: CommonProps { transform: Some(crate::geometry::element::Transform::scale(0.0, 1.0)), ..CommonProps::default() },
+            isolated_blending: false, knockout_group: false,
+        });
+        let layer = Element::Layer(LayerElem {
+            children: vec![std::rc::Rc::new(group)],
+            isolated_blending: false, knockout_group: false, common: CommonProps::default(),
+            color: None,
+        });
+        let model = Model::new(Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() }, None);
+        assert_eq!(s7_probe_mode(&model, 0.0, 30.0), "idle");
+    }
+
+    // ── S2: Delete and Add Anchor Point hit a path WHERE IT IS DRAWN ───
+    //
+    // `find_path_anchor_near` and the insert walk now run on
+    // `find_in_editable_paths`. Delete compares each anchor through the
+    // path's frame. Add measures the closest segment, its `t` and the
+    // distance on the commands mapped to document space, then inserts at
+    // that `t` in the local commands. Twins: JasSwift
+    // `theDeleteAnchorPointTool*` / `theAddAnchorPointTool*`.
+
+    fn s2_click(model: &mut Model, effect: &str, x: f64, y: f64) {
+        let mut store = StateStore::new();
+        run_effects(&vec![serde_json::json!({ effect: {"x": x, "y": y, "hit_radius": 5} })],
+            &serde_json::json!({}), &mut store, Some(model), None, None, None);
+    }
+
+    /// The corner (30,30) of `s1_corner_path` is drawn at (70,80) in
+    /// `s1_rotated_model`; a click there deletes it, a click at the local
+    /// position deletes nothing.
+    #[test]
+    fn the_delete_anchor_point_tool_deletes_a_corner_where_it_is_drawn_under_rotation() {
+        let mut model = s1_rotated_model(s1_corner_path());
+        let before = model.document().clone();
+        s2_click(&mut model, "doc.path.delete_anchor_near", 30.0, 30.0);
+        assert_eq!(model.document().layers, before.layers, "the local position draws nothing");
+        s2_click(&mut model, "doc.path.delete_anchor_near", 70.0, 80.0);
+        let d = path_at(&model, &[0, 0, 0, 0]).d;
+        assert_eq!(d, vec![PathCommand::MoveTo { x: 0.0, y: 0.0 }, PathCommand::LineTo { x: 60.0, y: 0.0 }]);
+    }
+
+    /// Delete reaches a Transformed wrapper's child only while isolated into
+    /// it. The wrapper scales the corner path by (2,3): corner drawn at (60,90).
+    #[test]
+    fn the_delete_anchor_point_tool_reaches_a_wrapped_path_only_while_isolated() {
+        use crate::geometry::live::{LiveVariant, TransformedElem};
+        let w = TransformedElem::new(std::rc::Rc::new(s1_corner_path()), crate::geometry::element::Transform::scale(2.0, 3.0), false);
+        let layer = Element::Layer(LayerElem {
+            children: vec![std::rc::Rc::new(Element::Live(LiveVariant::Transformed(w)))],
+            isolated_blending: false, knockout_group: false, common: CommonProps::default(),
+            color: None,
+        });
+        let mut model = Model::new(Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() }, None);
+        let before = model.document().clone();
+        s2_click(&mut model, "doc.path.delete_anchor_near", 60.0, 90.0);
+        assert_eq!(model.document().layers, before.layers, "not isolated: a wrapper is one element");
+        model.isolation_stack.push(vec![0, 0]);
+        s2_click(&mut model, "doc.path.delete_anchor_near", 60.0, 90.0);
+        assert_eq!(path_at(&model, &[0, 0, 0]).d.len(), 2, "isolated: the drawn corner is deleted");
+    }
+
+    /// Add Anchor Point measures in DOCUMENT space. The segment (0,0)-(10,10)
+    /// sits in a group scaled (1,4), so it is drawn from (0,0) to (10,40). A
+    /// click at (4,4) is closest to the drawn segment at t = 200/1700 = 2/17,
+    /// distance about 2.9, so the new anchor is local (20/17, 20/17). Mapping
+    /// the click into local space first, (4,1), would pick t = 0.25 and put the
+    /// anchor at (2.5, 2.5).
+    #[test]
+    fn the_add_anchor_point_tool_measures_the_drawn_segment_under_non_uniform_scale() {
+        let path = Element::Path(PathElem {
+            d: vec![PathCommand::MoveTo { x: 0.0, y: 0.0 }, PathCommand::LineTo { x: 10.0, y: 10.0 }],
+            ..PathElem::default()
+        });
+        let group = Element::Group(crate::geometry::element::GroupElem {
+            children: vec![std::rc::Rc::new(path)],
+            common: CommonProps { transform: Some(crate::geometry::element::Transform::scale(1.0, 4.0)), ..CommonProps::default() },
+            isolated_blending: false, knockout_group: false,
+        });
+        let layer = Element::Layer(LayerElem {
+            children: vec![std::rc::Rc::new(group)],
+            isolated_blending: false, knockout_group: false, common: CommonProps::default(),
+            color: None,
+        });
+        let mut model = Model::new(Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() }, None);
+        s2_click(&mut model, "doc.path.insert_anchor_on_segment_near", 4.0, 4.0);
+        let d = path_at(&model, &[0, 0, 0]).d;
+        assert_eq!(d.len(), 3, "one anchor inserted: {d:?}");
+        let PathCommand::LineTo { x, y } = d[1] else { panic!("a line split by a line: {:?}", d[1]) };
+        let want = 20.0 / 17.0;
+        assert!((x - want).abs() < 1e-12 && (y - want).abs() < 1e-12, "inserted at local ({x}, {y}), want ({want}, {want})");
+    }
+
+    // ── S3: the Partial Selection marquee selects where a thing is DRAWN ──
+    //
+    // `Controller::partial_select_rect` compared LOCAL control points to the
+    // DOCUMENT-space rect and dropped every ancestor's transform from its body
+    // test. `select_recursive` now carries the parent frame (and enters an
+    // isolated Transformed wrapper), and the marquee compares through it.
+    // Twin: JasSwift `theMarquee*`.
+
+    fn s3_marquee(model: &mut Model, x1: f64, y1: f64, x2: f64, y2: f64) -> Vec<ElementSelection> {
+        let mut store = StateStore::new();
+        run_effects(&vec![serde_json::json!({"doc.partial_select_in_rect": {
+            "x1": x1, "y1": y1, "x2": x2, "y2": y2, "additive": false}})],
+            &serde_json::json!({}), &mut store, Some(model), None, None, None);
+        model.document().selection.clone()
+    }
+
+    /// In `s1_rotated_model` the corner anchor 1, local (30,30), is drawn at
+    /// (70,80); the other two anchors are drawn at (100,50) and (100,110).
+    #[test]
+    fn the_marquee_selects_a_control_point_where_it_is_drawn_under_rotation() {
+        let mut model = s1_rotated_model(s1_corner_path());
+        assert_eq!(s3_marquee(&mut model, 65.0, 75.0, 75.0, 85.0),
+            vec![ElementSelection::partial(vec![0, 0, 0, 0], [1usize])]);
+        assert!(s3_marquee(&mut model, 25.0, 25.0, 35.0, 35.0).is_empty(), "the local position draws nothing");
+    }
+
+    /// A filled rect (0,0,30,30) in a group scaled 2 and moved (60,30) is drawn
+    /// over (60..120, 30..90). A marquee inside it, (80..90, 50..60), holds no
+    /// corner and still touches the body: the element is selected with no
+    /// control points.
+    #[test]
+    fn the_marquee_hits_a_body_where_it_is_drawn_in_a_scaled_group() {
+        let rect = Element::Rect(RectElem {
+            x: 0.0, y: 0.0, width: 30.0, height: 30.0, rx: 0.0, ry: 0.0,
+            fill: Some(crate::geometry::element::Fill::new(crate::geometry::element::Color::rgb(1.0, 0.0, 0.0))),
+            stroke: None, common: CommonProps::default(), fill_gradient: None, stroke_gradient: None,
+        });
+        let group = Element::Group(crate::geometry::element::GroupElem {
+            children: vec![std::rc::Rc::new(rect)],
+            common: CommonProps {
+                transform: Some(crate::geometry::element::Transform { a: 2.0, b: 0.0, c: 0.0, d: 2.0, e: 60.0, f: 30.0 }),
+                ..CommonProps::default()
+            },
+            isolated_blending: false, knockout_group: false,
+        });
+        let layer = Element::Layer(LayerElem {
+            children: vec![std::rc::Rc::new(group)],
+            isolated_blending: false, knockout_group: false, common: CommonProps::default(),
+            color: None,
+        });
+        let mut model = Model::new(Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() }, None);
+        assert_eq!(s3_marquee(&mut model, 80.0, 50.0, 90.0, 60.0),
+            vec![ElementSelection::partial(vec![0, 0, 0], std::iter::empty::<usize>())]);
+        assert!(s3_marquee(&mut model, 130.0, 100.0, 140.0, 110.0).is_empty(), "outside the drawn body");
+        assert!(s3_marquee(&mut model, 10.0, 10.0, 20.0, 20.0).is_empty(), "the local body draws nothing");
+    }
+
+    /// The marquee reaches a Transformed wrapper's child only while isolated
+    /// into it. The wrapper scales a rect (2,2,10x10) by (2,3), so its corner 2
+    /// (local 12,12) is drawn at (24,36).
+    #[test]
+    fn the_marquee_reaches_a_wrapped_childs_corner_only_while_isolated() {
+        use crate::geometry::live::{LiveVariant, TransformedElem};
+        let rect = Element::Rect(RectElem {
+            x: 2.0, y: 2.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0, fill: None, stroke: None,
+            common: CommonProps::default(), fill_gradient: None, stroke_gradient: None,
+        });
+        let w = TransformedElem::new(std::rc::Rc::new(rect), crate::geometry::element::Transform::scale(2.0, 3.0), false);
+        let layer = Element::Layer(LayerElem {
+            children: vec![std::rc::Rc::new(Element::Live(LiveVariant::Transformed(w)))],
+            isolated_blending: false, knockout_group: false, common: CommonProps::default(),
+            color: None,
+        });
+        let mut model = Model::new(Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() }, None);
+        let sel = s3_marquee(&mut model, 22.0, 34.0, 26.0, 38.0);
+        assert!(sel.iter().all(|es| es.path != vec![0, 0, 0]), "not isolated: the child is unreachable: {sel:?}");
+        model.isolation_stack.push(vec![0, 0]);
+        assert_eq!(s3_marquee(&mut model, 22.0, 34.0, 26.0, 38.0),
+            vec![ElementSelection::partial(vec![0, 0, 0], [2usize])], "isolated: the drawn corner");
+    }
+
+    /// Under a SINGULAR frame (a group scaled to zero width) the marquee
+    /// selects nothing: the path's corner collapses onto (0,30).
+    #[test]
+    fn the_marquee_skips_an_element_with_a_singular_frame() {
+        let group = Element::Group(crate::geometry::element::GroupElem {
+            children: vec![std::rc::Rc::new(s1_corner_path())],
+            common: CommonProps { transform: Some(crate::geometry::element::Transform::scale(0.0, 1.0)), ..CommonProps::default() },
+            isolated_blending: false, knockout_group: false,
+        });
+        let layer = Element::Layer(LayerElem {
+            children: vec![std::rc::Rc::new(group)],
+            isolated_blending: false, knockout_group: false, common: CommonProps::default(),
+            color: None,
+        });
+        let mut model = Model::new(Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() }, None);
+        assert!(s3_marquee(&mut model, -5.0, 25.0, 5.0, 35.0).is_empty());
+    }
+
+    // ── S4a: Smooth hits and fits where a path is DRAWN ────────────────────
+    //
+    // The ORACLE, which needs no hand-predicted fit: smoothing a path P inside
+    // a frame F and mapping the result through F must equal smoothing F(P) at
+    // the top level. Exact up to rounding, because both fits run on the same
+    // document-space points (a line's flattening commutes with an affine map).
+    // Twin: JasSwift `theSmoothToolFitsInDocumentSpace`.
+
+    fn s4_zigzag() -> Vec<PathCommand> {
+        let mut d = vec![PathCommand::MoveTo { x: 0.0, y: 0.0 }];
+        for i in 1..=12 {
+            d.push(PathCommand::LineTo { x: 5.0 * i as f64, y: if i % 2 == 1 { 3.0 } else { 0.0 } });
+        }
+        d
+    }
+
+    fn s4_points(c: &PathCommand) -> Vec<(f64, f64)> {
+        match *c {
+            PathCommand::MoveTo { x, y } | PathCommand::LineTo { x, y } => vec![(x, y)],
+            PathCommand::CurveTo { x1, y1, x2, y2, x, y } => vec![(x1, y1), (x2, y2), (x, y)],
+            ref other => panic!("unexpected command in a smoothed zigzag: {other:?}"),
+        }
+    }
+
+    fn s4_smooth(elem: Element, frame: Option<crate::geometry::element::Transform>, x: f64, y: f64) -> Model {
+        let path = if frame.is_some() { vec![0, 0, 0] } else { vec![0, 0] };
+        let child = match frame {
+            Some(t) => Element::Group(crate::geometry::element::GroupElem {
+                children: vec![std::rc::Rc::new(elem)],
+                common: CommonProps { transform: Some(t), ..CommonProps::default() },
+                isolated_blending: false, knockout_group: false,
+            }),
+            None => elem,
+        };
+        let layer = Element::Layer(LayerElem {
+            children: vec![std::rc::Rc::new(child)],
+            isolated_blending: false, knockout_group: false, common: CommonProps::default(),
+            color: None,
+        });
+        let mut model = Model::new(Document {
+            layers: vec![layer], selected_layer: 0,
+            selection: vec![ElementSelection::all(path)], ..Document::default()
+        }, None);
+        path_smooth_at_cursor(&mut model, x, y, 40.0, 2.0);
+        model
+    }
+
+    #[test]
+    fn the_smooth_tool_fits_in_document_space() {
+        let f = crate::geometry::element::Transform { a: 2.0, b: 0.0, c: 0.0, d: 3.0, e: 100.0, f: 50.0 };
+        let p = Element::Path(PathElem { d: s4_zigzag(), ..PathElem::default() });
+        let fp = Element::Path(PathElem { d: crate::geometry::transformed::map_path_commands(&s4_zigzag(), &f), ..PathElem::default() });
+        // The cursor is local (30, 1.5), drawn at (160, 54.5).
+        let top = path_at(&s4_smooth(fp, None, 160.0, 54.5), &[0, 0]).d;
+        let grouped = path_at(&s4_smooth(p, Some(f), 160.0, 54.5), &[0, 0, 0]).d;
+        assert!(top.len() < 13, "the oracle must smooth something: {} commands", top.len());
+        let mapped = crate::geometry::transformed::map_path_commands(&grouped, &f);
+        assert_eq!(mapped.len(), top.len(), "grouped {mapped:?} vs top {top:?}");
+        for (a, b) in mapped.iter().zip(top.iter()) {
+            let (pa, pb) = (s4_points(a), s4_points(b));
+            assert_eq!(pa.len(), pb.len(), "{a:?} vs {b:?}");
+            for ((ax, ay), (bx, by)) in pa.iter().zip(pb.iter()) {
+                assert!((ax - bx).abs() < 1e-9 && (ay - by).abs() < 1e-9, "{a:?} vs {b:?}");
+            }
+        }
+        // And the cursor at the LOCAL position draws nothing within the radius.
+        let untouched = path_at(&s4_smooth(Element::Path(PathElem { d: s4_zigzag(), ..PathElem::default() }), Some(f), 30.0, 1.5), &[0, 0, 0]).d;
+        assert_eq!(untouched, s4_zigzag());
+    }
+
+    /// Under a SINGULAR frame (a group scaled to zero height) Smooth leaves the
+    /// path alone: every point collapses onto y = 0, so a refit could not be
+    /// mapped back. Twin: JasSwift `theSmoothToolSkipsAPathWithASingularFrame`.
+    #[test]
+    fn the_smooth_tool_skips_a_path_with_a_singular_frame() {
+        let p = Element::Path(PathElem { d: s4_zigzag(), ..PathElem::default() });
+        let out = path_at(&s4_smooth(p, Some(crate::geometry::element::Transform::scale(1.0, 0.0)), 30.0, 0.0), &[0, 0, 0]).d;
+        assert_eq!(out, s4_zigzag());
+    }
+
+    // ── S4b: the Paintbrush edit hits and fits where a path is DRAWN ───────
+    //
+    // The same ORACLE as Smooth: an edit of P inside a frame F, mapped through
+    // F, equals the same document-space edit of F(P) at the top level. Twin:
+    // JasSwift `thePaintbrushEditFitsInDocumentSpace`.
+
+    fn s4b_edit(d: Vec<PathCommand>, frame: Option<crate::geometry::element::Transform>,
+                press: (f64, f64), drag: &[(f64, f64)]) -> (Option<String>, Vec<PathCommand>) {
+        let path = if frame.is_some() { vec![0, 0, 0] } else { vec![0, 0] };
+        let elem = Element::Path(PathElem { d, ..PathElem::default() });
+        let child = match frame {
+            Some(t) => Element::Group(crate::geometry::element::GroupElem {
+                children: vec![std::rc::Rc::new(elem)],
+                common: CommonProps { transform: Some(t), ..CommonProps::default() },
+                isolated_blending: false, knockout_group: false,
+            }),
+            None => elem,
+        };
+        let layer = Element::Layer(LayerElem {
+            children: vec![std::rc::Rc::new(child)],
+            isolated_blending: false, knockout_group: false, common: CommonProps::default(),
+            color: None,
+        });
+        let mut model = Model::new(Document {
+            layers: vec![layer], selected_layer: 0,
+            selection: vec![ElementSelection::all(path.clone())], ..Document::default()
+        }, None);
+        let mut store = StateStore::new();
+        path_paintbrush_edit_start(&model, &mut store, press.0, press.1, 12.0);
+        let mode = store.get_tool("paintbrush", "mode").as_str().map(str::to_string);
+        let buffer = if frame.is_some() { "s4b_grouped" } else { "s4b_top" };
+        super::super::point_buffers::clear(buffer);
+        for &(x, y) in drag {
+            super::super::point_buffers::push(buffer, x, y);
+        }
+        path_paintbrush_edit_commit(&mut model, &store, buffer, 2.0, 12.0);
+        super::super::point_buffers::clear(buffer);
+        (mode, path_at(&model, &path).d)
+    }
+
+    #[test]
+    fn the_paintbrush_edit_fits_in_document_space() {
+        let f = crate::geometry::element::Transform { a: 2.0, b: 0.0, c: 0.0, d: 3.0, e: 100.0, f: 50.0 };
+        let d = vec![
+            PathCommand::MoveTo { x: 0.0, y: 0.0 },
+            PathCommand::LineTo { x: 20.0, y: 0.0 },
+            PathCommand::LineTo { x: 40.0, y: 0.0 },
+            PathCommand::LineTo { x: 60.0, y: 0.0 },
+        ];
+        // Local (20,0) is drawn at (140,50) and local (40,0) at (180,50); the
+        // drag bows below the drawn line between them.
+        let drag = [(140.0, 52.0), (150.0, 60.0), (160.0, 64.0), (170.0, 60.0), (180.0, 51.0)];
+        let (top_mode, top) = s4b_edit(crate::geometry::transformed::map_path_commands(&d, &f), None, (140.0, 50.0), &drag);
+        let (mode, grouped) = s4b_edit(d.clone(), Some(f), (140.0, 50.0), &drag);
+        assert_eq!(top_mode.as_deref(), Some("edit"), "the oracle must enter edit mode");
+        assert_eq!(mode.as_deref(), Some("edit"), "the drawn point is a hit");
+        assert_ne!(top, crate::geometry::transformed::map_path_commands(&d, &f), "the oracle must edit something");
+        let mapped = crate::geometry::transformed::map_path_commands(&grouped, &f);
+        assert_eq!(mapped.len(), top.len(), "grouped {mapped:?} vs top {top:?}");
+        for (a, b) in mapped.iter().zip(top.iter()) {
+            let (pa, pb) = (s4_points(a), s4_points(b));
+            assert_eq!(pa.len(), pb.len(), "{a:?} vs {b:?}");
+            for ((ax, ay), (bx, by)) in pa.iter().zip(pb.iter()) {
+                assert!((ax - bx).abs() < 1e-9 && (ay - by).abs() < 1e-9, "{a:?} vs {b:?}");
+            }
+        }
+        // The press at the LOCAL position draws nothing.
+        let (miss, _) = s4b_edit(d, Some(f), (20.0, 0.0), &drag);
+        assert_ne!(miss.as_deref(), Some("edit"));
+    }
+
+    /// Under a SINGULAR frame the Paintbrush edit neither starts nor commits.
+    #[test]
+    fn the_paintbrush_edit_skips_a_path_with_a_singular_frame() {
+        let d = vec![PathCommand::MoveTo { x: 0.0, y: 0.0 }, PathCommand::LineTo { x: 20.0, y: 0.0 }, PathCommand::LineTo { x: 40.0, y: 0.0 }];
+        let (mode, out) = s4b_edit(d.clone(), Some(crate::geometry::element::Transform::scale(0.0, 1.0)), (0.0, 0.0), &[(0.0, 0.0), (0.0, 5.0), (0.0, 0.0)]);
+        assert_ne!(mode.as_deref(), Some("edit"));
+        assert_eq!(out, d);
+    }
+
+    /// The COMMIT refuses a singular frame on its own, not only because the
+    /// start would not have latched: the edit state is primed by hand here.
+    #[test]
+    fn the_paintbrush_commit_skips_a_path_with_a_singular_frame() {
+        let d = vec![PathCommand::MoveTo { x: 0.0, y: 0.0 }, PathCommand::LineTo { x: 20.0, y: 0.0 }, PathCommand::LineTo { x: 40.0, y: 0.0 }];
+        let group = Element::Group(crate::geometry::element::GroupElem {
+            children: vec![std::rc::Rc::new(Element::Path(PathElem { d: d.clone(), ..PathElem::default() }))],
+            common: CommonProps { transform: Some(crate::geometry::element::Transform::scale(0.0, 1.0)), ..CommonProps::default() },
+            isolated_blending: false, knockout_group: false,
+        });
+        let layer = Element::Layer(LayerElem {
+            children: vec![std::rc::Rc::new(group)],
+            isolated_blending: false, knockout_group: false, common: CommonProps::default(),
+            color: None,
+        });
+        let mut model = Model::new(Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() }, None);
+        let mut store = StateStore::new();
+        set_tool_path_generic(&mut store, "paintbrush", "edit_target_path", &vec![0, 0, 0]);
+        // Entry 2, not 0: the collapsed points are all equal, so the exit
+        // search returns index 0, and an entry of 0 would end the commit as a
+        // degenerate range before the frame was ever consulted.
+        store.set_tool("paintbrush", "edit_entry_idx", serde_json::json!(2));
+        let buffer = "s4b_singular";
+        super::super::point_buffers::clear(buffer);
+        for &(x, y) in &[(0.0, 0.0), (0.0, 5.0), (0.0, 10.0), (0.0, 0.0)] {
+            super::super::point_buffers::push(buffer, x, y);
+        }
+        path_paintbrush_edit_commit(&mut model, &store, buffer, 2.0, 12.0);
+        super::super::point_buffers::clear(buffer);
+        assert_eq!(path_at(&model, &[0, 0, 0]).d, d);
+    }
+
+    // ── S6: the Selection marquee and lasso select where a thing is DRAWN ──
+    // `select_flat` now hands its predicate the parent frame (the layer's for
+    // a layer child, layer·group for a member). Twin: JasSwift `theSelection*`.
+
+    fn s6_filled_rect() -> Element {
+        Element::Rect(RectElem {
+            x: 0.0, y: 0.0, width: 30.0, height: 30.0, rx: 0.0, ry: 0.0,
+            fill: Some(crate::geometry::element::Fill::new(crate::geometry::element::Color::rgb(1.0, 0.0, 0.0))),
+            stroke: None, common: CommonProps::default(), fill_gradient: None, stroke_gradient: None,
+        })
+    }
+
+    fn s6_model(layer_t: Option<crate::geometry::element::Transform>, group_t: Option<crate::geometry::element::Transform>) -> Model {
+        let child = match group_t {
+            Some(g) => Element::Group(crate::geometry::element::GroupElem {
+                children: vec![std::rc::Rc::new(s6_filled_rect())],
+                common: CommonProps { transform: Some(g), ..CommonProps::default() },
+                isolated_blending: false, knockout_group: false,
+            }),
+            None => s6_filled_rect(),
+        };
+        let layer = Element::Layer(LayerElem {
+            children: vec![std::rc::Rc::new(child)],
+            isolated_blending: false, knockout_group: false,
+            common: CommonProps { transform: layer_t, ..CommonProps::default() },
+            color: None,
+        });
+        Model::new(Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() }, None)
+    }
+
+    /// The lasso: a rect (0,0,30,30) in a group scaled 2 and moved (60,30) is
+    /// drawn over (60..120, 30..90). A triangle inside the drawn body and far
+    /// from the local one selects the group.
+    #[test]
+    fn the_selection_lasso_selects_a_member_where_it_is_drawn() {
+        let g = crate::geometry::element::Transform { a: 2.0, b: 0.0, c: 0.0, d: 2.0, e: 60.0, f: 30.0 };
+        let mut model = s6_model(None, Some(g));
+        Controller::select_polygon(&mut model, &[(80.0, 50.0), (100.0, 50.0), (90.0, 70.0)], false);
+        assert_eq!(model.document().selection, vec![ElementSelection::all(vec![0, 0])]);
+        Controller::select_polygon(&mut model, &[(5.0, 5.0), (25.0, 5.0), (15.0, 25.0)], false);
+        assert!(model.document().selection.is_empty(), "the local body draws nothing");
+    }
+
+    /// A LAYER's transform counts too: a rect directly in a layer moved
+    /// (200, 0) is drawn at (200..230, 0..30).
+    #[test]
+    fn the_selection_marquee_honours_the_layers_transform() {
+        let mut model = s6_model(Some(crate::geometry::element::Transform::translate(200.0, 0.0)), None);
+        Controller::select_rect(&mut model, 210.0, 10.0, 5.0, 5.0, false);
+        assert_eq!(model.document().selection, vec![ElementSelection::all(vec![0, 0])]);
+        Controller::select_rect(&mut model, 10.0, 10.0, 5.0, 5.0, false);
+        assert!(model.document().selection.is_empty(), "the untranslated position draws nothing");
+    }
+
+    /// Under a SINGULAR group frame neither the marquee nor the lasso selects.
+    #[test]
+    fn the_selection_marquee_skips_a_member_with_a_singular_frame() {
+        let mut model = s6_model(None, Some(crate::geometry::element::Transform::scale(0.0, 1.0)));
+        Controller::select_rect(&mut model, -5.0, -5.0, 10.0, 40.0, false);
+        assert!(model.document().selection.is_empty());
+        Controller::select_polygon(&mut model, &[(-5.0, -5.0), (5.0, -5.0), (0.0, 40.0)], false);
+        assert!(model.document().selection.is_empty());
+    }
+
+    // ── S5: the Path Eraser cuts where a path is DRAWN ────────────────────
+    // The golden path_eraser_cuts_transformed_line pins the hit and the split
+    // points; these two pin the size test and the singular skip. Twins:
+    // JasSwift `theEraser*`.
+
+    fn s5_erase(len: f64, transform: crate::geometry::element::Transform, x: f64, y: f64) -> Model {
+        let path = Element::Path(PathElem {
+            d: vec![PathCommand::MoveTo { x: 0.0, y: 0.0 }, PathCommand::LineTo { x: len, y: 0.0 }],
+            common: CommonProps { transform: Some(transform), ..CommonProps::default() },
+            ..PathElem::default()
+        });
+        let layer = Element::Layer(LayerElem {
+            children: vec![std::rc::Rc::new(path)],
+            isolated_blending: false, knockout_group: false, common: CommonProps::default(),
+            color: None,
+        });
+        let mut model = Model::new(Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() }, None);
+        path_erase_at_rect(&mut model, x, y, x, y, 2.0);
+        model
+    }
+
+    /// "Fits inside the eraser" is a DOCUMENT-space size. The line is 3 long
+    /// locally and scaled by 10, so it is DRAWN 30 long; an erase at its drawn
+    /// middle SPLITS it in two. Judged by its local bounds (3 by 0, inside the
+    /// 4-by-4 eraser) the whole element would be deleted instead. (The other
+    /// direction cannot tell the two apart: an eraser that holds the whole
+    /// drawn line leaves no fragment either way.)
+    #[test]
+    fn the_eraser_judges_fit_by_the_drawn_bounds() {
+        let model = s5_erase(3.0, crate::geometry::element::Transform::scale(10.0, 10.0), 15.0, 0.0);
+        assert_eq!(model.document().layers[0].children().unwrap().len(), 2,
+            "the drawn line is wider than the eraser, so it splits: {:?}", model.document().layers[0].children());
+    }
+
+    /// Under a SINGULAR transform the eraser leaves the path alone; its drawn
+    /// box has zero width, so without the skip it would be deleted.
+    #[test]
+    fn the_eraser_skips_a_path_with_a_singular_frame() {
+        let model = s5_erase(30.0, crate::geometry::element::Transform::scale(0.0, 1.0), 0.0, 0.0);
+        let kids = model.document().layers[0].children().unwrap();
+        assert_eq!(kids.len(), 1);
+        assert_eq!(path_at(&model, &[0, 0]).d.len(), 2);
+    }
+
+    #[test]
+    fn the_control_point_probe_hits_a_corner_where_it_is_drawn() {
+        let model = cp_frame_model();
+        let (mode, sel) = cp_probe(&model, 120.0, 20.0);
+        assert_eq!(mode, "moving_pending", "the drawn corner is a hit");
+        assert_eq!(sel, vec![ElementSelection::partial(vec![0, 0, 0], [2usize])]);
+        let (mode, sel) = cp_probe(&model, 10.0, 10.0);
+        assert_eq!(mode, "marquee", "the untransformed position draws nothing: {sel:?}");
+        assert!(sel.is_empty());
     }
 
     /// Positive control for the whole family: with NOTHING locked, all four
@@ -13596,6 +15439,228 @@ mod tests {
         assert_eq!(store.get_panel("brushes", "selected_brushes"), &serde_json::json!(["b"]));
     }
 
+    /// The Brushes menu's Show <Type> Brushes, through the real action:
+    /// `list_toggle` on the ACTIVE panel's `category_filter`, both ways.
+    #[test]
+    fn the_real_toggle_brush_category_action_toggles_its_type() {
+        let mut store = StateStore::new();
+        let mut defaults = std::collections::HashMap::new();
+        defaults.insert("category_filter".to_string(), serde_json::json!(["calligraphic", "scatter", "art"]));
+        store.init_panel("brushes", defaults);
+        store.set_active_panel(Some("brushes"));
+        let ws = crate::interpreter::workspace::Workspace::load().expect("workspace loads");
+        let run = |store: &mut StateStore| run_effects(
+            &[serde_json::json!({"dispatch": {"action": "toggle_brush_category", "params": {"type": "scatter"}}})],
+            &serde_json::json!({}), store, None, Some(ws.actions()), Some(ws.dialogs()), None).unhandled;
+        assert_eq!(run(&mut store), vec![]);
+        assert_eq!(store.get_panel("brushes", "category_filter"), &serde_json::json!(["calligraphic", "art"]));
+        run(&mut store);
+        assert_eq!(store.get_panel("brushes", "category_filter"), &serde_json::json!(["calligraphic", "art", "scatter"]));
+    }
+
+    // ── The five swatch verbs, row for row with the reference's
+    //    `workspace_interpreter/tests/test_swatch_verbs.py` ──────────────
+
+    fn sw(name: &str, color: &str) -> serde_json::Value {
+        serde_json::json!({"name": name, "color": color, "color_mode": "rgb",
+                           "color_type": "process", "global": false})
+    }
+
+    fn abc() -> Vec<serde_json::Value> {
+        vec![sw("A", "#ff0000"), sw("B", "#00ff00"), sw("C", "#0000ff")]
+    }
+
+    fn swatch_store(swatches: Vec<serde_json::Value>, selected: serde_json::Value, library: &str) -> StateStore {
+        let mut store = StateStore::new();
+        store.set_data(serde_json::json!({"swatch_libraries": {
+            "lib_a": {"name": "A", "swatches": swatches},
+            "lib_b": {"name": "B", "swatches": [sw("Other", "#123456")]}}}));
+        let mut defaults = std::collections::HashMap::new();
+        defaults.insert("selected_library".to_string(), serde_json::json!(library));
+        defaults.insert("selected_swatches".to_string(), selected);
+        store.init_panel("swatches", defaults);
+        store.set_active_panel(Some("swatches"));
+        store
+    }
+
+    fn run_swatch_action(store: &mut StateStore, name: &str, children: Option<Vec<Element>>) -> Vec<Unhandled> {
+        let ws = crate::interpreter::workspace::Workspace::load().expect("workspace loads");
+        let mut model = children.map(|c| crate::document::test_fixture::model_with(c, &[]));
+        run_effects(&[serde_json::json!({"dispatch": name})], &serde_json::json!({}), store,
+                    model.as_mut(), Some(ws.actions()), Some(ws.dialogs()), None).unhandled
+    }
+
+    fn swatch_names(store: &StateStore, lib: &str) -> Vec<String> {
+        store.get_data_path(&format!("swatch_libraries.{lib}.swatches")).as_array().unwrap().iter()
+            .map(|s| s["name"].as_str().unwrap_or("").to_string()).collect()
+    }
+
+    fn swatch_sel(store: &StateStore) -> serde_json::Value {
+        store.get_panel("swatches", "selected_swatches").clone()
+    }
+
+    /// A rect with `fill` and/or `stroke` (hex), for the colour verbs.
+    fn painted(fill: Option<&str>, stroke: Option<&str>) -> Element {
+        use crate::geometry::element::{Fill, Stroke};
+        let base = crate::document::test_fixture::rect(0.0, 0.0, 10.0, 10.0);
+        let base = crate::geometry::element::with_fill(&base, fill.map(|h| Fill::new(Color::from_hex(h).unwrap())));
+        match (base, stroke) {
+            (Element::Rect(mut r), Some(h)) => { r.stroke = Some(Stroke::new(Color::from_hex(h).unwrap(), 1.0)); Element::Rect(r) }
+            (e, _) => e,
+        }
+    }
+
+    #[test]
+    fn duplicate_swatch_follows_the_originals_and_selects_the_copies() {
+        let mut store = swatch_store(abc(), serde_json::json!([2, 0]), "lib_a");
+        assert_eq!(run_swatch_action(&mut store, "duplicate_swatch", None), vec![]);
+        assert_eq!(swatch_names(&store, "lib_a"), ["A", "A copy", "B", "C", "C copy"]);
+        assert_eq!(swatch_sel(&store), serde_json::json!([1, 4]));
+        assert_eq!(store.get_data_path("swatch_libraries.lib_a.swatches")[1]["color"], "#ff0000");
+        assert_eq!(swatch_names(&store, "lib_b"), ["Other"]);
+
+        let mut store = swatch_store(abc(), serde_json::json!([-1, 1, 7]), "lib_a");
+        run_swatch_action(&mut store, "duplicate_swatch", None);
+        assert_eq!(swatch_names(&store, "lib_a"), ["A", "B", "B copy", "C"]);
+        assert_eq!(swatch_sel(&store), serde_json::json!([2]));
+    }
+
+    #[test]
+    fn delete_swatch_removes_the_selected_and_clears_the_selection() {
+        let mut store = swatch_store(abc(), serde_json::json!([0, 2]), "lib_a");
+        assert_eq!(run_swatch_action(&mut store, "delete_swatch", None), vec![]);
+        assert_eq!(swatch_names(&store, "lib_a"), ["B"]);
+        assert_eq!(swatch_sel(&store), serde_json::json!([]));
+
+        let mut store = swatch_store(abc(), serde_json::json!([-1, 1, 3]), "lib_a");
+        run_swatch_action(&mut store, "delete_swatch", None);
+        assert_eq!(swatch_names(&store, "lib_a"), ["A", "C"]);
+
+        let mut store = swatch_store(abc(), serde_json::json!([0]), "nope");
+        run_swatch_action(&mut store, "delete_swatch", None);
+        assert_eq!(swatch_names(&store, "lib_a"), ["A", "B", "C"]);
+        assert_eq!(swatch_sel(&store), serde_json::json!([0]), "an unknown library is a no-op");
+    }
+
+    #[test]
+    fn sort_swatches_by_name_is_code_point_stable_and_clears_the_selection() {
+        let mut store = swatch_store(vec![sw("b", "#000000"), sw("B", "#000000"), sw("a", "#000000"), sw("A", "#000000")],
+                                     serde_json::json!([1]), "lib_a");
+        run_swatch_action(&mut store, "sort_swatches_by_name", None);
+        assert_eq!(swatch_names(&store, "lib_a"), ["A", "B", "a", "b"]);
+        assert_eq!(swatch_sel(&store), serde_json::json!([]));
+
+        let (pre, dec) = ("\u{e9}".to_string(), "e\u{301}".to_string());
+        let mut store = swatch_store(vec![sw(&pre, "#0"), sw("z", "#0"), sw(&dec, "#0"), sw("f", "#0")],
+                                     serde_json::json!([]), "lib_a");
+        run_swatch_action(&mut store, "sort_swatches_by_name", None);
+        assert_eq!(swatch_names(&store, "lib_a"), [dec.as_str(), "f", "z", pre.as_str()]);
+
+        let mut store = swatch_store(vec![sw("X", "#000001"), sw("A", "#0"), sw("X", "#000002"), sw("X", "#000003")],
+                                     serde_json::json!([]), "lib_a");
+        run_swatch_action(&mut store, "sort_swatches_by_name", None);
+        let colours: Vec<_> = store.get_data_path("swatch_libraries.lib_a.swatches").as_array().unwrap()
+            .iter().map(|s| s["color"].clone()).collect();
+        assert_eq!(colours[1..], [serde_json::json!("#000001"), serde_json::json!("#000002"), serde_json::json!("#000003")]);
+
+        // Stability at a size where an unstable sort is not insertion sort
+        // (Rust's `sort_unstable` is stable in practice below ~20 items, so
+        // the four-swatch row above cannot tell the two apart; measured by
+        // mutant). 64 swatches over three names, each colour its position.
+        let many: Vec<_> = (0..64).map(|i| sw(["Y", "X", "Z"][(i * 7) % 3], &format!("#{i:06x}"))).collect();
+        let mut store = swatch_store(many, serde_json::json!([]), "lib_a");
+        run_swatch_action(&mut store, "sort_swatches_by_name", None);
+        let lib = store.get_data_path("swatch_libraries.lib_a.swatches");
+        for name in ["X", "Y", "Z"] {
+            let order: Vec<String> = lib.as_array().unwrap().iter().filter(|s| s["name"] == name)
+                .map(|s| s["color"].as_str().unwrap().to_string()).collect();
+            let mut sorted = order.clone();
+            sorted.sort();
+            assert_eq!(order, sorted, "equal names keep their relative order ({name})");
+        }
+
+        let nameless = serde_json::json!({"color": "#abcdef"});
+        let mut store = swatch_store(vec![sw("A", "#0"), nameless.clone()], serde_json::json!([]), "lib_a");
+        run_swatch_action(&mut store, "sort_swatches_by_name", None);
+        assert_eq!(store.get_data_path("swatch_libraries.lib_a.swatches")[0], nameless);
+    }
+
+    #[test]
+    fn select_all_unused_swatches_leaves_out_every_used_colour() {
+        let mut store = swatch_store(vec![sw("R", "#FF0000"), sw("G", "#00ff00"), sw("B", "#0000ff")],
+                                     serde_json::json!([]), "lib_a");
+        let unhandled = run_swatch_action(&mut store, "select_all_unused_swatches",
+            Some(vec![painted(Some("#ff0000"), None), painted(None, Some("#0000FF"))]));
+        assert_eq!(unhandled, vec![]);
+        assert_eq!(swatch_sel(&store), serde_json::json!([1]));
+
+        let group = crate::document::test_fixture::group(vec![painted(Some("#00ff00"), None)]);
+        let mut store = swatch_store(abc(), serde_json::json!([]), "lib_a");
+        run_swatch_action(&mut store, "select_all_unused_swatches", Some(vec![group]));
+        assert_eq!(swatch_sel(&store), serde_json::json!([0, 2]), "use inside a group counts");
+
+        let mut store = swatch_store(abc(), serde_json::json!([1]), "lib_a");
+        assert_eq!(run_swatch_action(&mut store, "select_all_unused_swatches", None),
+                   vec![Unhandled::NoModel("swatch.select_unused".into())]);
+        assert_eq!(swatch_sel(&store), serde_json::json!([1]), "no model writes nothing");
+    }
+
+    #[test]
+    fn add_used_colors_appends_the_missing_colours_sorted_by_hex() {
+        let mut store = swatch_store(vec![sw("Red", "#FF0000")], serde_json::json!([]), "lib_a");
+        run_swatch_action(&mut store, "add_used_colors",
+            Some(vec![painted(Some("#ff0000"), Some("#0a0b0c")), painted(Some("#00ff00"), None)]));
+        assert_eq!(store.get_data_path("swatch_libraries.lib_a.swatches"), serde_json::json!([
+            sw("Red", "#FF0000"), sw("R=0 G=255 B=0", "#00ff00"), sw("R=10 G=11 B=12", "#0a0b0c")]));
+
+        let mut store = swatch_store(abc(), serde_json::json!([2]), "lib_a");
+        run_swatch_action(&mut store, "add_used_colors", Some(vec![painted(Some("#FF0000"), None)]));
+        assert_eq!(swatch_names(&store, "lib_a"), ["A", "B", "C"]);
+        assert_eq!(swatch_sel(&store), serde_json::json!([2]), "the selection is not touched");
+    }
+
+    /// Swatch Options from the panel menu (`{mode: edit}` only): the dialog
+    /// opens on the first selected swatch, and OK, with the params its button
+    /// passes, replaces that swatch. Create mode appends. Row for row with the
+    /// reference's `TestSwatchOptions`.
+    #[test]
+    fn swatch_options_edits_the_first_selected_swatch_and_create_appends() {
+        let ws = crate::interpreter::workspace::Workspace::load().expect("workspace loads");
+        let act = |store: &mut StateStore, action: &str, params: serde_json::Value| run_effects(
+            &[serde_json::json!({"dispatch": {"action": action, "params": params}})],
+            &serde_json::json!({}), store, None, Some(ws.actions()), Some(ws.dialogs()), None).unhandled;
+        // The OK button's params, resolved in the open dialog's scope.
+        let ok_params = |store: &StateStore| {
+            let ctx = store.eval_context();
+            serde_json::json!({
+                "mode": value_to_json(&crate::interpreter::expr::eval("param.mode", &ctx)),
+                "swatch_name": value_to_json(&crate::interpreter::expr::eval("dialog.swatch_name", &ctx)),
+                "color": value_to_json(&crate::interpreter::expr::eval("dialog.color", &ctx)),
+                "color_mode": value_to_json(&crate::interpreter::expr::eval("dialog.color_mode", &ctx)),
+                "library": value_to_json(&crate::interpreter::expr::eval("param.library", &ctx)),
+                "index": value_to_json(&crate::interpreter::expr::eval("param.index", &ctx)),
+            })
+        };
+
+        let mut store = swatch_store(abc(), serde_json::json!([1, 2]), "lib_a");
+        assert_eq!(act(&mut store, "open_swatch_options", serde_json::json!({"mode": "edit"})), vec![]);
+        assert_eq!(store.dialog_id(), Some("swatch_options"));
+        assert_eq!(store.get_dialog("swatch_name"), &serde_json::json!("B"));
+        store.set_dialog("swatch_name", serde_json::json!("Bee"));
+        let params = ok_params(&store);
+        act(&mut store, "swatch_options_confirm", params);
+        assert_eq!(store.dialog_id(), None, "OK closes the dialog");
+        assert_eq!(store.get_data_path("swatch_libraries.lib_a.swatches")[1], sw("Bee", "#00ff00"));
+
+        let mut store = swatch_store(abc(), serde_json::json!([]), "lib_a");
+        act(&mut store, "open_swatch_options", serde_json::json!({"mode": "create", "color": "#123456"}));
+        store.set_dialog("swatch_name", serde_json::json!("New"));
+        let params = ok_params(&store);
+        act(&mut store, "swatch_options_confirm", params);
+        assert_eq!(swatch_names(&store, "lib_a"), ["A", "B", "C", "New"]);
+        assert_eq!(store.get_data_path("swatch_libraries.lib_a.swatches")[3]["color"], "#123456");
+    }
+
     /// `list_toggle`, row for row with the reference's `TestListToggleEffect`.
     /// It was the engine door's last real `UnknownEffect` (the Layers type
     /// filter). Each row has its own store: toggling twice is the identity,
@@ -13614,6 +15679,308 @@ mod tests {
         let report = run_effects(&[serde_json::json!({"list_toggle": {"target": target, "value": value}})],
                                  &ctx, &mut store, None, None, None, None);
         (store.get_panel("layers", "type_filter").clone(), report.unhandled)
+    }
+
+    // ── open_menu (the brush-library design, A.3) ──
+    // Row for row with the reference's test_open_menu.py and Swift's
+    // OpenMenuEffectTests.
+
+    fn open_menu_after(effects: Vec<serde_json::Value>) -> Option<String> {
+        let mut store = StateStore::new();
+        let report = run_effects(&effects, &serde_json::json!({}), &mut store, None, None, None, None);
+        assert_eq!(report.unhandled, vec![]);
+        store.pending_menu.clone()
+    }
+
+    #[test]
+    fn open_menu_records_the_request_as_pending_menu() {
+        use serde_json::json;
+        assert_eq!(StateStore::new().pending_menu, None, "a new store has none");
+        assert_eq!(open_menu_after(vec![json!({"open_menu": {"id": "bp_menu_open_library"}})]).as_deref(),
+                   Some("bp_menu_open_library"), "the mapping form");
+        assert_eq!(open_menu_after(vec![json!({"open_menu": "bp_menu_open_library"})]).as_deref(),
+                   Some("bp_menu_open_library"), "the bare form");
+        assert_eq!(open_menu_after(vec![json!({"open_menu": {"id": "param.x"}})]).as_deref(),
+                   Some("param.x"), "the id is a literal, not an expression");
+        for spec in [json!({"id": ""}), json!({}), json!({"id": 3}), json!(""), json!(null), json!(7)] {
+            assert_eq!(open_menu_after(vec![json!({"open_menu": spec.clone()})]), None, "{spec}");
+        }
+        assert_eq!(open_menu_after(vec![json!({"open_menu": {"id": "first"}}), json!({"open_menu": {"id": "second"}})])
+                   .as_deref(), Some("second"), "a later request replaces an earlier one");
+        assert_eq!(open_menu_after(vec![json!({"open_menu": {"id": "first"}}), json!({"open_menu": {"id": ""}})])
+                   .as_deref(), Some("first"), "an empty request leaves an earlier one");
+    }
+
+    // ── gradient.save_library (design 2026-11-17 §2): a NEW library becomes
+    // the active one. Mirrors test_gradient_save_library.py.
+    fn gradient_saved(name: &str, library: &str) -> StateStore {
+        let mut store = StateStore::new();
+        store.set_data(serde_json::json!({"gradient_libraries": {
+            "neutrals": {"name": "Neutrals", "description": "d", "gradients": [{"name": "Black to White", "type": "linear"}]},
+            "spectrums": {"name": "Spectrums", "gradients": []},
+        }}));
+        let mut defaults = std::collections::HashMap::new();
+        defaults.insert("active_library_id".to_string(), serde_json::json!(library));
+        store.init_panel("gradient", defaults);
+        store.set_active_panel(Some("gradient"));
+        let report = run_effects(
+            &[serde_json::json!({"gradient.save_library": {"library": "param.lib", "name": "param.name"}})],
+            &serde_json::json!({"param": {"lib": library, "name": name}}), &mut store, None, None, None, None);
+        assert_eq!(report.unhandled, vec![]);
+        store
+    }
+
+    #[test]
+    fn gradient_save_library_makes_a_new_library_active_and_queues_its_write() {
+        let store = gradient_saved("Warm Tones", "neutrals");
+        assert_eq!(store.get_data_path("gradient_libraries.warm_tones.name"), serde_json::json!("Warm Tones"));
+        assert_eq!(store.get_data_path("gradient_libraries.warm_tones.description"), serde_json::json!("d"));
+        assert_eq!(store.get_panel("gradient", "active_library_id"), &serde_json::json!("warm_tones"));
+        assert_eq!(store.get_panel("gradient", "open_libraries"), &serde_json::Value::Null, "no open list");
+        assert_eq!(store.pending_writes.iter().map(|w| (w["kind"].clone(), w["slug"].clone())).collect::<Vec<_>>(),
+                   vec![(serde_json::json!("gradient_library"), serde_json::json!("warm_tones"))]);
+        let store = gradient_saved("Neutrals!", "neutrals");
+        assert_eq!(store.get_panel("gradient", "active_library_id"), &serde_json::json!("neutrals"), "in place");
+        let store = gradient_saved("Spectrums", "neutrals");
+        assert_eq!(store.get_panel("gradient", "active_library_id"), &serde_json::json!("spectrums_2"));
+        let store = gradient_saved("", "neutrals");
+        assert!(store.pending_writes.is_empty());
+    }
+
+    // ── swatch.save_library (design §3.4): the brush law over the swatches ──
+    // Mirrors workspace_interpreter/tests/test_swatch_save_library.py.
+
+    fn swatch_saved(name: &str, library: &str) -> StateStore {
+        let mut store = StateStore::new();
+        store.set_data(serde_json::json!({"swatch_libraries": {
+            "web_colors": {"name": "Web Colors", "swatches": [{"name": "Red", "color": "#ff0000"}]},
+            "my_swatches": {"name": "My Swatches", "swatches": []},
+        }}));
+        let mut defaults = std::collections::HashMap::new();
+        defaults.insert("selected_library".to_string(), serde_json::json!(library));
+        defaults.insert("selected_swatches".to_string(), serde_json::json!([0]));
+        defaults.insert("open_libraries".to_string(), serde_json::json!([{"id": "web_colors", "collapsed": true}]));
+        store.init_panel("swatches", defaults);
+        store.set_active_panel(Some("swatches"));
+        let report = run_effects(
+            &[serde_json::json!({"swatch.save_library": {"library": "param.lib", "name": "param.name"}})],
+            &serde_json::json!({"param": {"lib": library, "name": name}}), &mut store, None, None, None, None);
+        assert_eq!(report.unhandled, vec![]);
+        store
+    }
+
+    #[test]
+    fn swatch_save_library_saves_a_new_library_opened_selected_and_queued() {
+        let store = swatch_saved("Sunset Palette", "web_colors");
+        assert_eq!(store.get_data_path("swatch_libraries.sunset_palette"),
+                   serde_json::json!({"name": "Sunset Palette", "swatches": [{"name": "Red", "color": "#ff0000"}]}));
+        assert_eq!(store.get_data_path("swatch_libraries.web_colors.name"), serde_json::json!("Web Colors"));
+        assert_eq!(store.get_panel("swatches", "open_libraries"), &serde_json::json!(
+            [{"id": "web_colors", "collapsed": true}, {"id": "sunset_palette", "collapsed": false}]));
+        assert_eq!(store.get_panel("swatches", "selected_library"), &serde_json::json!("sunset_palette"));
+        assert_eq!(store.get_panel("swatches", "selected_swatches"), &serde_json::json!([0]));
+        assert_eq!(store.pending_writes, vec![serde_json::json!({"kind": "swatch_library", "slug": "sunset_palette",
+            "manifest": {"name": "Sunset Palette", "swatches": [{"name": "Red", "color": "#ff0000"}]}})]);
+    }
+
+    #[test]
+    fn swatch_save_library_in_place_suffix_and_no_ops() {
+        let store = swatch_saved("Web  Colors!", "web_colors");
+        assert_eq!(store.get_data_path("swatch_libraries.web_colors.name"), serde_json::json!("Web  Colors!"));
+        assert_eq!(store.get_data_path("swatch_libraries").as_object().unwrap().len(), 2, "in place");
+        assert_eq!(store.get_panel("swatches", "selected_library"), &serde_json::json!("web_colors"));
+        let store = swatch_saved("My Swatches", "web_colors");
+        assert!(store.get_data_path("swatch_libraries.my_swatches_2").is_object(), "the first free suffix");
+        for (name, lib) in [("", "web_colors"), ("X", "nowhere"), ("X", "")] {
+            let store = swatch_saved(name, lib);
+            assert!(store.pending_writes.is_empty(), "{name:?} {lib:?}");
+            assert_eq!(store.get_data_path("swatch_libraries").as_object().unwrap().len(), 2, "{name:?} {lib:?}");
+        }
+    }
+
+    // ── brush.save_library (the brush-library design, B.2) ──
+    // Mirrors workspace_interpreter/tests/test_brush_save_library.py arm for
+    // arm; each arm has its own store.
+
+    fn save_libs() -> serde_json::Value {
+        serde_json::json!({
+            "default_brushes": {"name": "Default Brushes", "brushes": [{"slug": "basic", "name": "Basic"}]},
+            "my_brushes": {"name": "My Brushes", "brushes": []},
+            "my_brushes_2": {"name": "My Brushes 2", "brushes": []},
+        })
+    }
+
+    fn save_library(name: serde_json::Value, library: serde_json::Value, libs: serde_json::Value) -> StateStore {
+        let mut store = StateStore::new();
+        store.set_data(serde_json::json!({"brush_libraries": libs}));
+        let mut defaults = std::collections::HashMap::new();
+        defaults.insert("selected_library".to_string(), library.clone());
+        defaults.insert("selected_brushes".to_string(), serde_json::json!(["basic"]));
+        defaults.insert("open_libraries".to_string(), serde_json::json!([{"id": "default_brushes", "collapsed": true}]));
+        store.init_panel("brushes", defaults);
+        store.set_active_panel(Some("brushes"));
+        let report = run_effects(
+            &[serde_json::json!({"brush.save_library": {"library": "param.lib", "name": "param.name"}})],
+            &serde_json::json!({"param": {"lib": library, "name": name}}), &mut store, None, None, None, None);
+        assert_eq!(report.unhandled, vec![]);
+        store
+    }
+
+    fn saved(name: &str) -> StateStore {
+        save_library(serde_json::json!(name), serde_json::json!("default_brushes"), save_libs())
+    }
+
+    const SLUG_ROWS: [(&str, &str); 5] = [
+        ("Calligraphy Set", "calligraphy_set"),
+        ("  Ink -- & Wash!  ", "ink_wash"),
+        ("\u{dc}ber 7", "ber_7"),
+        ("--- !!! ---", "library"),
+        // ASCII-only lower-casing: the Kelvin sign is NOT a "k" here, though
+        // a Unicode-wide lower-case would make it one.
+        ("\u{212a}elvin", "elvin"),
+    ];
+
+    #[test]
+    fn save_library_derives_the_slug_from_the_name() {
+        for (name, slug) in SLUG_ROWS {
+            let store = saved(name);
+            assert_eq!(store.get_data_path(&format!("brush_libraries.{slug}.name")), serde_json::json!(name),
+                       "{name:?} -> {slug}");
+        }
+        let distinct: std::collections::HashSet<_> = SLUG_ROWS.iter().map(|(_, s)| *s).collect();
+        assert_eq!(distinct.len(), SLUG_ROWS.len(), "the slug rows are pairwise distinct");
+    }
+
+    #[test]
+    fn save_library_writes_a_deep_copy_with_the_new_name() {
+        let mut store = saved("Calligraphy Set");
+        assert_eq!(store.get_data_path("brush_libraries.calligraphy_set"),
+                   serde_json::json!({"name": "Calligraphy Set", "brushes": [{"slug": "basic", "name": "Basic"}]}));
+        store.set_data_path("brush_libraries.calligraphy_set.brushes.0.name", serde_json::json!("changed"));
+        assert_eq!(store.get_data_path("brush_libraries.calligraphy_set.brushes")[0]["name"],
+                   serde_json::json!("changed"), "the write landed on the copy");
+        assert_eq!(store.get_data_path("brush_libraries.default_brushes.brushes")[0]["name"],
+                   serde_json::json!("Basic"), "and not on the source");
+        assert_eq!(store.get_data_path("brush_libraries.default_brushes.name"), serde_json::json!("Default Brushes"));
+    }
+
+    #[test]
+    fn save_library_opens_a_new_library_expanded_and_selects_it() {
+        let store = saved("Calligraphy Set");
+        assert_eq!(store.get_panel("brushes", "open_libraries"), &serde_json::json!(
+            [{"id": "default_brushes", "collapsed": true}, {"id": "calligraphy_set", "collapsed": false}]));
+        assert_eq!(store.get_panel("brushes", "selected_library"), &serde_json::json!("calligraphy_set"));
+        assert_eq!(store.get_panel("brushes", "selected_brushes"), &serde_json::json!(["basic"]));
+    }
+
+    #[test]
+    fn save_library_under_the_sources_own_slug_saves_in_place() {
+        let store = saved("Default Brushes!");
+        let keys: Vec<String> = store.get_data_path("brush_libraries").as_object().unwrap().keys().cloned().collect();
+        assert_eq!(keys.len(), 3, "{keys:?}");
+        assert_eq!(store.get_data_path("brush_libraries.default_brushes.name"), serde_json::json!("Default Brushes!"));
+        assert_eq!(store.get_panel("brushes", "open_libraries"),
+                   &serde_json::json!([{"id": "default_brushes", "collapsed": true}]));
+        assert_eq!(store.get_panel("brushes", "selected_library"), &serde_json::json!("default_brushes"));
+    }
+
+    #[test]
+    fn save_library_takes_the_first_free_suffix_from_2() {
+        let store = saved("My Brushes");
+        assert!(store.get_data_path("brush_libraries.my_brushes_3").is_object(), "_2 is taken, so _3");
+        assert_eq!(store.get_data_path("brush_libraries.my_brushes"), save_libs()["my_brushes"]);
+        let mut libs = save_libs();
+        libs.as_object_mut().unwrap().remove("my_brushes_2");
+        let store = save_library(serde_json::json!("My Brushes"), serde_json::json!("default_brushes"), libs);
+        assert!(store.get_data_path("brush_libraries.my_brushes_2").is_object(), "the suffix starts at 2");
+    }
+
+    #[test]
+    fn save_library_queues_one_write_for_the_host() {
+        let mut store = saved("Calligraphy Set");
+        assert_eq!(store.pending_writes, vec![serde_json::json!({
+            "kind": "brush_library", "slug": "calligraphy_set",
+            "manifest": {"name": "Calligraphy Set", "brushes": [{"slug": "basic", "name": "Basic"}]}})]);
+        // The queued manifest is not the live library.
+        store.set_data_path("brush_libraries.calligraphy_set.name", serde_json::json!("edited later"));
+        assert_eq!(store.pending_writes[0]["manifest"]["name"], serde_json::json!("Calligraphy Set"));
+        let store = saved("Default Brushes");
+        assert_eq!(store.pending_writes.iter().map(|w| w["slug"].clone()).collect::<Vec<_>>(),
+                   vec![serde_json::json!("default_brushes")], "an in-place save queues the source's slug");
+        assert!(StateStore::new().pending_writes.is_empty(), "a fresh store has none");
+    }
+
+    #[test]
+    fn save_library_with_an_empty_name_or_a_missing_source_is_a_no_op() {
+        use serde_json::json;
+        for (name, library) in [(json!(""), json!("default_brushes")), (json!(null), json!("default_brushes")),
+                                (json!("X"), json!("nowhere")), (json!("X"), json!(null))] {
+            let store = save_library(name.clone(), library.clone(), save_libs());
+            assert_eq!(store.get_data_path("brush_libraries"), save_libs(), "{name} {library}");
+            assert!(store.pending_writes.is_empty(), "{name} {library}");
+            assert_eq!(store.get_panel("brushes", "open_libraries"),
+                       &json!([{"id": "default_brushes", "collapsed": true}]), "{name} {library}");
+        }
+    }
+
+    /// `list_toggle: { target, value, key, insert }` (the brush-library
+    /// design, A.1): membership over a list of keyed OBJECTS (the Brushes
+    /// panel's `open_libraries`, `{id, collapsed}`). Mirrors the reference's
+    /// `TestListToggleKeyed` arm for arm; each arm has its own store.
+    fn keyed_toggle(initial: serde_json::Value, value: &str, insert: Option<serde_json::Value>)
+        -> serde_json::Value {
+        let mut store = StateStore::new();
+        let mut defaults = std::collections::HashMap::new();
+        defaults.insert("open_libraries".to_string(), initial);
+        store.init_panel("brushes", defaults);
+        store.set_active_panel(Some("brushes"));
+        let mut spec = serde_json::json!({"target": "panel.open_libraries", "value": value, "key": "id"});
+        if let Some(ins) = insert { spec["insert"] = ins; }
+        let report = run_effects(&[serde_json::json!({"list_toggle": spec})],
+                                 &serde_json::json!({}), &mut store, None, None, None, None);
+        assert_eq!(report.unhandled, vec![]);
+        store.get_panel("brushes", "open_libraries").clone()
+    }
+
+    #[test]
+    fn keyed_list_toggle_matches_the_reference_arm_for_arm() {
+        use serde_json::json;
+        // An absent key appends the keyed item with `insert` beside it.
+        assert_eq!(keyed_toggle(json!([{"id": "a", "collapsed": true}]), "\"b\"", Some(json!({"collapsed": false}))),
+                   json!([{"id": "a", "collapsed": true}, {"id": "b", "collapsed": false}]));
+        // A present key is removed whatever its other fields (the stale-field
+        // direction: a whole-value compare would APPEND a second "a").
+        assert_eq!(keyed_toggle(json!([{"id": "a", "collapsed": true}, {"id": "b", "collapsed": false}]),
+                                "\"a\"", Some(json!({"collapsed": false}))),
+                   json!([{"id": "b", "collapsed": false}]));
+        // Only the first keyed match is removed.
+        assert_eq!(keyed_toggle(json!([{"id": "a"}, {"id": "b"}, {"id": "a", "x": 1}]), "\"a\"", None),
+                   json!([{"id": "b"}, {"id": "a", "x": 1}]));
+        // Without insert the item is the key alone.
+        assert_eq!(keyed_toggle(json!([]), "\"a\"", None), json!([{"id": "a"}]));
+        // The key wins over the same field in insert.
+        assert_eq!(keyed_toggle(json!([]), "\"a\"", Some(json!({"id": "zzz", "collapsed": false}))),
+                   json!([{"id": "a", "collapsed": false}]));
+        // A non-object item never matches.
+        assert_eq!(keyed_toggle(json!(["a", {"id": "a"}]), "\"a\"", None), json!(["a"]));
+        // insert is a literal, not an expression.
+        assert_eq!(keyed_toggle(json!([]), "\"a\"", Some(json!({"label": "param.x"}))),
+                   json!([{"id": "a", "label": "param.x"}]));
+    }
+
+    /// The control: the same list and value WITHOUT `key` compares whole
+    /// values and appends, the defect the keyed form exists to fix.
+    #[test]
+    fn unkeyed_list_toggle_still_compares_whole_values() {
+        let mut store = StateStore::new();
+        let mut defaults = std::collections::HashMap::new();
+        defaults.insert("open_libraries".to_string(), serde_json::json!([{"id": "a", "collapsed": true}]));
+        store.init_panel("brushes", defaults);
+        store.set_active_panel(Some("brushes"));
+        run_effects(&[serde_json::json!({"list_toggle": {"target": "panel.open_libraries", "value": "\"a\""}})],
+                    &serde_json::json!({}), &mut store, None, None, None, None);
+        assert_eq!(store.get_panel("brushes", "open_libraries"),
+                   &serde_json::json!([{"id": "a", "collapsed": true}, "a"]));
     }
 
     #[test]
@@ -13716,6 +16083,33 @@ mod tests {
         }
     }
 
+    /// pop, as the reference's `pop`: a `panel.` target drops the last item of
+    /// the ACTIVE panel's list, any other target the last item of the global
+    /// list, and an empty or missing list is left alone. Before this arm the
+    /// engine refused the key (Exit Isolation Mode).
+    #[test]
+    fn pop_drops_the_last_item_of_a_panel_or_global_list() {
+        let mut store = StateStore::new();
+        let mut d = std::collections::HashMap::new();
+        d.insert("stack".to_string(), serde_json::json!([[0], [0, 1]]));
+        d.insert("empty".to_string(), serde_json::json!([]));
+        store.init_panel("layers", d);
+        store.set_active_panel(Some("layers"));
+        store.set("g", serde_json::json!(["a", "b", "c"]));
+        let run = |eff: serde_json::Value, store: &mut StateStore| {
+            let report = run_effects(&[eff], &serde_json::json!({}), store, None, None, None, None);
+            assert_eq!(report.unhandled, vec![], "pop reported {:?}", report.unhandled);
+        };
+        run(serde_json::json!({"pop": "panel.stack"}), &mut store);
+        assert_eq!(store.get_panel("layers", "stack"), &serde_json::json!([[0]]));
+        run(serde_json::json!({"pop": "g"}), &mut store);
+        assert_eq!(store.get("g"), &serde_json::json!(["a", "b"]));
+        run(serde_json::json!({"pop": "panel.empty"}), &mut store);
+        assert_eq!(store.get_panel("layers", "empty"), &serde_json::json!([]));
+        run(serde_json::json!({"pop": "missing"}), &mut store);
+        assert_eq!(store.get("missing"), &serde_json::Value::Null);
+    }
+
     /// swap_panel_state, both forms, as the reference's
     /// `test_swap_panel_state.py` pins them. Until this arm only the web
     /// renderer handled the array form (on the Stroke panel's typed slot), and
@@ -13769,17 +16163,27 @@ mod tests {
 
     #[test]
     fn real_stub_actions_report_as_not_done() {
-        // A log-only body: the purest successful no-op.
-        assert_eq!(report_of_real_action("new_symbol"),
-                   vec![Unhandled::Logged("new_symbol".into())]);
+        // A log-only body: the purest successful no-op. (`new_symbol` was the
+        // example until 2026-10-26, when it became `doc.new_symbol`, and
+        // `layers_nav_down` until 2026-10-28, when it ran its YAML, and
+        // `save_brush_library` until 2026-11-17, when it opened its dialog;
+        // any `log`-only action serves, and this one moves when it leaves too.)
+        assert_eq!(report_of_real_action("rearrange_artboards"),
+                   vec![Unhandled::Logged("rearrange_artboards (deferred)".into())]);
         // A log BESIDE a handled effect is still a stub for the real work.
-        assert_eq!(report_of_real_action("close_without_saving"),
-                   vec![Unhandled::Logged("close_without_saving".into())]);
-        // A declared placeholder. The YAML omits `effects`, and the compiled
-        // workspace writes `effects: []`, so this is the EMPTY-LIST path; the
-        // no-list path is driven by the hand-built catalog above.
-        assert_eq!(report_of_real_action("set_fill_type_gradient"),
-                   vec![Unhandled::EmptyAction("set_fill_type_gradient".into())]);
+        // (`save` on an untitled document dispatches `save_as`, a log too.)
+        assert_eq!(report_of_real_action("save_and_close"),
+                   vec![Unhandled::Logged("save_as: show native save dialog".into()),
+                        Unhandled::Logged("save_and_close".into())]);
+        // A DISPATCHED log is reported by the name of the action that logs it:
+        // Save All's work is the host's `save_all_then_close` (jas STATUS # 303),
+        // which no host here claims.
+        assert_eq!(report_of_real_action("save_all_and_close"),
+                   vec![Unhandled::Logged("save_all_then_close".into())]);
+        // No real action is a declared placeholder any more:
+        // `set_fill_type_gradient`, the last, became
+        // `doc.promote_to_gradient` on 2026-10-26. The EMPTY-LIST path is
+        // driven by the hand-built catalog's `declared_empty_list` above.
     }
 
     // -----------------------------------------------------------------------

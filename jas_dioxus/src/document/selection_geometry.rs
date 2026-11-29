@@ -18,10 +18,27 @@ use crate::tool_consts::HANDLE_DRAW_SIZE;
 /// carry no control-point squares (mirrors the in-transform overlay draw).
 /// The caller draws these under the VIEW (pan/zoom) transform only, NOT the
 /// element transform. Mirrors the Python reference `selection_handle_rects`.
+/// This is the picture at zoom 1; a drawing caller uses
+/// [`selection_handle_rects_at_zoom`].
 pub fn selection_handle_rects(
     doc: &Document,
     path: &[usize],
 ) -> Vec<(f64, f64, f64, f64)> {
+    selection_handle_rects_at_zoom(doc, path, 1.0)
+}
+
+/// [`selection_handle_rects`] for a view at `zoom`: the squares are a FIXED
+/// SCREEN SIZE (the Captain's ruling, 10-30 Windows feel sitting, finding 9).
+/// The caller draws them under the view transform, so each is
+/// `HANDLE_DRAW_SIZE / zoom` document units and shows as `HANDLE_DRAW_SIZE`
+/// pixels at every zoom; the centres do not move. A non-positive (or NaN)
+/// zoom is not a view and draws at zoom 1.
+pub fn selection_handle_rects_at_zoom(
+    doc: &Document,
+    path: &[usize],
+    zoom: f64,
+) -> Vec<(f64, f64, f64, f64)> {
+    let size = HANDLE_DRAW_SIZE / handle_zoom(zoom);
     if path.is_empty() {
         return Vec::new();
     }
@@ -33,15 +50,15 @@ pub fn selection_handle_rects(
     };
     let mut ancestors: Vec<Option<Transform>> = Vec::new();
     if path.len() > 1 {
-        ancestors.push(node.transform().copied()); // layer
+        ancestors.push(node.child_frame_transform()); // layer
         for &idx in &path[1..path.len() - 1] {
-            node = match node.children().and_then(|c| c.get(idx)) {
+            node = match node.path_children().and_then(|c| c.get(idx)) {
                 Some(n) => n,
                 None => return Vec::new(),
             };
-            ancestors.push(node.transform().copied());
+            ancestors.push(node.child_frame_transform());
         }
-        node = match node.children().and_then(|c| c.get(path[path.len() - 1])) {
+        node = match node.path_children().and_then(|c| c.get(path[path.len() - 1])) {
             Some(n) => n,
             None => return Vec::new(),
         };
@@ -64,7 +81,7 @@ pub fn selection_handle_rects(
             chain.push(*t);
         }
     }
-    let half = HANDLE_DRAW_SIZE / 2.0;
+    let half = size / 2.0;
     // RESOLVED: a symbol instance measures its TARGET, so the resolver-less
     // `control_points` collapsed its four corners onto the document origin —
     // the selection BOX resolved (it goes through `element_evaluated_bbox`)
@@ -79,9 +96,19 @@ pub fn selection_handle_rects(
                 px = nx;
                 py = ny;
             }
-            (px - half, py - half, HANDLE_DRAW_SIZE, HANDLE_DRAW_SIZE)
+            (px - half, py - half, size, size)
         })
         .collect()
+}
+
+/// The zoom a handle square is divided by: `zoom` itself when it is a view
+/// (positive and finite), else 1.
+pub fn handle_zoom(zoom: f64) -> f64 {
+    if zoom > 0.0 && zoom.is_finite() {
+        zoom
+    } else {
+        1.0
+    }
 }
 
 /// Combined transform SCALE of the element at `path` — the geometric mean of
@@ -111,13 +138,13 @@ pub fn selection_outline_scale(doc: &Document, path: &[usize]) -> f64 {
     if path.len() > 1 {
         transforms.push(node.transform().copied()); // layer
         for &idx in &path[1..path.len() - 1] {
-            node = match node.children().and_then(|c| c.get(idx)) {
+            node = match node.path_children().and_then(|c| c.get(idx)) {
                 Some(n) => n,
                 None => return 1.0,
             };
-            transforms.push(node.transform().copied());
+            transforms.push(node.child_frame_transform());
         }
-        node = match node.children().and_then(|c| c.get(path[path.len() - 1])) {
+        node = match node.path_children().and_then(|c| c.get(path[path.len() - 1])) {
             Some(n) => n,
             None => return 1.0,
         };
@@ -131,4 +158,14 @@ pub fn selection_outline_scale(doc: &Document, path: &[usize]) -> f64 {
         }
     }
     scale
+}
+
+/// The selection outline's counter-scale AT A VIEW ZOOM: the element chain's
+/// [`selection_outline_scale`] times [`handle_zoom`]. A 1 px pen divided by
+/// this is 1 SCREEN px at every zoom, drawn under the element transform and the
+/// view transform. Finding 9's scope, ruled 2026-10-31 (the outline is chrome,
+/// like the squares): before it the pen was divided by the element scale only,
+/// so the edge band grew with the zoom.
+pub fn selection_outline_scale_at_zoom(doc: &Document, path: &[usize], zoom: f64) -> f64 {
+    selection_outline_scale(doc, path) * handle_zoom(zoom)
 }

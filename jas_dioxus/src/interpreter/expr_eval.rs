@@ -688,6 +688,50 @@ fn eval_func(
             Value::Path(idx)
         }
 
+        // A list of child indices, or a path marker, as a PATH value; null for
+        // anything else (STATUS-jas item 38 step 3c: an effect writing paths
+        // from a row's `node.path`, which is a list). The reference's `as_path`.
+        "as_path" => {
+            if args.len() != 1 { return Value::Null; }
+            index_path(&eval_inner(&args[0], ctx, scope, store_cb)).map_or(Value::Null, Value::Path)
+        }
+
+        // The rows' paths from one row to another, inclusive, in row order, as
+        // path markers; [] when either end is not a row (STATUS-jas item 38
+        // step 3c: a Shift-click on a Layers row). The reference's
+        // `tree_row_range`; an end is read as `as_path` reads one. An optional
+        // fourth argument is the element tree's full row list: a row in the
+        // range marked `collapsed` then brings every row under it from that
+        // list, right after it, in its order.
+        "tree_row_range" => {
+            if args.len() != 3 && args.len() != 4 { return Value::Null; }
+            let Value::List(rows) = eval_inner(&args[0], ctx, scope, store_cb) else { return Value::Null };
+            let path_of = |r: &serde_json::Value| r.get("path").and_then(|p| index_path(&Value::from_json(p)));
+            let paths: Vec<Option<Vec<usize>>> = rows.iter().map(path_of).collect();
+            let ends: Vec<Option<Vec<usize>>> = args[1..3].iter()
+                .map(|a| index_path(&eval_inner(a, ctx, scope, store_cb))).collect();
+            let every: Vec<Vec<usize>> = match args.get(3).map(|a| eval_inner(a, ctx, scope, store_cb)) {
+                Some(Value::List(full)) => full.iter().filter_map(path_of).collect(),
+                _ => vec![],
+            };
+            let at = |e: &Option<Vec<usize>>| e.as_ref().and_then(|e| paths.iter().position(|p| p.as_ref() == Some(e)));
+            match (at(&ends[0]), at(&ends[1])) {
+                (Some(a), Some(b)) => {
+                    let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+                    let mut out: Vec<Vec<usize>> = vec![];
+                    for k in lo..=hi {
+                        let Some(p) = &paths[k] else { continue };
+                        out.push(p.clone());
+                        if rows[k].get("collapsed").and_then(|c| c.as_bool()) == Some(true) {
+                            out.extend(every.iter().filter(|q| q.len() > p.len() && q.starts_with(p)).cloned());
+                        }
+                    }
+                    Value::List(out.into_iter().map(|p| serde_json::json!({"__path__": p})).collect())
+                }
+                _ => Value::List(vec![]),
+            }
+        }
+
         "path_child" => {
             if args.len() != 2 { return Value::Null; }
             let p = eval_inner(&args[0], ctx, scope, store_cb);
@@ -697,6 +741,83 @@ fn eval_func(
                     indices.push(n as usize);
                     Value::Path(indices)
                 }
+                _ => Value::Null,
+            }
+        }
+
+        "tree_rows_at" => {
+            // The rows of `element_tree` at the given paths, IN THE ORDER OF
+            // THE PATHS; a path with no row is skipped (row 72(a): `layers.yaml`
+            // `lp_breadcrumb`'s foreach source, over `panel.isolation_stack`).
+            // Paths arrive as lists or path markers. Twin of the reference's.
+            if args.len() != 2 { return Value::Null; }
+            let rows = eval_inner(&args[0], ctx, scope, store_cb);
+            let ps = eval_inner(&args[1], ctx, scope, store_cb);
+            fn json_path(v: &serde_json::Value) -> Option<Vec<usize>> {
+                let v = v.get("__path__").unwrap_or(v);
+                v.as_array()?.iter().map(|i| i.as_u64().map(|i| i as usize)).collect()
+            }
+            let Value::List(rows) = rows else { return Value::Null };
+            let mut by_path: std::collections::HashMap<Vec<usize>, serde_json::Value> =
+                std::collections::HashMap::new();
+            for r in &rows {
+                if let Some(p) = r.get("path").and_then(json_path) {
+                    by_path.entry(p).or_insert_with(|| r.clone());
+                }
+            }
+            let wanted: Vec<Vec<usize>> = match ps {
+                Value::List(l) => l.iter().filter_map(json_path).collect(),
+                _ => Vec::new(),
+            };
+            Value::List(wanted.iter().filter_map(|p| by_path.get(p).cloned()).collect())
+        }
+
+        "tree_reveal" => {
+            // The Layers reveal (row 78, layers.yaml "When an element is
+            // selected on the canvas ..."): `scroll_to_selected`'s value for
+            // collapsed_paths. The collapsed entries that are NOT a strict
+            // ancestor of a selected path, in stored order and stored form; a
+            // selected container itself stays collapsed, and an entry that is
+            // not a path is kept. Twin of the reference's and Swift's
+            // (`element_tree.json` `reveal_cases`).
+            if args.len() != 2 { return Value::Null; }
+            let collapsed = eval_inner(&args[0], ctx, scope, store_cb);
+            let selection = eval_inner(&args[1], ctx, scope, store_cb);
+            let (Value::List(collapsed), Value::List(selection)) = (collapsed, selection) else {
+                return Value::Null;
+            };
+            let selected: Vec<Vec<usize>> = selection.iter().filter_map(reveal_index_path).collect();
+            Value::List(tree_reveal_keep(collapsed, &selected))
+        }
+
+        "tree_visible_rows" => {
+            // The Layers tree's rows to draw (STATUS-jas item 38): `layers.yaml`
+            // `lp_tree`'s foreach source. Paths arrive as lists or path markers.
+            if args.len() != 4 { return Value::Null; }
+            let vals: Vec<Value> = args.iter().map(|a| eval_inner(a, ctx, scope, store_cb)).collect();
+            fn json_path(v: &serde_json::Value) -> Option<Vec<usize>> {
+                let v = v.get("__path__").unwrap_or(v);
+                v.as_array()?.iter().map(|i| i.as_u64().map(|i| i as usize)).collect()
+            }
+            fn as_path(v: &Value) -> Option<Vec<usize>> {
+                match v {
+                    Value::Path(p) => Some(p.clone()),
+                    Value::List(l) => json_path(&serde_json::Value::Array(l.clone())),
+                    _ => None,
+                }
+            }
+            fn paths(v: &Value) -> Vec<Vec<usize>> {
+                match v {
+                    Value::List(l) => l.iter().filter_map(json_path).collect(),
+                    _ => Vec::new(),
+                }
+            }
+            let Value::List(rows) = &vals[0] else { return Value::Null };
+            let out = crate::interpreter::document_views::tree_visible_rows(
+                &serde_json::Value::Array(rows.clone()), &paths(&vals[1]), &paths(&vals[2]),
+                as_path(&vals[3]).as_deref());
+            match out {
+                serde_json::Value::Array(a) => Value::List(a),
                 _ => Value::Null,
             }
         }
@@ -757,6 +878,39 @@ fn eval_func(
         }
 
         // reverse: list -> list
+        "keys" => {
+            // A map's keys, sorted by code point; anything else, and the wrong
+            // arity, is the empty list (row 75). A map reaches the evaluator
+            // as its JSON text (`Value::from_json`), so it is parsed back, as
+            // Swift's arm does; the reference holds the dict itself.
+            if args.len() != 1 { return Value::List(Vec::new()); }
+            let Value::Str(s) = eval_inner(&args[0], ctx, scope, store_cb) else {
+                return Value::List(Vec::new());
+            };
+            let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(&s) else {
+                return Value::List(Vec::new());
+            };
+            let mut keys: Vec<String> = map.keys().cloned().collect();
+            keys.sort();
+            Value::List(keys.into_iter().map(serde_json::Value::String).collect())
+        }
+
+        // gradient_reversed / gradient_distributed / gradient_midpoints_reset:
+        // stops -> stops, the Gradient panel menu's three transforms
+        // (GRADIENT.md §Panel menu; gradient_host, pinned by
+        // test_fixtures/gradient_stop/menu_transform.json). Null when refused.
+        "gradient_reversed" | "gradient_distributed" | "gradient_midpoints_reset" => {
+            if args.len() != 1 { return Value::Null; }
+            let v = eval_inner(&args[0], ctx, scope, store_cb);
+            let Value::List(arr) = v else { return Value::Null; };
+            let stops = serde_json::Value::Array(arr);
+            let out = match name {
+                "gradient_reversed" => super::gradient_host::reverse_stops(&stops),
+                "gradient_distributed" => super::gradient_host::distribute_stops(&stops),
+                _ => super::gradient_host::reset_midpoints(&stops),
+            };
+            out.map(Value::List).unwrap_or(Value::Null)
+        }
         "reverse" => {
             if args.len() != 1 { return Value::Null; }
             let v = eval_inner(&args[0], ctx, scope, store_cb);
@@ -1061,8 +1215,12 @@ fn eval_func(
         // panicking, mirroring Flask's lenient-mode behavior.
 
         // hit_test(x, y) -> Path | null
+        // hit_test(x, y[, root]) — the third argument, the isolation root
+        // (G11, STATUS-jas row 73), scopes the scan to that container's
+        // children. null (or an empty path) is the plain scan; a non-path
+        // reads as null. Pinned by `test_fixtures/layers/hit_test_root.json`.
         "hit_test" => {
-            if args.len() != 2 {
+            if args.len() != 2 && args.len() != 3 {
                 return Value::Null;
             }
             let x = match eval_inner(&args[0], ctx, scope, store_cb) {
@@ -1073,7 +1231,21 @@ fn eval_func(
                 Value::Number(n) => n,
                 _ => return Value::Null,
             };
-            super::doc_primitives::hit_test(x, y)
+            let mut root = Vec::new();
+            if args.len() == 3 {
+                let r = eval_inner(&args[2], ctx, scope, store_cb);
+                if r != Value::Null {
+                    match index_path(&r) {
+                        Some(p) => root = p,
+                        None => return Value::Null,
+                    }
+                }
+            }
+            if root.is_empty() {
+                super::doc_primitives::hit_test(x, y)
+            } else {
+                super::doc_primitives::hit_test_root(x, y, &root)
+            }
         }
 
         // hit_test_deep(x, y) -> Path | null
@@ -1095,6 +1267,16 @@ fn eval_func(
         }
 
         // selection_contains(path) -> bool
+        // is_group(path) -> bool: whether the registered document resolves the
+        // path to a Group (G11; a Layer is not one). False otherwise.
+        "is_group" => {
+            if args.len() != 1 {
+                return Value::Bool(false);
+            }
+            let arg = eval_inner(&args[0], ctx, scope, store_cb);
+            super::doc_primitives::is_group(&arg)
+        }
+
         "selection_contains" => {
             if args.is_empty() {
                 return Value::Bool(false);
@@ -1385,6 +1567,29 @@ fn numeric_cmp(left: &Value, right: &Value, f: fn(f64, f64) -> bool) -> Value {
 
 // -- Tests -------------------------------------------------------------------
 
+
+/// A path as `tree_reveal` reads one: a list of non-negative whole numbers, or
+/// a `{"__path__": [..]}` marker; `None` for anything else.
+fn reveal_index_path(v: &serde_json::Value) -> Option<Vec<usize>> {
+    let v = match v.as_object() {
+        Some(o) if o.len() == 1 => o.get("__path__")?,
+        _ => v,
+    };
+    v.as_array()?.iter().map(|i| {
+        let f = i.as_f64()?;
+        if i.is_boolean() || f < 0.0 || f.fract() != 0.0 { None } else { Some(f as usize) }
+    }).collect()
+}
+
+/// The law of `tree_reveal` (row 78), shared by the evaluator's arm and the FFI
+/// engine's selection-change reveal: the `collapsed` entries that are NOT a
+/// strict ancestor of a `selected` path, in stored order and stored form.
+pub(crate) fn tree_reveal_keep(collapsed: Vec<serde_json::Value>, selected: &[Vec<usize>]) -> Vec<serde_json::Value> {
+    let opens = |e: &serde_json::Value| reveal_index_path(e).is_some_and(|c| {
+        selected.iter().any(|q| c.len() < q.len() && q[..c.len()] == c[..])
+    });
+    collapsed.into_iter().filter(|e| !opens(e)).collect()
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2048,5 +2253,18 @@ mod tests {
     fn brush_type_of_null_when_no_brush_libraries() {
         let r = eval("brush_type_of(\"mylib/cal_1\")", &json!({}));
         assert_eq!(r, Value::Null);
+    }
+}
+
+/// A PATH value, a list of non-negative integer indices, or a path marker (which
+/// `Value::from_json` already reads as a PATH) as indices; `None` for anything
+/// else. `as_path` and `tree_row_range` read their paths through it.
+fn index_path(v: &Value) -> Option<Vec<usize>> {
+    match v {
+        Value::Path(p) => Some(p.clone()),
+        Value::List(items) => items.iter()
+            .map(|i| i.as_f64().filter(|n| *n >= 0.0 && n.fract() == 0.0).map(|n| n as usize))
+            .collect(),
+        _ => None,
     }
 }

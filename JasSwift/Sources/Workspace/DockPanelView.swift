@@ -36,6 +36,139 @@ func decodeDrag(_ s: String) -> DecodedDrag? {
     return nil
 }
 
+// MARK: - Tab drop position (row 129)
+
+/// The insertion slot for a panel dropped at `point` on a group, where
+/// `tabFrames[i]` is tab `i`'s frame in the same coordinate space. On a
+/// tab, the left half inserts before it and the right half (from the
+/// midpoint on) after it, as the web's tab `ondragover` does
+/// (WORKSPACE.md "Moving a Panel to Another Group"). Anywhere else (the
+/// grip, the bar's empty space, the panel body) appends. Both shells
+/// split at the tab's own midpoint (the web's `tab_drop_slot`, row 131).
+func dockTabDropSlot(at point: CGPoint, tabFrames: [CGRect]) -> Int {
+    for (i, f) in tabFrames.enumerated() where f.contains(point) {
+        return point.x < f.midX ? i : i + 1
+    }
+    return tabFrames.count
+}
+
+/// The `reorder_panel` `to` for a panel at `from` dropped at tab-bar `slot`
+/// in its own group (row 130). A slot counts the gaps between tabs with the
+/// dragged panel still in place, while `to` is an index after it is removed,
+/// so a slot past the panel drops by one. The twin of Rust's
+/// `reorder_to_for_drop_slot`; WORKSPACE.md "Moving a Panel to Another Group".
+func reorderToForDropSlot(from: Int, slot: Int) -> Int {
+    slot > from ? slot - 1 : slot
+}
+
+/// The layout op for a panel dropped at `slot` on group `target`, as the
+/// web's `ondrop`: within one group a `reorder_panel` to the converted
+/// index; across groups `move_panel_to_group` with the slot as `to_index`.
+func dockPanelDropOp(from: PanelAddr, onto target: GroupAddr, slot: Int) -> [String: Any] {
+    from.group == target
+        ? opReorderPanel(target, from: from.panelIdx, to: reorderToForDropSlot(from: from.panelIdx, slot: slot))
+        : opMovePanelToGroup(from, to: target, at: slot)
+}
+
+/// Where a drop on a dock group lands (row 132): a tab drop at a slot of the
+/// group's tab bar, or a new group at a dock index.
+enum DockGroupDropTarget: Equatable {
+    case tab(slot: Int)
+    case newGroup(at: Int)
+}
+
+/// The target for a drop at `point` on group `groupIdx`, in the group's own
+/// coordinate space: inside the tab bar (`point.y < barHeight`) it is a tab
+/// drop at ``dockTabDropSlot``; on the body it makes a new group, above the
+/// group in the upper half of the GROUP's height and below it from the
+/// midpoint on (WORKSPACE.md "Moving a Panel to Another Group"). The twin of
+/// the web's `group_body_slot`.
+func dockGroupDropTarget(at point: CGPoint, tabFrames: [CGRect], barHeight: CGFloat,
+                         groupHeight: CGFloat, groupIdx: Int) -> DockGroupDropTarget {
+    if point.y < barHeight {
+        return .tab(slot: dockTabDropSlot(at: point, tabFrames: tabFrames))
+    }
+    return .newGroup(at: point.y < groupHeight / 2 ? groupIdx : groupIdx + 1)
+}
+
+/// Apply a drop on group `groupIdx` of dock `dockId`, as the web's dock
+/// `ondrop` does. A panel drag is a tab drop or a new group, per `target`
+/// (rows 129, 132). A whole-group drag on a BODY lands at the dock slot where
+/// the bar is drawn, converted to the index after the dragged group is removed
+/// when it stays in its dock (row 133); on a TAB BAR it takes the target's index.
+func applyDockGroupDrop(_ layout: inout WorkspaceLayout, _ decoded: DecodedDrag,
+                        target: DockGroupDropTarget, dockId: DockId, groupIdx: Int) {
+    let targetGroup = GroupAddr(dockId: dockId, groupIdx: groupIdx)
+    switch decoded {
+    case .group(let from):
+        // Deferred (OP_LOG 3d-2): the dock GROUP-MOVE verbs
+        // (moveGroupWithinDock / moveGroupToDock) are NOT in the
+        // 15-verb dispatcher vocabulary, so they stay direct.
+        let slot: Int
+        if case .newGroup(let at) = target { slot = at } else { slot = groupIdx }
+        if from.dockId == dockId {
+            let to: Int
+            if case .newGroup = target { to = reorderToForDropSlot(from: from.groupIdx, slot: slot) } else { to = slot }
+            layout.moveGroupWithinDock(dockId, from: from.groupIdx, to: to)
+        } else {
+            layout.moveGroupToDock(from, toDock: dockId, toIdx: slot)
+        }
+    case .panel(let from):
+        switch target {
+        case .tab(let slot):
+            // reorder_panel / move_panel_to_group ARE dispatcher verbs;
+            // route through the shared layout-op runtime (OP_LOG 3d-2).
+            // The panel lands at the hovered tab (row 129).
+            layoutApply(&layout, dockPanelDropOp(from: from, onto: targetGroup, slot: slot))
+        case .newGroup(let at):
+            // Direct, as the web's drop calls the layout method (row 132).
+            layout.insertPanelAsNewGroup(from, toDock: dockId, atIdx: at)
+        }
+    }
+}
+
+/// The coordinate space a dock group's drop point and tab frames share.
+private let dockGroupSpace = "dockGroupSpace"
+
+/// A dock group's tab-bar height and its whole height (row 132).
+private struct DockBarHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+private struct DockGroupHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// Each tab's frame in its group's `dockGroupSpace`, keyed by tab index.
+private struct DockTabFramesKey: PreferenceKey {
+    static let defaultValue: [Int: CGRect] = [:]
+    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
+/// The drop delegate on a dock group: it reads the drop point so a
+/// panel lands at the hovered tab (row 129).
+private struct DockGroupDropDelegate: DropDelegate {
+    let target: (CGPoint) -> DockGroupDropTarget
+    let onDrop: (DecodedDrag, DockGroupDropTarget) -> Void
+
+    func validateDrop(info: DropInfo) -> Bool {
+        info.hasItemsConforming(to: [dockDragUTType])
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        guard let provider = info.itemProviders(for: [dockDragUTType]).first else { return false }
+        let target = target(info.location)
+        provider.loadObject(ofClass: NSString.self) { obj, _ in
+            guard let s = obj as? String, let decoded = decodeDrag(s) else { return }
+            DispatchQueue.main.async { onDrop(decoded, target) }
+        }
+        return true
+    }
+}
+
 // MARK: - Dock Panel View (anchored dock)
 
 public struct DockPanelView: View {
@@ -51,6 +184,8 @@ public struct DockPanelView: View {
     var yamlDialogState: Binding<YamlDialogState?>? = nil
 
     private var dock: Dock? { workspaceLayout.dock(dockId) }
+    /// The groups as of the last layout change, for `revealTarget` (row 111).
+    @State private var revealBefore: [PanelGroup] = []
 
     public var body: some View {
         if let dock = dock {
@@ -66,16 +201,32 @@ public struct DockPanelView: View {
         }
     }
 
+    @ViewBuilder
     private func collapsedView(_ dock: Dock) -> some View {
-        VStack(spacing: 2) {
-            ForEach(Array(dock.groups.enumerated()), id: \.offset) { gi, group in
-                ForEach(Array(group.panels.enumerated()), id: \.offset) { pi, kind in
-                    collapsedIcon(kind: kind, gi: gi, pi: pi)
-                }
+        // A Bottom dock is a row (WORKSPACE.md "Anchored Docks by Edge",
+        // rule 6), so its collapsed icon strip runs left to right.
+        if edge == .bottom {
+            HStack(spacing: 2) {
+                collapsedIcons(dock)
+                Spacer()
             }
-            Spacer()
+            .padding(.leading, 4)
+            .frame(maxHeight: .infinity)
+        } else {
+            VStack(spacing: 2) {
+                collapsedIcons(dock)
+                Spacer()
+            }
+            .padding(.top, 4)
         }
-        .padding(.top, 4)
+    }
+
+    private func collapsedIcons(_ dock: Dock) -> some View {
+        ForEach(Array(dock.groups.enumerated()), id: \.offset) { gi, group in
+            ForEach(Array(group.panels.enumerated()), id: \.offset) { pi, kind in
+                collapsedIcon(kind: kind, gi: gi, pi: pi)
+            }
+        }
     }
 
     private func collapsedIcon(kind: PanelKind, gi: Int, pi: Int) -> some View {
@@ -101,21 +252,81 @@ public struct DockPanelView: View {
         .help(label)
     }
 
+    @ViewBuilder
     private func expandedView(_ dock: Dock) -> some View {
-        VStack(spacing: 0) {
-            ForEach(Array(dock.groups.enumerated()), id: \.offset) { gi, group in
-                PanelGroupView(
-                    workspaceLayout: $workspaceLayout,
-                    dockId: dockId,
-                    groupIdx: gi,
-                    group: group,
-                    theme: theme,
-                    model: model,
-                    yamlDialogState: yamlDialogState
-                )
+        // Rule 6: a Left or Right dock stacks its groups top to bottom; a
+        // Bottom dock lays them out left to right in equal shares of the
+        // row, and a group's height does not apply.
+        if edge == .bottom {
+            HStack(alignment: .top, spacing: 0) {
+                ForEach(Array(dock.groups.enumerated()), id: \.offset) { gi, group in
+                    groupView(gi, group)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                }
             }
-            Spacer()
+        } else {
+            // A side dock SCROLLS (row 111): its groups can be taller than the
+            // window, and a group below the edge was unreachable. A raise
+            // scrolls the raised group into view by the smallest scroll
+            // (`scrollTo` with no anchor), the web's `nearest_scroll_delta`
+            // rule and the Windows shell's.
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(dock.groups.enumerated()), id: \.offset) { gi, group in
+                            groupView(gi, group).id(gi)
+                        }
+                    }
+                }
+                .onAppear { revealBefore = dock.groups }
+                .onChange(of: dock.groups.map {
+                    GroupFace(active: $0.activePanel(), collapsed: $0.collapsed, count: $0.panels.count)
+                }) { _ in
+                    let now = dock.groups
+                    if let target = Self.revealTarget(before: revealBefore, after: now) {
+                        proxy.scrollTo(target)
+                    }
+                    revealBefore = now
+                }
+            }
         }
+    }
+
+    /// The group a layout change RAISED, which the side dock scrolls into view
+    /// (row 111): an expanded group whose active panel changed, that was
+    /// collapsed before, or that is new. When several qualify, the last. A
+    /// change that REMOVED a group raises nothing (the indices after it shift,
+    /// and a close is not a reveal). The Captain's Mac reading on 11-20:
+    /// Window ▸ Layers raised the tab in the bottom group and the window's
+    /// edge hid it.
+    static func revealTarget(before: [PanelGroup], after: [PanelGroup]) -> Int? {
+        if after.count < before.count { return nil }
+        var hit: Int? = nil
+        for (i, a) in after.enumerated() where !a.collapsed {
+            guard i < before.count else { hit = i; continue }
+            let b = before[i]
+            if b.collapsed || b.activePanel() != a.activePanel() { hit = i }
+        }
+        return hit
+    }
+
+    /// What `revealTarget` compares, as an Equatable key for `onChange`.
+    private struct GroupFace: Equatable {
+        let active: PanelKind?
+        let collapsed: Bool
+        let count: Int
+    }
+
+    private func groupView(_ gi: Int, _ group: PanelGroup) -> some View {
+        PanelGroupView(
+            workspaceLayout: $workspaceLayout,
+            dockId: dockId,
+            groupIdx: gi,
+            group: group,
+            theme: theme,
+            model: model,
+            yamlDialogState: yamlDialogState
+        )
     }
 
 }
@@ -133,6 +344,11 @@ public struct PanelGroupView: View {
     /// ``open_dialog`` effect. Nil when the enclosing dock doesn't
     /// forward one (e.g., the floating-dock variant).
     var yamlDialogState: Binding<YamlDialogState?>? = nil
+    /// Each tab's frame in `dockGroupSpace`, read by the drop delegate (row 129).
+    @State private var tabFrames: [Int: CGRect] = [:]
+    /// The tab bar's height and the whole group's height, for the body drop (row 132).
+    @State private var barHeight: CGFloat = 0
+    @State private var groupHeight: CGFloat = 0
 
     public var body: some View {
         VStack(spacing: 0) {
@@ -150,6 +366,11 @@ public struct PanelGroupView: View {
                 // Tab buttons (drag to reorder/move panels)
                 ForEach(Array(group.panels.enumerated()), id: \.offset) { pi, kind in
                     tabButton(pi: pi, kind: kind)
+                        .background(GeometryReader { geo in
+                            SwiftUI.Color.clear.preference(
+                                key: DockTabFramesKey.self,
+                                value: [pi: geo.frame(in: .named(dockGroupSpace))])
+                        })
                         .onDrag {
                             NSItemProvider(object: encodePanelDrag(PanelAddr(group: GroupAddr(dockId: dockId, groupIdx: groupIdx), panelIdx: pi)) as NSString)
                         }
@@ -166,6 +387,9 @@ public struct PanelGroupView: View {
                 }
             }
             .frame(maxWidth: .infinity)
+            .background(GeometryReader { geo in
+                SwiftUI.Color.clear.preference(key: DockBarHeightKey.self, value: geo.size.height)
+            })
             .background(SwiftUI.Color(nsColor: theme.paneBgDark))
             .overlay(alignment: .bottom) {
                 Rectangle().fill(SwiftUI.Color(nsColor: theme.border)).frame(height: 1)
@@ -183,6 +407,11 @@ public struct PanelGroupView: View {
                         // of the body. Without this the slider's
                         // sibling number_input never refreshes after
                         // the user drags.
+                        // The body is one accessibility element CONTAINING its
+                        // widgets, identified by the panel content id: the id
+                        // the widget-tree pass emits and an input script's panel
+                        // step names (docs/TESTING.md section 6).
+                        SwiftUI.Group {
                         if let m = model {
                             PanelBodyObserver(
                                 model: m,
@@ -190,12 +419,16 @@ public struct PanelGroupView: View {
                                 panelId: contentId,
                                 theme: theme,
                                 contextProvider: { buildPanelCtx(ws: ws, contentId: contentId) },
-                                yamlDialogState: yamlDialogState
+                                yamlDialogState: yamlDialogState,
+                                menuLayout: workspaceLayout
                             )
                         } else {
                             let ctx = buildPanelCtx(ws: ws, contentId: contentId)
                             YamlPanelBodyView(contentSpec: content, context: ctx, model: nil, panelId: contentId, theme: theme)
                         }
+                        }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier(contentId)
                     } else {
                         SwiftUI.Text(verbatim: panelLabel(kind))
                             .font(.system(size: 12))
@@ -210,9 +443,20 @@ public struct PanelGroupView: View {
         .overlay(alignment: .bottom) {
             Rectangle().fill(SwiftUI.Color(nsColor: theme.border)).frame(height: 1)
         }
-        .onDrop(of: [dockDragUTType], isTargeted: nil) { providers in
-            handleDrop(providers)
-        }
+        .background(GeometryReader { geo in
+            SwiftUI.Color.clear.preference(key: DockGroupHeightKey.self, value: geo.size.height)
+        })
+        .coordinateSpace(name: dockGroupSpace)
+        .onPreferenceChange(DockTabFramesKey.self) { tabFrames = $0 }
+        .onPreferenceChange(DockBarHeightKey.self) { barHeight = $0 }
+        .onPreferenceChange(DockGroupHeightKey.self) { groupHeight = $0 }
+        .onDrop(of: [dockDragUTType], delegate: DockGroupDropDelegate(
+            target: { point in
+                dockGroupDropTarget(at: point,
+                                    tabFrames: (0..<group.panels.count).compactMap { tabFrames[$0] },
+                                    barHeight: barHeight, groupHeight: groupHeight, groupIdx: groupIdx)
+            },
+            onDrop: handleDrop))
     }
 
     /// Build the evaluation context for a panel body. Ensures the
@@ -221,163 +465,13 @@ public struct PanelGroupView: View {
     /// resolves here. When no model is present (unit tests) falls
     /// back to fresh yaml defaults.
     private func buildPanelCtx(ws: WorkspaceData, contentId: String) -> [String: Any] {
-        // The `state` scope is the workspace defaults with the LIVE app-level
-        // facts overlaid — the active fill / stroke colour (with an explicit
-        // null for "none") and which of the two is on top. Every panel gets
-        // them, exactly as the Rust dock's `build_live_state_map` does: the
-        // Color panel's `disabled` / `enabled_when` guards are the loudest
-        // readers, but any panel may test `state.fill_color`. Before this the
-        // scope was the static defaults alone, so `state.fill_color` was
-        // always `"#ffffff"` and `state.fill_color == null` could never be
-        // true no matter what the user had chosen (CPTRIAGE).
-        var stateMap = buildLiveStateMap(ws: ws, model: model)
-        let icons = ws.icons()
-        // The MUTABLE tier, falling back to the shipped bundle only when there
-        // is no model. Reading `ws.swatchLibraries()` here is what made every
-        // swatch mutation invisible: the verbs would edit app state and the
-        // panel would keep rendering the 216 shipped colours forever.
-        let swatchLibs = model?.swatchLibraries.libs ?? ws.swatchLibraries()
-        var panelMap: [String: Any]
-        if let store = model?.stateStore {
-            if !store.hasPanel(contentId) {
-                store.initPanel(contentId, defaults: ws.panelStateDefaults(contentId))
-            }
-            store.setActivePanel(contentId)
-            panelMap = store.getPanelState(contentId)
-        } else {
-            panelMap = ws.panelStateDefaults(contentId)
-        }
-        // Selection-driven overrides: when a Text / TextPath is
-        // selected, the Character panel reflects its attributes rather
-        // than the stored panel defaults. Mirrors the Rust dock
-        // `build_live_panel_overrides` block.
-        if contentId == "character_panel_content", let m = model,
-           let overrides = characterPanelLiveOverrides(model: m) {
-            for (k, v) in overrides { panelMap[k] = v }
-        }
-        // Paragraph panel — Phase 3a text-kind gating. Always emits
-        // text_selected / area_text_selected (even false / false for
-        // an empty selection) so the bind.disabled expressions in
-        // paragraph.yaml resolve to the live values rather than the
-        // YAML defaults of true.
-        if contentId == "paragraph_panel_content", let m = model {
-            let overrides = paragraphPanelLiveOverrides(model: m)
-            for (k, v) in overrides { panelMap[k] = v }
-        }
-        // Color panel — sliders / hex must reflect the active color
-        // (selection's fill/stroke or tab default), not the stored
-        // panel state. Without this, switching to a differently-
-        // coloured selection leaves the sliders stuck on the YAML
-        // init values from first open. Mirrors the Rust dock's
-        // build_live_panel_overrides color block.
-        if contentId == "color_panel_content", let m = model,
-           let overrides = colorPanelLiveOverrides(model: m) {
-            for (k, v) in overrides { panelMap[k] = v }
-        }
-        // Stroke panel — the Weight field must reflect the selection's
-        // stroke width (its baked / effective width after the scale
-        // counter-scale work), not the stored panel default. Mirrors the
-        // color block above and the Rust dock build_live_panel_overrides
-        // stroke block. Display-only: merged into the render scope, never
-        // written to the selection, so it can't clobber other stroke props.
-        if contentId == "stroke_panel_content", let m = model {
-            let overrides = strokePanelLiveOverrides(model: m)
-            for (k, v) in overrides { panelMap[k] = v }
-            // Overlay the live `state.stroke_*` toggle values so the
-            // Dashed-Line / Link-scales / Flip-profile toggles'
-            // `set: { stroke_X: "not state.stroke_X" }` effects read the
-            // current value rather than the static workspace default —
-            // otherwise the box latches checked (DASHFIX). Must land after
-            // the panel is initialised (above) so the panel scope exists.
-            for (k, v) in strokePanelStateOverrides(store: m.stateStore) {
-                stateMap[k] = v
-            }
-        }
-        // Properties panel — X/Y/W/H reflect the selection's evaluated
-        // bounding box (document space, post-transform), decision-5 Part B.1.
-        // Display-only merge into the render scope; never written to the
-        // selection. prop_-prefixed keys match properties.yaml.
-        if contentId == "properties_panel_content", let m = model {
-            let overrides = propertiesPanelLiveOverrides(model: m)
-            for (k, v) in overrides { panelMap[k] = v }
-        }
-        // Render-time layers-panel selection, through the ONE reader the
-        // panel-menu context uses (`layersPanelSelection(model:)`): the store
-        // key layers.yaml declares, mirrored from the tree view's selection.
-        // This used to read `"layers" / "layers_panel_selection"`, a scope
-        // and key nothing in this app ever wrote, so
-        // `active_document.layers_panel_selection_count` was 0 in every body
-        // context regardless of what the artist had selected.
-        let layersPanelSelection: [[Int]] = JasLib.layersPanelSelection(model: model)
-        // theme.colors namespace — the active theme's colors map.
-        // YAML expressions like `style: { color: "{{theme.colors.text}}" }`
-        // resolve through this. Without it, panel labels have no
-        // explicit foreground color and SwiftUI's default Text color
-        // washes out against the dark pane background.
-        let themeColors: [String: Any] = {
-            guard let theme = ws.theme(),
-                  let base = theme["base"] as? [String: Any],
-                  let colors = base["colors"] as? [String: Any] else {
-                return [:]
-            }
-            return colors
-        }()
-        var ctx: [String: Any] = [
-            "state": stateMap,
-            "panel": panelMap,
-            "icons": icons,
-            "data": ["swatch_libraries": swatchLibs, "brush_libraries": ws.brushLibraries(), "concepts": ws.conceptsList()] as [String: Any],
-            "active_document": buildActiveDocumentView(
-                model: model,
-                layersPanelSelection: layersPanelSelection
-            ),
-            "theme": ["colors": themeColors] as [String: Any]
-        ]
-        // OPACITY.md § States predicates at top level so yaml
-        // expressions like `bind.disabled: "!selection_has_mask"` and
-        // `bind.checked: "selection_mask_clip"` resolve uniformly.
-        // Mirrors `build_selection_predicates` in jas_dioxus.
-        for (k, v) in buildSelectionPredicates(model: model) { ctx[k] = v }
-        // Expose the Opacity panel's new-mask preferences so the
-        // op_make_mask button can read them at click time (they live
-        // on WorkspaceLayout.opacityPanel, not in the shared panel
-        // store).
-        ctx["_opacity_new_masks_clipping"] = workspaceLayout.opacityPanel.newMasksClipping
-        ctx["_opacity_new_masks_inverted"] = workspaceLayout.opacityPanel.newMasksInverted
-        return ctx
+        buildPanelBodyContext(ws: ws, model: model, contentId: contentId,
+                              opacityPanel: workspaceLayout.opacityPanel)
     }
 
-    private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
-        guard let provider = providers.first else { return false }
-        provider.loadObject(ofClass: NSString.self) { obj, _ in
-            guard let s = obj as? String, let decoded = decodeDrag(s) else { return }
-            DispatchQueue.main.async {
-                let targetGroup = GroupAddr(dockId: dockId, groupIdx: groupIdx)
-                switch decoded {
-                case .group(let from):
-                    // Deferred (OP_LOG 3d-2): the dock GROUP-MOVE verbs
-                    // (moveGroupWithinDock / moveGroupToDock) are NOT in the
-                    // 15-verb dispatcher vocabulary, so they stay direct.
-                    if from.dockId == dockId {
-                        workspaceLayout.moveGroupWithinDock(dockId, from: from.groupIdx, to: groupIdx)
-                    } else {
-                        workspaceLayout.moveGroupToDock(from, toDock: dockId, toIdx: groupIdx)
-                    }
-                case .panel(let from):
-                    // reorder_panel / move_panel_to_group ARE dispatcher verbs;
-                    // route through the shared layout-op runtime (OP_LOG 3d-2).
-                    if from.group == targetGroup {
-                        // Reorder within same group — drop at end
-                        layoutApply(&workspaceLayout,
-                                    opReorderPanel(targetGroup, from: from.panelIdx, to: group.panels.count))
-                    } else {
-                        layoutApply(&workspaceLayout, opMovePanelToGroup(from, to: targetGroup))
-                    }
-                }
-                workspaceLayout.saveIfNeeded()
-            }
-        }
-        return true
+    private func handleDrop(_ decoded: DecodedDrag, target: DockGroupDropTarget) {
+        applyDockGroupDrop(&workspaceLayout, decoded, target: target, dockId: dockId, groupIdx: groupIdx)
+        workspaceLayout.saveIfNeeded()
     }
 
     private func tabButton(pi: Int, kind: PanelKind) -> some View {
@@ -398,14 +492,26 @@ public struct PanelGroupView: View {
             .padding(.vertical, 3)
             .background(SwiftUI.Color(nsColor: bg))
             .contentShape(Rectangle())
-            .onTapGesture {
-                // OP_LOG 3d-2: route through the shared layout-op runtime.
-                layoutApply(&workspaceLayout, opSetActivePanel(PanelAddr(
-                    group: GroupAddr(dockId: dockId, groupIdx: groupIdx),
-                    panelIdx: pi
-                )))
-                workspaceLayout.saveIfNeeded()
-            }
+            .onTapGesture { selectTab(pi) }
+            // A tab is a Text (see above), so it is not a button to
+            // accessibility on its own. It gets the button trait, the press
+            // action a tap performs, and the identifier `<panel content
+            // id>_tab`, so a level-2 harness shows a panel the way a person
+            // does (docs/TESTING.md section 6), as the Windows hand does with
+            // the pane selector.
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier(panelKindToContentId(kind) + "_tab")
+            .accessibilityAction { selectTab(pi) }
+    }
+
+    private func selectTab(_ pi: Int) {
+        // OP_LOG 3d-2: route through the shared layout-op runtime.
+        layoutApply(&workspaceLayout, opSetActivePanel(PanelAddr(
+            group: GroupAddr(dockId: dockId, groupIdx: groupIdx),
+            panelIdx: pi
+        )))
+        workspaceLayout.saveIfNeeded()
     }
 
     private func chevronButton() -> some View {
@@ -462,14 +568,14 @@ public struct PanelGroupView: View {
         let capturedKind = activeKind
         let capturedLabelModel = model
         return HamburgerMenuButton(
+            axId: panelMenuButtonId(activeKind),
             items: items,
             color: theme.text,
-            // The YAML carries `{{if …}}` label expressions for a few
-            // rows (e.g. Layers' Hide/Show All Layers); resolve those at
-            // render time, falling back to the static YAML label.
-            displayLabel: { cmd, label in
-                panelDynamicLabel(capturedKind, cmd: cmd,
-                                  model: capturedLabelModel) ?? label
+            // A label's `{{expr}}` regions (Layers' Hide/Show All Layers)
+            // are evaluated in the panel menu's own context.
+            displayLabel: { _, label in
+                panelMenuLabel(capturedKind, label: label,
+                               layout: workspaceLayout, model: capturedLabelModel)
             },
             isChecked: { cmd in
                 panelIsChecked(activeKind, cmd: cmd,
@@ -479,8 +585,63 @@ public struct PanelGroupView: View {
                 panelIsEnabled(activeKind, cmd: cmd,
                                layout: workspaceLayout, model: model)
             },
-            onSelect: dispatchWithDialogBridge
+            onSelect: dispatchWithDialogBridge,
+            submenuRows: { spec in
+                panelSubmenuRows(capturedKind, spec: spec,
+                                 layout: workspaceLayout, model: capturedModel)
+            },
+            onSelectRow: { action, params in
+                panelDispatchRow(capturedKind, action: action, params: params,
+                                 addr: addr, layout: &workspaceLayout, model: capturedModel)
+                workspaceLayout.saveIfNeeded()
+            }
         )
+    }
+}
+
+/// Where a dock panel's hamburger menu is popped. The button's own view
+/// wins whenever it is known (in a window), so a click, an accessibility
+/// press and a press after a dock scroll all open the same menu in the
+/// same place. Without it, a mouse event is the fallback; anything else
+/// pops nothing rather than a menu at an arbitrary point.
+enum PanelMenuPlacement: Equatable { case belowAnchor, atEvent, none }
+
+func panelMenuPlacement(hasAnchor: Bool, eventType: NSEvent.EventType?) -> PanelMenuPlacement {
+    if hasAnchor { return .belowAnchor }
+    switch eventType {
+    case .leftMouseDown?, .leftMouseUp?, .rightMouseDown?, .rightMouseUp?,
+         .otherMouseDown?, .otherMouseUp?:
+        return .atEvent
+    default:
+        return .none
+    }
+}
+
+/// The point, in the anchor view's own coordinates, at which the menu's
+/// top-left goes so that it drops below the view: its bottom edge, which
+/// is y = height in a flipped view and y = 0 in an unflipped one.
+func panelMenuAnchorPoint(width: CGFloat, height: CGFloat, isFlipped: Bool) -> NSPoint {
+    NSPoint(x: 0, y: isFlipped ? height : 0)
+}
+
+/// A reference box for the anchor view, so the SwiftUI button can read the
+/// view its background adapter captured without re-rendering on capture.
+final class MenuAnchorBox {
+    weak var view: NSView?
+}
+
+/// A thin AppKit adapter: an empty NSView behind the hamburger button (and
+/// behind a widget whose click requests a menu, row 282), whose only job is
+/// to be the view the menu is popped in.
+struct MenuAnchorView: NSViewRepresentable {
+    let anchor: MenuAnchorBox
+    func makeNSView(context: Context) -> NSView {
+        let v = NSView()
+        anchor.view = v
+        return v
+    }
+    func updateNSView(_ nsView: NSView, context: Context) {
+        anchor.view = nsView
     }
 }
 
@@ -490,6 +651,9 @@ public struct PanelGroupView: View {
 /// own `Menu` primitive overrode both. The NSMenu is rebuilt on each
 /// click so toggle/radio checkmarks reflect the current layout state.
 private struct HamburgerMenuButton: View {
+    /// `<active panel content id>_menu` (panelMenuButtonId): the id a level-2
+    /// driver presses this menu by, as a tab is pressed by `<id>_tab`.
+    let axId: String
     let items: [PanelMenuItem]
     let color: NSColor
     /// Resolve an item's display label from its (command, YAML label).
@@ -498,6 +662,10 @@ private struct HamburgerMenuButton: View {
     let isChecked: (String) -> Bool
     let isEnabled: (String) -> Bool
     let onSelect: (String) -> Void
+    /// The rows of an `items_from` submenu, evaluated as the menu is built.
+    let submenuRows: ([String: Any]) -> [MenuState.ItemsFromRow]
+    /// Run a selected `items_from` row: its action with its params.
+    let onSelectRow: (String, [String: Any]) -> Void
 
     var body: some View {
         Button(action: showMenu) {
@@ -509,7 +677,13 @@ private struct HamburgerMenuButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .background(MenuAnchorView(anchor: anchor))
+        .accessibilityIdentifier(axId)
     }
+
+    /// The button's own NSView, captured by `MenuAnchorView`, so the menu
+    /// is popped below the button however it was pressed.
+    @State private var anchor = MenuAnchorBox()
 
     private func showMenu() {
         let menu = NSMenu()
@@ -536,13 +710,27 @@ private struct HamburgerMenuButton: View {
                                        enabled: isEnabled(command)))
             case .separator:
                 menu.addItem(NSMenuItem.separator())
+            case .submenu(let label, let spec):
+                menu.addItem(buildSubmenu(label: label, rows: submenuRows(spec)))
             }
         }
-        // Pop at the current event location so the menu drops below
-        // the hamburger button. Falls back to NSApp.currentEvent when
-        // the click event isn't directly available.
-        if let event = NSApp.currentEvent {
-            NSMenu.popUpContextMenu(menu, with: event, for: NSApp.keyWindow?.contentView ?? NSView())
+        // Drop the menu below the button's own view (panelMenuPlacement):
+        // anchoring to NSApp.currentEvent alone popped nothing for an
+        // AXPress and nothing after a dock scroll (measured, row 275).
+        let event = NSApp.currentEvent
+        switch panelMenuPlacement(hasAnchor: anchor.view?.window != nil, eventType: event?.type) {
+        case .belowAnchor:
+            if let view = anchor.view {
+                let at = panelMenuAnchorPoint(width: view.bounds.width, height: view.bounds.height,
+                                              isFlipped: view.isFlipped)
+                menu.popUp(positioning: nil, at: at, in: view)
+            }
+        case .atEvent:
+            if let event {
+                NSMenu.popUpContextMenu(menu, with: event, for: NSApp.keyWindow?.contentView ?? NSView())
+            }
+        case .none:
+            break
         }
     }
 
@@ -559,6 +747,30 @@ private struct HamburgerMenuButton: View {
         item.state = checked ? .on : .off
         item.isEnabled = enabled
         return item
+    }
+
+    /// An `items_from` submenu: one item per evaluated row, a check where the
+    /// row declares one, and the parent disabled when there are no rows (the
+    /// design's empty-source rule).
+    private func buildSubmenu(label: String, rows: [MenuState.ItemsFromRow]) -> NSMenuItem {
+        let parent = NSMenuItem(title: label, action: nil, keyEquivalent: "")
+        let sub = NSMenu(title: label)
+        sub.autoenablesItems = false
+        for row in rows {
+            let item = NSMenuItem(title: row.label ?? "",
+                                  action: #selector(MenuActionTarget.fire(_:)),
+                                  keyEquivalent: "")
+            let (action, params) = (row.action, row.params)
+            let target = MenuActionTarget(callback: { onSelectRow(action, params) })
+            item.target = target
+            item.representedObject = target  // retain
+            item.state = (row.checked ?? false) ? .on : .off
+            item.isEnabled = row.enabled
+            sub.addItem(item)
+        }
+        parent.submenu = sub
+        parent.isEnabled = !rows.isEmpty
+        return parent
     }
 }
 
@@ -660,6 +872,8 @@ private struct PanelBodyObserver: View {
     /// ContentView. Mirrors the menu-path bridge in
     /// ``PanelGroupView/hamburgerButton``.
     var yamlDialogState: Binding<YamlDialogState?>? = nil
+    /// The layout a popped-up menu's rows read (``popUpMenuRequest``).
+    var menuLayout: WorkspaceLayout? = nil
 
     var body: some View {
         // Read panelStateVersion so SwiftUI re-evaluates this view
@@ -678,11 +892,64 @@ private struct PanelBodyObserver: View {
                 binding.wrappedValue = newState
             }
         }
+        let layout = menuLayout ?? WorkspaceLayout.defaultLayout()
         return YamlPanelBodyView(
             contentSpec: contentSpec, context: ctx,
             model: model, panelId: panelId, theme: theme,
             onStoreDialogOpened: onStoreDialogOpened
         )
+        .environment(\.onMenuRequest) { id, anchor in
+            popUpMenuRequest(id, anchor: anchor, layout: layout, model: capturedModel)
+        }
+    }
+}
+
+/// The AppKit adapter for an `open_menu` request (STATUS-jas row 8): the named
+/// item's `items_from` rows (``panelMenuRequest``, ``panelSubmenuRows``) as a
+/// menu below the requesting widget's own view (``panelMenuPlacement``, the
+/// hamburger's rule), each row running its action with its params
+/// (``panelDispatchRow(_:action:params:model:)``). An empty source pops one
+/// disabled "(none)" item; an id no panel menu declares pops nothing.
+private func popUpMenuRequest(_ id: String, anchor: NSView?, layout: WorkspaceLayout, model: Model) {
+    guard let hit = panelMenuRequest(id) else { return }
+    let rows = panelSubmenuRows(hit.kind, spec: hit.spec, layout: layout, model: model)
+    let menu = NSMenu(title: hit.label)
+    menu.autoenablesItems = false
+    for row in rows {
+        let item = NSMenuItem(title: row.label ?? "",
+                              action: #selector(MenuActionTarget.fire(_:)), keyEquivalent: "")
+        let (kind, action, params) = (hit.kind, row.action, row.params)
+        let target = MenuActionTarget(callback: {
+            panelDispatchRow(kind, action: action, params: params, model: model)
+        })
+        item.target = target
+        item.representedObject = target  // retain
+        item.state = (row.checked ?? false) ? .on : .off
+        item.isEnabled = row.enabled
+        menu.addItem(item)
+    }
+    if rows.isEmpty {
+        let none = NSMenuItem(title: "(none)", action: nil, keyEquivalent: "")
+        none.isEnabled = false
+        menu.addItem(none)
+    }
+    // Row 282: placing it only at NSApp.currentEvent, in the KEY window,
+    // popped nothing for an accessibility press or a real click (measured
+    // live 11-26). The widget's own view wins whenever it is in a window.
+    let event = NSApp.currentEvent
+    switch panelMenuPlacement(hasAnchor: anchor?.window != nil, eventType: event?.type) {
+    case .belowAnchor:
+        if let view = anchor {
+            let at = panelMenuAnchorPoint(width: view.bounds.width, height: view.bounds.height,
+                                          isFlipped: view.isFlipped)
+            menu.popUp(positioning: nil, at: at, in: view)
+        }
+    case .atEvent:
+        if let event, let view = event.window?.contentView ?? NSApp.keyWindow?.contentView {
+            NSMenu.popUpContextMenu(menu, with: event, for: view)
+        }
+    case .none:
+        break
     }
 }
 
@@ -723,16 +990,194 @@ struct DockDetachDropDelegate: DropDelegate {
                 // dispatcher arm discards that return; promoting it would need an
                 // op-return pattern, so it stays direct with the drag sites.
                 // `detachPanel` is intentionally not a dispatcher verb at all.
-                switch decoded {
-                case .panel(let addr):
-                    _ = layoutBinding.wrappedValue.detachPanel(
-                        addr, x: Double(location.x), y: Double(location.y))
-                case .group(let addr):
-                    _ = layoutBinding.wrappedValue.detachGroup(
-                        addr, x: Double(location.x), y: Double(location.y))
-                }
+                detachDroppedOnCanvas(&layoutBinding.wrappedValue, decoded,
+                                      x: Double(location.x), y: Double(location.y))
             }
         }
         return true
     }
+}
+
+/// A dock tab or grip dropped on the canvas: detach it into a floating dock
+/// at the drop point, then, if the drop is within `snapDistance` of a window
+/// edge, snap the new dock to that edge (WORKSPACE.md "Anchored Docks by
+/// Edge", "Snapping onto an edge"; `isNearEdge` picks left, then right, then
+/// bottom). Rust's dock-tab dragend does the same (`is_near_edge`, then
+/// `snap_to_edge`). The drop point is in the pane container's coordinates,
+/// which are the viewport's. With no pane layout there is no viewport, and
+/// the dock floats.
+@discardableResult
+func detachDroppedOnCanvas(_ layout: inout WorkspaceLayout, _ decoded: DecodedDrag,
+                           x: Double, y: Double) -> DockId? {
+    let fid: DockId?
+    switch decoded {
+    case .panel(let addr): fid = layout.detachPanel(addr, x: x, y: y)
+    case .group(let addr): fid = layout.detachGroup(addr, x: x, y: y)
+    }
+    if let fid, let pl = layout.panes(),
+       let edge = WorkspaceLayout.isNearEdge(x: x, y: y, viewportW: pl.viewportWidth,
+                                             viewportH: pl.viewportHeight) {
+        layout.snapToEdge(fid, edge: edge)
+    }
+    return fid
+}
+
+/// The evaluation context a docked panel body renders and acts with: the
+/// stored panel state with the selection's live values merged in, the live
+/// `state` map, and the active document. The dock builds every panel body's
+/// context here, and the level-1 script runner builds its panel steps' scope
+/// here too, so a widget's `disabled` is the one the app evaluates. (The
+/// runner used the stored state alone, and applied a commit the app refuses.)
+/// Ensures the StateStore has a scope for this panel (seeded from yaml
+/// defaults on first render) and marks it active so `panel.X` resolves here.
+/// When no model is present (unit tests) falls back to fresh yaml defaults.
+func buildPanelBodyContext(ws: WorkspaceData, model: Model?, contentId: String,
+                       opacityPanel: OpacityPanelState) -> [String: Any] {
+    // The `state` scope is the workspace defaults with the LIVE app-level
+    // facts overlaid — the active fill / stroke colour (with an explicit
+    // null for "none") and which of the two is on top. Every panel gets
+    // them, exactly as the Rust dock's `build_live_state_map` does: the
+    // Color panel's `disabled` / `enabled_when` guards are the loudest
+    // readers, but any panel may test `state.fill_color`. Before this the
+    // scope was the static defaults alone, so `state.fill_color` was
+    // always `"#ffffff"` and `state.fill_color == null` could never be
+    // true no matter what the user had chosen (CPTRIAGE).
+    var stateMap = buildLiveStateMap(ws: ws, model: model)
+    let icons = ws.icons()
+    // The MUTABLE tier, falling back to the shipped bundle only when there
+    // is no model. Reading `ws.swatchLibraries()` here is what made every
+    // swatch mutation invisible: the verbs would edit app state and the
+    // panel would keep rendering the 216 shipped colours forever.
+    let swatchLibs = model?.swatchLibraries.libs ?? ws.swatchLibraries()
+    var panelMap: [String: Any]
+    if let store = model?.stateStore {
+        if !store.hasPanel(contentId) {
+            store.initPanel(contentId, defaults: ws.panelStateDefaults(contentId))
+        }
+        store.setActivePanel(contentId)
+        panelMap = store.getPanelState(contentId)
+    } else {
+        panelMap = ws.panelStateDefaults(contentId)
+    }
+    // The `panel.*` keys this app holds on the Model (the Layers isolation
+    // stack), overlaid as ``panelMenuContext`` overlays them. Without this the
+    // body read the store's copy, which nothing writes, so every body read of
+    // `panel.isolation_stack` was `[]` (STATUS-jas row 141; the store-keyed
+    // reader of row 139).
+    for (k, v) in modelHeldPanelState(contentId, model: model) { panelMap[k] = v }
+    // The Opacity `panel.*` keys this app holds on the layout
+    // (``OpacityPanelState``), overlaid as ``panelMenuContext`` overlays them,
+    // so Make Mask's `doc.op` reads the menu's New Opacity Masks preferences
+    // (row 169 slice 1b). The store's copy is never written here.
+    if contentId == "opacity_panel_content" {
+        for (k, v) in opacityHeldPanelState(opacityPanel) { panelMap[k] = v }
+    }
+    // Selection-driven overrides: when a Text / TextPath is
+    // selected, the Character panel reflects its attributes rather
+    // than the stored panel defaults. Mirrors the Rust dock
+    // `build_live_panel_overrides` block.
+    if contentId == "character_panel_content", let m = model,
+       let overrides = characterPanelLiveOverrides(model: m) {
+        for (k, v) in overrides { panelMap[k] = v }
+    }
+    // Paragraph panel — Phase 3a text-kind gating. Always emits
+    // text_selected / area_text_selected (even false / false for
+    // an empty selection) so the bind.disabled expressions in
+    // paragraph.yaml resolve to the live values rather than the
+    // YAML defaults of true.
+    if contentId == "paragraph_panel_content", let m = model {
+        let overrides = paragraphPanelLiveOverrides(model: m)
+        for (k, v) in overrides { panelMap[k] = v }
+    }
+    // Color panel — sliders / hex must reflect the active color
+    // (selection's fill/stroke or tab default), not the stored
+    // panel state. Without this, switching to a differently-
+    // coloured selection leaves the sliders stuck on the YAML
+    // init values from first open. Mirrors the Rust dock's
+    // build_live_panel_overrides color block.
+    if contentId == "color_panel_content", let m = model,
+       let overrides = colorPanelLiveOverrides(model: m) {
+        for (k, v) in overrides { panelMap[k] = v }
+    }
+    // Stroke panel — the Weight field must reflect the selection's
+    // stroke width (its baked / effective width after the scale
+    // counter-scale work), not the stored panel default. Mirrors the
+    // color block above and the Rust dock build_live_panel_overrides
+    // stroke block. Display-only: merged into the render scope, never
+    // written to the selection, so it can't clobber other stroke props.
+    if contentId == "stroke_panel_content", let m = model {
+        let overrides = strokePanelLiveOverrides(model: m)
+        for (k, v) in overrides { panelMap[k] = v }
+        // Overlay the live `state.stroke_*` toggle values so the
+        // Dashed-Line / Link-scales / Flip-profile toggles'
+        // `set: { stroke_X: "not state.stroke_X" }` effects read the
+        // current value rather than the static workspace default —
+        // otherwise the box latches checked (DASHFIX). Must land after
+        // the panel is initialised (above) so the panel scope exists.
+        for (k, v) in strokePanelStateOverrides(store: m.stateStore) {
+            stateMap[k] = v
+        }
+    }
+    // Gradient panel — type, angle, stops and the rest reflect the
+    // selection's active attribute (flask STATUS 495: the slider drew the
+    // YAML's black→white over a selected blue radial). Over the stored panel,
+    // as the Rust dock and the engine lay it, because `grad_dither_checkbox`
+    // negates what it reads (W2b-7).
+    if contentId == "gradient_panel_content", let m = model {
+        for (k, v) in gradientPanelLiveOverrides(model: m) { panelMap[k] = v }
+    }
+    // Properties panel — X/Y/W/H reflect the selection's evaluated
+    // bounding box (document space, post-transform), decision-5 Part B.1.
+    // Display-only merge into the render scope; never written to the
+    // selection. prop_-prefixed keys match properties.yaml.
+    if contentId == "properties_panel_content", let m = model {
+        let overrides = propertiesPanelLiveOverrides(model: m)
+        for (k, v) in overrides { panelMap[k] = v }
+    }
+    // Render-time layers-panel selection, through the ONE reader the
+    // panel-menu context uses (`layersPanelSelection(model:)`): the store
+    // key layers.yaml declares, mirrored from the tree view's selection.
+    // This used to read `"layers" / "layers_panel_selection"`, a scope
+    // and key nothing in this app ever wrote, so
+    // `active_document.layers_panel_selection_count` was 0 in every body
+    // context regardless of what the artist had selected.
+    let layersPanelSelection: [[Int]] = JasLib.layersPanelSelection(model: model)
+    // theme.colors namespace — the active theme's colors map.
+    // YAML expressions like `style: { color: "{{theme.colors.text}}" }`
+    // resolve through this. Without it, panel labels have no
+    // explicit foreground color and SwiftUI's default Text color
+    // washes out against the dark pane background.
+    let themeColors: [String: Any] = {
+        guard let theme = ws.theme(),
+              let base = theme["base"] as? [String: Any],
+              let colors = base["colors"] as? [String: Any] else {
+            return [:]
+        }
+        return colors
+    }()
+    var ctx: [String: Any] = [
+        "state": stateMap,
+        "panel": panelMap,
+        "icons": icons,
+        // `gradient_libraries`: the Gradient preset strip's, the app tier
+        // (``AppGradientLibraries``, design 2026-11-17 §1).
+        "data": ["swatch_libraries": swatchLibs, "brush_libraries": (model?.stateStore.getDataPath("brush_libraries") as? [String: Any]) ?? ws.brushLibraries(), "gradient_libraries": model?.gradientLibraries.libs ?? ws.data["gradient_libraries"] ?? [String: Any](), "concepts": ws.conceptsList()] as [String: Any],
+        // The Artboards panel selection too (row 283): without it the body's
+        // `active_document.artboards_panel_selection_ids` was always `[]`, so
+        // Delete Artboards stayed disabled with rows selected and New Artboard
+        // never offset from the selected one. The menu route always passed it
+        // (``ViewActions``).
+        "active_document": buildActiveDocumentView(
+            model: model,
+            layersPanelSelection: layersPanelSelection,
+            artboardsPanelSelection: model.map(artboardsPanelSelectionIds) ?? []
+        ),
+        "theme": ["colors": themeColors] as [String: Any]
+    ]
+    // OPACITY.md § States predicates at top level so yaml
+    // expressions like `bind.disabled: "!selection_has_mask"` and
+    // `bind.checked: "selection_mask_clip"` resolve uniformly.
+    // Mirrors `build_selection_predicates` in jas_dioxus.
+    for (k, v) in buildSelectionPredicates(model: model) { ctx[k] = v }
+    return ctx
 }

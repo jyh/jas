@@ -52,8 +52,6 @@ struct MItem {
 /// what lets a consumer join a leaf to its `bind_values` rows by path; a join
 /// on `id` would be wrong, because a foreach template repeats its ids.
 pub struct RenderLeaf {
-    // Read only by the ffi panel plan; the web binary's renderer places by rect.
-    #[allow(dead_code)]
     pub path: Vec<i64>,
     pub x: i64,
     pub y: i64,
@@ -73,12 +71,128 @@ pub struct RenderPlan {
     pub height: i64,
     pub chrome: Vec<RenderLeaf>,
     pub leaves: Vec<RenderLeaf>,
+    /// Each foreach this plan expands, in walk order (row 290; Swift's
+    /// `RenderPlanResult.repeats`, row 281). Iteration k's leaves sit under
+    /// `path + [k]`, so [`iteration_chain`] names a leaf's iteration layers
+    /// from its path alone.
+    pub repeats: Vec<RenderRepeat>,
+}
+
+/// One foreach a render plan expands (row 290): its own path in the plan's
+/// one scheme, and its `id` (`None` when it has none). It is the path and id
+/// of an entry of the panel plan's `repeats` key (`panel_plan.rs`
+/// `repeats_of`), the two fields a renderer needs to draw each iteration in
+/// a container named `<id>#<k>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenderRepeat {
+    pub path: Vec<i64>,
+    pub id: Option<String>,
+}
+
+/// The identified iteration layers a leaf at `leaf_path` is drawn in,
+/// outermost first: `<foreach id>#<k>` for each repeat whose `path + [k]` is
+/// a component-wise prefix of the leaf's path (Swift's `iterationChain`,
+/// row 281). A repeat with no id contributes no layer, so a level-2 driver
+/// refuses `at` there by name rather than guess by layout; the repeat node
+/// itself is in no layer of its own.
+pub fn iteration_chain(leaf_path: &[i64], repeats: &[RenderRepeat]) -> Vec<String> {
+    let mut chain: Vec<(usize, String)> = repeats
+        .iter()
+        .filter(|r| leaf_path.len() > r.path.len() && leaf_path.starts_with(&r.path))
+        .filter_map(|r| {
+            let id = r.id.as_deref().filter(|id| !id.is_empty())?;
+            Some((r.path.len(), format!("{id}#{}", leaf_path[r.path.len()])))
+        })
+        .collect();
+    chain.sort_by_key(|(depth, _)| *depth);
+    chain.into_iter().map(|(_, name)| name).collect()
+}
+
+/// A leaf (by its index in the plan's `leaves`) or an identified iteration
+/// layer holding the leaves and layers drawn in it ([`iteration_layers`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IterationLayer {
+    Leaf(usize),
+    Iteration(String, Vec<IterationLayer>),
+}
+
+/// The leaves grouped into their iteration layers (row 290), given each
+/// leaf's [`iteration_chain`] in plan order. A leaf in no further layer
+/// stays where it is; a run of consecutive leaves sharing their next layer
+/// becomes one [`IterationLayer::Iteration`], grouped again one level down.
+/// The leaves keep their plan order (and so their paint order), and since
+/// an iteration's leaves are one contiguous run of the pre-order walk, each
+/// layer occurs once. With no identified repeat the result is exactly the
+/// flat leaves, in order.
+pub fn iteration_layers(chains: &[Vec<String>]) -> Vec<IterationLayer> {
+    fn group(chains: &[Vec<String>], idx: &[usize], depth: usize) -> Vec<IterationLayer> {
+        let mut out = vec![];
+        let mut i = 0;
+        while i < idx.len() {
+            let chain = &chains[idx[i]];
+            if chain.len() <= depth {
+                out.push(IterationLayer::Leaf(idx[i]));
+                i += 1;
+                continue;
+            }
+            let key = &chain[depth];
+            let mut j = i;
+            while j < idx.len() && chains[idx[j]].len() > depth && &chains[idx[j]][depth] == key {
+                j += 1;
+            }
+            out.push(IterationLayer::Iteration(key.clone(), group(chains, &idx[i..j], depth + 1)));
+            i = j;
+        }
+        out
+    }
+    let idx: Vec<usize> = (0..chains.len()).collect();
+    group(chains, &idx, 0)
+}
+
+/// The foreach repeats under `node`, as the panel plan's `repeats_of` walks
+/// them: a hidden node (static or dynamic, [`hidden`]) places nothing and
+/// lists nothing; a foreach lists itself and walks its template once per row
+/// in that row's scope, at `path + [k]`; any other node walks its children.
+fn repeats_of(node: &Value, scope: &Value, path: &mut Vec<i64>, out: &mut Vec<RenderRepeat>) {
+    if hidden(node, scope) {
+        return;
+    }
+    if let Some(rows) = crate::interpreter::foreach::row_scopes(node, scope) {
+        out.push(RenderRepeat {
+            path: path.clone(),
+            id: node.get("id").and_then(Value::as_str).map(str::to_string),
+        });
+        for (k, r) in rows.iter().enumerate() {
+            path.push(k as i64);
+            repeats_of(&node["do"], r, path, out);
+            path.pop();
+        }
+        return;
+    }
+    if let Some(Value::Array(children)) = node.get("children") {
+        for (i, c) in children.iter().enumerate() {
+            path.push(i as i64);
+            repeats_of(c, scope, path, out);
+            path.pop();
+        }
+    }
 }
 
 /// Layout-only node types: they position their children but draw no widget of
 /// their own in the absolute render (their children are the rendered leaves).
 const LAYOUT_CONTAINER_TYPES: [&str; 6] =
     ["container", "row", "col", "grid", "panel", "disclosure"];
+
+/// A layout-only node, which the render plan never sends as a leaf: the
+/// container types, and a `tree_view` laid out as its foreach expansion
+/// (STATUS-jas item 38; flask §603 measured the shell drawing a `tree_view`
+/// placeholder behind the rows when this test read the type alone).
+fn is_layout_only(n: &Value) -> bool {
+    if node_type(n) == "tree_view" {
+        return is_container(n);
+    }
+    LAYOUT_CONTAINER_TYPES.contains(&node_type(n))
+}
 
 /// Lay out a compiled panel node (`{"type":"panel","content":<root>}`) into a
 /// JSON array of `{"path":[..],"rect":{x,y,w,h}}`, pre-order, panel-relative.
@@ -139,7 +253,7 @@ pub fn render_plan_with_omitted(
 ) -> (RenderPlan, Vec<RenderLeaf>) {
     let root = match panel_node.get("content") {
         Some(r) if r.is_object() => r,
-        _ => return (RenderPlan { height: 0, chrome: vec![], leaves: vec![] }, vec![]),
+        _ => return (RenderPlan { height: 0, chrome: vec![], leaves: vec![], repeats: vec![] }, vec![]),
     };
     let (_w, _h, items) = measure(root, &[], avail_w, avail_h, ctx);
     let height = items.first().map_or(0, |it| it.h);
@@ -159,7 +273,7 @@ pub fn render_plan_with_omitted(
             node: it.node,
             ctx: it.ctx,
         };
-        if LAYOUT_CONTAINER_TYPES.contains(&node_type(&leaf.node)) {
+        if is_layout_only(&leaf.node) {
             // Layout-only container: draw it (behind the leaves) only if it
             // carries a border/background; otherwise it produces no widget.
             if has_chrome(&leaf.node) {
@@ -171,7 +285,9 @@ pub fn render_plan_with_omitted(
             leaves.push(leaf);
         }
     }
-    (RenderPlan { height, chrome, leaves }, omitted)
+    let mut repeats = vec![];
+    repeats_of(root, ctx, &mut vec![], &mut repeats);
+    (RenderPlan { height, chrome, leaves, repeats }, omitted)
 }
 
 /// A layout-only container still worth drawing — it carries a border /
@@ -200,7 +316,7 @@ fn style(n: &Value) -> &Value {
     n.get("style").unwrap_or(&Value::Null)
 }
 
-fn style_i(n: &Value, key: &str) -> Option<i64> {
+pub(crate) fn style_i(n: &Value, key: &str) -> Option<i64> {
     style(n)
         .get(key)
         .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
@@ -217,6 +333,12 @@ fn grid_cols(n: &Value) -> i64 {
 }
 
 fn is_container(n: &Value) -> bool {
+    // A `tree_view` that declares a `foreach` + `do` (the Layers tree,
+    // STATUS-jas item 38) is laid out as its expansion, like any foreach
+    // container; one without them stays a fixed leaf.
+    if node_type(n) == "tree_view" {
+        return st_foreach(n).is_some() && n.get("do").map_or(false, |v| !v.is_null());
+    }
     CONTAINER_TYPES.contains(&node_type(n))
 }
 
@@ -246,6 +368,19 @@ fn text_w(n: &Value, key: &str, ctx: &Value) -> i64 {
         Some(raw) => eval_text(raw, ctx).chars().count() as i64 * CHAR_WIDTH,
         None => 0,
     }
+}
+
+/// A button's label as it draws: `bind.label` evaluated as an expression when
+/// that yields a string, else the static `label` (`renderer::render_button`).
+/// Measuring the static key alone planned a bound label at 0 (flask STATUS
+/// §569, finding L). The reference's `_button_label_w`.
+fn button_label_w(n: &Value, ctx: &Value) -> i64 {
+    if let Some(expr) = n.get("bind").and_then(|b| b.get("label")).and_then(Value::as_str) {
+        if let super::expr_types::Value::Str(s) = super::expr::eval(expr, ctx) {
+            return s.chars().count() as i64 * CHAR_WIDTH;
+        }
+    }
+    text_w(n, "label", ctx)
 }
 
 /// A `radio_group`'s options in a row: each a 16 indicator plus, when it has
@@ -324,6 +459,18 @@ fn kind_fallback_w(kind: &str) -> i64 {
 /// Resolve a style dimension to integer px, or None to ignore. Numbers truncate
 /// toward zero; `"N%"` is `(avail*N)/100` (ignored when avail <= 0); a bare numeric
 /// string is that int; anything else (`"auto"`, junk) is ignored.
+/// A style dimension as written, with a template (`"{{node.depth * 16}}"`, the
+/// Layers row's indent, STATUS-jas item 38) evaluated in the node's scope first,
+/// as a bound text is; `resolve_dim` then reads the number. A template that does
+/// not yield a number resolves to None, as any unparsable dimension does.
+fn dim(v: Option<&Value>, ctx: &Value) -> Value {
+    match v {
+        Some(Value::String(s)) if s.contains("{{") => Value::String(eval_text(s, ctx)),
+        Some(v) => v.clone(),
+        None => Value::Null,
+    }
+}
+
 fn resolve_dim(v: &Value, avail: i64) -> Option<i64> {
     if v.is_null() {
         return None;
@@ -353,7 +500,7 @@ fn resolve_dim(v: &Value, avail: i64) -> Option<i64> {
 }
 
 /// CSS 1/2/4-value shorthand -> (top, right, bottom, left), ints.
-fn parse_padding(v: &Value) -> (i64, i64, i64, i64) {
+pub(crate) fn parse_padding(v: &Value) -> (i64, i64, i64, i64) {
     if v.is_null() {
         return (0, 0, 0, 0);
     }
@@ -384,14 +531,29 @@ fn parse_padding(v: &Value) -> (i64, i64, i64, i64) {
     }
 }
 
-fn visible_children(n: &Value) -> Vec<(i64, &Value)> {
+/// True when a node draws nothing, so it takes no space (CSS `display:
+/// none`): a static `visible: false`, or a dynamic `visible: <expr>` /
+/// `bind.visible` that evaluates false in the node's scope (reference
+/// `_hidden`). A bound-hidden child that kept its width over-subscribed its
+/// row (the Layers rename field squeezed the indent, flask STATUS §617).
+fn hidden(n: &Value, ctx: &Value) -> bool {
+    let v = n.get("visible");
+    if v.map_or(false, |v| v.as_bool() == Some(false)) {
+        return true;
+    }
+    let bound = n.get("bind").and_then(|b| b.get("visible"));
+    [v, bound]
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.as_str())
+        .any(|e| !super::expr::eval(e, ctx).to_bool())
+}
+
+fn visible_children<'a>(n: &'a Value, ctx: &Value) -> Vec<(i64, &'a Value)> {
     let mut out = vec![];
     if let Some(ch) = n.get("children").and_then(|v| v.as_array()) {
         for (i, c) in ch.iter().enumerate() {
-            if !c.is_object() {
-                continue;
-            }
-            if c.get("visible").map_or(false, |v| v.as_bool() == Some(false)) {
+            if !c.is_object() || hidden(c, ctx) {
                 continue;
             }
             out.push((i as i64, c));
@@ -414,24 +576,25 @@ fn col_span(n: &Value) -> i64 {
 }
 
 /// Vertical/horizontal flex weight: `style.flex` (int), with an implicit
-/// weight of 1 for a `spacer` that declares no explicit flex.
+/// weight of 1 for a `spacer` that declares neither a flex nor a width (the
+/// Layers indent is `width: depth * 16` and must not grow on a short row).
 fn flex(n: &Value) -> i64 {
     let w = style_i(n, "flex").unwrap_or(0);
-    if w == 0 && node_type(n) == "spacer" {
+    if w == 0 && node_type(n) == "spacer" && style(n).get("width").is_none() {
         1
     } else {
         w
     }
 }
 
-fn leaf_size(n: &Value, avail_w: i64, ctx: &Value) -> (i64, i64) {
+/// A leaf's width: its declared `size` (B.9), else its kind's, then a
+/// declared `width`, then floored by `min_width`. Its height is
+/// [`leaf_h`]'s, at the width the caller settles.
+fn leaf_size(n: &Value, avail_w: i64, ctx: &Value) -> i64 {
     let t = node_type(n);
     let st = style(n);
     // B.9: a declared size is the leaf's width and height.
     let size = size_i(n);
-    let h = resolve_dim(st.get("height").unwrap_or(&Value::Null), 0)
-        .or(size)
-        .unwrap_or_else(|| kind_height(t));
     let mut w = if let Some(sz) = size {
         sz
     } else if is_fill(t) {
@@ -443,7 +606,7 @@ fn leaf_size(n: &Value, avail_w: i64, ctx: &Value) -> (i64, i64) {
     } else {
         match t {
             "text" => text_w(n, "content", ctx),
-            "button" => text_w(n, "label", ctx) + 16,
+            "button" => button_label_w(n, ctx) + 16,
             "checkbox" | "toggle" | "radio" => 16 + 4 + text_w(n, "label", ctx),
             "radio_group" => radio_group_w(n, ctx),
             "reference_point_widget" => 28, // the web's repeat(3, 8px), gap 2px
@@ -457,13 +620,38 @@ fn leaf_size(n: &Value, avail_w: i64, ctx: &Value) -> (i64, i64) {
             _ => 0,
         }
     };
-    if let Some(x) = resolve_dim(st.get("width").unwrap_or(&Value::Null), avail_w) {
+    if let Some(x) = resolve_dim(&dim(st.get("width"), ctx), avail_w) {
         w = x;
     }
-    if let Some(m) = resolve_dim(st.get("min_width").unwrap_or(&Value::Null), avail_w) {
+    if let Some(m) = resolve_dim(&dim(st.get("min_width"), ctx), avail_w) {
         w = w.max(m);
     }
-    (w, h)
+    w
+}
+
+/// A leaf's height at its FINAL width `w` (row 62, STATUS-flask §703; the
+/// reference's `_leaf_h`): a declared `height` (or B.9's `size`) is the
+/// height; else an `aspect_ratio` (width / height) gives `w / r`, rounded half
+/// away from zero; else the kind's height. Then `min_height` floors it (B.6
+/// for a leaf, `min_width`'s twin).
+fn leaf_h(n: &Value, w: i64) -> i64 {
+    let st = style(n);
+    let h = resolve_dim(st.get("height").unwrap_or(&Value::Null), 0)
+        .or_else(|| size_i(n))
+        .unwrap_or_else(|| match aspect_ratio(n) {
+            Some(r) => (w as f64 / r).round() as i64,
+            None => kind_height(node_type(n)),
+        });
+    match resolve_dim(st.get("min_height").unwrap_or(&Value::Null), 0) {
+        Some(floor) => h.max(floor),
+        None => h,
+    }
+}
+
+/// Row 62: a leaf's `style.aspect_ratio` (width / height), a positive number;
+/// else `None`. A bool is not a number here (serde agrees).
+fn aspect_ratio(n: &Value) -> Option<f64> {
+    style(n).get("aspect_ratio").and_then(Value::as_f64).filter(|r| *r > 0.0)
 }
 
 /// B.9: a leaf's `style.size` (a number), truncated; else `None`.
@@ -535,18 +723,18 @@ fn grid_lines<'a>(children: &[(i64, &'a Value)]) -> Vec<Vec<(i64, &'a Value, i64
 /// letting a wide label or input overrun its neighbour.
 fn natural_w(n: &Value, ctx: &Value) -> i64 {
     if !(is_container(n) || node_type(n) == "disclosure") {
-        return leaf_size(n, -1, ctx).0;
+        return leaf_size(n, -1, ctx);
     }
     let st = style(n);
     // B.5: a declared width is the container's natural width. A percentage has
     // nothing to resolve against here and is ignored, as a leaf's is.
-    if let Some(declared) = resolve_dim(st.get("width").unwrap_or(&Value::Null), -1) {
+    if let Some(declared) = resolve_dim(&dim(st.get("width"), ctx), -1) {
         return declared;
     }
     let (_pt, pr, _pb, pl) = parse_padding(st.get("padding").unwrap_or(&Value::Null));
     let gap = style_i(n, "gap").unwrap_or(0);
     if node_type(n) == "disclosure" {
-        let kids = visible_children(n);
+        let kids = visible_children(n, ctx);
         let inner = kids.iter().map(|&(_, c)| natural_w(c, ctx)).max().unwrap_or(0);
         return inner + pl + pr;
     }
@@ -555,7 +743,7 @@ fn natural_w(n: &Value, ctx: &Value) -> i64 {
         let template = n.get("do").unwrap_or(&Value::Null);
         return natural_w(template, ctx) + pl + pr;
     }
-    let (kids, placed) = split_positioned(visible_children(n));
+    let (kids, placed) = split_positioned(visible_children(n, ctx));
     // B.8: the natural width reaches the rightmost positioned child.
     let reach = placed
         .iter()
@@ -597,15 +785,12 @@ fn measure(
 ) -> (i64, i64, Vec<MItem>) {
     let st = style(n);
     let (pt, pr, pb, pl) = parse_padding(st.get("padding").unwrap_or(&Value::Null));
-    // B.7: a 2-D grid may carry its gap on the node itself (the toolbar's form).
-    let gap = style_i(n, "gap")
-        .or_else(|| (node_type(n) == "grid").then(|| num_i(n.get("gap"))).flatten())
-        .unwrap_or(0);
+    let gap = node_gap(n);
     // B.5: a container's declared width is honoured as its height is (B.4),
     // clamped to the width it is given; its children are laid out in it.
     let mut avail_w = avail_w;
     if is_container(n) || node_type(n) == "disclosure" {
-        if let Some(declared) = resolve_dim(st.get("width").unwrap_or(&Value::Null), avail_w) {
+        if let Some(declared) = resolve_dim(&dim(st.get("width"), ctx), avail_w) {
             avail_w = if avail_w > 0 { declared.min(avail_w) } else { declared };
         }
     }
@@ -619,14 +804,14 @@ fn measure(
         } else if has_foreach {
             foreach(n, path, inner_w, gap, ctx)
         } else if node_type(n) == "grid" {
-            grid_2d(&visible_children(n), path, inner_w, gap, grid_cols(n), ctx)
+            grid_2d(&visible_children(n, ctx), path, inner_w, gap, grid_cols(n), ctx)
         } else {
-            let (children, placed) = split_positioned(visible_children(n));
+            let (children, placed) = split_positioned(visible_children(n, ctx));
             let lay = resolved_layout(n);
             let (mut items, mut content_h) = if lay == "row" && children.iter().any(|&(_, c)| has_col(c)) {
                 grid(&children, path, inner_w, gap, ctx)
             } else if lay == "row" {
-                flow(&children, path, inner_w, gap, ctx)
+                flow(&children, path, inner_w, gap, ctx, stretch_h(n, pt, pb))
             } else {
                 column(&children, path, inner_w, gap, inner_h, ctx)
             };
@@ -666,12 +851,13 @@ fn measure(
         }
         (w, h, items)
     } else {
-        let (mut w, h) = leaf_size(n, avail_w, ctx);
+        let mut w = leaf_size(n, avail_w, ctx);
         // A leaf renders at its own width regardless of its slot; clamp it to
         // the width available so it cannot overrun a neighbour (text may clip).
         if avail_w > 0 && w > avail_w {
             w = avail_w;
         }
+        let h = leaf_h(n, w);
         (
             w,
             h,
@@ -751,12 +937,122 @@ fn column(
     (items, if n > 0 { cy - gap } else { 0 })
 }
 
+/// A node's gap: `style.gap`, or (B.7) a 2-D grid's gap on the node itself,
+/// the toolbar's form; truncated as the reference's `int()` does.
+fn node_gap(n: &Value) -> i64 {
+    style_i(n, "gap")
+        .or_else(|| (node_type(n) == "grid").then(|| num_i(n.get("gap"))).flatten())
+        .unwrap_or(0)
+}
+
+/// STATUS-flask 705 (1b), the reference's `_floor_w`: the least width a row
+/// may shrink `n` to, as CSS `min-width` beats `flex-shrink`. A leaf's floor
+/// is its declared `min_width` (a percentage has nothing to resolve against
+/// and is ignored). A container's is its content's, as a flex item's
+/// automatic minimum is: a row sums its cells' floors and gaps, any other
+/// container takes its widest child's, both plus padding. A node with no
+/// floor anywhere inside it has 0 and shrinks as before.
+fn floor_w(n: &Value, ctx: &Value) -> i64 {
+    if !(is_container(n) || node_type(n) == "disclosure") {
+        return resolve_dim(&dim(style(n).get("min_width"), ctx), -1).filter(|f| *f > 0).unwrap_or(0);
+    }
+    if st_foreach(n).is_some() {
+        return 0;
+    }
+    let (kids, _placed) = split_positioned(visible_children(n, ctx));
+    let floors: Vec<i64> = kids.iter().map(|&(_, c)| floor_w(c, ctx)).collect();
+    if floors.iter().all(|f| *f == 0) {
+        return 0;
+    }
+    let (_pt, pr, _pb, pl) = parse_padding(style(n).get("padding").unwrap_or(&Value::Null));
+    let inner = if node_type(n) != "disclosure"
+        && resolved_layout(n) == "row"
+        && !kids.iter().any(|&(_, c)| has_col(c))
+    {
+        floors.iter().sum::<i64>() + node_gap(n) * (kids.len() as i64 - 1)
+    } else {
+        floors.iter().copied().max().unwrap_or(0)
+    };
+    inner + pl + pr
+}
+
+/// STATUS-flask 705 (2), the reference's `_stretch_h`: a row's cross-axis
+/// rule, CSS `align-items: stretch`. `None` when the row declares an
+/// alignment other than `stretch`: its leaves are centred, as before.
+/// Otherwise the height its heightless leaves take: its declared height less
+/// its padding, or 0 for "its tallest child".
+fn stretch_h(n: &Value, pt: i64, pb: i64) -> Option<i64> {
+    match style(n).get("alignment") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(a)) if a == "stretch" => {}
+        Some(_) => return None,
+    }
+    let h = resolve_dim(style(n).get("height").unwrap_or(&Value::Null), 0);
+    Some(h.map_or(0, |h| (h - pt - pb).max(0)))
+}
+
+/// STATUS-flask 705 (2), the reference's `_stretches`: a leaf that declares
+/// no `height`, `size` or `aspect_ratio`.
+fn stretches(n: &Value) -> bool {
+    if is_container(n) || node_type(n) == "disclosure" {
+        return false;
+    }
+    resolve_dim(style(n).get("height").unwrap_or(&Value::Null), 0).is_none()
+        && size_i(n).is_none()
+        && aspect_ratio(n).is_none()
+}
+
+/// STATUS-flask 705 (1b), the reference's `_shrink`: shrink `nat` to sum to
+/// `avail`, each cell in proportion to its natural width but never below its
+/// floor. A cell whose share would fall below its floor is frozen there and
+/// the rest are re-shared, until none is; the rounding remainder then goes
+/// one pixel at a time to the unfrozen cells in order (deterministic). When
+/// the floors alone exceed `avail` they cannot all hold, and every cell
+/// shrinks in proportion as it did before.
+fn shrink(nat: &[i64], floors: &[i64], avail: i64) -> Vec<i64> {
+    let n = nat.len();
+    let mut floors: Vec<i64> = floors.iter().zip(nat).map(|(f, w)| (*f).min(*w)).collect();
+    if floors.iter().sum::<i64>() > avail {
+        floors = vec![0; n];
+    }
+    let mut widths = vec![0i64; n];
+    let mut frozen = vec![false; n];
+    loop {
+        let free: Vec<usize> = (0..n).filter(|&k| !frozen[k]).collect();
+        let space = avail - (0..n).filter(|&k| frozen[k]).map(|k| widths[k]).sum::<i64>();
+        let total: i64 = free.iter().map(|&k| nat[k]).sum();
+        let share = |k: usize| if total > 0 { nat[k] * space / total } else { 0 };
+        let over: Vec<usize> = free.iter().copied().filter(|&k| share(k) < floors[k]).collect();
+        if over.is_empty() {
+            for &k in &free {
+                widths[k] = share(k);
+            }
+            break;
+        }
+        for k in over {
+            frozen[k] = true;
+            widths[k] = floors[k];
+        }
+    }
+    let mut rem = avail - widths.iter().sum::<i64>();
+    let unfrozen: Vec<usize> = (0..n).filter(|&k| !frozen[k]).collect();
+    let order: Vec<usize> = if unfrozen.is_empty() { (0..n).collect() } else { unfrozen };
+    let mut j = 0usize;
+    while rem > 0 && !order.is_empty() {
+        widths[order[j]] += 1;
+        rem -= 1;
+        j = (j + 1) % order.len();
+    }
+    widths
+}
+
 fn flow(
     children: &[(i64, &Value)],
     path: &[i64],
     inner_w: i64,
     gap: i64,
     ctx: &Value,
+    stretch: Option<i64>,
 ) -> (Vec<MItem>, i64) {
     let n = children.len();
     let nat: Vec<i64> = children.iter().map(|&(_, c)| natural_w(c, ctx)).collect();
@@ -766,19 +1062,13 @@ fn flow(
         nat.iter().sum::<i64>() + if n > 0 { gap * (n as i64 - 1) } else { 0 };
     let mut widths: Vec<i64> = nat.clone();
     if inner_w > 0 && fixed > inner_w {
-        // Over-subscribed: shrink every cell proportionally to fit the row, then
-        // hand out the rounding remainder one pixel at a time (deterministic).
+        // Over-subscribed: shrink every cell proportionally to fit the row,
+        // never below a floor it declares (STATUS-flask 705 (1b)).
         let avail = inner_w - gap * (if n > 0 { n as i64 - 1 } else { 0 });
         let total: i64 = nat.iter().sum();
         if total > 0 && avail > 0 {
-            widths = nat.iter().map(|&w| w * avail / total).collect();
-            let mut rem = avail - widths.iter().sum::<i64>();
-            let mut k = 0usize;
-            while rem > 0 && n > 0 {
-                widths[k] += 1;
-                rem -= 1;
-                k = (k + 1) % n;
-            }
+            let floors: Vec<i64> = children.iter().map(|&(_, c)| floor_w(c, ctx)).collect();
+            widths = shrink(&nat, &floors, avail);
         }
     } else if inner_w > 0 && sumw > 0 {
         // Fits: distribute the leftover width to flex-weighted children.
@@ -812,10 +1102,33 @@ fn flow(
         placed.push((cit, ch));
         row_h = row_h.max(ch);
     }
+    // STATUS-flask 705 (2), CSS's align-items: stretch. A heightless leaf
+    // takes the row's inner height (its declared one, else its tallest
+    // child), floored by the leaf's own min_height, and sits at the top.
+    let stretched: Vec<bool> = children
+        .iter()
+        .enumerate()
+        .map(|(k, &(_, c))| stretch.is_some() && !placed[k].0.is_empty() && stretches(c))
+        .collect();
+    if stretched.iter().any(|s| *s) {
+        let line_h = match stretch {
+            Some(h) if h > 0 => h,
+            _ => row_h,
+        };
+        for (k, &(_, c)) in children.iter().enumerate() {
+            if stretched[k] {
+                let floor = resolve_dim(style(c).get("min_height").unwrap_or(&Value::Null), 0);
+                let sh = floor.map_or(line_h, |f| line_h.max(f));
+                placed[k].0[0].h = sh;
+                placed[k].1 = sh;
+                row_h = row_h.max(sh);
+            }
+        }
+    }
     let mut items = vec![];
     let mut cx = 0;
     for (k, (mut cit, ch)) in placed.into_iter().enumerate() {
-        let dy = (row_h - ch) / 2;
+        let dy = if stretched[k] { 0 } else { (row_h - ch) / 2 };
         for it in cit.iter_mut() {
             it.x += cx;
             it.y += dy;
@@ -856,6 +1169,13 @@ fn grid(
         let total: i64 = desired.iter().sum();
         let widths: Vec<i64> = if total <= avail || total <= 0 {
             desired
+        } else if avail > 0 {
+            // Over-subscribed row: shrink cells in proportion, never below a
+            // floor a cell declares, as `flow` does (STATUS-jas row 68). With
+            // no floor this is the proportional rule below, remainder order
+            // included.
+            let floors: Vec<i64> = line.iter().map(|&(_, c, _)| floor_w(c, ctx)).collect();
+            shrink(&desired, &floors, avail)
         } else {
             // Over-subscribed row: shrink cells proportionally to fit, then hand
             // the rounding remainder out one pixel at a time (deterministic so
@@ -973,7 +1293,7 @@ fn disclosure(
     gap: i64,
     ctx: &Value,
 ) -> (Vec<MItem>, i64) {
-    let children = visible_children(n);
+    let children = visible_children(n, ctx);
     let (mut ch_items, body_h) = column(&children, path, inner_w, gap, 0, ctx);
     for it in ch_items.iter_mut() {
         it.y += DISCLOSURE_HEADER_H;
@@ -1307,6 +1627,32 @@ mod position_and_size_tests {
         assert_eq!((r[&vec![0]].2, r[&vec![0]].3), (30, 9));
     }
 
+    /// ROW 62 (STATUS-flask §703), the reference's
+    /// `test_panel_layout_leaf_min_height.py` row for row: a leaf's height is
+    /// its declared `height` (or `size`); else `w / aspect_ratio` from its
+    /// FINAL width, rounded half away from zero; else its kind's; then its
+    /// `min_height` floors it.
+    #[test]
+    fn a_leafs_min_height_and_aspect_ratio_set_its_height() {
+        let h = |style: Value, avail: i64| {
+            let r = rects(col(json!([{"type": "color_gradient", "style": style}])), avail);
+            (r[&vec![0]].2, r[&vec![0]].3)
+        };
+        assert_eq!(h(json!({}), 400).1, 20, "CONTROL: the kind's height");
+        assert_eq!(h(json!({"min_height": 100}), 400).1, 100, "min_height floors the kind's height");
+        assert_eq!(h(json!({"height": 50, "min_height": 60}), 400).1, 60, "and a declared height");
+        assert_eq!(h(json!({"height": 80, "min_height": 60}), 400).1, 80, "never lowering it");
+        assert_eq!(h(json!({"width": 120, "aspect_ratio": 2}), 400).1, 60, "aspect sets an undeclared height");
+        assert_eq!(h(json!({"min_width": 180, "aspect_ratio": 1}), 400), (180, 180), "the picker's field");
+        assert_eq!(h(json!({"width": 181, "aspect_ratio": 2}), 400).1, 91, "90.5 rounds half away");
+        assert_eq!(h(json!({"width": 120, "aspect_ratio": 2, "height": 40}), 400).1, 40, "a declared height wins");
+        assert_eq!(h(json!({"width": 100, "aspect_ratio": 2, "min_height": 60}), 400).1, 60, "min_height floors aspect");
+        assert_eq!(h(json!({"min_width": 180, "aspect_ratio": 1}), 150), (150, 150), "the width after the clamp");
+        for bad in [json!(0), json!(-1), json!("1"), json!(true)] {
+            assert_eq!(h(json!({"width": 120, "aspect_ratio": bad.clone()}), 400).1, 20, "{bad} is ignored");
+        }
+    }
+
     #[test]
     fn a_size_moves_a_flow_rows_next_cell() {
         let r = rects(json!({"type": "row", "style": {"gap": 2},
@@ -1404,6 +1750,26 @@ mod radio_width_tests {
             .and_then(|r| r["rect"]["w"].as_i64()).expect("a rect at [0]")
     }
 
+    /// A bound label is measured as it draws (flask §569, finding L): the
+    /// reference's test_panel_layout_bound_label.py, one for one.
+    #[test]
+    fn a_bound_label_is_measured_as_it_draws() {
+        let wc = |leaf: Value, ctx: Value| -> i64 {
+            let rects = layout_panel(&json!({"content": {"type": "row", "children": [leaf]}}), 400, 0, &ctx);
+            rects.as_array().unwrap().iter().find(|r| r["path"] == json!([0]))
+                .and_then(|r| r["rect"]["w"].as_i64()).expect("a rect at [0]")
+        };
+        let mask = json!({"type": "button", "bind": {"label": "if selection_has_mask then \"Release\" else \"Make Mask\""}});
+        assert_eq!(wc(mask.clone(), json!({"selection_has_mask": false})), 9 * CHAR_WIDTH + 16);
+        assert_eq!(wc(mask, json!({"selection_has_mask": true})), 7 * CHAR_WIDTH + 16, "the other arm");
+        assert_eq!(wc(json!({"type": "button", "bind": {"label": "op.label"}}), json!({"op": {"label": "Add Side"}})),
+                   8 * CHAR_WIDTH + 16, "a foreach row's label");
+        let both = json!({"type": "button", "label": "Static", "bind": {"label": "op.label"}});
+        assert_eq!(wc(both.clone(), json!({"op": {"label": "Bound label"}})), 11 * CHAR_WIDTH + 16);
+        assert_eq!(wc(both, json!({})), 6 * CHAR_WIDTH + 16, "a non-string result: the static label");
+        assert_eq!(w(json!({"type": "button", "label": "Static"})), 6 * CHAR_WIDTH + 16, "no bind: unchanged");
+    }
+
     #[test]
     fn a_radio_is_sized_as_a_checkbox() {
         assert_eq!(w(json!({"type": "radio", "label": "Vertical"})), 16 + 4 + 8 * CHAR_WIDTH);
@@ -1426,5 +1792,372 @@ mod radio_width_tests {
         let r = &rects.as_array().unwrap().iter().find(|r| r["path"] == json!([0])).expect("a rect at [0]")["rect"];
         assert_eq!((r["w"].as_i64(), r["h"].as_i64()), (Some(28), Some(28)), "the 3x3 grid: {rects}");
         assert_eq!(w(json!({"type": "radio_group", "options": "dialog.list"})), 0);
+    }
+}
+
+/// STATUS-flask 705 (1b) and (2), ruled 2026-10-31 (708), the reference's
+/// `test_panel_layout_row_min_width_stretch.py` row for row. (1b): an
+/// over-subscribed row never shrinks a cell below its floor (a leaf's
+/// `min_width`; a container's is its content's, CSS's automatic minimum).
+/// (2): in a row with no `alignment` (or `stretch`), a leaf with no declared
+/// `height`, `size` or `aspect_ratio` takes the row's inner height, floored by
+/// its `min_height`, at the top.
+#[cfg(test)]
+mod row_floor_stretch_tests {
+    use super::layout_panel;
+    use serde_json::{json, Value};
+    use std::collections::HashMap;
+
+    type Rects = HashMap<Vec<i64>, (i64, i64, i64, i64)>;
+
+    fn plan(content: &Value, avail_w: i64) -> Rects {
+        let out = layout_panel(&json!({"content": content}), avail_w, 0, &json!({}));
+        out.as_array().unwrap().iter().map(|r| {
+            let p: Vec<i64> = r["path"].as_array().unwrap().iter().map(|v| v.as_i64().unwrap()).collect();
+            let n = |k: &str| r["rect"][k].as_i64().unwrap();
+            (p, (n("x"), n("y"), n("w"), n("h")))
+        }).collect()
+    }
+
+    fn row(children: Value, avail_w: i64, style: Value) -> Rects {
+        plan(&json!({"type": "container", "layout": "row", "style": style, "children": children}), avail_w)
+    }
+
+    fn leaf(style: Value) -> Value {
+        json!({"type": "color_gradient", "style": style})
+    }
+
+    fn w(r: &Rects, p: &[i64]) -> i64 { r[&p.to_vec()].2 }
+    fn h(r: &Rects, p: &[i64]) -> i64 { r[&p.to_vec()].3 }
+
+    // (1b) the floor
+
+    #[test]
+    fn an_over_subscribed_row_without_floors_shrinks_every_cell_in_proportion() {
+        let r = row(json!([leaf(json!({"width": 100})), leaf(json!({"width": 300}))]), 200, json!({}));
+        assert_eq!((w(&r, &[0]), w(&r, &[1])), (50, 150), "CONTROL");
+    }
+
+    #[test]
+    fn a_row_never_shrinks_a_leaf_below_its_min_width() {
+        let r = row(json!([leaf(json!({"width": 100, "min_width": 90})), leaf(json!({"width": 300}))]), 200, json!({}));
+        assert_eq!((w(&r, &[0]), w(&r, &[1])), (90, 110));
+    }
+
+    #[test]
+    fn the_other_cells_share_what_is_left_in_proportion() {
+        let r = row(json!([leaf(json!({"min_width": 100})), leaf(json!({"width": 100})), leaf(json!({"width": 300}))]),
+                    300, json!({}));
+        assert_eq!((w(&r, &[0]), w(&r, &[1]), w(&r, &[2])), (100, 50, 150));
+    }
+
+    #[test]
+    fn the_floor_carries_up_through_a_container() {
+        let col = json!({"type": "container", "layout": "column", "children": [leaf(json!({"width": 100, "min_width": 90}))]});
+        let r = row(json!([col, leaf(json!({"width": 300}))]), 200, json!({}));
+        assert_eq!((w(&r, &[0]), w(&r, &[0, 0]), w(&r, &[1])), (90, 90, 110));
+    }
+
+    #[test]
+    fn a_nested_rows_floor_is_the_sum_of_its_cells_floors_and_gaps() {
+        let inner = json!({"type": "container", "layout": "row", "style": {"gap": 4},
+                           "children": [leaf(json!({"min_width": 60})), leaf(json!({"min_width": 30})), leaf(json!({"width": 50}))]});
+        let r = row(json!([inner, leaf(json!({"width": 400}))]), 200, json!({}));
+        // 60 + 30 + 0, and two gaps of 4: the floorless cell shrinks to 0, its gap stays.
+        assert_eq!(w(&r, &[0]), 98);
+        assert_eq!((w(&r, &[0, 0]), w(&r, &[0, 1]), w(&r, &[0, 2])), (60, 30, 0));
+    }
+
+    #[test]
+    fn when_the_floors_do_not_fit_the_row_shrinks_as_before() {
+        let r = row(json!([leaf(json!({"width": 150, "min_width": 150})), leaf(json!({"width": 150, "min_width": 150}))]),
+                    200, json!({}));
+        assert_eq!((w(&r, &[0]), w(&r, &[1])), (100, 100));
+    }
+
+    #[test]
+    fn a_row_that_fits_is_unchanged_by_a_floor() {
+        let r = row(json!([leaf(json!({"width": 100, "min_width": 90})), leaf(json!({"width": 50}))]), 400, json!({}));
+        assert_eq!((w(&r, &[0]), w(&r, &[1])), (100, 50));
+    }
+
+    // STATUS-jas row 68: a `col` grid line honours its cells' floors, the
+    // reference's `test_panel_layout_grid_floor.py` row for row.
+
+    fn grid_line(left: Value, right: Value) -> (i64, i64) {
+        let cell = |span: i64, c: Value| json!({"type": "container", "col": span, "children": [c]});
+        let r = row(json!([cell(5, left), cell(7, right)]), 200, json!({"gap": 6}));
+        (w(&r, &[0]), w(&r, &[1]))
+    }
+
+    #[test]
+    fn a_floor_in_a_col_cell_holds_when_the_line_is_over_subscribed() {
+        assert_eq!(grid_line(leaf(json!({"width": 150, "min_width": 105})), leaf(json!({"width": 149}))), (105, 89));
+    }
+
+    #[test]
+    fn a_col_lines_floor_freezes_only_the_cell_that_needs_it() {
+        assert_eq!(grid_line(leaf(json!({"width": 150, "min_width": 105})),
+                             leaf(json!({"width": 149, "min_width": 80}))), (105, 89));
+    }
+
+    #[test]
+    fn a_col_line_without_floors_shrinks_in_proportion_as_before() {
+        assert_eq!(grid_line(leaf(json!({"width": 150})), leaf(json!({"width": 149}))), (98, 96), "CONTROL");
+    }
+
+    #[test]
+    fn a_col_lines_floors_that_cannot_all_hold_are_dropped() {
+        assert_eq!(grid_line(leaf(json!({"width": 150, "min_width": 120})),
+                             leaf(json!({"width": 149, "min_width": 100}))), (98, 96));
+    }
+
+    // (2) the stretch
+
+    #[test]
+    fn a_heightless_leaf_takes_the_rows_height() {
+        let r = row(json!([leaf(json!({"width": 10, "height": 60})), leaf(json!({"width": 10}))]), 400, json!({}));
+        assert_eq!((h(&r, &[1]), r[&vec![1]].1), (60, 0));
+    }
+
+    #[test]
+    fn a_row_that_declares_another_alignment_centres_as_before() {
+        let r = row(json!([leaf(json!({"width": 10, "height": 60})), leaf(json!({"width": 10}))]), 400,
+                    json!({"alignment": "center"}));
+        assert_eq!((h(&r, &[1]), r[&vec![1]].1), (20, 20), "CONTROL");
+    }
+
+    #[test]
+    fn alignment_stretch_is_the_default_spelled_out() {
+        let r = row(json!([leaf(json!({"width": 10, "height": 60})), leaf(json!({"width": 10}))]), 400,
+                    json!({"alignment": "stretch"}));
+        assert_eq!(h(&r, &[1]), 60);
+    }
+
+    #[test]
+    fn a_declared_height_size_or_aspect_ratio_is_not_stretched() {
+        let r = row(json!([leaf(json!({"width": 10, "height": 60})), leaf(json!({"width": 10, "height": 30})),
+                           {"type": "color_swatch", "style": {"size": 16}}, leaf(json!({"width": 40, "aspect_ratio": 2}))]),
+                    400, json!({}));
+        assert_eq!((h(&r, &[1]), h(&r, &[2]), h(&r, &[3])), (30, 16, 20));
+    }
+
+    #[test]
+    fn a_container_child_is_not_stretched() {
+        let col = json!({"type": "container", "layout": "column", "children": [leaf(json!({"width": 10}))]});
+        let r = row(json!([leaf(json!({"width": 10, "height": 60})), col]), 400, json!({}));
+        assert_eq!(h(&r, &[1]), 20);
+    }
+
+    #[test]
+    fn the_rows_declared_height_less_its_padding_is_the_inner_height() {
+        let r = row(json!([leaf(json!({"width": 10}))]), 400, json!({"height": 50, "padding": "5 0 5 0"}));
+        assert_eq!(h(&r, &[0]), 40);
+    }
+
+    #[test]
+    fn a_stretched_leaf_is_floored_by_its_min_height() {
+        let r = row(json!([leaf(json!({"width": 10, "min_height": 70}))]), 400, json!({"height": 50}));
+        assert_eq!(h(&r, &[0]), 70);
+    }
+
+    // At the object: the shipped dialogs, their numbers read from the YAML.
+
+    fn dialog(id: &str) -> Value {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../workspace/workspace.json");
+        let ws: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        ws["dialogs"][id].clone()
+    }
+
+    fn find(n: &Value, id: &str, p: Vec<i64>) -> Option<(Value, Vec<i64>)> {
+        if n.get("id").and_then(Value::as_str) == Some(id) {
+            return Some((n.clone(), p));
+        }
+        for (i, c) in n.get("children").and_then(Value::as_array).into_iter().flatten().enumerate() {
+            let mut q = p.clone();
+            q.push(i as i64);
+            if let Some(hit) = find(c, id, q) {
+                return Some(hit);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn the_color_pickers_field_and_strip_at_its_declared_width() {
+        let d = dialog("color_picker");
+        let r = plan(&d["content"], d["width"].as_i64().unwrap());
+        let (field, fp) = find(&d["content"], "cp_gradient", vec![]).unwrap();
+        let (strip, sp) = find(&d["content"], "cp_colorbar", vec![]).unwrap();
+        let side = field["style"]["min_width"].as_i64().unwrap();
+        assert_eq!((w(&r, &fp), h(&r, &fp)), (side, side), "the field is its min_width square");
+        assert_eq!(h(&r, &sp), h(&r, &fp), "the strip is the field's height");
+        assert_eq!(strip["style"]["min_width"], strip["style"]["width"]);
+        assert_eq!(w(&r, &sp), strip["style"]["width"].as_i64().unwrap(), "the strip keeps its width");
+    }
+
+    #[test]
+    fn layer_options_dim_percentage_keeps_its_min_width() {
+        let d = dialog("layer_options");
+        let r = plan(&d["content"], d["width"].as_i64().unwrap());
+        let (input, ip) = find(&d["content"], "lo_dim_percentage", vec![]).unwrap();
+        assert_eq!(w(&r, &ip), input["style"]["min_width"].as_i64().unwrap());
+    }
+
+    #[test]
+    fn a_shipped_center_aligned_row_does_not_stretch_its_leaves() {
+        let d = dialog("swatch_options");
+        let r = plan(&d["content"], d["width"].as_i64().unwrap());
+        let (_t, tp) = find(&d["content"], "so_preview", vec![]).unwrap();
+        let rowp = tp[..tp.len() - 1].to_vec();
+        let (toggle, rowr) = (r[&tp], r[&rowp]);
+        assert_eq!(toggle.3, super::kind_height("toggle"), "{toggle:?}");
+        assert_eq!(toggle.1 - rowr.1, (rowr.3 - toggle.3) / 2, "centred: {toggle:?} in {rowr:?}");
+    }
+}
+
+/// Row 290: the web draws Path B panels (the Artboards list among them) as flat
+/// absolutely placed leaves, so iteration k of an identified foreach has no
+/// container a level-2 driver can scope a step's `at` to. The render plan now
+/// names each repeat it expands, and each leaf's chain of `<foreach id>#<k>`
+/// layers comes from its path, as Swift's Path B builds them (row 281,
+/// `RenderPlanRepeatsTests.swift`). The repeat case is Rust's panel plan's
+/// `the_plan_names_each_repeat_it_expands_with_its_row_count` (`panel_plan.rs`),
+/// so the plan, Swift and the web pin one scheme.
+#[cfg(test)]
+mod iteration_layer_tests {
+    use super::{iteration_chain, iteration_layers, render_plan, IterationLayer, RenderRepeat};
+    use serde_json::{json, Value};
+
+    fn panel() -> Value {
+        json!({"content": {"type": "col", "children": [
+            {"type": "text", "id": "head", "content": "x"},
+            {"type": "col", "id": "list", "foreach": {"source": "items", "as": "it"},
+             "do": {"type": "row", "children": [{"type": "text", "id": "name", "content": "{{it.name}}"}]}},
+            {"type": "col", "id": "tree", "foreach": {"source": "els", "as": "e"},
+             "do": {"type": "text", "id": "el", "content": "{{e.name}}"}},
+            {"type": "col", "id": "gone", "visible": false, "foreach": {"source": "items", "as": "g"},
+             "do": {"type": "text", "id": "g", "content": "{{g.name}}"}},
+        ]}})
+    }
+
+    fn ctx() -> Value {
+        json!({"items": [{"name": "a"}, {"name": "b"}],
+               "els": [{"name": "p", "path": [0]}, {"name": "q", "path": [1]}, {"name": "r", "path": [1, 0]}]})
+    }
+
+    fn rep(path: &[i64], id: Option<&str>) -> RenderRepeat {
+        RenderRepeat { path: path.to_vec(), id: id.map(str::to_string) }
+    }
+
+    #[test]
+    fn the_render_plan_names_each_repeat_it_expands() {
+        let plan = render_plan(&panel(), 228, 0, &ctx());
+        assert_eq!(plan.repeats, vec![rep(&[1], Some("list")), rep(&[2], Some("tree"))]);
+        let names: Vec<&Vec<i64>> = plan.leaves.iter().filter(|l| l.node["id"] == "name").map(|l| &l.path).collect();
+        assert_eq!(names.len(), 2, "two iterations, two name leaves: {names:?}");
+        for (k, p) in names.iter().enumerate() {
+            assert!(p.starts_with(&[1, k as i64]), "iteration {k}'s leaf {p:?} sits under repeat [1] + [{k}]");
+        }
+    }
+
+    #[test]
+    fn a_plan_that_expands_no_repeat_lists_none_and_an_empty_one_is_still_named() {
+        let flat = json!({"content": {"type": "col", "children": [{"type": "text", "id": "head", "content": "x"}]}});
+        assert!(render_plan(&flat, 228, 0, &ctx()).repeats.is_empty());
+        let empty = render_plan(&panel(), 228, 0, &json!({"items": [], "els": []}));
+        assert_eq!(empty.repeats, vec![rep(&[1], Some("list")), rep(&[2], Some("tree"))]);
+    }
+
+    #[test]
+    fn a_dynamically_hidden_repeat_is_not_listed() {
+        let p = json!({"content": {"type": "col", "children": [
+            {"type": "col", "id": "maybe", "bind": {"visible": "show"}, "foreach": {"source": "items", "as": "it"},
+             "do": {"type": "text", "id": "n", "content": "{{it.name}}"}},
+        ]}});
+        let mut c = ctx();
+        c["show"] = json!(false);
+        assert!(render_plan(&p, 228, 0, &c).repeats.is_empty(), "hidden: places nothing, lists nothing");
+        c["show"] = json!(true);
+        assert_eq!(render_plan(&p, 228, 0, &c).repeats, vec![rep(&[0], Some("maybe"))], "the control: shown, listed");
+    }
+
+    fn reps() -> Vec<RenderRepeat> {
+        vec![rep(&[0], Some("outer")), rep(&[0, 1, 2], Some("inner")), rep(&[1], None)]
+    }
+
+    #[test]
+    fn a_leafs_chain_names_its_identified_iterations_outermost_first() {
+        let r = reps();
+        assert_eq!(iteration_chain(&[2, 0], &r), Vec::<String>::new(), "outside every repeat");
+        assert_eq!(iteration_chain(&[0, 1, 0], &r), vec!["outer#1"]);
+        assert_eq!(iteration_chain(&[0, 1, 2, 2, 0], &r), vec!["outer#1", "inner#2"], "nested, outermost first");
+        assert_eq!(iteration_chain(&[0, 0], &r), vec!["outer#0"], "a template that is itself a leaf sits at path + [k]");
+        assert_eq!(iteration_chain(&[1, 1, 0], &r), Vec::<String>::new(), "a repeat with no id contributes no layer");
+        assert_eq!(iteration_chain(&[0], &r), Vec::<String>::new(), "the repeat node itself is in no layer of its own");
+        let a = vec![rep(&[0, 1], Some("a"))];
+        assert_eq!(iteration_chain(&[0, 12, 0], &a), Vec::<String>::new(), "components, never a text prefix");
+        // Order is by depth, whatever order the repeats are listed in.
+        let rev: Vec<RenderRepeat> = r.into_iter().rev().collect();
+        assert_eq!(iteration_chain(&[0, 1, 2, 2, 0], &rev), vec!["outer#1", "inner#2"]);
+    }
+
+    fn show(layers: &[IterationLayer]) -> String {
+        layers.iter().map(|l| match l {
+            IterationLayer::Leaf(i) => i.to_string(),
+            IterationLayer::Iteration(id, kids) => format!("{id}[{}]", show(kids)),
+        }).collect::<Vec<_>>().join(" ")
+    }
+
+    fn chains(cs: &[&[&str]]) -> Vec<Vec<String>> {
+        cs.iter().map(|c| c.iter().map(|s| s.to_string()).collect()).collect()
+    }
+
+    #[test]
+    fn iteration_layers_group_each_iteration_once_and_keep_the_leaves_in_plan_order() {
+        // head, list#0's two leaves, list#1's two leaves, a footer: paint order unchanged.
+        let c = chains(&[&[], &["list#0"], &["list#0"], &["list#1"], &["list#1"], &[]]);
+        assert_eq!(show(&iteration_layers(&c)), "0 list#0[1 2] list#1[3 4] 5");
+        // Nested: outer#0 holds inner#0 and inner#1, then a leaf of outer#0's own.
+        let n = chains(&[&["o#0", "i#0"], &["o#0", "i#1"], &["o#0"], &["o#1", "i#0"]]);
+        assert_eq!(show(&iteration_layers(&n)), "o#0[i#0[0] i#1[1] 2] o#1[i#0[3]]");
+        assert_eq!(show(&iteration_layers(&chains(&[&[], &[]]))), "0 1", "no repeat: exactly the flat leaves");
+        assert_eq!(show(&iteration_layers(&[])), "");
+    }
+
+    /// The live subject: the shipped Artboards panel at two artboards gives one
+    /// `ap_list#<k>` layer per artboard, each holding that row's leaves, and
+    /// every layer id occurs exactly once (two copies would make the driver's
+    /// count refuse, and a copy is a split run).
+    #[test]
+    fn the_artboards_panel_draws_one_layer_per_artboard() {
+        let ws = crate::interpreter::workspace::Workspace::load().expect("workspace");
+        let content = ws.panel("artboards_panel_content").expect("the Artboards panel").clone();
+        let node = if content.get("content").is_some() { content } else { json!({"content": content}) };
+        let c = json!({"active_document": {"artboards": [
+            {"id": "a1", "name": "Artboard 1", "number": 1},
+            {"id": "a2", "name": "Artboard 2", "number": 2},
+        ], "artboards_panel_selection_ids": []}, "theme": {"colors": {"selection": "#3a6ea5"}}, "panel": {}, "state": {}});
+        let plan = render_plan(&node, 228, 0, &c);
+        let ap: Vec<&RenderRepeat> = plan.repeats.iter().filter(|r| r.id.as_deref() == Some("ap_list")).collect();
+        assert_eq!(ap.len(), 1, "the panel expands ap_list once: {:?}", plan.repeats);
+        let cs: Vec<Vec<String>> = plan.leaves.iter().map(|l| iteration_chain(&l.path, &plan.repeats)).collect();
+        let layers = iteration_layers(&cs);
+        fn ids(ls: &[IterationLayer], out: &mut Vec<String>) {
+            for l in ls {
+                if let IterationLayer::Iteration(id, kids) = l {
+                    out.push(id.clone());
+                    ids(kids, out);
+                }
+            }
+        }
+        let mut all = vec![];
+        ids(&layers, &mut all);
+        let ap_ids: Vec<&String> = all.iter().filter(|s| s.starts_with("ap_list#")).collect();
+        assert_eq!(ap_ids, vec!["ap_list#0", "ap_list#1"], "one layer per artboard, in order: {all:?}");
+        let mut sorted = all.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), all.len(), "every layer id occurs once: {all:?}");
     }
 }

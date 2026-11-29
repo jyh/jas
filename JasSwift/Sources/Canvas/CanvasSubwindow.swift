@@ -23,8 +23,34 @@ public struct CanvasBoundingBox: Equatable {
 
 private var _currentBrushLibraries: [String: Any] = [:]
 
+/// Row 303: ONE lock for every read and write of the registry. The canvas is
+/// single-threaded in the app, but Swift Testing runs tests in parallel and
+/// three parties write this value (the brush render tests, every paint's
+/// `installCanvasBrushRegistry`, the Brush Options effects' `syncCanvasBrushes`),
+/// so a test that set it and then painted could paint with another test's
+/// libraries. Recursive, so a transaction may set it inside its own body.
+private let canvasBrushRegistryLock = NSRecursiveLock()
+
 public func setCanvasBrushLibraries(_ libs: [String: Any]) {
+    canvasBrushRegistryLock.lock()
+    defer { canvasBrushRegistryLock.unlock() }
     _currentBrushLibraries = libs
+}
+
+/// Run `body` holding the registry (row 303): no writer on another thread can
+/// change it until `body` returns. For code that sets the registry and then
+/// paints with it, which is what a render test does.
+func withCanvasBrushRegistry<T>(_ body: () throws -> T) rethrows -> T {
+    canvasBrushRegistryLock.lock()
+    defer { canvasBrushRegistryLock.unlock() }
+    return try body()
+}
+
+/// The registry's current libraries, read under its lock (row 303).
+func canvasBrushLibrariesSnapshot() -> [String: Any] {
+    canvasBrushRegistryLock.lock()
+    defer { canvasBrushRegistryLock.unlock() }
+    return _currentBrushLibraries
 }
 
 /// Install the model's brush libraries into the canvas registry, so the paint
@@ -76,11 +102,36 @@ private func setCanvasRefResolver(_ resolver: ElementResolver) {
     _currentRefResolver = resolver
 }
 
+// Row 203: the precision live geometry paints at, render-scoped like the
+// resolver above. `draw(_:)` installs the store's `boolean_precision`, as the
+// web's `render::render` and the engine's frame paint (Rust
+// `ffi_pointer::engine_paint_precision`); outside a draw it is the default.
+private var _currentPaintPrecision: Double = DEFAULT_PRECISION
+
+/// The store's `boolean_precision`, read as the Boolean ops read it
+/// (`booleanOptionsFromStore`), or the default when absent.
+func canvasPaintPrecision(store: StateStore) -> Double {
+    switch store.get("boolean_precision") {
+    case let d as Double: return d
+    case let i as Int: return Double(i)
+    default: return BooleanOptions().precision
+    }
+}
+
+/// Run `body` with `precision` installed as the paint precision, restoring
+/// the prior value after.
+func withCanvasPaintPrecision<T>(_ precision: Double, _ body: () -> T) -> T {
+    let prior = _currentPaintPrecision
+    _currentPaintPrecision = precision
+    defer { _currentPaintPrecision = prior }
+    return body()
+}
+
 private func lookupBrush(_ slug: String) -> [String: Any]? {
     guard let sep = slug.firstIndex(of: "/") else { return nil }
     let libId = String(slug[..<sep])
     let brushSlug = String(slug[slug.index(after: sep)...])
-    guard let lib = _currentBrushLibraries[libId] as? [String: Any],
+    guard let lib = canvasBrushLibrariesSnapshot()[libId] as? [String: Any],
           let brushes = lib["brushes"] as? [[String: Any]] else {
         return nil
     }
@@ -231,7 +282,8 @@ private func drawBrushedPath(_ ctx: CGContext, _ v: Path) -> Bool {
         if lines.isEmpty { return true }
         let (r, g, b, _): (Double, Double, Double, Double) =
             v.stroke.map { $0.color.toRgba() } ?? (0, 0, 0, 1)
-        ctx.setStrokeColor(CGColor(red: r, green: g, blue: b, alpha: br.alpha()))
+        ctx.setStrokeColor(CGColor(red: r, green: g, blue: b,
+                                   alpha: _knockoutShapeOpaque ? 1 : br.alpha()))
         ctx.setLineWidth(br.lineWidth())
         ctx.setLineCap(.round)
         for line in lines where line.count >= 2 {
@@ -252,12 +304,36 @@ private func drawBrushedPath(_ ctx: CGContext, _ v: Path) -> Bool {
 
 private func nsColor(_ c: Color) -> NSColor {
     let (r, g, b, a) = c.toRgba()
-    return NSColor(red: r, green: g, blue: b, alpha: a)
+    return NSColor(red: r, green: g, blue: b, alpha: _knockoutShapeOpaque ? 1 : a)
 }
 
 private func cgColor(_ c: Color) -> CGColor {
     let (r, g, b, a) = c.toRgba()
-    return CGColor(red: r, green: g, blue: b, alpha: a)
+    return CGColor(red: r, green: g, blue: b, alpha: _knockoutShapeOpaque ? 1 : a)
+}
+
+// MARK: - A7 knockout SHAPE mode (the Swift spelling of jas_dioxus's
+// `element_render::OpaqueShape`)
+//
+// AMENDMENT A7 (ratified 2026-11-21): a knockout child's SHAPE is the union of
+// its painted geometry under its clips; opacity, brush and stop alpha, blend
+// and masks do not reduce it, and THE SHAPE IS THE CALLER'S. CoreGraphics has
+// no decorator seam, so the walk sets this flag while it draws a child a
+// second time as its shape artwork, and the element drawing reads it at its
+// three choke points: the colour (`cgColor`, gradient stops, bristles), the
+// element alpha (`setElementAlpha`) and the element blend
+// (`setElementBlend`); `drawElement` drops an active mask while it is set.
+// One paint at a time on the main thread, restored by the caller.
+internal var _knockoutShapeOpaque = false
+
+/// `ctx.setAlpha` for an element's own opacity product; 1 in shape mode.
+private func setElementAlpha(_ ctx: CGContext, _ a: CGFloat) {
+    ctx.setAlpha(_knockoutShapeOpaque ? 1 : a)
+}
+
+/// `ctx.setBlendMode` for an element's own blend; Normal in shape mode.
+private func setElementBlend(_ ctx: CGContext, _ m: BlendMode) {
+    ctx.setBlendMode(_knockoutShapeOpaque ? .normal : cgBlendMode(m))
 }
 
 /// Map a BlendMode to its CoreGraphics counterpart. CoreGraphics natively
@@ -419,7 +495,7 @@ private func makeCGGradient(_ g: Gradient) -> CGGradient? {
     var colors: [CGColor] = []
     var locs: [CGFloat] = []
     for stop in g.stops {
-        colors.append(cgColorFromHex(stop.color, alpha: stop.opacity / 100.0))
+        colors.append(cgColorFromHex(stop.color, alpha: _knockoutShapeOpaque ? 1 : stop.opacity / 100.0))
         locs.append(CGFloat(stop.location / 100.0))
     }
     let cs = CGColorSpaceCreateDeviceRGB()
@@ -1225,7 +1301,7 @@ private func drawElementWithMask(
     // a full white mask rendered at 0.25, with the same element unmasked at
     // 0.5 as the control. Pinned by NestedOpacityTests.
     ctx.setAlpha(CGFloat(ancestorAlpha))
-    ctx.setBlendMode(cgBlendMode(elem.blendMode))
+    setElementBlend(ctx, elem.blendMode)
     ctx.beginTransparencyLayer(auxiliaryInfo: nil)
     // Inside the layer start from an identity compositing state so
     // the element body / mask subtree don't double-apply the
@@ -1300,7 +1376,8 @@ func drawElement(_ ctx: CGContext, _ elem: Element, ancestorVis: Visibility = .p
     // encodes which of the three supported composite strategies to
     // use. ``disabled`` / ``linked: false`` fall through to the
     // plain path for now. OPACITY.md §Rendering.
-    if let mask = elem.mask, let plan = maskPlan(mask) {
+    // A7: a mask does not reduce shape, so shape mode draws the body alone.
+    if !_knockoutShapeOpaque, let mask = elem.mask, let plan = maskPlan(mask) {
         drawElementWithMask(ctx, elem, mask, plan: plan, ancestorVis: ancestorVis,
                             elementScale: elementScale, ancestorAlpha: ancestorAlpha)
         return
@@ -1353,8 +1430,8 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
     // `ancestorVis` and `elementScale` are threaded the same way for the same
     // reason. Pinned by NestedOpacityTests.
     let baseAlpha = ancestorAlpha * elementOpacity(elem)
-    ctx.setAlpha(CGFloat(baseAlpha))
-    ctx.setBlendMode(cgBlendMode(elem.blendMode))
+    setElementAlpha(ctx, CGFloat(baseAlpha))
+    setElementBlend(ctx, elem.blendMode)
     switch elem {
     case .line(let v):
         applyTransform(ctx, v.transform)
@@ -1364,7 +1441,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
         } else {
             let (op, al) = setStroke(ctx, v.stroke)
             strokeAlign = al
-            ctx.setAlpha(CGFloat(baseAlpha * op))
+            setElementAlpha(ctx, CGFloat(baseAlpha * op))
         }
         // Shorten line for arrowheads
         var lx1 = v.x1, ly1 = v.y1, lx2 = v.x2, ly2 = v.y2
@@ -1399,7 +1476,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
         }
 
     case .rect(let v):
-        ctx.setAlpha(CGFloat(baseAlpha))
+        setElementAlpha(ctx, CGFloat(baseAlpha))
         applyTransform(ctx, v.transform)
         let rect = CGRect(x: v.x, y: v.y, width: v.width, height: v.height)
         if !outline,
@@ -1444,14 +1521,14 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
 
 
     case .ellipse(let v):
-        ctx.setAlpha(CGFloat(baseAlpha))
+        setElementAlpha(ctx, CGFloat(baseAlpha))
         applyTransform(ctx, v.transform)
         let rect = CGRect(x: v.cx - v.rx, y: v.cy - v.ry, width: v.rx * 2, height: v.ry * 2)
         ctx.addEllipse(in: rect)
         fillStrokeOrOutline(ctx, v.fill, v.stroke, fillGradient: v.fillGradient, strokeGradient: v.strokeGradient, bbox: rect, outline: outline)
 
     case .polyline(let v):
-        ctx.setAlpha(CGFloat(baseAlpha))
+        setElementAlpha(ctx, CGFloat(baseAlpha))
         applyTransform(ctx, v.transform)
         guard !v.points.isEmpty else { break }
         ctx.move(to: CGPoint(x: v.points[0].0, y: v.points[0].1))
@@ -1462,7 +1539,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
         fillStrokeOrOutline(ctx, v.fill, v.stroke, fillGradient: v.fillGradient, strokeGradient: v.strokeGradient, bbox: pbbox, outline: outline)
 
     case .polygon(let v):
-        ctx.setAlpha(CGFloat(baseAlpha))
+        setElementAlpha(ctx, CGFloat(baseAlpha))
         applyTransform(ctx, v.transform)
         guard !v.points.isEmpty else { break }
         ctx.move(to: CGPoint(x: v.points[0].0, y: v.points[0].1))
@@ -1474,7 +1551,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
         fillStrokeOrOutline(ctx, v.fill, v.stroke, fillGradient: v.fillGradient, strokeGradient: v.strokeGradient, bbox: pbbox, outline: outline)
 
     case .path(let v):
-        ctx.setAlpha(CGFloat(baseAlpha))
+        setElementAlpha(ctx, CGFloat(baseAlpha))
         applyTransform(ctx, v.transform)
         if outline {
             buildPath(ctx, v.d)
@@ -1572,7 +1649,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
         }
 
     case .text(let v):
-        ctx.setAlpha(CGFloat(baseAlpha))
+        setElementAlpha(ctx, CGFloat(baseAlpha))
         applyTransform(ctx, v.transform)
         // Multi-tspan Text renders each tspan with its own effective
         // font (family / size / weight / style) and text-decoration on
@@ -1681,7 +1758,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
         // selection-highlight rectangles in TypeTool index into this
         // same layout, so layout-vs-render width drift would surface
         // as misaligned highlights inside an edit session.
-        let perCharW = textPerCharWidths(v.tspans, element: v)
+        let perCharW = textPerCharWidths(v.tspans, element: v, sizeScale: sizeScale, spacing: kernPx)
         let lay = layoutTextWithParagraphs(
             drawContent, maxWidth: maxW, fontSize: layoutFs,
             paragraphs: pSegs, measure: measure,
@@ -1761,7 +1838,11 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
                         pAttrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
                     }
                     if let bs = t.baselineShift, bs != 0 {
-                        pAttrs[.baselineOffset] = bs as NSNumber
+                        // + is UP (CHARACTER.md). CoreText's offset is in TEXT
+                        // space, which `textMatrix` (d = -1) flips against
+                        // this y-down canvas, so the offset is negated; a
+                        // positive one drew a raised range LOWERED.
+                        pAttrs[.baselineOffset] = -bs as NSNumber
                     }
                     if kernPx != 0 {
                         pAttrs[.kern] = kernPx as NSNumber
@@ -1804,7 +1885,121 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
             let naturalW = measure(segStr)
             let layoutW = max(0.0, lastVisibleRight - firstVisibleX)
             let gluesStretched = layoutW > naturalW + 0.5
-            if rotRad == 0.0 && !gluesStretched {
+            // STYLED text asks the shared plan's question instead
+            // (`text_runs::stretched`): was a glue glyph laid out wider or
+            // narrower than its own character's width? `naturalW` above is
+            // measured in the ELEMENT's face, so a styled line holding a
+            // wider run (a bold word) read as stretched and drew word by
+            // word in the element's attributes. ⚠️ A mutant restoring that
+            // test SURVIVES the arms (StyledJustifiedRotationRenderTests): the
+            // branch below draws a falsely "stretched" styled line at the
+            // layout's x in each tspan's attributes, the same pixels. Only glue
+            // that justification SHRINKS differs (the `+ 0.5` test sees growth
+            // alone), and a 46-54 pt width sweep found no line that shrinks.
+            // The plan's test is kept because it is the plan's.
+            let styled = !v.renderIsFlat
+            let planStretched = styled && lineGlyphs.contains { g in
+                g.idx < line.end && !g.isTrailingSpace
+                    && g.idx < chars.count && chars[g.idx].isWhitespace
+                    && g.idx < perCharW.count
+                    && abs((g.right - g.x) - perCharW[g.idx]) > 1e-6
+            }
+            // A TSPAN's own rotation, or the element's on STYLED text (TSPAN.md
+            // "Rotation"): each glyph turns about its own baseline origin and
+            // the pen advances un-rotated. Such a line, or a stretched styled
+            // line, draws tspan by tspan in each one's own attributes: a
+            // stretched line word by word, each word at its first glyph's
+            // layout x, else each portion at its first glyph's x; a turned
+            // portion one glyph per frame at its own angle (a tspan's rotate,
+            // else the element's), at the glyph's layout x, so a turned line
+            // keeps its stretch. Mirrors Rust's shared plan (`text_runs::plan`:
+            // `word_runs`, then `per_glyph`).
+            let rotatedTspan = styled
+                && (rotRad != 0.0 || v.tspans.contains { ($0.rotate ?? 0) != 0 })
+            // A decoration is drawn in its glyph's frame (TSPAN.md
+            // "Decoration beside a shift or a turn"), but CoreText strokes a
+            // line's underline at ONE position whatever a run's
+            // `.baselineOffset`. So a line holding a shifted, decorated tspan
+            // draws portion by portion, each at its own shifted baseline.
+            let shiftedDecorated = styled && v.tspans.contains { t in
+                (t.baselineShift ?? 0) != 0 && {
+                    let d = t.textDecoration ?? tdTokens
+                    return d.contains("underline") || d.contains("line-through")
+                }()
+            }
+            if rotatedTspan || planStretched || shiftedDecorated {
+                let glyphX = { (idx: Int) -> Double? in
+                    lineGlyphs.first(where: { $0.idx == idx }).map { v.x + anchorDx + $0.x }
+                }
+                var charPos = 0
+                var strPos = 0
+                for t in v.tspans {
+                    let tStart = charPos
+                    charPos += t.content.unicodeScalars.count
+                    let s = max(line.start, tStart), e = min(line.end, charPos)
+                    if s >= e { continue }
+                    // This portion's slice of `lineStr`, which appends each
+                    // portion's case-transformed text in tspan order.
+                    let own = String(String.UnicodeScalarView(
+                        Array(t.content.unicodeScalars)[(s - tStart)..<(e - tStart)]))
+                    let len = (applyTextTransform(t.textTransform ?? v.textTransform,
+                        t.fontVariant ?? v.fontVariant, own) as NSString).length
+                    // The portion's own shift moves its baseline (y down), and
+                    // the attribute is dropped so CoreText draws the glyphs AND
+                    // their decoration there.
+                    let mPiece = NSMutableAttributedString(
+                        attributedString: lineStr.attributedSubstring(from: NSRange(location: strPos, length: len)))
+                    mPiece.removeAttribute(.baselineOffset, range: NSRange(location: 0, length: mPiece.length))
+                    let piece: NSAttributedString = mPiece
+                    let portionY = baselineY - (t.baselineShift ?? 0)
+                    strPos += len
+                    let angle = t.rotate.map { $0 * (Double.pi / 180) } ?? rotRad
+                    // The portion's characters: (range in `piece`, index in
+                    // the content), and the pieces it draws as: its words on
+                    // a stretched line (the glue between them not drawn),
+                    // else the whole portion.
+                    let ns = piece.string as NSString
+                    var glyphs: [(r: NSRange, idx: Int)] = []
+                    var at = 0
+                    while at < ns.length {
+                        let r = ns.rangeOfComposedCharacterSequence(at: at)
+                        glyphs.append((r, s + glyphs.count))
+                        at = r.location + r.length
+                    }
+                    var pieces: [ArraySlice<(r: NSRange, idx: Int)>] = []
+                    if planStretched {
+                        var from: Int? = nil
+                        for (i, g) in glyphs.enumerated() {
+                            let ws = ns.substring(with: g.r).allSatisfy { $0.isWhitespace }
+                            if ws, let f = from { pieces.append(glyphs[f..<i]); from = nil }
+                            if !ws && from == nil { from = i }
+                        }
+                        if let f = from { pieces.append(glyphs[f...]) }
+                    } else if !glyphs.isEmpty {
+                        pieces = [glyphs[...]]
+                    }
+                    for p in pieces {
+                        guard let first = p.first, let last = p.last else { continue }
+                        if angle == 0 {
+                            guard let x = glyphX(first.idx) else { continue }
+                            let span = NSRange(location: first.r.location,
+                                               length: last.r.location + last.r.length - first.r.location)
+                            ctx.textPosition = CGPoint(x: x, y: portionY)
+                            CTLineDraw(CTLineCreateWithAttributedString(piece.attributedSubstring(from: span)), ctx)
+                            continue
+                        }
+                        for g in p {
+                            guard let x = glyphX(g.idx) else { continue }
+                            ctx.saveGState()
+                            ctx.translateBy(x: x, y: portionY)
+                            ctx.rotate(by: angle)
+                            ctx.textPosition = .zero
+                            CTLineDraw(CTLineCreateWithAttributedString(piece.attributedSubstring(from: g.r)), ctx)
+                            ctx.restoreGState()
+                        }
+                    }
+                }
+            } else if styled || (rotRad == 0.0 && !gluesStretched) {
                 let ctLine = CTLineCreateWithAttributedString(lineStr)
                 ctx.textPosition = CGPoint(x: lineX, y: baselineY)
                 CTLineDraw(ctLine, ctx)
@@ -1858,7 +2053,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
                     cx += measure(String(ch)) + kernPx
                 }
             }
-            if line.trailingHyphen && rotRad == 0.0 {
+            if line.trailingHyphen && (styled || rotRad == 0.0) {
                 // Hyphenation broke a word at end of line. The
                 // composer reserved space for the hyphen but the
                 // source content has no hyphen char, so the
@@ -1870,67 +2065,39 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
                     .filter { !$0.isTrailingSpace }
                     .last
                     .map { v.x + anchorDx + $0.x } ?? lineX
-                let str = NSAttributedString(string: "-", attributes: attrs)
+                // Styled text draws it in the broken word's tspan, at that
+                // tspan's angle on a turned line, as the shared plan's
+                // hyphen run (`text_runs::plan`).
+                var hAttrs = attrs
+                var hAngle = 0.0
+                if styled && lineStr.length > 0 {
+                    hAttrs = lineStr.attributes(at: lineStr.length - 1, effectiveRange: nil)
+                    var pos = 0
+                    for t in v.tspans {
+                        pos += t.content.unicodeScalars.count
+                        if line.end <= pos {
+                            hAngle = t.rotate.map { $0 * (Double.pi / 180) } ?? rotRad
+                            break
+                        }
+                    }
+                }
+                let str = NSAttributedString(string: "-", attributes: hAttrs)
                 let ctLine = CTLineCreateWithAttributedString(str)
-                ctx.textPosition = CGPoint(x: hyphenX, y: baselineY)
+                ctx.saveGState()
+                ctx.translateBy(x: hyphenX, y: baselineY)
+                ctx.rotate(by: hAngle)
+                ctx.textPosition = .zero
                 CTLineDraw(ctLine, ctx)
+                ctx.restoreGState()
             }
         }
-        // Phase 6: list markers. A list-style segment may span
-        // multiple paragraphs (the user typed "a\nb\nc" then clicked
-        // bullets — the model has one wrapper covering all three
-        // lines). The bullet must appear on every paragraph, so walk
-        // the layout's lines and treat any line whose predecessor
-        // ended at a hard break ('\n') as a sub-paragraph start.
-        // Counter values follow the §Counter run rule across the
-        // flattened sub-paragraph sequence.
+        // Phase 6: list markers, one per paragraph start
+        // (`listMarkerParagraphs`: each wrapper's first line and each
+        // line after a hard break), counted by the §Counter run rule.
         if !pSegs.isEmpty {
-            func owningSegForLine(_ lineStart: Int) -> Int? {
-                for (i, s) in pSegs.enumerated() {
-                    if s.charStart <= lineStart && lineStart < s.charEnd { return i }
-                }
-                return nil
-            }
-            struct SubPara { let lineIdx: Int; let style: String?; let leftIndent: Double }
-            var subParas: [SubPara] = []
-            var prevHardBreak = true
-            for (li, line) in lay.lines.enumerated() {
-                if prevHardBreak {
-                    let style: String?
-                    let leftIndent: Double
-                    if let si = owningSegForLine(line.start) {
-                        style = pSegs[si].listStyle
-                        leftIndent = pSegs[si].leftIndent
-                    } else {
-                        style = nil
-                        leftIndent = 0
-                    }
-                    subParas.append(SubPara(lineIdx: li, style: style,
-                                            leftIndent: leftIndent))
-                }
-                prevHardBreak = line.hardBreak
-            }
-            // Per-style counter run: consecutive same num-* style
-            // sub-paragraphs continue counting; a different style
-            // (or bullet, or none) breaks the run.
-            var counters: [Int] = []
-            counters.reserveCapacity(subParas.count)
-            var prevNum: String? = nil
-            var current = 0
-            for sp in subParas {
-                if let s = sp.style, s.hasPrefix("num-") {
-                    if prevNum == s { current += 1 } else { current = 1 }
-                    counters.append(current)
-                    prevNum = s
-                } else {
-                    counters.append(0)
-                    prevNum = nil
-                    current = 0
-                }
-            }
-            for (sp, counter) in zip(subParas, counters) {
+            for sp in listMarkerParagraphs(lines: lay.lines, segs: pSegs) {
                 guard let style = sp.style, !style.isEmpty else { continue }
-                let marker = markerText(style, counter: counter)
+                let marker = markerText(style, counter: sp.counter)
                 if marker.isEmpty { continue }
                 let line = lay.lines[sp.lineIdx]
                 let baselineY = v.y + line.baselineY + yShift
@@ -1944,7 +2111,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
         ctx.restoreGState()
 
     case .textPath(let v):
-        ctx.setAlpha(CGFloat(baseAlpha))
+        setElementAlpha(ctx, CGFloat(baseAlpha))
         applyTransform(ctx, v.transform)
         let font = resolveFont(family: v.fontFamily,
                                bold: v.fontWeight == "bold",
@@ -2048,7 +2215,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
         ctx.restoreGState()
 
     case .group(let v):
-        ctx.setAlpha(CGFloat(baseAlpha))
+        setElementAlpha(ctx, CGFloat(baseAlpha))
         applyTransform(ctx, v.transform)
         // Thread the accumulated element scale (including this group's own
         // transform) so a stroked descendant is counter-scaled by the full
@@ -2060,12 +2227,21 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
         }
 
     case .layer(let v):
-        ctx.setAlpha(CGFloat(baseAlpha))
+        setElementAlpha(ctx, CGFloat(baseAlpha))
         applyTransform(ctx, v.transform)
         for child in v.children {
             drawElement(ctx, child, ancestorVis: effective, elementScale: elemScale,
                         ancestorAlpha: baseAlpha)
         }
+
+    // ⭐ THE LIVE TRANSFORM OPERATION (council 2026-10-16, ruling 4). Like a
+    // group: the child draws itself, under the wrapper's own transform and
+    // alpha. See `drawTransformed`.
+    case .live(.transformed(let t)):
+        setElementAlpha(ctx, CGFloat(baseAlpha))
+        applyTransform(ctx, t.transform)
+        drawTransformed(ctx, t, ancestorVis: effective, elementScale: elemScale,
+                        ancestorAlpha: baseAlpha)
 
     case .live(let v):
         // Evaluate the live element, resolving references against the
@@ -2073,7 +2249,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
         // top-level evaluate. Per variant we also pick the paint: a
         // reference inherits the resolved target's paint when its own is
         // nil (Fork F3). Mirrors the Rust render arm.
-        ctx.setAlpha(CGFloat(baseAlpha))
+        setElementAlpha(ctx, CGFloat(baseAlpha))
         applyTransform(ctx, v.transform)
         var visiting = VisitSet()
         let ps: BoolPolygonSet
@@ -2081,12 +2257,12 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
         let liveStroke: Stroke?
         switch v {
         case .compoundShape(let cs):
-            ps = cs.evaluateWith(precision: DEFAULT_PRECISION,
+            ps = cs.evaluateWith(precision: _currentPaintPrecision,
                                  resolver: _currentRefResolver, visiting: &visiting)
             liveFill = cs.fill
             liveStroke = cs.stroke
         case .reference(let r):
-            ps = r.evaluateWith(precision: DEFAULT_PRECISION,
+            ps = r.evaluateWith(precision: _currentPaintPrecision,
                                 resolver: _currentRefResolver, visiting: &visiting)
             let target = _currentRefResolver.resolve(r.target)
             liveFill = r.fill ?? target?.fill
@@ -2095,17 +2271,24 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
             // A recorded element renders its replayed (derived) geometry,
             // resolved against its inputs (RECORDED_ELEMENTS.md). Mirrors the
             // Rust render arm.
-            ps = rec.evaluateWith(precision: DEFAULT_PRECISION,
+            ps = rec.evaluateWith(precision: _currentPaintPrecision,
                                   resolver: _currentRefResolver, visiting: &visiting)
             liveFill = rec.fill
             liveStroke = rec.stroke
         case .generated(let gen):
             // A generated element renders its concept's evaluated geometry,
             // resolving the concept via the resolver's registry (CONCEPTS.md).
-            ps = gen.evaluateWith(precision: DEFAULT_PRECISION,
+            ps = gen.evaluateWith(precision: _currentPaintPrecision,
                                   resolver: _currentRefResolver, visiting: &visiting)
             liveFill = gen.fill
             liveStroke = gen.stroke
+        case .transformed(let t):
+            // Drawn by the `.live(.transformed)` arm above; here only so the
+            // switch is total.
+            ps = t.evaluateWith(precision: _currentPaintPrecision,
+                                resolver: _currentRefResolver, visiting: &visiting)
+            liveFill = nil
+            liveStroke = nil
         }
         var fillOp = 1.0
         var strokeOp = 1.0
@@ -2127,7 +2310,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
                 ctx.closePath()
             }
             if !outline && liveFill != nil {
-                ctx.setAlpha(CGFloat(baseAlpha * fillOp))
+                setElementAlpha(ctx, CGFloat(baseAlpha * fillOp))
                 // ⛔ ROW EH. NOT a bare `ctx.fillPath()`, which means winding:
                 // these rings are the algorithm layer's own output and it
                 // declares them EVEN-ODD (BOOLEAN.md clause 4,
@@ -2142,7 +2325,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
                 ctx.fillPath(using: cgFillRule(FillRule(boolResultFillRule)))
             }
             if outline || liveStroke != nil {
-                ctx.setAlpha(CGFloat(baseAlpha * strokeOp))
+                setElementAlpha(ctx, CGFloat(baseAlpha * strokeOp))
                 // strokeAligned consumes the current path (clip/stroke);
                 // the path must be re-traced if both fill and stroke run.
                 if !outline && liveFill != nil {
@@ -2160,6 +2343,30 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
         }
     }
     ctx.restoreGState()
+}
+
+// MARK: - The live transform operation (council 2026-10-16, ruling 4)
+
+/// Draw a `TransformedElem`. Scale Strokes ON draws the child UNDER the
+/// matrix, so CoreGraphics strokes in the transformed space (outlined, then
+/// scaled, for any matrix). OFF draws a copy of the child whose coordinates
+/// are MAPPED through the matrix (`mapElementGeometry`, the same function
+/// Release Transform uses), so the stroke keeps its authored width on every
+/// edge. The same two drawings as jas_dioxus
+/// `emit_transformed`, which maps at the painter instead of the element.
+func drawTransformed(_ ctx: CGContext, _ t: TransformedElem, ancestorVis: Visibility,
+                     elementScale: Double, ancestorAlpha: Double) {
+    if t.scaleStrokes {
+        ctx.saveGState()
+        applyTransform(ctx, t.matrix)
+        drawElement(ctx, t.child, ancestorVis: ancestorVis, elementScale: elementScale,
+                    ancestorAlpha: ancestorAlpha)
+        ctx.restoreGState()
+    } else {
+        drawElement(ctx, mapElementGeometry(t.child, t.matrix),
+                    ancestorVis: ancestorVis, elementScale: elementScale,
+                    ancestorAlpha: ancestorAlpha)
+    }
 }
 
 // MARK: - Selection overlay drawing
@@ -2180,9 +2387,9 @@ public let showSelectionBBox: Bool = false
 ///
 /// The selection OUTLINE trace and the bezier tangent handles are drawn UNDER
 /// the element transform; dividing their fixed pen widths / circle radii by this
-/// factor cancels the element transform's scaling, so they render at a constant
-/// size (still scaled by zoom, like the handle squares). Returns 1.0 when there
-/// is no transform.
+/// factor cancels the element transform's scaling; the overlay divides by
+/// `selectionOutlineScaleAtZoom`, which also cancels the zoom. Returns 1.0 when
+/// there is no transform.
 ///
 /// Mirrors the Python reference `selection_outline_scale` (ref commit
 /// 107505da): `det` is multiplicative, so order does not matter — just multiply
@@ -2191,7 +2398,7 @@ func selectionOutlineScale(_ doc: Document, _ path: ElementPath) -> Double {
     guard !path.isEmpty else { return 1.0 }
     func isContainer(_ e: Element) -> Bool {
         switch e {
-        case .group, .layer: return true
+        case .group, .layer, .live(.transformed): return true
         default: return false
         }
     }
@@ -2204,7 +2411,7 @@ func selectionOutlineScale(_ doc: Document, _ path: ElementPath) -> Double {
             let children = elemChildren(node)
             guard idx < children.count else { return 1.0 }
             node = children[idx]
-            transforms.append(node.transform)
+            transforms.append(node.childFrameTransform)
         }
         guard isContainer(node) else { return 1.0 }
         let children = elemChildren(node)
@@ -2285,10 +2492,10 @@ func containerSelectionOutlineRect(_ elem: Element,
 func drawElementOverlay(_ ctx: CGContext, _ elem: Element, kind: SelectionKind = .partial(SortedCps()),
                         outlineScale: Double = 1.0,
                         resolvedBy resolver: ElementResolver) {
-    // Counter-scale fixed pen widths / circle radii by the element transform's
-    // scale (`outlineScale`) so the overlay — drawn UNDER that transform —
-    // renders at a constant width regardless of the element's scale (it stays
-    // zoom-scaled, like the handle squares).
+    // Counter-scale fixed pen widths / circle radii by `outlineScale`, the
+    // element transform's scale times the view zoom
+    // (`selectionOutlineScaleAtZoom`), so the overlay, drawn UNDER both, is a
+    // fixed screen size at every element scale and zoom, like the squares.
     let inv: CGFloat = outlineScale > 1e-6 ? CGFloat(1.0 / outlineScale) : 1.0
     ctx.setStrokeColor(selectionColor)
     ctx.setLineWidth(inv)
@@ -2383,17 +2590,20 @@ func drawElementOverlay(_ ctx: CGContext, _ elem: Element, kind: SelectionKind =
         let ps: BoolPolygonSet
         switch v {
         case .compoundShape(let cs):
-            ps = cs.evaluateWith(precision: DEFAULT_PRECISION,
+            ps = cs.evaluateWith(precision: _currentPaintPrecision,
                                  resolver: _currentRefResolver, visiting: &visiting)
         case .reference(let r):
-            ps = r.evaluateWith(precision: DEFAULT_PRECISION,
+            ps = r.evaluateWith(precision: _currentPaintPrecision,
                                 resolver: _currentRefResolver, visiting: &visiting)
         case .recorded(let rec):
-            ps = rec.evaluateWith(precision: DEFAULT_PRECISION,
+            ps = rec.evaluateWith(precision: _currentPaintPrecision,
                                   resolver: _currentRefResolver, visiting: &visiting)
         case .generated(let gen):
-            ps = gen.evaluateWith(precision: DEFAULT_PRECISION,
+            ps = gen.evaluateWith(precision: _currentPaintPrecision,
                                   resolver: _currentRefResolver, visiting: &visiting)
+        case .transformed(let t):
+            ps = t.evaluateWith(precision: _currentPaintPrecision,
+                                resolver: _currentRefResolver, visiting: &visiting)
         }
         for ring in ps where ring.count >= 2 {
             ctx.move(to: CGPoint(x: ring[0].0, y: ring[0].1))
@@ -2461,13 +2671,9 @@ func drawElementOverlay(_ ctx: CGContext, _ elem: Element, kind: SelectionKind =
     // stay under the element transform (they trace the geometry).
 }
 
-private func elemChildren(_ e: Element) -> [Element] {
-    switch e {
-    case .group(let g): return g.children
-    case .layer(let l): return l.children
-    default: return []
-    }
-}
+/// Path children, including a Transformed wrapper's single child (route 4
+/// slice 3b); see `Element.pathChildren`.
+private func elemChildren(_ e: Element) -> [Element] { e.pathChildren }
 
 // MARK: - Artboard rendering (ARTBOARDS.md §Canvas appearance)
 //
@@ -2511,6 +2717,120 @@ private func cgColorFromHex(_ hex: String) -> CGColor? {
         blue: CGFloat(bv) / 255.0,
         alpha: 1.0
     )
+}
+
+/// AMENDMENT A7.1 (row 209, ratified 11-22) on the Mac: the top-level
+/// `layers` are the children of one knockout group whose initial backdrop
+/// `B0` is what `backdrop` paints (nil: transparent, the isolated page). Per
+/// child, premultiplied, `S ← (1 − f)·S + [T − (1 − f)·B0]` (coverage counts
+/// once) with `T = B0` + the child's body and `f` its SHAPE, by Route D:
+///
+/// 1. erase — a `.destinationOut` transparency layer of the shape artwork:
+///    `S ← S·(1 − f)`;
+/// 2. add — a `.plusLighter` transparency layer holding the bracket: `B0`,
+///    then the body NON-isolated against it (`T`), then a `.difference`
+///    transparency layer holding `Q'` = `B0` erased by the shape, over an
+///    opaque black kept inside `B0` (colour `(1 − f)·B0`, alpha `α_B0`). For
+///    opaque operands `|T − Q'| = T − Q'`, since `T ≥ (1 − f)·B0`. It lands
+///    as `S + [T − (1 − f)·B0]`. The bracket is already zero outside the
+///    shape, so A7's `.destinationIn` keep is gone. With `backdrop == nil`
+///    `Q'` is empty and is not drawn. ⛔ `.normal` in place of `.plusLighter`
+///    is source-over, a contract violation.
+///
+/// Both platform behaviours this rests on (`.difference` of two opaque
+/// pixels, plain and through a transparency layer, and `.plusLighter`
+/// saturating alpha at 1 with the colour sum intact) are measured exact
+/// within 1 by `A71MeasureTests`. ⚠️ Exact only where `B0` is opaque or empty
+/// per pixel (addendum A7.1 §2); a partially transparent `B0` is the declared
+/// limit, not priced. The shape artwork is the child drawn a second time with
+/// `_knockoutShapeOpaque` set (THE SHAPE IS THE CALLER'S).
+/// Row 216, A7.1's declared limit as a GUARD: Route D is exact only where B0
+/// is opaque or empty per pixel (addendum A7.1 §2) and errs by up to 124/255
+/// in between (row 213). Renders `backdrop` into a probe bitmap covering
+/// `ctx`'s device clip, under `ctx`'s transform, and returns a refusal naming
+/// the limit when any pixel is partially transparent; nil for an opaque
+/// backdrop or none (the isolated page). `drawKnockoutLayers` hands a refusal
+/// to `assertionFailure`, so it costs nothing in a release build.
+internal func knockoutBackdropRefusal(_ ctx: CGContext, _ backdrop: ((CGContext) -> Void)?) -> String? {
+    guard let backdrop else { return nil }
+    let device = ctx.boundingBoxOfClipPath.applying(ctx.ctm).integral
+    let w = Int(device.width), h = Int(device.height)
+    guard w > 0, h > 0, w * h <= 64_000_000,
+          let probe = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    probe.translateBy(x: -device.minX, y: -device.minY)
+    probe.concatenate(ctx.ctm)
+    backdrop(probe)
+    guard let data = probe.data else { return nil }
+    let px = data.assumingMemoryBound(to: UInt8.self)
+    for i in stride(from: 3, to: w * h * 4, by: 4) where px[i] != 0 && px[i] != 255 {
+        return "A7.1 §2: a knockout group opened over a partially transparent backdrop (pixel \(i / 4) of \(w)x\(h), alpha \(px[i])); Route D is exact only where B0 is opaque or empty. Paint B0 opaque or empty first, or bring the limit to a ruling."
+    }
+    return nil
+}
+
+internal func drawKnockoutLayers(_ ctx: CGContext, _ layers: [Layer],
+                                 backdrop: ((CGContext) -> Void)?) {
+    func shape(_ layer: Layer) {
+        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+        ctx.setBlendMode(.normal)
+        ctx.setAlpha(1.0)
+        let prior = _knockoutShapeOpaque
+        _knockoutShapeOpaque = true
+        drawElement(ctx, .layer(layer))
+        _knockoutShapeOpaque = prior
+        ctx.endTransparencyLayer()
+    }
+    #if DEBUG
+    if let refusal = knockoutBackdropRefusal(ctx, backdrop) { assertionFailure(refusal) }
+    #endif
+    for layer in layers {
+        // 1. S ← S·(1 − f)
+        ctx.saveGState()
+        ctx.setBlendMode(.destinationOut)
+        shape(layer)
+        ctx.restoreGState()
+        // 2. S ← S + [T − (1 − f)·B0]
+        ctx.saveGState()
+        ctx.setBlendMode(.plusLighter)
+        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+        ctx.setBlendMode(.normal)
+        ctx.setAlpha(1.0)
+        backdrop?(ctx)
+        drawElement(ctx, .layer(layer))
+        if let backdrop {
+            // T ← |T − Q'|, Q' = (1 − f)·B0 over black inside B0.
+            layered(.difference) {
+                layered(.normal) {
+                    ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+                    ctx.fill(ctx.boundingBoxOfClipPath)
+                    layered(.destinationIn) { backdrop(ctx) }
+                }
+                layered(.normal) {
+                    backdrop(ctx)
+                    ctx.saveGState()
+                    ctx.setBlendMode(.destinationOut)
+                    shape(layer)
+                    ctx.restoreGState()
+                }
+            }
+        }
+        ctx.endTransparencyLayer()
+        ctx.restoreGState()
+    }
+
+    /// `body` drawn into a transparency layer that composites back under `mode`.
+    func layered(_ mode: CGBlendMode, _ body: () -> Void) {
+        ctx.saveGState()
+        ctx.setBlendMode(mode)
+        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+        ctx.setBlendMode(.normal)
+        ctx.setAlpha(1.0)
+        body()
+        ctx.endTransparencyLayer()
+        ctx.restoreGState()
+    }
 }
 
 private func drawArtboardFills(_ ctx: CGContext, _ doc: Document) {
@@ -2655,7 +2975,18 @@ private func drawArtboardDisplayMarks(_ ctx: CGContext, _ doc: Document) {
 /// 08b3f3a9): transforms are applied innermost-first — the element's own
 /// transform, then each ancestor outward (layer last) — matching the
 /// painter's combined CTM.
-func selectionHandleRects(_ doc: Document, _ path: ElementPath) -> [CGRect] {
+/// The selection outline's counter-scale AT A VIEW ZOOM: the element chain's
+/// `selectionOutlineScale` times the zoom (a non-view zoom, `<= 0` or NaN,
+/// counts as 1, as the squares' `handleZoom` does). A 1 px pen or a 3 px
+/// tangent-handle radius divided by this is a fixed SCREEN size at every zoom.
+/// Finding 9's scope, ruled 2026-10-31: the outline is chrome, like the squares.
+/// Mirrors Rust `selection_outline_scale_at_zoom`.
+func selectionOutlineScaleAtZoom(_ doc: Document, _ path: ElementPath, zoom: CGFloat) -> Double {
+    let z: CGFloat = zoom > 0 && zoom.isFinite ? zoom : 1
+    return selectionOutlineScale(doc, path) * Double(z)
+}
+
+func selectionHandleRects(_ doc: Document, _ path: ElementPath, zoom: CGFloat = 1) -> [CGRect] {
     guard !path.isEmpty else { return [] }
     // Resolve the element + collect ancestor transforms (outermost first).
     var node: Element = .layer(doc.layers[path[0]])
@@ -2664,7 +2995,7 @@ func selectionHandleRects(_ doc: Document, _ path: ElementPath) -> [CGRect] {
     // `.layer` are valid containers to descend through.
     func isContainer(_ e: Element) -> Bool {
         switch e {
-        case .group, .layer: return true
+        case .group, .layer, .live(.transformed): return true
         default: return false
         }
     }
@@ -2675,7 +3006,7 @@ func selectionHandleRects(_ doc: Document, _ path: ElementPath) -> [CGRect] {
             let children = elemChildren(node)
             guard idx < children.count else { return [] }
             node = children[idx]
-            ancestors.append(node.transform)
+            ancestors.append(node.childFrameTransform)
         }
         guard isContainer(node) else { return [] }
         let children = elemChildren(node)
@@ -2690,7 +3021,12 @@ func selectionHandleRects(_ doc: Document, _ path: ElementPath) -> [CGRect] {
     // Apply transforms innermost-first: the element's own transform, then each
     // ancestor outward (layer last) — matching the painter's combined CTM.
     let chain: [Transform?] = [elem.transform] + ancestors.reversed()
-    let half = handleDrawSize / 2
+    // A FIXED SCREEN SIZE (the Captain's ruling, 10-30 feel sitting): the
+    // caller draws under the view transform, so the square is
+    // `handleDrawSize / zoom` document units. A non-positive zoom is not a
+    // view and draws at zoom 1.
+    let size = handleDrawSize / (zoom > 0 ? zoom : 1)
+    let half = size / 2
     var rects: [CGRect] = []
     // RESOLVED: a symbol instance measures its TARGET, so the resolver-less
     // form collapsed its four corners onto the document origin — the selection
@@ -2705,12 +3041,12 @@ func selectionHandleRects(_ doc: Document, _ path: ElementPath) -> [CGRect] {
             }
         }
         rects.append(CGRect(x: px - half, y: py - half,
-                            width: handleDrawSize, height: handleDrawSize))
+                            width: size, height: size))
     }
     return rects
 }
 
-private func drawSelectionOverlays(_ ctx: CGContext, _ doc: Document, _ keyObjectPath: ElementPath? = nil) {
+private func drawSelectionOverlays(_ ctx: CGContext, _ doc: Document, _ keyObjectPath: ElementPath? = nil, zoom: CGFloat = 1) {
     // Built once for the whole overlay pass: a container's outline is the union
     // of its children, and a symbol instance child measures its TARGET.
     let overlayResolver = IdIndexResolver(index: rebuildIdIndex(doc))
@@ -2738,6 +3074,8 @@ private func drawSelectionOverlays(_ ctx: CGContext, _ doc: Document, _ keyObjec
                     switch node {
                     case .group(let g): applyTransform(ctx, g.transform)
                     case .layer(let l): applyTransform(ctx, l.transform)
+                    // A wrapper's child is drawn under `W·M` (slice 3b).
+                    case .live(.transformed): applyTransform(ctx, node.childFrameTransform)
                     default: break
                     }
                 }
@@ -2761,7 +3099,7 @@ private func drawSelectionOverlays(_ ctx: CGContext, _ doc: Document, _ keyObjec
             case .live(let v): applyTransform(ctx, v.transform)
             }
             drawElementOverlay(ctx, node, kind: es.kind,
-                               outlineScale: selectionOutlineScale(doc, path),
+                               outlineScale: selectionOutlineScaleAtZoom(doc, path, zoom: zoom),
                                resolvedBy: overlayResolver)
             // Key-object indicator: thicker accent outline around the
             // element's bounds so the user can see which selected element
@@ -2779,14 +3117,16 @@ private func drawSelectionOverlays(_ ctx: CGContext, _ doc: Document, _ keyObjec
                 ctx.strokePath()
             }
         }
-        // Control-point handles: FIXED size at element-transformed positions,
-        // drawn under the VIEW (pan/zoom) transform only — the element
-        // transform was restored above — so the element's transform moves the
-        // handles but never scales the glyphs.
-        ctx.setLineWidth(1.0)
+        // Control-point handles: a FIXED SCREEN size at element-transformed
+        // positions, drawn under the VIEW (pan/zoom) transform only — the
+        // element transform was restored above — so the element's transform
+        // moves the handles but never scales the glyphs, and the rects and
+        // their 1 px edge are divided by the zoom so the view does not either.
+        let handleZoom = zoom > 0 ? zoom : 1
+        ctx.setLineWidth(1.0 / handleZoom)
         ctx.setLineDash(phase: 0, lengths: [])
         ctx.setStrokeColor(selectionColor)
-        for (i, r) in selectionHandleRects(doc, path).enumerated() {
+        for (i, r) in selectionHandleRects(doc, path, zoom: handleZoom).enumerated() {
             ctx.setFillColor(es.kind.contains(i) ? selectionColor : .white)
             ctx.fill(r)
             ctx.setStrokeColor(selectionColor)
@@ -2834,6 +3174,8 @@ func canonicalKeyName(_ event: NSEvent) -> String {
 /// Dispatches mouse/key events through the CanvasTool protocol.
 class CanvasNSView: NSView {
     var document: Document = Document()
+    /// Holds a double-click until its release (`CanvasClickOrder`).
+    var clickOrder = CanvasClickOrder()
     /// Panel-selected artboard ids (ARTBOARDS.md §Selection
     /// semantics). Drives the accent-border pass. Set from outside
     /// by the SwiftUI wrapper / AppState.
@@ -2914,17 +3256,33 @@ class CanvasNSView: NSView {
     func repaintIfRenderStateChanged() -> Bool {
         guard let sig = currentRenderSignature() else {
             needsDisplay = true
+            FifoLive.canvasRepaints += 1
             return true
         }
         if sig != lastRenderSignature {
             lastRenderSignature = sig
             needsDisplay = true
+            FifoLive.canvasRepaints += 1
             return true
         }
         return false
     }
 
     override var isFlipped: Bool { true }
+
+    // A level-2 harness finds the canvas by its identifier (`jas_canvas`,
+    // set in `CanvasRepresentable`) and reads the view it has from its value,
+    // the line `FifoView.report` writes. The canvas is an accessibility element
+    // only under `--test-fifo`, so a normal launch's accessibility tree is
+    // unchanged.
+    override func isAccessibilityElement() -> Bool { FifoView.reportsToAccessibility }
+    override func accessibilityRole() -> NSAccessibility.Role? {
+        FifoView.reportsToAccessibility ? .group : super.accessibilityRole()
+    }
+    override func accessibilityValue() -> Any? {
+        guard FifoView.reportsToAccessibility, let model = controller?.model else { return nil }
+        return FifoView.report(model)
+    }
     override var acceptsFirstResponder: Bool { true }
 
     /// Start a 265 ms timer that bumps `needsDisplay` while the active tool
@@ -3330,6 +3688,8 @@ class CanvasNSView: NSView {
         // `do { }` and re-indenting them, and the visual result of this function
         // has no test. A latent hazard is not worth a blind edit to untested
         // paint code; it IS worth the next reader not having to re-derive this.
+        let priorPaintPrecision = _currentPaintPrecision
+        _currentPaintPrecision = controller.map { canvasPaintPrecision(store: $0.model.stateStore) } ?? DEFAULT_PRECISION
         if let model = controller?.model {
             setCanvasRefResolver(IdIndexResolver(
                 index: model.idIndex,
@@ -3357,9 +3717,39 @@ class CanvasNSView: NSView {
            let mask = document.getElement(path).mask {
             drawElement(ctx, mask.subtreeElement)
         } else {
-            for layer in document.layers {
-                drawElement(ctx, .layer(layer))
+            // Row 192 B1 (OPACITY.md §Page-level items; the Rust walks'
+            // `emit_layers` / `draw_page_layers`): an isolated page draws its
+            // layers in ONE transparency layer, which composites onto the
+            // artboard fills once, so a blended layer never blends with them.
+            // Row 209 (AMENDMENT A7): a knockout page draws each top-level
+            // layer as one child of a knockout group (`drawKnockoutLayers`),
+            // inside the isolated layer when both are set.
+            let isolatedPage = document.documentSetup.pageIsolatedBlending
+            if isolatedPage { ctx.beginTransparencyLayer(auxiliaryInfo: nil) }
+            if document.documentSetup.pageKnockoutGroup {
+                // B0 is what the target holds when the group opens: the
+                // pasteboard and the artboard fills, re-emitted (CoreGraphics
+                // cannot read the window's pixels back); transparent inside
+                // the isolated layer.
+                let view = CGAffineTransform(translationX: CGFloat(controller?.model.viewOffsetX ?? 0),
+                                             y: CGFloat(controller?.model.viewOffsetY ?? 0))
+                    .scaledBy(x: CGFloat(controller?.model.zoomLevel ?? 1),
+                              y: CGFloat(controller?.model.zoomLevel ?? 1))
+                let backdrop: ((CGContext) -> Void)? = isolatedPage ? nil : { [bounds, document] c in
+                    c.saveGState()
+                    c.concatenate(view.inverted())
+                    c.setFillColor(canvasBackgroundColor)
+                    c.fill(bounds)
+                    c.restoreGState()
+                    drawArtboardFills(c, document)
+                }
+                drawKnockoutLayers(ctx, document.layers, backdrop: backdrop)
+            } else {
+                for layer in document.layers {
+                    drawElement(ctx, .layer(layer))
+                }
             }
+            if isolatedPage { ctx.endTransparencyLayer() }
         }
         setCanvasCull(dirtyDoc: nil, docToDevice: .identity)
         // Layer 4: fade overlay (dims regions outside any artboard).
@@ -3382,9 +3772,11 @@ class CanvasNSView: NSView {
             else { return nil }
             return arr
         }()
-        drawSelectionOverlays(ctx, document, keyObjectPath)
+        drawSelectionOverlays(ctx, document, keyObjectPath,
+                              zoom: CGFloat(controller?.model.zoomLevel ?? 1))
         // Restore the prior resolver now the live-evaluating passes are done.
         setCanvasRefResolver(priorRefResolver)
+        _currentPaintPrecision = priorPaintPrecision
         ctx.restoreGState()
         // Active tool overlay (screen-space, post-transform).
         // YamlTool's marquee rect is stored in screen coords so it
@@ -3486,6 +3878,12 @@ class CanvasNSView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
+        // The Gradient eyedropper's armed pick takes an Escape FIRST, and
+        // nothing else sees it (row 198; the engine's key door and the web).
+        if canonicalKeyName(event) == "Escape", let model = controller?.model,
+           gradientStopPickEscapeIntercept(store: model.stateStore) {
+            return
+        }
         // If the active tool is in an editing session, route ALL key events
         // (including shortcuts that would otherwise hit global handlers) to
         // it first. This is the "captures keyboard" path used by the type
@@ -3503,8 +3901,45 @@ class CanvasNSView: NSView {
                 return
             }
         }
+        // A tool that CLAIMS the key (`claims_keys`: the Artboard tool's
+        // Delete, ARTBOARD_TOOL.md §Delete behavior) takes it, and its handler
+        // owns the fall-through to `delete_selection`. It runs on its own
+        // store, so it is handed the Artboards panel's selection.
+        if let ctx = toolContext {
+            let key = canonicalKeyName(event)
+            if activeTool.claimsKey(key) {
+                activeTool.setDocumentFacts(artboardToolFacts(ctx.model))
+                let mods = KeyMods(
+                    shift: event.modifierFlags.contains(.shift),
+                    ctrl: event.modifierFlags.contains(.control),
+                    alt: event.modifierFlags.contains(.option),
+                    cmd: event.modifierFlags.contains(.command)
+                )
+                if activeTool.onKeyEvent(ctx, key, mods) { return }
+            }
+        }
         if let ctx = toolContext, activeTool.onKey(ctx, keyCode: event.keyCode) {
             return
+        }
+        // Nudge (actions.yaml nudge_selection): an arrow, or Shift with one,
+        // takes the engine's key order (`routeKey`; a tool editing text took
+        // it above), and its shortcuts.yaml binding runs as the menu would.
+        // With nothing selected the key falls through.
+        if let model = controller?.model,
+           !event.modifierFlags.contains(.command), !event.modifierFlags.contains(.control) {
+            let key = canonicalKeyName(event)
+            if key.hasPrefix("Arrow") {
+                let mods = KeyMods(shift: event.modifierFlags.contains(.shift),
+                                   ctrl: false, alt: event.modifierFlags.contains(.option))
+                if case .action(let cmd) = routeKey(key, mods, toolTakes: { [activeTool] in
+                       activeTool.capturesKeyboard() || activeTool.claimsKey($0) }),
+                   !model.document.selection.isEmpty {
+                    LayersPanel.dispatchYamlAction(cmd.action, model: model,
+                                                   params: cmd.params.mapValues(\.json))
+                    needsDisplay = true
+                    return
+                }
+            }
         }
         guard let chars = event.charactersIgnoringModifiers else {
             super.keyDown(with: event)
@@ -3513,10 +3948,11 @@ class CanvasNSView: NSView {
         let hasCmd = event.modifierFlags.contains(.command)
         let hasShift = event.modifierFlags.contains(.shift)
         if hasCmd && chars.lowercased() == "z" {
-            if hasShift {
-                controller?.model.redo()
-            } else {
-                controller?.model.undo()
+            // The action's YAML (`doc.op: {op: undo|redo}`), as the menu runs
+            // it (STATUS-jas item 36).
+            if let model = controller?.model {
+                LayersPanel.dispatchYamlAction(hasShift ? "redo" : "undo", model: model)
+                needsDisplay = true
             }
             return
         }
@@ -3650,7 +4086,7 @@ class CanvasNSView: NSView {
                     )
                     if let resolved = resolveKeyChord(chord),
                        resolved.action == "select_tool",
-                       let toolStr = resolved.params["tool"],
+                       let toolStr = resolved.params["tool"]?.string,
                        let tool = toolFromYamlString(toolStr) {
                         // Drive tool selection through the shared store, the
                         // SAME path the tool-alternates flyout uses: write
@@ -3733,11 +4169,9 @@ class CanvasNSView: NSView {
         window?.makeFirstResponder(self)
         guard let ctx = toolContext else { return }
         let pt = convert(event.locationInWindow, from: nil)
-        if event.clickCount >= 2 {
-            activeTool.onDoubleClick(ctx, x: pt.x, y: pt.y)
-            ensureBlinkTimer()
-            return
-        }
+        // The second press of a double-click is a press; the double itself is
+        // held until its release (`CanvasClickOrder`, the grammar's order).
+        _ = clickOrder.down(clickCount: event.clickCount)
         let shift = event.modifierFlags.contains(.shift)
         let alt = event.modifierFlags.contains(.option)
         // Align panel key-object intercept (Phase 3i, ALIGN.md
@@ -3750,12 +4184,22 @@ class CanvasNSView: NSView {
         let z = ctx.model.zoomLevel
         let docX: Double = z == 0 ? Double(pt.x) : (Double(pt.x) - ctx.model.viewOffsetX) / z
         let docY: Double = z == 0 ? Double(pt.y) : (Double(pt.y) - ctx.model.viewOffsetY) / z
-        if tryDesignateAlignKeyObject(model: ctx.model, store: ctx.model.stateStore,
-                                       x: docX, y: docY) {
+        // The Gradient panel's eyedropper pick (row 198), before the Align
+        // intercept and the tool, as the engine and the web order them.
+        if gradientStopPickPressIntercept(model: ctx.model, store: ctx.model.stateStore,
+                                          docX: docX, docY: docY) {
             ensureBlinkTimer()
             return
         }
+        if alignKeyObjectPressIntercept(model: ctx.model, store: ctx.model.stateStore,
+                                        docX: docX, docY: docY, shift: shift, alt: alt) {
+            ensureBlinkTimer()
+            return
+        }
+        activeTool.setDocumentFacts(artboardToolFacts(ctx.model))
         activeTool.onPress(ctx, x: pt.x, y: pt.y, shift: shift, alt: alt)
+        // A key the press deselected is cleared (ALIGN.md §Panel state).
+        syncAlignKeyObjectFromSelection(model: ctx.model, store: ctx.model.stateStore)
         ensureBlinkTimer()
     }
 
@@ -3861,8 +4305,8 @@ class CanvasNSView: NSView {
     /// data-described ``CanvasContextMenu`` (which mirrors the menubar.yaml Edit
     /// predicates); each item dispatches through the SAME path the main menu /
     /// keyboard use — cut/copy/paste share ``EditClipboard`` with the Edit menu,
-    /// Delete mirrors the canvas keyboard Delete, Select All calls
-    /// ``MenuActions.selectAll``. No new verbs, no new dispatch channel.
+    /// Delete mirrors the canvas keyboard Delete, Select All runs its YAML as
+    /// the menu does. No new verbs, no new dispatch channel.
     override func menu(for event: NSEvent) -> NSMenu? {
         guard let model = controller?.model else { return nil }
         let hasSelection = !model.document.selection.isEmpty
@@ -3956,12 +4400,12 @@ class CanvasNSView: NSView {
 
     @objc private func contextCopy(_ sender: Any?) {
         guard let model = controller?.model else { return }
-        EditClipboard.copySelection(model)
+        EditClipboard.copy(model: model)
     }
 
     @objc private func contextPaste(_ sender: Any?) {
         guard let model = controller?.model else { return }
-        EditClipboard.pasteClipboard(model, offset: pasteOffset)
+        EditClipboard.paste(action: "paste", model: model)
     }
 
     @objc private func contextDelete(_ sender: Any?) {
@@ -3970,21 +4414,15 @@ class CanvasNSView: NSView {
 
     @objc private func contextSelectAll(_ sender: Any?) {
         guard let model = controller?.model else { return }
-        MenuActions.selectAll(model)
+        LayersPanel.dispatchYamlAction("select_all", model: model)
     }
 
     /// Delete the current selection with the reference-aware warn-then-orphan
     /// guard — the canvas's single Delete path, shared by the keyboard Delete /
     /// Backspace and the context-menu Delete so they behave identically.
     private func performDeleteSelection() {
-        guard let model = controller?.model, !model.document.selection.isEmpty else { return }
-        let doc = model.document
-        let orphaned = DependencyIndex.orphanedReferences(doc, doc.selection.map(\.path))
-        if !orphaned.isEmpty && !JasCommands.confirmOrphaningDelete(orphaned.count) {
-            return
-        }
-        // Undoable: editDocument self-brackets one undo step.
-        model.editDocument(doc.deleteSelection())
+        guard let model = controller?.model else { return }
+        JasCommands.runDeleteSelection(model)
     }
 
     /// Two-finger scroll → pan (SH-1). A thin AppKit adapter: read the event's
@@ -4004,6 +4442,7 @@ class CanvasNSView: NSView {
         guard let ctx = toolContext else { return }
         let pt = convert(event.locationInWindow, from: nil)
         let alt = event.modifierFlags.contains(.option)
+        activeTool.setDocumentFacts(artboardToolFacts(ctx.model))
         activeTool.onMove(ctx, x: pt.x, y: pt.y, shift: false, alt: alt, dragging: false)
         // Cursor override (e.g. "none" inside the edited text) depends on
         // the live pointer position, so invalidate the cursor rects on
@@ -4022,6 +4461,7 @@ class CanvasNSView: NSView {
         // lets the Selection tool's mid-drag alt-copy branch (selection.yaml) fire
         // when the user presses Option AFTER the drag begins.
         let alt = event.modifierFlags.contains(.option)
+        activeTool.setDocumentFacts(artboardToolFacts(ctx.model))
         activeTool.onMove(ctx, x: pt.x, y: pt.y, shift: shift, alt: alt, dragging: true)
     }
 
@@ -4030,12 +4470,17 @@ class CanvasNSView: NSView {
         let pt = convert(event.locationInWindow, from: nil)
         let shift = event.modifierFlags.contains(.shift)
         let alt = event.modifierFlags.contains(.option)
+        activeTool.setDocumentFacts(artboardToolFacts(ctx.model))
         activeTool.onRelease(ctx, x: pt.x, y: pt.y, shift: shift, alt: alt)
+        syncAlignKeyObjectFromSelection(model: ctx.model, store: ctx.model.stateStore)
+        // The held double-click, after its release (`CanvasClickOrder`).
+        if clickOrder.up().contains(.doubleClick) {
+            activeTool.onDoubleClick(ctx, x: pt.x, y: pt.y)
+            ensureBlinkTimer()
+        }
         // A dialog the tool opened (Scale's Alt-click) moves to the model's
         // store, where the app's dialog view reads it (flask STATUS §285).
-        if let opened = activeTool.takeOpenedDialog() {
-            openToolDialog(opened, model: ctx.model)
-        }
+        handOffToolEvent(activeTool, model: ctx.model)
     }
 
     // MARK: - Test helper
@@ -4043,6 +4488,7 @@ class CanvasNSView: NSView {
     /// Test helper: simulate a complete drag from start to end point.
     func simulateDrag(from start: NSPoint, to end: NSPoint, extend: Bool = false) {
         guard let ctx = toolContext else { return }
+        activeTool.setDocumentFacts(artboardToolFacts(ctx.model))
         activeTool.onPress(ctx, x: start.x, y: start.y, shift: extend, alt: false)
         activeTool.onMove(ctx, x: end.x, y: end.y, shift: extend, alt: false, dragging: true)
         activeTool.onRelease(ctx, x: end.x, y: end.y, shift: extend, alt: false)
@@ -4147,6 +4593,7 @@ struct CanvasRepresentable: NSViewRepresentable {
         // elements) OVER sibling views — seen live as the canvas obscuring
         // the dock panels. A canvas never legitimately draws outside itself.
         view.clipsToBounds = true
+        view.setAccessibilityIdentifier("jas_canvas")
         view.document = document
         view.controller = controller
         view.currentTool = currentTool

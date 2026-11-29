@@ -251,12 +251,27 @@ pub trait CanvasTool {
     /// events (including app shortcuts like cmd+z) and route them to
     /// [`on_key_event`]. Used by the in-place text editor.
     fn captures_keyboard(&self) -> bool { false }
+    /// Return true if the tool takes `key` (a named key such as `"Delete"`)
+    /// BEFORE the app's shortcuts and routes it to [`on_key_event`]: a YAML
+    /// tool's `claims_keys`. The tool's handler then owns the fall-through.
+    fn claims_key(&self, _key: &str) -> bool { false }
+    /// Hand the tool document facts its host knows and the tool cannot read
+    /// (the Artboards panel's selection, `artboards_panel_selection_ids`). A
+    /// YAML tool merges them into its handlers' `active_document`.
+    fn set_document_facts(&mut self, _facts: &serde_json::Value) {}
     /// A dialog this tool's last event opened, handed over to the host and
     /// closed in the tool: its id and its params, RESOLVED in the tool's own
     /// scope (`artboard.yaml` passes `tool.artboard.hit_artboard_id`). The
     /// host opens it in the app's store, where every dialog lives. `None`
     /// when the event opened none.
     fn take_opened_dialog(&mut self) -> Option<(String, serde_json::Map<String, serde_json::Value>)> { None }
+    /// The app-level globals this tool's handlers OWN and have set
+    /// (`yaml_tool::TOOL_OWNED_STATE_KEYS`, e.g. the transform tools'
+    /// `transform_reference_point`), read from the tool's private store. The
+    /// host copies them to the app's store after every event, beside the
+    /// opened dialog, so a dialog that applies there sees the tool's point.
+    /// Default: none (native tools run no state store).
+    fn owned_globals(&self) -> Vec<(String, serde_json::Value)> { Vec::new() }
     /// Optional cursor CSS override. When `Some`, the canvas displays this
     /// cursor instead of the static [`ToolKind::cursor_css`] value.
     fn cursor_css_override(&self) -> Option<String> { None }

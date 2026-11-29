@@ -1,0 +1,108 @@
+[
+ {
+  "name": "toggle_pane_hides_the_toolbar",
+  "setup_svg": "rect_with_stroke.svg",
+  "setup_layout": "workspace_default_with_panes.json",
+  "actions": [
+   {
+    "action": "toggle_pane",
+    "params": {
+     "pane": "toolbar"
+    }
+   }
+  ],
+  "expected_json": "open_print_dialog_expected.json",
+  "expected_layout": "pane_hide_toolbar.json",
+  "expected_can_undo": false,
+  "expected_can_redo": false
+ },
+ {
+  "name": "toggle_pane_twice_shows_the_dock_again",
+  "setup_svg": "rect_with_stroke.svg",
+  "setup_layout": "workspace_default_with_panes.json",
+  "actions": [
+   {
+    "action": "toggle_pane",
+    "params": {
+     "pane": "dock"
+    }
+   },
+   {
+    "action": "toggle_pane",
+    "params": {
+     "pane": "dock"
+    }
+   }
+  ],
+  "expected_json": "open_print_dialog_expected.json",
+  "expected_layout": "pane_hide_show.json",
+  "expected_can_undo": false,
+  "expected_can_redo": false
+ },
+ {
+  "name": "toggle_canvas_maximize_maximizes_the_canvas",
+  "setup_svg": "rect_with_stroke.svg",
+  "setup_layout": "workspace_default_with_panes.json",
+  "actions": [
+   {
+    "action": "toggle_canvas_maximize",
+    "params": {}
+   }
+  ],
+  "expected_json": "open_print_dialog_expected.json",
+  "expected_layout": "pane_maximize.json",
+  "expected_can_undo": false,
+  "expected_can_redo": false
+ },
+ {
+  "name": "toggle_panel_hides_an_on_screen_panel",
+  "setup_svg": "rect_with_stroke.svg",
+  "setup_layout": "workspace_default.json",
+  "actions": [
+   {
+    "action": "toggle_panel",
+    "params": {
+     "panel": "color"
+    }
+   }
+  ],
+  "expected_json": "open_print_dialog_expected.json",
+  "expected_layout": "panel_toggle_hides_color.json",
+  "expected_can_undo": false,
+  "expected_can_redo": false
+ },
+ {
+  "name": "toggle_panel_raises_a_background_tab",
+  "setup_svg": "rect_with_stroke.svg",
+  "setup_layout": "workspace_default.json",
+  "actions": [
+   {
+    "action": "toggle_panel",
+    "params": {
+     "panel": "layers"
+    }
+   }
+  ],
+  "expected_json": "open_print_dialog_expected.json",
+  "expected_layout": "panel_show_background_tab.json",
+  "expected_can_undo": false,
+  "expected_can_redo": false
+ },
+ {
+  "name": "toggle_panel_shows_a_panel_in_no_group",
+  "setup_svg": "rect_with_stroke.svg",
+  "setup_layout": "workspace_default.json",
+  "actions": [
+   {
+    "action": "toggle_panel",
+    "params": {
+     "panel": "gradient"
+    }
+   }
+  ],
+  "expected_json": "open_print_dialog_expected.json",
+  "expected_layout": "panel_toggle_shows_gradient.json",
+  "expected_can_undo": false,
+  "expected_can_redo": false
+ }
+]

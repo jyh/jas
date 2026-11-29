@@ -20,38 +20,115 @@ private func opLiteral(_ v: Value) -> Any? {
     }
 }
 
+/// A `doc.op` spec as `opApply` reads it: `op` verbatim, every other string
+/// field evaluated as an expression in the action's scope, other values
+/// verbatim. A path or a list passes as its index array (`opApply`'s path
+/// form, never the store's `__path__` marker); a null as `NSNull`. Rust
+/// `doc_op_args` and the reference's `doc.op` arm are the same.
+func docOpArgs(_ spec: [String: Any], context: [String: Any]) -> [String: Any] {
+    var op: [String: Any] = [:]
+    for (k, v) in spec {
+        guard k != "op", let expr = v as? String else { op[k] = v; continue }
+        switch evaluate(expr, context: context) {
+        case .path(let p): op[k] = p
+        case .list(let l): op[k] = l.map { $0.value }
+        case let value: op[k] = opLiteral(value) ?? NSNull()
+        }
+    }
+    return op
+}
+
 public enum LayersPanel {
     /// Source of truth is workspace/panels/layers.yaml's `menu:` block
     /// (review #15); the generic reader builds the items from the bundle.
     /// The three all-layers rows carry `{{if …}}` label expressions
-    /// (Hide/Show, Outline/Preview, Lock/Unlock); the menu view resolves
-    /// them at render time via ``panelDynamicLabel``.
+    /// (Hide/Show, Outline/Preview, Lock/Unlock) over the
+    /// `active_document.any_layer_*` facts; the menu view evaluates them via
+    /// ``panelMenuLabel``.
     public static func menuItems() -> [PanelMenuItem] {
         menuItemsFromYaml("layers_panel_content")
     }
 
-    /// Resolve the three all-layers menu rows' `{{if …}}` label
-    /// expressions against the document's any-layer rollups, so the menu
-    /// shows "Hide All Layers" vs "Show All Layers" (etc.) per current
-    /// state. Returns nil for commands without a dynamic label (the menu
-    /// view then keeps the YAML label verbatim). Mirrors the Rust
-    /// reference `layers_panel::dynamic_label`.
-    public static func dynamicLabel(_ cmd: String, model: Model?) -> String? {
-        guard let model = model else { return nil }
-        let layers = model.document.layers
-        switch cmd {
-        case "toggle_all_layers_visibility":
-            let anyVisible = layers.contains { $0.visibility != .invisible }
-            return anyVisible ? "Hide All Layers" : "Show All Layers"
-        case "toggle_all_layers_outline":
-            let anyPreview = layers.contains { $0.visibility == .preview }
-            return anyPreview ? "Outline All Layers" : "Preview All Layers"
-        case "toggle_all_layers_lock":
-            let anyUnlocked = layers.contains { !$0.locked }
-            return anyUnlocked ? "Lock All Layers" : "Unlock All Layers"
-        default:
-            return nil
+    /// The document after the Layers panel's drag-and-drop moves the row at
+    /// `src` onto the row at `target`, or nil when the drop is refused (the
+    /// target is the source or inside it, or its parent is locked). The
+    /// panel view's `performDrop` commits the result as one undo step.
+    ///
+    /// Row 306 (the M9 sitting's crash): the canvas selection keeps its
+    /// ELEMENTS. Every selected path, and the target, is carried through the
+    /// removal and the insertion, so a selected element keeps its selection
+    /// at its new path, and the moved element too if it was selected. Before
+    /// this the paths were kept as they were, so a drop that moved an element
+    /// out of a group left the selection pointing through a sibling, and the
+    /// next `getElement` on it trapped.
+    public static func dropped(_ doc: Document, src: ElementPath, onto target: ElementPath) -> Document? {
+        guard src != target else { return nil }
+        let isCycle = target.count >= src.count && Array(target.prefix(src.count)) == src
+        let parentPath = Array(target.dropLast())
+        var parentLocked = false
+        if !parentPath.isEmpty {
+            parentLocked = doc.getElement(parentPath).isLocked
         }
+        if isCycle || parentLocked { return nil }
+        let moved = doc.getElement(src)
+        // What deleteElement removes: `src`, or the Transformed wrapper that
+        // holds it.
+        let removed = doc.deletionTarget(src)
+        guard let tgt = pathAfterRemoving(target, removed) else { return nil }
+        var out = doc.deleteElement(src)
+        // Where the moved element lands: the target's slot, which pushes the
+        // target one up; at index 0, the slot after it.
+        let tl = tgt.last ?? 0
+        var landed = tgt
+        if tl > 0 {
+            var insertAfter = tgt
+            insertAfter[insertAfter.count - 1] = tl - 1
+            out = out.insertElementAfter(insertAfter, element: moved)
+        } else {
+            out = out.insertElementAfter(tgt, element: moved)
+            landed[landed.count - 1] = tl + 1
+        }
+        var selection: Selection = []
+        for es in doc.selection {
+            let p = es.path
+            let next: ElementPath
+            if p.starts(with: src) {
+                next = landed + p.dropFirst(src.count)
+            } else if p.starts(with: removed) {
+                next = landed          // the wrapper (or its frame) of the moved element
+            } else if let kept = pathAfterRemoving(p, removed) {
+                next = pathAfterInserting(kept, landed)
+            } else {
+                continue
+            }
+            selection.append(ElementSelection(path: next, kind: es.kind))
+        }
+        // Copy-with-selection, so every other field of the edited document
+        // is carried forward as it is.
+        return out.replacing(selection: selection)
+    }
+
+    /// `p` after the element at `removed` is taken out: nil when `p` is that
+    /// element or inside it; one lower where `p` passes through a later
+    /// sibling of it.
+    static func pathAfterRemoving(_ p: ElementPath, _ removed: ElementPath) -> ElementPath? {
+        guard let k = removed.indices.last, p.count > k,
+              p.prefix(k).elementsEqual(removed.prefix(k)) else { return p }
+        if p[k] == removed[k] { return nil }
+        guard p[k] > removed[k] else { return p }
+        var q = p
+        q[k] -= 1
+        return q
+    }
+
+    /// `p` after an element is inserted to sit at `landed`: one higher where
+    /// `p` passes through that slot or a later sibling.
+    static func pathAfterInserting(_ p: ElementPath, _ landed: ElementPath) -> ElementPath {
+        guard let k = landed.indices.last, p.count > k,
+              p.prefix(k).elementsEqual(landed.prefix(k)), p[k] >= landed[k] else { return p }
+        var q = p
+        q[k] += 1
+        return q
     }
 
     public static func dispatch(_ cmd: String, addr: PanelAddr, layout: inout WorkspaceLayout, model: Model? = nil) {
@@ -82,35 +159,16 @@ public enum LayersPanel {
                                            panelSelection: [[Int]] = [],
                                            artboardsPanelSelection: [String] = [],
                                            params: [String: Any] = [:],
-                                           onCloseDialog: (() -> Void)? = nil) {
-        // Native intercept for the Symbols-panel mutating verbs (SYMBOLS.md §7).
-        // Their YAML actions are `log` stubs — the real work lives in each app's
-        // native arm so every app mints identical value-in-op ids — so route
-        // them to ``SymbolsPanel/dispatchSymbolAction`` here, BEFORE the generic
-        // effect runner, exactly as the panel-body footer dispatcher
-        // (``YamlPanelBodyView/dispatchYamlAction``) and Rust's
-        // `renderer::dispatch_action` symbol arms do. dispatchSymbolAction mints
-        // master-then-ref via the no-arg `generateElementId()` (the seeded test
-        // minter) and self-brackets one undo step via the Controller mutator.
+                                           onCloseDialog: (() -> Void)? = nil,
+                                           onLayoutOp: (([String: Any]) -> Void)? = nil) {
         switch actionName {
-        case "new_symbol", "place_instance", "delete_symbol_action":
-            SymbolsPanel.dispatchSymbolAction(actionName, model: model)
-            return
-        // Native intercept for the Concepts-panel verbs (CONCEPTS.md §6),
-        // mirroring the Symbols arm above. `place_concept_instance`'s YAML action
-        // is a `log` stub — the real work (mint the element id, build the
-        // Generated element from the panel-selected concept + its default params,
-        // append + select) lives in ``ConceptsPanel/dispatch`` so every app mints
-        // an identical value-in-op id. `concepts_panel_select` is normally the
-        // generic `set_panel_state` effect, but that effect is a no-op on an
-        // UNINITIALIZED panel scope (the store's optional-chaining write), so
-        // route it through ``ConceptsPanel/setSelectedConcept`` — which seeds the
-        // scope from its YAML defaults before writing — so a fresh Model (e.g.
-        // the action corpus) records the selection that `place_concept_instance`
-        // then reads.
-        case "place_concept_instance":
-            ConceptsPanel.dispatch(actionName, model: model)
-            return
+        // `concepts_panel_select` is normally the generic `set_panel_state`
+        // effect, but that effect is a no-op on an UNINITIALIZED panel scope
+        // (the store's optional-chaining write), so route it through
+        // ``ConceptsPanel/setSelectedConcept`` — which seeds the scope from its
+        // YAML defaults before writing — so a fresh Model (e.g. the action
+        // corpus) records the selection that `place_concept_instance` (its YAML,
+        // `panel.selected_concept`) then reads.
         case "concepts_panel_select":
             ConceptsPanel.setSelectedConcept(model, params["concept_id"] as? String)
             return
@@ -136,6 +194,24 @@ public enum LayersPanel {
         // three-verb blast radius.
         let params = mergeDeclaredParamDefaults(params, actionDef: actionDef)
 
+        let ctx = actionContext(model: model, ws: ws, panelSelection: panelSelection,
+                                artboardsPanelSelection: artboardsPanelSelection, params: params)
+
+        runLayersPanelEffects(effects, actionName: actionName, ctx: ctx,
+                              model: model, actions: actions,
+                              dialogs: ws.data["dialogs"] as? [String: Any],
+                              onCloseDialog: onCloseDialog,
+                              onLayoutOp: onLayoutOp)
+    }
+
+    /// The evaluation context a Layers YAML action runs in: the active
+    /// document view, the `panel` dict (selections, isolation stack, the tree's
+    /// binds), `param`, `state` and `preferences`. Shared by
+    /// ``dispatchYamlAction`` and ``treeKey``, so a key resolves in the scope its
+    /// action then runs in (Rust's `build_appstate_ctx`).
+    static func actionContext(model: Model, ws: WorkspaceData,
+                              panelSelection: [[Int]], artboardsPanelSelection: [String],
+                              params: [String: Any]) -> [String: Any] {
         // The Artboards panel's selection: the caller's, or else the panel
         // scope's own -- what `ArtboardsPanel.dispatch` reads and passes. This
         // used to default to `[]`, so every OTHER caller (`ViewActions`, the
@@ -166,9 +242,30 @@ public enum LayersPanel {
         let selectionMarkers: [[String: Any]] = panelSelection.map {
             ["__path__": $0]
         }
+        // panel.isolation_stack is the model's (`Model.layersIsolationStack`,
+        // the stack the push and pop handlers below write), as __path__ markers:
+        // exit_isolation_to_level pops `length - level_index` levels of it.
         let panel: [String: Any] = [
             "layers_panel_selection": selectionMarkers,
             "artboards_panel_selection": artboardsPanelSelection,
+            "isolation_stack": model.layersIsolationStack.map { ["__path__": $0] },
+            // The tree's other two binds, from the Layers panel's own store,
+            // which `tree_visible_rows(…, panel.collapsed_paths, …,
+            // panel.renaming_element)` reads. Absent, every collapsed row read
+            // as expanded inside an action: a Shift range and the arrow keys
+            // walked rows the tree hides (layers_nav_* corpus, 2026-10-28).
+            "collapsed_paths": model.stateStore.getPanel("layers_panel_content", "collapsed_paths") ?? [Any](),
+            "renaming_element": model.stateStore.getPanel("layers_panel_content", "renaming_element") ?? NSNull(),
+            // The solo's two keys (`solo_element_visibility`), so a second
+            // Option-click on the soloed row sees `panel.solo_path` and restores.
+            "solo_path": model.stateStore.getPanel("layers_panel_content", "solo_path") ?? NSNull(),
+            "solo_saved": model.stateStore.getPanel("layers_panel_content", "solo_saved") ?? [Any](),
+            // The Symbols panel's master (`panel.selected_symbol`), which
+            // `place_instance` reads; Rust's app scope carries it the same way.
+            "selected_symbol": SymbolsPanel.selectedSymbol(model) ?? NSNull(),
+            // The Concepts panel's concept (`panel.selected_concept`), which
+            // `place_concept_instance` reads; Rust's app scope carries it too.
+            "selected_concept": ConceptsPanel.selectedConcept(model) ?? NSNull(),
         ]
         let ctx: [String: Any] = [
             "active_document": activeDoc,
@@ -204,13 +301,69 @@ public enum LayersPanel {
             // other 8 are prose or the unrelated
             // `active_document.print_preferences`. So the blast radius of this
             // line is exactly the View menu.
-            "preferences": ws.data["preferences"] ?? NSNull(),
+            "preferences": Preferences.current() ?? NSNull(),
         ]
+        return ctx
+    }
 
-        runLayersPanelEffects(effects, actionName: actionName, ctx: ctx,
-                              model: model, actions: actions,
-                              dialogs: ws.data["dialogs"] as? [String: Any],
-                              onCloseDialog: onCloseDialog)
+    /// A key on the focused Layers tree, through layers.yaml's `keyboard:` rows
+    /// (STATUS-jas item 8 class L, step 2b): the chord resolves in the action
+    /// context (``resolvePanelKey``) and the row's action is dispatched. false
+    /// when no row binds the chord, so the caller lets the key pass. Mirrors Rust
+    /// `layers_tree_key`.
+    @discardableResult
+    /// The tree's keyboard Delete/Backspace (STATUS-jas row 141): the
+    /// last-layer rule, then `delete_layer_selection` through the PANEL
+    /// dispatch, where the one orphan gate lives (part 2b). An orphaning
+    /// delete opens the yaml confirm and runs nothing.
+    static func keyboardDelete(model: Model, onDialogOpened: (() -> Void)?) {
+        let paths = layersPanelSelection(model: model)
+        guard !paths.isEmpty else { return }
+        if paths.filter({ $0.count == 1 }).count >= model.document.layers.count { return }
+        guard let ws = WorkspaceData.load() else { return }
+        let ctx = buildPanelBodyContext(ws: ws, model: model, contentId: "layers_panel_content",
+                                        opacityPanel: OpacityPanelState())
+        dispatchPanelAction("delete_layer_selection", params: [:], actions: ws.actions(), ctx: ctx,
+                            store: model.stateStore, model: model, onDialogOpened: onDialogOpened)
+    }
+
+    public static func treeKey(_ chord: KeyChord, model: Model,
+                               onCloseDialog: (() -> Void)? = nil) -> Bool {
+        guard let ws = WorkspaceData.load(),
+              let panel = (ws.data["panels"] as? [String: Any])?["layers_panel_content"] else { return false }
+        let ctx = actionContext(model: model, ws: ws, panelSelection: [],
+                                artboardsPanelSelection: [], params: [:])
+        guard let cmd = resolvePanelKey(panel, chord: chord, context: ctx) else { return false }
+        dispatchYamlAction(cmd.action, model: model, params: cmd.params, onCloseDialog: onCloseDialog)
+        // The rows' panel writes (`list_toggle` of collapsed_paths, the
+        // selection, renaming_element) publish nothing; the tree draws from the
+        // store, so it redraws on this.
+        model.panelStateVersion &+= 1
+        return true
+    }
+
+    /// The tree's eye button (STATUS-jas item 8): Option-click runs
+    /// `solo_element_visibility` (the siblings' saved visibilities live in the
+    /// panel's `solo_path` / `solo_saved`), a plain click runs
+    /// `cycle_element_visibility`, which also discards a pending solo. Mirrors
+    /// the web tree's eye.
+    public static func eyeClick(path: [Int], option: Bool, model: Model) {
+        dispatchYamlAction(option ? "solo_element_visibility" : "cycle_element_visibility",
+                           model: model, params: ["path": ["__path__": path]])
+        model.panelStateVersion &+= 1
+    }
+
+    /// Run a `category: layers` action's `effects` in the CALLER's scope
+    /// through this panel's registry (`snapshot`, `doc.op`, `doc.set`, …).
+    /// ``dispatchPanelAction`` uses it for a Layers widget rendered from the
+    /// YAML (a script's `row` step, a body view), whose scope carries the row
+    /// it was pressed in; the generic table it ran with before (Align's) has
+    /// no `doc.op`, so those effects were dropped without a word.
+    static func runEffectsInScope(actionName: String, effects: [Any], ctx: [String: Any],
+                                  model: Model, actions: [String: Any]?,
+                                  dialogs: [String: Any]?) {
+        runLayersPanelEffects(effects, actionName: actionName, ctx: ctx, model: model,
+                              actions: actions, dialogs: dialogs, onCloseDialog: nil)
     }
 
     /// Build the LayersPanel platform-effect registry and run `effects` through
@@ -222,8 +375,41 @@ public enum LayersPanel {
     private static func runLayersPanelEffects(
         _ effects: [Any], actionName: String, ctx: [String: Any],
         model: Model, actions: [String: Any]?, dialogs: [String: Any]?,
-        onCloseDialog: (() -> Void)?
+        onCloseDialog: (() -> Void)?,
+        onLayoutOp: (([String: Any]) -> Void)? = nil
     ) {
+        let platformEffects = layersPanelPlatformEffects(
+            model: model, onCloseDialog: onCloseDialog, onLayoutOp: onLayoutOp)
+        // Use the model's own StateStore so effects (open_dialog,
+        // close_dialog, set_panel_state, and anything reading
+        // panel / dialog scope via expressions) see the live app
+        // state instead of a throwaway fresh store. Required for the
+        // Artboards panel — open_artboard_options writes its dialog
+        // state here and the DockPanelView bridge reads the
+        // transition to show the overlay. ``dialogs`` must be
+        // supplied for open_dialog to locate the dialog definition.
+        //
+        // OP_LOG.md §9: name this panel-action dispatch site so the owning
+        // transaction is stamped with the actions.yaml verb (`nameTxn`). The
+        // verb33 doc.* handlers above route through `opApply` (which calls
+        // `recordOp`), so the named transaction now journals a real op per
+        // panel/menu gesture — matching Rust's `run_yaml_effects_named`.
+        runEffects(effects, ctx: ctx, store: model.stateStore,
+                   actions: actions,
+                   dialogs: dialogs,
+                   platformEffects: platformEffects,
+                   model: model, actionName: actionName)
+    }
+
+    /// The Layers registry: the platform-effect table that holds the `doc.*`
+    /// handlers (and, as an overlay, every key Align's table and the tool table
+    /// register). Built for each run by ``runLayersPanelEffects``; exposed so
+    /// the click-effects gate (STATUS-jas row 288) can read which keys this
+    /// route runs, from the table itself rather than a list typed beside it.
+    static func layersPanelPlatformEffects(
+        model: Model, onCloseDialog: (() -> Void)?,
+        onLayoutOp: (([String: Any]) -> Void)? = nil
+    ) -> [String: PlatformEffect] {
         // Platform handlers
         // OP_LOG.md Increment 1: the `snapshot` effect OPENS the undo
         // transaction (beginTxn) rather than pushing a bare checkpoint, so the
@@ -259,6 +445,7 @@ public enum LayersPanel {
             var newVisibility = layer.visibility
             var newLocked = layer.locked
             var newName = layer.name
+            var newColor = layer.color
             for (dotted, exprV) in fields {
                 let exprStr = (exprV as? String) ?? ""
                 let v = evaluate(exprStr, context: callCtx)
@@ -276,6 +463,14 @@ public enum LayersPanel {
                     if case .bool(let b) = v { newLocked = b }
                 case "name":
                     if case .string(let s) = v { newName = s }
+                case "color":
+                    // The layer's own colour (row 53(b)); a non-colour writes nothing.
+                    // A `#rrggbb` read from context evaluates to .color, a literal to .string.
+                    switch v {
+                    case .string(let s), .color(let s):
+                        if let c = normalizeLayerColor(s) { newColor = c }
+                    default: break
+                    }
                 default: break
                 }
             }
@@ -290,6 +485,7 @@ public enum LayersPanel {
             newLayers[idx] = layer.withName(newName)
                                   .withLocked(newLocked)
                                   .withVisibility(newVisibility)
+                                  .withColor(newColor)
             // .replacing(...) preserves documentSetup / printPreferences
             // — passing them through the designated init silently drops
             // any field not enumerated, which would reset the user's
@@ -499,46 +695,12 @@ public enum LayersPanel {
             return nil
         }
 
-        // list_push: { target, value } — special-case routing.
-        // - panel.isolation_stack — Phase 3 Group D enter_isolation_mode;
-        //   writes the evaluated Path value to model.layersIsolationStack.
-        // - active_document.recent_colors — set_active_color's push
-        //   (`runtime_contexts.yaml`); routes the hex through
-        //   ColorPanel.pushRecentColor, so model.recentColors is the one
-        //   list, which buildActiveDocumentView publishes to both panels.
-        let listPushHandler: PlatformEffect = { value, callCtx, store in
-            guard let spec = value as? [String: Any] else { return nil }
-            let target = (spec["target"] as? String) ?? ""
-            let valueExpr: String
-            if let s = spec["value"] as? String { valueExpr = s }
-            else { return nil }
-            if target == "panel.isolation_stack" {
-                let val = evaluate(valueExpr, context: callCtx)
-                guard case .path(let indices) = val else { return nil }
-                model.layersIsolationStack.append(indices)
-            } else if target == "active_document.recent_colors" {
-                let val = evaluate(valueExpr, context: callCtx)
-                let hex: String?
-                switch val {
-                case .color(let c): hex = c
-                case .string(let s) where s.hasPrefix("#"): hex = s
-                default: hex = nil
-                }
-                if let h = hex, !h.isEmpty {
-                    ColorPanel.pushRecentColor(h, model: model)
-                }
-            }
-            return nil
-        }
-        // pop: "panel.isolation_stack" — Phase 3 Group D: exit_isolation_mode.
-        let popHandler: PlatformEffect = { value, _, _ in
-            guard let target = value as? String else { return nil }
-            guard target == "panel.isolation_stack" else { return nil }
-            if !model.layersIsolationStack.isEmpty {
-                _ = model.layersIsolationStack.removeLast()
-            }
-            return nil
-        }
+        // list_push / pop on panel.isolation_stack (and recent_colors): the
+        // SHARED routes, so a tool-dispatched isolation action reaches the
+        // same stack (G11, STATUS-jas row 73).
+        let stackEffects = layersStackEffects(model: model)
+        let listPushHandler = stackEffects["list_push"]!
+        let popHandler = stackEffects["pop"]!
 
         // close_dialog: invoke the onCloseDialog callback if supplied.
         // Layer Options uses this to dismiss the SwiftUI sheet after
@@ -561,6 +723,156 @@ public enum LayersPanel {
             return nil
         }
 
+        // doc.op: { op: <name>, ...fields }: one journaled op by name,
+        // the model verbs' route (unlock_all, show_all, hide_selection) to the
+        // op layer the menu's `MenuActions` reaches too. Every field but `op`
+        // is an expression in the action's scope (`docOpArgs`), so a row
+        // action names its row (`path: param.path`, STATUS-jas item 38). The engine's
+        // `run_doc_effect` and the reference's `StateStore.apply_op` apply the
+        // same op. A spec with no `op` name runs nothing.
+        // doc.make_instance: { offset }: Object > Make Instance, the two
+        // value-in-op ops ``MenuActions/makeInstanceOps(_:offset:)`` mints (an
+        // offset by-id reference to the one selected element), each through
+        // the op layer. Rust `run_doc_effect` and the reference's
+        // `StateStore.make_instance` the same.
+        let docMakeInstanceHandler: PlatformEffect = { value, _, _ in
+            guard let spec = value as? [String: Any], let offset = (spec["offset"] as? NSNumber)?.doubleValue,
+                  let ops = MenuActions.makeInstanceOps(model.document, offset: offset) else { return nil }
+            for op in ops { opApply(model, controller, op) }
+            return nil
+        }
+
+        // doc.paste: { text: <expr>, offset, preserve_layers }: the three paste
+        // actions. `text` names the pasteboard read (`param.clipboard`; null
+        // when unreadable), handed to the op layer's `paste` op: the run, the
+        // SVG-or-text rule and the lock are that one law, which self-brackets,
+        // so a paste of nothing records nothing. Rust's `doc.paste`.
+        let docPasteHandler: PlatformEffect = { value, callCtx, _ in
+            guard let spec = value as? [String: Any],
+                  let offset = (spec["offset"] as? NSNumber)?.doubleValue else { return nil }
+            var text: Any = NSNull()
+            if let expr = spec["text"] as? String, case .string(let t) = evaluate(expr, context: callCtx) {
+                text = t
+            }
+            opApply(model, controller, ["op": "paste", "text": text, "offset": offset,
+                                        "preserve_layers": (spec["preserve_layers"] as? Bool) ?? false])
+            return nil
+        }
+
+        // doc.place_instance: { master: <expr> }: the Symbols panel's Place
+        // Instance, the value-in-op op ``SymbolsPanel/placeInstanceOps`` mints
+        // for the master the expression names. Rust's `doc.place_instance`.
+        // doc.new_symbol: {}: Make Symbol, the op ``SymbolsPanel/newSymbolOps``
+        // mints; returns the master it made (read after the op) for `as:`,
+        // which the YAML then panel-selects. Rust's `doc.new_symbol`.
+        let docNewSymbolHandler: PlatformEffect = { _, _, _ in
+            guard let ops = SymbolsPanel.newSymbolOps(model.document),
+                  let path = ops[0]["path"] as? [Int] else { return nil }
+            for op in ops { opApply(model, controller, op) }
+            return SymbolsPanel.newSymbolMaster(model.document, path: path)
+        }
+
+        let docPlaceInstanceHandler: PlatformEffect = { value, callCtx, _ in
+            guard let spec = value as? [String: Any], let expr = spec["master"] as? String,
+                  case .string(let master) = evaluate(expr, context: callCtx), !master.isEmpty,
+                  let ops = SymbolsPanel.placeInstanceOps(model.document, master: master) else { return nil }
+            for op in ops { opApply(model, controller, op) }
+            return nil
+        }
+
+        // doc.place_concept_instance: { concept: <expr> }: the Concepts panel's
+        // Place Instance, the value-in-op op
+        // ``ConceptsPanel/placeConceptInstanceOps`` builds for the concept the
+        // expression names. Rust's `doc.place_concept_instance`.
+        let docPlaceConceptInstanceHandler: PlatformEffect = { value, callCtx, _ in
+            guard let spec = value as? [String: Any], let expr = spec["concept"] as? String,
+                  case .string(let concept) = evaluate(expr, context: callCtx),
+                  let ops = ConceptsPanel.placeConceptInstanceOps(model.document, conceptId: concept)
+            else { return nil }
+            for op in ops { opApply(model, controller, op) }
+            return nil
+        }
+
+        // doc.set_concept_param: { name: <expr>, value: <expr> }: a parameter
+        // field's commit, the op ``ConceptsPanel/setConceptParamOps`` builds for
+        // the one selected generated instance. Rust's `doc.set_concept_param`.
+        let docSetConceptParamHandler: PlatformEffect = { value, callCtx, _ in
+            guard let spec = value as? [String: Any], let nameExpr = spec["name"] as? String,
+                  let valueExpr = spec["value"] as? String,
+                  case .string(let name) = evaluate(nameExpr, context: callCtx),
+                  let ops = ConceptsPanel.setConceptParamOps(
+                      model.document, name: name, value: evaluate(valueExpr, context: callCtx))
+            else { return nil }
+            for op in ops { opApply(model, controller, op) }
+            return nil
+        }
+
+        // doc.delete_symbol: { master: <expr> }: Delete Symbol, the op
+        // ``SymbolsPanel/deleteSymbolOps`` builds for the master the
+        // expression names. Rust's `doc.delete_symbol`.
+        let docDeleteSymbolHandler: PlatformEffect = { value, callCtx, _ in
+            guard let spec = value as? [String: Any], let masterExpr = spec["master"] as? String,
+                  case .string(let master) = evaluate(masterExpr, context: callCtx),
+                  let ops = SymbolsPanel.deleteSymbolOps(model.document, master: master)
+            else { return nil }
+            for op in ops { opApply(model, controller, op) }
+            return nil
+        }
+
+        // doc.apply_concept_operation: { op_id: <expr> }: a Concepts-panel
+        // operation button, the op ``ConceptsPanel/applyConceptOperationOps``
+        // resolves for the one selected generated instance. Rust's
+        // `doc.apply_concept_operation`.
+        let docApplyConceptOperationHandler: PlatformEffect = { value, callCtx, _ in
+            guard let spec = value as? [String: Any], let opIdExpr = spec["op_id"] as? String,
+                  case .string(let opId) = evaluate(opIdExpr, context: callCtx),
+                  let ops = ConceptsPanel.applyConceptOperationOps(model.document, opId: opId)
+            else { return nil }
+            for op in ops { opApply(model, controller, op) }
+            return nil
+        }
+
+        // doc.promote_to_concept: {}: Object > Promote to Concept, the op
+        // ``ConceptsPanel/promoteToConceptOps`` builds for the one selected
+        // shape a fitter matches. Rust's `doc.promote_to_concept`.
+        let docPromoteToConceptHandler: PlatformEffect = { _, _, _ in
+            for op in ConceptsPanel.promoteToConceptOps(model.document) ?? [] { opApply(model, controller, op) }
+            return nil
+        }
+
+        // doc.promote_to_gradient: { fill_on_top: <expr> }: the fill/stroke
+        // widget's Gradient button, the op ``promoteToGradientOps(_:fillOnTop:)``
+        // builds for the active attribute. Rust's `doc.promote_to_gradient`.
+        let docPromoteToGradientHandler: PlatformEffect = { value, callCtx, _ in
+            guard let spec = value as? [String: Any], let expr = spec["fill_on_top"] as? String,
+                  case .bool(let fillOnTop) = evaluate(expr, context: callCtx)
+            else { return nil }
+            for op in promoteToGradientOps(model.document, fillOnTop: fillOnTop) { opApply(model, controller, op) }
+            return nil
+        }
+
+        // doc.demote_to_solid: { fill_on_top: <expr> }: the fill/stroke widget's
+        // Color button, the op ``demoteToSolidOps(_:fillOnTop:)`` builds for the
+        // active attribute. Rust's `doc.demote_to_solid`.
+        let docDemoteToSolidHandler: PlatformEffect = { value, callCtx, _ in
+            guard let spec = value as? [String: Any], let expr = spec["fill_on_top"] as? String,
+                  case .bool(let fillOnTop) = evaluate(expr, context: callCtx)
+            else { return nil }
+            for op in demoteToSolidOps(model.document, fillOnTop: fillOnTop) { opApply(model, controller, op) }
+            return nil
+        }
+
+        let docOpHandler: PlatformEffect = { value, callCtx, _ in
+            guard let spec = value as? [String: Any], spec["op"] is String else { return nil }
+            // The store's namespaces under the caller's (STATUS-jas row 144): the
+            // engine's panel door leaves `panel` to the store (`scopeLocals`), so
+            // read the call context alone, `panel.*` was null. Taken when the
+            // effect runs, so a write earlier in the same batch is seen.
+            opApply(model, controller,
+                    docOpArgs(spec, context: model.stateStore.evalContext(extra: callCtx)))
+            return nil
+        }
+
         // make_compound_shape — replace the >=2 selected siblings with a single
         // live compound shape (UNION). A self-bracketing edit: makeCompoundShape
         // joins the txn the `snapshot` effect already opened and the runEffects
@@ -574,14 +886,13 @@ public enum LayersPanel {
         // no journal): write the current selection's SVG to the system
         // pasteboard, mirroring the menu Cut copy-half. Paired with
         // doc.delete_selection in cut_orphan_confirm_ok.
-        let docCopySelectionToClipboardHandler: PlatformEffect = { _, _, _ in
-            let doc = model.document
-            let elements = doc.selection.map { doc.getElement($0.path) }
-            guard !elements.isEmpty else { return nil }
-            let svg = documentToSvg(Document(layers: [Layer(children: elements)]))
-            let pasteboard = NSPasteboard.general
-            pasteboard.clearContents()
-            pasteboard.setString(svg, forType: .string)
+        // ONE payload body (``EditClipboard/copySelection(_:pasteboard:)``),
+        // not a second copy of it. The pasteboard is the system one unless the
+        // caller names another (``EditClipboard/copy(model:pasteboard:)``).
+        let docCopySelectionToClipboardHandler: PlatformEffect = { _, callCtx, _ in
+            let name = (callCtx["param"] as? [String: Any])?["pasteboard"] as? String
+            let pasteboard = name.map { NSPasteboard(name: NSPasteboard.Name(rawValue: $0)) } ?? .general
+            EditClipboard.copySelection(model, pasteboard: pasteboard)
             return nil
         }
 
@@ -772,18 +1083,7 @@ public enum LayersPanel {
             let bytes = documentToPdf(model.document)
             let hint: String = (spec["filename_hint"] as? String).flatMap { $0.isEmpty ? nil : $0 }
                 ?? pdfFilenameForModel(model)
-            let panel = NSSavePanel()
-            panel.title = "Export to PDF"
-            panel.nameFieldStringValue = hint
-            panel.allowedContentTypes = [.pdf]
-            panel.allowsOtherFileTypes = false
-            guard panel.runModal() == .OK, let url = panel.url else { return nil }
-            do {
-                try bytes.write(to: url)
-            } catch {
-                let alert = NSAlert(error: error)
-                alert.runModal()
-            }
+            PdfExport.save(bytes, hint)
             return nil
         }
 
@@ -838,6 +1138,18 @@ public enum LayersPanel {
             "doc.move_artboards_up": docMoveArtboardsUpHandler,
             "doc.move_artboards_down": docMoveArtboardsDownHandler,
             "doc.delete_selection": docDeleteSelectionHandler,
+            "doc.op": docOpHandler,
+            "doc.make_instance": docMakeInstanceHandler,
+            "doc.paste": docPasteHandler,
+            "doc.place_instance": docPlaceInstanceHandler,
+            "doc.new_symbol": docNewSymbolHandler,
+            "doc.place_concept_instance": docPlaceConceptInstanceHandler,
+            "doc.set_concept_param": docSetConceptParamHandler,
+            "doc.promote_to_concept": docPromoteToConceptHandler,
+            "doc.promote_to_gradient": docPromoteToGradientHandler,
+            "doc.demote_to_solid": docDemoteToSolidHandler,
+            "doc.apply_concept_operation": docApplyConceptOperationHandler,
+            "doc.delete_symbol": docDeleteSymbolHandler,
             "doc.copy_selection_to_clipboard": docCopySelectionToClipboardHandler,
             "make_compound_shape": makeCompoundShapeHandler,
             "geometry.export_pdf": geometryExportPdfHandler,
@@ -931,29 +1243,43 @@ public enum LayersPanel {
             }
             platformEffects[key] = handler
         }
+        // EVERY OTHER TOOL-TABLE EFFECT, where this table has none (2026-10-16).
+        // Lifting by key left every key nobody named a SILENT NO-OP here:
+        // `doc.set_attr_on_selection` (Apply / Remove Brush), `doc.snapshot`,
+        // and the Scale, Rotate and Shear dialogs' `doc.{scale,rotate,shear}.apply`
+        // with `doc.preview.{restore,clear}`, so those five dialog OKs and the
+        // brush apply changed nothing on the Mac while Rust ran them. Measured by
+        // `brush_actions.json` and `transform_options_actions.json`. Rust has one
+        // effect match for tools and actions; this makes the action table a
+        // superset of the tool table, and this table's own handlers still win.
+        for (key, handler) in toolViewEffects where platformEffects[key] == nil {
+            platformEffects[key] = handler
+        }
         if onCloseDialog != nil {
             platformEffects["close_dialog"] = closeDialogHandler
         }
+        // `layout: {op: <verb>, <field>: <expr>, ...}`: one verb of the shared
+        // layout-op runtime (`layoutApply`), handed to the caller that holds a
+        // pane layout (the Model holds none). `op` is the literal verb; every
+        // other string is an expression (`kind: param.pane`). Mirrors Rust's
+        // `run_yaml_effect` `layout` arm.
+        if let onLayoutOp {
+            platformEffects["layout"] = { value, callCtx, _ in
+                guard let spec = value as? [String: Any] else { return nil }
+                var op: [String: Any] = [:]
+                for (k, v) in spec {
+                    if k != "op", let expr = v as? String {
+                        op[k] = evaluate(expr, context: callCtx).toAny() ?? NSNull()
+                    } else {
+                        op[k] = v
+                    }
+                }
+                onLayoutOp(op)
+                return nil
+            }
+        }
 
-        // Use the model's own StateStore so effects (open_dialog,
-        // close_dialog, set_panel_state, and anything reading
-        // panel / dialog scope via expressions) see the live app
-        // state instead of a throwaway fresh store. Required for the
-        // Artboards panel — open_artboard_options writes its dialog
-        // state here and the DockPanelView bridge reads the
-        // transition to show the overlay. ``dialogs`` must be
-        // supplied for open_dialog to locate the dialog definition.
-        //
-        // OP_LOG.md §9: name this panel-action dispatch site so the owning
-        // transaction is stamped with the actions.yaml verb (`nameTxn`). The
-        // verb33 doc.* handlers above route through `opApply` (which calls
-        // `recordOp`), so the named transaction now journals a real op per
-        // panel/menu gesture — matching Rust's `run_yaml_effects_named`.
-        runEffects(effects, ctx: ctx, store: model.stateStore,
-                   actions: actions,
-                   dialogs: dialogs,
-                   platformEffects: platformEffects,
-                   model: model, actionName: actionName)
+        return platformEffects
     }
 
     #if DEBUG

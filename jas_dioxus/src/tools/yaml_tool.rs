@@ -15,7 +15,7 @@ use crate::painter::overlay_ctx::OverlayCtx;
 
 use crate::document::model::Model;
 use crate::interpreter::doc_primitives;
-use crate::interpreter::effects::run_effects;
+use crate::interpreter::effects::{run_effects_hosted, EffectHost};
 use crate::interpreter::state_store::StateStore;
 use crate::tools::tool::{CanvasTool, KeyMods};
 
@@ -31,6 +31,13 @@ pub struct ToolSpec {
     pub cursor: Option<String>,
     pub menu_label: Option<String>,
     pub shortcut: Option<String>,
+    /// Keys this tool's `on_keydown` takes BEFORE the app's shortcuts
+    /// (`claims_keys:`), because the handler owns their fall-through: the
+    /// Artboard tool's Delete deletes the panel-selected artboards, else
+    /// dispatches `delete_selection` itself (ARTBOARD_TOOL.md §Delete
+    /// behavior). A YAML tool reports every key handled, so without the
+    /// list no route could tell which keys it means.
+    pub claims_keys: Vec<String>,
     /// Initial values for `$tool.<id>.<var>` state, keyed by variable
     /// name. Applied via [`StateStore::init_tool`] when a YamlTool is
     /// registered; handlers read and write them via scope-routed `set:`
@@ -79,6 +86,11 @@ impl ToolSpec {
             .get("shortcut")
             .and_then(|v| v.as_str())
             .map(String::from);
+        let claims_keys = spec
+            .get("claims_keys")
+            .and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|k| k.as_str().map(String::from)).collect())
+            .unwrap_or_default();
         let state_defaults = parse_state_defaults(spec.get("state"));
         let handlers = parse_handlers(spec.get("handlers"));
         let overlay = parse_overlay(spec.get("overlay"));
@@ -87,6 +99,7 @@ impl ToolSpec {
             cursor,
             menu_label,
             shortcut,
+            claims_keys,
             state_defaults,
             handlers,
             overlay,
@@ -180,6 +193,10 @@ fn parse_overlay(val: Option<&serde_json::Value>) -> Vec<OverlaySpec> {
 pub struct YamlTool {
     spec: ToolSpec,
     store: StateStore,
+    /// Document facts the HOST knows and this tool's private store does not
+    /// (the Artboards panel's selection), merged into every dispatch's
+    /// `active_document`. Set by [`CanvasTool::set_document_facts`].
+    document_facts: serde_json::Map<String, serde_json::Value>,
 }
 
 impl YamlTool {
@@ -188,7 +205,7 @@ impl YamlTool {
     pub fn new(spec: ToolSpec) -> Self {
         let mut store = StateStore::new();
         store.init_tool(&spec.id, spec.state_defaults.clone());
-        Self { spec, store }
+        Self { spec, store, document_facts: serde_json::Map::new() }
     }
 
     /// Build directly from raw workspace spec JSON. Returns `None` when
@@ -260,11 +277,21 @@ impl YamlTool {
     /// those references resolve to Null → 0.0, so the very first
     /// pan/zoom drag jumps from offset 0 instead of the current
     /// view position.
+    ///
+    /// `selection_orphan_count` is the reference-aware delete's question: a
+    /// tool that dispatches `delete_selection` (the Artboard tool's Delete)
+    /// runs its YAML here, and without the count the condition reads null and
+    /// the delete would strand a live reference without asking.
     fn active_document_payload(model: &Model) -> serde_json::Value {
         serde_json::json!({
             "view_offset_x": model.view_offset_x,
             "view_offset_y": model.view_offset_y,
             "zoom_level":    model.zoom_level,
+            // G11: the innermost isolation entry, which the selection tool's
+            // `hit_test(x, y, root)` scans inside (null when not isolated).
+            "isolation_root": model.isolation_stack.last(),
+            "selection_orphan_count":
+                crate::interpreter::document_views::selection_orphan_count(model.document()),
         })
     }
 
@@ -288,13 +315,14 @@ impl YamlTool {
         // here is cheap (Workspace::load() hits a OnceLock cache).
         let workspace = crate::interpreter::workspace::Workspace::load();
         let actions = workspace.as_ref().map(|ws| ws.actions());
-        let preferences = workspace
-            .as_ref()
-            .and_then(|ws| ws.data().get("preferences").cloned())
-            .unwrap_or(serde_json::Value::Null);
+        let preferences = crate::interpreter::preferences::current();
+        let mut active_document = Self::active_document_payload(model);
+        if let Some(o) = active_document.as_object_mut() {
+            o.extend(self.document_facts.clone());
+        }
         let ctx = serde_json::json!({
             "event": event_payload,
-            "active_document": Self::active_document_payload(model),
+            "active_document": active_document,
             "preferences": preferences,
         });
         // Registration tears down on guard drop — handler panics still
@@ -311,7 +339,7 @@ impl YamlTool {
         // that emit select_in_rect / translate_selection / copy_selection
         // originate, with the REAL StateStore (not renderer.rs's throwaway one).
         let action_name = format!("{} {}", self.spec.id, event_name);
-        run_effects(
+        run_effects_hosted(
             &effects,
             &ctx,
             &mut self.store,
@@ -322,8 +350,24 @@ impl YamlTool {
             // this store; the host takes it with `take_opened_dialog`.
             workspace.as_ref().map(|ws| ws.dialogs()),
             Some(action_name.as_str()),
+            &mut ToolHost,
         );
     }
+}
+
+/// The host a YAML tool's handlers run under. It declines every effect key and
+/// claims no action: a dispatched action runs its YAML (`delete_selection`,
+/// which the Artboard tool's Delete falls through to, asks through
+/// `active_document.selection_orphan_count`). A dialog that YAML opens lands in
+/// the tool's store, where the host's `take_opened_dialog` takes it.
+struct ToolHost;
+
+impl EffectHost for ToolHost {
+    fn run(&mut self, _key: &str, _arg: &serde_json::Value, _store: &mut StateStore,
+           _model: Option<&mut Model>) -> bool {
+        false
+    }
+
 }
 
 /// App-level `state.*` keys bridged into a tool's self-contained store
@@ -333,6 +377,13 @@ impl YamlTool {
 /// namespace (e.g. `transform_reference_point`) are deliberately absent so
 /// the bridge can never clobber a mid-gesture handler write. The set must
 /// stay identical across all four apps for cross-language equivalence.
+/// App-level `state.*` keys a tool's own handlers WRITE (the complement of
+/// [`BRIDGED_STATE_KEYS`]): copied UP from the tool's store to the app's after
+/// every event, so a dialog applying in the app's store (Rotate Options' OK)
+/// reads the point an Alt+click set (flask STATUS §537). Only a key the tool
+/// has set is copied, so a tool that never set it clobbers nothing.
+pub(crate) const TOOL_OWNED_STATE_KEYS: &[&str] = &["transform_reference_point"];
+
 pub(crate) const BRIDGED_STATE_KEYS: &[&str] = &[
     "fill_color",
     "stroke_color",
@@ -542,10 +593,15 @@ impl CanvasTool for YamlTool {
         // YAML handler key is `on_dblclick` to match the tool schema
         // (schema/tool.schema.json) — DOM / native frameworks also
         // use the shorter spelling.
+        // `doc_x` / `doc_y` as a press carries them (`pointer_event_payload`):
+        // the selection tool's double-click hit-tests in document space (G11).
+        let z = model.zoom_level;
         let payload = serde_json::json!({
             "type": "dblclick",
             "x": x,
             "y": y,
+            "doc_x": if z == 0.0 { x } else { (x - model.view_offset_x) / z },
+            "doc_y": if z == 0.0 { y } else { (y - model.view_offset_y) / z },
         });
         self.dispatch("on_dblclick", payload, model);
     }
@@ -559,6 +615,13 @@ impl CanvasTool for YamlTool {
         self.on_key_event(model, key, KeyMods::default())
     }
 
+    fn owned_globals(&self) -> Vec<(String, serde_json::Value)> {
+        TOOL_OWNED_STATE_KEYS.iter()
+            .map(|k| (k.to_string(), self.store.get(k).clone()))
+            .filter(|(_, v)| !v.is_null())
+            .collect()
+    }
+
     fn take_opened_dialog(&mut self) -> Option<(String, serde_json::Map<String, serde_json::Value>)> {
         let id = self.store.dialog_id()?.to_string();
         let params: serde_json::Map<String, serde_json::Value> = self.store.dialog_params()
@@ -568,6 +631,14 @@ impl CanvasTool for YamlTool {
             self.store.close_dialog();
         }
         Some((id, params))
+    }
+
+    fn set_document_facts(&mut self, facts: &serde_json::Value) {
+        self.document_facts = facts.as_object().cloned().unwrap_or_default();
+    }
+
+    fn claims_key(&self, key: &str) -> bool {
+        self.spec.claims_keys.iter().any(|k| k == key)
     }
 
     fn on_key_event(
@@ -2012,9 +2083,10 @@ fn draw_bbox_ghost(
             transform_apply::scale_matrix(sx, sy, rx, ry)
         }
         "rotate" => {
+            // Counter-clockwise on screen, as `drag_to_rotate_angle` has it.
             let theta_press = (py - ry).atan2(px - rx);
             let theta_cursor = (cy - ry).atan2(cx - rx);
-            let mut theta_deg = (theta_cursor - theta_press).to_degrees();
+            let mut theta_deg = (theta_press - theta_cursor).to_degrees();
             if shift { theta_deg = (theta_deg / 45.0).round() * 45.0; }
             transform_apply::rotate_matrix(theta_deg, rx, ry)
         }
@@ -2279,6 +2351,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
+            color: None,
         });
         Model::new(
             Document {
@@ -3007,6 +3080,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
+            color: None,
         });
         Model::new(
             Document {
@@ -3410,6 +3484,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
+            color: None,
         });
         Model::new(
             Document {
@@ -3524,6 +3599,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
+            color: None,
         });
         Model::new(
             Document {
@@ -3668,6 +3744,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
+            color: None,
         });
         Model::new(
             Document {
@@ -3745,6 +3822,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
+            color: None,
         });
         let mut model = Model::new(
             Document {
@@ -3830,6 +3908,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
+            color: None,
         });
         Model::new(
             Document {
@@ -3911,6 +3990,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
+            color: None,
         });
         let mut model = Model::new(
             Document {
@@ -4001,6 +4081,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
+            color: None,
         });
         Model::new(
             Document {
@@ -4071,6 +4152,80 @@ mod tests {
         let ws: serde_json::Value = serde_json::from_str(&raw).ok()?;
         let spec_json = ws.get("tools")?.get("pen")?;
         YamlTool::from_workspace_tool(spec_json)
+    }
+
+    /// G11 (STATUS-jas row 73), twin of Swift's `YamlToolIsolationProbeTests`:
+    /// an isolation action DISPATCHED FROM A TOOL's `on_dblclick` reaches the
+    /// document's stack (`Model::isolation_stack`), through
+    /// `effects::ISOLATION_STACK`. The control (`zoom_in`, zoom.yaml's form)
+    /// proves the handler ran, so a red here cannot be "on_dblclick never fired".
+    #[test]
+    fn a_tool_dispatched_isolation_action_reaches_the_models_stack() {
+        let tool_with = |effect: serde_json::Value| YamlTool::from_workspace_tool(&serde_json::json!({
+            "id": "g11_probe", "handlers": {"on_dblclick": [effect]}})).expect("probe spec");
+        // `[0, 0]` must be a CONTAINER (row 211), so the fixture is Swift's
+        // twin's shape: a layer holding a group holding a rect.
+        let mut model = model_with_rect_inside_group();
+        let before = model.zoom_level;
+        tool_with(serde_json::json!({"dispatch": {"action": "zoom_in",
+            "params": {"anchor_x": "event.x", "anchor_y": "event.y"}}}))
+            .on_double_click(&mut model, 5.0, 5.0);
+        assert!(model.zoom_level > before, "CONTROL: zoom_in from a tool left zoom {before} -> {}", model.zoom_level);
+        tool_with(serde_json::json!({"dispatch": {"action": "enter_isolation_mode",
+            "params": {"container_id": "'0.0'"}}}))
+            .on_double_click(&mut model, 5.0, 5.0);
+        assert_eq!(model.isolation_stack, vec![vec![0usize, 0]], "a tool-dispatched enter");
+        tool_with(serde_json::json!({"dispatch": {"action": "exit_isolation_mode"}}))
+            .on_double_click(&mut model, 5.0, 5.0);
+        assert!(model.isolation_stack.is_empty(), "a tool-dispatched exit left {:?}", model.isolation_stack);
+    }
+
+    /// G11 (STATUS-jas row 73), twin of Swift's `YamlSelectionIsolationTests`:
+    /// the SHIPPED selection tool on the shared hit-test fixture's document.
+    /// Double-click a group enters isolation, inside it a click selects the
+    /// group's child, double-click on empty canvas exits one level, a nested
+    /// group stacks, a leaf enters nothing. ⚠️ DECLARED, NOT BUILT: the miss's
+    /// zero-size marquee (`doc.select_in_rect`) is not yet scoped to isolation,
+    /// so a click outside the root is asserted only to select nothing INSIDE it.
+    #[test]
+    fn g11_the_selection_tool_enters_and_exits_isolation_from_the_canvas() {
+        let ws: serde_json::Value = serde_json::from_str(
+            include_str!(concat!("../../../workspace/", "workspace.json"))).unwrap();
+        let tool = || YamlTool::from_workspace_tool(&ws["tools"]["selection"]).expect("selection");
+        let fx: serde_json::Value = serde_json::from_str(
+            include_str!(concat!("../../../test_fixtures/", "layers/hit_test_root.json"))).unwrap();
+        let fresh = || Model::new(crate::geometry::test_json::test_json_to_document(&fx["document"].to_string()), None);
+        fn click(t: &mut YamlTool, m: &mut Model, x: f64, y: f64) {
+            t.on_press(m, x, y, false, false);
+            t.on_release(m, x, y, false, false);
+        }
+        fn dbl(t: &mut YamlTool, m: &mut Model, x: f64, y: f64) {
+            click(t, m, x, y); click(t, m, x, y);
+            t.on_double_click(m, x, y);
+        }
+        let sel = |m: &Model| { let mut p: Vec<Vec<usize>> = m.document().selection.iter().map(|e| e.path.clone()).collect(); p.sort(); p };
+
+        let (mut t, mut m) = (tool(), fresh());
+        dbl(&mut t, &mut m, 5.0, 5.0);
+        assert_eq!(m.isolation_stack, vec![vec![0usize, 0]], "double-click on G enters it");
+        click(&mut t, &mut m, 25.0, 5.0);
+        assert_eq!(sel(&m), vec![vec![0usize, 0, 1]], "inside isolation a click selects the group's child");
+        click(&mut t, &mut m, 45.0, 5.0);
+        assert!(!sel(&m).iter().any(|p| p.starts_with(&[0, 0])), "a click outside selects nothing inside it: {:?}", sel(&m));
+        dbl(&mut t, &mut m, 15.0, 50.0);
+        assert!(m.isolation_stack.is_empty(), "empty canvas exits: {:?}", m.isolation_stack);
+        click(&mut t, &mut m, 25.0, 5.0);
+        assert_eq!(sel(&m), vec![vec![0usize, 0]], "after exit a click selects the group again");
+
+        let (mut t, mut m) = (tool(), fresh());
+        dbl(&mut t, &mut m, 45.0, 5.0);
+        assert!(m.isolation_stack.is_empty(), "a leaf enters nothing");
+        dbl(&mut t, &mut m, 105.0, 5.0);
+        assert_eq!(m.isolation_stack, vec![vec![0usize, 2]], "the transformed group enters");
+        dbl(&mut t, &mut m, 105.0, 5.0);
+        assert_eq!(m.isolation_stack, vec![vec![0usize, 2], vec![0, 2, 0]], "a nested group stacks");
+        dbl(&mut t, &mut m, 150.0, 50.0);
+        assert_eq!(m.isolation_stack, vec![vec![0usize, 2]], "empty canvas exits ONE level");
     }
 
     #[test]
@@ -4501,6 +4656,7 @@ mod tests {
                 name: Some("L".to_string()),
                 ..Default::default()
             },
+            color: None,
         });
         Model::new(
             Document {
@@ -4958,6 +5114,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
+            color: None,
         });
         Model::new(
             Document {
@@ -5319,6 +5476,7 @@ mod tests {
                 children: vec![std::rc::Rc::new(group)],
                 isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
+            color: None,
             });
             Model::new(
                 Document {
@@ -5389,6 +5547,7 @@ mod tests {
                 children: vec![std::rc::Rc::new(a), std::rc::Rc::new(b)],
                 isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
+            color: None,
             });
             Model::new(
                 Document {
@@ -5573,6 +5732,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
+            color: None,
         });
         Model::new(
             Document {
@@ -5610,14 +5770,16 @@ mod tests {
         tool.on_move(&mut model, 410.0, 420.0, false, false, true);
         tool.on_release(&mut model, 410.0, 420.0, false, false);
 
-        // The committed scale lives in the ELEMENT TRANSFORM matrix
-        // (compose_matrix_over_paths writes common.transform); the rect's
-        // local x/y/w/h stay unchanged.
+        // The committed scale lives in a Transformed WRAPPER around the rect
+        // (route 4 slice 5); the frame it gives the rect is the scale, and the
+        // rect's local x/y/w/h stay unchanged.
         let elem = model
             .document()
             .get_element(&vec![0, 0])
             .expect("selected rect must exist after the gesture");
-        let t = elem.transform().copied().unwrap_or_default();
+        assert!(matches!(elem, crate::geometry::element::Element::Live(
+            crate::geometry::live::LiveVariant::Transformed(_))), "a wrapper: {elem:?}");
+        let t = elem.child_frame_transform().unwrap_or_default();
 
         let tol = 1e-6;
         // The reference (doc (0,0)) is the FIXED point of the scale.
@@ -5704,6 +5866,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
+            color: None,
         });
         Model::new(
             Document {
@@ -6099,6 +6262,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
+            color: None,
         });
         Model::new(
             Document {
@@ -6510,6 +6674,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
+            color: None,
         });
         Model::new(
             Document {
@@ -6741,6 +6906,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
+            color: None,
         });
         Model::new(
             Document {
@@ -6872,20 +7038,14 @@ mod tests {
     // Artboard has id, name, x, y, width, height — the fields asserted
     // here are x / y / width / height and the list length).
     //
-    // RESIZE COVERAGE NOTE: the resize gesture is NOT covered through
-    // the press-on-handle seam. probe_hit's resize-handle branch only
-    // fires when active_document.artboards_panel_selection_ids holds
-    // exactly one id, and it reads that from store.eval_context() —
-    // which, in the headless CanvasTool dispatch path, never carries an
-    // active_document namespace (YamlTool::dispatch builds an
-    // active_document payload with only view_offset / zoom; the doc.*
-    // effect handlers read the StateStore's own eval_context, which has
-    // no active_document at all). So a real press on a corner cannot
-    // transition the machine to `resizing` here. The resize MATH is
-    // already pinned directly in effects.rs
-    // (test_artboard_resize_compute_*); driving it through the seam
-    // would require app-level panel-selection plumbing the headless
-    // harness lacks. Reported, not faked.
+    // RESIZE COVERAGE: probe_hit's resize-handle branch fires only when
+    // the panel selection holds exactly one id. The tool runs on its own
+    // store, which never holds it, so every host hands it the Artboards
+    // panel's facts before each event (`set_document_facts`; the web's
+    // canvas handlers and the engine's pointer route, 2026-10-16), and the
+    // effect reads the call's `active_document` first. Until then a press
+    // on a handle could not reach `resizing` through this seam or in any
+    // app, and a press on the corner moved the artboard instead.
 
     /// Load the real Artboard tool from the embedded workspace bundle,
     /// the same path the running app uses.
@@ -6926,6 +7086,54 @@ mod tests {
             .find(|ab| ab.id == "A")
             .expect("artboard A must still be present");
         (a.x, a.y, a.width, a.height)
+    }
+
+    #[test]
+    fn artboard_parity_drag_a_handle_of_the_panel_selected_artboard_resizes_it() {
+        let mut tool = artboard_yaml_tool().expect("the artboard tool is in the workspace");
+        let drag = |tool: &mut YamlTool| {
+            let mut model = model_with_one_artboard();
+            tool.activate(&mut model);
+            // The SE handle of A (200, 200), dragged to (250, 230).
+            tool.on_press(&mut model, 200.0, 200.0, false, false);
+            tool.on_move(&mut model, 250.0, 230.0, false, false, true);
+            tool.on_release(&mut model, 250.0, 230.0, false, false);
+            artboard_a_rect(&model)
+        };
+        tool.set_document_facts(&serde_json::json!({ "artboards_panel_selection_ids": ["A"] }));
+        assert_eq!(drag(&mut tool), (0.0, 0.0, 250.0, 230.0), "the SE handle resizes; the NW corner stays");
+        // The control: with no panel selection there are no handles, so the
+        // same press is on the interior and the drag MOVES A.
+        tool.set_document_facts(&serde_json::json!({ "artboards_panel_selection_ids": [] }));
+        assert_eq!(drag(&mut tool), (50.0, 30.0, 200.0, 200.0), "no selection: the corner press moves A");
+    }
+
+    /// The Artboard tool's Delete with no artboard panel-selected falls through
+    /// to `delete_selection` (ARTBOARD_TOOL.md §Delete), the reference-aware
+    /// delete: a delete that would strand a live reference opens
+    /// `delete_orphan_confirm` (taken from the tool's store by the host) and
+    /// deletes nothing; otherwise it deletes.
+    #[test]
+    fn artboard_delete_falls_through_to_the_reference_aware_delete() {
+        use crate::document::controller::Controller;
+        use crate::document::test_fixture::{model_with, rect};
+        let mut tool = artboard_yaml_tool().expect("the artboard tool is in the workspace");
+        let mut model = model_with(vec![rect(0.0, 0.0, 10.0, 10.0), rect(20.0, 0.0, 10.0, 10.0)], &[0]);
+        crate::workspace::menu_native::make_instance(&mut model);
+        Controller::select_element(&mut model, &vec![0, 0]);
+        tool.activate(&mut model);
+        tool.set_document_facts(&serde_json::json!({ "artboards_panel_selection_ids": [] }));
+        let before = model.document().layers[0].children().unwrap().len();
+        tool.on_key(&mut model, "Delete");
+        assert_eq!(model.document().layers[0].children().unwrap().len(), before, "nothing deleted yet");
+        let (id, params) = tool.take_opened_dialog().expect("the orphan confirm opens");
+        assert_eq!(id, "delete_orphan_confirm");
+        assert_eq!(params.get("count"), Some(&serde_json::json!(1)));
+
+        Controller::select_element(&mut model, &vec![0, 1]);
+        tool.on_key(&mut model, "Delete");
+        assert_eq!(model.document().layers[0].children().unwrap().len(), before - 1, "no orphan: deleted");
+        assert!(tool.take_opened_dialog().is_none(), "and nothing asked");
     }
 
     #[test]

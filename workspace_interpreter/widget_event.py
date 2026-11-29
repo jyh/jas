@@ -54,10 +54,15 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from workspace_interpreter.effects import _set_by_scoped_target, run_effects
+from workspace_interpreter.effects import (
+    _set_by_scoped_target,
+    run_dialog_on_change,
+    run_effects,
+)
 from workspace_interpreter.expr import evaluate
 from workspace_interpreter.length import parse_length
 from workspace_interpreter.state_store import StateStore
+from workspace_interpreter.color_util import gradient_sb, strip_value
 
 # ── The table ──────────────────────────────────────────────────
 # WIDGET_EVENTS.md carries this table too, between its
@@ -72,7 +77,7 @@ TEXT_ENTRY_EVENTS = ("input", "blur", "keydown")
 INPUT_KINDS = frozenset({
     "number_input", "length_input", "text_input",
     "select", "icon_select", "icon_button_group", "reference_point_widget",
-    "combo_box", "slider", "color_bar",
+    "combo_box", "slider", "color_bar", "color_hue_bar", "color_gradient",
 })
 BOOLEAN_KINDS = frozenset({"toggle", "checkbox"})
 # A plain pick and an Alt pick of one declared item. They carry the ITEM,
@@ -101,6 +106,14 @@ CLICK_KINDS = frozenset({"button", "icon_button"})
 # The modifier keys a click carries as `event.*`; an absent one reads false.
 CLICK_MODIFIERS = ("shift", "ctrl", "meta", "alt")
 
+# The STOPS kind (WIDGET_EVENTS.md §The stops kind): a gesture crosses as
+# raw parameters and the slider law (gradient_law) applies it. Its one
+# behavior event, ``commit``, is "a gesture finished".
+STOPS_KINDS = frozenset({"gradient_slider"})
+STOPS_EVENTS = ("commit", "double_click")
+STOPS_GESTURES = ("press", "drag", "release", "press_midpoint", "drag_midpoint",
+                  "release_midpoint", "add", "key", "double_press")
+
 ALLOWED_EVENTS: dict[str, tuple[str, ...]] = {
     **{kind: COMMIT_EVENTS for kind in INPUT_KINDS},
     "text_input": COMMIT_EVENTS + TEXT_ENTRY_EVENTS,
@@ -109,6 +122,7 @@ ALLOWED_EVENTS: dict[str, tuple[str, ...]] = {
     **{kind: PRESS_EVENTS for kind in CHECK_KINDS},
     **{kind: CHOOSE_EVENTS for kind in OPTION_KINDS},
     **{kind: CLICK_EVENTS + POINTER_EVENTS for kind in CLICK_KINDS},
+    **{kind: STOPS_EVENTS for kind in STOPS_KINDS},
 }
 
 # The names a behavior's expressions can start from: the store's evaluation
@@ -117,6 +131,7 @@ ALLOWED_EVENTS: dict[str, tuple[str, ...]] = {
 # name, which the port's view supplies. The lint holds the YAML to this set.
 EVENT_ROOTS = frozenset({
     "event", "state", "panel", "tool", "dialog", "param", "active_document",
+    "data", "preferences",
 })
 
 # ── Refusals ───────────────────────────────────────────────────
@@ -126,6 +141,10 @@ MISSING_VALUE = "MissingValue"  # a commit carried no text at all
 DISABLED = "Disabled"           # bind.disabled is true
 WRONG_KIND = "WrongKind"        # commit on a non-input kind, press on a non-boolean
 WRONG_EVENT = "WrongEvent"      # an event the kind's procedure does not take
+NO_PRESS = "NoPress"            # a drag or release with no press snapshot
+LAW_REFUSED = "LawRefused"      # the slider law refused the gesture
+NOT_WRITABLE = "NotWritable"    # a stops widget whose binds are not panel fields
+WRONG_MODE = "WrongMode"        # a Color Picker strip or field pick off H mode
 
 
 @dataclass(frozen=True)
@@ -258,7 +277,13 @@ def parse_commit(widget: dict, text: str) -> tuple[bool, Any]:
             return refused
         return (True, _clamp(_snap(v, lo, _as_bound(widget.get("step"))), lo, hi))
 
-    if kind == "color_bar":
+    if kind == "color_hue_bar":
+        # ONE number v, clamped to [0,1] (finding 13): the strip's pick
+        # (color_util.strip_value) never reads a u, so its text carries none.
+        v = number_commit(text, 0.0, 1.0)
+        return refused if v is None else (True, v)
+
+    if kind in ("color_bar", "color_gradient"):
         # A point normalized to [0,1]^2 (fork B2): "u,v", each coordinate in
         # the number grammar, each clamped. The colour is
         # color_util.color_bar_rgb(u, v); the parse stops at the point.
@@ -297,6 +322,44 @@ def parse_commit(widget: dict, text: str) -> tuple[bool, Any]:
 
 _WRITABLE_RE = re.compile(r"(panel|dialog)\.([A-Za-z0-9_]+)", re.ASCII)
 _GLOBAL_RE = re.compile(r"state\.([A-Za-z0-9_]+)", re.ASCII)
+
+
+# The Color Picker's strip and field (finding 13, WIDGET_EVENTS.md §The bound
+# target): a commit writes the PICK, rounded half away from zero, to the
+# dialog's binds, and only in H mode (`dialog.radio_channel`, absent = h).
+PICKER_PICK_KINDS = ("color_hue_bar", "color_gradient")
+HUE_MAX = 359.0
+
+
+def _half_away(x: float) -> int:
+    return math.floor(x + 0.5) if x >= 0 else -math.floor(-x + 0.5)
+
+
+def _commit_picker_pick(widget: dict, value, store: StateStore, panel,
+                        run_kwargs: dict) -> EventResult:
+    # Only a TEXT mode other than h refuses; anything else reads as h, as
+    # the engine's door and its pictures read it (#794's LOW 2).
+    mode = evaluate_in(store, "dialog.radio_channel")
+    if isinstance(mode, str) and mode != "h":
+        return EventResult("refused", reason=WRONG_MODE)
+    bind = widget.get("bind") if isinstance(widget.get("bind"), dict) else {}
+    if widget.get("type") == "color_hue_bar":
+        writes = [(bind.get("value"), _half_away(strip_value(value, HUE_MAX)))]
+    else:
+        s, b = gradient_sb(value[0], value[1])
+        writes = [(bind.get("saturation"), _half_away(s)), (bind.get("brightness"), _half_away(b))]
+    written = False
+    for expr, picked in writes:
+        # A pick writes a DIALOG target, and only outside a panel, as the
+        # engine's door does (#794's LOW 1): both widgets are the dialog's.
+        target = writable_target(expr)
+        if target is not None and target[0] == "dialog" and panel is None:
+            _write_bind(target, picked, store, panel)
+            written = True
+    ran = _run_behaviors(_declared(widget, COMMIT_EVENTS), value, store, run_kwargs)
+    _settle(store, run_kwargs)
+    return EventResult("committed" if written or ran else "inert", value=value,
+                       bind_written=written, behaviors_run=ran)
 
 
 def bound_target(widget: dict) -> str | None:
@@ -344,6 +407,14 @@ def _write_bind(target: tuple[str, str], value, store: StateStore, panel) -> Non
             store.set(global_key, value)
 
 
+def _settle(store: StateStore, run_kwargs: dict) -> None:
+    """End the event as one batch ends: a write to a field of the open dialog
+    runs the dialog's ``on_change`` action, once (WIDGET_EVENTS.md, "The bound
+    target"). The hook fires only while the dialog is dirty, so after a
+    behavior batch that already fired it this is a no-op."""
+    run_dialog_on_change({}, store, **run_kwargs)
+
+
 def evaluate_in(store: StateStore, expr: str, ctx: dict | None = None):
     """Evaluate ``expr`` against the store, as a behavior would see it."""
     return evaluate(expr, store.eval_context(ctx or {})).value
@@ -370,20 +441,25 @@ def _declared(widget: dict, events: tuple[str, ...]) -> list[dict]:
 
 def _run_behaviors(behaviors: list[dict], value, store, run_kwargs: dict,
                    scope: dict | None = None, event: dict | None = None) -> int:
-    """Run ``behaviors`` in order; the count excludes a false ``condition``.
+    """Run ``behaviors`` in order; the count excludes a false ``condition``
+    and a body-less entry (no ``action``, no non-empty ``effects``:
+    WIDGET_EVENTS.md, "A behavior with no body"), which runs nothing.
     ``scope`` adds names beside ``event`` (a pick's ``item``). ``event``
     replaces the default ``{"value": value}`` (a click's modifiers)."""
     ran = 0
     for b in behaviors:
+        effects = b.get("effects")
+        action = b.get("action")
+        has_effects = isinstance(effects, list) and len(effects) > 0
+        if not has_effects and not isinstance(action, str):
+            continue
         ctx = {**(scope or {}), "event": event if event is not None else {"value": value}}
         condition = b.get("condition")
         if isinstance(condition, str) and not evaluate(
                 condition, store.eval_context(ctx)).to_bool():
             continue
-        effects = b.get("effects")
-        if isinstance(effects, list):
+        if has_effects:
             run_effects(effects, ctx, store, **run_kwargs)
-        action = b.get("action")
         if isinstance(action, str):
             dispatch = {"action": action, "params": b.get("params") or {}}
             run_effects([{"dispatch": dispatch}], ctx, store, **run_kwargs)
@@ -407,12 +483,15 @@ def commit(widget: dict, text: str | None, store: StateStore, *,
     accepted, value = parse_commit(widget, text)
     if not accepted:
         return EventResult("refused", reason=BAD_VALUE)
+    if widget.get("type") in PICKER_PICK_KINDS:
+        return _commit_picker_pick(widget, value, store, panel, run_kwargs)
 
     target = writable_target(bound_target(widget))
     if target is not None:
         _write_bind(target, value, store, panel)
     ran = _run_behaviors(_declared(widget, COMMIT_EVENTS), value, store,
                          run_kwargs)
+    _settle(store, run_kwargs)
     outcome = "committed" if target is not None or ran else "inert"
     return EventResult(outcome, value=value,
                        bind_written=target is not None, behaviors_run=ran)
@@ -442,6 +521,7 @@ def press(widget: dict, store: StateStore, *, panel: dict | None,
     if target is None:
         return EventResult("inert", value=value)
     _write_bind(target, value, store, panel)
+    _settle(store, run_kwargs)
     return EventResult("committed", value=value, bind_written=True)
 
 
@@ -474,6 +554,7 @@ def check(widget: dict, store: StateStore, *, panel: dict | None,
             _write_bind(target, True, store, panel)
             written = True
     ran += _run_behaviors(_declared(widget, PRESS_EVENTS), True, store, run_kwargs)
+    _settle(store, run_kwargs)
     return EventResult("committed" if ran or written else "inert", value=True,
                        bind_written=written, behaviors_run=ran)
 
@@ -507,6 +588,7 @@ def choose(widget: dict, option_id, event: str, store: StateStore, *,
     if target is not None:
         _write_bind(target, option_id, store, panel)
     ran = _run_behaviors(_declared(widget, (event,)), option_id, store, run_kwargs)
+    _settle(store, run_kwargs)
     return EventResult("committed" if target is not None or ran else "inert",
                        value=option_id, bind_written=target is not None,
                        behaviors_run=ran)
@@ -543,6 +625,42 @@ def click(widget: dict, event: str, store: StateStore, *, panel: dict | None,
     ran = _run_behaviors([{"action": action, "params": widget.get("params")}],
                          None, store, run_kwargs, event=mods)
     return EventResult("committed", behaviors_run=ran)
+
+
+def text_entry(widget: dict, event: str, store: StateStore, *,
+               panel: dict | None, text: str | None, key: str | None = None,
+               modifiers: dict | None = None, scope: dict | None = None,
+               **run_kwargs) -> EventResult:
+    """Deliver a text-entry event (``input``, ``keydown``, ``blur``) to a
+    ``text_input`` (WIDGET_EVENTS.md §Typing in a text field).
+
+    ``event.value`` is ``text``, the field's text (for ``keydown``, the text
+    BEFORE the key acts). ``event.key`` is the key's name (``Enter``,
+    ``Escape``, a printable character) on ``keydown`` only; a ``keydown``
+    without one is refused. The four modifiers ride beside them. ``scope``
+    adds names beside ``event`` (a template row's ``node``). Only the
+    behaviors declared for THIS event run; none of these is a commit, and no
+    bind is written. Refuse a wrong kind, an event outside the three, a
+    missing text and a disabled widget.
+    """
+    del panel  # no bind write: accepted for the procedures' common signature
+    if widget.get("type") != "text_input":
+        return EventResult("refused", reason=WRONG_KIND)
+    if event not in TEXT_ENTRY_EVENTS:
+        return EventResult("refused", reason=WRONG_EVENT)
+    if text is None or (event == "keydown" and not isinstance(key, str)):
+        return EventResult("refused", reason=MISSING_VALUE)
+    if _is_disabled(widget, store):
+        return EventResult("refused", reason=DISABLED)
+    ev = {k: bool((modifiers or {}).get(k, False)) for k in CLICK_MODIFIERS}
+    ev["value"] = text
+    if event == "keydown":
+        ev["key"] = key
+    ran = _run_behaviors(_declared(widget, (event,)), text, store, run_kwargs,
+                         scope=scope, event=ev)
+    _settle(store, run_kwargs)
+    return EventResult("committed" if ran else "inert", value=text,
+                       behaviors_run=ran)
 
 
 def _as_text(v) -> str | None:
@@ -597,3 +715,165 @@ def pick(widget: dict, item_value, event: str, store: StateStore, *,
                          run_kwargs, scope={"item": item})
     return EventResult("committed" if ran else "inert", value=item_value,
                        behaviors_run=ran)
+
+
+# ── The stops kind (WIDGET_EVENTS.md §The stops kind) ─────────
+
+#: The suffix of the panel key a press snapshots into, beside the bound
+#: stops (``panel.stops`` -> ``panel.stops__press``).
+PRESS_SUFFIX = "__press"
+
+#: A key's nudge: (plain, with Shift); Home and End go to 0 and 100.
+NUDGE = {"Left": (-1, -10), "Right": (1, 10)}
+
+
+def _stops_targets(widget: dict) -> dict | None:
+    """The three binds a stops widget writes, each a ``panel.`` key, or
+    ``None`` when any is missing or not a panel field."""
+    bind = widget.get("bind")
+    if not isinstance(bind, dict):
+        return None
+    out = {}
+    for name in ("stops", "selected_stop_index", "selected_midpoint_index"):
+        t = writable_target(bind.get(name))
+        if t is None or t[0] != "panel":
+            return None
+        out[name] = t[1]
+    return out
+
+
+def gesture(widget: dict, name: str, params: dict, store: StateStore, *,
+            panel: dict | None, **run_kwargs) -> EventResult:
+    """Apply one slider gesture to a STOPS widget.
+
+    ``press`` / ``press_midpoint`` select and snapshot the bound stops, with
+    the GRAB: how far the pointer's ``location`` lay from the pressed marker.
+    ``drag`` / ``drag_midpoint`` apply the law to the SNAPSHOT at the
+    pointer's location less the grab, so a marker moves by how far the
+    pointer moved, never to the pointer (a click off its centre moves
+    nothing), and write the
+    stops and selection, running no behavior. ``release`` /
+    ``release_midpoint`` write the same way, clear the snapshot, and run the
+    ``commit`` behaviors with ``event.value`` the new stops; so do ``add``
+    and ``key``, over the current stops. A refusal writes nothing."""
+    from workspace_interpreter import gradient_law as law
+    if widget.get("type") not in STOPS_KINDS:
+        return EventResult("refused", reason=WRONG_KIND)
+    if name not in STOPS_GESTURES:
+        return EventResult("refused", reason=WRONG_EVENT)
+    if _is_disabled(widget, store):
+        return EventResult("refused", reason=DISABLED)
+    keys = _stops_targets(widget)
+    if keys is None:
+        return EventResult("refused", reason=NOT_WRITABLE)
+    panel_id = store.get_active_panel_id()
+    read = lambda k: store.get_panel(panel_id, k)
+    write = lambda k, v: _write_bind(("panel", k), v, store, panel)
+    press_key = keys["stops"] + PRESS_SUFFIX
+    stops = read(keys["stops"]) or []
+    refused = EventResult("refused", reason=LAW_REFUSED)
+
+    def select(stop: int, midpoint: int) -> None:
+        write(keys["selected_stop_index"], stop)
+        write(keys["selected_midpoint_index"], midpoint)
+
+    def finish(new_stops, stop: int, midpoint: int) -> EventResult:
+        write(keys["stops"], new_stops)
+        select(stop, midpoint)
+        ran = _run_behaviors(_declared(widget, ("commit",)), new_stops, store,
+                             run_kwargs)
+        return EventResult("committed", value=new_stops, bind_written=True,
+                           behaviors_run=ran)
+
+    if name in ("press", "press_midpoint"):
+        kind = "stop" if name == "press" else "midpoint"
+        i = params.get("index" if kind == "stop" else "pair")
+        n = len(stops) if kind == "stop" else len(stops) - 1
+        if isinstance(i, bool) or not isinstance(i, int) or not 0 <= i < n:
+            return refused
+        at = params.get("location")
+        if isinstance(at, bool) or not isinstance(at, (int, float)):
+            return refused
+        if kind == "stop":
+            here = stops[i]["location"]
+        else:
+            a, b = stops[i]["location"], stops[i + 1]["location"]
+            here = a + (b - a) * stops[i].get("midpoint_to_next", 50) / 100
+        write(press_key, {"kind": kind, "index": i, "stops": stops, "grab": at - here})
+        if kind == "stop":
+            select(i, -1)
+        else:
+            select(-1, i)
+        return EventResult("committed", bind_written=True)
+
+    if name in ("drag", "release", "drag_midpoint", "release_midpoint"):
+        kind = "stop" if name in ("drag", "release") else "midpoint"
+        snap = read(press_key)
+        if not isinstance(snap, dict) or snap.get("kind") != kind:
+            return EventResult("refused", reason=NO_PRESS)
+        at = params.get("location")
+        if isinstance(at, (int, float)) and not isinstance(at, bool):
+            at = at - snap.get("grab", 0)
+        if kind == "stop":
+            got = law.drag_stop(snap["stops"], snap["index"], at, params.get("dy"))
+            if got is None:
+                return refused
+            new_stops, sel = got
+            sel_stop, sel_mid = sel, -1
+        else:
+            new_stops = law.drag_midpoint(snap["stops"], snap["index"], at)
+            if new_stops is None:
+                return refused
+            sel_stop, sel_mid = -1, snap["index"]
+        if name.startswith("drag"):
+            write(keys["stops"], new_stops)
+            select(sel_stop, sel_mid)
+            return EventResult("committed", value=new_stops, bind_written=True)
+        write(press_key, None)
+        return finish(new_stops, sel_stop, sel_mid)
+
+    if name == "double_press":
+        # Row 198: select the stop as a press does (no snapshot: a double
+        # press is not a drag), then run the double_click behaviors with
+        # event.value the stop's colour. No stops are written.
+        i = params.get("index")
+        if isinstance(i, bool) or not isinstance(i, int) or not 0 <= i < len(stops):
+            return refused
+        select(i, -1)
+        ran = _run_behaviors(_declared(widget, ("double_click",)), stops[i].get("color"),
+                             store, run_kwargs)
+        return EventResult("committed", bind_written=True, behaviors_run=ran)
+
+    if name == "add":
+        got = law.add_stop(stops, params.get("location"))
+        if got is None:
+            return refused
+        return finish(got[0], got[1], -1)
+
+    # key
+    key, shift = params.get("key"), bool(params.get("shift"))
+    stop, midpoint = read(keys["selected_stop_index"]), read(keys["selected_midpoint_index"])
+    if isinstance(stop, int) and 0 <= stop < len(stops):
+        if key in ("Delete", "Backspace"):
+            got = law.delete_stop(stops, stop)
+        elif key in NUDGE or key in ("Home", "End"):
+            here = stops[stop]["location"]
+            to = (here + NUDGE[key][shift] if key in NUDGE
+                  else 0 if key == "Home" else 100)
+            got = law.drag_stop(stops, stop, to, 0)
+        else:
+            return EventResult("inert")
+        if got is None:
+            return refused
+        return finish(got[0], got[1], -1)
+    if isinstance(midpoint, int) and 0 <= midpoint < len(stops) - 1:
+        if key in NUDGE or key in ("Home", "End"):
+            here = stops[midpoint]["midpoint_to_next"]
+            to = (here + NUDGE[key][shift] if key in NUDGE
+                  else 0 if key == "Home" else 100)
+            new_stops = law.set_midpoint(stops, midpoint, to)
+            if new_stops is None:
+                return refused
+            return finish(new_stops, -1, midpoint)
+        return EventResult("inert")
+    return EventResult("inert")

@@ -32,6 +32,8 @@ its i-th child = ``[i]``, a foreach's i-th expansion = ``[..., i]``).
 """
 from __future__ import annotations
 
+import math
+
 from typing import Any
 
 from .expr import evaluate, evaluate_text
@@ -94,6 +96,16 @@ _LAYOUT_CONTAINER_TYPES = frozenset({
 })
 
 
+def _is_layout_only(node: dict) -> bool:
+    """A layout-only node, which the render plan never sends as a leaf: the
+    container types, and a `tree_view` laid out as its foreach expansion
+    (STATUS-jas item 38; flask §603 measured the shell drawing a `tree_view`
+    placeholder behind the rows when this test read the type alone)."""
+    if node.get("type") == "tree_view":
+        return _is_container(node)
+    return node.get("type") in _LAYOUT_CONTAINER_TYPES
+
+
 def _has_chrome(node: dict) -> bool:
     """A layout-only container still worth drawing — it carries a border /
     background (static or a `bind.background`, e.g. a selected-row highlight)."""
@@ -132,7 +144,7 @@ def render_plan(panel_node: dict, avail_w: int, avail_h: int = 0,
             "node": node,
             "ctx": it.get("ctx") or {},
         }
-        if node.get("type") in _LAYOUT_CONTAINER_TYPES:
+        if _is_layout_only(node):
             if _has_chrome(node):
                 chrome.append(entry)
         else:
@@ -148,6 +160,11 @@ def _style(node: dict) -> dict:
 
 
 def _is_container(node: dict) -> bool:
+    # A `tree_view` that declares a `foreach` + `do` (the Layers tree,
+    # STATUS-jas item 38) is laid out as its expansion, like any foreach
+    # container; one without them stays a fixed leaf.
+    if node.get("type") == "tree_view":
+        return isinstance(node.get("foreach"), dict) and bool(node.get("do"))
     return node.get("type") in _CONTAINER_TYPES
 
 
@@ -172,6 +189,23 @@ def _text_w(node: dict, key: str, ctx: dict) -> int:
     except Exception:
         resolved = raw
     return len(resolved) * CHAR_WIDTH
+
+
+def _button_label_w(node: dict, ctx: dict) -> int:
+    """A button's label as it draws: ``bind.label`` evaluated as an
+    expression when that yields a string, else the static ``label`` (Rust
+    ``render_button``). Measuring the static key alone planned a bound label
+    at 0 (flask STATUS §569, finding L)."""
+    bind = node.get("bind")
+    expr = bind.get("label") if isinstance(bind, dict) else None
+    if isinstance(expr, str):
+        try:
+            value = evaluate(expr, ctx).value
+        except Exception:
+            value = None
+        if isinstance(value, str):
+            return len(value) * CHAR_WIDTH
+    return _text_w(node, "label", ctx)
 
 
 def _radio_group_w(node: dict, ctx: dict) -> int:
@@ -210,6 +244,17 @@ def _resolve_dim(v: Any, avail: int) -> int | None:
     return None
 
 
+def _dim(v: Any, ctx: dict) -> Any:
+    """A style dimension as written, with a template (``"{{node.depth * 16}}"``,
+    the Layers row's indent, STATUS-jas item 38) evaluated in the node's scope
+    first, as a bound text is; ``_resolve_dim`` then reads the number. A
+    template that does not yield a number resolves to None, as any unparsable
+    dimension does."""
+    if isinstance(v, str) and "{{" in v:
+        return evaluate_text(v, ctx)
+    return v
+
+
 def _parse_padding(v: Any) -> tuple[int, int, int, int]:
     if v is None:
         return (0, 0, 0, 0)
@@ -233,12 +278,34 @@ def _parse_padding(v: Any) -> tuple[int, int, int, int]:
     return (0, 0, 0, 0)
 
 
-def _visible_children(node: dict) -> list[tuple[int, dict]]:
+def _hidden(node: dict, ctx: dict) -> bool:
+    """True when a node draws nothing, so it takes no space (CSS
+    ``display: none``): a static ``visible: false``, or a dynamic
+    ``visible: <expr>`` / ``bind.visible`` that evaluates false in the node's
+    scope. A bound-hidden child that kept its width over-subscribed its row
+    (the Layers rename field beside every row's name squeezed the indent,
+    flask STATUS §603/§617). An expression that cannot be evaluated keeps
+    the child, as the renderers show it."""
+    v = node.get("visible")
+    if v is False:
+        return True
+    exprs = [v] if isinstance(v, str) else []
+    bind = node.get("bind")
+    if isinstance(bind, dict) and isinstance(bind.get("visible"), str):
+        exprs.append(bind["visible"])
+    for expr in exprs:
+        try:
+            if not evaluate(expr, ctx).to_bool():
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def _visible_children(node: dict, ctx: dict) -> list[tuple[int, dict]]:
     out = []
     for i, c in enumerate(node.get("children") or []):
-        if isinstance(c, dict) and c.get("visible") is False:
-            continue
-        if isinstance(c, dict):
+        if isinstance(c, dict) and not _hidden(c, ctx):
             out.append((i, c))
     return out
 
@@ -259,7 +326,9 @@ def _grid_cols(node: dict) -> int:
 def _flex(node: dict) -> int:
     f = _style(node).get("flex")
     w = int(f) if isinstance(f, (int, float)) else 0
-    if w == 0 and node.get("type") == "spacer":
+    # A spacer fills the leftover (flex 1) unless it declares its width: the
+    # Layers indent is `width: depth * 16` and must not grow on a short row.
+    if w == 0 and node.get("type") == "spacer" and "width" not in _style(node):
         w = 1
     return w
 
@@ -273,7 +342,7 @@ def _leaf_size(node: dict, avail_w: int, ctx: dict) -> int:
     elif t == "text":
         w = _text_w(node, "content", ctx)
     elif t == "button":
-        w = _text_w(node, "label", ctx) + 16
+        w = _button_label_w(node, ctx) + 16
     elif t in ("checkbox", "toggle", "radio"):
         w = 16 + 4 + _text_w(node, "label", ctx)
     elif t == "radio_group":
@@ -295,22 +364,39 @@ def _leaf_size(node: dict, avail_w: int, ctx: dict) -> int:
     size = _size(node)
     if size is not None:
         w = size
-    rw = _resolve_dim(st.get("width"), avail_w)
+    rw = _resolve_dim(_dim(st.get("width"), ctx), avail_w)
     if rw is not None:
         w = rw
-    rmw = _resolve_dim(st.get("min_width"), avail_w)
+    rmw = _resolve_dim(_dim(st.get("min_width"), ctx), avail_w)
     if rmw is not None:
         w = max(w, rmw)
     return w
 
 
-def _leaf_h(node: dict) -> int:
-    t = node.get("type")
-    h = _resolve_dim(_style(node).get("height"), 0)
-    if h is not None:
-        return h
-    size = _size(node)
-    return size if size is not None else _KIND_HEIGHT.get(t, 20)
+def _leaf_h(node: dict, w: int) -> int:
+    """A leaf's height at its FINAL width ``w``. A declared ``height`` (or
+    B.9's ``size``) is the height; else an ``aspect_ratio`` (width / height)
+    gives ``w / r``, rounded half away from zero; else the kind's height.
+    Then ``min_height`` floors it (row 62, STATUS-flask §703: B.6 for a leaf,
+    ``min_width``'s twin)."""
+    st = _style(node)
+    h = _resolve_dim(st.get("height"), 0)
+    if h is None:
+        h = _size(node)
+    if h is None:
+        ar = _aspect(node)
+        h = math.floor(w / ar + 0.5) if ar is not None else _KIND_HEIGHT.get(node.get("type"), 20)
+    floor = _resolve_dim(st.get("min_height"), 0)
+    return max(h, floor) if floor is not None else h
+
+
+def _aspect(node: dict) -> float | None:
+    """Row 62: a leaf's ``style.aspect_ratio`` (width / height), a positive
+    number; else None."""
+    v = _style(node).get("aspect_ratio")
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+        return float(v)
+    return None
 
 
 def _size(node: dict) -> int | None:
@@ -374,18 +460,18 @@ def _natural_w(node: dict, ctx: dict) -> int:
     st = _style(node)
     # B.5: a declared width is the container's natural width. A percentage has
     # nothing to resolve against here and is ignored, as a leaf's is.
-    declared = _resolve_dim(st.get("width"), -1)
+    declared = _resolve_dim(_dim(st.get("width"), ctx), -1)
     if declared is not None:
         return declared
     _pt, pr, _pb, pl = _parse_padding(st.get("padding"))
     gap = _gap(node)
     if node.get("type") == "disclosure":
-        kids = _visible_children(node)
+        kids = _visible_children(node, ctx)
         inner = max((_natural_w(c, ctx) for _, c in kids), default=0)
         return inner + pl + pr
     if isinstance(node.get("foreach"), dict) and node.get("do"):
         return _natural_w(node["do"], ctx) + pl + pr
-    kids, placed = _split_positioned(_visible_children(node))
+    kids, placed = _split_positioned(_visible_children(node, ctx))
     # B.8: the natural width reaches the rightmost positioned child.
     reach = max((_position(c)[0] + _natural_w(c, ctx) for _, c in placed), default=0)
     return max(_flow_natural_w(node, kids, gap, ctx) + pl + pr, reach + pl)
@@ -417,7 +503,7 @@ def _measure(node: dict, path: list[int], avail_w: int, avail_h: int,
     if _is_container(node) or node.get("type") == "disclosure":
         # B.5: a container's declared width is honoured as its height is (B.4),
         # clamped to the width it is given; its children are laid out in it.
-        declared = _resolve_dim(st.get("width"), avail_w)
+        declared = _resolve_dim(_dim(st.get("width"), ctx), avail_w)
         if declared is not None:
             avail_w = min(declared, avail_w) if avail_w > 0 else declared
     inner_w = avail_w - pl - pr
@@ -429,15 +515,16 @@ def _measure(node: dict, path: list[int], avail_w: int, avail_h: int,
         elif isinstance(node.get("foreach"), dict) and node.get("do"):
             ch_items, content_h = _foreach(node, path, inner_w, gap, ctx)
         elif node.get("type") == "grid":
-            ch_items, content_h = _grid2d(_visible_children(node), path, inner_w,
+            ch_items, content_h = _grid2d(_visible_children(node, ctx), path, inner_w,
                                           gap, _grid_cols(node), ctx)
         else:
-            children, placed = _split_positioned(_visible_children(node))
+            children, placed = _split_positioned(_visible_children(node, ctx))
             lay = _resolved_layout(node)
             if lay == "row" and any(_has_col(c) for _, c in children):
                 ch_items, content_h = _grid(children, path, inner_w, gap, ctx)
             elif lay == "row":
-                ch_items, content_h = _flow(children, path, inner_w, gap, ctx)
+                ch_items, content_h = _flow(children, path, inner_w, gap, ctx,
+                                            _stretch_h(node, pt, pb))
             else:
                 ch_items, content_h = _column(children, path, inner_w, gap, inner_h, ctx)
             if placed:
@@ -468,7 +555,7 @@ def _measure(node: dict, path: list[int], avail_w: int, avail_h: int,
     # width available so it cannot overrun a neighbour (text/labels may clip).
     if avail_w > 0 and w > avail_w:
         w = avail_w
-    h = _leaf_h(node)
+    h = _leaf_h(node, w)
     return (w, h, [{"path": list(path), "x": 0, "y": 0, "w": w, "h": h, "node": node, "ctx": ctx}])
 
 
@@ -524,7 +611,90 @@ def _column(children, path, inner_w, gap, avail_h, ctx) -> tuple[list[dict], int
     return items, (cy - gap if n else 0)
 
 
-def _flow(children, path, inner_w, gap, ctx) -> tuple[list[dict], int]:
+def _floor_w(node: dict, ctx: dict) -> int:
+    """The least width a row may shrink ``node`` to (STATUS-flask 705 (1b)):
+    CSS ``min-width`` beats ``flex-shrink``. A leaf's floor is its declared
+    ``min_width`` (a percentage has nothing to resolve against and is
+    ignored, as in ``_natural_w``). A container's is its content's, as a flex
+    item's automatic minimum is: a row sums its cells' floors and gaps, any
+    other container takes its widest child's, both plus padding. A node with
+    no floor anywhere inside it has 0 and shrinks as before."""
+    if not (_is_container(node) or node.get("type") == "disclosure"):
+        f = _resolve_dim(_dim(_style(node).get("min_width"), ctx), -1)
+        return f if f is not None and f > 0 else 0
+    if isinstance(node.get("foreach"), dict):
+        return 0
+    kids, _placed = _split_positioned(_visible_children(node, ctx))
+    floors = [_floor_w(c, ctx) for _, c in kids]
+    if not any(floors):
+        return 0
+    _pt, pr, _pb, pl = _parse_padding(_style(node).get("padding"))
+    if (node.get("type") != "disclosure" and _resolved_layout(node) == "row"
+            and not any(_has_col(c) for _, c in kids)):
+        inner = sum(floors) + _gap(node) * (len(kids) - 1)
+    else:
+        inner = max(floors)
+    return inner + pl + pr
+
+
+def _stretch_h(node: dict, pt: int, pb: int) -> int | None:
+    """A row's cross-axis rule (STATUS-flask 705 (2), CSS ``align-items:
+    stretch``). ``None`` when the row declares an alignment other than
+    ``stretch``: its leaves are centred, as before. Otherwise the height its
+    heightless leaves take: its declared height less its padding, or 0 for
+    "its tallest child"."""
+    if _style(node).get("alignment") not in (None, "stretch"):
+        return None
+    h = _resolve_dim(_style(node).get("height"), 0)
+    return max(h - pt - pb, 0) if h is not None else 0
+
+
+def _stretches(node: dict) -> bool:
+    """A leaf that declares no ``height``, ``size`` or ``aspect_ratio``."""
+    if _is_container(node) or node.get("type") == "disclosure":
+        return False
+    return (_resolve_dim(_style(node).get("height"), 0) is None
+            and _size(node) is None and _aspect(node) is None)
+
+
+def _shrink(nat: list[int], floors: list[int], avail: int) -> list[int]:
+    """Shrink ``nat`` to sum to ``avail``, each cell in proportion to its
+    natural width but never below its floor (STATUS-flask 705 (1b)). A cell
+    whose share would fall below its floor is frozen there and the rest are
+    re-shared, until none is; the rounding remainder then goes one pixel at a
+    time to the unfrozen cells in order (deterministic). When the floors
+    alone exceed ``avail`` they cannot all hold, and every cell shrinks in
+    proportion as it did before."""
+    n = len(nat)
+    floors = [min(f, w) for f, w in zip(floors, nat)]
+    if sum(floors) > avail:
+        floors = [0] * n
+    widths = [0] * n
+    frozen = [False] * n
+    while True:
+        free = [k for k in range(n) if not frozen[k]]
+        space = avail - sum(widths[k] for k in range(n) if frozen[k])
+        total = sum(nat[k] for k in free)
+        share = {k: (nat[k] * space // total if total > 0 else 0) for k in free}
+        over = [k for k in free if share[k] < floors[k]]
+        if not over:
+            for k in free:
+                widths[k] = share[k]
+            break
+        for k in over:
+            frozen[k] = True
+            widths[k] = floors[k]
+    rem = avail - sum(widths)
+    order = [k for k in range(n) if not frozen[k]] or list(range(n))
+    j = 0
+    while rem > 0:
+        widths[order[j]] += 1
+        rem -= 1
+        j = (j + 1) % len(order)
+    return widths
+
+
+def _flow(children, path, inner_w, gap, ctx, stretch_h=None) -> tuple[list[dict], int]:
     n = len(children)
     nat = [_natural_w(c, ctx) for _i, c in children]
     weights = [_flex(c) for _i, c in children]
@@ -532,18 +702,12 @@ def _flow(children, path, inner_w, gap, ctx) -> tuple[list[dict], int]:
     fixed = sum(nat) + (gap * (n - 1) if n else 0)
     widths = list(nat)
     if inner_w > 0 and fixed > inner_w:
-        # Over-subscribed: shrink every cell proportionally to fit the row, then
-        # hand out the rounding remainder one pixel at a time (deterministic).
+        # Over-subscribed: shrink every cell proportionally to fit the row,
+        # never below a floor it declares (STATUS-flask 705 (1b)).
         avail = inner_w - gap * (n - 1 if n else 0)
         total = sum(nat)
         if total > 0 and avail > 0:
-            widths = [w * avail // total for w in nat]
-            rem = avail - sum(widths)
-            k = 0
-            while rem > 0 and n:
-                widths[k] += 1
-                rem -= 1
-                k = (k + 1) % n
+            widths = _shrink(nat, [_floor_w(c, ctx) for _i, c in children], avail)
     elif inner_w > 0 and sumw > 0:
         # Fits: distribute the leftover width to flex-weighted children.
         leftover = inner_w - fixed
@@ -567,10 +731,25 @@ def _flow(children, path, inner_w, gap, ctx) -> tuple[list[dict], int]:
             cit[0]["w"] = widths[k]
         placed.append((cit, ch))
         row_h = max(row_h, ch)
+    # STATUS-flask 705 (2), CSS's align-items: stretch. A heightless leaf
+    # takes the row's inner height (its declared one, else its tallest
+    # child), floored by the leaf's own min_height, and sits at the top.
+    stretched = [stretch_h is not None and bool(placed[k][0]) and _stretches(c)
+                 for k, (_i, c) in enumerate(children)]
+    if any(stretched):
+        line_h = stretch_h if stretch_h else row_h
+        for k, (_i, c) in enumerate(children):
+            if stretched[k]:
+                cit, _ch = placed[k]
+                floor = _resolve_dim(_style(c).get("min_height"), 0)
+                sh = max(line_h, floor) if floor is not None else line_h
+                cit[0]["h"] = sh
+                placed[k] = (cit, sh)
+                row_h = max(row_h, sh)
     items: list[dict] = []
     cx = 0
     for k, (cit, ch) in enumerate(placed):
-        dy = (row_h - ch) // 2
+        dy = 0 if stretched[k] else (row_h - ch) // 2
         for it in cit:
             it["x"] += cx
             it["y"] += dy
@@ -611,6 +790,12 @@ def _grid(children, path, inner_w, gap, ctx) -> tuple[list[dict], int]:
         total = sum(desired)
         if total <= avail or total <= 0:
             widths = desired
+        elif avail > 0:
+            # Over-subscribed row: shrink cells in proportion, never below a
+            # floor a cell declares, as _flow does (STATUS-jas row 68). With
+            # no floor this is the proportional rule below, remainder order
+            # included.
+            widths = _shrink(desired, [_floor_w(c, ctx) for _i, c, _s in line], avail)
         else:
             # Over-subscribed row: shrink cells proportionally to fit, then
             # hand the rounding remainder out one pixel at a time (deterministic
@@ -692,7 +877,7 @@ def _disclosure(node, path, inner_w, gap, ctx) -> tuple[list[dict], int]:
     header is drawn by the widget itself (no separate rect). The body's inner
     foreach (swatch / brush grids) expands through the normal recursion.
     """
-    children = _visible_children(node)
+    children = _visible_children(node, ctx)
     ch_items, body_h = _column(children, path, inner_w, gap, 0, ctx)
     for it in ch_items:
         it["y"] += _DISCLOSURE_HEADER_H

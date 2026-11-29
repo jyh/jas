@@ -608,7 +608,7 @@ Every node in the layout tree is an element. The `type` field selects the kind.
 ```yaml
 id: <string>                     # unique identifier
 type: <element_type>             # see Element Types table
-summary: <string>                # short label (wireframe display)
+summary: <string>                # short label (wireframe display; a shell's accessible name)
 description: <string>            # full English (inspection popup)
 style: <style>                   # optional visual properties
 behavior: <list of behavior>     # optional event handlers
@@ -636,6 +636,14 @@ children:
 All fields except `type` are optional, though `id` and `summary` are
 recommended for every element.
 
+A `summary` is also the element's accessible name where a shell gives one to
+a screen reader. Inside a `foreach` row it may name the row's own loop
+variable by a plain path (`"{{node.name_or_type}}"`, `"Select {{node.name_or_type}}"`):
+the engine's panel plan resolves that per row, by the same rule as a templated
+`id`. Any other template (an outer loop's variable, state, an expression, a
+missing or empty value) is withheld from the plan and named there, so a shell
+falls back knowingly instead of showing a raw template.
+
 ### Element Types
 
 | Type | Purpose | Extra Properties |
@@ -650,7 +658,7 @@ recommended for every element.
 | `tabs` | Tabbed container; one child visible at a time | `active`: index or bind expression |
 | `panel` | Named content region within tabs | `panel_kind`, `menu` |
 | `button` | Clickable button | `label`, `action`, `params`, `variant`, `icon` |
-| `icon_button` | Small icon-only button | `icon`, `action`, `params` |
+| `icon_button` | Small icon button. With a `label` it draws the icon, then the label beside it, laid out by its `justify` and `gap` (the tool-alternates flyout's rows); without one it is icon-only, and `summary` is its tooltip | `icon`, `label`, `action`, `params` |
 | `dropdown` | Button that opens a menu of items | `icon`, `label`, `items`: list of `{label, action, params}` |
 | `toggle` | Toggle / checkbox | `label`, `bind` |
 | `radio_group` | Mutually exclusive options | `options`: `[{id, label}]`, `bind` |
@@ -668,7 +676,7 @@ recommended for every element.
 | `separator` | Visual divider line | `orientation`: `horizontal` or `vertical` |
 | `spacer` | Flexible empty space | `size`: number (optional, else flex) |
 | `image` | Static image | `src` |
-| `tree_view` | Recursive data-driven tree with drag-and-drop | `bind.source`, `row_template`, `context_menu`, `keyboard` |
+| `tree_view` | Recursive data-driven tree with drag-and-drop | `bind.source`, `foreach` + `do` (or `row_template`), `context_menu`, `keyboard` |
 | `element_preview` | Rasterized thumbnail of a document element | `bind.element_id` |
 
 Any string not in this table is treated as an **opaque custom widget** —
@@ -878,10 +886,12 @@ bind:
   search_query: <expression>       # filter string
   type_filter: <expression>        # active type filter list
   isolation_root: <expression>     # root container ID for isolation mode
-  twirl_states: <expression>       # map of element_id to expanded bool
-  renaming_element: <expression>   # element ID being renamed, or null
+  collapsed_paths: <expression>    # list of the collapsed containers' paths
+  renaming_element: <expression>   # path of the element being renamed, or null
   drag_active: <expression>        # whether a drag is in progress
-row_template: <element>            # per-row element spec (see node.* below)
+foreach: {source: <expression>, as: node}  # the rows: tree_visible_rows(...) (see below)
+do: <element>                      # per-row element spec (see node.* below)
+row_template: <element>            # the older name for `do`; read only by jas_flask
 behavior: <list of behavior>       # row-level events
 context_menu: <list of menu_item>  # right-click menu
 keyboard: <list of key_binding>    # keyboard shortcuts when focused
@@ -889,15 +899,54 @@ keyboard: <list of key_binding>    # keyboard shortcuts when focused
 
 ### `node.*` — Row Template Scope Variables
 
-Within `row_template`, `behavior`, and `context_menu`, the following
+A `tree_view` that declares `foreach` + `do` is laid out by the panel plan as
+that foreach's expansion: one `do` per row of
+`tree_visible_rows(rows, collapsed, panel_selection, renaming)`, which hides
+the rows under a collapsed container and marks `collapsed`, `panel_selected`
+and `renaming` (paths; `test_fixtures/layers/element_tree.json`).
+
+`tree_rows_at(rows, paths)` returns the rows of `rows` (an `element_tree`
+list) whose `path` equals one of `paths`, **in the order of `paths`, not the
+order of the tree**. A path with no row is skipped. Each path may be a list or
+a path marker. If `rows` is
+not a list, or the call does not have exactly two arguments, the result is
+`null`. If `paths` is not a list, the result is the empty list. Layers'
+isolation breadcrumb (`lp_breadcrumb`) uses it as its foreach source over
+`panel.isolation_stack`, so each segment draws the row of its own level,
+outermost first (`rows_at_cases` in `test_fixtures/layers/element_tree.json`).
+
+`tree_reveal(collapsed, selection)` returns the entries of `collapsed` that
+are **not a strict ancestor of any path in `selection`**, in their stored
+order and stored form. A selected container itself is kept, and so is an
+entry that is not a path. The ancestor test compares indices, so `[1]` is not
+an ancestor of `[10, 0]`. Every selected path is revealed, not only the first.
+Each entry and each selected path may be a PATH value, a list or a path marker.
+If either argument is not a list, or the call does not have exactly two
+arguments, the result is `null`. `scroll_to_selected` (actions.yaml) writes it
+to the Layers panel's `collapsed_paths` over
+`active_document.element_selection`: the Layers reveal (`reveal_cases` in
+`test_fixtures/layers/element_tree.json`).
+
+`as_path(v)` turns a row's `node.path` (a list) into a PATH value. It accepts
+a PATH, a list of non-negative whole numbers, or a path marker. It returns
+`null` for anything else, including a list with a negative or fractional
+entry, or a string. The empty list gives the root path, `path()`. A path
+converts to its dotted string with `'' + as_path(p)` (`[1, 0]` reads `1.0`).
+That string is the form `path_from_id` resolves, so it is how a row action
+names its element (the `as_path` cases in
+`test_fixtures/expressions/conformance.json`).
+
+Within `do` (or `row_template`), `behavior`, and `context_menu`, the following
 variables are available for the current row's tree node:
 
 | Variable | Type | Description |
 |---|---|---|
-| `node.id` | string | Unique element ID |
+| `node.path` | list | The element's path (child indices from the document root). **This is what names the element**: an action that resolves a `*_id` with `path_from_id` is passed `'' + as_path(node.path)` |
+| `node.id` | string or null | The element's own `id` field, **null on an element that was never given one**, so it never names the row's element (G6: Options for Layer passed it, and OK on an id-less layer created a new layer) |
 | `node.name` | string | Element name (empty string if unnamed) |
 | `node.type` | string | Element type identifier (e.g., `path`, `layer`) |
 | `node.type_label` | string | Human-readable type name (e.g., `Path`, `Layer`) |
+| `node.name_or_type` | string | The element's name, or its `type_label` when it has none, with no angle brackets: what a row's `summary` (its accessible name) reads, so it resolves on every row |
 | `node.depth` | number | Nesting depth (0 for top-level layers) |
 | `node.is_container` | bool | True for layers and groups |
 | `node.visibility` | string | `preview`, `outline`, or `invisible` |
@@ -922,8 +971,15 @@ type: element_preview
 style:
   size: <number>                   # width and height in px (default 32)
 bind:
-  element_id: <expression>        # ID of the element to preview
+  element_path: <expression>      # PATH of the element to preview (preferred:
+                                  # ids are optional, a path always names it)
+  element_id: <expression>        # or its ID, where it has one
 ```
+
+A native shell does not render the element itself: the engine puts the
+thumbnail in the plan leaf's `display` map as `thumbnail.svg`, one complete SVG
+document with every namespace prefix it uses declared, and the shell draws it in
+the widget's square. No key means the blank square.
 
 Elements with outline or invisible visibility are rendered as if in preview
 mode for the thumbnail. Empty containers show a blank (white) preview.
@@ -1189,6 +1245,7 @@ bind:
 | `color` | color | The displayed color (for `color_swatch` elements) |
 | `icon` | string | The icon name (for `icon_button` elements; switches icon dynamically) |
 | `z_index` | number | The stacking order of the element |
+| `selected_in` | list | A tile's selection outline (`color_swatch`, the brush-tile `container`): a 2px accent outline when the tile is selected. The tile's identity is its click behaviour's first `select.target`. It is selected when that identity is a member of this list. When that `select` names a `scope` with a `scope_value`, the tile is selected only when `panel.<scope>` also equals its `scope_value`: `select` resets the list whenever its scope changes, so the same index in another library is a different tile. Pinned by `test_fixtures/algorithms/tile_selected_in.json`. |
 
 Any style property may also appear in `bind` to make it reactive.
 
@@ -1393,8 +1450,16 @@ button and `bind.visible` on warning text elements:
 ### Non-Modal Dialogs (Tool Alternates)
 
 Dialogs with `modal: false` are flyout menus (e.g., toolbar tool
-alternates). They render as compact lists of action buttons. Each
-button typically selects a tool and closes the dialog:
+alternates). They render as compact lists of action buttons, as a
+popover beside the control that opened them, with no backdrop. Each
+button typically selects a tool and closes the dialog.
+
+A non-modal flyout closes in exactly three ways: a button whose effects
+close it (above); a press outside it, which closes it and does NOTHING
+else, so the press is not also delivered to what lies beneath (a
+dismissing click never draws or selects); and Escape. While it is open,
+everything outside it stays live to the pointer only through that
+dismissing press.
 
 ```yaml
 arrow_alternates:
@@ -1686,6 +1751,8 @@ function names are an evaluation error (return `null`).
 |-----------|---------------------|------------------------------------|
 | `rgb`     | `r, g, b`  (0–255)  | Construct color from RGB           |
 | `hsb`     | `h, s, b`           | Construct from HSB (h:0–359, s/b:0–100) |
+| `cmyk`    | `c, m, y, k` (0–100) | Construct from CMYK: each channel is clamped to 0–100 first, then `r = round((1 − c)(1 − k)·255)` and likewise for g (m) and b (y); a non-number channel reads 0; `null` unless exactly four arguments |
+| `grayscale` | `k` (0–100)       | A grey of `k` % black, `v = round((1 − k/100)·255)` on all three channels; `k` is clamped to 0–100 and a non-number reads 0; `null` unless exactly one argument |
 
 **Color transformation functions** — take a single `color` argument,
 return `color`:
@@ -1726,6 +1793,7 @@ type/arity mismatch or a non-finite result):
 | `sqrt(x)`         | Square root (`null` if `x < 0`).                  |
 | `pow(base, exp)`  | `base` raised to `exp`.                           |
 | `hypot(x, y)`     | Euclidean distance `√(x² + y²)`.                  |
+| `atan2(y, x)`     | Inverse tangent of `y / x` in the correct quadrant, **in degrees** (the dual of `sin` / `cos`). Note the argument order, `y` first. `null` unless both are numbers. |
 | `sin(deg)`        | Sine. **Argument is in degrees.**                 |
 | `cos(deg)`        | Cosine. **Argument is in degrees.**               |
 | `tan(deg)`        | Tangent. **Argument is in degrees.**              |
@@ -1747,6 +1815,8 @@ parametric/concept geometry generators:
 | `any(list, pred)`         | `bool`  | True if `pred` is truthy for any item.                        |
 | `all(list, pred)`         | `bool`  | True if `pred` is truthy for every item.                      |
 | `fold(list, init, fn)`    | any     | Left fold: `fn(acc, item)` across the list, starting at `init`. |
+| `reverse(list)`           | `list`  | The items in reverse order; `null` when the argument is not a list. |
+| `keys(map)`               | `list`  | The map's keys as strings, sorted by code point (`B` before `a`); the empty list for anything that is not a map, and for a call without exactly one argument. Swift and Rust hold a map as its JSON text and parse it back, so in those two ports a STRING that is JSON object text also reads as a map; no workspace yaml passes one. |
 
 The list functions all take the **list first**, then the closure; `fold`'s
 closure receives the accumulator first (`fun (acc, item) -> …`). Composed, they
@@ -1759,12 +1829,57 @@ map(range(0, n), fun i ->
   [r * cos(a), r * sin(a)])
 ```
 
+**Reference-point functions** convert between top-left storage and a
+reference point's display (the 3×3 anchor of the Artboard Options dialog;
+`ARTBOARDS.md` §Coordinates and units). Each takes `(anchor, size)` and returns
+the anchor's offset from the top-left along one axis. They return `null` unless
+the anchor is a string and the size a number.
+
+| Function | Offset |
+|---|---|
+| `anchor_offset_x(anchor, width)` | `0` for a `*_left` anchor, `width / 2` for `top_center`, `center` or `bottom_center`, `width` for a `*_right` anchor; `0` for any other string |
+| `anchor_offset_y(anchor, height)` | `0` for a `top_*` anchor, `height / 2` for `middle_left`, `center` or `middle_right`, `height` for a `bottom_*` anchor; `0` for any other string |
+
 Every function above is pinned across all five interpreters by the conformance
 corpus (`workspace/tests/expressions.yaml`; see "Expression Conformance Tests"
 below) as of the `five-port-parity` tag. Post-freeze additions to the
 expression language are pinned across the active interpreters (Rust, Swift)
 plus the `workspace_interpreter/` reference; the frozen ports hold the
 tag-pinned corpus (`POLICY.md` §1).
+
+**Path, tree and selection functions.** `tree_row_range` is pinned by the
+conformance corpus. `path_child`, `selection_contains` and `selection_empty`
+read the live document, so the corpus does not reach them. Each active port's
+own arms pin those three, and the reference agrees except where the table says
+otherwise. (`as_path`, `tree_rows_at` and `tree_reveal` are under "`node.*` — Row
+Template Scope Variables".)
+
+| Function | Returns | Description |
+|---|---|---|
+| `path_child(p, i)` | `path` | The path `p` with the child index `i` appended. `null` unless `p` is a PATH and `i` a number `≥ 0`. (The reference does not refuse a negative `i`.) |
+| `element_at(p)` | object | The element at the path `p`, read from the active document's view: `p[0]` indexes `active_document.top_level_layers` (the document's top-level LAYERS in order, so a top-level element that is not a layer is not counted), and each later index a container's `children`. Every node carries `kind`, `name` and `common` {`visibility`, `locked`} (what Layer Options reads, `open_layer_options`), and a container its `children`, recursively. `null` for a non-path, an empty path, or an index out of range. All three interpreters are pinned by `test_fixtures/layers/element_tree.json` `element_at_cases`, through each one's own view. |
+| `hit_test(x, y[, root])` | `path` | The `[layer, child]` path of the topmost child of a top-level layer whose PAINTED geometry is under the document point `(x, y)` (`SELECTION_TOOL.md` § Hit test); layers and children are scanned topmost first, a hidden or locked layer or element cannot be hit, and a group is hit when any of its children is. With a third argument `root`, a path (the selection tool passes the innermost isolation entry, `active_document.isolation_root`), the same scan over the children of the container AT `root`, returning `root` + `[i]`: the descent composes each ancestor's visibility and transform, and a point outside the root, a non-container root or a root that does not resolve gives `null`. A `null` root is the plain scan. `null` on a miss, when no document is registered (outside a tool dispatch), or unless both coordinates are numbers and `root` is a path or `null`. Pinned by `test_fixtures/layers/hit_test_root.json`. |
+| `is_group(p)` | `bool` | Whether the registered document resolves the path `p` to a GROUP (a layer is not one). `false` for a non-path, an unresolved path, or no registered document. The selection tool's double-click enters only a group (`on_dblclick`). Pinned by `hit_test_root.json`'s `is_group_cases`. |
+| `hit_test_deep(x, y)` | `path` | As `hit_test`, but recursing into groups: the path of the deepest painted leaf under the point, at any depth (the Interior Selection tool's pick). `null` on the same terms. |
+| `selection_contains(p)` | `bool` | Whether the path `p` is in the document's element selection; `false` for a non-path. |
+| `selection_empty()` | `bool` | Whether the document's element selection is empty. |
+| `tree_row_range(rows, from, to)` | `list` | The paths of the rows of `rows` from the row at `from` to the row at `to`, inclusive, in ROW order whichever end comes first, as path markers. Each end is read as `as_path` reads it. The empty list when either end is not a row. With a fourth argument, the element tree's full row list, a row in the range marked `collapsed` brings every row under it from that list, right after it, in its order (selecting a collapsed group includes its descendants). `null` unless there are 3 or 4 arguments and `rows` is a list. |
+
+**Tool-state and library functions.** These read state a tool or a dialog
+holds, not the expression's arguments alone: a named point or anchor buffer
+(the gesture a tool is building), or the brush libraries in the context. The
+conformance corpus does not reach them, and this paragraph does not claim that
+any port pins them. A wrong argument count or type returns the fallback shown.
+
+| Function | Returns | Description |
+|---|---|---|
+| `buffer_length(name)` | `number` | The number of points in the named point buffer (the Lasso's "at least three points" guard); `0` for an empty or unknown buffer, or a non-string name. |
+| `anchor_buffer_length(name)` | `number` | The number of anchors in the named anchor buffer (the Pen's path so far); `0` on the same terms. |
+| `anchor_buffer_close_hit(name, x, y, r)` | `bool` | Whether the named anchor buffer holds at least two anchors and `(x, y)` lies within distance `r` of its FIRST anchor (the Pen's click-near-start to close), measured with `hypot`; `false` otherwise, or unless the name is a string and the rest numbers. |
+| `brush_type_of(slug)` | `string` | The `type` of the brush a `"<library id>/<brush slug>"` slug names in the context's `brush_libraries` (the Blob Brush dialog's Calligraphic gate); the slug splits at its first `/`. `null` when the slug has no `/`, the library or brush is absent, or the brush has no string `type`. (Swift answers `null` for the whole library when any entry in its `brushes` is not a map; the reference and Rust skip that entry.) |
+| `gradient_reversed(stops)` | `list` | The Gradient panel menu's Reverse Gradient (GRADIENT.md §Panel menu): `stops` (`{color, opacity, location, midpoint_to_next}`) in location order (ties keep their stored order), reversed, each at `100 − location`; the midpoint between new neighbours is `100 −` that pair's old midpoint, and the new last stop's is 50. `null` unless `stops` is a list of at least two stops each with a string `color` and numeric `opacity` and `location` (a missing midpoint reads as 50). Pinned by `test_fixtures/gradient_stop/menu_transform.json`. |
+| `gradient_distributed(stops)` | `list` | Distribute Stops Evenly: `stops` in location order (ties keep their stored order), stop `i` of `n` at `100 × i ÷ (n − 1)`, every midpoint 50. `null` on the same inputs as `gradient_reversed`. |
+| `gradient_midpoints_reset(stops)` | `list` | Reset Midpoints: every midpoint 50; stored order and locations unchanged. `null` on the same inputs as `gradient_reversed`. |
 
 #### Comparison Operators
 

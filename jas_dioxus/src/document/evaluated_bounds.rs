@@ -33,12 +33,12 @@ pub fn element_evaluated_bbox(doc: &Document, path: &[usize]) -> Option<(f64, f6
     let mut node = doc.layers.get(path[0])?;
     let mut ancestors: Vec<Option<Transform>> = Vec::new();
     if path.len() > 1 {
-        ancestors.push(node.transform().copied()); // layer
+        ancestors.push(node.child_frame_transform()); // layer
         for &idx in &path[1..path.len() - 1] {
-            node = node.children().and_then(|c| c.get(idx))?;
-            ancestors.push(node.transform().copied());
+            node = node.path_children().and_then(|c| c.get(idx))?;
+            ancestors.push(node.child_frame_transform());
         }
-        node = node.children().and_then(|c| c.get(path[path.len() - 1]))?;
+        node = node.path_children().and_then(|c| c.get(path[path.len() - 1]))?;
     }
     let elem = node;
     // RESOLVEDBOUNDS: resolve the kinds whose geometry lives behind an id, so a
@@ -110,12 +110,12 @@ pub fn accumulated_transform(
     let mut node = doc.layers.get(path[0])?;
     let mut ancestors: Vec<Option<Transform>> = Vec::new();
     if path.len() > 1 {
-        ancestors.push(node.transform().copied()); // layer
+        ancestors.push(node.child_frame_transform()); // layer
         for &idx in &path[1..path.len() - 1] {
-            node = node.children().and_then(|c| c.get(idx))?;
-            ancestors.push(node.transform().copied());
+            node = node.path_children().and_then(|c| c.get(idx))?;
+            ancestors.push(node.child_frame_transform());
         }
-        node = node.children().and_then(|c| c.get(path[path.len() - 1]))?;
+        node = node.path_children().and_then(|c| c.get(path[path.len() - 1]))?;
     }
     // Innermost first, then each ancestor outward — the painter's CTM.
     let own = if include_own { node.transform().copied() } else { None };
@@ -127,6 +127,31 @@ pub fn accumulated_transform(
         });
     }
     combined
+}
+
+/// Map a DOCUMENT-space delta into the LOCAL space of the element at `path`,
+/// through the inverse of its full frame (ancestors and its own transform).
+/// Only the linear part takes part: a translation moves points, never the
+/// vectors between them. Returns the delta unchanged when nothing on the path
+/// carries a transform, and when the frame is SINGULAR (no local delta can
+/// produce an arbitrary document displacement there). Twin: JasSwift
+/// `documentDeltaToPathLocal`.
+pub fn document_delta_to_path_local(doc: &Document, path: &[usize], dx: f64, dy: f64) -> (f64, f64) {
+    match accumulated_transform(doc, path, true).and_then(|t| t.inverse()) {
+        Some(inv) => (inv.a * dx + inv.c * dy, inv.b * dx + inv.d * dy),
+        None => (dx, dy),
+    }
+}
+
+/// Map a DOCUMENT-space point into the LOCAL space of the element at `path`,
+/// through the full affine inverse of its frame. Unchanged when nothing on
+/// the path carries a transform or the frame is singular. Twin: JasSwift
+/// `documentPointToPathLocal`.
+pub fn document_point_to_path_local(doc: &Document, path: &[usize], x: f64, y: f64) -> (f64, f64) {
+    match accumulated_transform(doc, path, true).and_then(|t| t.inverse()) {
+        Some(inv) => inv.apply_point(x, y),
+        None => (x, y),
+    }
 }
 
 /// Union `(x, y, w, h)` of every selected element's evaluated geometric bbox
@@ -242,6 +267,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
+            color: None,
         })];
         doc
     }
@@ -365,6 +391,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
+            color: None,
         })];
         doc
     }
@@ -444,6 +471,7 @@ mod tests {
             children: elements.into_iter().map(Rc::new).collect(),
             isolated_blending: false, knockout_group: false,
             common: CommonProps::default(),
+            color: None,
         })];
         doc
     }

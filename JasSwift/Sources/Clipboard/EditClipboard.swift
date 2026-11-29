@@ -19,18 +19,19 @@ public enum EditClipboard {
     /// Serialize the current selection to SVG on the pasteboard. Clipboard-only:
     /// no document write, no undo step. No-op on an empty selection.
     static func copySelection(_ model: Model, pasteboard: NSPasteboard = .general) {
-        let doc = model.document
-        guard !doc.selection.isEmpty else { return }
-        var elements: [Element] = []
-        for es in doc.selection {
-            let elem = doc.getElement(es.path)
-            elements.append(elem)
-        }
-        guard !elements.isEmpty else { return }
-        let tempDoc = Document(layers: [Layer(children: elements)])
-        let svg = documentToSvg(tempDoc)
+        guard let svg = selectionPayload(model.document) else { return }
         pasteboard.clearContents()
         pasteboard.setString(svg, forType: .string)
+    }
+
+    /// The copy payload: the selection's elements, in selection order, in one
+    /// unnamed layer with no artboard, as SVG; nil for an empty selection.
+    /// Pinned byte for byte against Rust's `selection_clipboard_svg` by the
+    /// shared corpus `test_fixtures/clipboard/copy_payload.json`.
+    static func selectionPayload(_ doc: Document) -> String? {
+        guard !doc.selection.isEmpty else { return nil }
+        let elements = doc.selection.map { doc.getElement($0.path) }
+        return documentToSvg(Document(layers: [Layer(children: elements)]))
     }
 
     /// Paste pasteboard contents into the document, translated by `offset` in
@@ -80,6 +81,27 @@ public enum EditClipboard {
         // rather than by a guard here and a branch there.
         applyPasteClipboardText(model, text: pasteboard.string(forType: .string),
                                 offset: offset, preserveLayers: preserveLayers)
+    }
+
+    /// THE COPY ROUTE: Edit > Copy and the canvas context menu's Copy run the
+    /// action's YAML (`doc.copy_selection_to_clipboard`), whose handler writes
+    /// ``selectionPayload(_:)`` through ``copySelection(_:pasteboard:)``. The
+    /// pasteboard is named in the action's params so a test can use a private
+    /// one, as ``pasteClipboard(_:offset:pasteboard:preserveLayers:)`` allows.
+    static func copy(model: Model, pasteboard: NSPasteboard = .general) {
+        LayersPanel.dispatchYamlAction("copy", model: model,
+                                       params: ["pasteboard": pasteboard.name.rawValue])
+    }
+
+    /// THE PASTE ROUTE: Paste, Paste in Place and Paste Preserving Layers, from
+    /// the menubar and the canvas context menu. The pasteboard read goes to the
+    /// action's YAML as its `clipboard` param (null when unreadable), and
+    /// `doc.paste` there holds the offset and the layer choice, as the engine's
+    /// door and the web do. A paste into an open text session never gets here:
+    /// the type tool takes Cmd+V itself.
+    static func paste(action: String, model: Model, pasteboard: NSPasteboard = .general) {
+        let clipboard: Any = pasteboard.string(forType: .string) ?? NSNull()
+        LayersPanel.dispatchYamlAction(action, model: model, params: ["clipboard": clipboard])
     }
 
     /// R3 — "Paste, preserving layers": the SEPARATE, EXPLICIT command.

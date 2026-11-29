@@ -227,9 +227,13 @@ content:
       do:
         type: container
         layout: row
+        # The row's accessible name is the artboard's name, which is never
+        # empty (a rename to blank reverts). The engine's plan resolves it per
+        # row, and a screen reader announces the row by it (STATUS-jas row 309c).
+        summary: "{{ab.name}}"
         style: { height: 24, padding: "0 4", gap: 4, alignment: center }
         bind:
-          background: "if mem(ab.id, active_document.artboards_panel_selection_ids) then '{{theme.colors.selection}}' else 'transparent'"
+          background: "if mem(ab.id, active_document.artboards_panel_selection_ids) then theme.colors.selection else 'transparent'"
         # Row-level drag-to-reorder. Flask declares the events; native
         # apps implement the actual drag behavior and insertion-line
         # rendering. See ARTBOARDS.md §Reordering.
@@ -283,19 +287,29 @@ content:
           # being renamed
           - id: ap_name_edit
             type: text_input
+            summary: "Artboard name"
             style: { flex: 1, font_size: 11 }
+            # The field takes keyboard focus when it appears, so a person can
+            # type the new name straight after the double-click that opened it.
+            autofocus: true
             bind:
               visible: "panel.renaming_artboard == ab.id"
               value: "ab.name"
+            # event.value is the field's text (WIDGET_EVENTS.md, "Typing in
+            # a text field"). A blur after Enter or Escape finds the row no
+            # longer renaming and does nothing.
             behavior:
               - event: keydown
                 condition: "event.key == 'Enter'"
                 action: confirm_artboard_rename
+                params: { artboard_id: "ab.id", new_name: "event.value" }
               - event: keydown
                 condition: "event.key == 'Escape'"
                 action: cancel_artboard_rename
               - event: blur
+                condition: "panel.renaming_artboard == ab.id"
                 action: confirm_artboard_rename
+                params: { artboard_id: "ab.id", new_name: "event.value" }
 
           # ARTBOARD_OPTIONS_BUTTON (col-1): opens the Dialogue
           - id: ap_options
@@ -422,6 +436,6 @@ keyboard:
   - { key: "Backspace",    action: delete_artboards }
   - { key: "F2",           action: rename_artboard, params: { artboard_id: "active_document.artboards_panel_selection_ids[0]" }, enabled_when: "active_document.artboards_panel_selection_ids.length == 1" }
   - { key: "Enter",        action: rename_artboard, params: { artboard_id: "active_document.artboards_panel_selection_ids[0]" }, enabled_when: "active_document.artboards_panel_selection_ids.length == 1" }
-  - { key: "Meta+A",       action: artboards_select_all }
+  - { key: "Ctrl+A",       action: artboards_select_all }
   - { key: "Alt+ArrowUp",  action: move_artboard_up }
   - { key: "Alt+ArrowDown", action: move_artboard_down }

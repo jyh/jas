@@ -1,11 +1,10 @@
 {
     "item":  "ellipse.draw",
     "surface":  "2379x1333",
-    "frame_hash":  "2f3dd96ae29686ed9e1c6f1df0cf4ccdcd564e096331c68f8677c8ca95acb548",
-    "doc_sha":  "aae9df4db6478349",
+    "frame_hash":  "92787b85fd18e2b2973b1adb3a703aa88e3b777a49afe1487c0b361132a0940a",
     "plan_panel":  "align_panel_content",
-    "plan_sha":  "8b1762b806b1b4da",
-    "tab":  "[0,0]=on:\"circle_basic.svg\"",
-    "tab_sha":  "3d4a5b380473bf18",
+    "plan_sha":  "e2012567f7d70481",
+    "tab":  "[0,0]=on:\"circle_basic.svg *\"",
+    "tab_sha":  "171517aabd7ba7fa",
     "selection_count":  1
 }

@@ -15,7 +15,6 @@ use super::theme::*;
 use crate::document::controller::Controller;
 use crate::geometry::svg::document_to_svg;
 use crate::panels::panel_menu_state::{MenuBarState, PanelMenuState};
-use crate::tools::tool::PASTE_OFFSET;
 
 #[component]
 pub(crate) fn MenuBarView(
@@ -77,22 +76,18 @@ pub(crate) fn MenuBarView(
                     crate::interpreter::renderer::apply_deferred_dialog_effects(
                         &effects, &app_for_menu, &mut sig);
                 }
-                "undo" => {
-                    (act.0.borrow_mut())(Box::new(|st: &mut AppState| {
-                        if let Some(tab) = st.tab_mut() {
+                // Each runs its action's YAML (`doc.op: {op: undo|redo}`;
+                // STATUS-jas item 36).
+                "undo" | "redo" => {
+                    let action: &'static str = if cmd == "redo" { "redo" } else { "undo" };
+                    (act.0.borrow_mut())(Box::new(move |st: &mut AppState| {
+                        if let Some(tab) = st.tab() {
                             // Recorder: history nav segments an open
                             // gesture case (pre-nav doc is the oracle).
                             crate::recorder::hooks::history_nav(&tab.model);
-                            tab.model.undo();
                         }
-                    }));
-                }
-                "redo" => {
-                    (act.0.borrow_mut())(Box::new(|st: &mut AppState| {
-                        if let Some(tab) = st.tab_mut() {
-                            crate::recorder::hooks::history_nav(&tab.model);
-                            tab.model.redo();
-                        }
+                        let _ = crate::interpreter::renderer::dispatch_action(
+                            action, &serde_json::Map::new(), st);
                     }));
                 }
                 "cut" => {
@@ -155,98 +150,34 @@ pub(crate) fn MenuBarView(
                         );
                     }
                 }
+                // Its YAML (`doc.copy_selection_to_clipboard`) writes the
+                // selection's payload to the SYSTEM clipboard, the only one.
                 "copy" => {
                     (act.0.borrow_mut())(Box::new(|st: &mut AppState| {
-                        if st.tab().is_none() { return; }
-                        // The SYSTEM clipboard is the only clipboard (D4/D5 —
-                        // see `TabState`).
-                        if let Some(svg) = selection_to_svg(st) {
-                            clipboard_write(svg);
-                        }
+                        let _ = crate::interpreter::renderer::dispatch_action(
+                            "copy", &serde_json::Map::new(), st);
                     }));
                 }
-                "paste" => {
-                    // R2: plain Paste FLATTENS into the active layer.
-                    clipboard_read_and_paste(
-                        app_for_menu.clone(), revision_for_menu, PASTE_OFFSET, false,
-                    );
-                }
-                "paste_in_place" => {
-                    clipboard_read_and_paste(
-                        app_for_menu.clone(), revision_for_menu, 0.0, false,
-                    );
-                }
-                // R3: the separate, explicit command. Differs from plain Paste
-                // in layer TARGETING only — same 24pt offset.
-                "paste_preserving_layers" => {
-                    clipboard_read_and_paste(
-                        app_for_menu.clone(), revision_for_menu, PASTE_OFFSET, true,
-                    );
-                }
-                // The menu's model-pure verbs: one table, shared with the
-                // action corpus and the engine's menu dispatch
-                // (`menu_native`). `hide` is `hide_selection`'s cmd name.
-                "select_all" | "group" | "ungroup" | "ungroup_all" | "lock" | "unlock_all"
-                | "hide" | "show_all" | "make_instance" => {
-                    let action = if cmd == "hide" { "hide_selection" } else { cmd }.to_string();
-                    (act.0.borrow_mut())(Box::new(move |st: &mut AppState| {
-                        if let Some(tab) = st.tab_mut() {
-                            super::menu_native::run(&action, &mut tab.model);
-                        }
-                    }));
-                }
-                "delete" => {
-                    // Reference-aware delete (warn-then-orphan). Phase A:
-                    // compute the pure orphaned_references predicate over the
-                    // current selection. Empty -> delete inline exactly as
-                    // before (no dialog). Non-empty -> open the confirm
-                    // dialog with the orphan count and return WITHOUT
-                    // mutating; the dialog's Delete button runs the snapshot
-                    // + delete_selection. Selection is left intact so the OK
-                    // action deletes the same elements.
-                    let orphan_count: usize = {
-                        let st = app_for_menu.borrow();
-                        match st.tab() {
-                            Some(tab) => {
-                                let doc = tab.model.document();
-                                let paths: Vec<Vec<usize>> = doc
-                                    .selection
-                                    .iter()
-                                    .map(|es| es.path.clone())
-                                    .collect();
-                                crate::document::dependency_index::orphaned_references(
-                                    doc, &paths,
-                                )
-                                .len()
-                            }
-                            None => 0,
-                        }
+                // Each runs its action's YAML (`doc.paste`), which holds the
+                // offset and the layer targeting, as the engine's routes do. R2:
+                // plain Paste FLATTENS into the active layer; R3: Paste
+                // Preserving Layers differs in layer TARGETING only.
+                "paste" | "paste_in_place" | "paste_preserving_layers" => {
+                    let action: &'static str = match cmd {
+                        "paste" => "paste",
+                        "paste_in_place" => "paste_in_place",
+                        _ => "paste_preserving_layers",
                     };
-                    if orphan_count == 0 {
-                        (act.0.borrow_mut())(Box::new(|st: &mut AppState| {
-                            if let Some(tab) = st.tab_mut() {
-                                crate::document::op_apply::journal_delete_selection(
-                                    &mut tab.model, "delete_selection");
-                            }
-                        }));
-                    } else {
-                        let st = app_for_menu.borrow();
-                        let live_state =
-                            crate::workspace::dock_panel::build_live_state_map(&st);
-                        drop(st);
-                        let mut params = serde_json::Map::new();
-                        params.insert(
-                            "count".to_string(),
-                            serde_json::json!(orphan_count),
-                        );
-                        let mut sig = yaml_dialog_sig;
-                        crate::interpreter::dialog_view::open_dialog(
-                            &mut sig,
-                            "delete_orphan_confirm",
-                            &params,
-                            &live_state,
-                        );
-                    }
+                    clipboard_read_and_paste(app_for_menu.clone(), revision_for_menu, action);
+                }
+                // The menu's model verbs, as the web keyboard runs them
+                // ([`run_model_verb`]): each runs its declared action.
+                "select_all" | "unlock_all" | "hide" | "show_all" | "lock"
+                | "group" | "ungroup" | "ungroup_all" | "make_instance" => {
+                    let action = cmd.to_string();
+                    (act.0.borrow_mut())(Box::new(move |st: &mut AppState| {
+                        run_model_verb(&action, st);
+                    }));
                 }
                 "simplify" => {
                     (act.0.borrow_mut())(Box::new(|st: &mut AppState| {
@@ -279,30 +210,18 @@ pub(crate) fn MenuBarView(
                 // Window menu: pane visibility
                 "toggle_pane_toolbar" => {
                     (act.0.borrow_mut())(Box::new(|st: &mut AppState| {
-                        let visible = st.workspace_layout.pane_layout.as_ref()
-                            .map(|pl| pl.is_pane_visible(super::workspace::PaneKind::Toolbar));
-                        if let Some(visible) = visible {
-                            let op = if visible {
-                                crate::workspace::layout_apply::op_hide_pane(super::workspace::PaneKind::Toolbar)
-                            } else {
-                                crate::workspace::layout_apply::op_show_pane(super::workspace::PaneKind::Toolbar)
-                            };
-                            crate::workspace::layout_apply::layout_apply(&mut st.workspace_layout, &op);
-                        }
+                        crate::workspace::layout_apply::layout_apply(
+                            &mut st.workspace_layout,
+                            &crate::workspace::layout_apply::op_toggle_pane(super::workspace::PaneKind::Toolbar),
+                        );
                     }));
                 }
                 "toggle_pane_dock" => {
                     (act.0.borrow_mut())(Box::new(|st: &mut AppState| {
-                        let visible = st.workspace_layout.pane_layout.as_ref()
-                            .map(|pl| pl.is_pane_visible(super::workspace::PaneKind::Dock));
-                        if let Some(visible) = visible {
-                            let op = if visible {
-                                crate::workspace::layout_apply::op_hide_pane(super::workspace::PaneKind::Dock)
-                            } else {
-                                crate::workspace::layout_apply::op_show_pane(super::workspace::PaneKind::Dock)
-                            };
-                            crate::workspace::layout_apply::layout_apply(&mut st.workspace_layout, &op);
-                        }
+                        crate::workspace::layout_apply::layout_apply(
+                            &mut st.workspace_layout,
+                            &crate::workspace::layout_apply::op_toggle_pane(super::workspace::PaneKind::Dock),
+                        );
                     }));
                 }
                 // Window menu: panel visibility. All 16 dock panels route
@@ -506,7 +425,7 @@ pub(crate) fn MenuBarView(
                 if label.as_str() == "---" {
                     vec![rsx! {
                         div {
-                            style: "height:1px; background:{THEME_BORDER}; margin:4px 8px;",
+                            style: "height:1px; background-color:{THEME_BORDER}; margin:4px 8px;",
                         }
                     }]
                 } else if cmd.as_str() == "workspace_submenu" {
@@ -515,12 +434,14 @@ pub(crate) fn MenuBarView(
                     let open_menu_ws = open_menu_sig;
                     let active_name = active_layout_name.clone();
                     let has_saved_layout = active_name != super::workspace::WORKSPACE_LAYOUT_NAME;
-                    // Filter out "Workspace" from the layout list
-                    let visible_layouts: Vec<String> = saved_layout_names
-                        .iter()
-                        .filter(|n| n.as_str() != super::workspace::WORKSPACE_LAYOUT_NAME)
-                        .cloned()
-                        .collect();
+                    // The listed layouts and their checks: one rule, pinned by
+                    // submenu_entries.json (`menu_state::workspace_entries`).
+                    let visible_layouts: Vec<(String, bool)> =
+                        crate::interpreter::menu_state::workspace_entries(&saved_layout_names, &active_name)
+                            .as_array().into_iter().flatten()
+                            .map(|e| (e["name"].as_str().unwrap_or_default().to_string(),
+                                      e["checked"].as_bool().unwrap_or(false)))
+                            .collect();
 
                     let mut items: Vec<Result<VNode, RenderError>> = Vec::new();
 
@@ -541,14 +462,13 @@ pub(crate) fn MenuBarView(
 
                                 if sub_open {
                                     div {
-                                        style: "position:absolute; left:100%; top:0; background:{THEME_BG}; border:1px solid {THEME_BORDER}; box-shadow:2px 2px 8px rgba(0,0,0,0.4); min-width:180px; z-index:1001; padding:4px 0; border-radius:4px;",
+                                        style: "position:absolute; left:100%; top:0; background-color:{THEME_BG}; border-width:1px; border-style:solid; border-top-color:{THEME_BORDER}; border-right-color:{THEME_BORDER}; border-bottom-color:{THEME_BORDER}; border-left-color:{THEME_BORDER}; box-shadow:2px 2px 8px rgba(0,0,0,0.4); min-width:180px; z-index:1001; padding:4px 0; border-radius:4px;",
                                         onmouseenter: move |_| { workspace_submenu_open.set(true); },
 
                                         // List saved layouts with check mark
-                                        for name in visible_layouts.clone() {
+                                        for (name, is_active) in visible_layouts.clone() {
                                             {
                                                 let act = act_ws.clone();
-                                                let is_active = name == active_name;
                                                 let check = if is_active { "\u{2713} " } else { "    " };
                                                 let display = format!("{check}{name}");
                                                 let name_clone = name.clone();
@@ -573,7 +493,7 @@ pub(crate) fn MenuBarView(
                                         }
 
                                         // Separator
-                                        div { style: "height:1px; background:{THEME_BORDER}; margin:4px 8px;" }
+                                        div { style: "height:1px; background-color:{THEME_BORDER}; margin:4px 8px;" }
 
                                         // Save As...
                                         {
@@ -604,7 +524,7 @@ pub(crate) fn MenuBarView(
                                         }
 
                                         // Separator
-                                        div { style: "height:1px; background:{THEME_BORDER}; margin:4px 8px;" }
+                                        div { style: "height:1px; background-color:{THEME_BORDER}; margin:4px 8px;" }
 
                                         // Reset to Default
                                         {
@@ -680,8 +600,16 @@ pub(crate) fn MenuBarView(
                     };
                     let active_appearance = js_sys::eval("getActiveAppearance()")
                         .ok()
-                        .and_then(|v| v.as_string())
-                        .unwrap_or_else(|| "dark_gray".to_string());
+                        .and_then(|v| v.as_string());
+                    // The rows and their checks: one rule, pinned by
+                    // submenu_entries.json (`menu_state::appearance_entries`).
+                    let appearance_rows: Vec<(String, String, bool)> =
+                        crate::interpreter::menu_state::appearance_entries(&appearances, active_appearance.as_deref())
+                            .as_array().into_iter().flatten()
+                            .map(|e| (e["name"].as_str().unwrap_or_default().to_string(),
+                                      e["label"].as_str().unwrap_or_default().to_string(),
+                                      e["checked"].as_bool().unwrap_or(false)))
+                            .collect();
 
                     let mut items: Vec<Result<VNode, RenderError>> = Vec::new();
                     items.push({
@@ -700,12 +628,11 @@ pub(crate) fn MenuBarView(
 
                                 if sub_open {
                                     div {
-                                        style: "position:absolute; left:100%; top:0; background:{THEME_BG}; border:1px solid {THEME_BORDER}; box-shadow:2px 2px 8px rgba(0,0,0,0.4); min-width:180px; z-index:1001; padding:4px 0; border-radius:4px;",
+                                        style: "position:absolute; left:100%; top:0; background-color:{THEME_BG}; border-width:1px; border-style:solid; border-top-color:{THEME_BORDER}; border-right-color:{THEME_BORDER}; border-bottom-color:{THEME_BORDER}; border-left-color:{THEME_BORDER}; box-shadow:2px 2px 8px rgba(0,0,0,0.4); min-width:180px; z-index:1001; padding:4px 0; border-radius:4px;",
                                         onmouseenter: move |_| { appearance_submenu_open.set(true); },
 
-                                        for (name, app_label) in appearances.clone() {
+                                        for (name, app_label, is_active) in appearance_rows.clone() {
                                             {
-                                                let is_active = name == active_appearance;
                                                 let check = if is_active { "\u{2713} " } else { "    " };
                                                 let display = format!("{check}{app_label}");
                                                 let name_clone = name.clone();
@@ -810,7 +737,7 @@ pub(crate) fn MenuBarView(
                 }
                 if is_open {
                     div {
-                        style: "position:absolute; top:100%; left:0; background:{THEME_BG}; border:1px solid {THEME_BORDER}; box-shadow:2px 2px 8px rgba(0,0,0,0.4); min-width:200px; z-index:1000; padding:4px 0;",
+                        style: "position:absolute; top:100%; left:0; background-color:{THEME_BG}; border-width:1px; border-style:solid; border-top-color:{THEME_BORDER}; border-right-color:{THEME_BORDER}; border-bottom-color:{THEME_BORDER}; border-left-color:{THEME_BORDER}; box-shadow:2px 2px 8px rgba(0,0,0,0.4); min-width:200px; z-index:1000; padding:4px 0;",
                         for node in item_nodes {
                             {node}
                         }
@@ -822,7 +749,7 @@ pub(crate) fn MenuBarView(
 
     rsx! {
         div {
-            style: "display:flex; background:{THEME_BG}; border-bottom:1px solid {THEME_BORDER}; padding:0 4px; min-height:24px; align-items:center; flex-shrink:0; z-index:300;",
+            style: "display:flex; background-color:{THEME_BG}; border-bottom-width:1px; border-bottom-style:solid; border-bottom-color:{THEME_BORDER}; padding:0 4px; min-height:24px; align-items:center; flex-shrink:0; z-index:300;",
             onmousedown: move |evt: Event<MouseData>| {
                 evt.stop_propagation();
             },
@@ -997,9 +924,184 @@ fn filename_stem(filename: &str) -> String {
     trimmed.to_string()
 }
 
+/// Run one of the menu's model verbs on the active tab, as the web menu and
+/// the web keyboard both do: each runs its declared action (`doc.op`, or
+/// `doc.make_instance`), as the engine's door and the Mac do. `hide` is
+/// `hide_selection`'s cmd name. `false` (nothing
+/// run) for any other name.
+pub(crate) fn run_model_verb(cmd: &str, st: &mut AppState) -> bool {
+    match cmd {
+        "select_all" | "unlock_all" | "hide" | "show_all" | "lock" | "group" | "ungroup"
+        | "ungroup_all" | "make_instance" => {
+            let action = if cmd == "hide" { "hide_selection" } else { cmd };
+            let _ = crate::interpreter::renderer::dispatch_action(
+                action, &serde_json::Map::new(), st);
+            true
+        }
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn state_on(svg: &str) -> AppState {
+        let mut st = AppState::new();
+        st.add_tab(TabState::new());
+        st.tabs[st.active_tab].model = crate::document::model::Model::new(
+            crate::geometry::svg::svg_to_document(svg), None);
+        st
+    }
+
+    fn selected_paths(st: &AppState) -> Vec<Vec<usize>> {
+        let mut p: Vec<Vec<usize>> = st.tabs[st.active_tab].model.document()
+            .selection.iter().map(|es| es.path.clone()).collect();
+        p.sort();
+        p
+    }
+
+    /// Select All on the web (menu and Cmd+A) runs its YAML, `doc.op:
+    /// {op: select_all}`: every visible, unlocked direct child of a layer, a
+    /// group as one object, and selecting is not an undo step.
+    #[test]
+    fn select_all_runs_its_yaml_and_records_no_undo_step() {
+        let mut st = state_on(include_str!("../../../test_fixtures/svg/locked_inheritance.svg"));
+        assert!(run_model_verb("select_all", &mut st));
+        assert_eq!(selected_paths(&st), vec![vec![1, 2], vec![1, 3]],
+                   "the cyan rect and the Mixed Group; nothing locked");
+        assert!(!st.tabs[st.active_tab].model.can_undo(), "select_all recorded an undo step");
+    }
+
+    /// The `doc.op` verbs the web keyboard reaches (Cmd+2, Cmd+Alt+2, Cmd+3,
+    /// Cmd+Alt+3) are each ONE undo step on this route, as the native table
+    /// made them with `with_txn`.
+    #[test]
+    fn the_doc_op_verbs_are_each_one_undo_step_on_the_web_route() {
+        let svg = include_str!("../../../test_fixtures/svg/two_rects.svg");
+        let locked = |st: &AppState| -> Vec<bool> {
+            st.tabs[st.active_tab].model.document().layers[0].children()
+                .map(|cs| cs.iter().map(|c| c.locked()).collect()).unwrap_or_default()
+        };
+        let hidden = |st: &AppState| -> Vec<bool> {
+            st.tabs[st.active_tab].model.document().layers[0].children()
+                .map(|cs| cs.iter().map(|c| c.visibility() == crate::geometry::element::Visibility::Invisible).collect())
+                .unwrap_or_default()
+        };
+        let mut st = state_on(svg);
+        run_model_verb("select_all", &mut st);
+        assert!(run_model_verb("lock", &mut st));
+        assert_eq!(locked(&st), vec![true, true], "lock");
+        st.tab_mut().unwrap().model.undo();
+        assert_eq!(locked(&st), vec![false, false], "one undo restores lock");
+        run_model_verb("lock", &mut st);
+        assert!(run_model_verb("unlock_all", &mut st));
+        assert_eq!(locked(&st), vec![false, false], "unlock_all");
+        st.tab_mut().unwrap().model.undo();
+        assert_eq!(locked(&st), vec![true, true], "one undo restores unlock_all");
+
+        let mut st = state_on(svg);
+        run_model_verb("select_all", &mut st);
+        assert!(run_model_verb("hide", &mut st));
+        assert_eq!(hidden(&st), vec![true, true], "hide is hide_selection");
+        st.tab_mut().unwrap().model.undo();
+        assert_eq!(hidden(&st), vec![false, false], "one undo restores hide");
+        run_model_verb("hide", &mut st);
+        assert!(run_model_verb("show_all", &mut st));
+        assert_eq!(hidden(&st), vec![false, false], "show_all");
+        st.tab_mut().unwrap().model.undo();
+        assert_eq!(hidden(&st), vec![true, true], "one undo restores show_all");
+    }
+
+    /// Group, Ungroup and Ungroup All run their YAML (`snapshot` + `doc.op`)
+    /// from the web menu and Cmd+G / Cmd+Shift+G: each ONE undo step, as the
+    /// native table made them with `with_txn`.
+    #[test]
+    fn the_group_verbs_are_each_one_undo_step_on_the_web_route() {
+        let kinds = |st: &AppState| -> Vec<&'static str> {
+            st.tabs[st.active_tab].model.document().layers[0].children()
+                .map(|cs| cs.iter().map(|c| if c.is_group() { "group" } else { "leaf" }).collect())
+                .unwrap_or_default()
+        };
+        let mut st = state_on(include_str!("../../../test_fixtures/svg/two_rects.svg"));
+        run_model_verb("select_all", &mut st);
+        assert!(run_model_verb("group", &mut st));
+        assert_eq!(kinds(&st), vec!["group"], "group");
+        assert_eq!(selected_paths(&st), vec![vec![0, 0]], "the new group is selected");
+        assert!(run_model_verb("ungroup", &mut st));
+        assert_eq!(kinds(&st), vec!["leaf", "leaf"], "ungroup");
+        assert_eq!(selected_paths(&st), vec![vec![0, 0], vec![0, 1]], "its members are selected");
+        st.tab_mut().unwrap().model.undo();
+        assert_eq!(kinds(&st), vec!["group"], "one undo restores ungroup");
+        st.tab_mut().unwrap().model.undo();
+        assert_eq!(kinds(&st), vec!["leaf", "leaf"], "one more restores group");
+
+        let mut st = state_on(include_str!("../../../test_fixtures/svg/group_nested.svg"));
+        assert!(run_model_verb("ungroup_all", &mut st));
+        assert_eq!(kinds(&st), vec!["leaf", "leaf"], "ungroup_all");
+        st.tab_mut().unwrap().model.undo();
+        assert_eq!(kinds(&st), vec!["group"], "one undo restores ungroup_all");
+        assert!(!st.tabs[st.active_tab].model.can_undo(), "ungroup_all was ONE step");
+    }
+
+    /// Make Instance runs its YAML (`snapshot` + `doc.make_instance`) from the
+    /// web menu: a reference to the one selected element, selected, as ONE
+    /// undo step; with two selected it changes nothing.
+    #[test]
+    fn make_instance_runs_its_yaml_as_one_undo_step() {
+        let mut st = state_on(include_str!("../../../test_fixtures/svg/two_rects.svg"));
+        let count = |st: &AppState| st.tabs[st.active_tab].model.document().layers[0]
+            .children().map_or(0, |c| c.len());
+        run_model_verb("select_all", &mut st);
+        assert!(run_model_verb("make_instance", &mut st));
+        assert_eq!(count(&st), 2, "two selected: nothing");
+        assert!(!st.tabs[st.active_tab].model.can_undo(), "and no undo step");
+        let model = &mut st.tab_mut().unwrap().model;
+        let doc = model.document().clone();
+        let mut one = doc.clone();
+        one.selection = vec![crate::document::document::ElementSelection::all(vec![0, 0])];
+        model.edit_document(one);
+        let steps_before = model.can_undo();
+        assert!(run_model_verb("make_instance", &mut st));
+        assert_eq!(count(&st), 3, "the reference is added");
+        assert_eq!(selected_paths(&st), vec![vec![0, 2]], "and selected");
+        st.tab_mut().unwrap().model.undo();
+        assert_eq!(count(&st), 2, "ONE undo removes it");
+        assert_eq!(st.tabs[st.active_tab].model.can_undo(), steps_before, "it was one step");
+    }
+
+    /// The web's paste sites hand the clipboard read to `dispatch_action` as
+    /// the action's `clipboard` param (`clipboard_read_and_paste`); the YAML's
+    /// `doc.paste` lands it: the run stacks, Paste in Place lands at 0 and
+    /// stays outside the run, and a failed read pastes nothing.
+    #[test]
+    fn the_web_paste_dispatch_runs_the_yaml_on_the_clipboard_param() {
+        let mut st = state_on(include_str!("../../../test_fixtures/svg/two_rects.svg"));
+        let n0 = st.tabs[st.active_tab].model.document().layers[0].children().unwrap().len();
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg"><rect x="0" y="0" width="10" height="10"/></svg>"##;
+        for action in ["paste", "paste_in_place", "paste"] {
+            let mut params = serde_json::Map::new();
+            params.insert("clipboard".into(), serde_json::Value::String(svg.into()));
+            crate::interpreter::renderer::dispatch_action(action, &params, &mut st);
+        }
+        let mut params = serde_json::Map::new();
+        params.insert("clipboard".into(), serde_json::Value::Null);
+        crate::interpreter::renderer::dispatch_action("paste", &params, &mut st);
+        let kids = st.tabs[st.active_tab].model.document().layers[0].children().unwrap().to_vec();
+        let xs: Vec<f64> = kids[n0..].iter()
+            .map(|e| match &**e { crate::geometry::element::Element::Rect(r) => r.x, o => panic!("{o:?}") })
+            .collect();
+        assert_eq!(xs, vec![24.0, 0.0, 48.0]);
+    }
+
+    #[test]
+    fn run_model_verb_refuses_anything_else() {
+        let mut st = state_on(include_str!("../../../test_fixtures/svg/two_rects.svg"));
+        for other in ["copy", "paste", "delete", "", "Select_all", "hide_selection"] {
+            assert!(!run_model_verb(other, &mut st), "{other:?}");
+        }
+        assert!(selected_paths(&st).is_empty());
+    }
 
     #[test]
     fn filename_stem_strips_known_extensions() {
@@ -1077,6 +1179,7 @@ mod tests {
                 common: CommonProps { locked: true, ..CommonProps::default() },
                 isolated_blending: false,
                 knockout_group: false,
+                color: None,
             })];
             let mut st_locked = AppState::new();
             if st_locked.tabs.is_empty() {
@@ -1144,6 +1247,29 @@ mod tests {
         st
     }
 
+    /// Row 111 (STATUS-flask 886; spec `actions.yaml` toggle_panel): when
+    /// Window > <panel> leaves the panel ON SCREEN, the web names that panel's
+    /// dock GROUP to bring into view; when it hides the panel, it names nothing.
+    /// The Default layout keeps Layers as a background tab of a low group,
+    /// which is the case a person hit: raised, and below the dock's fold.
+    #[test]
+    fn toggle_panel_names_the_group_to_bring_into_view_only_when_left_on_screen() {
+        use crate::workspace::workspace::PanelKind;
+        let mut st = seeded_state();
+        let target = |st: &AppState, k: PanelKind| {
+            crate::interpreter::renderer::toggle_panel_view_target(&st.workspace_layout, k)
+        };
+        assert!(!st.workspace_layout.panel_on_screen(PanelKind::Gradient), "the control: gradient starts hidden");
+        toggle_panel(&mut st, "gradient");
+        let addr = crate::workspace::layout_apply::find_panel(&st.workspace_layout, PanelKind::Gradient)
+            .expect("gradient is in a group once shown");
+        assert_eq!(target(&st, PanelKind::Gradient),
+                   Some(crate::workspace::test_hook::dock_group_dom_id(addr.group.dock_id.0, addr.group.group_idx)),
+                   "shown: its GROUP is the one to bring into view");
+        toggle_panel(&mut st, "gradient");
+        assert_eq!(target(&st, PanelKind::Gradient), None, "hidden: nothing to bring into view");
+    }
+
     #[test]
     fn toggle_panel_gradient_shows_in_last_group_then_hides() {
         use crate::workspace::workspace::PanelKind;
@@ -1172,6 +1298,24 @@ mod tests {
         assert!(!st.workspace_layout.is_panel_visible(PanelKind::Gradient));
     }
 
+    // COLOR.md §Color modes: the mode is panel-local state, kept for the
+    // session; a reopen re-populates the channel values from the active
+    // color, never the mode (a color carries no mode). Driven from a
+    // non-default mode, so a reset to the HSB default reds.
+    #[test]
+    fn toggle_panel_color_reopen_keeps_the_mode() {
+        use crate::workspace::color_panel_view::ColorMode;
+        use crate::workspace::workspace::PanelKind;
+        let mut st = seeded_state();
+        assert!(st.workspace_layout.panel_on_screen(PanelKind::Color));
+        st.color_panel_mode = ColorMode::Cmyk;
+        toggle_panel(&mut st, "color");
+        assert!(!st.workspace_layout.panel_on_screen(PanelKind::Color));
+        toggle_panel(&mut st, "color");
+        assert!(st.workspace_layout.panel_on_screen(PanelKind::Color));
+        assert_eq!(st.color_panel_mode, ColorMode::Cmyk);
+    }
+
     #[test]
     fn toggle_panel_concepts_shows_then_hides() {
         use crate::workspace::workspace::PanelKind;
@@ -1190,18 +1334,28 @@ mod tests {
         let (_, dock) = st.workspace_layout.anchored.first().unwrap();
         let dock_id = dock.id;
         let before = dock.groups.len();
-        // Default group 0 = [color, swatches] — a TAB STACK, so only Color
-        // is drawn. Swatches is a member that is on screen nowhere, and the
-        // toggle raises it before it can hide it.
+        // Default group 0 opens with [color, swatches, ...] — a TAB STACK, so
+        // only Color is drawn. Swatches is a member that is on screen nowhere,
+        // and the toggle raises it before it can hide it.
+        let members = dock.groups[0].panels.clone();
+        assert!(members.len() >= 2 && members[0] == PanelKind::Color && members[1] == PanelKind::Swatches,
+                "the fixture's group 0: {members:?}");
         assert!(st.workspace_layout.panel_on_screen(PanelKind::Color));
         assert!(!st.workspace_layout.panel_on_screen(PanelKind::Swatches));
         toggle_panel(&mut st, "swatches"); // raise: Swatches to the front
         assert!(st.workspace_layout.panel_on_screen(PanelKind::Swatches));
         assert!(!st.workspace_layout.panel_on_screen(PanelKind::Color));
         toggle_panel(&mut st, "swatches"); // now drawn, so this hides it
-        toggle_panel(&mut st, "color"); // sole survivor, drawn again, hides
-        assert!(!st.workspace_layout.is_panel_visible(PanelKind::Color));
-        assert!(!st.workspace_layout.is_panel_visible(PanelKind::Swatches));
+        // The rest of the group (the spec's, row 160): each is raised if it is
+        // not drawn, then hidden, until the group is empty.
+        for k in members.iter().filter(|k| **k != PanelKind::Swatches) {
+            let id = crate::workspace::layout_apply::panel_kind_str(*k);
+            if !st.workspace_layout.panel_on_screen(*k) { toggle_panel(&mut st, id); }
+            toggle_panel(&mut st, id);
+        }
+        for k in &members {
+            assert!(!st.workspace_layout.is_panel_visible(*k), "{k:?} hidden");
+        }
         let after = st.workspace_layout.dock(dock_id).unwrap().groups.len();
         assert_eq!(after, before - 1, "emptied group auto-removed on toggle-off");
     }

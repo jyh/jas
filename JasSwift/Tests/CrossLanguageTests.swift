@@ -73,7 +73,7 @@ private func assertSvgRoundtrip(_ name: String) {
         // Tspan-bearing text fixtures (TSPAN.md): styled runs + xml:space
         // handling round-trip through the SVG codec. Mirrors the Rust
         // svg_roundtrip_all_fixtures registration.
-        "text_with_tspans", "text_xml_space_preserve", "text_path_with_tspans",
+        "text_with_tspans", "text_tspan_character_attrs", "text_xml_space_preserve", "text_path_with_tspans",
         // REFERENCE_GRAPH.md Phase 2a: live element SVG codec. A reference
         // round-trips as <use href="#id">; a compound as
         // <g data-jas-live="compound_shape" data-jas-operation="...">.
@@ -100,6 +100,8 @@ private func assertSvgRoundtrip(_ name: String) {
         // A Line's width profile (`jas:width-points`) across the SVG
         // boundary. Mirrors the Rust registration.
         "line_width_profile",
+        // STATUS-jas row 53(b): a layer's optional colour (`jas:layer-color`).
+        "layer_color",
         // G1: paint arriving by CSS class re-exports as attributes and reads
         // back to the same document. Mirrors the Rust registration.
         "css_class_paint", "css_class_paint_inlined",
@@ -166,6 +168,28 @@ private func withoutJasGradients(_ svg: String) -> String {
     let g = svgToDocument(svg).layers.first?.children.first?.fillGradient
     #expect(g?.angle == 90, "the jas attribute's angle, not the url's: \(String(describing: g?.angle))")
 }
+/// The twin of Rust's `one_standard_gradient_on_same_sized_shapes_imports_as_one_gradient`
+/// (flask STATUS §530): one `<linearGradient>` on same-sized shapes at
+/// different places imports as ONE gradient; the remap's float noise is snapped.
+@Test func svgOneStandardGradientOnSameSizedShapesImportsAsOneGradient() {
+    let places: [(String, String)] = [("0", "0"), ("37.3", "11.1"), ("61.7", "52.9"), ("13.13", "70.07"), ("88.8", "3.3")]
+    let rects = places.map { "<rect x=\"\($0.0)\" y=\"\($0.1)\" width=\"23.7\" height=\"11.9\" fill=\"url(#rb)\"/>" }.joined()
+    let svg = """
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 90" width="120" height="90">
+      <defs><linearGradient id="rb" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="rgb(255,0,0)"/><stop offset="1" stop-color="rgb(0,0,255)"/>
+      </linearGradient></defs><g>\(rects)</g></svg>
+    """
+    var gradients: [Gradient?] = []
+    for layer in svgToDocument(svg).layers {
+        Element.layer(layer).forEachPaintable { gradients.append($0.fillGradient) }
+    }
+    #expect(gradients.count == 5)
+    guard let first = gradients.first ?? nil else { Issue.record("no gradient"); return }
+    for (i, g) in gradients.enumerated() {
+        #expect(g == first, "shape \(i)'s gradient differs from shape 0's")
+    }
+}
 /// I1b-3, the twin of Rust's `an_href_gradient_imports_as_its_inline_equivalent`:
 /// an `href`'d standard gradient (Inkscape's shape) imports EXACTLY as the same
 /// gradient written inline; the oracle is the inline form. And a cycle or a
@@ -220,6 +244,7 @@ private func hrefRectFillGradient(_ defs: String, _ fill: String = "g") -> Gradi
 @Test func svgParseTextBasic() { assertSvgParse("text_basic") }
 @Test func svgParseTextPathBasic() { assertSvgParse("text_path_basic") }
 @Test func svgParseTextWithTspans() { assertSvgParse("text_with_tspans") }
+@Test func svgParseTextTspanCharacterAttrs() { assertSvgParse("text_tspan_character_attrs") }
 @Test func svgParseTextXmlSpacePreserve() { assertSvgParse("text_xml_space_preserve") }
 @Test func svgParseTextPathWithTspans() { assertSvgParse("text_path_with_tspans") }
 @Test func svgParseGroupNested() { assertSvgParse("group_nested") }
@@ -264,6 +289,12 @@ private func hrefRectFillGradient(_ defs: String, _ fill: String = "g") -> Gradi
 /// golden that the Rust and reference readers also parse. Mirrors
 /// `svg_parse_line_width_profile` in Rust.
 @Test func svgParseLineWidthProfile() { assertSvgParse("line_width_profile") }
+
+/// STATUS-jas row 53(b). Four layers: a colour, none (stays absent, never
+/// synthesised), an uppercase colour (stored lowercase), and an unparsable
+/// value (dropped, the layer kept). Mirrors Rust `svg_parse_layer_color` and
+/// the reference's `test_svg_parse_layer_color`.
+@Test func svgParseLayerColor() { assertSvgParse("layer_color") }
 /// Unique-id invariant on import (REFERENCE_GRAPH.md §2.5): two rects share
 /// id="dup"; after dedupe the first keeps it and the second has no id.
 @Test func svgParseDupIdImport() { assertSvgParse("dup_id_import") }
@@ -387,7 +418,7 @@ private func hrefRectFillGradient(_ defs: String, _ fill: String = "g") -> Gradi
 
     for (i, tc) in cases.enumerated() {
         let deletePaths: [ElementPath] = (tc["delete_paths"] as! [[Any]]).map { path in
-            path.map { ($0 as! NSNumber).intValue }
+            path.map { corpusInt($0)! }
         }
         let expected = (tc["orphaned"] as! [Any]).map { $0 as! String }
 
@@ -424,7 +455,7 @@ private func assertJsonRoundtrip(_ name: String) {
         // Tspan-bearing text fixtures (TSPAN.md): styled runs + xml:space
         // content round-trip through test_json. Mirrors the Rust
         // json_roundtrip_all_expected registration.
-        "text_with_tspans", "text_path_with_tspans", "text_xml_space_preserve",
+        "text_with_tspans", "text_tspan_character_attrs", "text_path_with_tspans", "text_xml_space_preserve",
         "element_ids",
         // REFERENCE_GRAPH.md Phase 1a: live element codec (compound now
         // emits `operation`; reference emits kind+target). live_compound_id
@@ -457,6 +488,8 @@ private func assertJsonRoundtrip(_ name: String) {
         // A Line's width profile (`jas:width-points`) across the SVG
         // boundary. Mirrors the Rust registration.
         "line_width_profile",
+        // STATUS-jas row 53(b): a layer's optional colour (`jas:layer-color`).
+        "layer_color",
     ]
     for name in names { assertJsonRoundtrip(name) }
 }
@@ -484,7 +517,7 @@ private func readFixtureData(_ path: String) -> Data {
         // content round-trip through the binary codec (self-roundtrip only;
         // no Python-generated .bin exists for these). Mirrors the Rust
         // binary_roundtrip_all_expected registration.
-        "text_with_tspans", "text_path_with_tspans", "text_xml_space_preserve",
+        "text_with_tspans", "text_tspan_character_attrs", "text_path_with_tspans", "text_xml_space_preserve",
         // Live elements round-trip through binary (REFERENCE_GRAPH.md Phase 2b).
         // live_compound_id additionally carries the compound's own id (§4).
         "live_reference_roundtrip", "live_compound_roundtrip",
@@ -507,6 +540,8 @@ private func readFixtureData(_ path: String) -> Data {
         // A Line's width profile (`jas:width-points`) across the SVG
         // boundary. Mirrors the Rust registration.
         "line_width_profile",
+        // STATUS-jas row 53(b): a layer's optional colour (`jas:layer-color`).
+        "layer_color",
     ]
     for name in names {
         let expected = readFixture("expected/\(name).json").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -745,7 +780,7 @@ private func applyOp(_ model: Model, _ controller: Controller, _ op: [String: An
             y: op["y"]!.value as! Double,
             width: op["width"]!.value as! Double,
             height: op["height"]!.value as! Double,
-            extend: op["extend"]?.value as? Bool ?? false)
+            extend: corpusFlag(op["extend"]?.value))
     case "move_selection":
         controller.moveSelection(
             dx: op["dx"]!.value as! Double,
@@ -912,6 +947,38 @@ private func recordedCanonicalDocument() -> Document {
     return Document(layers: [layer], selectedLayer: 0, selection: [], artboards: [])
 }
 
+/// The canonical TRANSFORMED document (council 2026-10-16, ruling 4): an OFF
+/// 200 % x 300 % wrapper of a named, stroked, rotated rect, inside an ON shear
+/// wrapper with its own id, name, opacity and transform. Mirrors Rust
+/// `transformed_canonical_document`.
+private func transformedCanonicalDocument() -> Document {
+    let rect: Element = .rect(Rect(x: 1, y: 2, width: 10, height: 5,
+                                   fill: Fill(color: Color(r: 1, g: 0, b: 0)),
+                                   stroke: Stroke(color: Color(r: 0, g: 0, b: 0), width: 1),
+                                   transform: .rotate(30), name: "box", id: "r"))
+    let off = TransformedElem(child: rect, matrix: .scale(2, 3), scaleStrokes: false)
+    let on = TransformedElem(child: .live(.transformed(off)), matrix: .shear(0.25, 0), scaleStrokes: true,
+                             name: "scaled", id: "w", transform: .translate(5, 7), opacity: 0.5)
+    let layer = Layer(children: [.live(.transformed(on))])
+    return Document(layers: [layer], selectedLayer: 0, selection: [], artboards: [])
+}
+
+/// Cross-language pin: a nested Transformed wrapper serializes byte-identically
+/// in both active ports, through test JSON. Mirrors Rust
+/// `transformed_cross_language`.
+@Test func transformedCrossLanguage() {
+    let actual = documentToTestJson(transformedCanonicalDocument())
+    let expected = readFixture("operations/transformed_nested.json")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    if actual != expected {
+        print("=== EXPECTED (transformed_nested) ===")
+        print(expected)
+        print("=== ACTUAL (transformed_nested) ===")
+        print(actual)
+    }
+    #expect(actual == expected, "transformed cross-language serialization mismatch")
+}
+
 /// Cross-language pin (RECORDED_ELEMENTS.md §8): a recorded element's recipe +
 /// inputs serialize byte-identically across the four native apps. Mirrors Rust
 /// `recorded_cross_language`.
@@ -960,6 +1027,11 @@ private func recordedCanonicalDocument() -> Document {
 
 @Test func operationControllerOps() throws {
     try runOperationFixture("controller_ops.json")
+}
+
+/// Row 169: the opacity-mask ops; the same file as Rust's `mask_ops_fixture`.
+@Test func maskOpsFixture() throws {
+    try runOperationFixture("mask_ops.json")
 }
 
 /// Tspan character-attribute writes (TSPAN.md "Character attribute writes"):
@@ -1095,6 +1167,12 @@ private func recordedCanonicalDocument() -> Document {
     try runOperationFixture("lock_inheritance.json")
 }
 
+/// G11 step 4: `select_rect` with `root` walks the isolation root's children;
+/// without `root` it is the layer walk. Twin of Rust `operation_isolation_marquee`.
+@Test func operationIsolationMarquee() throws {
+    try runOperationFixture("isolation_marquee.json")
+}
+
 /// MATERIALIZATION IS REPEALED — transcripts/LAYER_STRUCTURE.md §13. Twin of
 /// Rust `operation_lock_toggle_no_materialization`.
 ///
@@ -1107,6 +1185,15 @@ private func recordedCanonicalDocument() -> Document {
 /// `Document.togglingElementLock` the panel calls.
 @Test func operationLockToggleNoMaterialization() throws {
     try runOperationFixture("lock_toggle_no_materialization.json")
+}
+
+/// STATUS-jas item 38 step 2: the Layers row's eye and rename ops, through
+/// `Document.cyclingElementVisibility` / `namingElement`. Rust
+/// `operation_layers_row_ops`.
+@Test func operationLayersRowOps() throws {
+    try runOperationFixture("layers_row_ops.json")
+    try runOperationFixture("select_path.json")
+    try runOperationFixture("set_target_layer.json")
 }
 
 /// `Object > Lock` STOPPED MATERIALIZING — transcripts/LAYER_STRUCTURE.md §13.
@@ -1204,7 +1291,7 @@ private func preservationInvariantsFor(
     let subject = Set(tc["subject_ids"] as! [String])
     let consumed = Set(tc["consumed_ids"] as! [String])
     let speaksTo = Set(tc["speaks_to"] as! [String])
-    let wantFresh = (tc["expected_fresh_ids"] as! NSNumber).intValue
+    let wantFresh = corpusInt(tc["expected_fresh_ids"])!
 
     let beforeSet = Set(before.ids)
     let afterSet = Set(after.ids)
@@ -1343,7 +1430,7 @@ private func preservationVectors(_ raw: String) throws -> [[String: Any]] {
             """)
         return []
     }
-    guard let min = obj["min_vectors"] as? Int, min >= 1 else {
+    guard let min = corpusInt(obj["min_vectors"]), min >= 1 else {
         Issue.record("the preservation corpus must declare an integer 'min_vectors' >= 1 — a floor of zero is not a floor")
         return []
     }
@@ -1566,8 +1653,16 @@ private func preservationPinReport(
 // P6 — set_attr_on_selection (brush attrs).
 @Test func operationSetAttrOnSelection() throws { try runOperationFixture("set_attr_on_selection.json") }
 
+// The fill/stroke widget's Gradient button (GRADIENT.md §Fill-type coupling).
+@Test func operationPromoteToGradient() throws { try runOperationFixture("promote_to_gradient.json") }
+// The Color button's demote (GRADIENT.md §Demotion to solid).
+@Test func operationDemoteToSolid() throws { try runOperationFixture("demote_to_solid.json") }
+
 // P7 — transforms (scale / rotate / shear / copy).
 @Test func operationTransformScale() throws { try runOperationFixture("transform_scale.json") }
+/// Route 4 slice 5: `scale_transform` with `wrap: true` wraps, absorbs a same-flag
+/// scale over a translation, and nests under a different flag.
+@Test func operationTransformScaleWrapped() throws { try runOperationFixture("transform_scale_wrapped.json") }
 @Test func operationTransformRotate() throws { try runOperationFixture("transform_rotate.json") }
 @Test func operationTransformShear() throws { try runOperationFixture("transform_shear.json") }
 @Test func operationTransformCopy() throws { try runOperationFixture("transform_copy.json") }
@@ -2174,24 +2269,24 @@ private func assertDragCoalesce(_ tc: [String: Any]) {
         model.commitTxn()
     }
 
-    let expectTxns = (tc["expect_journal_txns"] as! NSNumber).intValue
+    let expectTxns = corpusInt(tc["expect_journal_txns"])!
     #expect(model.journal.count == expectTxns,
         "[\(name)] journal txn count: expected \(expectTxns), got \(model.journal.count)")
 
-    if let ops = (tc["expect_journal_ops"] as? NSNumber)?.intValue {
+    if let ops = corpusInt(tc["expect_journal_ops"]) {
         let tip = model.journal.last!
         #expect(tip.ops.count == ops,
             "[\(name)] tip txn op count: expected \(ops), got \(tip.ops.count)")
     }
-    if let dx = (tc["expect_last_move_dx"] as? NSNumber)?.doubleValue {
-        let dy = (tc["expect_last_move_dy"] as? NSNumber)?.doubleValue ?? 0.0
+    if let dx = corpusNumber(tc["expect_last_move_dx"]) {
+        let dy = corpusNumber(tc["expect_last_move_dy"]) ?? 0.0
         let (gdx, gdy) = lastOpDelta(model.journal.last!)
         #expect(gdx == dx && gdy == dy,
             "[\(name)] summed delta: expected (\(dx),\(dy)), got (\(gdx),\(gdy))")
     }
 
     // Undo-step lock-step: journal cursor == undo depth == declared steps.
-    let steps = (tc["expect_undo_steps"] as! NSNumber).intValue
+    let steps = corpusInt(tc["expect_undo_steps"])!
     #expect(model.journalHeadValue == steps,
         "[\(name)] journalHead (== undo steps): expected \(steps), got \(model.journalHeadValue)")
     for i in 0..<steps {
@@ -2472,7 +2567,7 @@ private func rederiveRecordedOutput(_ fixture: [String: Any], _ journal: [Transa
     let rec = fixture["recorded"] as! [String: Any]
     let edit = rec["edit_source"] as! [String: Any]
     let editId = edit["id"] as! String
-    let newX = ((edit["set"] as! [String: Any])["x"] as! NSNumber).intValue
+    let newX = corpusInt((edit["set"] as! [String: Any])["x"])!
     let svg = readFixture(fixture["setup_svg"] as! String)
     let editedSvg = svg.replacingOccurrences(
         of: "x=\"0\" y=\"0\"", with: "x=\"\(newX)\" y=\"0\"")
@@ -2638,6 +2733,13 @@ private func runTransformAction(_ model: Model, _ action: String, _ params: [Str
 }
 
 /// True iff the element at `path` carries a non-nil transform.
+/// Route 4 slice 5: a scale leaves a Transformed wrapper at the path. Twin of
+/// Rust `wrapped_at`.
+private func wrappedAt(_ model: Model, _ path: ElementPath) -> Bool {
+    if case .live(.transformed)? = model.document.tryGetElement(path) { return true }
+    return false
+}
+
 private func transformedAt(_ model: Model, _ path: ElementPath) -> Bool {
     guard let el = model.document.tryGetElement(path) else { return false }
     return el.transform != nil
@@ -2679,8 +2781,9 @@ private func assertConfirmReplayEquivalent(_ model: Model) {
         #expect((p["ry"] as? NSNumber)?.doubleValue == 36.0, "ry = selection-bounds center")
         #expect((p["scale_strokes"] as? NSNumber)?.boolValue == true)
         #expect((p["scale_corners"] as? NSNumber)?.boolValue == false)
+        #expect((p["wrap"] as? NSNumber)?.boolValue == true, "route 4 slice 5: the op records that it wraps")
         #expect(txn.ops[0].targets == ["rect-1"], "targets = pre-mutation selection id")
-        #expect(transformedAt(model, [0, 0]), "the rect carries a transform after confirm")
+        #expect(wrappedAt(model, [0, 0]), "the rect is wrapped in a Transformed after confirm")
         assertConfirmReplayEquivalent(model)
     }
     // (rotate) 30° around the bounds center.
@@ -2735,8 +2838,8 @@ private func assertConfirmReplayEquivalent(_ model: Model) {
     #expect(txn.ops.map { $0.op } == ["copy_selection", "scale_transform"],
         "copy=true journals [copy_selection, scale_transform] in ONE transaction")
     #expect(txn.ops[0].targets == ["rect-1"], "copy_selection.targets = pre-mutation source id")
-    #expect(!transformedAt(model, [0, 0]), "the original is untouched by a copy-transform")
-    #expect(transformedAt(model, [0, 1]), "the duplicate carries the composed matrix")
+    #expect(!transformedAt(model, [0, 0]) && !wrappedAt(model, [0, 0]), "the original is untouched by a copy-transform")
+    #expect(wrappedAt(model, [0, 1]), "the duplicate is wrapped (route 4 slice 5)")
     assertConfirmReplayEquivalent(model)
 }
 
@@ -2836,6 +2939,43 @@ private func runWorkspaceOperationFixture(_ fixture: String) throws {
 
 @Test func testWorkspacePaneOps() throws {
     try runWorkspaceOperationFixture("pane_ops.json")
+}
+
+/// The edge-dock law over an APP's own canvas cell (WORKSPACE.md "Where each
+/// edge dock is drawn", jas 823): each row builds a layout, passes a cell and
+/// pins the three rectangles. Rust replays the same rows through
+/// `edge_rects_reply`, the body of `jas_layout_edge_rects`. One row's cell
+/// differs from the held pane layout, so an answer cut from the held layout
+/// instead of the cell fails.
+@Test func testWorkspaceEdgeDockRects() throws {
+    let json = readFixture("workspace_operations/edge_dock_rects.json")
+    let tests = try JSONSerialization.jsonObject(with: json.data(using: .utf8)!) as! [[String: Any]]
+    func rect(_ v: Any?) -> EdgeRect? {
+        guard let d = v as? [String: Any] else { return nil }
+        return EdgeRect(x: corpusNumber(d["x"])!, y: corpusNumber(d["y"])!,
+                        w: corpusNumber(d["w"])!, h: corpusNumber(d["h"])!)
+    }
+    var rows = 0
+    for tc in tests {
+        let name = tc["name"] as! String
+        let setupJson = readFixture("expected/\(tc["setup"] as! String)").trimmingCharacters(in: .whitespacesAndNewlines)
+        var layout = testJsonToWorkspace(setupJson)
+        for op in tc["ops"] as! [[String: Any]] {
+            let before = workspaceToTestJson(layout)
+            applyWorkspaceOp(&layout, op)
+            #expect(workspaceToTestJson(layout) != before, "\(name): \(op["op"] ?? "?") changed nothing")
+        }
+        let cell = tc["cell"] as! [String: Any]
+        let got = layout.edgeDockRects(inCell: rect(cell)!,
+                                       viewportW: corpusNumber(cell["viewport_w"])!,
+                                       viewportH: corpusNumber(cell["viewport_h"])!)
+        let expected = tc["expected"] as! [String: Any]
+        #expect(got.left == rect(expected["left"]), "\(name): left")
+        #expect(got.bottom == rect(expected["bottom"]), "\(name): bottom")
+        #expect(got.canvas == rect(expected["canvas"]), "\(name): canvas")
+        rows += 1
+    }
+    #expect(rows >= 4, "the edge-dock corpus replayed only \(rows) rows")
 }
 
 // MARK: - 3d-2 production-route tests (OP_LOG.md §12, Fork 5, Option B)
@@ -2945,7 +3085,7 @@ private func parseEdgeSideOp(_ s: String) -> EdgeSide {
         let name = tc["name"] as! String
         let function = tc["function"] as! String
         let args = tc["args"] as! [String: Any]
-        let expected = tc["expected"] as! Double
+        let expected = corpusNumber(tc["expected"])!
 
         let actual: Double
         switch function {
@@ -2954,10 +3094,10 @@ private func parseEdgeSideOp(_ s: String) -> EdgeSide {
                 id: PaneId(0),
                 kind: .canvas,
                 config: .forKind(.canvas),
-                x: args["x"] as! Double,
-                y: args["y"] as! Double,
-                width: args["width"] as! Double,
-                height: args["height"] as! Double
+                x: corpusNumber(args["x"])!,
+                y: corpusNumber(args["y"])!,
+                width: corpusNumber(args["width"])!,
+                height: corpusNumber(args["height"])!
             )
             let edge = parseEdgeSideOp(args["edge"] as! String)
             actual = PaneLayout.paneEdgeCoord(pane, edge)
@@ -2996,14 +3136,51 @@ private func parseEdgeSideOp(_ s: String) -> EdgeSide {
             Issue.record("no layout pane '\(paneId)' with content")
             continue
         }
-        let availW = (args["avail_w"] as! NSNumber).intValue
-        let availH = (args["avail_h"] as? NSNumber)?.intValue ?? 0
+        let availW = corpusInt(args["avail_w"])!
+        let availH = corpusInt(args["avail_h"]) ?? 0
         let ctx = (args["ctx"] as? [String: Any]) ?? [:]
         let actual = PanelLayout.layoutPanel(pane, availW: availW, availH: availH, ctx: ctx)
         let actualBytes = try JSONSerialization.data(withJSONObject: actual, options: [.sortedKeys])
         let expectedBytes = try JSONSerialization.data(withJSONObject: tc["expected"]!, options: [.sortedKeys])
         #expect(actualBytes == expectedBytes,
                 "Pane layout '\(name)' mismatch:\n  expected: \(String(data: expectedBytes, encoding: .utf8)!)\n  actual:   \(String(data: actualBytes, encoding: .utf8)!)")
+    }
+}
+
+/// Layout DIALOGS through the same pass, from their own golden:
+/// `dialog_layout.json` (STATUS-flask 705; #806's review). A case names a
+/// dialog, whose `content` is planned at the dialog's declared width, the width
+/// every shell plans it at.
+@Test func testAlgorithmDialogLayout() throws {
+    let json = readFixture("algorithms/dialog_layout.json")
+    let tests = try JSONSerialization.jsonObject(with: json.data(using: .utf8)!) as! [[String: Any]]
+    #expect(!tests.isEmpty, "dialog_layout.json has no vectors")
+    let bundlePath = ((fixturesPath() as NSString)
+        .appendingPathComponent("../workspace/workspace.json") as NSString).standardizingPath
+    guard let bundleData = FileManager.default.contents(atPath: bundlePath) else {
+        Issue.record("Failed to read workspace bundle: \(bundlePath)")
+        return
+    }
+    let bundle = try JSONSerialization.jsonObject(with: bundleData) as! [String: Any]
+    let dialogs = (bundle["dialogs"] as? [String: Any]) ?? [:]
+    for tc in tests {
+        let name = tc["name"] as! String
+        #expect(tc["function"] as? String == "layout_panel", "\(name)")
+        let args = tc["args"] as! [String: Any]
+        let dialogId = args["dialog"] as! String
+        guard let dialog = dialogs[dialogId] as? [String: Any],
+              let content = dialog["content"] as? [String: Any] else {
+            Issue.record("no dialog '\(dialogId)' with content")
+            continue
+        }
+        let availW = corpusInt(args["avail_w"])!
+        let availH = corpusInt(args["avail_h"]) ?? 0
+        let ctx = (args["ctx"] as? [String: Any]) ?? [:]
+        let actual = PanelLayout.layoutPanel(["content": content], availW: availW, availH: availH, ctx: ctx)
+        let actualBytes = try JSONSerialization.data(withJSONObject: actual, options: [.sortedKeys])
+        let expectedBytes = try JSONSerialization.data(withJSONObject: tc["expected"]!, options: [.sortedKeys])
+        #expect(actualBytes == expectedBytes,
+                "Dialog layout '\(name)' mismatch:\n  expected: \(String(data: expectedBytes, encoding: .utf8)!)\n  actual:   \(String(data: actualBytes, encoding: .utf8)!)")
     }
 }
 
@@ -3031,8 +3208,8 @@ private func parseEdgeSideOp(_ s: String) -> EdgeSide {
         #expect(function == "layout_panel", "Unknown function: \(function)")
         let args = tc["args"] as! [String: Any]
         let panelId = args["panel"] as! String
-        let availW = (args["avail_w"] as! NSNumber).intValue
-        let availH = (args["avail_h"] as? NSNumber)?.intValue ?? 0
+        let availW = corpusInt(args["avail_w"])!
+        let availH = corpusInt(args["avail_h"]) ?? 0
         let ctx = (args["ctx"] as? [String: Any]) ?? [:]
         let expected = tc["expected"] as! [[String: Any]]
 
@@ -3214,12 +3391,18 @@ private func parseEdgeSideOp(_ s: String) -> EdgeSide {
         let function = tc["function"] as! String
         #expect(function == "bind_values", "Unknown function: \(function)")
         let args = tc["args"] as! [String: Any]
-        let panelId = args["panel"] as! String
         let ctx = (args["ctx"] as? [String: Any]) ?? [:]
         let expected = tc["expected"] as! [[String: Any]]
 
-        let panel = panels[panelId] as! [String: Any]
-        let actual = BindValues.bindValues(panel, ctx: ctx)
+        // A case names a compiled panel (`panel`) or a dialog (`dialog`).
+        let subject: [String: Any]
+        if let dialogId = args["dialog"] as? String {
+            let dialogs = bundle["dialogs"] as! [String: Any]
+            subject = dialogs[dialogId] as! [String: Any]
+        } else {
+            subject = panels[args["panel"] as! String] as! [String: Any]
+        }
+        let actual = BindValues.bindValues(subject, ctx: ctx)
 
         // Compare STRUCTURALLY: canonicalize both sides via JSONSerialization
         // with sorted keys and compare bytes. Every field is a string or an
@@ -3322,6 +3505,102 @@ private func parseEdgeSideOp(_ s: String) -> EdgeSide {
                 layout.panelOnScreen(kind) == want,
                 "'\(name)': panelOnScreen(\(id)) should be \(want)")
         }
+    }
+}
+
+/// Laying a user's saved libraries over the bundle's at launch: the Mac's
+/// own loader (`BrushLibraryStore.load` / `loadSwatches` / `loadGradients`)
+/// and `merged`, over the same file as Rust's
+/// `algorithm_user_library_merge_vectors`, which the engine's Windows door
+/// (`jas_engine_load_user_libraries`) runs. Expected values come from the RULE.
+@Test func testAlgorithmUserLibraryMerge() throws {
+    let json = readFixture("algorithms/user_library_merge.json")
+    let doc = try JSONSerialization.jsonObject(with: json.data(using: .utf8)!) as! [String: Any]
+    let bundle = doc["bundle"] as! [String: Any]
+    let cases = doc["cases"] as! [[String: Any]]
+    let kinds = ["brush_libraries", "swatch_libraries", "gradient_libraries"]
+    let base = FileManager.default.temporaryDirectory
+        .appendingPathComponent("jas-user-libs-\(ProcessInfo.processInfo.processIdentifier)")
+    defer { try? FileManager.default.removeItem(at: base) }
+    var failures: [String] = []
+    var kept = 0
+    for (i, c) in cases.enumerated() {
+        let name = c["name"] as! String
+        let root = base.appendingPathComponent(String(format: "%02d", i))
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        for (rel, text) in c["files"] as! [String: String] {
+            let url = root.appendingPathComponent(rel)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try text.write(to: url, atomically: true, encoding: .utf8)
+        }
+        let store = BrushLibraryStore(root: root)
+        let user: [String: [String: Any]] = [
+            "brush_libraries": store.load(),
+            "swatch_libraries": store.loadSwatches(),
+            "gradient_libraries": store.loadGradients(),
+        ]
+        let expected = c["expected"] as! [String: Any]
+        var same = true
+        for kind in kinds {
+            let got = BrushLibraryStore.merged(bundle: bundle[kind] as! [String: Any], user: user[kind]!)
+            let want = expected[kind] as! [String: Any]
+            if !NSDictionary(dictionary: got).isEqual(to: want) {
+                failures.append("\(name) [\(kind)]: got \(got), want \(want)")
+            }
+            if !NSDictionary(dictionary: want).isEqual(to: bundle[kind] as! [String: Any]) { same = false }
+        }
+        if same { kept += 1 }
+    }
+    #expect(kept >= 3 && cases.count - kept >= 3, "\(kept) of \(cases.count) cases keep the bundle")
+    #expect(failures.isEmpty, "\(failures.count) wrong:\n\(failures.joined(separator: "\n"))")
+}
+
+/// A tile's selection outline (`bind.selected_in`), scoped by its `select`'s
+/// library. The same file as Rust's `algorithm_tile_selected_in_vectors`;
+/// the expected values come from the RULE (the corpus's generator).
+@Test func testAlgorithmTileSelectedIn() throws {
+    let json = readFixture("algorithms/tile_selected_in.json")
+    let doc = try JSONSerialization.jsonObject(with: json.data(using: .utf8)!) as! [String: Any]
+    let cases = doc["cases"] as! [[String: Any]]
+    let trues = cases.filter { $0["expected"] as! Bool }.count
+    #expect(trues >= 3 && cases.count - trues >= 3, "\(trues) true of \(cases.count)")
+    #expect(cases.contains { $0["name"] as! String == "swatch_same_index_in_another_library_is_not_selected" })
+    var failures: [String] = []
+    for c in cases {
+        let name = c["name"] as! String
+        let want = c["expected"] as! Bool
+        let got = widgetSelectedIn(c["element"] as! [String: Any], context: c["context"] as! [String: Any])
+        if got != want { failures.append("\(name): got \(got), want \(want)") }
+    }
+    #expect(failures.isEmpty, "\(failures.count) of \(cases.count) cases wrong:\n\(failures.joined(separator: "\n"))")
+}
+
+// MARK: - The two dynamic submenus (menu_workspace, menu_appearance)
+
+/// The entries each dynamic submenu lists, which menu_state.json cannot see.
+/// Generated from the reference by scripts/gen_submenu_entries_corpus.py.
+@Test func testAlgorithmSubmenuEntries() throws {
+    let data = readFixture("algorithms/submenu_entries.json").data(using: .utf8)!
+    let cases = try JSONSerialization.jsonObject(with: data) as! [[String: Any]]
+    #expect(cases.count >= 9, "the corpus has \(cases.count) cases")
+    for tc in cases {
+        let name = tc["name"] as! String
+        let args = tc["args"] as! [String: Any]
+        let actual: [MenuState.SubmenuEntry]
+        switch tc["function"] as! String {
+        case "workspace_entries":
+            actual = MenuState.workspaceEntries(saved: args["saved"] as! [String], active: args["active"] as! String)
+        case "appearance_entries":
+            let apps = (args["appearances"] as! [[String: Any]]).map { ($0["name"] as! String, $0["label"] as! String) }
+            actual = MenuState.appearanceEntries(apps, active: args["active"] as? String)
+        case let other:
+            Issue.record("Unknown function: \(other)"); continue
+        }
+        let expected = (tc["expected"] as! [[String: Any]]).map {
+            MenuState.SubmenuEntry(name: $0["name"] as! String, label: $0["label"] as! String,
+                                   checked: $0["checked"] as! Bool)
+        }
+        #expect(actual == expected, "submenu entries '\(name)' mismatch")
     }
 }
 
@@ -3534,7 +3813,7 @@ private func parseEdgeSideOp(_ s: String) -> EdgeSide {
         let function = tc["function"] as! String
         let args = tc["args"] as! [Double]
         let expected = tc["expected"] as! Bool
-        let filled = tc["filled"] as? Bool ?? false
+        let filled = corpusFlag(tc["filled"])
 
         let actual: Bool
         switch function {
@@ -3630,9 +3909,9 @@ private func parseEdgeSideOp(_ s: String) -> EdgeSide {
     for tc in vectors {
         let name = tc["name"] as! String
         let text = tc["text"] as! String
-        let minVal = (tc["min"] as? NSNumber)?.doubleValue
-        let maxVal = (tc["max"] as? NSNumber)?.doubleValue
-        let expected = (tc["expected"] as? NSNumber)?.doubleValue
+        let minVal = corpusNumber(tc["min"])
+        let maxVal = corpusNumber(tc["max"])
+        let expected = corpusNumber(tc["expected"])
         let got = numberInputCommit(text: text, min: minVal, max: maxVal)
         #expect(got == expected,
                 "number_commit '\(name)': text \(text.debugDescription) with min \(String(describing: minVal)) max \(String(describing: maxVal)) gave \(String(describing: got)), corpus pins \(String(describing: expected))")
@@ -3653,12 +3932,76 @@ private func parseEdgeSideOp(_ s: String) -> EdgeSide {
     #expect(vectors.count >= 12, "color_bar.json has \(vectors.count) vectors")
     for tc in vectors {
         let name = tc["name"] as! String
-        let u = (tc["u"] as! NSNumber).doubleValue
-        let v = (tc["v"] as! NSNumber).doubleValue
+        let u = corpusNumber(tc["u"])!
+        let v = corpusNumber(tc["v"])!
         let expected = tc["expected"] as! String
         #expect(colorBarHex(u, v) == expected,
                 "color_bar '\(name)': (\(u), \(v)) gave \(colorBarHex(u, v)), corpus pins \(expected)")
     }
+}
+
+/// The Color Picker's two picks (`stripValue`, `gradientSB`): a normalized
+/// point -> the value written. Goldens derived from the spec's formula
+/// (`scripts/derive_picker_picks_goldens.py`). `expected` within 1e-9;
+/// `written` is the pick's `.rounded()`, half away from zero. Mirror of Rust's
+/// `algorithm_picker_picks_vectors` and the reference's `test_picker_picks.py`.
+@Test func algorithmPickerPicksVectors() throws {
+    let json = readFixture("algorithms/picker_picks.json")
+    let doc = try JSONSerialization.jsonObject(with: Data(json.utf8)) as! [String: Any]
+    let vectors = doc["vectors"] as! [[String: Any]]
+    var strips = 0, fields = 0
+    for tc in vectors {
+        let name = tc["name"] as! String
+        let v = corpusNumber(tc["v"])!
+        switch tc["function"] as! String {
+        case "strip_value":
+            strips += 1
+            let got = stripValue(v: v, max: corpusNumber(tc["max"])!)
+            let want = corpusNumber(tc["expected"])!
+            #expect(abs(got - want) < 1e-9, "strip_value '\(name)': \(got), corpus pins \(want)")
+            #expect(Int(got.rounded()) == corpusInt(tc["written"])!, "strip_value '\(name)' written")
+        case "gradient_sb":
+            fields += 1
+            let (s, b) = gradientSB(u: corpusNumber(tc["u"])!, v: v)
+            let want = (tc["expected"] as! [NSNumber]).map { $0.doubleValue }
+            #expect(abs(s - want[0]) < 1e-9 && abs(b - want[1]) < 1e-9,
+                    "gradient_sb '\(name)': (\(s), \(b)), corpus pins (\(want[0]), \(want[1]))")
+            let written = (tc["written"] as! [NSNumber]).map { $0.intValue }
+            #expect([Int(s.rounded()), Int(b.rounded())] == written, "gradient_sb '\(name)' written")
+        default:
+            Issue.record("picker_picks '\(name)': unknown function")
+        }
+    }
+    #expect(strips >= 8 && fields >= 8, "picker_picks.json has \(strips) strip and \(fields) field vectors")
+}
+
+/// The Color Picker's strip and field commits (finding 13, step 2b): every
+/// vector of `picker_commits.json` parses to its `value`, or is refused when
+/// its refusal is `BadValue`. Swift's dialog view writes its picks natively
+/// (`onDialogWrite`), never through `WidgetEvent`, so the parse is what this
+/// port is held to (STATUS-flask §697). Mirror of Rust's
+/// `the_picker_kinds_parse_replays_picker_commits_json` and the reference's
+/// `test_a_picker_commit_replays_picker_commits_json`.
+@Test func algorithmPickerCommitsParse() throws {
+    let json = readFixture("algorithms/picker_commits.json")
+    let doc = try JSONSerialization.jsonObject(with: Data(json.utf8)) as! [String: Any]
+    let vectors = doc["vectors"] as! [[String: Any]]
+    for tc in vectors {
+        let name = tc["name"] as! String
+        let widget: [String: Any] = ["type": tc["kind"] as! String]
+        let parsed = WidgetEvent.parseCommit(widget: widget, text: tc["text"] as! String)
+        if (tc["refusal"] as? String) == "BadValue" {
+            #expect(!parsed.accepted, "picker_commits '\(name)': refused")
+            continue
+        }
+        #expect(parsed.accepted, "picker_commits '\(name)': accepted")
+        if let want = tc["value"] as? [NSNumber] {
+            #expect((parsed.value as? [Double]) == want.map { $0.doubleValue }, "picker_commits '\(name)': the point")
+        } else {
+            #expect((parsed.value as? Double) == corpusNumber(tc["value"])!, "picker_commits '\(name)': v")
+        }
+    }
+    #expect(vectors.count >= 20, "picker_commits.json has \(vectors.count) vectors")
 }
 
 // MARK: - Option rows (SCHEMA.md `options`)
@@ -3750,7 +4093,7 @@ private func parseEdgeSideOp(_ s: String) -> EdgeSide {
                 "c": ch.c, "m": ch.m, "y": ch.y, "k": ch.k,
             ]
             for (key, value) in got {
-                let pinned = (want[key] as! NSNumber).intValue
+                let pinned = corpusInt(want[key])!
                 #expect(value == pinned,
                         "color_convert '\(name)': panel_channels.\(key) is \(value), corpus pins \(pinned)")
             }
@@ -3880,14 +4223,18 @@ private func parseEdgeSideOp(_ s: String) -> EdgeSide {
             if case .bool(let b) = result { ok = b == (expected as! Bool) } else { ok = false }
         case "number":
             if case .number(let n) = result {
-                ok = abs(n - (expected as! NSNumber).doubleValue) < 1e-9
+                ok = abs(n - corpusNumber(expected)!) < 1e-9
             } else { ok = false }
         case "string":
             if case .string(let s) = result { ok = s == (expected as! String) } else { ok = false }
         case "color":
             if case .color(let c) = result { ok = c == (expected as! String) } else { ok = false }
         case "list":
-            if case .list = result { ok = true } else { ok = false }
+            // The VALUE, not only the type (row 75): a list case passed on any
+            // list until 2026-11-07, in every runner.
+            if case .list(let items) = result {
+                ok = NSArray(array: items.map { $0.value }).isEqual(to: expected as? [Any] ?? [])
+            } else { ok = false }
         default:
             Issue.record("Unknown expected type \(ty) for expr \(expr)")
             continue
@@ -3908,12 +4255,8 @@ private func parseEdgeSideOp(_ s: String) -> EdgeSide {
 /// asserts the resulting [x,y] points match the expected geometry (1e-9). A
 /// generator is just an expression, so this reuses the evaluator. See CONCEPTS.md.
 @Test func conceptConformance() throws {
-    func num(_ v: Any?) -> Double? {
-        if let d = v as? Double { return d }
-        if let n = v as? NSNumber { return n.doubleValue }
-        if let i = v as? Int { return Double(i) }
-        return nil
-    }
+    // A number, never a bool, as Rust's `as_f64()` reads (row 251).
+    func num(_ v: Any?) -> Double? { corpusNumber(v) }
 
     let raw = readFixture("concepts/conformance.json")
         .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3968,12 +4311,8 @@ private func parseEdgeSideOp(_ s: String) -> EdgeSide {
 /// The production promote handler runs exactly this and bakes the recovered
 /// values into the op. Mirrors Rust `fitters_conformance`.
 @Test func fittersConformance() throws {
-    func num(_ v: Any?) -> Double? {
-        if let d = v as? Double { return d }
-        if let n = v as? NSNumber { return n.doubleValue }
-        if let i = v as? Int { return Double(i) }
-        return nil
-    }
+    // A number, never a bool, as Rust's `as_f64()` reads (row 251).
+    func num(_ v: Any?) -> Double? { corpusNumber(v) }
 
     let raw = readFixture("concept_fitters/conformance.json")
         .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -4033,12 +4372,8 @@ private func parseEdgeSideOp(_ s: String) -> EdgeSide {
 /// expressions are read from the compiled registry, so this pins that a concept's
 /// two halves agree. Mirrors Rust `generator_fitter_round_trip`.
 @Test func generatorFitterRoundTrip() throws {
-    func num(_ v: Any?) -> Double? {
-        if let d = v as? Double { return d }
-        if let n = v as? NSNumber { return n.doubleValue }
-        if let i = v as? Int { return Double(i) }
-        return nil
-    }
+    // A number, never a bool, as Rust's `as_f64()` reads (row 251).
+    func num(_ v: Any?) -> Double? { corpusNumber(v) }
 
     let ws = WorkspaceData.load()
     let concept = ws?.concept("regular_polygon")
@@ -4090,12 +4425,8 @@ private func parseEdgeSideOp(_ s: String) -> EdgeSide {
     let data = raw.data(using: .utf8)!
     let cases = try JSONSerialization.jsonObject(with: data) as! [[String: Any]]
 
-    func num(_ v: Any?) -> Double? {
-        if let d = v as? Double { return d }
-        if let n = v as? NSNumber { return n.doubleValue }
-        if let i = v as? Int { return Double(i) }
-        return nil
-    }
+    // A number, never a bool, as Rust's `as_f64()` reads (row 251).
+    func num(_ v: Any?) -> Double? { corpusNumber(v) }
 
     var failures: [String] = []
     for tc in cases {
@@ -4288,6 +4619,9 @@ private func parseEdgeSideOp(_ s: String) -> EdgeSide {
 /// same press(10,20)->drag(110,70)->release(110,70) gesture as draw_rect.
 private let gestureFixtures = [
     "draw_rect.json",
+    // INVISIBLE (2026-10-17): every hit walker skips a hidden path, set up
+    // through `setup_test_json` because SVG cannot carry a hidden element.
+    "hidden_paths_are_not_hit.json",
     // VIEWSEED: the same Rect drag at a NON-identity view (zoom 2, offset
     // (-100, -50)). Every other gesture vector runs at the identity view, where
     // the screen->doc conversion in pointerEventPayload is algebraically the
@@ -4336,6 +4670,7 @@ private let gestureFixtures = [
     // marquee mode; mouseup commits doc.select_in_rect over the normalized
     // marquee bounds. Drag encloses both rects -> [0,0]+[0,1].
     "select_marquee.json",
+    "select_marquee_in_scaled_group.json",
     // Blob Brush paint with an app-level fill precondition (the
     // hollow-blob regression gate). The case sets `app_state`:
     // {fill_color:#ff0000, blob_brush_size:10}, which the runner routes
@@ -4353,6 +4688,7 @@ private let gestureFixtures = [
     // bridged the live tool used fit_error=0 (no smoothing) and dropped
     // the fill. See PAINTBRUSH_TOOL.md.
     "paintbrush_paint_fill.json",
+    "paintbrush_edit_in_scaled_group.json",
     "recorded_rect.json",
     "recorded_rect_panzoom.json",
     "recorded_blob_dot.json",
@@ -4410,7 +4746,11 @@ private let gestureFixtures = [
     "lasso_around_rect.json",
     "magic_wand_click.json",
     "partial_selection_marquee_corner.json",
+    "partial_selection_marquee_in_scaled_group.json",
     "partial_selection_drag_corner_anchor.json",
+    // A corner hit WHERE IT IS DRAWN, through a scaled group (2026-10-16);
+    // see the Rust list's comment on the same entry.
+    "partial_selection_drag_corner_in_scaled_group.json",
     "artboard_drag.json",
     // YAML coverage census, NOT_YET_BUILT tools (2026-10-12): the first
     // gesture case for the last twelve tools. Most act on a selection, which
@@ -4421,11 +4761,17 @@ private let gestureFixtures = [
     "eyedropper_click_copies_to_selection.json",
     "pen_closed_triangle.json",
     "add_anchor_point_on_line.json",
+    "add_anchor_point_in_scaled_group.json",
     "delete_anchor_point_corner.json",
+    "delete_anchor_point_in_scaled_group.json",
     "anchor_point_drag_corner_to_smooth.json",
+    "anchor_point_drag_corner_to_smooth_in_scaled_group.json",
     "anchor_point_press_smooth_collapses.json",
     "smooth_zigzag.json",
+    "smooth_zigzag_in_scaled_group.json",
     "path_eraser_cuts_line.json",
+    "path_eraser_cuts_transformed_line.json",
+    "path_eraser_cuts_line_in_scaled_group.json",
     "hand_drag_pans.json",
     "zoom_click_zooms_in.json",
 ]
@@ -4490,9 +4836,24 @@ private func gestureToolContext(_ model: Model) -> ToolContext {
 /// workspace spec (the same `loadYamlTool` path the running app uses), activates
 /// it, then dispatches each event through the CanvasTool seam (onPress / onMove /
 /// onRelease). Mirrors Rust `run_gesture_model`.
-private func runGestureModel(_ tc: [String: Any]) -> Model {
-    let setupSvg = readFixture("svg/\(tc["setup_svg"] as! String)")
-    let model = Model(document: svgToDocument(setupSvg))
+private func runGestureModel(_ tc: [String: Any], opening: Bool = false,
+                             scriptStep: (([String: Any], Model) -> Void)? = nil) -> Model {
+    // `setup_test_json` is the door for a setup SVG cannot carry (a hidden
+    // element). Mirrors Rust `run_gesture_model`.
+    //
+    // `opening`: open the setup as a person does (`documentForOpen`, which
+    // adds the at-least-one artboard), as Rust's engine replay and the
+    // Windows level-2 run do. The script corpus needs it: "align to artboard"
+    // on a document the bare codec opened has no artboard and falls back to
+    // the selection, so it read back as plain "align right".
+    let setup: Document
+    if let name = tc["setup_test_json"] as? String {
+        setup = testJsonToDocument(readFixture("expected/\(name)"))
+    } else {
+        let svg = readFixture("svg/\(tc["setup_svg"] as! String)")
+        setup = opening ? documentForOpen(svg) : svgToDocument(svg)
+    }
+    let model = Model(document: setup)
 
     // The action runner's deterministic id source, for the same reason: a tool
     // that mints (the Artboard tool's drag) otherwise draws entropy, and no
@@ -4506,7 +4867,7 @@ private func runGestureModel(_ tc: [String: Any]) -> Model {
     guard let ws = WorkspaceData.load() else {
         fatalError("workspace.json failed to load")
     }
-    guard let tool = loadYamlTool(toolId, in: ws) else {
+    guard var tool = loadYamlTool(toolId, in: ws) else {
         fatalError("workspace declares no tool '\(toolId)' (or it failed to parse)")
     }
 
@@ -4531,19 +4892,99 @@ private func runGestureModel(_ tc: [String: Any]) -> Model {
     }
 
     for ev in tc["events"] as! [[String: Any]] {
-        let x = (ev["x"] as! NSNumber).doubleValue
-        let y = (ev["y"] as! NSNumber).doubleValue
+        // An input script's PANEL or MENU step, at its place among the pointer
+        // and key steps (a key-object script presses the canvas AFTER a panel
+        // click). It runs with the deterministic id source paused, exactly as
+        // panel steps ran when they could only follow the gesture.
+        if ev["kind"] as? String == "script_step" {
+            guard let run = scriptStep else {
+                Issue.record("a script step reached a runner that takes none: \(ev)")
+                continue
+            }
+            setTestIdRng(nil)
+            run(ev, model)
+            setTestIdRng({ defer { ctr += 1 }; return ctr })
+            continue
+        }
         // shift/alt default false; dragging defaults false on move.
-        let shift = (ev["shift"] as? Bool) ?? false
-        let alt = (ev["alt"] as? Bool) ?? false
+        let shift = corpusFlag(ev["shift"])
+        let alt = corpusFlag(ev["alt"])
+        if ev["kind"] as? String == "key" {
+            // A KEY event: an input script's key step at level 1, in the
+            // engine's key order (`routeKey`). Mirrors Rust `replay_key`.
+            let name = ev["key"] as! String
+            let km = KeyMods(shift: shift, ctrl: corpusFlag(ev["ctrl"]), alt: alt)
+            switch routeKey(name, km, toolTakes: { tool.capturesKeyboard() || tool.claimsKey($0) }) {
+            case .deleteSelection:
+                // The engine's Delete key: nothing selected, or a delete that
+                // would orphan an instance, changes nothing (never a dialog).
+                let doc = model.document
+                if !doc.selection.isEmpty
+                    && DependencyIndex.orphanedReferences(doc, doc.selection.map(\.path)).isEmpty {
+                    model.editDocument(doc.deleteSelection())
+                }
+            case .toolKey(let k):
+                _ = tool.onKeyEvent(ctx, k, km)
+            case .action(let cmd):
+                // An arrow's `nudge_selection`: the action's two effects on
+                // this case's model (`doc.snapshot`, then the move op). Any
+                // other bound caret key is not mirrored here, and says so.
+                // Mirrors Rust `replay_key`.
+                guard cmd.action == "nudge_selection" else {
+                    Issue.record("key event \(ev): action \(cmd.action) is not mirrored at level 1")
+                    break
+                }
+                let dx = cmd.params["dx"]?.number ?? 0, dy = cmd.params["dy"]?.number ?? 0
+                if !model.document.selection.isEmpty && (dx != 0 || dy != 0) {
+                    model.withTxn {
+                        opApply(model, Controller(model: model), ["op": "move_selection", "dx": dx, "dy": dy])
+                    }
+                }
+            case .undo:
+                model.undo()
+            case .redo:
+                model.redo()
+            case .selectTool(let id):
+                tool.deactivate(ctx)
+                guard let next = loadYamlTool(id, in: ws) else {
+                    fatalError("workspace declares no tool '\(id)'")
+                }
+                tool = next
+                tool.activate(ctx)
+            case .unhandled:
+                break
+            case .badKey:
+                Issue.record("key event \(ev): \(name) is not a key the engine takes")
+            }
+            continue
+        }
+        let x = corpusNumber(ev["x"])!
+        let y = corpusNumber(ev["y"])!
         switch ev["kind"] as! String {
         case "press":
+            // The canvas's press order (`CanvasSubwindow.mouseDown`): the Align
+            // key-object intercept first, then the tool, then the key sync.
+            // Screen to document through the view, as the canvas converts.
+            let z = model.zoomLevel
+            let docX = z == 0 ? x : (x - model.viewOffsetX) / z
+            let docY = z == 0 ? y : (y - model.viewOffsetY) / z
+            if alignKeyObjectPressIntercept(model: model, store: model.stateStore,
+                                            docX: docX, docY: docY, shift: shift, alt: alt) {
+                continue
+            }
             tool.onPress(ctx, x: x, y: y, shift: shift, alt: alt)
+            syncAlignKeyObjectFromSelection(model: model, store: model.stateStore)
         case "move":
-            let dragging = (ev["dragging"] as? Bool) ?? false
+            let dragging = corpusFlag(ev["dragging"])
             tool.onMove(ctx, x: x, y: y, shift: shift, alt: alt, dragging: dragging)
         case "release":
             tool.onRelease(ctx, x: x, y: y, shift: shift, alt: alt)
+            syncAlignKeyObjectFromSelection(model: model, store: model.stateStore)
+        case "double_click":
+            // TESTING.md section 6: the double is its own step, after the
+            // second press/release pair (the browser's `dblclick`), and goes
+            // to the active tool's `onDoubleClick`, the canvas's call.
+            tool.onDoubleClick(ctx, x: x, y: y)
         default:
             Issue.record("unknown gesture event kind: \(ev["kind"] ?? "nil")")
         }
@@ -4643,6 +5084,10 @@ private func assertGestureTest(_ tc: [String: Any]) {
     // The Hand and Zoom tools change only the view, which no document golden
     // can witness. Mirrors Rust `assert_view_triple`.
     assertActionView(tc, model)
+    // `expected_can_undo`: whether the gesture left an undo step (row 241).
+    // The shared check `assertActionCanUndo` reads the same key, and names
+    // the gesture corpus in its message (row 246).
+    assertActionCanUndo(tc, model, kind: "Gesture")
 }
 
 /// Inc-1 of the shared gesture-fixture corpus: replay each fixture's pointer
@@ -4659,13 +5104,285 @@ private func assertGestureTest(_ tc: [String: Any]) {
     }
 }
 
+// MARK: - The copy payload (Edit > Copy, Ctrl+C)
+//
+// The bytes every app puts on the system clipboard. Mirrors Rust
+// `copy_payload_corpus`; the expected files are Rust-written.
+//
+// The bytes agree. Until 2026-10-17 they agreed only in content: Rust's
+// `document_to_svg` declared `xmlns:sodipodi` and `xmlns:jas` on every
+// document and wrote a blank line after each element. Content is still
+// checked on its own, so a byte red says which kind of disagreement it is.
+
+/// The payload without its namespace declarations and blank lines: the two
+/// ways the writers once disagreed.
+private func payloadContent(_ svg: String) -> String {
+    svg.replacingOccurrences(
+        of: " xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd\"", with: "")
+        .replacingOccurrences(of: " xmlns:jas=\"urn:jas:1\"", with: "")
+        .split(separator: "\n", omittingEmptySubsequences: false)
+        .filter { !$0.allSatisfy(\.isWhitespace) }.joined(separator: "\n")
+}
+
+@Test func copyPayloadCorpus() throws {
+    let cases = try JSONSerialization.jsonObject(
+        with: readFixture("clipboard/copy_payload.json").data(using: .utf8)!) as! [[String: Any]]
+    #expect(cases.count >= 3, "the copy-payload corpus lost cases: \(cases.count)")
+    for c in cases {
+        let name = c["name"] as! String
+        let parsed = svgToDocument(readFixture("svg/\(c["setup_svg"] as! String)"))
+        let doc = Document(layers: parsed.layers, selectedLayer: parsed.selectedLayer,
+                           selection: (c["select"] as! [[Int]]).map { ElementSelection.all($0) })
+        let expected = (c["expected_svg"] as? String).map { readFixture("clipboard/\($0)") }
+        let got = EditClipboard.selectionPayload(doc)
+        if let e = expected {
+            // The normaliser drops blank lines and two attributes, never an
+            // element: a normaliser that emptied both sides would agree.
+            let kept = e.split(separator: "\n").filter { !$0.allSatisfy(\.isWhitespace) }.count
+            #expect(payloadContent(e).split(separator: "\n").count == kept && kept > 4,
+                    "copy payload \(name): the normaliser dropped a line")
+        }
+        #expect(got.map(payloadContent) == expected.map(payloadContent), "copy payload content \(name)")
+        if let expected = expected {
+            #expect(got == expected, "copy payload bytes \(name)")
+        } else {
+            #expect(got == nil, "copy payload \(name): an empty selection has none")
+        }
+    }
+}
+
 // MARK: - The input scripts (docs/TESTING.md section 6)
 //
 // One script per spec item, shared by level 1 (each port's core, here) and
 // level 2 (each live app). Its pointer steps are gesture events, so it replays
 // through the gesture runner; any other step is REFUSED by name until this
 // runner can replay it, and a script must end on a document read.
-private let scriptFixtures = ["selection.drag.json", "rect.draw.json", "ellipse.draw.json", "line.draw.json", "polygon.draw.json"]
+private let scriptFixtures = ["paragraph.left_indent.json", "paragraph.right_indent.json", "paragraph.first_line_indent.json", "paragraph.space_before.json", "paragraph.space_after.json", "paragraph.hyphenate.json", "paragraph.bullets.json", "paragraph.numbered_list.json", "paragraph.justify_left.json", "paragraph.justify_center.json", "paragraph.justify_right.json", "paragraph.justify_all.json", "stroke.cap_round.json", "stroke.join_bevel.json", "stroke.align_center.json", "paragraph.align_left.json", "boolean.expand.json", "distribute.horizontal_spacing.json", "distribute.vertical_spacing.json", "distribute.right.json", "distribute.top.json", "distribute.bottom.json", "boolean.merge.json", "boolean.divide.json", "boolean.trim.json", "boolean.crop.json", "boolean.subtract_back.json", "character.vertical_scale.json", "character.baseline_shift.json", "character.character_rotation.json", "align.top.json", "align.bottom.json", "distribute.vertical_center.json", "distribute.left.json", "boolean.exclude.json", "stroke.start_arrowhead.json", "stroke.end_arrowhead.json", "align.right.json", "align.right_to_artboard.json", "align.left_to_key_object.json", "distribute.horizontal_spacing_key_object.json", "align.vertical_center.json", "distribute.horizontal_center.json", "boolean.intersection.json", "boolean.subtract_front.json", "character.underline.json", "character.all_caps.json", "character.small_caps.json", "character.strikethrough.json", "character.leading.json", "character.kerning.json", "character.superscript.json", "character.subscript.json", "character.language.json", "character.anti_aliasing.json", "character.font_family.json", "character.style_name.json", "character.horizontal_scale.json", "stroke.join_miter.json", "stroke.cap_butt.json", "stroke.align_outside.json", "stroke.miter_limit.json", "properties.y.json", "properties.rotation.json", "paragraph.align_right.json", "object.group.json", "align.left.json", "character.tracking.json", "opacity.opacity.json", "paragraph.align_center.json", "paragraph.align_center_styled_wrap.json", "character.all_caps_styled_wrap.json", "character.superscript_styled_wrap.json", "character.stack_super_underline.json", "character.stack_rotation_shift.json", "properties.h.json", "stroke.align_inside.json", "stroke.join_round.json", "stroke.weight.json", "stroke.dashed.json", "stroke.dash_1.json", "stroke.gap_1.json", "stroke.dash_pair_2.json", "gradient.linear.json", "gradient.radial.json", "gradient.angle.json", "gradient.aspect_ratio.json", "gradient.method.json", "gradient.dither.json", "gradient.stop_opacity.json", "gradient.stop_location.json", "opacity.blend_mode.json", "align.horizontal_center.json", "boolean.union.json", "character.font_size.json", "color.hex.json", "properties.w.json", "properties.x.json", "stroke.cap_square.json", "selection.drag.json", "rect.draw.json", "ellipse.draw.json", "line.draw.json", "polygon.draw.json",
+    // Row 284 admitted these two forms scripts (seed, panel_menu, the dialog
+    // step, read: dialog); `scriptCorpus` replays them through `formsRun`.
+    "artboard_options.fill_white.json", "artboard_options.preset_a4.json",
+                                     "shortcut.delete.json", "shortcut.undo.json", "rounded_rect.draw.json", "star.draw.json", "pencil.draw.json", "rect.draw_shift.json", "partial_selection.marquee.json", "shortcut.redo.json", "ellipse.draw_shift.json", "selection.drag_alt.json", "magic_wand.click.json", "shortcut.nudge.json"]
+
+/// One menu step, `{"menu": <item id>}`: the menubar item's action, run as the
+/// live menu runs it (``MenuActions/run``, Rust `menu_native::run`). True when
+/// the item exists and its action is one of the model-pure verbs; an item this
+/// runner cannot run (a dialog, the clipboard) is refused, never skipped.
+private func runScriptMenuStep(_ itemId: String, model: Model) -> Bool {
+    func find(_ node: Any?) -> [String: Any]? {
+        if let d = node as? [String: Any] {
+            if d["id"] as? String == itemId { return d }
+            for k in d.keys.sorted() { if let f = find(d[k]) { return f } }
+        } else if let l = node as? [Any] {
+            for v in l { if let f = find(v) { return f } }
+        }
+        return nil
+    }
+    guard let entry = find(WorkspaceData.load()?.menubar()),
+          let action = entry["action"] as? String else { return false }
+    // The verbs whose YAML is `doc.op` run the declared action, as the live
+    // menu (``JasCommands``) and the engine's menu door do.
+    if MenuActions.yamlVerbs.contains(action) {
+        LayersPanel.dispatchYamlAction(action, model: model)
+        return true
+    }
+    return false
+}
+
+/// One panel step, `{"panel", "widget", "event", "value"?}`, run as the app
+/// runs it: the panel opened the way the dock opens it (its `state:` defaults,
+/// active), the scope the dock renders with (`panel`, `state`,
+/// `active_document`), then ``PanelWidgetEvents``. True when the act ran.
+private func runScriptPanelStep(_ st: [String: Any], model: Model) -> Bool {
+    guard let panelId = st["panel"] as? String, let widgetId = st["widget"] as? String,
+          let event = st["event"] as? String,
+          let panel = WorkspaceData.load()?.panel(panelId),
+          let widget = WidgetEvent.findWidget(in: panel["content"], id: widgetId) else { return false }
+    // The scope is the one the dock renders and acts with
+    // (`buildPanelBodyContext`): the stored panel state with the selection's
+    // live values merged in, and the live `state` map. A `disabled` bind is
+    // evaluated there, so a step the app refuses is refused here too
+    // (`stk_miter_limit` at a bevel join).
+    let ws = WorkspaceData.load()!
+    let route = PanelWidgetEvents(model: model, panelId: panelId, scope: buildPanelBodyContext(
+        ws: ws, model: model, contentId: panelId, opacityPanel: OpacityPanelState()))
+    let result: WidgetEvent.Result
+    switch event {
+    case "click" where WidgetEvent.clickKinds.contains(widget["type"] as? String ?? ""):
+        result = route.click(widget)
+    case "click": result = route.press(widget)
+    case "commit": result = route.commit(widget, text: st["value"] as? String)
+    default: return false
+    }
+    return result.outcome == "committed"
+}
+
+/// The level-1 runner evaluates a widget's `disabled` in the scope the APP
+/// renders the panel with: the stored panel state with the selection's live
+/// values merged in. It used the stored state alone, whose `join` default is
+/// "miter", so it applied a miter-limit commit at a bevel join that the live
+/// app refuses (`stk_miter_limit` declares `disabled: panel.join != "miter"`).
+@Test func aScriptPanelStepOnADisabledWidgetIsRefusedAsTheAppRefusesIt() {
+    let model = runGestureModel(["name": "disabled", "setup_svg": "rect_with_stroke.svg", "tool": "selection",
+                                 "app_state": [:] as [String: Any],
+                                 "events": [["kind": "press", "x": 36, "y": 18], ["kind": "release", "x": 36, "y": 18]]])
+    let commit: [String: Any] = ["panel": "stroke_panel_content", "widget": "stk_miter_limit",
+                                 "event": "commit", "value": "4"]
+    #expect(!runScriptPanelStep(commit, model: model), "a commit on a disabled widget ran")
+    // Control: once the join is miter the same commit runs.
+    #expect(runScriptPanelStep(["panel": "stroke_panel_content", "widget": "stk_join_miter", "event": "click"], model: model))
+    #expect(runScriptPanelStep(commit, model: model), "the enabled commit did not run")
+}
+
+/// The token an expected file writes where the op MINTS an id (`boolean.divide`
+/// gives each fragment of a split source a fresh one). At each `"id":"<minted>"`
+/// the read-back must carry an 8-character base-36 id, pairwise distinct; every
+/// other id is compared as bytes, and the counts of `"id":` must agree. Each
+/// accepted id becomes the token. Rust's `accept_minted_ids` is the same law.
+private let mintedToken = "<minted>"
+
+/// The open's artboard, set aside exactly as Rust's engine replay
+/// (`ffi_script_replay.rs`, `set_aside_the_opens_artboard`) and the Windows
+/// level-2 oracle (`Compare-SbReadBack`) do: every expected file is built by
+/// the codec, which adds no artboard, while a person's open adds the
+/// at-least-one artboard with a fresh id. Only when the expected names no
+/// artboards, and only exactly one, named `Artboard 1` with an 8-character
+/// base-36 id; anything else in its place is refused by name.
+private func setAsideTheOpensArtboard(_ got: String, _ want: String) -> Result<String, MintRefusal> {
+    let head = "{\"artboards\":["
+    if want.contains("\"artboards\":") || !got.hasPrefix(head) { return .success(got) }
+    guard let end = got.range(of: "],") else {
+        return .failure(MintRefusal("the read-back opens with an artboards member this reader cannot delimit"))
+    }
+    let member = String(got[got.index(got.startIndex, offsetBy: head.count - 1)...end.lowerBound])
+    guard let abs = try? JSONSerialization.jsonObject(with: member.data(using: .utf8)!) as? [[String: Any]] else {
+        return .failure(MintRefusal("the read-back opens with an artboards member this reader cannot delimit"))
+    }
+    guard abs.count == 1 else {
+        return .failure(MintRefusal("the read-back carries \(abs.count) artboards where the expected names none; the open adds exactly one"))
+    }
+    let id = abs[0]["id"] as? String ?? ""
+    let name = abs[0]["name"] as? String ?? ""
+    let base36 = id.allSatisfy { ("0"..."9").contains($0) || ("a"..."z").contains($0) }
+    guard id.count == 8, base36, name == "Artboard 1" else {
+        return .failure(MintRefusal("an artboard the expected does not name, and not the one the open adds: id \"\(id)\" name \"\(name)\""))
+    }
+    return .success("{" + String(got[end.upperBound...]))
+}
+
+private func acceptMintedIds(_ got: String, _ want: String) -> Result<String, MintRefusal> {
+    let key = "\"id\":\""
+    guard want.contains(key + mintedToken + "\"") else { return .success(got) }
+    func ids(_ s: String) -> [Range<String.Index>] {
+        var out: [Range<String.Index>] = []
+        var from = s.startIndex
+        while let k = s.range(of: key, range: from..<s.endIndex) {
+            let end = s[k.upperBound...].firstIndex(of: "\"") ?? k.upperBound
+            out.append(k.upperBound..<end)
+            from = end
+        }
+        return out
+    }
+    let g = ids(got), w = ids(want)
+    guard g.count == w.count else {
+        return .failure(MintRefusal("the read-back carries \(g.count) ids where the expected names \(w.count)"))
+    }
+    var out = "", seen = Set<Substring>(), at = got.startIndex
+    for (gr, wr) in zip(g, w) where want[wr] == mintedToken {
+        let id = got[gr]
+        guard id.count == 8, id.allSatisfy({ ("0"..."9").contains($0) || ("a"..."z").contains($0) }) else {
+            return .failure(MintRefusal("a minted id is not an 8-character base-36 id: \"\(id)\""))
+        }
+        guard seen.insert(id).inserted else {
+            return .failure(MintRefusal("the minted id \"\(id)\" is carried twice; a mint is fresh"))
+        }
+        out += got[at..<gr.lowerBound] + mintedToken
+        at = gr.upperBound
+    }
+    return .success(out + got[at...])
+}
+
+private struct MintRefusal: Error, Equatable {
+    let why: String
+    init(_ why: String) { self.why = why }
+}
+
+@Test func aMintedIdIsAcceptedOnlyWhereTheExpectedNamesOneAndOnlyFresh() {
+    func el(_ id: String) -> String { "{\"id\":\"\(id)\",\"type\":\"polygon\"}" }
+    func doc(_ a: String, _ b: String) -> String { "{\"layers\":[\(el(a)),\(el(b))]}" }
+    func why(_ r: Result<String, MintRefusal>) -> String {
+        if case .failure(let e) = r { return e.why } else { return "" }
+    }
+    let want = doc(mintedToken, mintedToken)
+    #expect(acceptMintedIds(doc("l006y7om", "7xkxpudp"), want) == .success(want))
+    // No token: the read-back is untouched, so its ids are compared as bytes.
+    #expect(acceptMintedIds(doc("l006y7om", "7xkxpudp"), doc("aaaaaaaa", "bbbbbbbb"))
+            == .success(doc("l006y7om", "7xkxpudp")))
+    // A literal id beside a token is left for the byte comparison.
+    let mixed = doc("keepthis", mintedToken)
+    #expect(acceptMintedIds(doc("keepthis", "7xkxpudp"), mixed) == .success(mixed))
+    #expect(acceptMintedIds(doc("changed1", "7xkxpudp"), mixed) != .success(mixed))
+    // One id stamped twice, a wrong shape, a missing id: refused by name.
+    #expect(why(acceptMintedIds(doc("l006y7om", "l006y7om"), want)).contains("carried twice"))
+    #expect(why(acceptMintedIds(doc("L006Y7OM", "7xkxpudp"), want)).contains("not an 8-character"))
+    #expect(why(acceptMintedIds(doc("l006y7o", "7xkxpudp"), want)).contains("not an 8-character"))
+    let one = "{\"layers\":[\(el("l006y7om")),{\"type\":\"polygon\"}]}"
+    #expect(why(acceptMintedIds(one, want)).contains("carries 1 ids where the expected names 2"))
+}
+
+/// Row 85's Swift half (G11 from the canvas): the replay delivers a
+/// `{"kind": "double_click"}` pointer step to the active tool's
+/// `onDoubleClick`, after the second press/release pair, as the browser's
+/// `dblclick` comes (TESTING.md section 6). The selection tool's double-click
+/// on a group enters isolation, so a click on the group's child then selects
+/// the CHILD. The control is the same clicks with the double removed: they
+/// select the group. The point is derived from the fixture's own line (its
+/// midpoint, clear of the rect and the circle), never typed.
+/// Swift lands this first while cargo is frozen (O54); Rust's
+/// `ffi_script_replay` conforms to the same grammar, not to this runner.
+@Test func doubleClickStepEntersIsolationThenAClickSelectsTheChild() throws {
+    let probe = svgToDocument(readFixture("svg/complex_document.svg"))
+    guard case .group(let g) = probe.getElement([0, 2]), case .line(let ln) = g.children[0] else {
+        Issue.record("complex_document.svg no longer has a group holding a line at [0, 2]")
+        return
+    }
+    let x = (ln.x1 + ln.x2) / 2, y = (ln.y1 + ln.y2) / 2
+    func click() -> [[String: Any]] {
+        [["kind": "press", "x": x, "y": y], ["kind": "release", "x": x, "y": y]]
+    }
+    func run(_ events: [[String: Any]]) -> Model {
+        runGestureModel(["name": "g11.double_click", "setup_svg": "complex_document.svg",
+                         "tool": "selection", "app_state": [:], "events": events])
+    }
+    let withDouble = run(click() + click() + [["kind": "double_click", "x": x, "y": y]] + click())
+    #expect(withDouble.layersIsolationStack == [[0, 2]])
+    #expect(withDouble.document.selection.map(\.path) == [[0, 2, 0]])
+    let control = run(click() + click() + click())
+    #expect(control.layersIsolationStack == [])
+    #expect(control.document.selection.map(\.path) == [[0, 2]])
+}
+
+/// Row 293: the name list IS the shipped corpus, so a script admitted later
+/// cannot be skipped by this port's whole-corpus runner without a red (Rust
+/// replays the directory by glob; this port by name).
+@Test func scriptFixturesIsTheShippedCorpus() throws {
+    let dir = (fixturesPath() as NSString).appendingPathComponent("input_scripts")
+    let onDisk = try FileManager.default.contentsOfDirectory(atPath: dir)
+        .filter { $0.hasSuffix(".json") && !$0.hasSuffix(".expected.json") }.sorted()
+    #expect(onDisk.count > 100, "the corpus was found (\(onDisk.count))")
+    #expect(scriptFixtures.sorted() == onDisk,
+            "not in scriptFixtures: \(Set(onDisk).subtracting(scriptFixtures).sorted()); not on disk: \(Set(scriptFixtures).subtracting(onDisk).sorted())")
+}
+
+/// Whether a script uses a section-6 form the gesture route does not take: a
+/// panel_menu or dialog step, a read before its last step, or a non-empty
+/// `app_state` seed. Mirrors Rust `uses_forms` (row 284); `formsRun` delivers
+/// them (row 275).
+private func scriptUsesForms(_ script: [String: Any]) -> Bool {
+    let steps = (script["steps"] as? [[String: Any]]) ?? []
+    let earlyRead = steps.dropLast().contains { $0["read"] != nil }
+    let seeded = !(((script["app_state"] as? [String: Any]) ?? [:]).isEmpty)
+    return steps.contains { $0["panel_menu"] != nil || $0["dialog"] != nil } || earlyRead || seeded
+}
 
 @Test func scriptCorpus() throws {
     #expect(!scriptFixtures.isEmpty)
@@ -4673,24 +5390,81 @@ private let scriptFixtures = ["selection.drag.json", "rect.draw.json", "ellipse.
         let script = try JSONSerialization.jsonObject(
             with: readFixture("input_scripts/\(fixture)").data(using: .utf8)!) as! [String: Any]
         let item = script["item"] as! String
+        // Row 293: a forms script replays through `formsRun`; its LAST document
+        // read is the read-back, after its expected_dialog is checked, as Rust's
+        // corpus runner does (`corpus_read_back`).
+        if scriptUsesForms(script) {
+            let out = formsRun(script)
+            if let why = formsRefusal(out) { Issue.record("script \(item): \(why)"); continue }
+            if let want = script["expected_dialog"] as? [Any] {
+                let w = want.map { ($0 as? String) ?? "null" }
+                if w != formsDialogReads(out) {
+                    Issue.record("script \(item): the dialog reads \(formsDialogReads(out)) are not expected_dialog \(w)")
+                    continue
+                }
+            }
+            let expected = readFixture("input_scripts/\(script["expected_json"] as! String)")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            #expect(formsDocReads(out).last == expected, "script \(item): the forms read-back moved")
+            continue
+        }
         let steps = script["steps"] as! [[String: Any]]
         guard let last = steps.last, last.count == 1, last["read"] as? String == "document" else {
             Issue.record("script \(item): must end on a document read")
             continue
         }
         var events: [[String: Any]] = []
+        // PANEL and MENU steps run through the app's widget-event route
+        // (`PanelWidgetEvents`) and the menubar's, at their place in the
+        // script: the gesture runner hands each back to `scriptStep` below.
         for (i, st) in steps.dropLast().enumerated() {
-            guard let kind = st["kind"] as? String, ["press", "move", "release"].contains(kind) else {
-                Issue.record("script \(item): step \(i) is not replayable at level 1 yet (pointer steps only)")
-                continue
+            if st["panel"] != nil || st["menu"] != nil {
+                events.append(["kind": "script_step", "index": i, "step": st])
+            } else if let kind = st["kind"] as? String, ["press", "move", "release", "double_click"].contains(kind) {
+                events.append(st)
+            } else if st["kind"] == nil, let key = st["key"] as? String {
+                // A KEY step (the key corpus's chord form). Mirrors Rust
+                // `script_as_gesture_case`; the engine takes no `meta`.
+                if corpusFlag(st["meta"]) {
+                    Issue.record("script \(item): step \(i) carries meta, which the engine's key route does not take")
+                    continue
+                }
+                var ev: [String: Any] = ["kind": "key", "key": key]
+                for m in ["ctrl", "shift", "alt"] { if let v = st[m] { ev[m] = v } }
+                events.append(ev)
+            } else {
+                Issue.record("script \(item): step \(i) is not replayable at level 1 yet (pointer and key steps only)")
             }
-            events.append(st)
         }
         let tc: [String: Any] = ["name": item, "setup_svg": script["setup_svg"]!, "tool": script["tool"]!,
                                  "app_state": script["app_state"] ?? [:], "events": events]
         let expected = readFixture("input_scripts/\(script["expected_json"] as! String)")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let actual = documentToTestJson(runGestureModel(tc).document)
+        let model = runGestureModel(tc, opening: true) { ev, model in
+            let i = ev["index"] as! Int
+            let st = ev["step"] as! [String: Any]
+            if let menuId = st["menu"] as? String {
+                if !runScriptMenuStep(menuId, model: model) {
+                    Issue.record("script \(item): step \(i) \(st): the menu item did not run")
+                }
+            } else if !runScriptPanelStep(st, model: model) {
+                Issue.record("script \(item): step \(i) \(st): the panel act did not run")
+            }
+        }
+        let actual: String
+        let readBack: String
+        switch setAsideTheOpensArtboard(documentToTestJson(model.document), expected) {
+        case .success(let r): readBack = r
+        case .failure(let e):
+            Issue.record("script \(item): \(e.why)")
+            continue
+        }
+        switch acceptMintedIds(readBack, expected) {
+        case .success(let a): actual = a
+        case .failure(let e):
+            Issue.record("script \(item): \(e.why)")
+            continue
+        }
         #expect(actual == expected, "script \(item): the level-1 read-back differs from the expected")
     }
 }
@@ -4870,8 +5644,8 @@ private func shiftConstrainEnv(_ fx: [String: Any]) -> (String, [Int], (Double, 
     let setup = fx["setup_svg"] as! String
     let path = (fx["element_path"] as! [NSNumber]).map { $0.intValue }
     let viewport = (
-        (fx["viewport_w"] as! NSNumber).doubleValue,
-        (fx["viewport_h"] as! NSNumber).doubleValue
+        corpusNumber(fx["viewport_w"])!,
+        corpusNumber(fx["viewport_h"])!
     )
     return (setup, path, viewport)
 }
@@ -4898,14 +5672,14 @@ private func shiftConstrainEnv(_ fx: [String: Any]) -> (String, [Int], (Double, 
         let press = (w["press"] as! [NSNumber]).map { $0.doubleValue }
         let release = (w["release"] as! [NSNumber]).map { $0.doubleValue }
         let draw = ShiftDraw(
-            zoom: (w["zoom"] as! NSNumber).doubleValue,
-            offsetX: (w["view_offset_x"] as! NSNumber).doubleValue,
-            offsetY: (w["view_offset_y"] as! NSNumber).doubleValue,
+            zoom: corpusNumber(w["zoom"])!,
+            offsetX: corpusNumber(w["view_offset_x"])!,
+            offsetY: corpusNumber(w["view_offset_y"])!,
             pressX: press[0], pressY: press[1],
             releaseX: release[0], releaseY: release[1])
 
         // The witness's claim about its own power, checked.
-        guard let claimed = w["discriminating"] as? Bool else {
+        guard let claimed = corpusBool(w["discriminating"]) else {
             Issue.record("witness '\(name)' must record `discriminating`")
             continue
         }
@@ -4997,8 +5771,9 @@ private func signedMagnitude(_ u: Double, _ lo: Double, _ hi: Double) -> Double 
 /// `shift_draw_sample`.
 private func shiftDrawSample(_ st: inout PropertyStream, _ cfg: [String: Any]) -> ShiftDraw {
     func n(_ k: String) -> Double {
-        guard let v = cfg[k] as? NSNumber else { fatalError("generative.\(k) must be a number") }
-        return v.doubleValue
+        // A number, never a bool, as Rust's `as_f64()` reads (row 251).
+        guard let v = corpusNumber(cfg[k]) else { fatalError("generative.\(k) must be a number") }
+        return v
     }
     let zoom = lerp(n("zoom_min"), n("zoom_max"), st.u())
     let offsetX = lerp(n("offset_min"), n("offset_max"), st.u())
@@ -5080,7 +5855,9 @@ private func pinnedF64(_ v: Any?) -> Double {
 /// `assert_stream_pin`.
 private func assertStreamPin(_ fx: [String: Any]) {
     let pin = fx["stream_pin"] as! [String: Any]
-    let seed = (pin["seed"] as! NSNumber).uint64Value
+    // An integer, never a bool or a float, as Rust's `as_u64()` reads (row 251).
+    guard let seedInt = corpusInt(pin["seed"]), seedInt >= 0 else { fatalError("stream_pin.seed must be a non-negative integer") }
+    let seed = UInt64(seedInt)
     let cfg = fx["generative"] as! [String: Any]
     var st = PropertyStream(seed: seed)
     for (i, want) in (pin["cases"] as! [[String: Any]]).enumerated() {
@@ -5130,8 +5907,8 @@ private func assertStreamPin(_ fx: [String: Any]) {
     let (setup, path, viewport) = shiftConstrainEnv(fx)
     let tools = shiftConstrainTools(fx)
     let cfg = fx["generative"] as! [String: Any]
-    let cases = (cfg["cases"] as! NSNumber).intValue
-    let minDiscriminating = (cfg["min_discriminating"] as! NSNumber).intValue
+    let cases = corpusInt(cfg["cases"])!
+    let minDiscriminating = corpusInt(cfg["min_discriminating"])!
 
     // The cross-language pin: both ports must draw the SAME vectors from the
     // same seed, or a seed reported by one is meaningless in the other.
@@ -5385,6 +6162,10 @@ private let actionFixtures = [
     "new_symbol.json",
     "place_instance.json",
     "place_concept_instance.json",
+    // set_concept_param, held to place_concept_instance's golden.
+    "concept_param_actions.json",
+    // promote_to_concept, held to the fitter corpus's answer.
+    "promote_concept_actions.json",
     "menu_object_ops.json",
     // CPTRIAGE: the fill_stroke None verbs. The FIRST cases to carry an
     // `expected_panel_state` block — the document golden alone cannot see the
@@ -5392,6 +6173,15 @@ private let actionFixtures = [
     // never republished, so the Color panel's guards kept reading the old
     // colour). See ``assertActionPanelState``.
     "fill_stroke_none.json",
+    // The Gradient button, held to the op layer's own goldens.
+    "fill_type_actions.json",
+    // The Symbols orphan dialog's Delete, held to new_symbol's golden.
+    "symbol_delete_actions.json",
+    // The YAML window verbs (design "the YAML window verbs run on the
+    // layout-op runtime"): each seeds a pane layout and pins the layout it
+    // leaves (`expected_layout`). Mirrors Rust's ACTION_FIXTURES.
+    "window_actions.json",
+    "state_actions.json",
     // COLORTIERS: the action-dispatch `state` scope is SELECTION-AWARE.
     // `set_fill_type_solid` on a stroke-only SELECTION must read that
     // selection's None and paint it; Rust's `build_appstate_ctx` used to read
@@ -5419,6 +6209,9 @@ private let actionFixtures = [
     // YAML coverage census (2026-10-10): the Stroke panel cap, join and
     // a dashed toggle, dispatched with a stroked rect selected.
     "stroke_actions.json",
+    "brush_actions.json",
+    "transform_options_actions.json",
+    "options_confirm_actions.json",
     // YAML coverage census (2026-10-11): the Artboards panel verbs, each after an
     // artboards_panel_select, which is itself a verb with no other case.
     "artboard_actions.json",
@@ -5446,25 +6239,9 @@ private let actionFixtures = [
     // group-expansion difference (SCOPE-effective-locked.md D2 / Q2) is
     // UNRULED and would red here for a reason that is not about lock.
     "lock_inheritance_actions.json",
-]
-
-/// Object / Edit menu model-pure verbs are bespoke-native: their actions.yaml
-/// entries are `log` stubs (the real behavior lives in the menu dispatch — see
-/// ``JasCommands`` / ``MenuActions``), so the generic layers dispatcher would
-/// no-op them. The corpus routes them to the SAME extracted ``MenuActions``
-/// handlers the live menu invokes, so the action corpus gates their cross-app
-/// document mutation. Mirrors the Python `_MENU_NATIVE_HANDLERS` intercept and
-/// the symbols / concepts native intercepts already in ``runActionModel``.
-private let menuNativeHandlers: [String: (Model) -> Void] = [
-    "select_all": MenuActions.selectAll,
-    "group": MenuActions.groupSelection,
-    "ungroup": MenuActions.ungroupSelection,
-    "ungroup_all": MenuActions.ungroupAll,
-    "lock": MenuActions.lockSelection,
-    "unlock_all": MenuActions.unlockAll,
-    "hide_selection": MenuActions.hideSelection,
-    "show_all": MenuActions.showAll,
-    "make_instance": MenuActions.makeInstance,
+    // NUDGE: the arrow keys move the selection 1 pt, or 10 pt with Shift,
+    // through the same doc.translate_selection a Selection-tool drag runs.
+    "nudge_actions.json",
 ]
 
 /// Build a Model whose document is parsed from `setupSvg`. Mirrors Rust
@@ -5494,7 +6271,7 @@ private func actionModelFromSvg(_ setupSvg: String) -> Model {
 /// existing fixture. Mirrors Rust's `seed_case_view`.
 private func seedCaseView(_ model: Model, _ tc: [String: Any]) {
     guard let view = tc["view"] as? [String: Any] else { return }
-    func num(_ key: String) -> Double? { (view[key] as? NSNumber)?.doubleValue }
+    func num(_ key: String) -> Double? { corpusNumber(view[key]) }
     if let v = num("zoom_level") { model.zoomLevel = v }
     if let v = num("view_offset_x") { model.viewOffsetX = v }
     if let v = num("view_offset_y") { model.viewOffsetY = v }
@@ -5519,7 +6296,7 @@ private func assertActionView(_ tc: [String: Any], _ model: Model) {
     guard let expected = tc["expected_view"] as? [String: Any] else { return }
     let name = tc["name"] as! String
     for (key, wantRaw) in expected {
-        guard let want = (wantRaw as? NSNumber)?.doubleValue else {
+        guard let want = corpusNumber(wantRaw) else {
             Issue.record("Action test '\(name)': expected_view.\(key) is not a number")
             continue
         }
@@ -5558,6 +6335,19 @@ private func assertActionView(_ tc: [String: Any], _ model: Model) {
 ///   it has transformed, and re-reading the fixture would silently discard the
 ///   transformation. Mirrors Rust's `run_action_case(tc, &svg)`.
 private func runActionModel(_ tc: [String: Any], svgText: String? = nil) -> Model {
+    runActionCase(tc, svgText: svgText).model
+}
+
+/// ``runActionModel``, also returning the pane layout the case seeded
+/// (`setup_layout`, a golden under `expected/`) as the actions left it, for
+/// `expected_layout`. Nil when the case seeds none. Mirrors Rust's
+/// `setup_layout_json` seed in `run_action_case`.
+private func runActionCase(_ tc: [String: Any], svgText: String? = nil)
+    -> (model: Model, layout: WorkspaceLayout?)
+{
+    var layout: WorkspaceLayout? = (tc["setup_layout"] as? String).map {
+        testJsonToWorkspace(readFixture("expected/\($0)").trimmingCharacters(in: .whitespacesAndNewlines))
+    }
     let model = svgText.map { Model(document: svgToDocument($0)) }
         ?? actionModelFromSvg(tc["setup_svg"] as! String)
     // Optional non-identity view seed (VIEWSEED) — must precede the dispatch
@@ -5581,9 +6371,14 @@ private func runActionModel(_ tc: [String: Any], svgText: String? = nil) -> Mode
     // Optional Layers-panel selection, published where the live panel publishes
     // it (`YamlPanelBodyView`'s mirror into `layers_panel_content`). No verb
     // sets it: the native row click does. Mirrors Rust `run_action_case`.
+    // The row click it stands in for also makes Layers the active panel
+    // (the live panel pins it before running effects), so an unscoped
+    // `set_panel_state` in the action writes the Layers panel, as it does
+    // in the app. Without it the selection was never cleared here.
     if let rows = tc["layers_panel_selection"] as? [[Any]] {
-        let paths = rows.map { $0.map { ($0 as! NSNumber).intValue } }
+        let paths: [[String: Any]] = rows.map { ["__path__": $0.map { corpusInt($0)! }] }
         model.stateStore.setPanel("layers_panel_content", "layers_panel_selection", paths)
+        model.stateStore.setActivePanel("layers_panel_content")
     }
 
     // Install the deterministic id source for the dispatch below: a per-char
@@ -5602,7 +6397,7 @@ private func runActionModel(_ tc: [String: Any], svgText: String? = nil) -> Mode
     // no-selection fixtures. Mirrors Rust's run_action_model.
     if let selPaths = tc["selection"] as? [[Any]], !selPaths.isEmpty {
         let paths: [ElementPath] = selPaths.map { path in
-            path.map { ($0 as! NSNumber).intValue }
+            path.map { corpusInt($0)! }
         }
         let controller = Controller(model: model)
         controller.setSelection(paths.map { ElementSelection.all($0) })
@@ -5613,17 +6408,30 @@ private func runActionModel(_ tc: [String: Any], svgText: String? = nil) -> Mode
         // Params are an object of resolved literals (mirrors the production-route
         // transform tests). Default to empty.
         let params = (step["params"] as? [String: Any]) ?? [:]
-        if let handler = menuNativeHandlers[action] {
-            // Bespoke-native menu verb: route to the SAME extracted handler the
-            // live menu invokes (the deterministic id source installed above
-            // covers make_instance's id minting, exactly as it does for
-            // new_artboard / new_symbol). Mirrors Python's _MENU_NATIVE_HANDLERS.
-            handler(model)
-        } else {
-            LayersPanel.dispatchYamlAction(action, model: model, params: params)
-        }
+        // Every menu verb runs its YAML (the deterministic id source installed
+        // above covers make_instance's mint, as it does new_artboard's).
+        LayersPanel.dispatchYamlAction(action, model: model, params: params,
+                                       onLayoutOp: { op in
+                                           if layout != nil { layoutApply(&layout!, op) }
+                                       })
     }
-    return model
+    return (model, layout)
+}
+
+/// OPTIONAL: `expected_layout`, a `workspace_operations/` golden the case's pane
+/// layout must equal after its actions. The window verbs move panes, not the
+/// document, so the document golden alone would pass a no-op. Mirrors Rust's
+/// `assert_action_layout`.
+private func assertActionLayout(_ tc: [String: Any], _ layout: WorkspaceLayout?) {
+    guard let file = tc["expected_layout"] as? String else { return }
+    let name = tc["name"] as! String
+    let expected = readFixture("workspace_operations/\(file)")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    let actual = layout.map(workspaceToTestJson) ?? "(no layout: the case seeds none)"
+    if actual != expected {
+        print("=== EXPECTED LAYOUT (\(name)) ===\n\(expected)\n=== ACTUAL ===\n\(actual)")
+    }
+    #expect(actual == expected, "Action test '\(name)': the layout it left is not \(file)")
 }
 
 /// OPTIONAL second assertion: `expected_panel_state`.
@@ -5695,7 +6503,7 @@ private func assertActionTest(_ tc: [String: Any]) {
     let expectedFile = tc["expected_json"] as! String
     let expected = readFixture("actions/\(expectedFile)")
         .trimmingCharacters(in: .whitespacesAndNewlines)
-    let model = runActionModel(tc)
+    let (model, layout) = runActionCase(tc)
     let actual = documentToTestJson(model.document)
 
     if actual != expected {
@@ -5709,6 +6517,131 @@ private func assertActionTest(_ tc: [String: Any]) {
     assertActionPanelScope(tc, model)
     assertActionView(tc, model)
     assertActionDialog(tc, model)
+    assertActionLayout(tc, layout)
+    assertActionCanUndo(tc, model)
+    assertActionCanRedo(tc, model)
+}
+
+/// A corpus value read as a JSON BOOLEAN, or nil. `JSONSerialization` hands a
+/// number and a boolean alike as an `NSNumber`, and `1 as? Bool` is `true`
+/// (`0` is `false`), so a guard written as `as? Bool` accepts `1` where Rust's
+/// `as_bool()` refuses it. This tells them apart by CF type, as `keyCanonValue`
+/// does (row 231).
+func corpusBool(_ v: Any?) -> Bool? {
+    guard let n = v as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return nil }
+    return n.boolValue
+}
+
+/// A corpus FLAG: a JSON boolean, or `false` when the key is absent or holds
+/// anything else (a number included). Rust's readers of the same keys default
+/// the same way (`as_bool().unwrap_or(false)`), so the two ports read a
+/// malformed fixture alike; `as? Bool ?? false` read a JSON `1` as `true`
+/// (row 233).
+func corpusFlag(_ v: Any?) -> Bool { corpusBool(v) ?? false }
+
+@Test func aCorpusBoolRefusesANumber() throws {
+    let d = try JSONSerialization.jsonObject(
+        with: Data(#"{"t": true, "f": false, "one": 1, "zero": 0, "s": "true"}"#.utf8)) as! [String: Any]
+    #expect(corpusBool(d["t"]) == true, "a JSON true is true")
+    #expect(corpusBool(d["f"]) == false, "a JSON false is false")
+    #expect(corpusBool(d["one"]) == nil, "a JSON 1 is not a boolean")
+    #expect(corpusBool(d["zero"]) == nil, "a JSON 0 is not a boolean")
+    #expect(corpusBool(d["s"]) == nil, "a string is not a boolean")
+    #expect(corpusBool(nil) == nil, "an absent key is not a boolean")
+    #expect(corpusFlag(d["one"]) == false && corpusFlag(d["t"]) == true && corpusFlag(nil) == false,
+            "a flag defaults a number and an absent key to false, as Rust's readers do")
+}
+
+/// A corpus value read as a JSON NUMBER, or nil. `JSONSerialization` hands a
+/// boolean as an `NSNumber` too, and `true as? Double` is `1.0`, so a reader
+/// written as `as? Double` or `(x as! NSNumber).doubleValue` reads a JSON
+/// `true` where Rust's `as_f64()` refuses it. Told apart by CF type (row 237).
+func corpusNumber(_ v: Any?) -> Double? {
+    guard let n = v as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
+    return n.doubleValue
+}
+
+/// A corpus value read as a JSON INTEGER, or nil: a number that is neither a
+/// boolean nor float-typed, as Rust's `as_i64()` reads (`2.0` and `2.5` are
+/// floats there, and so refused). Told apart by CF type (row 237).
+func corpusInt(_ v: Any?) -> Int? {
+    guard let n = v as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+          !CFNumberIsFloatType(n) else { return nil }
+    return n.intValue
+}
+
+@Test func aCorpusNumberRefusesABoolean() throws {
+    let d = try JSONSerialization.jsonObject(
+        with: Data(#"{"t": true, "f": false, "two": 2, "twof": 2.0, "half": 2.5, "neg": -3, "s": "2"}"#.utf8))
+        as! [String: Any]
+    #expect(corpusNumber(d["two"]) == 2.0, "a JSON 2 is the number 2")
+    #expect(corpusNumber(d["twof"]) == 2.0, "a JSON 2.0 is the number 2")
+    #expect(corpusNumber(d["half"]) == 2.5, "a JSON 2.5 is 2.5")
+    #expect(corpusNumber(d["neg"]) == -3.0, "a JSON -3 is -3")
+    #expect(corpusNumber(d["t"]) == nil, "a JSON true is not a number (Swift's as? Double reads 1.0)")
+    #expect(corpusNumber(d["f"]) == nil, "a JSON false is not a number")
+    #expect(corpusNumber(d["s"]) == nil, "a string is not a number")
+    #expect(corpusNumber(nil) == nil, "an absent key is not a number")
+    #expect(corpusInt(d["two"]) == 2, "a JSON 2 is the integer 2")
+    #expect(corpusInt(d["neg"]) == -3, "a JSON -3 is the integer -3")
+    #expect(corpusInt(d["twof"]) == nil, "a JSON 2.0 is a float, as Rust's as_i64 reads it")
+    #expect(corpusInt(d["half"]) == nil, "a JSON 2.5 is not an integer")
+    #expect(corpusInt(d["t"]) == nil, "a JSON true is not an integer (Swift's as? Int reads 1)")
+    #expect(corpusInt(d["s"]) == nil && corpusInt(nil) == nil, "a string or an absent key is not an integer")
+    // An evaluator's output arrives as a native Swift value, not a decoded
+    // NSNumber; it bridges to the same CF types, so the same reader serves
+    // both (row 251, the value coercers that read both).
+    let nativeTrue: Any = true, nativeHalf: Any = 2.5, nativeThree: Any = 3
+    #expect(corpusNumber(nativeTrue) == nil, "a native Swift true is not a number")
+    #expect(corpusNumber(nativeHalf) == 2.5 && corpusNumber(nativeThree) == 3.0, "native numbers read as numbers")
+}
+
+/// OPTIONAL assertion: `expected_can_redo` (a bool), whether the model has a
+/// redo step after the case's actions. An undo returns the document to a golden
+/// a no-op would also match, so without this key an undo that dropped its step
+/// instead of moving it to the redo stack passes (row 229). Mirrors Rust's
+/// `assert_action_can_redo`.
+private func assertActionCanRedo(_ tc: [String: Any], _ model: Model) {
+    guard let raw = tc["expected_can_redo"] else { return }
+    let name = tc["name"] as? String ?? "?"
+    guard let want = corpusBool(raw) else {
+        Issue.record("Action test '\(name)': expected_can_redo is not a bool: \(raw)")
+        return
+    }
+    #expect(model.canRedo == want,
+            "Action test '\(name)': canRedo is \(model.canRedo) but the corpus pins \(want)")
+}
+
+/// The message a failed `expected_can_undo` records, naming the corpus the
+/// case came from (row 246: the gesture runner reuses this check, and its
+/// failures read "Action test").
+func canUndoMessage(kind: String, name: String, got: Bool, want: Bool) -> String {
+    "\(kind) test '\(name)': canUndo is \(got) but the corpus pins \(want)"
+}
+
+@Test func aCanUndoMessageNamesItsCorpus() {
+    #expect(canUndoMessage(kind: "Gesture", name: "g", got: true, want: false)
+            == "Gesture test 'g': canUndo is true but the corpus pins false")
+    #expect(canUndoMessage(kind: "Action", name: "a", got: false, want: true)
+            == "Action test 'a': canUndo is false but the corpus pins true")
+}
+
+/// OPTIONAL assertion: `expected_can_undo` (a bool), whether the model has an
+/// undo step after the case's actions. The document and the panel scope cannot
+/// see the undo stack, so a no-op that left an undo step would pass every other
+/// block (row 223). Two guards each prevent it today (the action's `if` opens no
+/// transaction; a transaction with no net change is dropped, OP_LOG.md §5), and
+/// either alone hides the other: the key reds only with both removed (driven
+/// 11-23). Mirrors Rust's `assert_action_can_undo`.
+private func assertActionCanUndo(_ tc: [String: Any], _ model: Model, kind: String = "Action") {
+    guard let raw = tc["expected_can_undo"] else { return }
+    let name = tc["name"] as? String ?? "?"
+    guard let want = corpusBool(raw) else {
+        Issue.record("\(kind) test '\(name)': expected_can_undo is not a bool: \(raw)")
+        return
+    }
+    #expect(model.canUndo == want,
+            "\(canUndoMessage(kind: kind, name: name, got: model.canUndo, want: want))")
 }
 
 /// OPTIONAL assertion: `expected_dialog`, `{"id", "params": {..}, "state":
@@ -5752,7 +6685,9 @@ private func assertActionDialog(_ tc: [String: Any], _ model: Model) {
             "Action test '\(name)': the dialog opened is '\(id)'")
     let sections: [(String, [String: Any])] = [
         ("params", store.getDialogParams() ?? [:]),
-        ("state", store.getDialogState()),
+        // The dialog namespace a widget reads: stored values plus every
+        // derived (`get`) key, as the reference's `eval_context` builds it.
+        ("state", store.evalContext()["dialog"] as? [String: Any] ?? [:]),
     ]
     for (section, got) in sections {
         guard let want = expected[section] as? [String: Any] else { continue }
@@ -5874,7 +6809,14 @@ private func unwrapSeeds(_ el: Element) -> Element {
     for k in kids {
         let cleaned = unwrapSeeds(k)
         if case .group(let g) = cleaned, g.name == seedWrapperName {
-            next.append(contentsOf: g.children)
+            // An operation may TRANSFORM the wrapper (Scale, Rotate, Shear on a
+            // selected group); compose it into each child (wrapper ∘ child)
+            // rather than drop it. Mirrors Rust `unwrap_seeds` (2026-10-16).
+            if let w = g.transform {
+                next.append(contentsOf: g.children.map { $0.withTransformPremultiplied(w) })
+            } else {
+                next.append(contentsOf: g.children)
+            }
         } else {
             next.append(cleaned)
         }
@@ -5947,6 +6889,14 @@ private let seedKnown: Set<String> = [
     // selected inside the wrapper, and the unwrap does not remap selection
     // paths). Mirrors Rust's KNOWN.
     "compound_layer_actions.json::release_compound_shape_restores_its_operands",
+    // Route 4 slice 5 (2026-10-16): Scale wraps whatever is selected, so the
+    // seeded version is wrapper{group{rect}} around the same rect the plain one
+    // wraps. The seed group sits inside a LIVE element, which the unwrap cannot
+    // reach. Mirrors Rust's KNOWN (measured there, both documents printed).
+    "transform_options_actions.json::scale_options_confirm_uniform_150",
+    "transform_options_actions.json::scale_options_confirm_uniform_150_strokes_off",
+    "transform_options_actions.json::scale_options_confirm_uniform_150_corners_off_named",
+    "transform_options_actions.json::scale_options_confirm_copy_nonuniform",
 ]
 
 /// Anti-vacuity floor: the number of cases the corpus can actually seed today
@@ -5992,7 +6942,7 @@ private let seedFloor = 20
             var wrapped = svgToDocument(svg)
             var any = false
             for raw in selPaths {
-                let path = raw.compactMap { ($0 as? NSNumber)?.intValue }
+                let path = raw.compactMap { corpusInt($0) }
                 guard path.count == raw.count else { continue }
                 if let next = seedWrap(wrapped, at: path) { wrapped = next; any = true }
             }
@@ -6105,9 +7055,14 @@ private func keyCanonValue(_ v: Any) -> String {
         return "[\(body.joined(separator: ","))]"
     }
     if let s = v as? String { return keyCanonString(s) }
+    // A nudge's `dx`/`dy` are NUMBERS. An `NSNumber` 0 or 1 also answers
+    // `as? Bool`, so a number is told from a boolean by its CF type FIRST, and
+    // an integral one prints as serde_json prints it (`-1`, never `-1.0`).
+    if let n = v as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() {
+        let d = n.doubleValue
+        return d == d.rounded() && abs(d) < 1e15 ? String(Int64(d)) : "\(d)"
+    }
     if let b = v as? Bool { return b ? "true" : "false" }
-    // No non-string scalars occur in the key corpus (results are null or
-    // {action:String, params:{String:String}}), but stay total.
     return "\(v)"
 }
 
@@ -6134,7 +7089,7 @@ private func runKeyTest(_ group: [String: Any]) -> String {
     for case let c as [String: Any] in group["cases"] as! [Any] {
         let name = c["name"] as! String
         let ch = c["chord"] as! [String: Any]
-        let bool = { (k: String) in (ch[k] as? Bool) ?? false }
+        let bool = { (k: String) in corpusFlag(ch[k]) }
         let chord = KeyChord(
             key: ch["key"] as! String,
             ctrl: bool("ctrl"),
@@ -6144,7 +7099,7 @@ private func runKeyTest(_ group: [String: Any]) -> String {
         let cmd = resolveKeyIn(chord, shortcuts: shortcuts)
         let result: Any
         if let cmd = cmd {
-            result = ["action": cmd.action, "params": cmd.params] as [String: Any]
+            result = ["action": cmd.action, "params": cmd.params.mapValues(\.json)] as [String: Any]
         } else {
             result = NSNull()
         }
@@ -6294,7 +7249,8 @@ private func survivalDoc() -> Document {
     Document(rawLayers: [Layer(name: "Layer 1",
                                children: [.path(saturatedPath()), .group(saturatedGroup()),
                                           .line(saturatedLine())],
-                               isolatedBlending: true, knockoutGroup: true)],
+                               isolatedBlending: true, knockoutGroup: true,
+                               color: "#4a90d9")],
              rawSelectedLayer: 0, rawSelection: [], rawArtboards: [],
              rawArtboardOptions: .default)
 }
@@ -6354,16 +7310,22 @@ private func survivalRow(_ beforeDoc: Document, _ afterDoc: Document) -> [(Strin
         ("fill_rule", s(a.fillRule == before.fillRule)),
         ("group.isolated_blending", s(ag.isolatedBlending == bg.isolatedBlending)),
         ("group.knockout_group", s(ag.knockoutGroup == bg.knockoutGroup)),
+        ("layer.color", s(al.color == bl.color)),
         ("layer.isolated_blending", s(al.isolatedBlending == bl.isolatedBlending)),
         ("layer.knockout_group", s(al.knockoutGroup == bl.knockoutGroup)),
         ("line.width_points", s(an.widthPoints == bn.widthPoints)),
         ("stroke.align", s(a.stroke?.align == before.stroke?.align)),
+        ("stroke.arrow_align", s(a.stroke?.arrowAlign == before.stroke?.arrowAlign)),
         ("stroke.dash_align_anchors", s(a.stroke?.dashAlignAnchors == before.stroke?.dashAlignAnchors)),
         // The ACTIVE slice, not the fixed six-slot array: the two ports store
         // the pattern differently (Rust [f64; 6] + dash_len, Swift a Vec), and
         // `dash_array()` / `dashPattern` is the shape they share.
         ("stroke.dash_pattern", s(a.stroke?.dashPattern == before.stroke?.dashPattern)),
         ("stroke.miter_limit", s(a.stroke?.miterLimit == before.stroke?.miterLimit)),
+        ("stroke.end_arrow", s(a.stroke?.endArrow == before.stroke?.endArrow)),
+        ("stroke.end_arrow_scale", s(a.stroke?.endArrowScale == before.stroke?.endArrowScale)),
+        ("stroke.start_arrow", s(a.stroke?.startArrow == before.stroke?.startArrow)),
+        ("stroke.start_arrow_scale", s(a.stroke?.startArrowScale == before.stroke?.startArrowScale)),
         ("stroke_brush", s(a.strokeBrush == before.strokeBrush)),
         ("stroke_brush_overrides", s(a.strokeBrushOverrides == before.strokeBrushOverrides)),
         ("stroke_gradient", s(a.strokeGradient == before.strokeGradient)),
@@ -6621,14 +7583,14 @@ private func wireUnhex(_ s: String) -> Data {
     let doc = svgToDocument(readFixture("svg/\(setup)"))
 
     let rows = spec["rows"] as! [[String: Any]]
-    let min = (spec["min_rows"] as! NSNumber).intValue
+    let min = corpusInt(spec["min_rows"])!
     // Anti-vacuity declared BY THE DATA, so the floor cannot drift out of step
     // with the corpus it guards.
     #expect(rows.count == min,
             "walked \(rows.count) row(s) against a declared floor of \(min)")
 
     for row in rows {
-        let path = (row["path"] as! [Any]).map { ($0 as! NSNumber).intValue }
+        let path = (row["path"] as! [Any]).map { corpusInt($0)! }
         let want = row["token"] as! String
         let why = row["why"] as? String ?? ""
         #expect(layersTypeValue(doc.getElement(path)) == want,
@@ -6710,7 +7672,7 @@ private func wireUnhex(_ s: String) -> Data {
     let root = try JSONSerialization.jsonObject(
         with: Data(raw.utf8)) as! [String: Any]
     let vectors = root["vectors"] as! [[String: Any]]
-    let minVectors = root["min_vectors"] as! Int
+    let minVectors = corpusInt(root["min_vectors"])!
 
     // Anti-vacuity, EXACT rather than slack: a reader that walked zero vectors
     // asserts nothing and is indistinguishable from a clean run. The floor is
@@ -6774,7 +7736,7 @@ private func wireUnhex(_ s: String) -> Data {
 
     let items = menu["items"] as! [[String: Any]]
     // Anti-vacuity declared BY THE DATA, exact rather than slack.
-    #expect(items.count == menu["min_items"] as! Int,
+    #expect(items.count == corpusInt(menu["min_items"])!,
             "walked \(items.count) menu item(s) against the declared floor")
 
     let rows = layersFilterMenuRows(items)
@@ -6805,7 +7767,7 @@ private func wireUnhex(_ s: String) -> Data {
 
     // (2) INVOKING THE ACTION yields the everything-visible state.
     let vectors = menu["action_vectors"] as! [[String: Any]]
-    #expect(vectors.count == menu["min_action_vectors"] as! Int,
+    #expect(vectors.count == corpusInt(menu["min_action_vectors"])!,
             "walked \(vectors.count) action vector(s) against the declared floor")
     for v in vectors {
         let name = v["name"] as? String ?? "<unnamed>"
@@ -6834,7 +7796,7 @@ private func wireUnhex(_ s: String) -> Data {
     // (3) THE REGRESSION ITSELF, as the blank tree it produced in the other port.
     let d = menu["defect_if_the_action_row_were_a_toggle"] as! [String: Any]
     let hidden = layersHiddenFromChecked(Set(d["checked"] as! [String]))
-    #expect(hidden.count == d["expected_hidden_count"] as! Int,
+    #expect(hidden.count == corpusInt(d["expected_hidden_count"])!,
             "checking a token no element answers must hide the WHOLE vocabulary")
     #expect(keepOf(hidden) == Set(d["expected_keep"] as! [[Int]]),
             "the defect's blank tree is not what the fixture records")
@@ -6851,7 +7813,7 @@ private func wireUnhex(_ s: String) -> Data {
     let fx = try JSONSerialization.jsonObject(with: raw.data(using: .utf8)!) as! [String: Any]
     let vectors = fx["vectors"] as! [[String: Any]]
     #expect(vectors.count >= 7, "rectCornerPromotion: only \(vectors.count) vectors")
-    func num(_ a: Any?) -> Double { (a as! NSNumber).doubleValue }
+    func num(_ a: Any?) -> Double { corpusNumber(a)! }
     for v in vectors {
         let name = v["name"] as! String
         let r = v["rect"] as! [String: Any]
@@ -6900,7 +7862,7 @@ private func wireUnhex(_ s: String) -> Data {
 
     var exponentCases = 0
     for c in cases {
-        let v = (c["value"] as! NSNumber).doubleValue
+        let v = corpusNumber(c["value"])!
         let want = c["expected"] as! String
         let got = fmtFull(v)
         #expect(got == want, "fmtFull(\(v)) gave \(got), want \(want)")
@@ -6915,4 +7877,1467 @@ private func wireUnhex(_ s: String) -> Data {
     // none, it is not watching the hazard.
     #expect(exponentCases >= 6,
             "corpus must carry exponent-boundary values; found \(exponentCases)")
+}
+
+// MARK: - Panel-key resolution (test_fixtures/panel_keys/)
+//
+// STATUS-jas item 8 class L step 2: a chord on a focused panel resolves against
+// that panel's `keyboard:` rows, found at any depth, to {action, params} or null.
+// The reference and Rust run the same file. Compared through `keyCanonValue`, so
+// a path param's `__path__` marker and an evaluated number compare as JSON.
+@Test func panelKeyCorpus() {
+    guard let corpus = try? JSONSerialization.jsonObject(
+            with: Data(readFixture("panel_keys/panel_key_resolution.json").utf8)) as? [String: Any],
+          let cases = corpus["cases"] as? [[String: Any]],
+          let ws = WorkspaceData.load(),
+          let panels = ws.data["panels"] as? [String: Any] else {
+        Issue.record("panel_key_resolution.json or the bundle failed to load")
+        return
+    }
+    #expect(cases.count >= 20, "positive control: only \(cases.count) cases")
+    var resolved = 0
+    for c in cases {
+        let name = c["name"] as? String ?? "?"
+        let panel: Any = c["panel_spec"] ?? panels[c["panel"] as? String ?? ""] ?? [String: Any]()
+        let ch = c["chord"] as? [String: Any] ?? [:]
+        let flag = { (k: String) in corpusFlag(ch[k]) }
+        let chord = KeyChord(key: ch["key"] as? String ?? "", ctrl: flag("ctrl"), shift: flag("shift"),
+                             alt: flag("alt"), meta: flag("meta"))
+        let got: Any = resolvePanelKey(panel, chord: chord, context: c["ctx"] as? [String: Any] ?? [:])
+            .map { ["action": $0.action, "params": $0.params] as [String: Any] } ?? NSNull()
+        if !(got is NSNull) { resolved += 1 }
+        #expect(keyCanonValue(got) == keyCanonValue(c["expected"] ?? NSNull()), "case \(name)")
+    }
+    #expect(resolved >= 10, "positive control: only \(resolved) cases resolved to an action")
+}
+
+// MARK: - THE §6 PANEL FORMS (O96 72(b), Swift half; Rust first in `ffi_script_replay::replay_forms`)
+//
+// `row`, the modifiers on a panel step, `double_click` (a click, then the
+// double), a key after a panel step, `read: panel`, reads at any step, and
+// `app_state.panels`. Every read-back in step order; a step that changes
+// nothing is recorded `unchanged`, a refusal ends the replay and keeps the
+// reads before it. A `row` step's event BUBBLES to the nearest node on its path
+// that declares it (TESTING.md section 6), exactly as the Rust runner's.
+
+/// A path from a row item, a plain index list or a `__path__` marker.
+private func formsPath(_ v: Any?) -> [Int]? {
+    WidgetEvent.rowPath(v)
+}
+
+/// The node an event on `widget` in row `row` goes to, and the scope it runs
+/// in: the rows come from the enclosing `foreach.source`, evaluated in `scope`
+/// by the app's evaluator; the event bubbles to the nearest node on the path,
+/// the widget first, that declares it. `bubbledTo` names that node when it is
+/// not the widget. Refusals mirror the Rust runner's, by name.
+private func formsRowTarget(_ content: Any?, widget: String, event: String, row: [Int],
+                            scope: [String: Any], exact: Bool = false, withKey: String? = nil, at: [Int]? = nil)
+    -> Result<(node: [String: Any], scope: [String: Any], bubbledTo: String?), FormsRefusal> {
+    func contains(_ n: Any?) -> Bool {
+        guard let d = n as? [String: Any] else { return false }
+        if d["id"] as? String == widget { return true }
+        for k in ["children", "do"] {
+            if let a = d[k] as? [Any], a.contains(where: contains) { return true }
+            if let c = d[k] as? [String: Any], contains(c) { return true }
+        }
+        return false
+    }
+    var chain: [([String: Any], [String: Any])] = []
+    var repeats = 0
+    var node = content as? [String: Any] ?? [:]
+    var sc = scope
+    while true {
+        chain.append((node, sc))
+        if node["id"] as? String == widget { break }
+        if node["foreach"] is [String: Any], let template = node["do"] as? [String: Any] {
+            guard contains(template) else { return .failure(FormsRefusal("widget `\(widget)` is not in the panel")) }
+            repeats += 1
+            if let at {
+                // Row 281: `at`, the repeat's iteration by index. Mirrors Rust's
+                // RowAddr::At: one address per widget, so a repeat of document
+                // elements (a tree, `row`'s form) refuses it by name.
+                guard let all = WidgetEvent.rowBindings(node, scope: sc) else {
+                    return .failure(FormsRefusal("widget `\(widget)` is not in the panel"))
+                }
+                if all.rows.contains(where: { $0.path != nil }) {
+                    return .failure(FormsRefusal("`\(widget)` repeats once per document element of `\(all.source)`; address it by `row`, not `at`"))
+                }
+                guard repeats - 1 < at.count else {
+                    return .failure(FormsRefusal("`at` names \(at.count) index(es) and `\(widget)` sits under more repeats"))
+                }
+                let k = at[repeats - 1]
+                guard k >= 0, k < all.rows.count else {
+                    return .failure(FormsRefusal("at \(at): index \(k) is past the \(all.rows.count) row(s) of `\(all.source)`"))
+                }
+                sc[all.name] = all.rows[k].data
+                node = template
+                continue
+            }
+            // The one row binding the shell also uses (``WidgetEvent/rowBinding``).
+            switch WidgetEvent.rowBinding(node, scope: sc, row: row) {
+            case .failure(let x): return .failure(FormsRefusal(x.why))
+            case .success(let (name, data)): sc[name] = data
+            }
+            node = template
+            continue
+        }
+        guard let next = (node["children"] as? [Any])?.compactMap({ $0 as? [String: Any] }).first(where: contains) else {
+            return .failure(FormsRefusal("widget `\(widget)` is not in the panel"))
+        }
+        node = next
+    }
+    if let at {
+        if repeats == 0 { return .failure(FormsRefusal("`at` on `\(widget)`, which no foreach repeats")) }
+        if at.count != repeats {
+            return .failure(FormsRefusal("`at` names \(at.count) index(es) and `\(widget)` sits under \(repeats) repeat(s)"))
+        }
+    } else {
+        if repeats == 0 { return .failure(FormsRefusal("`row` on `\(widget)`, which no foreach repeats")) }
+        if repeats > 1 { return .failure(FormsRefusal("`\(widget)` sits under \(repeats) foreach repeats; that address is `at`")) }
+    }
+    // A text field's own events do not bubble (§6: an `input` on a field that
+    // declares none fires nothing), so the target is the widget itself.
+    if exact { return .success((chain.last!.0, chain.last!.1, nil)) }
+    // The nearest node on the path that carries `withKey` (a row's
+    // `context_menu:`), in the row's scope.
+    if let key = withKey {
+        guard let at = chain.lastIndex(where: { $0.0[key] != nil }) else {
+            return .failure(FormsRefusal("no node on `\(widget)`'s path in row \(row) declares a \(key)"))
+        }
+        return .success((chain[at].0, chain.last!.1, nil))
+    }
+    func declares(_ n: [String: Any]) -> Bool {
+        ((n["behavior"] as? [Any]) ?? []).contains { (($0 as? [String: Any])?["event"] as? String ?? "click") == event }
+    }
+    guard let at = chain.lastIndex(where: { declares($0.0) }) else {
+        return .failure(FormsRefusal("no node on `\(widget)`'s path in row \(row) declares `\(event)`"))
+    }
+    let target = chain[at]
+    let bubbled = at == chain.count - 1 ? nil : ((target.0["id"] as? String) ?? "the row's container")
+    // The scope is the innermost one: every row binding the walk made.
+    return .success((target.0, chain.last!.1, bubbled))
+}
+
+/// F6 (row 145, TESTING.md section 6): the field a row step leaves SHOWN on its
+/// row, which then holds key focus, as every shell focuses the field an inline
+/// rename shows. A shown field is a repeated `text_input` that declares
+/// `bind.visible` and whose `visible` holds in the row's scope; its text is
+/// what its `bind.value` shows. A field with no `visible` bind is always shown
+/// and takes focus only by an `input` step. Two shown fields on one row are
+/// refused by name, because which one has focus is not then a fact the yaml states.
+private func formsShownField(_ content: Any?, row: [Int], scope: [String: Any])
+    -> Result<(widget: String, text: String)?, FormsRefusal> {
+    var ids: [String] = []
+    func walk(_ n: Any?) {
+        if let a = n as? [Any] { a.forEach(walk); return }
+        guard let d = n as? [String: Any] else { return }
+        if d["type"] as? String == "text_input", let id = d["id"] as? String,
+           (d["bind"] as? [String: Any])?["visible"] != nil { ids.append(id) }
+        walk(d["children"]); walk(d["do"])
+    }
+    walk(content)
+    var shown: [(widget: String, text: String)] = []
+    for id in ids {
+        // A field no foreach repeats is not on a row; that miss is not an error.
+        guard case .success(let t) = formsRowTarget(content, widget: id, event: "", row: row, scope: scope, exact: true),
+              let bind = t.node["bind"] as? [String: Any], let vis = bind["visible"] as? String else { continue }
+        guard evaluate(vis, context: t.scope).toBool() else { continue }
+        let text = (bind["value"] as? String).map { evaluate($0, context: t.scope).toStringCoerce() } ?? ""
+        shown.append((id, text))
+    }
+    if shown.count > 1 {
+        return .failure(FormsRefusal("row \(row) shows \(shown.count) fields (\(shown.map(\.widget).joined(separator: ", "))); which holds key focus is not stated"))
+    }
+    return .success(shown.first)
+}
+
+/// F1c (row 145): the hover that expands a collapsed container (layers.yaml,
+/// "Hovering over a collapsed container for 500ms auto-expands it").
+private let formsHoverExpandMs = 500.0
+
+/// F1c (row 145, spec's SPEC-coll rule): an `into` drag that hovers `target`
+/// long enough removes it from `collapsed_paths`; nothing else is touched.
+/// The runner computes it from the rule, never from a shell's hover tick.
+private func formsHoverExpand(_ pid: String, _ target: [Int], model: Model) {
+    guard let state = formsPanelState(pid, model: model) else { return }
+    let paths = ((state["collapsed_paths"] as? [Any]) ?? []).compactMap { formsPath($0) }
+    guard paths.contains(target) else { return }
+    let kept = paths.filter { $0 != target }
+    if setModelHeldPanelState(pid, "collapsed_paths", paths: kept, model: model) { return }
+    model.stateStore.setPanel(pid, "collapsed_paths", kept.map { ["__path__": $0] as [String: Any] })
+}
+
+/// Why a row drag's `drag_move` / `drag_end` on `node` cannot be delivered by
+/// this runner, or nil: an entry that declares an action or effects would read
+/// `event.drop_*` / `event.hover_ms`, which ``PanelWidgetEvents/behavior``
+/// cannot pass (the fork's `drag_end` → `move_elements`).
+private func formsDragEntryRefusal(_ node: [String: Any], event: String) -> String? {
+    let acting = ((node["behavior"] as? [Any]) ?? []).compactMap { $0 as? [String: Any] }
+        .filter { ($0["event"] as? String) == event && ($0["action"] != nil || $0["effects"] != nil) }
+    return acting.isEmpty ? nil
+        : "`\(event)` declares an action that reads the drop's event fields, which this runner cannot pass yet"
+}
+
+/// A panel menu's items, canonical (design section 8 form 4): each node with a
+/// label, in declared order (separators omitted), as `{action, params,
+/// enabled, checked}`. `enabled` and `checked` are the app's own predicates
+/// in the menu's context (``panelMenuContext``); `checked` is null for an item
+/// with no `checked_when`. Nil when there is no such panel.
+private func formsPanelMenuItems(_ pid: String, model: Model, layout: WorkspaceLayout) -> [[String: Any]]? {
+    guard let panel = WorkspaceData.load()?.panel(pid) else { return nil }
+    let ctx = panelMenuContext(pid, layout: layout, model: model)
+    return formsPanelMenuNodes(panel).map { o in
+        let cmd = commandWithParams(o)
+        let checked: Any = panelMenuCheckedExpr(pid, cmd) == nil ? NSNull() : panelMenuIsChecked(pid, cmd, ctx: ctx)
+        return ["action": o["action"] ?? NSNull(), "params": o["params"] ?? [String: Any](),
+                "enabled": panelMenuIsEnabled(pid, cmd, ctx: ctx), "checked": checked]
+    }
+}
+
+/// A panel's `menu:` nodes that are items (they carry a label).
+private func formsPanelMenuNodes(_ panel: [String: Any]) -> [[String: Any]] {
+    ((panel["menu"] as? [Any]) ?? []).compactMap { $0 as? [String: Any] }.filter { $0["label"] != nil }
+}
+
+/// The dock kind and address that hold panel content `pid` in `layout`, as
+/// the app dispatches a panel-menu pick (``panelDispatch``).
+private func formsPanelKindAndAddr(_ pid: String, _ layout: WorkspaceLayout) -> (PanelKind, PanelAddr)? {
+    for (_, dock) in layout.anchored {
+        for (gi, group) in dock.groups.enumerated() {
+            if let pi = group.panels.firstIndex(where: { panelKindToContentId($0) == pid }) {
+                return (group.panels[pi], PanelAddr(group: GroupAddr(dockId: dock.id, groupIdx: gi), panelIdx: pi))
+            }
+        }
+    }
+    return nil
+}
+
+private struct FormsRefusal: Error { let why: String; init(_ w: String) { why = w } }
+
+/// A panel's declared `state:` keys from the store, canonical: paths as index
+/// arrays at any depth. The panel is seeded with its defaults first, as the
+/// dock opens it.
+private func formsPanelState(_ pid: String, model: Model) -> [String: Any]? {
+    guard let ws = WorkspaceData.load(), ws.panel(pid) != nil else { return nil }
+    let defaults = ws.panelStateDefaults(pid)
+    if !model.stateStore.hasPanel(pid) { model.stateStore.initPanel(pid, defaults: defaults) }
+    func canon(_ v: Any?) -> Any {
+        if let d = v as? [String: Any] {
+            if d.count == 1, let p = d["__path__"] { return canon(p) }
+            return d.mapValues { canon($0) }
+        }
+        if let a = v as? [Any] { return a.map { canon($0) } }
+        return v ?? NSNull()
+    }
+    var out: [String: Any] = [:]
+    for k in defaults.keys { out[k] = canon(model.stateStore.getPanel(pid, k)) }
+    // A declared key the app holds on the MODEL is read there, as the panel
+    // menu's context reads it (``panelMenuContext``): Layers' isolation_stack.
+    for (k, v) in modelHeldPanelState(pid, model: model) where defaults[k] != nil { out[k] = canon(v) }
+    return out
+}
+
+/// Replay `script` with the §6 panel forms. Mirrors Rust `replay_forms`.
+private func replayForms(_ script: [String: Any]) -> Result<[[String: Any]], FormsRefusal> {
+    guard let steps = script["steps"] as? [[String: Any]] else { return .failure(FormsRefusal("a script has steps")) }
+    // The ruled `app_state` form, parsed by the SAME code the live app's test
+    // FIFO `seed` verb runs (ScriptPanelSeeds, row 275 (b)).
+    let seeds: [ScriptPanelSeeds.Seed]
+    switch ScriptPanelSeeds.parse(script["app_state"]) {
+    case .success(let s): seeds = s
+    case .failure(let why): return .failure(FormsRefusal(why.description))
+    }
+    var out: [[String: Any]] = []
+    var stopped = false
+    var focus: String? = nil
+    // The text field that holds key focus after an `input` step, and the text
+    // it holds (§6: `input` sets a field's text; the key after it goes to the
+    // widget that holds key focus). Re-resolved at each use, because the row's
+    // scope (`panel.renaming_element`) moves under it.
+    var field: (pid: String, widget: String, row: [Int]?, text: String)? = nil
+    // The dock layout a panel-menu pick dispatches through, as the app holds one.
+    var layout = WorkspaceLayout.defaultLayout()
+    // The context menu a row `secondary_press` opened: (panel, the node that
+    // declares `context_menu:`, the row's scope). Only the very next step can
+    // pick from it (design section 8 form 2).
+    var menuOpen: (pid: String, node: [String: Any], scope: [String: Any])? = nil
+    // The focus is a fact of step ORDER (a panel step takes it, a pointer or
+    // menu step gives it to the canvas), so a key with no panel focus goes to
+    // the gesture runner as a canvas key, as the Rust runner sends it.
+    var events: [[String: Any]] = [["kind": "script_step", "index": -1, "step": [:] as [String: Any]]]
+    var focused = false
+    for (i, st) in steps.enumerated() {
+        if let kind = st["kind"] as? String, ["press", "move", "release", "double_click"].contains(kind) {
+            focused = false
+            events.append(["kind": "script_step", "index": i, "step": ["__pointer": true]])
+            events.append(st)
+        } else if st["key"] != nil, !focused {
+            if corpusFlag(st["meta"]) {
+                events.append(["kind": "script_step", "index": i, "step": ["__refuse": "meta on a key the canvas route does not take"]])
+                continue
+            }
+            var ev: [String: Any] = ["kind": "key", "key": st["key"]!]
+            for m in ["ctrl", "shift", "alt"] { if let v = st[m] { ev[m] = v } }
+            events.append(ev)
+        } else {
+            if st["panel"] != nil { focused = true }
+            if st["menu"] != nil || st["panel_menu"] != nil || st["dialog"] != nil { focused = false }
+            events.append(["kind": "script_step", "index": i, "step": st])
+        }
+    }
+    let tc: [String: Any] = ["name": script["item"] ?? "forms", "setup_svg": script["setup_svg"]!,
+                             "tool": script["tool"]!, "app_state": [:] as [String: Any], "events": events]
+    _ = runGestureModel(tc, opening: true) { ev, model in
+        let i = ev["index"] as! Int
+        let st = ev["step"] as! [String: Any]
+        if stopped { return }
+        func refuse(_ why: String) { out.append(["step": i, "refused": why]); stopped = true }
+        if i == -1 {
+            ScriptPanelSeeds.apply(seeds, model: model)
+            return
+        }
+        let opened = menuOpen
+        menuOpen = nil
+        if st["__pointer"] != nil { focus = nil; field = nil; return }
+        if let why = st["__refuse"] as? String { return refuse(why) }
+        let flag = { (k: String) in corpusFlag(st[k]) }
+        let mods: [String: Any] = ["shift": flag("shift"), "alt": flag("alt"), "ctrl": flag("ctrl"), "meta": false]
+        // A widget by id, or by `row` with no bubbling, in the scope the dock
+        // renders the panel with.
+        func resolve(_ pid: String, _ widget: String, _ row: [Int]?)
+            -> Result<(node: [String: Any], scope: [String: Any]), FormsRefusal> {
+            let ws = WorkspaceData.load()!
+            guard let panel = ws.panel(pid) else { return .failure(FormsRefusal("UnknownPanel \(pid)")) }
+            if !model.stateStore.hasPanel(pid) { model.stateStore.initPanel(pid, defaults: ws.panelStateDefaults(pid)) }
+            let scope = buildPanelBodyContext(ws: ws, model: model, contentId: pid, opacityPanel: OpacityPanelState())
+            if let row = row {
+                return formsRowTarget(panel["content"], widget: widget, event: "", row: row, scope: scope, exact: true)
+                    .map { (node: $0.node, scope: $0.scope) }
+            }
+            guard let node = WidgetEvent.findWidget(in: panel["content"], id: widget) else {
+                return .failure(FormsRefusal("widget `\(widget)` is not in the panel"))
+            }
+            return .success((node: node, scope: scope))
+        }
+        func record(_ r: WidgetEvent.Result) {
+            switch r.outcome {
+            case "committed": break
+            case "inert": out.append(["step": i, "unchanged": true])
+            default: refuse("\(r.outcome): \(r.reason ?? "")")
+            }
+        }
+        if let kind = st["read"] as? String {
+            switch kind {
+            case "document":
+                out.append(["step": i, "read": "document", "value": documentToTestJson(model.document)])
+            case "panel":
+                let pid = st["panel"] as? String ?? ""
+                guard let state = formsPanelState(pid, model: model) else { return refuse("UnknownPanel \(pid)") }
+                out.append(["step": i, "read": "panel", "panel": pid, "value": state])
+            case "panel_menu":
+                let pid = st["panel"] as? String ?? ""
+                guard let items = formsPanelMenuItems(pid, model: model, layout: layout) else { return refuse("UnknownPanel \(pid)") }
+                out.append(["step": i, "read": "panel_menu", "panel": pid, "value": items])
+            case "tree":
+                // Form (e): the rows the tree DRAWS, level 2 only.
+                out.append(["step": i, "read": "tree", "value": "NOT APPLICABLE (read: tree is level 2 only)"])
+            case "dialog":
+                // The open dialog's id, or null when none is open (row 275).
+                out.append(["step": i, "read": "dialog", "value": model.stateStore.getDialogId() ?? NSNull()])
+            default:
+                refuse("read: \(kind) is not delivered by this runner")
+            }
+        } else if let key = st["key"] as? String, let f = field {
+            // The field that holds key focus takes the key as its `keydown`,
+            // with its text as `event.value`. Typing is the `input` form, so
+            // a key the field declares nothing for is refused, never dropped.
+            switch resolve(f.pid, f.widget, f.row) {
+            case .failure(let r): return refuse(r.why)
+            case .success(let t):
+                let r = PanelWidgetEvents(model: model, panelId: f.pid, scope: t.scope)
+                    .textEntry(t.node, event: "keydown", text: f.text, key: key, modifiers: mods)
+                if r.outcome == "inert" { return refuse("UnboundFieldKey \(f.widget): \(key)") }
+                record(r)
+                field = nil
+                focus = f.pid
+            }
+        } else if let key = st["key"] as? String {
+            guard let pid = focus else {
+                return refuse("a key with no panel focus is a gesture key; this runner takes keys after a panel step only")
+            }
+            guard pid == "layers_panel_content" else { return refuse("no panel key route for \(pid)") }
+            let command = flag("ctrl") || flag("meta")
+            let chord = KeyChord(key: key, ctrl: command, shift: flag("shift"), alt: flag("alt"))
+            if !LayersPanel.treeKey(chord, model: model) {
+                // Row 119 (row 76's ruling), mirroring Rust `jas_dispatch_action`:
+                // an UNMODIFIED key no row binds is refused; a COMMAND chord
+                // continues on the key route (`routeKey`), as the menubar does.
+                guard command else { return refuse("UnboundPanelKey \(pid): \(key)") }
+                switch routeKey(key, KeyMods(shift: flag("shift"), ctrl: true, alt: flag("alt")), toolTakes: { _ in false }) {
+                case .undo: model.undo()
+                case .redo: model.redo()
+                case .unhandled: return refuse("KeyUnhandled \(key)")
+                case let other: return refuse("a fall-through route the forms runner does not mirror: \(other)")
+                }
+            }
+        } else if let pid = st["panel_menu"] as? String {
+            // Design section 8 form 3: the item whose action is the step's and
+            // whose declared params equal every param the step names; labels
+            // are never used. It runs as a person's pick does (``panelDispatch``).
+            focus = nil
+            field = nil
+            guard let panel = WorkspaceData.load()?.panel(pid),
+                  let items = formsPanelMenuItems(pid, model: model, layout: layout) else { return refuse("UnknownPanel \(pid)") }
+            let nodes = formsPanelMenuNodes(panel)
+            let want = st["action"] as? String ?? ""
+            let named = (st["params"] as? [String: Any]) ?? [:]
+            let hits = nodes.indices.filter { n in
+                nodes[n]["action"] as? String == want && named.allSatisfy { k, v in
+                    ((nodes[n]["params"] as? [String: Any])?[k]).map { "\($0)" == "\(v)" } ?? false
+                }
+            }
+            guard hits.count == 1 else { return refuse("`\(want)` is \(hits.count) item(s) of \(pid)'s menu, not one") }
+            guard items[hits[0]]["enabled"] as? Bool == true else { return refuse("the menu item `\(want)` is disabled") }
+            guard let (kind, addr) = formsPanelKindAndAddr(pid, layout) else { return refuse("no dock holds \(pid)") }
+            // The command the live menu dispatches for this item, from the
+            // app's own builder (``menuItems(fromRaw:)``): a radio member
+            // carries its params folded in, any other item its bare action.
+            // Rebuilding it here (`commandWithParams` for every item) sent a
+            // command the app never sends (row 275).
+            let built = menuItems(fromRaw: (panel["menu"] as? [Any]) ?? []).filter {
+                if case .separator = $0 { return false }
+                return true
+            }
+            guard built.count == nodes.count else { return refuse("the menu builder made \(built.count) items for \(nodes.count) entries of \(pid)") }
+            let cmd: String
+            switch built[hits[0]] {
+            case .action(_, let c, _), .toggle(_, let c), .radio(_, let c, _): cmd = c
+            case .separator, .submenu: return refuse("the menu item `\(want)` is a submenu, which this runner does not open")
+            }
+            panelDispatch(kind, cmd: cmd, addr: addr, layout: &layout, model: model)
+        } else if let want = st["context_menu"] as? String {
+            // Design section 8 form 2: the item whose action, RESOLVED at open,
+            // is the step's and whose declared params equal every param the step
+            // names. It runs through the engine's door
+            // (``PanelWidgetEvents/contextMenuItem``), which refuses a disabled
+            // item and evaluates the params as a behaviour's.
+            guard let m = opened else { return refuse("a context_menu step must directly follow a row secondary_press") }
+            let items = (m.node["context_menu"] as? [Any]) ?? []
+            let named = (st["params"] as? [String: Any]) ?? [:]
+            let hits = items.indices.filter { n in
+                guard let item = items[n] as? [String: Any], let a = item["action"] as? String,
+                      evaluateText(a, context: m.scope) == want else { return false }
+                return named.allSatisfy { k, v in
+                    ((item["params"] as? [String: Any])?[k]).map { "\($0)" == "\(v)" } ?? false
+                }
+            }
+            guard hits.count == 1 else { return refuse("`\(want)` is \(hits.count) item(s) of the row's context_menu, not one") }
+            record(PanelWidgetEvents(model: model, panelId: m.pid, scope: m.scope).contextMenuItem(m.node, index: hits[0]))
+            focus = m.pid
+        } else if let menuId = st["menu"] as? String {
+            focus = nil
+            field = nil
+            if !runScriptMenuStep(menuId, model: model) { refuse("the menu item did not run") }
+        } else if let pid = st["panel"] as? String {
+            guard let widget = st["widget"] as? String, let event = st["event"] as? String else {
+                return refuse("a panel step names a widget and an event")
+            }
+            if flag("meta") { return refuse("meta on a panel step is refused (TESTING.md section 6)") }
+            // Row 281: `at`, each enclosing generic repeat's iteration index.
+            let at: [Int]?
+            if let a = st["at"] {
+                guard let p = formsPath(a) else { return refuse("at \(a) is not a list of indices") }
+                at = p
+            } else {
+                at = nil
+            }
+            if at != nil && st["row"] != nil {
+                return refuse("a panel step names its widget by `row` or by `at`, not both")
+            }
+            if at != nil && (event == "secondary_press" || event == "drag" || st["to"] != nil || st["hover_ms"] != nil) {
+                return refuse("`at` on a \(event) step is not delivered by this runner")
+            }
+            let row: [Int]?
+            if let r = st["row"] {
+                guard let p = formsPath(r) else { return refuse("row \(r) is not a path") }
+                row = p
+            } else {
+                row = nil
+            }
+            // Design section 8 form 1: a row `secondary_press` opens the
+            // `context_menu:` of the nearest node on the widget's path, with
+            // the row as its `node`. It dispatches nothing of its own.
+            if event == "secondary_press" {
+                guard let r = row else { return refuse("a secondary_press names its `row`") }
+                let ws = WorkspaceData.load()!
+                guard let panel = ws.panel(pid) else { return refuse("UnknownPanel \(pid)") }
+                if !model.stateStore.hasPanel(pid) { model.stateStore.initPanel(pid, defaults: ws.panelStateDefaults(pid)) }
+                // Row 257 D3: the press first runs the row's own
+                // `secondary_press`, as every shell does before it opens the
+                // menu (an unselected row becomes the sole selection); on a
+                // selected row it is `inert`, recorded `unchanged`. A panel
+                // whose rows declare none sends nothing.
+                let pressScope = buildPanelBodyContext(ws: ws, model: model, contentId: pid, opacityPanel: OpacityPanelState())
+                if case .success(let t) = formsRowTarget(panel["content"], widget: widget, event: "secondary_press",
+                                                         row: r, scope: pressScope) {
+                    record(PanelWidgetEvents(model: model, panelId: pid, scope: t.scope)
+                        .behavior(t.node, event: "secondary_press", modifiers: mods))
+                    if stopped { return }
+                }
+                // The selection may have moved: the menu is resolved in the scope as it now stands.
+                let scope = buildPanelBodyContext(ws: ws, model: model, contentId: pid, opacityPanel: OpacityPanelState())
+                switch formsRowTarget(panel["content"], widget: widget, event: "", row: r, scope: scope, withKey: "context_menu") {
+                case .failure(let x): return refuse(x.why)
+                case .success(let t): menuOpen = (pid, t.node, t.scope)
+                }
+                field = nil
+                focus = pid
+                return
+            }
+            // F1 (row 137, section 6): the row's three declared events,
+            // `drag_start` on the pressed row, `drag_move` and `drag_end` on
+            // the target. A drag event whose entry declares an action is
+            // refused by name: this route cannot pass its `event.drop_*`.
+            if event == "drag" || st["to"] != nil || st["hover_ms"] != nil {
+                guard event == "drag", let to = st["to"] as? [String: Any], let toRow = formsPath(to["row"]) else {
+                    return refuse("a row drag needs `to`: {row, zone}")
+                }
+                guard let zone = to["zone"] as? String, ["before", "into", "after"].contains(zone) else {
+                    return refuse("a row drag's zone is before, into or after")
+                }
+                guard let pressed = row else { return refuse("a row drag names its pressed `row`") }
+                field = nil
+                let ws = WorkspaceData.load()!
+                guard let panel = ws.panel(pid) else { return refuse("UnknownPanel \(pid)") }
+                if !model.stateStore.hasPanel(pid) { model.stateStore.initPanel(pid, defaults: ws.panelStateDefaults(pid)) }
+                for (name, at) in [("drag_start", pressed), ("drag_move", toRow), ("drag_end", toRow)] {
+                    // F1c (row 145): the hover over the target expands it before the drop.
+                    if name == "drag_end", zone == "into", (corpusNumber(st["hover_ms"]) ?? 0) >= formsHoverExpandMs {
+                        formsHoverExpand(pid, toRow, model: model)
+                    }
+                    let scope = buildPanelBodyContext(ws: ws, model: model, contentId: pid, opacityPanel: OpacityPanelState())
+                    switch formsRowTarget(panel["content"], widget: widget, event: name, row: at, scope: scope) {
+                    case .failure(let r): return refuse(r.why)
+                    case .success(let t):
+                        if let to = t.bubbledTo { out.append(["step": i, "event": name, "bubbled_to": to]) }
+                        // An entry that declares no act runs nothing in any
+                        // port: recorded `unchanged` without a door call, as
+                        // Rust's runner records it.
+                        guard name == "drag_start" || formsDragEntryRefusal(t.node, event: name) != nil else {
+                            out.append(["step": i, "unchanged": true])
+                            continue
+                        }
+                        if name != "drag_start", let why = formsDragEntryRefusal(t.node, event: name) { return refuse(why) }
+                        record(PanelWidgetEvents(model: model, panelId: pid, scope: t.scope)
+                            .behavior(t.node, event: name, modifiers: mods))
+                        if stopped { return }
+                    }
+                }
+                focus = pid
+                return
+            }
+            let kind = WidgetEvent.findWidget(in: WorkspaceData.load()?.panel(pid)?["content"], id: widget)?["type"] as? String
+            let textForm = kind == "text_input" && ["input", "blur", "commit"].contains(event)
+            let pickForm = kind.map { WidgetEvent.itemKinds.contains($0) } == true && event == "commit"
+            if at != nil && (textForm || pickForm) {
+                return refuse("`at` on a \(event) step of a text or pick widget is not delivered by this runner")
+            }
+            if textForm || pickForm {
+                switch resolve(pid, widget, row) {
+                case .failure(let r): return refuse(r.why)
+                case .success(let t):
+                    let route = PanelWidgetEvents(model: model, panelId: pid, scope: t.scope)
+                    let value = st["value"] as? String
+                    if pickForm {
+                        field = nil
+                        record(route.pick(t.node, value: value ?? "", alt: flag("alt")))
+                        focus = pid
+                        return
+                    }
+                    // The field's text: what an `input` typed into this same
+                    // field, else what its `bind.value` shows.
+                    var text = ((t.node["bind"] as? [String: Any])?["value"] as? String)
+                        .map { evaluate($0, context: t.scope).toStringCoerce() } ?? ""
+                    if let f = field, f.pid == pid, f.widget == widget, f.row == row { text = f.text }
+                    if let v = value { text = v }
+                    switch event {
+                    case "input":
+                        // §6: sets the text, fires the declared `input` once,
+                        // and the field keeps key focus.
+                        let r = route.textEntry(t.node, event: "input", text: text, modifiers: mods)
+                        record(r)
+                        field = (pid, widget, row, text)
+                    case "commit":
+                        // §6: a commit types the value, then presses Enter.
+                        field = nil
+                        record(route.textEntry(t.node, event: "keydown", text: text, key: "Enter", modifiers: mods))
+                    default:
+                        field = nil
+                        record(route.textEntry(t.node, event: "blur", text: text, modifiers: mods))
+                    }
+                    focus = pid
+                }
+                return
+            }
+            field = nil
+            // An `at` step takes the row walk too; its `row` argument is then
+            // unread (formsRowTarget picks each iteration by `at`'s index).
+            guard let rowPath = row ?? at.map({ _ in [] }) else {
+                // Addressed by id: the existing level-1 route, which refuses a
+                // repeated widget as the engine does.
+                if !runScriptPanelStep(st, model: model) { refuse("the panel act did not run (NotAddressable or refused)") }
+                focus = pid
+                return
+            }
+            let ws = WorkspaceData.load()!
+            guard let panel = ws.panel(pid) else { return refuse("UnknownPanel \(pid)") }
+            if !model.stateStore.hasPanel(pid) { model.stateStore.initPanel(pid, defaults: ws.panelStateDefaults(pid)) }
+            for name in event == "double_click" ? ["click", "double_click"] : [event] {
+                let scope = buildPanelBodyContext(ws: ws, model: model, contentId: pid, opacityPanel: OpacityPanelState())
+                switch formsRowTarget(panel["content"], widget: widget, event: name, row: rowPath, scope: scope, at: at) {
+                case .failure(let r): return refuse(r.why)
+                case .success(let t):
+                    if let to = t.bubbledTo { out.append(["step": i, "event": name, "bubbled_to": to]) }
+                    let route = PanelWidgetEvents(model: model, panelId: pid, scope: t.scope)
+                    let kind = t.node["type"] as? String ?? ""
+                    let result = WidgetEvent.clickKinds.contains(kind) && name == "click"
+                        ? route.click(t.node, modifiers: mods) : route.behavior(t.node, event: name, modifiers: mods)
+                    switch result.outcome {
+                    case "committed": break
+                    case "inert": out.append(["step": i, "unchanged": true])
+                    default: return refuse("\(result.outcome): \(result.reason ?? "")")
+                    }
+                }
+            }
+            focus = pid
+            // F6 (row 145): a field the step left shown on its row holds key focus.
+            let after = buildPanelBodyContext(ws: ws, model: model, contentId: pid, opacityPanel: OpacityPanelState())
+            switch formsShownField(panel["content"], row: rowPath, scope: after) {
+            case .failure(let r): return refuse(r.why)
+            case .success(let f): field = f.map { (pid, $0.widget, rowPath, $0.text) }
+            }
+        } else if let want = st["dialog"] as? String {
+            // A DIALOG step (row 275): a widget of the OPEN dialog, by id,
+            // through the route the dialog view takes (``dialogEventRoute``,
+            // the dialog-action corpus's own). The step names the dialog it
+            // expects, so a route that opened another one is refused.
+            focus = nil
+            field = nil
+            guard let open = model.stateStore.getDialogId() else {
+                return refuse("the step names dialog `\(want)`, and no dialog is open")
+            }
+            guard open == want else { return refuse("the step names dialog `\(want)`; the open dialog is `\(open)`") }
+            guard let widget = st["widget"] as? String else { return refuse("a dialog step names no widget") }
+            guard let spec = WorkspaceData.load()?.dialog(open), WidgetEvent.findWidget(in: spec["content"], id: widget) != nil else {
+                return refuse("widget `\(widget)` is not in dialog `\(open)`")
+            }
+            var dev: [String: Any] = ["address": ["id": widget], "event": st["event"] as? String ?? "click"]
+            if let v = st["value"] { dev["value"] = v }
+            if let why = dialogEventRoute(dev, model: model) { return refuse(why) }
+        } else {
+            let form = ["context_menu"].first { st[$0] != nil }
+            refuse(form.map { "the `\($0)` form is not delivered by this runner" } ?? "\(st) is not a step this runner knows")
+        }
+    }
+    return .success(out)
+}
+
+private let formsLayers = "layers_panel_content"
+
+private func formsLayersScript(_ steps: [[String: Any]], appState: [String: Any]? = nil) -> [String: Any] {
+    var s: [String: Any] = ["item": "forms.arm", "setup_svg": "complex_document.svg", "tool": "selection", "steps": steps]
+    if let a = appState { s["app_state"] = a }
+    return s
+}
+
+private func formsClickRow(_ row: [Int], _ mods: [String] = []) -> [String: Any] {
+    var st: [String: Any] = ["panel": formsLayers, "widget": "lp_name", "row": row, "event": "click"]
+    for m in mods { st[m] = true }
+    return st
+}
+
+private let formsReadLayers: [String: Any] = ["read": "panel", "panel": formsLayers]
+
+private func formsPanelReads(_ out: [[String: Any]]) -> [[String: Any]] {
+    out.filter { $0["read"] as? String == "panel" }.compactMap { $0["value"] as? [String: Any] }
+}
+
+private func formsRefusal(_ out: [[String: Any]]) -> String? {
+    out.compactMap { $0["refused"] as? String }.first
+}
+
+private func formsSelection(_ read: [String: Any]) -> [[Int]] {
+    ((read["layers_panel_selection"] as? [Any]) ?? []).compactMap { formsPath($0) }
+}
+
+private func formsRun(_ script: [String: Any]) -> [[String: Any]] {
+    switch replayForms(script) {
+    case .success(let out): return out
+    case .failure(let r): Issue.record("did not start: \(r.why)"); return []
+    }
+}
+
+/// The tree's row paths in draw order, from the app's own `element_tree`.
+private func formsTreeOrder() -> [[Int]] {
+    let model = Model(document: documentForOpen(readFixture("svg/complex_document.svg")))
+    let ws = WorkspaceData.load()!
+    let scope = buildPanelBodyContext(ws: ws, model: model, contentId: formsLayers, opacityPanel: OpacityPanelState())
+    let rows = ((scope["active_document"] as? [String: Any])?["element_tree"] as? [Any]) ?? []
+    return rows.compactMap { formsPath(($0 as? [String: Any])?["path"]) }
+}
+
+@Test func formsARowClickOnTheNameSelectsThatRowByBubbling() {
+    for row in [[0, 1], [1]] {
+        let out = formsRun(formsLayersScript([formsClickRow(row), formsReadLayers]))
+        #expect(formsRefusal(out) == nil, "\(out)")
+        #expect(out.contains { $0["bubbled_to"] is String }, "lp_name declares no click: \(out)")
+        #expect(formsPanelReads(out).first.map(formsSelection) == [row], "\(out)")
+    }
+}
+
+@Test func formsAShiftClickExtendsAndAPlainClickAfterItReplaces() {
+    let out = formsRun(formsLayersScript([
+        formsClickRow([0, 1]), formsClickRow([0, 0], ["shift"]), formsReadLayers,
+        formsClickRow([1]), formsReadLayers,
+    ]))
+    #expect(formsRefusal(out) == nil, "\(out)")
+    let reads = formsPanelReads(out)
+    #expect(reads.count == 2)
+    let extended = reads.first.map(formsSelection) ?? []
+    #expect(extended.count >= 2 && extended.contains([0, 1]) && extended.contains([0, 0]), "Shift extends: \(extended)")
+    #expect(reads.last.map(formsSelection) == [[1]], "a plain click replaces")
+}
+
+@Test func formsAnEyeClickRunsOnTheEyeWithoutBubbling() {
+    let out = formsRun(formsLayersScript([
+        ["panel": formsLayers, "widget": "lp_eye", "row": [1], "event": "click"], formsReadLayers, ["read": "document"],
+    ]))
+    #expect(formsRefusal(out) == nil, "\(out)")
+    #expect(!out.contains { $0["bubbled_to"] is String }, "\(out)")
+    #expect(out.compactMap { $0["read"] as? String } == ["panel", "document"])
+}
+
+/// The element at `path` in a `document` read-back, and the read's selection.
+private func formsDocElement(_ json: String?, _ path: [Int]) -> [String: Any]? {
+    guard let data = json?.data(using: .utf8),
+          let doc = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+    var level = doc["layers"] as? [Any] ?? []
+    var node: [String: Any]? = nil
+    for i in path {
+        guard i < level.count, let n = level[i] as? [String: Any] else { return nil }
+        node = n
+        level = n["children"] as? [Any] ?? []
+    }
+    return node
+}
+
+private func formsDocReads(_ out: [[String: Any]]) -> [String] {
+    out.compactMap { $0["read"] as? String == "document" ? $0["value"] as? String : nil }
+}
+
+/// A Layers row widget's action writes the DOCUMENT, not only the panel: its
+/// `doc.op` and `snapshot` effects run through the dispatcher that holds
+/// them, as the Mac tree's own clicks do (``LayersPanel/eyeClick``). Until
+/// 2026-11-06 this route ran them with Align's table alone, which has no
+/// `doc.op`, so every document read in M3's control read the setup (the
+/// panel half moved, the document did not, and no arm asked).
+@Test func formsALayersRowActionWritesTheDocument() {
+    let cases: [(widget: String, row: [Int], field: String, want: String)] = [
+        ("lp_eye", [0, 1], "visibility", "outline"),
+        ("lp_lock", [0, 0], "locked", "1"),  // JSONSerialization reads `true` back as 1
+    ]
+    for c in cases {
+        let out = formsRun(formsLayersScript([
+            ["panel": formsLayers, "widget": c.widget, "row": c.row, "event": "click"], ["read": "document"],
+        ]))
+        #expect(formsRefusal(out) == nil, "\(c.widget): \(out)")
+        let el = formsDocElement(formsDocReads(out).first, c.row)
+        #expect(el.map { "\($0[c.field] ?? "nil")" } == c.want, "\(c.widget) on \(c.row): \(el.map { "\($0[c.field] ?? "nil")" } ?? "no element")")
+    }
+    // The select square selects its element (doc.op select_path).
+    let out = formsRun(formsLayersScript([
+        ["panel": formsLayers, "widget": "lp_select", "row": [0, 1], "event": "click"], ["read": "document"],
+    ]))
+    let sel = formsDocReads(out).first.flatMap { $0.data(using: .utf8) }
+        .flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }?["selection"] as? [Any]
+    #expect((sel ?? []).count == 1, "lp_select on [0,1] selects one element: \(String(describing: sel))")
+    // And one undo step: undo restores the setup (the snapshot opened a transaction).
+    let undo = formsRun(formsLayersScript([
+        ["panel": formsLayers, "widget": "lp_eye", "row": [0, 1], "event": "click"], ["read": "document"],
+        ["menu": "menu_undo"], ["read": "document"],
+    ]))
+    let vis = formsDocReads(undo).map { formsDocElement($0, [0, 1])?["visibility"] as? String ?? "nil" }
+    #expect(vis == ["outline", "preview"], "the click writes, undo restores: \(vis) \(undo)")
+}
+
+@Test func formsAKeyAfterAPanelStepGoesToThePanelsKeyboardRows() {
+    let order = formsTreeOrder()
+    #expect(order.count >= 7, "\(order)")
+    guard let at = order.firstIndex(of: [0, 1]), at + 1 < order.count else {
+        Issue.record("[0,1] has no row below it: \(order)"); return
+    }
+    let out = formsRun(formsLayersScript([formsClickRow([0, 1]), ["key": "ArrowDown"], formsReadLayers]))
+    #expect(formsRefusal(out) == nil, "\(out)")
+    #expect(formsPanelReads(out).first.map(formsSelection) == [order[at + 1]], "\(out)")
+}
+
+@Test func formsReadPanelReadsExactlyTheDeclaredStateKeys() {
+    let declared = WorkspaceData.load()!.panelStateDefaults(formsLayers).keys.sorted()
+    #expect(declared.contains("layers_panel_selection"))
+    let out = formsRun(formsLayersScript([formsClickRow([0, 2]), formsReadLayers]))
+    let read = formsPanelReads(out).first ?? [:]
+    #expect(read.keys.sorted() == declared)
+    let bytes = (try? JSONSerialization.data(withJSONObject: read, options: [.sortedKeys])) ?? Data()
+    #expect(!String(decoding: bytes, as: UTF8.self).contains("__path__"), "a path reads as an index array")
+}
+
+@Test func formsAppStateSeedsADeclaredPanelKeyAsPaths() {
+    let seeded = formsRun(formsLayersScript([formsReadLayers],
+        appState: ["panels": [formsLayers: ["collapsed_paths": [[0]]]]]))
+    #expect(((formsPanelReads(seeded).first?["collapsed_paths"] as? [Any]) ?? []).compactMap(formsPath) == [[0]], "\(seeded)")
+    let control = formsRun(formsLayersScript([formsReadLayers]))
+    #expect(((formsPanelReads(control).first?["collapsed_paths"] as? [Any]) ?? []).isEmpty, "\(control)")
+}
+
+@Test func formsEachUnrunnableFormIsRefusedByName() {
+    if case .failure(let r) = replayForms(formsLayersScript([formsReadLayers], appState: ["collapsed_paths": [] as [Any]])) {
+        #expect(r.why.contains("app_state.collapsed_paths is not a ruled form"))
+    } else { Issue.record("a top-level app_state key started") }
+    if case .failure(let r) = replayForms(formsLayersScript([formsReadLayers], appState: ["panels": [formsLayers: ["no_such_key": 1]]])) {
+        #expect(r.why.contains("UndeclaredPanelKey"))
+    } else { Issue.record("an undeclared key started") }
+    let cases: [([String: Any], String)] = [
+        (formsClickRow([9]), "0 row(s)"),
+        (formsClickRow([0, 1], ["meta"]), "meta on a panel step"),
+        (["panel": formsLayers, "widget": "lp_search_input", "row": [0], "event": "click"], "which no foreach repeats"),
+        (["panel": formsLayers, "widget": "lp_name", "event": "click"], "NotAddressable"),
+        (["panel": formsLayers, "widget": "lp_name", "at": [0], "event": "click"], "address it by `row`"),
+        (["context_menu": "x", "params": [:] as [String: Any]], "must directly follow a row secondary_press"),
+    ]
+    for (step, needle) in cases {
+        let out = formsRun(formsLayersScript([step, formsReadLayers]))
+        #expect((formsRefusal(out) ?? "").contains(needle), "\(step): wanted `\(needle)`, got \(out)")
+        #expect(formsPanelReads(out).isEmpty, "a refusal ends the replay: \(out)")
+    }
+}
+
+// MARK: - The S2 text and dropdown forms (TESTING.md §6, row 135)
+
+private func formsNameAt(_ out: [[String: Any]], _ path: [Int]) -> String {
+    formsDocElement(formsDocReads(out).last, path).map { "\($0["name"] ?? "nil")" } ?? "no element"
+}
+
+/// The rename field of row [0, 1], open: a click, then the double-click that
+/// runs `rename_element` (S2's own preamble, SI-4).
+private let formsOpenRename01: [[String: Any]] = [
+    formsClickRow([0, 1]),
+    ["panel": formsLayers, "widget": "lp_name", "row": [0, 1], "event": "double_click"],
+]
+
+private func formsEdit(_ event: String, _ value: String?) -> [String: Any] {
+    var st: [String: Any] = ["panel": formsLayers, "widget": "lp_name_edit", "row": [0, 1], "event": event]
+    if let v = value { st["value"] = v }
+    return st
+}
+
+/// `input` by id sets the field's text and fires its declared `input` once,
+/// with `event.value` the whole text: `lp_search_input` writes the query.
+@Test func formsAnInputStepFiresTheFieldsDeclaredInputWithItsValue() {
+    let out = formsRun(formsLayersScript([
+        ["panel": formsLayers, "widget": "lp_search_input", "event": "input", "value": "line"], formsReadLayers,
+    ]))
+    #expect(formsRefusal(out) == nil, "\(out)")
+    #expect(formsPanelReads(out).first?["search_query"] as? String == "line", "\(out)")
+}
+
+/// A `commit` on a dropdown names the item by its VALUE and picks it, as a
+/// person picks it: a toggle item toggles, Alt solos, an action item runs.
+@Test func formsADropdownCommitPicksTheItemByValue() {
+    func filter(_ steps: [[String: Any]]) -> [String]? {
+        let out = formsRun(formsLayersScript(steps + [formsReadLayers]))
+        if let why = formsRefusal(out) { Issue.record("refused: \(why)"); return nil }
+        return (formsPanelReads(out).last?["type_filter"] as? [Any])?.compactMap { $0 as? String }
+    }
+    func pick(_ v: String, alt: Bool = false) -> [String: Any] {
+        var st: [String: Any] = ["panel": formsLayers, "widget": "lp_filter_button", "event": "commit", "value": v]
+        if alt { st["alt"] = true }
+        return st
+    }
+    #expect(filter([pick("circle")]) == ["circle"])
+    #expect(filter([pick("circle"), pick("circle")]) == [], "a second toggle unticks")
+    #expect(filter([pick("circle"), pick("__all__")]) == [], "All restores the default")
+    #expect(filter([pick("circle"), pick("rectangle")]).map(Set.init) == ["circle", "rectangle"])
+    #expect(filter([pick("circle"), pick("rectangle", alt: true)]) == ["rectangle"], "Alt solos")
+    let bad = formsRun(formsLayersScript([pick("no_such_type"), formsReadLayers]))
+    #expect(formsRefusal(bad) != nil, "an item no menu holds is refused: \(bad)")
+}
+
+/// A per-row `commit` types the value into the row's field and presses
+/// Enter: `lp_name_edit` declares `keydown` Enter → `confirm_rename`.
+@Test func formsARowCommitTypesTheValueThenPressesEnter() {
+    let out = formsRun(formsLayersScript(formsOpenRename01 + [formsEdit("commit", "Ring"), formsReadLayers, ["read": "document"]]))
+    #expect(formsRefusal(out) == nil, "\(out)")
+    #expect(formsNameAt(out, [0, 1]) == "Ring", "\(out)")
+    #expect(formsPanelReads(out).first?["renaming_element"] is NSNull, "the field closes: \(out)")
+}
+
+/// `input` on a field that declares none sets its text and fires nothing
+/// (§6); the key that follows goes to that FIELD, so Escape cancels and the
+/// typed text never lands, while a blur confirms the typed text.
+@Test func formsAnInputOnAFieldWithNoInputSetsItsTextAndTheNextKeyGoesToIt() {
+    let esc = formsRun(formsLayersScript(formsOpenRename01 + [formsEdit("input", "Ring"), ["key": "Escape"],
+                                                               formsReadLayers, ["read": "document"]]))
+    #expect(formsRefusal(esc) == nil, "\(esc)")
+    #expect(esc.contains { $0["step"] as? Int == 2 && $0["unchanged"] as? Bool == true }, "the input fires nothing: \(esc)")
+    #expect(formsNameAt(esc, [0, 1]) != "Ring", "Escape: \(esc)")
+    #expect(formsPanelReads(esc).first?["renaming_element"] is NSNull, "Escape closes the field: \(esc)")
+
+    let blur = formsRun(formsLayersScript(formsOpenRename01 + [formsEdit("input", "Ring"), formsEdit("blur", nil),
+                                                                ["read": "document"]]))
+    #expect(formsRefusal(blur) == nil, "\(blur)")
+    #expect(formsNameAt(blur, [0, 1]) == "Ring", "a blur confirms the typed text: \(blur)")
+
+    // The control: the same blur with no typing confirms the name unchanged.
+    let plain = formsRun(formsLayersScript(formsOpenRename01 + [formsEdit("blur", nil), ["read": "document"]]))
+    #expect(formsRefusal(plain) == nil, "\(plain)")
+    #expect(formsNameAt(plain, [0, 1]) != "Ring", "\(plain)")
+}
+
+/// F6 (row 145, TESTING.md section 6): a row step that leaves a field shown on
+/// that row (a `text_input` whose `bind.visible` now holds, as the double-click
+/// that opens a rename shows `lp_name_edit`) gives that FIELD key focus, so
+/// the next key is its `keydown` with its shown text. Enter tells the two
+/// routes apart: the field confirms and closes (`confirm_rename`), while the
+/// tree's Enter would run `rename_element` again and leave it open. A key the
+/// field declares nothing for is refused, never handed to the tree.
+@Test func formsARowStepThatShowsAFieldGivesItKeyFocus() {
+    let enter = formsRun(formsLayersScript(formsOpenRename01 + [["key": "Enter"], formsReadLayers, ["read": "document"]]))
+    #expect(formsRefusal(enter) == nil, "\(enter)")
+    #expect(formsPanelReads(enter).first?["renaming_element"] is NSNull, "the field's Enter confirms and closes: \(enter)")
+    #expect(formsNameAt(enter, [0, 1]) != "no element", "\(enter)")
+
+    let esc = formsRun(formsLayersScript(formsOpenRename01 + [formsReadLayers, ["key": "Escape"], formsReadLayers]))
+    #expect(formsRefusal(esc) == nil, "\(esc)")
+    #expect(formsPath(formsPanelReads(esc).first?["renaming_element"] as Any) == [0, 1], "a read keeps the field open: \(esc)")
+    #expect(formsPanelReads(esc).last?["renaming_element"] is NSNull, "Escape cancels: \(esc)")
+
+    let arrow = formsRun(formsLayersScript(formsOpenRename01 + [["key": "ArrowDown"], formsReadLayers]))
+    #expect(formsRefusal(arrow) == "UnboundFieldKey lp_name_edit: ArrowDown", "\(arrow)")
+
+    // The control: a row step that shows no field (a click selects, a
+    // container's double-click isolates) leaves the key with the tree.
+    let tree = formsRun(formsLayersScript([formsClickRow([0, 1]), ["key": "Enter"], formsReadLayers]))
+    #expect(formsRefusal(tree) == nil, "\(tree)")
+    #expect(formsPath(formsPanelReads(tree).first?["renaming_element"] as Any) == [0, 1], "the tree's Enter opens a rename: \(tree)")
+    let iso = formsRun(formsLayersScript([
+        formsClickRow([0]), ["panel": formsLayers, "widget": "lp_preview", "row": [0], "event": "double_click"],
+        ["key": "ArrowDown"], formsReadLayers,
+    ]))
+    #expect(formsRefusal(iso) == nil, "no field is shown, so the tree takes the arrow: \(iso)")
+}
+
+private func formsDrag(_ from: [Int], _ to: [Int], _ zone: String, hover: Int = 0) -> [String: Any] {
+    ["panel": formsLayers, "widget": "lp_name", "row": from, "event": "drag",
+     "to": ["row": to, "zone": zone], "hover_ms": hover]
+}
+
+/// F1 (row 137, TESTING.md section 6): a row drag is the row's three declared
+/// events, `drag_start` on the pressed row, then `drag_move` and `drag_end` on
+/// the target. `drag_start` selects the pressed row (`layers_panel_select`).
+/// Where `drag_move` / `drag_end` declare no action (main and the control
+/// today), each reads `unchanged` and the document does not move.
+@Test func formsARowDragDeliversTheRowsDeclaredDragEvents() {
+    let out = formsRun(formsLayersScript([
+        ["read": "document"], formsDrag([0, 0], [0, 2], "into"), formsReadLayers, ["read": "document"],
+    ]))
+    #expect(formsRefusal(out) == nil, "\(out)")
+    let unchanged = out.filter { $0["step"] as? Int == 1 && $0["unchanged"] as? Bool == true }.count
+    #expect(unchanged == 2, "drag_move and drag_end each read unchanged: \(out)")
+    #expect(formsPanelReads(out).first.map(formsSelection) == [[0, 0]], "drag_start selects the pressed row: \(out)")
+    let docs = formsDocReads(out)
+    #expect(docs.count == 2 && formsDocElement(docs[0], [0, 0])?["type"] as? String
+            == formsDocElement(docs[1], [0, 0])?["type"] as? String, "nothing moved: \(out)")
+}
+
+/// F1c (row 145, spec's SPEC-coll rule): an `into` drag that hovers a
+/// COLLAPSED container for 500 ms or more expands it, removing it from
+/// `collapsed_paths` before `drag_end` (layers.yaml: "Hovering over a collapsed
+/// container for 500ms auto-expands it"). Computed by the runner from that
+/// rule, never by a shell's hover tick. Boundary both ways, the zone, and an
+/// unrelated collapsed row that must stay.
+@Test func formsAnIntoDragHoveringACollapsedContainerExpandsIt() {
+    func collapsed(_ zone: String, _ hover: Int, seed: [[Int]] = [[0, 2], [1]]) -> [[Int]]? {
+        let out = formsRun(formsLayersScript([formsDrag([0, 0], [0, 2], zone, hover: hover), formsReadLayers],
+                                             appState: ["panels": [formsLayers: ["collapsed_paths": seed]]]))
+        if let why = formsRefusal(out) { Issue.record("refused: \(why)"); return nil }
+        return ((formsPanelReads(out).last?["collapsed_paths"] as? [Any]) ?? []).compactMap { formsPath($0) }
+    }
+    #expect(collapsed("into", 600) == [[1]], "600 ms expands the target only")
+    #expect(collapsed("into", 500) == [[1]], "500 ms is enough (the rule is 'for 500ms')")
+    #expect(collapsed("into", 499) == [[0, 2], [1]], "499 ms is not")
+    #expect(collapsed("after", 600) == [[0, 2], [1]], "only an `into` hover expands")
+    #expect(collapsed("into", 600, seed: [[1]]) == [[1]], "a target already expanded stays so, nothing is added")
+}
+
+/// A drag the runner cannot deliver is refused by name, never run without its
+/// drop: a malformed `to`, and (the fork's case) a `drag_move` / `drag_end`
+/// that declares an action, whose `event.drop_*` this route cannot pass.
+@Test func formsARowDragTheRunnerCannotDeliverIsRefusedByName() {
+    for (step, needle) in [
+        (formsDrag([0, 0], [0, 2], "sideways"), "zone"),
+        (["panel": formsLayers, "widget": "lp_name", "row": [0, 0], "event": "drag"] as [String: Any], "`to`"),
+        (formsDrag([0, 0], [9], "into"), "0 row(s)"),
+    ] {
+        let out = formsRun(formsLayersScript([step, formsReadLayers]))
+        #expect((formsRefusal(out) ?? "").contains(needle), "\(step): wanted `\(needle)`, got \(out)")
+    }
+    let acting: [String: Any] = ["event": "drag_end", "action": "move_elements",
+                                 "params": ["target_parent": "event.drop_parent"]]
+    let quiet: [String: Any] = ["event": "drag_end", "description": "no action"]
+    #expect(formsDragEntryRefusal(["behavior": [acting]], event: "drag_end") != nil)
+    #expect(formsDragEntryRefusal(["behavior": [quiet]], event: "drag_end") == nil)
+    #expect(formsDragEntryRefusal(["behavior": [["event": "drag_move", "effects": [["set": ["x": "1"]]]]]],
+                                  event: "drag_move") != nil, "effects count as an action")
+}
+
+// MARK: - The S3 panel-menu forms (design section 8 forms 3 and 4, row 139)
+
+private func formsPanelMenuReads(_ out: [[String: Any]]) -> [[[String: Any]]] {
+    out.filter { $0["read"] as? String == "panel_menu" }.compactMap { $0["value"] as? [[String: Any]] }
+}
+
+/// The Layers panel menu's ACTION items in declared order, from the bundle
+/// (never typed here): the population `read: panel_menu` must reproduce.
+private func formsLayersMenuActions() -> [String] {
+    let menu = (WorkspaceData.load()?.panel(formsLayers)?["menu"] as? [Any]) ?? []
+    return menu.compactMap { ($0 as? [String: Any])?["label"] != nil ? (($0 as? [String: Any])?["action"] as? String ?? "") : nil }
+}
+
+/// `{"read": "panel_menu", "panel": P}` reads the menu's items in declared
+/// order, separators omitted, each exactly `{action, params, enabled,
+/// checked}`; `enabled` is the item's `enabled_when` in the menu's context.
+@Test func formsReadPanelMenuReadsTheItemsInOrderWithTheirState() {
+    let want = formsLayersMenuActions()
+    #expect(want.count >= 8 && want.contains("new_group"), "\(want)")
+    let out = formsRun(formsLayersScript([
+        ["read": "panel_menu", "panel": formsLayers], formsClickRow([0, 1]), ["read": "panel_menu", "panel": formsLayers],
+    ]))
+    #expect(formsRefusal(out) == nil, "\(out)")
+    let reads = formsPanelMenuReads(out)
+    #expect(reads.count == 2, "\(out)")
+    #expect(reads.first?.map { $0["action"] as? String ?? "" } == want, "declared order, separators omitted: \(reads)")
+    #expect(reads.first?.allSatisfy { Set($0.keys) == ["action", "params", "enabled", "checked"] } == true, "\(reads)")
+    func enabled(_ r: [[String: Any]]?, _ a: String) -> Bool? { r?.first { $0["action"] as? String == a }?["enabled"] as? Bool }
+    #expect(enabled(reads.first, "new_group") == false, "nothing panel-selected: \(reads)")
+    #expect(enabled(reads.last, "new_group") == true, "one row panel-selected: \(reads)")
+}
+
+/// `{"panel_menu": P, "action": A}` runs the item whose action is A (and
+/// whose literal params equal any the step names), as a person picks it:
+/// New Layer adds a layer.
+@Test func formsAPanelMenuStepRunsTheMatchedItem() {
+    let out = formsRun(formsLayersScript([
+        ["read": "document"], ["panel_menu": formsLayers, "action": "new_layer"], ["read": "document"],
+    ]))
+    #expect(formsRefusal(out) == nil, "\(out)")
+    let layers = formsDocReads(out).compactMap { $0.data(using: .utf8) }
+        .compactMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+        .map { ($0["layers"] as? [Any])?.count ?? -1 }
+    #expect(layers.count == 2 && layers[1] == layers[0] + 1, "one more layer: \(layers)")
+}
+
+/// A panel-menu step that matches no item, or a disabled one, is refused by
+/// name and runs nothing.
+@Test func formsAPanelMenuStepThatCannotRunIsRefusedByName() {
+    for (step, needle) in [
+        (["panel_menu": formsLayers, "action": "no_such_action"] as [String: Any], "0 item(s)"),
+        (["panel_menu": formsLayers, "action": "new_group"] as [String: Any], "disabled"),
+        (["panel_menu": formsLayers, "action": "close_panel", "params": ["panel": "nope"]] as [String: Any], "0 item(s)"),
+        (["panel_menu": "no_such_panel", "action": "new_layer"] as [String: Any], "UnknownPanel"),
+    ] {
+        let out = formsRun(formsLayersScript([step, ["read": "document"]]))
+        #expect((formsRefusal(out) ?? "").contains(needle), "\(step): wanted `\(needle)`, got \(out)")
+        #expect(formsDocReads(out).isEmpty, "a refusal ends the replay: \(out)")
+    }
+}
+
+/// `read: panel` reads a declared key where the app HOLDS it: Swift keeps the
+/// Layers `isolation_stack` on the model (``modelHeldPanelState``), not in the
+/// store, so a store-only reader read `[]` after every isolation (S3 run 1's
+/// three isolation scripts, all `[]`). A row double-click on group [0, 2]
+/// enters isolation; the read must say so.
+@Test func formsReadPanelReadsAModelHeldKeyWhereTheAppHoldsIt() {
+    let out = formsRun(formsLayersScript([
+        ["panel": formsLayers, "widget": "lp_name", "row": [0, 2], "event": "click"],
+        ["panel": formsLayers, "widget": "lp_preview", "row": [0, 2], "event": "double_click"], formsReadLayers,
+    ]))
+    #expect(formsRefusal(out) == nil, "\(out)")
+    let stack = ((formsPanelReads(out).first?["isolation_stack"] as? [Any]) ?? []).compactMap(formsPath)
+    #expect(stack == [[0, 2]], "\(out)")
+}
+
+/// Row 210: the DECLARED breadcrumb (layers.yaml `lp_breadcrumb`) must act on
+/// the Mac before the native tree's own copy can go (Council Q3.2: the
+/// declared widgets are the only ones). Enter isolation by a row double-click,
+/// then click the declared chevron.
+///
+/// It committed and popped nothing until 11-22 (#1057 pinned it as a known
+/// issue): `WidgetEvent.scopeLocals` drops the render scope's `panel`, so the
+/// action read the STORE's `isolation_stack` (`[]`), never the model's.
+@Test func formsTheDeclaredBreadcrumbChevronExitsIsolation() {
+    let out = formsRun(formsLayersScript([
+        ["panel": formsLayers, "widget": "lp_name", "row": [0, 2], "event": "click"],
+        ["panel": formsLayers, "widget": "lp_preview", "row": [0, 2], "event": "double_click"], formsReadLayers,
+        ["panel": formsLayers, "widget": "lp_breadcrumb_exit_all", "event": "click"], formsReadLayers,
+    ]))
+    #expect(formsRefusal(out) == nil, "\(out)")
+    let stacks = formsPanelReads(out).map { (($0["isolation_stack"] as? [Any]) ?? []).compactMap(formsPath) }
+    #expect(stacks.first == [[0, 2]], "the double-click entered isolation: \(out)")
+    #expect(stacks.last == [], "exited by the declared chevron: \(out)")
+}
+
+/// `app_state` seeds a declared key where the app HOLDS it, as `read: panel`
+/// reads it there: a seeded Layers `isolation_stack` reaches the Model (spec,
+/// 11-15: S3 run 2 read `[]` from a seed of `[[0,2]]`).
+@Test func formsAppStateSeedsAModelHeldKeyWhereTheAppHoldsIt() {
+    let out = formsRun(formsLayersScript([formsReadLayers],
+        appState: ["panels": [formsLayers: ["isolation_stack": [[0, 2]]]]]))
+    #expect(formsRefusal(out) == nil, "\(out)")
+    let stack = ((formsPanelReads(out).first?["isolation_stack"] as? [Any]) ?? []).compactMap(formsPath)
+    #expect(stack == [[0, 2]], "\(out)")
+}
+
+// MARK: - G3, the row context menu (design section 8 forms 1 and 2, row 139)
+
+private func formsSecondaryPress(_ row: [Int]) -> [String: Any] {
+    ["panel": formsLayers, "widget": "lp_name", "row": row, "event": "secondary_press"]
+}
+
+/// The twin of Rust's `a_row_secondary_press_opens_its_context_menu_and_the_picked_item_runs`.
+@Test func formsARowSecondaryPressOpensItsContextMenuAndThePickedItemRuns() {
+    let out = formsRun(formsLayersScript([
+        ["read": "document"], formsClickRow([0, 1]), formsSecondaryPress([0, 1]),
+        ["context_menu": "duplicate_layer_selection"], ["read": "document"],
+    ]))
+    #expect(formsRefusal(out) == nil, "\(out)")
+    let n = formsDocReads(out).compactMap { $0.data(using: .utf8) }
+        .compactMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+        .map { (((($0["layers"] as? [Any])?.first as? [String: Any])?["children"]) as? [Any])?.count ?? -1 }
+    #expect(n.count == 2 && n[1] == n[0] + 1, "the row was duplicated: \(n) \(out)")
+
+    let iso = formsRun(formsLayersScript([
+        formsSecondaryPress([0, 2]), ["context_menu": "enter_isolation_mode"], formsReadLayers,
+    ]))
+    #expect(formsRefusal(iso) == nil, "\(iso)")
+    let stack = ((formsPanelReads(iso).first?["isolation_stack"] as? [Any]) ?? []).compactMap(formsPath)
+    #expect(stack == [[0, 2]], "the row is node: \(iso)")
+}
+
+/// The twin of Rust's `a_secondary_press_on_an_unselected_row_makes_the_menu_act_on_it`
+/// (row 257 D3): the press runs the row's own `secondary_press` first, so the
+/// menu's Duplicate copies the RIGHT-CLICKED row, not the old selection.
+@Test func formsASecondaryPressOnAnUnselectedRowMakesTheMenuActOnIt() throws {
+    let out = formsRun(formsLayersScript([
+        ["read": "document"], formsClickRow([0, 1]), formsSecondaryPress([0, 2]),
+        ["context_menu": "duplicate_layer_selection"], ["read": "document"],
+    ]))
+    #expect(formsRefusal(out) == nil, "\(out)")
+    let kids: [[NSDictionary]] = formsDocReads(out).compactMap { $0.data(using: .utf8) }
+        .compactMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+        .map { ((($0["layers"] as? [Any])?.first as? [String: Any])?["children"] as? [[String: Any]] ?? [])
+            .map { c in var c = c; c.removeValue(forKey: "id"); return c as NSDictionary } }
+    try #require(kids.count == 2 && kids[0].count >= 3, "\(out)")
+    let (before, after) = (kids[0], kids[1])
+    #expect(before[1] != before[2], "the fixture's two rows must differ")
+    #expect(after.count == before.count + 1, "one element was duplicated")
+    #expect(after.filter { $0 == before[2] }.count == 2, "the right-clicked row [0,2] was duplicated")
+    #expect(after.filter { $0 == before[1] }.count == 1, "the previously selected row [0,1] was not")
+}
+
+/// The twin of Rust's `a_context_menu_step_the_menu_cannot_take_is_refused_by_name`.
+@Test func formsAContextMenuStepTheMenuCannotTakeIsRefusedByName() {
+    let cases: [([[String: Any]], String)] = [
+        ([["context_menu": "duplicate_layer_selection"]], "directly follow"),
+        ([formsSecondaryPress([0, 1]), formsReadLayers, ["context_menu": "duplicate_layer_selection"]], "directly follow"),
+        ([formsSecondaryPress([0, 1]), ["context_menu": "open_layer_options", "params": ["mode": "edit"]]], "Disabled"),
+        ([formsSecondaryPress([1]), ["context_menu": "open_layer_options", "params": ["mode": "nope"]]], "0 item(s)"),
+        ([formsSecondaryPress([1]), ["context_menu": "no_such_action"]], "0 item(s)"),
+    ]
+    for (steps, needle) in cases {
+        let out = formsRun(formsLayersScript(steps + [["read": "document"]]))
+        #expect((formsRefusal(out) ?? "").contains(needle), "\(steps): wanted `\(needle)`, got \(out)")
+        #expect(formsDocReads(out).isEmpty, "a refusal ends the replay: \(out)")
+    }
+}
+
+/// THE M3 DOOR, Swift's twin of Rust's `forms_replay_of_a_named_script_directory`:
+/// `JAS_FORMS_DIR=<dir>` replays every `*.json` there that is not an
+/// `.expected.json` and writes the read-backs to `JAS_FORMS_OUT` (default
+/// `<dir>/forms-readbacks-swift.json`), stamped with `JAS_FORMS_SHA`. Without
+/// `JAS_FORMS_DIR` it does nothing. A settling day runs it; it is not a gate.
+@Test func formsReplayOfANamedScriptDirectory() throws {
+    let env = ProcessInfo.processInfo.environment
+    guard let dir = env["JAS_FORMS_DIR"] else { return }
+    let names = try FileManager.default.contentsOfDirectory(atPath: dir)
+        .filter { $0.hasSuffix(".json") && !$0.hasSuffix(".expected.json") && !$0.hasPrefix("forms-readbacks") }
+        .sorted()
+    #expect(!names.isEmpty, "JAS_FORMS_DIR=\(dir) holds no script")
+    var all: [String: Any] = [:]
+    for n in names {
+        let data = try Data(contentsOf: URL(fileURLWithPath: "\(dir)/\(n)"))
+        let script = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        switch replayForms(script) {
+        case .success(let out): all[n] = out
+        case .failure(let r): all[n] = ["not_started": r.why]
+        }
+    }
+    let doc: [String: Any] = ["control-sha": env["JAS_FORMS_SHA"] ?? "UNNAMED", "scripts": all]
+    let out = env["JAS_FORMS_OUT"] ?? "\(dir)/forms-readbacks-swift.json"
+    try JSONSerialization.data(withJSONObject: doc, options: [.prettyPrinted, .sortedKeys])
+        .write(to: URL(fileURLWithPath: out))
+}
+
+/// Row 119's other side, Rust's `a_panel_key_no_row_binds_is_refused_by_name_and_runs_nothing`
+/// and `a_command_chord_no_panel_row_binds_falls_through_to_the_menubar_route`:
+/// an UNMODIFIED key no row binds is still refused by name (`A` alone is a tool
+/// letter, the canvas's), and an unbound command chord with no menubar binding
+/// is the key route's own refusal, not the panel's.
+@Test func formsAnUnmodifiedUnboundPanelKeyIsStillRefused() {
+    let eye: [String: Any] = ["panel": formsLayers, "widget": "lp_eye", "row": [1, 0], "event": "click"]
+    let plain = formsRun(formsLayersScript([eye, ["key": "A"]]))
+    #expect(formsRefusal(plain)?.hasPrefix("UnboundPanelKey") == true, "A alone: \(formsRefusal(plain) ?? "not refused")")
+    let unbound = formsRun(formsLayersScript([eye, ["key": "J", "meta": true]]))
+    #expect(formsRefusal(unbound) == "KeyUnhandled J", "Cmd+J: \(formsRefusal(unbound) ?? "not refused")")
+}
+
+/// The forms runner's twin of Rust `the_forms_replay_delivers_a_double_click_step`
+/// (flask's §757 wired `replay_forms`): G11's script, press, release, press,
+/// release, `double_click` on complex_document.svg's group `[0, 2]`, then a
+/// click, read back, selects `[0, 2, 0]`; the CONTROL without the double
+/// selects `[0, 2]`. The point is the group's line's midpoint, from the fixture.
+/// Row 119 (STATUS-jas; the recommendation of row 76, bus 11-12 15:38): a key
+/// no focused panel binds FALLS THROUGH to the menubar's shortcut, so S1's
+/// `layers.eye_undo` (Ctrl+Z with the Layers tree focused after an eye click)
+/// undoes the click, as the web app does through its panel door (measured
+/// 11-13 on main 4abab25a). RED by design until the key law changes, and NOT
+/// merged before the Mac reading lands (it may refuse, which would change the
+/// recommendation). Its expectation is a relation inside one run, never a
+/// typed document: the last read equals the read taken before the click.
+@Test func formsAnUnboundPanelKeyFallsThroughToTheMenubarShortcut() {
+    let eye: [String: Any] = ["panel": formsLayers, "widget": "lp_eye", "row": [1, 0], "event": "click"]
+    let out = formsRun(formsLayersScript([["read": "document"], eye, ["read": "document"],
+                                          ["key": "Z", "ctrl": true], ["read": "document"]]))
+    #expect(formsRefusal(out) == nil, "Ctrl+Z on the focused tree was refused: \(formsRefusal(out) ?? "")")
+    let docs = formsDocReads(out)
+    guard docs.count == 3 else {
+        Issue.record("expected three document reads, got \(docs.count): \(out)")
+        return
+    }
+    #expect(docs[1] != docs[0], "the eye click changed nothing, so this arm cannot tell an undo from a no-op")
+    #expect(docs[2] == docs[0], "Ctrl+Z did not undo the eye click")
+}
+
+@Test func formsReplayDeliversADoubleClickStep() throws {
+    let probe = svgToDocument(readFixture("svg/complex_document.svg"))
+    guard case .group(let g) = probe.getElement([0, 2]), case .line(let ln) = g.children[0] else {
+        Issue.record("complex_document.svg no longer has a group holding a line at [0, 2]")
+        return
+    }
+    let x = (ln.x1 + ln.x2) / 2, y = (ln.y1 + ln.y2) / 2
+    func selected(_ double: Bool) -> [[Int]]? {
+        func click(_ k: String) -> [String: Any] { ["kind": k, "x": x, "y": y] }
+        var steps = [click("press"), click("release"), click("press"), click("release")]
+        if double { steps.append(click("double_click")) }
+        steps += [click("press"), click("release"), ["read": "document"]]
+        switch replayForms(["item": "g11", "setup_svg": "complex_document.svg", "tool": "selection",
+                            "app_state": [String: Any](), "steps": steps]) {
+        case .failure(let r):
+            Issue.record("forms replay refused: \(r.why)"); return nil
+        case .success(let out):
+            if let why = formsRefusal(out) { Issue.record("forms replay refused: \(why)"); return nil }
+            guard let text = formsDocReads(out).last,
+                  let v = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else {
+                Issue.record("no document read"); return nil
+            }
+            return ((v["selection"] as? [[String: Any]]) ?? []).compactMap { ($0["path"] as? [Any])?.compactMap { ($0 as? NSNumber)?.intValue } }
+        }
+    }
+    #expect(selected(true) == [[0, 2, 0]], "isolated: the click selects the child")
+    #expect(selected(false) == [[0, 2]], "no double: the click selects the group")
+}
+
+// ── The dialog step (row 275, docs/TESTING.md section 6), Rust's arms' twins ──
+
+private let formsArtboards = "artboards_panel_content"
+
+/// Artboard Options opened by the person's route (the Artboards panel menu on
+/// the seeded panel-selected artboard), `mid` inside the open dialog, then OK.
+private func formsArtboardOptionsScript(_ mid: [[String: Any]]) -> [String: Any] {
+    let steps: [[String: Any]] = [["read": "document"],
+                                  ["panel_menu": formsArtboards, "action": "open_artboard_options"],
+                                  ["read": "dialog"]]
+        + mid
+        + [["dialog": "artboard_options", "widget": "ao_ok", "event": "click"], ["read": "dialog"], ["read": "document"]]
+    return ["item": "forms.dialog", "setup_svg": "paragraph_justified.svg", "tool": "selection",
+            "app_state": ["panels": [formsArtboards: ["artboards_panel_selection": ["zs8ap4x3"]]]], "steps": steps]
+}
+
+/// The `read: dialog` values in order, `"null"` for none open.
+private func formsDialogReads(_ out: [[String: Any]]) -> [String] {
+    out.filter { $0["read"] as? String == "dialog" }.map { ($0["value"] as? String) ?? "null" }
+}
+
+/// Artboard `zs8ap4x3` at each document read, in order.
+private func formsArtboard(_ out: [[String: Any]]) -> [[String: Any]] {
+    formsDocReads(out).compactMap { $0.data(using: .utf8) }
+        .compactMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+        .map { (($0["artboards"] as? [[String: Any]]) ?? []).first { $0["id"] as? String == "zs8ap4x3" } ?? [:] }
+}
+
+/// The fill select's `white`: the colour the dialog's own bind maps to it.
+private func formsWhiteFromTheSpec() -> String {
+    let spec = WorkspaceData.load()!.dialog("artboard_options")!
+    let node = formsFindWidget(spec["content"], "ao_fill_dropdown")!
+    let bind = (node["bind"] as! [String: Any])["value"] as! String
+    let head = bind.components(separatedBy: "then 'white'")[0]
+    return head.components(separatedBy: "== ").last!.trimmingCharacters(in: .whitespaces)
+}
+
+/// The A4 preset's size, from its own option label `A4 (W × H)`.
+private func formsA4FromTheSpec() -> (Double, Double) {
+    let spec = WorkspaceData.load()!.dialog("artboard_options")!
+    let node = formsFindWidget(spec["content"], "ao_preset")!
+    let label = ((node["options"] as! [[String: Any]]).first { $0["value"] as? String == "a4" }!)["label"] as! String
+    let inner = label.split(separator: "(")[1].split(separator: ")")[0]
+    let parts = inner.components(separatedBy: "×").map { Double($0.trimmingCharacters(in: .whitespaces))! }
+    return (parts[0], parts[1])
+}
+
+private func formsFindWidget(_ node: Any?, _ id: String) -> [String: Any]? {
+    if let d = node as? [String: Any] {
+        if d["id"] as? String == id { return d }
+        for v in d.values { if let hit = formsFindWidget(v, id) { return hit } }
+    } else if let a = node as? [Any] {
+        for v in a { if let hit = formsFindWidget(v, id) { return hit } }
+    }
+    return nil
+}
+
+@Test func formsADialogStepCommitsTheFillSelectAndOkAppliesIt() {
+    let out = formsRun(formsArtboardOptionsScript([
+        ["dialog": "artboard_options", "widget": "ao_fill_dropdown", "event": "commit", "value": "white"]]))
+    #expect(formsRefusal(out) == nil, "\(out)")
+    #expect(formsDialogReads(out) == ["artboard_options", "null"], "\(out)")
+    let fills = formsArtboard(out).map { "\($0["fill"] ?? "nil")" }
+    let white = formsWhiteFromTheSpec()
+    #expect(white == "#ffffff", "the bind's white literal moved: \(white)")
+    #expect(fills.count == 2 && fills[0] != white, "the setup must not already be white: \(fills)")
+    #expect(fills.count == 2 && fills[1] == white, "OK after the pick: \(fills)")
+}
+
+/// The control: the same route and OK with no pick leaves the fill.
+@Test func formsTheSameRouteWithoutThePickLeavesTheFill() {
+    let out = formsRun(formsArtboardOptionsScript([]))
+    #expect(formsRefusal(out) == nil, "\(out)")
+    #expect(formsDialogReads(out) == ["artboard_options", "null"], "\(out)")
+    let fills = formsArtboard(out).map { "\($0["fill"] ?? "nil")" }
+    #expect(fills.count == 2 && fills[0] == fills[1], "\(fills)")
+}
+
+@Test func formsADialogStepThatCannotAddressIsRefusedByName() {
+    let other = formsRun(formsArtboardOptionsScript([
+        ["dialog": "rotate_options", "widget": "ao_fill_dropdown", "event": "commit", "value": "white"]]))
+    let why = formsRefusal(other) ?? ""
+    #expect(why.contains("rotate_options") && why.contains("artboard_options"), "\(why)")
+    let missing = formsRun(formsArtboardOptionsScript([["dialog": "artboard_options", "widget": "no_such_widget", "event": "click"]]))
+    #expect((formsRefusal(missing) ?? "").contains("no_such_widget"), "\(missing)")
+    let none = formsRun(["item": "forms.dialog", "setup_svg": "paragraph_justified.svg", "tool": "selection",
+                         "steps": [["dialog": "artboard_options", "widget": "ao_ok", "event": "click"], ["read": "document"]]])
+    #expect((formsRefusal(none) ?? "").contains("no dialog is open"), "\(none)")
+}
+
+/// The two Artboard Options dialog scripts (admitted from the proposed
+/// directory in row 284) replay to their outcome. Rust's
+/// `the_artboard_options_dialog_scripts_replay_to_their_outcome` pins the same
+/// paths; the proposed directory is pinned EMPTY, so a script proposed there
+/// later reds this arm until it is given one.
+@Test func formsTheArtboardOptionsDialogScriptsReplayToTheirOutcome() throws {
+    let admitted = [
+        "input_scripts/artboard_options.fill_white.json",
+        "input_scripts/artboard_options.preset_a4.json",
+    ]
+    let dir = (fixturesPath() as NSString).appendingPathComponent("input_scripts_proposed")
+    // An empty directory is not in git, so absent reads as empty.
+    let onDisk = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? [])
+        .filter { $0.hasSuffix(".json") && !$0.hasSuffix(".expected.json") }
+    #expect(onDisk.isEmpty, "a proposed script appeared: give it its arm (\(onDisk))")
+    for n in admitted {
+        let script = try JSONSerialization.jsonObject(with: readFixture(n).data(using: .utf8)!) as! [String: Any]
+        let out = formsRun(script)
+        #expect(formsRefusal(out) == nil, "\(n): \(out)")
+        #expect(formsDialogReads(out) == ["artboard_options", "null"], "\(n): \(out)")
+        // The script's own expectations (docs/TESTING.md section 6): one
+        // expected_dialog entry per dialog read, in order, and the document
+        // read byte for byte equal to its golden, which Rust's replay also pins.
+        let wantDialogs = ((script["expected_dialog"] as? [Any]) ?? []).map { ($0 as? String) ?? "null" }
+        #expect(wantDialogs == formsDialogReads(out), "\(n): expected_dialog \(wantDialogs)")
+        let golden = (script["expected_json"] as? String) ?? "(no expected_json)"
+        let want = readFixture("input_scripts/\(golden)").trimmingCharacters(in: .whitespacesAndNewlines)
+        #expect(formsDocReads(out).last == want, "\(n): the document read is not \(golden)")
+        let ab = formsArtboard(out).last ?? [:]
+        if n.contains("fill_white") {
+            #expect("\(ab["fill"] ?? "nil")" == formsWhiteFromTheSpec(), "\(n): \(ab)")
+        } else {
+            let (w, h) = formsA4FromTheSpec()
+            #expect((ab["width"] as? Double, ab["height"] as? Double) == (w, h), "\(n): \(ab)")
+        }
+    }
+}
+
+
+// Row 281 (TESTING.md section 6): `at` names a widget inside a generic
+// `foreach` repeat by each enclosing repeat's iteration index, outermost first.
+// Mirrors Rust's an_at_step_clicks_the_widget_of_the_iteration_it_names: on a
+// two-artboard document (the panel menu's New Artboard mints the second), a
+// click on `ap_name` at [i] selects artboard i, and [0] and [1] differ.
+private func formsArtboardsAtScript(_ steps: [[String: Any]]) -> [String: Any] {
+    var all: [[String: Any]] = [["panel_menu": formsArtboards, "action": "new_artboard"], ["read": "document"]]
+    all.append(contentsOf: steps)
+    all.append(["read": "panel", "panel": formsArtboards])
+    return ["item": "forms.at", "setup_svg": "paragraph_justified.svg", "tool": "selection", "steps": all]
+}
+
+private func formsArtboardIds(_ out: [[String: Any]]) -> [String] {
+    guard let doc = formsDocReads(out).first, let d = doc.data(using: .utf8),
+          let obj = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+          let abs = obj["artboards"] as? [[String: Any]] else { return [] }
+    return abs.compactMap { $0["id"] as? String }
+}
+
+@Test func formsAnAtStepClicksTheWidgetOfTheIterationItNames() {
+    var picked: [[String]] = []
+    for i in [0, 1] {
+        let out = formsRun(formsArtboardsAtScript([["panel": formsArtboards, "widget": "ap_name", "at": [i], "event": "click"]]))
+        #expect(formsRefusal(out) == nil, "at [\(i)]: \(out)")
+        let ids = formsArtboardIds(out)
+        #expect(ids.count == 2, "the setup holds two artboards: \(ids)")
+        let sel = (formsPanelReads(out).last?["artboards_panel_selection"] as? [String]) ?? []
+        #expect(ids.count == 2 && sel == [ids[i]], "at [\(i)] selects artboard \(i): \(out)")
+        picked.append(sel)
+    }
+    #expect(picked.count == 2 && picked[0] != picked[1], "[0] and [1] must address different rows")
+}
+
+@Test func formsAnAtStepIsRefusedByNameWhereItCannotAddressOneWidget() {
+    let cases: [([String: Any], String)] = [
+        (["panel": formsArtboards, "widget": "ap_name", "at": [5], "event": "click"], "past the 2 row(s)"),
+        (["panel": formsArtboards, "widget": "ap_name", "at": [0, 0], "event": "click"], "names 2 index(es)"),
+        (["panel": formsArtboards, "widget": "ap_name", "at": [0], "row": [0], "event": "click"], "not both"),
+        (["panel": formsArtboards, "widget": "ap_name", "at": [0], "event": "secondary_press"], "`at` on a secondary_press"),
+        (["panel": formsArtboards, "widget": "ap_name", "at": "x", "event": "click"], "is not a list of indices"),
+    ]
+    for (step, needle) in cases {
+        let why = formsRefusal(formsRun(formsArtboardsAtScript([step]))) ?? ""
+        #expect(why.contains(needle), "\(step): refused \(why), want \(needle)")
+    }
 }

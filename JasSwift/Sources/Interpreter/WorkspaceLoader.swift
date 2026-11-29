@@ -120,20 +120,11 @@ class WorkspaceData {
         }
     }
 
-    /// Get the panel menu items for a content id.
-    func panelMenu(_ contentId: String) -> [[String: Any]] {
-        guard let panel = panel(contentId),
-              let menu = panel["menu"] as? [[String: Any]] else {
-            return []
-        }
-        return menu
-    }
-
     /// Get the panel menu entries for a content id, preserving every
-    /// entry type. Unlike ``panelMenu`` (which casts to
-    /// `[[String: Any]]` and so silently drops the bare `"separator"`
-    /// string entries), this returns the raw heterogeneous array so the
-    /// generic menu builder sees separators as well as object entries.
+    /// entry type: the raw heterogeneous array, so the generic menu builder
+    /// sees the bare `"separator"` strings as well as the object entries.
+    /// The one panel-menu accessor: a `[[String: Any]]` cast of the whole
+    /// array read `[]` for any menu holding a separator (row 148 deleted it).
     func panelMenuRaw(_ contentId: String) -> [Any] {
         guard let panel = panel(contentId),
               let menu = panel["menu"] as? [Any] else {
@@ -176,6 +167,25 @@ class WorkspaceData {
         return nil
     }
 
+    /// The canvas tab's label TEMPLATE: the `content` of the text under
+    /// `canvas_tab_bar`'s `do:` (layout.yaml). The spec owns the rule for what
+    /// a tab says (its name, and its modified mark), so the native tab bar
+    /// evaluates this rather than restating it. Nil if the layout lacks it.
+    func canvasTabLabelTemplate() -> String? {
+        guard let bar = canvasTabBar(),
+              let tab = bar["do"] as? [String: Any],
+              let kids = tab["children"] as? [[String: Any]] else { return nil }
+        return kids.first { $0["type"] as? String == "text" }?["content"] as? String
+    }
+
+    /// The layout's `canvas_tab_bar` node (layout.yaml): the `foreach` over
+    /// `workspace.open_documents` whose `do:` is one tab. Nil if absent.
+    /// Twin of `Workspace::canvas_tab_bar`.
+    func canvasTabBar() -> [String: Any]? {
+        guard let layout = data["layout"] as? [String: Any] else { return nil }
+        return findLayoutNode("canvas_tab_bar", in: layout)
+    }
+
     /// The toolbar's ``tool_grid`` element from the compiled layout
     /// (``layout`` → ``toolbar_pane`` → ``content`` → ``tool_grid``).
     /// Nil if the layout or grid is absent. Step A renders only the
@@ -196,6 +206,12 @@ class WorkspaceData {
             } else {
                 defaults[key] = defn
             }
+        }
+        // Launch state read from the preferences (state.yaml: "initialised at
+        // startup from preferences.brushes.persistent_libraries").
+        if defaults["brushes_open_libraries"] != nil {
+            let brushes = Preferences.current()?["brushes"] as? [String: Any]
+            defaults["brushes_open_libraries"] = Preferences.openLibrariesAtLaunch(brushes?["persistent_libraries"])
         }
         return defaults
     }
@@ -360,6 +376,14 @@ public func iconButtonHasAlternates(_ element: [String: Any]) -> Bool {
     return true
 }
 
+/// The AX identifier of a panel group's hamburger while `kind` is its active
+/// panel: `<content id>_menu`, beside the tab's `<content id>_tab`. A level-2
+/// driver (scripts/mac_l2_plan.py, MENU_SUFFIX) presses the menu of the panel
+/// a `panel_menu` step names by this id (docs/TESTING.md section 6).
+func panelMenuButtonId(_ kind: PanelKind) -> String {
+    panelKindToContentId(kind) + "_menu"
+}
+
 /// Map PanelKind to YAML content id.
 func panelKindToContentId(_ kind: PanelKind) -> String {
     switch kind {
@@ -380,4 +404,13 @@ func panelKindToContentId(_ kind: PanelKind) -> String {
     case .gradient: return "gradient_panel_content"
     case .concepts: return "concepts_panel_content"
     }
+}
+
+/// What a canvas tab says for a document (row 115): the
+/// spec's `canvas_tab_bar` label evaluated with `doc = {name, is_modified}`,
+/// the same entry `workspace.open_documents` carries. Falls back to the bare
+/// name only if the compiled layout has no template.
+public func canvasTabLabel(name: String, isModified: Bool) -> String {
+    guard let template = WorkspaceData.load()?.canvasTabLabelTemplate() else { return name }
+    return evaluateText(template, context: ["doc": ["name": name, "is_modified": isModified] as [String: Any]])
 }

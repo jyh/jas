@@ -57,18 +57,20 @@ import Testing
 
 @Test func opacityPanelMenuHasFourMaskLifecycleActionsInOrder() {
     // The menu DATA now comes from workspace/panels/opacity.yaml
-    // (review #15). The two page-level rows
-    // (`toggle_page_isolated_blending` / `toggle_page_knockout_group`)
-    // carry no `checked` expression in the YAML, so the generic builder
-    // surfaces them as actions rather than toggles — they appear in the
-    // action list between the mask-lifecycle group and `close_panel`.
-    // This matches the YAML source of truth (the previous native list
-    // mislabeled them as toggles).
+    // (review #15). A row with a `checked_when` is a toggle, so Page Isolated
+    // Blending (checked from the document's flag since row 192) and Page
+    // Knockout Group (since row 209, when every active renderer built the A7
+    // bracket) are toggles, and `close_panel` follows the mask-lifecycle
+    // group directly.
     let items = OpacityPanel.menuItems()
     var actionCmds: [String] = []
+    var toggleCmds: [String] = []
     for item in items {
         if case .action(_, let cmd, _) = item {
             actionCmds.append(cmd)
+        }
+        if case .toggle(_, let cmd) = item {
+            toggleCmds.append(cmd)
         }
     }
     #expect(actionCmds == [
@@ -76,10 +78,10 @@ import Testing
         "release_opacity_mask",
         "disable_opacity_mask",
         "unlink_opacity_mask",
-        "toggle_page_isolated_blending",
-        "toggle_page_knockout_group",
         "close_panel",
     ])
+    #expect(toggleCmds.contains("toggle_page_isolated_blending"), "\(toggleCmds)")
+    #expect(toggleCmds.contains("toggle_page_knockout_group"), "\(toggleCmds)")
 }
 
 // ── Dispatch toggles panel-local state ───────────────────────
@@ -97,31 +99,45 @@ private func makeLayoutAndAddr() -> (WorkspaceLayout, PanelAddr) {
 
 @Test func opacityPanelDispatchToggleThumbnailsFlipsField() {
     var (layout, addr) = makeLayoutAndAddr()
+    let m = Model()
     #expect(layout.opacityPanel.thumbnailsHidden == false)
-    OpacityPanel.dispatch("toggle_opacity_thumbnails", addr: addr, layout: &layout)
+    OpacityPanel.dispatch("toggle_opacity_thumbnails", addr: addr, layout: &layout, model: m)
     #expect(layout.opacityPanel.thumbnailsHidden == true)
-    OpacityPanel.dispatch("toggle_opacity_thumbnails", addr: addr, layout: &layout)
+    OpacityPanel.dispatch("toggle_opacity_thumbnails", addr: addr, layout: &layout, model: m)
     #expect(layout.opacityPanel.thumbnailsHidden == false)
+}
+
+@Test func opacityPanelPreferencesToggleWithNoDocumentOpen() {
+    // With no document open the dock passes no model; the four panel-local
+    // toggles are the layout's and still flip (the native route did).
+    var (layout, addr) = makeLayoutAndAddr()
+    OpacityPanel.dispatch("toggle_opacity_thumbnails", addr: addr, layout: &layout)
+    OpacityPanel.dispatch("toggle_new_masks_clipping", addr: addr, layout: &layout)
+    #expect(layout.opacityPanel.thumbnailsHidden == true)
+    #expect(layout.opacityPanel.newMasksClipping == false)
 }
 
 @Test func opacityPanelDispatchToggleOptionsFlipsField() {
     var (layout, addr) = makeLayoutAndAddr()
+    let m = Model()
     #expect(layout.opacityPanel.optionsShown == false)
-    OpacityPanel.dispatch("toggle_opacity_options", addr: addr, layout: &layout)
+    OpacityPanel.dispatch("toggle_opacity_options", addr: addr, layout: &layout, model: m)
     #expect(layout.opacityPanel.optionsShown == true)
 }
 
 @Test func opacityPanelDispatchToggleNewMasksClippingFlipsFromDefaultTrue() {
     var (layout, addr) = makeLayoutAndAddr()
+    let m = Model()
     #expect(layout.opacityPanel.newMasksClipping == true)
-    OpacityPanel.dispatch("toggle_new_masks_clipping", addr: addr, layout: &layout)
+    OpacityPanel.dispatch("toggle_new_masks_clipping", addr: addr, layout: &layout, model: m)
     #expect(layout.opacityPanel.newMasksClipping == false)
 }
 
 @Test func opacityPanelDispatchToggleNewMasksInvertedFlipsFromDefaultFalse() {
     var (layout, addr) = makeLayoutAndAddr()
+    let m = Model()
     #expect(layout.opacityPanel.newMasksInverted == false)
-    OpacityPanel.dispatch("toggle_new_masks_inverted", addr: addr, layout: &layout)
+    OpacityPanel.dispatch("toggle_new_masks_inverted", addr: addr, layout: &layout, model: m)
     #expect(layout.opacityPanel.newMasksInverted == true)
 }
 
@@ -130,11 +146,12 @@ private func makeLayoutAndAddr() -> (WorkspaceLayout, PanelAddr) {
     // the document; they must not mutate panel-local state (which
     // governs UI chrome).
     var (layout, addr) = makeLayoutAndAddr()
+    let m = Model()
     let before = layout.opacityPanel
-    OpacityPanel.dispatch("make_opacity_mask", addr: addr, layout: &layout)
-    OpacityPanel.dispatch("release_opacity_mask", addr: addr, layout: &layout)
-    OpacityPanel.dispatch("disable_opacity_mask", addr: addr, layout: &layout)
-    OpacityPanel.dispatch("unlink_opacity_mask", addr: addr, layout: &layout)
+    OpacityPanel.dispatch("make_opacity_mask", addr: addr, layout: &layout, model: m)
+    OpacityPanel.dispatch("release_opacity_mask", addr: addr, layout: &layout, model: m)
+    OpacityPanel.dispatch("disable_opacity_mask", addr: addr, layout: &layout, model: m)
+    OpacityPanel.dispatch("unlink_opacity_mask", addr: addr, layout: &layout, model: m)
     #expect(before == layout.opacityPanel)
 }
 

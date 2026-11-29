@@ -132,11 +132,147 @@ def _effects_flat(effects):
 # evidence: what the committed corpora and goldens name
 # ---------------------------------------------------------------------------
 
-def gather_evidence(root):
+def _widgets_by_id(spec):
+    """Every dialog widget with an `id`, keyed by that id, as a list of the
+    nodes that carry it (an id in two dialogs is ambiguous and resolves to
+    nothing)."""
+    found = {}
+
+    def walk(v):
+        if isinstance(v, dict):
+            if isinstance(v.get("id"), str):
+                found.setdefault(v["id"], []).append(v)
+            for x in v.values():
+                walk(x)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x)
+    for d in ((spec or {}).get("dialogs") or {}).values():
+        walk((d or {}).get("content"))
+    return found
+
+
+# The behavior events a dialog_event's event fires on its widget: a commit is a
+# value change, a click is a click. The widget's own `action` runs on a click.
+_EVENT_BEHAVIORS = {"commit": ("change", "commit"), "click": ("click",),
+                    "toggle": ("toggle",), "alt_toggle": ("alt_toggle",)}
+
+
+def _id_addressed_actions(node, event, value=None):
+    acts = set()
+    # A dropdown pick (WIDGET_EVENTS.md, "Picking a dropdown item"): an `action`
+    # item runs its own action and nothing else; any other item runs the
+    # behaviors declared for the event. A value no item carries runs nothing.
+    if node.get("type") == "dropdown" and event in ("toggle", "alt_toggle"):
+        item = next((i for i in node.get("items") or []
+                     if isinstance(i, dict) and i.get("value") == value), None)
+        if item is None:
+            return acts
+        if item.get("type") == "action":
+            if isinstance(item.get("action"), str):
+                acts.add(item["action"])
+            return acts
+    if event == "click" and isinstance(node.get("action"), str):
+        acts.add(node["action"])
+    for b in node.get("behavior") or []:
+        if isinstance(b, dict) and b.get("event") in _EVENT_BEHAVIORS.get(event, ()) \
+                and isinstance(b.get("action"), str):
+            acts.add(b["action"])
+    return acts
+
+
+def _panel_menu_action(spec, panel, address):
+    if not isinstance(panel, str) or not isinstance(address, dict):
+        return None
+    menu = ((((spec or {}).get("panels") or {}).get(panel)) or {}).get("menu") or []
+    rows = [n for n in menu if isinstance(n, dict)
+            and all(k in n and n[k] == v for k, v in address.items())]
+    act = rows[0].get("action") if len(rows) == 1 else None
+    return act if isinstance(act, str) else None
+
+
+def gather_evidence(root, spec=None):
     ev = {}
+    widgets = _widgets_by_id(spec)
     ev["actions_dispatched"] = {
         a["action"] for case in _fixture_cases(root, "actions")
         for a in case.get("actions", []) if isinstance(a, dict) and "action" in a}
+    # The preference-action corpus (test_fixtures/preference_actions/, STATUS-jas
+    # item 7): one object per file whose `cases` each run their `actions` inside
+    # every runner's preference suite, because Swift's preferences are one
+    # process-wide store the shared action corpus would race.
+    ev["actions_dispatched"] |= {
+        a["action"] for doc in _fixture_cases(root, "preference_actions")
+        for case in (doc.get("cases", []) if isinstance(doc, dict) else [])
+        for a in case.get("actions", []) if isinstance(a, dict) and "action" in a}
+    # The dialog-action corpus (test_fixtures/dialog_actions/), which Rust (the
+    # engine's jas_dialog_event) and Swift (the overlay's store route) replay:
+    # its plain action steps, the action a CLICKED widget names by its address,
+    # and (given the spec) the action a widget addressed by id runs for that
+    # event. A widget addressed only by label is not resolved, and an id that
+    # names no widget or two is not either (an under-count, never an over-count).
+    for case in _fixture_cases(root, "dialog_actions"):
+        # A dialog's own `on_change` (the Rotate / Scale / Shear live preview)
+        # runs on every committed field. It counts as witnessed only when the
+        # case commits a field in that dialog, the dialog is STILL OPEN after
+        # the last step, and the case asserts the document CHANGED: closed, the
+        # change could be the OK's; unasserted, nothing saw it run.
+        live = (case.get("expected_dialog") or {}).get("id") \
+            if isinstance(case.get("expected_dialog"), dict) else None
+        opened = {(a.get("open_dialog") or {}).get("id") for a in case.get("actions", [])
+                  if isinstance(a, dict) and isinstance(a.get("open_dialog"), dict)}
+        committed = any(isinstance(a, dict) and isinstance(a.get("dialog_event"), dict)
+                        and a["dialog_event"].get("event") == "commit" for a in case.get("actions", []))
+        if live and live in opened and committed and case.get("expected_document") == "changed":
+            oc = ((((spec or {}).get("dialogs") or {}).get(live)) or {}).get("on_change")
+            if isinstance(oc, str):
+                ev["actions_dispatched"].add(oc)
+        for a in case.get("actions", []):
+            if not isinstance(a, dict):
+                continue
+            if "action" in a:
+                ev["actions_dispatched"].add(a["action"])
+            de = a.get("dialog_event")
+            if isinstance(de, dict) and de.get("event") == "click":
+                pressed = (de.get("address") or {}).get("action")
+                if isinstance(pressed, str):
+                    ev["actions_dispatched"].add(pressed)
+            # A widget addressed by ID resolves, through the bundle, to the
+            # action its event runs (Artboard Options' preset select runs
+            # apply_artboard_preset on change). Only an id that names exactly
+            # one dialog widget resolves, so this can still only under-count.
+            if isinstance(de, dict):
+                wid = (de.get("address") or {}).get("id")
+                nodes = widgets.get(wid) if isinstance(wid, str) else None
+                if nodes and len(nodes) == 1:
+                    ev["actions_dispatched"] |= _id_addressed_actions(nodes[0], de.get("event"))
+            # A panel-menu click resolves, through the bundle, to the action of
+            # the ONE row of the named panel's menu whose every address key
+            # equals its own (the runners' law); zero or two rows resolve to
+            # nothing, so this too can only under-count.
+            # A panel widget's event resolves, through the bundle, to the action
+            # its behavior runs: the ONE node of the NAMED panel's content whose
+            # every address key equals its own, as the runners resolve it.
+            pe = a.get("panel_event")
+            if isinstance(pe, dict) and isinstance(pe.get("address"), dict):
+                content = ((((spec or {}).get("panels") or {}).get(pe.get("panel"))) or {}).get("content")
+                hits = []
+
+                def find(n, addr=pe["address"]):
+                    if isinstance(n, dict):
+                        if all(k in n and n[k] == v for k, v in addr.items()):
+                            hits.append(n)
+                        for c in n.get("children") or []:
+                            find(c)
+                find(content)
+                if len(hits) == 1:
+                    ev["actions_dispatched"] |= _id_addressed_actions(hits[0], pe.get("event", "click"),
+                                                                     pe.get("value"))
+            pm = a.get("panel_menu")
+            if isinstance(pm, dict):
+                act = _panel_menu_action(spec, pm.get("panel"), pm.get("address"))
+                if act:
+                    ev["actions_dispatched"].add(act)
     # Ops tested at the op layer whose NAME is also an action's. They exercise
     # the layer beneath the action, not the action's spec effects, so they do
     # not cover it; the report counts them so the gap is visible, not silent.
@@ -180,6 +316,12 @@ def gather_evidence(root):
         for case in _load(mst):
             for r in case.get("expected", []):
                 ev["menu_paths"].add(tuple(r.get("path", [])))
+    # A DYNAMIC submenu's own observable is the entry list it generates (saved
+    # layouts, appearances), not a row: algorithms/submenu_entries.json, which
+    # the reference generates and Rust AND Swift replay, names each by `submenu`.
+    sme = os.path.join(root, "test_fixtures", "algorithms", "submenu_entries.json")
+    ev["dynamic_submenus"] = ({c.get("submenu") for c in _load(sme)}
+                              if os.path.exists(sme) else set())
     # The map each app STARTS from, which Rust (web app and engine) and Swift
     # compare with the reference's spec defaults over every state variable.
     ism = os.path.join(root, "test_fixtures", "algorithms", "initial_state_map.json")
@@ -268,6 +410,10 @@ def census(spec, ev):
         if tuple(path) in ev["menu_paths"]:
             rows.append(_row("menu_items", it["id"], TREE, COVERED,
                              "test_fixtures/algorithms/menu_state.json (Rust + Swift)"))
+        elif "items" in it and it["id"] in ev["dynamic_submenus"]:
+            rows.append(_row("menu_items", it["id"], TREE, COVERED,
+                             "test_fixtures/algorithms/submenu_entries.json (its "
+                             "generated entries: reference + Rust + Swift)"))
         elif "items" in it:
             rows.append(_row("menu_items", it["id"], TREE, NOT_YET_BUILT,
                              "a submenu parent has no state row; only a bundle "
@@ -503,6 +649,42 @@ def self_test():
         put("test_fixtures/actions/a.json",
             [{"name": "x", "actions": [{"action": "covered_act"}]}])
         put("test_fixtures/actions/a_expected.json", {"actions": [{"action": "decoy"}]})
+        put("test_fixtures/preference_actions/p.json",
+            {"_doc": ["x"], "cases": [{"name": "p", "actions": [{"action": "pref_act"}]}]})
+        put("test_fixtures/dialog_actions/b.json",
+            [{"name": "y", "actions": [
+                {"action": "dlg_setup"},
+                {"open_dialog": {"id": "d0"}},
+                {"dialog_event": {"address": {"action": "dlg_committed"}, "event": "commit", "value": "1"}},
+                {"dialog_event": {"address": {"action": "dlg_pressed", "label": "OK"}, "event": "click"}},
+                {"dialog_event": {"address": {"id": "w_sel"}, "event": "commit", "value": "a4"}},
+                {"dialog_event": {"address": {"id": "w_btn"}, "event": "click"}},
+                {"dialog_event": {"address": {"id": "w_twice"}, "event": "click"}},
+                {"dialog_event": {"address": {"id": "w_nowhere"}, "event": "click"}},
+                {"dialog_event": {"address": {"id": "w_clickonly"}, "event": "commit", "value": "1"}},
+                {"panel_menu": {"panel": "p1", "address": {"action": "pm_one"}}},
+                {"panel_menu": {"panel": "p1", "address": {"action": "pm_twice"}}},
+                {"panel_menu": {"panel": "p2", "address": {"action": "pm_elsewhere"}}},
+                {"panel_event": {"panel": "p1", "address": {"id": "pw_btn"}, "event": "click"}},
+                {"panel_event": {"panel": "p2", "address": {"id": "pw_far"}, "event": "click"}},
+                {"panel_event": {"panel": "p1", "address": {"id": "pw_dd"}, "event": "toggle", "value": "t1"}},
+                {"panel_event": {"panel": "p1", "address": {"id": "pw_dd"}, "event": "toggle", "value": "all"}},
+                {"panel_event": {"panel": "p1", "address": {"id": "pw_dd2"}, "event": "toggle", "value": "all"}}]}])
+        put("test_fixtures/dialog_actions/c.json",
+            [{"name": "live", "actions": [
+                {"open_dialog": {"id": "d_live"}},
+                {"dialog_event": {"address": {"id": "w_live"}, "event": "commit", "value": "1"}}],
+              "expected_dialog": {"id": "d_live"}, "expected_document": "changed"},
+             {"name": "closed", "actions": [
+                {"open_dialog": {"id": "d_shut"}},
+                {"dialog_event": {"address": {"id": "w_shut"}, "event": "commit", "value": "1"}}],
+              "expected_dialog": None, "expected_document": "changed"},
+             {"name": "unasserted", "actions": [
+                {"open_dialog": {"id": "d_mute"}},
+                {"dialog_event": {"address": {"id": "w_mute"}, "event": "commit", "value": "1"}}],
+              "expected_dialog": {"id": "d_mute"}}])
+        put("test_fixtures/dialog_actions/b_expected.json",
+            {"actions": [{"dialog_event": {"address": {"action": "dlg_decoy"}, "event": "click"}}]})
         put("test_fixtures/gestures/g.json", [{"name": "g", "tool": "rect"}])
         put("test_fixtures/keys/k.json",
             [{"name": "k", "expected_json": "k_expected.json",
@@ -523,6 +705,8 @@ def self_test():
             [{"name": "x", "function": "menu_state", "args": {}, "expected": [
                 {"path": [0, 0], "action": "new_document", "enabled": True, "checked": None},
                 {"path": [0, 4, 0], "action": "in_sub", "enabled": True, "checked": None}]}])
+        put("test_fixtures/algorithms/submenu_entries.json",
+            [{"name": "x", "submenu": "sub", "function": "workspace_entries", "args": {}, "expected": []}])
         put("test_fixtures/algorithms/panel_widget_tree.json", [{"name": "p1"}])
         put("test_fixtures/algorithms/initial_state_map.json",
             [{"name": "no_document", "function": "initial_state_map", "args": {},
@@ -531,11 +715,22 @@ def self_test():
         spec = {
             "actions": {
                 "covered_act": {"effects": [{"log": "x"}]},
+                "pref_act": {"effects": [{"set": {"a": 1}}]},
                 "decoy": {"effects": [{"set": {"a": 1}}]},
                 "open_file": {"effects": [{"log": "open_file: show native file dialog"}]},
                 "later": {"effects": [{"log": "later (deferred)"}]},
                 "undo": {"effects": [{"log": "undo"}]},
                 "empty": {"effects": []},
+                "dlg_setup": {"effects": [{"set": {"a": 1}}]},
+                "dlg_pressed": {"effects": [{"set": {"a": 1}}]},
+                "dlg_committed": {"effects": [{"set": {"a": 1}}]},
+                "dlg_decoy": {"effects": [{"set": {"a": 1}}]},
+                **{a: {"effects": [{"set": {"a": 1}}]} for a in ("pm_one", "pm_twice", "pm_elsewhere")},
+                **{a: {"effects": [{"set": {"a": 1}}]} for a in ("pe_act", "pe_far", "pk_tog", "pk_alt",
+                                                                 "pk_all", "pk_tog2", "pk_all2")},
+                **{a: {"effects": [{"set": {"a": 1}}]} for a in ("live_preview", "shut_preview", "mute_preview")},
+                **{a: {"effects": [{"set": {"a": 1}}]} for a in (
+                    "beh_on_change", "beh_not_change", "btn_act", "twice_act", "clickonly_act")},
             },
             "tools": {"rect": {"handlers": {"a": 1}}, "type": {"handlers": {}},
                       "pen": {"handlers": {"a": 1}}},
@@ -551,12 +746,38 @@ def self_test():
                 {"id": "sub2", "label": "Sub", "items": [
                     {"id": "m_in_sub", "action": "in_sub", "label": "In"}]},
                 {"id": "m_golden_only", "action": "golden_only", "label": "G"}]}],
-            "panels": {"p1": {}, "p2": {}},
-            "dialogs": {"d0": {"content": {"type": "col"}}, "d1": {"content": {"type": "col"}}, "d2": {}},
+            "panels": {"p1": {"menu": [
+                {"label": "One", "action": "pm_one"}, "separator",
+                {"label": "Twice A", "action": "pm_twice", "params": {"t": "a"}},
+                {"label": "Twice B", "action": "pm_twice", "params": {"t": "b"}},
+                {"label": "Elsewhere", "action": "pm_elsewhere"}],
+                "content": {"type": "col", "children": [
+                    {"id": "pw_btn", "type": "icon_button", "behavior": [{"event": "click", "action": "pe_act"}]},
+                    {"id": "pw_far", "type": "icon_button", "behavior": [{"event": "click", "action": "pe_far"}]},
+                    {"id": "pw_dd", "type": "dropdown",
+                     "items": [{"value": "all", "type": "action", "action": "pk_all"},
+                               {"value": "t1", "type": "toggle"}],
+                     "behavior": [{"event": "toggle", "action": "pk_tog"},
+                                  {"event": "alt_toggle", "action": "pk_alt"}]},
+                    {"id": "pw_dd2", "type": "dropdown",
+                     "items": [{"value": "all", "type": "action", "action": "pk_all2"},
+                               {"value": "t1", "type": "toggle"}],
+                     "behavior": [{"event": "toggle", "action": "pk_tog2"}]}]}},
+                "p2": {}},
+            "dialogs": {"d0": {"content": {"type": "col", "children": [
+                {"id": "w_sel", "type": "select", "behavior": [
+                    {"event": "change", "action": "beh_on_change"}, {"event": "click", "action": "beh_not_change"}]},
+                {"id": "w_btn", "type": "button", "action": "btn_act"},
+                {"id": "w_twice", "type": "button", "action": "twice_act"},
+                {"id": "w_clickonly", "type": "button", "action": "clickonly_act"}]}},
+                        "d1": {"content": {"type": "col", "children": [
+                {"id": "w_twice", "type": "button", "action": "twice_act"}]}}, "d2": {},
+                        **{f"d_{k}": {"on_change": f"{k}_preview", "content": {"type": "col", "children": [
+                            {"id": f"w_{k}", "type": "number_input"}]}} for k in ("live", "shut", "mute")}},
             "icons": {"i1": {}},
             "elements": {"e": 1},
         }
-        rows = census(spec, gather_evidence(d))
+        rows = census(spec, gather_evidence(d, spec))
         st = {(r["class"], r["id"]): r["status"] for r in rows}
 
         def expect(key, want):
@@ -566,11 +787,34 @@ def self_test():
             if got != want:
                 failures.append(f"{key}: want {want}, got {got}")
         expect(("actions", "covered_act"), COVERED)
+        expect(("actions", "pref_act"), COVERED)  # a preference_actions case dispatches it
         expect(("actions", "decoy"), NOT_YET_BUILT)  # an _expected file is not a dispatch
         expect(("actions", "open_file"), NOT_INSTRUMENTABLE)
         expect(("actions", "later"), NOT_YET_BUILT)
         expect(("actions", "undo"), UNDERSPECIFIED)
         expect(("actions", "empty"), UNDERSPECIFIED)
+        expect(("actions", "dlg_setup"), COVERED)  # a dialog case's plain action step
+        expect(("actions", "dlg_pressed"), COVERED)  # the action a clicked widget names
+        expect(("actions", "dlg_committed"), NOT_YET_BUILT)  # a commit is not a press
+        expect(("actions", "dlg_decoy"), NOT_YET_BUILT)  # an _expected file is not a case
+        expect(("actions", "live_preview"), COVERED)  # commit, still open, document changed
+        expect(("actions", "shut_preview"), NOT_YET_BUILT)  # the dialog closed: the change may be the OK's
+        expect(("actions", "mute_preview"), NOT_YET_BUILT)  # nothing asserts the document moved
+        expect(("actions", "pe_act"), COVERED)  # a panel widget's click behavior
+        expect(("actions", "pe_far"), NOT_YET_BUILT)  # resolved in the NAMED panel's content only
+        expect(("actions", "pk_tog"), COVERED)  # a dropdown pick of a type item runs the toggle behavior
+        expect(("actions", "pk_all"), COVERED)  # a pick of an action item runs the item's own action
+        expect(("actions", "pk_alt"), NOT_YET_BUILT)  # alt_toggle was never raised
+        expect(("actions", "pk_tog2"), NOT_YET_BUILT)  # picking the action item does NOT run the behavior
+        expect(("actions", "pm_one"), COVERED)  # the ONE panel-menu row a step addresses
+        expect(("actions", "pm_twice"), NOT_YET_BUILT)  # an address two rows share resolves to neither
+        expect(("actions", "pm_elsewhere"), NOT_YET_BUILT)  # resolved in the NAMED panel's menu only
+        # An id-addressed widget resolves through the spec to what its event runs.
+        expect(("actions", "beh_on_change"), COVERED)  # a commit fires the change behavior
+        expect(("actions", "beh_not_change"), NOT_YET_BUILT)  # not its click behavior
+        expect(("actions", "btn_act"), COVERED)  # a click runs the button's action
+        expect(("actions", "twice_act"), NOT_YET_BUILT)  # an id in two dialogs is ambiguous
+        expect(("actions", "clickonly_act"), NOT_YET_BUILT)  # a commit is not a click
         expect(("tools", "rect"), COVERED)
         expect(("tools", "type"), UNDERSPECIFIED)
         expect(("tools", "pen"), NOT_YET_BUILT)
@@ -585,6 +829,7 @@ def self_test():
         expect(("menu_items", "m_deep"), NOT_YET_BUILT)  # a submenu item is censused
         expect(("menu_items", "m_relabel"), NOT_YET_BUILT)  # no row at its path
         expect(("menu_items", "sub2"), NOT_YET_BUILT)  # a submenu parent has no state row
+        expect(("menu_items", "sub"), COVERED)  # a dynamic submenu's entries are in the corpus
         expect(("menu_items", "m_in_sub"), COVERED)  # [0,4,0]: the separator counts
         expect(("menu_items", "m_golden_only"), NOT_YET_BUILT)  # a script-only golden
         expect(("menu_items", "file"), None)  # a top-level menu is not an item
@@ -713,7 +958,7 @@ def main(argv=None):
         print(f"yaml_coverage_census: REFUSED: undeclared spec class(es) {bad}; "
               "add each to CENSUSED or NOT_CENSUSED")
         return 2
-    ev = gather_evidence(args.root)
+    ev = gather_evidence(args.root, spec)
     rows = census(spec, ev)
     prov = provenance_of(args.root, spec_path)
     l2 = read_l2_certs(args.root, spec, rows)

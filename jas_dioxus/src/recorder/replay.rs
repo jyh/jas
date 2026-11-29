@@ -114,9 +114,16 @@ fn seed_case_selection(model: &mut Model, tc: &Value) {
 /// verbatim (`cross_language_test.rs` calls this after resolving the
 /// fixture's `setup_svg` file reference).
 pub fn run_gesture_case(tc: &Value, setup_svg: &str) -> Model {
+    run_gesture_case_on(tc, svg_to_document(setup_svg))
+}
+
+#[cfg(feature = "web")]
+/// [`run_gesture_case`] from a setup DOCUMENT, for a case whose setup the SVG
+/// codec cannot express (a hidden element: the reader sets every visibility to
+/// the default). The corpus resolves a case's `setup_test_json` to this.
+pub fn run_gesture_case_on(tc: &Value, doc: crate::document::document::Document) -> Model {
     use crate::tools::tool::CanvasTool;
 
-    let doc = svg_to_document(setup_svg);
     let mut model = Model::new(doc, None);
     // Before `activate`: a tool's on_enter may snapshot the view.
     seed_case_view(&mut model, tc);
@@ -151,11 +158,15 @@ pub fn run_gesture_case(tc: &Value, setup_svg: &str) -> Model {
     }
 
     for ev in tc["events"].as_array().unwrap() {
-        let x = ev["x"].as_f64().unwrap();
-        let y = ev["y"].as_f64().unwrap();
         // shift/alt default false; dragging defaults false.
         let shift = ev.get("shift").and_then(|v| v.as_bool()).unwrap_or(false);
         let alt = ev.get("alt").and_then(|v| v.as_bool()).unwrap_or(false);
+        if ev["kind"].as_str() == Some("key") {
+            replay_key(&mut model, &mut tool, ev);
+            continue;
+        }
+        let x = ev["x"].as_f64().unwrap();
+        let y = ev["y"].as_f64().unwrap();
         match ev["kind"].as_str().unwrap() {
             "press" => tool.on_press(&mut model, x, y, shift, alt),
             "move" => {
@@ -163,11 +174,75 @@ pub fn run_gesture_case(tc: &Value, setup_svg: &str) -> Model {
                 tool.on_move(&mut model, x, y, shift, alt, dragging)
             }
             "release" => tool.on_release(&mut model, x, y, shift, alt),
+            // An input script's double_click step (docs/TESTING.md section 6):
+            // the tool's double-click handler only, as the web's dblclick.
+            "double_click" => tool.on_double_click(&mut model, x, y),
             other => panic!("unknown gesture event kind: {other:?}"),
         }
     }
     crate::document::artboard::set_test_id_rng(None);
     model
+}
+
+#[cfg(feature = "web")]
+/// One KEY event of a gesture case (`{"kind": "key", "key": <name>, "ctrl":
+/// b, "shift": b, "alt": b}`): an input script's key step at level 1
+/// (docs/TESTING.md section 6). The key takes the ENGINE's order
+/// ([`route_key`](crate::workspace::resolve_key::route_key), the one
+/// `jas_key_event` runs), carried out on this case's model and tool.
+///
+/// ⛔ Not mirrored: a tool that CLAIMS Delete is handed the Artboards panel's
+/// selection in the engine; this runner holds no panel store, so a claimed
+/// Delete here sees none. No script does that yet.
+fn replay_key(model: &mut Model, tool: &mut crate::tools::yaml_tool::YamlTool, ev: &Value) {
+    use crate::tools::tool::{CanvasTool, KeyMods};
+    use crate::workspace::resolve_key::{route_key, KeyRoute};
+    let name = ev["key"].as_str().expect("a key event names its key");
+    let b = |k: &str| ev.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+    let km = KeyMods { shift: b("shift"), ctrl: b("ctrl"), alt: b("alt"), meta: false };
+    let route = route_key(name, km, |k| tool.captures_keyboard() || tool.claims_key(k));
+    match route {
+        // `delete_selection`'s YAML on this case's model: a delete that would
+        // strand a live reference opens a dialog, which this runner does not
+        // hold, so it changes nothing; otherwise one journaled delete.
+        KeyRoute::DeleteSelection => {
+            let doc = model.document();
+            if !doc.selection.is_empty()
+                && crate::interpreter::document_views::selection_orphan_count(doc) == 0
+            {
+                crate::document::op_apply::journal_delete_selection(model, "delete_selection");
+            }
+        }
+        KeyRoute::ToolKey(k) => { tool.on_key_event(model, k, km); }
+        KeyRoute::ToolChar(c) => { tool.on_key_event(model, &c, km); }
+        KeyRoute::Undo => model.undo(),
+        KeyRoute::Redo => model.redo(),
+        KeyRoute::SelectTool(id) => {
+            tool.deactivate(model);
+            *tool = build_gesture_tool(&id);
+            tool.activate(model);
+        }
+        // The level-1 runner holds no system clipboard, so a clipboard chord
+        // changes nothing here. No script presses one yet.
+        KeyRoute::Clipboard(_) => {}
+        // An arrow's `nudge_selection`: the action's two effects on this
+        // case's model (`doc.snapshot`, then `doc.translate_selection`'s op).
+        // Any other bound caret key is not mirrored here, and says so.
+        KeyRoute::Action(cmd) => {
+            assert_eq!(cmd.action, "nudge_selection",
+                       "key event {ev}: action {:?} is not mirrored at level 1", cmd.action);
+            let n = |k: &str| cmd.params.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let (dx, dy) = (n("dx"), n("dy"));
+            if !model.document().selection.is_empty() && (dx != 0.0 || dy != 0.0) {
+                model.begin_txn();
+                let _ = crate::document::op_apply::op_apply(
+                    model, &serde_json::json!({"op": "move_selection", "dx": dx, "dy": dy}));
+                model.commit_txn();
+            }
+        }
+        KeyRoute::Unhandled => {}
+        KeyRoute::BadKey => panic!("key event {ev}: {name:?} is not a key the engine takes"),
+    }
 }
 
 #[cfg(feature = "web")]
@@ -265,6 +340,14 @@ pub(crate) fn run_action_case_deferred(
             .collect();
     }
 
+    // Optional pane/dock layout seed: the window verbs (toggle_pane, ...)
+    // act on `workspace_layout`, which `AppState::new` builds with no pane
+    // layout. The corpus names a golden (`setup_layout`) and the harness
+    // resolves it to its test-JSON here (`setup_layout_json`).
+    if let Some(l) = tc.get("setup_layout_json").and_then(|v| v.as_str()) {
+        st.workspace_layout = crate::workspace::test_json::test_json_to_workspace(l);
+    }
+
     for step in tc["actions"].as_array().unwrap() {
         let action = step["action"].as_str().unwrap();
         // Params are an object of resolved literals (mirrors the
@@ -274,15 +357,6 @@ pub(crate) fn run_action_case_deferred(
             .and_then(|p| p.as_object())
             .cloned()
             .unwrap_or_default();
-        // Object / Edit menu model-pure verbs are bespoke-native: their
-        // actions.yaml entries are `log` stubs, so the generic dispatcher
-        // would no-op them. Route each through the SAME table the menu and
-        // the engine run (`workspace::menu_native`), so the action corpus
-        // gates their cross-app document mutation. Mirrors the Python
-        // _MENU_NATIVE_HANDLERS intercept in _dispatch_action.
-        let handled = crate::workspace::menu_native::run(
-            action, &mut st.tabs[st.active_tab].model);
-        if handled { continue; }
         deferred.extend(crate::interpreter::renderer::dispatch_action(action, &params, &mut st));
     }
     crate::document::artboard::set_test_id_rng(None);

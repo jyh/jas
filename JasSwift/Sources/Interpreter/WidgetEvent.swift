@@ -34,7 +34,7 @@ enum WidgetEvent {
     static let inputKinds: Set<String> = [
         "number_input", "length_input", "text_input",
         "select", "icon_select", "icon_button_group", "reference_point_widget",
-        "combo_box", "slider", "color_bar",
+        "combo_box", "slider", "color_bar", "color_hue_bar", "color_gradient",
     ]
     static let booleanKinds: Set<String> = ["toggle", "checkbox"]
     /// A plain pick and an Alt pick of one declared item. NOT synonyms.
@@ -136,8 +136,163 @@ enum WidgetEvent {
         let ran = runBehaviors(declared(widget, events: commitEvents), value: parsed.value,
                                store: store, actions: actions, dialogs: dialogs,
                                platformEffects: platformEffects, model: model, host: host)
+        settle(store: store, actions: actions, dialogs: dialogs,
+               platformEffects: platformEffects, model: model)
         return Result(outcome: target != nil || ran > 0 ? "committed" : "inert",
                       value: parsed.value, bindWritten: target != nil, behaviorsRun: ran)
+    }
+
+    /// Whether a click on `widget` can ask the host for a menu (`open_menu`),
+    /// read from the spec without running anything: the effects of the click
+    /// that ``click`` would run (its declared `click` behaviors, or else the
+    /// node-level `action`), inline or through a named action, in any branch.
+    /// A widget for which this holds carries an anchor view, so the host can
+    /// drop the menu below it however it was pressed (STATUS-jas row 282;
+    /// #1135's rule for the hamburger menu).
+    static func clickRequestsMenu(_ widget: [String: Any], actions: [String: Any]) -> Bool {
+        guard let kind = widget["type"] as? String, clickKinds.contains(kind) else { return false }
+        var owners = declared(widget, events: clickEvents)
+        if owners.isEmpty, let action = widget["action"] as? String { owners = [["action": action]] }
+        func carries(_ node: Any?) -> Bool {
+            if let d = node as? [String: Any] {
+                return d["open_menu"] != nil || d.values.contains(where: carries)
+            }
+            if let a = node as? [Any] { return a.contains(where: carries) }
+            return false
+        }
+        return owners.contains { behavior in
+            carries(behavior["effects"])
+                || ((behavior["action"] as? String).map { carries((actions[$0] as? [String: Any])?["effects"]) } ?? false)
+        }
+    }
+
+    /// The click's modifiers (the reference's `CLICK_MODIFIERS`).
+    static let clickModifiers = ["shift", "ctrl", "meta", "alt"]
+
+    /// Click a CLICK kind (`button`, `icon_button`): the reference's `click`
+    /// (widget_event.py, WIDGET_EVENTS.md "Clicking a button").
+    ///
+    /// Refuse a wrong kind, an event other than `click` (`WrongEvent`) and a
+    /// disabled widget. `event.*` is the four modifiers, each `false` when
+    /// absent, and no value. A declared `click` behavior IS the click: those
+    /// run in order and the node-level `action` does not, even when every
+    /// condition is false. Otherwise the node-level `action` is dispatched
+    /// with its `params`, as a behavior's `action` is. A click that runs
+    /// nothing is `inert`. A click writes no bind.
+    @discardableResult
+    static func click(
+        widget: [String: Any], event: String, store: StateStore,
+        panel: [String: Any]?, modifiers: [String: Any] = [:],
+        actions: [String: Any]? = nil, dialogs: [String: Any]? = nil,
+        platformEffects: [String: PlatformEffect] = [:], model: Model? = nil,
+        host: Host = Host()
+    ) -> Result {
+        _ = panel  // no bind write: accepted for the procedures' common signature
+        guard let kind = widget["type"] as? String, clickKinds.contains(kind) else {
+            return Result(outcome: "refused", reason: wrongKind)
+        }
+        guard clickEvents.contains(event) else {
+            return Result(outcome: "refused", reason: wrongEvent)
+        }
+        if isDisabled(widget, store: store, host: host) {
+            return Result(outcome: "refused", reason: disabled)
+        }
+        var mods: [String: Any] = [:]
+        for k in clickModifiers { mods[k] = (modifiers[k] as? Bool) ?? false }
+        let owners = declared(widget, events: clickEvents)
+        if !owners.isEmpty {
+            let ran = runBehaviors(owners, value: nil, store: store, actions: actions,
+                                   dialogs: dialogs, platformEffects: platformEffects,
+                                   model: model, host: host, event: mods)
+            return Result(outcome: ran > 0 ? "committed" : "inert", behaviorsRun: ran)
+        }
+        guard let action = widget["action"] as? String else {
+            return Result(outcome: "inert")
+        }
+        var node: [String: Any] = ["action": action]
+        if let params = widget["params"] { node["params"] = params }
+        let ran = runBehaviors([node], value: nil, store: store, actions: actions,
+                               dialogs: dialogs, platformEffects: platformEffects,
+                               model: model, host: host, event: mods)
+        return Result(outcome: "committed", behaviorsRun: ran)
+    }
+
+    /// The three text-entry events a `text_input` takes besides its commit
+    /// (the reference's `TEXT_ENTRY_EVENTS`).
+    /// Any node's declared `behavior:` entries for `event`, run as ``click``
+    /// runs a click kind's: a `condition` reads `event.shift/alt/meta/ctrl`,
+    /// and one whose condition is false does not run. It is the route for a
+    /// node that is NOT a click kind, a Layers row's container, say, which
+    /// the level-1 input-script runner reaches by a `row` step (TESTING.md
+    /// section 6; the Rust engine's `run_widget_behavior` click path). A
+    /// node declaring no entry for `event` is refused `wrongEvent`.
+    @discardableResult
+    static func behaviorEvent(
+        widget: [String: Any], event: String, store: StateStore,
+        modifiers: [String: Any] = [:],
+        actions: [String: Any]? = nil, dialogs: [String: Any]? = nil,
+        platformEffects: [String: PlatformEffect] = [:], model: Model? = nil,
+        host: Host = Host()
+    ) -> Result {
+        if isDisabled(widget, store: store, host: host) {
+            return Result(outcome: "refused", reason: disabled)
+        }
+        let owners = declared(widget, events: [event])
+        guard !owners.isEmpty else {
+            return Result(outcome: "refused", reason: wrongEvent)
+        }
+        var mods: [String: Any] = [:]
+        for k in clickModifiers { mods[k] = (modifiers[k] as? Bool) ?? false }
+        let ran = runBehaviors(owners, value: nil, store: store, actions: actions,
+                               dialogs: dialogs, platformEffects: platformEffects,
+                               model: model, host: host, event: mods)
+        return Result(outcome: ran > 0 ? "committed" : "inert", behaviorsRun: ran)
+    }
+
+    static let textEntryEvents = ["input", "blur", "keydown"]
+
+    /// Deliver `input`, `keydown` or `blur` to a `text_input`: the reference's
+    /// `text_entry` (widget_event.py, WIDGET_EVENTS.md "Typing in a text
+    /// field").
+    ///
+    /// `event.value` is `text`, the field's text (for `keydown`, the text
+    /// before the key acts); `event.key` is the key's name on `keydown` only,
+    /// and a `keydown` without one is refused; the four modifiers ride beside
+    /// them. Only this event's own behaviors run. None is a commit, and no
+    /// bind is written. A row's names reach the behaviors through
+    /// `host.scope`, as a click's do.
+    @discardableResult
+    static func textEntry(
+        widget: [String: Any], event: String, store: StateStore,
+        panel: [String: Any]?, text: String?, key: String? = nil,
+        modifiers: [String: Any] = [:],
+        actions: [String: Any]? = nil, dialogs: [String: Any]? = nil,
+        platformEffects: [String: PlatformEffect] = [:], model: Model? = nil,
+        host: Host = Host()
+    ) -> Result {
+        _ = panel  // no bind write: accepted for the procedures' common signature
+        guard widget["type"] as? String == "text_input" else {
+            return Result(outcome: "refused", reason: wrongKind)
+        }
+        guard textEntryEvents.contains(event) else {
+            return Result(outcome: "refused", reason: wrongEvent)
+        }
+        guard let text = text, event != "keydown" || key != nil else {
+            return Result(outcome: "refused", reason: missingValue)
+        }
+        if isDisabled(widget, store: store, host: host) {
+            return Result(outcome: "refused", reason: disabled)
+        }
+        var ev: [String: Any] = ["value": text]
+        for k in clickModifiers { ev[k] = (modifiers[k] as? Bool) ?? false }
+        if event == "keydown", let key = key { ev["key"] = key }
+        let ran = runBehaviors(declared(widget, events: [event]), value: text, store: store,
+                               actions: actions, dialogs: dialogs,
+                               platformEffects: platformEffects, model: model, host: host,
+                               event: ev)
+        settle(store: store, actions: actions, dialogs: dialogs,
+               platformEffects: platformEffects, model: model)
+        return Result(outcome: ran > 0 ? "committed" : "inert", value: text, behaviorsRun: ran)
     }
 
     static func press(
@@ -171,6 +326,8 @@ enum WidgetEvent {
             return Result(outcome: "inert", value: value)
         }
         writeBind(target, value: value, store: store, panel: panel, host: host)
+        settle(store: store, actions: actions, dialogs: dialogs,
+               platformEffects: platformEffects, model: model)
         return Result(outcome: "committed", value: value, bindWritten: true)
     }
 
@@ -211,6 +368,8 @@ enum WidgetEvent {
         ran += runBehaviors(declared(widget, events: pressEvents), value: true, store: store,
                             actions: actions, dialogs: dialogs,
                             platformEffects: platformEffects, model: model, host: host)
+        settle(store: store, actions: actions, dialogs: dialogs,
+               platformEffects: platformEffects, model: model)
         return Result(outcome: ran > 0 || written ? "committed" : "inert", value: true,
                       bindWritten: written, behaviorsRun: ran)
     }
@@ -255,6 +414,8 @@ enum WidgetEvent {
         let ran = runBehaviors(declared(widget, events: chooseEvents), value: optionId,
                                store: store, actions: actions, dialogs: dialogs,
                                platformEffects: platformEffects, model: model, host: host)
+        settle(store: store, actions: actions, dialogs: dialogs,
+               platformEffects: platformEffects, model: model)
         return Result(outcome: target != nil || ran > 0 ? "committed" : "inert",
                       value: optionId, bindWritten: target != nil, behaviorsRun: ran)
     }
@@ -387,10 +548,16 @@ enum WidgetEvent {
             guard let v = numberInputCommit(text: text, min: lo, max: hi) else { return refused }
             return (true, clampToDeclared(snapToStep(v, min: lo, step: declaredBound(widget["step"])),
                                           min: lo, max: hi))
-        case "color_bar":
+        case "color_hue_bar":
+            // ONE number v, clamped (finding 13, step 2b): the Color Picker
+            // strip's pick (`stripValue`) never reads a u.
+            guard let v = numberInputCommit(text: text, min: 0, max: 1) else { return refused }
+            return (true, v)
+        case "color_bar", "color_gradient":
             // A point normalized to [0,1]² (fork B2): "u,v", each coordinate in
-            // the number grammar, each clamped. The colour is
-            // `colorBarRgb(u, v)`; the parse stops at the point.
+            // the number grammar, each clamped. The colour bar's colour is
+            // `colorBarRgb(u, v)` and the Color Picker field's pick is
+            // `gradientSB(u, v)`; the parse stops at the point.
             let parts = text.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
             guard parts.count == 2,
                   let u = numberInputCommit(text: parts[0], min: 0, max: 1),
@@ -577,6 +744,116 @@ enum WidgetEvent {
 
     // MARK: - Behaviors
 
+    /// Design section 8 form 2 (row 139): run item `index` of `widget`'s
+    /// `context_menu:` in this event's scope (`host.scope`, a row's). The twin
+    /// of Rust's `jas_panel_behavior` event `context_menu`. A separator, an
+    /// index past the list, or an item whose `enabled_when` fails is refused by
+    /// name. The action is resolved as a template (as a menu label is) and runs
+    /// with the item's declared params, evaluated as a behaviour's.
+    static func contextMenuItem(
+        widget: [String: Any], index: Int, store: StateStore,
+        actions: [String: Any]? = nil, dialogs: [String: Any]? = nil,
+        platformEffects: [String: PlatformEffect] = [:], model: Model? = nil,
+        host: Host = Host()
+    ) -> Result {
+        guard let items = widget["context_menu"] as? [Any] else {
+            return Result(outcome: "refused", reason: "NoContextMenu")
+        }
+        guard index >= 0, index < items.count, let item = items[index] as? [String: Any] else {
+            return Result(outcome: "refused", reason: "NoContextMenuItem")
+        }
+        let ctx = host.scope ?? store.evalContext()
+        if let cond = item["enabled_when"] as? String, !evaluate(cond, context: ctx).toBool() {
+            return Result(outcome: "refused", reason: disabled)
+        }
+        let action = (item["action"] as? String).map { evaluateText($0, context: ctx) } ?? ""
+        guard !action.isEmpty else { return Result(outcome: "refused", reason: "EmptyBehavior") }
+        var entry: [String: Any] = ["action": action]
+        if let p = item["params"] { entry["params"] = p }
+        let ran = runBehaviors([entry], value: nil, store: store, actions: actions, dialogs: dialogs,
+                               platformEffects: platformEffects, model: model, host: host)
+        return Result(outcome: ran > 0 ? "committed" : "inert", behaviorsRun: ran)
+    }
+
+    /// One entry of a `context_menu:` as a shell draws it: a separator, or an
+    /// item with its label, whether it is enabled, and its INDEX in the yaml list
+    /// (separators included), which is the index ``contextMenuItem`` takes.
+    enum ContextMenuEntry: Equatable {
+        case separator
+        case item(label: String, enabled: Bool, index: Int)
+    }
+
+    /// The entries of `widget`'s `context_menu:` in `scope` (a row's, with its
+    /// `node`). They are read as ``contextMenuItem`` reads them: the label is
+    /// interpolated text, an item with no `enabled_when` is enabled, and a
+    /// bare `separator` is a separator. An item that is not a mapping is
+    /// skipped, and the door refuses it (`NoContextMenuItem`).
+    static func contextMenuEntries(_ widget: [String: Any], scope: [String: Any]) -> [ContextMenuEntry] {
+        var out: [ContextMenuEntry] = []
+        for (i, raw) in ((widget["context_menu"] as? [Any]) ?? []).enumerated() {
+            if raw as? String == "separator" { out.append(.separator); continue }
+            guard let item = raw as? [String: Any] else { continue }
+            let label = (item["label"] as? String).map { evaluateText($0, context: scope) } ?? ""
+            let on = (item["enabled_when"] as? String).map { evaluate($0, context: scope).toBool() } ?? true
+            out.append(.item(label: label, enabled: on, index: i))
+        }
+        return out
+    }
+
+    /// The row of `holder`'s `foreach` whose `path` is `row`, and the name it
+    /// binds (`as:`, else `item`). The source is evaluated in `scope` by the
+    /// app's evaluator, and the row's data gains `_index`, its position in the
+    /// source. It fails, naming why, unless exactly one row has that path. The
+    /// Layers row's shell and the forms runner both bind a row through this.
+    static func rowBinding(_ holder: [String: Any], scope: [String: Any], row: [Int])
+        -> Swift.Result<(name: String, data: [String: Any]), RowBindingRefusal> {
+        guard let all = rowBindings(holder, scope: scope) else {
+            return .failure(RowBindingRefusal("`\(holder["id"] as? String ?? "?")` has no foreach"))
+        }
+        let hits = all.rows.filter { $0.path == row }
+        guard hits.count == 1 else {
+            return .failure(RowBindingRefusal("row \(row) is \(hits.count) row(s) of `\(all.source)`, not one"))
+        }
+        return .success((all.name, hits[0].data))
+    }
+
+    /// Every row of `holder`'s `foreach`, in source order, each with its path
+    /// (nil when its `path` is not an index array) and its data with `_index`.
+    /// The source is evaluated ONCE, so a shell that binds every drawn row
+    /// calls this and not ``rowBinding`` per row. Nil when there is no foreach.
+    static func rowBindings(_ holder: [String: Any], scope: [String: Any])
+        -> (name: String, source: String, rows: [(path: [Int]?, data: [String: Any])])? {
+        guard let spec = holder["foreach"] as? [String: Any] else { return nil }
+        let source = spec["source"] as? String ?? ""
+        var items: [Any] = []
+        if case .list(let arr) = evaluate(source, context: scope) { items = arr.map { $0.value } }
+        let rows = items.enumerated().map { (i, item) -> (path: [Int]?, data: [String: Any]) in
+            var data = item as? [String: Any] ?? ["_value": item]
+            data["_index"] = i
+            return (rowPath((item as? [String: Any])?["path"]), data)
+        }
+        return (spec["as"] as? String ?? "item", source, rows)
+    }
+
+    struct RowBindingRefusal: Error, Equatable {
+        let why: String
+        init(_ why: String) { self.why = why }
+    }
+
+    /// A row's `path` as an index array: a list of non-negative integers, or a
+    /// `{"__path__": [...]}` marker. Booleans and fractions are not indices.
+    static func rowPath(_ v: Any?) -> [Int]? {
+        let v = (v as? [String: Any])?["__path__"] ?? v
+        guard let a = v as? [Any] else { return nil }
+        var out: [Int] = []
+        for x in a {
+            guard let n = x as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.intValue >= 0,
+                  Double(n.intValue) == n.doubleValue else { return nil }
+            out.append(n.intValue)
+        }
+        return out
+    }
+
     private static func declared(_ widget: [String: Any], events: [String]) -> [[String: Any]] {
         (widget["behavior"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
             .filter { ($0["event"] as? String).map(events.contains) ?? false }
@@ -584,17 +861,36 @@ enum WidgetEvent {
 
     /// Run `behaviors` in order. Within one, its effects run first, then its
     /// action. The count excludes a behavior whose `condition` is false.
+    /// End the event as one batch ends: a write to a field of the open dialog
+    /// runs the dialog's `on_change` action, once (WIDGET_EVENTS.md, "The bound
+    /// target"; the reference's `_settle`). An empty batch runs `runEffects`'
+    /// post-batch hook, which fires only while the dialog is dirty, so after a
+    /// behavior batch that already fired it this is a no-op.
+    private static func settle(
+        store: StateStore, actions: [String: Any]?, dialogs: [String: Any]?,
+        platformEffects: [String: PlatformEffect], model: Model?
+    ) {
+        runEffects([], ctx: [:], store: store, actions: actions, dialogs: dialogs,
+                   platformEffects: platformEffects, model: model)
+    }
+
     private static func runBehaviors(
         _ behaviors: [[String: Any]], value: Any?, store: StateStore,
         actions: [String: Any]?, dialogs: [String: Any]?,
         platformEffects: [String: PlatformEffect], model: Model?, host: Host,
-        extra: [String: Any] = [:]
+        extra: [String: Any] = [:], event: [String: Any]? = nil
     ) -> Int {
         let locals = scopeLocals(host.scope, store: store).merging(extra) { _, new in new }
         var ran = 0
         for b in behaviors {
+            // A body-less entry (no `action`, no non-empty `effects`) runs
+            // nothing and is not counted (WIDGET_EVENTS.md, "A behavior with
+            // no body"; the reference's `_run_behaviors`).
+            let hasEffects = !((b["effects"] as? [Any]) ?? []).isEmpty
+            if !hasEffects && !(b["action"] is String) { continue }
             var ctx = locals
-            ctx["event"] = ["value": value ?? NSNull()] as [String: Any]
+            // A click's event is its modifiers and carries no value.
+            ctx["event"] = event ?? (["value": value ?? NSNull()] as [String: Any])
             if let condition = b["condition"] as? String,
                !evaluate(condition, context: store.evalContext(extra: ctx)).toBool() {
                 continue
@@ -607,12 +903,19 @@ enum WidgetEvent {
                 let params = b["params"] as? [String: Any] ?? [:]
                 if let dispatch = host.dispatch {
                     // Evaluated as the catalog dispatch evaluates them: after
-                    // the effects, against the store. A null stays a null.
+                    // the effects, against the store. A bare identifier that
+                    // evaluates to null is its own NAME (`mode: create`), as
+                    // in the catalog dispatch, the reference and Rust's
+                    // `dispatch_param_value`; any other null stays a null.
                     var resolved: [String: Any] = [:]
                     for (k, v) in params {
                         guard let expr = v as? String else { resolved[k] = v; continue }
                         let result = evaluate(expr, context: store.evalContext(extra: ctx))
-                        resolved[k] = result.toAny() ?? NSNull()
+                        if let any = result.toAny() {
+                            resolved[k] = any
+                        } else {
+                            resolved[k] = isBareIdentifier(expr) ? expr : NSNull()
+                        }
                     }
                     dispatch(action, resolved, ctx)
                 } else {
@@ -675,4 +978,177 @@ private func jsonValueEqual(_ a: Any?, _ b: Any?) -> Bool {
         return x.count == y.count && x.allSatisfy { k, v in y[k].map { jsonValueEqual(v, $0) } ?? false }
     }
     return false
+}
+
+// MARK: - The stops kind (WIDGET_EVENTS.md §The stops kind)
+
+extension WidgetEvent {
+    /// The stops kind: a shell reports a slider gesture with its raw
+    /// parameters, and the slider law applies it. Its behavior events are
+    /// `commit`, "a gesture finished", and `double_click`, "a stop was
+    /// double-clicked" (row 198).
+    static let stopsKinds: Set<String> = ["gradient_slider"]
+    static let stopsEvents = ["commit", "double_click"]
+    static let stopsGestures = ["press", "drag", "release", "press_midpoint", "drag_midpoint",
+                                "release_midpoint", "add", "key", "double_press"]
+    static let noPress = "NoPress"
+    static let lawRefused = "LawRefused"
+    static let notWritable = "NotWritable"
+    /// The suffix of the panel key a press snapshots into (`panel.stops__press`).
+    static let pressSuffix = "__press"
+
+    /// Apply one slider gesture to a stops widget (the reference's
+    /// `widget_event.gesture`). A press snapshots the CURRENT stops (the
+    /// host scope's when the view supplies one, else the store's); a drag
+    /// applies the law to the snapshot and writes the stops and selection,
+    /// running no behavior; a release, an add and a key also run the `commit`
+    /// behaviors with `event.value` the new stops. A refusal writes nothing.
+    static func gesture(
+        widget: [String: Any], name: String, params: [String: Any], store: StateStore,
+        panel: [String: Any]?,
+        actions: [String: Any]? = nil, dialogs: [String: Any]? = nil,
+        platformEffects: [String: PlatformEffect] = [:], model: Model? = nil,
+        host: Host = Host()
+    ) -> Result {
+        guard let kind = widget["type"] as? String, stopsKinds.contains(kind) else {
+            return Result(outcome: "refused", reason: wrongKind)
+        }
+        guard stopsGestures.contains(name) else { return Result(outcome: "refused", reason: wrongEvent) }
+        if isDisabled(widget, store: store, host: host) {
+            return Result(outcome: "refused", reason: disabled)
+        }
+        let bind = widget["bind"] as? [String: Any] ?? [:]
+        func key(_ name: String) -> String? {
+            guard let t = writableTarget(bind[name] as? String), t.scope == "panel" else { return nil }
+            return t.key
+        }
+        guard let pid = store.getActivePanelId(), let stopsKey = key("stops"),
+              let stopKey = key("selected_stop_index"), let midKey = key("selected_midpoint_index") else {
+            return Result(outcome: "refused", reason: notWritable)
+        }
+        let pressKey = stopsKey + pressSuffix
+        let shown = (host.scope?["panel"] as? [String: Any]) ?? store.getPanelState(pid)
+        let refused = Result(outcome: "refused", reason: lawRefused)
+        guard let stops = gradientStopsFromJSON(shown[stopsKey]) else { return refused }
+        func int(_ v: Any?) -> Int? {
+            guard let n = v as? NSNumber, !n.isBool else { return nil }
+            return n.intValue
+        }
+        // Through the bind write, so the app's panel-write host (which
+        // notifies the view) sees every write, as a commit's bind write does.
+        func put(_ key: String, _ value: Any) {
+            writeBind(("panel", key), value: value, store: store, panel: panel, host: host)
+        }
+        func write(_ stops: [GradientStop], _ stop: Int, _ midpoint: Int) {
+            put(stopsKey, gradientStopsToJSON(stops))
+            put(stopKey, stop)
+            put(midKey, midpoint)
+        }
+        func finish(_ out: [GradientStop], _ stop: Int, _ midpoint: Int) -> Result {
+            write(out, stop, midpoint)
+            let value = gradientStopsToJSON(out)
+            let ran = runBehaviors(declared(widget, events: ["commit"]), value: value,
+                                   store: store, actions: actions, dialogs: dialogs,
+                                   platformEffects: platformEffects, model: model, host: host)
+            return Result(outcome: "committed", value: value, bindWritten: true, behaviorsRun: ran)
+        }
+
+        switch name {
+        case "double_press":
+            // Row 198: select the stop as a press does, with no snapshot and
+            // no stops written, then run the double_click behaviors with
+            // event.value the stop's colour.
+            guard let i = int(params["index"]), i >= 0, i < stops.count else { return refused }
+            put(stopKey, i)
+            put(midKey, -1)
+            let ran = runBehaviors(declared(widget, events: ["double_click"]), value: stops[i].color,
+                                   store: store, actions: actions, dialogs: dialogs,
+                                   platformEffects: platformEffects, model: model, host: host)
+            return Result(outcome: "committed", bindWritten: true, behaviorsRun: ran)
+        case "press", "press_midpoint":
+            let isStop = name == "press"
+            let n = isStop ? stops.count : stops.count - 1
+            guard let i = int(params[isStop ? "index" : "pair"]), i >= 0, i < n else { return refused }
+            // The grab (WIDGET_EVENTS.md §The stops kind): how far the pointer
+            // lay from the pressed marker. A press with no number is refused,
+            // never read as a grab of 0.
+            guard let at = gestureNumber(params["location"]) else { return refused }
+            let here = isStop ? stops[i].location
+                : stops[i].location + (stops[i + 1].location - stops[i].location) * stops[i].midpointToNext / 100
+            put(pressKey, ["kind": isStop ? "stop" : "midpoint", "index": i,
+                           "stops": gradientStopsToJSON(stops), "grab": at - here] as [String: Any])
+            write(stops, isStop ? i : -1, isStop ? -1 : i)
+            return Result(outcome: "committed", bindWritten: true)
+        case "drag", "release", "drag_midpoint", "release_midpoint":
+            let isStop = name == "drag" || name == "release"
+            guard let snap = store.getPanel(pid, pressKey) as? [String: Any],
+                  snap["kind"] as? String == (isStop ? "stop" : "midpoint"),
+                  let at = int(snap["index"]), let press = gradientStopsFromJSON(snap["stops"]) else {
+                return Result(outcome: "refused", reason: noPress)
+            }
+            // The pointer less the grab, so the marker moves by how far the
+            // pointer moved; a location that is not a number goes to the law as is.
+            let grab = gestureNumber(snap["grab"]) ?? 0
+            let location: Any? = gestureNumber(params["location"]).map { $0 - grab } ?? params["location"]
+            let out: [GradientStop], stop: Int, midpoint: Int
+            if isStop {
+                guard let (o, sel) = dragStop(press, index: at, location: location,
+                                              dy: params["dy"]) else { return refused }
+                (out, stop, midpoint) = (o, sel, -1)
+            } else {
+                guard let o = dragMidpoint(press, pair: at, location: location) else { return refused }
+                (out, stop, midpoint) = (o, -1, at)
+            }
+            if name.hasPrefix("drag") {
+                write(out, stop, midpoint)
+                return Result(outcome: "committed", value: gradientStopsToJSON(out), bindWritten: true)
+            }
+            put(pressKey, NSNull())
+            return finish(out, stop, midpoint)
+        case "add":
+            guard let (out, at) = addStop(stops, location: params["location"]) else { return refused }
+            return finish(out, at, -1)
+        default:
+            // key: GRADIENT.md's keyboard table.
+            let k = params["key"] as? String ?? ""
+            let shift = (params["shift"] as? NSNumber)?.boolValue ?? false
+            func to(_ here: Double) -> Double? {
+                switch k {
+                case "Home": return 0
+                case "End": return 100
+                case "Left": return here - (shift ? 10 : 1)
+                case "Right": return here + (shift ? 10 : 1)
+                default: return nil
+                }
+            }
+            if let stop = int(shown[stopKey]) ?? int(store.getPanel(pid, stopKey)),
+               stop >= 0, stop < stops.count {
+                let got: ([GradientStop], Int)?
+                if k == "Delete" || k == "Backspace" {
+                    got = deleteStop(stops, index: stop)
+                } else if let v = to(stops[stop].location) {
+                    got = dragStop(stops, index: stop, location: v, dy: 0)
+                } else {
+                    return Result(outcome: "inert")
+                }
+                guard let (out, sel) = got else { return refused }
+                return finish(out, sel, -1)
+            }
+            if let mid = int(shown[midKey]) ?? int(store.getPanel(pid, midKey)),
+               mid >= 0, mid + 1 < stops.count {
+                guard let v = to(stops[mid].midpointToNext) else { return Result(outcome: "inert") }
+                guard let out = setMidpoint(stops, pair: mid, value: v) else { return refused }
+                return finish(out, -1, mid)
+            }
+            return Result(outcome: "inert")
+        }
+    }
+}
+
+/// A gesture parameter as a number; nil for anything else, a JSON boolean
+/// included (`JSONSerialization` hands one over as an NSNumber, and so does
+/// a Swift `Bool`).
+private func gestureNumber(_ value: Any?) -> Double? {
+    guard let n = value as? NSNumber, !n.isBool else { return nil }
+    return n.doubleValue
 }

@@ -26,55 +26,12 @@ pub fn menu_items() -> Vec<PanelMenuItem> {
     super::panel_menu::menu_items_from_yaml("opacity_panel_content")
 }
 
-/// Dispatch a menu command for the Opacity panel.
+/// Dispatch a menu command for the Opacity panel: the generic route, which
+/// runs the item's `actions.yaml` action in the panel's scope, as the engine
+/// does (row 174). Until 2026-11-19 every item here was a native copy of the
+/// action's law.
 pub fn dispatch(cmd: &str, addr: PanelAddr, state: &mut AppState) {
-    match cmd {
-        "close_panel" => crate::workspace::layout_apply::layout_apply(
-            &mut state.workspace_layout,
-            &crate::workspace::layout_apply::op_close_panel(addr),
-        ),
-        "toggle_opacity_thumbnails" => {
-            state.opacity_panel.thumbnails_hidden = !state.opacity_panel.thumbnails_hidden;
-        }
-        "toggle_opacity_options" => {
-            state.opacity_panel.options_shown = !state.opacity_panel.options_shown;
-        }
-        "toggle_new_masks_clipping" => {
-            state.opacity_panel.new_masks_clipping = !state.opacity_panel.new_masks_clipping;
-        }
-        "toggle_new_masks_inverted" => {
-            state.opacity_panel.new_masks_inverted = !state.opacity_panel.new_masks_inverted;
-        }
-        // Mask-lifecycle commands route to the document controller. Make
-        // uses the document's new_masks_* preferences; the others are
-        // first-wins toggles on the selection.
-        "make_opacity_mask" => {
-            let clip = state.opacity_panel.new_masks_clipping;
-            let invert = state.opacity_panel.new_masks_inverted;
-            if let Some(tab) = state.tab_mut() {
-                crate::document::controller::Controller::make_mask_on_selection(
-                    &mut tab.model, clip, invert);
-            }
-        }
-        "release_opacity_mask" => {
-            if let Some(tab) = state.tab_mut() {
-                crate::document::controller::Controller::release_mask_on_selection(&mut tab.model);
-            }
-        }
-        "disable_opacity_mask" => {
-            if let Some(tab) = state.tab_mut() {
-                crate::document::controller::Controller::toggle_mask_disabled_on_selection(&mut tab.model);
-            }
-        }
-        "unlink_opacity_mask" => {
-            if let Some(tab) = state.tab_mut() {
-                crate::document::controller::Controller::toggle_mask_linked_on_selection(&mut tab.model);
-            }
-        }
-        // Page-level blending commands remain deferred in YAML with
-        // status: pending_renderer; ignored here.
-        _ => {}
-    }
+    let _ = super::panel_menu::dispatch_yaml_menu("opacity_panel_content", cmd, addr, state);
 }
 
 #[cfg(test)]
@@ -101,6 +58,9 @@ mod tests {
             )),
             swatch_libraries: serde_json::json!({}),
             brush_libraries: serde_json::json!({}),
+            gradient_libraries: serde_json::json!({}),
+            pending_writes: Vec::new(),
+            pending_menu: None,
             stroke_panel: crate::workspace::app_state::StrokePanelState::default(),
             gradient_panel: crate::workspace::app_state::GradientPanelState::default(),
             character_panel: crate::workspace::app_state::CharacterPanelState::default(),
@@ -110,14 +70,14 @@ mod tests {
             opacity_panel: crate::workspace::app_state::OpacityPanelState::default(),
             swatches_panel: crate::workspace::app_state::SwatchesPanelState::default(),
             layers_renaming: None,
+            layers_rename_draft: None,
             layers_collapsed: std::collections::HashSet::new(),
+            layers_reveal_seen: None,
             layers_panel_selection: Vec::new(),
             layers_drag_target: None,
             layers_drag_source: None,
             layers_context_menu: None,
             layers_search_query: String::new(),
-            layers_isolation_stack: Vec::new(),
-            layers_solo_state: None,
             layers_type_filter: std::collections::HashSet::new(),
             layers_filter_dropdown_open: false,
             artboards_panel_selection: Vec::new(),
@@ -129,6 +89,7 @@ mod tests {
             properties_constrain: false,
             concepts_selected: None,
             panel_state: std::collections::HashMap::new(),
+            menu_panel: None,
         }
     }
 
@@ -259,6 +220,7 @@ mod tests {
             },
             isolated_blending: false,
             knockout_group: false,
+            color: None,
         });
         let doc = Document {
             layers: vec![layer],

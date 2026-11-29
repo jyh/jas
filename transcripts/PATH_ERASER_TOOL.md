@@ -21,20 +21,30 @@ workspace YAML is authoritative for resolving the conflict).
 
 ## Algorithm (per-frame)
 
-For each unlocked Path in the document:
+For each unlocked, visible Path at any Group depth, in document order
+(a locked or hidden group or layer is skipped with everything inside
+it; a Transformed live element is one element and is not entered,
+since its single child slot cannot hold a split):
 
 1. Compute the eraser AABB:
    `[min(last_x, x) − eraser_size,
      min(last_y, y) − eraser_size,
      max(last_x, x) + eraser_size,
      max(last_y, y) + eraser_size]`.
-2. Flatten the path commands to a polyline.
+2. Flatten the path commands to a polyline, and map every flat
+   point through the path's full frame (every ancestor's transform
+   and the path's own), so steps 3–5 run in document space, where the
+   path is drawn. A path whose frame is singular is left alone.
 3. Run `find_eraser_hit(flat, rect)` — returns the first
    contiguous run of flat segments that intersect the
    rectangle, plus the exact entry and exit points on the
    first / last hit segments (via Liang-Barsky clipping).
-4. If no hit, leave the path alone.
-5. If the path's bounding box fits inside the eraser
+4. If no hit, leave the path alone. Otherwise map the hit's entry
+   and exit POINTS back through the frame's inverse. Its flat
+   indices and segment parameters need no mapping: an affine map
+   preserves ratios along a line.
+5. If the path's document-space bounding box (its bounds boxed
+   through the frame) fits inside the eraser
    (`bw ≤ eraser_size * 2` *and* `bh ≤ eraser_size * 2`),
    delete the whole element.
 6. Otherwise, run `split_path_at_eraser`:
@@ -46,6 +56,10 @@ For each unlocked Path in the document:
      `split_cubic_cmd_at` / `split_quad_cmd_at`.
    - Closed paths → single open path that runs from the exit
      point around the non-erased side back to the entry point.
+   The sub-paths take the erased path's place in its own parent
+   (a layer or a group), at its index and in order, so they are
+   drawn under the same transforms; nothing moves to another
+   parent.
 
 When any path is modified, the selection is cleared as a side
 effect (matching native behavior — the old selection entries
@@ -158,6 +172,9 @@ since the circle-at-cursor shape is already well-known.
   commands, not the rendered stroke. For very thick strokes,
   cursor positions near the stroke's outer edge but inside
   the stroked extent don't trigger erasure.
+- **Paths inside a Transformed live element are not reached.** The
+  element holds exactly one child, so a path split into two could not
+  be put back in its place.
 - **No eraser-shape variants** — the sweep is always an
   axis-aligned rectangle. Circular erasers, pressure-varying
   shapes, etc., are out of scope today.

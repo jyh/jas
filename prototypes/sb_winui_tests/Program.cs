@@ -323,6 +323,18 @@ static class Program
         Check("W2b-19: an object is left out", NoPath("{\"a\":1}"), "{\"a\":1}");
         Check("W2b-19: unparseable text is left out", NoPath("[0,1"), "[0,1");
         Check("W2b-19: a bare number is left out", NoPath("0"), "0");
+        // STATUS-jas item 23 (flask §563 finding I): a field a `foreach` stamps
+        // out has NO id, so its commit crosses with an EMPTY widget, its typed
+        // text and its plan path -- the shape the engine's
+        // `a_template_param_field_commits_by_its_plan_path` arm sends.
+        var templated = Parse(PanelWire.EventJson("", "commit", "8", false, false, false, false, "[0,1,2,0,1]"));
+        Check("item 23: an id-less field's commit carries its value and its plan path",
+            templated is not null && Str(templated, "widget") == "" && Str(templated, "event") == "commit"
+            && Str(templated, "value") == "8"
+            && templated.RootElement.TryGetProperty("path", out var tp)
+            && string.Join(",", tp.EnumerateArray().Select(x => x.GetInt32())) == "0,1,2,0,1", Show(templated));
+        Check("item 23: an id-less field is addressable by its plan path",
+            PanelWire.Addressable("", "[0,1,2,0,1]"), "");
         Check("W2b-19: no path given means no path key",
             press is not null && !press.RootElement.TryGetProperty("path", out _), Show(press));
 
@@ -346,6 +358,203 @@ static class Program
             && Bool(mods, "alt") == true && Bool(mods, "shift") == false
             && Bool(mods, "ctrl") == true && Bool(mods, "meta") == false, Show(mods));
 
+        // jas item 40 (#715): a text field whose node answers `keydown` sends the
+        // key's W3C name and the text BEFORE the key acts, at its plan path; one
+        // that answers `blur` sends its text on losing focus. The plan's `events`
+        // channel says which; the shell does not decide by kind.
+        var keyed = Parse(PanelWire.EventJson("lp_name_edit", "keydown", "Bob", false, false, false, false, "[3,0,6]", "Enter"));
+        Check("item 40: a keydown carries its key name, its text and its plan path",
+            keyed is not null && Str(keyed, "event") == "keydown" && Str(keyed, "key") == "Enter"
+            && Str(keyed, "value") == "Bob" && keyed.RootElement.TryGetProperty("path", out _), Show(keyed));
+        Check("item 40: an event with no key sends no key field",
+            press is not null && !press.RootElement.TryGetProperty("key", out _), Show(press));
+        Eq("item 40: Enter crosses as Enter", "Enter", PanelWire.KeyName("Enter") ?? "(none)");
+        Eq("item 40: Escape crosses as Escape", "Escape", PanelWire.KeyName("Escape") ?? "(none)");
+        Eq("item 40: a letter is the box's own, not sent", "(none)", PanelWire.KeyName("A") ?? "(none)");
+        Eq("item 40: Tab is not sent", "(none)", PanelWire.KeyName("Tab") ?? "(none)");
+        Check("item 40: a node that answers keydown takes its keys",
+            PanelWire.Answers(new[] { "keydown", "blur" }, "keydown"), "");
+        Check("item 40: a node that answers only commit does not",
+            !PanelWire.Answers(new[] { "commit" }, "keydown"), "");
+        Check("item 40: no events channel answers nothing",
+            !PanelWire.Answers(null, "blur"), "");
+
+        // jas §612: every layout container the plan lists (`chrome` or
+        // `containers`) whose `events` is non-empty gets a hit surface beneath
+        // its children, addressed by its plan path. One with `events: []`, no
+        // `events`, or under a `hidden` path gets none.
+        const string HitPlan = """
+            {"height": 60,
+             "chrome": [
+               {"path": [3, 0], "rect": {"x": 0, "y": 0, "w": 200, "h": 24}, "type": "container", "id": "", "values": {"bind.background": "#cde3f7"}, "static": {"summary": "Window B1"}, "events": ["click", "double_click"]},
+               {"path": [3, 1], "rect": {"x": 0, "y": 24, "w": 200, "h": 24}, "type": "container", "id": "", "values": {}, "events": []}],
+             "leaves": [
+               {"path": [3, 0, 2], "rect": {"x": 40, "y": 0, "w": 60, "h": 24}, "type": "text", "id": "lp_name", "values": {}, "events": ["double_click"]}],
+             "containers": [
+               {"path": [3, 0, 5], "rect": {"x": 180, "y": 0, "w": 20, "h": 24}, "type": "container", "id": "lp_select", "values": {"bind.visible": "true"}, "events": ["click"]},
+               {"path": [4, 0], "rect": {"x": 0, "y": 48, "w": 200, "h": 12}, "type": "container", "id": "", "values": {"bind.visible": "false"}, "events": ["click"]},
+               {"path": [5], "rect": {"x": 0, "y": 0, "w": 1, "h": 1}, "type": "container", "id": "", "values": {"bind.x": "1"}}],
+             "hidden": [[4]]}
+            """;
+        var hits = PanelWire.HitBoxes(HitPlan);
+        Eq("§612: the containers with events get surfaces, in plan order",
+            "[3,0]|[3,0,5]", hits is null ? "(null)" : string.Join("|", hits.Select(h => h.Path.Replace(" ", ""))));
+        Eq("§612: a surface keeps its rect",
+            "180,0,20x24", hits is { Count: 2 } ? $"{hits[1].X},{hits[1].Y},{hits[1].W}x{hits[1].H}" : "(none)");
+        Eq("§612: a surface keeps its id and events",
+            "lp_select:click", hits is { Count: 2 } ? $"{hits[1].Id}:{string.Join(",", hits[1].Events)}" : "(none)");
+        // jas §630/(B): a surface carries the plan's `bind.background` (a
+        // panel-selected row's highlight), and only a `#rrggbb` paints;
+        // `transparent`, a missing key, or anything else paints nothing.
+        Eq("§630: a surface carries its bind.background",
+            "#cde3f7", hits is { Count: 2 } ? hits[0].Background ?? "(null)" : "(none)");
+        Eq("§630: a surface with no bind.background carries none",
+            "(null)", hits is { Count: 2 } ? hits[1].Background ?? "(null)" : "(none)");
+        Check("§630: a selected row's colour paints",
+            PanelWire.SurfaceFill("#cde3f7") is (0xCD, 0xE3, 0xF7), "");
+        Check("§630: 'transparent' paints nothing",
+            PanelWire.SurfaceFill("transparent") is null, "");
+        Check("§630: an unresolved template paints nothing, never a guess",
+            PanelWire.SurfaceFill("{{theme.colors.selection}}") is null, "");
+        Check("§612: a leaf is never a surface (it is its own control)",
+            hits is not null && hits.All(h => h.Id != "lp_name"), "");
+        Check("§612: an unparseable plan reads null, never 'no surfaces'",
+            PanelWire.HitBoxes("{not json") is null, "");
+        // Row 309b (jas STATUS-flask 1077; flask 1075's census): a surface's
+        // accessible Name is its plan summary (row 309a resolves `{{brush.name}}`
+        // in the row's scope), or EMPTY with none, never its plan path; the path
+        // moves to HelpText, where the harness's row collector reads it.
+        Eq("309b: a surface carries its plan's resolved summary; one with none reads null", "Window B1|(null)",
+            hits is { Count: 2 } ? (hits[0].Summary ?? "(null)") + "|" + (hits[1].Summary ?? "(null)") : "(none)");
+        Eq("309b: a surface's Name is its summary, or empty with none (never its path)", "Window B1|",
+            hits is { Count: 2 } ? PanelWire.SurfaceName(hits[0]) + "|" + PanelWire.SurfaceName(hits[1]) : "(none)");
+        Eq("309b: the plan path is the surface's HelpText, as the collector reads it", "surface [3,0]",
+            PanelWire.SurfaceHelpText("[3,0]"));
+        // A text that answers `double_click` (the Layers name starts a rename).
+        Check("§612: a text answering double_click routes it",
+            PanelWire.RoutesEvent(new[] { "double_click" }, "lp_name", null, "double_click"), "");
+        Check("§612: ...an id-less one by its plan path",
+            PanelWire.RoutesEvent(new[] { "double_click" }, "", "[3,0,2]", "double_click"), "");
+        Check("§612: a text that answers only click does not route a double_click",
+            !PanelWire.RoutesEvent(new[] { "click" }, "ap_name", null, "double_click"), "");
+        // The 10-30 sitting, finding 6 ("there is no select dot"): the Layers
+        // select square is a chrome surface; #769 binds its fill AND its border.
+        // A surface carries `bind.border`, and `SurfaceBorder` draws exactly
+        // "<w>px solid #rrggbb"; anything else is refused by name, never guessed.
+        const string BorderPlan = """
+            {"chrome": [{"path": [3, 0, 8], "rect": {"x": 212, "y": 35, "w": 12, "h": 12}, "type": "container", "id": "lp_select",
+                         "events": ["click"], "values": {"bind.background": "transparent", "bind.border": "1px solid #555555"}}],
+             "containers": [], "leaves": []}
+            """;
+        var bhits = PanelWire.HitBoxes(BorderPlan);
+        Eq("finding 6: a surface carries its bind.border",
+            "1px solid #555555", bhits is { Count: 1 } ? bhits[0].Border ?? "(null)" : "(none)");
+        static string SB(string? s) => PanelWire.SurfaceBorder(s) is { } b
+            ? FormattableString.Invariant($"{b.Width}/{b.R:X2}{b.G:X2}{b.B:X2}") : "(null)";
+        Eq("finding 6: '1px solid #555555' is a 1-DIP grey border", "1/555555", SB("1px solid #555555"));
+        Eq("finding 6: the light appearance's border", "1/D1D1D1", SB("1px solid #d1d1d1"));
+        Eq("finding 6: a fractional width", "1.5/6A6A6A", SB("1.5px solid #6a6a6a"));
+        Eq("finding 6: a colourless border (the corpus context, no theme) is refused", "(null)", SB("1px solid "));
+        Eq("finding 6: a style other than solid is refused by name", "(null)", SB("1px dashed #555555"));
+        Eq("finding 6: an unresolved template is refused", "(null)", SB("1px solid {{theme.colors.border}}"));
+        Eq("finding 6: a zero width draws nothing and is refused", "(null)", SB("0px solid #555555"));
+        // jas row 149: at launch the shell hands the engine its saved-library
+        // root (`jas_engine_load_user_libraries`) and writes what the engine took
+        // as one row; an empty or malformed reply is a RUSTFAIL by name.
+        Eq("row 149: the counts, as the launch row",
+            "USER LIBRARIES brush=1 swatch=0 gradient=2",
+            UserLibrariesWire.Row("""{"brush_libraries":1,"swatch_libraries":0,"gradient_libraries":2}"""));
+        Eq("row 149: an empty span (a NULL engine or bad UTF-8) is refused by name",
+            "RUSTFAIL USER LIBRARIES refused: the core answered nothing (a NULL engine or a root that is not UTF-8)",
+            UserLibrariesWire.Row(""));
+        Eq("row 149: a missing count is refused by name, never read as 0",
+            "RUSTFAIL USER LIBRARIES refused: no gradient_libraries count in {\"brush_libraries\":1,\"swatch_libraries\":0}",
+            UserLibrariesWire.Row("""{"brush_libraries":1,"swatch_libraries":0}"""));
+        Eq("row 149: a reply that is not JSON is refused by name",
+            "RUSTFAIL USER LIBRARIES refused: not JSON: nope",
+            UserLibrariesWire.Row("nope"));
+        // jas §932 item 1: SB_LIBRARY_ROOT moves the data root for the launch
+        // read AND the writes (a proving run's fresh, empty root); unset or
+        // blank keeps `%LOCALAPPDATA%\Jas`.
+        Eq("§932: the knob, when set, is the root",
+            @"C:\T\sb-libroot-ab", UserLibrariesWire.RootFor(@"C:\T\sb-libroot-ab", @"C:\Users\u\AppData\Local"));
+        Eq("§932: unset keeps the app's data root",
+            @"C:\Users\u\AppData\Local\Jas", UserLibrariesWire.RootFor(null, @"C:\Users\u\AppData\Local"));
+        Eq("§932: a blank knob is unset, never a root of nothing",
+            @"C:\Users\u\AppData\Local\Jas", UserLibrariesWire.RootFor("  ", @"C:\Users\u\AppData\Local"));
+        Eq("row 149: the root's bytes are its UTF-8, no terminator",
+            "4A,61,73,C3,A9", string.Join(",", UserLibrariesWire.RootBytes("Jasé").Select(b => b.ToString("X2"))));
+        // jas §927 item 1: a tile's selection is the plan row's resolved
+        // `selected` (the engine tests `bind.selected_in` membership; the shell
+        // tests nothing). A swatch tile is a leaf, a brush tile a surface
+        // (UIA reads it as a Group, so it carries its own ItemStatus).
+        const string TilePlan = """
+            {"chrome": [],
+             "containers": [
+               {"path": [1, 0, 2], "rect": {"x": 0, "y": 0, "w": 40, "h": 40}, "type": "container", "id": "", "events": ["click"], "values": {"bind.selected_in": "[]"}, "selected": true},
+               {"path": [1, 0, 3], "rect": {"x": 42, "y": 0, "w": 40, "h": 40}, "type": "container", "id": "", "events": ["click"], "values": {"bind.selected_in": "[]"}, "selected": false},
+               {"path": [1, 1], "rect": {"x": 0, "y": 50, "w": 40, "h": 40}, "type": "container", "id": "", "events": ["click"], "values": {}}],
+             "leaves": []}
+            """;
+        var thits = PanelWire.HitBoxes(TilePlan);
+        Eq("§927: a surface carries its row's selected (true, false, absent)",
+            "True|False|(null)", thits is { Count: 3 } ? string.Join("|", thits.Select(h => h.Selected?.ToString() ?? "(null)")) : "(none)");
+        static string TO(bool? sel) => PanelWire.TileOutline(sel) is { } o
+            ? FormattableString.Invariant($"{o.Width}/{o.R:X2}{o.G:X2}{o.B:X2}") : "(null)";
+        Eq("§927: a selected tile's outline is the web's 2px #007aff", "2/007AFF", TO(true));
+        Eq("§927: an unselected tile keeps its own edge", "(null)", TO(false));
+        Eq("§927: a row with no selected_in keeps its own edge", "(null)", TO(null));
+        Eq("§927: UIA ItemStatus of a selected tile", "selected", PanelWire.TileStatus(true));
+        Eq("§927: UIA ItemStatus of an unselected tile", "", PanelWire.TileStatus(false));
+        Eq("§927: UIA ItemStatus of a row with no selected_in", "", PanelWire.TileStatus(null));
+        Check("§927: a selected-tile row reads from the plan entry",
+            PanelWire.ReadSelected(System.Text.Json.JsonDocument.Parse("""{"selected": true}""").RootElement) == true
+            && PanelWire.ReadSelected(System.Text.Json.JsonDocument.Parse("""{"selected": false}""").RootElement) == false
+            && PanelWire.ReadSelected(System.Text.Json.JsonDocument.Parse("""{"selected": "true"}""").RootElement) is null
+            && PanelWire.ReadSelected(System.Text.Json.JsonDocument.Parse("""{}""").RootElement) is null, "");
+        // jas §941 (row 169 slice 3): a `placeholder` leaf is drawn as the web's
+        // `render_placeholder` draws it: `[summary]` (else `[type]`), a 2px #4a90d9
+        // inset outline while `bind.checked` reads "true", dimmed and sending no
+        // click while `bind.disabled` reads "true", and a click only when the plan
+        // says it answers one and it has an address. No widget id is read.
+        static string PO(string? on) => PanelWire.PlaceholderOutline(on) is { } o
+            ? FormattableString.Invariant($"{o.Width}/{o.R:X2}{o.G:X2}{o.B:X2}") : "(null)";
+        Eq("§941: a checked placeholder's outline is the web's 2px #4a90d9", "2/4A90D9", PO("true"));
+        Eq("§941: an unchecked placeholder has no outline", "(null)", PO("false"));
+        Eq("§941: a placeholder with no bind.checked has no outline", "(null)", PO(null));
+        Eq("§941: CONTROL: only the canonical \"true\" checks it", "(null)", PO("True"));
+        Eq("§941: a disabled placeholder is dimmed to the web's 0.5", "0.5", PanelWire.PlaceholderOpacity("true").ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Eq("§941: an enabled placeholder is not dimmed", "1", PanelWire.PlaceholderOpacity(null).ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Check("§941: a placeholder that answers click, with an id, sends it",
+            PanelWire.PlaceholderSendsClick(new[] { "click" }, "op_mask_preview", "[1,2]", null), "");
+        Check("§941: a disabled one sends nothing",
+            !PanelWire.PlaceholderSendsClick(new[] { "click" }, "op_mask_preview", "[1,2]", "true"), "");
+        Check("§941: one whose plan declares no click sends nothing",
+            !PanelWire.PlaceholderSendsClick(null, "op_mask_preview", "[1,2]", null)
+            && !PanelWire.PlaceholderSendsClick(new[] { "double_click" }, "op_mask_preview", "[1,2]", null), "");
+        Check("§941: a template's placeholder (no id) is addressed by its path",
+            PanelWire.PlaceholderSendsClick(new[] { "click" }, "", "[1,2]", null), "");
+        Eq("§941: the face is [summary]", "[Mask preview]", PanelWire.PlaceholderText("Mask preview", "placeholder"));
+        Eq("§941: with no summary, the face is [type]", "[placeholder]", PanelWire.PlaceholderText(null, "placeholder"));
+        Eq("§941: UIA ItemStatus, checked", "checked", PanelWire.PlaceholderStatus("true", null));
+        Eq("§941: UIA ItemStatus, disabled", "disabled", PanelWire.PlaceholderStatus(null, "true"));
+        Eq("§941: UIA ItemStatus, both", "checked disabled", PanelWire.PlaceholderStatus("true", "true"));
+        Eq("§941: UIA ItemStatus, neither", "", PanelWire.PlaceholderStatus("false", "false"));
+        // O97 (jas §967): the tile's UIA IsEnabled is the plan's, so the rendered
+        // tree stops reading `op_mask_preview enabled: plan=false rendered=true`.
+        Eq("§967: a disabled placeholder reports not enabled", "False", PanelWire.PlaceholderEnabled("true").ToString());
+        Eq("§967: an unbound placeholder reports enabled", "True", PanelWire.PlaceholderEnabled(null).ToString());
+        Eq("§967: bind.disabled=false reports enabled", "True", PanelWire.PlaceholderEnabled("false").ToString());
+        // Row 185: a panel event repaints the canvas when the engine answered
+        // CHANGED, not only when the document moved. An Alt-click on the mask
+        // preview toggles mask isolation, which is model state the frame draws
+        // and the document does not hold; doc_changed is false for it.
+        Check("row 185: a changed answer with no document change repaints", PanelWire.PanelEventRepaints(false, ""), "isolation left the canvas stale");
+        Check("row 185: a document change repaints", PanelWire.PanelEventRepaints(true, ""), "");
+        Check("row 185: Unchanged does not repaint", !PanelWire.PanelEventRepaints(false, "{\"panel_event\":\"Unchanged\"}"), "");
+        Check("row 185: a document change repaints even with a channel", PanelWire.PanelEventRepaints(true, "{\"panel_event\":\"Unchanged\"}"), "");
+        Eq("finding 6: no border is no border", "(null)", SB(null));
+
         var token = PanelWire.RowValue("a b\tc");
         Check("W2b-2: a row value is one whitespace-free token",
             token.Length > 0 && !token.Any(char.IsWhiteSpace), $"'{token}'");
@@ -362,6 +571,70 @@ static class Program
             !PanelWire.CommitOnBlur("40", "40"), "40 over 40 committed");
         Check("W2b-2: the comparison is ordinal, so a case change commits",
             PanelWire.CommitOnBlur("Abc", "abc"), "Abc over abc did not commit");
+
+        // flask § 451 / § 457: an editable combo's typed text commits when a
+        // person LEAVES it, as a text box's does; Enter was the only commit.
+        var comboItems = new[] { "0°", "45°", "90°" };
+        Eq("combo blur: typed text no item names commits as typed",
+            "13", PanelWire.ComboBlurCommit("13", "0", "0°", comboItems, false) ?? "(null)");
+        Eq("combo blur: CONTROL: the text the core showed does not commit",
+            "(null)", PanelWire.ComboBlurCommit("0°", "0", "0°", comboItems, false) ?? "(null)");
+        Eq("combo blur: CONTROL: the core's value typed back does not commit",
+            "(null)", PanelWire.ComboBlurCommit("0", "0", "0°", comboItems, false) ?? "(null)");
+        // flask § 499 / § 500: a selection the platform moved by COMPLETING typed
+        // text (13 to 135) is not a pick. Only the list picks, open or closed by
+        // the pick itself; a completion writes the item's text into the box, so
+        // the box text cannot tell them apart.
+        Check("editable pick: a pick in the open dropdown is real",
+            PanelWire.EditablePickIsReal(true, false), "an open-list pick was refused");
+        Check("editable pick: a pick that has just closed the list is real",
+            PanelWire.EditablePickIsReal(false, true), "a closing pick was refused");
+        Check("editable pick: a selection moved with the list shut is NOT a pick",
+            !PanelWire.EditablePickIsReal(false, false), "a completion read as a pick");
+        // flask § 503: the shell takes Enter, from the EDITOR's text.
+        var angleItems = new List<PaneOption> {
+            new(false, "0", "0", null, true), new(false, "45", "45", null, false), new(false, "135", "135", null, false) };
+        Eq("enter: typed text that names no item sends as typed (31, not the completed 135)",
+            "31", PanelWire.EnterCommit("31", "13", "13", angleItems) ?? "(null)");
+        Eq("enter: an item's text sends that item's VALUE",
+            "45", PanelWire.EnterCommit("45", "13", "13", angleItems) ?? "(null)");
+        Eq("enter: CONTROL: the core's own value sends nothing",
+            "(null)", PanelWire.EnterCommit("13", "13", "13", angleItems) ?? "(null)");
+        Eq("enter: CONTROL: the item the core shows sends nothing",
+            "(null)", PanelWire.EnterCommit("0", "0", "0", angleItems) ?? "(null)");
+        Eq("enter: a blank editor sends nothing",
+            "(null)", PanelWire.EnterCommit(" ", "13", "13", angleItems) ?? "(null)");
+        // flask § 505: Up/Down with the list shut step from the CORE's item.
+        Eq("arrow: Down from 90 (index 5 of 8) picks 135 (6)", "6", PanelWire.ArrowPick(5, 8, true).ToString());
+        Eq("arrow: Up from 90 picks 45 (4)", "4", PanelWire.ArrowPick(5, 8, false).ToString());
+        Eq("arrow: Down at the last item stays there", "7", PanelWire.ArrowPick(7, 8, true).ToString());
+        Eq("arrow: Up at the first item stays there", "0", PanelWire.ArrowPick(0, 8, false).ToString());
+        Eq("arrow: Down from a free value picks the first", "0", PanelWire.ArrowPick(-1, 8, true).ToString());
+        Eq("arrow: Up from a free value picks the last", "7", PanelWire.ArrowPick(-1, 8, false).ToString());
+        Eq("arrow: an empty list picks nothing", "-1", PanelWire.ArrowPick(-1, 0, true).ToString());
+        // flask § 504: the platform blanks the editor after the undo restored it.
+        Eq("blur text: a blanked editor gives back what was typed",
+            "13", PanelWire.BlurText("", "13") ?? "(null)");
+        Eq("blur text: CONTROL: an editor with text is read as it is",
+            "31", PanelWire.BlurText("31", "13") ?? "(null)");
+        Eq("blur text: a box the person emptied stays empty",
+            "", PanelWire.BlurText("", "") ?? "(null)");
+        Eq("blur text: nothing typed and a blank box is nothing",
+            "(null)", PanelWire.BlurText(null, null) ?? "(null)");
+        Eq("combo blur: an item's text is a pick, left to the selection path",
+            "(null)", PanelWire.ComboBlurCommit("45°", "0", "0°", comboItems, false) ?? "(null)");
+        Eq("combo blur: focus moving into the combo's own dropdown is not leaving",
+            "(null)", PanelWire.ComboBlurCommit("13", "0", "0°", comboItems, true) ?? "(null)");
+        Eq("combo blur: no readable text (the template part missing) sends nothing",
+            "(null)", PanelWire.ComboBlurCommit(null, "0", "0°", comboItems, false) ?? "(null)");
+        // flask § 459, measured on the box: putting the box back after a
+        // commit can leave it EMPTY, and the next blur sent "" (BadValue).
+        Eq("combo blur: an empty box is not a value and sends nothing",
+            "(null)", PanelWire.ComboBlurCommit("", "0", "0°", comboItems, false) ?? "(null)");
+        Eq("combo blur: nor does a whitespace-only box",
+            "(null)", PanelWire.ComboBlurCommit("  ", "0", "0°", comboItems, false) ?? "(null)");
+        Eq("combo blur: CONTROL: an empty SHOWN text does not stop a typed value",
+            "27", PanelWire.ComboBlurCommit("27", "", "", comboItems, false) ?? "(null)");
 
         var list = PanelWire.ReadPanelList(
             "[{\"id\":\"align_panel_content\",\"summary\":\"Align\"},"
@@ -513,6 +786,14 @@ static class Program
         Eq("preview: no viewbox is no drawing", "(null)", ShowPreview(PanelWire.Preview(null, "<ellipse/>")));
         Eq("preview: an empty svg is no drawing", "(null)", ShowPreview(PanelWire.Preview("0 0 40 40", "")));
         Eq("preview: a blank viewbox is no drawing", "(null)", ShowPreview(PanelWire.Preview("  ", "<ellipse/>")));
+        // Row 52 (jas 910): an element_preview's `thumbnail.svg` is ONE WHOLE
+        // SVG DOCUMENT, drawn as sent: never wrapped (its namespaces are its
+        // own) and never recoloured (the element keeps its colours).
+        const string thumb = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 30 40\" preserveAspectRatio=\"xMidYMid meet\"><rect fill=\"currentColor\" jas:x=\"1\"/></svg>";
+        Eq("thumbnail: a whole document is drawn verbatim", thumb, PanelWire.Thumbnail(thumb) ?? "(null)");
+        Eq("thumbnail: no key is the blank square", "(null)", PanelWire.Thumbnail(null) ?? "(null)");
+        Eq("thumbnail: an empty string is the blank square", "(null)", PanelWire.Thumbnail("  ") ?? "(null)");
+        Eq("thumbnail: a fragment is not a document", "(null)", PanelWire.Thumbnail("<rect/>") ?? "(null)");
         Eq("swatch: null is no colour", "(null)", ShowRgb(PanelWire.SwatchColor(null)));
         // ─────────────────────────────────────────────────────────────
         // §1.2: a dropdown's `items` channel, read from the core's OWN bytes:
@@ -567,15 +848,301 @@ static class Program
         Eq("addressable: a negative index is no plan path", "False", PanelWire.Addressable("", "[3,-1]").ToString());
         Eq("addressable: an empty array is no plan path", "False", PanelWire.Addressable("", "[]").ToString());
         Eq("addressable: text that is not JSON is no plan path", "False", PanelWire.Addressable("", "row 3").ToString());
+        // jas §316 (#464): a plan entry names the events its node answers. A
+        // press is routed on a leaf whose events hold `click`, whatever its kind
+        // (an Artboards row's `text` was drawn deaf, STATUS-flask §315).
+        static string Ev(string? json) => PanelWire.ReadEvents(json) is { } ev ? string.Join(",", ev) : "(null)";
+        Eq("events: the declared order, read as sent", "click,click_and_wait", Ev("""["click","click_and_wait"]"""));
+        Eq("events: a node that answers nothing", "", Ev("[]"));
+        Eq("events: no channel, an older core, is no list", "(null)", Ev(null));
+        Eq("events: a channel that is not an array is no list", "(null)", Ev("""{"click":true}"""));
+        Eq("events: text that is not JSON is no list", "(null)", Ev("click"));
+        Eq("events: a non-string entry is skipped, the rest read", "click", Ev("""[3,"click",null]"""));
+        Eq("routes press: click with an id", "True", PanelWire.RoutesPress(new[] { "click" }, "ap_number", null).ToString());
+        Eq("routes press: click with only a plan path", "True", PanelWire.RoutesPress(new[] { "click" }, "", "[0,2,1]").ToString());
+        Eq("routes press: click with no address sends nothing", "False", PanelWire.RoutesPress(new[] { "click" }, "", null).ToString());
+        Eq("routes press: events without click", "False", PanelWire.RoutesPress(new[] { "click_and_wait" }, "ap_name", null).ToString());
+        Eq("routes press: an empty list", "False", PanelWire.RoutesPress(System.Array.Empty<string>(), "t", null).ToString());
+        Eq("routes press: no list, an older core, routes nothing", "False", PanelWire.RoutesPress(null, "t", null).ToString());
+        Eq("routes press: the name is exact, not a prefix", "False", PanelWire.RoutesPress(new[] { "click_and_wait", "clicks" }, "t", null).ToString());
+        // -- bind.z_index (the 10-30 sitting, finding 12: "I cannot get the fill
+        // swatch to come to the front") -------------------------------------------
+        // The toolbar swatches bind `z_index: if state.fill_on_top then 2 else 1`;
+        // the core resolves it into the leaf's values and the shell drew in plan
+        // order regardless, so the stroke swatch was always on top. `ZIndex` reads
+        // the resolved string; null is "no z", never a guessed 0.
+        static string Z(string? s) => PanelWire.ZIndex(s) is { } z ? z.ToString(System.Globalization.CultureInfo.InvariantCulture) : "(null)";
+        Eq("z_index: the core's \"2\" is 2", "2", Z("2"));
+        Eq("z_index: \"1\" is 1", "1", Z("1"));
+        Eq("z_index: a whole number written as a decimal is that integer", "2", Z("2.0"));
+        Eq("z_index: a negative order is kept", "-1", Z("-1"));
+        Eq("z_index: a fraction names no order and is refused", "(null)", Z("1.5"));
+        Eq("z_index: a word is refused", "(null)", Z("top"));
+        Eq("z_index: absent is no z", "(null)", Z(null));
+        // -- PRESS-AND-HOLD (the 10-30 sitting, finding 1: "I can't see flyouts on
+        // the toolbar"; the engine half is #771) -----------------------------------
+        // A `mouse_down`/`mouse_up` reply carries `"timers"`: `{"start", "delay_ms"}`
+        // or `{"cancel"}`. The shell runs the clock; the ENGINE keeps the effects and
+        // decides on the tick. `TimerWire.Parse` reads the list; an absent key is
+        // an empty list, never a throw.
+        static string TP(string reply) => string.Join(",", TimerWire.Parse(reply).Acts.Select(a =>
+            a.Cancel ? $"cancel:{a.Id}" : $"start:{a.Id}@{a.DelayMs}"));
+        // #778's review: a malformed act is REFUSED BY NAME (its own JSON text),
+        // never dropped silently. The engine emits none; the arm is the shape.
+        static string TR(string reply) => string.Join(" | ", TimerWire.Parse(reply).Refused);
+        // jas 864 item 4: a start names a `seq` and the tick echoes it, so a
+        // tick from an earlier press of the same slot cannot run a later one.
+        static string TS(string reply) => string.Join(",", TimerWire.Parse(reply).Acts.Select(a => a.Seq?.ToString() ?? "none"));
+        Eq("timers: a start carries its seq", "7",
+            TS("""{"timers":[{"start":"long_press_btn_hand_slot","delay_ms":250,"seq":7}]}"""));
+        Eq("timers: a cancel names no seq", "none", TS("""{"timers":[{"cancel":"a"}]}"""));
+        Eq("timers: a start with no seq still reads, seq none", "none", TS("""{"timers":[{"start":"a","delay_ms":5}]}"""));
+        Eq("timers: a seq that is not a whole number is refused by name", """{"start":"a","delay_ms":5,"seq":"x"}""",
+            TR("""{"timers":[{"start":"a","delay_ms":5,"seq":"x"}]}"""));
+        {
+            var tick = System.Text.Encoding.UTF8.GetString(
+                PanelWire.EventJson("btn_hand_slot", "timer", "long_press_btn_hand_slot", false, false, false, false, seq: 7));
+            Eq("timers: the tick echoes its seq", "True", tick.Contains("\"seq\":7").ToString());
+            var plain = System.Text.Encoding.UTF8.GetString(
+                PanelWire.EventJson("btn_hand_slot", "click", null, false, false, false, false));
+            Eq("timers: a press carries no seq", "False", plain.Contains("seq").ToString());
+        }
+        Eq("timers: a start with its delay", "start:long_press_btn_hand_slot@250",
+            TP("""{"doc_changed":false,"changed":[],"timers":[{"start":"long_press_btn_hand_slot","delay_ms":250}]}"""));
+        Eq("timers: a cancel", "cancel:long_press_btn_hand_slot", TP("""{"timers":[{"cancel":"long_press_btn_hand_slot"}]}"""));
+        Eq("timers: one reply can start one and cancel another, in order", "cancel:a,start:b@100",
+            TP("""{"timers":[{"cancel":"a"},{"start":"b","delay_ms":100}]}"""));
+        Eq("timers: well-formed acts refuse nothing", "", TR("""{"timers":[{"cancel":"a"},{"start":"b","delay_ms":100}]}"""));
+        Eq("timers: absent when no timer act happened", "", TP("""{"doc_changed":false,"changed":[]}"""));
+        Eq("timers: ...and an absent key refuses nothing", "", TR("""{"doc_changed":false,"changed":[]}"""));
+        Eq("timers: a start with no delay is refused, not defaulted", "", TP("""{"timers":[{"start":"a"}]}"""));
+        Eq("timers: ...and refused by name", """{"start":"a"}""", TR("""{"timers":[{"start":"a"}]}"""));
+        Eq("timers: a negative delay is refused by name", """{"start":"a","delay_ms":-5}""", TR("""{"timers":[{"start":"a","delay_ms":-5}]}"""));
+        Eq("timers: a fractional delay is refused by name", """{"start":"a","delay_ms":2.5}""", TR("""{"timers":[{"start":"a","delay_ms":2.5}]}"""));
+        Eq("timers: an entry with no id is refused, the rest read", "start:b@10", TP("""{"timers":[{"delay_ms":10},{"start":"b","delay_ms":10}]}"""));
+        Eq("timers: ...and the refused entry is named", """{"delay_ms":10}""", TR("""{"timers":[{"delay_ms":10},{"start":"b","delay_ms":10}]}"""));
+        Eq("timers: an empty cancel id is refused by name", """{"cancel":""}""", TR("""{"timers":[{"cancel":""}]}"""));
+        Eq("timers: an entry that is not an object is refused by name", "3", TR("""{"timers":[3]}"""));
+        Eq("timers: an act naming both start and cancel is refused, not read as either", "",
+            TP("""{"timers":[{"start":"a","delay_ms":5,"cancel":"a"}]}"""));
+        Eq("timers: ...and named", """{"start":"a","delay_ms":5,"cancel":"a"}""",
+            TR("""{"timers":[{"start":"a","delay_ms":5,"cancel":"a"}]}"""));
+        Eq("timers: a timers key that is not a list is refused by name", """{"start":"a","delay_ms":5}""",
+            TR("""{"timers":{"start":"a","delay_ms":5}}"""));
+        Eq("timers: each refusal is its own entry, in order", """3 | {"cancel":7}""", TR("""{"timers":[3,{"cancel":"ok"},{"cancel":7}]}"""));
+        Eq("timers: text that is not JSON is no acts, never a throw", "", TP("not json"));
+        // #778's review: the shell's clocks are keyed as the engine keys its
+        // pending set, by (panel, timer id). Two panels may pend the same id;
+        // a cancel or a restart on one never stops the other's clock.
+        static string PT(params string[] steps)
+        {
+            var t = new PendingTimers<string>();
+            var taken = new List<string>();
+            foreach (var s in steps)
+            {
+                var p = s.Split(' ');
+                if (p[0] == "put") { t.Put(p[1], p[2], p[3]); }
+                else { taken.Add(t.Take(p[1], p[2]) ?? "-"); }
+            }
+            return string.Join(",", taken) + "/" + t.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+        Eq("pending timers: one panel's clock is taken back by its key", "c1/0", PT("put tb x c1", "take tb x"));
+        Eq("pending timers: the same id on two panels is two clocks", "c2/1", PT("put tb x c1", "put lp x c2", "take lp x"));
+        Eq("pending timers: a cancel on one panel leaves the other's", "-/1", PT("put tb x c1", "take lp x"));
+        Eq("pending timers: a restart (take, then put) replaces only its own key", "c2,c1,c3/0",
+            PT("put tb x c1", "put lp x c2", "take lp x", "put lp x c3", "take tb x", "take lp x"));
+        Eq("pending timers: nothing pending takes nothing", "-/0", PT("take tb x"));
+        // The CLICK after a long press (jas's ruling on point 4; the web, the port of
+        // record, fires none): a press whose tick got a NON-EMPTY reply (the flyout
+        // opened) drops the slot's click; a StaleTimer answer (cancelled or raced)
+        // leaves it; a click before the answer waits for it, then goes or drops once.
+        static string LP(params string[] steps)
+        {
+            var sent = 0;
+            var g = new LongPressGate();
+            foreach (var s in steps)
+            {
+                switch (s)
+                {
+                    case "press": g.Pressed(); break;
+                    case "tick": g.TickSent(); break;
+                    case "open": g.Answered(nonEmpty: true); break;
+                    case "stale": g.Answered(nonEmpty: false); break;
+                    case "click": g.Click(() => sent++); break;
+                }
+            }
+            return sent.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+        Eq("long press: a plain click (no tick) clicks", "1", LP("press", "click"));
+        Eq("long press: the flyout opened, so the release does not click", "0", LP("press", "tick", "open", "click"));
+        Eq("long press: a stale tick (released first) leaves the click", "1", LP("press", "tick", "stale", "click"));
+        Eq("long press: a click before the answer waits, then drops on open", "0", LP("press", "tick", "click", "open"));
+        Eq("long press: a click before the answer waits, then goes once on stale", "1", LP("press", "tick", "click", "stale"));
+        Eq("long press: a new press forgets the last one's flyout", "1", LP("press", "tick", "open", "click", "press", "click"));
+        Eq("long press: an answer with no click pending sends nothing", "0", LP("press", "tick", "stale"));
+        // An act reply's `dialog` is STATE (the dialog open after the act; jas's
+        // ruling on #771's (a)), so a `mouse_up` after the flyout opened names the
+        // same dialog again. The shell opens only when the reply names a dialog
+        // that is not the one it shows. It compares with what it SHOWS, never the
+        // last reply: a flyout closed by another door must open again.
+        static string RO(string? reply, bool open, string? shown) => DialogWire.Reopens(reply, open, shown) ? "open" : "skip";
+        Eq("dialog door: a dialog named while none is shown opens", "open", RO("hand_alternates", false, null));
+        Eq("dialog door: the dialog already shown is not shown again", "skip", RO("hand_alternates", true, "hand_alternates"));
+        Eq("dialog door: a different dialog opens", "open", RO("color_picker", true, "hand_alternates"));
+        Eq("dialog door: the same id after it was closed elsewhere opens again", "open", RO("hand_alternates", false, "hand_alternates"));
+        Eq("dialog door: no dialog named opens nothing", "skip", RO(null, false, null));
+        Eq("dialog door: an empty name opens nothing", "skip", RO("", true, "hand_alternates"));
+        // -- THE NON-MODAL LOOK (#783; the 10-30 sitting, finding 1) ---------------
+        // A `modal: false` dialog is a POPOVER beside the control that opened it:
+        // no dimming backdrop, no title bar, its top-left at the opener's right
+        // edge and top (DIPs, in the dialog layer). A modal dialog keeps its look,
+        // centred, whatever opened it. A non-modal one with no opener the shell
+        // can place is centred, as the web centres one with no anchor.
+        static string LK(bool modal, (double X, double Y, double W, double H)? anchor)
+        {
+            var k = DialogWire.Look(modal, anchor);
+            var at = k.Left is { } l && k.Top is { } t
+                ? $"at {l.ToString(System.Globalization.CultureInfo.InvariantCulture)},{t.ToString(System.Globalization.CultureInfo.InvariantCulture)}"
+                : "centred";
+            return $"{(k.Dim ? "dim" : "clear")},{(k.TitleBar ? "title" : "bare")},{at}";
+        }
+        Eq("dialog look: a modal dialog is dimmed, titled and centred", "dim,title,centred", LK(true, null));
+        Eq("dialog look: ...even when a control opened it", "dim,title,centred", LK(true, (0, 120, 40, 40)));
+        Eq("dialog look: a flyout sits at its slot's right edge and top, bare", "clear,bare,at 40,120", LK(false, (0, 120, 40, 40)));
+        Eq("dialog look: the slot's own offset is kept", "clear,bare,at 46.5,200.25", LK(false, (4.5, 200.25, 42, 36)));
+        Eq("dialog look: a flyout with no placeable opener is centred, still bare", "clear,bare,centred", LK(false, null));
+        // The DISMISSING PRESS (#783's second door): a press outside a flyout
+        // closes it and does NOTHING else, so neither the press nor its release
+        // reaches what lies beneath. The smoke dismisses on the press and stays up,
+        // clear, until that press's release; a modal dialog's smoke only swallows.
+        static string OP(params string[] steps)
+        {
+            var g = new OutsidePress();
+            static string Opened(OutsidePress gate) { gate.Opened(); return "open"; }
+            return string.Join(",", steps.Select(s => s switch
+            {
+                "press" => g.Pressed(modal: false) ? "dismiss" : "swallow",
+                "press:modal" => g.Pressed(modal: true) ? "dismiss" : "swallow",
+                "closed" => g.HideOnClose() ? "hide" : "wait",
+                "release" => g.Released() ? "go" : "-",
+                "opened" => Opened(g),
+                _ => "?",
+            }));
+        }
+        Eq("outside press: dismiss on the press, hold the smoke to the release", "dismiss,wait,go", OP("press", "closed", "release"));
+        Eq("outside press: a release before the close arrives, then the close hides", "dismiss,-,hide", OP("press", "release", "closed"));
+        Eq("outside press: a modal dialog's smoke only swallows", "swallow,-", OP("press:modal", "release"));
+        Eq("outside press: a close with no press held hides at once", "hide", OP("closed"));
+        Eq("outside press: a refused dismiss leaves the dialog open; the next press is held afresh",
+            "dismiss,-,dismiss,wait,go", OP("press", "release", "press", "closed", "release"));
+        Eq("outside press: the gate forgets its press after the release", "dismiss,wait,go,hide", OP("press", "closed", "release", "closed"));
+        Eq("outside press: a stray release with nothing held does nothing", "-", OP("release"));
+        // #786's review (jas, LOW): a dialog that OPENS while a dismissing press
+        // still holds the smoke (a key shortcut with the button down) is not the
+        // one that press closed, so the release must not hide it.
+        Eq("outside press: a dialog opened before the release survives it", "dismiss,wait,open,-",
+            OP("press", "closed", "opened", "release"));
+        Eq("outside press: ...and a later outside press dismisses it as usual", "dismiss,wait,open,-,dismiss,wait,go",
+            OP("press", "closed", "opened", "release", "press", "closed", "release"));
+        Eq("outside press: the SAME dialog redrawn before its close keeps the press held", "dismiss,open,wait,go",
+            OP("press", "opened", "closed", "release"));
+        // ROW 56 (#796): a labelled icon_button's `parts`, the icon's and the
+        // label's rects in PLAN coordinates. The shell reads them relative to the
+        // leaf's own origin (its one subtraction), and draws each where it is told.
+        static string PR(string? json, long x, long y)
+        {
+            if (PanelWire.ReadParts(json, x, y) is not { } p) { return "(none)"; }
+            static string R(PanelWire.PartRect r) => $"{r.X},{r.Y} {r.W}x{r.H}";
+            return p.Label is { } l ? $"icon {R(p.Icon)} | label {R(l)}" : $"icon {R(p.Icon)} | no label";
+        }
+        Eq("parts: both, relative to the leaf's origin", "icon 10,4 28x28 | label 46,4 148x28",
+            PR("""{"icon":{"x":110,"y":54,"w":28,"h":28},"label":{"x":146,"y":54,"w":148,"h":28}}""", 100, 50));
+        Eq("parts: the icon alone (the engine sends no label with no room)", "icon 10,4 28x28 | no label",
+            PR("""{"icon":{"x":110,"y":54,"w":28,"h":28}}""", 100, 50));
+        Eq("parts: no key is no parts (an icon-only button)", "(none)", PR(null, 0, 0));
+        Eq("parts: a label without an icon is no parts", "(none)", PR("""{"label":{"x":1,"y":1,"w":9,"h":9}}""", 0, 0));
+        Eq("parts: an icon that is not four numbers is no parts", "(none)", PR("""{"icon":{"x":1,"y":1,"w":"9","h":9}}""", 0, 0));
+        Eq("parts: an empty icon is no parts", "(none)", PR("""{"icon":{"x":1,"y":1,"w":0,"h":9}}""", 0, 0));
+        Eq("parts: an empty label is dropped, the icon kept", "icon 1,1 9x9 | no label",
+            PR("""{"icon":{"x":1,"y":1,"w":9,"h":9},"label":{"x":12,"y":1,"w":0,"h":9}}""", 0, 0));
+        Eq("parts: text that is not JSON is no parts", "(none)", PR("parts", 0, 0));
+        // #803's LOW (jas, 10-31), measured on the box: the refresh arm gave every
+        // pane button a 1-DIP border (set when checked, the style's default when
+        // cleared), so a labelled face's parts sat 1.33 DIP right and down of the
+        // plan. A labelled face wears no border in either state, as the web's draws
+        // none; an icon-only button keeps its checked edge.
+        static string BE(bool on, bool labelled) => PanelWire.ButtonEdge(on, labelled) is { } e ? $"{e}" : "(style default)";
+        Eq("edge: a labelled face, checked, has none", "0", BE(true, true));
+        Eq("edge: a labelled face, unchecked, has none", "0", BE(false, true));
+        Eq("edge: an icon-only button, checked, keeps its 1", "1", BE(true, false));
+        Eq("edge: an icon-only button, unchecked, takes the style's", "(style default)", BE(false, false));
+        // Row 69 (flask 719-721, jas 722), measured on the box at 150%: a text-faced
+        // toggle's label line is 15.96 DIP high at the shell's font 12, and the plan
+        // draws every toggle 20 high. WinUI's own top padding, 5 (laid out at 5.33),
+        // ended the line at 21.29, and the toggle cut the bottom two pixel rows off
+        // every descender. The label's top must leave the line a whole pixel row
+        // (0.67 DIP at 150%) inside the toggle; 4 clears by 0.04 DIP, no row at all.
+        static double LaidOutAt150(double dip) => Math.Round(dip * 1.5, MidpointRounding.AwayFromZero) / 1.5;
+        var (padL, padT, padR, padB) = PanelWire.ToggleLabelPadding;
+        Eq("toggle label: the template's left 8, a top of 3, nothing right or below", "8,3,0,0", $"{padL},{padT},{padR},{padB}");
+        var toggleSpare = 20 - (LaidOutAt150(padT) + 15.96);
+        Check("toggle label: its 15.96 line ends a whole pixel row inside the 20-DIP toggle at 150%",
+            toggleSpare >= 2.0 / 3.0 - 0.01, $"spare {toggleSpare:0.##} DIP (needs 0.67)");
+        // O97 (flask STATUS 727): every pane wrote its plan to the one SB_PLAN_OUT
+        // file, newest first, and since the canvas pane got a plan (dc9bceab, 10-13,
+        // its document tab) the canvas drew LAST. So rendered_tree.ps1 read the
+        // canvas's plan for every panel and refused each run by name. With SB_PANEL
+        // set, only that panel's pane writes the file; without it, every pane does.
+        Check("plan out: with SB_PANEL set, the canvas pane does not write the plan file",
+            !PanelWire.WritesPlanOut("canvas_pane", "layers_panel_content"), "canvas_pane wrote it");
+        Check("plan out: with SB_PANEL set, the toolbar pane does not write the plan file",
+            !PanelWire.WritesPlanOut("toolbar_pane", "layers_panel_content"), "toolbar_pane wrote it");
+        Check("plan out: with SB_PANEL set, the named panel writes the plan file",
+            PanelWire.WritesPlanOut("layers_panel_content", "layers_panel_content"), "the named panel did not");
+        Check("plan out: with SB_PANEL unset or empty, every pane writes it (unchanged)",
+            PanelWire.WritesPlanOut("canvas_pane", null) && PanelWire.WritesPlanOut("canvas_pane", ""), "a pane was silenced");
+        // Dialogs at level 2 (flask STATUS 749): the open dialog's plan goes to the
+        // same file ONLY when SB_PANEL names that dialog. Unset means "every pane"
+        // for the dock, and a dialog must never overwrite the dock's file then.
+        Check("plan out: a dialog SB_PANEL names writes the plan file",
+            PanelWire.DialogWritesPlanOut("document_setup", "document_setup"), "the named dialog did not");
+        Check("plan out: a dialog writes nothing with SB_PANEL unset or empty",
+            !PanelWire.DialogWritesPlanOut("document_setup", null) && !PanelWire.DialogWritesPlanOut("document_setup", ""), "a dialog wrote over the dock's file");
+        Check("plan out: a dialog writes nothing when SB_PANEL names a panel or another dialog",
+            !PanelWire.DialogWritesPlanOut("document_setup", "layers_panel_content") && !PanelWire.DialogWritesPlanOut("document_setup", "print"), "the wrong dialog wrote");
+        // The engine opener (piece 2, `jas_dialog_open`): SB_DIALOG_OPEN=<dialog id>
+        // opens that dialog in the engine with no menubar item, and
+        // SB_DIALOG_PARAMS its literal params (a JSON object, `{}` when unset), so a
+        // level-2 run reaches a dialog only a panel, a tool or another dialog opens.
+        {
+            var dkUnset = PanelWire.DialogOpenKnob(null, null);
+            Check("dialog open: unset asks for nothing", dkUnset.Id is null && dkUnset.Refusal is null, $"id={dkUnset.Id} refusal={dkUnset.Refusal}");
+            var dkBlank = PanelWire.DialogOpenKnob("  ", "{\"x\":1}");
+            Check("dialog open: a blank id asks for nothing, whatever the params", dkBlank.Id is null && dkBlank.Refusal is null, $"id={dkBlank.Id} refusal={dkBlank.Refusal}");
+            var dkBare = PanelWire.DialogOpenKnob("color_picker", null);
+            Eq("dialog open: an id alone opens it with {} params", "color_picker|{}|", $"{dkBare.Id}|{dkBare.Params}|{dkBare.Refusal}");
+            var dkGiven = PanelWire.DialogOpenKnob(" layer_options ", " {\"layer\":0} ");
+            Eq("dialog open: the id and params are trimmed and kept", "layer_options|{\"layer\":0}|", $"{dkGiven.Id}|{dkGiven.Params}|{dkGiven.Refusal}");
+            var dkBadId = PanelWire.DialogOpenKnob("Color Picker", null);
+            Eq("dialog open: an id that is not [a-z0-9_]+ is refused by name", "|SB_DIALOG_OPEN='Color Picker' is not a dialog id ([a-z0-9_]+)", $"{dkBadId.Id}|{dkBadId.Refusal}");
+            var dkBadParams = PanelWire.DialogOpenKnob("color_picker", "[1,2]");
+            Eq("dialog open: params that are not a JSON object are refused by name", "|SB_DIALOG_PARAMS='[1,2]' is not a JSON object", $"{dkBadParams.Id}|{dkBadParams.Refusal}");
+        }
         // S1 (the dialog door, design §3): a `button`'s face and whether a press
         // can reach the core. A dialog's OK/Cancel carry NO id; the plan path is
         // their address, as a library swatch's is. `icon_button` keeps its rule.
+        // Finding K (flask § 568): a `bind: label:` arrives as `bind.label` and
+        // replaces every other label, as the web's render_button does.
+        Eq("button: a bound label (bind.label) wins over everything", "Add Side",
+            PanelWire.ButtonLabel("Add Side", "Save “doc.svg”", "OK", "tip", "b"));
+        Eq("button: a bound label with no other label at all", "Add Side",
+            PanelWire.ButtonLabel("Add Side", null, null, null, ""));
         Eq("button: an engine-resolved label wins over the literal", "Save “doc.svg”",
-            PanelWire.ButtonLabel("Save “doc.svg”", "OK", "tip", "b"));
-        Eq("button: the literal label", "OK", PanelWire.ButtonLabel(null, "OK", "tip", "b"));
-        Eq("button: no label falls back to the summary", "tip", PanelWire.ButtonLabel(null, null, "tip", "b"));
-        Eq("button: then to the id", "b", PanelWire.ButtonLabel(null, null, null, "b"));
-        Eq("button: nothing at all is an empty face, never null", "", PanelWire.ButtonLabel(null, null, null, ""));
+            PanelWire.ButtonLabel(null, "Save “doc.svg”", "OK", "tip", "b"));
+        Eq("button: the literal label", "OK", PanelWire.ButtonLabel(null, null, "OK", "tip", "b"));
+        Eq("button: no label falls back to the summary", "tip", PanelWire.ButtonLabel(null, null, null, "tip", "b"));
+        Eq("button: then to the id", "b", PanelWire.ButtonLabel(null, null, null, null, "b"));
+        Eq("button: nothing at all is an empty face, never null", "", PanelWire.ButtonLabel(null, null, null, null, ""));
         Eq("clickable: a button by plan path alone, a dialog's OK", "True",
             PanelWire.Clickable("button", "", "[1,0]").ToString());
         Eq("clickable: a button with neither id nor path", "False",
@@ -610,6 +1177,1152 @@ static class Program
         Eq("close: 1 closed the document", "closed", ActWire.CloseReading(1));
         Eq("close: 0 found none open", "none-open", ActWire.CloseReading(0));
         Eq("close: 255 had no engine", "no-engine", ActWire.CloseReading(255));
+        // jas §300: every act reply names a window close (`"close_window":
+        // <bool>`): `quit` with nothing edited, and Save Changes' Don't Save.
+        // The shell closes ONLY on a named true, never on a refusal or a guess.
+        Eq("close_window: quit with nothing edited closes", "True",
+            ActWire.CloseWindow("""{"changed":[],"close_window":true,"dialog":null,"doc_changed":false,"remove_tab":null}""").ToString());
+        Eq("close_window: quit with an edit asks first and keeps the window", "False",
+            ActWire.CloseWindow("""{"changed":[],"close_window":false,"dialog":"save_changes_window","doc_changed":false,"remove_tab":null}""").ToString());
+        Eq("close_window: an older engine with no key keeps the window", "False",
+            ActWire.CloseWindow("""{"changed":[],"dialog":null,"doc_changed":false}""").ToString());
+        Eq("close_window: a non-boolean keeps the window", "False|False",
+            ActWire.CloseWindow("""{"close_window":"true"}""").ToString() + "|"
+            + ActWire.CloseWindow("""{"close_window":1}""").ToString());
+        Eq("close_window: a refusal's empty reply keeps the window", "False", ActWire.CloseWindow("").ToString());
+        Eq("close_window: unreadable bytes keep the window", "False", ActWire.CloseWindow("{").ToString());
+        // jas §637 (#733): every act reply carries `"export_pdf": <file name> | null`.
+        // A string asks the shell to save the document's PDF (`jas_document_pdf`)
+        // under that suggested name; anything else saves nothing.
+        Eq("export_pdf: Print's suggested name is read", "Untitled-1.pdf",
+            ActWire.ExportPdf("""{"changed":[],"export_pdf":"Untitled-1.pdf","doc_changed":false}""") ?? "(null)");
+        Eq("export_pdf: a null saves nothing", "(null)",
+            ActWire.ExportPdf("""{"changed":[],"export_pdf":null}""") ?? "(null)");
+        Eq("export_pdf: an older engine with no key saves nothing", "(null)",
+            ActWire.ExportPdf("""{"changed":[],"doc_changed":false}""") ?? "(null)");
+        Eq("export_pdf: a non-string or unreadable reply saves nothing", "(null)|(null)",
+            (ActWire.ExportPdf("""{"export_pdf":1}""") ?? "(null)") + "|" + (ActWire.ExportPdf("{not json") ?? "(null)"));
+        Check("export_pdf: bytes that open %PDF- are a PDF",
+            ActWire.IsPdf(System.Text.Encoding.ASCII.GetBytes("%PDF-1.4 %...")), "");
+        Check("export_pdf: empty or non-PDF bytes are not saved",
+            !ActWire.IsPdf(Array.Empty<byte>()) && !ActWire.IsPdf(System.Text.Encoding.ASCII.GetBytes("<svg/>")), "");
+        // The name is the ENGINE's suggestion, used as a FILE NAME only: a
+        // path in it must never steer the write out of the chosen folder.
+        Eq("export_pdf: a plain name is kept", "Untitled-1.pdf", ActWire.PdfFileName("Untitled-1.pdf") ?? "(null)");
+        Eq("export_pdf: a name with a directory part is refused", "(null)|(null)|(null)",
+            (ActWire.PdfFileName("../x.pdf") ?? "(null)") + "|" + (ActWire.PdfFileName(@"C:\t\x.pdf") ?? "(null)")
+            + "|" + (ActWire.PdfFileName("a/b.pdf") ?? "(null)"));
+        Eq("export_pdf: an empty name is refused", "(null)", ActWire.PdfFileName("") ?? "(null)");
+
+        // jas §642 (#738): every layout reply carries `panes` and
+        // `canvas_maximized`; an act reply carries `layout` (the whole layout) or
+        // null. The shell SHOWS what they say and decides nothing.
+        const string PanesLayout = """{"dock":{"groups":[]},"panes":{"toolbar":false,"canvas":true,"dock":true},"canvas_maximized":false}""";
+        var panes = LayoutWire.Panes(PanesLayout);
+        Eq("panes: read from a layout", "toolbar=False canvas=True dock=True max=False",
+            panes is { } p0 ? $"toolbar={p0.Toolbar} canvas={p0.Canvas} dock={p0.Dock} max={p0.CanvasMaximized}" : "(null)");
+        Check("panes: an older layout with no `panes` reads null, never 'all hidden'",
+            LayoutWire.Panes("""{"dock":{"groups":[]}}""") is null, "");
+        Check("panes: a non-bool member reads null",
+            LayoutWire.Panes("""{"panes":{"toolbar":"no","canvas":true,"dock":true},"canvas_maximized":false}""") is null, "");
+        Check("panes: unreadable bytes read null", LayoutWire.Panes("{nope") is null, "");
+        Eq("layout: an act reply's layout is passed on whole", PanesLayout,
+            ActWire.Layout("{\"changed\":[],\"layout\":" + PanesLayout + "}") ?? "(null)");
+        Eq("layout: a null layout (no layout effect ran) is none", "(null)",
+            ActWire.Layout("""{"changed":[],"layout":null}""") ?? "(null)");
+
+        // jas row 312 (flask STATUS 1074, ruled 1076): the dock's width is the
+        // ENGINE's. The shell sends a resize and draws `pane_widths.dock`, the width
+        // the engine clamped it to (150-500), holding no clamp of its own; at launch
+        // it seeds the engine with its own 237, so every plan is still asked at 228.
+        static string Dw(double? v) => v is { } d ? d.ToString(System.Globalization.CultureInfo.InvariantCulture) : "(null)";
+        Eq("dock width: read from a layout's pane_widths", "500",
+            Dw(LayoutWire.DockPaneWidth("""{"panes":{"toolbar":true,"canvas":true,"dock":true},"canvas_maximized":false,"pane_widths":{"dock":500}}""")));
+        Eq("dock width: no pane_widths (no pane layout, or an older engine) reads null, never a guessed width",
+            "(null)", Dw(LayoutWire.DockPaneWidth(PanesLayout)));
+        Eq("dock width: a non-number, or unreadable bytes, reads null", "(null)|(null)",
+            Dw(LayoutWire.DockPaneWidth("""{"pane_widths":{"dock":"wide"}}""")) + "|" + Dw(LayoutWire.DockPaneWidth("{nope")));
+        Eq("dock drag: a right-edge dock widens as the pointer moves LEFT, by the pointer's travel", "277|197",
+            Dw(DockWire.DockWidthForDrag(237, 1000, 960)) + "|" + Dw(DockWire.DockWidthForDrag(237, 1000, 1040)));
+        Eq("dock resize op: the dock by KIND (jas STATUS-flask 1080), no height, the width as asked", """{"op":"resize_pane","kind":"dock","width":237}|{"op":"resize_pane","kind":"dock","width":151.5}""",
+            LayoutWire.ResizeDock(237) + "|" + LayoutWire.ResizeDock(151.5));
+        // Measured live on Windows: widened to 500, each right-dock group drew its
+        // 491 plan inside a 228-wide host (the view's constructor width), centred
+        // 135 DIP in, its right part cut by the window. The snapshot named a width
+        // only for an edge dock, so a right-dock (`dock{i}`) group never drew wider.
+        Eq("snapshot width: a right-dock group and an edge group draw at their plan's width; a floating group keeps its own", "491|300|0",
+            DockWire.SnapshotWidth("dock0", 491) + "|" + DockWire.SnapshotWidth("edgeL0g0", 300) + "|" + DockWire.SnapshotWidth("float3g0", 228));
+        // jas row 313 (STATUS-flask 1083): a group that ENTERS the right dock after
+        // a widen (a tear-out, then a redock) has no remembered width, so it was
+        // planned at the 228 the dock opened with, in a 500 column. A right-dock
+        // key with no width of its own takes the right dock's current plan width;
+        // a floating group keeps the width it was asked at, as before.
+        Eq("open width: own width wins; a right-dock key takes the dock's; a floating or edge key keeps its ask", "300|491|228|260",
+            DockWire.OpenWidth("dock0", 300, 491, 228) + "|" + DockWire.OpenWidth("dock2", null, 491, 228) + "|"
+            + DockWire.OpenWidth("float1g0", null, 491, 228) + "|" + DockWire.OpenWidth("edgeL0g0", 260, 491, 228));
+        // jas's LOW on #1193 (STATUS-flask 1089): the edge case above has a width
+        // of its own, so it witnesses "own wins" again. A NEW edge group has none
+        // yet, and must keep its ask, not take the right dock's. The mutant that
+        // tests "not floating" instead of "a dock{i} key" passed the four cases above.
+        Eq("open width: an edge key with no width of its own keeps its ask, not the right dock's", "228",
+            DockWire.OpenWidth("edgeL0g0", null, 491, 228).ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Eq("dock plan width: a drawn dock less its two pads and its border; today's 237 is 228", "228|141|491",
+            Dw(DockWire.PaneAvailFor(237, 1)) + "|" + Dw(DockWire.PaneAvailFor(150, 1)) + "|" + Dw(DockWire.PaneAvailFor(500, 1)));
+        Eq("layout: an older engine with no key is none", "(null)",
+            ActWire.Layout("""{"changed":[]}""") ?? "(null)");
+
+        // jas §644/#753: a key pressed in a focused PANEL goes to the panel door,
+        // `{"panel": <content id>, "key", "mods"}`, which resolves the panel's
+        // own `keyboard:` rows. Only the keys those rows bind are forwarded; an
+        // unbound one comes back `UnboundPanelKey` and goes on to the document.
+        var pk = System.Text.Json.JsonDocument.Parse(KeyWire.Request("ArrowDown", false, false, false, "layers_panel_content")!);
+        Eq("panel key: the request names its panel", "layers_panel_content",
+            pk.RootElement.TryGetProperty("panel", out var pkp) ? pkp.GetString() ?? "(null)" : "(absent)");
+        Eq("panel key: ...and its key", "ArrowDown", pk.RootElement.GetProperty("key").GetString() ?? "");
+        var dk = System.Text.Json.JsonDocument.Parse(KeyWire.Request("Delete", false, false, false)!);
+        Check("panel key: a document key names no panel", !dk.RootElement.TryGetProperty("panel", out _), "");
+        Eq("panel key: F2 is named", "F2", KeyWire.Name(0xF705) ?? "(null)");
+        Check("panel key: the arrows, F2, Enter, Escape, Delete and Backspace are forwarded",
+            new uint[] { 0xF700, 0xF701, 0xF702, 0xF703, 0xF705, 0x0D, 0x1B, 0x7F, 0x08 }.All(c => PanelKeys.Forwards(c, ctrl: false)), "");
+        Check("panel key: Ctrl+A is forwarded (the tree's select-all)", PanelKeys.Forwards('a', ctrl: true), "");
+        Check("panel key: a plain letter is not (it is the document's shortcut)", !PanelKeys.Forwards('a', ctrl: false), "");
+        // jas §934 item 3 (row 119, #934): the engine sends a COMMAND chord no
+        // panel row binds on to the menubar's route, so the shell offers every
+        // Ctrl chord to the panel door. Ctrl+Z on a focused tree undoes there.
+        Check("panel key: Ctrl+Z is forwarded (row 119: the door falls it through to Undo)", PanelKeys.Forwards('z', ctrl: true), "");
+        Check("panel key: any Ctrl+letter is forwarded (the door, not the shell, decides who binds it)",
+            "abcdefghijklmnopqrstuvwxyz".All(c => PanelKeys.Forwards(c, ctrl: true)), "");
+        Check("panel key: Ctrl+= and Ctrl+- are forwarded (Zoom In and Out fall through too)",
+            PanelKeys.Forwards('=', ctrl: true) && PanelKeys.Forwards('-', ctrl: true), "");
+        Check("panel key: a plain letter is still not (A alone is the canvas's tool letter, never the door's)",
+            !"abcdefghijklmnopqrstuvwxyz".Any(c => PanelKeys.Forwards(c, ctrl: false)), "");
+        Check("panel key: no key code is not a chord", !PanelKeys.Forwards(0, ctrl: true), "");
+        Check("panel key: Home and Tab are not", !PanelKeys.Forwards(0xF729, false) && !PanelKeys.Forwards(0x09, false), "");
+        // flask §656: the keys a scrolling dock would take on their way up (the
+        // arrows, Home, End) are routed from the pane's focus BEFORE the
+        // scroller sees them; every other key bubbles as before.
+        Check("panel key: the arrows, Home and End go before the scroller",
+            new uint[] { 0xF700, 0xF701, 0xF702, 0xF703, 0xF729, 0xF72B }.All(PanelKeys.BeforeScroller), "");
+        Check("panel key: F2, Enter, Escape, Delete, Backspace, Tab and a letter do not",
+            !new uint[] { 0xF705, 0x0D, 0x1B, 0x7F, 0x08, 0x09, 'a', 0 }.Any(PanelKeys.BeforeScroller), "");
+        Check("panel key: an UnboundPanelKey refusal is read",
+            KeyWire.UnboundPanelKey("""{"panel_event":"UnboundPanelKey","detail":"Delete"}"""), "");
+        Check("panel key: any other refusal is not",
+            !KeyWire.UnboundPanelKey("""{"panel_event":"KeyUnhandled","detail":"x"}""") && !KeyWire.UnboundPanelKey(""), "");
+        // jas §647/#757: a text field the plan SHOWS that it did not show at the
+        // last draw (F2's rename field) takes the keyboard, as the web's and the
+        // Mac's rename inputs do; otherwise it appears and swallows nothing.
+        var rows = new (string Path, string Type, bool Shown)[]
+        {
+            ("[3,0,6]", "text", true), ("[3,0,7]", "text_input", true),
+            ("[3,1,7]", "text_input", false), ("[0,2]", "number_input", true),
+        };
+        Eq("input focus: the shown fields, in plan order", "[3,0,7] [0,2]",
+            string.Join(" ", PanelWire.ShownInputs(rows)));
+        Eq("input focus: the first field shown now and not before takes focus", "[3,0,7]",
+            PanelWire.InputToFocus(new HashSet<string> { "[0,2]" }, PanelWire.ShownInputs(rows)) ?? "(null)");
+        Eq("input focus: nothing newly shown takes nothing", "(null)",
+            PanelWire.InputToFocus(new HashSet<string> { "[0,2]", "[3,0,7]" }, PanelWire.ShownInputs(rows)) ?? "(null)");
+        Eq("input focus: a panel's first draw takes nothing (an open never steals focus)", "(null)",
+            PanelWire.InputToFocus(null, PanelWire.ShownInputs(rows)) ?? "(null)");
+        // flask §656: a press on a leaf that does not answer `click` (a Layers
+        // name answers only `double_click`) belongs to the innermost row around
+        // it that does, as a click bubbles on the web. The row's surface is a
+        // sibling beneath the leaf, so XAML never takes it there by itself.
+        static PanelWire.HitBox Hit(string path, params string[] events) => new(path, "", 0, 0, 10, 10, events);
+        var layerRows = new List<PanelWire.HitBox>
+        {
+            Hit("[3]", "click"), Hit("[3,5]", "click", "double_click"), Hit("[3,5,9]", "click"), Hit("[3,6]", "double_click"),
+        };
+        Eq("press target: a name's press goes to its row", "[3,5]",
+            PanelWire.PressTarget(layerRows, "[3,5,7]")?.Path ?? "(null)");
+        Eq("press target: the innermost answering row wins", "[3,5,9]",
+            PanelWire.PressTarget(layerRows, "[3,5,9,0]")?.Path ?? "(null)");
+        Eq("press target: a row that does not answer click is passed over", "[3]",
+            PanelWire.PressTarget(layerRows, "[3,6,7]")?.Path ?? "(null)");
+        Eq("press target: [3,5] does not enclose [3,50,7]", "[3]",
+            PanelWire.PressTarget(layerRows, "[3,50,7]")?.Path ?? "(null)");
+        Eq("press target: a row never encloses itself", "[3]",
+            PanelWire.PressTarget(layerRows, "[3,5]")?.Path ?? "(null)");
+        Eq("press target: nothing around it, nothing", "(null)",
+            PanelWire.PressTarget(layerRows, "[4,0]")?.Path ?? "(null)");
+        Eq("press target: no rows, nothing", "(null)",
+            PanelWire.PressTarget(new List<PanelWire.HitBox>(), "[3,5,7]")?.Path ?? "(null)");
+        // Which columns show: a pane is shown when the engine says so and the
+        // canvas is not maximized (maximized gives the canvas the whole width).
+        Eq("panes: the toolbar hidden, the dock shown", "toolbar=False dock=True",
+            PaneRule.Shown(new PaneState(false, true, true, false)) is var s1 ? $"toolbar={s1.Toolbar} dock={s1.Dock}" : "");
+        Eq("panes: maximized hides both side columns", "toolbar=False dock=False",
+            PaneRule.Shown(new PaneState(true, true, true, true)) is var s2 ? $"toolbar={s2.Toolbar} dock={s2.Dock}" : "");
+        Eq("panes: all shown", "toolbar=True dock=True",
+            PaneRule.Shown(new PaneState(true, true, true, false)) is var s3 ? $"toolbar={s3.Toolbar} dock={s3.Dock}" : "");
+
+        // jas §364 (plan § 5 slice 8): every act reply carries
+        // `"clipboard_write": <text> | null`. A string goes on the system
+        // clipboard UNCHANGED; anything else writes nothing.
+        Eq("clipboard_write: Copy's text is read unchanged", "{\"a\":1}\n\u00e9",
+            ActWire.ClipboardWrite("{\"changed\":[],\"clipboard_write\":\"{\\\"a\\\":1}\\n\u00e9\",\"doc_changed\":false}") ?? "(null)");
+        Eq("clipboard_write: a null writes nothing", "(null)",
+            ActWire.ClipboardWrite("""{"changed":[],"clipboard_write":null,"doc_changed":false}""") ?? "(null)");
+        Eq("clipboard_write: an older engine with no key writes nothing", "(null)",
+            ActWire.ClipboardWrite("""{"changed":[],"doc_changed":false}""") ?? "(null)");
+        Eq("clipboard_write: a non-string writes nothing", "(null)|(null)",
+            (ActWire.ClipboardWrite("""{"clipboard_write":1}""") ?? "(null)") + "|"
+            + (ActWire.ClipboardWrite("""{"clipboard_write":{"text":"x"}}""") ?? "(null)"));
+        Eq("clipboard_write: an empty reply or unreadable bytes write nothing", "(null)|(null)",
+            (ActWire.ClipboardWrite("") ?? "(null)") + "|" + (ActWire.ClipboardWrite("{") ?? "(null)"));
+        Eq("clipboard_write: an empty string is a string, written as it is", "",
+            ActWire.ClipboardWrite("""{"clipboard_write":""}""") ?? "(null)");
+        // A paste with no `clipboard` field is refused, nothing run, with
+        // `{"panel_event":"NeedsClipboard","detail":"<action>"}` on the error
+        // channel. The reader names the action, or null for any other channel.
+        Eq("needs clipboard: the refusal names its action", "menu_paste",
+            ActWire.NeedsClipboard("""{"panel_event":"NeedsClipboard","detail":"menu_paste"}""") ?? "(null)");
+        Eq("needs clipboard: another refusal is not it", "(null)|(null)",
+            (ActWire.NeedsClipboard("""{"panel_event":"KeyUnhandled","detail":"v"}""") ?? "(null)") + "|"
+            + (ActWire.NeedsClipboard("""{"panel_event":"Unchanged","detail":"NeedsClipboard"}""") ?? "(null)"));
+        Eq("needs clipboard: a clear or unreadable channel is not it", "(null)|(null)",
+            (ActWire.NeedsClipboard("") ?? "(null)") + "|" + (ActWire.NeedsClipboard("{") ?? "(null)"));
+        Eq("needs clipboard: a refusal with no detail still asks, unnamed", "",
+            ActWire.NeedsClipboard("""{"panel_event":"NeedsClipboard"}""") ?? "(null)");
+        // The resend is THE SAME request with `clipboard` added: the text, or
+        // a JSON null when the clipboard holds none or the read threw.
+        Eq("with clipboard: the text is added to the same request",
+            """{"menu_item":"paste","clipboard":"a\"b\n"}""",
+            ActWire.WithClipboard("""{"menu_item":"paste"}""", "a\"b\n"));
+        Eq("with clipboard: no text is a JSON null",
+            """{"key":"v","mods":{"shift":false,"alt":false,"ctrl":true},"clipboard":null}""",
+            ActWire.WithClipboard("""{"key":"v","mods":{"shift":false,"alt":false,"ctrl":true}}""", null));
+        Eq("with clipboard: a second read replaces the first, never two keys",
+            """{"menu_item":"paste","clipboard":"new"}""",
+            ActWire.WithClipboard("""{"menu_item":"paste","clipboard":"old"}""", "new"));
+        // Never retry silently, and never twice: a request that already
+        // carried the clipboard and is refused for it again is a failure.
+        Eq("clipboard step: a refusal for the clipboard reads it", "read",
+            ActWire.ClipboardStep("menu_paste", carried: false));
+        Eq("clipboard step: refused again after carrying it is a failure", "refused-again",
+            ActWire.ClipboardStep("menu_paste", carried: true));
+        Eq("clipboard step: any other refusal reads nothing", "none|none",
+            ActWire.ClipboardStep(null, carried: false) + "|" + ActWire.ClipboardStep(null, carried: true));
+        // jas §314: a key goes to the engine as `{"key": <name>, "mods": {...}}`
+        // through `jas_dispatch_action`; the engine resolves it, the shell holds
+        // no binding. Every flag is written, true or false.
+        Eq("key: Delete with no modifier", """{"key":"Delete","mods":{"shift":false,"alt":false,"ctrl":false}}""",
+            KeyWire.Request("Delete", shift: false, alt: false, ctrl: false) ?? "(null)");
+        Eq("key: Ctrl+Shift+z", """{"key":"z","mods":{"shift":true,"alt":false,"ctrl":true}}""",
+            KeyWire.Request("z", shift: true, alt: false, ctrl: true) ?? "(null)");
+        Eq("key: a quote is escaped as JSON", """{"key":"\"","mods":{"shift":false,"alt":true,"ctrl":false}}""",
+            KeyWire.Request("\"", shift: false, alt: true, ctrl: false) ?? "(null)");
+        Eq("key: an empty name is no request", "(null)", KeyWire.Request("", false, false, false) ?? "(null)");
+        // flask §556 finding H: a refused command chord names its menu action,
+        // which the shell runs; nothing else is read as one.
+        Eq("key: a refused chord names its menu action", "save",
+            KeyWire.MenuAction("""{"panel_event":"KeyUnhandled","detail":"s","menu_action":"save","params":{}}""") ?? "(null)");
+        Eq("key: an unhandled key with no action names none", "(null)",
+            KeyWire.MenuAction("""{"panel_event":"KeyUnhandled","detail":"k"}""") ?? "(null)");
+        Eq("key: another refusal class is never a menu action", "(null)",
+            KeyWire.MenuAction("""{"panel_event":"BadKey","detail":"s","menu_action":"save"}""") ?? "(null)");
+        Eq("key: an empty or unreadable channel names none", "(null)|(null)|(null)",
+            (KeyWire.MenuAction("") ?? "(null)") + "|" + (KeyWire.MenuAction("not json") ?? "(null)")
+            + "|" + (KeyWire.MenuAction("""{"panel_event":"KeyUnhandled","menu_action":7}""") ?? "(null)"));
+        // The gradient slider's picture (gradient.yaml grad_slider), DISPLAY ONLY
+        // as in every port: `bind.stops` is the plan's JSON text, each stop
+        // {color, location, midpoint_to_next?, opacity}, keys in any order.
+        const string twoStops = """[{"color":"#000000","location":0,"midpoint_to_next":50,"opacity":100},{"color":"#ffffff","location":100,"opacity":100}]""";
+        Eq("gradient: two stops parse with their fields", "#000000@0/50/100|#ffffff@100/50/100",
+            string.Join("|", GradientSliderWire.Stops(twoStops)!.Select(st => $"{st.Color}@{st.Location}/{st.Midpoint}/{st.Opacity}")));
+        Eq("gradient: a midpoint sits between its pair, at midpoint_to_next %", "0|25|80",
+            string.Join("|", new[] { (0.0, 100.0, 0.0), (0.0, 50.0, 50.0), (60.0, 100.0, 50.0) }
+                .Select(t => GradientSliderWire.MidpointLocation(new GradientSliderWire.Stop("#000000", 100, t.Item1, t.Item3),
+                                                                 new GradientSliderWire.Stop("#000000", 100, t.Item2, 50)).ToString())));
+        Eq("gradient: a percentage outside 0..100 is REFUSED, never clamped, and so is an unparsable list", "(null)|(null)|(null)|(null)|(null)",
+            (GradientSliderWire.Stops("""[{"color":"#000000","location":-5},{"color":"#000000","location":40}]""")?.Count.ToString() ?? "(null)")
+            + "|" + (GradientSliderWire.Stops("""[{"color":"#000000","location":0,"opacity":140},{"color":"#000000","location":40}]""")?.Count.ToString() ?? "(null)")
+            + "|" + (GradientSliderWire.Stops("not json")?.Count.ToString() ?? "(null)")
+            + "|" + (GradientSliderWire.Stops("""{"color":"#000000"}""")?.Count.ToString() ?? "(null)")
+            + "|" + (GradientSliderWire.Stops("""[{"location":5}]""")?.Count.ToString() ?? "(null)"));
+        Eq("gradient: the selected index reads -1 when absent or not a number", "0|-1|-1|2",
+            $"{GradientSliderWire.Index("0")}|{GradientSliderWire.Index("-1")}|{GradientSliderWire.Index(null)}|{GradientSliderWire.Index("2")}");
+        // Node 3b (council 10-21 ⑤): the pointer's DIPs as the gesture's RAW
+        // parameters. The plan's slider is 24 DIP tall; at 200 wide the stop
+        // radius is 4.8, the diamond 6, the bar's top 7, its width 190.4 and its
+        // height 7.4, so its centre line is at 10.7. Expected values are from a
+        // Python mirror of LayoutOf/Point, rounded to 6 places for the print.
+        static string R6(double v) => Math.Round(v, 6).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var slider = GradientSliderWire.LayoutOf(200, 24);
+        Eq("gradient pointer: the layout at 200 x 24", "4.8|6|7|190.4|7.4",
+            slider is { } sl ? $"{R6(sl.R)}|{R6(sl.D)}|{R6(sl.BarTop)}|{R6(sl.BarW)}|{R6(sl.BarH)}" : "(null)");
+        string PointAt(double x, double y) =>
+            slider is { } sl2 && GradientSliderWire.Point(sl2, x, y) is var (loc, dy) ? $"{R6(loc)}|{R6(dy)}" : "(null)";
+        string RoundTrip(double loc) => slider is { } sl3 ? PointAt(GradientSliderWire.At(sl3, loc), 10.7) : "(null)";
+        Eq("gradient pointer: a stop drawn at 0, 30 and 100 reads back its location, on the centre line",
+            "0|0 30|0 100|0", $"{RoundTrip(0)} {RoundTrip(30)} {RoundTrip(100)}");
+        Eq("gradient pointer: the surface's top-left corner is past the bar's start and above it, NOT clamped",
+            "-2.521008|-10.7", PointAt(0, 0));
+        Eq("gradient pointer: past the bar's end and below it, NOT clamped", "102.521008|20", PointAt(200, 30.7));
+        Eq("gradient pointer: a rect with no room for a bar takes no gesture", "(null)|(null)",
+            (GradientSliderWire.LayoutOf(9.6, 24) is null ? "(null)" : "layout") + "|"
+            + (GradientSliderWire.LayoutOf(200, 2) is null ? "(null)" : "layout"));
+        // Desk AED (flask §520): the diamond is drawn 6 DIP and was its own hit
+        // area, so a press 3 DIP right of its centre on its middle row missed.
+        // The target is the band above the bar, MidpointTarget wide, centred on
+        // the diamond; the nearer diamond takes a press where two overlap. At
+        // 200 x 24 the band is y 0..7 and a [0 100] pair's diamond is at x 100.
+        var gStops = GradientSliderWire.Stops("""[{"color":"#000000","location":0},{"color":"#ffffff","location":100}]""")!;
+        string MidAt(IReadOnlyList<GradientSliderWire.Stop> st, double x, double y) =>
+            slider is { } sl4 ? GradientSliderWire.MidpointAt(sl4, st, x, y)?.ToString() ?? "(null)" : "(no layout)";
+        // flask §527/§533: the drawn diamond is 6 DIP rotated 45°, so its top
+        // corner reaches DiamondOverhang = 6 (√2 − 1) / 2 ≈ 1.242641 DIP above
+        // the rect; the target reaches up with it, and no further.
+        Eq("gradient target: the diamond's corner overhang above the rect",
+            "1.242641", slider is { } sl5 ? GradientSliderWire.DiamondOverhang(sl5).ToString("0.######", System.Globalization.CultureInfo.InvariantCulture) : "(no layout)");
+        Eq("gradient target: the rows above the rect where the corner is drawn hit, and above the corner nothing does",
+            "0|0|(null)|(null)", $"{MidAt(gStops, 100, -1.2)}|{MidAt(gStops, 100, -1.24)}|{MidAt(gStops, 100, -1.25)}|{MidAt(gStops, 100, -2)}");
+        Eq("gradient target: §520's misses now hit (+3,+3 middle row; +2,+0 top row) and the centre still does",
+            "0|0|0", $"{MidAt(gStops, 103, 3)}|{MidAt(gStops, 102, 0)}|{MidAt(gStops, 100, 3)}");
+        Eq("gradient target: half the target either side, and no further", "0|0|(null)|(null)",
+            $"{MidAt(gStops, 100 - GradientSliderWire.MidpointTarget / 2, 3)}|{MidAt(gStops, 100 + GradientSliderWire.MidpointTarget / 2, 3)}"
+            + $"|{MidAt(gStops, 100 - GradientSliderWire.MidpointTarget / 2 - 0.5, 3)}|{MidAt(gStops, 100 + GradientSliderWire.MidpointTarget / 2 + 0.5, 3)}");
+        Eq("gradient target: the bar's top row is the bar's (add), never a diamond's", "(null)|(null)",
+            $"{MidAt(gStops, 100, 7)}|{MidAt(gStops, 100, 12)}");
+        // Stops 0, 5, 10: diamonds at x 9.56 and 19.08, 9.52 apart, so the targets overlap.
+        var close = GradientSliderWire.Stops("""[{"color":"#000000","location":0},{"color":"#808080","location":5},{"color":"#ffffff","location":10}]""")!;
+        Eq("gradient target: overlapping targets go to the NEARER diamond, both ways", "0|1|0|1",
+            $"{MidAt(close, 14, 3)}|{MidAt(close, 15, 3)}|{MidAt(close, 9.56, 3)}|{MidAt(close, 19.08, 3)}");
+        var drag =Parse(PanelWire.GestureJson("grad_slider", "drag",
+            new Dictionary<string, object> { ["location"] = 30.5, ["dy"] = -2.0 }, false, true, false, false, "[0,3]"));
+        Check("gradient gesture: value is an OBJECT of numbers, beside the widget, event, modifiers and path",
+            drag is not null
+            && Str(drag, "widget") == "grad_slider" && Str(drag, "event") == "drag" && Bool(drag, "shift") == true
+            && drag.RootElement.TryGetProperty("value", out var dv) && dv.ValueKind == System.Text.Json.JsonValueKind.Object
+            && dv.TryGetProperty("location", out var dl) && dl.ValueKind == System.Text.Json.JsonValueKind.Number && dl.GetDouble() == 30.5
+            && dv.TryGetProperty("dy", out var ddy) && ddy.GetDouble() == -2.0
+            && drag.RootElement.TryGetProperty("path", out var dp) && dp.GetArrayLength() == 2, Show(drag));
+        var pressStop = Parse(PanelWire.GestureJson("grad_slider", "press",
+            new Dictionary<string, object> { ["index"] = 1 }, false, false, false, false));
+        Check("gradient gesture: a press's index crosses as an INTEGER (the engine reads it with as_i64)",
+            pressStop is not null && pressStop.RootElement.TryGetProperty("value", out var pv)
+            && pv.TryGetProperty("index", out var pi) && pi.TryGetInt64(out var piv) && piv == 1
+            && pi.GetRawText() == "1", Show(pressStop));
+        // The slider's keys (GRADIENT.md's keyboard table), by the VirtualKey's
+        // NAME, as the web's `slider_key` names them: the arrows, Home and End,
+        // and both deletes. Any other key names nothing and is left to the window.
+        Eq("gradient keys: the table's keys by name", "Left|Right|Home|End|Delete|Backspace",
+            string.Join("|", new[] { "Left", "Right", "Home", "End", "Delete", "Back" }
+                .Select(k => GradientSliderWire.KeyName(k) ?? "(null)")));
+        Eq("gradient keys: anything else names nothing", "(null)|(null)|(null)",
+            string.Join("|", new[] { "Up", "A", "" }.Select(k => GradientSliderWire.KeyName(k) ?? "(null)")));
+        // jas STATUS-flask 974 (WIDGET_EVENTS.md, the stops kind): a double click
+        // on a STOP sends `double_press {index}` after its second release; a
+        // double on a midpoint, or with nothing held, sends nothing.
+        Eq("gradient double: a stop's double is double_press {index}", "{\"index\":1}",
+            GradientSliderWire.DoublePress("stop", 1) is { } dblStop ? PanelWire.GestureRowValue(dblStop) : "(null)");
+        Eq("gradient double: a midpoint's double sends nothing", "(null)",
+            GradientSliderWire.DoublePress("midpoint", 0) is { } dblMid ? PanelWire.GestureRowValue(dblMid) : "(null)");
+        Eq("gradient double: no held marker sends nothing", "(null)",
+            GradientSliderWire.DoublePress(null, 0) is { } dblNone ? PanelWire.GestureRowValue(dblNone) : "(null)");
+        Eq("gradient double: a stop with no index sends nothing", "(null)",
+            GradientSliderWire.DoublePress("stop", -1) is { } dblIdx ? PanelWire.GestureRowValue(dblIdx) : "(null)");
+        // The double is the SECOND press on the same stop inside the system's
+        // double-click time and rectangle (WinUI raised no DoubleTapped on the
+        // slider on the box: its marker press is handled and captured). Times in
+        // microseconds (PointerPoint.Timestamp), positions and slop in DIPs.
+        var first = new GradientSliderWire.Press(1, 1_000_000, 200, 30);
+        Eq("gradient double: same stop, 300 ms later, same point", "True",
+            GradientSliderWire.IsDouble(first, new GradientSliderWire.Press(1, 1_300_000, 200, 30), 500, 2, 2).ToString());
+        Eq("gradient double: at exactly the double-click time", "True",
+            GradientSliderWire.IsDouble(first, new GradientSliderWire.Press(1, 1_500_000, 201, 31), 500, 2, 2).ToString());
+        Eq("gradient double: past the double-click time", "False",
+            GradientSliderWire.IsDouble(first, new GradientSliderWire.Press(1, 1_500_001, 200, 30), 500, 2, 2).ToString());
+        Eq("gradient double: another stop", "False",
+            GradientSliderWire.IsDouble(first, new GradientSliderWire.Press(0, 1_100_000, 200, 30), 500, 2, 2).ToString());
+        Eq("gradient double: outside the rectangle across", "False",
+            GradientSliderWire.IsDouble(first, new GradientSliderWire.Press(1, 1_100_000, 202.5, 30), 500, 2, 2).ToString());
+        Eq("gradient double: outside the rectangle down", "False",
+            GradientSliderWire.IsDouble(first, new GradientSliderWire.Press(1, 1_100_000, 200, 27.5), 500, 2, 2).ToString());
+        Eq("gradient double: no first press", "False",
+            GradientSliderWire.IsDouble(null, new GradientSliderWire.Press(1, 1_100_000, 200, 30), 500, 2, 2).ToString());
+        Eq("gradient double: a clock that ran backwards", "False",
+            GradientSliderWire.IsDouble(first, new GradientSliderWire.Press(1, 900_000, 200, 30), 500, 2, 2).ToString());
+        Eq("gradient gesture: the row token is the compact object", "{\"location\":30.5,\"dy\":-2}",
+            PanelWire.GestureRowValue(new Dictionary<string, object> { ["location"] = 30.5, ["dy"] = -2.0 }));
+        // The shell's named keys, by the code `OnKeyDown` sends (`JasCore.Key*`).
+        // Tab is 0x09, a CONTROL character, so the character fallback names it
+        // nothing: before Tab was in this table it reached `ApplyKey` as
+        // `RUSTFAIL KEY UNNAMED` and the engine never saw it.
+        var named = new (uint Code, string Name)[]
+        {
+            (0x08, "Backspace"), (0x09, "Tab"), (0x0D, "Enter"), (0x1B, "Escape"), (0x7F, "Delete"),
+            (0xF700, "ArrowUp"), (0xF701, "ArrowDown"), (0xF702, "ArrowLeft"), (0xF703, "ArrowRight"),
+            (0xF729, "Home"), (0xF72B, "End"),
+        };
+        Eq("key name: each named code is its engine key name",
+            string.Join("|", named.Select(n => n.Name)),
+            string.Join("|", named.Select(n => KeyWire.Name(n.Code) ?? "(null)")));
+        Eq("key name: the eleven names are pairwise distinct", "11",
+            named.Select(n => KeyWire.Name(n.Code)).Distinct().Count().ToString());
+        Eq("key name: Tab is not a character, so only the table names it", "(null)|Tab",
+            (KeyWire.CharName(0x09) ?? "(null)") + "|" + (KeyWire.Name(0x09) ?? "(null)"));
+        Eq("key name: any other code is the character it produced, or none", "O|(null)",
+            (KeyWire.Name('O') ?? "(null)") + "|" + (KeyWire.Name(0x07) ?? "(null)"));
+        // Tab goes to the engine only from the CANVAS's focus, as on the web
+        // (`keyboard.rs`: Tab on a widget is the platform's focus traversal).
+        Eq("tab: sent and kept from the canvas, left to the platform elsewhere", "True|False",
+            KeyWire.TakesTab(fromCanvas: true) + "|" + KeyWire.TakesTab(fromCanvas: false));
+        // jas row 111 (spec #912): Window ▸ <panel> brings the panel's group into
+        // the dock's view. Which group an act SHOWED, and how far to scroll.
+        {
+            static LayoutWire.Anchored D(params (string[] Panels, int Active)[] gs) =>
+                new(0, gs.Select(g => new LayoutWire.Group(g.Panels, g.Active, false)).ToList());
+            var before = D((["color", "swatches"], 0), (["align"], 0), (["artboards", "layers"], 0));
+            Eq("show: a raised background tab names its group", "2",
+                LayoutWire.ShownGroup(before, D((["color", "swatches"], 0), (["align"], 0), (["artboards", "layers"], 1)))?.ToString() ?? "none");
+            Eq("show: an appended panel names its group", "1",
+                LayoutWire.ShownGroup(before, D((["color", "swatches"], 0), (["align", "magic_wand"], 1), (["artboards", "layers"], 0)))?.ToString() ?? "none");
+            Eq("show: a close names none (the group it leaves is not scrolled to)", "none",
+                LayoutWire.ShownGroup(before, D((["swatches"], 0), (["align"], 0), (["artboards", "layers"], 0)))?.ToString() ?? "none");
+            Eq("show: an unchanged layout names none", "none", LayoutWire.ShownGroup(before, before)?.ToString() ?? "none");
+            Eq("show: with no layout before, none", "none", LayoutWire.ShownGroup(null, before)?.ToString() ?? "none");
+            static string S(double? v) => v is { } d ? d.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) : "none";
+            Eq("scroll: a group inside the viewport stays put", "none", S(LayoutWire.ScrollToShow(100, 200, 0, 600)));
+            Eq("scroll: a group below the fold aligns its bottom", "300", S(LayoutWire.ScrollToShow(700, 200, 0, 600)));
+            Eq("scroll: a group above the view aligns its top", "50", S(LayoutWire.ScrollToShow(50, 100, 400, 600)));
+            Eq("scroll: a group taller than the viewport aligns its top", "700", S(LayoutWire.ScrollToShow(700, 900, 0, 600)));
+            Eq("scroll: a group partly below aligns its bottom", "50", S(LayoutWire.ScrollToShow(500, 150, 0, 600)));
+        }
+        // FP-3: the dock is drawn from the ENGINE's layout (`jas_layout_state`),
+        // its first anchored dock read strictly: a group is its panels (content
+        // ids), its active index and its collapsed flag, all the engine's.
+        const string state = """{"name":"Default","anchored":[{"id":0,"edge":"right","collapsed":false,"width":240.0,"groups":[{"panels":["color_panel_content","swatches_panel_content"],"active":1,"collapsed":false},{"panels":["layers_panel_content"],"active":0,"collapsed":true}]}],"floating":[],"z_order":[]}""";
+        var dock = LayoutWire.Dock(state);
+        Eq("layout: the anchored dock's id and groups read back", "0|color_panel_content,swatches_panel_content@1/False|layers_panel_content@0/True",
+            dock is null ? "(null)" : dock.DockId + "|" + string.Join("|", dock.Groups.Select(g => $"{string.Join(",", g.Panels)}@{g.Active}/{g.Collapsed}")));
+        // Each refusal is the control with ONE defect, so a reader that refused
+        // everything could not pass (the control above reads).
+        var defects = new[]
+        {
+            state.Replace("\"active\":1", "\"active\":2"),
+            state.Replace("[\"layers_panel_content\"]", "[]"),
+            state.Replace(",\"collapsed\":true}", "}"),
+            state.Replace("\"anchored\":[{", "\"anchored\":[],\"x\":[{"),
+            "not json",
+            "",
+        };
+        Eq("layout: an out-of-range active, an empty group, a missing flag, no dock, bad JSON are each refused",
+            string.Join("|", defects.Select(_ => "(null)")),
+            string.Join("|", defects.Select(d => LayoutWire.Dock(d) is null ? "(null)" : "read")));
+        // FP-4a: floating docks, drawn in the engine's stacking order (`z`
+        // ascending, ties in the engine's list order); the shell holds no law.
+        const string floats = """{"name":"Default","anchored":[{"id":0,"edge":"right","collapsed":false,"width":240.0,"groups":[{"panels":["color_panel_content"],"active":0,"collapsed":false}]}],"floating":[{"id":2,"collapsed":false,"width":240.0,"groups":[{"panels":["align_panel_content","boolean_panel_content"],"active":1,"collapsed":false}],"x":100.0,"y":50.5,"z":1},{"id":3,"collapsed":false,"width":200.0,"groups":[{"panels":["layers_panel_content"],"active":0,"collapsed":false}],"x":-20.0,"y":0.0,"z":0}],"z_order":[3,2]}""";
+        var fl = LayoutWire.Floating(floats);
+        Eq("floating: back to front by z, each with its position, width and groups", "3@-20,0w200:layers_panel_content|2@100,50.5w240:align_panel_content,boolean_panel_content",
+            fl is null ? "(null)" : string.Join("|", fl.Select(f => FormattableString.Invariant($"{f.DockId}@{f.X},{f.Y}w{f.Width}:{string.Join(",", f.Groups.SelectMany(g => g.Panels))}"))));
+        Eq("floating: no floating docks is an empty list, not a refusal", "0",
+            LayoutWire.Floating(state)?.Count.ToString() ?? "(null)");
+        // R1-4a (jas 752, 806): EVERY anchored dock, by its edge. A snap can put
+        // a Left dock first in the engine's list, so the Right dock is found by
+        // its edge, never as anchored[0].
+        const string edges = """{"name":"Default","anchored":[{"id":7,"edge":"left","collapsed":false,"width":200.0,"groups":[{"panels":["layers_panel_content"],"active":0,"collapsed":false}]},{"id":0,"edge":"right","collapsed":false,"width":240.0,"groups":[{"panels":["color_panel_content"],"active":0,"collapsed":false}]},{"id":8,"edge":"bottom","collapsed":false,"width":180.0,"groups":[{"panels":["align_panel_content"],"active":0,"collapsed":false},{"panels":["stroke_panel_content"],"active":0,"collapsed":false}]}],"floating":[],"z_order":[],"edge_rects":{"left":{"x":72.0,"y":0.0,"w":200.0,"h":800.0},"bottom":{"x":272.0,"y":620.0,"w":688.0,"h":180.0},"canvas":{"x":272.0,"y":0.0,"w":688.0,"h":620.0}}}""";
+        Eq("edges: the Right dock is found by its edge, not as anchored[0]", "0:color_panel_content",
+            LayoutWire.Dock(edges) is { } rd ? $"{rd.DockId}:{string.Join(",", rd.Groups.SelectMany(g => g.Panels))}" : "(null)");
+        Eq("edges: every anchored dock reads with its edge, in the engine's order", "left:7:1|right:0:1|bottom:8:2",
+            LayoutWire.AnchoredDocks(edges) is { } all ? string.Join("|", all.Select(a => $"{a.Edge}:{a.Dock.DockId}:{a.Dock.Groups.Count}")) : "(null)");
+        Eq("edges: an edge the engine never sends is refused, the whole read with it", "(null)",
+            LayoutWire.AnchoredDocks(edges.Replace("\"edge\":\"bottom\"", "\"edge\":\"top\"")) is null ? "(null)" : "read");
+        Eq("edges: a left or bottom group's pane key is edge-qualified; dock{i} stays the Right dock's", "edgeL7g0|edgeB8g1|(null)",
+            (LayoutWire.EdgeKey("left", 7, 0) ?? "(null)") + "|" + (LayoutWire.EdgeKey("bottom", 8, 1) ?? "(null)") + "|" + (LayoutWire.EdgeKey("right", 0, 0) ?? "(null)"));
+        string ShowRects(LayoutWire.EdgeRectSet? r) => r is null ? "(null)" : string.Join("|",
+            new[] { ("L", r.Left), ("B", r.Bottom), ("C", (LayoutWire.EdgeRect?)r.Canvas) }.Select(p =>
+                p.Item2 is { } e ? FormattableString.Invariant($"{p.Item1}{e.X},{e.Y},{e.W},{e.H}") : p.Item1 + "-"));
+        Eq("edge rects: the engine's rectangles read back (the worked example)", "L72,0,200,800|B272,620,688,180|C272,0,688,620",
+            ShowRects(LayoutWire.EdgeRects(edges)));
+        Eq("edge rects: an absent edge reads none, the canvas still reads", "L72,0,200,800|B-|C272,0,688,800",
+            ShowRects(LayoutWire.EdgeRects(edges.Replace("\"bottom\":{\"x\":272.0,\"y\":620.0,\"w\":688.0,\"h\":180.0}", "\"bottom\":null").Replace("\"h\":620.0}}", "\"h\":800.0}}"))));
+        Eq("edge rects: null rects, no field, or a rect missing a side are each refused", "(null)|(null)|(null)",
+            ShowRects(LayoutWire.EdgeRects(state.Replace("\"z_order\":[]", "\"z_order\":[],\"edge_rects\":null"))) + "|" + ShowRects(LayoutWire.EdgeRects(state)) + "|"
+            + ShowRects(LayoutWire.EdgeRects(edges.Replace(",\"h\":180.0}", "}"))));
+        // jas 823: the rects are no longer on the layout reply. They are the
+        // answer to `jas_layout_edge_rects`, asked with the shell's own cell,
+        // and that answer is the same `edge_rects` object the reader reads.
+        Eq("edge rects: the query's bare answer reads as the layout reply's field did", "L0,40,220,600|B-|C220,40,780,600",
+            ShowRects(LayoutWire.EdgeRects("""{"edge_rects":{"left":{"x":0.0,"y":40.0,"w":220.0,"h":600.0},"bottom":null,"canvas":{"x":220.0,"y":40.0,"w":780.0,"h":600.0}}}""")));
+        Eq("edge cell: the shell's cell is sent in DIPs with every key the engine reads, culture-invariant",
+            """{"x":0,"y":40.5,"w":1000,"h":600,"viewport_w":1300,"viewport_h":700}""",
+            LayoutWire.EdgeCell(0, 40.5, 1000, 600, 1300, 700));
+        // R1-4b S1 (flask 829): SB_DOCK_SNAP=<dock key>:<left|bottom> makes an edge
+        // dock through the engine's OWN drop-snap (`detach_group` with a viewport,
+        // dropped on that edge), the path a real drop takes. Anything else is refused.
+        string ShowSnap((int Idx, string Edge)? p) => p is { } v ? $"{v.Idx}:{v.Edge}" : "(null)";
+        Eq("dock snap: a dock key and the left or bottom edge parse", "2:left|0:bottom",
+            ShowSnap(LayoutWire.ParseDockSnap("dock2:left", 5)) + "|" + ShowSnap(LayoutWire.ParseDockSnap(" dock0:bottom ", 5)));
+        Eq("dock snap: right, an unknown edge, an out-of-range or non-dock key, or no edge are refused", "(null)|(null)|(null)|(null)|(null)|(null)",
+            string.Join("|", new[] { "dock2:right", "dock2:top", "dock5:left", "float1:left", "dock2", "dock-1:left" }
+                .Select(k => ShowSnap(LayoutWire.ParseDockSnap(k, 5)))));
+        // R1-4b S2 (flask 829, jas 815): the rects the shell draws by, as one row,
+        // and the refusal when a Left or Bottom dock has no rect to draw in.
+        var s2Left = new LayoutWire.EdgeDock("left", new LayoutWire.Anchored(1, new List<LayoutWire.Group>()));
+        var s2Right = new LayoutWire.EdgeDock("right", new LayoutWire.Anchored(0, new List<LayoutWire.Group>()));
+        var s2Rects = LayoutWire.EdgeRects("""{"edge_rects":{"left":{"x":0.0,"y":0.0,"w":220.0,"h":912.6666870117188},"bottom":null,"canvas":{"x":220.0,"y":0.0,"w":1366.6666259765625,"h":912.6666870117188}}}""");
+        Eq("edge rects row: each rect at two decimals, culture-invariant, an absent edge as -",
+            "left=0,0,220,912.67 bottom=- canvas=220,0,1366.67,912.67", s2Rects is null ? "(null)" : LayoutWire.EdgeRectsRow(s2Rects));
+        Eq("edge rects refusal: none when every edge dock has its rect, or there is no edge dock", "(ok)|(ok)",
+            (LayoutWire.EdgeRectsMissing(new[] { s2Right, s2Left }, s2Rects) ?? "(ok)") + "|" + (LayoutWire.EdgeRectsMissing(new[] { s2Right }, null) ?? "(ok)"));
+        Eq("edge rects refusal: null rects, or an edge dock whose rect is null, is named", "no rects for left|no rect for bottom",
+            (LayoutWire.EdgeRectsMissing(new[] { s2Left }, null) ?? "(ok)") + "|"
+            + (LayoutWire.EdgeRectsMissing(new[] { s2Left, new LayoutWire.EdgeDock("bottom", new LayoutWire.Anchored(2, new List<LayoutWire.Group>())) }, s2Rects) ?? "(ok)"));
+        // R1-4b S3 (flask 829): each Left or Bottom dock group is a pane under its
+        // own edge key (never `dock…`), with its panels and its active panel; the
+        // Right dock is not here, it keeps `dock{i}`.
+        var s3G = new List<LayoutWire.Group> { new(new[] { "layers", "color" }, 1, false), new(new[] { "stroke" }, 0, true) };
+        var s3Docks = new[]
+        {
+            new LayoutWire.EdgeDock("right", new LayoutWire.Anchored(0, s3G)),
+            new LayoutWire.EdgeDock("left", new LayoutWire.Anchored(1, s3G)),
+            new LayoutWire.EdgeDock("bottom", new LayoutWire.Anchored(2, s3G.Take(1).ToList())),
+        };
+        Eq("edge keyed: left and bottom groups under their edge keys, the right dock left out",
+            "edgeL1g0=layers,color@color|edgeL1g1=stroke@stroke|edgeB2g0=layers,color@color",
+            string.Join("|", LayoutWire.EdgeKeyed(s3Docks).Select(k => $"{k.Key}={string.Join(",", k.Panels)}@{k.Active}")));
+        Eq("edge keyed: no edge dock is no keys", "", string.Join("|", LayoutWire.EdgeKeyed(s3Docks.Take(1).ToList()).Select(k => k.Key)));
+        // Rule 6: a Bottom dock's groups share its row equally, left to right.
+        string ShowRect(LayoutWire.EdgeRect r) => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{r.X:0.##},{r.Y:0.##},{r.W:0.##},{r.H:0.##}");
+        Eq("row shares: three groups split the row in equal shares, left to right",
+            "220,692,300,220|520,692,300,220|820,692,300,220",
+            string.Join("|", LayoutWire.RowShares(new LayoutWire.EdgeRect(220, 692, 900, 220), 3).Select(ShowRect)));
+        Eq("row shares: one group takes the row; none takes nothing", "0,10,1000,180|",
+            string.Join("|", LayoutWire.RowShares(new LayoutWire.EdgeRect(0, 10, 1000, 180), 1).Select(ShowRect)) + "|"
+            + string.Join("|", LayoutWire.RowShares(new LayoutWire.EdgeRect(0, 10, 1000, 180), 0).Select(ShowRect)));
+        // S4: the canvas is cut by the margin between the engine's canvas rect and the cell.
+        string ShowCut((double L, double T, double R, double B)? c) => c is { } v
+            ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{v.L:0.##},{v.T:0.##},{v.R:0.##},{v.B:0.##}") : "(null)";
+        Eq("canvas cut: a left column cuts the left, a bottom row the bottom, no rects cut nothing",
+            "220,0,0,0|0,0,0,220|220,0,0,180|0,0,0,0",
+            ShowCut(LayoutWire.CanvasCut(s2Rects, 1586.6666259765625, 912.6666870117188)) + "|"
+            + ShowCut(LayoutWire.CanvasCut(LayoutWire.EdgeRects("""{"edge_rects":{"left":null,"bottom":{"x":0,"y":692.67,"w":1586.67,"h":220},"canvas":{"x":0,"y":0,"w":1586.67,"h":692.67}}}"""), 1586.67, 912.67)) + "|"
+            + ShowCut(LayoutWire.CanvasCut(LayoutWire.EdgeRects("""{"edge_rects":{"left":{"x":0,"y":0,"w":220,"h":600},"bottom":{"x":220,"y":420,"w":780,"h":180},"canvas":{"x":220,"y":0,"w":780,"h":420}}}"""), 1000, 600)) + "|"
+            + ShowCut(LayoutWire.CanvasCut(null, 1000, 600)));
+        Eq("canvas cut: a canvas rect reaching outside the cell is refused, not drawn", "(null)|(null)",
+            ShowCut(LayoutWire.CanvasCut(LayoutWire.EdgeRects("""{"edge_rects":{"left":null,"bottom":null,"canvas":{"x":0,"y":0,"w":1200,"h":900}}}"""), 1000, 600)) + "|"
+            + ShowCut(LayoutWire.CanvasCut(LayoutWire.EdgeRects("""{"edge_rects":{"left":null,"bottom":null,"canvas":{"x":-5,"y":0,"w":1000,"h":600}}}"""), 1000, 600)));
+        Eq("edge dock drawn row: each edge's dock, group count and rect, then the cut",
+            "EDGE DOCK DRAWN left=dock1:2@0,0,220,912.67 bottom=- cut=220,0,0,0 cause=draw",
+            LayoutWire.EdgeDockDrawnRow(s3Docks.Take(2).ToList(), s2Rects!, (220, 0, 0, 0), "draw"));
+        // Q-flask-2 (flask 841): an edge group's panel is planned at ITS frame's
+        // inner width, not the Right dock's 228: the frame's width less its
+        // border and the pane's padding each side, whole DIPs. A Left dock's
+        // groups share its column; a Bottom dock's groups each take a share.
+        var q2Docks = new[]
+        {
+            new LayoutWire.EdgeDock("right", new LayoutWire.Anchored(0, s3G)),
+            new LayoutWire.EdgeDock("left", new LayoutWire.Anchored(1, s3G)),
+            new LayoutWire.EdgeDock("bottom", new LayoutWire.Anchored(2, s3G)),
+        };
+        var q2Rects = LayoutWire.EdgeRects("""{"edge_rects":{"left":{"x":0,"y":0,"w":220,"h":912.67},"bottom":{"x":220,"y":692.67,"w":1366.67,"h":220},"canvas":{"x":220,"y":0,"w":1366.67,"h":692.67}}}""")!;
+        Eq("edge pane widths: a left column's groups at its width, a bottom row's at each share, less border and padding",
+            "edgeL1g0=211|edgeL1g1=211|edgeB2g0=675|edgeB2g1=674",
+            string.Join("|", LayoutWire.EdgePaneWidths(q2Docks, q2Rects, 4, 1).Select(kv => $"{kv.Key}={kv.Value}")));
+        Eq("edge pane widths: a collapsed (36) left column still plans; an edge with no rect plans nothing", "edgeL1g0=27|edgeL1g1=27",
+            string.Join("|", LayoutWire.EdgePaneWidths(q2Docks, LayoutWire.EdgeRects("""{"edge_rects":{"left":{"x":0,"y":0,"w":36,"h":900},"bottom":null,"canvas":{"x":36,"y":0,"w":964,"h":900}}}""")!, 4, 1).Select(kv => $"{kv.Key}={kv.Value}")));
+        // (A) W1a (flask 853): the agent session's wire on the C# side. The
+        // bar reads `jas_mcp_pending`, `{"id","name"}` or `null`; anything else
+        // is refused by name, never drawn as "no proposal".
+        string ShowPending(McpWire.PendingRead r) => r.Why is not null ? "REFUSED " + r.Why : r.Id is null ? "none" : $"{r.Id}:{r.Name}";
+        Eq("mcp pending: a proposal reads its id and name; null reads none",
+            "p-0:nudge|none",
+            ShowPending(McpWire.Pending("""{"id":"p-0","name":"nudge"}""")) + "|" + ShowPending(McpWire.Pending("null")));
+        Eq("mcp pending: the empty span, a missing or non-string id or name, or bad JSON is refused by name",
+            "REFUSED empty|REFUSED no id|REFUSED no name|REFUSED no id|REFUSED not JSON",
+            string.Join("|", new[] { "", """{"name":"x"}""", """{"id":"p-1"}""", """{"id":3,"name":"x"}""", "{oops" }
+                .Select(j => ShowPending(McpWire.Pending(j)))));
+        // Client bytes arrive in arbitrary pieces; each whole LF-terminated line
+        // goes to the engine AS BYTES (the engine answers bad UTF-8 itself),
+        // once; a trailing CR is not part of it, an empty line is no line, and
+        // a line past the cap is refused (null), not cut.
+        string ShowLine(byte[]? l) => l is null ? "OVERFLOW" : System.Text.Encoding.UTF8.GetString(l);
+        var split = new McpWire.LineSplitter(16);
+        var got = new List<string>();
+        foreach (var piece in new[] { "ab", "c\nde\r\n", "\n", "f" }) { got.AddRange(split.Feed(System.Text.Encoding.UTF8.GetBytes(piece)).Select(ShowLine)); }
+        Eq("mcp lines: pieces join into whole lines, CRLF and empty lines handled, a partial line held",
+            "abc|de|held=1", string.Join("|", got) + $"|held={split.Held}");
+        var capped = new McpWire.LineSplitter(4);
+        var over = capped.Feed(System.Text.Encoding.UTF8.GetBytes("abcdefg\nok\n"));
+        Eq("mcp lines: a line past the cap is refused by name and the next line still reads",
+            "OVERFLOW|ok|overflows=1", string.Join("|", over.Select(ShowLine)) + $"|overflows={capped.Overflows}");
+        var rawLine = new McpWire.LineSplitter(16).Feed(new byte[] { 0x7B, 0xFF, 0x7D, 0x0A });
+        Eq("mcp lines: a line's bytes pass through untouched, bad UTF-8 included (the engine answers it)",
+            "7B-FF-7D", rawLine.Count == 1 && rawLine[0] is { } r0 ? BitConverter.ToString(r0) : "(lost)");
+        // The bar's rows, written only when what it shows changes.
+        Eq("mcp bar rows: shown, unchanged (no row), replaced, gone",
+            "PROPOSAL SHOWN id=p-0 name=nudge|(none)|PROPOSAL GONE id=p-0; PROPOSAL SHOWN id=p-1 name=lift|PROPOSAL GONE id=p-1",
+            string.Join("|", new[]
+            {
+                McpWire.BarRow(null, ("p-0", "nudge")) ?? "(none)",
+                McpWire.BarRow(("p-0", "nudge"), ("p-0", "nudge")) ?? "(none)",
+                McpWire.BarRow(("p-0", "nudge"), ("p-1", "lift")) ?? "(none)",
+                McpWire.BarRow(("p-1", "lift"), null) ?? "(none)",
+            }));
+        Eq("mcp pipe: the pipe is named for the shell's own process", "jas-mcp-4242", McpWire.PipeName(4242));
+        // jas 861: a load, an open, or a run panel-menu item can edit the
+        // document (and so withdraw a pending proposal), so the drain that
+        // holds one observes for the client -- as every drain does, failing safe.
+        Eq("mcp observe: every drain observes while attached, a load, an open and a panel menu run included",
+            "True|True|True|True|True",
+            string.Join("|", new[] { "LoadCmd", "OpenCmd", "PanelMenuCmd", "ResizeCmd", "KeyCmd" }.Select(k => McpWire.ObserveAfter(k).ToString())));
+        // SB_PROBE re-read (jas 1006 A, flask 1005): the drain in Canvas.cs's
+        // ApplyBatch re-reads the probe after every command kind that a step or
+        // a person's act can move the document with. A dialog event (OK), a
+        // dismiss (a preview restored) and a panel-menu run did not, so a probe
+        // read after a dialog's OK described the moment BEFORE it. Census over
+        // the real source: every case kind is in the table, and a case arms the
+        // probe exactly when the table says it does.
+        var cvDir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (cvDir is not null && !File.Exists(Path.Combine(cvDir.FullName, "prototypes", "sb_winui", "Canvas.cs"))) { cvDir = cvDir.Parent; }
+        var cvSrc = cvDir is null ? "" : File.ReadAllText(Path.Combine(cvDir.FullName, "prototypes", "sb_winui", "Canvas.cs"));
+        var cvStart = cvSrc.IndexOf("private bool ApplyBatch(", StringComparison.Ordinal);
+        var cvEnd = cvStart < 0 ? -1 : cvSrc.IndexOf("if (_mcpAttached && editing)", cvStart, StringComparison.Ordinal);
+        var cvBody = cvStart < 0 || cvEnd < 0 ? "" : cvSrc[cvStart..cvEnd];
+        var cvCases = System.Text.RegularExpressions.Regex.Matches(cvBody, @"^\s*case (\w+Cmd) \w+:", System.Text.RegularExpressions.RegexOptions.Multiline);
+        var cvArms = new Dictionary<string, bool>(StringComparer.Ordinal);
+        for (var ci = 0; ci < cvCases.Count; ci++)
+        {
+            var from = cvCases[ci].Index;
+            var to = ci + 1 < cvCases.Count ? cvCases[ci + 1].Index : cvBody.Length;
+            cvArms[cvCases[ci].Groups[1].Value] = cvBody[from..to].Contains("_probePending = true", StringComparison.Ordinal);
+        }
+        Check("probe census: ApplyBatch's cases were read from Canvas.cs", cvArms.Count >= 30, $"read {cvArms.Count} case(s)");
+        var probeKinds = new[] { "PointerCmd", "KeyCmd", "PanelClickCmd", "MenuActionCmd", "DialogEventCmd", "DialogDismissCmd", "PanelMenuCmd", "PanelValueSynthCmd" };
+        Eq("probe census: the table's probing kinds are the eight that can move the document by an act",
+            string.Join("|", probeKinds.OrderBy(k => k, StringComparer.Ordinal)),
+            string.Join("|", ProbeWire.Kinds.Where(kv => kv.Value.Probes).Select(kv => kv.Key).OrderBy(k => k, StringComparer.Ordinal)));
+        Eq("probe census: every kind the drain switches on is classified in ProbeWire.Kinds, and no stale kind is",
+            "missing=|stale=",
+            "missing=" + string.Join(",", cvArms.Keys.Where(k => !ProbeWire.Kinds.ContainsKey(k)).OrderBy(k => k, StringComparer.Ordinal))
+            + "|stale=" + string.Join(",", ProbeWire.Kinds.Keys.Where(k => !cvArms.ContainsKey(k)).OrderBy(k => k, StringComparer.Ordinal)));
+        Check("probe census: every kind in the table says why", ProbeWire.Kinds.All(kv => kv.Value.Why.Length > 0), "a reason is empty");
+        Eq("probe census: a drain case arms SB_PROBE exactly when ProbeWire.Kinds says it probes",
+            string.Join("|", ProbeWire.Kinds.Where(kv => kv.Value.Probes).Select(kv => kv.Key).OrderBy(k => k, StringComparer.Ordinal)),
+            string.Join("|", cvArms.Where(kv => kv.Value).Select(kv => kv.Key).OrderBy(k => k, StringComparer.Ordinal)));
+        // Row 314 (jas STATUS-flask 1086; flask 1084): UIA REACH, a census over the
+        // shell's own source. A WinUI Border or panel has an automation peer only
+        // while it has a Name. Measured 11-28: 309b's 9 summary-less surfaces left
+        // UI Automation, and the floating dock's title (`float{id}_title`) was never
+        // in it, so a driver could not find it by the id it was given. So every
+        // element given an AutomationId is built as a type that makes its own peer,
+        // or carries a non-empty literal Name. A site whose element is not built by
+        // a `new` the census can read is listed by name, so a new one gets a look.
+        static (int Sites, string Invisible, string Unread) UiReach(IReadOnlyDictionary<string, string> src)
+        {
+            var bare = new HashSet<string>(StringComparer.Ordinal) { "Border", "Grid", "StackPanel", "Canvas", "RelativePanel", "Panel" };
+            var decl = new Dictionary<string, (string Base, bool Peer)>(StringComparer.Ordinal);
+            foreach (var s in src.Values)
+            {
+                var cls = System.Text.RegularExpressions.Regex.Matches(s, @"\bclass (\w+)\s*:\s*([\w.]+)");
+                for (var i = 0; i < cls.Count; i++)
+                {
+                    var end = i + 1 < cls.Count ? cls[i + 1].Index : s.Length;
+                    decl[cls[i].Groups[1].Value] = (cls[i].Groups[2].Value.Split('.')[^1],
+                        s[cls[i].Index..end].Contains("OnCreateAutomationPeer", StringComparison.Ordinal));
+                }
+            }
+            bool OwnPeer(string t)
+            {
+                for (var hop = 0; hop < 5 && decl.TryGetValue(t, out var d); hop++)
+                {
+                    if (d.Peer) { return true; }
+                    t = d.Base;
+                }
+                return !bare.Contains(t);
+            }
+            var sites = 0;
+            var invisible = new List<string>();
+            var unread = new List<string>();
+            foreach (var (file, s) in src.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+            {
+                foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(s, @"SetAutomationId\((\w+),"))
+                {
+                    sites++;
+                    var v = m.Groups[1].Value;
+                    string type;
+                    var from = 0;
+                    if (v == "this")
+                    {
+                        var owner = System.Text.RegularExpressions.Regex.Matches(s[..m.Index], @"\bclass (\w+)");
+                        type = owner.Count > 0 ? owner[^1].Groups[1].Value : "?";
+                    }
+                    else
+                    {
+                        var a = System.Text.RegularExpressions.Regex.Matches(s[..m.Index], @"\b" + v + @"\s*=(?![=>])\s*(?:new\s+([\w.]+))?");
+                        if (a.Count == 0 || !a[^1].Groups[1].Success) { unread.Add(file + " " + v); continue; }
+                        type = a[^1].Groups[1].Value.Split('.')[^1];
+                        from = a[^1].Index;
+                    }
+                    var named = System.Text.RegularExpressions.Regex.IsMatch(
+                        s[from..Math.Min(s.Length, m.Index + 600)], @"SetName\(" + v + @",\s*""[^""]+""");
+                    if (!OwnPeer(type) && !named) { invisible.Add(file + " " + v + "=" + type); }
+                }
+            }
+            return (sites, string.Join("|", invisible), string.Join("|", unread));
+        }
+        // The census's own control: it must find a bare Border, a peerless Grid
+        // subclass and a typeless site, and pass a named Border and a subclass
+        // that makes its own peer. Without this, "none found" could be blindness.
+        const string uiSet = "Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId";
+        var uiFixture = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["F.cs"] = "internal sealed partial class Own : Grid { protected override AutomationPeer OnCreateAutomationPeer() => new GroupRowPeer(this); }\n"
+                + "internal sealed partial class Plain : Grid { }\n"
+                + "void M() {\n"
+                + "  var bar = new Border { Height = 14 };\n  " + uiSet + "(bar, \"bar\");\n"
+                + "  var tag = new Border();\n  " + uiSet + "(tag, \"tag\");\n  Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tag, \"Tag\");\n"
+                + "  var own = new Own();\n  " + uiSet + "(own, \"own\");\n"
+                + "  var plain = new Plain();\n  " + uiSet + "(plain, \"plain\");\n"
+                + "  var made = Build();\n  " + uiSet + "(made, \"made\");\n}\n",
+        };
+        var uiCtl = UiReach(uiFixture);
+        Eq("UIA reach (control): a bare Border and a peerless Grid subclass are caught; a named Border and an own-peer subclass pass; a built element is listed",
+            "5|F.cs bar=Border|F.cs plain=Plain|F.cs made", $"{uiCtl.Sites}|{uiCtl.Invisible}|{uiCtl.Unread}");
+        var uiSrc = cvDir is null ? new Dictionary<string, string>(StringComparer.Ordinal)
+            : Directory.GetFiles(Path.Combine(cvDir.FullName, "prototypes", "sb_winui"), "*.cs", SearchOption.TopDirectoryOnly)
+                .ToDictionary(f => Path.GetFileName(f), f => File.ReadAllText(f), StringComparer.Ordinal);
+        var uiReach = UiReach(uiSrc);
+        Check("UIA reach: the census read the shell's AutomationId sites", uiReach.Sites >= 14, $"read {uiReach.Sites} site(s)");
+        Eq("UIA reach: no element given an AutomationId is a Border or panel with no peer of its own and no literal Name",
+            "", uiReach.Invisible);
+        Eq("UIA reach: the sites the census cannot type are the two read by hand (a menu row's item, a pane leaf's built element)",
+            "MainWindow.xaml.cs item|PaneView.cs el", uiReach.Unread);
+        // Row 317a (jas STATUS-flask 1093, flask 1094): a leaf with no visible label
+        // of its own (an input, a select, a slider, a swatch, a preview, a bar) is
+        // named for a screen reader by its plan summary. Measured on the 16 panels
+        // at launch: 84 such leaves had a summary in the plan and an EMPTY UIA Name.
+        static string Ln(string? s) => s ?? "(null)";
+        Eq("317a: a leaf with no label of its own takes its summary as its UIA Name; one that names itself, or has none, takes none",
+            "Font size|Font family|Fill color|Mask preview|teeth|(null)|(null)|(null)|(null)|(null)",
+            string.Join("|", new[]
+            {
+                PanelWire.LeafName("number_input", "Font size"), PanelWire.LeafName("select", "Font family"),
+                PanelWire.LeafName("color_swatch", "Fill color"), PanelWire.LeafName("placeholder", "Mask preview"),
+                PanelWire.LeafName("number_input", "teeth"),
+                PanelWire.LeafName("button", "Add Tooth"), PanelWire.LeafName("toggle", "Bold"),
+                PanelWire.LeafName("separator", "Rule"), PanelWire.LeafName("number_input", null),
+                PanelWire.LeafName("number_input", ""),
+            }.Select(Ln)));
+        // Census over the real source: every kind the pane's leaf switch builds is
+        // classified in PanelWire.LeafNameKinds, and no stale kind is, so a new
+        // leaf kind cannot slip in unnamed and unclassified.
+        var lnSrc = cvDir is null ? "" : File.ReadAllText(Path.Combine(cvDir.FullName, "prototypes", "sb_winui", "PaneView.cs"));
+        var lnStart = lnSrc.IndexOf("switch (leaf.Type)", StringComparison.Ordinal);
+        var lnEnd = lnStart < 0 ? -1 : lnSrc.IndexOf("SetAutomationId(el, leaf.Id)", lnStart, StringComparison.Ordinal);
+        var lnKinds = lnStart < 0 || lnEnd < 0 ? new HashSet<string>(StringComparer.Ordinal)
+            : System.Text.RegularExpressions.Regex.Matches(lnSrc[lnStart..lnEnd], "case \"(\\w+)\"")
+                .Select(m => m.Groups[1].Value).ToHashSet(StringComparer.Ordinal);
+        Check("317a census: the leaf switch's kinds were read from PaneView.cs", lnKinds.Count >= 25, $"read {lnKinds.Count} kind(s)");
+        Eq("317a census: every kind the leaf switch builds is classified in LeafNameKinds, and no stale kind is",
+            "missing=|stale=",
+            "missing=" + string.Join(",", lnKinds.Where(k => !PanelWire.LeafNameKinds.ContainsKey(k)).OrderBy(k => k, StringComparer.Ordinal))
+            + "|stale=" + string.Join(",", PanelWire.LeafNameKinds.Keys.Where(k => !lnKinds.Contains(k)).OrderBy(k => k, StringComparer.Ordinal)));
+        Check("317a census: every leaf kind says why", PanelWire.LeafNameKinds.All(kv => kv.Value.Why.Length > 0), "a reason is empty");
+        // Row 275 C2: the PROBE row's dialog= field, which prove_e2e reads for a
+        // script's {"read": "dialog"}: the open dialog's id, `none` when none is
+        // open (or none was ever read), and UNREADABLE for a plan that did not
+        // parse, which a script can never expect.
+        Eq("probe dialog field: open, closed, never read, unreadable",
+            "artboard_options|none|none|UNREADABLE",
+            string.Join("|", new[]
+            {
+                ProbeWire.DialogField(true, DialogWire.Read("""{"open":true,"id":"artboard_options","summary":"Artboard Options","modal":true,"depth":1,"plan":{}}""")),
+                ProbeWire.DialogField(true, DialogWire.Read("""{"open":false}""")),
+                ProbeWire.DialogField(false, null),
+                ProbeWire.DialogField(true, null),
+            }));
+        // jas STATUS-flask 1042 item 3: after the last tab closes the engine still
+        // answers jas_document_json with the closed document, so the probe asks
+        // jas_document_is_open too. Closed is `doc=none`, with no document bytes
+        // and doc_sha NONE (written as the sha, never hashed, as plan_sha and
+        // tab_sha are), so a closed document can never pass for a reading.
+        // Unknown (a null engine, 255) keeps the engine's bytes, as before.
+        static string ShowDoc((string State, string Doc) r) => r.State + ":" + r.Doc;
+        Eq("probe doc: open keeps the document, closed is none with no bytes, unknown keeps them",
+            "open:{\"a\":1}|none:|unknown:{\"a\":1}|unknown:{\"a\":1}",
+            string.Join("|", new byte[] { 1, 0, 255, 7 }.Select(b => ShowDoc(ProbeWire.Doc(b, "{\"a\":1}")))));
+        Eq("probe doc sha: closed is NONE, an empty open read is EMPTY, else the digest",
+            "NONE|EMPTY|h({\"a\":1})|h({\"a\":1})",
+            string.Join("|", new[]
+            {
+                ProbeWire.DocSha("none", "", s => "h(" + s + ")"),
+                ProbeWire.DocSha("open", "", s => "h(" + s + ")"),
+                ProbeWire.DocSha("open", "{\"a\":1}", s => "h(" + s + ")"),
+                ProbeWire.DocSha("unknown", "{\"a\":1}", s => "h(" + s + ")"),
+            }));
+        // Row 284 (jas STATUS-flask 1027 item 1): the dock's tab and the panel
+        // menu's items carry an AutomationId a driver can find them by. Neither is
+        // read aloud (a Name or HelpText would be), so a person hears nothing new.
+        Eq("dock tab id: the group key and the panel content id",
+            "dock4_tab_artboards_panel_content", DockWire.TabAutomationId("dock4", "artboards_panel_content"));
+        Eq("panel menu item id: the item's action; a row with none has none",
+            "open_artboard_options|",
+            PanelMenuWire.ItemAutomationId(new PanelMenuRow(8, "item", "Artboard Options...", "open_artboard_options", true, null))
+            + "|" + PanelMenuWire.ItemAutomationId(new PanelMenuRow(0, "item", "x", "", true, null)));
+        // flask STATUS 1079 (jas 1073 item 3): a choice control (select,
+        // icon_select, combo_box) draws inside its plan cell. WinUI 1.8's ComboBox
+        // template gives its VISIBLE Background border MinWidth =
+        // {ThemeResource ComboBoxThemeMinWidth} (64), which the control's own
+        // MinWidth = 0 does not reach, so a cell under 64 DIP drew past its cell:
+        // Gradient's 57-DIP size dropdown lost its right border at the panel edge.
+        // The shell overrides that resource per control (lightweight styling).
+        Eq("choice overrides: the template's minimum width is zero, so a cell under 64 DIP is honoured",
+            "ComboBoxThemeMinWidth=0", string.Join(",", PanelWire.ChoiceThemeOverrides.Select(o =>
+                o.Key + "=" + o.Value.ToString(System.Globalization.CultureInfo.InvariantCulture))));
+
+        // jas STATUS-flask 1045 (RULED: below): an open_menu popup opens BELOW the
+        // button that asked, for parity with the Mac (#1141) and the web. Measured
+        // on Windows in 1044 at WinUI's default, above it. WinUI still flips it
+        // when there is no room below.
+        Eq("open_menu popup: below the control that asked", "Bottom", PanelMenuWire.PopupPlacement);
+        // Audit D's reading of ONE baseline probe, as a kind: "plan" (a slice proved
+        // byte-exact by the probe's own plan_sha), "none" (a probe that carries no
+        // panel plan, legitimately), or "bad" with its reason, never a skip.
+        static string ShowProbePlan((string Kind, string? Plan, string? Why) r) => r.Kind + ":" + (r.Why ?? r.Plan ?? "");
+        const string auSlice = """{"leaves":[],"height":0,"icons":[]}""";
+        var auSliceSha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(auSlice))).ToLowerInvariant()[..16];
+        Eq("audit D probe: a slice that matches its plan_sha is a plan",
+            "plan:" + auSlice, ShowProbePlan(AuditProbePlan("{\"plan_sha\":\"" + auSliceSha + "\",\"plan\":" + auSlice + "}", "align_panel_content")));
+        Eq("audit D probe: a probe with no plan slice is bad, by name",
+            "bad:no plan slice", ShowProbePlan(AuditProbePlan("{\"plan_sha\":\"NONE\"}", "")));
+        // Row 284: a dock run sets no SB_PANEL, so its probe carries `"plan":null`
+        // with plan_sha NONE, and its baseline is frozen with plan_panel "".
+        Eq("audit D probe: a dock run's probe (no plan, plan_sha NONE, plan_panel \"\") carries none",
+            "none:", ShowProbePlan(AuditProbePlan("{\"plan_sha\":\"NONE\",\"plan\":null}", "")));
+        Eq("audit D probe: no plan under a baseline that names a panel is bad, by name",
+            "bad:no plan, but its baseline names plan_panel 'align_panel_content'",
+            ShowProbePlan(AuditProbePlan("{\"plan_sha\":\"NONE\",\"plan\":null}", "align_panel_content")));
+        Eq("audit D probe: a null plan whose plan_sha is a hash is bad, by its sha",
+            "bad:slice sha 74234e98afe7498f != plan_sha 0123456789abcdef",
+            ShowProbePlan(AuditProbePlan("{\"plan_sha\":\"0123456789abcdef\",\"plan\":null}", "")));
+        static (string Kind, string? Plan, string? Why) AuditProbePlan(string body, string? planPanel)
+        {
+            var at = body.LastIndexOf(",\"plan\":", StringComparison.Ordinal);
+            if (at < 0 || !body.EndsWith("}", StringComparison.Ordinal)) { return ("bad", null, "no plan slice"); }
+            var plan = body.Substring(at + 8, body.Length - at - 9);
+            var rec = System.Text.RegularExpressions.Regex.Match(body, "\"plan_sha\":\"([0-9A-Za-z]+)\"").Groups[1].Value;
+            if (plan == "null" && rec == "NONE")
+            {
+                return planPanel == "" ? ("none", null, null) : ("bad", null, $"no plan, but its baseline names plan_panel '{planPanel}'");
+            }
+            var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(plan))).ToLowerInvariant()[..16];
+            if (sha != rec) { return ("bad", null, $"slice sha {sha} != plan_sha {rec}"); }
+            return ("plan", plan, null);
+        }
+        // THE CLASS AUDIT, arm D (jas STATUS-flask 1024 item 1): the shell's plan
+        // readers over the WHOLE corpus of the engine's real plan bytes, the
+        // e2e baselines' probes (each plan sliced raw from the probe body and
+        // proved byte-exact by the probe's own plan_sha; a dock run's probe
+        // carries no plan, and AuditProbePlan names it). Every plan parses for
+        // HitBoxes and ActiveBoxes (null is "the plan does not parse", never "no
+        // boxes"), and LeafValue reads back every string value of every leaf with
+        // an id, as the panel value scenes read them. A producer that renames or
+        // drops a field the readers use reds this arm, not a live run.
+        var auDir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (auDir is not null && !Directory.Exists(Path.Combine(auDir.FullName, "prototypes", "sb_winui", "e2e_baselines"))) { auDir = auDir.Parent; }
+        int auPlans = 0, auValues = 0;
+        var auBad = new List<string>();
+        var auNoPlan = new List<string>();
+        var auDockRuns = new List<string>();
+        if (auDir is not null)
+        {
+            foreach (var bd in Directory.GetDirectories(Path.Combine(auDir.FullName, "prototypes", "sb_winui", "e2e_baselines")).OrderBy(x => x, StringComparer.Ordinal))
+            {
+                var pf = Path.Combine(bd, "probe.json");
+                if (!File.Exists(pf)) { continue; }
+                var body = File.ReadAllText(pf);
+                var bf = Path.Combine(bd, "baseline.json");
+                string? planPanel = null;
+                if (File.Exists(bf))
+                {
+                    using var bdoc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(bf));
+                    if (bdoc.RootElement.TryGetProperty("plan_panel", out var ppEl)) { planPanel = ppEl.GetString(); }
+                }
+                if (planPanel == "") { auDockRuns.Add(Path.GetFileName(bd)); }
+                var probePlan = AuditProbePlan(body, planPanel);
+                if (probePlan.Kind == "bad") { auBad.Add(Path.GetFileName(bd) + ":" + probePlan.Why); continue; }
+                if (probePlan.Kind == "none") { auNoPlan.Add(Path.GetFileName(bd)); continue; }
+                var plan = probePlan.Plan!;
+                auPlans++;
+                if (PanelWire.HitBoxes(plan) is null) { auBad.Add(Path.GetFileName(bd) + ":HitBoxes null"); }
+                if (PanelWire.ActiveBoxes(plan) is null) { auBad.Add(Path.GetFileName(bd) + ":ActiveBoxes null"); }
+                using var pd = System.Text.Json.JsonDocument.Parse(plan);
+                // The schema census: every key PaneView's plan reader takes with a
+                // hard GetProperty is on every real leaf and on the root, so a
+                // producer that renames or drops one reds here (the value arm
+                // below would read nothing and pass).
+                foreach (var rk in new[] { "leaves", "height", "icons" })
+                {
+                    if (!pd.RootElement.TryGetProperty(rk, out _)) { auBad.Add($"{Path.GetFileName(bd)}:root has no '{rk}'"); }
+                }
+                foreach (var leaf in pd.RootElement.TryGetProperty("leaves", out var lv0) ? lv0.EnumerateArray() : default)
+                {
+                    foreach (var lk in new[] { "id", "type", "path", "rect", "static", "display", "values" })
+                    {
+                        if (!leaf.TryGetProperty(lk, out _)) { auBad.Add($"{Path.GetFileName(bd)}:a leaf has no '{lk}'"); }
+                    }
+                    if (leaf.TryGetProperty("rect", out var auRect))
+                    {
+                        foreach (var rk in new[] { "x", "y", "w", "h" })
+                        {
+                            if (!auRect.TryGetProperty(rk, out _)) { auBad.Add($"{Path.GetFileName(bd)}:a leaf rect has no '{rk}'"); }
+                        }
+                    }
+                }
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var leaf in pd.RootElement.GetProperty("leaves").EnumerateArray())
+                {
+                    if (!leaf.TryGetProperty("id", out var lid) || lid.GetString() is not { Length: > 0 } id || !seen.Add(id)) { continue; }
+                    if (!leaf.TryGetProperty("values", out var vs) || vs.ValueKind != System.Text.Json.JsonValueKind.Object) { continue; }
+                    foreach (var kv in vs.EnumerateObject())
+                    {
+                        if (kv.Value.ValueKind != System.Text.Json.JsonValueKind.String) { continue; }
+                        auValues++;
+                        var auGot = PanelWire.LeafValue(plan, id, kv.Name);
+                        if (auGot != kv.Value.GetString()) { auBad.Add($"{Path.GetFileName(bd)}:{id}.{kv.Name} read '{auGot}' want '{kv.Value.GetString()}'"); }
+                    }
+                }
+            }
+        }
+        Eq("audit D: the shell's plan readers read every real plan in the baseline corpus (HitBoxes, ActiveBoxes, LeafValue)",
+            "plans=corpus values=read failed=0",
+            $"plans={(auPlans >= 100 ? "corpus" : auPlans.ToString(System.Globalization.CultureInfo.InvariantCulture))} values={(auValues >= 100 ? "read" : auValues.ToString(System.Globalization.CultureInfo.InvariantCulture))} failed={auBad.Count}"
+            + (auBad.Count > 0 ? " " + string.Join(" | ", auBad.Take(3)) : ""));
+        // Row 284: the probes that carry no plan are exactly the dock runs, read from
+        // each baseline.json on its own, so a no-plan probe is never a silent skip.
+        Eq("audit D: a probe carries no plan exactly when its baseline is a dock run's (plan_panel \"\")",
+            string.Join(",", auDockRuns), string.Join(",", auNoPlan));
+        // Row 284 (jas STATUS-flask 1027 item 2): SB_PANEL_SEED, a script's
+        // app_state, read in its RULED form only (`panels.<content id>.<key>`,
+        // what Rust's replay and the Mac's ScriptPanelSeeds apply). Anything
+        // else is refused by name, never dropped; each seed crosses the door as
+        // {panel, key, value} with the value's JSON as written.
+        static string ShowSeeds((IReadOnlyList<(string Panel, string Key, string ValueJson)> Seeds, string? Refusal) r) =>
+            r.Refusal is { } why ? "REFUSED: " + why : string.Join(";", r.Seeds.Select(s => $"{s.Panel}.{s.Key}={s.ValueJson}"));
+        Eq("seed knob: unset or empty seeds nothing", "|", ShowSeeds(SeedWire.Seeds(null)) + "|" + ShowSeeds(SeedWire.Seeds("")));
+        Eq("seed knob: the ruled form, in order, each value as written",
+            "artboards_panel_content.artboards_panel_selection=[\"zs8ap4x3\"];layers_panel_content.collapsed_paths=[[0,1]]",
+            ShowSeeds(SeedWire.Seeds("""{"panels":{"artboards_panel_content":{"artboards_panel_selection":["zs8ap4x3"]},"layers_panel_content":{"collapsed_paths":[[0,1]]}}}""")));
+        Eq("seed knob: an empty object seeds nothing", "", ShowSeeds(SeedWire.Seeds("{}")));
+        Eq("seed knob: a top-level key that is not the ruled form is REFUSED by name",
+            "REFUSED: app_state.fill_color is not a ruled form: seed a panel's declared state as app_state.panels.<content id>.<key>",
+            ShowSeeds(SeedWire.Seeds("""{"fill_color":"#fff"}""")));
+        Eq("seed knob: a panel entry that is not an object is REFUSED by name",
+            "REFUSED: app_state.panels.artboards_panel_content is not an object",
+            ShowSeeds(SeedWire.Seeds("""{"panels":{"artboards_panel_content":3}}""")));
+        Eq("seed knob: JSON that does not parse, or is not an object, is REFUSED by name",
+            "REFUSED: SB_PANEL_SEED does not parse as JSON|REFUSED: SB_PANEL_SEED is not an object",
+            ShowSeeds(SeedWire.Seeds("{nope")) + "|" + ShowSeeds(SeedWire.Seeds("[1]")));
+        // The knob crosses into session 1 on a scheduled task's command line,
+        // which strips a JSON's double quotes (measured: the first seeded live
+        // run read "does not parse"), so it may come as `b64:<base64 UTF-8>`.
+        Eq("seed knob: the b64: form decodes to the same seeds",
+            "artboards_panel_content.artboards_panel_selection=[\"zs8ap4x3\"]",
+            ShowSeeds(SeedWire.Seeds("b64:" + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("""{"panels":{"artboards_panel_content":{"artboards_panel_selection":["zs8ap4x3"]}}}""")))));
+        Eq("seed knob: a b64: payload that does not decode is REFUSED by name",
+            "REFUSED: SB_PANEL_SEED's b64: payload does not decode", ShowSeeds(SeedWire.Seeds("b64:%%%")));
+        Eq("seed door envelope: panel, key, and the value's JSON as written",
+            """{"panel":"artboards_panel_content","key":"artboards_panel_selection","value":["zs8ap4x3"]}""",
+            SeedWire.Envelope("artboards_panel_content", "artboards_panel_selection", """["zs8ap4x3"]"""));
+        // jas STATUS-flask 1031: after a menu act the shell asks the engine whether
+        // a document is open (jas_document_is_open), so File > New after the last
+        // tab closed lifts the no-document cover. 1 open, 0 closed; 255 (a null
+        // engine) or any other value is unknown, and the cover is left as it is.
+        Eq("document open: 1 is open, 0 is closed, anything else is unknown",
+            "True|False|(unknown)|(unknown)",
+            string.Join("|", new byte[] { 1, 0, 255, 7 }.Select(b => DocumentWire.OpenOf(b) is bool o ? o.ToString() : "(unknown)")));
+        // (A) W1c: the bar's label, as the Mac's ProposalBarView draws it; no bar when none is pending.
+        Eq("mcp bar: the label names the proposal; none pending shows no bar",
+            "Proposed: nudge|(no bar)",
+            (McpWire.BarText(McpWire.Pending("""{"id":"p-0","name":"nudge"}""")) ?? "(no bar)") + "|" + (McpWire.BarText(McpWire.Pending("null")) ?? "(no bar)"));
+        Eq("mcp bar: a refused read shows no bar (its refusal is the shell's row, not a label)",
+            "(no bar)", McpWire.BarText(McpWire.Pending("")) ?? "(no bar)");
+        // R1-4b S5 (flask 829): an edge group's gestures are addressed by ITS dock
+        // id, never the Right dock's. A key names the (dock id, group index) every
+        // layout verb takes; a floating key is not addressed here (FP-4a).
+        string ShowAddr((int DockId, int GroupIdx)? a) => a is { } v ? $"{v.DockId}/{v.GroupIdx}" : "(null)";
+        Eq("group address: a Right dock key takes the Right dock's id; an edge key names its own dock", "0/3|7/0|8/1|5/2",
+            ShowAddr(LayoutWire.GroupAddress("dock3", 0)) + "|" + ShowAddr(LayoutWire.GroupAddress("edgeL7g0", 0)) + "|"
+            + ShowAddr(LayoutWire.GroupAddress("edgeB8g1", 0)) + "|" + ShowAddr(LayoutWire.GroupAddress("dock2", 5)));
+        Eq("group address: a floating, malformed or signed key is no address", "(null)|(null)|(null)|(null)|(null)|(null)|(null)|(null)",
+            string.Join("|", new[] { "float1g0", "edgeL7", "edgeX7g0", "edgeL7g-1", "dockx", "edgeL7g0x", "toolbar", "edgeLg0" }
+                .Select(k => ShowAddr(LayoutWire.GroupAddress(k, 0)))));
+        var edgesCollapsed = edges.Replace("\"panels\":[\"stroke_panel_content\"],\"active\":0,\"collapsed\":false", "\"panels\":[\"stroke_panel_content\"],\"active\":0,\"collapsed\":true");
+        string ShowColl(bool? c) => c is { } v ? (v ? "true" : "false") : "(null)";
+        Eq("group collapsed: read from the dock and group the key names", "false|false|false|true",
+            string.Join("|", new[] { "dock0", "edgeL7g0", "edgeB8g0", "edgeB8g1" }.Select(k => ShowColl(LayoutWire.GroupCollapsed(edgesCollapsed, k)))));
+        Eq("group collapsed: a group out of range, an edge the dock is not on, or no such dock is no answer", "(null)|(null)|(null)|(null)",
+            string.Join("|", new[] { "edgeB8g2", "edgeL8g0", "edgeL9g0", "dock1" }.Select(k => ShowColl(LayoutWire.GroupCollapsed(edgesCollapsed, k)))));
+        Eq("dock snap: the drop lands ON the edge, with the cell as the viewport",
+            """{"op":"detach_group","dock_id":0,"group_idx":2,"x":0,"y":300,"viewport_w":1000,"viewport_h":600}|{"op":"detach_group","dock_id":0,"group_idx":1,"x":500,"y":600,"viewport_w":1000,"viewport_h":600}""",
+            LayoutWire.DetachGroupToEdge(0, 2, "left", 1000, 600) + "|" + LayoutWire.DetachGroupToEdge(0, 1, "bottom", 1000, 600));
+        var floatDefects = new[]
+        {
+            floats.Replace(",\"x\":100.0", ""),
+            floats.Replace(",\"z\":0}", "}"),
+            floats.Replace("\"active\":1", "\"active\":5"),
+            floats.Replace("\"floating\":[{", "\"floating\":{\"a\":[{").Replace("],\"z_order\"", "]},\"z_order\""),
+        };
+        Eq("floating: a missing x, a missing z, an active outside its group, a floating that is not a list are each refused",
+            string.Join("|", floatDefects.Select(_ => "(null)")),
+            string.Join("|", floatDefects.Select(d => LayoutWire.Floating(d) is null ? "(null)" : "read")));
+        Eq("floating: the four ops are the engine's verbs, addressed by dock id",
+            """{"op":"bring_to_front","dock_id":2}|{"op":"set_floating_position","dock_id":2,"x":12.5,"y":-3}|{"op":"redock","dock_id":2}|{"op":"detach_group","dock_id":0,"group_idx":1,"x":300,"y":40}""",
+            string.Join("|", LayoutWire.BringToFront(2), LayoutWire.SetFloatingPosition(2, 12.5, -3), LayoutWire.Redock(2), LayoutWire.DetachGroup(0, 1, 300, 40)));
+        // FP-5: a tab or a group strip dragged out of the dock and released over
+        // the canvas tears out. A press that barely moved is a click, and a release
+        // outside the canvas cell (back over the dock) is no drop.
+        Eq("tear-out: past the threshold and inside the canvas, and not otherwise",
+            "True|False|False|False|False|True",
+            string.Join("|", new[]
+            {
+                LayoutWire.TearsOut(dx: 30, dy: 0, x: 400, y: 300, w: 800, h: 600),
+                LayoutWire.TearsOut(dx: 3, dy: 4, x: 400, y: 300, w: 800, h: 600),
+                LayoutWire.TearsOut(dx: 30, dy: 0, x: 801, y: 300, w: 800, h: 600),
+                LayoutWire.TearsOut(dx: 30, dy: 0, x: -1, y: 300, w: 800, h: 600),
+                LayoutWire.TearsOut(dx: 30, dy: 0, x: 400, y: 601, w: 800, h: 600),
+                LayoutWire.TearsOut(dx: 0, dy: -9, x: 0, y: 0, w: 800, h: 600),
+            }));
+        Eq("tear-out: a tab's op is detach_panel, with no viewport (the shell draws one anchored dock, so it never snaps)",
+            """{"op":"detach_panel","dock_id":0,"group_idx":2,"panel_idx":1,"x":350.5,"y":40}""",
+            LayoutWire.DetachPanel(0, 2, 1, 350.5, 40));
+        Eq("clamp: the window's resize sends the engine's clamp with the canvas cell's size",
+            """{"op":"clamp_floating_docks","viewport_w":1024.5,"viewport_h":600}""", LayoutWire.ClampFloatingDocks(1024.5, 600));
+        Eq("floating: a floating group's pane key never starts with `dock`", "float2g0|float13g4",
+            LayoutWire.FloatKey(2, 0) + "|" + LayoutWire.FloatKey(13, 4));
+        // FP-6's scene: SB_DOCK_FLOAT_TOUR=<key>,<key>. The plan is decided here;
+        // the shell only sends each op and reports each placement.
+        static string TK(string? k, int n) { var t = FloatTour.Parse(k, n); return t is null ? "refused" : $"{t.Hi}|{t.Lo}"; }
+        Eq("float tour knob: two anchored keys, the higher index detached first", "3|1", TK("dock1,dock3", 5));
+        Eq("float tour knob: order and whitespace do not matter", "3|1", TK(" dock3 , dock1 ", 5));
+        Eq("float tour knob: one key, the same key twice, a key past the dock, a floating key, unset: each refused",
+            "refused|refused|refused|refused|refused",
+            string.Join("|", TK("dock1", 5), TK("dock1,dock1", 5), TK("dock1,dock5", 5), TK("float1g0,dock1", 5), TK(null, 5)));
+        static LayoutWire.Floated Fd(int id, double x, double y, int z) =>
+            new(id, x, y, 240, z, new[] { new LayoutWire.Group(new[] { "p" }, 0, false) });
+        var tour = FloatTour.Parse("dock1,dock3", 5)!;
+        var answers = new[]
+        {
+            new[] { Fd(1, 300, 40, 0) },
+            new[] { Fd(1, 300, 40, 0), Fd(2, 520, 40, 1) },
+            new[] { Fd(1, 300, 260, 0), Fd(2, 520, 40, 1) },
+            new[] { Fd(2, 520, 40, 1), Fd(1, 300, 260, 2) },
+            new[] { Fd(2, 520, 40, 1) },
+            Array.Empty<LayoutWire.Floated>(),
+        };
+        var log = new List<string>();
+        foreach (var answer in answers)
+        {
+            var step = tour.Next(0);
+            log.Add(step is null ? "(none)" : $"{step.Op} {step.Group} {step.Row}");
+            Check("float tour: a second op while one is in flight is refused", tour.Next(0) is null, "issued two");
+            log.Add(tour.Observe(answer) ?? "(none)");
+        }
+        Eq("float tour: six ops, each on the previous answer, and each answer read",
+            string.Join("\n", new[]
+            {
+                """{"op":"detach_group","dock_id":0,"group_idx":3,"x":300,"y":40} dock3 FLOAT TOUR STEP n=1 op=detach_group group=dock3 x=300 y=40 via=synth""",
+                "FLOAT TOUR READ n=1 docks=1 at=[1@300,40z0]",
+                """{"op":"detach_group","dock_id":0,"group_idx":1,"x":520,"y":40} dock1 FLOAT TOUR STEP n=2 op=detach_group group=dock1 x=520 y=40 via=synth""",
+                "FLOAT TOUR READ n=2 docks=2 at=[1@300,40z0;2@520,40z1]",
+                """{"op":"set_floating_position","dock_id":1,"x":300,"y":260} float1 FLOAT TOUR STEP n=3 op=set_floating_position dock=1 x=300 y=260 via=synth""",
+                "FLOAT TOUR READ n=3 docks=2 at=[1@300,260z0;2@520,40z1]",
+                """{"op":"bring_to_front","dock_id":1} float1 FLOAT TOUR STEP n=4 op=bring_to_front dock=1 via=synth""",
+                "FLOAT TOUR READ n=4 docks=2 at=[2@520,40z1;1@300,260z2]",
+                """{"op":"redock","dock_id":1} float1 FLOAT TOUR STEP n=5 op=redock dock=1 via=synth""",
+                "FLOAT TOUR READ n=5 docks=1 at=[2@520,40z1]",
+                """{"op":"redock","dock_id":2} float2 FLOAT TOUR STEP n=6 op=redock dock=2 via=synth""",
+                "FLOAT TOUR READ n=6 docks=0 at=[]",
+            }),
+            string.Join("\n", log));
+        Check("float tour: after six answers it is finished and issues nothing", tour.Finished && tour.Next(0) is null, $"finished={tour.Finished}");
+        Check("float tour: a placement nobody asked for (a resize) is not an answer", FloatTour.Parse("dock1,dock3", 5)!.Observe(answers[0]) is null, "read it");
+        var lost = FloatTour.Parse("dock1,dock3", 5)!;
+        lost.Next(0);
+        lost.Observe(Array.Empty<LayoutWire.Floated>());
+        var refused = lost.Next(0);
+        Eq("float tour: a detach that floated nothing leaves no dock to address, so step 2 is REFUSED by name",
+            "(no op) RUSTFAIL FLOAT TOUR REFUSED step=2 -- step 1 left 0 floating dock(s), not 1",
+            refused is null ? "(null)" : $"{refused.Op ?? "(no op)"} {refused.Row}");
+        Check("float tour: ...and a refused tour is finished", lost.Finished, "still running");
+        // Q-flask-1 (flask 839): a group collapse answered while a tour step is in
+        // flight (SB_DOCK_COLLAPSE beside SB_DOCK_FLOAT_TOUR) is not the step's
+        // answer. A detach or redock answers on a DRAW (no group); a float op
+        // answers under its own `float{id}`; any other group is someone else's.
+        var race = FloatTour.Parse("dock1,dock3", 5)!;
+        race.Next(0); race.Observe(answers[0]);
+        race.Next(0);
+        var raced = new List<string>
+        {
+            race.Observe(answers[0], "dock0") ?? "(ignored)",
+            race.Next(0) is null ? "(still in flight)" : "(issued)",
+            race.Observe(answers[1]) ?? "(none)",
+        };
+        race.Next(0);
+        raced.Add(race.Observe(answers[2], "dock0") ?? "(ignored)");
+        raced.Add(race.Observe(answers[2], "float1") ?? "(none)");
+        Eq("float tour: another group's answer is ignored and the step stays in flight; its own draw or group is read",
+            "(ignored)|(still in flight)|FLOAT TOUR READ n=2 docks=2 at=[1@300,40z0;2@520,40z1]|(ignored)|FLOAT TOUR READ n=3 docks=2 at=[1@300,260z0;2@520,40z1]",
+            string.Join("|", raced));
+        // Q-flask-4 (jas 844): the tour matches answers by GROUP, so a collapse of
+        // one of the tour's own keys would still race it; that pair is refused by
+        // name, and this is how the shell asks.
+        var tourKeys = FloatTour.Parse("dock1,dock3", 5)!;
+        Eq("float tour: it names exactly its two keys", "True|True|False|False|False",
+            string.Join("|", new[] { "dock1", "dock3", "dock0", "float1", "dock13" }.Select(k => tourKeys.Names(k).ToString())));
+        var noB = FloatTour.Parse("dock1,dock3", 5)!;
+        noB.Next(0); noB.Observe(answers[0]); noB.Next(0); noB.Observe(answers[0]);
+        Eq("float tour: a second detach that floated no NEW dock is refused at step 3",
+            "RUSTFAIL FLOAT TOUR REFUSED step=3 -- step 2 left 1 floating dock(s), not 2",
+            noB.Next(0)?.Row ?? "(null)");
+        // jas §750 (1): a raise reorders the z-sorted floating list and keeps every
+        // key's panels, so it is drawn in place; a panel that changes group, a
+        // detach and a redock change the map and republish.
+        static List<(string Key, List<string> Panels)> Kp(params (string, string[])[] g) =>
+            g.Select(x => (x.Item1, x.Item2.ToList())).ToList();
+        var twoFloats = Kp(("dock0", new[] { "a" }), ("float1g0", new[] { "b" }), ("float2g0", new[] { "c" }));
+        Eq("structure: a raise (the floats reordered by z) keeps the structure",
+            "True", LayoutWire.SameStructure(twoFloats, Kp(("dock0", new[] { "a" }), ("float2g0", new[] { "c" }), ("float1g0", new[] { "b" }))).ToString());
+        Eq("structure: the identical list keeps it", "True", LayoutWire.SameStructure(twoFloats, twoFloats).ToString());
+        Eq("structure: a panel moved between two groups (same keys) changes it",
+            "False", LayoutWire.SameStructure(Kp(("dock0", new[] { "a", "b" }), ("dock1", new[] { "c" })),
+                                              Kp(("dock0", new[] { "a" }), ("dock1", new[] { "b", "c" }))).ToString());
+        Eq("structure: a group's own tab order changing changes it",
+            "False", LayoutWire.SameStructure(Kp(("dock0", new[] { "a", "b" })), Kp(("dock0", new[] { "b", "a" }))).ToString());
+        Eq("structure: a detach (a key gone, a key new) changes it",
+            "False", LayoutWire.SameStructure(Kp(("dock0", new[] { "a" }), ("dock1", new[] { "b" })),
+                                              Kp(("dock0", new[] { "a" }), ("float1g0", new[] { "b" }))).ToString());
+        Eq("structure: an unreadable answer (null) is never the same", "False", LayoutWire.SameStructure(twoFloats, null).ToString());
+        Eq("float at: the engine's docks as one row field, fractions kept", "[1@300.5,40z0;2@-20,0z3]",
+            FloatTour.At(new[] { Fd(1, 300.5, 40, 0), Fd(2, -20, 0, 3) }));
+        Eq("layout: the chevron's op is the engine's toggle verb, addressed by dock and group",
+            """{"op":"toggle_group_collapsed","dock_id":3,"group_idx":1}""", LayoutWire.ToggleCollapsed(3, 1));
+        Eq("key: a character name is that one character, a control character none", "O|=|(null)|(null)",
+            (KeyWire.CharName('O') ?? "(null)") + "|" + (KeyWire.CharName('=') ?? "(null)") + "|"
+            + (KeyWire.CharName(0x07) ?? "(null)") + "|" + (KeyWire.CharName(0x7F) ?? "(null)"));
+        // jas §305: Save All names `"save_all_then_close": <bool>`, never with
+        // `close_window`. The SHELL saves every modified document, then closes
+        // only if every save succeeded. Only a named true acts.
+        Eq("save_all_then_close: Save All names it", "True",
+            ActWire.SaveAllThenClose("""{"changed":[],"close_window":false,"dialog":null,"doc_changed":false,"remove_tab":null,"save_all_then_close":true}""").ToString());
+        Eq("save_all_then_close: a false, a missing key or a non-boolean names none", "False|False|False",
+            ActWire.SaveAllThenClose("""{"save_all_then_close":false}""").ToString() + "|"
+            + ActWire.SaveAllThenClose("""{"close_window":true}""").ToString() + "|"
+            + ActWire.SaveAllThenClose("""{"save_all_then_close":"true"}""").ToString());
+        Eq("save_all_then_close: a refusal or unreadable bytes name none", "False|False",
+            ActWire.SaveAllThenClose("").ToString() + "|" + ActWire.SaveAllThenClose("{").ToString());
+        Eq("save_all_then_close: close_window alone is not a save", "False",
+            ActWire.SaveAllThenClose("""{"close_window":true,"save_all_then_close":null}""").ToString());
+        // What Save All does with this shell's ONE document.
+        Eq("save all: no document open closes at once", "close", ActWire.SaveAllStep(documentOpen: false, modified: true));
+        Eq("save all: an unmodified document closes at once", "close", ActWire.SaveAllStep(documentOpen: true, modified: false));
+        Eq("save all: a modified document is saved first", "save", ActWire.SaveAllStep(documentOpen: true, modified: true));
+        // After the save: close only if it wrote the file.
+        Eq("save all: a written save closes", "close", ActWire.AfterSaveAll(saved: true));
+        Eq("save all: a failed save keeps the window", "keep", ActWire.AfterSaveAll(saved: false));
         Eq("close: any other byte is no answer, never a guess", "unknown(7)", ActWire.CloseReading(7));
         Eq("clickable: an icon_button with an id", "True",
             PanelWire.Clickable("icon_button", "tb_rect", null).ToString());
@@ -864,6 +2577,31 @@ static class Program
         Eq("snap: a pen's sub-pixel position is kept", "54.25", PointerWire.Snap(54.25).ToString("R"));
         Eq("snap: just outside the window is kept", "54.002", PointerWire.Snap(54.002).ToString("R"));
         Eq("snap: a negative position (a drag off the canvas) snaps too", "-3", PointerWire.Snap(-3.000004).ToString("R"));
+        // -- G11 STEP 3: THE CANVAS DOUBLE-CLICK (jas sections 756, 758) --------
+        // WinUI raises DoubleTapped ON THE SECOND PRESS (measured on the Windows
+        // box at 60 and 150 ms gaps), and the corpus's order is press, release,
+        // press, release, double_click. So a DoubleTapped inside an open gesture
+        // only marks the double, and the release that closes that gesture sends
+        // it, after the release. A DoubleTapped with no gesture open (raised
+        // after the release) sends it at once.
+        {
+            var g = new DoubleClickGate();
+            Check("double: DoubleTapped inside a gesture sends nothing yet", !g.OnDoubleTapped(gestureOpen: true), "sent at the press");
+            Check("double: ...the real release that closes it sends the double", g.TakeOnRelease(real: true), "not sent at the release");
+            Check("double: ...once: the next release sends none", !g.TakeOnRelease(real: true), "sent twice");
+        }
+        {
+            var g = new DoubleClickGate();
+            Check("double: DoubleTapped after the release sends at once", g.OnDoubleTapped(gestureOpen: false), "held with no gesture to close");
+            Check("double: ...and leaves nothing for the next release", !g.TakeOnRelease(real: true), "sent again at the next release");
+        }
+        {
+            var g = new DoubleClickGate();
+            g.OnDoubleTapped(gestureOpen: true);
+            Check("double: a lost capture drops the pending double", !g.TakeOnRelease(real: false), "sent on a capture-lost release");
+            Check("double: ...and it stays dropped", !g.TakeOnRelease(real: true), "a dropped double came back");
+        }
+        Check("double: a release with no DoubleTapped sends none", !new DoubleClickGate().TakeOnRelease(real: true), "a plain click sent a double");
         // -- STEP 3: THE TOOLBAR IS ON BY DEFAULT under `app` (2026-10-11) -----
         // `SB_TOOLBAR=0` is the one way off; any other value, or none, is on.
         // Off `app` the old refusal stands for a value that ASKS for it, and
@@ -900,6 +2638,47 @@ static class Program
         Check("menu: the spec's menubar.yaml was read, with its labels", mbLabels.Count >= 40, $"read {mbLabels.Count} label(s)");
         var mbMarked = mbLabels.Where(l => System.Text.RegularExpressions.Regex.IsMatch(MenuWire.Label(l).Text, "&[^&\\s]")).ToList();
         Eq("menu: no shown menubar.yaml label keeps an & marker", "", string.Join(",", mbMarked));
+        // -- MENU SHORTCUTS (the 10-30 sitting, finding 2: "the keyboard shortcuts
+        // don't seem to work") ------------------------------------------------------
+        // `ShortcutWire.Parse` gives a `shortcut:` string's virtual-key code and
+        // modifiers, or null. Two ways the old parse went wrong: `=` and `-` named
+        // no key (Zoom In / Zoom Out had no accelerator, UNPARSED since 09-09), and
+        // a DIGIT parsed as a NUMBER through `Enum.TryParse<VirtualKey>`, so
+        // "Ctrl+1" bound VirtualKey 1 (the left mouse button), never the 1 key.
+        static string SK(string? s) => ShortcutWire.Parse(s) is { } c
+            ? $"{c.Key:X2}{(c.Ctrl ? "+C" : "")}{(c.Shift ? "+S" : "")}{(c.Alt ? "+A" : "")}"
+            : "(null)";
+        Eq("shortcut: Ctrl+= is VK_OEM_PLUS (0xBB), the =/+ key", "BB+C", SK("Ctrl+="));
+        Eq("shortcut: Ctrl+- is VK_OEM_MINUS (0xBD)", "BD+C", SK("Ctrl+-"));
+        Eq("shortcut: Ctrl+1 is the 1 key (0x31), never VirtualKey 1 = LeftButton", "31+C", SK("Ctrl+1"));
+        Eq("shortcut: Ctrl+0 is the 0 key (0x30), never VirtualKey 0 = None", "30+C", SK("Ctrl+0"));
+        Eq("shortcut: Ctrl+Alt+2 keeps both modifiers", "32+C+A", SK("Ctrl+Alt+2"));
+        Eq("shortcut: Ctrl+Shift+Z", "5A+C+S", SK("Ctrl+Shift+Z"));
+        Eq("shortcut: a lowercase letter is its key", "41+C", SK("Ctrl+a"));
+        Eq("shortcut: a named key, Delete", "2E", SK("Delete"));
+        Eq("shortcut: a function key, F2 (VK_F2 = 0x71)", "71", SK("F2"));
+        Eq("shortcut: an unknown key is refused, never guessed", "(null)", SK("Ctrl+§"));
+        Eq("shortcut: a word that names no key is refused", "(null)", SK("Ctrl+Plus1"));
+        Eq("shortcut: modifiers alone are refused", "(null)", SK("Ctrl+Shift"));
+        Eq("shortcut: two keys are refused, not the last one kept", "(null)", SK("Ctrl+A+B"));
+        Eq("shortcut: null is null, never a throw", "(null)", SK(null));
+        // The =/- keys are the KEY HANDLER's, never an accelerator: a
+        // KeyboardAccelerator on VK_OEM_PLUS or VK_OEM_MINUS left the View menu
+        // opening with ZERO items (measured 10-30, both ways). `ChordChar` is the
+        // character OnKeyDown sends the engine for such a key; null for the rest.
+        static string CC(int vk) => ShortcutWire.ChordChar(vk) is { } c ? ((char)c).ToString() : "(null)";
+        Eq("chord char: VK_OEM_PLUS sends '='", "=", CC(0xBB));
+        Eq("chord char: VK_OEM_MINUS sends '-'", "-", CC(0xBD));
+        Eq("chord char: a letter is not the handler's (its accelerator stays)", "(null)", CC(0x41));
+        Eq("chord char: a digit is not the handler's (its accelerator stays)", "(null)", CC(0x31));
+        // Over the REAL spec: every `shortcut:` menubar.yaml shows parses, and the
+        // read found them at all.
+        var mbShortcuts = mbDir is null ? new List<string>() : System.Text.RegularExpressions.Regex
+            .Matches(File.ReadAllText(Path.Combine(mbDir.FullName, "workspace", "menubar.yaml")), "shortcut:\\s*\"([^\"]+)\"")
+            .Select(m => m.Groups[1].Value).ToList();
+        Check("shortcut: the spec's menubar.yaml shortcuts were read", mbShortcuts.Count >= 20, $"read {mbShortcuts.Count}");
+        Eq("shortcut: every menubar.yaml shortcut parses (none UNPARSED)", "",
+            string.Join(",", mbShortcuts.Where(s => ShortcutWire.Parse(s) is null)));
         // -- SB_TOOL BY NAME (2026-10-11): an input script names its tool
         // (`"tool": "rect"`); the shell resolves it against the CORE's own list
         // (`jas_tool_name`), so no list is copied here. An index still works.
@@ -911,6 +2690,36 @@ static class Program
         Eq("tool: an index past the count is refused", "-1", ToolKnob.Resolve("4", tools).ToString());
         Eq("tool: names compare ordinally, so Rect is not rect", "-1", ToolKnob.Resolve("Rect", tools).ToString());
         Eq("tool: a negative number is refused", "-1", ToolKnob.Resolve("-1", tools).ToString());
+
+        // -- THE GRADIENT TILE (jas 917: the preset strip's leaves, #969/#970) ------
+        // `bind.gradient` is one library gradient as JSON; the tile draws its
+        // stops as a ramp, linear at its angle (0 = left to right, 90 = bottom to
+        // top, as the web's `90 - angle` CSS reads it) or radial.
+        var tileBw = """{"_index":0,"angle":0,"aspect_ratio":100,"dither":false,"method":"classic","name":"Black to White","stops":[{"color":"#000000","location":0,"midpoint_to_next":50,"opacity":100},{"color":"#ffffff","location":100,"midpoint_to_next":50,"opacity":40}],"type":"linear"}""";
+        var tile = GradientTileWire.Read(tileBw);
+        Eq("tile: a library gradient reads its type, angle and stops", "linear|0|#000000@0/100,#ffffff@100/40",
+            tile is null ? "(null)" : $"{tile.Value.Type}|{tile.Value.Angle}|{string.Join(",", tile.Value.Stops.Select(st => $"{st.Color}@{st.Location}/{st.Opacity}"))}");
+        Eq("tile: radial is read as radial", "radial",
+            GradientTileWire.Read("""{"type":"radial","stops":[{"color":"#000000","location":0},{"color":"#ffffff","location":100}]}""")?.Type ?? "(null)");
+        Eq("tile: no type is linear, no angle is 0", "linear|0",
+            GradientTileWire.Read("""{"stops":[{"color":"#000000","location":0},{"color":"#ffffff","location":100}]}""") is { } t0 ? $"{t0.Type}|{t0.Angle}" : "(null)");
+        Eq("tile: fewer than two stops, bad stops, no stops, not JSON, null: no ramp (the muted tile)", "(null)|(null)|(null)|(null)|(null)",
+            string.Join("|", new[] {
+                """{"stops":[{"color":"#000000","location":0}]}""",
+                """{"stops":[{"color":"#000000","location":0},{"color":"#ffffff","location":140}]}""",
+                """{"type":"linear"}""", "{x", null }
+                .Select(j => GradientTileWire.Read(j) is null ? "(null)" : "read")));
+        static string Ends(double a, double w = 32, double h = 24) { var e = GradientTileWire.Ends(a, w, h); return FormattableString.Invariant($"{e.Sx:0.###},{e.Sy:0.###}>{e.Ex:0.###},{e.Ey:0.###}"); }
+        Eq("tile: angle 0 runs left to right", "0,0.5>1,0.5", Ends(0));
+        Eq("tile: angle 90 runs bottom to top", "0.5,1>0.5,0", Ends(90));
+        Eq("tile: angle 180 runs right to left", "1,0.5>0,0.5", Ends(180));
+        Eq("tile: angle -90 runs top to bottom", "0.5,0>0.5,1", Ends(-90));
+        // jas's nit (11-18): CSS runs the line corner to corner, length
+        // |W cos a| + |H sin a|, so an off-axis ramp spans the whole tile.
+        Eq("tile: 45 degrees on a square runs corner to corner", "0,1>1,0", Ends(45, 24, 24));
+        { var e45 = GradientTileWire.Ends(45, 32, 24);
+          Eq("tile: 45 degrees on a 32x24 tile ends on the corners' perpendiculars", "0.0625,1.0833>0.9375,-0.0833",
+             FormattableString.Invariant($"{e45.Sx:0.0000},{e45.Sy:0.0000}>{e45.Ex:0.0000},{e45.Ey:0.0000}")); }
 
         // -- THE PANEL MENU (the owner's note 3, 2026-10-12) ----------------------
         // `jas_panel_menu` rows, read as the shell draws them. The shell evaluates
@@ -935,6 +2744,75 @@ static class Program
         Eq("panel menu knob: no index is refused", "refused", PK("dock1"));
         Eq("panel menu knob: a negative or non-number index is refused", "refused,refused", PK("dock1:-1") + "," + PK("dock1:x"));
         Eq("panel menu knob: unset is refused (the caller reads it as not asked)", "refused", PK(null));
+
+        // -- ROW 257 D4: A LAYERS ROW'S CONTEXT MENU (jas_panel_row_menu) -----------
+        // The fixture is the ENGINE's export for the default document's layer row
+        // (ffi.rs `the_layer_row_menu_export_is_the_shells_fixture` pins it), so
+        // this reads real bytes, never a hand-typed reading of the header.
+        var rmDir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (rmDir is not null && !File.Exists(Path.Combine(rmDir.FullName, "test_fixtures", "panel_row_menu", "layers_layer_row.json"))) { rmDir = rmDir.Parent; }
+        var rmJson = rmDir is null ? "" : File.ReadAllText(Path.Combine(rmDir.FullName, "test_fixtures", "panel_row_menu", "layers_layer_row.json"));
+        var rm = RowMenuWire.Parse(rmJson);
+        Check("row menu: the engine's fixture was found and read", rm.Count == 8, $"{rm.Count} entries (dir {(rmDir?.FullName ?? "NOT FOUND")})");
+        Eq("row menu: entries keep the export's declared indices, in order", "0,1,2,3,4,5,6,7", string.Join(",", rm.Select(r => r.Index)));
+        Eq("row menu: the separators are where the export put them", "3,5", string.Join(",", rm.Where(r => r.Separator).Select(r => r.Index)));
+        Eq("row menu: labels are the export's", "Options for Layer...|Duplicate|Delete Selection",
+            string.Join("|", rm.Where(r => !r.Separator).Take(3).Select(r => r.Label)));
+        Eq("row menu: enabled is the engine's (Flatten and Collect are off on this row)", "6,7",
+            string.Join(",", rm.Where(r => !r.Separator && !r.Enabled).Select(r => r.Index)));
+        Eq("row menu: an item's action is read", "duplicate_layer_selection", rm[1].Action);
+        Check("row menu: empty or unreadable is an empty menu, never a throw",
+              RowMenuWire.Parse("").Count == 0 && RowMenuWire.Parse("{x").Count == 0 && RowMenuWire.Parse("{}").Count == 0, "threw or read entries");
+        // The pick: the index crosses as a JSON NUMBER (the engine reads it with
+        // as_u64, so a string "1" is refused MissingValue), with the row's path.
+        Eq("row menu pick: {widget, event, value as a number, path}",
+            "{\"widget\":\"context_menu\",\"event\":\"context_menu\",\"value\":1,\"alt\":false,\"shift\":false,\"ctrl\":false,\"meta\":false,\"path\":[3,1]}",
+            System.Text.Encoding.UTF8.GetString(RowMenuWire.PickJson(1, "[3,1]") ?? Array.Empty<byte>()));
+        Check("row menu pick: no path, a bad path or a negative index sends nothing",
+              RowMenuWire.PickJson(1, null) is null && RowMenuWire.PickJson(1, "x") is null && RowMenuWire.PickJson(-1, "[3,1]") is null, "a pick was built");
+
+        // -- ROW 8 (jas §915/§916): AN items_from ITEM'S ROWS, THE POPUP, THE WRITES --
+        // A plan row may carry `rows` (a dynamic submenu) and `id`; no `rows` key
+        // is a plain item, and `rows: []` is an EMPTY submenu, not a plain item.
+        var libJson = "[{\"index\":0,\"kind\":\"item\",\"id\":\"bp_menu_open_library\",\"label\":\"Open Brush Library\",\"action\":null,\"enabled\":true,\"checked\":null,"
+                    + "\"rows\":[{\"index\":0,\"label\":\"Default Brushes\",\"action\":\"toggle_brush_library_open\",\"enabled\":true,\"checked\":true},"
+                    + "{\"index\":1,\"label\":\"Other\",\"action\":\"toggle_brush_library_open\",\"enabled\":false,\"checked\":null}]},"
+                    + "{\"index\":1,\"kind\":\"item\",\"id\":null,\"label\":\"Save Brush Library\",\"action\":\"save_brush_library\",\"enabled\":true,\"checked\":null},"
+                    + "{\"index\":2,\"kind\":\"item\",\"label\":\"Open Gradient Library\",\"action\":null,\"enabled\":true,\"checked\":null,\"rows\":[]}]";
+        var lib = PanelMenuWire.Parse(libJson);
+        Eq("row 8: an items_from item's rows are read, in order", "Default Brushes,Other", string.Join(",", lib[0].Rows?.Select(r => r.Label) ?? new[] { "(null)" }));
+        Eq("row 8: a submenu row carries its own index, enabled and check state", "0:True:True,1:False:(null)",
+            string.Join(",", lib[0].Rows?.Select(r => $"{r.Index}:{r.Enabled}:{r.Checked?.ToString() ?? "(null)"}") ?? new[] { "(null)" }));
+        Check("row 8: no rows key is a plain item (null, not empty)", lib[1].Rows is null, $"{lib[1].Rows?.Count}");
+        Check("row 8: rows [] is an EMPTY submenu (not null)", lib[2].Rows is { Count: 0 }, $"{lib[2].Rows?.Count.ToString() ?? "null"}");
+        Eq("row 8: the plan row's id is read; null or absent reads empty", "bp_menu_open_library||", $"{lib[0].Id}|{lib[1].Id}|{lib[2].Id}");
+        Eq("row 8: the row an act reply's menu names is found by id", "0", PanelMenuWire.ById(lib, "bp_menu_open_library")?.Index.ToString() ?? "(null)");
+        Eq("row 8: an id no row carries finds nothing (never row 0)", "(null),(null)",
+            (PanelMenuWire.ById(lib, "bp_menu_nope")?.Index.ToString() ?? "(null)") + "," + (PanelMenuWire.ById(lib, "")?.Index.ToString() ?? "(null)"));
+        Eq("row 8: a plain menu click is {panel, menu_index}", "{\"panel\":\"brushes_panel_content\",\"menu_index\":1}", PanelMenuWire.RunJson("brushes_panel_content", 1, -1));
+        Eq("row 8: a submenu row click adds row", "{\"panel\":\"brushes_panel_content\",\"menu_index\":0,\"row\":1}", PanelMenuWire.RunJson("brushes_panel_content", 0, 1));
+        Eq("row 8: an act reply's menu is read", "bp_menu_open_library",
+            ActWire.Menu("""{"changed":[],"doc_changed":false,"menu":"bp_menu_open_library","writes":[]}""") ?? "(null)");
+        Eq("row 8: menu null, absent, a non-string or unreadable is no popup", "(null)|(null)|(null)|(null)",
+            (ActWire.Menu("""{"menu":null}""") ?? "(null)") + "|" + (ActWire.Menu("""{"changed":[]}""") ?? "(null)") + "|"
+            + (ActWire.Menu("""{"menu":3}""") ?? "(null)") + "|" + (ActWire.Menu("{x") ?? "(null)"));
+        var writesReply = """{"changed":[],"writes":[{"kind":"brush_library","slug":"my_set","manifest":{"name":"My Set","brushes":[]}},"""
+                        + """{"kind":"swatch_library","slug":"warm2","manifest":{"name":"Warm"}},{"kind":"gradient_library","slug":"g","manifest":{"name":"G"}},"""
+                        + """{"kind":"brush_library","slug":"../evil","manifest":{}},{"kind":"brush_library","slug":"Caps","manifest":{}},"""
+                        + """{"kind":"brush_library","slug":"","manifest":{}},{"kind":"font_library","slug":"x","manifest":{}},"""
+                        + """{"kind":"swatch_library","slug":"nomanifest"}]}""";
+        var writes = ActWire.Writes(writesReply);
+        Eq("row 8: every write is read, in order", "8", writes.Count.ToString());
+        Eq("row 8: a write's path is the kind's, under the root",
+            "brushes/my_set/library.json|swatches/warm2.json|gradients/g.json",
+            string.Join("|", writes.Take(3).Select(w => LibraryWrite.RelativePath(w.Kind, w.Slug) ?? "(refused)")));
+        Eq("row 8: a slug outside [a-z0-9_]+ and an unknown kind are refused",
+            "(refused)|(refused)|(refused)|(refused)",
+            string.Join("|", writes.Skip(3).Take(4).Select(w => LibraryWrite.RelativePath(w.Kind, w.Slug) ?? "(refused)")));
+        Check("row 8: the manifest is the whole library JSON, verbatim", writes[0].Manifest is { } m0 && m0.Contains("\"name\":\"My Set\"") && m0.Contains("\"brushes\":[]"), writes[0].Manifest ?? "(null)");
+        Check("row 8: a write with no manifest carries none (the caller refuses it)", writes[7].Manifest is null, writes[7].Manifest ?? "(null)");
+        Eq("row 8: no writes key, [] or unreadable is no write", "0,0,0",
+            $"{ActWire.Writes("""{"changed":[]}""").Count},{ActWire.Writes("""{"writes":[]}""").Count},{ActWire.Writes("{x").Count}");
 
         // The reply's changed rows against the plan read after the click. #360's
         // plan PRUNES a hidden node's rows and lists the node in `hidden`, so a
@@ -999,6 +2877,39 @@ static class Program
         Eq("slider: a value within 1e-5 of 0 commits fixed-point, never an exponent", "0.0000025", Show(PanelWire.SliderCommit(0.0000025, "0")));
         Eq("slider: a value below the 17th decimal commits as 0, still in the grammar", "0", Show(PanelWire.SliderCommit(1e-20, "1")));
 
+        // -- CONTROLS BELOW THEIR TEMPLATE'S HEIGHT (the 10-30 sitting, findings
+        // 14 and 15) ---------------------------------------------------------------
+        // WinUI's Slider stacks a 14-DIP margin, an 18-DIP thumb and a 14-DIP
+        // margin (46 DIP); in Swatch Options' 12-DIP rows the track was clipped
+        // and only the thumb's top showed. `SliderFit` gives the thumb that fits,
+        // centred by equal margins, or null when the plan's height already fits.
+        static string SF(double h) => PanelWire.SliderFit(h) is { } f
+            ? FormattableString.Invariant($"{f.Thumb:0.##}/{f.Inner:0.##}/{f.Margin:0.##}") : "(null)";
+        Eq("slider fit: a 12-DIP row gets a 10-DIP thumb, centred by 1-DIP margins", "10/6.67/1", SF(12));
+        Eq("slider fit: 20 DIP gets an 18-DIP thumb (never larger than WinUI's)", "18/12/1", SF(20));
+        Eq("slider fit: 30 DIP keeps the 18-DIP thumb, centred by 6-DIP margins", "18/12/6", SF(30));
+        Eq("slider fit: an 8-DIP row gets the 6-DIP thumb it has room for", "6/4/1", SF(8));
+        // No floor and no clamp (check_shell_interaction_path, F-6): a row with
+        // no room for a thumb between its 1-DIP edges is REFUSED, never drawn
+        // with a thumb it cannot hold.
+        Eq("slider fit: a row with no room for a thumb is refused, never floored", "(null)", SF(2));
+        Eq("slider fit: a 20.5-DIP row holds the template's 18-DIP thumb, centred by 1.25-DIP margins", "18/12/1.25", SF(20.5));
+        Eq("slider fit: just under that, the thumb is the room the row has", "17.5/11.67/1", SF(19.5));
+        Eq("slider fit: the template's own 46 DIP needs nothing", "(null)", SF(46));
+        Eq("slider fit: taller than the template needs nothing", "(null)", SF(120));
+        Eq("slider fit: no height is no fit, never a throw", "(null)", SF(0));
+        Check("slider fit: margins + thumb fill the planned height exactly (12, 20, 30)",
+            new[] { 12.0, 20.0, 30.0 }.All(h => PanelWire.SliderFit(h) is { } f && Math.Abs(2 * f.Margin + f.Thumb - h) < 1e-9), "");
+        // WinUI's RadioButton draws its 20-DIP circle centred in a FIXED 32-DIP row
+        // (no theme resource sizes it), so the color picker's short rows showed
+        // half circles. `RadioScale` maps the natural 32 DIP onto the plan's height.
+        static string RS(double h) => PanelWire.RadioScale(h) is { } s ? FormattableString.Invariant($"{s:0.###}") : "(null)";
+        Eq("radio scale: a 16-DIP row draws the radio at half size", "0.5", RS(16));
+        Eq("radio scale: a 20-DIP row", "0.625", RS(20));
+        Eq("radio scale: the template's 32 DIP needs no scale", "(null)", RS(32));
+        Eq("radio scale: taller needs none", "(null)", RS(40));
+        Eq("radio scale: no height is no scale, never a throw", "(null)", RS(0));
+
         // FORK B2 (#394): the colour bar sends its POINT, u = x / width and
         // v = y / height from its own top-left, as invariant text with no space.
         // The engine maps and clamps; the shell does neither.
@@ -1017,6 +2928,16 @@ static class Program
         Eq("color_bar: the first change after the press sends", "0.5,0.5", Show(PanelWire.ColorBarChange("0.5,0.5", null)));
         Eq("color_bar: a move that names the same point sends nothing", "(null)", Show(PanelWire.ColorBarChange("0.5,0.5", "0.5,0.5")));
         Eq("color_bar: no point, no change", "(null)", Show(PanelWire.ColorBarChange(null, "0.5,0.5")));
+        // Finding 13, step 4: the Color Picker's strip (`color_hue_bar`) sends
+        // ONE number, v (its pick never reads a u; WIDGET_EVENTS.md); the field
+        // (`color_gradient`) and the colour bar send the point u,v.
+        Eq("picker point: the strip sends v alone", "0.25", Show(PanelWire.PickerPoint("color_hue_bar", 10, 45, 32, 180)));
+        Eq("picker point: the strip's v ignores x entirely", "0.25", Show(PanelWire.PickerPoint("color_hue_bar", 999, 45, 32, 180)));
+        Eq("picker point: the field sends u,v", "0.5,0.25", Show(PanelWire.PickerPoint("color_gradient", 90, 45, 180, 180)));
+        Eq("picker point: the colour bar sends u,v as before", "0.25,0.5", Show(PanelWire.PickerPoint("color_bar", 30, 12, 120, 24)));
+        Eq("picker point: an unsized strip names no point", "(null)", Show(PanelWire.PickerPoint("color_hue_bar", 1, 1, 32, 0)));
+        Eq("picker point: a non-finite pointer on the strip names no point", "(null)", Show(PanelWire.PickerPoint("color_hue_bar", 1, double.NaN, 32, 180)));
+        Eq("picker point: a tiny v is fixed-point, never an exponent", "0.00000277777777778", Show(PanelWire.PickerPoint("color_hue_bar", 0, 0.0005, 32, 180)));
         // §252 (#399): the bar's picture is `display.picture`, a BMP data URI. The
         // shell decodes it and draws it; anything else draws no picture.
         static string Hex(byte[]? b) => b is null ? "(null)" : Convert.ToHexString(b);
@@ -1100,6 +3021,117 @@ static class Program
         Eq("dirty: the model's 0 is saved", "clean", Dirty(0));
         Eq("dirty: 255 (no engine) is no answer -- never read as saved", "(no answer)", Dirty(255));
         Eq("dirty: any other byte is no answer, never a guess", "(no answer)", Dirty(2));
+
+        // O97 rung B (design 2026-10-31): a leaf is CLIPPED when a descendant's
+        // bounds, transformed into the leaf's own coordinates, pass its plan rect
+        // by more than the tolerance on any side. The cases are the two sitting
+        // findings (14 radio, 15 slider) and #770's fixes for them.
+        static string Over((double L, double T, double R, double B)? o) => o is { } v ? PanelWire.ClipOverText(v) : "(null)";
+        static (double X, double Y, double W, double H)[] B(params (double X, double Y, double W, double H)[] b) => b;
+        Eq("clip: a descendant inside the plan rect is not clipped", "(null)", Over(PanelWire.ClipOverflow(119, 12, B((0, 0, 119, 12), (4, 2, 10, 8)))));
+        Eq("clip: finding 15, a 32-DIP slider body centred in a 12-DIP rect, spills 10 above and 10 below", "0,10,0,10", Over(PanelWire.ClipOverflow(119, 12, B((0, -10, 119, 32)))));
+        Eq("clip: finding 14, a 32-DIP radio row in a 12-DIP rect, spills 20 below", "0,0,0,20", Over(PanelWire.ClipOverflow(60, 12, B((0, 0, 60, 32)))));
+        Eq("clip: #770's radio, scaled whole by a Viewbox the plan's height, is not clipped", "(null)", Over(PanelWire.ClipOverflow(12, 12, B((0, 0, 12, 12), (0.4, 0.4, 11.2, 11.2)))));
+        Eq("clip: an overflow at the tolerance is not reported, one above it is", "(null)|0,0,0.6,0",
+            Over(PanelWire.ClipOverflow(10, 10, B((0, 0, 10.5, 10)))) + "|" + Over(PanelWire.ClipOverflow(10, 10, B((0, 0, 10.6, 10)))));
+        Eq("clip: each side reports its LARGEST overflow over all descendants", "3,1,2,4",
+            Over(PanelWire.ClipOverflow(10, 10, B((-1, -1, 5, 5), (-3, 0, 5, 5), (6, 6, 6, 8), (8, 0, 3, 5)))));
+        Eq("clip: a descendant with no layout (NaN or infinite bounds) is skipped, never read as a spill", "(null)",
+            Over(PanelWire.ClipOverflow(10, 10, B((double.NaN, 0, 5, 5), (0, 0, double.PositiveInfinity, 5)))));
+        Eq("clip: no descendants is not clipped (the walk's own count says whether it ran)", "(null)", Over(PanelWire.ClipOverflow(10, 10, B())));
+        // flask STATUS 735, measured on cp_h (plan 87x12): the parts that DRAW, as
+        // (x, y, w, h) in the leaf. A part is LOST when under half its area is
+        // inside the plan rect; the thumb's 2-DIP halo at value 0 is not a loss.
+        var cphFixed = B((0, 5.3, 87, 4), (-2, 0, 16, 14), (2, 0, 10, 10));
+        var cphBroken = B((0, 14, 87, 4), (-2, 5.3, 24, 16.7), (2, 12.7, 10, 10));
+        Eq("clip lost: finding 15 FIXED (SliderFit on): the halo spills 2 and nothing is lost", "(null)", Over(PanelWire.ClipLost(87, 12, cphFixed)));
+        Eq("clip lost: finding 15 BROKEN (SliderFit off): the track, the ring and the thumb are lost, over their bounds", "2,0,0,10.7", Over(PanelWire.ClipLost(87, 12, cphBroken)));
+        Eq("clip lost: a ComboBox's one drawing part, exactly its plan rect, is not lost", "(null)", Over(PanelWire.ClipLost(172, 20, B((0, 0, 172, 20)))));
+        Eq("clip lost: a part exactly half inside is kept, one just under half is lost", "(null)|0,0,0,5.2",
+            Over(PanelWire.ClipLost(10, 10, B((0, 5, 10, 10)))) + "|" + Over(PanelWire.ClipLost(10, 10, B((0, 5.2, 10, 10)))));
+        Eq("clip lost: a part with no area (a zero-height line) is never judged lost", "(null)", Over(PanelWire.ClipLost(10, 10, B((0, 20, 10, 0)))));
+        Eq("clip lost: one lost part among kept ones reports only the lost part's overflow", "0,0,0,8",
+            Over(PanelWire.ClipLost(10, 10, B((-1, 0, 5, 5), (0, 14, 10, 4)))));
+        var savedCulture = System.Globalization.CultureInfo.CurrentCulture;
+        System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("de-DE");
+        Eq("clip: the over= text is invariant (a decimal POINT under a comma culture), so the row stays four fields", "0,0,0.6,12.2",
+            PanelWire.ClipOverText((0, 0, 0.6, 12.24)));
+        Eq("clip: the plan= text is <w>x<h>, invariant", "119.5x12", PanelWire.ClipSizeText(119.5, 12));
+        System.Globalization.CultureInfo.CurrentCulture = savedCulture;
+
+        // O97 rung C (re-priced 10-31 on flask STATUS 737: no cross-renderer pixel
+        // threshold exists, so C reads STRUCTURE). Draw order, finding 12: for each
+        // pair of overlapping leaves where one carries `bind.z_index`, the EXPECTED
+        // top is the higher planned z (absent = 0), ties to the later plan order.
+        // The cases are the fill/stroke widget's real plan rects (30.8 at 5.04 and
+        // 18.48) in both `fill_on_top` states.
+        static string Probes(IReadOnlyList<PanelWire.ZProbe> ps) =>
+            ps.Count == 0 ? "(none)" : string.Join(";", ps.Select(p => $"{p.Upper}>{p.Lower}@{PanelWire.ClipSizeText(p.X, p.Y)}"));
+        static (string Who, double X, double Y, double W, double H, int? Z)[] L(params (string Who, double X, double Y, double W, double H, int? Z)[] l) => l;
+        Eq("zorder: fill_on_top (fill z 2, stroke z 1, stroke LATER in plan order) expects FILL on top, probed at the overlap's centre",
+            "fill>stroke@27.2x27.2", Probes(PanelWire.OverlapProbes(L(("fill", 5.04, 5.04, 30.8, 30.8, 2), ("stroke", 18.48, 18.48, 30.8, 30.8, 1)))));
+        Eq("zorder: fill_on_top false (fill z 1, stroke z 2) expects STROKE on top",
+            "stroke>fill@27.2x27.2", Probes(PanelWire.OverlapProbes(L(("fill", 5.04, 5.04, 30.8, 30.8, 1), ("stroke", 18.48, 18.48, 30.8, 30.8, 2)))));
+        Eq("zorder: the two states probe DIFFERENT tops (the table's two rows must not collapse)", "True",
+            (Probes(PanelWire.OverlapProbes(L(("fill", 5.04, 5.04, 30.8, 30.8, 2), ("stroke", 18.48, 18.48, 30.8, 30.8, 1))))
+             != Probes(PanelWire.OverlapProbes(L(("fill", 5.04, 5.04, 30.8, 30.8, 1), ("stroke", 18.48, 18.48, 30.8, 30.8, 2))))).ToString());
+        Eq("zorder: equal planned z ties to the LATER plan order (the Canvas's own rule)",
+            "b>a@5x5", Probes(PanelWire.OverlapProbes(L(("a", 0, 0, 10, 10, 1), ("b", 0, 0, 10, 10, 1)))));
+        Eq("zorder: an absent z is 0, so a planned z 1 on the EARLIER leaf still wins",
+            "a>b@5x5", Probes(PanelWire.OverlapProbes(L(("a", 0, 0, 10, 10, 1), ("b", 0, 0, 10, 10, null)))));
+        Eq("zorder: a pair with no planned z on either side is not probed (overlap alone is not this finding)",
+            "(none)", Probes(PanelWire.OverlapProbes(L(("a", 0, 0, 10, 10, null), ("b", 5, 5, 10, 10, null)))));
+        Eq("zorder: leaves that only touch, or overlap by no more than half a DIP, are not probed",
+            "(none)", Probes(PanelWire.OverlapProbes(L(("a", 0, 0, 10, 10, 2), ("b", 10, 0, 10, 10, 1), ("c", 0, 9.5, 10, 10, 1)))));
+        Eq("zorder: every overlapping pair is probed, in plan order",
+            "a>b@10x5;a>c@15x5;c>b@12.5x5", Probes(PanelWire.OverlapProbes(L(("a", 0, 0, 20, 10, 3), ("b", 5, 0, 10, 10, null), ("c", 10, 0, 10, 10, 1)))));
+        Eq("zorder: a leaf with no area (or no layout) is never probed",
+            "(none)", Probes(PanelWire.OverlapProbes(L(("a", 0, 0, 10, 10, 2), ("b", 2, 2, 0, 5, 1), ("c", double.NaN, 0, 5, 5, 1)))));
+
+        // Rung C, finding 6: a surface whose plan carries a `bind.border` must DRAW
+        // one, of the plan's width and colour. Null is a pass; the answer is the
+        // `why=` text of a PANEL MISDRAWN row. A spelling SurfaceBorder refuses is a
+        // miss too, so a parser that refuses everything cannot agree with itself.
+        static string Why(string? w) => w ?? "(null)";
+        (byte R, byte G, byte B) grey = (0x55, 0x55, 0x55);
+        Eq("border: the select square drawn as planned (1px #555555) passes", "(null)",
+            Why(PanelWire.BorderMiss("1px solid #555555", (1, 1, 1, 1), grey)));
+        Eq("border: a surface with no planned border is not judged, whatever it draws", "(null)|(null)",
+            Why(PanelWire.BorderMiss(null, (0, 0, 0, 0), null)) + "|" + Why(PanelWire.BorderMiss("", (2, 2, 2, 2), grey)));
+        Eq("border: finding 6 BROKEN, a planned border with no thickness drawn", "none",
+            Why(PanelWire.BorderMiss("1px solid #555555", (0, 0, 0, 0), grey)));
+        Eq("border: a thickness with no visible brush draws nothing", "none",
+            Why(PanelWire.BorderMiss("1px solid #555555", (1, 1, 1, 1), null)));
+        Eq("border: one side missing is a miss, named by its sides", "width:1,1,0,1/1",
+            Why(PanelWire.BorderMiss("1px solid #555555", (1, 1, 0, 1), grey)));
+        Eq("border: the wrong colour is a miss, both colours named", "colour:#000000/#555555",
+            Why(PanelWire.BorderMiss("1px solid #555555", (1, 1, 1, 1), ((byte)0, (byte)0, (byte)0))));
+        Eq("border: a planned spelling the shell refuses is a miss (it draws nothing), not a skip", "refused",
+            Why(PanelWire.BorderMiss("1px dashed #555555", (0, 0, 0, 0), null)));
+
+        // Row 194 (WORKSPACE.md "A Group's Tab Bar"; flask STATUS 1064): when a
+        // group's tabs do not fit, each LABEL shrinks, by the web's law
+        // (`dock_panel.rs` `tab_style`: flex-shrink 1, min-width 0, a fixed
+        // padding). A tab's fixed part (padding, border, margin) never shrinks;
+        // its label shrinks in proportion to its natural width, so one overflow is
+        // shared by every label. Measured broken on Windows 11-28: Window >
+        // Gradient made dock4 Artboards 97 · Layers 70 · Symbols 86 · Gradient 9 px.
+        static string Widths(double[] w) => string.Join(",", w.Select(v => v.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)));
+        Eq("tab widths: tabs that fit keep their natural widths",
+            "97,70,86", Widths(DockWire.TabWidths(new double[] { 97, 70, 86 }, new double[] { 16, 16, 16 }, 271)));
+        Eq("tab widths: a row exactly as wide as the room is untouched",
+            "100,60", Widths(DockWire.TabWidths(new double[] { 100, 60 }, new double[] { 20, 20 }, 160)));
+        Eq("tab widths: an overflow is shared by the LABELS in proportion (labels 80,40,60,40 share 60)",
+            "78.18,49.09,63.64,49.09", Widths(DockWire.TabWidths(new double[] { 100, 60, 80, 60 }, new double[] { 20, 20, 20, 20 }, 240)));
+        var shared = DockWire.TabWidths(new double[] { 97, 70, 86, 82 }, new double[] { 16, 16, 16, 16 }, 271);
+        Eq("tab widths: a shrunk row fills the room exactly, and no tab is cut to a sliver",
+            "271|True", Widths(new[] { shared.Sum() }) + "|" + shared.All(w => w > 40));
+        Eq("tab widths: a label never goes below zero; the fixed parts stay (the bar then clips, it never scrolls)",
+            "20,20,20,20", Widths(DockWire.TabWidths(new double[] { 100, 60, 80, 60 }, new double[] { 20, 20, 20, 20 }, 50)));
+        Eq("tab widths: an unbounded or unusable room keeps natural widths / fixed parts",
+            "100,60|20,20", Widths(DockWire.TabWidths(new double[] { 100, 60 }, new double[] { 20, 20 }, double.PositiveInfinity))
+            + "|" + Widths(DockWire.TabWidths(new double[] { 100, 60 }, new double[] { 20, 20 }, double.NaN)));
+        Eq("tab widths: no tabs is no widths", "", Widths(DockWire.TabWidths(Array.Empty<double>(), Array.Empty<double>(), 100)));
 
         Console.WriteLine();
         Console.WriteLine($"--- {_passed} passed, {_failed} failed, of {_passed + _failed} case(s) ---");

@@ -167,6 +167,10 @@ description: >
   Elements preserve their relative order when moved. Drag-and-drop
   is disabled while a search query is active.
 
+  After a drop the moved rows are the panel-selected rows, and the
+  canvas selection keeps its elements: every selected element stays
+  selected wherever the drop moved it, a moved element included.
+
   === Search and Filter ===
 
   A search field appears at the top of the panel. Typing in the field
@@ -217,10 +221,10 @@ description: >
   - Menu/context menu "Exit Isolation Mode" exits one level.
   - Click a breadcrumb segment exits to that level directly.
 
-  On entering each isolation level, the visibility state of every
-  element is saved. On exit, each element's visibility is restored. If
-  the user changes a visibility state while in isolation, that change
-  is preserved on exit (overwrites the saved value for that element).
+  NOT IMPLEMENTED (declared, not built): on entering each isolation
+  level, the visibility state of every element would be saved and, on
+  exit, restored, with a change made inside isolation preserved. Today
+  exit_isolation_mode only pops the level (see isolation_stack).
 
   Constraints during isolation:
   - Element selection constrained to the isolated container's
@@ -324,30 +328,69 @@ state:
     type: list
     item_type: object
     default: []
-    description: "Stack of isolation contexts; each entry has container_id and saved_visibility map"
+    description: >
+      Stack of isolation levels, outermost first. Each entry is the PATH of
+      the isolated container (enter_isolation_mode pushes a path; every
+      runner stores one). It is not a record: there is no container_id and
+      no saved_visibility map, and visibility save/restore is NOT
+      IMPLEMENTED (exit pops the level and restores nothing). Its readers
+      take the path as it is: lp_breadcrumb draws one segment per level
+      from the level's element_tree row (tree_rows_at), and lp_tree's
+      isolation_root is the last entry. (The line this replaced described a
+      record, and then the two readers that still expected one. item_type
+      still reads `object`, which is a separate question: the reference
+      coerces list items by it.)
 
-  twirl_states:
-    type: object
-    default: {}
+  collapsed_paths:
+    type: list
+    item_type: path
+    default: []
     persist: true
-    description: "Map of element_id to bool (true=expanded). Persists across sessions. Missing entries default to true (expanded)."
+    description: >
+      The paths (lists of child indices) of the collapsed containers in the
+      tree; a container not listed is expanded. Persists across sessions.
+      Keyed by PATH, not element id, because ids are optional (STATUS-jas
+      item 38; this replaces the id-keyed `twirl_states` map, which no
+      expression could index by path). A path names a POSITION, not an
+      element: inserting, deleting or reordering a sibling above an entry
+      moves it onto another element, as both native trees behave.
 
   renaming_element:
-    type: string
+    type: list
+    item_type: number
     default: null
     nullable: true
-    description: "ID of the element currently being renamed inline, or null"
+    description: >
+      The path of the element being renamed inline, or null. A path, not an
+      element id (ids are optional; STATUS-jas item 38), with the same
+      position caveat as collapsed_paths.
 
   drag_active:
     type: bool
     default: false
     description: "Whether a drag operation is in progress"
 
-  solo_state:
-    type: object
+  solo_path:
+    type: list
+    item_type: number
     default: null
     nullable: true
-    description: "Saved sibling visibility states for solo/unsolo. Contains element_id of the soloed element and a map of sibling_id to saved visibility state. Null when not in solo mode."
+    description: >
+      The path of the element soloed by an Option-click on its eye, or null
+      when nothing is soloed. A second Option-click on the same path restores
+      solo_saved; a plain eye click clears both. A path, not an element id
+      (STATUS-jas item 8; this and solo_saved replace `solo_state`, which held
+      ids in a map that no expression could write).
+
+  solo_saved:
+    type: list
+    item_type: list
+    default: []
+    description: >
+      The soloed element's siblings as they were before the solo, as
+      [path, visibility] pairs (visibility "preview", "outline" or
+      "invisible"), so the unsolo restores each one exactly, an Outline
+      sibling included. Empty when nothing is soloed.
 
   next_layer_color_index:
     type: number
@@ -429,7 +472,8 @@ content:
       bind:
         visible: "panel.isolation_stack.length > 0"
       children:
-        - type: icon_button
+        - id: lp_breadcrumb_exit_all
+          type: icon_button
           icon: chevron_left
           summary: "Exit all isolation"
           style: { size: 14 }
@@ -440,8 +484,11 @@ content:
         - type: container
           layout: row
           style: { gap: 2, flex: 1 }
+          # One segment per isolation level, outermost first: the level's
+          # row in element_tree (tree_rows_at keeps the stack's order). A
+          # level whose path has no row draws no segment.
           foreach:
-            source: "panel.isolation_stack"
+            source: "tree_rows_at(active_document.element_tree, panel.isolation_stack)"
             as: level
           do:
             type: container
@@ -451,8 +498,9 @@ content:
               - type: text
                 content: ">"
                 style: { font_size: 9, color: "{{theme.colors.text_dim}}" }
-              - type: text
-                content: "{{level.container_name}}"
+              - id: lp_breadcrumb_segment
+                type: text
+                content: "{{if level.name != '' then level.name else '<' + level.type_label + '>'}}"
                 style: { font_size: 10, cursor: pointer }
                 behavior:
                   - event: click
@@ -468,6 +516,9 @@ content:
       children:
         - type: icon_button
           icon: search
+          # Row 317b: named for now; it has no action, and turning it into a
+          # plain icon moves every port's layout goldens, so that is its own row.
+          summary: "Search"
           style: { size: 14 }
           bind:
             disabled: "true"
@@ -484,7 +535,10 @@ content:
           behavior:
             - event: input
               action: set_layers_search
-              params: { query: "panel.search_query" }
+              # event.value is the field's whole text after the change; an
+              # input writes no bind, so panel.search_query would read the
+              # OLD query (WIDGET_EVENTS.md, "Typing in a text field").
+              params: { query: "event.value" }
         - id: lp_filter_button
           type: dropdown
           icon: filter
@@ -572,7 +626,12 @@ content:
       summary: "Element hierarchy"
       description: >
         Recursive tree of document elements. Each row is rendered from
-        row_template with node.* variables in scope. Supports
+        the `do` template with node.* variables in scope, once per row of
+        the foreach source: the visible rows the core resolves from
+        element_tree and the widget's binds (tree_visible_rows; a row under
+        a collapsed container is hidden; panel.collapsed_paths and
+        panel.renaming_element are paths, as the row actions' params are).
+        Supports
         drag-and-drop reordering, inline rename, keyboard navigation,
         and context menus. See the panel-level description for full
         behavioral specification.
@@ -583,18 +642,72 @@ content:
         element_selection: "active_document.element_selection"
         search_query: "panel.search_query"
         type_filter: "panel.type_filter"
-        isolation_root: "if panel.isolation_stack.length > 0 then panel.isolation_stack[panel.isolation_stack.length - 1].container_id else null"
-        twirl_states: "panel.twirl_states"
+        isolation_root: "if panel.isolation_stack.length > 0 then panel.isolation_stack[panel.isolation_stack.length - 1] else null"
+        collapsed_paths: "panel.collapsed_paths"
         renaming_element: "panel.renaming_element"
         drag_active: "panel.drag_active"
 
-      row_template:
+      foreach:
+        source: "tree_visible_rows(active_document.element_tree, panel.collapsed_paths, panel.layers_panel_selection, panel.renaming_element)"
+        as: node
+      do:
         type: container
         layout: row
+        # The row's accessible name: the element's name, or its type label when
+        # it has none (node.name_or_type carries no angle brackets; the visible
+        # lp_name text is the one that marks an unnamed element as <Path>). A
+        # screen reader announces a row by this, and the engine's plan resolves
+        # it per row, so every row has one (STATUS-jas row 309c).
+        summary: "{{node.name_or_type}}"
         style: { height: 24, padding: "0 4", gap: 2, alignment: center }
         bind:
-          background: "if node.panel_selected then '{{theme.colors.selection}}' else 'transparent'"
+          background: "if node.panel_selected then theme.colors.selection else 'transparent'"
           opacity: "if node.search_ancestor_only then 0.5 else 1.0"
+        # Row-level events (panel selection, isolation, drag), on the row itself
+        # so a shell can give the row a hit surface (as an Artboards row has;
+        # step 3c, flask §610). The tree_view node is layout-only.
+        behavior:
+          - event: click
+            description: "Panel-select on click (spacer, twirl-gap, preview, name areas)"
+            condition: "not (event.shift or event.meta or event.ctrl)"
+            action: layers_panel_select
+            params: { path: "node.path", modifier: "none" }
+          - event: click
+            description: "Command- or Ctrl-click toggles the row in or out"
+            condition: "(event.meta or event.ctrl) and not event.shift"
+            action: layers_panel_select
+            params: { path: "node.path", modifier: "toggle" }
+          - event: click
+            description: "Shift-click extends the selection from its last row to this one"
+            condition: "event.shift"
+            action: layers_panel_select
+            params: { path: "node.path", modifier: "shift" }
+          - event: secondary_press
+            description: >-
+              A secondary press (a right-click, or a Control-click on the Mac)
+              arrives before the row's context menu opens, and decides what the
+              menu acts on. On a row that is not panel-selected it makes that
+              row the sole panel selection, so the menu acts on the row under
+              the pointer. On a row that is already panel-selected it does
+              nothing, so a multi-row selection stays whole and the menu's
+              "Delete Selection" acts on all of it. Every shell sends this event
+              and then opens the menu; no shell decides the selection itself.
+            condition: "not node.panel_selected"
+            action: layers_panel_select
+            params: { path: "node.path", modifier: "none" }
+          - event: double_click
+            condition: "node.is_container and event.target_id != 'lp_name'"
+            action: enter_isolation_mode
+            # The row's PATH as the dotted id path_from_id reads; node.id is
+            # the element's own id, null on most elements (G6).
+            params: { container_id: "'' + as_path(node.path)" }
+          - event: drag_start
+            action: layers_panel_select
+            params: { path: "node.path" }
+          - event: drag_move
+            description: "Show drop indicator; auto-expand after 500ms hover on collapsed container"
+          - event: drag_end
+            description: "Validate constraints and reparent/reorder elements"
         children:
 
           # Indentation spacer
@@ -604,42 +717,44 @@ content:
           # Eye button (visibility)
           - id: lp_eye
             type: icon_button
-            icon: "{{if node.visibility == 'preview' then 'eye_preview' else if node.visibility == 'outline' then 'eye_outline' else 'eye_invisible'}}"
+            bind:
+              icon: "if node.visibility == 'preview' then 'eye_preview' else if node.visibility == 'outline' then 'eye_outline' else 'eye_invisible'"
             summary: "Visibility"
             style: { size: 16 }
             behavior:
               - event: click
                 condition: "not event.alt"
                 action: cycle_element_visibility
-                params: { element_id: "node.id" }
+                params: { path: "node.path" }
               - event: click
                 condition: "event.alt"
                 action: solo_element_visibility
-                params: { element_id: "node.id" }
+                params: { path: "node.path" }
 
           # Lock button
           - id: lp_lock
             type: icon_button
-            icon: "{{if node.locked then 'lock_locked' else 'lock_unlocked'}}"
+            bind:
+              icon: "if node.locked then 'lock_locked' else 'lock_unlocked'"
             summary: "Lock"
             style: { size: 16 }
             behavior:
               - event: click
                 action: toggle_element_lock
-                params: { element_id: "node.id" }
+                params: { path: "node.path" }
 
           # Twirl-down button (containers only) or alignment gap (leaves)
           - id: lp_twirl
             type: icon_button
-            icon: "{{if panel.twirl_states[node.id] != false then 'twirl_open' else 'twirl_closed'}}"
             summary: "Expand/Collapse"
             style: { size: 16 }
             bind:
+              icon: "if any(panel.collapsed_paths, fun p -> p == node.path) then 'twirl_closed' else 'twirl_open'"
               visible: "node.is_container"
             behavior:
               - event: click
                 action: toggle_element_twirl
-                params: { element_id: "node.id" }
+                params: { path: "node.path" }
           - type: spacer
             style: { width: 16 }
             bind:
@@ -650,12 +765,15 @@ content:
             type: element_preview
             summary: "Element preview"
             description: >
-              32px square rasterized thumbnail of the element, scaled to
-              fit on a white background. Outline/invisible elements are
+              24px square rasterized thumbnail of the element, scaled to
+              fit on a white background, the height of the 24-high row (both
+              native trees draw 24). Outline/invisible elements are
               rendered as if in preview mode. Empty containers show blank.
-            style: { size: 32 }
+              The thumbnail is of the element at the row's PATH (ids are
+              optional; the tree is keyed by path), so every row has one.
+            style: { size: 24 }
             bind:
-              element_id: "node.id"
+              element_path: "node.path"
 
           # Element name (or inline rename field)
           - id: lp_name
@@ -664,71 +782,74 @@ content:
             summary: "Element name"
             style: { flex: 1, font_size: 11, overflow: hidden, text_overflow: ellipsis, white_space: nowrap }
             bind:
-              visible: "panel.renaming_element != node.id"
+              visible: "panel.renaming_element != node.path"
             behavior:
               - event: double_click
                 action: rename_element
-                params: { element_id: "node.id" }
+                params: { path: "node.path" }
           - id: lp_name_edit
             type: text_input
+            summary: "Element name"
             style: { flex: 1, font_size: 11 }
             bind:
-              visible: "panel.renaming_element == node.id"
+              visible: "panel.renaming_element == node.path"
               value: "node.name"
+            # event.value is the field's text (WIDGET_EVENTS.md, "Typing in
+            # a text field"). A blur after Enter or Escape finds the row no
+            # longer renaming and does nothing.
             behavior:
               - event: keydown
                 condition: "event.key == 'Enter'"
                 action: confirm_rename
+                params: { path: "node.path", name: "event.value" }
               - event: keydown
                 condition: "event.key == 'Escape'"
                 action: cancel_rename
               - event: blur
+                condition: "panel.renaming_element == node.path"
                 action: confirm_rename
+                params: { path: "node.path", name: "event.value" }
 
           # Select square (element selection indicator)
           - id: lp_select
             type: container
+            # Its accessible name says what a click does to which element:
+            # "Select Layer 1", or "Select Rectangle" for an unnamed one.
+            summary: "Select {{node.name_or_type}}"
             style:
               width: 12
               height: 12
-              background: "{{if node.element_selected then node.ancestor_layer_color else 'transparent'}}"
-              border: "1px solid {{theme.colors.border}}"
+            bind:
+              # `ancestor_layer_color` is the nearest layer's own colour (row
+              # 53(b)); it is "" when that layer has none, and a selected row
+              # then falls back to the theme's selection colour.
+              background: "if node.element_selected then (if node.ancestor_layer_color then node.ancestor_layer_color else theme.colors.selection) else 'transparent'"
+              border: "'1px solid ' + theme.colors.border"
             behavior:
               - event: click
                 action: layers_element_select
-                params: { element_id: "node.id" }
-
-      # Row-level events (panel selection, isolation, drag)
-      behavior:
-        - event: click
-          description: "Panel-select on click (spacer, twirl-gap, preview, name areas)"
-          action: layers_panel_select
-          params: { element_id: "node.id" }
-        - event: double_click
-          condition: "node.is_container and event.target_id != 'lp_name'"
-          action: enter_isolation_mode
-          params: { container_id: "node.id" }
-        - event: drag_start
-          action: layers_panel_select
-          params: { element_id: "node.id" }
-        - event: drag_move
-          description: "Show drop indicator; auto-expand after 500ms hover on collapsed container"
-        - event: drag_end
-          description: "Validate constraints and reparent/reorder elements"
+                params: { path: "node.path" }
 
       context_menu:
         - label: "Options for Layer..."
           action: open_layer_options
-          params: { mode: edit, layer_id: "node.id" }
+          # The row's PATH as the dotted id path_from_id reads. node.id is the
+          # element's own id, null on an id-less layer, which made OK CREATE
+          # a layer instead of editing this one (G6).
+          params: { mode: edit, layer_id: "'' + as_path(node.path)" }
           enabled_when: "node.type == 'layer'"
         - label: "Duplicate"
           action: duplicate_layer_selection
         - label: "Delete Selection"
           action: delete_layer_selection
+          # "A document always has at least one layer" (Empty State, above):
+          # refused when the panel selection holds every top-level layer. The
+          # keyboard rows below carry the same condition (STATUS-jas row 141).
+          enabled_when: "filter(panel.layers_panel_selection, fun p -> p.depth == 1).length < active_document.top_level_layer_paths.length"
         - separator
         - label: "{{if panel.isolation_stack.length > 0 then 'Exit Isolation Mode' else 'Enter Isolation Mode'}}"
           action: "{{if panel.isolation_stack.length > 0 then 'exit_isolation_mode' else 'enter_isolation_mode'}}"
-          params: { container_id: "node.id" }
+          params: { container_id: "'' + as_path(node.path)" }
           enabled_when: "node.is_container or panel.isolation_stack.length > 0"
         - separator
         - label: "Flatten Artwork"
@@ -739,11 +860,11 @@ content:
           enabled_when: "active_document.layers_panel_selection_count > 0 and panel.isolation_stack.length == 0"
 
       keyboard:
-        - { key: "Delete",     action: delete_layer_selection }
-        - { key: "Backspace",  action: delete_layer_selection }
-        - { key: "F2",         action: rename_element, params: { element_id: "panel.layers_panel_selection[0]" } }
-        - { key: "Enter",      action: rename_element, params: { element_id: "panel.layers_panel_selection[0]" }, enabled_when: "panel.layers_panel_selection.length == 1" }
-        - { key: "Meta+A",     action: layers_select_all }
+        - { key: "Delete",     action: delete_layer_selection, enabled_when: "filter(panel.layers_panel_selection, fun p -> p.depth == 1).length < active_document.top_level_layer_paths.length" }
+        - { key: "Backspace",  action: delete_layer_selection, enabled_when: "filter(panel.layers_panel_selection, fun p -> p.depth == 1).length < active_document.top_level_layer_paths.length" }
+        - { key: "F2",         action: rename_element, params: { path: "panel.layers_panel_selection[0]" } }
+        - { key: "Enter",      action: rename_element, params: { path: "panel.layers_panel_selection[0]" }, enabled_when: "panel.layers_panel_selection.length == 1" }
+        - { key: "Ctrl+A",     action: layers_select_all }
         - { key: "ArrowUp",    action: layers_nav_up }
         - { key: "ArrowDown",  action: layers_nav_down }
         - { key: "ArrowRight", action: layers_nav_right }

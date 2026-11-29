@@ -6,7 +6,6 @@
 
 use std::collections::HashMap;
 use serde_json;
-use super::expr_types::Value;
 
 /// Reactive state store for global, panel-scoped, tool-scoped, and
 /// dialog-scoped state. Mirrors `jas_flask/static/js/engine/store.mjs`
@@ -24,6 +23,7 @@ struct DialogFrame {
     dirty: bool,
     snapshot: Option<HashMap<String, serde_json::Value>>,
     result_to: Option<String>,
+    props: HashMap<String, serde_json::Value>,
 }
 
 #[derive(Clone)]
@@ -38,6 +38,11 @@ pub struct StateStore {
     dialog: Option<HashMap<String, serde_json::Value>>,
     dialog_id: Option<String>,
     dialog_params: Option<HashMap<String, serde_json::Value>>,
+    /// The open dialog's derived properties, `{key: {"get": expr, "set":
+    /// expr}}` from its `state:` section. A `get` is computed on read from
+    /// the sibling state (`eval_context`); a `set` runs its lambda on write
+    /// (`set_dialog`). The reference's `_dialog_props`.
+    dialog_props: HashMap<String, serde_json::Value>,
     /// Captured original values of state keys named in the open dialog's
     /// `preview_targets`. Restored on close_dialog unless first cleared
     /// by the `clear_dialog_snapshot` effect (used by OK actions).
@@ -75,6 +80,15 @@ pub struct StateStore {
     /// the artboards panel-selection on canvas click. See
     /// ARTBOARD_TOOL.md §Selection coupling.
     pending_panel_state_writes: Vec<(String, String, serde_json::Value)>,
+    /// File writes an effect asked for, in order, for the HOST to drain
+    /// (`brush.save_library`, the brush-library design B.2): the interpreter
+    /// does no file I/O. Each is `{kind, slug, manifest}`. Mirrors the
+    /// reference's `StateStore.pending_writes` and Swift's `pendingWrites`.
+    pub pending_writes: Vec<serde_json::Value>,
+    /// The menu an effect asked the HOST to pop up (`open_menu`), by its
+    /// declared menu item id; the latest request wins. Mirrors the
+    /// reference's `StateStore.pending_menu` and Swift's `pendingMenu`.
+    pub pending_menu: Option<String>,
     /// The writes a hosted effects batch reports to its host, in write
     /// order, or `None` when no batch is recording (FB wave 2b, A11 and
     /// W2b-5). Only a hosted batch opens it, so a store that is never run
@@ -117,6 +131,7 @@ impl StateStore {
             dialog: None,
             dialog_id: None,
             dialog_params: None,
+            dialog_props: HashMap::new(),
             dialog_snapshot: None,
             dialog_on_change: None,
             dialog_dirty: false,
@@ -125,6 +140,8 @@ impl StateStore {
             dialog_result_to: None,
             data: serde_json::Value::Object(serde_json::Map::new()),
             pending_panel_state_writes: Vec::new(),
+            pending_writes: Vec::new(),
+            pending_menu: None,
             writes: None,
         }
     }
@@ -248,9 +265,43 @@ impl StateStore {
         defaults: HashMap<String, serde_json::Value>,
         params: Option<HashMap<String, serde_json::Value>>,
     ) {
+        self.init_dialog_with_props(dialog_id, defaults, params, HashMap::new());
+    }
+
+    /// `init_dialog` with the dialog's derived properties (`dialog_props`).
+    pub fn init_dialog_with_props(
+        &mut self,
+        dialog_id: &str,
+        defaults: HashMap<String, serde_json::Value>,
+        params: Option<HashMap<String, serde_json::Value>>,
+        props: HashMap<String, serde_json::Value>,
+    ) {
         self.dialog_id = Some(dialog_id.to_string());
         self.dialog = Some(defaults);
         self.dialog_params = params;
+        self.dialog_props = props;
+    }
+
+    /// The scope a dialog getter or setter reads: the dialog's stored values
+    /// by bare name, plus `state`, the active panel's `panel` and `param`, as
+    /// the reference's `eval_context` builds it.
+    fn dialog_local_scope(&self) -> serde_json::Map<String, serde_json::Value> {
+        let mut local: serde_json::Map<String, serde_json::Value> = self.dialog.iter()
+            .flatten()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        local.insert("state".to_string(), serde_json::Value::Object(
+            self.state.iter().map(|(k, v)| (k.clone(), v.clone())).collect()));
+        let panel = self.active_panel.as_ref()
+            .and_then(|pid| self.panels.get(pid))
+            .map(|scope| scope.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            .unwrap_or_default();
+        local.insert("panel".to_string(), serde_json::Value::Object(panel));
+        if let Some(params) = &self.dialog_params {
+            local.insert("param".to_string(), serde_json::Value::Object(
+                params.iter().map(|(k, v)| (k.clone(), v.clone())).collect()));
+        }
+        local
     }
 
     pub fn get_dialog(&self, key: &str) -> &serde_json::Value {
@@ -260,10 +311,47 @@ impl StateStore {
     }
 
     pub fn set_dialog(&mut self, key: &str, value: serde_json::Value) {
+        if self.dialog.is_none() {
+            return;
+        }
+        // A derived property: its `set` lambda writes the keys it assigns,
+        // and one with a `get` and no `set` is read-only (the reference's
+        // `set_dialog`).
+        if let Some(prop) = self.dialog_props.get(key) {
+            if let Some(set_expr) = prop.get("set").and_then(|v| v.as_str()) {
+                let writes = self.run_dialog_setter(set_expr, &value);
+                if let Some(ref mut d) = self.dialog {
+                    for (target, val) in writes {
+                        d.insert(target, val);
+                    }
+                }
+                self.dialog_dirty = true;
+                return;
+            }
+            if prop.get("get").is_some() {
+                return;
+            }
+        }
         if let Some(ref mut d) = self.dialog {
             d.insert(key.to_string(), value);
             self.dialog_dirty = true;
         }
+    }
+
+    /// Apply a `fun v -> body` setter to `value`, returning the dialog keys
+    /// its `<-` assignments write.
+    fn run_dialog_setter(&self, set_expr: &str, value: &serde_json::Value) -> Vec<(String, serde_json::Value)> {
+        let expr_str = set_expr.trim();
+        let (Some(rest), Some(arrow)) = (expr_str.strip_prefix("fun "), expr_str.find("->")) else {
+            return Vec::new();
+        };
+        let param = rest[..arrow - 4].trim().trim_matches(|c: char| c == '(' || c == ')').trim();
+        let mut local = self.dialog_local_scope();
+        local.insert(param.to_string(), value.clone());
+        super::expr::eval_with_store(expr_str[arrow + 2..].trim(), &serde_json::Value::Object(local))
+            .into_iter()
+            .map(|(target, val)| (target, super::effects::value_to_json(&val)))
+            .collect()
     }
 
     /// Set the dialog's on_change action name. Called by the
@@ -314,6 +402,7 @@ impl StateStore {
             dirty: self.dialog_dirty,
             snapshot: self.dialog_snapshot.take(),
             result_to: self.dialog_result_to.take(),
+            props: std::mem::take(&mut self.dialog_props),
         });
         self.dialog_dirty = false;
         self.dialog_result_to = result_to;
@@ -337,12 +426,14 @@ impl StateStore {
             self.dialog_dirty = parent.dirty;
             self.dialog_snapshot = parent.snapshot;
             self.dialog_result_to = parent.result_to;
+            self.dialog_props = parent.props;
             return;
         }
         self.dialog_result_to = None;
         self.dialog_id = None;
         self.dialog = None;
         self.dialog_params = None;
+        self.dialog_props.clear();
         self.dialog_on_change = None;
         self.dialog_dirty = false;
         // dialog_firing_on_change is intentionally NOT cleared here —
@@ -558,6 +649,16 @@ impl StateStore {
     /// `StateStore.list_toggle`, which removes with Python's `list.remove`
     /// (the first occurrence only, never every one).
     pub fn list_toggle(&mut self, panel_id: &str, key: &str, value: serde_json::Value) {
+        self.list_toggle_keyed(panel_id, key, value, None, None);
+    }
+
+    /// [`Self::list_toggle`] with the keyed form (the brush-library design,
+    /// A.1): with `key_field`, membership is `item[key_field] == value` over a
+    /// list of objects and the item added is `{key_field: value}` beside the
+    /// YAML-literal `insert` fields. See [`toggle_member`].
+    pub fn list_toggle_keyed(&mut self, panel_id: &str, key: &str, value: serde_json::Value,
+                             key_field: Option<&str>,
+                             insert: Option<&serde_json::Map<String, serde_json::Value>>) {
         let scope = match self.panels.get_mut(&panel_content_id(panel_id)) {
             Some(s) => s,
             None => return,
@@ -566,10 +667,7 @@ impl StateStore {
             Some(serde_json::Value::Array(a)) => a.clone(),
             _ => vec![],
         };
-        match arr.iter().position(|item| item == &value) {
-            Some(i) => { arr.remove(i); }
-            None => arr.push(value),
-        }
+        toggle_member(&mut arr, value, key_field, insert);
         scope.insert(key.to_string(), serde_json::Value::Array(arr));
         self.journal_panel_write(panel_id, key);
     }
@@ -620,14 +718,36 @@ impl StateStore {
             .collect();
         ctx.insert("tool".to_string(), serde_json::Value::Object(tool_obj));
 
-        // Dialog state
+        // The data namespace (brush_libraries, swatch_libraries), so a dialog
+        // init or an action reads `data.*` from the store the library effects
+        // write, as `state_store.py` does. Until 2026-10-15 no port's context
+        // carried it, so Brush Options' edit-mode inits were null everywhere.
+        // An unseeded store reads as `{}`, the reference's default.
+        ctx.insert("data".to_string(), if self.data.is_null() {
+            serde_json::Value::Object(serde_json::Map::new())
+        } else {
+            self.data.clone()
+        });
+
+        // Dialog state, with every `get` evaluated so a derived key (the
+        // Color Picker's and Swatch Options' r/g/b/h/s/b/c/m/y/k/hex) reads
+        // its computed value beside the stored ones, as the reference's
+        // `eval_context` does. Until 2026-10-25 the store kept no props, so
+        // on the engine route every derived dialog field read null.
         if let Some(ref dialog) = self.dialog {
-            let dialog_obj: serde_json::Value = serde_json::Value::Object(
-                dialog.iter()
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect()
-            );
-            ctx.insert("dialog".to_string(), dialog_obj);
+            let mut dialog_obj: serde_json::Map<String, serde_json::Value> = dialog.iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            if !self.dialog_props.is_empty() {
+                let local = serde_json::Value::Object(self.dialog_local_scope());
+                for (key, prop) in &self.dialog_props {
+                    if let Some(get_expr) = prop.get("get").and_then(|v| v.as_str()) {
+                        let value = super::expr::eval(get_expr, &local);
+                        dialog_obj.insert(key.clone(), super::effects::value_to_json(&value));
+                    }
+                }
+            }
+            ctx.insert("dialog".to_string(), serde_json::Value::Object(dialog_obj));
         }
 
         // Dialog params
@@ -644,9 +764,95 @@ impl StateStore {
     }
 }
 
+/// The set-membership law `list_toggle` writes, shared by the store's route
+/// and the web renderer's (one law, two callers). Without `key_field`, the
+/// FIRST item equal to `value` is removed, else `value` is appended (the
+/// reference's `list.remove` / `append`). With `key_field` (the keyed form,
+/// brush-library design A.1), the first OBJECT item whose `key_field` equals
+/// `value` is removed, else `{key_field: value}` is appended beside the
+/// YAML-literal `insert` fields, the key winning over a same-named field. A
+/// non-object item never matches the keyed form. Mirrors the reference's
+/// `StateStore.list_toggle` and Swift's keyed arm.
+pub fn toggle_member(list: &mut Vec<serde_json::Value>, value: serde_json::Value,
+                     key_field: Option<&str>,
+                     insert: Option<&serde_json::Map<String, serde_json::Value>>) {
+    match key_field {
+        Some(k) => {
+            match list.iter().position(|it| it.as_object().and_then(|o| o.get(k)) == Some(&value)) {
+                Some(i) => { list.remove(i); }
+                None => {
+                    let mut item = insert.cloned().unwrap_or_default();
+                    item.insert(k.to_string(), value);
+                    list.push(serde_json::Value::Object(item));
+                }
+            }
+        }
+        None => match list.iter().position(|it| it == &value) {
+            Some(i) => { list.remove(i); }
+            None => list.push(value),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A dialog's derived properties (the reference's `_dialog_props`): a
+    /// `get` reads in `eval_context`, a `set` writes through its lambda, a
+    /// `get` with no `set` refuses a write, and a nested dialog keeps its
+    /// parent's props under it.
+    fn props_rgb() -> HashMap<String, serde_json::Value> {
+        [
+            ("r".to_string(), serde_json::json!({"get": "rgb_r(color)",
+                "set": "fun v -> color <- rgb(v, rgb_g(color), rgb_b(color))"})),
+            ("hex".to_string(), serde_json::json!({"get": "hex(color)"})),
+        ].into()
+    }
+
+    #[test]
+    fn a_dialog_getter_reads_in_the_eval_context() {
+        let mut store = StateStore::new();
+        store.init_dialog_with_props("so", [("color".to_string(), serde_json::json!("#0000cc"))].into(), None, props_rgb());
+        let ctx = store.eval_context();
+        assert_eq!(ctx["dialog"]["hex"], serde_json::json!("0000cc"));
+        assert_eq!(ctx["dialog"]["r"].as_f64(), Some(0.0));
+        assert_eq!(ctx["dialog"]["color"], serde_json::json!("#0000cc"), "the stored value stays");
+    }
+
+    #[test]
+    fn a_dialog_setter_writes_through_its_lambda_and_a_bare_getter_is_read_only() {
+        let mut store = StateStore::new();
+        store.init_dialog_with_props("so", [("color".to_string(), serde_json::json!("#0000cc"))].into(), None, props_rgb());
+        store.set_dialog("r", serde_json::json!(255));
+        assert_eq!(store.get_dialog("color"), &serde_json::json!("#ff00cc"));
+        assert!(store.get_dialog("r").is_null(), "a derived key is not stored");
+        store.set_dialog("hex", serde_json::json!("123456"));
+        assert_eq!(store.get_dialog("color"), &serde_json::json!("#ff00cc"), "hex has no set");
+        assert!(store.get_dialog("hex").is_null());
+    }
+
+    #[test]
+    fn a_nested_dialog_keeps_its_parents_props() {
+        let mut store = StateStore::new();
+        store.init_dialog_with_props("so", [("color".to_string(), serde_json::json!("#0000cc"))].into(), None, props_rgb());
+        store.push_dialog(Some("color".to_string()));
+        store.init_dialog("child", [("x".to_string(), serde_json::json!(1))].into(), None);
+        assert!(store.eval_context()["dialog"].get("hex").is_none(), "the child has no hex");
+        store.close_dialog();
+        assert_eq!(store.eval_context()["dialog"]["hex"], serde_json::json!("0000cc"), "the parent's getter is back");
+        store.close_dialog();
+        store.init_dialog("other", HashMap::new(), None);
+        assert!(store.eval_context()["dialog"].get("hex").is_none(), "a closed dialog's props do not leak");
+    }
+
+    #[test]
+    fn the_eval_context_carries_the_data_namespace() {
+        let mut store = StateStore::new();
+        assert_eq!(store.eval_context()["data"], serde_json::json!({}), "unseeded reads as {{}}");
+        store.set_data(serde_json::json!({"brush_libraries": {"x": {"brushes": []}}}));
+        assert_eq!(store.eval_context()["data"], serde_json::json!({"brush_libraries": {"x": {"brushes": []}}}));
+    }
 
     #[test]
     fn get_set() {

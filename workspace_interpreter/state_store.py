@@ -7,6 +7,7 @@ to the subscribe mechanism.
 
 from __future__ import annotations
 import copy
+import functools
 import logging
 from typing import Callable
 
@@ -127,14 +128,244 @@ def canonical_hex(value):
             return "#" + h.lower()
     return value
 
+def _holds_reference(node) -> bool:
+    """True when any element below ``node`` (a document dict, at any depth) is
+    a live reference, in the test-JSON form ``{"type": "live", "kind":
+    "reference"}``."""
+    if isinstance(node, dict):
+        if node.get("type") == "live" and node.get("kind") == "reference":
+            return True
+        return any(_holds_reference(v) for v in node.values())
+    if isinstance(node, list):
+        return any(_holds_reference(v) for v in node)
+    return False
+
+
+# The common props the op bridge flattens to an element's top level
+# (``geometry.test_json._common_fields``), and its lowercase container types.
+_BRIDGED_COMMON = ("locked", "name", "id", "opacity", "transform", "visibility")
+_BRIDGED_KIND = {"layer": "Layer", "group": "Group"}
+
+
+def _op_layer_on_path() -> None:
+    """Put the op layer's import root (``jas/``, beside the frozen Python app:
+    ``document.model``, ``geometry.test_json``) on ``sys.path``. The store
+    reaches it from every op and every ``snapshot`` (item 34), so it must not
+    depend on some other module having put it there first: a test file run on
+    its own raised ``ModuleNotFoundError: document``."""
+    import os
+    import sys
+    root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "jas"))
+    if root not in sys.path:
+        sys.path.insert(0, root)
+
+
+@functools.lru_cache(maxsize=1)
+def _bundled_preferences():
+    """The bundled workspace's ``preferences`` (``workspace/preferences.yaml``,
+    compiled into ``workspace.json``), which both active ports put into their
+    expression contexts from the bundle (Rust ``Workspace::load()``, Swift
+    ``ws.data``); None when there is no bundle, as Rust's null."""
+    import json
+    import os
+    path = os.path.join(os.path.dirname(__file__), "..", "workspace", "workspace.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f).get("preferences")
+    except (OSError, ValueError):
+        return None
+
+
+# The Layers tree's display label per element (Rust `tree_type_label`): the
+# test-JSON `type`, and for a live element its `kind`.
+_TREE_TYPE_LABELS = {
+    "line": "Line", "rect": "Rectangle", "circle": "Circle", "ellipse": "Ellipse",
+    "polyline": "Polyline", "polygon": "Polygon", "path": "Path", "text": "Text",
+    "text_path": "Text Path", "group": "Group", "layer": "Layer",
+}
+_TREE_LIVE_LABELS = {
+    "compound_shape": "Compound Shape", "reference": "Reference", "recorded": "Recorded",
+    "generated": "Generated", "transformed": "Transformed",
+}
+
+
+def _tree_type_label(elem: dict) -> str:
+    t = elem.get("type")
+    if t == "ellipse" and elem.get("rx") == elem.get("ry"):
+        return "Circle"
+    if t == "live":
+        return _TREE_LIVE_LABELS.get(elem.get("kind"), "Live")
+    return _TREE_TYPE_LABELS.get(t, str(t))
+
+
+def _element_tree(document: dict | None, selected: list) -> list[dict]:
+    """`active_document.element_tree` (STATUS-jas item 38): the document's rows
+    for the Layers panel's `tree_view`, topmost first (REVERSE z) and depth
+    first, as both ports' trees walk it (Rust `tree_flatten_layers`, Swift
+    `TreeViewContent.flatten`). A row is selected when its path is at or under
+    a selected path. Collapse, panel selection, renaming, filters and isolation
+    are the widget's own binds (`layers.yaml` `lp_tree`), not rows' fields.
+    `ancestor_layer_color` (row 53(b)) is the colour of the nearest LAYER at or
+    above the row, a layer row's own; '' when that layer has none, never a
+    synthesised one. `name_or_type` (row 309c) is the name a label is read
+    from: the element's own name, or its type label when it has none."""
+    rows: list[dict] = []
+    sel = [tuple(p) for p in selected]
+
+    def walk(children, prefix, depth, layer_color):
+        for i in reversed(range(len(children))):
+            elem = children[i]
+            if not isinstance(elem, dict):
+                continue
+            path = prefix + (i,)
+            kids = elem.get("children")
+            color = (elem.get("color") or "") if elem.get("type") == "layer" else layer_color
+            name = elem.get("name") or ""
+            type_label = _tree_type_label(elem)
+            rows.append({
+                "path": list(path), "depth": depth, "id": elem.get("id"),
+                "name": name, "type": elem.get("type"),
+                "type_label": type_label,
+                # Row 309c: the name a label is read from, so a row template's
+                # summary resolves on every row (the visible text marks an
+                # unnamed element with <type_label>; this carries no brackets).
+                "name_or_type": name or type_label,
+                "visibility": elem.get("visibility", "preview"),
+                "locked": bool(elem.get("locked", False)),
+                "is_container": elem.get("type") in ("layer", "group"),
+                "element_selected": any(path[:len(p)] == p for p in sel),
+                "ancestor_layer_color": color,
+            })
+            if isinstance(kids, list):
+                walk(kids, path, depth + 1, color)
+
+    walk((document or {}).get("layers") or [], (), 0, "")
+    return rows
+
+
+def tree_visible_rows(rows: list[dict], collapsed: list, panel_selection: list,
+                      renaming) -> list[dict]:
+    """The Layers tree's ROWS TO DRAW (STATUS-jas item 38 step 1b, flask
+    §591): `element_tree`'s rows resolved against the `tree_view` widget's
+    binds, in the core, so a materializer draws them verbatim. A row under a
+    collapsed CONTAINER is hidden; the container keeps its row. Each row gains
+    `collapsed` (true only on a container), `panel_selected` and `renaming`
+    (exact path matches). The binds are PATHS, as both ports key them; a leaf
+    or a path no row has in `collapsed` is inert. Rows arrive depth first, so
+    a parent is seen before its children."""
+    folded = {tuple(p) for p in collapsed}
+    psel = {tuple(p) for p in panel_selection}
+    ren = tuple(renaming) if renaming is not None else None
+    hidden_under: list[tuple] = []
+    out: list[dict] = []
+    for row in rows:
+        path = tuple(row["path"])
+        if any(path[:len(h)] == h for h in hidden_under):
+            continue
+        is_folded = bool(row["is_container"]) and path in folded
+        if is_folded:
+            hidden_under.append(path)
+        out.append({**row, "collapsed": is_folded, "panel_selected": path in psel,
+                    "renaming": path == ren})
+    return out
+
+
+def open_libraries_at_launch(slugs) -> list[dict]:
+    """`state.brushes_open_libraries` at startup (state.yaml; STATUS-jas
+    item 37): one open, expanded section per slug of
+    `preferences.brushes.persistent_libraries`, in order, or the declared
+    fallback when the list is empty. Shared fixture:
+    `test_fixtures/preferences/open_libraries_at_launch.json`."""
+    slugs = [s for s in (slugs or []) if isinstance(s, str)]
+    return [{"id": s, "collapsed": False} for s in (slugs or ["default_brushes"])]
+
+
+def _native_view(elem):
+    """An element of the store's document as the YAML reads it, in the native
+    form (``kind``, props under ``common``), from either form the store holds:
+    the native one, or the op bridge's test JSON (``type``, common props
+    flattened), which ``apply_op`` writes back after ANY op. A shallow copy for
+    a bridged element; the element itself otherwise. STATUS-jas item 25."""
+    if not isinstance(elem, dict) or "type" not in elem or "kind" in elem:
+        return elem
+    view = dict(elem)
+    view["kind"] = _BRIDGED_KIND.get(elem["type"], elem["type"])
+    view["common"] = {k: elem[k] for k in _BRIDGED_COMMON if k in elem}
+    return view
+
+
+def _native_tree(elem):
+    """``_native_view`` applied to an element AND every descendant, so a path
+    into the tree (``element_at``) reads native ``kind`` / ``common`` at any
+    depth, not only at the top level (STATUS-jas row 75: a sublayer's Layer
+    Options read ``common.locked`` as null). Copies; never mutates the store."""
+    view = _native_view(elem)
+    if isinstance(view, dict) and isinstance(view.get("children"), list):
+        view = dict(view)
+        view["children"] = [_native_tree(c) for c in view["children"]]
+    return view
+
+
+def _promote_bridged_for_brush(elem: dict) -> bool:
+    """``StateStore.promote_element_for_brush`` on an element in the op
+    bridge's test-JSON shape (``type: line``, ``d`` as ``{cmd, x, y}``), which
+    the store holds after ANY op (item 34). The same promotion as the native
+    branch: a Line, or an open Polyline of two or more points, becomes a
+    geometry-identical Path in place; everything else is left as it is."""
+    kind = elem.get("type")
+    if kind == "line":
+        d = [{"cmd": "M", "x": float(elem.pop("x1", 0.0)), "y": float(elem.pop("y1", 0.0))},
+             {"cmd": "L", "x": float(elem.pop("x2", 0.0)), "y": float(elem.pop("y2", 0.0))}]
+    elif kind == "polyline":
+        pts = elem.get("points")
+        if not (isinstance(pts, list) and len(pts) >= 2):
+            return False
+        elem.pop("points")
+        d = [{"cmd": "M" if i == 0 else "L", "x": float(p[0]), "y": float(p[1])}
+             for i, p in enumerate(pts)]
+    else:
+        return False
+    elem["type"] = "path"
+    elem["d"] = d
+    elem.setdefault("fill", None)
+    return True
+
+
+def _layer_facts(layers) -> dict:
+    """The Layers menu's three toggle-all facts over the document's top-level
+    layers (`runtime_contexts.yaml`): any layer not invisible, any layer in
+    preview, any layer unlocked; all false with no layers. A layer is read in
+    either form the store holds, through ``_native_view``. Mirrors Rust
+    ``document_views::layer_facts`` and Swift ``layerFacts``."""
+    vis, locked = [], []
+    for elem in layers or ():
+        elem = _native_view(elem)
+        if not isinstance(elem, dict) or elem.get("kind") != "Layer":
+            continue
+        props = elem.get("common") or {}
+        vis.append(props.get("visibility", "preview"))
+        locked.append(bool(props.get("locked", False)))
+    return {
+        "any_layer_visible": any(v != "invisible" for v in vis),
+        "any_layer_preview": any(v == "preview" for v in vis),
+        "any_layer_unlocked": any(not l for l in locked),
+    }
+
+
 class StateStore:
     """Manages global state, panel-scoped state, and reactive subscriptions."""
 
     def __init__(self, defaults: dict | None = None, document: dict | None = None,
-                 artboard_id_generator=None):
+                 artboard_id_generator=None, preference_overrides: dict | None = None):
         self._state: dict = dict(defaults) if defaults else {}
         self._panels: dict[str, dict] = {}
         self._active_panel: str | None = None
+        # File writes an effect asked for, in order, for the HOST to drain
+        # (`brush.save_library`): the interpreter does no file I/O itself.
+        self.pending_writes: list[dict] = []
+        # The menu an effect asked the HOST to pop up (`open_menu`), by its
+        # declared menu item id; the latest request wins.
+        self.pending_menu: str | None = None
         # The writable per-document lists (`active_document.<key>`), keyed by
         # the names in DOCUMENT_LISTS. Not part of the document tree: the
         # apps keep them on their Model beside the document, as this does.
@@ -187,6 +418,30 @@ class StateStore:
         # "artboard_options": {...}}. Real apps use a native Model; tests
         # use plain dicts.
         self._document: dict | None = document
+        # The ONE op-layer Model this document lives in across ops, as the
+        # apps keep theirs (STATUS-jas item 34): built at the first op, so its
+        # undo history, journal and paste run (which test JSON does not carry)
+        # last as long as the store. ``_model_view`` is the dict as last
+        # rendered from or synced into it; ``_held_model`` syncs any edit the
+        # dict took since (a YAML write between ops) as one undoable step.
+        self._model = None
+        self._model_view: str | None = None
+        # The user's preference OVERRIDES (dotted key -> value) over the
+        # bundle's defaults (STATUS-jas item 37); the apps persist theirs in
+        # their AppConfig record.
+        self._preference_overrides: dict[str, object] = dict(preference_overrides or {})
+        # Launch state read from the preferences (state.yaml): the persisted
+        # overrides above are what a launch reads.
+        if "brushes_open_libraries" in self._state:
+            prefs = self.preferences() or {}
+            self._state["brushes_open_libraries"] = open_libraries_at_launch(
+                (prefs.get("brushes") or {}).get("persistent_libraries"))
+        # What a `doc.copy_selection_to_clipboard` copied: the selected paths
+        # IN SELECTION ORDER, or None until a copy of a non-empty selection.
+        # The reference names WHAT is copied; the BYTES are the apps' (see
+        # copy_selection_to_clipboard), as the engine names its payload and
+        # leaves the system clipboard to the shell.
+        self.copied_paths: list[tuple[int, ...]] | None = None
         # Random-like rng (has .choices()) used for artboard id generation.
         # ensure_artboards_invariant expects a zero-arg callable, so wrap.
         self._artboard_id_rng = artboard_id_generator
@@ -199,6 +454,11 @@ class StateStore:
                 logging.getLogger("workspace_interpreter").info(
                     "Document had no artboards; inserted default."
                 )
+            # The Document's own top-level fields, so the dict always decodes
+            # into the held Model (item 34): a store built from a partial dict
+            # (artboards only, say) takes the empty Document's values.
+            for key, empty in (("layers", []), ("selected_layer", 0), ("selection", [])):
+                self._document.setdefault(key, empty)
         self._snapshots: list[dict] = []
 
     # ── Global state ─────────────────────────────────────────
@@ -603,7 +863,8 @@ class StateStore:
         scope[key] = lst
         self._notify_panel(panel_id, key, lst)
 
-    def list_toggle(self, panel_id: str, key: str, value):
+    def list_toggle(self, panel_id: str, key: str, value, *,
+                    key_field: str | None = None, insert: dict | None = None):
         """Add `value` to a panel-state list, or remove it if already present.
 
         The membership primitive a CHECKBOX SET needs, and the one the effect
@@ -628,7 +889,19 @@ class StateStore:
         if not isinstance(lst, list):
             lst = []
         lst = list(lst)  # copy
-        if value in lst:
+        if key_field:
+            # Keyed membership over a list of objects: the first item whose
+            # `key_field` equals `value` is removed, else `{key_field: value}`
+            # is appended beside `insert` (a YAML literal; the key wins).
+            hit = next((i for i, it in enumerate(lst)
+                        if isinstance(it, dict) and it.get(key_field) == value), None)
+            if hit is not None:
+                del lst[hit]
+            else:
+                item = dict(insert) if isinstance(insert, dict) else {}
+                item[key_field] = value
+                lst.append(item)
+        elif value in lst:
             lst.remove(value)
         else:
             lst.append(value)
@@ -661,6 +934,41 @@ class StateStore:
 
     # ── Document (Phase 3) ───────────────────────────────────
 
+    def preferences(self):
+        """The bundle's preferences with the user's overrides applied (a copy:
+        the bundle is never written)."""
+        base = _bundled_preferences()
+        if base is None or not self._preference_overrides:
+            return base
+        prefs = copy.deepcopy(base)
+        for key, value in self._preference_overrides.items():
+            node = prefs
+            *parents, leaf = key.split(".")
+            for p in parents:
+                node = node.setdefault(p, {})
+            node[leaf] = copy.deepcopy(value)
+        return prefs
+
+    def toggle_preference_member(self, key: str, value) -> bool:
+        """Add ``value`` to the LIST preference at ``key`` when absent, remove
+        it when present, as an override; an override equal to the bundle's
+        default is dropped. Refuses (False) a key the bundle does not declare
+        as a list."""
+        node = _bundled_preferences()
+        for p in key.split("."):
+            node = node.get(p) if isinstance(node, dict) else None
+        if not isinstance(node, list):
+            return False
+        current = self.preferences()
+        for p in key.split("."):
+            current = current[p]
+        new = [v for v in current if v != value] if value in current else current + [value]
+        if new == node:
+            self._preference_overrides.pop(key, None)
+        else:
+            self._preference_overrides[key] = new
+        return True
+
     def document(self) -> dict | None:
         """Return the live document tree, or None."""
         return self._document
@@ -670,6 +978,7 @@ class StateStore:
         No-op when there is no document."""
         if self._document is not None:
             self._snapshots.append(copy.deepcopy(self._document))
+            self.apply_op({"op": "snapshot"})
 
     def snapshots(self) -> list[dict]:
         """Return the snapshots list (for tests / inspection)."""
@@ -703,73 +1012,286 @@ class StateStore:
         return copy.deepcopy(elem)
 
     def insert_after(self, path: tuple[int, ...], element) -> bool:
-        """Insert element at index path[-1]+1 under the parent of path."""
+        """Insert element at index path[-1]+1 under the parent of path, by the
+        op layer's ``insert_after`` (item 34: one law, not a dict copy of it).
+        True when the document changed."""
         if self._document is None or len(path) == 0:
             return False
-        if len(path) == 1:
-            layers = self._document.get("layers")
-            if not isinstance(layers, list):
-                return False
-            insert_idx = min(path[0] + 1, len(layers))
-            layers.insert(insert_idx, element)
-            return True
-        parent = self.get_element(path[:-1])
-        if parent is None or not isinstance(parent, dict):
-            return False
-        children = parent.setdefault("children", [])
-        if not isinstance(children, list):
-            return False
-        insert_idx = min(path[-1] + 1, len(children))
-        children.insert(insert_idx, element)
-        return True
+        return self._op_changed({"op": "insert_after", "path": list(path),
+                                 "element": self._as_element(element)})
 
     def insert_at(self, parent_path: tuple[int, ...], index: int, element) -> bool:
-        """Insert element at parent_path[index]."""
+        """Insert element at parent_path[index], by the op layer's
+        ``insert_at``. True when the document changed."""
         if self._document is None:
             return False
-        if len(parent_path) == 0:
-            # Parent is the document root; insert into top-level layers
-            layers = self._document.setdefault("layers", [])
-            if not isinstance(layers, list):
-                return False
-            index = max(0, min(index, len(layers)))
-            layers.insert(index, element)
-            return True
-        parent = self.get_element(parent_path)
-        if parent is None or not isinstance(parent, dict):
-            return False
-        children = parent.setdefault("children", [])
-        if not isinstance(children, list):
-            return False
-        index = max(0, min(index, len(children)))
-        children.insert(index, element)
-        return True
+        return self._op_changed({"op": "insert_at", "parent_path": list(parent_path),
+                                 "index": index, "element": self._as_element(element)})
+
+    def _as_element(self, element):
+        """An element the store holds (test JSON) as the op layer's Element,
+        which its insert ops take verbatim; None when it does not parse."""
+        self._held_model()
+        from geometry.test_json import parse_element_json
+        try:
+            return parse_element_json(element)
+        except Exception:
+            return None
+
+    def _op_changed(self, op: dict) -> bool:
+        """Apply ``op`` and answer whether the document changed (``apply_op``
+        replaces the dict only then)."""
+        before = self._document
+        self.apply_op(op)
+        return self._document is not before
+
+    def make_instance(self, offset: float) -> None:
+        """Object > Make Instance on the store's document: the two ops
+        ``document.controller.make_instance_ops`` mints (an offset by-id
+        reference to the one selected element), applied in order through the
+        op layer, across the same test-JSON bridge as :meth:`apply_op`.
+        Nothing changes unless exactly one whole element is selected."""
+        if self._document is None:
+            return
+        import json
+        from document.controller import make_instance_ops
+        from geometry.test_json import test_json_to_document
+        doc = test_json_to_document(json.dumps(self._document))
+        ops = make_instance_ops(doc, offset)
+        if ops is None:
+            return
+        for op in ops:
+            self.apply_op(op)
+
+    def place_instance(self, master_id) -> None:
+        """The Symbols panel's Place Instance on the store's document: the op
+        ``document.controller.place_instance_ops`` mints, applied through the
+        op layer (as :meth:`make_instance`). Nothing without a master."""
+        if self._document is None:
+            return
+        import json
+        from document.controller import place_instance_ops
+        from geometry.test_json import test_json_to_document
+        doc = test_json_to_document(json.dumps(self._document))
+        for op in place_instance_ops(doc, master_id if isinstance(master_id, str) else None) or []:
+            self.apply_op(op)
+
+    def place_concept_instance(self, concept_id) -> None:
+        """The Concepts panel's Place Instance on the store's document: the op
+        ``document.controller.place_concept_instance_ops`` mints, its defaults
+        read from the bundled workspace's concept registry (as Rust's
+        ``Workspace::load`` and Swift's ``WorkspaceData.load``). Nothing
+        without a concept the registry declares."""
+        if self._document is None or not isinstance(concept_id, str):
+            return
+        import json
+        import os
+        from document.controller import place_concept_instance_ops
+        from geometry.test_json import test_json_to_document
+        from workspace_interpreter.loader import concept, load_workspace
+        ws = load_workspace(os.path.join(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))), "workspace"))
+        doc = test_json_to_document(json.dumps(self._document))
+        for op in place_concept_instance_ops(doc, concept_id, concept(ws, concept_id)) or []:
+            self.apply_op(op)
+
+    def promote_to_gradient(self, fill_on_top: bool) -> None:
+        """The fill/stroke widget's Gradient button on the store's document:
+        the op ``document.controller.promote_to_gradient_ops`` builds, applied
+        through the op layer. Nothing when no selected member is left without
+        a gradient on the active attribute."""
+        if self._document is None:
+            return
+        import json
+        from document.controller import promote_to_gradient_ops
+        from geometry.test_json import test_json_to_document
+        doc = test_json_to_document(json.dumps(self._document))
+        for op in promote_to_gradient_ops(doc, fill_on_top):
+            self.apply_op(op)
+
+    def demote_to_solid(self, fill_on_top: bool) -> None:
+        """The fill/stroke widget's Color button on the store's document: the
+        op ``document.controller.demote_to_solid_ops`` builds, applied through
+        the op layer. Nothing when no selected member holds a gradient on the
+        active attribute."""
+        if self._document is None:
+            return
+        import json
+        from document.controller import demote_to_solid_ops
+        from geometry.test_json import test_json_to_document
+        doc = test_json_to_document(json.dumps(self._document))
+        for op in demote_to_solid_ops(doc, fill_on_top):
+            self.apply_op(op)
+
+    def promote_to_concept(self) -> None:
+        """Object > Promote to Concept on the store's document: the op
+        ``document.controller.promote_to_concept_ops`` builds against the
+        bundled workspace's concept registry, applied through the op layer.
+        Nothing unless a fitter matches the one selected shape."""
+        if self._document is None:
+            return
+        import json
+        import os
+        from document.controller import promote_to_concept_ops
+        from geometry.test_json import test_json_to_document
+        from workspace_interpreter.loader import concepts, load_workspace
+        ws = load_workspace(os.path.join(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))), "workspace"))
+        doc = test_json_to_document(json.dumps(self._document))
+        for op in promote_to_concept_ops(doc, concepts(ws)) or []:
+            self.apply_op(op)
+    def new_symbol(self):
+        """Make Symbol on the store's document: the op
+        ``document.controller.new_symbol_ops`` mints, applied through the op
+        layer; returns the master it made (read after the op), or None."""
+        if self._document is None:
+            return None
+        import json
+        from document.controller import new_symbol_ops, new_symbol_master
+        from geometry.test_json import test_json_to_document
+        ops = new_symbol_ops(test_json_to_document(json.dumps(self._document)))
+        if not ops:
+            return None
+        for op in ops:
+            self.apply_op(op)
+        return new_symbol_master(test_json_to_document(json.dumps(self._document)), ops[0]["path"])
+
+    def delete_symbol(self, master) -> None:
+        """Delete Symbol on the store's document: the op
+        ``document.controller.delete_symbol_ops`` builds, applied through the
+        op layer. Nothing unless ``master`` names a master."""
+        if self._document is None:
+            return
+        import json
+        from document.controller import delete_symbol_ops
+        from geometry.test_json import test_json_to_document
+        doc = test_json_to_document(json.dumps(self._document))
+        for op in delete_symbol_ops(doc, master) or []:
+            self.apply_op(op)
+
+    def apply_concept_operation(self, op_id) -> None:
+        """A Concepts-panel operation button on the store's document: the op
+        ``document.controller.apply_concept_operation_ops`` builds for the one
+        selected generated instance against its concept in the bundled
+        workspace, applied through the op layer. Nothing unless it builds one."""
+        if self._document is None:
+            return
+        import json
+        import os
+        from document.controller import apply_concept_operation_ops
+        from geometry.element import GeneratedElem
+        from geometry.test_json import test_json_to_document
+        from workspace_interpreter.loader import concept, load_workspace
+        doc = test_json_to_document(json.dumps(self._document))
+        if len(doc.selection) != 1:
+            return
+        try:
+            elem = doc.get_element(next(iter(doc.selection)).path)
+        except (ValueError, IndexError, KeyError):
+            return
+        if not isinstance(elem, GeneratedElem):
+            return
+        ws = load_workspace(os.path.join(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))), "workspace"))
+        for op in apply_concept_operation_ops(doc, op_id, concept(ws, elem.concept_id)) or []:
+            self.apply_op(op)
+
+    def set_concept_param(self, name, value) -> None:
+        """A Concepts-panel parameter field's commit on the store's document:
+        the op ``document.controller.set_concept_param_ops`` builds, applied
+        through the op layer. Nothing unless it builds one."""
+        if self._document is None:
+            return
+        import json
+        from document.controller import set_concept_param_ops
+        from geometry.test_json import test_json_to_document
+        doc = test_json_to_document(json.dumps(self._document))
+        for op in set_concept_param_ops(doc, name, value) or []:
+            self.apply_op(op)
+
+    def apply_op(self, op: dict) -> None:
+        """Apply one journaled op (``{"op": <name>, ...}``) to the document.
+
+        The op layer is ``document.op_apply`` (beside the frozen Python app,
+        the same import root ``effects.py`` uses for ``geometry.element``), so
+        the reference's meaning of an op IS that layer's. It runs on the
+        store's ONE held Model (``_held_model``), so ``undo``/``redo`` walk the
+        store's history and the paste run lasts; the dict is re-rendered from
+        it through canonical test JSON, and the keys the bridge does not
+        produce (``artboard_options``) are carried across untouched. An op name
+        the layer does not know changes nothing. The layer keeps a transaction
+        open between ops (a ``snapshot`` op commits it and opens the next), so
+        ops with no snapshot between them are one undo step.
+        """
+        if self._document is None:
+            return
+        import json
+        model = self._held_model()
+        from document.op_apply import op_apply
+        from geometry.test_json import document_to_test_json
+        doc = model.document
+        op_apply(model, op)
+        if model.document is doc:
+            return
+        new = json.loads(document_to_test_json(model.document))
+        for k, v in self._document.items():
+            if k not in new:
+                new[k] = v
+        self._document = new
+        self._model_view = json.dumps(new, sort_keys=True)
+
+    def _held_model(self):
+        """The store's one op-layer Model, its document synced to the dict: built
+        from the dict at the first op; afterwards, if the dict changed since it
+        was last rendered from the Model (a YAML write between ops), the change
+        enters as ONE undoable step (``edit_document``), keeping the paste run,
+        which test JSON does not carry."""
+        import json
+        from dataclasses import replace
+        _op_layer_on_path()
+        from document.model import Model
+        from geometry.test_json import test_json_to_document
+        view = json.dumps(self._document, sort_keys=True)
+        if self._model is None:
+            self._model = Model(document=test_json_to_document(json.dumps(self._document)))
+        elif view != self._model_view:
+            self._model.edit_document(replace(test_json_to_document(json.dumps(self._document)),
+                                              paste_run=self._model.document.paste_run))
+        self._model_view = view
+        return self._model
+
+    def copy_selection_to_clipboard(self) -> None:
+        """Edit > Copy (and Cut's orphan OK): record WHAT is copied, the
+        selected paths that resolve, IN SELECTION ORDER (the store's own
+        ``selection`` list; the op layer's selection is a set and its test
+        JSON sorts by path). Nothing selected records nothing; a copy edits
+        nothing.
+
+        ⛔ NOT THE BYTES, and deliberately: the payload is SVG whose viewBox
+        is the copied elements' bounds, and the reference's SVG writer
+        measures text with Qt font metrics (``geometry.element`` Text.bounds),
+        which ABORTS the process without a running application. The bytes are
+        pinned where they are produced, byte for byte across the apps
+        (``test_fixtures/clipboard/copy_payload.json``)."""
+        if self._document is None:
+            return
+        paths = []
+        for es in self._document.get("selection") or []:
+            path = es.get("path") if isinstance(es, dict) else None
+            if isinstance(path, list) and self.get_element(tuple(path)) is not None:
+                paths.append(tuple(path))
+        if paths:
+            self.copied_paths = paths
 
     def delete_element_at(self, path: tuple[int, ...]):
-        """Delete the element at path. Returns the deleted element, or None."""
+        """Delete the element at path, by the op layer's ``delete_at``. Returns
+        the deleted element, or None."""
         if self._document is None or len(path) == 0:
             return None
-        layers = self._document.get("layers")
-        if not isinstance(layers, list):
+        elem = self.get_element(path)
+        if elem is None or not self._op_changed({"op": "delete_at", "path": list(path)}):
             return None
-        if len(path) == 1:
-            idx = path[0]
-            if idx < 0 or idx >= len(layers):
-                return None
-            return layers.pop(idx)
-        # Nested: walk to parent, then pop child
-        parent = self.get_element(path[:-1])
-        if parent is None or not isinstance(parent, dict):
-            return None
-        children = parent.get("children")
-        if not isinstance(children, list):
-            return None
-        last = path[-1]
-        if last < 0 or last >= len(children):
-            return None
-        return children.pop(last)
-
-    # ── Artboards ────────────────────────────────────────────
+        return elem
 
     def create_artboard(self, overrides: dict | None = None) -> dict | None:
         """Append a new artboard to ``document.artboards``.
@@ -780,8 +1302,10 @@ class StateStore:
         overrides. Field overrides map 1:1 onto artboard fields (``x``,
         ``y``, ``width``, ``height``, ``fill``, display toggles).
 
-        Returns the new artboard dict (live reference inside the
-        document), or None when there is no document."""
+        The append is the op layer's ``create_artboard`` (the id and the name
+        are minted here: the op takes them verbatim). Returns the new artboard
+        dict (live inside the document until the next op), or None when there
+        is no document."""
         if self._document is None:
             return None
         artboards = self._document.setdefault("artboards", [])
@@ -806,8 +1330,10 @@ class StateStore:
                 continue
             if k in artboard:
                 artboard[k] = v
-        artboards.append(artboard)
-        return artboard
+        if not self._op_changed({"op": "create_artboard", "id": aid,
+                                 "fields": {k: v for k, v in artboard.items() if k != "id"}}):
+            return None
+        return self.find_artboard_by_id(aid)
 
     def find_artboard_by_id(self, artboard_id: str) -> dict | None:
         """Return the live artboard dict with this id, or None."""
@@ -822,19 +1348,14 @@ class StateStore:
         return None
 
     def delete_artboard_by_id(self, artboard_id: str) -> dict | None:
-        """Remove the artboard with this id from the list. Returns
-        the deleted dict, or None if not found. Callers enforce the
-        at-least-one-artboard invariant (via enabled_when predicates
-        in the panel yaml)."""
-        if self._document is None:
+        """Remove the artboard with this id, by the op layer's
+        ``delete_artboard_by_id``. Returns the deleted dict, or None if not
+        found. Callers enforce the at-least-one-artboard invariant (via
+        enabled_when predicates in the panel yaml)."""
+        found = self.find_artboard_by_id(artboard_id) if self._document is not None else None
+        if found is None or not self._op_changed({"op": "delete_artboard_by_id", "id": artboard_id}):
             return None
-        artboards = self._document.get("artboards")
-        if not isinstance(artboards, list):
-            return None
-        for i, a in enumerate(artboards):
-            if isinstance(a, dict) and a.get("id") == artboard_id:
-                return artboards.pop(i)
-        return None
+        return found
 
     def set_artboard_field(self, artboard_id: str, field: str, value) -> bool:
         """Write value to the named field of the artboard with this id.
@@ -848,8 +1369,15 @@ class StateStore:
     def set_artboard_options_field(self, field: str, value) -> bool:
         """Write value to ``document.artboard_options[field]``. Used
         by the dialog's Global section (fade_region_outside_artboard,
-        update_while_dragging). Returns True on success."""
+        update_while_dragging). Returns True on success. The op layer's law
+        (``op_apply.apply_set_artboard_options_field``): only those two
+        fields, and only a bool. Written here rather than through the op layer
+        because test JSON does not carry ``artboard_options``, so the store
+        holds them beside its Model (item 34)."""
         if self._document is None:
+            return False
+        if field not in ("fade_region_outside_artboard", "update_while_dragging") \
+                or not isinstance(value, bool):
             return False
         options = self._document.setdefault("artboard_options", {})
         if not isinstance(options, dict):
@@ -858,63 +1386,19 @@ class StateStore:
         return True
 
     def move_artboards_up(self, selected_ids: list) -> bool:
-        """Apply the swap-with-neighbor-skipping-selected rule for
-        Move Up (ARTBOARDS.md §Reordering). Iterate top-to-bottom;
-        each selected row swaps with the row above it, skipping rows
-        whose upper neighbor is itself selected or which are already
-        at position 1. Returns True if any swap occurred."""
+        """Each selected artboard swaps with the one above it, unless that one
+        is also selected or it is already at the top: the op layer's
+        ``move_artboards_up``. True if any swap occurred."""
         if self._document is None:
             return False
-        artboards = self._document.get("artboards")
-        if not isinstance(artboards, list):
-            return False
-        selected_set = {s for s in selected_ids if isinstance(s, str)}
-        changed = False
-        for i in range(len(artboards)):
-            elem = artboards[i]
-            if not isinstance(elem, dict):
-                continue
-            if elem.get("id") not in selected_set:
-                continue
-            if i == 0:
-                continue
-            above = artboards[i - 1]
-            if not isinstance(above, dict):
-                continue
-            if above.get("id") in selected_set:
-                continue
-            artboards[i - 1], artboards[i] = artboards[i], artboards[i - 1]
-            changed = True
-        return changed
+        return self._op_changed({"op": "move_artboards_up", "ids": list(selected_ids)})
 
     def move_artboards_down(self, selected_ids: list) -> bool:
-        """Symmetric to Move Up. Iterate bottom-to-top; each selected
-        row swaps with the row below it, skipping rows whose lower
-        neighbor is itself selected or which are already at the
-        bottom. Returns True if any swap occurred."""
+        """Symmetric to Move Up: the op layer's ``move_artboards_down``. True
+        if any swap occurred."""
         if self._document is None:
             return False
-        artboards = self._document.get("artboards")
-        if not isinstance(artboards, list):
-            return False
-        selected_set = {s for s in selected_ids if isinstance(s, str)}
-        changed = False
-        for i in range(len(artboards) - 1, -1, -1):
-            elem = artboards[i]
-            if not isinstance(elem, dict):
-                continue
-            if elem.get("id") not in selected_set:
-                continue
-            if i == len(artboards) - 1:
-                continue
-            below = artboards[i + 1]
-            if not isinstance(below, dict):
-                continue
-            if below.get("id") in selected_set:
-                continue
-            artboards[i], artboards[i + 1] = artboards[i + 1], artboards[i]
-            changed = True
-        return changed
+        return self._op_changed({"op": "move_artboards_down", "ids": list(selected_ids)})
 
     def duplicate_artboard(
         self, artboard_id: str, offset_x: float = 20, offset_y: float = 20
@@ -944,13 +1428,11 @@ class StateStore:
                 break
         if aid is None:
             return None
-        dup = copy.deepcopy(source)
-        dup["id"] = aid
-        dup["name"] = next_artboard_name(artboards)
-        dup["x"] = dup.get("x", 0) + offset_x
-        dup["y"] = dup.get("y", 0) + offset_y
-        artboards.append(dup)
-        return dup
+        if not self._op_changed({"op": "duplicate_artboard", "id": artboard_id, "new_id": aid,
+                                 "name": next_artboard_name(artboards),
+                                 "offset_x": offset_x, "offset_y": offset_y}):
+            return None
+        return self.find_artboard_by_id(aid)
 
     def set_element_field(self, path: tuple[int, ...], dotted_field: str, value) -> bool:
         """Write value to the element at path under dotted_field.
@@ -959,6 +1441,17 @@ class StateStore:
         if elem is None or not isinstance(elem, dict):
             return False
         keys = dotted_field.split(".")
+        # A layer's own colour (row 53(b)) is stored normalised (#rrggbb
+        # lowercase); a non-colour writes nothing, as in both ports.
+        if dotted_field == "color" and elem.get("type", elem.get("kind")) in ("layer", "Layer"):
+            from geometry.element import normalize_layer_color
+            value = normalize_layer_color(value)
+            if value is None:
+                return False
+        # A bridged element keeps its common props at its top level.
+        if "type" in elem and "kind" not in elem and keys[0] == "common" \
+                and len(keys) == 2 and keys[1] in _BRIDGED_COMMON:
+            keys = keys[1:]
         for k in keys[:-1]:
             if k not in elem or not isinstance(elem[k], dict):
                 elem[k] = {}
@@ -975,39 +1468,19 @@ class StateStore:
         Rect→Polygon corner-drag promotion: applying a brush to a Line upgrades
         it to a Path rather than silently no-op'ing. Identity is preserved (the
         SAME dict object stays at ``path`` in its parent's children), and the
-        stroke / common / gradient / width-profile fields carry across
+        stroke / identity (name, id) / gradient / width-profile fields carry across
         untouched. A Line has no fill, so no fill is synthesised; a Polyline's
         fill carries whole. A degenerate Polyline (< 2 points) is left as-is.
 
         Returns True when a promotion happened, False otherwise (already a Path,
-        or not promotable). See BRUSHES.md §Stroke styling interaction.
+        or not promotable). See BRUSHES.md §Stroke styling interaction. The
+        element is in the store's one form, test JSON (item 34), so there is
+        no native branch.
         """
         elem = self.get_element(path)
         if not isinstance(elem, dict):
             return False
-        kind = elem.get("kind")
-        if kind == "Line":
-            x1 = elem.pop("x1", 0.0)
-            y1 = elem.pop("y1", 0.0)
-            x2 = elem.pop("x2", 0.0)
-            y2 = elem.pop("y2", 0.0)
-            elem["kind"] = "Path"
-            elem["d"] = [
-                {"MoveTo": {"x": x1, "y": y1}},
-                {"LineTo": {"x": x2, "y": y2}},
-            ]
-            return True
-        if kind == "Polyline":
-            pts = elem.get("points")
-            if isinstance(pts, list) and len(pts) >= 2:
-                d = [{"MoveTo": {"x": pts[0][0], "y": pts[0][1]}}]
-                for p in pts[1:]:
-                    d.append({"LineTo": {"x": p[0], "y": p[1]}})
-                elem.pop("points", None)
-                elem["kind"] = "Path"
-                elem["d"] = d
-                return True
-        return False
+        return _promote_bridged_for_brush(elem)
 
     # ── Context for expression evaluation ────────────────────
 
@@ -1025,6 +1498,14 @@ class StateStore:
         # Tool scope — one nested dict per registered tool. Expressions
         # read as tool.<id>.<key>. Populated by YamlTool.
         ctx["tool"] = {tid: dict(scope) for tid, scope in self._tools.items()}
+        # The data namespace (brush_libraries, swatch_libraries), so a dialog
+        # init or an action reads `data.*` from the store the library effects
+        # write. Until 2026-10-15 no port's context carried it, so Brush
+        # Options' edit-mode inits were null everywhere.
+        ctx["data"] = self._data
+        # `preferences.*` (zoom_in's zoom_step, the Brushes menu's persistent
+        # check), from the bundle as both ports read it.
+        ctx["preferences"] = self.preferences()
         if self._dialog_id is not None:
             # Evaluate any get: lambdas in dialog props so derived
             # keys (e.g. color_picker's h = hsb_h(color)) appear in
@@ -1081,6 +1562,19 @@ class StateStore:
             "selection_has_brushed_stroke": len(brushed) > 0,
             "selection_is_single_brushed_stroke": selection_count == 1 and len(brushed) == 1,
         }
+        # How many live references deleting the selection would leave pointing
+        # at a deleted target (REFERENCE_GRAPH.md): delete_selection asks
+        # before it strands one. Bridged through test JSON, as apply_op is.
+        brush_facts["selection_orphan_count"] = self._selection_orphan_count(canvas_sel)
+        # Every master's live instance count (SYMBOLS.md §8): Delete Symbol
+        # asks before it empties one.
+        brush_facts["symbol_usage"] = self._symbol_usage()
+        # The Layers tree's rows (STATUS-jas item 38 step 1).
+        brush_facts["element_tree"] = _element_tree(self._document, canvas_sel)
+        # Edit > Undo / Redo's gates (runtime_contexts.yaml): the held Model's
+        # history, as the apps read their Model's. No op yet, no history.
+        brush_facts["can_undo"] = self._model is not None and self._model.can_undo
+        brush_facts["can_redo"] = self._model is not None and self._model.can_redo
         # Artboard-view computation (works whether document is None or not)
         if self._document is None:
             raw_artboards: list = []
@@ -1151,6 +1645,7 @@ class StateStore:
                 # No document: no item is a container and none is a group.
                 "layers_panel_selection_is_container": False,
                 "layers_panel_selection_has_group": False,
+                **_layer_facts([]),
                 "has_selection": has_selection,
                 "selection_count": selection_count,
                 "element_selection": element_selection,
@@ -1162,6 +1657,7 @@ class StateStore:
         top_level_layer_paths = []
         layer_names = set()
         for i, elem in enumerate(layers):
+            elem = _native_tree(elem)
             if isinstance(elem, dict) and elem.get("kind") == "Layer":
                 # Expose layer with its path for HOF predicates
                 view = dict(elem)
@@ -1224,7 +1720,7 @@ class StateStore:
         # found both unpublished. Mirrors build_active_document_view in
         # jas_dioxus and buildActiveDocumentView in JasSwift.
         def _kind(path: tuple[int, ...]) -> str | None:
-            elem = self.get_element(path)
+            elem = _native_view(self.get_element(path))
             return elem.get("kind") if isinstance(elem, dict) else None
         layers_panel_selection_is_container = (
             len(sel_paths) == 1 and _kind(sel_paths[0]) in ("Group", "Layer")
@@ -1240,6 +1736,7 @@ class StateStore:
             "layers_panel_selection_count": sel_count,
             "layers_panel_selection_is_container": layers_panel_selection_is_container,
             "layers_panel_selection_has_group": layers_panel_selection_has_group,
+            **_layer_facts(layers),
             "has_selection": has_selection,
             "selection_count": selection_count,
             "element_selection": element_selection,
@@ -1251,6 +1748,31 @@ class StateStore:
         elem = self.get_element(path) if self._document is not None else None
         brush = elem.get("stroke_brush") if isinstance(elem, dict) else None
         return isinstance(brush, str) and brush != ""
+
+    def _selection_orphan_count(self, canvas_sel: list[tuple[int, ...]]) -> int:
+        # With no reference anywhere in the document nothing can be stranded,
+        # so the answer is 0 by the law itself, not a fallback; only a
+        # document that holds one is bridged (a partial store document, which
+        # many unit tests build, holds none and need not be well-formed).
+        if self._document is None or not canvas_sel or not _holds_reference(self._document):
+            return 0
+        import json
+        from document.dependency_index import orphaned_references
+        from geometry.test_json import test_json_to_document
+        doc = test_json_to_document(json.dumps(self._document))
+        return len(orphaned_references(doc, [list(p) for p in canvas_sel]))
+
+    def _symbol_usage(self) -> dict:
+        # A store document with no masters has nothing to count, so only one
+        # that holds one is bridged (as _selection_orphan_count does).
+        if self._document is None or not self._document.get("symbols"):
+            return {}
+        import json
+        from document.dependency_index import dependency_index
+        from geometry.test_json import test_json_to_document
+        doc = test_json_to_document(json.dumps(self._document))
+        rdeps = dependency_index(doc).rdeps
+        return {m.id: len(rdeps.get(m.id, ())) for m in doc.symbols if m.id}
 
     def _canvas_selection_paths(self) -> list[tuple[int, ...]]:
         """Extract canvas selection from the document as a list of path

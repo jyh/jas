@@ -116,7 +116,9 @@ fn element_dependencies(elem: &Element) -> Vec<ElementRef> {
             // Generated joins here too: its dependencies() are empty (a concept
             // generator is self-contained, with no by-id inputs).
             LiveVariant::Reference(_) | LiveVariant::CompoundShape(_)
-            | LiveVariant::Recorded(_) | LiveVariant::Generated(_) => v.dependencies(),
+            | LiveVariant::Recorded(_) | LiveVariant::Generated(_)
+            // Transformed OWNS its child (its dependencies() are empty).
+            | LiveVariant::Transformed(_) => v.dependencies(),
         },
         _ => Vec::new(),
     }
@@ -634,6 +636,7 @@ mod tests {
             },
             isolated_blending: false,
             knockout_group: false,
+            color: None,
         })
     }
 
@@ -935,8 +938,9 @@ mod tests {
     // -----------------------------------------------------------------------
     // Reference-aware delete CONFIRM gate (warn-then-orphan)
     //
-    // The delete handlers (menu_bar.rs "delete" arm; keyboard.rs
-    // Delete/Backspace) branch on `orphaned_references(...).is_empty()`:
+    // The delete routes (actions.yaml `delete_selection`, through
+    // `active_document.selection_orphan_count`) branch on whether
+    // `orphaned_references(...)` is empty:
     //   empty     -> delete inline, no dialog
     //   non-empty -> open the confirm dialog with N = orphaned.len()
     // The dialog UI is not unit-testable, but the gate predicate and the

@@ -29,8 +29,15 @@ import Foundation
 /// the no-params menu dispatch stays able to distinguish them.
 public func menuItemsFromYaml(_ contentId: String) -> [PanelMenuItem] {
     guard let ws = WorkspaceData.load() else { return [] }
-    let menu = ws.panelMenuRaw(contentId)
+    return menuItems(fromRaw: ws.panelMenuRaw(contentId))
+}
 
+/// The builder behind ``menuItemsFromYaml``, over a panel's raw `menu:` array.
+/// An entry that declares `items_from` becomes ``PanelMenuItem/submenu``,
+/// carrying the mapping for evaluation when the menu opens (the 2026-10-28
+/// brush-library design, A.2); a `type: submenu` entry without one stays a
+/// disabled action, as before.
+func menuItems(fromRaw menu: [Any]) -> [PanelMenuItem] {
     // Count action occurrences: an action that recurs marks a radio
     // group; a one-off action with a `checked` expr is a plain toggle.
     var actionCounts: [String: Int] = [:]
@@ -50,6 +57,10 @@ public func menuItemsFromYaml(_ contentId: String) -> [PanelMenuItem] {
         }
         guard let obj = entry as? [String: Any],
               let label = obj["label"] as? String else { continue }
+        if let spec = obj["items_from"] as? [String: Any] {
+            items.append(.submenu(label: label, spec: spec))
+            continue
+        }
         let action = obj["action"] as? String
         // A radio-group member is one whose `action` recurs across the
         // menu (grouping is by action sameness, not an explicit key).
@@ -147,42 +158,141 @@ public func panelMenu(_ kind: PanelKind) -> [PanelMenuItem] {
     }
 }
 
-/// Resolve a dynamic (`{{if …}}`) menu-item label for a panel kind, or
-/// nil when the command has no dynamic label (the menu view then shows
-/// the YAML label verbatim). Currently only the Layers panel's
-/// all-layers toggle rows carry dynamic labels. Mirrors the Rust
-/// `panel_dynamic_label` bridge.
-public func panelDynamicLabel(_ kind: PanelKind, cmd: String,
-                              model: Model?) -> String? {
-    switch kind {
-    case .layers: return LayersPanel.dynamicLabel(cmd, model: model)
-    default: return nil
-    }
+/// A panel-menu label as the menu shows it: its `{{expr}}` regions evaluated
+/// against the panel menu's own context (``panelMenuContext``), the context
+/// its `enabled_when` and `checked_when` read, as the shared walk
+/// (`MenuState.menuState`) does. The Layers panel's toggle-all rows read the
+/// `active_document.any_layer_*` facts. No native table restates a label.
+public func panelMenuLabel(_ kind: PanelKind, label: String,
+                           layout: WorkspaceLayout, model: Model?) -> String {
+    guard label.contains("{{") else { return label }
+    let ctx = panelMenuContext(panelKindToContentId(kind), layout: layout, model: model)
+    return evaluateText(label, context: ctx)
 }
 
 /// Dispatch a menu command for a panel kind.
+///
+/// The panel whose menu it is becomes the ACTIVE panel first, so an action
+/// reading `panel.*` reads THIS panel's state. The active panel is otherwise
+/// whichever panel rendered last (``DockPanelView`` sets it on every render),
+/// and the Brushes menu's Delete read the Layers panel's
+/// `panel.selected_library` and did nothing. The engine's panel door makes the
+/// event's panel active the same way.
 public func panelDispatch(_ kind: PanelKind, cmd: String, addr: PanelAddr, layout: inout WorkspaceLayout, model: Model? = nil) {
+    if let store = model?.stateStore {
+        let pid = panelKindToContentId(kind)
+        if !store.hasPanel(pid) {
+            store.initPanel(pid, defaults: WorkspaceData.load()?.panelStateDefaults(pid) ?? [:])
+        }
+        store.setActivePanel(pid)
+    }
     switch kind {
     case .layers: LayersPanel.dispatch(cmd, addr: addr, layout: &layout, model: model)
     case .color: ColorPanel.dispatch(cmd, addr: addr, layout: &layout, model: model)
     case .swatches: SwatchesPanel.dispatch(cmd, addr: addr, layout: &layout, model: model)
     case .stroke: StrokePanel.dispatch(cmd, addr: addr, layout: &layout, model: model)
     case .properties: PropertiesPanel.dispatch(cmd, addr: addr, layout: &layout)
-    case .character: CharacterPanel.dispatch(cmd, addr: addr, layout: &layout, model: model)
+    // Character: Close is the layout's; every other row runs its actions.yaml
+    // entry in the panel's scope, as the engine and the web do (row 174).
+    case .character:
+        if cmd == "close_panel" { layoutApply(&layout, opClosePanel(addr)) }
+        else { panelDispatchRow(.character, action: cmd, params: [:], model: model) }
     case .paragraph: ParagraphPanel.dispatch(cmd, addr: addr, layout: &layout, model: model)
     case .artboards: ArtboardsPanel.dispatch(cmd, addr: addr, layout: &layout, model: model)
     case .align: AlignPanel.dispatch(cmd, addr: addr, layout: &layout, model: model)
     case .boolean: BooleanPanel.dispatch(cmd, addr: addr, layout: &layout, model: model)
     case .opacity: OpacityPanel.dispatch(cmd, addr: addr, layout: &layout, model: model)
-    case .magicWand: MagicWandPanel.dispatch(cmd, addr: addr, layout: &layout)
+    case .magicWand: MagicWandPanel.dispatch(cmd, addr: addr, layout: &layout, model: model)
     case .symbols: SymbolsPanel.dispatch(cmd, addr: addr, layout: &layout, model: model)
     case .brushes: BrushesPanel.dispatch(cmd, addr: addr, layout: &layout, model: model)
     case .concepts: ConceptsPanel.menuDispatch(cmd, addr: addr, layout: &layout, model: model)
-    // Gradient's rows other than Close are disabled placeholders with no
-    // action (gradient.yaml), so Close is its whole dispatch.
+    // Gradient: Close is the layout's; every other row runs its YAML action
+    // in the panel's scope (Save Gradient Library, design 2026-11-17 §2).
+    // Until then its other rows were disabled placeholders and Close was the
+    // whole dispatch. No Gradient row is a radio, so nothing is folded.
     case .gradient:
         if cmd == "close_panel" { layoutApply(&layout, opClosePanel(addr)) }
+        else { panelDispatchRow(.gradient, action: cmd, params: [:], model: model) }
     }
+    // Publish the write (row 220). The panel body redraws on the model's
+    // objectWillChange; a row whose write changes no document (Artboards'
+    // Duplicate with nothing selected still sets `rearrange_dirty`, the
+    // Rearrange badge) published nothing, and the badge waited for an
+    // unrelated redraw. Every other panel-action route bumps after its write.
+    model?.panelStateVersion &+= 1
+}
+
+/// The panel, submenu label and `items_from` spec of the menu item an
+/// `open_menu` effect named by its declared `id` (``StateStore/pendingMenu``),
+/// or nil when no panel menu declares an `items_from` item with that id. Every
+/// panel kind is searched, the toggle-only ones (Brushes, Gradient, Concepts)
+/// included, which ``PanelKind/all`` leaves out. Rust's twin is
+/// `panel_menu::menu_request_target`, which also needs the panel's address.
+public func panelMenuRequest(_ id: String) -> (kind: PanelKind, label: String, spec: [String: Any])? {
+    guard !id.isEmpty, let ws = WorkspaceData.load() else { return nil }
+    for kind in PanelKind.all + [.brushes, .gradient, .concepts] {
+        // `panelMenuRaw`: the raw array, separators included (a cast of the
+        // whole array to objects reads `[]` for any menu with a separator).
+        for entry in ws.panelMenuRaw(panelKindToContentId(kind)) {
+            guard let obj = entry as? [String: Any], obj["id"] as? String == id,
+                  let spec = obj["items_from"] as? [String: Any],
+                  let label = obj["label"] as? String else { continue }
+            return (kind, label, spec)
+        }
+    }
+    return nil
+}
+
+/// The rows of a panel's `items_from` submenu, evaluated now in the panel
+/// menu's own context (``panelMenuContext``), so a menu opened again reads
+/// the store as it is then.
+public func panelSubmenuRows(_ kind: PanelKind, spec: [String: Any],
+                             layout: WorkspaceLayout, model: Model? = nil) -> [MenuState.ItemsFromRow] {
+    let ctx = panelMenuContext(panelKindToContentId(kind), layout: layout, model: model)
+    return MenuState.itemsFromEntries(spec, ctx)
+}
+
+/// Run one selected `items_from` row: its YAML action with its evaluated
+/// params. The row carries its params, so nothing is folded into a command
+/// string and split back off (``commandWithParams``). A row with no action
+/// runs nothing.
+public func panelDispatchRow(_ kind: PanelKind, action: String, params: [String: Any],
+                             addr: PanelAddr, layout: inout WorkspaceLayout, model: Model? = nil) {
+    panelDispatchRow(kind, action: action, params: params, model: model)
+}
+
+/// ``panelDispatchRow(_:action:params:addr:layout:model:)`` for a caller that
+/// holds no panel address: a row popped up by an `open_menu` request. The row
+/// runs in its panel's store scope, which needs neither.
+public func panelDispatchRow(_ kind: PanelKind, action: String, params: [String: Any], model: Model?) {
+    guard !action.isEmpty, let model = model else { return }
+    let pid = panelKindToContentId(kind)
+    if !model.stateStore.hasPanel(pid) {
+        model.stateStore.initPanel(pid, defaults: WorkspaceData.load()?.panelStateDefaults(pid) ?? [:])
+    }
+    model.stateStore.setActivePanel(pid)
+    // The Gradient menu's transforms read `panel.stops`, which the action
+    // runner takes from the STORE, while ``gradientPanelLiveOverrides`` lays
+    // the selection's gradient over the panel only for the dock. Lay it over
+    // the store too, so Reverse Gradient reverses the gradient the panel draws
+    // (row 147; the engine's `panel_scope::sync_gradient_state`). Not while
+    // the slider's press snapshot stands: then the store's stops ARE the preview.
+    if pid == "gradient_panel_content" {
+        // A released press leaves NSNull, as the slider's own reader allows.
+        let held = model.stateStore.getPanel(pid, "stops__press")
+        if held == nil || held is NSNull {
+            for (k, v) in gradientPanelLiveOverrides(model: model) { model.stateStore.setPanel(pid, k, v) }
+        }
+    }
+    // The Character menu's toggles negate `panel.<key>`, read from the STORE,
+    // whose sibling a toggle never clears: after All Caps then Small Caps the
+    // next All Caps wrote `not true`, a dead click (STATUS-flask §944). Lay
+    // the selection over the store first (the engine's
+    // `panel_scope::sync_character_state`).
+    if pid == "character_panel_content", let live = characterPanelLiveOverrides(model: model) {
+        for (k, v) in live { model.stateStore.setPanel(pid, k, v) }
+    }
+    runYamlActionByName(action, params: params, model: model)
 }
 
 /// Query whether a toggle/radio command is checked for a panel kind.
@@ -290,8 +400,37 @@ public func panelMenuContext(_ contentId: String, layout: WorkspaceLayout,
     }
     for (k, v) in layoutHeldPanelState(contentId, layout: layout) { panel[k] = v }
     for (k, v) in modelHeldPanelState(contentId, model: model) { panel[k] = v }
+    // The Character panel's fields describe the SELECTION, as the body shows
+    // them (``DockPanelView.buildPanelCtx``). A toggle writes one store key and
+    // never clears its sibling, so the store checked All Caps beside Small
+    // Caps (STATUS-flask §944). The web's `live_panel_state` reads the same.
+    if contentId == "character_panel_content", let m = model,
+       let live = characterPanelLiveOverrides(model: m) {
+        for (k, v) in live { panel[k] = v }
+    }
+    // The Paragraph panel's fields describe the selection too: the store holds
+    // what the last write left, so after a selection change the Hanging
+    // Punctuation check showed the previous paragraph's flag (row 181).
+    if contentId == "paragraph_panel_content", let m = model {
+        for (k, v) in paragraphPanelLiveOverrides(model: m) { panel[k] = v }
+    }
     var ctx: [String: Any] = ["panel": panel]
-    ctx["preferences"] = ws?.data["preferences"] ?? [:]
+    // The data namespace, read from the store the library effects write, so an
+    // `items_from` source such as `keys(data.brush_libraries)` lists what is
+    // there when the menu opens (the 2026-10-28 brush-library design, A.2).
+    // Without a model it falls back to the bundle's libraries.
+    var data = (model?.stateStore.getDataPath("") as? [String: Any])
+        ?? ["brush_libraries": ws?.brushLibraries() ?? [:]] as [String: Any]
+    // The swatch libraries are app-global on the Mac (`model.swatchLibraries`),
+    // not in the store, so `keys(data.swatch_libraries)` (Open Swatch Library,
+    // design §3.4) reads them from there, as the panel body does.
+    if let model = model { data["swatch_libraries"] = model.swatchLibraries.libs }
+    // The app tier (``AppGradientLibraries``, design 2026-11-17 §1); the
+    // bundle's without a model.
+    if let model = model { data["gradient_libraries"] = model.gradientLibraries.libs }
+    else if data["gradient_libraries"] == nil, let g = ws?.data["gradient_libraries"] { data["gradient_libraries"] = g }
+    ctx["data"] = data
+    ctx["preferences"] = Preferences.current() ?? [:]
     if let ws = ws {
         ctx["state"] = buildLiveStateMap(ws: ws, model: model)
     } else {
@@ -314,25 +453,97 @@ public func panelMenuContext(_ contentId: String, layout: WorkspaceLayout,
 /// `layers_panel_content` — the ONE name for it since 2026-09-05; the panel's
 /// file alone had spelled it `panel_selection`).
 ///
-/// `TreeViewContent` keeps the selection in view-lived `@State` and mirrors
-/// it here on every change; before the mirror existed nothing outside that
-/// view could read it, so `active_document.layers_panel_selection_count` was
-/// 0 in every context this app built — the dock's body context read a store
-/// key nothing had ever written. One reader for both surfaces now.
+/// `TreeViewContent` reads and writes the selection here (since 2026-10-28; it
+/// was view-lived `@State` mirrored one way before that). Before the mirror
+/// existed nothing outside that view could read it, so
+/// `active_document.layers_panel_selection_count` was 0 in every context this
+/// app built. One store value for the tree, the keys and the menus now.
 func layersPanelSelection(model: Model?) -> [[Int]] {
     guard let store = model?.stateStore,
           let raw = store.getPanel("layers_panel_content", "layers_panel_selection") as? [Any]
     else { return [] }
-    return raw.compactMap { entry -> [Int]? in
-        if let ints = entry as? [Int] { return ints }
-        if let nums = entry as? [NSNumber] { return nums.map { $0.intValue } }
-        return nil
-    }
+    return raw.compactMap(layersStoredPath)
 }
 
-/// The artboards-panel selection ids, read from the store scope the
-/// artboards effects write (`"artboards"` / `artboards_panel_selection`, the
-/// reader `Effects.swift`'s artboard verbs already use).
+/// One stored path: a `__path__` marker (the stored form, STATUS-jas item 38
+/// step 3c, and what the YAML's own writes produce), or a bare list, still read.
+private func layersStoredPath(_ entry: Any) -> [Int]? {
+    let entry = (entry as? [String: Any])?["__path__"] ?? entry
+    if let ints = entry as? [Int] { return ints }
+    if let nums = entry as? [NSNumber] { return nums.map { $0.intValue } }
+    return nil
+}
+
+/// Paths as the store holds them: sorted (a Set has no order and the YAML
+/// indexes `[0]`) `__path__` markers, so a YAML `list_toggle` of `param.path`
+/// compares like with like and finds the tree's entry.
+private func layersPathMarkers(_ paths: Set<[Int]>) -> [[String: Any]] {
+    paths.sorted(by: { $0.lexicographicallyPrecedes($1) }).map { ["__path__": $0] }
+}
+
+/// Write one key of the Layers panel's store, seeding the panel from the
+/// workspace defaults first: the tree can draw before anything initialised it,
+/// and `StateStore.setPanel` on an unknown panel would drop the write. Bumps
+/// `panelStateVersion` so the views reading the store redraw.
+private func setLayersPanelKey(model: Model, _ key: String, _ value: Any) {
+    let store = model.stateStore
+    if !store.hasPanel("layers_panel_content") {
+        let defaults = WorkspaceData.load()?.panelStateDefaults("layers_panel_content") ?? [:]
+        store.initPanel("layers_panel_content", defaults: defaults)
+    }
+    store.setPanel("layers_panel_content", key, value)
+    model.panelStateVersion &+= 1
+}
+
+func setLayersPanelSelection(model: Model, _ paths: Set<[Int]>) {
+    setLayersPanelKey(model: model, "layers_panel_selection", layersPathMarkers(paths))
+}
+
+/// The collapsed containers of the Layers tree (`panel.collapsed_paths`), the
+/// list `toggle_element_twirl` and the Left/Right arrow rows toggle and
+/// `tree_visible_rows` reads. A container not listed is expanded.
+func layersCollapsedPaths(model: Model?) -> Set<[Int]> {
+    guard let raw = model?.stateStore.getPanel("layers_panel_content", "collapsed_paths") as? [Any]
+    else { return [] }
+    return Set(raw.compactMap(layersStoredPath))
+}
+
+/// Row 78: the Layers reveal, run when the canvas selection CHANGES
+/// (`Model.document`'s setter calls it): layers.yaml's "a selected element
+/// inside a collapsed group auto-expands its ancestors" as actions.yaml's
+/// `scroll_to_selected`, never a write from the tree's draw. With nothing
+/// collapsed there is nothing to open, so the dispatch is skipped.
+func revealLayersSelection(model: Model) {
+    guard let raw = model.stateStore.getPanel("layers_panel_content", "collapsed_paths") as? [Any],
+          !raw.isEmpty else { return }
+    LayersPanel.dispatchYamlAction("scroll_to_selected", model: model, params: [:])
+    // The panel write publishes nothing; the tree draws from the store.
+    model.panelStateVersion &+= 1
+}
+
+func setLayersCollapsedPaths(model: Model, _ paths: Set<[Int]>) {
+    setLayersPanelKey(model: model, "collapsed_paths", layersPathMarkers(paths))
+}
+
+/// The row being renamed inline (`panel.renaming_element`), or nil: written by
+/// `rename_element` (F2, Enter, a double-click) and cleared to null by
+/// `confirm_rename` / `cancel_rename`.
+func layersRenamingPath(model: Model?) -> [Int]? {
+    model?.stateStore.getPanel("layers_panel_content", "renaming_element").flatMap(layersStoredPath)
+}
+
+/// Stores the PLAIN list, as every YAML route (`rename_element` stores
+/// `as_path(param.path).indices`) and the web do: `lp_name_edit`'s
+/// `panel.renaming_element == node.path` is false on the `__path__` marker
+/// (STATUS-flask §646; row 265: the tree's double-click stored the marker).
+func setLayersRenamingPath(model: Model, _ path: [Int]?) {
+    setLayersPanelKey(model: model, "renaming_element",
+                      path.map { $0 as Any } ?? NSNull())
+}
+
+/// The artboards-panel selection ids (`artboards_panel_selection`). The short
+/// spelling `"artboards"` is the canonical `artboards_panel_content` scope:
+/// ``StateStore/panelContentId(_:)`` normalises it on every read and write.
 func artboardsPanelSelection(model: Model?) -> [String] {
     (model?.stateStore.getPanel("artboards", "artboards_panel_selection") as? [String]) ?? []
 }
@@ -341,7 +552,7 @@ func artboardsPanelSelection(model: Model?) -> [String] {
 /// shared panel store, keyed exactly as the panel's YAML state table
 /// declares them. One panel: the layers isolation stack, which the YAML
 /// `list_push` / `list_pop` effects route to `model.layersIsolationStack`.
-private func modelHeldPanelState(_ contentId: String,
+func modelHeldPanelState(_ contentId: String,
                                  model: Model?) -> [String: Any] {
     switch contentId {
     case "layers_panel_content":
@@ -349,6 +560,21 @@ private func modelHeldPanelState(_ contentId: String,
         return ["isolation_stack": m.layersIsolationStack]
     default:
         return [:]
+    }
+}
+
+/// Write a declared `panel.*` key this app keeps on the MODEL (the writer
+/// beside ``modelHeldPanelState``, one map for both directions). Returns false
+/// for a key the model does not hold, which then belongs to the store.
+/// `paths` are index arrays.
+@discardableResult
+func setModelHeldPanelState(_ contentId: String, _ key: String, paths: [[Int]], model: Model) -> Bool {
+    switch (contentId, key) {
+    case ("layers_panel_content", "isolation_stack"):
+        model.layersIsolationStack = paths
+        return true
+    default:
+        return false
     }
 }
 
@@ -373,15 +599,21 @@ private func layoutHeldPanelState(_ contentId: String,
         }
         return ["mode": mode]
     case "opacity_panel_content":
-        return [
-            "thumbnails_hidden": layout.opacityPanel.thumbnailsHidden,
-            "options_shown": layout.opacityPanel.optionsShown,
-            "new_masks_clipping": layout.opacityPanel.newMasksClipping,
-            "new_masks_inverted": layout.opacityPanel.newMasksInverted,
-        ]
+        return opacityHeldPanelState(layout.opacityPanel)
     default:
         return [:]
     }
+}
+
+/// The Opacity panel's `panel.*` values this app keeps on
+/// ``OpacityPanelState``: one map for the menu's context and the body's.
+func opacityHeldPanelState(_ op: OpacityPanelState) -> [String: Any] {
+    [
+        "thumbnails_hidden": op.thumbnailsHidden,
+        "options_shown": op.optionsShown,
+        "new_masks_clipping": op.newMasksClipping,
+        "new_masks_inverted": op.newMasksInverted,
+    ]
 }
 
 /// Query whether a menu command is enabled for a panel kind.

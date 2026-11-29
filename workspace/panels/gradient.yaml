@@ -132,32 +132,53 @@ state:
 menu:
   - label: "Reverse Gradient"
     action: gradient_reverse
-    enabled_when: "false"
+    enabled_when: "active_document.has_selection and not panel.preview_state and panel.type != 'freeform'"
     description: >
-      Phase 5 — flips stops end-to-end. Disabled until the action
-      pipeline is wired.
+      Flips the stops end to end (actions.yaml gradient_reverse). Enabled
+      while something is selected, its active attribute holds a gradient
+      (not a seeded preview) and the gradient is not freeform.
   - label: "Distribute Stops Evenly"
     action: gradient_distribute_stops
-    enabled_when: "false"
+    enabled_when: "active_document.has_selection and not panel.preview_state and panel.type != 'freeform' and panel.stops.length > 2"
+    description: >
+      Spaces the stops evenly from 0 % to 100 % and resets the midpoints
+      (actions.yaml gradient_distribute_stops). Enabled as Reverse Gradient
+      is, and only with more than two stops.
   - label: "Reset Midpoints"
     action: gradient_reset_midpoints
-    enabled_when: "false"
+    enabled_when: "active_document.has_selection and not panel.preview_state and panel.type != 'freeform'"
+    description: >
+      Returns every midpoint to 50 % (actions.yaml gradient_reset_midpoints).
+      Enabled as Reverse Gradient is.
   - separator
   - label: "Open Gradient Library"
+    id: grad_menu_open_library
     type: submenu
     dynamic: true
+    items_from:
+      source: "keys(data.gradient_libraries)"
+      as: lib
+      item:
+        label: "{{if data.gradient_libraries[lib].name == null then lib else data.gradient_libraries[lib].name}}"
+        action: set_gradient_active_library
+        params: { library: "lib" }
+        checked_when: "panel.active_library_id == lib"
     description: >
-      Submenu listing all available gradient libraries discovered from
-      workspace/gradients/*.json files. Selecting a library switches
-      the active library in DOCUMENT_LIBRARY_DROPDOWN so its tiles
-      populate the preset strip. Mirrors the Swatches panel Open
-      Swatch Library submenu behavior.
+      Submenu with one row per gradient library the app knows (the
+      workspace/gradients/*.json files), rebuilt each time the menu
+      opens, in id order (Unicode code point), each labelled with the
+      library's name (its id when it has none). The row of the active
+      library is checked. Choosing a row makes that library the active
+      one (set_gradient_active_library), so its tiles populate the
+      preset strip and DOCUMENT_LIBRARY_DROPDOWN shows it. Unlike the
+      Swatches and Brushes submenus this is a radio: the panel shows
+      one library at a time.
   - label: "Save Gradient Library"
     action: gradient_save_library
-    enabled_when: "false"
+    enabled_when: "panel.active_library_id != null"
     description: >
-      Phase 9 — opens a Save Gradient Library dialog. Deferred
-      pending a Save dialog and file-writing pipeline per app.
+      Open the Save Gradient Library dialog for the active library
+      (gradient_save_library). Disabled when no library is active.
   - separator
   - label: "Close Gradient"
     action: close_panel
@@ -217,6 +238,7 @@ content:
         as: g
       do:
         type: gradient_tile
+        summary: "{{g.name}}"
         bind: { gradient: "g" }
         size: "{{panel.thumbnail_size}}"
         behavior:
@@ -236,9 +258,14 @@ content:
     - type: row
       id: grad_main_row
       children:
-        - id: grad_fill_stroke_widget
-          type: fill_stroke_widget
+        # The shared fill/stroke template, as the Color panel uses it in the
+        # same column (color.yaml cp_controls_row): every port expands it to
+        # standard elements, where `type: fill_stroke_widget` was a native
+        # render no materializing shell could draw (the 10-20 sitting, item 9).
+        - template: fill_stroke_widget
+          params: { id_prefix: "grad_", size: 48 }
           col: 3
+          style: { min_height: 60 }
 
         - type: container
           col: 9
@@ -353,6 +380,7 @@ content:
                 - { type: text, content: "Method:", col: 3 }
                 - id: grad_method_dropdown
                   type: select
+                  summary: "Method"
                   col: 9
                   bind: { value: "panel.method" }
                   options:
@@ -400,16 +428,51 @@ content:
           icon: add_to_swatches
         - id: grad_slider
           type: gradient_slider
+          summary: "Gradient stops"
           col: 8
           bind:
             stops: "panel.stops"
             selected_stop_index: "panel.selected_stop_index"
             selected_midpoint_index: "panel.selected_midpoint_index"
+          behavior:
+            - event: commit
+              description: >-
+                A slider gesture finished: a stop or midpoint released after a drag, a
+                stop added by a click on the bar, or a key (WIDGET_EVENTS.md §The stops
+                kind). The procedure has already written panel.stops by the slider law
+                (GRADIENT.md, The slider law (precisely)); event.value is the new stops
+                list, and gradient_stops writes it to the selection's gradient.
+              effects:
+                - set: { gradient_stops: "event.value" }
+            - event: double_click
+              description: >-
+                A double click on a stop (WIDGET_EVENTS.md §The stops kind, double_press):
+                the procedure has already selected the stop, and event.value is its colour,
+                so this opens the shared colour picker seeded with it, and its OK writes the
+                colour to the stop by the stop-colour law (GRADIENT.md, Color stops:
+                "Double-click a stop"; the picker's gradient_stop target).
+              action: open_color_picker
+              params: { target: '"gradient_stop"', color: "event.value" }
         - id: grad_trash_button
           type: icon_button
           col: 2
           summary: "Delete selected stop"
           icon: trash
+          bind:
+            disabled: "panel.selected_stop_index < 0 or panel.stops.length <= 2"
+          behavior:
+            - event: click
+              description: >-
+                Deletes the selected stop by the slider law's delete_stop (GRADIENT.md
+                TRASH_BUTTON, The slider law (precisely)): the stop is removed without
+                sorting, and the selection moves to the stop on its left, or to stop 0
+                when the first stop was deleted. Disabled when no stop is selected
+                (a selected midpoint sets the stop index to -1) or when only two stops
+                remain, the minimum. gradient_stop_delete edits the selected stop of the
+                selection's gradient, as the two stop combos do; the value it carries
+                is not read.
+              effects:
+                - set: { gradient_stop_delete: true }
 
     # ── Row 6: Selected-stop properties ──
     - type: row
@@ -420,6 +483,24 @@ content:
           col: 2
           summary: "Pick color for selected stop"
           icon: eyedropper
+          bind:
+            disabled: "panel.selected_stop_index < 0"
+          behavior:
+            - event: click
+              description: >-
+                Arms a one-shot pick (GRADIENT.md EYEDROPPER_BUTTON): the canvas's
+                next press samples the colour of the topmost element under it,
+                through groups, on the active attribute (its fill, or its stroke
+                when the stroke is on top), and writes it to the selected stop by
+                the stop-colour law. The tool never sees that press. A press on
+                nothing, or on an element with no solid colour there, writes
+                nothing and still ends the pick. An Escape while the pick is
+                armed cancels it instead, and nothing else sees that Escape
+                (the active tool, the mask-isolation exit); the next Escape is
+                ordinary. Disabled when no stop is selected (a midpoint, or
+                nothing).
+              effects:
+                - set: { gradient_stop_picking: true }
         - type: container
           col: 10
           layout: column
@@ -432,10 +513,21 @@ content:
                   type: combo_box
                   col: 9
                   summary: "Selected stop opacity (percentage)"
-                  bind: { value: "panel.stops[panel.selected_stop_index].opacity" }
+                  bind:
+                    value: "panel.stops[panel.selected_stop_index].opacity"
+                    disabled: "panel.selected_stop_index < 0"
                   min: 0
                   max: 100
                   options: [0, 25, 50, 75, 100]
+                  behavior:
+                    - event: change
+                      description: >-
+                        The bind is an indexed path, which the commit reads and never
+                        writes (WIDGET_EVENTS.md), so this copies the committed opacity
+                        into gradient_stop_opacity, which edits the selected stop of the selection's
+                        gradient by the stop-edit law (GRADIENT.md STOP_OPACITY_COMBO).
+                      effects:
+                        - set: { gradient_stop_opacity: "event.value" }
             - type: row
               children:
                 - { type: text, content: "Location:", col: 3 }
@@ -443,6 +535,31 @@ content:
                   type: combo_box
                   col: 9
                   summary: "Selected stop location (percentage)"
-                  bind: { value: "panel.stops[panel.selected_stop_index].location" }
+                  bind:
+                    # A selected midpoint shows its absolute location, a + (b - a) * midpoint / 100
+                    # for its pair a, b (GRADIENT.md STOP_LOCATION_COMBO); a selected stop, its own.
+                    value: "if panel.selected_midpoint_index >= 0 then panel.stops[panel.selected_midpoint_index].location + (panel.stops[panel.selected_midpoint_index + 1].location - panel.stops[panel.selected_midpoint_index].location) * panel.stops[panel.selected_midpoint_index].midpoint_to_next / 100 else panel.stops[panel.selected_stop_index].location"
+                    disabled: "panel.selected_stop_index < 0 and panel.selected_midpoint_index < 0"
                   min: 0
                   max: 100
+                  behavior:
+                    - event: change
+                      description: >-
+                        The bind is an indexed path, which the commit reads and never
+                        writes (WIDGET_EVENTS.md), so this copies the committed location
+                        into gradient_stop_location, which edits the selected stop of the selection's
+                        gradient by the stop-edit law (GRADIENT.md STOP_LOCATION_COMBO; a location that
+                        crosses a neighbour re-sorts the stops, Combo-driven reorder). With a
+                        midpoint selected the value is the midpoint's absolute location, and
+                        gradient_midpoint_location moves that midpoint by the slider law's
+                        drag_midpoint (clamped between its two stops; refused when they share a
+                        location).
+                      effects:
+                        - if:
+                            condition: "panel.selected_midpoint_index >= 0"
+                            then:
+                              - set: { gradient_midpoint_location: "event.value" }
+                        - if:
+                            condition: "panel.selected_midpoint_index < 0"
+                            then:
+                              - set: { gradient_stop_location: "event.value" }

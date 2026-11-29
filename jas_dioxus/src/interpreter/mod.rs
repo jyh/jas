@@ -11,6 +11,7 @@ pub mod expr_parser;
 pub mod expr_eval;
 pub mod expr;
 pub mod state_store;
+pub mod preferences;
 pub mod effects;
 pub mod doc_primitives;
 pub mod hit_law;
@@ -22,8 +23,10 @@ pub mod length;
 pub mod document_views;
 pub mod foreach;
 pub mod symbols_host;
+pub mod layer_doc_effects;
 pub mod workspace;
 pub mod panel_layout;
+pub mod panel_seed;
 pub mod widget_tree;
 pub mod bind_values;
 pub mod widget_commit;
@@ -32,11 +35,28 @@ pub mod boolean_host;
 pub mod align_host;
 pub mod stroke_host;
 pub mod colour_host;
+pub mod gradient_host;
 pub mod character_host;
 pub mod properties_host;
 pub mod paragraph_host;
 pub mod mask_facts;
 pub mod menu_state;
+
+// The toolbar double-click's options resolver: the web's renderer and the
+// engine's panel door both read it. NOT gated.
+pub mod tool_options;
+
+// A tile's selection outline (`bind.selected_in`): the web's renderer and the
+// engine's panel plan both read it. NOT gated.
+pub mod tile_selection;
+
+// A user's saved libraries over the bundle's (row 149): the engine's door and
+// the corpus runner read it. NOT gated.
+pub mod user_libraries;
+
+// A panel row's `context_menu:` as a shell draws it: the web's renderer and
+// the engine's FFI read it (row 257). NOT gated.
+pub mod row_menu;
 
 #[cfg(feature = "web")]
 pub mod renderer;

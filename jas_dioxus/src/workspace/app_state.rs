@@ -220,6 +220,16 @@ pub(crate) struct AppState {
     /// Keyed by library slug. Mutated by the brush.* and data.*
     /// effect handlers. See `transcripts/BRUSHES.md`.
     pub(crate) brush_libraries: serde_json::Value,
+    /// Mutable gradient libraries, app-global like the swatch libraries
+    /// (design 2026-11-17 §1): seeded from the bundle, keyed by id.
+    pub(crate) gradient_libraries: serde_json::Value,
+    /// Host file writes the interpreter queued (`brush.save_library`'s
+    /// `{kind, slug, manifest}`), drained by `renderer::drain_pending_writes`
+    /// after each dispatch: a browser download on the web.
+    pub(crate) pending_writes: Vec<serde_json::Value>,
+    /// The declared menu item an `open_menu` effect asked the host to pop up
+    /// (the Brushes toolbar's library button), taken by the panel menu view.
+    pub(crate) pending_menu: Option<String>,
     /// Stroke panel state — mirrored to/from global state for selection sync.
     pub(crate) stroke_panel: StrokePanelState,
     /// Gradient panel state — mirrored to/from the active fill or stroke
@@ -253,9 +263,19 @@ pub(crate) struct AppState {
     pub(crate) swatches_panel: SwatchesPanelState,
     /// Element path currently being renamed in the layers panel, or None.
     pub(crate) layers_renaming: Option<Vec<usize>>,
+    /// What the rename input holds since the user last typed (its `oninput`),
+    /// or None when nothing was typed; `commit_layer_rename` takes it.
+    pub(crate) layers_rename_draft: Option<String>,
     /// Collapsed element paths in the layers panel. Elements not in this
     /// set are expanded (open) by default.
     pub(crate) layers_collapsed: std::collections::HashSet<Vec<usize>>,
+    /// The canvas selection the Layers reveal last ran for (row 78): the
+    /// reveal runs when the selection CHANGES, never on every render, so a
+    /// container holding the selection can be collapsed and stays collapsed.
+    /// `None` until the first render. Swift runs the same law from its
+    /// Model's document setter; moving this one out of the render too is
+    /// row 78 step 3.
+    pub(crate) layers_reveal_seen: Option<Vec<Vec<usize>>>,
     /// Panel-selected element paths in the layers panel. Independent of
     /// element selection (select square). Used for menu operations and drag.
     pub(crate) layers_panel_selection: Vec<Vec<usize>>,
@@ -274,12 +294,6 @@ pub(crate) struct AppState {
     /// Isolation mode stack. Each entry is the path of a container that
     /// has been entered. Panel and canvas restrict interaction to
     /// descendants of the deepest (last) isolated container.
-    pub(crate) layers_isolation_stack: Vec<Vec<usize>>,
-    /// Solo visibility state: when Option-clicking the eye button, the
-    /// clicked element's siblings get saved and hidden. Second Option-click
-    /// on the same element restores them. Map from sibling path to saved
-    /// visibility state. None when no solo is active.
-    pub(crate) layers_solo_state: Option<LayerSoloState>,
     /// Set of element types currently hidden by the layers type filter.
     /// Type names: layer, group, path, rect, circle, ellipse, polyline,
     /// polygon, text, textpath, line. When empty (default), all types
@@ -346,15 +360,11 @@ pub(crate) struct AppState {
     /// `panels::panel_menu::typed_panel_slot_keys`.
     pub(crate) panel_state:
         std::collections::HashMap<String, serde_json::Map<String, serde_json::Value>>,
-}
-
-/// Solo/unsolo state for the layers panel.
-#[derive(Debug, Clone)]
-pub(crate) struct LayerSoloState {
-    /// Path of the element that was Option-clicked (the soloed sibling).
-    pub(crate) soloed_path: Vec<usize>,
-    /// Saved visibility of each sibling before solo.
-    pub(crate) saved: std::collections::HashMap<Vec<usize>, crate::geometry::element::Visibility>,
+    /// The panel whose menu is running an action, set by
+    /// `panel_menu::dispatch_yaml_menu` for the length of the dispatch. A
+    /// `list_toggle` whose target is `panel.<key>` writes this panel, as the
+    /// reference and the engine write their ACTIVE panel.
+    pub(crate) menu_panel: Option<String>,
 }
 
 // The two recolour rules live web-free in `interpreter::colour_host`, where the
@@ -385,6 +395,9 @@ pub(crate) struct GradientPanelState {
     pub selected_stop_index: i64,
     /// Index of the selected midpoint, or `-1` when nothing is selected.
     pub selected_midpoint_index: i64,
+    /// The eyedropper button's one-shot pick is armed (row 198;
+    /// `gradient_host::PICKING_KEY`): the canvas's next press samples.
+    pub picking: bool,
     /// Active library id (filename stem under workspace/gradients/).
     pub active_library_id: String,
     /// "small", "medium", or "large".
@@ -393,6 +406,9 @@ pub(crate) struct GradientPanelState {
     /// showing a seeded default — first edit promotes the attribute
     /// to a gradient.
     pub preview_state: bool,
+    /// The slider's press snapshot (WIDGET_EVENTS.md §The stops kind), or
+    /// null when no stop or midpoint is held.
+    pub press: serde_json::Value,
 }
 
 impl Default for GradientPanelState {
@@ -417,9 +433,11 @@ impl Default for GradientPanelState {
             ],
             selected_stop_index: 0,
             selected_midpoint_index: -1,
+            picking: false,
             active_library_id: "neutrals".into(),
             thumbnail_size: "large".into(),
             preview_state: false,
+            press: serde_json::Value::Null,
         }
     }
 }
@@ -594,7 +612,21 @@ impl Default for SwatchesPanelState {
 
 
 impl AppState {
+    /// The Artboards panel's facts a canvas tool reads (its selection and
+    /// shift-click anchor), handed to the active tool before every pointer
+    /// event and every claimed key (`CanvasTool::set_document_facts`): the
+    /// tool runs on its own store, which holds neither (ARTBOARD_TOOL.md
+    /// §Mousedown disambiguation order). The engine's routes hand the same
+    /// keys (`JasEngine::artboard_facts`).
+    pub(crate) fn artboard_tool_facts(&self) -> serde_json::Value {
+        serde_json::json!({
+            "artboards_panel_selection_ids": self.artboards_panel_selection,
+            "artboards_panel_anchor": self.artboards_panel_anchor,
+        })
+    }
+
     pub(crate) fn new() -> Self {
+        Self::load_preference_overrides();
         let app_config = Self::load_app_config();
         let workspace_layout = Self::load_or_migrate_workspace(&app_config);
         // Hydrate runtime BooleanPanelState from the persisted layout
@@ -649,6 +681,11 @@ impl AppState {
             brush_libraries: crate::interpreter::workspace::Workspace::load()
                 .map(|ws| ws.data().get("brush_libraries").cloned().unwrap_or(serde_json::json!({})))
                 .unwrap_or(serde_json::json!({})),
+            gradient_libraries: crate::interpreter::workspace::Workspace::load()
+                .map(|ws| ws.data().get("gradient_libraries").cloned().unwrap_or(serde_json::json!({})))
+                .unwrap_or(serde_json::json!({})),
+            pending_writes: Vec::new(),
+            pending_menu: None,
             stroke_panel: StrokePanelState::default(),
             gradient_panel: GradientPanelState::default(),
             character_panel: CharacterPanelState::default(),
@@ -658,14 +695,14 @@ impl AppState {
             opacity_panel: OpacityPanelState::default(),
             swatches_panel: SwatchesPanelState::default(),
             layers_renaming: None,
+            layers_rename_draft: None,
             layers_collapsed: std::collections::HashSet::new(),
+            layers_reveal_seen: None,
             layers_panel_selection: Vec::new(),
             layers_drag_target: None,
             layers_drag_source: None,
             layers_context_menu: None,
             layers_search_query: String::new(),
-            layers_isolation_stack: Vec::new(),
-            layers_solo_state: None,
             layers_type_filter: std::collections::HashSet::new(),
             layers_filter_dropdown_open: false,
             artboards_panel_selection: Vec::new(),
@@ -677,6 +714,7 @@ impl AppState {
             properties_constrain: false,
             concepts_selected: None,
             panel_state: std::collections::HashMap::new(),
+            menu_panel: None,
         }
     }
 
@@ -692,6 +730,27 @@ impl AppState {
             }
         }
         super::workspace::AppConfig::default()
+    }
+
+    /// The user's preference overrides (STATUS-jas item 37), saved across
+    /// launches in localStorage beside the app config. Imported first, before
+    /// anything reads state: `brushes_open_libraries` is initialised from them.
+    /// The desktop build saves no app config, and none of these either.
+    fn load_preference_overrides() {
+        #[cfg(target_arch = "wasm32")]
+        {
+            const KEY: &str = "jas_preference_overrides";
+            let storage = || web_sys::window().and_then(|w| w.local_storage().ok()?);
+            if let Some(json) = storage().and_then(|s| s.get_item(KEY).ok()?) {
+                crate::interpreter::preferences::load_overrides_json(&json);
+            }
+            fn save(json: &str) {
+                if let Some(s) = web_sys::window().and_then(|w| w.local_storage().ok()?) {
+                    let _ = s.set_item(KEY, json);
+                }
+            }
+            crate::interpreter::preferences::set_persist_hook(Some(save));
+        }
     }
 
     /// Save app config to localStorage.
@@ -858,6 +917,16 @@ impl AppState {
         self.tabs.get_mut(self.active_tab)
     }
 
+    /// The ACTIVE tab's isolation stack (empty with no tab open).
+    pub(crate) fn isolation_stack(&self) -> &[Vec<usize>] {
+        self.tabs.get(self.active_tab).map_or(&[], |t| t.model.isolation_stack.as_slice())
+    }
+
+    /// The ACTIVE tab's isolation stack, to change (`None` with no tab open).
+    pub(crate) fn isolation_stack_mut(&mut self) -> Option<&mut Vec<Vec<usize>>> {
+        self.tabs.get_mut(self.active_tab).map(|t| &mut t.model.isolation_stack)
+    }
+
     pub(crate) fn add_tab(&mut self, tab: TabState) {
         self.tabs.push(tab);
         self.active_tab = self.tabs.len() - 1;
@@ -868,10 +937,13 @@ impl AppState {
             return;
         }
         self.tabs.remove(index);
+        // `remove_tab` (actions.yaml): the tab to the LEFT of the one
+        // removed, else the new first tab. A tab after the shown one keeps
+        // it shown; a tab before it shifts its index down by one.
         if self.tabs.is_empty() {
             self.active_tab = 0;
-        } else if self.active_tab >= self.tabs.len() {
-            self.active_tab = self.tabs.len() - 1;
+        } else if self.active_tab == index {
+            self.active_tab = index.saturating_sub(1);
         } else if self.active_tab > index {
             self.active_tab -= 1;
         }
@@ -1056,46 +1128,78 @@ impl AppState {
     /// gets applied. The Fill / Stroke values themselves are left
     /// alone — the gradient field overrides paint at render time, but
     /// `fill.color` / `stroke.color` remain as the demote-target colour.
-    pub(crate) fn apply_gradient_panel_to_selection(&mut self) {
-        use crate::geometry::element::{
-            Gradient, GradientType, GradientMethod, StrokeSubMode,
-        };
+    /// One Gradient-slider gesture (WIDGET_EVENTS.md §The stops kind) over
+    /// the panel struct, which is the web's slider store: the step from
+    /// `gradient_host::stops_step` is written to the panel, and a finished
+    /// gesture is applied to the selection (one undo step). `Ok(false)` is the
+    /// contract's `inert`; `Err` is the refusal class.
+    pub(crate) fn gradient_slider_gesture(&mut self, gesture: &str, params: &serde_json::Value)
+                                          -> Result<bool, &'static str> {
+        use crate::interpreter::gradient_host::{stops_from_json, stops_step, stops_to_json};
+        // A gesture starts from the stops the panel shows, the selection's;
+        // while one stands, the struct is its preview and is not re-read.
+        if self.gradient_panel.press.is_null() {
+            self.sync_gradient_panel_from_selection();
+        }
         let gp = &self.gradient_panel;
-        let gtype = match gp.gtype.as_str() {
-            "radial" => GradientType::Radial,
-            "freeform" => GradientType::Freeform,
-            _ => GradientType::Linear,
+        let Some(step) = stops_step(gesture, params, &stops_to_json(&gp.stops),
+                                    gp.selected_stop_index, gp.selected_midpoint_index, &gp.press)? else {
+            return Ok(false);
         };
-        let gmethod = match gp.method.as_str() {
-            "smooth" => GradientMethod::Smooth,
-            "points" => GradientMethod::Points,
-            "lines" => GradientMethod::Lines,
-            _ => GradientMethod::Classic,
+        let gp = &mut self.gradient_panel;
+        gp.stops = stops_from_json(&step.stops).ok_or("LawRefused")?;
+        gp.selected_stop_index = step.stop;
+        gp.selected_midpoint_index = step.midpoint;
+        if let Some(snap) = step.snapshot {
+            gp.press = snap;
+        }
+        if step.commit {
+            self.apply_gradient_panel_keys(&[crate::interpreter::gradient_host::STOPS_KEY]);
+        }
+        Ok(true)
+    }
+
+    /// Apply the Gradient panel keys just written to the selection, each by
+    /// the engine's own law (`gradient_host`), with the value the panel struct
+    /// now holds: a render key sets that one field, and `gradient_stops` or a
+    /// stop combo sets the stops. So a MIXED selection keeps each member's
+    /// other fields (GRADIENT.md §Multi-selection, "each control is evaluated
+    /// independently"), where applying the whole struct overwrote them. The
+    /// inverse of [`Self::sync_gradient_panel_from_selection`].
+    pub(crate) fn apply_gradient_panel_keys(&mut self, keys: &[&str]) {
+        use crate::interpreter::gradient_host::{self as gh};
+        use serde_json::json;
+        let gp = &self.gradient_panel;
+        let value = |k: &str| -> Option<serde_json::Value> {
+            Some(match k {
+                "gradient_type" => json!(gp.gtype),
+                "gradient_angle" => json!(gp.angle),
+                "gradient_aspect_ratio" => json!(gp.aspect_ratio),
+                "gradient_method" => json!(gp.method),
+                "gradient_dither" => json!(gp.dither),
+                "gradient_stroke_sub_mode" => json!(gp.stroke_sub_mode),
+                _ => return None,
+            })
         };
-        let gsub = match gp.stroke_sub_mode.as_str() {
-            "along" => StrokeSubMode::Along,
-            "across" => StrokeSubMode::Across,
-            _ => StrokeSubMode::Within,
-        };
-        let g = Gradient {
-            gtype,
-            angle: gp.angle,
-            aspect_ratio: gp.aspect_ratio,
-            method: gmethod,
-            dither: gp.dither,
-            stroke_sub_mode: gsub,
-            stops: gp.stops.clone(),
-            nodes: Vec::new(),
-        };
+        let writes: Vec<(String, serde_json::Value)> = keys.iter().filter_map(|k| {
+            if gh::is_render_key(k) {
+                value(k).map(|v| (k.to_string(), v))
+            } else if *k == gh::STOPS_KEY || *k == gh::MIDPOINT_KEY || gh::stop_field(k).is_some() {
+                Some((gh::STOPS_KEY.to_string(), gh::stops_to_json(&gp.stops)))
+            } else {
+                None
+            }
+        }).collect();
         let fill_on_top = self.fill_on_top;
         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
-            if !tab.model.document().selection.is_empty() {
+            if !tab.model.document().selection.is_empty() && !writes.is_empty() {
                 tab.model.with_txn(|m| {
-                    let boxed = Some(Box::new(g));
-                    if fill_on_top {
-                        Controller::set_selection_fill_gradient(m, boxed);
-                    } else {
-                        Controller::set_selection_stroke_gradient(m, boxed);
+                    for (k, v) in &writes {
+                        if k == gh::STOPS_KEY {
+                            gh::apply_stops(m, fill_on_top, v);
+                        } else {
+                            gh::apply_render_key(m, fill_on_top, k, v);
+                        }
                     }
                 });
             }
@@ -1137,118 +1241,70 @@ impl AppState {
     /// seeded default; first edit will promote the attribute via the
     /// fill-type coupling rule (Phase 5).
     ///
-    /// Phase 4 scope: read direction only. The panel does not yet
-    /// commit edits back — that lands in Phase 5.
+    /// The read direction only; the write is
+    /// [`Self::apply_gradient_panel_keys`].
     pub(crate) fn sync_gradient_panel_from_selection(&mut self) {
-        use crate::geometry::element::{Color, GradientStop};
+        use crate::geometry::element::{GradientMethod, GradientType, StrokeSubMode};
+        use crate::interpreter::gradient_host::{self, SelectionGradient};
 
         let Some(tab) = self.tab() else { return; };
-        let doc = tab.model.document();
-
-        if doc.selection.is_empty() {
+        // The reading and the seed are `gradient_host`'s, which the engine's
+        // Gradient panel write calls too.
+        let (g, seeded) = match gradient_host::selection_gradient(tab.model.document(), self.fill_on_top) {
             // No selection: panel keeps current defaults (acts as
             // "session defaults" mode, mirroring STROKE.md behavior).
-            return;
-        }
-
-        // Read the gradient on the active attribute of every selected
-        // element. Mixed = at least two distinct gradients (or some
-        // have a gradient and others don't). Uniform-with-gradient =
-        // all elements have the same gradient. Uniform-without =
-        // every element has solid/none on the active attribute.
-        let fill_on_top = self.fill_on_top;
-        let mut first: Option<Option<crate::geometry::element::Gradient>> = None;
-        let mut mixed = false;
-        let mut first_solid_color: Option<Color> = None;
-        for es in &doc.selection {
-            let Some(elem) = doc.get_element(&es.path) else { continue; };
-            let gradient = if fill_on_top {
-                elem.fill_gradient().cloned()
-            } else {
-                elem.stroke_gradient().cloned()
-            };
-            // Capture the first element's solid color for the seed.
-            if first_solid_color.is_none() && gradient.is_none() {
-                let solid = if fill_on_top {
-                    elem.fill().map(|f| f.color)
-                } else {
-                    elem.stroke().map(|s| s.color)
-                };
-                first_solid_color = solid;
-            }
-            match &first {
-                None => first = Some(gradient),
-                Some(prev) => {
-                    if prev != &gradient { mixed = true; }
-                }
-            }
-        }
-
-        if mixed {
-            // Mixed selection: leave panel fields at their current values;
-            // the panel renderer reads selection_summary to decide
-            // blank-vs-uniform display per Multi-selection table.
-            self.gradient_panel.preview_state = false;
-            return;
-        }
-
-        match first.flatten() {
-            Some(g) => {
-                // Uniform with gradient — populate the panel.
-                self.gradient_panel.gtype = match g.gtype {
-                    crate::geometry::element::GradientType::Linear => "linear",
-                    crate::geometry::element::GradientType::Radial => "radial",
-                    crate::geometry::element::GradientType::Freeform => "freeform",
-                }.into();
-                self.gradient_panel.angle = g.angle;
-                self.gradient_panel.aspect_ratio = g.aspect_ratio;
-                self.gradient_panel.method = match g.method {
-                    crate::geometry::element::GradientMethod::Classic => "classic",
-                    crate::geometry::element::GradientMethod::Smooth => "smooth",
-                    crate::geometry::element::GradientMethod::Points => "points",
-                    crate::geometry::element::GradientMethod::Lines => "lines",
-                }.into();
-                self.gradient_panel.dither = g.dither;
-                self.gradient_panel.stroke_sub_mode = match g.stroke_sub_mode {
-                    crate::geometry::element::StrokeSubMode::Within => "within",
-                    crate::geometry::element::StrokeSubMode::Along => "along",
-                    crate::geometry::element::StrokeSubMode::Across => "across",
-                }.into();
-                self.gradient_panel.stops = g.stops;
-                // Clamp the selected-stop index to the new stops length.
-                let len = self.gradient_panel.stops.len() as i64;
-                if self.gradient_panel.selected_stop_index >= len {
-                    self.gradient_panel.selected_stop_index = (len - 1).max(0);
+            SelectionGradient::Empty => return,
+            // Mixed selection: the slider and the stop combos show and edit
+            // the FIRST member's stops (GRADIENT.md §Multi-selection); the
+            // other fields stay at their current values.
+            SelectionGradient::Mixed => {
+                if let Some(stops) = gradient_host::live_values(tab.model.document(), self.fill_on_top)
+                    .get("stops").and_then(gradient_host::stops_from_json) {
+                    self.gradient_panel.stops = stops;
                 }
                 self.gradient_panel.preview_state = false;
+                return;
             }
-            None => {
-                // Uniform without gradient (active attr is solid/none).
-                // Seed the preview gradient per GRADIENT.md §Fill-type
-                // coupling — promote-from-solid rule. The first edit
-                // (Phase 5) will materialise this onto the elements.
-                let seed_first = first_solid_color.unwrap_or(Color::BLACK);
-                self.gradient_panel.gtype = "linear".into();
-                self.gradient_panel.angle = 0.0;
-                self.gradient_panel.aspect_ratio = 100.0;
-                self.gradient_panel.method = "classic".into();
-                self.gradient_panel.dither = false;
-                self.gradient_panel.stroke_sub_mode = "within".into();
-                self.gradient_panel.stops = vec![
-                    GradientStop {
-                        color: seed_first, opacity: 100.0,
-                        location: 0.0, midpoint_to_next: 50.0,
-                    },
-                    GradientStop {
-                        color: Color::WHITE, opacity: 100.0,
-                        location: 100.0, midpoint_to_next: 50.0,
-                    },
-                ];
-                self.gradient_panel.selected_stop_index = 0;
-                self.gradient_panel.selected_midpoint_index = -1;
-                self.gradient_panel.preview_state = true;
+            // Uniform with gradient — populate the panel.
+            SelectionGradient::Uniform(g) => (g, false),
+            // Uniform without gradient (active attr is solid/none): the
+            // seed per GRADIENT.md §Fill-type coupling, promote-from-solid
+            // rule. The first edit (Phase 5) materialises it onto the
+            // elements.
+            SelectionGradient::Solid(c) => (gradient_host::seed_gradient(c), true),
+        };
+        let gp = &mut self.gradient_panel;
+        gp.gtype = match g.gtype {
+            GradientType::Linear => "linear",
+            GradientType::Radial => "radial",
+            GradientType::Freeform => "freeform",
+        }.into();
+        gp.angle = g.angle;
+        gp.aspect_ratio = g.aspect_ratio;
+        gp.method = match g.method {
+            GradientMethod::Classic => "classic",
+            GradientMethod::Smooth => "smooth",
+            GradientMethod::Points => "points",
+            GradientMethod::Lines => "lines",
+        }.into();
+        gp.dither = g.dither;
+        gp.stroke_sub_mode = match g.stroke_sub_mode {
+            StrokeSubMode::Within => "within",
+            StrokeSubMode::Along => "along",
+            StrokeSubMode::Across => "across",
+        }.into();
+        gp.stops = g.stops;
+        if seeded {
+            gp.selected_stop_index = 0;
+            gp.selected_midpoint_index = -1;
+        } else {
+            // Clamp the selected-stop index to the new stops length.
+            let len = gp.stops.len() as i64;
+            if gp.selected_stop_index >= len {
+                gp.selected_stop_index = (len - 1).max(0);
             }
         }
+        gp.preview_state = seeded;
     }
 
     /// Get the active color (fill or stroke, per fill_on_top): the
@@ -1391,7 +1447,7 @@ impl AppState {
         let ctx_guard = crate::canvas::ctx_guard::CtxSaveGuard::new(&ctx);
         ctx.translate(tab.model.view_offset_x, tab.model.view_offset_y).ok();
         ctx.scale(tab.model.zoom_level, tab.model.zoom_level).ok();
-        let layers_isolation = self.layers_isolation_stack.last().map(|p| p.as_slice());
+        let layers_isolation = tab.model.isolation_stack.last().map(|p| p.as_slice());
         render::render(
             &ctx,
             w,
@@ -1408,6 +1464,8 @@ impl AppState {
             // Phase 4c: epoch the reference-geometry recompute cache off the
             // Model's generation (cleared on any edit / undo / redo).
             tab.model.generation(),
+            // The anchor squares are a fixed screen size (finding 9).
+            tab.model.zoom_level,
         );
         drop(ctx_guard);
 
@@ -1693,6 +1751,14 @@ impl AppState {
         }
     }
 
+    /// End every selected live transform operation, keeping the drawing. See
+    /// `Controller::release_transform`.
+    pub(crate) fn apply_release_transform(&mut self) {
+        if let Some(tab) = self.tab_mut() {
+            crate::document::controller::Controller::release_transform(&mut tab.model);
+        }
+    }
+
     /// Expand every selected compound shape to static polygons, through the
     /// shared `boolean_host` the engine also calls (W2b-13).
     pub(crate) fn apply_expand_compound_shape(&mut self) {
@@ -1796,57 +1862,48 @@ impl AppState {
     /// Returns `true` when the click was consumed (selection tool
     /// should not see it) and `false` when Align To is not in
     /// key-object mode (click falls through to the tool).
+    /// The Gradient panel eyedropper's press (row 198, step 4), in the web
+    /// canvas's order before the Align intercept and the tool: when the pick
+    /// is armed, disarm it and write the colour the engine's
+    /// `gradient_host::stop_colour_at` samples at canvas (`x`, `y`) to the
+    /// selected stop of the selection, by the stop-colour law. `true` when the
+    /// press was the pick's, hit or miss; the tool must not see it.
+    pub(crate) fn try_pick_gradient_stop(&mut self, x: f64, y: f64) -> bool {
+        use crate::interpreter::gradient_host as gh;
+        if !self.gradient_panel.picking {
+            return false;
+        }
+        self.gradient_panel.picking = false;
+        let fill_on_top = self.fill_on_top;
+        let Some(colour) = self.tabs.get(self.active_tab)
+            .and_then(|tab| gh::stop_colour_at(&tab.model, x, y, fill_on_top)) else { return true };
+        self.sync_gradient_panel_from_selection();
+        let gp = &mut self.gradient_panel;
+        if let Some((stops, _)) = gh::set_stop_color(&gp.stops, gp.selected_stop_index, &serde_json::json!(colour)) {
+            gp.stops = stops;
+            self.apply_gradient_panel_keys(&[gh::STOPS_KEY]);
+        }
+        true
+    }
+
+    /// The eyedropper's Escape (row 198, GRADIENT.md EYEDROPPER_BUTTON), the
+    /// engine's `gradient_host::cancel_pick` on the web's state: when the pick
+    /// is armed, disarm it. `true` when the Escape was the pick's; nothing
+    /// else may see it.
+    pub(crate) fn try_cancel_gradient_pick(&mut self) -> bool {
+        std::mem::replace(&mut self.gradient_panel.picking, false)
+    }
+
     pub(crate) fn try_designate_align_key_object(&mut self, x: f64, y: f64) -> bool {
         if self.align_panel.align_to != AlignTo::KeyObject {
             return false;
         }
         let Some(tab) = self.tabs.get(self.active_tab) else { return true; };
-        // Caller passes canvas-element coordinates; bounds are in
-        // document space. Invert zoom + pan so the hit-test uses the
-        // same coordinate system as e.bounds().
-        let zoom = tab.model.zoom_level;
-        let ox = tab.model.view_offset_x;
-        let oy = tab.model.view_offset_y;
-        let doc_x = (x - ox) / zoom;
-        let doc_y = (y - oy) / zoom;
-        let doc = tab.model.document();
-        // Hit-test against the current selection using preview
-        // bounds (matches what the user sees).
-        let mut hit: Option<crate::document::document::ElementPath> = None;
-        // RESOLVED: a symbol instance measures its TARGET, so the narrow form
-        // put its box at the ORIGIN — Align To in key-object mode could not
-        // designate a selected instance as the key, and a click near (0,0)
-        // designated one that is drawn nowhere near there.
-        let key_index = crate::document::id_index::rebuild_id_index(doc);
-        let key_resolver = crate::document::id_index::IndexResolver(&key_index);
-        for es in &doc.selection {
-            if let Some(e) = doc.get_element(&es.path) {
-                let Some((bx, by, bw, bh)) = crate::geometry::element::resolved_bounds_with(
-                    e,
-                    &key_resolver,
-                    crate::geometry::element::Element::bounds,
-                ) else {
-                    continue;
-                };
-                if doc_x >= bx && doc_x <= bx + bw && doc_y >= by && doc_y <= by + bh {
-                    hit = Some(es.path.clone());
-                    break;
-                }
-            }
-        }
-        match hit {
-            Some(p) => {
-                // Toggle: clicking the current key clears it.
-                if self.align_panel.key_object_path.as_ref() == Some(&p) {
-                    self.align_panel.key_object_path = None;
-                } else {
-                    self.align_panel.key_object_path = Some(p);
-                }
-            }
-            None => {
-                self.align_panel.key_object_path = None;
-            }
-        }
+        // Caller passes canvas-element coordinates. The hit, the toggle and
+        // the clear are `align_host`'s, which the engine's pointer route
+        // calls too.
+        self.align_panel.key_object_path = crate::interpreter::align_host::designate_key_object(
+            &tab.model, self.align_panel.key_object_path.as_ref(), x, y);
         true
     }
 
@@ -1857,198 +1914,40 @@ impl AppState {
     /// also clears the designation automatically." Idempotent
     /// — safe to call when no key is designated.
     pub(crate) fn sync_align_key_object_from_selection(&mut self) {
-        let Some(key_path) = self.align_panel.key_object_path.clone() else {
+        if self.align_panel.key_object_path.is_none() {
             return;
-        };
-        let Some(tab) = self.tabs.get(self.active_tab) else { return; };
-        let doc = tab.model.document();
-        let still_selected = doc.selection.iter().any(|es| es.path == key_path);
-        if !still_selected {
-            self.align_panel.key_object_path = None;
         }
+        let Some(tab) = self.tabs.get(self.active_tab) else { return; };
+        self.align_panel.key_object_path = crate::interpreter::align_host::key_object_after_selection(
+            tab.model.document(), self.align_panel.key_object_path.take());
     }
 
     /// Commit the 11 Justification-dialog field values onto every
-    /// paragraph wrapper tspan in the selection. Per the
-    /// identity-value rule each numeric value at its spec default
-    /// (word-spacing 80/100/133, letter-spacing 0/0/0, glyph-scaling
-    /// 100/100/100, auto-leading 120) writes `None` so the wrapper
-    /// attribute is omitted. Phase 8.
+    /// paragraph wrapper tspan in the selection, through the engine's own
+    /// law ([`paragraph_host::apply_justification_dialog`]). Phase 8.
+    ///
+    /// [`paragraph_host::apply_justification_dialog`]: crate::interpreter::paragraph_host::apply_justification_dialog
     pub(crate) fn apply_justification_dialog_to_selection(
         &mut self,
-        v: crate::interpreter::renderer::JustificationDialogValues,
+        v: crate::interpreter::paragraph_host::JustificationDialogValues,
     ) {
-        use crate::geometry::element::Element;
-        // Identity-value defaults from PARAGRAPH.md §Justification Dialog.
-        // Each value is `Option<Option<_>>`: OUTER None is a field the dialog
-        // left blank (the paragraphs differ, PARAGRAPH.md "Mixed selection"),
-        // which leaves every paragraph's own attribute; `Some(None)` is a
-        // value at its identity, which omits the attribute.
-        fn opt_n(value: Option<f64>, default: f64) -> Option<Option<f64>> {
-            value.map(|v| if (v - default).abs() < 1e-6 { None } else { Some(v) })
-        }
-        let ws_min = opt_n(v.word_spacing_min, 80.0);
-        let ws_des = opt_n(v.word_spacing_desired, 100.0);
-        let ws_max = opt_n(v.word_spacing_max, 133.0);
-        let ls_min = opt_n(v.letter_spacing_min, 0.0);
-        let ls_des = opt_n(v.letter_spacing_desired, 0.0);
-        let ls_max = opt_n(v.letter_spacing_max, 0.0);
-        let gs_min = opt_n(v.glyph_scaling_min, 100.0);
-        let gs_des = opt_n(v.glyph_scaling_desired, 100.0);
-        let gs_max = opt_n(v.glyph_scaling_max, 100.0);
-        let auto_leading = opt_n(v.auto_leading, 120.0);
-        let single_word_justify = v.single_word_justify
-            .map(|s| (s != "justify").then_some(s));
-        let write = |w: &mut crate::geometry::tspan::Tspan| {
-            if let Some(x) = ws_min { w.jas_word_spacing_min = x; }
-            if let Some(x) = ws_des { w.jas_word_spacing_desired = x; }
-            if let Some(x) = ws_max { w.jas_word_spacing_max = x; }
-            if let Some(x) = ls_min { w.jas_letter_spacing_min = x; }
-            if let Some(x) = ls_des { w.jas_letter_spacing_desired = x; }
-            if let Some(x) = ls_max { w.jas_letter_spacing_max = x; }
-            if let Some(x) = gs_min { w.jas_glyph_scaling_min = x; }
-            if let Some(x) = gs_des { w.jas_glyph_scaling_desired = x; }
-            if let Some(x) = gs_max { w.jas_glyph_scaling_max = x; }
-            if let Some(x) = auto_leading { w.jas_auto_leading = x; }
-            if let Some(x) = &single_word_justify { w.jas_single_word_justify = x.clone(); }
-        };
-
         let Some(tab) = self.tabs.get_mut(self.active_tab) else { return };
-        let target_paths: Vec<Vec<usize>> = {
-            let doc = tab.model.document();
-            doc.selection.iter()
-                .filter_map(|es| {
-                    let elem = doc.get_element(&es.path)?;
-                    matches!(elem, Element::Text(_) | Element::TextPath(_))
-                        .then(|| es.path.clone())
-                })
-                .collect()
-        };
-        if target_paths.is_empty() { return; }
-        tab.model.begin_txn();
-        for path in target_paths {
-            let doc = tab.model.document().clone();
-            let new_elem = match doc.get_element(&path) {
-                Some(Element::Text(t)) => {
-                    let mut new_t = t.clone();
-                    let mut tspans = new_t.tspans.clone();
-                    let wrapper_idx = ensure_paragraph_wrapper(&mut tspans);
-                    for i in wrapper_idx {
-                        write(&mut tspans[i]);
-                    }
-                    new_t.tspans = tspans;
-                    Some(Element::Text(new_t))
-                }
-                Some(Element::TextPath(tp)) => {
-                    let mut new_tp = tp.clone();
-                    let mut tspans = new_tp.tspans.clone();
-                    let wrapper_idx = ensure_paragraph_wrapper(&mut tspans);
-                    for i in wrapper_idx {
-                        write(&mut tspans[i]);
-                    }
-                    new_tp.tspans = tspans;
-                    Some(Element::TextPath(new_tp))
-                }
-                _ => None,
-            };
-            if let Some(elem) = new_elem {
-                let new_doc = doc.replace_element(&path, elem);
-                tab.model.set_document(new_doc);
-            }
-        }
-        tab.model.commit_txn();
+        crate::interpreter::paragraph_host::apply_justification_dialog(&mut tab.model, &v);
     }
 
-    /// Commit the 8 Hyphenation-dialog field values onto every
-    /// paragraph wrapper tspan in the selection. Per the
-    /// identity-value rule each value at its spec default
-    /// (master off, min-word 6, min-before 2, min-after 2 -- ruled
-    /// 2026-10-15 (A2): what the layout reads an absent attribute as --
-    /// limit 0, zone 0, bias 0, capitalized off) writes `None` so
-    /// the wrapper attribute is omitted. Master mirrors panel
-    /// state — sync_paragraph_panel_from_selection picks up the
-    /// new value next render. Phase 9.
+    /// Commit the 8 Hyphenation-dialog field values onto every paragraph
+    /// wrapper tspan in the selection, through the engine's own law
+    /// ([`paragraph_host::apply_hyphenation_dialog`]). The master also
+    /// mirrors into the typed panel state, so the main panel's checkbox
+    /// reflects the commit before the next selection-change sync. Phase 9.
+    ///
+    /// [`paragraph_host::apply_hyphenation_dialog`]: crate::interpreter::paragraph_host::apply_hyphenation_dialog
     pub(crate) fn apply_hyphenation_dialog_to_selection(
         &mut self,
-        v: crate::interpreter::renderer::HyphenationDialogValues,
+        v: crate::interpreter::paragraph_host::HyphenationDialogValues,
     ) {
-        use crate::geometry::element::Element;
-        // `Option<Option<_>>`, as the Justification handler: OUTER None is a
-        // field the dialog left blank (the paragraphs differ), which leaves
-        // every paragraph's own attribute; `Some(None)` omits it at identity.
-        fn opt_n(value: Option<f64>, default: f64) -> Option<Option<f64>> {
-            value.map(|v| if (v - default).abs() < 1e-6 { None } else { Some(v) })
-        }
-        fn opt_b(value: Option<bool>) -> Option<Option<bool>> {
-            value.map(|v| if !v { None } else { Some(true) })
-        }
-        let hyph = opt_b(v.hyphenate);
-        let min_word = opt_n(v.min_word, 6.0);
-        let min_before = opt_n(v.min_before, 2.0);
-        let min_after = opt_n(v.min_after, 2.0);
-        let limit = opt_n(v.limit, 0.0);
-        let zone = opt_n(v.zone, 0.0);
-        let bias = opt_n(v.bias, 0.0);
-        let capitalized = opt_b(v.capitalized);
-        let write = |w: &mut crate::geometry::tspan::Tspan| {
-            if let Some(x) = hyph { w.jas_hyphenate = x; }
-            if let Some(x) = min_word { w.jas_hyphenate_min_word = x; }
-            if let Some(x) = min_before { w.jas_hyphenate_min_before = x; }
-            if let Some(x) = min_after { w.jas_hyphenate_min_after = x; }
-            if let Some(x) = limit { w.jas_hyphenate_limit = x; }
-            if let Some(x) = zone { w.jas_hyphenate_zone = x; }
-            if let Some(x) = bias { w.jas_hyphenate_bias = x; }
-            if let Some(x) = capitalized { w.jas_hyphenate_capitalized = x; }
-        };
-
         let Some(tab) = self.tabs.get_mut(self.active_tab) else { return };
-        let target_paths: Vec<Vec<usize>> = {
-            let doc = tab.model.document();
-            doc.selection.iter()
-                .filter_map(|es| {
-                    let elem = doc.get_element(&es.path)?;
-                    matches!(elem, Element::Text(_) | Element::TextPath(_))
-                        .then(|| es.path.clone())
-                })
-                .collect()
-        };
-        if target_paths.is_empty() { return; }
-        tab.model.begin_txn();
-        for path in target_paths {
-            let doc = tab.model.document().clone();
-            let new_elem = match doc.get_element(&path) {
-                Some(Element::Text(t)) => {
-                    let mut new_t = t.clone();
-                    let mut tspans = new_t.tspans.clone();
-                    let wrapper_idx = ensure_paragraph_wrapper(&mut tspans);
-                    for i in wrapper_idx {
-                        write(&mut tspans[i]);
-                    }
-                    new_t.tspans = tspans;
-                    Some(Element::Text(new_t))
-                }
-                Some(Element::TextPath(tp)) => {
-                    let mut new_tp = tp.clone();
-                    let mut tspans = new_tp.tspans.clone();
-                    let wrapper_idx = ensure_paragraph_wrapper(&mut tspans);
-                    for i in wrapper_idx {
-                        write(&mut tspans[i]);
-                    }
-                    new_tp.tspans = tspans;
-                    Some(Element::TextPath(new_tp))
-                }
-                _ => None,
-            };
-            if let Some(elem) = new_elem {
-                let new_doc = doc.replace_element(&path, elem);
-                tab.model.set_document(new_doc);
-            }
-        }
-        tab.model.commit_txn();
-        // Master mirror: keep the typed paragraph panel state in
-        // sync so the main panel's HYPHENATE_CHECKBOX reflects the
-        // dialog's commit immediately rather than waiting for the
-        // next selection-change sync.
+        crate::interpreter::paragraph_host::apply_hyphenation_dialog(&mut tab.model, &v);
         if let Some(h) = v.hyphenate {
             self.paragraph_panel.hyphenate = h;
         }
@@ -2098,10 +1997,9 @@ impl AppState {
 /// rendered string — the user sees the paragraph collapse to a
 /// single line the moment any Paragraph-panel control is clicked.
 ///
-/// Used by every paragraph-panel apply path:
-/// `apply_paragraph_panel_to_selection`,
-/// `apply_justification_dialog_to_selection`, and
-/// `apply_hyphenation_dialog_to_selection`.
+/// Used by every paragraph apply path, all in `paragraph_host`:
+/// `apply_to_selection`, `apply_justification_dialog` and
+/// `apply_hyphenation_dialog`.
 /// Build a `Tspan` override template from the Character panel state
 /// that forces every panel-driven field onto the targeted tspans
 /// regardless of element-level defaults. Used by the per-range
@@ -2367,20 +2265,9 @@ pub(crate) fn build_panel_pending_template(
 pub(crate) use crate::geometry::tspan::{parse_em_as_thousandths, parse_pt};
 
 
-/// Inverse of `parse_style_name` — build the Character-panel display
-/// name from an element's font_weight / font_style. Falls back to
-/// `"Regular"` for unrecognised combinations so the dropdown always
-/// shows a concrete value.
-pub(crate) fn format_style_name(font_weight: &str, font_style: &str) -> String {
-    let bold = font_weight == "bold" || font_weight.parse::<u16>().map(|n| n >= 600).unwrap_or(false);
-    let italic = font_style == "italic" || font_style == "oblique";
-    match (bold, italic) {
-        (true, true) => "Bold Italic".into(),
-        (true, false) => "Bold".into(),
-        (false, true) => "Italic".into(),
-        (false, false) => "Regular".into(),
-    }
-}
+// Moved to the shared host with `character_host::live_values`, its one
+// derivation reader; re-exported so the existing call sites keep resolving.
+pub(crate) use crate::interpreter::character_host::format_style_name;
 
 
 
@@ -2883,6 +2770,7 @@ mod align_panel_state_tests {
                 name: Some("L".into()),
                 ..Default::default()
             },
+            color: None,
         });
         let selection: Vec<ElementSelection> = selected.into_iter()
             .map(ElementSelection::all)
@@ -3319,6 +3207,7 @@ mod ensure_paragraph_wrapper_tests {
                 name: Some("L".into()),
                 ..Default::default()
             },
+            color: None,
         });
         let doc = Document {
             layers: vec![layer],
@@ -3386,6 +3275,7 @@ mod ensure_paragraph_wrapper_tests {
                 name: Some("L".into()),
                 ..Default::default()
             },
+            color: None,
         });
         let doc = Document {
             layers: vec![layer],
@@ -3455,6 +3345,7 @@ mod oplog_bracket_tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".into()), ..Default::default() },
+            color: None,
         });
         let doc = Document {
             layers: vec![layer],
@@ -3663,6 +3554,7 @@ mod character_panel_apply_tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".into()), ..Default::default() },
+            color: None,
         });
         let doc = Document {
             layers: vec![layer],
@@ -4630,6 +4522,7 @@ mod stroke_panel_apply_tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".into()), ..Default::default() },
+            color: None,
         });
         let doc = Document {
             layers: vec![layer],
@@ -4984,6 +4877,7 @@ mod stroke_panel_field_scope_tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".into()), ..Default::default() },
+            color: None,
         });
         let doc = Document {
             layers: vec![layer],
@@ -5460,6 +5354,7 @@ mod stroke_panel_field_scope_tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
+            color: None,
         });
         let doc = Document {
             layers: vec![layer],

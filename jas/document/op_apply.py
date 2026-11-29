@@ -973,32 +973,76 @@ def _compose_matrix_over_paths(doc, paths, matrix, stroke_factor, corners):
         current = getattr(elem, "transform", None) or Transform()
         elem = dataclasses.replace(elem, transform=matrix.multiply(current))
         if stroke_factor is not None:
-            stroke = getattr(elem, "stroke", None)
-            if stroke is not None:
-                elem = dataclasses.replace(
-                    elem, stroke=dataclasses.replace(
-                        stroke, width=stroke.width * stroke_factor))
-        if corners is not None and isinstance(elem, RectElem):
-            sx_abs, sy_abs = corners
-            elem = dataclasses.replace(
-                elem, rx=elem.rx * sx_abs, ry=elem.ry * sy_abs)
+            elem = _scale_stroke_width(elem, stroke_factor)
+        if corners is not None:
+            elem = _scale_corners(elem, *corners)
         new_doc = new_doc.replace_element(path, elem)
     return new_doc
 
 
+def _scale_stroke_width(elem, factor):
+    """Multiply ``elem``'s stroke width by ``factor``. A container has no stroke
+    of its own: the factor reaches every leaf under it, since the container's
+    transform scales them all. Mirrors the Rust ``scale_elem_stroke_width``."""
+    import dataclasses
+    from geometry.element import Group
+    if isinstance(elem, Group):
+        return dataclasses.replace(
+            elem, children=tuple(_scale_stroke_width(c, factor) for c in elem.children))
+    stroke = getattr(elem, "stroke", None)
+    if stroke is None:
+        return elem
+    return dataclasses.replace(elem, stroke=dataclasses.replace(stroke, width=stroke.width * factor))
+
+
+def _scale_corners(elem, sx_abs, sy_abs):
+    """Scale a rounded rect's rx/ry; a container passes the factors to every
+    rect under it. Mirrors the Rust ``scale_elem_corners``."""
+    import dataclasses
+    from geometry.element import Group, Rect as RectElem
+    if isinstance(elem, Group):
+        return dataclasses.replace(
+            elem, children=tuple(_scale_corners(c, sx_abs, sy_abs) for c in elem.children))
+    if isinstance(elem, RectElem):
+        return dataclasses.replace(elem, rx=elem.rx * sx_abs, ry=elem.ry * sy_abs)
+    return elem
+
+
+def corner_compensation(sx: float, sy: float, scale_corners: bool):
+    """Under the stored transform the radii already draw x|sx|, x|sy|: Scale
+    Corners ON leaves them (None), OFF divides. Mirrors the Rust
+    ``corner_compensation``."""
+    # A degenerate (zero) factor collapses the shape: nothing to compensate.
+    return None if scale_corners or sx == 0 or sy == 0 else (1.0 / abs(sx), 1.0 / abs(sy))
+
+
+def stroke_compensation(sx: float, sy: float, scale_strokes: bool) -> float | None:
+    """The factor the STORED stroke width is multiplied by, so the DRAWN width is
+    what SCALE_TOOL.md § Apply behavior says. The scale is stored as a transform,
+    which already scales the drawn stroke by sqrt|sx*sy|: Scale Strokes ON leaves
+    the width (None), OFF divides it. Mirrors the Rust ``stroke_compensation``."""
+    from jas.algorithms.transform_apply import stroke_width_factor
+    f = stroke_width_factor(sx, sy)
+    # A degenerate (zero) factor collapses the shape: nothing to compensate.
+    return None if scale_strokes or f == 0 else 1.0 / f
+
+
 def _selection_paths(doc) -> list[tuple[int, ...]]:
-    return [es.path for es in sorted(doc.selection, key=lambda e: e.path)]
+    """The selection's paths in SELECTION order (D6), as Rust's
+    ``selection_paths``; path-sorted until 2026-11-09, when the selection
+    was a frozenset."""
+    return [es.path for es in doc.selection]
 
 
 def apply_scale(model: Model, sx: float, sy: float, rx: float, ry: float,
                 scale_strokes: bool, scale_corners: bool) -> tuple[bool, list[str]]:
-    from jas.algorithms.transform_apply import scale_matrix, stroke_width_factor
+    from jas.algorithms.transform_apply import scale_matrix
     if abs(sx - 1.0) < 1e-9 and abs(sy - 1.0) < 1e-9:
         return (False, [])
     targets = selection_to_ids(model.document)
     matrix = scale_matrix(sx, sy, rx, ry)
-    stroke_factor = stroke_width_factor(sx, sy) if scale_strokes else None
-    corners = (abs(sx), abs(sy)) if scale_corners else None
+    stroke_factor = stroke_compensation(sx, sy, scale_strokes)
+    corners = corner_compensation(sx, sy, scale_corners)
     model.document = _compose_matrix_over_paths(
         model.document, _selection_paths(model.document), matrix,
         stroke_factor, corners)
@@ -1302,8 +1346,8 @@ def apply_paste_clipboard_text(model: Model, text, offset: float,
 # for them). Named ONCE so a new selection verb has one place to register.
 # Mirrors Rust ``is_selection_only_verb`` and JasSwift ``isSelectionOnlyVerb``.
 _SELECTION_ONLY_VERBS = frozenset({
-    "select_rect", "select_by_ids", "select_element", "select_all",
-    "add_to_selection",
+    "select_rect", "select_by_ids", "select_element", "select_path", "select_all",
+    "add_to_selection", "set_target_layer",
 })
 
 
@@ -1397,12 +1441,20 @@ def op_apply(model: Model, op: dict) -> None:
         targets = apply_select_by_ids(model, ctrl, str_list_field(op, "from"))
         ctrl.copy_selection(num_field(op, "dx"), num_field(op, "dy"))
     elif name == "select_rect":
+        # ``root`` (G11): the innermost isolation entry, written by the marquee
+        # effect ONLY while isolated, so every op recorded outside isolation
+        # carries no key. A present but malformed root skips the op rather than
+        # running unscoped (a malformed payload skips the op, as parse_path says).
+        root = parse_path(op["root"]) if "root" in op else None
+        if "root" in op and root is None:
+            return
         ctrl.select_rect(
             num_field(op, "x"),
             num_field(op, "y"),
             num_field(op, "width"),
             num_field(op, "height"),
             extend=bool_field(op, "extend"),
+            root=root,
         )
         # Keystone: the resolved selection is this op's targets, so
         # ``capture_recipe`` can seed its working set (empty targets => empty
@@ -1420,10 +1472,35 @@ def op_apply(model: Model, op: dict) -> None:
             return
         try:
             model.document.get_element(path)
-        except (IndexError, KeyError, TypeError, AttributeError):
+        except (IndexError, KeyError, TypeError, AttributeError, ValueError):
             return
         ctrl.select_element(path)
         targets = selection_to_ids(model.document)
+    elif name == "select_path":
+        # The Layers select square's DIRECT selection (STATUS-jas item 38): the
+        # selection becomes exactly the element at ``path``, never lifted to a
+        # grouped child's group. Mirrors op_apply.rs "select_path". An absent
+        # path is skipped, as for select_element (no op-error channel here).
+        from document.document import ElementSelection
+        path = parse_path(op.get("path"))
+        if not path:
+            return
+        try:
+            model.document.get_element(path)
+        except (IndexError, KeyError, TypeError, AttributeError, ValueError):
+            return
+        ctrl.set_selection(frozenset([ElementSelection.all(path)]))
+        targets = selection_to_ids(model.document)
+    elif name == "set_target_layer":
+        # The document's TARGET layer, where a new element lands (STATUS-jas
+        # item 38 (iii)): the top-level index of ``path``. Selection-class: no
+        # undo step. An empty path or an absent layer is skipped (no op-error
+        # channel here). Mirrors op_apply.rs "set_target_layer".
+        from dataclasses import replace
+        path = parse_path(op.get("path"))
+        if not path or path[0] >= len(model.document.layers):
+            return
+        model.set_document_unbracketed(replace(model.document, selected_layer=path[0]))
     elif name == "select_all":
         # Selection-only. Top-level objects, a group counting as ONE (section
         # 16). Mirrors op_apply.rs "select_all", through the production
@@ -1491,6 +1568,35 @@ def op_apply(model: Model, op: dict) -> None:
         except (IndexError, KeyError, TypeError, AttributeError):
             return
         model.edit_document(model.document.toggling_element_lock(path))
+    elif name in ("cycle_element_visibility", "set_element_name"):
+        # The Layers row's eye and rename commit (STATUS-jas item 38), through
+        # the pure Document helpers. Mirrors op_apply.rs. A path naming no
+        # element is skipped, as toggle_element_lock's is.
+        path = parse_path(op.get("path"))
+        if not path:
+            return
+        doc = model.document
+        if name == "cycle_element_visibility":
+            new_doc = doc.cycling_element_visibility(path)
+        else:
+            new_name = op.get("name")
+            new_doc = doc.naming_element(path, new_name if isinstance(new_name, str) else "")
+        if new_doc is not doc:
+            model.edit_document(new_doc)
+    elif name == "set_element_visibility":
+        # The Layers solo's write (STATUS-jas item 8): one element's own
+        # visibility, by name ("preview" / "outline" / "invisible"). Mirrors
+        # op_apply.rs. A path naming no element, or an unknown name, is skipped.
+        from geometry.element import Visibility
+        path = parse_path(op.get("path"))
+        vis = {"preview": Visibility.PREVIEW, "outline": Visibility.OUTLINE,
+               "invisible": Visibility.INVISIBLE}.get(op.get("visibility"))
+        if not path or vis is None:
+            return
+        doc = model.document
+        new_doc = doc.setting_element_visibility(path, vis)
+        if new_doc is not doc:
+            model.edit_document(new_doc)
     elif name == "move_selection":
         ctrl.move_selection(num_field(op, "dx"), num_field(op, "dy"))
     elif name == "copy_selection":
@@ -1574,6 +1680,25 @@ def op_apply(model: Model, op: dict) -> None:
             params = {}
         transform = parse_transform(op.get("transform"))
         ctrl.promote_to_concept(path, concept_id, params, transform)
+    # The fill/stroke widget's Gradient button (GRADIENT.md §Fill-type
+    # coupling): every selected member whose active attribute holds no
+    # gradient takes its own solid colour's seed. Selection-relative: the seed
+    # is a function of the document the op applies to, so replay rebuilds it.
+    # A non-bool ``fill_on_top`` SKIPS. Mirrors the Rust promote_to_gradient arm.
+    elif name == "promote_to_gradient":
+        fill_on_top = op.get("fill_on_top")
+        if not isinstance(fill_on_top, bool):
+            return
+        ctrl.promote_selection_to_gradient(fill_on_top)
+    # The fill/stroke widget's Color button (GRADIENT.md §Demotion to solid):
+    # every selected member whose active attribute holds a gradient takes its
+    # first stop as the solid. Selection-relative, as promote_to_gradient. A
+    # non-bool ``fill_on_top`` SKIPS. Mirrors the Rust demote_to_solid arm.
+    elif name == "demote_to_solid":
+        fill_on_top = op.get("fill_on_top")
+        if not isinstance(fill_on_top, bool):
+            return
+        ctrl.demote_selection_to_solid(fill_on_top)
     elif name == "detach":
         path = parse_path(op.get("path"))
         if path is None:
@@ -1771,6 +1896,12 @@ def op_apply(model: Model, op: dict) -> None:
         ctrl.hide_selection()
     elif name == "show_all":
         ctrl.show_all()
+    elif name == "group_selection":
+        ctrl.group_selection()
+    elif name == "ungroup_selection":
+        ctrl.ungroup_selection()
+    elif name == "ungroup_all":
+        ctrl.ungroup_all()
     elif name == "boolean_union":
         from panels.boolean_apply import apply_destructive_boolean
         apply_destructive_boolean(model, "union")

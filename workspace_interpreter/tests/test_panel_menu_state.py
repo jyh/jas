@@ -132,6 +132,35 @@ def test_panel_menu_state_vectors(ws, cases):
         assert actual == case["expected"], f"case {case['name']} ({pid})"
 
 
+def _keyboard_rows(node):
+    """Every ``keyboard:`` row a panel declares, at ANY depth: the panel's own
+    (artboards) and any element's (layers.yaml puts its ten on the tree_view,
+    ``lp_tree``). Until 2026-10-28 the census read only the panel's top level,
+    so it never saw the Layers rows its own docstring names."""
+    rows = []
+    if isinstance(node, dict):
+        if isinstance(node.get("keyboard"), list):
+            rows.extend(node["keyboard"])
+        for k, v in node.items():
+            if k != "keyboard":
+                rows.extend(_keyboard_rows(v))
+    elif isinstance(node, list):
+        for v in node:
+            rows.extend(_keyboard_rows(v))
+    return rows
+
+
+def test_the_census_reads_a_keyboard_owned_by_an_element(ws):
+    """The Layers tree's own rows are in the census: F2's ``path`` is
+    ``panel.layers_panel_selection[0]``, declared on ``lp_tree``, not on the
+    panel. A census that reads only the panel's top level misses all ten."""
+    sites = [(pid, key, expr) for pid, key, expr in _panel_menu_predicates(ws)
+             if pid == "layers_panel_content" and key.startswith("keyboard")]
+    assert ("layers_panel_content", "keyboard params.path",
+            "panel.layers_panel_selection[0]") in sites, sites
+    assert len(sites) >= 3, f"positive control: only {len(sites)} Layers keyboard sites"
+
+
 def _panel_menu_predicates(ws):
     """Every (panel id, key, expression) a panel's ``menu:`` block declares,
     over the three predicate keys the panel-menu vocabulary uses — and the
@@ -147,7 +176,7 @@ def _panel_menu_predicates(ws):
                 expr = item.get(key)
                 if isinstance(expr, str) and expr:
                     out.append((pid, key, expr))
-        for item in spec.get("keyboard", []):
+        for item in _keyboard_rows(spec):
             if not isinstance(item, dict):
                 continue
             expr = item.get("enabled_when")
@@ -310,14 +339,11 @@ def test_every_panel_menu_predicate_reads_a_namespace_an_app_can_build(
 def _doc_with_a_rect_and_a_group():
     """A layer holding a rect at (0, 0) and a group at (0, 1): a layer is a
     container and not a group; a group is both; a rect is neither."""
-    return {"layers": [{
-        "kind": "Layer", "name": "L0",
-        "children": [
-            {"kind": "Rect", "x": 0, "y": 0, "width": 10, "height": 10},
-            {"kind": "Group", "children": [
-                {"kind": "Rect", "x": 20, "y": 0, "width": 10, "height": 10}]},
-        ],
-    }]}
+    from workspace_interpreter.tests.store_docs import Group, Layer, Rect, store_doc
+    return store_doc(Layer(name="L0", children=(
+        Rect(x=0, y=0, width=10, height=10),
+        Group(children=(Rect(x=20, y=0, width=10, height=10),)),
+    )))
 
 
 @pytest.mark.parametrize("selection,is_container,has_group", [
@@ -405,3 +431,32 @@ def test_the_spelling_census_names_a_planted_alias():
     bad, seen = _misspelled_menu_state(ws)
     assert seen == 3, seen
     assert bad == ["panels.p.menu[0].checked", "panels.p.menu[2].items[0].disabled"], bad
+
+
+def test_the_layers_menu_labels_read_facts_the_store_builds():
+    """STATUS-jas item 24. The Layers menu's three toggle-all labels read
+    `active_document.any_layer_visible / any_layer_preview / any_layer_unlocked`,
+    and until 2026-10-26 NO port built them (the corpus seeds them), so each
+    app resolved the labels with a native table. The store's view builds them
+    from the document's top-level layers, in the test-JSON form the op bridge
+    writes, and the menu walk resolves the labels from them."""
+    import os, sys
+    jas_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "jas"))
+    if jas_dir not in sys.path:
+        sys.path.insert(0, jas_dir)
+    from document.document import Document
+    from geometry.element import Layer, Visibility
+    from geometry.test_json import document_to_test_json
+    from workspace_interpreter.state_store import StateStore
+
+    def facts(*layers):
+        doc = json.loads(document_to_test_json(Document(layers=tuple(layers))))
+        ad = StateStore(document=doc).eval_context({})["active_document"]
+        return (ad["any_layer_visible"], ad["any_layer_preview"], ad["any_layer_unlocked"])
+
+    L = lambda vis, locked: Layer(name="L", children=(), visibility=vis, locked=locked)
+    assert facts(L(Visibility.PREVIEW, False)) == (True, True, True)
+    assert facts(L(Visibility.INVISIBLE, True)) == (False, False, False)
+    assert facts(L(Visibility.OUTLINE, True)) == (True, False, False)
+    assert facts(L(Visibility.INVISIBLE, True), L(Visibility.OUTLINE, False)) == (True, False, True)
+    assert facts() == (False, False, False), "no layers: every predicate is false"

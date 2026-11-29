@@ -256,6 +256,7 @@ fn run_element_evaluated_bounds(vectors: &[Value]) -> Vec<Value> {
                 },
                 isolated_blending: false,
                 knockout_group: false,
+                color: None,
             })];
             let result = match element_evaluated_bbox(&doc, &[0, 0]) {
                 Some((x, y, w, h)) => json!([x, y, w, h]),
@@ -493,6 +494,7 @@ fn run_paste_translate(vectors: &[Value]) -> Vec<Value> {
                     common: CommonProps { name: Some("L0".into()), ..Default::default() },
                     isolated_blending: false,
                     knockout_group: false,
+                    color: None,
                 })],
                 // Explicitly EMPTY: `Document::default()` seeds a Letter
                 // artboard whose id is random, which would make the golden
@@ -1254,12 +1256,19 @@ fn run_path_text_layout(vectors: &[Value]) -> Vec<Value> {
                 })
                 .collect();
 
+            // Row 112: the caret at index 0, which an EMPTY session draws at
+            // start_offset along the tangent; null only on a degenerate path.
+            let caret = layout
+                .cursor_pos(0)
+                .map_or(Value::Null, |(x, y, angle)| json!({"x": x, "y": y, "angle": angle}));
+
             json!({
                 "name": name,
                 "result": {
                     "total_length": layout.total_length,
                     "char_count": layout.char_count,
-                    "glyphs": glyphs
+                    "glyphs": glyphs,
+                    "caret": caret
                 }
             })
         })

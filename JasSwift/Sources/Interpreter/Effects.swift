@@ -43,6 +43,11 @@ func runEffects(
     // resolver-unaware call paths (panels that don't journal, the convenience
     // overload), where this whole bracket is inert. Mirrors Rust's `owns_txn`.
     let ownsTxn = model.map { !$0.isInTxn } ?? false
+    // A transaction a host opens and closes inside this batch
+    // (``Model/editDocument(_:)``) is named with the action too (row 155).
+    let priorBatchName = model?.batchActionName
+    if ownsTxn, let m = model, let an = actionName { m.batchActionName = an }
+    defer { if ownsTxn, let m = model { m.batchActionName = priorBatchName } }
     // Thread ctx through sibling effects: `let:` extends ctx for
     // subsequent siblings; nested lists (then/else/do) recurse with
     // their own ctx so bindings don't leak back.
@@ -275,9 +280,14 @@ private func evalExpr(_ expr: Any?, store: StateStore, ctx: [String: Any]) -> Va
 
 /// A bare identifier: non-empty, letters, digits and `_` only (Rust's
 /// `dispatch_param_value` test, `char::is_alphanumeric`).
-private func isBareIdentifier(_ s: String) -> Bool {
+func isBareIdentifier(_ s: String) -> Bool {
     !s.isEmpty && s.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
 }
+
+/// A value as the store and a dispatch hold it (a path is the `__path__`
+/// marker), for callers outside this file: the panel-key resolver
+/// (`resolvePanelKey`). Rust's `value_to_json`.
+func storedValue(_ v: Value) -> Any? { valueToAny(v) }
 
 private func valueToAny(_ v: Value) -> Any? {
     switch v {
@@ -290,10 +300,24 @@ private func valueToAny(_ v: Value) -> Any? {
         return n
     case .string(let s): return s
     case .color(let c): return c
-    case .list(let l): return l.map { $0.value }
+    // A list literal can hold evaluated values (`[as_path(param.path)]`): a
+    // path element becomes the `__path__` marker the store holds, as the other
+    // runners' `value_to_json` writes it (STATUS-jas item 38 step 3c).
+    // At any depth: a list of [path, visibility] pairs (the Layers solo's
+    // `solo_saved`) held raw `Value.path`s one level down until 2026-10-28.
+    case .list(let l): return l.map { storableListElement($0.value) }
     case .path(let p): return ["__path__": p]
     case .closure: return v  // keep as Value for closure dispatch
     }
+}
+
+/// One element of an evaluated list, as the store holds it: an evaluated
+/// `Value` through ``valueToAny`` (a path becomes its marker), a nested list
+/// element by element, anything else as it is.
+private func storableListElement(_ x: Any) -> Any {
+    if let v = x as? Value { return valueToAny(v) ?? NSNull() }
+    if let arr = x as? [Any] { return arr.map(storableListElement) }
+    return x
 }
 
 /// Extract default values from a dialog state definition dict.
@@ -320,6 +344,16 @@ private func runOne(
     model: Model? = nil,
     diagnostics: inout [Diagnostic]
 ) {
+    // STATUS-jas item 37: toggle `value` (an expression) in the LIST
+    // preference at `key` (a literal dotted path), as a user override.
+    if let args = effect["preferences.toggle_member"] as? [String: Any] {
+        if let key = args["key"] as? String, !key.isEmpty,
+           let value = valueToAny(evalExpr(args["value"], store: store, ctx: ctx)),
+           !(value is NSNull) {
+            Preferences.toggleMember(key, value)
+        }
+        return
+    }
     // set: { key: expr, ... }
     //
     // YAML authors target state scopes via dotted paths with optional
@@ -378,10 +412,13 @@ private func runOne(
         // Phase 5 follow-up: gradient_* writes trigger the apply
         // pipeline. Host provides "apply_gradient_panel" in its
         // platformEffects map pointing at applyGradientPanelToSelection.
-        let wroteGradient = pairs.keys.contains { isGradientRenderKey($0) }
-        if wroteGradient,
-           let hook = platformEffects["apply_gradient_panel"] {
-            _ = hook("", ctx, store)
+        // Once per gradient key written, naming it, as the Rust engine's
+        // `global_written` applies one key per write.
+        if let hook = platformEffects["apply_gradient_panel"] {
+            for k in pairs.keys.filter({ isGradientRenderKey($0) || gradientStopKeys[$0] != nil
+                                         || $0 == gradientStopsKey || $0 == gradientMidpointKey }).sorted() {
+                _ = hook(k, ctx, store)
+            }
         }
         // Active-color writes (set_active_color YAML action et al.)
         // need to propagate to the selected canvas element — the
@@ -457,20 +494,7 @@ private func runOne(
 
     // pop: panel.field_name  or  pop: global_field_name
     if let target = effect["pop"] as? String {
-        let parts = target.split(separator: ".", maxSplits: 1).map(String.init)
-        if parts.count == 2 && parts[0] == "panel" {
-            if let panelId = store.getActivePanelId() {
-                if var lst = store.getPanel(panelId, parts[1]) as? [Any], !lst.isEmpty {
-                    lst.removeLast()
-                    store.setPanel(panelId, parts[1], lst)
-                }
-            }
-        } else {
-            if var lst = store.get(target) as? [Any], !lst.isEmpty {
-                lst.removeLast()
-                store.set(target, lst)
-            }
-        }
+        genericPop(target, store: store)
         return
     }
 
@@ -615,14 +639,20 @@ private func runOne(
         return
     }
 
-    // list_toggle: { target, value }: set membership (the Layers type
-    // filter). `panel.<key>` on the active panel, as the reference's arm.
+    // list_toggle: { target, value, panel?, key?, insert? }: with `key`,
+    // membership is `item[key] == value` over a list of objects (Brushes'
+    // open_libraries). Without it: set membership (the Layers type
+    // filter, the Layers twirl's collapsed_paths). `panel.<key>` on the named
+    // panel when `panel` is given (as set_panel_state), else the active one,
+    // as the reference's arm.
     if let lt = effect["list_toggle"] as? [String: Any] {
         let target = lt["target"] as? String ?? ""
         let parts = target.split(separator: ".", maxSplits: 1).map(String.init)
-        if parts.count == 2, parts[0] == "panel", let active = store.getActivePanelId() {
+        if parts.count == 2, parts[0] == "panel",
+           let panel = (lt["panel"] as? String) ?? store.getActivePanelId() {
             let value = evalExpr(lt["value"], store: store, ctx: ctx)
-            store.listToggle(active, parts[1], valueToAny(value) ?? NSNull())
+            store.listToggle(panel, parts[1], valueToAny(value) ?? NSNull(),
+                             keyField: lt["key"] as? String, insert: lt["insert"] as? [String: Any])
         }
         return
     }
@@ -685,6 +715,14 @@ private func runOne(
         } else {
             return
         }
+        // A host that RUNS this action natively registers it as
+        // `action:<name>` (a YAML tool's `delete_selection`, whose own body is
+        // the menu's `log`); it runs instead of the YAML. Rust
+        // `EffectHost::run_action`.
+        if let native = platformEffects["action:\(actionName)"] {
+            _ = native(params, ctx, store)
+            return
+        }
         if let actionsDef = actions, let actionDef = actionsDef[actionName] as? [String: Any] {
             // The action's `effects:` is a heterogeneous YAML list — bare
             // string entries (`- snapshot`) coexist with map entries
@@ -727,6 +765,17 @@ private func runOne(
                        schema: schema, model: model, actionName: actionName,
                        diagnostics: &diagnostics)
         }
+        return
+    }
+
+    // open_menu: { id } -- ask the host to pop up the declared menu item
+    // `id`'s submenu (the 2026-10-28 jas brush-library design, A.3). The id
+    // is a LITERAL, as open_dialog's is; it is recorded as the store's
+    // `pendingMenu`, the latest request winning. An empty or non-string id
+    // records nothing. Mirrors the reference's `open_menu`.
+    if let om = effect["open_menu"] {
+        let menuId = (om as? [String: Any]).map { $0["id"] } ?? om
+        if let id = menuId as? String, !id.isEmpty { store.pendingMenu = id }
         return
     }
 
@@ -916,6 +965,13 @@ private func runOne(
     if effect.keys.contains("log") {
         return
     }
+
+    // No branch above took it, and no platform handler did: say so, by name,
+    // instead of skipping it without a word (STATUS-jas row 288; the class of
+    // #1143, where a click's nested `doc.*` effect met a table with no handler).
+    for key in effect.keys.sorted() where key != "as" {
+        diagnostics.append(Diagnostic(level: "warning", key: key, reason: "unhandled effect"))
+    }
 }
 
 // MARK: - Stroke panel state binding
@@ -1073,6 +1129,328 @@ public func isGradientRenderKey(_ key: String) -> Bool {
     gradientRenderKeys.contains(key)
 }
 
+/// The global keys the two stop combos and the trash button `set`, with the
+/// stop field each edits. Not render keys: they need the selected stop's
+/// index. Mirrors `gradient_host::STOP_KEYS`.
+public let gradientStopKeys: [String: String] = [
+    "gradient_stop_opacity": "opacity",
+    "gradient_stop_location": "location",
+    // The trash button (GRADIENT.md TRASH_BUTTON): its value is not read.
+    "gradient_stop_delete": "delete",
+    // The colour picker's OK for a stop, and the eyedropper (row 198).
+    "gradient_stop_color": "color",
+]
+
+/// A ``gradientStopKeys`` write on `stops` at the selected `index`: `delete`
+/// is ``deleteStop(_:index:)`` (the value is not read), any other field
+/// ``editStop(_:index:field:value:)``. Mirrors `gradient_host::stop_key_edit`.
+public func stopKeyEdit(_ stops: [GradientStop], index: Int, field: String,
+                        value: Any?) -> ([GradientStop], Int)? {
+    switch field {
+    case "delete": return deleteStop(stops, index: index)
+    case "color": return setStopColor(stops, index: index, color: value)
+    default: return editStop(stops, index: index, field: field, value: value)
+    }
+}
+
+/// The stop-colour law (row 198; reference `gradient_law.set_stop_color`,
+/// pinned by `test_fixtures/gradient_stop/stop_color.json`): stop `index`
+/// takes `color`, a `#rrggbb` string with six hex digits, stored lowercase,
+/// and the index stays. A plain set: no re-sort, no midpoint reset. Nil when
+/// `index` names no stop or `color` is anything else. Mirrors
+/// `gradient_host::set_stop_color`.
+public func setStopColor(_ stops: [GradientStop], index: Int, color: Any?) -> ([GradientStop], Int)? {
+    guard stops.indices.contains(index), let hex = color as? String, hex.count == 7,
+          hex.first == "#", hex.dropFirst().allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return nil }
+    var out = stops
+    let s = out[index]
+    out[index] = GradientStop(color: hex.lowercased(), opacity: s.opacity, location: s.location,
+                              midpointToNext: s.midpointToNext)
+    return (out, index)
+}
+
+/// The Gradient panel's stop-edit law (GRADIENT.md STOP_OPACITY_COMBO,
+/// STOP_LOCATION_COMBO; reference `gradient_law.edit_stop`, pinned by
+/// `test_fixtures/gradient_stop/stop_edit.json`). `stops` with stop `index`'s
+/// `field` set to `value` and the index that stop now sits at, or nil
+/// (nothing written) when `index` names no stop, `field` is not `opacity` or
+/// `location`, or `value` is not a number in [0, 100]. `location` re-sorts
+/// STABLY (a tie does not cross); the index follows the moved stop, and every
+/// stop whose NEXT stop changed resets its midpoint to 50. Mirrors
+/// `gradient_host::edit_stop`.
+public func editStop(_ stops: [GradientStop], index: Int, field: String,
+                     value: Any?) -> ([GradientStop], Int)? {
+    guard stops.indices.contains(index), let v = sliderNumber(value),
+          (0...100).contains(v) else { return nil }
+    var out = stops
+    let s = out[index]
+    switch field {
+    case "opacity":
+        out[index] = GradientStop(color: s.color, opacity: v, location: s.location,
+                                  midpointToNext: s.midpointToNext)
+        return (out, index)
+    case "location":
+        out[index] = GradientStop(color: s.color, opacity: s.opacity, location: v,
+                                  midpointToNext: s.midpointToNext)
+    default:
+        return nil
+    }
+    // Sort positions, not stops, so "the next stop changed" compares
+    // identities. Swift's sort is not stable, so ties break on position.
+    let order = out.indices.sorted {
+        (out[$0].location, $0) < (out[$1].location, $1)
+    }
+    for (k, p) in order.enumerated() {
+        let oldNext: Int? = p + 1 < out.count ? p + 1 : nil
+        let newNext: Int? = k + 1 < order.count ? order[k + 1] : nil
+        if oldNext != newNext {
+            let t = out[p]
+            out[p] = GradientStop(color: t.color, opacity: t.opacity, location: t.location,
+                                  midpointToNext: 50)
+        }
+    }
+    guard let moved = order.firstIndex(of: index) else { return nil }
+    return (order.map { out[$0] }, moved)
+}
+
+/// The global key the slider's `commit` behavior sets: the whole stops list
+/// (WIDGET_EVENTS.md §The stops kind; `gradient_host::STOPS_KEY`).
+public let gradientStopsKey = "gradient_stops"
+
+/// The global key the Location combo sets with a MIDPOINT selected (GRADIENT.md
+/// STOP_LOCATION_COMBO): the midpoint's absolute location, applied to the
+/// selected pair by ``dragMidpoint(_:pair:location:)``. Mirrors
+/// `gradient_host::MIDPOINT_KEY`.
+public let gradientMidpointKey = "gradient_midpoint_location"
+
+/// Stops in the YAML's shape (`{color, opacity, location, midpoint_to_next}`);
+/// nil when any stop does not parse. A missing midpoint reads as 50. Mirrors
+/// `gradient_host::stops_from_json`.
+public func gradientStopsFromJSON(_ v: Any?) -> [GradientStop]? {
+    guard let list = v as? [Any] else { return nil }
+    var out: [GradientStop] = []
+    for item in list {
+        guard let s = item as? [String: Any], let color = s["color"] as? String,
+              let opacity = sliderNumber(s["opacity"]), let location = sliderNumber(s["location"])
+        else { return nil }
+        out.append(GradientStop(color: color, opacity: opacity, location: location,
+                                midpointToNext: sliderNumber(s["midpoint_to_next"]) ?? 50))
+    }
+    return out
+}
+
+/// The inverse of `gradientStopsFromJSON`.
+public func gradientStopsToJSON(_ stops: [GradientStop]) -> [[String: Any]] {
+    stops.map { ["color": $0.color, "opacity": $0.opacity, "location": $0.location,
+                 "midpoint_to_next": $0.midpointToNext] }
+}
+
+// MARK: - The slider law (GRADIENT.md, "The slider law (precisely)")
+//
+// The Gradient panel menu's three stop transforms (GRADIENT.md §Panel menu):
+// Reverse Gradient, Distribute Stops Evenly, Reset Midpoints. They mirror
+// `gradient_law.reverse_stops` / `distribute_stops` / `reset_midpoints` and
+// `gradient_host.rs`, pinned by `test_fixtures/gradient_stop/menu_transform.json`.
+// They work on the YAML's JSON stops so a colour string passes through
+// verbatim; the expression builtins `gradient_reversed` /
+// `gradient_distributed` / `gradient_midpoints_reset` call them.
+
+private typealias TransformRow = (color: String, opacity: Double, location: Double, mid: Double)
+
+/// The rows the transforms accept: `nil` unless `stops` is a list of at least
+/// two objects each with a string `color` and a numeric `opacity` and
+/// `location`. A missing or non-numeric `midpoint_to_next` reads as 50.
+private func transformRows(_ stops: Any?) -> [TransformRow]? {
+    guard let arr = stops as? [Any], arr.count >= 2 else { return nil }
+    var out: [TransformRow] = []
+    for item in arr {
+        guard let s = item as? [String: Any], let c = s["color"] as? String,
+              let o = sliderNumber(s["opacity"]), let l = sliderNumber(s["location"]) else { return nil }
+        out.append((c, o, l, sliderNumber(s["midpoint_to_next"]) ?? 50))
+    }
+    return out
+}
+
+private func transformStop(_ c: String, _ o: Double, _ l: Double, _ m: Double) -> [String: Any] {
+    ["color": c, "opacity": o, "location": l, "midpoint_to_next": m]
+}
+
+/// `rows` in location order; ties keep their stored order (a stable sort).
+private func byLocation(_ rows: [TransformRow]) -> [TransformRow] {
+    rows.enumerated().sorted { ($0.element.location, $0.offset) < ($1.element.location, $1.offset) }
+        .map(\.element)
+}
+
+/// Reverse Gradient: the stops in location order, reversed, each at
+/// `100 - location`. The midpoint between new neighbours `j` and `j+1` is
+/// that pair's old midpoint from the other end, `100 - m`; the new last
+/// stop's midpoint is 50.
+public func gradientReverseStops(_ stops: Any?) -> [[String: Any]]? {
+    guard let rows = transformRows(stops) else { return nil }
+    let s = byLocation(rows), n = s.count
+    return (0..<n).map { j in
+        let r = s[n - 1 - j]
+        return transformStop(r.color, r.opacity, 100 - r.location, j < n - 1 ? 100 - s[n - 2 - j].mid : 50)
+    }
+}
+
+/// Distribute Stops Evenly: the stops in location order, stop `i` of `n` at
+/// `100 * i / (n - 1)`, every midpoint 50.
+public func gradientDistributeStops(_ stops: Any?) -> [[String: Any]]? {
+    guard let rows = transformRows(stops) else { return nil }
+    let s = byLocation(rows), n = s.count
+    return s.enumerated().map { i, r in
+        transformStop(r.color, r.opacity, 100.0 * Double(i) / Double(n - 1), 50)
+    }
+}
+
+/// Reset Midpoints: every midpoint is 50; the stored order and the locations
+/// are unchanged.
+public func gradientResetMidpoints(_ stops: Any?) -> [[String: Any]]? {
+    transformRows(stops)?.map { transformStop($0.color, $0.opacity, $0.location, 50) }
+}
+
+// The GRADIENT_SLIDER's five gestures, mirroring `gradient_law.py` and
+// `gradient_host.rs`, pinned by `test_fixtures/gradient_stop/slider.json`.
+// They share `editStop`'s two rules: a sort is stable, and a midpoint resets
+// to 50 exactly when its stop's NEXT stop changed, compared by identity.
+
+/// A stop drag released further than this from the bar's centre line, in
+/// pixels, deletes the stop. Strict: exactly this far is still on the bar.
+public let gradientOffBarPx: Double = 20
+
+/// `value` as a number, refusing a Bool as the reference does. Not `value is
+/// Bool`: a JSON 0 or 1 arrives as an NSNumber that answers `is Bool` true, so
+/// that test refused an opacity of 0. `isBool` reads the box's own type.
+private func sliderNumber(_ value: Any?) -> Double? {
+    guard let n = value as? NSNumber, !n.isBool else { return nil }
+    return n.doubleValue
+}
+
+private func clampPercent(_ v: Double) -> Double { min(max(v, 0), 100) }
+
+private func withMidpoint(_ s: GradientStop, _ m: Double) -> GradientStop {
+    GradientStop(color: s.color, opacity: s.opacity, location: s.location, midpointToNext: m)
+}
+
+/// `#rrggbb` as three 0–255 channels.
+private func hexChannels(_ hex: String) -> [Double]? {
+    guard hex.count == 7, hex.hasPrefix("#") else { return nil }
+    let body = Array(hex.dropFirst())
+    var out: [Double] = []
+    for i in stride(from: 0, to: 6, by: 2) {
+        guard let v = UInt8(String(body[i..<i + 2]), radix: 16) else { return nil }
+        out.append(Double(v))
+    }
+    return out
+}
+
+/// The output stops for `order` (each output position's index in `old`, or
+/// nil for a new stop, left as a placeholder for the caller to replace), with
+/// every OLD stop whose next stop changed reset to 50. A new stop as the next
+/// stop is always a change, even for the old last stop.
+private func resetChangedNexts(_ old: [GradientStop], _ order: [Int?]) -> [GradientStop] {
+    order.enumerated().map { k, src in
+        guard let p = src else { return old[0] }
+        let oldNext: Int? = p + 1 < old.count ? p + 1 : nil
+        let hasNext = k + 1 < order.count
+        let newNext: Int? = hasNext ? order[k + 1] : nil
+        let gainedNew = hasNext && newNext == nil
+        return gainedNew || oldNext != newNext ? withMidpoint(old[p], 50) : old[p]
+    }
+}
+
+/// Positions of `stops` in STABLE location order (Swift's sort is not
+/// stable, so ties break on position).
+private func locationOrder(_ stops: [GradientStop]) -> [Int] {
+    stops.indices.sorted { (stops[$0].location, $0) < (stops[$1].location, $1) }
+}
+
+/// The gradient's colour and opacity at `location`, over `stops` in location
+/// order, with the midpoint honoured and classic sRGB interpolation (channels
+/// rounded half UP). Mirrors `gradient_law.value_at`.
+public func gradientValueAt(_ stops: [GradientStop], _ location: Double) -> (String, Double)? {
+    let s = locationOrder(stops).map { stops[$0] }
+    guard let first = s.first else { return nil }
+    let below = s.filter { $0.location <= location }.count
+    let a: GradientStop, b: GradientStop?, u: Double
+    if below == 0 {
+        (a, b, u) = (first, nil, 0)
+    } else if below == s.count {
+        (a, b, u) = (s[s.count - 1], nil, 0)
+    } else {
+        a = s[below - 1]; b = s[below]
+        let t = (location - a.location) / (b!.location - a.location)
+        let m = a.midpointToNext / 100
+        u = t < m ? 0.5 * (t / m) : 0.5 + 0.5 * ((t - m) / (1 - m))
+    }
+    guard let ca = hexChannels(a.color) else { return nil }
+    guard let b else {
+        return (String(format: "#%02x%02x%02x", Int(ca[0]), Int(ca[1]), Int(ca[2])), a.opacity)
+    }
+    guard let cb = hexChannels(b.color) else { return nil }
+    let ch = (0..<3).map { Int((ca[$0] + u * (cb[$0] - ca[$0]) + 0.5).rounded(.down)) }
+    return (String(format: "#%02x%02x%02x", ch[0], ch[1], ch[2]),
+            a.opacity + u * (b.opacity - a.opacity))
+}
+
+/// A click on the empty bar: `stops` sorted stably by location, with a new
+/// stop inserted after every stop at or below `location`, carrying the
+/// gradient's value there and midpoint 50; and the new stop's index. Nil when
+/// `location` is not a number in [0, 100] or there are no stops.
+public func addStop(_ stops: [GradientStop], location: Any?) -> ([GradientStop], Int)? {
+    guard let loc = sliderNumber(location), (0...100).contains(loc),
+          let (color, opacity) = gradientValueAt(stops, loc) else { return nil }
+    let sorted = locationOrder(stops)
+    let at = sorted.filter { stops[$0].location <= loc }.count
+    var order: [Int?] = sorted.map { $0 }
+    order.insert(nil, at: at)
+    var out = resetChangedNexts(stops, order)
+    out[at] = GradientStop(color: color, opacity: opacity, location: loc, midpointToNext: 50)
+    return (out, at)
+}
+
+/// The trash button, Delete, or a drag off the bar: `stops` without stop
+/// `index` (stored order, no sort) and the selected stop afterwards, the
+/// deleted stop's left neighbour or 0. Nil at the two-stop floor.
+public func deleteStop(_ stops: [GradientStop], index: Int) -> ([GradientStop], Int)? {
+    guard stops.indices.contains(index), stops.count > 2 else { return nil }
+    let order: [Int?] = stops.indices.filter { $0 != index }
+    return (resetChangedNexts(stops, order), max(index - 1, 0))
+}
+
+/// A stop drag, computed from the stops at the PRESS: a delete when `|dy|`
+/// exceeds `gradientOffBarPx` and three or more stops remain, else the
+/// location (clamped to [0, 100]) applied by `editStop`.
+public func dragStop(_ pressStops: [GradientStop], index: Int, location: Any?,
+                     dy: Any?) -> ([GradientStop], Int)? {
+    guard pressStops.indices.contains(index), let loc = sliderNumber(location),
+          let d = sliderNumber(dy) else { return nil }
+    if abs(d) > gradientOffBarPx && pressStops.count > 2 {
+        return deleteStop(pressStops, index: index)
+    }
+    return editStop(pressStops, index: index, field: "location", value: clampPercent(loc))
+}
+
+/// `stops[pair].midpointToNext` set to `value` clamped to [0, 100]. Nil when
+/// `pair` names no stop with a next stop.
+public func setMidpoint(_ stops: [GradientStop], pair: Int, value: Any?) -> [GradientStop]? {
+    guard pair >= 0, pair + 1 < stops.count, let v = sliderNumber(value) else { return nil }
+    var out = stops
+    out[pair] = withMidpoint(stops[pair], clampPercent(v))
+    return out
+}
+
+/// A midpoint drag to absolute `location`: the pair's midpoint set to
+/// `(location - a) / (b - a) * 100`, clamped, for `a`, `b` the pair's two
+/// stops in stored order. Nil for a zero-width pair.
+public func dragMidpoint(_ stops: [GradientStop], pair: Int, location: Any?) -> [GradientStop]? {
+    guard pair >= 0, pair + 1 < stops.count, let loc = sliderNumber(location) else { return nil }
+    let (a, b) = (stops[pair].location, stops[pair + 1].location)
+    guard a != b else { return nil }
+    return setMidpoint(stops, pair: pair, value: ((loc - a) / (b - a)) * 100)
+}
+
 
 // MARK: - Gradient panel writeback (Phase 5)
 
@@ -1089,51 +1467,281 @@ private func gradientNumber(_ store: StateStore, _ key: String) -> Double? {
     }
 }
 
-/// Apply the current gradient panel state to the selected element(s).
-/// Builds a Gradient from store keys and writes it via the controller.
-/// Mirrors jas_dioxus::AppState::apply_gradient_panel_to_selection.
-public func applyGradientPanelToSelection(store: StateStore, controller: Controller) {
-    let typeStr = (store.get("gradient_type") as? String) ?? "linear"
-    let gType: GradientType
-    switch typeStr {
-    case "radial": gType = .radial
-    case "freeform": gType = .freeform
-    default: gType = .linear
+/// What the selection's active attribute holds, per GRADIENT.md
+/// §Multi-selection. Mirrors jas_dioxus `gradient_host::SelectionGradient`.
+public enum SelectionGradient: Equatable {
+    /// Nothing is selected.
+    case empty
+    /// Two distinct gradients, or some gradient and some solid/none.
+    case mixed
+    /// Every selected element carries this gradient.
+    case uniform(Gradient)
+    /// Every selected element is solid or none; the FIRST element's solid
+    /// colour (nil for none) is the seed's first stop.
+    case solid(Color?)
+}
+
+/// Read the active attribute (`fillOnTop` ⇒ fill, else stroke) of every
+/// selected element. A selected container speaks for its paintable members at
+/// any depth (the read twin of the write, which recurses into members), and an
+/// empty one contributes nothing. Mirrors `gradient_host::selection_gradient`.
+public func selectionGradient(_ doc: Document, fillOnTop: Bool) -> SelectionGradient {
+    var first: Gradient?? = nil
+    var firstSolid: Color? = nil
+    var mixed = false
+    for es in doc.selection {
+        guard let elem = doc.tryGetElement(es.path) else { continue }
+        elem.forEachPaintable { leaf in
+            if mixed { return }
+            let g = fillOnTop ? leaf.fillGradient : leaf.strokeGradient
+            if firstSolid == nil && g == nil {
+                firstSolid = fillOnTop ? leaf.fill?.color : leaf.stroke?.color
+            }
+            switch first {
+            case .none: first = .some(g)
+            case .some(let prev): if prev != g { mixed = true }
+            }
+        }
+        if mixed { return .mixed }
     }
-    let methodStr = (store.get("gradient_method") as? String) ?? "classic"
-    let gMethod: GradientMethod
-    switch methodStr {
-    case "smooth": gMethod = .smooth
-    case "points": gMethod = .points
-    case "lines": gMethod = .lines
-    default: gMethod = .classic
+    switch first {
+    case .none: return .empty
+    case .some(.some(let g)): return .uniform(g)
+    case .some(.none): return .solid(firstSolid)
     }
-    let subStr = (store.get("gradient_stroke_sub_mode") as? String) ?? "within"
-    let gSub: StrokeSubMode
-    switch subStr {
-    case "along": gSub = .along
-    case "across": gSub = .across
-    default: gSub = .within
+}
+
+/// The seed table's gradient (GRADIENT.md §Promotion): from a solid colour
+/// `C`, `[C@0, #ffffff@100]`; from none, `[#000000@0, #ffffff@100]`; linear,
+/// 0°, 100 %, classic, no dither, within. Mirrors `gradient_host::seed_gradient`.
+public func seedGradient(_ solid: Color?) -> Gradient {
+    Gradient(stops: [
+        GradientStop(color: "#" + (solid ?? .black).toHex(), location: 0),
+        GradientStop(color: "#ffffff", location: 100),
+    ])
+}
+
+/// The one op the fill/stroke widget's Gradient button applies
+/// (`doc.promote_to_gradient`): `promote_to_gradient` of the active attribute,
+/// or none when promoting would change no selected element (nothing selected,
+/// every member already a gradient, or no member able to carry one). Mirrors
+/// `gradient_host::promote_to_gradient_ops`.
+public func promoteToGradientOps(_ doc: Document, fillOnTop: Bool) -> [[String: Any]] {
+    let changes = doc.selection.contains { es in
+        guard let elem = doc.tryGetElement(es.path) else { return false }
+        return elem.mapPaintable { promoteLeafToGradient($0, fillOnTop: fillOnTop) } != elem
     }
-    let g = Gradient(
-        type: gType,
-        angle: gradientNumber(store, "gradient_angle") ?? 0,
-        aspectRatio: gradientNumber(store, "gradient_aspect_ratio") ?? 100,
-        method: gMethod,
-        dither: (store.get("gradient_dither") as? Bool) ?? false,
-        strokeSubMode: gSub
-        // Stops are panel-local working state; Phase 5 follow-up wires
-        // panel.stops <-> store.gradient_stops binding. For the
-        // foundation, an empty stops list still applies the type /
-        // angle / etc.
-    )
+    return changes ? [["op": "promote_to_gradient", "fill_on_top": fillOnTop]] : []
+}
+
+/// The one op the fill/stroke widget's Color button applies after its null
+/// guard (`doc.demote_to_solid`): `demote_to_solid` of the active attribute,
+/// or none when no selected member holds a gradient there. Mirrors
+/// `gradient_host::demote_to_solid_ops`.
+public func demoteToSolidOps(_ doc: Document, fillOnTop: Bool) -> [[String: Any]] {
+    let changes = doc.selection.contains { es in
+        guard let elem = doc.tryGetElement(es.path) else { return false }
+        return elem.mapPaintable { demoteLeafToSolid($0, fillOnTop: fillOnTop) } != elem
+    }
+    return changes ? [["op": "demote_to_solid", "fill_on_top": fillOnTop]] : []
+}
+
+/// `g` with the field a render key names set from a stored value, or nil
+/// when the value is outside its set or of the wrong type. Mirrors
+/// `gradient_host::set_render_field`.
+func settingGradientField(_ g: Gradient, _ key: String, _ value: Any?) -> Gradient? {
+    func num(_ v: Any?) -> Double? {
+        switch v {
+        case let n as NSNumber where !(v is Bool): return n.doubleValue
+        case let d as Double: return d
+        case let i as Int: return Double(i)
+        default: return nil
+        }
+    }
+    var (t, a, r, m, d, sub) = (g.type, g.angle, g.aspectRatio, g.method, g.dither, g.strokeSubMode)
+    switch key {
+    case "gradient_type":
+        guard let v = (value as? String).flatMap(GradientType.init(rawValue:)) else { return nil }; t = v
+    case "gradient_angle":
+        guard let v = num(value) else { return nil }; a = v
+    case "gradient_aspect_ratio":
+        guard let v = num(value) else { return nil }; r = v
+    case "gradient_method":
+        guard let v = (value as? String).flatMap(GradientMethod.init(rawValue:)) else { return nil }; m = v
+    case "gradient_dither":
+        guard let v = value as? Bool else { return nil }; d = v
+    case "gradient_stroke_sub_mode":
+        guard let v = (value as? String).flatMap(StrokeSubMode.init(rawValue:)) else { return nil }; sub = v
+    default: return nil
+    }
+    return Gradient(type: t, angle: a, aspectRatio: r, method: m, dither: d,
+                    strokeSubMode: sub, stops: g.stops, nodes: g.nodes)
+}
+
+/// The Gradient panel's fields as the SELECTION holds them, for the dock's
+/// panel scope (the role `strokePanelLiveOverrides` plays for Stroke). A
+/// uniform gradient reads as itself; a solid/none selection reads as the seed
+/// its first edit will promote from; nothing selected contributes nothing, so
+/// the stored panel stands; a mixed selection contributes only `stops`, the
+/// first member's (GRADIENT.md §Multi-selection). Mirrors
+/// `gradient_host::live_values`.
+public func gradientPanelLiveOverrides(model: Model) -> [String: Any] {
+    let fillOnTop = (model.stateStore.get("fill_on_top") as? Bool) ?? true
+    let g: Gradient
+    let preview: Bool
+    switch selectionGradient(model.document, fillOnTop: fillOnTop) {
+    case .empty: return [:]
+    case .mixed:
+        guard let first = firstMemberGradient(model.document, fillOnTop: fillOnTop) else {
+            return ["preview_state": false]
+        }
+        return ["preview_state": false, "stops": first.stops.map { s -> [String: Any] in
+            ["color": s.color, "opacity": s.opacity, "location": s.location,
+             "midpoint_to_next": s.midpointToNext]
+        }]
+    // `preview_state`: the panel shows a SEED when the active attribute is
+    // solid or none (gradient.yaml), which the Gradient menu's transforms are
+    // disabled on (row 147).
+    case .uniform(let u): g = u; preview = false
+    case .solid(let c): g = seedGradient(c); preview = true
+    }
+    return [
+        "preview_state": preview,
+        "type": g.type.rawValue,
+        "angle": g.angle,
+        "aspect_ratio": g.aspectRatio,
+        "method": g.method.rawValue,
+        "dither": g.dither,
+        "stroke_sub_mode": g.strokeSubMode.rawValue,
+        "stops": g.stops.map { s -> [String: Any] in
+            ["color": s.color, "opacity": s.opacity, "location": s.location,
+             "midpoint_to_next": s.midpointToNext]
+        },
+    ]
+}
+
+/// Apply a Gradient panel write to the selected element(s), per GRADIENT.md
+/// §Fill-type coupling. The base is what the selection holds — its shared
+/// gradient, or the seed when it is solid/none (the promotion) — and the
+/// written key is applied on top. On a MIXED selection (GRADIENT.md
+/// §Multi-selection, "each control is evaluated independently") a render key
+/// sets that field on each member's own gradient, and the slider and the stop
+/// combos start from the first member's stops and overwrite only the members'
+/// stops. Nothing selected writes nothing. `key` names the render
+/// key just written; nil applies every render key the store holds (a caller
+/// with no single key). Mirrors `gradient_host::apply_render_key`, which the
+/// Rust engine and web app both call.
+///
+/// Until 2026-10-18 this built its gradient from the store alone with NO
+/// stops, so a first edit on a solid element wrote a gradient with an empty
+/// stop list, against the spec's seed table.
+public func applyGradientPanelToSelection(store: StateStore, controller: Controller, key: String? = nil) {
     let fillOnTop = (store.get("fill_on_top") as? Bool) ?? true
+    var g: Gradient
+    switch selectionGradient(controller.model.document, fillOnTop: fillOnTop) {
+    case .empty: return
+    case .uniform(let held): g = held
+    case .solid(let c): g = seedGradient(c)
+    case .mixed:
+        applyGradientPanelToMixed(store: store, controller: controller, fillOnTop: fillOnTop, key: key)
+        return
+    }
+    if key == gradientStopsKey {
+        // The slider's finished gesture: the whole list (WIDGET_EVENTS.md
+        // §The stops kind), as `gradient_host::apply_stops`.
+        guard let stops = gradientStopsFromJSON(store.get(gradientStopsKey)), stops.count >= 2 else { return }
+        g = Gradient(type: g.type, angle: g.angle, aspectRatio: g.aspectRatio, method: g.method,
+                     dither: g.dither, strokeSubMode: g.strokeSubMode, stops: stops, nodes: g.nodes)
+    } else if let key = key, let field = gradientStopKeys[key] {
+        // A stop combo: the selected stop of the same base, by the stop-edit
+        // law; the panel's selected index follows the stop.
+        let index = (store.getPanel("gradient_panel_content", "selected_stop_index") as? NSNumber)?.intValue ?? -1
+        guard let (stops, moved) = stopKeyEdit(g.stops, index: index, field: field,
+                                            value: store.get(key)) else { return }
+        g = Gradient(type: g.type, angle: g.angle, aspectRatio: g.aspectRatio, method: g.method,
+                     dither: g.dither, strokeSubMode: g.strokeSubMode, stops: stops, nodes: g.nodes)
+        store.setPanel("gradient_panel_content", "selected_stop_index", moved)
+    } else if key == gradientMidpointKey {
+        // The Location combo on a midpoint: the selected pair, by the slider
+        // law's drag_midpoint; the selection does not move.
+        let pair = (store.getPanel("gradient_panel_content", "selected_midpoint_index") as? NSNumber)?.intValue ?? -1
+        guard let stops = dragMidpoint(g.stops, pair: pair, location: store.get(gradientMidpointKey)) else { return }
+        g = Gradient(type: g.type, angle: g.angle, aspectRatio: g.aspectRatio, method: g.method,
+                     dither: g.dither, strokeSubMode: g.strokeSubMode, stops: stops, nodes: g.nodes)
+    } else {
+        let keys = key.map { [$0] } ?? gradientRenderKeys.sorted().filter { store.get($0) != nil }
+        for k in keys {
+            if let next = settingGradientField(g, k, store.get(k)) { g = next }
+        }
+    }
     if fillOnTop {
         controller.setSelectionFillGradient(g)
     } else {
         controller.setSelectionStrokeGradient(g)
     }
-    store.set("gradient_preview_state", false)
+}
+
+/// A member's active-attribute gradient: its own, or the seed its solid
+/// colour (or none) promotes to. Mirrors `gradient_host::member_gradient`.
+func memberGradient(_ leaf: Element, fillOnTop: Bool) -> Gradient {
+    (fillOnTop ? leaf.fillGradient : leaf.strokeGradient)
+        ?? seedGradient(fillOnTop ? leaf.fill?.color : leaf.stroke?.color)
+}
+
+/// The first selected member's gradient (selection order, then paint order in
+/// a container). Mirrors `gradient_host::first_member_gradient`.
+func firstMemberGradient(_ doc: Document, fillOnTop: Bool) -> Gradient? {
+    var first: Gradient? = nil
+    for es in doc.selection {
+        guard let elem = doc.tryGetElement(es.path) else { continue }
+        elem.forEachPaintable { leaf in
+            if first == nil { first = memberGradient(leaf, fillOnTop: fillOnTop) }
+        }
+        if first != nil { break }
+    }
+    return first
+}
+
+/// The MIXED arm of ``applyGradientPanelToSelection(store:controller:key:)``:
+/// each member's own gradient takes the written field, or the stops the first
+/// member's take. Mirrors the Mixed arms of `gradient_host`'s three writes.
+private func applyGradientPanelToMixed(store: StateStore, controller: Controller, fillOnTop: Bool, key: String?) {
+    let edit: (Gradient) -> Gradient
+    if key == gradientStopsKey {
+        guard let stops = gradientStopsFromJSON(store.get(gradientStopsKey)), stops.count >= 2 else { return }
+        edit = { g in Gradient(type: g.type, angle: g.angle, aspectRatio: g.aspectRatio, method: g.method,
+                               dither: g.dither, strokeSubMode: g.strokeSubMode, stops: stops, nodes: g.nodes) }
+    } else if let key = key, let field = gradientStopKeys[key] {
+        guard let first = firstMemberGradient(controller.model.document, fillOnTop: fillOnTop) else { return }
+        let index = (store.getPanel("gradient_panel_content", "selected_stop_index") as? NSNumber)?.intValue ?? -1
+        guard let (stops, moved) = stopKeyEdit(first.stops, index: index, field: field, value: store.get(key)) else { return }
+        store.setPanel("gradient_panel_content", "selected_stop_index", moved)
+        edit = { g in Gradient(type: g.type, angle: g.angle, aspectRatio: g.aspectRatio, method: g.method,
+                               dither: g.dither, strokeSubMode: g.strokeSubMode, stops: stops, nodes: g.nodes) }
+    } else if key == gradientMidpointKey {
+        guard let first = firstMemberGradient(controller.model.document, fillOnTop: fillOnTop) else { return }
+        let pair = (store.getPanel("gradient_panel_content", "selected_midpoint_index") as? NSNumber)?.intValue ?? -1
+        guard let stops = dragMidpoint(first.stops, pair: pair, location: store.get(gradientMidpointKey)) else { return }
+        edit = { g in Gradient(type: g.type, angle: g.angle, aspectRatio: g.aspectRatio, method: g.method,
+                               dither: g.dither, strokeSubMode: g.strokeSubMode, stops: stops, nodes: g.nodes) }
+    } else {
+        let keys = key.map { [$0] } ?? gradientRenderKeys.sorted().filter { store.get($0) != nil }
+        guard keys.contains(where: { settingGradientField(seedGradient(nil), $0, store.get($0)) != nil }) else { return }
+        edit = { g in
+            var out = g
+            for k in keys { if let next = settingGradientField(out, k, store.get(k)) { out = next } }
+            return out
+        }
+    }
+    var doc = controller.model.document
+    for es in doc.selection {
+        guard let elem = doc.tryGetElement(es.path) else { continue }
+        doc = doc.replaceElement(es.path, with: elem.mapPaintable { leaf in
+            let g = edit(memberGradient(leaf, fillOnTop: fillOnTop))
+            return fillOnTop ? withFillGradient(leaf, fillGradient: g) : withStrokeGradient(leaf, strokeGradient: g)
+        })
+    }
+    controller.model.editDocument(doc)
 }
 
 /// Demote the selection's active-attribute gradient back to a solid.
@@ -1145,100 +1753,6 @@ public func demoteGradientPanelSelection(store: StateStore, controller: Controll
     } else {
         controller.setSelectionStrokeGradient(nil)
     }
-}
-
-// MARK: - Gradient panel state binding (Phase 4: read direction)
-
-/// Sync gradient panel state from the selection's active attribute
-/// (fill or stroke per `state.fill_on_top`). Mirrors
-/// jas_dioxus::AppState::sync_gradient_panel_from_selection.
-///
-/// Behavior per GRADIENT.md §Multi-selection and §Fill-type coupling:
-///   - Empty selection: leave panel state alone (session defaults).
-///   - Uniform with gradient: populate panel fields from the shared
-///     gradient on the active attribute.
-///   - Mixed (different gradients across selection, or some gradient
-///     and some solid/none): leave panel fields alone; the renderer
-///     handles blank-vs-uniform display per the multi-selection table.
-///   - Uniform without gradient (solid/none on every selected
-///     element's active attribute): seed a preview gradient (first
-///     stop = current solid color, second stop = white) and set
-///     `gradient_preview_state = true`. First edit (Phase 5) will
-///     materialise this onto the elements.
-public func syncGradientPanelFromSelection(store: StateStore, controller: Controller) {
-    let doc = controller.model.document
-    if doc.selection.isEmpty { return }
-
-    let fillOnTop = (store.get("fill_on_top") as? Bool) ?? true
-
-    var first: Gradient? = nil
-    var firstSet = false
-    var mixed = false
-    var firstSolidColor: Color? = nil
-    for es in doc.selection {
-        guard let elem = doc.tryGetElement(es.path) else { continue }
-        let g = fillOnTop ? elem.fillGradient : elem.strokeGradient
-        if firstSolidColor == nil && g == nil {
-            let solid = fillOnTop ? elem.fill?.color : elem.stroke?.color
-            firstSolidColor = solid
-        }
-        if !firstSet {
-            first = g
-            firstSet = true
-        } else if first != g {
-            mixed = true
-        }
-    }
-    if mixed {
-        store.set("gradient_preview_state", false)
-        return
-    }
-    if let g = first {
-        let typeStr: String
-        switch g.type {
-        case .linear: typeStr = "linear"
-        case .radial: typeStr = "radial"
-        case .freeform: typeStr = "freeform"
-        }
-        let methodStr: String
-        switch g.method {
-        case .classic: methodStr = "classic"
-        case .smooth: methodStr = "smooth"
-        case .points: methodStr = "points"
-        case .lines: methodStr = "lines"
-        }
-        let subModeStr: String
-        switch g.strokeSubMode {
-        case .within: subModeStr = "within"
-        case .along: subModeStr = "along"
-        case .across: subModeStr = "across"
-        }
-        store.set("gradient_type", typeStr)
-        store.set("gradient_angle", g.angle)
-        store.set("gradient_aspect_ratio", g.aspectRatio)
-        store.set("gradient_method", methodStr)
-        store.set("gradient_dither", g.dither)
-        store.set("gradient_stroke_sub_mode", subModeStr)
-        store.set("gradient_stops_count", Double(g.stops.count))
-        store.set("gradient_preview_state", false)
-        return
-    }
-    // Uniform without gradient — seed preview gradient.
-    let seedHex: String
-    if let c = firstSolidColor {
-        seedHex = "#" + c.toHex()
-    } else {
-        seedHex = "#000000"
-    }
-    store.set("gradient_type", "linear")
-    store.set("gradient_angle", 0.0)
-    store.set("gradient_aspect_ratio", 100.0)
-    store.set("gradient_method", "classic")
-    store.set("gradient_dither", false)
-    store.set("gradient_stroke_sub_mode", "within")
-    // Seed first stop at the solid color, second stop white.
-    store.set("gradient_seed_first_color", seedHex)
-    store.set("gradient_preview_state", true)
 }
 
 // MARK: - Character panel state binding
@@ -2761,6 +3275,69 @@ public func tryDesignateAlignKeyObject(model: Model, store: StateStore,
     return true
 }
 
+/// The canvas press's Align key-object intercept, in the Rust engine's and
+/// web canvas's order: a PLAIN press in key-object mode designates,
+/// re-designates or clears the key and the tool never sees it; a Shift or
+/// Alt press is a selection modifier and goes to the tool. `(docX, docY)` are
+/// document coordinates. Returns true when the press was consumed. The canvas
+/// (`CanvasSubwindow.mouseDown`) and the level-1 script runner both call it.
+///
+/// Until 2026-10-18 the canvas intercepted Shift and Alt presses too, and no
+/// runner intercepted at all.
+/// The global key the Gradient panel's eyedropper button sets (row 198,
+/// step 4). Mirrors `gradient_host::PICKING_KEY`.
+public let gradientPickingKey = "gradient_stop_picking"
+
+/// The eyedropper's sample at DOCUMENT point (`docX`, `docY`): the colour, as
+/// `#rrggbb`, of the topmost element there through groups (`docHitTestDeep`)
+/// on the active attribute, its fill when `fillOnTop`, else its stroke. Nil
+/// when nothing is hit or that attribute has no solid colour (none, or a
+/// gradient over it). Mirrors `gradient_host::stop_colour_at`.
+public func gradientStopColourAt(_ doc: Document, docX: Double, docY: Double, fillOnTop: Bool) -> String? {
+    let registration = registerDocument(doc)
+    let hit = withExtendedLifetime(registration) { docHitTestDeep(docX, docY) }
+    guard case .path(let path) = hit, let e = doc.tryGetElement(path) else { return nil }
+    if (fillOnTop ? e.fillGradient : e.strokeGradient) != nil { return nil }
+    guard let c = fillOnTop ? e.fill?.color : e.stroke?.color else { return nil }
+    return "#" + c.toHex()
+}
+
+/// The eyedropper's press, before the Align intercept and the tool (the
+/// engine's and the web's order): when the pick is armed, disarm it and write
+/// the sample to the selected stop of the selection's gradient through the
+/// stop-colour key. True when the press was the pick's, hit or miss.
+/// Mirrors `gradient_host::pick_stop_colour`.
+public func gradientStopPickPressIntercept(model: Model, store: StateStore, docX: Double, docY: Double) -> Bool {
+    let armed = (store.get(gradientPickingKey) as? Bool) ?? (store.get(gradientPickingKey) as? NSNumber)?.boolValue ?? false
+    guard armed else { return false }
+    store.set(gradientPickingKey, false)
+    let fillOnTop = (store.get("fill_on_top") as? Bool) ?? true
+    guard let colour = gradientStopColourAt(model.document, docX: docX, docY: docY, fillOnTop: fillOnTop) else {
+        return true
+    }
+    store.set("gradient_stop_color", colour)
+    applyGradientPanelToSelection(store: store, controller: Controller(model: model), key: "gradient_stop_color")
+    return true
+}
+
+/// The eyedropper's Escape, before every other Escape path (the engine's and
+/// the web's order): when the pick is armed, disarm it. True when the Escape
+/// was the pick's, so nothing else may see it. Mirrors
+/// `gradient_host::cancel_pick`.
+public func gradientStopPickEscapeIntercept(store: StateStore) -> Bool {
+    let armed = (store.get(gradientPickingKey) as? Bool) ?? (store.get(gradientPickingKey) as? NSNumber)?.boolValue ?? false
+    guard armed else { return false }
+    store.set(gradientPickingKey, false)
+    return true
+}
+
+public func alignKeyObjectPressIntercept(model: Model, store: StateStore,
+                                         docX: Double, docY: Double,
+                                         shift: Bool, alt: Bool) -> Bool {
+    if shift || alt { return false }
+    return tryDesignateAlignKeyObject(model: model, store: store, x: docX, y: docY)
+}
+
 /// Clear the key-object path if the previously-designated key is
 /// no longer part of the current selection. Call after any
 /// selection change to uphold the spec guarantee that selection
@@ -2809,9 +3386,45 @@ func alignPlatformEffects(model: Model) -> [String: PlatformEffect] {
         //
         // Registered HERE because all four production panel-effect sites build
         // their map through this one function.
-        "apply_gradient_panel": { _, _, store in
+        "apply_gradient_panel": { key, _, store in
+            let k = key as? String
             applyGradientPanelToSelection(store: store,
-                                          controller: Controller(model: model))
+                                          controller: Controller(model: model),
+                                          key: (k?.isEmpty ?? true) ? nil : k)
+            return nil
+        },
+        // A panel body's `doc.op` (row 169 slice 1b): the Opacity mask column
+        // declares its acts as document ops, and this table, which every
+        // panel body's route builds, had no `doc.op`, so on the Mac those
+        // clicks changed nothing behind native intercepts. The same law as
+        // the Layers table's handler: the caller's scope over the store's.
+        "doc.op": { value, callCtx, _ in
+            guard let spec = value as? [String: Any], spec["op"] is String else { return nil }
+            opApply(model, Controller(model: model),
+                    docOpArgs(spec, context: model.stateStore.evalContext(extra: callCtx)))
+            return nil
+        },
+        // The Opacity panel's two previews (row 169 slice 3): VIEW STATE on the
+        // Model, never a document op, so neither journals. Rust's
+        // `doc.set_editing_target` / `doc.toggle_mask_isolation` arms.
+        "doc.set_editing_target": { value, callCtx, _ in
+            let spec = value as? [String: Any] ?? [:]
+            let mask: Bool = {
+                if let e = spec["mask"] as? String {
+                    return evaluate(e, context: model.stateStore.evalContext(extra: callCtx)).toBool()
+                }
+                return spec["mask"] as? Bool ?? false
+            }()
+            if mask, let path = model.document.selection.first?.path {
+                model.editingTarget = .mask(path)
+            } else {
+                model.editingTarget = .content
+            }
+            return nil
+        },
+        "doc.toggle_mask_isolation": { _, _, _ in
+            model.maskIsolationPath = model.maskIsolationPath == nil
+                ? model.document.selection.first?.path : nil
             return nil
         },
         "snapshot": { _, _, _ in
@@ -2899,6 +3512,10 @@ func alignPlatformEffects(model: Model) -> [String: PlatformEffect] {
         Controller(model: model).releaseCompoundShape()
         return nil
     }
+    effects["release_transform"] = { _, _, _ in
+        Controller(model: model).releaseTransform()
+        return nil
+    }
     effects["expand_compound_shape"] = { _, _, _ in
         Controller(model: model).expandCompoundShape()
         return nil
@@ -2966,7 +3583,10 @@ func alignPlatformEffects(model: Model) -> [String: PlatformEffect] {
     // effect joins the panel path by accident.
     let toolEffects = buildYamlToolEffects(model: model)
     for key in ["brush.options_confirm", "brush.delete_selected", "brush.duplicate_selected",
-                "brush.append", "brush.update", "brush.sort_by_name", "brush.select_unused"] {
+                "brush.append", "brush.update", "brush.sort_by_name", "brush.select_unused",
+                "brush.save_library", "swatch.save_library", "gradient.save_library",
+                "swatch.duplicate_selected", "swatch.delete_selected", "swatch.sort_by_name",
+                "swatch.select_unused", "swatch.add_used_colors", "swatch.store"] {
         guard let handler = toolEffects[key] else {
             assertionFailure("brush effect '\(key)' vanished from the tool table")
             continue
@@ -2974,4 +3594,25 @@ func alignPlatformEffects(model: Model) -> [String: PlatformEffect] {
         effects[key] = handler
     }
     return effects
+}
+
+/// The store's own `pop:` (the last item of a list key, in the active panel's
+/// scope for `panel.<k>`, else a global key). Shared so a platform `pop`
+/// handler that routes one target elsewhere (`layersStackEffects`) runs this
+/// for every other target instead of dropping it.
+func genericPop(_ target: String, store: StateStore) {
+    let parts = target.split(separator: ".", maxSplits: 1).map(String.init)
+    if parts.count == 2 && parts[0] == "panel" {
+        if let panelId = store.getActivePanelId() {
+            if var lst = store.getPanel(panelId, parts[1]) as? [Any], !lst.isEmpty {
+                lst.removeLast()
+                store.setPanel(panelId, parts[1], lst)
+            }
+        }
+    } else {
+        if var lst = store.get(target) as? [Any], !lst.isEmpty {
+            lst.removeLast()
+            store.set(target, lst)
+        }
+    }
 }

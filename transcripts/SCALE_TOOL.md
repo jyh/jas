@@ -35,8 +35,9 @@ tool — clicking on a non-selected element does not select it.
   transform applied.
 - **Alt/Option click on canvas** (mousedown + mouseup with no
   movement). Sets the reference point AND opens the Scale Options
-  dialog. Driven by the new `tool_options_dialog_on_alt_click`
-  field on the tool yaml.
+  dialog. Written in the tool's own `on_mouseup` (a click with
+  `alt_held` runs `open_dialog: scale_options`); no dispatcher reads
+  a flag for it.
 - **Drag** (press → move → release). The press point anchors the
   drag — it does NOT relocate the reference point. Per-frame scale
   factors are computed as
@@ -187,19 +188,64 @@ overlay) and `doc.scale.apply` (mutates the document) consume:
 For each element in the selection (deduplicated by tree-path
 identity per `project_element_identity_paths.md`):
 
-1. **Geometry.** Every coordinate in the element's path commands
-   or shape parameters is mapped via the affine transform centered
-   at the reference point with factors `(sx, sy)`.
-2. **Stroke width.** When `state.scale_strokes` is true, the
-   element's `stroke-width` is multiplied by the unsigned
-   geometric mean `√(|sx · sy|)`. When false, `stroke-width` is
-   preserved. For elements with `jas:stroke-brush` set, the
-   per-instance `size` override (or, in its absence, the brush's
-   nominal size) is scaled by the same factor.
+1. **Geometry.** The element is scaled by the affine transform
+   centered at the reference point with factors `(sx, sy)`. Its
+   rendered geometry is every coordinate mapped by that transform;
+   the scale itself stays in the element tree (see 2), so the
+   element keeps its kind (a rectangle stays a rectangle).
+2. **Stroke width.** Ruled by the owner, council 2026-10-16 (ask 4),
+   in his words, for a non-uniform scale (the uniform case agrees
+   with both):
+   * **Scale Strokes OFF:** *"the stroke should stay 1pt."* A
+     1 pt stroke reads 1 pt on every edge after the scale, at any
+     `(sx, sy)`. A 200 % × 300 % scale of a 1 pt rectangle is the
+     witness: 1 pt on all four edges.
+   * **Scale Strokes ON:** *"the result should be identical to
+     converting the stroke to outlines, then scaling."* So under a
+     non-uniform scale the stroke is uneven: 2 pt on the edges
+     scaled by 200 % and 3 pt on those scaled by 300 %, for a 1 pt
+     stroke. (This replaces the geometric mean `√(|sx · sy|)` this
+     clause stated before; the two agree only when `sx = sy`.)
+   * **And the operation is LIVE:** *"the transform remains in the
+     element tree, and the rectangle stays a rectangle."* Under his
+     principle (*"the artist is never afraid because nothing is
+     ever destroyed … every operation is live"*), pushing the
+     scale down into the coordinates is an exception that must be
+     stated where it is taken, never the method.
+   For elements with `jas:stroke-brush` set, the per-instance `size`
+   override (or, in its absence, the brush's nominal size) follows
+   the same rule.
+
+   **Status, 2026-10-16 (route 4 slice 5):** the Scale dialog, its
+   Preview and the Scale tool no longer store the scale in the
+   element's transform. Each selected element becomes the CHILD of
+   a live **Transformed** element (`matrix` = the scale about the
+   reference point, `scale_strokes` = this option). The child is
+   untouched and keeps its id; the wrapper has none. The wrapper
+   draws the child under the matrix: ON strokes it outlined-then-
+   scaled, OFF maps the geometry and keeps the authored width, so
+   OFF now holds for a non-uniform scale too. Release Transform
+   hands the child back with the operation applied.
+   * Scaling an existing wrapper with the same Scale Strokes value,
+     whose own transform is at most a translation, folds into it
+     (one wrapper, matrix `S·W·M`). Any other wrapper is wrapped
+     again. The rule is the same for ON and OFF.
+   * A partial (control-point) selection scales the whole element,
+     as before, and the selection entry becomes the whole wrapper.
+   * A layer is never wrapped; its children are.
+   * Rotate and Shear are unchanged: they still store a transform.
+     Rotation is rigid, so both stroke laws agree, and Shear has no
+     Scale Strokes option.
+   * Earlier recorded `scale_transform` operations carry no `wrap`
+     argument and replay as the stored-transform scale they were.
 3. **Rounded corners.** When `state.scale_corners` is true and the
    element is a `rounded_rect`: `rx ← rx · |sx|` and
    `ry ← ry · |sy|`. Other element types: no-op. When
    `state.scale_corners` is false: `rx` / `ry` are preserved.
+   Inside the wrapper the radii are mapped by the matrix, so when
+   `state.scale_corners` is false the child's `rx` / `ry` are
+   divided by `|sx|` / `|sy|` before wrapping, which keeps the drawn
+   radius.
 
 When `copy` is true, a duplicate of the selection is created in
 the same parent (immediately above the original in z-order); the
@@ -209,10 +255,15 @@ unmodified. The active selection moves to the duplicate.
 ### LiveElement / CompoundShape
 
 A CompoundShape (the first conformer of the LiveElement framework
-per `project_live_element_framework.md`) is scaled by recursing
-into its source operands and applying the transform there. The
-boolean op then re-evaluates on the new operands; live-ness is
-preserved.
+per `project_live_element_framework.md`) is scaled like any other
+element: it becomes the child of a Transformed wrapper (route 4
+slice 5), so its operands are untouched and live-ness is
+preserved. ⚠️ Known limit: Release Transform with Scale Strokes OFF
+on a compound or a symbol reference stores the matrix as a
+transform rather than mapping the operands, so the stroke is then
+drawn scaled. (This section said the scale recursed into the
+operands. Neither port did that: the scale was a stored transform
+on the compound.)
 
 If the user's selection contains both a CompoundShape and one of
 its operands, the deduplication pass (above) collapses them so the
@@ -258,19 +309,17 @@ shows the last entered values.
 ## Cross-app artifacts
 
 - `workspace/tools/scale.yaml` — tool spec (id `scale`, cursor,
-  shortcut `S`, gesture handlers, `tool_options_dialog: scale_options`,
-  `tool_options_dialog_on_alt_click: true`).
+  shortcut `S`, gesture handlers, `tool_options_dialog: scale_options`).
 - `workspace/dialogs/scale_options.yaml` — dialog layout, state-key
   bindings, button actions.
 - `workspace/state.yaml` — declares the eight state keys above.
 - `workspace/actions.yaml` — action wiring for OK / Cancel / Copy /
   Reset.
-- A new **`tool_options_dialog_on_alt_click`** boolean field on
-  tool yaml, parallel to the existing `tool_options_dialog`. The
-  YAML tool runtime's canvas-click dispatcher checks this field on
-  Alt-click; when truthy, it writes `state.transform_reference_point`
-  to the click coordinate and dispatches `open_dialog` with the
-  configured dialog id.
+- The Alt-click dialog is NOT a tool-yaml field. It was first specified
+  as a `tool_options_dialog_on_alt_click` boolean read by the canvas-click
+  dispatcher, but no port ever read it: every port runs the gesture from
+  the tool's `on_mouseup` (`if: tool.scale.alt_held` → `open_dialog`). The
+  field was struck on 2026-11-19 (STATUS-jas row 171).
 - New overlay render types **`reference_point_cross`** and
   **`bbox_ghost`** added to the overlay runtime in all four
   native apps (Rust, Swift, OCaml, Python).

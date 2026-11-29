@@ -149,6 +149,8 @@ public sealed partial class MainWindow : Window
 
     // ---- the open gesture, owned by the XAML thread -----------------------
     private bool _gestureOpen;
+    // G11 step 3: when the canvas sends the engine its double-click.
+    private readonly DoubleClickGate _doubleGate = new();
     private int _pressCount;
     private int _moveCount;
     private int _releaseCount;
@@ -251,7 +253,7 @@ public sealed partial class MainWindow : Window
 
     // =======================================================================
     // THE DOCK (2026-10-10): `default_layouts.yaml`'s tab groups, under SB_DOCK.
-    // The core answers the groups (`jas_dock_layout`); each group is a
+    // The engine holds the layout (`jas_layout_load`, FP-3); each group is a
     // PaneView with a tab strip, and a tab re-opens that group's pane on the
     // chosen panel. Nothing here names a panel: the ids and the tab labels are
     // the core's (`jas_panel_list` summaries, the id where it sends none).
@@ -259,13 +261,69 @@ public sealed partial class MainWindow : Window
 
     private bool _dockWanted;
     private bool _dockCollapseDone;
+    private bool _dockFloatDone;
+    /// <summary>R1-4b S2: the Left and Bottom anchored docks of the last draw (empty when none).</summary>
+    private IReadOnlyList<LayoutWire.EdgeDock> _edgeDocks = Array.Empty<LayoutWire.EdgeDock>();
+
+    /// <summary>R1-4b S2: the engine's rects for the edge docks, as last answered.</summary>
+    private LayoutWire.EdgeRectSet? _edgeRects;
+
+    /// <summary>(A) W1b: the agent pipe, when SB_MCP_PIPE=1.</summary>
+    private McpPipe? _mcpPipe;
+
+    /// <summary>
+    /// (A) W1c: what the engine says is pending, drawn as the accept bar. A
+    /// refused read hides the bar (its refusal is the canvas's row).
+    /// </summary>
+    private void OnMcpPendingChanged(McpWire.PendingRead read)
+    {
+        var text = McpWire.BarText(read);
+        ProposalText.Text = text ?? "";
+        ProposalBar.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    /// <summary>(A) W1c: the artist accepts the pending proposal; it lands as ONE undoable `ai` step.</summary>
+    private void OnProposalAccept(object sender, RoutedEventArgs e) => _canvas.McpDecide(true, "hand");
+
+    /// <summary>(A) W1c: the artist rejects it; the document returns to before the preview.</summary>
+    private void OnProposalReject(object sender, RoutedEventArgs e) => _canvas.McpDecide(false, "hand");
+
+    /// <summary>R1-4b S3 (jas 836 Low 2): the newest ask's number; an answer to an older one is stale.</summary>
+    private int _edgeAskSeq;
+
+    /// <summary>R1-4b S3: the Left column's frame, hidden until the engine's rects place it.</summary>
+    private FrameworkElement? _edgeLeftFrame;
+
+    /// <summary>R1-4b S3: one frame per Bottom group, left to right, hidden until placed.</summary>
+    private readonly List<FrameworkElement> _edgeBottomFrames = new();
+
+    /// <summary>R1-4b S4: the canvas cut now applied, left, top, right and bottom; 0 with no edge dock.</summary>
+    private (double L, double T, double R, double B) _canvasCut;
+
+    /// <summary>R1-4b S1: SB_DOCK_SNAP is sent once, on the first draw.</summary>
+    private bool _dockSnapDone;
+    /// <summary>jas 840 Low 2: the snap was SENT, not merely asked for (a refused snap sends nothing).</summary>
+    private bool _dockSnapSent;
+    /// <summary>SB_DOCK_FLOAT_TOUR's replay (FP-6, Q6.FL), while it runs.</summary>
+    private FloatTour? _floatTour;
+    private bool _floatTourAsked;
     private bool _panelMenuSynthDone;
     /// <summary>The group whose SB_PANEL_MENU_SYNTH run waits on its menu read.</summary>
     private (string Group, int Index)? _panelMenuSynth;
     private string _dockName = "";
     private StackPanel? _dockStack;
+    /// <summary>The engine's id for the anchored dock the groups belong to (FP-3).</summary>
+    private int _dockId;
 
-    private sealed record DockGroup(PaneView View, List<(string Id, Button Tab)> Tabs, UIElement Body, Button Chevron, Button Menu);
+    private sealed record DockGroup(PaneView View, List<(string Id, Button Tab)> Tabs, UIElement Body, Button Chevron, Button Menu, FrameworkElement Frame);
+
+    /// <summary>jas row 111: the dock column's scroller, the layout last drawn, and
+    /// the group an act just showed, scrolled into view while it settles.</summary>
+    private ScrollViewer? _dockScroll;
+    private LayoutWire.Anchored? _dockLast;
+    private string? _dockShowKey;
+    private DateTime _dockShowUntil;
+    private double? _dockShowLast;
     private readonly Dictionary<string, DockGroup> _dockGroups = new(StringComparer.Ordinal);
 
     private PaneView? DockGroupView(string key) => _dockGroups.TryGetValue(key, out var g) ? g.View : null;
@@ -283,7 +341,9 @@ public sealed partial class MainWindow : Window
     /// the flyout at the group's button; the synth read runs its item instead.
     /// The flyout is built from the rows alone: a separator, a toggle item where
     /// the core gave a check state, a plain item otherwise, enabled as the core
-    /// said, and a click sends the index back.
+    /// said, and a click sends the index back. An item carrying `rows` (jas
+    /// §915, an `items_from` item) is a submenu of those rows, and a row's click
+    /// sends the item's index and the row's.
     /// </summary>
     private void OnPanelMenuRead(string key, string panelId, string via, string json)
     {
@@ -300,15 +360,103 @@ public sealed partial class MainWindow : Window
             if (row.Kind == "separator") { flyout.Items.Add(new MenuFlyoutSeparator()); continue; }
             if (row.Kind != "item") { continue; }
             var (text, _) = MenuWire.Label(row.Label);
+            if (row.Rows is { } subRows)
+            {
+                var sub = new MenuFlyoutSubItem { Text = text, IsEnabled = row.Enabled };
+                AddMenuRows(sub.Items, subRows, key, panelId, row.Index, "hand");
+                flyout.Items.Add(sub);
+                continue;
+            }
             MenuFlyoutItem item = row.Checked is bool on
                 ? new ToggleMenuFlyoutItem { Text = text, IsChecked = on }
                 : new MenuFlyoutItem { Text = text };
             item.IsEnabled = row.Enabled;
+            // Row 284: the item names the command it dispatches, for a driver.
+            if (PanelMenuWire.ItemAutomationId(row) is { Length: > 0 } itemId)
+            {
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(item, itemId);
+            }
             var index = row.Index;
             item.Click += (_, _) => _canvas?.PanelMenu(new PanelMenuCmd { Group = key, PanelId = panelId, Index = index, Via = "hand" });
             flyout.Items.Add(item);
         }
         flyout.ShowAt(g.Menu);
+    }
+
+    /// <summary>
+    /// Every view that can hold a drawn panel control, in lookup order: the
+    /// toolbar, the canvas strip, the dock groups, and LAST the single pane
+    /// (`_dock`, the pane SB_PANEL runs draw into). Last, so a dock-mode lookup
+    /// resolves exactly as it did before the single pane was searched at all
+    /// (flask §1001 found three lookups that never searched it).
+    /// </summary>
+    private List<PaneView> DrawnViews()
+    {
+        var views = new List<PaneView> { _toolbar, _canvasStrip };
+        views.AddRange(_dockGroups.Values.Select(g => g.View));
+        views.Add(_dock);
+        return views;
+    }
+
+    /// <summary>Row 257 D4: a row menu READ, on the UI thread, drawn by the
+    /// pane that shows its panel; a panel no drawn pane shows is said so.</summary>
+    private void OnRowMenuRead(string panelId, string path, string json)
+    {
+        var views = DrawnViews();
+        // The view that right-tapped this row is the one waiting for its menu
+        // (flask §1001: in single-pane mode that is `_dock`, which no lookup by
+        // panel id here used to search).
+        var view = views.FirstOrDefault(v => v.AwaitsRowMenu(path))
+                   ?? views.FirstOrDefault(v => string.Equals(v._paneDrawnPanel, panelId, StringComparison.Ordinal));
+        if (view is null)
+        {
+            Report($"ROW MENU DROPPED panel={panelId} path={path} -- no drawn pane shows the panel");
+            return;
+        }
+        view.ShowRowMenu(path, json);
+    }
+
+    /// <summary>jas §915: an `items_from` item's rows as flyout items (a toggle
+    /// where the core gave a check state), each click sending the item's index
+    /// and the row's.</summary>
+    private void AddMenuRows(IList<MenuFlyoutItemBase> into, IReadOnlyList<PanelMenuSubRow> rows, string key,
+                             string panelId, int index, string via)
+    {
+        foreach (var r in rows)
+        {
+            var (text, _) = MenuWire.Label(r.Label);
+            MenuFlyoutItem item = r.Checked is bool on
+                ? new ToggleMenuFlyoutItem { Text = text, IsChecked = on }
+                : new MenuFlyoutItem { Text = text };
+            item.IsEnabled = r.Enabled;
+            var j = r.Index;
+            item.Click += (_, _) => _canvas?.PanelMenu(new PanelMenuCmd { Group = key, PanelId = panelId, Index = index, Row = j, Via = via });
+            into.Add(item);
+        }
+    }
+
+    /// <summary>
+    /// jas §915: an act asked for a panel-menu item's rows to pop up at the
+    /// control it was on (the Brushes toolbar's library button). Drawn as the
+    /// group menu's submenu is, BELOW the control (jas STATUS-flask 1045,
+    /// <see cref="PanelMenuWire.PopupPlacement"/>); a control no drawn view
+    /// holds is refused by name, never popped up somewhere else.
+    /// </summary>
+    private void OnPanelMenuPopup(DialogOpener at, PanelMenuRow item)
+    {
+        var views = DrawnViews();
+        var view = views.FirstOrDefault(v => v._paneDrawnPanel == at.Panel);
+        var el = view?.ControlAt(at.Path);
+        if (el is null || el.ActualWidth <= 0 || el.ActualHeight <= 0)
+        {
+            Report($"RUSTFAIL PANEL MENU POPUP UNDRAWN panel={at.Panel} widget={at.Widget} path={at.Path ?? "(none)"} -- no drawn control to pop it up at");
+            return;
+        }
+        var key = _dockGroups.FirstOrDefault(kv => ReferenceEquals(kv.Value.View, view)).Key ?? "pane";
+        var flyout = new MenuFlyout();
+        AddMenuRows(flyout.Items, item.Rows ?? Array.Empty<PanelMenuSubRow>(), key, at.Panel, item.Index, "popup");
+        flyout.ShowAt(el, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Placement = Enum.Parse<Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode>(PanelMenuWire.PopupPlacement) });
+        Report($"PANEL MENU POPUP SHOWN group={key} panel={at.Panel} widget={at.Widget} index={item.Index} rows={flyout.Items.Count}");
     }
 
     /// <summary>Show which tab of a group is the panel its pane now holds.</summary>
@@ -326,17 +474,524 @@ public sealed partial class MainWindow : Window
     /// <summary>
     /// A group's collapse chevron (the owner's note 3, 2026-10-11): collapsed hides
     /// the group's body and keeps its header, as the dock model's
-    /// `panel_group.collapsed` does on the Mac. The state is the dock model's, the
-    /// shell's own, never the core's. The row READS the body's visibility after
-    /// the toggle, so a chevron that hides nothing says so (Q6.DC).
+    /// `panel_group.collapsed` does on the Mac. Since FP-3 the state is the
+    /// ENGINE's: the chevron sends `toggle_group_collapsed` and this draws what the
+    /// engine answered (<see cref="OnLayoutChanged"/>). The row READS the body's
+    /// visibility after drawing, so a chevron that hides nothing says so (Q6.DC).
     /// </summary>
     private void SetDockCollapsed(string key, bool collapsed, string via)
     {
         if (!_dockGroups.TryGetValue(key, out var g)) { return; }
         g.Body.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
         g.Chevron.Content = collapsed ? "▸" : "▾";
+        // #774: the menu is hidden while its group is collapsed.
+        g.Menu.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
         var body = g.Body.Visibility == Visibility.Collapsed ? "hidden" : "visible";
         Report($"DOCK GROUP key={key} collapsed={(collapsed ? "true" : "false")} body={body} via={via}");
+    }
+
+    /// <summary>Send a group's collapse toggle to the engine; the answer is drawn by <see cref="OnLayoutChanged"/>.</summary>
+    private void ToggleDockGroup(string key, string via)
+    {
+        // R1-4b S5: a Right dock group by the Right dock's id, an edge group by its own.
+        if (_canvas is null || !_dockGroups.ContainsKey(key) || LayoutWire.GroupAddress(key, _dockId) is not { } at) { return; }
+        _canvas.LayoutOp(new LayoutOpCmd { Op = LayoutWire.ToggleCollapsed(at.DockId, at.GroupIdx), Group = key, Via = via });
+    }
+
+    /// <summary>The engine answered a layout verb: draw the touched group's collapse as it now reads.</summary>
+    private void OnLayoutChanged(string key, string via, string stateJson)
+    {
+        // Row 312: every answer carries the dock's width; drawing it is idempotent.
+        if (_dockWanted)
+        {
+            if (LayoutWire.DockPaneWidth(stateJson) is { } dockWidth) { ApplyDockWidth(dockWidth, via); }
+            else if (key == SplitterGroup) { Report($"RUSTFAIL DOCK WIDTH UNREAD via={via} -- the engine's answer carries no pane_widths.dock"); }
+        }
+        if (LayoutWire.Floating(stateJson) is { } floating) { PlaceFloating(floating, via, key); }
+        if (!key.StartsWith("dock", StringComparison.Ordinal) && !key.StartsWith("edge", StringComparison.Ordinal)) { return; }
+        if (LayoutWire.GroupCollapsed(stateJson, key) is not { } collapsed)
+        {
+            Report($"RUSTFAIL DOCK OP UNREADABLE group={key} via={via} -- the engine's answer");
+            return;
+        }
+        SetDockCollapsed(key, collapsed, via);
+    }
+
+    /// <summary>Row 312: the group key a dock resize is sent under. Never `dock…`: a
+    /// `dock{i}` key is parsed back to an anchored group (LayoutWire.FloatKey).</summary>
+    private const string SplitterGroup = "splitter";
+
+    /// <summary>Row 312: the splitter's drag, while a press holds it: where it began and the last width asked.</summary>
+    private (double StartX, double StartWidth, double LastAsk)? _splitDrag;
+
+    /// <summary>
+    /// Row 312: draw the dock at the width the engine answered
+    /// (`pane_widths.dock`), and re-plan each of its groups at the plan width
+    /// that leaves (`PaneWidthCmd`, the edge docks' route; every later open of
+    /// the group honours it). A width already drawn changes nothing; the launch
+    /// seed's answer is reported so a reader sees the engine agreed.
+    /// </summary>
+    private void ApplyDockWidth(double width, string via)
+    {
+        var avail = (long)Math.Round(DockWire.PaneAvailFor(width, PaneHost.BorderThickness.Left));
+        var row = string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"width={width:0.##} avail={avail} via={via}");
+        if (Math.Abs(width - PaneHost.Width) < 0.25)
+        {
+            if (via == "seed") { Report("DOCK WIDTH SEEDED " + row); }
+            return;
+        }
+        PaneHost.Width = width;
+        // Row 313: one command for the whole right dock, so a group that enters
+        // it later (a redock after a tear-out) opens at this width too.
+        _canvas.DockWidth(new DockWidthCmd { AvailW = avail });
+        Report("DOCK WIDTH " + row);
+    }
+
+    /// <summary>
+    /// Row 312: put the splitter on the dock column's left edge. A press captures
+    /// the pointer; each move of a whole DIP or more asks the engine for the
+    /// width the drag implies (`DockWire.DockWidthForDrag`, rounded); the release
+    /// ends the drag. The strip follows the dock's visibility.
+    /// </summary>
+    private void AddDockSplitter()
+    {
+        if (PaneHost.Parent is not Grid root)
+        {
+            Report("RUSTFAIL DOCK SPLITTER NOT PLACED -- the dock column is not in a grid");
+            return;
+        }
+        var strip = new DockSplitter { Visibility = PaneHost.Visibility };
+        Grid.SetRow(strip, Grid.GetRow(PaneHost));
+        Grid.SetColumn(strip, Grid.GetColumn(PaneHost));
+        PaneHost.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => strip.Visibility = PaneHost.Visibility);
+        strip.PointerPressed += (_, e) =>
+        {
+            if (!strip.CapturePointer(e.Pointer)) { return; }
+            e.Handled = true;
+            var x = e.GetCurrentPoint(null).Position.X;
+            _splitDrag = (x, PaneHost.Width, PaneHost.Width);
+            Report(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"DOCK SPLITTER PRESS width={PaneHost.Width:0.##} x={x:0.##}"));
+        };
+        strip.PointerMoved += (_, e) =>
+        {
+            if (_splitDrag is not { } d) { return; }
+            e.Handled = true;
+            var ask = Math.Round(DockWire.DockWidthForDrag(d.StartWidth, d.StartX, e.GetCurrentPoint(null).Position.X));
+            if (Math.Abs(ask - d.LastAsk) < 1) { return; }
+            _splitDrag = d with { LastAsk = ask };
+            _canvas.LayoutOp(new LayoutOpCmd { Op = LayoutWire.ResizeDock(ask), Group = SplitterGroup, Via = "hand" });
+        };
+        strip.PointerReleased += (_, e) =>
+        {
+            if (_splitDrag is not { } d) { return; }
+            e.Handled = true;
+            _splitDrag = null;
+            strip.ReleasePointerCapture(e.Pointer);
+            Report(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"DOCK SPLITTER RELEASE asked={d.LastAsk:0.##} drawn={PaneHost.Width:0.##}"));
+        };
+        strip.PointerCaptureLost += (_, _) => _splitDrag = null;
+        root.Children.Add(strip);
+    }
+
+    /// <summary>R1-4b S2: ask the engine for the edge-dock rects over the canvas cell as it is now.</summary>
+    private void AskEdgeRects(string cause)
+    {
+        double w = FloatLayer.ActualWidth, h = FloatLayer.ActualHeight;
+        if (w <= 0 || h <= 0)
+        {
+            // jas 836 Low 3: "not yet", not a refusal. The cell's first SizeChanged
+            // re-asks while an edge dock exists.
+            Report(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"EDGE RECTS DEFERRED cause={cause} -- the canvas cell is not laid out yet ({w}x{h}); its resize asks again"));
+            // jas 838 Low 1: a draw that asks nothing still outdates every answer in flight.
+            ++_edgeAskSeq;
+            return;
+        }
+        _canvas.EdgeRects(new EdgeRectsCmd { W = w, H = h, Cause = cause, Seq = ++_edgeAskSeq });
+    }
+
+    /// <summary>
+    /// R1-4b S2 (jas 815): the engine's rects arrived. An edge dock with no rect
+    /// to draw in is refused by name, never drawn as nothing.
+    /// </summary>
+    private void OnEdgeRectsChanged(EdgeRectsCmd asked, string answer)
+    {
+        var cause = asked.Cause;
+        // jas 836 Low 2: an answer is judged against the dock list of the draw
+        // that asked; a newer draw's ask is in flight, and its answer will land.
+        if (asked.Seq != _edgeAskSeq)
+        {
+            Report(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"EDGE RECTS STALE seq={asked.Seq} newest={_edgeAskSeq} cause={cause} -- dropped; the newest ask's answer draws"));
+            return;
+        }
+        var rects = LayoutWire.EdgeRects(answer);
+        if (LayoutWire.EdgeRectsMissing(_edgeDocks, rects) is { } why)
+        {
+            _edgeRects = null;
+            Report($"RUSTFAIL EDGE RECTS REFUSED cause={cause} -- {why}");
+            return;
+        }
+        // S4: the cut is measured against the cell the rects were ASKED over, not
+        // the cell as it is when the answer lands.
+        if (rects is null || LayoutWire.CanvasCut(rects, asked.W, asked.H) is not { } cut)
+        {
+            _edgeRects = null;
+            Report(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"RUSTFAIL EDGE DOCK DRAW REFUSED cause={cause} -- the canvas rect is not inside the cell {asked.W:0.##}x{asked.H:0.##}"));
+            return;
+        }
+        _edgeRects = rects;
+        PlaceEdgeDocks(rects);
+        ApplyCanvasCut(cut);
+        Report(LayoutWire.EdgeDockDrawnRow(_edgeDocks, rects, cut, cause));
+        // Q-flask-2: each edge group's panel at its own frame's width. The
+        // engine side re-plans only a pane whose width changed.
+        foreach (var (key, w) in LayoutWire.EdgePaneWidths(_edgeDocks, rects, PanePad, 1))
+        {
+            _canvas.PaneWidth(new PaneWidthCmd { Key = key, AvailW = w });
+        }
+    }
+
+    /// <summary>
+    /// R1-4b S3: build the Left and Bottom docks' frames on <c>EdgeDockLayer</c>,
+    /// their groups by the same builder as the Right dock's, under their edge
+    /// keys. Each stays hidden until the engine's rects place it.
+    /// </summary>
+    private void DrawEdgeDocks(Action<string, LayoutWire.Group, Panel> buildGroup)
+    {
+        EdgeDockLayer.Children.Clear();
+        _edgeLeftFrame = null;
+        _edgeBottomFrames.Clear();
+        foreach (var a in _edgeDocks)
+        {
+            var id = a.Dock.DockId;
+            if (a.Edge == "left")
+            {
+                var stack = new StackPanel();
+                for (var gi = 0; gi < a.Dock.Groups.Count; gi++) { buildGroup(LayoutWire.EdgeKey("left", id, gi)!, a.Dock.Groups[gi], stack); }
+                _edgeLeftFrame = EdgeFrame(stack, new Thickness(0, 0, 1, 0),
+                    string.Create(System.Globalization.CultureInfo.InvariantCulture, $"edgeL{id}"));
+            }
+            else
+            {
+                // Rule 6: a Bottom dock's groups sit side by side, one frame each.
+                for (var gi = 0; gi < a.Dock.Groups.Count; gi++)
+                {
+                    var key = LayoutWire.EdgeKey("bottom", id, gi)!;
+                    var stack = new StackPanel();
+                    buildGroup(key, a.Dock.Groups[gi], stack);
+                    _edgeBottomFrames.Add(EdgeFrame(stack, new Thickness(gi == 0 ? 0 : 1, 1, 0, 0), key));
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// One edge frame: the dock's light background, its inner border, and a
+    /// vertical scroll for a group taller than its rect. The AutomationId is on
+    /// the scroll, not the Border: a Border has no automation peer, so UIA would
+    /// never see it (R1-4b S6 reads these rects off the screen).
+    /// </summary>
+    private FrameworkElement EdgeFrame(Panel stack, Thickness border, string automationId)
+    {
+        var scroll = new ScrollViewer
+        {
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = stack,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(scroll, automationId);
+        var frame = new Border
+        {
+            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                Microsoft.UI.ColorHelper.FromArgb(0xFF, 0xF3, 0xF3, 0xF3)),
+            BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                Microsoft.UI.ColorHelper.FromArgb(0xFF, 0x2A, 0x2F, 0x36)),
+            BorderThickness = border,
+            RequestedTheme = ElementTheme.Light,
+            Visibility = Visibility.Collapsed,
+            Child = scroll,
+        };
+        EdgeDockLayer.Children.Add(frame);
+        return frame;
+    }
+
+    /// <summary>R1-4b S3: put each edge frame at the engine's rect; a Bottom dock's groups at equal shares of its row.</summary>
+    private void PlaceEdgeDocks(LayoutWire.EdgeRectSet rects)
+    {
+        static void Place(FrameworkElement f, LayoutWire.EdgeRect r)
+        {
+            Microsoft.UI.Xaml.Controls.Canvas.SetLeft(f, r.X);
+            Microsoft.UI.Xaml.Controls.Canvas.SetTop(f, r.Y);
+            f.Width = r.W;
+            f.Height = r.H;
+            f.Visibility = Visibility.Visible;
+        }
+        if (_edgeLeftFrame is { } left && rects.Left is { } l) { Place(left, l); }
+        if (rects.Bottom is { } b)
+        {
+            var shares = LayoutWire.RowShares(b, _edgeBottomFrames.Count);
+            for (var i = 0; i < shares.Count; i++) { Place(_edgeBottomFrames[i], shares[i]); }
+        }
+    }
+
+    /// <summary>R1-4b S4: cut the canvas surface and its overlays to the engine's canvas rect.</summary>
+    private void ApplyCanvasCut((double L, double T, double R, double B) cut)
+    {
+        _canvasCut = cut;
+        ApplySurfaceMargins();
+    }
+
+    /// <summary>
+    /// The surface's margins, from the two things that move it: the canvas cut
+    /// (S4) on every side, and the canvas strip's height (STATUS-flask 255) on
+    /// top of the surface and its hit shield only. The strip, the no-document
+    /// cover and the focus target take the cut alone. With no edge dock the cut
+    /// is 0 and every margin is what the strip alone set.
+    /// </summary>
+    private void ApplySurfaceMargins()
+    {
+        var (l, t, r, b) = _canvasCut;
+        // -1 is "no strip placed yet", which moves nothing.
+        var top = _canvasStripTop < 0 ? 0 : _canvasStripTop;
+        Canvas.Margin = new Thickness(l, t + top, r, b);
+        HitShield.Margin = new Thickness(l, t + top, r, b);
+        CanvasStripHost.Margin = new Thickness(l, t, r, 0);
+        NoDocumentCover.Margin = new Thickness(l, t, r, b);
+        CanvasFocus.Margin = new Thickness(l, t, 0, 0);
+    }
+
+    /// <summary>Each floating dock's frame on <c>FloatLayer</c>, by the engine's dock id.</summary>
+    private readonly Dictionary<int, Border> _floatFrames = new();
+
+    /// <summary>
+    /// Draw the floating docks (FP-4a): one frame per dock on the overlay, its
+    /// groups built as the anchored ones are, at the engine's (x, y) and `z`.
+    /// </summary>
+    private void DrawFloating(string stateJson, Action<string, LayoutWire.Group, Panel> buildGroup)
+    {
+        FloatLayer.Children.Clear();
+        _floatFrames.Clear();
+        var floating = LayoutWire.Floating(stateJson);
+        if (floating is null)
+        {
+            Report("RUSTFAIL FLOAT DOCK DRAW refused -- the engine's floating docks are unreadable");
+            return;
+        }
+        foreach (var f in floating)
+        {
+            var stack = new StackPanel();
+            // Row 314: a type with its own peer, so UI Automation finds the
+            // title by its id although it has no Name.
+            var title = new FloatTitleBar
+            {
+                Height = 14,
+                Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                    Microsoft.UI.ColorHelper.FromArgb(0xFF, 0xB4, 0xB4, 0xB4)),
+            };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(title, string.Create(
+                System.Globalization.CultureInfo.InvariantCulture, $"float{f.DockId}_title"));
+            stack.Children.Add(title);
+            for (var gi = 0; gi < f.Groups.Count; gi++) { buildGroup(LayoutWire.FloatKey(f.DockId, gi), f.Groups[gi], stack); }
+            var frame = new Border
+            {
+                Width = f.Width,
+                Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                    Microsoft.UI.ColorHelper.FromArgb(0xFF, 0xF3, 0xF3, 0xF3)),
+                BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                    Microsoft.UI.ColorHelper.FromArgb(0xFF, 0x80, 0x80, 0x80)),
+                BorderThickness = new Thickness(1),
+                Child = stack,
+            };
+            FloatLayer.Children.Add(frame);
+            _floatFrames[f.DockId] = frame;
+            WireFloatGestures(f.DockId, frame, title);
+        }
+        PlaceFloating(floating, "draw");
+    }
+
+    /// <summary>The title drag in progress: the dock, and the press's offset inside its frame.</summary>
+    private (int DockId, double Dx, double Dy, double X0, double Y0)? _floatDrag;
+
+    /// <summary>
+    /// A floating dock's gestures (FP-4b), as the web's `FloatingDocksView` has
+    /// them: a press on the dock raises it (`bring_to_front`); a press on the
+    /// TITLE starts a drag instead (the web's title handler stops propagation,
+    /// so it does not raise); the frame follows the pointer and the release sends
+    /// ONE `set_floating_position`; a title double-tap redocks (`redock`). Every
+    /// change is the engine's, drawn from its answer.
+    /// </summary>
+    private void WireFloatGestures(int dockId, Border frame, FloatTitleBar title)
+    {
+        var group = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"float{dockId}");
+        frame.PointerPressed += (_, e) =>
+        {
+            _canvas?.LayoutOp(new LayoutOpCmd { Op = LayoutWire.BringToFront(dockId), Group = group, Via = "hand" });
+        };
+        title.PointerPressed += (_, e) =>
+        {
+            e.Handled = true;
+            var at = e.GetCurrentPoint(FloatLayer).Position;
+            var x0 = Microsoft.UI.Xaml.Controls.Canvas.GetLeft(frame);
+            var y0 = Microsoft.UI.Xaml.Controls.Canvas.GetTop(frame);
+            _floatDrag = (dockId, at.X - x0, at.Y - y0, x0, y0);
+            title.CapturePointer(e.Pointer);
+        };
+        title.PointerMoved += (_, e) =>
+        {
+            if (_floatDrag is not { } d || d.DockId != dockId) { return; }
+            var at = e.GetCurrentPoint(FloatLayer).Position;
+            Microsoft.UI.Xaml.Controls.Canvas.SetLeft(frame, at.X - d.Dx);
+            Microsoft.UI.Xaml.Controls.Canvas.SetTop(frame, at.Y - d.Dy);
+        };
+        title.PointerReleased += (_, e) =>
+        {
+            if (_floatDrag is not { } d || d.DockId != dockId) { return; }
+            _floatDrag = null;
+            title.ReleasePointerCapture(e.Pointer);
+            var x = Microsoft.UI.Xaml.Controls.Canvas.GetLeft(frame);
+            var y = Microsoft.UI.Xaml.Controls.Canvas.GetTop(frame);
+            // A press released where it began (half of a double-tap) moved nothing.
+            if (x == d.X0 && y == d.Y0) { return; }
+            Report(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"FLOAT DOCK DRAG id={dockId} x={x} y={y} via=hand"));
+            _canvas?.LayoutOp(new LayoutOpCmd { Op = LayoutWire.SetFloatingPosition(dockId, x, y), Group = group, Via = "hand" });
+        };
+        title.PointerCaptureLost += (_, _) => _floatDrag = null;
+        title.DoubleTapped += (_, e) =>
+        {
+            e.Handled = true;
+            _floatDrag = null;
+            _canvas?.LayoutOp(new LayoutOpCmd { Op = LayoutWire.Redock(dockId), Group = group, Via = "hand" });
+        };
+    }
+
+    /// <summary>The press a tear-out drag started at, in canvas-cell coordinates, and the element that claimed it.</summary>
+    private Windows.Foundation.Point? _tearFrom;
+    private UIElement? _tearSource;
+    /// <summary>Where the tear-out was released, in canvas-cell coordinates; read by the op builder.</summary>
+    private double _tearX, _tearY;
+
+    /// <summary>
+    /// A drag out of an anchored group tears it out (FP-5), as the web's dock-tab
+    /// drop does: a tab detaches its panel (`detach_panel`), the strip's empty part
+    /// detaches the group (`detach_group`), at the release point over the canvas.
+    /// The handlers see handled events too, because a Button handles its own press.
+    /// No viewport is sent, so the engine never snaps: this shell draws one
+    /// anchored dock, and a dock snapped to another edge would have nowhere to draw.
+    /// </summary>
+    private void WireTearOut(UIElement source, string key, Func<string> op)
+    {
+        // A Button captures its own press, so a tab's release returns to it. The
+        // strip claims only a press on its OWN empty part (a tab's press bubbles
+        // to it too) and captures the pointer, so its release returns to it.
+        var isButton = source is Microsoft.UI.Xaml.Controls.Primitives.ButtonBase;
+        source.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
+        {
+            if (!isButton && !ReferenceEquals(e.OriginalSource, source)) { return; }
+            _tearFrom = e.GetCurrentPoint(FloatLayer).Position;
+            _tearSource = source;
+            if (!isButton) { source.CapturePointer(e.Pointer); }
+        }), handledEventsToo: true);
+        source.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, e) =>
+        {
+            if (!ReferenceEquals(_tearSource, source) || _tearFrom is not { } from) { return; }
+            _tearFrom = null;
+            _tearSource = null;
+            if (!isButton) { source.ReleasePointerCapture(e.Pointer); }
+            var at = e.GetCurrentPoint(FloatLayer).Position;
+            if (!LayoutWire.TearsOut(at.X - from.X, at.Y - from.Y, at.X, at.Y, FloatLayer.ActualWidth, FloatLayer.ActualHeight)) { return; }
+            (_tearX, _tearY) = (at.X, at.Y);
+            Report(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"DOCK TEAR-OUT group={key} x={at.X} y={at.Y} via=hand"));
+            _canvas?.LayoutOp(new LayoutOpCmd { Op = op(), Group = key, Via = "hand" });
+        }), handledEventsToo: true);
+    }
+
+    /// <summary>How many floating docks the last placement drew, so an all-anchored dock stays quiet.</summary>
+    private int _floatDrawn;
+
+    /// <summary>
+    /// Draw the engine's floating docks where it put them, then let the float
+    /// tour read that answer. <paramref name="answeredGroup"/> is the group an
+    /// in-place answer names, or null for a draw (Q-flask-1).
+    /// </summary>
+    private void PlaceFloating(IReadOnlyList<LayoutWire.Floated> floating, string via, string? answeredGroup = null)
+    {
+        PlaceFloatingFrames(floating, via);
+        // A resize's clamp is nobody's answer: the tour reads only the placements its ops caused.
+        if (via != "resize") { AdvanceFloatTour(floating, answeredGroup); }
+    }
+
+    /// <summary>
+    /// SB_DOCK_FLOAT_TOUR (FP-6, Q6.FL): read the answer to the step in flight,
+    /// then send the next one, through the same `LayoutOp` the gestures send.
+    /// `FloatTour` decides every op and row; this only carries them out.
+    /// </summary>
+    private void AdvanceFloatTour(IReadOnlyList<LayoutWire.Floated> floating, string? answeredGroup)
+    {
+        if (_floatTour is null) { return; }
+        if (_floatTour.Observe(floating, answeredGroup) is { } read) { Report(read); }
+        SendFloatTourStep();
+    }
+
+    /// <summary>Send the tour's next op, or write its DONE row once the last answer is read.</summary>
+    private void SendFloatTourStep()
+    {
+        if (_floatTour is null) { return; }
+        if (_floatTour.Finished)
+        {
+            var docked = _dockGroups.Where(d => d.Key.StartsWith("dock", StringComparison.Ordinal)).ToList();
+            Report($"FLOAT TOUR DONE steps={FloatTour.Steps} groups={docked.Count} tabs={docked.Sum(d => d.Value.Tabs.Count)}");
+            _floatTour = null;
+            return;
+        }
+        if (_floatTour.Next(_dockId) is not { } step) { return; }
+        Report(step.Row);
+        if (step.Op is null) { _floatTour = null; return; }
+        _canvas.LayoutOp(new LayoutOpCmd { Op = step.Op, Group = step.Group, Via = "synth" });
+    }
+
+    /// <summary>Put each floating frame at the engine's (x, y) and `z`, and say so in one row.</summary>
+    private void PlaceFloatingFrames(IReadOnlyList<LayoutWire.Floated> floating, string via)
+    {
+        var placed = new List<string>();
+        foreach (var f in floating)
+        {
+            if (!_floatFrames.TryGetValue(f.DockId, out var frame)) { continue; }
+            Microsoft.UI.Xaml.Controls.Canvas.SetLeft(frame, f.X);
+            Microsoft.UI.Xaml.Controls.Canvas.SetTop(frame, f.Y);
+            Microsoft.UI.Xaml.Controls.Canvas.SetZIndex(frame, f.Z);
+            placed.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{f.DockId}@{f.X},{f.Y}z{f.Z}"));
+        }
+        // Quiet while nothing floats and nothing just stopped floating (flask §510:
+        // `docks=0` rode every layout answer, which was noise).
+        var was = _floatDrawn;
+        _floatDrawn = floating.Count;
+        if (floating.Count == 0 && was == 0) { return; }
+        Report($"FLOAT DOCK PLACED docks={floating.Count} groups={floating.Sum(f => f.Groups.Count)} "
+             + $"at=[{string.Join(";", placed)}] via={via}");
+    }
+
+    /// <summary>
+    /// jas row 111: while an act's shown group settles (its plan and the groups
+    /// above it still drawing), keep it inside the dock's viewport with the
+    /// smallest scroll (<see cref="LayoutWire.ScrollToShow"/>). Stops after 2 s.
+    /// </summary>
+    private void ScrollShownGroupIntoView()
+    {
+        if (_dockShowKey is not { } key || _dockScroll is null || _dockStack is null) { return; }
+        if (DateTime.UtcNow > _dockShowUntil) { _dockShowKey = null; return; }
+        if (!_dockGroups.TryGetValue(key, out var group) || group.Frame.ActualHeight <= 0) { return; }
+        var top = group.Frame.TransformToVisual(_dockStack).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+        var target = LayoutWire.ScrollToShow(top, group.Frame.ActualHeight, _dockScroll.VerticalOffset, _dockScroll.ViewportHeight);
+        if (target is not { } y || y == _dockShowLast) { return; }
+        _dockShowLast = y;
+        Report($"DOCK SHOW key={key} top={top:0} height={group.Frame.ActualHeight:0} viewport={_dockScroll.ViewportHeight:0} "
+             + $"offset={_dockScroll.VerticalOffset:0}->{y:0}");
+        _dockScroll.ChangeView(null, y, null, disableAnimation: true);
     }
 
     /// <summary>The core published the dock's groups: build one frame per group, on the UI thread.</summary>
@@ -357,30 +1012,61 @@ public sealed partial class MainWindow : Window
                     labels[id] = sum.ValueKind == System.Text.Json.JsonValueKind.String ? sum.GetString() ?? id : id;
                 }
             }
-            using var doc = System.Text.Json.JsonDocument.Parse(snap.LayoutJson);
+            var read = LayoutWire.Dock(snap.LayoutJson);
+            if (read is null)
+            {
+                Report($"RUSTFAIL DOCK DRAW refused -- the layout for {snap.Name} is unreadable");
+                return;
+            }
+            _dockId = read.DockId;
             _dockStack.Children.Clear();
             _dockGroups.Clear();
-            var i = 0;
-            foreach (var g in doc.RootElement.GetProperty("groups").EnumerateArray())
+            // One builder for a group's frame, anchored or floating (FP-4a).
+            void BuildGroup(string key, LayoutWire.Group g, Panel host)
             {
-                var ids = g.GetProperty("panels").EnumerateArray().Select(v => v.GetString() ?? "").ToList();
-                if (ids.Count == 0) { continue; }
-                var key = SbWinUi.Canvas.DockPaneKey(i++);
-                var tabs = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(4, 4, 4, 0) };
+                var ids = g.Panels.ToList();
+                // A transparent background makes the strip's empty part hittable, so a
+                // drag that starts there tears the whole group out (FP-5). Row 194: a
+                // TabStrip, not a StackPanel, so tabs that do not fit shrink their
+                // labels (with an ellipsis) instead of the last one being clipped.
+                var tabs = new TabStrip
+                {
+                    Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                };
                 var tabList = new List<(string, Button)>();
+                // R1-4b S5: a tear-out from an edge group detaches from ITS dock.
+                var address = LayoutWire.GroupAddress(key, _dockId);
+                if (address is { } ga) { WireTearOut(tabs, key, () => LayoutWire.DetachGroup(ga.DockId, ga.GroupIdx, _tearX, _tearY)); }
                 foreach (var id in ids)
                 {
                     var panelId = id;
+                    var panelIdx = ids.IndexOf(id);
+                    var label = labels.TryGetValue(id, out var l) ? l : id;
+                    // Row 194: the label trims with an ellipsis when its tab shrinks.
                     var tab = new Button
                     {
-                        Content = labels.TryGetValue(id, out var l) ? l : id,
+                        Content = new TextBlock
+                        {
+                            Text = label,
+                            TextTrimming = TextTrimming.CharacterEllipsis,
+                            TextWrapping = TextWrapping.NoWrap,
+                        },
                         FontSize = 11,
                         Padding = new Thickness(6, 2, 6, 2),
                         Margin = new Thickness(0, 0, 2, 0),
                         MinWidth = 0,
                         MinHeight = 0,
+                        // A shrunk tab FILLS the width TabStrip gives it, as a web
+                        // flex item does; left-aligned, a trimmed label left the
+                        // button narrower than its slot and the gaps uneven.
+                        HorizontalAlignment = HorizontalAlignment.Stretch,
                     };
+                    // The tab's accessible name stays its whole label, cut or not.
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tab, label);
+                    // Row 284: the tab names its panel and its group for a driver.
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(tab, DockWire.TabAutomationId(key, panelId));
                     tab.Click += (_, _) => _canvas.OpenPane(key, panelId, PaneAvailW);
+                    if (address is { } ta) { WireTearOut(tab, key, () => LayoutWire.DetachPanel(ta.DockId, ta.GroupIdx, panelIdx, _tearX, _tearY)); }
                     tabs.Children.Add(tab);
                     tabList.Add((id, tab));
                 }
@@ -400,8 +1086,12 @@ public sealed partial class MainWindow : Window
                 };
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(chevron, key + "_collapse");
                 ToolTipService.SetToolTip(chevron, "Collapse/Expand");
-                chevron.Click += (_, _) => SetDockCollapsed(groupKey, scroll.Visibility == Visibility.Visible, "hand");
-                tabs.Children.Add(chevron);
+                chevron.Click += (_, _) => ToggleDockGroup(groupKey, "hand");
+                // The 10-30 sitting, finding 7 (#774): the chevron and the menu sit at
+                // the header's TRAILING edge whatever the tab count, in their own
+                // `Auto` column; the tabs fill the `*` column (still the tear-out handle).
+                var trailing = new StackPanel { Orientation = Orientation.Horizontal };
+                trailing.Children.Add(chevron);
                 // The panel menu (the owner's note 3, 2026-10-12): the core's rows
                 // for the group's CURRENT panel, read when it is opened.
                 var menuButton = new Button
@@ -415,9 +1105,16 @@ public sealed partial class MainWindow : Window
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(menuButton, key + "_menu");
                 ToolTipService.SetToolTip(menuButton, "Panel menu");
                 menuButton.Click += (_, _) => RequestPanelMenu(groupKey, "hand");
-                tabs.Children.Add(menuButton);
+                trailing.Children.Add(menuButton);
+                var header = new Grid { Margin = new Thickness(4, 4, 4, 0) };
+                header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                Grid.SetColumn(tabs, 0);
+                Grid.SetColumn(trailing, 1);
+                header.Children.Add(tabs);
+                header.Children.Add(trailing);
                 var body = new StackPanel();
-                body.Children.Add(tabs);
+                body.Children.Add(header);
                 body.Children.Add(scroll);
                 var frame = new Border
                 {
@@ -426,30 +1123,163 @@ public sealed partial class MainWindow : Window
                     BorderThickness = new Thickness(0, 0, 0, 1),
                     Child = body,
                 };
-                _dockStack.Children.Add(frame);
-                // In range by construction: the render thread refused the dock otherwise.
-                var active = g.TryGetProperty("active", out var a) ? a.GetInt32() : 0;
-                if (active < 0 || active >= ids.Count)
-                {
-                    Report($"RUSTFAIL DOCK DRAW refused -- {key} has {ids.Count} panel(s) and active={active}");
-                    continue;
-                }
-                _dockGroups[key] = new DockGroup(new PaneView(this, frame, scroll, PaneAvailW, ids[active], topAligned: true), tabList, scroll, chevron, menuButton);
+                host.Children.Add(frame);
+                // In range by construction: `LayoutWire.Dock` refuses an `active` outside its group.
+                var active = g.Active;
+                _dockGroups[key] = new DockGroup(new PaneView(this, frame, scroll, PaneAvailW, ids[active], topAligned: true), tabList, scroll, chevron, menuButton, frame);
                 MarkDockTab(key, ids[active]);
+                // The engine's collapse, drawn silently at build (the YAML seeds every group open).
+                // #774: the menu is hidden while its group is collapsed.
+                if (g.Collapsed) { scroll.Visibility = Visibility.Collapsed; chevron.Content = "▸"; menuButton.Visibility = Visibility.Collapsed; }
+                // A floating group's collapse is addressed by its own dock id,
+                // which FP-4a does not send; its chevron is hidden, not inert.
+                // An edge group's is addressed (R1-4b S5), so it shows.
+                if (address is null) { chevron.Visibility = Visibility.Collapsed; }
             }
-            Report($"DOCK DRAWN name={snap.Name} groups={_dockGroups.Count} "
-                 + $"tabs={_dockGroups.Values.Sum(d => d.Tabs.Count)}");
+            var i = 0;
+            foreach (var g in read.Groups) { BuildGroup(SbWinUi.Canvas.DockPaneKey(i++), g, _dockStack); }
+            // jas row 111 (spec #912): an ACT (Window > <panel>) that left a panel
+            // newly on screen scrolls its group into the dock's view. A view act:
+            // the layout is unchanged. It settles as the groups' plans arrive.
+            var shown = snap.Cause == "act" ? LayoutWire.ShownGroup(_dockLast, read) : null;
+            _dockLast = read;
+            if (shown is { } showIdx)
+            {
+                _dockShowKey = SbWinUi.Canvas.DockPaneKey(showIdx);
+                _dockShowUntil = DateTime.UtcNow.AddSeconds(2);
+                _dockShowLast = null;
+                Report($"DOCK SHOW ASKED key={_dockShowKey} panel={read.Groups[showIdx].Panels[read.Groups[showIdx].Active]}");
+            }
+            // DOCK DRAWN counts the ANCHORED groups only: Q6.D compares it with the
+            // `dock{i}` panes, and a floating group is not one.
+            var docked = _dockGroups.Where(d => d.Key.StartsWith("dock", StringComparison.Ordinal)).ToList();
+            // A republish after a verb (FP-4a) is REDRAWN, so Q6.D's DOCK DRAWN stays the load's.
+            Report($"{(snap.Cause == "open" ? "DOCK DRAWN" : "DOCK REDRAWN")} name={snap.Name} groups={docked.Count} "
+                 + $"tabs={docked.Sum(d => d.Value.Tabs.Count)}");
+            DrawFloating(snap.LayoutJson, BuildGroup);
             // SB_DOCK_COLLAPSE=<group key>: the chevron replayed through its own
             // method, collapse then expand (Q6.DC). An unknown key is refused by name.
+            // SB_DOCK_FLOAT=<dock key>:<x>,<y> (FP-4a): that anchored group detached to
+            // a floating dock at (x, y), through the engine's `detach_group`, once.
+            var floatKnob = Environment.GetEnvironmentVariable("SB_DOCK_FLOAT");
+            if (!_dockFloatDone && !string.IsNullOrWhiteSpace(floatKnob))
+            {
+                _dockFloatDone = true;
+                var parts = floatKnob.Trim().Split(':', ',');
+                var inv = System.Globalization.CultureInfo.InvariantCulture;
+                if (parts.Length == 3 && _dockGroups.ContainsKey(parts[0]) && parts[0].StartsWith("dock", StringComparison.Ordinal)
+                    && int.TryParse(parts[0].AsSpan(4), System.Globalization.NumberStyles.None, inv, out var fi)
+                    && double.TryParse(parts[1], System.Globalization.NumberStyles.Float, inv, out var fx)
+                    && double.TryParse(parts[2], System.Globalization.NumberStyles.Float, inv, out var fy))
+                {
+                    _canvas.LayoutOp(new LayoutOpCmd { Op = LayoutWire.DetachGroup(_dockId, fi, fx, fy), Group = parts[0], Via = "synth" });
+                }
+                else
+                {
+                    Report($"RUSTFAIL DOCK FLOAT REFUSED value={floatKnob.Trim()} -- want <dock key>:<x>,<y> with a key of the {docked.Count} anchored group(s)");
+                }
+            }
+            // R1-4b S1 (flask 829): every Left or Bottom anchored dock the engine
+            // holds is named, so a run reads what the engine made. Nothing is
+            // written when there is none, so every SB_DOCK baseline is unchanged.
+            var anchoredAll = LayoutWire.AnchoredDocks(snap.LayoutJson);
+            if (anchoredAll is null)
+            {
+                Report("RUSTFAIL EDGE DOCKS UNREADABLE -- the engine's anchored docks");
+            }
+            else if (anchoredAll.Any(a => a.Edge != "right"))
+            {
+                string Edge(string e) => anchoredAll.FirstOrDefault(a => a.Edge == e) is { } a
+                    ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"dock{a.Dock.DockId}:{a.Dock.Groups.Count}") : "-";
+                Report($"EDGE DOCKS left={Edge("left")} bottom={Edge("bottom")} cause={snap.Cause}");
+            }
+            // R1-4b S2: the rects are asked for on every draw that holds an edge
+            // dock, with the cell as it is now (jas 823: never stored).
+            _edgeDocks = anchoredAll?.Where(a => a.Edge is "left" or "bottom").ToList() ?? new List<LayoutWire.EdgeDock>();
+            DrawEdgeDocks(BuildGroup);
+            // jas 836 Low 1: the new frames stand at the last good rects while
+            // their own answer is asked for, so a redraw never blanks them; the
+            // answer then places them, or refuses by name.
+            if (_edgeRects is { } lastRects && _edgeDocks.Count > 0
+                && LayoutWire.EdgeRectsMissing(_edgeDocks, lastRects) is null) { PlaceEdgeDocks(lastRects); }
+            else { _edgeRects = null; }
+            if (_edgeDocks.Count > 0)
+            {
+                // SB_EDGE_ASK_TWICE=1 (R1-4b S6, jas 838 Low 2): the draw asks
+                // twice, so the first answer lands behind a newer ask and must be
+                // dropped as EDGE RECTS STALE; only the second draws.
+                if (Environment.GetEnvironmentVariable("SB_EDGE_ASK_TWICE") == "1") { AskEdgeRects("draw"); }
+                AskEdgeRects("draw");
+            }
+            else if (_canvasCut != default)
+            {
+                // The last edge dock went: the canvas takes its strips back, and
+                // an answer still in flight is stale (jas 838 Low 1).
+                ++_edgeAskSeq;
+                ApplyCanvasCut(default);
+                Report($"EDGE DOCK DRAWN left=- bottom=- cut=0,0,0,0 cause={snap.Cause}");
+            }
+            // SB_DOCK_SNAP=<dock key>:<left|bottom> (R1-4b S1): that anchored group
+            // is dropped ON that edge of the canvas cell, through the engine's own
+            // drop-snap (`detach_group` with the cell as the viewport), once.
+            var snapKnob = Environment.GetEnvironmentVariable("SB_DOCK_SNAP");
+            if (!_dockSnapDone && !string.IsNullOrWhiteSpace(snapKnob))
+            {
+                _dockSnapDone = true;
+                double cw = FloatLayer.ActualWidth, ch = FloatLayer.ActualHeight;
+                if (LayoutWire.ParseDockSnap(snapKnob, docked.Count) is not { } sn)
+                {
+                    Report($"RUSTFAIL DOCK SNAP REFUSED value={snapKnob.Trim()} -- want <dock key>:<left|bottom> with a key of the {docked.Count} anchored group(s)");
+                }
+                else if (cw <= 0 || ch <= 0)
+                {
+                    Report(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                        $"RUSTFAIL DOCK SNAP REFUSED value={snapKnob.Trim()} -- the canvas cell is not laid out ({cw}x{ch})"));
+                }
+                else
+                {
+                    Report(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                        $"DOCK SNAP SENT group=dock{sn.Idx} edge={sn.Edge} cell={cw}x{ch} via=synth"));
+                    _dockSnapSent = true;
+                    _canvas.LayoutOp(new LayoutOpCmd { Op = LayoutWire.DetachGroupToEdge(_dockId, sn.Idx, sn.Edge, cw, ch), Group = "snap", Via = "synth" });
+                }
+            }
+            // SB_DOCK_FLOAT_TOUR=<dock key>,<dock key> (FP-6, Q6.FL): two groups
+            // float, the first moves and is raised, both redock; one op at a time.
+            var tourKnob = Environment.GetEnvironmentVariable("SB_DOCK_FLOAT_TOUR");
+            if (!_floatTourAsked && !string.IsNullOrWhiteSpace(tourKnob))
+            {
+                _floatTourAsked = true;
+                _floatTour = FloatTour.Parse(tourKnob, docked.Count);
+                if (_floatTour is null)
+                {
+                    Report($"RUSTFAIL FLOAT TOUR REFUSED value={tourKnob.Trim()} -- want two distinct keys of the {docked.Count} anchored group(s)");
+                }
+                else
+                {
+                    SendFloatTourStep();
+                }
+            }
             var collapseKnob = Environment.GetEnvironmentVariable("SB_DOCK_COLLAPSE");
-            if (!_dockCollapseDone && !string.IsNullOrWhiteSpace(collapseKnob))
+            // An edge group's key (R1-4b S5) exists only once SB_DOCK_SNAP's
+            // answer is drawn, so the knob waits for that draw, not the load's.
+            var collapseWaits = collapseKnob is not null && collapseKnob.Trim().StartsWith("edge", StringComparison.Ordinal)
+                && _dockSnapSent && _edgeDocks.Count == 0;
+            if (!_dockCollapseDone && !collapseWaits && !string.IsNullOrWhiteSpace(collapseKnob))
             {
                 _dockCollapseDone = true;
                 var ck = collapseKnob.Trim();
-                if (_dockGroups.ContainsKey(ck))
+                if (_floatTour is not null && _floatTour.Names(ck))
                 {
-                    SetDockCollapsed(ck, true, "synth");
-                    SetDockCollapsed(ck, false, "synth");
+                    // Q-flask-4 (jas 844): the tour matches answers by group, so a
+                    // collapse of its own key would race a step; refused, never raced.
+                    Report($"RUSTFAIL DOCK COLLAPSE REFUSED key={ck} -- it is a key of SB_DOCK_FLOAT_TOUR, whose steps would read its answers");
+                }
+                else if (_dockGroups.ContainsKey(ck))
+                {
+                    // Through the engine, as the chevron goes: toggle, then toggle back.
+                    ToggleDockGroup(ck, "synth");
+                    ToggleDockGroup(ck, "synth");
                 }
                 else
                 {
@@ -487,7 +1317,6 @@ public sealed partial class MainWindow : Window
     }
     private bool _toolbarRefused;
 
-    /// <summary>A registry pane's new plan was published. Draw it, on the UI thread.</summary>
     /// <summary>
     /// jas §274: the engine closed its one document (false) or a load opened
     /// one again (true). Closed, the surface is covered and no key reaches the
@@ -505,10 +1334,49 @@ public sealed partial class MainWindow : Window
     /// <summary>S2: whether the dialog layer is up, so input belongs to it.</summary>
     private bool DialogShown => DialogLayer.Visibility == Visibility.Visible;
 
+    /// <summary>#783: the outside press a flyout's smoke holds, if any.</summary>
+    private readonly OutsidePress _outsidePress = new();
+
+    /// <summary>#783: whether the dialog last drawn is modal; a press on a
+    /// modal dialog's smoke only swallows.</summary>
+    private bool _dialogModal = true;
+
+    /// <summary>#783: the smoke under a modal dialog (the old backdrop) and
+    /// under a flyout (clear, and still hit-testable, unlike no brush).</summary>
+    private readonly Microsoft.UI.Xaml.Media.SolidColorBrush _dialogDim =
+        new(Microsoft.UI.ColorHelper.FromArgb(0x80, 0x00, 0x00, 0x00));
+    private readonly Microsoft.UI.Xaml.Media.SolidColorBrush _dialogClear =
+        new(Microsoft.UI.Colors.Transparent);
+
     /// <summary>S2: the view drawing the open dialog, rebuilt when the dialog's id changes.</summary>
     private PaneView? _dialogView;
     private string? _dialogViewId;
     private long _dialogViewW;
+
+    /// <summary>
+    /// #783: the rect, in the dialog layer's DIPs, of the panel control that
+    /// opened the dialog, or null when no drawn view holds it. The layer spans
+    /// the window's root grid, so the root's coordinates are the layer's.
+    /// </summary>
+    private (double X, double Y, double W, double H)? AnchorOf(DialogOpener? opener)
+    {
+        if (opener is null) { return null; }
+        var views = DrawnViews();
+        var el = views.FirstOrDefault(v => v._paneDrawnPanel == opener.Panel)?.ControlAt(opener.Path);
+        if (el is null || el.ActualWidth <= 0 || el.ActualHeight <= 0) { return null; }
+        var r = el.TransformToVisual((UIElement)Content)
+                  .TransformBounds(new Windows.Foundation.Rect(0, 0, el.ActualWidth, el.ActualHeight));
+        return (r.X, r.Y, r.Width, r.Height);
+    }
+
+    /// <summary>#783: the dismissing press ended; the smoke a close left up goes with it.</summary>
+    private void EndOutsidePress()
+    {
+        if (!_outsidePress.Released()) { return; }
+        DialogLayer.Visibility = Visibility.Collapsed;
+        DialogFrame.Visibility = Visibility.Visible;
+        Report("DIALOG SMOKE RELEASED");
+    }
 
     /// <summary>
     /// S2: draw the engine's newest dialog reading. Open: the TOP dialog's plan
@@ -527,11 +1395,15 @@ public sealed partial class MainWindow : Window
         if (!r.Open)
         {
             var was = _dialogViewId;
-            DialogLayer.Visibility = Visibility.Collapsed;
+            // #783: a flyout's dismissing press holds the clear smoke up, with
+            // the frame gone, until that press is released.
+            var held = !_outsidePress.HideOnClose();
+            if (held) { DialogFrame.Visibility = Visibility.Collapsed; }
+            else { DialogLayer.Visibility = Visibility.Collapsed; }
             DialogScroll.Content = null;
             _dialogView = null;
             _dialogViewId = null;
-            if (was is not null) { Report($"DIALOG HIDDEN dialog={was} seq={snap.Seq} cause={snap.Cause}"); }
+            if (was is not null) { Report($"DIALOG HIDDEN dialog={was} seq={snap.Seq} cause={snap.Cause}{(held ? " smoke=held" : "")}"); }
             return;
         }
         // A view's width is fixed at build, so a new dialog OR a new width
@@ -548,6 +1420,20 @@ public sealed partial class MainWindow : Window
         var windowH = ((FrameworkElement)Content).ActualHeight;
         if (windowH > 0) { DialogScroll.MaxHeight = windowH * 0.8; }
         DialogTitle.Text = r.Summary;
+        // #783: a flyout is a bare popover beside the control that opened it; a
+        // modal dialog is dimmed, titled and centred.
+        _dialogModal = r.Modal;
+        _outsidePress.Opened();
+        var look = DialogWire.Look(r.Modal, r.Modal ? null : AnchorOf(snap.Opener));
+        DialogSmoke.Background = look.Dim ? _dialogDim : _dialogClear;
+        DialogTitleBar.Visibility = look.TitleBar ? Visibility.Visible : Visibility.Collapsed;
+        var placed = look.Left.HasValue && look.Top.HasValue;
+        DialogFrame.HorizontalAlignment = placed ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+        DialogFrame.VerticalAlignment = placed ? VerticalAlignment.Top : VerticalAlignment.Center;
+        DialogFrame.Margin = placed
+            ? new Thickness(look.Left.GetValueOrDefault(), look.Top.GetValueOrDefault(), 0, 0)
+            : new Thickness(0);
+        DialogFrame.Visibility = Visibility.Visible;
         var first = DialogLayer.Visibility != Visibility.Visible;
         DialogLayer.Visibility = Visibility.Visible;
         try { _dialogView.DrawPane(new PanelSnapshot(r.Id, r.PlanJson!, snap.Seq, snap.Cause)); }
@@ -556,12 +1442,16 @@ public sealed partial class MainWindow : Window
             Report($"RUSTFAIL DIALOG DRAW threw {ex.GetType().Name}: {ex.Message}");
             return;
         }
-        // Keyboard focus goes into the layer, so Escape and Tab start there.
-        if (first) { DialogClose.Focus(FocusState.Programmatic); }
+        // Keyboard focus goes into the layer, so Escape and Tab start there. A
+        // flyout has no close box; Escape reaches the root's key handler.
+        if (first && look.TitleBar) { DialogClose.Focus(FocusState.Programmatic); }
+        var at = placed ? $"{look.Left:0.#},{look.Top:0.#}" : "centre";
         Report($"DIALOG SHOWN dialog={r.Id} depth={r.Depth} modal={(r.Modal ? "true" : "false")} avail-w={snap.AvailW} "
-             + $"seq={snap.Seq} cause={snap.Cause} frame-dips={DialogFrame.ActualWidth:0}x{DialogFrame.ActualHeight:0}");
+             + $"seq={snap.Seq} cause={snap.Cause} frame-dips={DialogFrame.ActualWidth:0}x{DialogFrame.ActualHeight:0} "
+             + $"look={(look.Dim ? "modal" : "popover")} at-dips={at} opener={snap.Opener?.Widget ?? "-"}");
     }
 
+    /// <summary>A registry pane's new plan was published. Draw it, on the UI thread.</summary>
     private void OnPaneChanged(string key)
     {
         if (!_canvas.Panes.TryGetValue(key, out var snap)) { return; }
@@ -576,7 +1466,8 @@ public sealed partial class MainWindow : Window
             Report($"RUSTFAIL {(key == SbWinUi.Canvas.ToolbarPaneKey ? "TOOLBAR" : $"PANE key={key}")} DRAW threw "
                  + $"{ex.GetType().Name}: {ex.Message}");
         }
-        if (key.StartsWith("dock", StringComparison.Ordinal)) { MarkDockTab(key, snap.PanelId); }
+        if (key.StartsWith("dock", StringComparison.Ordinal) || key.StartsWith("float", StringComparison.Ordinal)
+            || key.StartsWith("edge", StringComparison.Ordinal)) { MarkDockTab(key, snap.PanelId); }
     }
 
     /// <summary>
@@ -601,8 +1492,7 @@ public sealed partial class MainWindow : Window
         _canvasStripTop = top;
         CanvasStripHost.Height = top;
         CanvasStripHost.Visibility = top > 0 ? Visibility.Visible : Visibility.Collapsed;
-        Canvas.Margin = new Thickness(0, top, 0, 0);
-        HitShield.Margin = new Thickness(0, top, 0, 0);
+        ApplySurfaceMargins();
         // A layout pass even when nothing moved (a zero strip), so the deferred
         // HITTARGET row is always written.
         Canvas.InvalidateArrange();
@@ -625,14 +1515,101 @@ public sealed partial class MainWindow : Window
         _canvas.SceneCompleted = AfterScene;
         _canvas.MenuChanged = OnMenuChanged;
         _canvas.DocumentDirtyChanged = OnDocumentDirtyChanged;
+        _canvas.MenuKeyChord = InvokeByKey;
         _canvas.HashTaken = OnHashTaken;
         _canvas.PanelChanged = OnPanelChanged;
         _canvas.PaneChanged = OnPaneChanged;
         _canvas.PanelMenuRead = OnPanelMenuRead;
+        _canvas.RowMenuRead = OnRowMenuRead;
+        _canvas.PanelMenuPopup = OnPanelMenuPopup;
         _canvas.DockChanged = OnDockChanged;
+        _canvas.LayoutChanged = OnLayoutChanged;
+        _canvas.EdgeRectsChanged = OnEdgeRectsChanged;
+        // SB_MCP_PIPE=1 ((A) W1b): serve the agent pipe, one client at a time.
+        // Its lines go to the render queue; the engine's answers come back
+        // through the canvas to the pipe's outbox.
+        if (Environment.GetEnvironmentVariable("SB_MCP_PIPE") == "1")
+        {
+            var pipe = new McpPipe(McpWire.PipeName(Environment.ProcessId), a => _canvas.McpAttach(a), l => _canvas.McpLine(l), Report);
+            _canvas.McpOut = pipe.Write;
+            _canvas.McpPendingChanged = OnMcpPendingChanged;
+            _mcpPipe = pipe;
+            pipe.Start();
+        }
+        // R1-4b S2: a resized cell re-asks the rects, while an edge dock exists.
+        // The window's own size law decides the size first (O2b), as the
+        // floating clamp's does: a zero is refused, never asked about.
+        FloatLayer.SizeChanged += (_, e) =>
+        {
+            if (_edgeDocks.Count == 0) { return; }
+            var decision = SurfacePolicy.Decide((uint)e.NewSize.Width, (uint)e.NewSize.Height, hasSurface: true);
+            if (decision != Decision.Accept)
+            {
+                Report($"EDGE RECTS {decision} {(uint)e.NewSize.Width}x{(uint)e.NewSize.Height} -- the rects stay as they were");
+                return;
+            }
+            AskEdgeRects("resize");
+        };
+        // FP-6: a resized canvas cell keeps every floating dock reachable, by the
+        // engine's `clamp_floating_docks`; sent only while something floats.
+        FloatLayer.SizeChanged += (_, e) =>
+        {
+            if (_floatDrawn == 0) { return; }
+            // The window's own size law: a zero (a minimised window) is REFUSED,
+            // never clamped to, or every floating dock would jump to the corner.
+            var decision = SurfacePolicy.Decide((uint)e.NewSize.Width, (uint)e.NewSize.Height, hasSurface: true);
+            if (decision != Decision.Accept)
+            {
+                Report($"FLOAT DOCK CLAMP {decision} {(uint)e.NewSize.Width}x{(uint)e.NewSize.Height} -- docks stay where they are");
+                return;
+            }
+            _canvas.LayoutOp(new LayoutOpCmd
+            {
+                Op = LayoutWire.ClampFloatingDocks(e.NewSize.Width, e.NewSize.Height),
+                Group = "float",
+                Via = "resize",
+            });
+        };
         _canvas.DialogChanged = OnDialogChanged;
         _canvas.DocumentOpenChanged = OnDocumentOpenChanged;
+        _canvas.SaveAllRequested = () => SaveDocument(forceAsk: false, thenClose: true);
+        _canvas.ExportPdfReady = SaveExportedPdf;
+        _canvas.PanesChanged = OnPanesChanged;
+        _canvas.TimersRequested = OnTimersRequested;
+        _canvas.TimerAnswered = (panel, widget, opened) =>
+        {
+            var heldSent = LongPress(panel, widget).Answered(opened);
+            Report($"TIMER ANSWERED panel={panel} widget={widget} opened={(opened ? "true" : "false")}"
+                 + (heldSent ? " held-click=sent" : ""));
+        };
+        _canvas.CloseApproved = () =>
+        {
+            _closeApproved = true;
+            Report("WINDOW CLOSE approved");
+            Close();
+        };
         DialogClose.Click += (_, _) => _canvas.DialogDismiss("close-box");
+        // #783: a press on a flyout's clear smoke is a press OUTSIDE it, and it
+        // dismisses the flyout and does nothing else. The smoke keeps that press,
+        // captured and handled, to its release, so neither half reaches beneath.
+        // A modal dialog's smoke is left as it was: it swallows by being there.
+        DialogSmoke.PointerPressed += (_, e) =>
+        {
+            if (!_outsidePress.Pressed(_dialogModal)) { return; }
+            e.Handled = true;
+            DialogSmoke.CapturePointer(e.Pointer);
+            var at = e.GetCurrentPoint(DialogSmoke).Position;
+            Report($"DIALOG OUTSIDE PRESS dialog={_dialogViewId} at-dips=({at.X:0},{at.Y:0})");
+            _canvas.DialogDismiss("outside");
+        };
+        DialogSmoke.PointerReleased += (_, e) =>
+        {
+            if (_dialogModal) { return; }
+            e.Handled = true;
+            DialogSmoke.ReleasePointerCapture(e.Pointer);
+            EndOutsidePress();
+        };
+        DialogSmoke.PointerCaptureLost += (_, _) => EndOutsidePress();
 
         // ⭐ THE PANE IS SHOWN BEFORE THE FIRST LAYOUT, AND ONLY FOR THE APP
         // (W2-5, stop 5). Shown here, its column is already taken when the
@@ -643,7 +1620,7 @@ public sealed partial class MainWindow : Window
         // `StartFirstLayout` -- because the engine does not exist yet.
         // The SAME comparison the scene dispatch makes (no trim), so the pane
         // is shown exactly when the `app` scene is the one that will run.
-        if (string.Equals(Environment.GetEnvironmentVariable("SB_SCENE"), "app",
+        if (string.Equals(EffectiveScene(), "app",
                           StringComparison.OrdinalIgnoreCase))
         {
             _paneWanted = true;
@@ -654,18 +1631,20 @@ public sealed partial class MainWindow : Window
             // (#343). `SB_TOOLBAR=0` turns it off; `PaneKnobs.Toolbar` decides.
             // THE DOCK's tab groups, behind SB_DOCK=<layout name> (e.g. Default):
             // the dock column then holds the groups instead of the one pane.
-            var dockKnob = Environment.GetEnvironmentVariable("SB_DOCK");
+            var dockKnob = EffectiveDock();
             if (!string.IsNullOrWhiteSpace(dockKnob))
             {
                 _dockWanted = true;
                 _dockName = dockKnob.Trim();
                 _dockStack = new StackPanel();
-                PaneHost.Child = new ScrollViewer
+                _dockScroll = new ScrollViewer
                 {
                     HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                     VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                     Content = _dockStack,
                 };
+                PaneHost.Child = _dockScroll;
+                _dockStack.LayoutUpdated += (_, _) => ScrollShownGroupIntoView();
             }
             if (PaneKnobs.Toolbar(Environment.GetEnvironmentVariable("SB_TOOLBAR"), true) == "on")
             {
@@ -728,6 +1707,20 @@ public sealed partial class MainWindow : Window
 
         // ONE `jas_engine_free`, at Quit, on the thread that made the engine.
         Closed += OnWindowClosed;
+        // jas §299: the X asks the engine first, as Quit does.
+        AppWindow.Closing += OnAppWindowClosing;
+    }
+
+    /// <summary>Set once the engine named the window close.</summary>
+    private bool _closeApproved;
+
+    private void OnAppWindowClosing(Microsoft.UI.Windowing.AppWindow sender,
+                                    Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
+    {
+        Report($"WINDOW CLOSING asked approved={(_closeApproved ? "true" : "false")}");
+        if (_closeApproved) { return; }
+        args.Cancel = true;
+        _canvas.RequestQuit("window");
     }
 
     // =======================================================================
@@ -782,6 +1775,7 @@ public sealed partial class MainWindow : Window
         target.PointerPressed += OnPointerPressed;
         target.PointerMoved += OnPointerMoved;
         target.PointerReleased += OnPointerReleased;
+        target.DoubleTapped += OnCanvasDoubleTapped;
         target.PointerCaptureLost += OnPointerCaptureLost;
         target.PointerCanceled += OnPointerCanceled;
 
@@ -811,7 +1805,7 @@ public sealed partial class MainWindow : Window
         // innocent and the search moves on. The row exists so the next head does
         // not have to rebuild it.
         var reported = false;
-        void OnceLaidOut(object s2, object e2)
+        void OnceLaidOut(object? s2, object e2)
         {
             if (reported) { return; }
             var el = (FrameworkElement)target;
@@ -897,6 +1891,11 @@ public sealed partial class MainWindow : Window
 
     private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
     {
+        // Finding 13: a value typed into a panel and clicked away from onto the
+        // canvas is committed BEFORE the press reaches the engine (the press may
+        // deselect), then focus leaves the panel for the canvas's own.
+        _dock.CommitFocusedEdit();
+        CanvasFocus.Focus(FocusState.Pointer);
         if (sender is UIElement el) { el.CapturePointer(e.Pointer); }
         TracePointer("PRESS", e);
         _gestureOpen = true;
@@ -1046,6 +2045,23 @@ public sealed partial class MainWindow : Window
         e.Handled = true;
     }
 
+    /// <summary>
+    /// G11 step 3 (jas sections 756, 758): WinUI raises `DoubleTapped` on the
+    /// second press, inside its gesture, so `DoubleClickGate` marks it and the
+    /// release that closes the gesture sends the engine its double-click
+    /// (`EndGesture`). Raised with no gesture open, it is sent at once, at the
+    /// last point, and named by its own row, because no release row carries it.
+    /// </summary>
+    private void OnCanvasDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (_doubleGate.OnDoubleTapped(_gestureOpen))
+        {
+            _canvas.Pointer(JasCore.PointerDoubleClick, _lastX, _lastY, 0);
+            Report($"POINTER DOUBLE-AFTER-RELEASE at=({_lastX:F1},{_lastY:F1}) {_canvas.Tids()}");
+        }
+        e.Handled = true;
+    }
+
     private void OnPointerCaptureLost(object sender, PointerRoutedEventArgs e) =>
         EndGesture(_lastX, _lastY, 0, "CAPTURE-LOST");
 
@@ -1067,6 +2083,11 @@ public sealed partial class MainWindow : Window
         _gestureOpen = false;
         _releaseCount++;
         _canvas.Pointer(JasCore.PointerRelease, x, y, mods);
+        // G11 step 3: a double marked on this gesture's press is sent AFTER its
+        // release (the corpus's order), and before the report, so the probe
+        // that follows reads the model the double left.
+        var sendDouble = _doubleGate.TakeOnRelease(kind == "REAL");
+        if (sendDouble) { _canvas.Pointer(JasCore.PointerDoubleClick, x, y, mods); }
         if (kind != "REAL")
         {
             Report($"POINTER CAPTURE-LOST reason={kind} id={_pointerId} device={_device} "
@@ -1083,6 +2104,7 @@ public sealed partial class MainWindow : Window
             DupFrames = _dupFrames,
             MovesRaised = _movesRaised,
             Release = _releaseCount,
+            Double = sendDouble ? 1 : 0,
             PressX = _pressX,
             PressY = _pressY,
             ReleaseX = x,
@@ -1114,8 +2136,9 @@ public sealed partial class MainWindow : Window
     /// W5-3b: the four NAMED keys go to the core as their control codes; the core
     /// routes them to the active tool (Escape cancels a marquee). A key typed into
     /// a text field is that field's, as on the web (`keyboard.rs`). The core's
-    /// answer arrives on the render thread, so the event is never marked handled
-    /// here: XAML's own handling proceeds either way.
+    /// answer arrives on the render thread, so the event is not marked handled
+    /// here and XAML's own handling proceeds, except for a Ctrl+letter chord,
+    /// which the engine resolves and the menu's accelerator must not repeat.
     /// </summary>
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
@@ -1137,20 +2160,84 @@ public sealed partial class MainWindow : Window
             Windows.System.VirtualKey.Enter => JasCore.KeyEnter,
             Windows.System.VirtualKey.Delete => JasCore.KeyDelete,
             Windows.System.VirtualKey.Back => JasCore.KeyBackspace,
+            // The caret keys (the Type tool's #596 gaps). Tab is WinUI's focus
+            // key, so it is the engine's only from the canvas's own focus
+            // (`KeyWire.TakesTab`), and then it is kept from the traversal.
+            Windows.System.VirtualKey.Tab when KeyWire.TakesTab(ReferenceEquals(e.OriginalSource, CanvasFocus))
+                => JasCore.KeyTab,
+            Windows.System.VirtualKey.Up => JasCore.KeyArrowUp,
+            Windows.System.VirtualKey.Down => JasCore.KeyArrowDown,
+            Windows.System.VirtualKey.Left => JasCore.KeyArrowLeft,
+            Windows.System.VirtualKey.Right => JasCore.KeyArrowRight,
+            Windows.System.VirtualKey.F2 => JasCore.KeyF2,
+            Windows.System.VirtualKey.Home => JasCore.KeyHome,
+            Windows.System.VirtualKey.End => JasCore.KeyEnd,
             _ => 0,
         };
+        // A Tab left unhandled moves focus off the canvas, out of a text session.
+        if (code == JasCore.KeyTab) { e.Handled = true; }
         var mods = KeyMods();
         // W5-3d, his "Ctrl-Z is not working": a COMMAND chord's character never
         // reaches `OnCharacterReceived` as a letter (Ctrl+Z arrives there as the
         // control character 0x1A, which it skips), so a Ctrl+letter is sent from
         // HERE, as the lowercase letter with MOD_CMD. The core acts on undo and
-        // redo and leaves every other chord to the menu (`jas_key_event`).
+        // redo and leaves every other chord to the menu (`{"key"}` dispatch, jas §314).
         if (code == 0 && (mods & JasCore.ModCmd) != 0
             && e.Key >= Windows.System.VirtualKey.A && e.Key <= Windows.System.VirtualKey.Z)
         {
             code = (uint)'a' + (uint)(e.Key - Windows.System.VirtualKey.A);
+            // jas §364: the ENGINE resolves this chord (`shortcuts.yaml` binds
+            // every Ctrl+letter the menu shows), so the menu item's accelerator
+            // must not run it a second time. Measured before this line: one
+            // Ctrl+V pasted twice, by `{"key"}` and by `menu_paste`. The engine
+            // RUNS only undo, redo and the clipboard verbs (W5-3c); any other
+            // chord comes back `KeyUnhandled` naming its menu action, which
+            // `InvokeByKey` runs (flask §556 finding H: until then Ctrl+A, G, S,
+            // O, N, P and Q did nothing by key). A chord this route does not
+            // send (Ctrl+2, Ctrl+=, any chord with no document shown) stays the
+            // accelerator's.
+            e.Handled = true;
         }
+        // The 10-30 sitting, finding 2: Ctrl+= and Ctrl+- (Zoom In, Zoom Out) take
+        // the same route. They cannot be menu accelerators (one on VK_OEM_PLUS or
+        // VK_OEM_MINUS left the View menu opening with zero items), so the engine
+        // resolves `=`/`-` with MOD_CMD and InvokeByKey runs the item it names.
+        if (code == 0 && (mods & JasCore.ModCmd) != 0
+            && ShortcutWire.ChordChar((int)e.Key) is { } chordChar)
+        {
+            code = (uint)chordChar;
+            e.Handled = true;
+        }
+        // jas §644/#753: a key the focused PANEL binds (its `keyboard:` rows: the
+        // tree's arrows, F2, Enter, Escape, Delete, Backspace) and every command
+        // chord (row 119) go to the panel door, and are kept from XAML's own
+        // focus navigation. A named key the panel does not bind comes back
+        // `UnboundPanelKey` and is re-sent to the document (`Canvas.ApplyKey`);
+        // a chord it does not bind runs on the door's menubar route (Ctrl+Z
+        // undoes). Any other key is unchanged.
+        if (code != 0 && PanelKeyTarget(e.OriginalSource as DependencyObject) is { } panel
+            && PanelKeys.Forwards(code, (mods & JasCore.ModCmd) != 0))
+        {
+            e.Handled = true;
+            _canvas.Key(code, mods, panel);
+            return;
+        }
+        if (code == JasCore.KeyF2) { return; }
         if (code != 0) { _canvas.Key(code, mods); }
+    }
+
+    /// <summary>
+    /// jas §644: the content id of the panel a focused element sits in (an
+    /// ancestor `PanelHost` names it, `*_panel_content`), or null outside one.
+    /// </summary>
+    private static string? PanelKeyTarget(DependencyObject? from)
+    {
+        for (var node = from; node is not null; node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
+        {
+            var id = Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(node);
+            if (id.EndsWith("_panel_content", StringComparison.Ordinal)) { return id; }
+        }
+        return null;
     }
 
     /// <summary>
@@ -1271,6 +2358,7 @@ public sealed partial class MainWindow : Window
 
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
+        Report("WINDOW CLOSED");
         _canvas.Quit();
         _canvas.Dispose();
     }
@@ -1450,14 +2538,14 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
-            // ⭐ AN EMPTY SB_SCENE RESOLVES TO `benchmark` (FREEZE §1.2 / A8).
+            // ⭐ AN EMPTY SB_SCENE RESOLVES TO `benchmark` IN A BUILD TREE (FREEZE
+            // §1.2 / A8), and to `app` in an installed layout (`EffectiveScene`).
             // `RenderFrame` was what ran when the knob was unset, and the
             // committed 4K sweep never set it -- so every historical invocation
             // keeps its meaning, and the sweep now names the scene explicitly so
             // its receipts say what they ran. An unrecognised value is refused by
             // name on the render thread.
-            var scene = Environment.GetEnvironmentVariable("SB_SCENE");
-            if (string.IsNullOrWhiteSpace(scene)) { scene = "benchmark"; }
+            var scene = EffectiveScene();
 
             // O1's walk hashes at every stop. Decided HERE, from the scene name,
             // rather than inside the walk: the walk is generic and the hashing
@@ -1494,6 +2582,11 @@ public sealed partial class MainWindow : Window
             if (_dockWanted)
             {
                 _canvas.OpenDock(_dockName, PaneAvailW);
+                // Row 312 (jas STATUS-flask 1076): the engine owns the dock's width.
+                // Seed it with the width drawn now, so no plan moves at launch; from
+                // here on the dock is drawn at the width each answer carries.
+                _canvas.LayoutOp(new LayoutOpCmd { Op = LayoutWire.ResizeDock(PaneHost.Width), Group = SplitterGroup, Via = "seed" });
+                AddDockSplitter();
                 // SB_DOCK_SWITCH=<key>:<content id>: one tab switch, queued after the
                 // dock opens, exactly as a tab's click queues it.
                 var sw = Environment.GetEnvironmentVariable("SB_DOCK_SWITCH");
@@ -1902,6 +2995,33 @@ public sealed partial class MainWindow : Window
     // =======================================================================
 
     /// <summary>
+    /// The dock layout: <c>SB_DOCK</c> when set, else <c>Default</c> in an
+    /// installed layout (a bare launch of the zip showed one panel behind a
+    /// picker, STATUS-flask 884) and none in a build tree, as before.
+    /// </summary>
+    internal static string? EffectiveDock()
+    {
+        var dock = Environment.GetEnvironmentVariable("SB_DOCK");
+        if (!string.IsNullOrWhiteSpace(dock)) { return dock; }
+        return JasCore.IsInstalled ? "Default" : null;
+    }
+
+    /// <summary>
+    /// The scene that runs: <c>SB_SCENE</c> when set, else the APP in an
+    /// installed layout (the zip a person unzips sets no variables, and found
+    /// the benchmark scene with an empty menu bar, STATUS-flask 882) and the
+    /// benchmark in a build tree, as before. The ONE reading of the default:
+    /// the pane decision and the scene dispatch both call it, so they cannot
+    /// disagree about which scene runs.
+    /// </summary>
+    internal static string EffectiveScene()
+    {
+        var scene = Environment.GetEnvironmentVariable("SB_SCENE");
+        if (!string.IsNullOrWhiteSpace(scene)) { return scene; }
+        return JasCore.IsInstalled ? "app" : "benchmark";
+    }
+
+    /// <summary>
     /// Publish the outcome INTO THE LOG AND THE WINDOW TITLE -- split, serialised,
     /// and never silent (FREEZE §1.3 / A9).
     ///
@@ -1933,6 +3053,64 @@ public sealed partial class MainWindow : Window
     /// which cannot see session 1's titles. Both, because they answer different
     /// questions.
     /// </summary>
+    // =======================================================================
+    // FINDING 1 (the 10-30 sitting; the engine half is #771): PRESS-AND-HOLD.
+    // A slot's `mouse_down` reply asks for a timer; this side runs the clock
+    // and, on the tick, sends `{"event": "timer", "value": id, "seq": n}` (the
+    // start's own seq, jas 864 item 4) back through
+    // the same panel door. The engine keeps the effects and decides; a tick
+    // that raced a release is its StaleTimer, a no-op.
+    // =======================================================================
+
+    private readonly PendingTimers<DispatcherQueueTimer> _behaviorTimers = new();
+    private readonly Dictionary<(string Panel, string Widget), LongPressGate> _longPress = new();
+
+    /// <summary>The click gate of one press-and-hold button, made on first use.</summary>
+    internal LongPressGate LongPress(string panel, string widget)
+    {
+        if (!_longPress.TryGetValue((panel, widget), out var gate))
+        {
+            gate = new LongPressGate();
+            _longPress[(panel, widget)] = gate;
+        }
+        return gate;
+    }
+
+    private void OnTimersRequested(string panel, string widget, string? path, IReadOnlyList<TimerWire.Act> acts)
+    {
+        foreach (var act in acts)
+        {
+            _behaviorTimers.Take(panel, act.Id)?.Stop();
+            if (act.Cancel) { continue; }
+            // Starting an id that is already pending REPLACES it (#771): the old
+            // one was stopped above.
+            var timer = _ui.CreateTimer();
+            timer.Interval = TimeSpan.FromMilliseconds(act.DelayMs);
+            timer.IsRepeating = false;
+            var id = act.Id;
+            var seq = act.Seq;
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                _behaviorTimers.Take(panel, id);
+                LongPress(panel, widget).TickSent();
+                Report($"TIMER TICK panel={panel} widget={widget} id={id}");
+                _canvas.PanelClick(new PanelClickCmd
+                {
+                    PanelId = panel,
+                    Widget = widget,
+                    Path = path,
+                    Via = "hand",
+                    Event = "timer",
+                    Value = id,
+                    Seq = seq,
+                });
+            };
+            _behaviorTimers.Put(panel, id, timer);
+            timer.Start();
+        }
+    }
+
     private void Report(string status)
     {
         string? lost = null;
@@ -2025,16 +3203,18 @@ public sealed partial class MainWindow : Window
     /// <summary>
     /// Shortcut specs this rebuild could not turn into an accelerator.
     ///
-    /// ⛔ IT EXISTS BECAUSE THE REFUSAL HAD NO READER. Measured on kenai
-    /// 2026-09-09: `MENU SHORTCUT UNPARSED 'Ctrl+='` and `'Ctrl+-'` are written
-    /// TWICE PER REBUILD -- zoom-in and zoom-out have no keyboard accelerator
-    /// on Windows. The refusal is the RIGHT behaviour (a wrong accelerator
-    /// steals a keystroke silently) and it was announced only in a log line
-    /// that nothing reads and no oracle looks at. ⇒ A producer needs a consumer
-    /// that can red: the count goes on the MENU row, where P4 reads it, so the
+    /// ⛔ IT EXISTS BECAUSE THE REFUSAL HAD NO READER. Measured 2026-09-09:
+    /// `MENU SHORTCUT UNPARSED 'Ctrl+='` and `'Ctrl+-'` were written twice per
+    /// rebuild, in a log line nothing read. ⇒ A producer needs a consumer that
+    /// can red: the count goes on the MENU row, where P4 reads it, so the
     /// number CHANGING is visible instead of merely being printed.
-    /// ⚠️ It is REPORTED, not asserted to be zero. Two are expected today and
-    /// pinning that number would red the day a menubar gains an item.
+    /// Since #766 (the 10-30 sitting, finding 2) the expected count is ZERO.
+    /// `ShortcutWire.Parse` maps every menubar.yaml shortcut, and Ctrl+= and
+    /// Ctrl+- return null from `Accelerator` WITHOUT counting, by design:
+    /// OnKeyDown owns them, because an accelerator on an OEM key empties the
+    /// View menu.
+    /// ⚠️ It is REPORTED, not asserted to be zero: a shortcut a later menubar
+    /// adds that this parse refuses shows here first.
     /// </summary>
     private int _shortcutsUnparsed = 0;
 
@@ -2100,6 +3280,27 @@ public sealed partial class MainWindow : Window
                     Report($"RUSTFAIL MENU SYNTH REFUSED item={synthId} -- the menubar holds no such item ({_menuActions.Count} items)");
                 }
             }
+
+            // SB_DIALOG_OPEN=<dialog id> (+ SB_DIALOG_PARAMS): the engine opener
+            // (piece 2), once, at the same moment as SB_MENU_SYNTH, for a dialog
+            // no menubar item opens. A malformed knob is refused by name.
+            if (!_dialogOpenDone)
+            {
+                var (dlgId, dlgParams, dlgRefusal) = PanelWire.DialogOpenKnob(
+                    Environment.GetEnvironmentVariable("SB_DIALOG_OPEN"),
+                    Environment.GetEnvironmentVariable("SB_DIALOG_PARAMS"));
+                if (dlgRefusal is not null)
+                {
+                    _dialogOpenDone = true;
+                    Report($"RUSTFAIL DIALOG OPEN REFUSED -- {dlgRefusal}");
+                }
+                else if (dlgId is not null)
+                {
+                    _dialogOpenDone = true;
+                    Report($"DIALOG OPEN KNOB dialog={dlgId} params={dlgParams}");
+                    _canvas.DialogOpen(dlgId, dlgParams);
+                }
+            }
         }
         catch (Exception ex)
         {
@@ -2110,6 +3311,33 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    /// <summary>Each built menu item's action, by its id: what SB_MENU_SYNTH reads.</summary>
+    private readonly Dictionary<string, string> _menuActions = new(StringComparer.Ordinal);
+    /// <summary>Each built menu item, by its id: whether a key's menu action may run it.</summary>
+    private readonly Dictionary<string, MenuFlyoutItem> _menuItems = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// flask §556 finding H: a Ctrl+letter chord `OnKeyDown` kept from the
+    /// menu's accelerator, and the engine did not run, comes back naming its
+    /// action. Run it as the accelerator would have, through the method a click
+    /// reaches (`Invoke`), and only when its item is drawn and enabled: an
+    /// accelerator never fires on a disabled item. Refused by name otherwise.
+    /// </summary>
+    private void InvokeByKey(string action)
+    {
+        foreach (var (id, itemAction) in _menuActions)
+        {
+            if (itemAction != action || !_menuItems.TryGetValue(id, out var item)) { continue; }
+            if (!item.IsEnabled) { Report($"MENU KEY DISABLED item={id} action={action}"); return; }
+            Report($"MENU KEY item={id} action={action}");
+            Invoke(action, id);
+            return;
+        }
+        Report($"RUSTFAIL MENU KEY REFUSED action={action} -- the menubar holds no item that runs it ({_menuActions.Count} items)");
+    }
+    private bool _menuSynthDone;
+    private bool _dialogOpenDone;
+
     /// <summary>
     /// Join the two passes on `path` and materialize the result.
     ///
@@ -2118,10 +3346,6 @@ public sealed partial class MainWindow : Window
     /// checked}`. A `path` of length 1 is a top-level menu, length 2 an entry in
     /// it, length 3 an entry in a submenu.
     /// </summary>
-    /// <summary>Each built menu item's action, by its id: what SB_MENU_SYNTH reads.</summary>
-    private readonly Dictionary<string, string> _menuActions = new(StringComparer.Ordinal);
-    private bool _menuSynthDone;
-
     private (int Items, int Enabled) BuildMenu(MenuSnapshot snap)
     {
         // PER REBUILD, not cumulative: the row reports what THIS menubar could
@@ -2160,6 +3384,10 @@ public sealed partial class MainWindow : Window
             {
                 var (topText, topKey) = MenuWire.Label(label);
                 top = new MenuBarItem { Title = topText, AccessKey = topKey };
+                // jas §392: the group's node id, so a UI Automation driver can
+                // name the menu it opens.
+                var topId = Str(node, "id") ?? "";
+                if (topId.Length > 0) { Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(top, topId); }
                 Menu.Items.Add(top);
                 sub = null;
                 continue;
@@ -2207,10 +3435,24 @@ public sealed partial class MainWindow : Window
                         // `enabled_when`; it reads the answer.
                         IsEnabled = isOn,
                     };
-                    var accel = Accelerator(Str(node, "shortcut"));
+                    var shortcut = Str(node, "shortcut");
+                    var accel = Accelerator(shortcut);
                     if (accel is not null) { item.KeyboardAccelerators.Add(accel); }
+                    // A chord the key handler owns (Ctrl+=, Ctrl+-) has no
+                    // accelerator to draw its text, so the item shows the spec's.
+                    else if (ShortcutWire.Parse(shortcut) is { } owned
+                             && ShortcutWire.ChordChar(owned.Key) is not null)
+                    {
+                        item.KeyboardAcceleratorTextOverride = shortcut;
+                    }
                     var itemId = Str(node, "id") ?? "";
-                    if (itemId.Length > 0) { _menuActions[itemId] = action; }
+                    if (itemId.Length > 0)
+                    {
+                        _menuActions[itemId] = action;
+                        _menuItems[itemId] = item;
+                        // jas §392: a menu step names the item by this node id.
+                        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(item, itemId);
+                    }
                     item.Click += (_, _) => Invoke(action, itemId);
                     AddTo(top, sub, item);
                     break;
@@ -2255,33 +3497,21 @@ public sealed partial class MainWindow : Window
     private KeyboardAccelerator? Accelerator(string? spec)
     {
         if (string.IsNullOrWhiteSpace(spec)) { return null; }
-        var mods = Windows.System.VirtualKeyModifiers.None;
-        Windows.System.VirtualKey? key = null;
-        foreach (var part in spec.Split('+', StringSplitOptions.RemoveEmptyEntries))
-        {
-            switch (part.Trim())
-            {
-                case "Ctrl": mods |= Windows.System.VirtualKeyModifiers.Control; break;
-                case "Shift": mods |= Windows.System.VirtualKeyModifiers.Shift; break;
-                case "Alt": mods |= Windows.System.VirtualKeyModifiers.Menu; break;
-                default:
-                    if (Enum.TryParse<Windows.System.VirtualKey>(part.Trim(), true, out var k)) { key = k; }
-                    else if (part.Trim().Length == 1
-                             && Enum.TryParse<Windows.System.VirtualKey>("Number" + part.Trim(), true, out var n))
-                    {
-                        key = n;
-                    }
-                    break;
-            }
-        }
-        if (key is null)
+        if (ShortcutWire.Parse(spec) is not { } chord)
         {
             _shortcutsUnparsed++;
             Report($"MENU SHORTCUT UNPARSED '{spec}' — no accelerator was attached, "
                  + "which is deliberate: a wrong one steals a keystroke silently");
             return null;
         }
-        return new KeyboardAccelerator { Key = key.Value, Modifiers = mods };
+        // Ctrl+= and Ctrl+- are OnKeyDown's (ShortcutWire.ChordChar), never an
+        // accelerator: on VK_OEM_PLUS/MINUS one empties the View menu.
+        if (ShortcutWire.ChordChar(chord.Key) is not null) { return null; }
+        var mods = Windows.System.VirtualKeyModifiers.None;
+        if (chord.Ctrl) { mods |= Windows.System.VirtualKeyModifiers.Control; }
+        if (chord.Shift) { mods |= Windows.System.VirtualKeyModifiers.Shift; }
+        if (chord.Alt) { mods |= Windows.System.VirtualKeyModifiers.Menu; }
+        return new KeyboardAccelerator { Key = (Windows.System.VirtualKey)chord.Key, Modifiers = mods };
     }
 
     // =======================================================================
@@ -2319,8 +3549,9 @@ public sealed partial class MainWindow : Window
                 SaveDocument(action == "save_as");
                 break;
             case "quit":
-                _canvas.Quit();
-                Close();
+                // jas §299: the engine's `quit` decides; an edited document
+                // shows Save Changes and the window stays.
+                _canvas.RequestQuit("menu");
                 break;
             default:
                 // Every other item runs IN THE ENGINE by its id (the owner's notes,
@@ -2365,7 +3596,7 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>File ▸ Save / Save As. The path is the UI thread's; the bytes are the core's.</summary>
-    private async void SaveDocument(bool forceAsk)
+    private async void SaveDocument(bool forceAsk, bool thenClose = false)
     {
         try
         {
@@ -2378,11 +3609,16 @@ public sealed partial class MainWindow : Window
                 picker.FileTypeChoices.Add("SVG", new List<string> { ".svg" });
                 picker.SuggestedFileName = "drawing";
                 var file = await picker.PickSaveFileAsync();
-                if (file is null) { Report("SAVE CANCELLED save=PICKER"); return; }
+                if (file is null)
+                {
+                    // jas §305: a Save All whose save is cancelled keeps the window.
+                    Report("SAVE CANCELLED save=PICKER" + (thenClose ? " save-all=window-kept" : ""));
+                    return;
+                }
                 path = file.Path;
             }
             _savePath = path;
-            _canvas.Save(path);
+            _canvas.Save(path, thenClose);
         }
         catch (Exception ex)
         {
@@ -2392,6 +3628,62 @@ public sealed partial class MainWindow : Window
     }
 
     private string? _savePath = Environment.GetEnvironmentVariable("SB_SAVE_PATH");
+
+    /// <summary>
+    /// jas §642 (#738): apply the engine's pane state to the side columns. A
+    /// column shows only when this scene wants it (`_toolbarWanted`,
+    /// `_paneWanted`) AND the engine shows it (<see cref="PaneRule.Shown"/>):
+    /// the shell never shows a pane its scene keeps off, and decides nothing
+    /// the engine did not say.
+    /// </summary>
+    private void OnPanesChanged(PaneState panes, string cause)
+    {
+        var (toolbar, dock) = PaneRule.Shown(panes);
+        if (_toolbarWanted) { ToolbarHost.Visibility = toolbar ? Visibility.Visible : Visibility.Collapsed; }
+        if (_paneWanted) { PaneHost.Visibility = dock ? Visibility.Visible : Visibility.Collapsed; }
+        Report($"PANES APPLIED cause={cause} toolbar={(toolbar ? "shown" : "hidden")} dock={(dock ? "shown" : "hidden")} "
+             + $"engine=toolbar:{panes.Toolbar},canvas:{panes.Canvas},dock:{panes.Dock},maximized:{panes.CanvasMaximized}");
+    }
+
+    /// <summary>
+    /// jas §637 (#733): save the PDF a Print reply named. The name is the
+    /// engine's SUGGESTION (<see cref="ActWire.PdfFileName"/> keeps it a file
+    /// name only); the bytes are the engine's. `SB_EXPORT_PDF_DIR` writes into
+    /// that folder without the picker, as `SB_SAVE_PATH` does for Save.
+    /// </summary>
+    private async void SaveExportedPdf(string suggested, byte[] bytes)
+    {
+        try
+        {
+            var name = ActWire.PdfFileName(suggested) ?? "document.pdf";
+            var dir = Environment.GetEnvironmentVariable("SB_EXPORT_PDF_DIR");
+            if (!string.IsNullOrWhiteSpace(dir))
+            {
+                var path = System.IO.Path.Combine(dir, name);
+                System.IO.File.WriteAllBytes(path, bytes);
+                Report($"PDF SAVED save=KNOB name={PanelWire.RowValue(name)} bytes={bytes.Length}");
+                return;
+            }
+            var picker = new Windows.Storage.Pickers.FileSavePicker();
+            WinRT.Interop.InitializeWithWindow.Initialize(
+                picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            picker.FileTypeChoices.Add("PDF", new List<string> { ".pdf" });
+            picker.SuggestedFileName = System.IO.Path.GetFileNameWithoutExtension(name);
+            var file = await picker.PickSaveFileAsync();
+            if (file is null)
+            {
+                Report("PDF SAVE CANCELLED save=PICKER");
+                return;
+            }
+            await Windows.Storage.FileIO.WriteBytesAsync(file, bytes);
+            Report($"PDF SAVED save=PICKER name={PanelWire.RowValue(file.Name)} bytes={bytes.Length}");
+        }
+        catch (Exception ex)
+        {
+            Report($"RUSTFAIL PDF SAVE {ex.GetType().Name}: {ex.Message} "
+                 + "— set SB_EXPORT_PDF_DIR to drive the same save without the picker");
+        }
+    }
 
     /// <summary>
     /// The document's dirty mark, folded into the TITLE VERDICT rather than
@@ -2460,7 +3752,7 @@ public sealed partial class MainWindow : Window
     private const long PaneAvailW = 228;
 
     /// <summary>Space between the pane's edge and the plan's origin, in DIPs.</summary>
-    private const double PanePad = 4;
+    private const double PanePad = DockWire.PanePad;
 
     /// <summary>
     /// The ink an icon's `currentColor` is drawn in. A PRESENTATION choice of
@@ -2514,7 +3806,11 @@ public sealed partial class MainWindow : Window
         {
             foreach (var (id, label) in list.Rows)
             {
-                PanePicker.Items.Add(new ComboBoxItem { Content = label, Tag = id });
+                var item = new ComboBoxItem { Content = label, Tag = id };
+                // jas §383: the panel content id, so a UI Automation driver opens
+                // a script's panel here by its id, as a person does by its label.
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(item, id);
+                PanePicker.Items.Add(item);
             }
         }
         finally

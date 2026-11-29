@@ -12,6 +12,7 @@ workspace bundle and writes their pinned goldens:
     test_fixtures/algorithms/initial_state_map.json
   * ``widget_tree`` over every DIALOG -> test_fixtures/algorithms/dialog_widget_tree.json
   * ``layout_panel`` over layout PANES -> test_fixtures/algorithms/pane_layout.json
+  * ``layout_panel`` over DIALOGS at their declared widths -> test_fixtures/algorithms/dialog_layout.json
 
 A layout pane (``layout.children[i]`` with an ``id`` and ``content``, the
 toolbar) is planned by the same pass as a panel. Its vectors live in their own
@@ -98,14 +99,30 @@ _CONCEPTS_CTX = {
 
 # layers uses a ROW foreach (isolation-stack breadcrumb); gradient a WRAP foreach
 # (gradient tile grid — the tiles have no bindings, so only the count matters).
+# The Layers tree_view expands its `do` once per row of
+# `tree_visible_rows(active_document.element_tree, ...)` (STATUS-jas item 38):
+# the rows are the element-tree fixture's first case, read from that file
+# rather than typed here, and one panel-selected group marks its row.
+def _element_tree_rows() -> list:
+    path = os.path.join(ROOT, "test_fixtures", "layers/element_tree.json")
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)["cases"][0]["expected"]
+
+
 _LAYERS_CTX = {
     "panel": {
+        # Row 72(a): the stack holds PATHS, as every runner stores it, and the
+        # breadcrumb draws each level's element_tree row (`tree_rows_at`):
+        # "Back" > "G" > "<Circle>". The third level is the group's unnamed
+        # child, so the segment's '<' + type_label + '>' arm is exercised.
         "isolation_stack": [
-            {"container_name": "Layer 1"},
-            {"container_name": "Group A"},
-            {"container_name": "Path 3"},
+            {"__path__": [0]},
+            {"__path__": [0, 1]},
+            {"__path__": [0, 1, 0]},
         ],
+        "layers_panel_selection": [{"__path__": [0, 1]}],
     },
+    "active_document": {"element_tree": _element_tree_rows()},
 }
 
 _GRADIENT_CTX = {
@@ -139,12 +156,23 @@ _CTX = {
     "gradient": _GRADIENT_CTX,
     "brushes": _BRUSHES_CTX,
     "swatches": _SWATCHES_CTX,
+    # Row 215: the Snap to Glyph section binds `visible` to this flag, so the
+    # canonical case seeds its declared default (shown) to keep the section's
+    # layout covered; `character@snap_hidden` below witnesses the hide.
+    "character": {"panel": {"snap_to_glyph_visible": True}},
 }
 _AVAIL_H = 600
+
+# Dialogs whose plans the corpus pins (STATUS-flask 705: the two plans the
+# row floor changes). Each is planned at its declared width.
+DIALOG_LAYOUT_SEED = ["color_picker", "layer_options"]
 
 SEED = [
     (f"{name}@228", f"{name}_panel_content", 228, _AVAIL_H, _CTX.get(name, {}))
     for name in _PANELS
+] + [
+    ("character@snap_hidden", "character_panel_content", 228, _AVAIL_H,
+     {"panel": {"snap_to_glyph_visible": False}}),
 ]
 
 # Layout panes, at the size the layout declares (`default_position`). The
@@ -321,7 +349,7 @@ _BV_SWATCHES_MULTI = {
 # the ones that can evaluate to a list are selected_swatches, selected_brushes,
 # type_filter, panel_selection and element_selection -- all flat -- plus the
 # gradient panel's `stops`, a flat list of OBJECTS, which is excluded for the
-# same key-order reason `element_tree` and `twirl_states` are).  The recursion
+# same key-order reason `element_tree` is).  The recursion
 # is nevertheless implemented and documented in all three ports, so this scope
 # feeds `panel.selected_swatches` a list of lists purely to pin it: an inner
 # multi-element list, an EMPTY inner list (which must render as `[]`, not as
@@ -350,18 +378,17 @@ _BV_SWATCHES_NESTED = {
 # is the one element arm no other vector reaches: `type` "path" occurs zero
 # times in the 225 rows of the four seeds above.
 #
-# `element_tree` and `twirl_states` are left null on purpose -- both are OBJECT
-# bindings, and an object's JSON key order is a known cross-port divergence
-# (census row #50), which `bind_values`' own module docs say no vector may bind
-# until that row closes.  A null there also keeps the tree's row foreach from
-# expanding, so the vector stays 12 rows wide and is about the list forms.
+# `element_tree` is left null on purpose: a null keeps the tree's row foreach
+# from expanding, so this vector stays 12 rows wide and is about the list
+# forms. The object rows have their own vector, `_BV_LAYERS_TREE` below (census
+# row #50, an object's key order, closed 2026-10-27).
 _BV_LAYERS_LISTS = {
     "state": {},
     "panel": {
         "layers_panel_selection": ["el_a", "el_b", "el_c"],
         "type_filter": ["path", "text"],
         "isolation_stack": [],
-        "twirl_states": None,
+        "collapsed_paths": [],
         "renaming_element": None,
         "drag_active": False,
         "search_query": "",
@@ -377,6 +404,37 @@ _BV_LAYERS_LISTS = {
     },
 }
 
+# The OBJECT-list vector (census row #50, closed 2026-10-27 with this vector):
+# `lp_tree`'s `bind.source` is `tree_visible_rows(...)`, a list of row OBJECTS,
+# so its value is each row's JSON text. The three ports now agree on that text:
+# compact, keys sorted (Rust's serde form; the reference's `Value.to_string`
+# and Swift's `.sortedKeys` follow it). The rows are the element-tree
+# fixture's, as `_LAYERS_CTX`'s are, and they expand the row template.
+_BV_LAYERS_TREE = {
+    **_BV_LAYERS_LISTS,
+    "panel": {**_BV_LAYERS_LISTS["panel"], "layers_panel_selection": [], "type_filter": []},
+    "active_document": {**_BV_LAYERS_LISTS["active_document"],
+                        "element_tree": _element_tree_rows()},
+}
+
+# The Gradient panel's Location combo (GRADIENT.md STOP_LOCATION_COMBO, row
+# 198): with a MIDPOINT selected it shows the midpoint's absolute location,
+# `a + (b - a) * midpoint_to_next / 100` (here 20 + 40 * 30 / 100 = 32); with a
+# stop selected, that stop's location (the control, 60). The stops are a flat
+# list of objects, whose key order the three ports agree on since row #50.
+_GRADIENT_STOPS = [
+    {"color": "#0000ff", "opacity": 100, "location": 20, "midpoint_to_next": 30},
+    {"color": "#ffffff", "opacity": 100, "location": 60, "midpoint_to_next": 50},
+]
+_BV_GRADIENT_MIDPOINT = {
+    "state": {"fill_on_top": True},
+    "panel": {"stops": _GRADIENT_STOPS, "selected_stop_index": -1, "selected_midpoint_index": 0},
+}
+_BV_GRADIENT_STOP = {
+    "state": {"fill_on_top": True},
+    "panel": {"stops": _GRADIENT_STOPS, "selected_stop_index": 1, "selected_midpoint_index": -1},
+}
+
 # (case name, compiled panel id, ctx)
 BIND_SEED = [
     ("color@hsb_selected", "color_panel_content", _BV_COLOR_SELECTED),
@@ -387,7 +445,33 @@ BIND_SEED = [
     ("swatches@nested_selection", "swatches_panel_content",
      _BV_SWATCHES_NESTED),
     ("layers@selection_lists", "layers_panel_content", _BV_LAYERS_LISTS),
+    ("layers@element_tree_rows", "layers_panel_content", _BV_LAYERS_TREE),
+    ("gradient@midpoint_selected", "gradient_panel_content", _BV_GRADIENT_MIDPOINT),
+    ("gradient@stop_selected", "gradient_panel_content", _BV_GRADIENT_STOP),
 ]
+
+# (case name, dialog id, ctx): a dialog's binds, read the same way. The
+# Artboard Options fill dropdown displays its preset from `dialog.fill`, a
+# `color_or_transparent` that resolves to a COLOR, so a quoted '#000000'
+# never equals it (typed equality) and White/Black displayed "custom".
+DIALOG_BIND_SEED = [
+    (f"artboard_options@fill_{label}", "artboard_options", {"dialog": {"fill": fill}})
+    for label, fill in [("transparent", "transparent"), ("white", "#ffffff"),
+                        ("black", "#000000"), ("custom", "#123456")]
+]
+DIALOG_BIND_SEED.append(
+    ("color_picker@channels", "color_picker",
+     {"dialog": {"color": "#12ab34", "hex": "12ab34", "r": 18, "g": 171, "bl": 52,
+                 "web_only": True}}))
+
+
+def _write(path: str, cases: list) -> None:
+    """Write one golden. Every golden goes through here, so the reference's
+    freshness test (``test_layout_goldens_are_fresh.py``) can collect what
+    this script WOULD write and compare it with what is on disk."""
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        json.dump(cases, f, indent=2)
+        f.write("\n")
 
 
 def main() -> int:
@@ -404,10 +488,28 @@ def main() -> int:
             "expected": rects,
         })
     out_path = os.path.join(ROOT, "test_fixtures", "algorithms", "panel_layout.json")
-    with open(out_path, "w", encoding="utf-8", newline="") as f:
-        json.dump(cases, f, indent=2)
-        f.write("\n")
+    _write(out_path, cases)
     print(f"wrote {len(cases)} cases -> {out_path}")
+
+    # STATUS-flask 705 / #806's review: DIALOG plans, each at its declared
+    # width (the width every shell plans it at), so the ports cannot drift on
+    # them silently. Their own golden, as the panes have theirs (the frozen
+    # ports' harnesses read panel_layout.json as panels only): `args.dialog`
+    # names the dialog, whose `content` is planned through the same pass.
+    dialogs = bundle["dialogs"]
+    dl_cases = []
+    for dialog_id in DIALOG_LAYOUT_SEED:
+        d = dialogs[dialog_id]
+        avail_w = d["width"]
+        dl_cases.append({
+            "name": f"{dialog_id}@{avail_w}",
+            "function": "layout_panel",
+            "args": {"dialog": dialog_id, "avail_w": avail_w, "avail_h": 0, "ctx": {}},
+            "expected": layout_panel({"content": d["content"]}, avail_w, 0, {}),
+        })
+    dl_path = os.path.join(ROOT, "test_fixtures", "algorithms", "dialog_layout.json")
+    _write(dl_path, dl_cases)
+    print(f"wrote {len(dl_cases)} cases -> {dl_path}")
 
     # Widget-tree golden from the SAME seeds/ctx (the panel_widget_tree.json
     # gate had no generator, so it could drift undetected — finding #32). Each
@@ -422,9 +524,7 @@ def main() -> int:
             "expected": tree,
         })
     wt_path = os.path.join(ROOT, "test_fixtures", "algorithms", "panel_widget_tree.json")
-    with open(wt_path, "w", encoding="utf-8", newline="") as f:
-        json.dump(wt_cases, f, indent=2)
-        f.write("\n")
+    _write(wt_path, wt_cases)
     print(f"wrote {len(wt_cases)} cases -> {wt_path}")
 
     # Bind-VALUE golden, from BIND_SEED (its own seeds — see the module docs).
@@ -436,10 +536,15 @@ def main() -> int:
             "args": {"panel": panel_id, "ctx": ctx},
             "expected": bind_values(panels[panel_id], ctx),
         })
+    for name, dialog_id, ctx in DIALOG_BIND_SEED:
+        bv_cases.append({
+            "name": name,
+            "function": "bind_values",
+            "args": {"dialog": dialog_id, "ctx": ctx},
+            "expected": bind_values(bundle["dialogs"][dialog_id], ctx),
+        })
     bv_path = os.path.join(ROOT, "test_fixtures", "algorithms", "panel_bind_values.json")
-    with open(bv_path, "w", encoding="utf-8", newline="") as f:
-        json.dump(bv_cases, f, indent=2)
-        f.write("\n")
+    _write(bv_path, bv_cases)
     rows = sum(len(c["expected"]) for c in bv_cases)
     print(f"wrote {len(bv_cases)} cases ({rows} rows) -> {bv_path}")
 
@@ -453,9 +558,7 @@ def main() -> int:
             "expected": layout_panel(layout_pane(bundle, pane_id), avail_w, avail_h, ctx),
         })
     pane_path = os.path.join(ROOT, "test_fixtures", "algorithms", "pane_layout.json")
-    with open(pane_path, "w", encoding="utf-8", newline="") as f:
-        json.dump(pane_cases, f, indent=2)
-        f.write("\n")
+    _write(pane_path, pane_cases)
     print(f"wrote {len(pane_cases)} cases -> {pane_path}")
     # Initial state map: the reference's `state_defaults` over the bundle's
     # whole `state:` section. Each port compares the map its app STARTS from
@@ -466,9 +569,7 @@ def main() -> int:
     sm_cases = [{"name": "no_document", "function": "initial_state_map",
                  "args": {}, "expected": {k: sm[k] for k in sorted(sm)}}]
     sm_path = os.path.join(ROOT, "test_fixtures", "algorithms", "initial_state_map.json")
-    with open(sm_path, "w", encoding="utf-8", newline="") as f:
-        json.dump(sm_cases, f, indent=2)
-        f.write("\n")
+    _write(sm_path, sm_cases)
     print(f"wrote {len(sm_cases)} cases ({len(sm)} variables) -> {sm_path}")
     # Dialog widget-tree golden: EVERY dialog in the bundle, sorted by id, with
     # an empty data scope. Derived from the bundle, never a typed list, so a new
@@ -481,9 +582,7 @@ def main() -> int:
         "expected": widget_tree(dialogs[dialog_id], {}),
     } for dialog_id in sorted(dialogs)]
     dt_path = os.path.join(ROOT, "test_fixtures", "algorithms", "dialog_widget_tree.json")
-    with open(dt_path, "w", encoding="utf-8", newline="") as f:
-        json.dump(dt_cases, f, indent=2)
-        f.write("\n")
+    _write(dt_path, dt_cases)
     print(f"wrote {len(dt_cases)} cases -> {dt_path}")
     return 0
 

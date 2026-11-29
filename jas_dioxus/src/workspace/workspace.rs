@@ -144,7 +144,17 @@ impl Dock {
     }
 }
 
-/// A floating dock: a [`Dock`] plus screen position.
+/// A floating dock's top in the pane area's frame is never above the area
+/// (WORKSPACE.md "Floating dock positions"): `y` is floored at 0, the same
+/// floor as `clamp_floating_docks`, so the title bar that moves the dock stays
+/// inside the area and the dock cannot cover a menubar drawn above it. `x` is
+/// not floored; the clamp's own bound on it lets a dock hang off the left.
+/// Swift's twin is `WorkspaceLayout.floatingTop`.
+pub(crate) fn floating_top(y: f64) -> f64 {
+    y.max(0.0)
+}
+
+/// A floating dock: a [`Dock`] plus its position in the pane area's frame.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FloatingDock {
     pub dock: Dock,
@@ -190,6 +200,21 @@ pub enum DropTarget {
     TabBar { group: GroupAddr, index: usize },
     /// Snap to a screen edge (create or merge into anchored dock).
     Edge(DockEdge),
+}
+
+/// The drop target after the app root sees a dragover. `near` is
+/// `WorkspaceLayout::is_near_edge` at the pointer. Near an edge the target is
+/// that edge. Away from every edge only an `Edge` target is cleared, so a
+/// drag that crosses a snap band and is dropped elsewhere does not snap
+/// (WORKSPACE.md: a dock DROPPED within `SNAP_DISTANCE` snaps). Any other
+/// target is kept: a dock group slot sets its own and does not stop the
+/// event, so the root sees the same dragover after it, before its ondrop.
+pub(crate) fn root_dragover_target(current: Option<DropTarget>, near: Option<DockEdge>) -> Option<DropTarget> {
+    match (near, current) {
+        (Some(edge), _) => Some(DropTarget::Edge(edge)),
+        (None, Some(DropTarget::Edge(_))) => None,
+        (None, other) => other,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -317,6 +342,26 @@ impl WorkspaceLayout {
         Self::named(DEFAULT_LAYOUT_NAME)
     }
 
+    /// The `Default` layout's dock groups, READ FROM THE SPEC
+    /// (`default_layouts.yaml`, compiled into the bundle), never a hand copy
+    /// (row 160: this used to list `[color, swatches] … [artboards, layers,
+    /// symbols]` while the spec, and the Windows shell reading it, said
+    /// `[color, swatches, brushes] … [artboards, layers]`). The bundle is a
+    /// compile-time constant and `the_default_dock_is_the_specs_default_layout`
+    /// pins that it reads, so a defective one is a loud panic here, never a
+    /// silently different dock.
+    fn spec_default_groups() -> Vec<PanelGroup> {
+        let ws = crate::interpreter::workspace::Workspace::load()
+            .expect("the compiled workspace bundle parses");
+        let groups = super::layout_apply::spec_dock_groups(ws.data(), DEFAULT_LAYOUT_NAME)
+            .expect("default_layouts.yaml declares a readable Default dock");
+        groups.into_iter().map(|(ids, active)| {
+            let mut g = PanelGroup::new(ids.iter().map(|s| super::layout_apply::parse_panel_kind(s)).collect());
+            g.active = active;
+            g
+        }).collect()
+    }
+
     /// Create the default layout with a custom name.
     pub fn named(name: &str) -> Self {
         Self {
@@ -324,17 +369,7 @@ impl WorkspaceLayout {
             name: name.to_string(),
             anchored: vec![(
                 DockEdge::Right,
-                Dock::new(
-                    DockId(0),
-                    vec![
-                        PanelGroup::new(vec![PanelKind::Color, PanelKind::Swatches]),
-                        PanelGroup::new(vec![PanelKind::Align, PanelKind::Boolean]),
-                        PanelGroup::new(vec![PanelKind::Character, PanelKind::Paragraph]),
-                        PanelGroup::new(vec![PanelKind::Stroke, PanelKind::Properties]),
-                        PanelGroup::new(vec![PanelKind::Artboards, PanelKind::Layers, PanelKind::Symbols]),
-                    ],
-                    DEFAULT_DOCK_WIDTH,
-                ),
+                Dock::new(DockId(0), Self::spec_default_groups(), DEFAULT_DOCK_WIDTH),
             )],
             floating: vec![],
             hidden_panels: vec![],
@@ -550,7 +585,7 @@ impl WorkspaceLayout {
         self.floating.push(FloatingDock {
             dock: Dock::new(id, vec![group], DEFAULT_FLOATING_WIDTH),
             x,
-            y,
+            y: floating_top(y),
         });
         self.z_order.push(id);
         self.cleanup(from.dock_id);
@@ -582,8 +617,16 @@ impl WorkspaceLayout {
     // Move panel between groups
     // -----------------------------------------------------------------------
 
-    /// Remove a panel from one group and add it to another.
+    /// Remove a panel from one group and append it to another.
     pub fn move_panel_to_group(&mut self, from: PanelAddr, to: GroupAddr) {
+        self.move_panel_to_group_at(from, to, None);
+    }
+
+    /// Move a panel into another group (WORKSPACE.md "Moving a Panel to
+    /// Another Group"): inserted at `index` among the target's panels, an index
+    /// past the end appends, and `None` appends. Swift's twin is
+    /// `movePanelToGroup(_:to:at:)`.
+    pub fn move_panel_to_group_at(&mut self, from: PanelAddr, to: GroupAddr, index: Option<usize>) {
         // Same group — no-op.
         if from.group == to {
             return;
@@ -603,8 +646,9 @@ impl WorkspaceLayout {
         // Insert into target group.
         if let Some(dst_dock) = self.dock_mut(to.dock_id) {
             if let Some(dst_group) = dst_dock.groups.get_mut(to.group_idx) {
-                dst_group.panels.push(panel);
-                dst_group.active = dst_group.panels.len() - 1;
+                let at = index.unwrap_or(usize::MAX).min(dst_group.panels.len());
+                dst_group.panels.insert(at, panel);
+                dst_group.active = at;
             } else {
                 // Target group not found — put panel back.
                 if let Some(src_dock) = self.dock_mut(from.group.dock_id)
@@ -687,7 +731,7 @@ impl WorkspaceLayout {
         self.floating.push(FloatingDock {
             dock: Dock::new(id, vec![PanelGroup::new(vec![panel])], DEFAULT_FLOATING_WIDTH),
             x,
-            y,
+            y: floating_top(y),
         });
         self.z_order.push(id);
         self.cleanup(from.group.dock_id);
@@ -699,11 +743,12 @@ impl WorkspaceLayout {
     // Floating dock position
     // -----------------------------------------------------------------------
 
-    /// Move a floating dock. Ignored for anchored docks.
+    /// Move a floating dock. Ignored for anchored docks. `y` is floored as
+    /// [`floating_top`] floors it.
     pub fn set_floating_position(&mut self, id: DockId, x: f64, y: f64) {
         if let Some(fd) = self.floating.iter_mut().find(|fd| fd.dock.id == id) {
             fd.x = x;
-            fd.y = y;
+            fd.y = floating_top(y);
         }
         self.bump();
     }
@@ -1219,8 +1264,12 @@ impl WorkspaceLayout {
     pub fn clamp_floating_docks(&mut self, viewport_w: f64, viewport_h: f64) {
         for fd in &mut self.floating {
             let min_visible = 50.0;
-            fd.x = fd.x.clamp(-fd.dock.width + min_visible, viewport_w - min_visible);
-            fd.y = fd.y.clamp(0.0, viewport_h - min_visible);
+            // NOT `f64::clamp`, which PANICS when its bounds cross (any viewport
+            // under the margin; through the FFI, a panic across the boundary).
+            // Swift's twin's form and order: `max(lower, min(v, upper))`, so in
+            // a viewport too small the LOWER bound wins.
+            fd.x = fd.x.min(viewport_w - min_visible).max(-fd.dock.width + min_visible);
+            fd.y = fd.y.min(viewport_h - min_visible).max(0.0);
         }
         if let Some(ref mut pl) = self.pane_layout {
             pl.clamp_panes(viewport_w, viewport_h);
@@ -1240,6 +1289,24 @@ impl WorkspaceLayout {
                 p.config = PaneConfig::for_kind(p.kind);
             }
         }
+    }
+
+    /// Lay a present pane layout out in the viewport it is shown in, when that
+    /// differs from the one it was saved at by more than half a point: rescale
+    /// the panes (`on_viewport_resize`), clamp the floating docks, bump. Returns
+    /// whether anything changed. The same size is a no-op, so a shell can call
+    /// it on every appearance. Row 116 (the web, at mount) and row 315 (the Mac,
+    /// at launch: a layout saved in a short window kept its short dock, and a
+    /// wheel below it reached nothing).
+    pub fn refit_pane_layout(&mut self, viewport_w: f64, viewport_h: f64) -> bool {
+        let Some(ref mut pl) = self.pane_layout else { return false };
+        if (pl.viewport_width - viewport_w).abs() <= 0.5 && (pl.viewport_height - viewport_h).abs() <= 0.5 {
+            return false;
+        }
+        pl.on_viewport_resize(viewport_w, viewport_h);
+        self.clamp_floating_docks(viewport_w, viewport_h);
+        self.bump();
+        true
     }
 
     /// Shorthand access to the pane layout.
@@ -1317,6 +1384,30 @@ mod tests {
 
     fn right_dock_id(layout: &WorkspaceLayout) -> DockId {
         layout.anchored_dock(DockEdge::Right).unwrap().id
+    }
+
+    /// Row 160: the default dock IS `default_layouts.yaml`'s `Default`, read
+    /// from the compiled bundle, never a hand copy. The expectation is derived
+    /// from the bundle's bytes here, so a YAML edit moves it and no constant in
+    /// this file can agree with a stale dock. (The web and Swift both carried
+    /// `[color, swatches] … [artboards, layers, symbols]` while the spec, and
+    /// the Windows shell reading it, said `[color, swatches, brushes] …
+    /// [artboards, layers]`.)
+    #[test]
+    fn the_default_dock_is_the_specs_default_layout() {
+        let ws = crate::interpreter::workspace::Workspace::load().expect("the compiled bundle");
+        let groups = ws.data()["default_layouts"]["Default"]["dock"]["dock_main"]["groups"]
+            .as_array().expect("Default declares dock_main groups");
+        let want: Vec<(Vec<String>, usize)> = groups.iter().map(|g| (
+            g["panels"].as_array().unwrap().iter().map(|p| p.as_str().unwrap().to_string()).collect(),
+            g.get("active").and_then(|a| a.as_u64()).unwrap_or(0) as usize,
+        )).collect();
+        assert!(want.len() >= 2, "a real population: {want:?}");
+        let l = WorkspaceLayout::default_layout();
+        let got: Vec<(Vec<String>, usize)> = l.anchored_dock(DockEdge::Right).unwrap().groups.iter()
+            .map(|g| (g.panels.iter().map(|k| super::super::layout_apply::panel_kind_str(*k).to_string()).collect(), g.active))
+            .collect();
+        assert_eq!(got, want, "the default dock vs default_layouts.yaml Default");
     }
 
     /// Find the group index in `dock_id` that contains `kind`, or panic.
@@ -2166,16 +2257,17 @@ mod tests {
 
     #[test]
     fn show_in_last_group_lands_in_dock_main_last_group() {
-        // Brushes is toggle-only and NOT in the default layout, so summoning
-        // it exercises the fresh-show path. Per the toggle_panel contract it
+        // Gradient is toggle-only and NOT in the default layout (Brushes is,
+        // since row 160 read the dock from the spec), so summoning it
+        // exercises the fresh-show path. Per the toggle_panel contract it
         // must land in dock_main's LAST group and become that group's active
         // tab — NOT the first group.
         let mut l = WorkspaceLayout::default_layout();
         let id = right_dock_id(&l);
         let last = l.dock(id).unwrap().groups.len() - 1;
-        assert!(!l.is_panel_visible(PanelKind::Brushes));
-        l.show_panel_in_last_group(PanelKind::Brushes);
-        let (g, pi) = panel_of(&l, id, PanelKind::Brushes);
+        assert!(!l.is_panel_visible(PanelKind::Gradient));
+        l.show_panel_in_last_group(PanelKind::Gradient);
+        let (g, pi) = panel_of(&l, id, PanelKind::Gradient);
         assert_eq!(g, last, "summoned panel must land in dock_main's LAST group");
         let group = &l.dock(id).unwrap().groups[last];
         assert_eq!(group.active, pi, "summoned panel must be the active tab");
@@ -2190,7 +2282,8 @@ mod tests {
         let last = l.dock(id).unwrap().groups.len() - 1;
         l.dock_mut(id).unwrap().collapsed = true;
         l.dock_mut(id).unwrap().groups[last].collapsed = true;
-        l.show_panel_in_last_group(PanelKind::Brushes);
+        assert!(!l.is_panel_visible(PanelKind::Gradient), "a panel the default does not show");
+        l.show_panel_in_last_group(PanelKind::Gradient);
         assert!(!l.dock(id).unwrap().collapsed, "dock expanded on summon");
         assert!(!l.dock(id).unwrap().groups[last].collapsed, "target group expanded");
     }
@@ -2325,10 +2418,13 @@ mod tests {
         let mut l = WorkspaceLayout::default_layout();
         let id = right_dock_id(&l);
         assert!(l.anchored_dock(DockEdge::Bottom).is_none());
+        // The group detached is whatever the default's first group holds (the
+        // spec's, row 160), so its panels are read before the move.
+        let want = l.dock(id).unwrap().groups[0].panels.clone();
         let fid = l.detach_group(ga(id.0, 0), 50.0, 50.0).unwrap();
         l.snap_to_edge(fid, DockEdge::Bottom);
         assert!(l.anchored_dock(DockEdge::Bottom).is_some());
-        assert_eq!(l.anchored_dock(DockEdge::Bottom).unwrap().groups[0].panels, vec![PanelKind::Color, PanelKind::Swatches]);
+        assert_eq!(l.anchored_dock(DockEdge::Bottom).unwrap().groups[0].panels, want);
     }
 
     #[test]
@@ -2348,6 +2444,30 @@ mod tests {
         let mut l = WorkspaceLayout::default_layout();
         l.redock(DockId(99)); // no panic, no change
         assert_eq!(l.anchored.len(), 1);
+    }
+
+    #[test]
+    fn the_root_dragover_clears_an_edge_target_away_from_every_edge() {
+        // WORKSPACE.md: a dock DROPPED within SNAP_DISTANCE of an edge snaps,
+        // so a drag that crosses a band and leaves it must not keep the edge.
+        let left = Some(DropTarget::Edge(DockEdge::Left));
+        assert_eq!(root_dragover_target(left, None), None);
+        assert_eq!(root_dragover_target(None, Some(DockEdge::Bottom)), Some(DropTarget::Edge(DockEdge::Bottom)));
+        assert_eq!(root_dragover_target(left, Some(DockEdge::Right)), Some(DropTarget::Edge(DockEdge::Right)));
+        assert_eq!(root_dragover_target(None, None), None);
+    }
+
+    #[test]
+    fn the_root_dragover_keeps_a_nested_zones_target() {
+        // A dock group slot sets its target and does not stop propagation, so
+        // the root sees the same dragover after it. Its target must reach its
+        // ondrop; only an Edge target is the root's to clear.
+        let slot = Some(DropTarget::GroupSlot { dock_id: DockId(0), group_idx: 2 });
+        let tab = Some(DropTarget::TabBar { group: ga(0, 1), index: 0 });
+        assert_eq!(root_dragover_target(slot, None), slot);
+        assert_eq!(root_dragover_target(tab, None), tab);
+        // Near an edge the edge wins, as before this law.
+        assert_eq!(root_dragover_target(slot, Some(DockEdge::Left)), Some(DropTarget::Edge(DockEdge::Left)));
     }
 
     #[test]
@@ -2539,6 +2659,10 @@ mod tests {
         let mut l = WorkspaceLayout::default_layout();
         let id = right_dock_id(&l);
         let fid = l.detach_group(ga(id.0, 0), -500.0, -100.0).unwrap();
+        // The detach floors y itself (`floating_top`), so put a stored y
+        // above the area back by hand: a layout saved before that floor can
+        // still load one, and the clamp's own y floor is what this witnesses.
+        l.floating.iter_mut().find(|fd| fd.dock.id == fid).unwrap().y = -100.0;
         l.clamp_floating_docks(1000.0, 800.0);
         let fd = l.floating_dock(fid).unwrap();
         // x should be clamped so at least 50px is visible
@@ -2566,11 +2690,16 @@ mod tests {
     fn reorder_panel_forward() {
         let mut l = WorkspaceLayout::default_layout();
         let id = right_dock_id(&l);
-        // Reorder within the Color group ([Color, Swatches]).
+        // Reorder within the Color group (Color first): the first two tabs swap
+        // and the rest stay (read from the layout, the spec's since row 160).
         let g_color = group_of(&l, id, PanelKind::Color);
+        let mut want = l.dock(id).unwrap().groups[g_color].panels.clone();
+        assert_eq!(want[0], PanelKind::Color);
+        assert!(want.len() >= 2, "a reorder needs two tabs: {want:?}");
+        want.swap(0, 1);
         l.reorder_panel(ga(id.0, g_color), 0, 1);
         let g = &l.dock(id).unwrap().groups[g_color];
-        assert_eq!(g.panels, vec![PanelKind::Swatches, PanelKind::Color]);
+        assert_eq!(g.panels, want);
         assert_eq!(g.active, 1);
     }
 
@@ -2708,6 +2837,47 @@ mod tests {
         l.ensure_pane_layout(1000.0, 700.0);
         // Should not bump generation again
         assert_eq!(l.generation, gen_before);
+    }
+
+    /// Row 315 (measured on the Mac 11-28): a layout saved at one window size
+    /// and opened at another must be laid out in the size it opens in, or the
+    /// dock keeps the old pane height and a wheel below it reaches nothing. The
+    /// web did this at mount (row 116); this is that rule, shared, so the Mac
+    /// calls the same one at launch.
+    #[test]
+    fn refit_pane_layout_rescales_a_layout_saved_at_another_size() {
+        let mut l = WorkspaceLayout::default_layout();
+        l.ensure_pane_layout(1200.0, 452.0);
+        let dock_h = |l: &WorkspaceLayout| l.panes().unwrap().panes.iter()
+            .find(|p| p.kind == PaneKind::Dock).unwrap().height;
+        assert_eq!(dock_h(&l), 452.0);
+        let gen_before = l.generation;
+        assert!(l.refit_pane_layout(1200.0, 872.0), "a different size refits");
+        let pl = l.panes().unwrap();
+        assert_eq!((pl.viewport_width, pl.viewport_height), (1200.0, 872.0));
+        assert_eq!(dock_h(&l), 872.0, "the dock takes the new height");
+        assert!(l.generation > gen_before, "a refit bumps the layout");
+    }
+
+    /// Row 315: the same size (within the web's half-point tolerance) is a
+    /// no-op, so the launch call cannot loop or bump a layout that fits.
+    #[test]
+    fn refit_pane_layout_is_a_noop_at_the_same_size() {
+        let mut l = WorkspaceLayout::default_layout();
+        l.ensure_pane_layout(1200.0, 900.0);
+        let gen_before = l.generation;
+        let before = serde_json::to_value(l.panes().unwrap()).unwrap();
+        assert!(!l.refit_pane_layout(1200.4, 899.6), "within 0.5 is the same size");
+        assert_eq!(l.generation, gen_before);
+        assert_eq!(serde_json::to_value(l.panes().unwrap()).unwrap(), before, "nothing moved");
+    }
+
+    /// Row 315: no pane layout yet is nothing to refit (ensure creates one).
+    #[test]
+    fn refit_pane_layout_without_a_pane_layout_does_nothing() {
+        let mut l = WorkspaceLayout::default_layout();
+        assert!(!l.refit_pane_layout(1200.0, 900.0));
+        assert!(l.pane_layout.is_none());
     }
 
     #[test]

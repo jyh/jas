@@ -49,7 +49,7 @@ the field. They now write `event.value`, and Dither's behavior also writes
 
 ## The event table
 
-The table below is the whole vocabulary for the seventeen kinds it names. A
+The table below is the whole vocabulary for the eighteen kinds it names. A
 behavior on one of these kinds whose `event` is not listed for that kind
 is refused by the lint.
 
@@ -65,6 +65,8 @@ reference_point_widget: commit, change
 combo_box: commit, change
 slider: commit, change
 color_bar: commit, change
+color_hue_bar: commit, change
+color_gradient: commit, change
 toggle: click, change
 checkbox: click, change
 radio: click, change
@@ -72,16 +74,16 @@ dropdown: toggle, alt_toggle
 radio_group: toggle
 button: click, mouse_down, mouse_up
 icon_button: click, mouse_down, mouse_up
+gradient_slider: commit, double_click
 ```
 <!-- widget-event-table:end -->
 
 - **Input kinds** are `number_input`, `length_input`, `text_input`,
-  `select`, `icon_select`, `icon_button_group`, `reference_point_widget`, `combo_box`, `slider` and `color_bar`. `commit` and `change` are
+  `select`, `icon_select`, `icon_button_group`, `reference_point_widget`, `combo_box`, `slider`, `color_bar`, `color_hue_bar` and `color_gradient`. `commit` and `change` are
   synonyms on these kinds: both name "a value was committed".
 - **`text_input` has three more events: `input`, `blur` and `keydown`.**
   They are not commits. A commit never runs them. They carry search-as-
-  you-type and key handling, and this document does not define them
-  beyond naming them.
+  you-type and key handling (§Typing in a text field).
 - **Boolean kinds** are `toggle` and `checkbox`. `click` and `change` are
   synonyms on these kinds: both name "the widget was pressed".
 - **Item kinds** are `dropdown`. `toggle` is a plain pick of one declared
@@ -95,14 +97,96 @@ icon_button: click, mouse_down, mouse_up
 - **The click kinds** are `button` and `icon_button`. `click` runs the
   widget's `click` behaviors, else its node-level `action` (see §Clicking a
   button). `mouse_down` and `mouse_up` carry press-and-hold handling. A
-  click never runs them, and this document does not define them beyond
-  naming them.
+  click never runs them. This document defines only how a hold relates to
+  the click (see §A press-and-hold consumes its click). A toolbar **tool
+  slot** (a click-kind widget whose behavior is `action: select_tool`) also
+  answers `double_click`, which no YAML declares. The engine supplies it
+  through the resolver the web's toolbar reads
+  (`interpreter::tool_options::tool_options_dest_for_yaml_id`) and opens the
+  ACTIVE tool's options: a dialog, an action, or a panel. On the engine's
+  panel door a panel destination is SHOWN through the Window menu's
+  `layout:` effect family (`show_panel`, never a toggle), and the reply's
+  `layout` is the dock the shell redraws. With no layout loaded it is
+  refused by name (`UnknownEffect:layout`). Because a slot's `click`
+  selects the slot's fixed default tool, a double-click reaches only that
+  tool's options, never an alternate's. The panel plan names
+  `double_click` in the slot's `events`.
+
+- **The stops kind** is `gradient_slider`. It has two behavior events:
+  `commit` names "a gesture finished", and `double_click` names "a stop
+  was double-clicked" (row 198). A shell reports gestures, not values
+  (see §The stops kind).
 
 **Outside this contract, deliberately:** every other widget kind. That
-includes the color widgets other than `color_bar`. Their events are not
+includes the color widgets other than `color_bar`, `color_hue_bar` and
+`color_gradient`. Their events are not
 ruled here, and there is nothing missing from this section: extending the
 contract to a kind is a change to this document, the module and the lint
 together.
+
+## The stops kind
+
+A `gradient_slider` edits a list of colour stops, and its gestures need the
+slider law (`transcripts/GRADIENT.md`, *The slider law (precisely)*;
+executable in `workspace_interpreter/gradient_law.py`). No shell computes
+that law, so a shell reports each gesture with its RAW parameters, and the
+procedure (`widget_event.gesture`) applies it. The parameters are a stop or
+pair index, a `location` in percent along the bar, and `dy`, the pointer's
+distance in pixels from the bar's centre line.
+
+The widget's three binds (`stops`, `selected_stop_index`,
+`selected_midpoint_index`) must each be a `panel.` field, or every gesture is
+refused `NotWritable`.
+
+| gesture | parameters | what it does |
+|---|---|---|
+| `press` | `index`, `location` | selects the stop (the midpoint becomes −1) and snapshots the stops and the grab into `panel.<stops key>__press` |
+| `drag` | `location`, `dy` | `drag_stop` over the SNAPSHOT; writes the stops and the selection |
+| `release` | `location`, `dy` | as `drag`, then clears the snapshot and runs the `commit` behaviors |
+| `press_midpoint` | `pair`, `location` | selects the midpoint (the stop becomes −1) and snapshots, with the grab |
+| `drag_midpoint` | `location` | `drag_midpoint` over the snapshot; writes the stops |
+| `release_midpoint` | `location` | as `drag_midpoint`, then clears the snapshot and runs the `commit` behaviors |
+| `add` | `location` | `add_stop` over the current stops; selects the new stop; runs the `commit` behaviors |
+| `key` | `key`, `shift` | GRADIENT.md's keyboard table over the current stops; runs the `commit` behaviors |
+| `double_press` | `index` | selects the stop (the midpoint becomes −1), takes NO snapshot and writes no stops, then runs the `double_click` behaviors with `event.value` the stop's colour. A shell sends it for the second press of a double click on a stop, after that press's own `press`/`release` |
+
+- **A marker moves by how far the pointer moved, never to the pointer.** A
+  press carries the pointer's `location` too, and the snapshot keeps the
+  GRAB: that location less the pressed marker's (a stop's `location`; a
+  midpoint's absolute location, `a + (b − a) · midpoint_to_next / 100`). A
+  `drag` or `release` passes its `location` less the grab to the law. So a
+  click on a marker off its centre selects it and moves nothing, as
+  GRADIENT.md asks of a click on a stop, and a marker does not jump to the
+  pointer when a drag starts. A press with no numeric `location` is refused
+  `LawRefused`, never read as a grab of 0: a shell that forgot it would
+  otherwise move every marker it clicked.
+- **A drag is computed from the press, never from the last preview**, and it
+  runs NO behavior. The behaviors (which write the document) run once per
+  gesture, so a drag is one undo step. The slider redraws from the store
+  while it moves.
+- **While a snapshot exists, the panel shows the STORE's stops and
+  selection.** A port whose panel scope is derived from the document (the
+  engine's, `panel_scope::engine_scope`, after W2b-7) must let the store's
+  `stops`, `selected_stop_index` and `selected_midpoint_index` stand over the
+  document's for as long as `panel.<stops key>__press` is set. Otherwise a
+  drag's preview is invisible whenever the selection holds a gradient, which
+  is the only case a preview is for. In the reference the store IS the
+  scope, so the rule changes nothing there. Once the snapshot is cleared,
+  the scope derives from the document again, which by then holds what the
+  release committed.
+- **The current stops are the panel SCOPE's** (in the engine, the
+  selection's gradient), not a store copy that the scope overrides. A press,
+  an add and a key read them there.
+- **`event.value` in a `commit` behavior is the new stops list.**
+- **A `drag` or `release` with no snapshot of its kind is refused
+  `NoPress`**, never read as a press and release at one point.
+- **A gesture the law refuses writes nothing** and is refused `LawRefused`
+  (an index naming no stop, an add outside [0, 100], a delete at the
+  two-stop floor).
+- **A key that names nothing is `inert`**: no stop or midpoint is selected,
+  the key is not in the table, or it is Delete on a midpoint (midpoints
+  cannot be deleted).
+- A disabled widget refuses every gesture (`Disabled`), as every kind does.
 
 ## Picking a dropdown item (item kinds)
 
@@ -163,7 +247,9 @@ Enter or focus loss, or the picked option's value for `select`,
 1. **Refuse, and do nothing at all, when any of these holds:**
    - the widget's `bind.disabled` expression is true (`Disabled`);
    - the commit carries no text (`MissingValue`);
-   - the kind's parse refuses the text (`BadValue`, see §Parsing).
+   - the kind's parse refuses the text (`BadValue`, see §Parsing);
+   - the kind is `color_hue_bar` or `color_gradient` and the dialog is not
+     in H mode (`WrongMode`, naming the mode; see §The bound target).
    A refused commit writes nothing and runs no behavior.
 2. **Write the parsed value to the bound target**, when the target is
    writable, together with the global it is two-way bound to (see §The
@@ -281,10 +367,100 @@ no text and no value.
 is no `event.value`. The Boolean panel's "Alt-click makes a compound
 shape" reads `event.alt` in a behavior's `condition`.
 
+### A press-and-hold consumes its click
+
+A toolbar slot declares `mouse_down` with a `start_timer` (250 ms, whose
+effects open the slot's alternates flyout), `mouse_up` with a `cancel_timer`
+of the same id, and a `click` that selects the slot's tool. One press of the
+pointer is either a hold or a click, never both:
+
+1. **A press released before its timer fires is a click.** `mouse_up`
+   cancels the timer, and the click runs as above.
+2. **A press whose timer fired is not a click.** The flyout is open, and
+   the release runs `mouse_up` only. Nothing in the slot's `click` runs, so
+   the active tool is unchanged until an item in the flyout is picked.
+3. **Each fired hold consumes one click at most**, and only that press's
+   click. A click with no press of its own (an accessibility press) is a
+   click, and so is the next press of the same slot.
+4. **A quick double press is two presses, never a hold.** Every press of a
+   slot re-arms the SAME timer id. So where a port runs the clock apart from
+   the timer's owner (the engine's panel door, with the shell holding the
+   clock), each start names a `seq`, and only a tick that echoes the
+   pending start's `seq` runs it. The first press's tick then cannot fire
+   the timer the second press re-armed. Measured on the Windows box before
+   this rule: 4 of 10 quick double presses on the Hand slot opened its
+   flyout.
+
+A port enforces this explicitly, by the timer ids the widget's `mouse_down`
+starts. It may not rely on the flyout covering the button: where the release
+lands is a fact about rendering, not about the event.
+Swift: `PressHoldGate` (`JasSwift/Sources/Interpreter/TimerManager.swift`), held by
+`JasSwift/Tests/Interpreter/PressHoldGateTests.swift`. Its `Button` fires on release
+however long the press was held, so without the gate a hold would also select the slot's
+tool. That was read, not measured on a Mac. The web build and Windows do not
+enforce it yet. The web is reported to fire no click after a hold, but no code
+there makes it so.
+
 Rotate, Scale and Shear Options each have a Copy and an OK button that
 dispatch the same action and differ only in a literal `copy:`. A port that
 turned the YAML `false` into the text `False`, an unknown name, would copy
 on OK. The reference's `TestShippedRotateButtons` holds this.
+
+## Typing in a text field (`input`, `keydown`, `blur`)
+
+A `text_input` has three events besides its commit. None is a commit: a
+commit never runs them, and they write no bind. Each runs only the
+behaviors declared for itself, in declaration order.
+
+| event | when | `event.value` | `event.key` |
+|---|---|---|---|
+| `input` | the text changed (a keystroke, a paste) | the field's whole text after the change | absent |
+| `keydown` | a key was pressed in the field | the field's text BEFORE the key acts | the key's name |
+| `blur` | the field lost focus | the field's text | absent |
+
+1. **Refuse, and do nothing at all, when any of these holds:**
+   - the widget is not a `text_input` (`WrongKind`);
+   - the event is not one of the three (`WrongEvent`);
+   - there is no text, or a `keydown` names no key (`MissingValue`);
+   - the widget's `bind.disabled` expression is true (`Disabled`).
+2. **A key's name is the W3C `KeyboardEvent.key` value**: `Enter`,
+   `Escape`, `Tab`, `Backspace`, or the printable character itself. The
+   shipped behaviors compare against `Enter` and `Escape`.
+3. **`keydown` reads the text before the key acts**, because that is what
+   a key handler can know when it fires on every toolkit. Enter and Escape
+   do not change the text, so both readings agree for every shipped use.
+4. **The four modifiers ride beside them**, as on a click: `event.shift`,
+   `event.ctrl`, `event.meta`, `event.alt`.
+5. **A behavior in a template row reads its row** (`node`) beside `event`,
+   as a click in the row does.
+
+The two inline rename fields are the shipped users: the Layers row's
+`lp_name_edit` and the Artboards panel's rename field confirm on Enter and
+on blur, and cancel on Escape. The reference's procedure is
+`widget_event.text_entry`.
+
+## A behavior with no body
+
+A behavior entry can declare an `event` and a `description` and nothing
+else: no `action`, and no `effects` (or an empty list). The shipped ones
+are the Layers and Artboards rows' `drag_move` and `drag_end`, which
+describe what the shell does natively.
+
+- **A body-less entry runs nothing, and it is not counted.** It does not
+  add to `behaviors_run`, and it does not turn the result into
+  `committed`.
+- **It still OWNS its event,** exactly as a behavior whose `condition` is
+  false does. A body-less `click` entry stops the node-level `action`
+  from running.
+- **An event whose chosen entries are all body-less is therefore `inert`.**
+  At the engine's panel door that is the refusal `EmptyBehavior`, as
+  every other `inert` is.
+- **A body-less entry beside an entry with a body does not stop it.** The
+  entry with the body runs and is counted, and the result is `committed`.
+
+Why: `committed` means something was written or run. A drop that the
+shell performs natively ran nothing in this layer, and `committed` would
+report that it had.
 
 ## What a behavior can read
 
@@ -293,8 +469,9 @@ That covers its `condition`, its `params`, and the expressions in its
 effects.
 
 - the roots the event binds: `event`, `state`, `panel`, `tool`, `dialog`,
-  `param` and `active_document` (`EVENT_ROOTS` in the module, derived from
-  the store's evaluation context by its tests);
+  `param`, `active_document` and `data`, the store's library data
+  (`EVENT_ROOTS` in the module, derived from the store's evaluation context
+  by its tests);
 - the item name of an enclosing `foreach` (`as:`, else `item`), which the
   port's view supplies;
 - a name bound by a `fun` or a `let`.
@@ -315,6 +492,8 @@ expression that reads another root, or that does not parse.
 | `combo_box` | a number (clamped as above) when the text is in the number grammar; otherwise the text | the text is blank |
 | `slider` | a number by the number grammar, clamped to `min:` / `max:` as `number_input` is, then SNAPPED to the declared `step:`: `min + floor((v − min) / step + 0.5) · step` (half up, offset from `min`, or from 0 with no `min`), then clamped again so a snap never leaves the range. No `step:`, or a step that is not a positive number, does not snap. A shell reports a drag as `change` (live) and the release as `commit`; both parse the same way. | the text is not in the grammar |
 | `color_bar` | a POINT normalized to [0, 1]²: the text is `u,v`, two numbers by the number grammar joined by one comma (no spaces), each clamped to `[0, 1]`; `u` runs left to right, `v` top to bottom. The value is the pair `[u, v]`; the colour it names is `color_util.color_bar_rgb(u, v)` (`test_fixtures/algorithms/color_bar.json`), which every view of the bar also calls, so a shell sends the point and never computes a colour. A shell reports a drag as `change` (live: the colour shows, nothing is committed) and the release as `commit` (the colour is committed once); both parse the same way. | the text is not two numbers joined by one comma |
+| `color_hue_bar` | ONE number `v` by the number grammar, clamped to `[0, 1]`: a point on the Color Picker's vertical strip, `v` running top to bottom. The value is `v`. The strip's pick never reads a `u`, so its text carries none. What a commit WRITES is the pick, not `v` (see §The bound target). A shell reports a drag as `change` and the release as `commit`; both parse and write the same way. Off H mode it is refused by the door; the Swift view's own channel write is outside the bind (deferred §5). `test_fixtures/algorithms/picker_commits.json` pins the parse, the refusals and the writes. | the text is not one number |
+| `color_gradient` | a POINT, exactly as `color_bar`'s: the text is `u,v`, two numbers by the number grammar joined by one comma (no spaces), each clamped to `[0, 1]`; `u` runs left to right, `v` top to bottom. The value is the pair `[u, v]`. What a commit WRITES is the pick (see §The bound target). `change` and `commit` both parse and write the same way. `test_fixtures/algorithms/picker_commits.json` pins the parse, the refusals and the writes. | the text is not two numbers joined by one comma |
 | `toggle`, `checkbox` | no text parse; see §Pressing | — |
 
 - **The number grammar** is `-?[0-9]+(\.[0-9]+)?`, matched against the
@@ -331,6 +510,21 @@ expression that reads another root, or that does not parse.
   `^…$` with `re.match`). A widget commit takes the narrow form, which is
   what both active ports already do.
 
+## Showing a number (`number_input`)
+
+A `number_input` SHOWS its bound number as at most four decimals with trailing
+zeros removed, and an integral value with no decimal point: `16` for
+15.999975000000001, `14.4` for 14.399999999999999, `100` for 100.0. It is one
+rule on every port: Rust's `fmt_num`, Swift's `fmtNum`, and the panel plan's
+`bind.value` that a shell draws. The STORED value is not rounded, and showing it
+writes nothing: a commit happens only when a person changes the text (§Committing
+a value). A widget that must show more places is a `length_input`, which declares
+its `precision:`.
+
+Before this rule, each port showed the shortest round-trip text of the float, so
+a derived value such as 21.3333 px in points read `15.999975000000001`. The ports
+agreed with one another, and every one of them showed the noise (STATUS-jas row 183).
+
 ## The bound target
 
 - **The bound expression** is `bind.value`, else `bind.checked`, else a
@@ -340,6 +534,14 @@ expression that reads another root, or that does not parse.
   layer**, where `<ident>` is ASCII letters, digits and `_`. A `panel.` path
   writes the widget's own panel, which the reference models as the
   active panel. A `dialog.` path writes the open dialog.
+- **A write to the open dialog runs its `on_change`, once, at the end of
+  the event.** The event is one batch: the bind write, then the declared
+  behaviors, then the dialog's `on_change` action if anything in the batch
+  wrote a dialog field. This is how the transform dialogs preview live
+  (`rotate_options_preview`, "the canvas re-renders live"). *(Until
+  2026-10-24 the reference wrote the bind outside any batch, so a typed
+  angle previewed only at the next button press, while the engine already
+  ran it in the batch.)*
 - **The two-way bind.** A panel's `init:` hydrates each field from an
   expression when the panel opens. When that expression is a bare
   `state.<ident>` (`weight: "state.stroke_width"`), the field and that
@@ -356,10 +558,29 @@ expression that reads another root, or that does not parse.
   - *(This clause was missing from the contract's first version, #169. The
     corpus (#170) and the engine's door (#171) were built without it, and
     all three are corrected together.)*
+- **The Color Picker's strip and field write their PICK, not their point**
+  (finding 13). Both are the dialog's, and both read `dialog.radio_channel`,
+  whose absence means `h`.
+  - In H mode, `color_hue_bar` writes its bound target (`bind.value`, the
+    dialog's `h`) with `strip_value(v, 359)`, and `color_gradient` writes
+    `bind.saturation` and `bind.brightness` with the two halves of
+    `gradient_sb(u, v)`. Each value is rounded half away from zero
+    (`color_util`; `test_fixtures/algorithms/picker_picks.json`, its
+    `written`). The pictures a native shell draws them from are the same
+    two functions (the plan's `display.picture`), so a pick lands on the
+    colour drawn under it.
+  - In any other mode the commit is REFUSED, `WrongMode`, naming the mode
+    (`radio_channel=<mode>`): nothing is written and no behavior runs. The other modes are deferred
+    (the finding 13 design, §4). Only a TEXT mode other than `h` refuses: a
+    `radio_channel` that is absent, or is not text, reads as `h`.
+  - A pick writes only a `dialog.` target, and only when the widget is not in
+    a panel. Any other bind is not written, so a strip or field with no
+    writable bind and no behavior is `inert` (`EmptyBehavior`).
 - **Every other bind is read, never written, by this layer.** That
   covers a `state.` path, a `foreach` item's field (`ab.name`), an
-  indexed path (`panel.stops[…].opacity`), an expression, and a name a
-  port routes to native code (Opacity's `selection_mask_clip`). A widget
+  indexed path (`panel.stops[…].opacity`), an expression, and a fact
+  derived from the document (Opacity's `selection_mask_clip`, whose
+  checkbox writes through its declared `doc.op` behavior). A widget
   with such a bind does its work through its declared behaviors, or
   through its port's native code, which this document does not rule.
 - **The write is a store write** (both halves), and a store write notifies
@@ -401,25 +622,31 @@ port:
   panel-write host, and an action goes through the view's dispatcher,
   whose native intercepts (`set_concept_param`) the catalog does not have.
 
-A Swift `combo_box` is still a menu of its declared options with no free
-entry, so only a declared option's value can be committed. A combo whose
-options are computed offers none.
+A Swift `combo_box` is a text field beside a menu of its declared options,
+as the Rust web combo is an input with a datalist: any typed value commits,
+on Enter or focus loss and only when the text changed (the HTML `change`
+rule), and choosing an option commits its value. Until 2026-11-09 it was the
+menu alone, so only a declared option could be committed. A combo whose
+options are computed shows the field and no menu.
 
 **The Rust web app does not call the door yet**, so the Rust lines below
-still describe what its view does. Until it routes through its tested
-module, none of them is a measured failure.
+still describe what its view does. Since 2026-11-06 some of them are
+MEASURED failures: the web level-2 suite (`web_l2_driver.py`) drives the
+input scripts through the live web app, and it found the `change` and
+Opacity lines below on 8 scripts.
 
 - **Rust, `number_input`: no declared behavior runs.** The panel write is
   a per-panel match whose fallthrough is `_ => {}`
   (`jas_dioxus/src/interpreter/renderer.rs:6341`), so a Magic Wand
   tolerance commit writes nothing and runs nothing.
-- **Rust, `change` is dispatched only by `icon_button_group` and
-  `reference_point_widget`** (`render_icon_button_group`,
-  `render_reference_point_widget`), each from its own loop, which reads a
-  behavior's `condition` (2026-10-15).
-- **Rust, `toggle`: a declared `click` behavior replaces the write**
-  (`renderer.rs:7405-7406`), which conforms. A declared `change` behavior
-  does not run.
+- **Rust, `change`: a commit runs the behaviors declared under `commit`
+  or `change` on `combo_box` and `select`, and a press runs `click` or
+  `change` on `toggle` and `checkbox`** (the synonyms, `COMMIT_EVENTS` and
+  `PRESS_EVENTS`; 2026-11-06, found by web level 2 on 6 Gradient
+  scripts). `icon_button_group` and `reference_point_widget` run `change`
+  from their own loops (2026-10-15).
+- **Rust, `toggle`: a declared `click` or `change` behavior replaces the
+  write**, which conforms.
 - **Rust, `combo_box`:** the widget is a free-entry input with an option
   list. The value is parsed with `str::parse::<f64>` (the same wide
   grammar as Swift's), with no clamp, and a blank entry is written as the
@@ -451,12 +678,29 @@ module, none of them is a measured failure.
   `SCHEMA.md` now says so for every kind. None of the four shipped `click`
   entries that carry both depends on the order.
 
+## A click on a node that is not a widget kind (a placeholder)
+
+A `placeholder` is not in the event table, but it may declare `click`
+behaviors and bind `checked` and `disabled` (the Opacity panel's two
+previews, STATUS-jas row 169 slice 3).
+
+- **A click runs the node's declared `click` behaviors**, in declaration
+  order, in its scope, with the click's modifiers as `event.shift`,
+  `event.alt`, `event.meta` and `event.ctrl`. A `condition:` on a row
+  reads only the event, so the mask preview's plain, Shift and Alt clicks
+  are three rows. No bound field is written.
+- **`bind.disabled` true refuses the click by name** (`Disabled`), and
+  nothing runs, as for any widget. The engine arm is
+  `a_disabled_placeholder_refuses_its_click`.
+- **`bind.checked` is a persistent highlight**: "this one is the active
+  choice". A placeholder carries no value, so the port draws it (the web
+  and the Mac use a 2 px outline) and nothing reads it back.
+
 ## What this document does not cover
 
 - **The engine's value door** (`jas_panel_behavior` with a `value`) and
   the panel-write host. They implement this contract; they do not
   define it.
-- **What `input`, `blur` and `keydown` mean on `text_input`.**
 - **Dialog OK / Cancel / preview.** A dialog widget's commit follows this
   contract. What the dialog does with its state afterwards is
   `transcripts/SCALE_TOOL.md` §Preview and the dialog's own YAML.

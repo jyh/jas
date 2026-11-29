@@ -344,6 +344,24 @@ fn stroke_json(stroke: &Option<Stroke>) -> String {
             if s.miter_limit != 10.0 {
                 o.num("miter_limit", s.miter_limit);
             }
+            // The five arrowhead fields, under the same identity-omission
+            // convention (codec_field_survival's test_json column closed
+            // 2026-10-17). Defaults: no arrow, 100 %, tip at the end.
+            if s.start_arrow != Arrowhead::None {
+                o.str_val("start_arrow", s.start_arrow.as_str());
+            }
+            if s.end_arrow != Arrowhead::None {
+                o.str_val("end_arrow", s.end_arrow.as_str());
+            }
+            if s.start_arrow_scale != 100.0 {
+                o.num("start_arrow_scale", s.start_arrow_scale);
+            }
+            if s.end_arrow_scale != 100.0 {
+                o.num("end_arrow_scale", s.end_arrow_scale);
+            }
+            if s.arrow_align != ArrowAlign::TipAtEnd {
+                o.str_val("arrow_align", "center_at_end");
+            }
             o.build()
         }
     }
@@ -535,6 +553,37 @@ fn tspan_json(t: &crate::geometry::tspan::Tspan) -> String {
     o.opt_str("text_transform", &t.text_transform);
     o.raw("transform", transform_json(&t.transform));
     o.opt_str("xml_lang", &t.xml_lang);
+    // The paragraph attributes (the paragraph wrapper tspan carries them),
+    // null when absent like every key above. `build` sorts the keys.
+    o.opt_str("jas_role", &t.jas_role);
+    o.opt_str("jas_list_style", &t.jas_list_style);
+    o.opt_str("text_align", &t.text_align);
+    o.opt_str("text_align_last", &t.text_align_last);
+    o.opt_str("jas_single_word_justify", &t.jas_single_word_justify);
+    o.opt_bool("jas_hyphenate", t.jas_hyphenate);
+    o.opt_bool("jas_hanging_punctuation", t.jas_hanging_punctuation);
+    o.opt_bool("jas_hyphenate_capitalized", t.jas_hyphenate_capitalized);
+    o.opt_num("jas_left_indent", t.jas_left_indent);
+    o.opt_num("jas_right_indent", t.jas_right_indent);
+    o.opt_num("text_indent", t.text_indent);
+    o.opt_num("jas_space_before", t.jas_space_before);
+    o.opt_num("jas_space_after", t.jas_space_after);
+    o.opt_num("jas_word_spacing_min", t.jas_word_spacing_min);
+    o.opt_num("jas_word_spacing_desired", t.jas_word_spacing_desired);
+    o.opt_num("jas_word_spacing_max", t.jas_word_spacing_max);
+    o.opt_num("jas_letter_spacing_min", t.jas_letter_spacing_min);
+    o.opt_num("jas_letter_spacing_desired", t.jas_letter_spacing_desired);
+    o.opt_num("jas_letter_spacing_max", t.jas_letter_spacing_max);
+    o.opt_num("jas_glyph_scaling_min", t.jas_glyph_scaling_min);
+    o.opt_num("jas_glyph_scaling_desired", t.jas_glyph_scaling_desired);
+    o.opt_num("jas_glyph_scaling_max", t.jas_glyph_scaling_max);
+    o.opt_num("jas_auto_leading", t.jas_auto_leading);
+    o.opt_num("jas_hyphenate_min_word", t.jas_hyphenate_min_word);
+    o.opt_num("jas_hyphenate_min_before", t.jas_hyphenate_min_before);
+    o.opt_num("jas_hyphenate_min_after", t.jas_hyphenate_min_after);
+    o.opt_num("jas_hyphenate_limit", t.jas_hyphenate_limit);
+    o.opt_num("jas_hyphenate_zone", t.jas_hyphenate_zone);
+    o.opt_num("jas_hyphenate_bias", t.jas_hyphenate_bias);
     o.build()
 }
 
@@ -730,6 +779,11 @@ fn extended_element_fields(o: &mut JsonObj, elem: &Element) {
     }
     if ko {
         o.bool_val("knockout_group", true);
+    }
+    // A layer's own colour (STATUS-jas row 53(b)), only when it has one,
+    // which keeps every shipped golden byte-identical.
+    if let Element::Layer(LayerElem { color: Some(c), .. }) = elem {
+        o.str_val("color", c);
     }
 }
 
@@ -954,6 +1008,14 @@ fn element_json(elem: &Element) -> String {
                 // across apps (sorted keys, fixed floats).
                 o.raw("params", canonical_value(&ge.params));
             }
+            crate::geometry::live::LiveVariant::Transformed(t) => {
+                o.str_val("type", "live");
+                o.str_val("kind", "transformed");
+                common_fields(&mut o, &t.common);
+                o.raw("child", element_json(&t.child));
+                o.raw("matrix", transform_json(&Some(t.matrix)));
+                o.bool_val("scale_strokes", t.scale_strokes);
+            }
         },
     }
     extended_element_fields(&mut o, elem);
@@ -1044,6 +1106,10 @@ fn document_setup_json(s: &DocumentSetup) -> String {
     o.str_val("grid_color", &s.grid_color);
     o.num("grid_size", s.grid_size);
     o.bool_val("highlight_substituted_glyphs", s.highlight_substituted_glyphs);
+    // The page flags (row 192 A1) are written only when true, so every
+    // document written before they existed keeps its canonical bytes.
+    if s.page_isolated_blending { o.bool_val("page_isolated_blending", true); }
+    if s.page_knockout_group { o.bool_val("page_knockout_group", true); }
     o.str_val("paper_color", &s.paper_color);
     o.bool_val("show_images_outline", s.show_images_outline);
     o.bool_val("simulate_colored_paper", s.simulate_colored_paper);
@@ -1432,19 +1498,19 @@ fn parse_stroke(v: &serde_json::Value) -> Option<Stroke> {
         dash_pattern,
         dash_len,
         dash_align_anchors: v["dash_align_anchors"].as_bool().unwrap_or(false),
-        // ARROWHEADS ARE STILL DROPPED. `start_arrow`, `end_arrow`, the two
-        // scales and `arrow_align` are the same shape of blindness this wave
-        // closed for the four fields above, and they are NOT in the shipped
-        // matrix's `fields` list, so nothing measures them in any codec.
-        // Carrying them here without measuring the binary and SVG columns
-        // would be a claim wider than the evidence, so they are BANKED, named:
-        // add the five rows to test_fixtures/expected/codec_field_survival.json
-        // and close whichever codecs then read DROPPED.
-        start_arrow: Arrowhead::None,
-        end_arrow: Arrowhead::None,
-        start_arrow_scale: 100.0,
-        end_arrow_scale: 100.0,
-        arrow_align: ArrowAlign::TipAtEnd,
+        // The five arrowhead fields, absent when default (the writer's
+        // identity omission). Measured in all three codecs by
+        // codec_field_survival (rows added 2026-10-17); binary and SVG already
+        // carried them, and this reader and its writer close test_json.
+        start_arrow: Arrowhead::from_str(v["start_arrow"].as_str().unwrap_or("none")),
+        end_arrow: Arrowhead::from_str(v["end_arrow"].as_str().unwrap_or("none")),
+        start_arrow_scale: v["start_arrow_scale"].as_f64().unwrap_or(100.0),
+        end_arrow_scale: v["end_arrow_scale"].as_f64().unwrap_or(100.0),
+        arrow_align: if v["arrow_align"].as_str() == Some("center_at_end") {
+            ArrowAlign::CenterAtEnd
+        } else {
+            ArrowAlign::TipAtEnd
+        },
         opacity: v["opacity"].as_f64().unwrap_or(1.0),
     })
 }
@@ -1569,6 +1635,7 @@ fn apply_extended_element_fields(elem: &mut Element, v: &serde_json::Value) {
         Element::Layer(e) => {
             e.isolated_blending = v["isolated_blending"].as_bool().unwrap_or(false);
             e.knockout_group = v["knockout_group"].as_bool().unwrap_or(false);
+            e.color = normalize_layer_color(v["color"].as_str());
         }
         _ => {}
     }
@@ -1798,7 +1865,7 @@ fn parse_element_base(v: &serde_json::Value) -> Element {
                 .iter().map(|c| std::rc::Rc::new(parse_element(c))).collect();
             // common.name was already populated by parse_common from the
             // top-level "name" field — Layer no longer reads name itself.
-            Element::Layer(LayerElem { children, common, isolated_blending: false, knockout_group: false })
+            Element::Layer(LayerElem { children, common, isolated_blending: false, knockout_group: false, color: None })
         },
         "live" => {
             let kind = v["kind"].as_str().unwrap_or("");
@@ -1859,6 +1926,18 @@ fn parse_element_base(v: &serde_json::Value) -> Element {
                     Element::Live(crate::geometry::live::LiveVariant::Generated(
                         crate::geometry::live::GeneratedElem::new(concept_id, params, common),
                     ))
+                }
+                "transformed" => {
+                    // Strict, like every reader here: a wrapper with no matrix
+                    // or no Scale Strokes choice is refused, never defaulted.
+                    let matrix = parse_transform_opt(&v["matrix"])
+                        .unwrap_or_else(|| panic!("transformed: no matrix in {v}"));
+                    let scale_strokes = v["scale_strokes"].as_bool()
+                        .unwrap_or_else(|| panic!("transformed: no scale_strokes in {v}"));
+                    let child = std::rc::Rc::new(parse_element(&v["child"]));
+                    let mut t = crate::geometry::live::TransformedElem::new(child, matrix, scale_strokes);
+                    t.common = common;
+                    Element::Live(crate::geometry::live::LiveVariant::Transformed(t))
                 }
                 other => panic!("Unknown live kind: {}", other),
             }
@@ -1950,6 +2029,8 @@ fn parse_document_setup(v: &serde_json::Value) -> DocumentSetup {
         transparency_flattener_preset: v["transparency_flattener_preset"].as_str()
             .and_then(flattener_preset_from).unwrap_or(d.transparency_flattener_preset),
         discard_white_overprint: v["discard_white_overprint"].as_bool().unwrap_or(d.discard_white_overprint),
+        page_isolated_blending: v["page_isolated_blending"].as_bool().unwrap_or(d.page_isolated_blending),
+        page_knockout_group: v["page_knockout_group"].as_bool().unwrap_or(d.page_knockout_group),
     }
 }
 
@@ -2220,6 +2301,7 @@ mod tests {
             common: CommonProps::default(),
             isolated_blending: false,
             knockout_group: false,
+            color: None,
         })];
         let json = document_to_test_json(&doc);
         assert!(json.contains("\"type\":\"ellipse\""),
@@ -2260,6 +2342,49 @@ mod tests {
     /// SVG-parse goldens, which is the one family that has no fill_rule in
     /// it. Grep all of `test_fixtures/`, not one subdirectory.
     #[test]
+    fn a_transformed_wrapper_round_trips_through_test_json() {
+        use crate::geometry::live::{LiveVariant, TransformedElem};
+        let rect = Element::Rect(RectElem {
+            x: 1.0, y: 2.0, width: 10.0, height: 5.0, rx: 0.0, ry: 0.0,
+            fill: Some(Fill::new(Color::BLACK)),
+            stroke: Some(Stroke::new(Color::BLACK, 1.5)),
+            common: CommonProps { transform: Some(Transform::rotate(30.0)), ..CommonProps::default() },
+            fill_gradient: None, stroke_gradient: None,
+        });
+        for scale_strokes in [false, true] {
+            let inner = TransformedElem::new(std::rc::Rc::new(rect.clone()), Transform::scale(2.0, 3.0), scale_strokes);
+            let outer = TransformedElem::new(
+                std::rc::Rc::new(Element::Live(LiveVariant::Transformed(inner))),
+                Transform::shear(0.25, 0.0),
+                !scale_strokes,
+            );
+            let elem = Element::Live(LiveVariant::Transformed(outer));
+            let json = element_json(&elem);
+            assert!(json.contains("\"kind\":\"transformed\""), "{json}");
+            // Byte-stable: the parse of the serialization serializes the same.
+            let back = parse_element(&serde_json::from_str(&json).unwrap());
+            assert_eq!(element_json(&back), json, "scale_strokes={scale_strokes}");
+            let Element::Live(LiveVariant::Transformed(t)) = &back else { panic!("{back:?}") };
+            assert_eq!(t.scale_strokes, !scale_strokes);
+            let Element::Live(LiveVariant::Transformed(i)) = &*t.child else { panic!("{back:?}") };
+            assert_eq!(i.scale_strokes, scale_strokes);
+            assert_eq!(i.matrix, Transform::scale(2.0, 3.0));
+        }
+    }
+
+    /// A wrapper with no Scale Strokes choice is refused, never defaulted.
+    #[test]
+    #[should_panic(expected = "transformed: no scale_strokes")]
+    fn a_transformed_wrapper_without_scale_strokes_is_refused() {
+        let v: serde_json::Value = serde_json::from_str(
+            r#"{"type":"live","kind":"transformed","opacity":1,"transform":null,"locked":false,"visibility":"preview",
+                "matrix":{"a":1,"b":0,"c":0,"d":1,"e":0,"f":0},
+                "child":{"type":"group","children":[],"opacity":1,"transform":null,"locked":false,"visibility":"preview"}}"#,
+        ).unwrap();
+        parse_element(&v);
+    }
+
+    #[test]
     fn fill_rule_round_trips_through_test_json() {
         use crate::geometry::element::FillRule;
         for rule in [FillRule::NonZero, FillRule::EvenOdd] {
@@ -2285,6 +2410,7 @@ mod tests {
                 isolated_blending: false,
                 knockout_group: false,
                 common: CommonProps::default(),
+                color: None,
             });
             let doc = Document {
                 layers: vec![layer], selected_layer: 0, ..Document::default()
@@ -2626,10 +2752,34 @@ mod tests {
             simulate_colored_paper: true,
             transparency_flattener_preset: FlattenerPreset::HighResolution,
             discard_white_overprint: true,
+            page_isolated_blending: true,
+            page_knockout_group: true,
         };
         let json = document_to_test_json(&d);
         let d2 = test_json_to_document(&json);
         assert_eq!(d2.document_setup, d.document_setup);
+    }
+
+    /// Row 192 A1: the page flags are written only when true (every older
+    /// document keeps its canonical bytes), each one independently, and a
+    /// document without them reads both as false.
+    #[test]
+    fn the_page_flags_are_written_only_when_true_and_read_back() {
+        let mut d = Document::default();
+        d.document_setup.bleed_top = 9.0;
+        let plain = document_to_test_json(&d);
+        assert!(!plain.contains("page_isolated_blending") && !plain.contains("page_knockout_group"), "{plain}");
+        let back = test_json_to_document(&plain);
+        assert!(!back.document_setup.page_isolated_blending && !back.document_setup.page_knockout_group);
+        for (iso, ko) in [(true, false), (false, true), (true, true)] {
+            let mut e = d.clone();
+            e.document_setup.page_isolated_blending = iso;
+            e.document_setup.page_knockout_group = ko;
+            let json = document_to_test_json(&e);
+            assert_eq!(json.contains("\"page_isolated_blending\":true"), iso, "{json}");
+            assert_eq!(json.contains("\"page_knockout_group\":true"), ko, "{json}");
+            assert_eq!(test_json_to_document(&json).document_setup, e.document_setup, "iso={iso} ko={ko}");
+        }
     }
 
     #[test]
@@ -2943,6 +3093,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
+            color: None,
         });
         let doc = Document { layers: vec![layer], selected_layer: 0, ..Document::default() };
 
@@ -3015,6 +3166,63 @@ mod tests {
         assert!(json.contains("\"text_decoration\":[]"), "in: {json}");
         // And the bytes are JSON: the whole point of the escaper.
         serde_json::from_str::<serde_json::Value>(&json).expect("emitted invalid JSON");
+    }
+
+    /// The paragraph attributes ride the tspan (the paragraph wrapper carries
+    /// them), and the canonical JSON used to emit none of them: the parser read
+    /// all of them and the writer wrote 22 keys, so justify, the indents and
+    /// the spacing ranges reached no read-back, and four justify scripts read
+    /// back byte-identical documents. Each field gets its OWN value, so a key
+    /// written under a sibling's name cannot pass.
+    #[test]
+    fn tspan_paragraph_attributes_round_trip_through_test_json() {
+        let strs = ["jas_role", "jas_list_style", "text_align", "text_align_last",
+                    "jas_single_word_justify"];
+        let bools = ["jas_hyphenate", "jas_hanging_punctuation", "jas_hyphenate_capitalized"];
+        let nums = ["jas_left_indent", "jas_right_indent", "text_indent", "jas_space_before",
+                    "jas_space_after", "jas_word_spacing_min", "jas_word_spacing_desired",
+                    "jas_word_spacing_max", "jas_letter_spacing_min", "jas_letter_spacing_desired",
+                    "jas_letter_spacing_max", "jas_glyph_scaling_min", "jas_glyph_scaling_desired",
+                    "jas_glyph_scaling_max", "jas_auto_leading", "jas_hyphenate_min_word",
+                    "jas_hyphenate_min_before", "jas_hyphenate_min_after", "jas_hyphenate_limit",
+                    "jas_hyphenate_zone", "jas_hyphenate_bias"];
+        let mut tspan = serde_json::json!({"id": 1, "content": "t"});
+        for k in strs { tspan[k] = serde_json::json!(format!("v_{k}")); }
+        for k in bools { tspan[k] = serde_json::json!(true); }
+        for (i, k) in nums.iter().enumerate() { tspan[*k] = serde_json::json!(1.5 + i as f64); }
+        let text = parse_element(&serde_json::json!({
+            "type": "text", "x": 0.0, "y": 0.0, "font_size": 12.0, "tspans": [tspan.clone()],
+        }));
+        let emitted: serde_json::Value = serde_json::from_str(&element_json(&text)).unwrap();
+        let back = &emitted["tspans"][0];
+        for k in strs.iter().chain(bools.iter()).chain(nums.iter()) {
+            assert_eq!(back[*k], tspan[*k], "tspan key {k} did not round-trip: {back}");
+        }
+    }
+
+    /// The tspan writer's key set is the Tspan struct's field set, derived from
+    /// the struct's source, so a field added to Tspan without a writer line
+    /// reds here instead of silently reaching no read-back.
+    #[test]
+    fn tspan_json_writes_every_tspan_field() {
+        let src = include_str!("tspan.rs");
+        let body = &src[src.find("pub struct Tspan {").unwrap()..];
+        let body = &body[..body.find("\n}").unwrap()];
+        let mut fields: Vec<String> = body.lines()
+            .filter_map(|l| l.trim().strip_prefix("pub "))
+            .filter_map(|l| l.split_once(':').map(|(n, _)| n.trim().to_string()))
+            .filter(|n| !n.starts_with("struct"))
+            .collect();
+        fields.sort();
+        assert!(fields.len() > 40, "the field census read too little of tspan.rs: {fields:?}");
+        let text = parse_element(&serde_json::json!({
+            "type": "text", "x": 0.0, "y": 0.0, "font_size": 12.0,
+            "tspans": [{"id": 1, "content": "t"}],
+        }));
+        let emitted: serde_json::Value = serde_json::from_str(&element_json(&text)).unwrap();
+        let mut keys: Vec<String> = emitted["tspans"][0].as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        assert_eq!(keys, fields, "tspan_json's keys differ from Tspan's fields");
     }
 
     /// SITE: `text_decoration_json` — the element-wide `text_decoration` list.

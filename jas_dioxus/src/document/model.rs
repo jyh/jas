@@ -362,6 +362,11 @@ pub struct Model {
     /// Alt/Option-clicking MASK_PREVIEW. OPACITY.md §Preview
     /// interactions.
     pub mask_isolation_path: Option<Vec<usize>>,
+    /// The Layers-panel isolation stack, innermost last: each entry is the
+    /// path of a container (a group, a layer, or a Transformed wrapper) the
+    /// user entered. It belongs to the DOCUMENT, so each tab has its own
+    /// (route 4 slice 3b, fork 1). Twin: JasSwift `Model.isolationStack`.
+    pub isolation_stack: Vec<Vec<usize>>,
     /// Out-of-band document snapshot used by dialog Preview flows
     /// (Scale Options, Rotate Options, Shear Options) — captured at
     /// dialog open, restored on Cancel, cleared on OK. Distinct from
@@ -417,6 +422,7 @@ impl Default for Model {
             recent_colors: Vec::new(),
             editing_target: EditingTarget::Content,
             mask_isolation_path: None,
+            isolation_stack: Vec::new(),
             preview_doc_snapshot: None,
             live_baseline: None,
             pending_proposal: None,
@@ -430,6 +436,24 @@ impl Default for Model {
 }
 
 impl Model {
+    /// Escape's mask law (OPACITY.md §Preview interactions): "Escape exits
+    /// isolation first; a second Escape then leaves mask-editing mode." Clears
+    /// `mask_isolation_path` if set, otherwise returns `editing_target` from
+    /// `Mask` to `Content`. Returns whether it changed either. One copy, so the
+    /// web's key handler and the engine's key door (`ffi_pointer::jas_key_event`,
+    /// row 186) cannot disagree on the order.
+    pub fn exit_mask_mode_on_escape(&mut self) -> bool {
+        if self.mask_isolation_path.is_some() {
+            self.mask_isolation_path = None;
+            true
+        } else if let EditingTarget::Mask(_) = self.editing_target {
+            self.editing_target = EditingTarget::Content;
+            true
+        } else {
+            false
+        }
+    }
+
     /// Create a new model wrapping `document`. If `filename` is `None`,
     /// allocate a fresh `Untitled-N` placeholder. The provided document
     /// is also recorded as the saved baseline, so [`is_modified`] returns
@@ -456,6 +480,7 @@ impl Model {
             recent_colors: Vec::new(),
             editing_target: EditingTarget::Content,
             mask_isolation_path: None,
+            isolation_stack: Vec::new(),
             preview_doc_snapshot: None,
             live_baseline: None,
             pending_proposal: None,
@@ -516,6 +541,21 @@ impl Model {
 
     /// Borrow the current document. The returned reference is invalidated
     /// by any subsequent mutating call on this model.
+    /// Push one isolation level, if `path` names a CONTAINER (a layer or a
+    /// group) in the document; returns whether it did (row 211). An empty
+    /// `container_id` resolves to the root path and an out-of-range one to
+    /// no element; both used to be pushed. The one home for both pushers
+    /// (the engine's `list_push` and the web renderer's).
+    pub fn push_isolation_level(&mut self, path: Vec<usize>) -> bool {
+        let is_container = matches!(self.document().get_element(&path),
+            Some(crate::geometry::element::Element::Layer(_))
+                | Some(crate::geometry::element::Element::Group(_)));
+        if is_container {
+            self.isolation_stack.push(path);
+        }
+        is_container
+    }
+
     pub fn document(&self) -> &Document {
         &self.document
     }
@@ -1517,6 +1557,12 @@ impl Model {
         self.pending_proposal.as_ref().map(|p| p.id.as_str())
     }
 
+    /// The pending proposal's name, which the accept bar shows (Swift:
+    /// `pendingProposalName`).
+    pub fn pending_proposal_name(&self) -> Option<&str> {
+        self.pending_proposal.as_ref().map(|p| p.name.as_str())
+    }
+
     /// The document as it stands without the preview: the held document while
     /// a proposal is pending, else the live one. The journal replays to this
     /// (a preview is not history).
@@ -1556,6 +1602,21 @@ mod tests {
     use super::*;
     use crate::geometry::element::*;
 
+    /// Row 186: Escape exits isolation first, then mask-editing, then nothing.
+    #[test]
+    fn escape_exits_isolation_first_then_mask_editing() {
+        let mut m = Model::default();
+        m.mask_isolation_path = Some(vec![0, 1]);
+        m.editing_target = EditingTarget::Mask(vec![0, 1]);
+        assert!(m.exit_mask_mode_on_escape());
+        assert_eq!((m.mask_isolation_path.clone(), m.editing_target.clone()),
+                   (None, EditingTarget::Mask(vec![0, 1])), "isolation goes first");
+        assert!(m.exit_mask_mode_on_escape());
+        assert_eq!(m.editing_target, EditingTarget::Content, "then mask-editing");
+        assert!(!m.exit_mask_mode_on_escape(), "then Escape changes nothing");
+        assert_eq!((m.mask_isolation_path.clone(), m.editing_target.clone()), (None, EditingTarget::Content));
+    }
+
     fn make_layer(name: &str) -> Element {
         Element::Layer(LayerElem {
             children: Vec::new(),
@@ -1564,6 +1625,7 @@ mod tests {
                 name: Some(name.to_string()),
                 ..Default::default()
             },
+            color: None,
         })
     }
 

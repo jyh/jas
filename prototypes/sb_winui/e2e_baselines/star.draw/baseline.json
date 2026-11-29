@@ -1,0 +1,10 @@
+{
+    "item":  "star.draw",
+    "surface":  "2379x1333",
+    "frame_hash":  "f023768272db3a1ff0eb128eafb787224def7048de3b5ca6fea11b81ddfdf413",
+    "plan_panel":  "align_panel_content",
+    "plan_sha":  "e2012567f7d70481",
+    "tab":  "[0,0]=on:\"circle_basic.svg *\"",
+    "tab_sha":  "171517aabd7ba7fa",
+    "selection_count":  1
+}

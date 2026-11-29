@@ -1,11 +1,10 @@
 {
     "item":  "selection.drag",
     "surface":  "2379x1333",
-    "frame_hash":  "bb026282c76bfb1e3aa92869549c3441847a084afddf928ae21f9dd8211419a8",
-    "doc_sha":  "09c450d7fc0a0b26",
+    "frame_hash":  "da6bec4e06888be2244b692687d29e570f5bca0fa9c07d66e193e4bc0798bc19",
     "plan_panel":  "align_panel_content",
-    "plan_sha":  "8b1762b806b1b4da",
-    "tab":  "[0,0]=on:\"complex_document.svg\"",
-    "tab_sha":  "e02fcd7de0fa4128",
+    "plan_sha":  "e2012567f7d70481",
+    "tab":  "[0,0]=on:\"complex_document.svg *\"",
+    "tab_sha":  "347c3d98715a7cfb",
     "selection_count":  1
 }

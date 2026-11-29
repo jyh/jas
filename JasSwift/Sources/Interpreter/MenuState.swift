@@ -69,12 +69,81 @@ public enum MenuState {
             let cw = node["checked_when"] as? String
             let enabled: Any = (ew != nil && !ew!.isEmpty) ? evalBool(ew!, ctx) : true
             let checked: Any = (cw != nil && !cw!.isEmpty) ? evalBool(cw!, ctx) : NSNull()
+            // The label with its `{{expr}}` regions evaluated against `ctx`,
+            // so a label that says what its action will do (the Layers
+            // panel's Hide/Show All Layers) is the shared walk's, never a
+            // native table's; NSNull when the item has no label.
+            let label: Any = (node["label"] as? String).map { evaluateText($0, context: ctx) } ?? NSNull()
             out.append([
                 "path": path,
                 "action": (node["action"] as? String) ?? "",
+                "label": label,
                 "enabled": enabled,
                 "checked": checked,
             ])
         }
+    }
+
+    /// One entry of a DYNAMIC submenu (menubar.yaml `menu_workspace`,
+    /// `menu_appearance`), pinned by `submenu_entries.json`.
+    public struct SubmenuEntry: Equatable {
+        public let name: String
+        public let label: String
+        public let checked: Bool
+    }
+
+    /// One row of a declared dynamic submenu (`items_from`).
+    public struct ItemsFromRow {
+        public let label: String?
+        public let action: String
+        public let params: [String: Any]
+        public let enabled: Bool
+        public let checked: Bool?
+    }
+
+    /// A dynamic submenu's rows from its declared `items_from` (the generic
+    /// form of the two functions below; the 2026-10-28 jas brush-library
+    /// design, A.2). `source` is evaluated against `ctx`; each element is bound
+    /// to `as` in a copy of `ctx`; `label` is a `{{}}` template, every `params`
+    /// value an expression, `enabled` true without `enabled_when`, `checked`
+    /// nil without `checked_when`. A source that is not a list gives no rows.
+    /// Mirrors the reference's `items_from_entries`.
+    public static func itemsFromEntries(_ spec: [String: Any], _ ctx: [String: Any]) -> [ItemsFromRow] {
+        guard case .list(let elements) = evaluate((spec["source"] as? String) ?? "null", context: ctx) else {
+            return []
+        }
+        let name = (spec["as"] as? String) ?? "item"
+        let item = (spec["item"] as? [String: Any]) ?? [:]
+        let params = (item["params"] as? [String: Any]) ?? [:]
+        return elements.map { element in
+            var bound = ctx
+            bound[name] = element.value
+            return ItemsFromRow(
+                label: (item["label"] as? String).map { evaluateText($0, context: bound) },
+                action: (item["action"] as? String) ?? "",
+                params: params.mapValues { v in
+                    (v as? String).map { storedValue(evaluate($0, context: bound)) ?? NSNull() } ?? v
+                },
+                enabled: (item["enabled_when"] as? String).map { evalBool($0, bound) } ?? true,
+                checked: (item["checked_when"] as? String).map { evalBool($0, bound) })
+        }
+    }
+
+    /// The Workspace submenu's layout entries: every saved layout but the
+    /// default one (``workspaceLayoutName``, reached by Reset to Default), in
+    /// saved order, labelled by its name, the active one checked. Mirrors the
+    /// reference's `workspace_entries` and jas_dioxus `menu_state::workspace_entries`.
+    public static func workspaceEntries(saved: [String], active: String) -> [SubmenuEntry] {
+        saved.filter { $0 != workspaceLayoutName }
+            .map { SubmenuEntry(name: $0, label: $0, checked: $0 == active) }
+    }
+
+    /// The Appearance submenu's entries: every available `(name, label)` in
+    /// order, the active one checked; no stored appearance means
+    /// ``defaultAppearanceName`` is active. Mirrors the reference's
+    /// `appearance_entries` and jas_dioxus `menu_state::appearance_entries`.
+    public static func appearanceEntries(_ appearances: [(String, String)], active: String?) -> [SubmenuEntry] {
+        let current = active ?? defaultAppearanceName
+        return appearances.map { SubmenuEntry(name: $0.0, label: $0.1, checked: $0.0 == current) }
     }
 }

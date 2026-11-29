@@ -124,6 +124,8 @@ private func rectXAt(_ model: Model, path: ElementPath) -> Double {
         "boolean_divide", "boolean_trim", "boolean_merge",
         "make_compound_shape", "release_compound_shape",
         "expand_compound_shape",
+        // Route 4 slice 3a: end a live transform operation.
+        "release_transform",
         // Alt+click compound-creating variants (phase 9f).
         "boolean_union_compound", "boolean_subtract_front_compound",
         "boolean_intersection_compound", "boolean_exclude_compound",
@@ -153,6 +155,23 @@ private func rectXAt(_ model: Model, path: ElementPath) -> Double {
         // The Brushes menu's Sort by Name and Select All Unused (log-only stubs
         // until they took `library:` as an expression, as delete does).
         "brush.sort_by_name", "brush.select_unused",
+        // Save Brush Library's confirm (2026-10-28 brush-library design B.2).
+        "brush.save_library",
+        // The Swatches menu's five library verbs (2026-10-25), `swatch.*`
+        // effects over the app-global libraries; until then a native copy.
+        "swatch.duplicate_selected", "swatch.delete_selected", "swatch.sort_by_name",
+        "swatch.select_unused", "swatch.add_used_colors",
+        // Swatch Options' OK (2026-10-25), until then a web-only native arm.
+        "swatch.store",
+        // Save Swatch Library's confirm (2026-11-17, row 8 §3.4).
+        "swatch.save_library",
+        // Save Gradient Library's confirm (2026-11-17, design §2).
+        "gradient.save_library",
+        // A panel body's `doc.op` (2026-11-19, row 169 slice 1b): the Opacity
+        // mask column's declared acts, until then four native intercepts.
+        "doc.op",
+        // The Opacity previews' view-state acts (2026-11-19, row 169 slice 3).
+        "doc.set_editing_target", "doc.toggle_mask_isolation",
     ]
     // THIS ASSERTION IS THE REGISTRY GATE IN EMBRYO, and it is worth saying so.
     // It compares the built map against a HAND-MAINTAINED literal, which catches

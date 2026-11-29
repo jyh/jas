@@ -77,7 +77,7 @@ The top-level layout structure combining both layers:
 | `version` | int | Format version (currently 3). Mismatched versions are rejected on load. |
 | `name` | string | Layout name. Always `"Workspace"` for the working copy. |
 | `anchored` | list of (DockEdge, Dock) | Docks snapped to window edges. |
-| `floating` | list of FloatingDock | Free-floating docks with screen positions. |
+| `floating` | list of FloatingDock | Free-floating docks, each with an `x`, `y` in the pane area's frame (see *Floating dock positions*). |
 | `hidden_panels` | list of PanelKind | Panels not currently visible. |
 | `z_order` | list of DockId | Z-order for floating docks, back to front. |
 | `focused_panel` | optional PanelAddr | Currently focused panel. |
@@ -207,6 +207,174 @@ Dock.Bottom    → Window.Bottom
 When a pane is resized or the window is resized, snap constraints propagate
 position changes to maintain alignment. Panes can be undocked (losing snaps)
 and re-snapped by dragging near an edge.
+
+## Moving a Panel to Another Group
+
+`move_panel_to_group` removes a panel from its group and adds it to another
+group, which becomes the panel's group with the moved panel active. Its
+optional `to_index` is the position among the target group's panels: the
+panel is inserted there, and an index past the end appends. With no
+`to_index` the panel is appended, as before. A move within one group is a
+no-op here; reordering inside a group is `reorder_panel`.
+
+A shell that knows where in the tab bar a panel was dropped passes that
+position as `to_index`, so the panel lands where the drop indicator was drawn.
+Each shell computes it from the hovered tab: the left half inserts before it,
+and from the tab's own midpoint on, the right half inserts after it. The half is
+measured on that tab's width, never on a fixed approximation. A shell that
+computes no position omits it.
+
+A panel dropped on another group's body, below its tab bar, does not join
+that group: it becomes a new group of its own in the same dock, next to the
+group it was dropped on. In the upper half of that group's height it goes
+above the group; from the midpoint on, below it. The half is measured on the
+group's own height, never on whatever widget in the body is under the pointer.
+
+A whole group dragged by its grip and dropped on another group's body is
+placed the same way: above that group in the upper half of its height, below
+it from the midpoint on, where the drop indicator is drawn. Within one dock the
+move's position is the group's index after it is taken out, so the shell
+converts as it does for a tab: a position after the group's own index is
+reduced by one, and both gaps beside the group leave it where it is. A group
+dropped on another group's tab bar takes that group's index.
+
+A drop within the panel's own group is a `reorder_panel`. Its `to` is the
+panel's index after it is taken out of the group, but the drop position counts
+the gaps between tabs with the panel still in place. So the shell converts: a
+position after the panel's own index is reduced by one, and any other position
+is used as it is. Both gaps beside the panel then leave it where it is. With
+tabs `[a, b, c]`, `a` dropped on `b`'s right half (position 2) becomes
+`to: 1` and gives `[b, a, c]`, the order the drop indicator showed.
+(Conformance: `panel_ops.json` `move_panel_to_group`,
+`move_panel_to_group_at_index`, `move_panel_to_group_index_past_the_end_appends`.)
+
+## A Group's Tab Bar
+
+Each panel group draws one tab bar: the grip, then one tab per panel, then the
+collapse chevron and the panel menu button at the right end. The grip, the
+chevron and the menu button are always drawn whole and inside the dock's
+width, however many panels the group holds. When the tabs do not fit in the
+width that is left, each tab label shrinks and is cut with an ellipsis.
+The tab bar never scrolls sideways, and it never makes the dock scroll
+sideways. A cut label is still the whole panel's tab: clicking or dragging
+it acts on that panel as before.
+
+The grip is the group's drag handle, and this section rules only where it
+sits and that it stays whole. It does not rule how it looks: a drawn glyph
+and an empty strip that starts the drag are both a grip.
+
+## Anchored Docks by Edge
+
+`anchored` holds at most one dock per `DockEdge`: `Right`, `Left` or
+`Bottom`. There is no `Top` dock. This section states where each one is
+drawn. Every app draws every non-empty anchored dock. An app that draws only
+the `Right` dock loses the panels of a dock snapped to the left or bottom
+edge: they leave the floating layer and appear nowhere.
+
+### Snapping onto an edge
+
+A floating dock dropped within `SNAP_DISTANCE` of a window edge snaps to that
+edge (`snap_to_edge`). The edge is chosen in this order: left
+(`x <= SNAP_DISTANCE`), then right (`x >= viewport_w - SNAP_DISTANCE`), then
+bottom (`y >= viewport_h - SNAP_DISTANCE`). So a drop in the bottom-left
+corner snaps left. If the edge has no dock yet, the floating dock becomes its
+anchored dock, keeping its id and width. If the edge already holds a dock, the
+floating dock's groups are appended after that dock's groups, in order, and
+the floating dock is removed. The existing dock keeps its id, width and
+collapsed state. `redock` is `snap_to_edge` onto the `Right` edge.
+(Conformance: `panel_ops.json` `snap_to_edge_left`; engine arms
+`snap_to_left_edge`, `snap_creates_anchored_dock` and
+`a_detach_dropped_near_an_edge_snaps_there`.)
+
+### Floating dock positions
+
+A floating dock's `x` and `y` are its top-left corner in the **pane area's
+frame**: the region the panes are laid out in, which is the window less any
+menubar the app draws inside it. It is the same frame as the panes'
+positions and the viewport that `clamp_floating_docks` receives, so a
+floating dock is clamped in the frame it is drawn in. An app whose menubar
+is outside the window (the system menubar) has a pane area equal to the
+window.
+
+* A dock detached by a drop is placed with its top-left corner at the
+  pointer, converted into the pane area's frame.
+* A floating dock moved by its title bar keeps the pointer's offset from the
+  corner it had when the drag started.
+* In both cases `y` is never below 0, the same floor as
+  `clamp_floating_docks`. A floating dock cannot cover the menubar, and its
+  title bar, the only handle that moves it, stays inside the pane area. A
+  drop with the pointer over the menubar places the dock at the top of the
+  pane area.
+
+The snap band (*Snapping onto an edge*) is measured against the window.
+The pane area is flush with the window on the left, right and bottom, so
+the three bands are the pane area's edges. There is no top band, so a
+menubar above the area takes nothing from any band.
+
+### Where each edge dock is drawn
+
+The `Right` dock is the `Dock` pane of the pane layout and is drawn in that
+pane's rectangle, as before. The pane layout has no pane for the other two
+edges. They are cut from the **canvas pane's rectangle**, so no snap
+constraint, toolbar or Right-dock position changes:
+
+1. **Thickness.** A dock's `width` is its extent across its edge: the column
+   width of a `Left` dock and the row height of a `Bottom` dock. It is clamped
+   to the dock's `min_width`..`MAX_DOCK_WIDTH`, as `set_dock_width` clamps it.
+   A collapsed edge dock is 36px thick.
+2. **Left column.** It runs down the canvas pane's left side, at the canvas
+   pane's full height, with thickness *t_L*.
+3. **Bottom row.** It runs along the canvas pane's bottom, with thickness
+   *t_B*. It starts at the left column's right side, or at the canvas pane's
+   left side when there is no left column, and ends at the canvas pane's right
+   side. **The bottom-left corner belongs to the left column.**
+4. **The canvas** is drawn in what remains: the canvas pane's rectangle less
+   the left column and the bottom row. The document view's origin and visible
+   area are measured in that remaining rectangle.
+5. **An empty or missing edge takes no space.** An edge with no anchored dock,
+   or with a dock that has no groups, is not drawn, and the canvas keeps that
+   strip.
+6. **Group order.** A `Left` dock stacks its groups top to bottom, as the
+   `Right` dock does. A `Bottom` dock lays its groups out left to right in
+   equal shares of the row. A group's `height` does not apply in a row.
+7. **Drawing order.** Edge docks are drawn above the canvas and below every
+   floating dock.
+8. **Canvas maximized.** The canvas takes the whole viewport, and the edge
+   docks are drawn over it at the viewport's left and bottom edges by the same
+   rules, as the `Right` dock is drawn over a maximized canvas.
+
+**Whose rectangle.** The canvas pane's rectangle in these rules is the
+rectangle the app actually draws its canvas pane in, and the viewport is the
+app's own window. An app whose pane layout is its real geometry (the web app
+and the Swift app) cuts the edge docks from that layout. An app whose engine
+pane layout is only nominal (the Windows app, which lays out its own columns
+while the engine holds a fixed 1200×900 pane layout) must not use the
+engine's pane geometry. It passes its own canvas cell and viewport to the
+engine on every layout pass, and the engine answers the three rectangles
+from these rules. The cell is passed with each call and never stored, so it
+cannot go stale when the window is resized. Rule 8 reads the layout's own
+`canvas_maximized`. (Conformance: `edge_dock_rects.json`, whose rows give a
+layout, a cell and the expected rectangles. One row's cell differs from the
+layout's pane geometry, so an answer cut from that geometry instead of the
+cell fails it.)
+
+Worked example: viewport 1200×800, the default panes (toolbar 72px, Right dock
+240px, so the canvas pane is x 72..960, y 0..800), a `Left` dock of width 200
+and a `Bottom` dock of width 180:
+
+| region | x | y | w | h |
+|---|---|---|---|---|
+| left column | 72 | 0 | 200 | 800 |
+| bottom row | 272 | 620 | 688 | 180 |
+| canvas | 272 | 0 | 688 | 620 |
+
+If the canvas pane is too small to hold the edge docks and `MIN_CANVAS_WIDTH`,
+the edge docks are drawn at their stated thickness anyway, and the canvas may
+be narrower than `MIN_CANVAS_WIDTH`. This section does not add a reflow rule.
+**Known difference:** a collapsed `Right` dock is drawn 36px wide inside its
+unchanged pane, so the canvas does not grow, whereas a collapsed `Left` or
+`Bottom` dock returns the rest of its strip to the canvas. Making the `Right`
+dock behave the same way is a separate question and is not decided here.
 
 ## Constants
 

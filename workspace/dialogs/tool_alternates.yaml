@@ -7,13 +7,17 @@ arrow_alternates:
     Interior Selection (select objects within groups without ungrouping),
     and Magic Wand (select objects with similar appearance attributes).
     Clicking an item selects that tool and closes the dialog.
+    The flyout is 200 px wide in every shell, enough for the longest
+    label ("Delete Anchor Point") beside its icon.
   modal: false
+  width: 200
   content:
     type: container
     layout: column
     style: { padding: 4, gap: 2 }
     children:
-      - type: icon_button
+      - id: arrow_alt_partial_selection
+        type: icon_button
         icon: "partial_selection_arrow"
         label: "Partial Selection"
         summary: "Select individual anchor points and path segments"
@@ -23,7 +27,8 @@ arrow_alternates:
             effects:
               - set: { active_tool: '"partial_selection"' }
               - close_dialog: null
-      - type: icon_button
+      - id: arrow_alt_interior_selection
+        type: icon_button
         icon: "interior_selection_arrow"
         label: "Interior Selection"
         summary: "Select objects within groups without ungrouping"
@@ -33,7 +38,8 @@ arrow_alternates:
             effects:
               - set: { active_tool: '"interior_selection"' }
               - close_dialog: null
-      - type: icon_button
+      - id: arrow_alt_magic_wand
+        type: icon_button
         icon: "magic_wand"
         label: "Magic Wand"
         summary: "Select objects with similar appearance attributes"
@@ -52,13 +58,17 @@ pen_alternates:
     existing paths), Delete Anchor Point (remove anchors from paths),
     and Anchor Point (convert anchor point types between smooth and
     corner). Clicking selects the tool and closes the dialog.
+    The flyout is 200 px wide in every shell, enough for the longest
+    label ("Delete Anchor Point") beside its icon.
   modal: false
+  width: 200
   content:
     type: container
     layout: column
     style: { padding: 4, gap: 2 }
     children:
-      - type: icon_button
+      - id: pen_alt_pen
+        type: icon_button
         icon: "pen"
         label: "Pen"
         summary: "Draw paths by clicking to place anchor points"
@@ -68,7 +78,8 @@ pen_alternates:
             effects:
               - set: { active_tool: '"pen"' }
               - close_dialog: null
-      - type: icon_button
+      - id: pen_alt_add_anchor_point
+        type: icon_button
         icon: "add_anchor"
         label: "Add Anchor Point"
         summary: "Add anchor points to an existing path"
@@ -78,7 +89,8 @@ pen_alternates:
             effects:
               - set: { active_tool: '"add_anchor"' }
               - close_dialog: null
-      - type: icon_button
+      - id: pen_alt_delete_anchor_point
+        type: icon_button
         icon: "delete_anchor"
         label: "Delete Anchor Point"
         summary: "Remove anchor points from a path"
@@ -88,7 +100,8 @@ pen_alternates:
             effects:
               - set: { active_tool: '"delete_anchor"' }
               - close_dialog: null
-      - type: icon_button
+      - id: pen_alt_anchor_point
+        type: icon_button
         icon: "anchor_point"
         label: "Anchor Point"
         summary: "Convert anchor points between smooth and corner"
@@ -108,13 +121,17 @@ pencil_alternates:
     that merge with overlapping fills), Path Eraser (erase portions of
     paths), and Smooth (smooth out rough path segments). Clicking selects
     the tool and closes the dialog.
+    The flyout is 200 px wide in every shell, enough for the longest
+    label ("Delete Anchor Point") beside its icon.
   modal: false
+  width: 200
   content:
     type: container
     layout: column
     style: { padding: 4, gap: 2 }
     children:
-      - type: icon_button
+      - id: pencil_alt_pencil
+        type: icon_button
         icon: "pencil"
         label: "Pencil"
         summary: "Draw freehand paths"
@@ -124,7 +141,8 @@ pencil_alternates:
             effects:
               - set: { active_tool: '"pencil"' }
               - close_dialog: null
-      - type: icon_button
+      - id: pencil_alt_paintbrush
+        type: icon_button
         icon: "paintbrush"
         label: "Paintbrush"
         summary: "Paint calligraphic and art-brush strokes along a freehand path"
@@ -134,7 +152,8 @@ pencil_alternates:
             effects:
               - set: { active_tool: '"paintbrush"' }
               - close_dialog: null
-      - type: icon_button
+      - id: pencil_alt_blob_brush
+        type: icon_button
         icon: "blob_brush"
         label: "Blob Brush"
         summary: "Paint filled blob shapes that merge with overlapping fills"
@@ -144,7 +163,8 @@ pencil_alternates:
             effects:
               - set: { active_tool: '"blob_brush"' }
               - close_dialog: null
-      - type: icon_button
+      - id: pencil_alt_path_eraser
+        type: icon_button
         icon: "path_eraser"
         label: "Path Eraser"
         summary: "Erase portions of paths"
@@ -154,7 +174,8 @@ pencil_alternates:
             effects:
               - set: { active_tool: '"path_eraser"' }
               - close_dialog: null
-      - type: icon_button
+      - id: pencil_alt_smooth
+        type: icon_button
         icon: "smooth"
         label: "Smooth"
         summary: "Smooth out rough path segments"
@@ -171,13 +192,17 @@ text_alternates:
     Tool-alternate flyout menu for the type tool slot. Lists: Type
     (create and edit text) and Type on a Path (place text along a
     path curve). Clicking selects the tool and closes the dialog.
+    The flyout is 200 px wide in every shell, enough for the longest
+    label ("Delete Anchor Point") beside its icon.
   modal: false
+  width: 200
   content:
     type: container
     layout: column
     style: { padding: 4, gap: 2 }
     children:
-      - type: icon_button
+      - id: text_alt_type
+        type: icon_button
         icon: "type"
         label: "Type"
         summary: "Create and edit text"
@@ -187,7 +212,8 @@ text_alternates:
             effects:
               - set: { active_tool: '"type"' }
               - close_dialog: null
-      - type: icon_button
+      - id: text_alt_type_on_a_path
+        type: icon_button
         icon: "type_on_path"
         label: "Type on a Path"
         summary: "Place text along a path curve"
@@ -205,13 +231,17 @@ shape_alternates:
     (draw rectangles and squares), Rounded Rectangle (draw rectangles
     with rounded corners), Polygon (draw regular polygons), and Star
     (draw star shapes). Clicking selects the tool and closes the dialog.
+    The flyout is 200 px wide in every shell, enough for the longest
+    label ("Delete Anchor Point") beside its icon.
   modal: false
+  width: 200
   content:
     type: container
     layout: column
     style: { padding: 4, gap: 2 }
     children:
-      - type: icon_button
+      - id: shape_alt_rectangle
+        type: icon_button
         icon: "rect"
         label: "Rectangle"
         summary: "Draw rectangles and squares"
@@ -221,7 +251,8 @@ shape_alternates:
             effects:
               - set: { active_tool: '"rect"' }
               - close_dialog: null
-      - type: icon_button
+      - id: shape_alt_rounded_rectangle
+        type: icon_button
         icon: "rounded_rect"
         label: "Rounded Rectangle"
         summary: "Draw rectangles with rounded corners"
@@ -231,7 +262,8 @@ shape_alternates:
             effects:
               - set: { active_tool: '"rounded_rect"' }
               - close_dialog: null
-      - type: icon_button
+      - id: shape_alt_ellipse
+        type: icon_button
         icon: "ellipse"
         label: "Ellipse"
         summary: "Draw ellipses and circles"
@@ -241,7 +273,8 @@ shape_alternates:
             effects:
               - set: { active_tool: '"ellipse"' }
               - close_dialog: null
-      - type: icon_button
+      - id: shape_alt_polygon
+        type: icon_button
         icon: "polygon"
         label: "Polygon"
         summary: "Draw regular polygons"
@@ -251,7 +284,8 @@ shape_alternates:
             effects:
               - set: { active_tool: '"polygon"' }
               - close_dialog: null
-      - type: icon_button
+      - id: shape_alt_star
+        type: icon_button
         icon: "star"
         label: "Star"
         summary: "Draw star shapes"
@@ -272,13 +306,17 @@ hand_alternates:
     Clicking an item selects that tool and closes the dialog. Hand
     is the slot's primary; Zoom is the alternate. See HAND_TOOL.md
     and ZOOM_TOOL.md.
+    The flyout is 200 px wide in every shell, enough for the longest
+    label ("Delete Anchor Point") beside its icon.
   modal: false
+  width: 200
   content:
     type: container
     layout: column
     style: { padding: 4, gap: 2 }
     children:
-      - type: icon_button
+      - id: hand_alt_hand
+        type: icon_button
         icon: "hand"
         label: "Hand"
         summary: "Pan the canvas by click-and-drag"
@@ -288,7 +326,8 @@ hand_alternates:
             effects:
               - set: { active_tool: '"hand"' }
               - close_dialog: null
-      - type: icon_button
+      - id: hand_alt_zoom
+        type: icon_button
         icon: "zoom"
         label: "Zoom"
         summary: "Zoom in by click, drag, or marquee"
@@ -309,13 +348,17 @@ scale_alternates:
     (state.transform_reference_point, dblclick-icon and
     Alt-click-canvas dialog gestures). The Rotate tool lives in its
     own slot. See SCALE_TOOL.md and SHEAR_TOOL.md.
+    The flyout is 200 px wide in every shell, enough for the longest
+    label ("Delete Anchor Point") beside its icon.
   modal: false
+  width: 200
   content:
     type: container
     layout: column
     style: { padding: 4, gap: 2 }
     children:
-      - type: icon_button
+      - id: scale_alt_scale
+        type: icon_button
         icon: "scale"
         label: "Scale"
         summary: "Resize objects relative to a reference point"
@@ -325,7 +368,8 @@ scale_alternates:
             effects:
               - set: { active_tool: '"scale"' }
               - close_dialog: null
-      - type: icon_button
+      - id: scale_alt_shear
+        type: icon_button
         icon: "shear"
         label: "Shear"
         summary: "Slant objects along a configurable axis"

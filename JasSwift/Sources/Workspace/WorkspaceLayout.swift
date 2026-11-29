@@ -327,17 +327,32 @@ public struct WorkspaceLayout: Codable {
         named(defaultLayoutName)
     }
 
+    /// The `Default` layout's dock groups, READ FROM THE SPEC
+    /// (`default_layouts.yaml`, compiled into the bundle), never a hand copy
+    /// (row 160: this used to list `[color, swatches] … [artboards, layers,
+    /// symbols]` while the spec, and the Windows shell reading it, said
+    /// `[color, swatches, brushes] … [artboards, layers]`). The twin of Rust's
+    /// `WorkspaceLayout::spec_default_groups`; a defective bundle is a loud
+    /// stop here, never a silently different dock.
+    static func specDefaultGroups() -> [PanelGroup] {
+        guard let ws = WorkspaceData.load() else {
+            fatalError("workspace/workspace.json missing or malformed: the default dock is read from it")
+        }
+        guard let groups = specDockGroups(ws.data, defaultLayoutName) else {
+            fatalError("default_layouts.yaml declares no readable \(defaultLayoutName) dock")
+        }
+        return groups.map { g in
+            var group = PanelGroup(panels: g.panels.map(layoutParsePanelKind))
+            group.active = g.active
+            return group
+        }
+    }
+
     public static func named(_ name: String) -> WorkspaceLayout {
         WorkspaceLayout(
             version: layoutVersion,
             name: name,
-            anchored: [(.right, Dock(id: DockId(0), groups: [
-                PanelGroup(panels: [.color, .swatches]),
-                PanelGroup(panels: [.align, .boolean]),
-                PanelGroup(panels: [.character, .paragraph]),
-                PanelGroup(panels: [.stroke, .properties]),
-                PanelGroup(panels: [.artboards, .layers, .symbols]),
-            ], width: defaultDockWidth))],
+            anchored: [(.right, Dock(id: DockId(0), groups: specDefaultGroups(), width: defaultDockWidth))],
             floating: [],
             hiddenPanels: [],
             zOrder: [],
@@ -513,7 +528,7 @@ public struct WorkspaceLayout: Codable {
         let group = srcDock.groups.remove(at: from.groupIdx)
         setDockGroups(from.dockId, srcDock.groups)
         let id = nextDockId()
-        floating.append(FloatingDock(dock: Dock(id: id, groups: [group], width: defaultFloatingWidth), x: x, y: y))
+        floating.append(FloatingDock(dock: Dock(id: id, groups: [group], width: defaultFloatingWidth), x: x, y: WorkspaceLayout.floatingTop(y)))
         zOrder.append(id)
         cleanup(from.dockId)
         bump()
@@ -536,7 +551,11 @@ public struct WorkspaceLayout: Codable {
 
     // MARK: - Move Panel Between Groups
 
-    public mutating func movePanelToGroup(_ from: PanelAddr, to: GroupAddr) {
+    /// Move a panel into another group (WORKSPACE.md "Moving a Panel to
+    /// Another Group"): inserted at `index` among the target's panels, an index
+    /// past the end appends, and `nil` appends. Rust's twin is
+    /// `move_panel_to_group_at`.
+    public mutating func movePanelToGroup(_ from: PanelAddr, to: GroupAddr, at index: Int? = nil) {
         guard from.group != to else { return }
         guard var srcDock = dock(from.group.dockId),
               from.group.groupIdx < srcDock.groups.count,
@@ -550,8 +569,9 @@ public struct WorkspaceLayout: Codable {
             setDockGroups(from.group.dockId, srcDock.groups)
             return
         }
-        dstDock.groups[to.groupIdx].panels.append(panel)
-        dstDock.groups[to.groupIdx].active = dstDock.groups[to.groupIdx].panels.count - 1
+        let at = min(index ?? Int.max, dstDock.groups[to.groupIdx].panels.count)
+        dstDock.groups[to.groupIdx].panels.insert(panel, at: at)
+        dstDock.groups[to.groupIdx].active = at
         setDockGroups(to.dockId, dstDock.groups)
         cleanup(from.group.dockId)
         bump()
@@ -588,7 +608,7 @@ public struct WorkspaceLayout: Codable {
         let panel = srcDock.groups[from.group.groupIdx].panels.remove(at: from.panelIdx)
         setDockGroups(from.group.dockId, srcDock.groups)
         let id = nextDockId()
-        floating.append(FloatingDock(dock: Dock(id: id, groups: [PanelGroup(panels: [panel])], width: defaultFloatingWidth), x: x, y: y))
+        floating.append(FloatingDock(dock: Dock(id: id, groups: [PanelGroup(panels: [panel])], width: defaultFloatingWidth), x: x, y: WorkspaceLayout.floatingTop(y)))
         zOrder.append(id)
         cleanup(from.group.dockId)
         bump()
@@ -597,10 +617,17 @@ public struct WorkspaceLayout: Codable {
 
     // MARK: - Floating Position
 
+    /// A floating dock's top in the pane area's frame is never above the area
+    /// (WORKSPACE.md "Floating dock positions"): `y` is floored at 0, the same
+    /// floor as `clampFloatingDocks`, so the title bar that moves the dock
+    /// stays inside the area. `x` is not floored; the clamp's own bound on it
+    /// lets a dock hang off the left. Rust's twin is `floating_top`.
+    static func floatingTop(_ y: Double) -> Double { max(0, y) }
+
     public mutating func setFloatingPosition(_ id: DockId, x: Double, y: Double) {
         if let i = floating.firstIndex(where: { $0.dock.id == id }) {
             floating[i].x = x
-            floating[i].y = y
+            floating[i].y = WorkspaceLayout.floatingTop(y)
         }
         bump()
     }
@@ -1038,6 +1065,24 @@ public struct WorkspaceLayout: Codable {
                 paneLayout!.panes[i].config = PaneConfig.forKind(paneLayout!.panes[i].kind)
             }
         }
+    }
+
+    /// Lay a present pane layout out in the viewport it is shown in, when that
+    /// differs from the one it was saved at by more than half a point: rescale
+    /// the panes, clamp the floating docks, bump. Returns whether anything
+    /// changed; the same size is a no-op. Twin of Rust `refit_pane_layout` (the
+    /// web's row 116 rule at mount). Row 315: launch ran only `ensurePaneLayout`,
+    /// so a layout saved in a 480-high window kept its 452-high dock at 900.
+    @discardableResult
+    public mutating func refitPaneLayout(viewportW: Double, viewportH: Double) -> Bool {
+        guard let pl = paneLayout else { return false }
+        if abs(pl.viewportWidth - viewportW) <= 0.5 && abs(pl.viewportHeight - viewportH) <= 0.5 {
+            return false
+        }
+        paneLayout!.onViewportResize(newW: viewportW, newH: viewportH)
+        clampFloatingDocks(viewportW: viewportW, viewportH: viewportH)
+        bump()
+        return true
     }
 
     /// Read-only access to the pane layout.

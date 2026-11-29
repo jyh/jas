@@ -10,6 +10,13 @@ The jas boot brief carried the recipe as prose -- six `gh` calls -- and said
 re-derived from prose on each use is re-derived WRONG on some of them. It has
 been reconstructed at least twice in one week. Prose is not a tool.
 
+MERGE WITH `--merge`, NEVER WITH A SHELL LINE AFTER IT. `merge_preflight.py N
+--merge` merges only on a pass, only at the head it verified
+(`--match-head-commit`), and exits 0 only when the PR reads back MERGED. A
+separate `gh pr merge` after this tool is a line a pipe can get between:
+`merge_preflight.py 694 | tail -1 && gh pr merge 694` merged past a REFUSED on
+2026-10-26, because `&&` read tail's status.
+
 WHAT IT REFUSES, and each condition was bought by a real merge, not imagined:
 
   (1) DRAFT           a draft PR's checks describe an intention, not a request.
@@ -34,6 +41,18 @@ WHAT IT REFUSES, and each condition was bought by a real merge, not imagined:
                       AFTER #198 was green, because merging `main` in moved the
                       head -- the checks described a tree that no longer
                       existed.
+  (7) A NEW RED IN THE WEB LEVEL-2 RECEIPT, when that lane ran on the head.
+                      The lane is ADVISORY (`continue-on-error`), so its check
+                      concludes `success` whatever its receipt says, and (4)
+                      cannot see it. #1137 merged on 2026-11-26 with its own
+                      PR receipt reading RED(fail=0 refused=116); main's lane
+                      then read RED for 17 h. So the receipt's line 1 is read
+                      (`web_l2_main_verdict.verdict_of`). A RED refuses unless
+                      main's latest receipt reads the SAME red (the PR did not
+                      make it worse, and that is said by name); a lane that
+                      ran with no readable receipt refuses as UNREAD. A head
+                      the lane did not run on is not a refusal: the lane's
+                      `paths:` filter decides that, and the receipt says so.
 
 THE PASS SET IS `{success}` AND NOTHING ELSE -- A DELIBERATE NARROWING
 ---------------------------------------------------------------------
@@ -94,6 +113,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -109,7 +129,7 @@ PASS_CONCLUSIONS = frozenset({"success"})
 # Every condition this tool evaluates. The verdict carries this denominator so
 # that narrowing the logic without saying so turns the self-test red: a bare
 # refusal count is 0 for a run that examined nothing.
-CONDITIONS = ("draft", "population", "pending", "non-pass", "required", "ancestor")
+CONDITIONS = ("draft", "population", "pending", "non-pass", "required", "ancestor", "web-l2")
 
 # Everything this tool PRINTS is ASCII. The seat most likely to run it is on a
 # Windows box whose console is cp1252, where one non-ASCII character raises
@@ -139,6 +159,12 @@ class State(NamedTuple):
     # The forge's OWN reading (`pulls/{n}`.`mergeable_state`): clean, blocked,
     # unstable, dirty, unknown. Read, never inferred: see THE FORGE'S READING.
     forge_state: str = "unknown"
+    # Condition (7): the web level-2 receipt's verdict on this head, as
+    # `web_l2_main_verdict.verdict_of` reads it ("GREEN", "RED(...)", or
+    # "UNREAD: why"), or None when the lane did not run on this head; and
+    # main's latest receipt verdict in the same form (None when unread).
+    web_l2: str | None = None
+    web_l2_main: str | None = None
 
 
 class Verdict(NamedTuple):
@@ -216,6 +242,21 @@ def evaluate(state: State) -> Verdict:
             "the green tree is not the merged tree"
         )
 
+    # (7) The advisory lane's verdict, which (4) cannot see.
+    w = state.web_l2
+    if w is not None and w != "GREEN":
+        if w.startswith("UNREAD"):
+            refusals.append(f"WEB-L2: the level-2 lane ran on this head and its receipt is {w}")
+        elif w != state.web_l2_main:
+            refusals.append(
+                f"WEB-L2: the level-2 receipt reads {w}; main's latest reads "
+                f"{state.web_l2_main or 'UNREAD'}, so this red is NEW"
+            )
+    web_note = (
+        "web-l2 not run on this head" if w is None
+        else f"web-l2 {w}" + (" (the same red as main: not made worse)" if w not in ("GREEN",) and w == state.web_l2_main else "")
+    )
+
     # ⛔ RECORDS AND NAMES ARE DIFFERENT POPULATIONS, AND PRINTING THEM
     #   UNLABELLED BESIDE EACH OTHER READS AS FAILURES. Found by running this
     #   tool on its own pull request: `check-runs 31; green 25` on a tree where
@@ -239,6 +280,7 @@ def evaluate(state: State) -> Verdict:
         f"check-runs {len(state.runs)} record(s) over {len(names)} distinct name(s); "
         f"green {len(green)}/{len(names)} name(s); "
         f"required {len(state.required) - len(missing)}/{len(state.required)} present; "
+        f"{web_note}; "
         f"refusals {len(refusals)}{dup_note}"
     )
     return Verdict(not refusals, tuple(refusals), receipt)
@@ -297,6 +339,100 @@ def base_is_ancestor_by_compare(status: str) -> bool:
     return status in ("ahead", "identical")
 
 
+WEB_L2_PR_WORKFLOW = "Web level 2 (pull request)"
+
+
+# Row 301: the receipt's verdict-bearing BODY arms (web_l2_driver.py's
+# --dock --fit --layers --at --artboard-fill --proposed --menus). Line 1 was
+# the only line any tool read, so a RED arm under a GREEN line 1 merged unread.
+# `DOCK PREVIEW`, `HOOK`, `WITNESS` (it already feeds line 1) and `unmoved=`
+# carry no verdict of their own.
+BODY_ARMS = ("DOCK", "FIT", "LAYERS", "AT", "ARTBOARDFILL", "PROPOSED", "MENUS")
+_RED_WORDS = re.compile(r"\b(RED|FAIL|FAILED|REFUSED|NOT RUN|UNREAD)\b")
+
+
+def body_arm_lines(text: str | None) -> dict[str, str]:
+    """{arm: its line, without the driver's trailing ` (the --<flag> check: …)`
+    description}, for each BODY_ARMS line in a receipt."""
+    out: dict[str, str] = {}
+    for line in (text or "").splitlines()[1:]:
+        head, _, rest = line.partition(" ")
+        if head in BODY_ARMS and not rest.startswith("PREVIEW"):
+            out[head] = line.split(" (the --", 1)[0]
+    return out
+
+
+def body_arm_is_green(line: str) -> bool:
+    """`<ARM> k/n` with k == n, `<ARM> PASS…` or `PROPOSED NONE`, and no red
+    word anywhere in the verdict part (`ARTBOARDFILL PASS; control FAIL` is red)."""
+    if _RED_WORDS.search(line):
+        return False
+    verdict = (line.split(" ", 2)[1] if " " in line else "").rstrip(";,")
+    m = re.fullmatch(r"(\d+)/(\d+)", verdict)
+    if m:
+        return m.group(1) == m.group(2) and int(m.group(2)) > 0
+    return verdict == "PASS" or line.startswith("PROPOSED NONE")
+
+
+def _web_l2_reading(text: str | None, main_text: str | None = None) -> str:
+    """A receipt's text as condition (7) compares it: GREEN, the red's own
+    words (RED(...) or NOT RUN(...)), BODY-RED(...) when line 1 is GREEN but
+    a body arm is not (row 301) or an arm main's receipt carries is absent
+    here, or UNREAD: why."""
+    import web_l2_main_verdict as wl2
+    v, why = wl2.verdict_of(text)
+    if v != "GREEN":
+        return why if v == "RED" else f"UNREAD: {why}"
+    arms = body_arm_lines(text)
+    bad = [line for line in arms.values() if not body_arm_is_green(line)]
+    bad += [f"{a} line absent: main's receipt carries it"
+            for a in body_arm_lines(main_text) if a not in arms]
+    return "GREEN" if not bad else "BODY-RED(" + "; ".join(bad) + ")"
+
+
+def _web_l2_receipt(repo: str, run_id: int) -> str | None:
+    import tempfile
+    import web_l2_main_verdict as wl2
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            _gh("run", "download", str(run_id), "-R", repo, "-n", wl2.ARTIFACT, "-D", d)
+        except RuntimeError:
+            return None
+        for f in Path(d).rglob(wl2.RECEIPT):
+            return f.read_text(encoding="utf-8")
+    return None
+
+
+def fetch_web_l2(repo: str, head: str) -> tuple[str | None, str | None]:
+    """Condition (7)'s two readings: the PR head's web level-2 receipt (None
+    when the lane did not run on `head`) and main's latest. Any failure to
+    read a lane that DID run is UNREAD, which refuses: never a silent pass."""
+    import web_l2_main_verdict as wl2
+    try:
+        rs = json.loads(_gh("run", "list", "-R", repo, "--workflow", WEB_L2_PR_WORKFLOW, "--commit", head,
+                            "--json", "databaseId,status,createdAt"))
+    except (RuntimeError, ValueError) as e:
+        return f"UNREAD: the lane's runs could not be listed ({e})", None
+    if not rs:
+        return None, None
+    latest = max(rs, key=lambda r: r["createdAt"])
+    # Main's receipt first: its body arms are the population a PR's receipt
+    # must carry (row 301), and its reading is what a PR red is compared with.
+    main_text: str | None = None
+    try:
+        mains = json.loads(_gh("run", "list", "-R", repo, "--workflow", wl2.WORKFLOW, "--branch", BASE,
+                               "--status", "completed", "--limit", "1", "--json", "databaseId"))
+        main_text = _web_l2_receipt(repo, mains[0]["databaseId"]) if mains else None
+        main_reading = _web_l2_reading(main_text) if mains else None
+    except (RuntimeError, ValueError):
+        main_reading = None
+    if latest["status"] != "completed":
+        pr_reading = f"UNREAD: its run {latest['databaseId']} is {latest['status']}"
+    else:
+        pr_reading = _web_l2_reading(_web_l2_receipt(repo, latest["databaseId"]), main_text=main_text)
+    return pr_reading, main_reading
+
+
 def fetch(pr: int, repo: str = REPO, base: str = BASE) -> State:
     meta = json.loads(_gh("api", f"repos/{repo}/pulls/{pr}"))
     head = require_key(meta, "head", f"pulls/{pr}")["sha"]
@@ -332,7 +468,8 @@ def fetch(pr: int, repo: str = REPO, base: str = BASE) -> State:
 
     compare = json.loads(_gh("api", f"repos/{repo}/compare/{base}...{head}"))
     ancestor = base_is_ancestor_by_compare(str(compare.get("status") or ""))
-    return State(head, draft, runs, required, ancestor, forge_state)
+    web_l2, web_l2_main = fetch_web_l2(repo, head)
+    return State(head, draft, runs, required, ancestor, forge_state, web_l2, web_l2_main)
 
 
 # --------------------------------------------------------------------------
@@ -375,6 +512,30 @@ def self_test(fixture: Path | None = None) -> int:
                 f"{label}: refused, but no refusal names {want_word!r}: {v.refusals}"
             )
 
+    # (m) --merge: the gate and the act are ONE process. A refusal must never
+    #     reach the merger; a pass calls it exactly once, for the head the
+    #     verdict was about; a merge that does not read back MERGED is rc 1.
+    #     (2026-10-26: `merge_preflight.py 694 | tail -1 && gh pr merge` merged
+    #     past a REFUSED, because `&&` read tail's status.)
+    for label, st, merged, want_rc, want_calls in (
+        ("a refusal with --merge", _state(draft=True), "MERGED", 1, 0),
+        ("a pass with --merge", _state(), "MERGED", 0, 1),
+        ("a pass whose merge does not read MERGED", _state(), "OPEN", 1, 1),
+    ):
+        declared += 1
+        calls: list[tuple[int, str, str]] = []
+
+        def merger(pr: int, repo: str, head: str, _m=merged) -> str:
+            calls.append((pr, repo, head))
+            return _m
+
+        rc = decide_and_merge(7, "o/r", st, merger, lambda *_: None)
+        if (rc, len(calls)) != (want_rc, want_calls):
+            failures.append(f"{label}: rc {rc} with {len(calls)} merge call(s), "
+                            f"expected rc {want_rc} with {want_calls}")
+        elif calls and calls[0][2] != st.head_sha:
+            failures.append(f"{label}: merged head {calls[0][2]!r}, verified {st.head_sha!r}")
+
     # (a) THE POSITIVE CONTROL FIRST. Without it every arm below is satisfied
     #     by `return Verdict(False, ...)`, and the suite would be green for a
     #     tool that refuses every merge forever.
@@ -404,6 +565,71 @@ def self_test(fixture: Path | None = None) -> int:
         "REQUIRED",
     )
     arm("base not an ancestor", _state(base_is_ancestor=False), False, "ANCESTOR")
+    # (7) The web level-2 receipt. #1137's real record is the red arm: every
+    #     check-run green, the receipt RED, main GREEN.
+    r1137 = "RED(fail=0 refused=116)"
+    arm("web-l2: #1137's record (receipt RED, main GREEN)", _state(web_l2=r1137, web_l2_main="GREEN"), False, "WEB-L2")
+    arm("web-l2: a RED with main unread", _state(web_l2=r1137, web_l2_main=None), False, "WEB-L2")
+    arm("web-l2: a RED that differs from main's red", _state(web_l2=r1137, web_l2_main="RED(fail=1 refused=0)"), False, "WEB-L2")
+    arm("web-l2: the lane ran, no readable receipt", _state(web_l2="UNREAD: no receipt", web_l2_main="GREEN"), False, "WEB-L2")
+    arm("web-l2: the same red as main passes", _state(web_l2=r1137, web_l2_main=r1137), True)
+    arm("web-l2: a GREEN receipt passes", _state(web_l2="GREEN", web_l2_main=r1137), True)
+    arm("web-l2: the lane did not run", _state(web_l2=None, web_l2_main=r1137), True)
+    # (7b) Row 301: the receipt's BODY arms. Line 1 was the only line any tool
+    #      read, so a RED arm below a GREEN line 1 merged unread. The lines are
+    #      main be311876's real receipt (11-27), cut to the verdict-bearing ones.
+    g1 = "UI-NIGHTLY v1 suite=web.live verdict=GREEN items=118/118 panels=- head=be311876 scope=full date=x"
+    body_green = "\n".join([
+        g1, "unmoved=0 (PASSes whose read equals their opening read; a vacuity tell, not a failure)",
+        "DOCK 3/3 (the --dock check: R1-2's live edge-dock arm; outside items=P/N on purpose)",
+        "DOCK PREVIEW stroke->left[hit=child:span start=1] layers->bottom[hit=child:span]",
+        "ARTBOARDFILL PASS; control PASS; preset PASS (the --artboard-fill check: row 270)",
+        "AT PASS -- k=1: PASS; k=0: PASS (the --at check: row 290)",
+        "PROPOSED NONE -- the proposed directory holds no script (the --proposed check: row 291)",
+        "LAYERS 5/5 (the --layers check: rows 256/264/266)",
+        "FIT 2/2 (the --fit check: row 66's live arm)",
+        "HOOK without-flag=absent with-flag=present", "WITNESS align.left PASS moved=True", "PASS align.left",
+    ]) + "\n"
+    rd = _web_l2_reading
+    declared += 1
+    if rd(body_green) != "GREEN":
+        failures.append(f"main's real receipt (every arm passing) must read GREEN, got {rd(body_green)!r}")
+    menus_red = body_green + "MENUS RED 0/2 (1400x900: flyout off right 18) (the --menus check: rows 296/298)\n"
+    declared += 1
+    if rd(menus_red) != "BODY-RED(MENUS RED 0/2 (1400x900: flyout off right 18))":
+        failures.append(f"a RED body arm under a GREEN line 1 must be named, got {rd(menus_red)!r}")
+    declared += 1
+    fit_red = body_green.replace("FIT 2/2 (", "FIT RED 1/2 (FAIL classic: bad=0 hscroll=1) (")
+    if rd(fit_red) != "BODY-RED(FIT RED 1/2 (FAIL classic: bad=0 hscroll=1))":
+        failures.append(f"a k<n arm must be red, got {rd(fit_red)!r}")
+    declared += 1
+    sub_fail = body_green.replace("control PASS;", "control FAIL;")
+    if not rd(sub_fail).startswith("BODY-RED(ARTBOARDFILL"):
+        failures.append(f"a FAIL inside a PASS-led line must be red, got {rd(sub_fail)!r}")
+    declared += 1
+    no_layers = "\n".join(l for l in body_green.split("\n") if not l.startswith("LAYERS "))
+    if rd(no_layers, main_text=body_green) != "BODY-RED(LAYERS line absent: main's receipt carries it)":
+        failures.append(f"an arm main carries and this receipt lacks must be refused by name, got {rd(no_layers, main_text=body_green)!r}")
+    declared += 1
+    if rd(body_green, main_text=menus_red) != "BODY-RED(MENUS line absent: main's receipt carries it)":
+        failures.append("an arm main carries, RED or not, and this receipt lacks is refused by name: "
+                        f"got {rd(body_green, main_text=menus_red)!r}")
+    declared += 1
+    if rd(body_green.replace("LAYERS 5/5 (", "LAYERS 4/5 (")) != "BODY-RED(LAYERS 4/5)":
+        failures.append("a k<n count with no red word is red on the count alone")
+    declared += 1
+    if rd(g1 + "\nMENUS 2/2 (the --menus check)\n") != "GREEN":
+        failures.append("MENUS 2/2 is a pass")
+    # End to end through `evaluate`: a body red NEW against main refuses; the
+    # SAME body red as main is carried by name.
+    arm("web-l2: a GREEN line 1 with a RED body arm, main GREEN",
+        _state(web_l2=rd(menus_red), web_l2_main=rd(body_green)), False, "WEB-L2")
+    arm("web-l2: the same body red as main passes",
+        _state(web_l2=rd(menus_red), web_l2_main=rd(menus_red)), True)
+    declared += 1
+    if "web-l2 not run" not in evaluate(_state()).receipt or "not made worse" not in evaluate(
+            _state(web_l2=r1137, web_l2_main=r1137)).receipt:
+        failures.append("the receipt names the web-l2 reading, run or not, and a carried red by name")
 
     # (c) ⛔ THE ARM THAT SEPARATES (4) FROM (5), AND IT IS THE REASON THIS
     #     TOOL IS NOT `if failures == 0`. Every run that reported is GREEN and
@@ -661,6 +887,71 @@ def self_test(fixture: Path | None = None) -> int:
                     "pins this parser, cannot see forge schema drift)"
                 )
 
+    # (l) THE LEVEL-2 NOTICE'S FORGE READERS (#984): the tab arm reads the
+    #     canvas tab bar at the PR's merge base and head FROM THE FORGE. `_gh`
+    #     is replaced by a stub that answers only the calls this path makes and
+    #     REFUSES (raises, and logs) any other, so no arm can reach the network.
+    old_lay = "root:\n  - id: canvas_tab_bar\n    label: '{{doc.name}}'\n"
+    new_lay = "root:\n  - id: canvas_tab_bar\n    label: '{{doc.name}} *'\n"
+    g_true = '[{"name": "w", "tool": "magic_wand", "expected_can_undo": true}]'
+    g_false = '[{"name": "w", "tool": "magic_wand", "expected_can_undo": false}]'
+    global _gh
+    real_gh = _gh
+    stray: list[tuple[str, ...]] = []
+
+    def stub(files: str, mb: str, contents: dict[str, str | Exception]):
+        def fake(*args: str) -> str:
+            a = " ".join(args)
+            if "/files" in a:
+                return files
+            if "/compare/" in a:
+                return mb + "\n"
+            if "/contents/" in a:
+                ref = a.rsplit("ref=", 1)[1]
+                got = contents.get(ref, RuntimeError("gh api failed: HTTP 404 Not Found"))
+                if isinstance(got, Exception):
+                    raise got
+                return got
+            stray.append(args)
+            raise RuntimeError(f"self-test stub refused an unexpected gh call: {a}")
+        return fake
+
+    try:
+        for label, files, mb, contents, want in (
+            ("a tab bar moved between merge base and head is listed",
+             "workspace/layout.yaml\n", "MB", {"MB": old_lay, "HEAD": new_lay}, "changed; "),
+            ("a tab bar unchanged reads unchanged",
+             "workspace/layout.yaml\n", "MB", {"MB": old_lay, "HEAD": old_lay}, "canvas_tab_bar unchanged"),
+            ("a merge base that IS the head is listed and says so",
+             "workspace/layout.yaml\n", "HEAD", {"HEAD": new_lay}, "merge base IS the head"),
+            ("a base side absent (404) is a newly added tab bar: listed",
+             "workspace/layout.yaml\n", "MB", {"HEAD": new_lay}, "changed; "),
+            ("a forge failure that is not a 404 is UNAVAILABLE, never unchanged",
+             "workspace/layout.yaml\n", "MB",
+             {"MB": RuntimeError("gh api failed: HTTP 502 Bad Gateway"), "HEAD": new_lay}, "UNAVAILABLE"),
+            ("no layout.yaml in the PR reads no forge content",
+             "README.md\n", "MB", {}, "no panel YAML changed"),
+            # The undo-step arm (l2_baselines_at_risk, O97 11-23): a gesture
+            # pin moved between merge base and head names the baselines of
+            # that tool, read from the forge like the tab bar.
+            ("a gesture pin flipped between merge base and head lists its tool's baselines",
+             "test_fixtures/gestures/g.json\n", "MB", {"MB": g_true, "HEAD": g_false}, "magic_wand.click"),
+            ("a gesture file with no pin moved reads unmoved",
+             "test_fixtures/gestures/g.json\n", "MB", {"MB": g_true, "HEAD": g_true}, "no gesture's expected_can_undo moved"),
+            ("a merge base that IS the head lists the gesture arm and says so",
+             "test_fixtures/gestures/g.json\n", "HEAD", {"HEAD": g_false}, "merge base IS the head"),
+        ):
+            declared += 1
+            _gh = stub(files, mb, contents)
+            lines = level2_notice(1, "o/r", "HEAD")
+            if not any(want in x for x in lines):
+                failures.append(f"(l) {label}: no line carries {want!r}: {lines}")
+    finally:
+        _gh = real_gh
+    declared += 1
+    if stray:
+        failures.append(f"(l) tripwire: the stub refused {len(stray)} unexpected gh call(s): {stray}")
+
     print(f"merge_preflight --self-test: {declared} arm(s) executed, {declared} declared")
     if failures:
         print(f"FAIL: {len(failures)} arm(s) did not hold")
@@ -671,12 +962,95 @@ def self_test(fixture: Path | None = None) -> int:
     return 0
 
 
+def decide_and_merge(pr: int, repo: str, state: State, merger, say=print) -> int:
+    """`--merge`: the gate and the act in ONE process, so no shell line can sit
+    between them (2026-10-26: `merge_preflight.py 694 | tail -1 && gh pr merge`
+    merged past a REFUSED, because `&&` read tail's status). The merger is
+    called only on a pass, for `state.head_sha` (the head the verdict was
+    about), and returns the PR's state as read back from the forge. 0 iff that
+    reads MERGED."""
+    v = evaluate(state)
+    if not v.ok:
+        say(f"merge_preflight --merge: NOT MERGED -- refused on {len(v.refusals)} condition(s)")
+        return 1
+    result = merger(pr, repo, state.head_sha)
+    if result != "MERGED":
+        say(f"merge_preflight --merge: merge requested at head {state.head_sha[:8]}, "
+            f"but the PR reads {result!r}")
+        return 1
+    say(f"merge_preflight --merge: MERGED {repo}#{pr} at head {state.head_sha[:8]}")
+    return 0
+
+
+def gh_merge(pr: int, repo: str, head: str) -> str:
+    """Merge `pr` as a merge commit, ONLY if its head is still `head`
+    (`--match-head-commit`, so a push after the verdict refuses the merge),
+    then read its state back from the forge."""
+    proc = subprocess.run(
+        ("gh", "pr", "merge", str(pr), "-R", repo, "--merge", "--match-head-commit", head),
+        capture_output=True, text=True, encoding="utf-8",
+    )
+    if proc.returncode != 0:
+        print(f"  gh pr merge rc {proc.returncode}: {proc.stderr.strip()}")
+    return _gh("pr", "view", str(pr), "-R", repo, "--json", "state", "--jq", ".state").strip()
+
+
+def forge_reader(repo: str, ref: str):
+    """A reader for `path` at `ref` ON THE FORGE: None when the file is absent
+    there (a 404); any other failure RAISES, so an unread side is never taken
+    for an absent file."""
+    def read(path: str) -> str | None:
+        try:
+            return _gh("api", "-H", "Accept: application/vnd.github.raw", f"repos/{repo}/contents/{path}?ref={ref}")
+        except RuntimeError as e:
+            if "Not Found" in str(e) or "HTTP 404" in str(e):
+                return None
+            raise
+    return read
+
+
+def level2_notice(pr: int, repo: str = REPO, head_sha: str | None = None) -> list[str]:
+    """The LEVEL-2 NOTICE lines for the files the PR changes (read from the
+    forge), or one line saying why none could be computed. The tab arm
+    (l2_baselines_at_risk's docstring) compares the canvas tab bar at the PR's
+    merge base and its head, both read from the forge: the local tree is
+    neither side."""
+    try:
+        import l2_baselines_at_risk as l2
+        files = _gh("api", "--paginate", f"repos/{repo}/pulls/{pr}/files", "--jq", ".[].filename").split()
+        why: dict[str, str] = {}
+        read_base = read_head = None
+        degenerate = None
+        gestures = any(f.startswith(l2.GESTURES) for f in files)
+        if head_sha and (l2.LAYOUT in files or gestures):
+            mb = _gh("api", f"repos/{repo}/compare/{BASE}...{head_sha}", "--jq", ".merge_base_commit.sha").strip()
+            read_head = forge_reader(repo, head_sha)
+            # A head already in the base (a merged PR) has ITSELF as merge base,
+            # so base and head read the same bytes and the tab bar would read
+            # "unchanged" whatever the PR did (driven on #916, 11-18). No
+            # before/after exists, so it is listed and says why.
+            if mb == head_sha:
+                degenerate = f"UNREADABLE: the merge base IS the head {head_sha[:8]} (already in {BASE})"
+            else:
+                read_base = forge_reader(repo, mb)
+        risk = l2.at_risk(files, read_head or l2._read, l2.load_baselines(), tab_items=l2.load_tab_items(),
+                          read_base=read_base, why=why, tool_items=l2.load_tool_items())
+        for key in (l2.TAB_KEY, l2.UNDO_KEY):
+            if degenerate and key in risk:
+                why[key] = degenerate
+        return l2.report(risk, why)
+    except Exception as e:  # advice must not hide the verdict above it
+        return [f"LEVEL-2 NOTICE UNAVAILABLE: {type(e).__name__}: {e}"]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("pr", nargs="?", type=int, help="pull request number")
     ap.add_argument("--repo", default=REPO)
     ap.add_argument("--base", default=BASE)
     ap.add_argument("--self-test", action="store_true")
+    ap.add_argument("--merge", action="store_true",
+                    help="on a pass, merge the PR at the verified head and read back MERGED")
     ap.add_argument(
         "--fixture",
         type=Path,
@@ -695,13 +1069,20 @@ def main() -> int:
     verdict = evaluate(state)
     print(f"merge_preflight: {args.repo}#{args.pr} head {state.head_sha[:8]}")
     print(f"  {verdict.receipt}")
+    # Advisory, never a refusal: the WinUI baselines a panel-YAML change may
+    # un-certify (l2_baselines_at_risk.py; STATUS-flask § 449). Level 2 is
+    # the box's, so the merger names them to flask in the release.
+    for line in level2_notice(args.pr, args.repo, state.head_sha):
+        print(f"  {line}")
     if verdict.ok:
         print("merge_preflight: OK -- every condition holds; the green tree IS the merged tree")
-        return 0
-    print(f"merge_preflight: REFUSED on {len(verdict.refusals)} condition(s)")
-    for r in verdict.refusals:
-        print(f"{PREFIX_REFUSAL}{r}")
-    return 1
+    else:
+        print(f"merge_preflight: REFUSED on {len(verdict.refusals)} condition(s)")
+        for r in verdict.refusals:
+            print(f"{PREFIX_REFUSAL}{r}")
+    if args.merge:
+        return decide_and_merge(args.pr, args.repo, state, gh_merge)
+    return 0 if verdict.ok else 1
 
 
 if __name__ == "__main__":

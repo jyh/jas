@@ -692,12 +692,15 @@ impl Controller {
         let Some(existing) = doc.get_element(path) else {
             return;
         };
-        // Preserve the raw element's identity; (re)set only the placement.
+        // Preserve the raw element's identity and its paint (a promote
+        // re-describes the shape, it does not repaint it); (re)set only the
+        // placement.
         let mut common = existing.common().clone();
         common.transform = Some(transform);
-        let generated = Element::Live(crate::geometry::live::LiveVariant::Generated(
-            crate::geometry::live::GeneratedElem::new(concept_id.to_string(), params, common),
-        ));
+        let mut ge = crate::geometry::live::GeneratedElem::new(concept_id.to_string(), params, common);
+        ge.fill = existing.fill().cloned();
+        ge.stroke = existing.stroke().cloned();
+        let generated = Element::Live(crate::geometry::live::LiveVariant::Generated(ge));
         model.edit_document(doc.replace_element(path, generated));
     }
 
@@ -886,6 +889,22 @@ impl Controller {
         height: f64,
         extend: bool,
     ) {
+        Self::select_rect_in(model, x, y, width, height, extend, None);
+    }
+
+    /// `select_rect` scoped to an isolation ROOT (G11): with `Some(root)` the
+    /// units are that container's children and a band outside it selects
+    /// nothing (`select_flat_in`); `None` or an empty root is the layer walk.
+    /// Twin of JasSwift `selectRect(…root:)` and the reference `select_rect`.
+    pub fn select_rect_in(
+        model: &mut Model,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+        extend: bool,
+        root: Option<&[usize]>,
+    ) {
         // RESOLVEDHIT: resolve through the Model's index, so an element whose
         // geometry lives behind a stable id (a symbol instance, a recorded or
         // generated element) is caught where it is DRAWN. The index is an rpds
@@ -893,11 +912,20 @@ impl Controller {
         // resolver borrow while `select_flat` takes `&mut Model`.
         let index = hit_index(model);
         let resolver = IndexResolver(&index);
-        select_flat(
-            model,
-            |elem| element_intersects_rect_with(elem, x, y, width, height, &resolver),
-            extend,
-        );
+        // Compared where each element is DRAWN (transform-correct path verbs
+        // S6): with a parent frame, the rect's corners are mapped into the
+        // parent space and tested as a polygon (which applies the element's
+        // own transform). With none this is exactly the old call.
+        let corners = [(x, y), (x + width, y), (x + width, y + height), (x, y + height)];
+        let predicate = |elem: &Element, parent: Option<crate::geometry::element::Transform>| match parent {
+            None => element_intersects_rect_with(elem, x, y, width, height, &resolver),
+            Some(p) => polygon_in_parent_space(&corners, p)
+                .is_some_and(|poly| element_intersects_polygon_with(elem, &poly, &resolver)),
+        };
+        match root {
+            Some(r) if !r.is_empty() => select_flat_in(model, r, predicate, extend),
+            _ => select_flat(model, predicate, extend),
+        }
     }
 
     /// Select all elements whose bounds intersect the given polygon.
@@ -908,9 +936,14 @@ impl Controller {
     ) {
         let index = hit_index(model);
         let resolver = IndexResolver(&index);
+        // Where each element is DRAWN (S6), as `select_rect` above.
         select_flat(
             model,
-            |elem| element_intersects_polygon_with(elem, polygon, &resolver),
+            |elem, parent| match parent {
+                None => element_intersects_polygon_with(elem, polygon, &resolver),
+                Some(p) => polygon_in_parent_space(polygon, p)
+                    .is_some_and(|poly| element_intersects_polygon_with(elem, &poly, &resolver)),
+            },
             extend,
         );
     }
@@ -926,7 +959,22 @@ impl Controller {
     ) {
         let index = hit_index(model);
         let resolver = IndexResolver(&index);
-        select_recursive(model, |path, elem| {
+        select_recursive(model, |path, elem, parent| {
+            // The marquee is in DOCUMENT space and is compared where the
+            // element is DRAWN (transform-correct path verbs S3): each control
+            // point through the full frame (`parent` · own), and the body by
+            // mapping the rect's corners into the PARENT space, where
+            // `element_intersects_polygon_with` applies the element's own
+            // transform. With no parent frame this is exactly the old call. A
+            // singular frame selects nothing (as a singular own transform
+            // already did in `element_intersects_rect_with`).
+            let full = match (parent, elem.transform()) {
+                (Some(p), Some(o)) => Some(p.multiply(o)),
+                (p, o) => p.or(o.copied()),
+            };
+            if full.is_some_and(|t| t.inverse().is_none()) {
+                return None;
+            }
             // RESOLVED: the resolver-less form collapses a symbol instance's
             // four corners onto the document ORIGIN, so a direct-select
             // marquee dropped anywhere near (0,0) partially-selected every
@@ -934,16 +982,32 @@ impl Controller {
             let cps = crate::geometry::element::control_points_with(elem, &resolver);
             let hit_cps: Vec<usize> = cps
                 .iter()
+                .map(|&(px, py)| full.map_or((px, py), |t| t.apply_point(px, py)))
                 .enumerate()
                 .filter(|(_, (px, py))| point_in_rect(*px, *py, x, y, width, height))
                 .map(|(i, _)| i)
                 .collect();
+            let body_hit = match parent {
+                None => element_intersects_rect_with(elem, x, y, width, height, &resolver),
+                Some(p) => match p.inverse() {
+                    Some(inv) => {
+                        let poly = [
+                            inv.apply_point(x, y),
+                            inv.apply_point(x + width, y),
+                            inv.apply_point(x + width, y + height),
+                            inv.apply_point(x, y + height),
+                        ];
+                        crate::algorithms::hit_test::element_intersects_polygon_with(elem, &poly, &resolver)
+                    }
+                    None => false,
+                },
+            };
             if !hit_cps.is_empty() {
                 Some(ElementSelection {
                     path: path.clone(),
                     kind: SelectionKind::Partial(SortedCps::from_iter(hit_cps)),
                 })
-            } else if element_intersects_rect_with(elem, x, y, width, height, &resolver) {
+            } else if body_hit {
                 Some(ElementSelection::partial(
                     path.clone(),
                     std::iter::empty::<usize>(),
@@ -1433,7 +1497,7 @@ impl Controller {
     }
 
     /// Set the `fill_gradient` field of every selected element to the
-    /// given value. Phase 5 — used by `apply_gradient_panel_to_selection`.
+    /// given value (`gradient_host::apply_gradient_to_selection` writes through it).
     /// Pass `None` to clear (demote to solid; the existing `fill` value
     /// remains as the demote-target color per GRADIENT.md §Fill-type
     /// coupling).
@@ -1454,6 +1518,56 @@ impl Controller {
     }
 
     /// Set the `stroke_gradient` field of every selected element.
+    /// Every selected paintable member whose active attribute (fill when
+    /// `fill_on_top`, else stroke) holds no gradient takes the seed of its own
+    /// solid colour; a member holding one keeps it (the fill/stroke widget's
+    /// Gradient button, GRADIENT.md §Fill-type coupling). The solid
+    /// fill/stroke stays: it is the demote target. Nothing to promote: the
+    /// document is not edited. The reference's
+    /// `Controller.promote_selection_to_gradient`.
+    pub fn promote_selection_to_gradient(model: &mut Model, fill_on_top: bool) {
+        use crate::geometry::element::{map_paintable, promote_leaf_to_gradient};
+        let doc = model.document().clone();
+        let mut new_doc = doc.clone();
+        let mut changed = false;
+        for es in &doc.selection {
+            if let Some(elem) = doc.get_element(&es.path) {
+                let promoted = map_paintable(elem, &|leaf| promote_leaf_to_gradient(leaf, fill_on_top));
+                if promoted != *elem {
+                    new_doc = new_doc.replace_element(&es.path, promoted);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            model.edit_document(new_doc);
+        }
+    }
+
+    /// Every selected paintable member whose active attribute holds a
+    /// gradient takes the gradient's first stop as its solid and loses the
+    /// gradient (the fill/stroke widget's Color button, GRADIENT.md §Demotion
+    /// to solid). Nothing to demote: the document is not edited. The
+    /// reference's `Controller.demote_selection_to_solid`.
+    pub fn demote_selection_to_solid(model: &mut Model, fill_on_top: bool) {
+        use crate::geometry::element::{demote_leaf_to_solid, map_paintable};
+        let doc = model.document().clone();
+        let mut new_doc = doc.clone();
+        let mut changed = false;
+        for es in &doc.selection {
+            if let Some(elem) = doc.get_element(&es.path) {
+                let demoted = map_paintable(elem, &|leaf| demote_leaf_to_solid(leaf, fill_on_top));
+                if demoted != *elem {
+                    new_doc = new_doc.replace_element(&es.path, demoted);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            model.edit_document(new_doc);
+        }
+    }
+
     pub fn set_selection_stroke_gradient(model: &mut Model, gradient: Option<Box<crate::geometry::element::Gradient>>) {
         use crate::geometry::element::with_stroke_gradient;
         let doc = model.document().clone();
@@ -1824,54 +1938,55 @@ impl Controller {
         }
         group_paths.sort();
 
-        let orig_doc = doc.clone();
         let mut new_doc = doc.clone();
 
-        // Process in reverse order to preserve indices
+        // Reverse path order: a descendant is ungrouped before its ancestor, and
+        // ungrouping a path edits only its parent at indices >= its own, which
+        // no earlier path passes through. The selection is built in the same
+        // walk: each ungroup remaps the paths already recorded (STATUS-jas item
+        // 20; a separate offset pass carried one parent's shift into the next).
+        let mut new_selection: Vec<ElementPath> = Vec::new();
         for gpath in group_paths.iter().rev() {
-            let group_elem = match new_doc.get_element(gpath).cloned() {
-                Some(e) => e,
-                None => continue,
-            };
-            let children = match group_elem.children() {
+            if gpath.len() < 2 {
+                continue;
+            }
+            let children = match new_doc.get_element(gpath).and_then(|e| e.children()) {
                 Some(c) => c.to_vec(),
                 None => continue,
             };
-            // Delete the group
+            let n = children.len();
+            let (parent, idx) = (&gpath[..gpath.len() - 1], gpath[gpath.len() - 1]);
+            // Splice the members into the group's own parent at its index.
             new_doc = new_doc.delete_element(gpath);
-            // Insert children at the group's position
-            if gpath.len() >= 2 {
-                let layer_idx = gpath[0];
-                let child_idx = gpath[1];
-                if let Some(layer_children) = new_doc.layers[layer_idx].children_mut() {
-                    for (j, child) in children.into_iter().enumerate() {
-                        layer_children.insert(child_idx + j, child);
-                    }
+            for (j, child) in children.into_iter().enumerate() {
+                let mut at = parent.to_vec();
+                at.push(idx + j);
+                new_doc = new_doc.insert_element_at(&at, (*child).clone());
+            }
+            for p in new_selection.iter_mut() {
+                if p.len() > gpath.len() && p.starts_with(gpath) {
+                    let c = p[gpath.len()];
+                    let mut moved = parent.to_vec();
+                    moved.push(idx + c);
+                    moved.extend_from_slice(&p[gpath.len() + 1..]);
+                    *p = moved;
+                } else if p.len() > parent.len() && p.starts_with(parent) && p[parent.len()] > idx {
+                    // p[..] > idx >= 0, so adding first cannot underflow for an empty group.
+                    p[parent.len()] = p[parent.len()] + n - 1;
                 }
             }
-        }
-
-        // Build selection for ungrouped children
-        let mut new_selection = Vec::new();
-        let mut offset: i64 = 0;
-        for gpath in &group_paths {
-            let orig_group = match orig_doc.get_element(gpath) {
-                Some(e) => e,
-                None => continue,
-            };
-            let n_children = orig_group.children().map_or(0, |c| c.len());
-            if gpath.len() >= 2 {
-                let layer_idx = gpath[0];
-                let child_idx = (gpath[1] as i64 + offset) as usize;
-                for j in 0..n_children {
-                    let path = vec![layer_idx, child_idx + j];
-                    if new_doc.get_element(&path).is_some() {
-                        new_selection.push(ElementSelection::all(path));
-                    }
-                }
+            for j in 0..n {
+                let mut at = parent.to_vec();
+                at.push(idx + j);
+                new_selection.push(at);
             }
-            offset += n_children as i64 - 1;
         }
+        new_selection.sort();
+        new_selection.dedup();
+        let new_selection: Vec<ElementSelection> = new_selection.into_iter()
+            .filter(|p| new_doc.get_element(p).is_some())
+            .map(ElementSelection::all)
+            .collect();
         new_doc.selection = new_selection;
         model.edit_document(new_doc);
     }
@@ -2099,6 +2214,48 @@ impl Controller {
             }
         }
         new_doc.selection = new_selection;
+        model.edit_document(new_doc);
+    }
+
+    /// RELEASE TRANSFORM (council 2026-10-16, ruling 4; route 4 slice 3): every
+    /// selected Transformed wrapper, through groups and layers as Release
+    /// Compound Shape reaches compounds, is replaced IN PLACE by
+    /// [`TransformedElem::released`](crate::geometry::live::TransformedElem::released)
+    /// — its child with the operation composed in, so the picture is unchanged.
+    /// 1 -> 1, so every selection path stays valid and the selection is kept.
+    /// One undo step; nothing to release is a no-op with no step.
+    pub fn release_transform(model: &mut Model) {
+        use crate::geometry::live::LiveVariant;
+        let doc = model.document();
+        fn wrappers(elem: &Element, path: &ElementPath, out: &mut Vec<ElementPath>) {
+            match elem {
+                Element::Live(LiveVariant::Transformed(_)) => out.push(path.clone()),
+                Element::Group(g) => for (i, c) in g.children.iter().enumerate() {
+                    let mut p = path.clone(); p.push(i); wrappers(c, &p, out);
+                },
+                Element::Layer(l) => for (i, c) in l.children.iter().enumerate() {
+                    let mut p = path.clone(); p.push(i); wrappers(c, &p, out);
+                },
+                _ => {}
+            }
+        }
+        let mut paths: Vec<ElementPath> = Vec::new();
+        for es in &doc.selection {
+            if let Some(elem) = doc.get_element(&es.path) {
+                wrappers(elem, &es.path, &mut paths);
+            }
+        }
+        if paths.is_empty() {
+            return;
+        }
+        paths.sort();
+        paths.dedup();
+        let mut new_doc = doc.clone();
+        for path in &paths {
+            if let Some(Element::Live(LiveVariant::Transformed(t))) = new_doc.get_element(path).cloned() {
+                new_doc = new_doc.replace_element(path, t.released());
+            }
+        }
         model.edit_document(new_doc);
     }
 
@@ -3108,6 +3265,9 @@ impl Controller {
     ) {
         let doc = model.document().clone();
         if let Some(Element::Path(pe)) = doc.get_element(path) {
+            // The drag arrives in DOCUMENT space; handles live in the path's
+            // LOCAL space (the S-3 mapping `move_selection` uses).
+            let (dx, dy) = crate::document::evaluated_bounds::document_delta_to_path_local(&doc, path, dx, dy);
             let new_pe = move_path_handle(pe, anchor_idx, handle_type, dx, dy);
             let new_doc = doc.replace_element(path, Element::Path(new_pe));
             model.edit_document(new_doc);
@@ -3417,9 +3577,25 @@ fn unlock_element(elem: &Element) -> Element {
 /// The `predicate` tests whether a leaf element should be selected.
 /// Groups are expanded: if any grandchild matches, the group and all
 /// its children are selected.
+/// A DOCUMENT-space polygon mapped into the space a `parent` frame maps to
+/// document space. `None` when the frame is singular: an element under a
+/// collapsed frame is never selected by a marquee or lasso.
+fn polygon_in_parent_space(
+    poly: &[(f64, f64)],
+    parent: crate::geometry::element::Transform,
+) -> Option<Vec<(f64, f64)>> {
+    let inv = parent.inverse()?;
+    Some(poly.iter().map(|&(x, y)| inv.apply_point(x, y)).collect())
+}
+
+/// The predicate's second argument is the element's PARENT frame: the
+/// transform mapping its parent's space to document space (`None` is the
+/// identity) — the layer's transform for a layer child, and the layer's
+/// composed with the group's for a group member (transform-correct path verbs
+/// S6). Twin of JasSwift `selectFlat`.
 fn select_flat(
     model: &mut Model,
-    predicate: impl Fn(&Element) -> bool,
+    predicate: impl Fn(&Element, Option<crate::geometry::element::Transform>) -> bool,
     extend: bool,
 ) {
     use crate::geometry::element::Visibility;
@@ -3443,6 +3619,7 @@ fn select_flat(
         if doc.effective_locked(&vec![li]) || layer_vis == Visibility::Invisible {
             continue;
         }
+        let layer_frame = layer.transform().copied();
         if let Some(children) = layer.children() {
             for (ci, child) in children.iter().enumerate() {
                 if doc.effective_locked(&vec![li, ci]) {
@@ -3467,16 +3644,107 @@ fn select_flat(
                     // each member INTO the source group, so marquee-then-
                     // duplicate left the SOURCE holding four children instead
                     // of two. Move and delete survived it only by accident.
+                    let group_frame = match (layer_frame, child.transform()) {
+                        (Some(l), Some(g)) => Some(l.multiply(g)),
+                        (l, g) => l.or(g.copied()),
+                    };
                     if let Some(grandchildren) = child.children()
                         && grandchildren.iter().enumerate().any(|(gi, gc)| {
-                            !doc.effective_locked(&vec![li, ci, gi]) && predicate(gc)
+                            // A hidden member does not answer for its group
+                            // (INVISIBLE, 2026-10-17); the group's own and its
+                            // layer's visibility were read above.
+                            !doc.effective_locked(&vec![li, ci, gi])
+                                && std::cmp::min(child_vis, gc.visibility()) != Visibility::Invisible
+                                && predicate(gc, group_frame)
                         })
                     {
                         entries.push(ElementSelection::all(vec![li, ci]));
                     }
-                } else if predicate(child) {
+                } else if predicate(child, layer_frame) {
                     entries.push(ElementSelection::all(vec![li, ci]));
                 }
+            }
+        }
+    }
+    let new_sel = if extend {
+        toggle_selection(&doc.selection, &entries)
+    } else {
+        entries
+    };
+    let mut new_doc = doc;
+    new_doc.selection = new_sel;
+    model.set_document_unbracketed(new_doc, NonUndoableIntent::Selection);
+}
+
+/// `select_flat` with the isolation ROOT's children as the units (G11 step 4;
+/// seat design 2026-11-08 g11-marquee-scope). The descent to `root` composes
+/// each ancestor's visibility cap and transform, as `select_flat`'s layer and
+/// group steps do; a root that does not resolve to a container selects
+/// NOTHING, never the layer walk (a root naming nothing is a defect, and a
+/// fallback would hide it). Each child then answers as a layer child does: a
+/// group with the group alone (section 16.4), a leaf on the predicate in the
+/// root's frame. There is no guard on the root's own lock or visibility: each
+/// child's `effective_locked` reads the root's lock down the path and its
+/// visibility folds the root's, so such a guard would be expressive only (the
+/// reference measured it by mutant). Twin of JasSwift `selectFlatIn` and the
+/// reference `_select_flat_in`.
+fn select_flat_in(
+    model: &mut Model,
+    root: &[usize],
+    predicate: impl Fn(&Element, Option<crate::geometry::element::Transform>) -> bool,
+    extend: bool,
+) {
+    use crate::geometry::element::Visibility;
+    let doc = model.document().clone();
+    let mut entries: Selection = Vec::new();
+    // Walk to the root: (the container, its visibility cap, its frame).
+    let mut found: Option<(&Element, Visibility, Option<crate::geometry::element::Transform>)> =
+        doc.layers.get(root[0]).map(|l| (l, l.visibility(), l.transform().copied()));
+    for &idx in &root[1..] {
+        found = found.and_then(|(node, vis, frame)| {
+            if !node.is_group_or_layer() {
+                return None;
+            }
+            let kid: &Element = node.children()?.get(idx)?;
+            let kid_frame = match (frame, kid.transform()) {
+                (Some(f), Some(t)) => Some(f.multiply(t)),
+                (f, t) => f.or(t.copied()),
+            };
+            Some((kid, std::cmp::min(vis, kid.visibility()), kid_frame))
+        });
+    }
+    if let Some((node, vis, frame)) = found
+        && node.is_group_or_layer()
+        && let Some(children) = node.children()
+    {
+        for (ci, child) in children.iter().enumerate() {
+            let mut path = root.to_vec();
+            path.push(ci);
+            if doc.effective_locked(&path) {
+                continue;
+            }
+            let child_vis = std::cmp::min(vis, child.visibility());
+            if child_vis == Visibility::Invisible {
+                continue;
+            }
+            if child.is_group() {
+                let group_frame = match (frame, child.transform()) {
+                    (Some(f), Some(g)) => Some(f.multiply(g)),
+                    (f, g) => f.or(g.copied()),
+                };
+                if let Some(grandchildren) = child.children()
+                    && grandchildren.iter().enumerate().any(|(gi, gc)| {
+                        let mut gpath = path.clone();
+                        gpath.push(gi);
+                        !doc.effective_locked(&gpath)
+                            && std::cmp::min(child_vis, gc.visibility()) != Visibility::Invisible
+                            && predicate(gc, group_frame)
+                    })
+                {
+                    entries.push(ElementSelection::all(path));
+                }
+            } else if predicate(child, frame) {
+                entries.push(ElementSelection::all(path));
             }
         }
     }
@@ -3512,19 +3780,37 @@ fn hit_index(model: &Model) -> crate::document::id_index::IdIndex {
 /// Recursive selection: traverse the full element tree, calling
 /// `leaf_handler` on each non-container element. Groups and layers
 /// are traversed (not expanded).
+///
+/// The handler's third argument is the element's PARENT frame: the transform
+/// that maps its parent's space to DOCUMENT space (`None` is the identity),
+/// composed from every ancestor's transform. A Transformed wrapper is one leaf
+/// unless it IS the innermost isolation entry; then its child is the leaf,
+/// under the frame `W·M` the wrapper gives it (the Partial Selection probe's
+/// `cp_recursive` rule).
 fn select_recursive(
     model: &mut Model,
-    leaf_handler: impl Fn(&ElementPath, &Element) -> Option<ElementSelection>,
+    leaf_handler: impl Fn(&ElementPath, &Element, Option<crate::geometry::element::Transform>) -> Option<ElementSelection>,
     extend: bool,
 ) {
-    use crate::geometry::element::Visibility;
+    use crate::geometry::element::{Transform, Visibility};
+    type Handler<'a> = &'a dyn Fn(&ElementPath, &Element, Option<Transform>) -> Option<ElementSelection>;
 
+    fn compose(outer: Option<Transform>, inner: Option<Transform>) -> Option<Transform> {
+        match (outer, inner) {
+            (Some(o), Some(i)) => Some(o.multiply(&i)),
+            (o, i) => o.or(i),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn check(
         entries: &mut Selection,
         path: &ElementPath,
         elem: &Element,
         ancestor_vis: Visibility,
-        leaf_handler: &dyn Fn(&ElementPath, &Element) -> Option<ElementSelection>,
+        frame: Option<Transform>,
+        isolated: Option<&[usize]>,
+        leaf_handler: Handler,
     ) {
         if elem.locked() {
             return;
@@ -3533,25 +3819,36 @@ fn select_recursive(
         if effective == Visibility::Invisible {
             return;
         }
+        if let Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) = elem
+            && isolated == Some(path.as_slice())
+        {
+            let mut child_path = path.clone();
+            child_path.push(0);
+            check(entries, &child_path, &t.child, effective,
+                compose(frame, elem.child_frame_transform()), isolated, leaf_handler);
+            return;
+        }
         if elem.is_group_or_layer() {
+            let child_frame = compose(frame, elem.transform().copied());
             if let Some(children) = elem.children() {
                 for (i, child) in children.iter().enumerate() {
                     let mut child_path = path.clone();
                     child_path.push(i);
-                    check(entries, &child_path, child, effective, leaf_handler);
+                    check(entries, &child_path, child, effective, child_frame, isolated, leaf_handler);
                 }
             }
             return;
         }
-        if let Some(es) = leaf_handler(path, elem) {
+        if let Some(es) = leaf_handler(path, elem, frame) {
             entries.push(es);
         }
     }
 
     let doc = model.document().clone();
+    let isolated = model.isolation_stack.last().cloned();
     let mut entries: Selection = Vec::new();
     for (li, layer) in doc.layers.iter().enumerate() {
-        check(&mut entries, &vec![li], layer, Visibility::Preview, &leaf_handler);
+        check(&mut entries, &vec![li], layer, Visibility::Preview, None, isolated.as_deref(), &leaf_handler);
     }
     let new_sel = if extend {
         toggle_selection(&doc.selection, &entries)
@@ -4034,6 +4331,7 @@ mod tests {
             common: CommonProps { name: Some(name.to_string()), ..CommonProps::default() },
             isolated_blending: false,
             knockout_group: false,
+            color: None,
         })
     }
 
@@ -4331,6 +4629,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
+            color: None,
         });
         let doc = Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() };
         Model::new(doc, None)
@@ -4365,6 +4664,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
+            color: None,
         });
         let doc = Document {
             layers: vec![layer], selected_layer: 0,
@@ -4454,6 +4754,104 @@ mod tests {
         );
     }
 
+    // ── G11 step 4: the marquee scoped to the isolation root ──────────────
+    // The design's arms (seat brief 2026-11-08 g11-marquee-scope §4), twin of
+    // the reference `select_rect_root_test.py`, plus the FRAME arms (4/5) only
+    // the ports can carry: the reference's flat walk takes no parent frame.
+    // Tree: L[0] ⊃ G[0,0]{R1 0–10, R2 20–30, S[0,0,2]{R5 60–70}}, R3[0,1]
+    // 40–50, Moved[0,2] (translate 100,0) ⊃ Inner[0,2,0] ⊃ R4 0–10.
+    fn iso_common(mut e: Element, f: impl FnOnce(&mut CommonProps)) -> Element {
+        match &mut e {
+            Element::Group(g) => f(&mut g.common),
+            Element::Rect(r) => f(&mut r.common),
+            _ => unreachable!("the G11 fixture builds groups and rects only"),
+        }
+        e
+    }
+
+    fn iso_model(r1_locked: bool, g_locked: bool, g_hidden: bool) -> Model {
+        let r1 = iso_common(make_rect(0.0, 0.0, 10.0, 10.0), |c| c.locked = r1_locked);
+        let s = make_group(vec![make_rect(60.0, 0.0, 10.0, 10.0)]);
+        let g = iso_common(make_group(vec![r1, make_rect(20.0, 0.0, 10.0, 10.0), s]), |c| {
+            c.locked = g_locked;
+            if g_hidden {
+                c.visibility = Visibility::Invisible;
+            }
+        });
+        let moved = iso_common(
+            make_group(vec![make_group(vec![make_rect(0.0, 0.0, 10.0, 10.0)])]),
+            |c| c.transform = Some(Transform::translate(100.0, 0.0)),
+        );
+        group_doc(vec![make_layer("L", vec![g, make_rect(40.0, 0.0, 10.0, 10.0), moved])], vec![])
+    }
+
+    fn iso_select(m: &mut Model, x: f64, y: f64, w: f64, h: f64, extend: bool, root: Option<&[usize]>) -> Vec<Vec<usize>> {
+        Controller::select_rect_in(m, x, y, w, h, extend, root);
+        sel_paths(m)
+    }
+
+    #[test]
+    fn g11_marquee_inside_the_root_a_member_answers_for_itself() {
+        let mut m = iso_model(false, false, false);
+        assert_eq!(iso_select(&mut m, 2.0, 2.0, 1.0, 1.0, false, Some(&[0, 0])), vec![vec![0, 0, 0]]);
+    }
+
+    #[test]
+    fn g11_marquee_outside_the_root_selects_nothing() {
+        let mut m = iso_model(false, false, false);
+        assert_eq!(iso_select(&mut m, 45.0, 5.0, 0.0, 0.0, false, Some(&[0, 0])), Vec::<Vec<usize>>::new());
+    }
+
+    #[test]
+    fn g11_marquee_wide_band_and_a_group_inside_the_root() {
+        let mut m = iso_model(false, false, false);
+        assert_eq!(iso_select(&mut m, 0.0, 0.0, 30.0, 10.0, false, Some(&[0, 0])), vec![vec![0, 0, 0], vec![0, 0, 1]]);
+        assert_eq!(iso_select(&mut m, 62.0, 2.0, 1.0, 1.0, false, Some(&[0, 0])), vec![vec![0, 0, 2]], "S answers alone");
+    }
+
+    #[test]
+    fn g11_marquee_composes_the_root_frame_both_directions() {
+        let mut m = iso_model(false, false, false);
+        // Where R4 is DRAWN (100–110): Inner answers for it.
+        assert_eq!(iso_select(&mut m, 102.0, 2.0, 1.0, 1.0, false, Some(&[0, 2])), vec![vec![0, 2, 0]]);
+        // Where R4's untransformed geometry sits: a walk dropping the frame hits it.
+        assert_eq!(iso_select(&mut m, 2.0, 2.0, 1.0, 1.0, false, Some(&[0, 2])), Vec::<Vec<usize>>::new());
+    }
+
+    #[test]
+    fn g11_marquee_no_root_is_the_layer_walk() {
+        let mut m = iso_model(false, false, false);
+        assert_eq!(iso_select(&mut m, 2.0, 2.0, 1.0, 1.0, false, None), vec![vec![0, 0]]);
+        assert_eq!(iso_select(&mut m, 2.0, 2.0, 1.0, 1.0, false, Some(&[])), vec![vec![0, 0]]);
+    }
+
+    #[test]
+    fn g11_marquee_a_root_that_is_not_a_container_selects_nothing() {
+        for root in [vec![9], vec![0, 1], vec![0, 0, 7]] {
+            let mut m = iso_model(false, false, false);
+            assert_eq!(iso_select(&mut m, 2.0, 2.0, 1.0, 1.0, false, Some(&root)), Vec::<Vec<usize>>::new(), "{root:?}");
+            assert_eq!(iso_select(&mut m, 45.0, 5.0, 0.0, 0.0, false, Some(&root)), Vec::<Vec<usize>>::new(), "{root:?}");
+        }
+    }
+
+    #[test]
+    fn g11_marquee_lock_and_visibility_inside_the_root() {
+        let mut m = iso_model(true, false, false);
+        assert_eq!(iso_select(&mut m, 2.0, 2.0, 1.0, 1.0, false, Some(&[0, 0])), Vec::<Vec<usize>>::new(), "R1 locked");
+        assert_eq!(iso_select(&mut m, 22.0, 2.0, 1.0, 1.0, false, Some(&[0, 0])), vec![vec![0, 0, 1]], "control: R2 free");
+        let mut m = iso_model(false, true, false);
+        assert_eq!(iso_select(&mut m, 0.0, 0.0, 30.0, 10.0, false, Some(&[0, 0])), Vec::<Vec<usize>>::new(), "G locked");
+        let mut m = iso_model(false, false, true);
+        assert_eq!(iso_select(&mut m, 2.0, 2.0, 1.0, 1.0, false, Some(&[0, 0])), Vec::<Vec<usize>>::new(), "G hidden");
+    }
+
+    #[test]
+    fn g11_marquee_extend_toggles_within_the_root() {
+        let mut m = iso_model(false, false, false);
+        iso_select(&mut m, 22.0, 2.0, 1.0, 1.0, false, Some(&[0, 0]));
+        assert_eq!(iso_select(&mut m, 2.0, 2.0, 1.0, 1.0, true, Some(&[0, 0])), vec![vec![0, 0, 0], vec![0, 0, 1]]);
+    }
+
     #[test]
     fn select_rect_hits_element() {
         let mut model = setup_model();
@@ -4491,12 +4889,14 @@ mod tests {
                 locked: lock_first,
                 ..Default::default()
             },
+            color: None,
         });
         let open = Element::Layer(LayerElem {
             children: vec![Rc::new(make_rect(20.0, 0.0, 10.0, 10.0))],
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("Open".to_string()), ..Default::default() },
+            color: None,
         });
         let doc = Document {
             layers: vec![locked, open],
@@ -4775,6 +5175,7 @@ mod tests {
             children: vec![Rc::new(group)],
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("L".into()), ..Default::default() },
+            color: None,
         });
         let doc = Document {
             layers: vec![layer], selected_layer: 0,
@@ -4851,6 +5252,7 @@ mod tests {
             children: vec![Rc::new(group)],
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("L".into()), ..Default::default() },
+            color: None,
         });
         let doc = Document {
             layers: vec![layer], selected_layer: 0,
@@ -4927,6 +5329,7 @@ mod tests {
             children: vec![Rc::new(outer)],
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("L".into()), ..Default::default() },
+            color: None,
         });
         let doc = Document {
             layers: vec![layer], selected_layer: 0,
@@ -5051,6 +5454,7 @@ mod tests {
             children: vec![Rc::new(uniform), Rc::new(mixed)],
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("L".into()), ..Default::default() },
+            color: None,
         });
         let base = Document { layers: vec![layer], selected_layer: 0,
                               selection: Vec::new(), ..Document::default() };
@@ -5112,6 +5516,7 @@ mod tests {
             children: vec![Rc::new(g), Rc::new(mk(3.0))],
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("L".into()), ..Default::default() },
+            color: None,
         });
         let mut doc = Document { layers: vec![layer], selected_layer: 0,
                                  selection: Vec::new(), ..Document::default() };
@@ -5140,6 +5545,7 @@ mod tests {
             children: vec![Rc::new(mixed)],
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("L".into()), ..Default::default() },
+            color: None,
         })];
         d2.selection = vec![ElementSelection::all(vec![0, 0])];
         let via_group = selection_stroke_for_panel(&d2).map(|s| s.width);
@@ -5242,6 +5648,7 @@ mod tests {
             children: vec![Rc::new(g), Rc::new(mk(40.0))],
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("L".into()), ..Default::default() },
+            color: None,
         });
         let doc = Document { layers: vec![layer], selected_layer: 0,
                              selection: Vec::new(), ..Document::default() };
@@ -5316,6 +5723,102 @@ mod tests {
         // No more groups (the original group should be ungrouped)
         let group_count = children.iter().filter(|c| matches!(***c, Element::Group(_))).count();
         assert_eq!(group_count, 0);
+    }
+
+    /// Item 20's arms: a tree as text, `r<x>` for a rect at x, `G[..]` for a
+    /// group, one `L[..]` per layer, so a misplaced member reads as a moved token.
+    fn ungroup_shape(doc: &Document) -> String {
+        fn walk(e: &Element) -> String {
+            match e {
+                Element::Rect(r) => format!("r{}", r.x),
+                Element::Group(g) => format!("G[{}]", g.children.iter().map(|c| walk(c)).collect::<Vec<_>>().join(" ")),
+                _ => "?".to_string(),
+            }
+        }
+        doc.layers.iter().map(|l| format!("L[{}]", l.children().unwrap().iter().map(|c| walk(c)).collect::<Vec<_>>().join(" "))).collect::<Vec<_>>().join(" ")
+    }
+
+    fn ungroup_case(layers: Vec<Vec<Element>>, selected: Vec<Vec<usize>>) -> (String, Vec<Vec<usize>>) {
+        let layers = layers.into_iter().map(|children| Element::Layer(LayerElem {
+            children: children.into_iter().map(Rc::new).collect(),
+            isolated_blending: false,
+            knockout_group: false,
+            common: CommonProps::default(),
+            color: None,
+        })).collect();
+        let doc = Document { layers, selected_layer: 0, selection: vec![], ..Document::default() };
+        let mut model = Model::new(doc, None);
+        Controller::set_selection(&mut model, selected.into_iter().map(ElementSelection::all).collect());
+        Controller::ungroup_selection(&mut model);
+        let mut sel: Vec<Vec<usize>> = model.document().selection.iter().map(|es| es.path.clone()).collect();
+        sel.sort();
+        (ungroup_shape(model.document()), sel)
+    }
+
+    fn r(x: f64) -> Element { make_rect(x, 0.0, 1.0, 1.0) }
+
+    /// C1: a nested group's members stay inside the outer group, at its index
+    /// (MENU.md: "into the parent container at the Group's position").
+    #[test]
+    fn ungroup_nested_group_keeps_members_in_its_parent() {
+        let (shape, sel) = ungroup_case(
+            vec![vec![r(0.0), make_group(vec![make_group(vec![r(1.0), r(2.0)]), r(3.0)]), r(4.0)]],
+            vec![vec![0, 1, 0]]);
+        assert_eq!(shape, "L[r0 G[r1 r2 r3] r4]");
+        assert_eq!(sel, vec![vec![0, 1, 0], vec![0, 1, 1]]);
+    }
+
+    /// C2: two groups in different layers; the selection offset is per parent.
+    #[test]
+    fn ungroup_in_two_layers_selects_each_layers_members() {
+        let (shape, sel) = ungroup_case(
+            vec![vec![r(0.0), make_group(vec![r(1.0), r(2.0), r(3.0)])],
+                 vec![make_group(vec![r(5.0), r(6.0)]), r(7.0)]],
+            vec![vec![0, 1], vec![1, 0]]);
+        assert_eq!(shape, "L[r0 r1 r2 r3] L[r5 r6 r7]");
+        assert_eq!(sel, vec![vec![0, 1], vec![0, 2], vec![0, 3], vec![1, 0], vec![1, 1]]);
+    }
+
+    /// C3: two groups in one parent (the case the old offset pass got right).
+    #[test]
+    fn ungroup_two_groups_in_one_parent() {
+        let (shape, sel) = ungroup_case(
+            vec![vec![make_group(vec![r(0.0), r(1.0)]), r(2.0), make_group(vec![r(3.0), r(4.0)])]],
+            vec![vec![0, 0], vec![0, 2]]);
+        assert_eq!(shape, "L[r0 r1 r2 r3 r4]");
+        assert_eq!(sel, vec![vec![0, 0], vec![0, 1], vec![0, 3], vec![0, 4]]);
+    }
+
+    /// C4: a group and its own ancestor both selected: both dissolve, every
+    /// member lands at the outer group's index, and all of them are selected.
+    #[test]
+    fn ungroup_group_and_its_ancestor_dissolves_both() {
+        let (shape, sel) = ungroup_case(
+            vec![vec![r(0.0), make_group(vec![make_group(vec![r(1.0), r(2.0)]), r(3.0)]), r(4.0)]],
+            vec![vec![0, 1], vec![0, 1, 0]]);
+        assert_eq!(shape, "L[r0 r1 r2 r3 r4]");
+        assert_eq!(sel, vec![vec![0, 1], vec![0, 2], vec![0, 3]]);
+    }
+
+    /// An EMPTY group before a selected sibling: the later sibling shifts back by one.
+    #[test]
+    fn ungroup_empty_group_before_another() {
+        let (shape, sel) = ungroup_case(
+            vec![vec![make_group(vec![]), r(1.0), make_group(vec![r(2.0), r(3.0)])]],
+            vec![vec![0, 0], vec![0, 2]]);
+        assert_eq!(shape, "L[r1 r2 r3]");
+        assert_eq!(sel, vec![vec![0, 1], vec![0, 2]]);
+    }
+
+    /// C5: mixed depths in two parents: a nested group and a later top-level one.
+    #[test]
+    fn ungroup_mixed_depths_in_two_parents() {
+        let (shape, sel) = ungroup_case(
+            vec![vec![r(0.0), make_group(vec![make_group(vec![r(1.0), r(2.0)]), r(3.0)]),
+                      make_group(vec![r(4.0), r(5.0)])]],
+            vec![vec![0, 1, 0], vec![0, 2]]);
+        assert_eq!(shape, "L[r0 G[r1 r2 r3] r4 r5]");
+        assert_eq!(sel, vec![vec![0, 1, 0], vec![0, 1, 1], vec![0, 2], vec![0, 3]]);
     }
 
     #[test]
@@ -5397,6 +5900,161 @@ mod tests {
         assert_eq!(operation, CompoundOperation::Union);
     }
 
+    /// A model holding ONE Transformed wrapper (OFF, 200 % x 300 %) of a
+    /// filled 1 pt rect at (2, 2, 10 x 10), so it covers 4..24 x 6..36.
+    fn transformed_model() -> Model {
+        use crate::geometry::live::{LiveVariant, TransformedElem};
+        let mut rect = make_rect(2.0, 2.0, 10.0, 10.0);
+        rect.common_mut().id = Some("child".into());
+        let w = TransformedElem::new(Rc::new(rect), crate::geometry::element::Transform::scale(2.0, 3.0), false);
+        let layer = Element::Layer(LayerElem {
+            children: vec![Rc::new(Element::Live(LiveVariant::Transformed(w)))],
+            isolated_blending: false, knockout_group: false, common: CommonProps::default(),
+            color: None,
+        });
+        Model::new(Document { layers: vec![layer], ..Document::default() }, None)
+    }
+
+    /// SELECT: a click selects the wrapper as a unit, on its MAPPED region: a
+    /// point the scale covers and the child alone does not is a hit, and a
+    /// point the child alone covers and the scale moved away from is a miss.
+    #[test]
+    fn a_click_selects_a_transformed_wrapper_where_it_is_drawn() {
+        use crate::interpreter::doc_primitives::{hit_test, register_document};
+        use crate::interpreter::expr_types::Value;
+        let model = transformed_model();
+        let _guard = register_document(model.document().clone());
+        assert_eq!(hit_test(20.0, 30.0), Value::Path(vec![0, 0]), "inside the scaled rect");
+        assert_eq!(hit_test(3.0, 3.0), Value::Null, "inside the unscaled child only");
+    }
+
+    /// MOVE rides the wrapper's own transform and leaves the matrix and the
+    /// child alone; UNDO restores it.
+    #[test]
+    fn moving_a_transformed_wrapper_moves_the_wrapper_and_undo_restores_it() {
+        use crate::geometry::live::LiveVariant;
+        let mut model = transformed_model();
+        let before = model.document().clone();
+        Controller::set_selection(&mut model, vec![ElementSelection::all(vec![0, 0])]);
+        Controller::move_selection(&mut model, 5.0, 7.0);
+        let Some(Element::Live(LiveVariant::Transformed(t))) = model.document().get_element(&vec![0, 0]).cloned() else {
+            panic!("still a wrapper");
+        };
+        assert_eq!(t.common.transform, Some(crate::geometry::element::Transform::translate(5.0, 7.0)));
+        assert_eq!(t.matrix, crate::geometry::element::Transform::scale(2.0, 3.0));
+        let Some(Element::Live(LiveVariant::Transformed(t0))) = before.get_element(&vec![0, 0]).cloned() else { unreachable!() };
+        assert_eq!(t.child, t0.child, "the child is untouched");
+        model.undo();
+        assert_eq!(model.document().layers, before.layers, "undo restores the wrapper");
+    }
+
+    /// EDIT THROUGH THE WRAPPER (route 4 slice 3b): a wrapper is a container
+    /// with exactly one slot, so `[layer, w, 0]` addresses its child. A
+    /// document-space drag of one corner reaches the child in the child's OWN
+    /// space (the frame the wrapper gives it is `W·M`, here scale(2,3)), the
+    /// wrapper's matrix, flag and own props are untouched, and one undo
+    /// restores it. Before 3b the write was dropped without an error.
+    #[test]
+    fn moving_a_wrapped_childs_corner_edits_the_child_in_its_own_space() {
+        use crate::geometry::element::control_points;
+        use crate::geometry::live::LiveVariant;
+        let mut model = transformed_model();
+        let before = model.document().clone();
+        let Some(Element::Live(LiveVariant::Transformed(t0))) = before.get_element(&vec![0, 0]).cloned() else {
+            unreachable!()
+        };
+        let corner0 = control_points(&t0.child)[2];
+        Controller::set_selection(&mut model, vec![ElementSelection::partial(vec![0, 0, 0], [2usize])]);
+        Controller::move_selection(&mut model, 4.0, 3.0);
+        let Some(Element::Live(LiveVariant::Transformed(t))) = model.document().get_element(&vec![0, 0]).cloned() else {
+            panic!("still a wrapper");
+        };
+        let corner = control_points(&t.child)[2];
+        assert_eq!((corner.0 - corner0.0, corner.1 - corner0.1), (2.0, 1.0), "moved (4,3)/(2,3) locally");
+        let others: Vec<_> = control_points(&t.child).iter().enumerate()
+            .filter(|(i, _)| *i != 2).map(|(_, p)| *p).collect();
+        let others0: Vec<_> = control_points(&t0.child).iter().enumerate()
+            .filter(|(i, _)| *i != 2).map(|(_, p)| *p).collect();
+        assert_eq!(others, others0, "only the selected corner moves");
+        assert_eq!(t.matrix, t0.matrix);
+        assert_eq!(t.scale_strokes, t0.scale_strokes);
+        assert_eq!(t.common, t0.common);
+        model.undo();
+        assert_eq!(model.document().layers, before.layers, "one undo restores it");
+    }
+
+    /// DELETING A WRAPPED CHILD DELETES ITS WRAPPER (route 4 slice 3b): a
+    /// wrapper never loses its child, and the artwork the user pointed at is
+    /// the wrapper's whole picture. Before, the delete silently did nothing
+    /// to the document while clearing the selection. One undo restores it.
+    #[test]
+    fn deleting_a_wrapped_child_deletes_its_wrapper() {
+        let mut model = transformed_model();
+        let before = model.document().clone();
+        Controller::set_selection(&mut model, vec![ElementSelection::partial(vec![0, 0, 0], [2usize])]);
+        model.edit_document(model.document().delete_selection());
+        assert_eq!(model.document().layers[0].children().unwrap().len(), 0, "the wrapper is gone");
+        assert!(model.document().selection.is_empty());
+        model.undo();
+        assert_eq!(model.document().layers, before.layers);
+        // The wrapper and its child both selected: one deletion, not two.
+        let mut two = transformed_model();
+        let rect = make_rect(50.0, 50.0, 5.0, 5.0);
+        let d = two.document().insert_element_after(&vec![0, 0], rect);
+        two.edit_document(d);
+        Controller::set_selection(&mut two, vec![ElementSelection::all(vec![0, 0]), ElementSelection::all(vec![0, 0, 0])]);
+        two.edit_document(two.document().delete_selection());
+        assert_eq!(two.document().layers[0].children().unwrap().len(), 1, "only the wrapper went; the rect stays");
+    }
+
+    /// The frame a wrapper gives its child is its own transform times its
+    /// matrix, so the accumulated transform of `[0, 0, 0]` is `W·M`.
+    #[test]
+    fn the_accumulated_transform_of_a_wrapped_child_includes_the_matrix() {
+        use crate::document::evaluated_bounds::accumulated_transform;
+        use crate::geometry::element::Transform;
+        let model = transformed_model();
+        assert_eq!(accumulated_transform(model.document(), &[0, 0, 0], true), Some(Transform::scale(2.0, 3.0)));
+        // With a wrapper transform the order is W·M: M first, then W.
+        let mut doc = model.document().clone();
+        let mut w = doc.get_element(&vec![0, 0]).unwrap().clone();
+        w.common_mut().transform = Some(Transform::translate(5.0, 7.0));
+        doc = doc.replace_element(&vec![0, 0], w);
+        let t = accumulated_transform(&doc, &[0, 0, 0], true).unwrap();
+        assert_eq!(t.apply_point(1.0, 1.0), (7.0, 10.0), "scale first, then translate");
+    }
+
+    /// RELEASE TRANSFORM replaces each selected wrapper IN PLACE by its
+    /// released child (the picture-preserving form, pinned in
+    /// `painter::element_render` tests), keeps the selection on it, and is one
+    /// undo step. Anything else selected is left alone.
+    #[test]
+    fn release_transform_replaces_the_wrapper_in_place_and_undo_restores_it() {
+        use crate::geometry::live::LiveVariant;
+        let mut model = transformed_model();
+        let before = model.document().clone();
+        Controller::set_selection(&mut model, vec![ElementSelection::all(vec![0, 0])]);
+        Controller::release_transform(&mut model);
+        let doc = model.document();
+        let Some(Element::Rect(r)) = doc.get_element(&vec![0, 0]) else {
+            panic!("released to a rect: {:?}", doc.get_element(&vec![0, 0]));
+        };
+        assert_eq!((r.x, r.y, r.width, r.height), (4.0, 6.0, 20.0, 30.0));
+        assert_eq!(r.common.id.as_deref(), Some("child"));
+        assert_eq!(doc.layers[0].children().unwrap().len(), 1);
+        assert_eq!(doc.selection, vec![ElementSelection::all(vec![0, 0])]);
+        assert!(!matches!(doc.get_element(&vec![0, 0]), Some(Element::Live(LiveVariant::Transformed(_)))));
+        model.undo();
+        assert_eq!(model.document().layers, before.layers, "undo restores the wrapper");
+        // Nothing selected that is a wrapper: no change, and no undo step.
+        let mut plain = setup_model();
+        Controller::set_selection(&mut plain, vec![ElementSelection::all(vec![0, 0])]);
+        let layers = plain.document().layers.clone();
+        Controller::release_transform(&mut plain);
+        assert_eq!(plain.document().layers, layers);
+        assert!(!plain.can_undo(), "a no-op release leaves no undo step");
+    }
+
     #[test]
     fn release_compound_shape_restores_operands() {
         let mut model = setup_model();
@@ -5426,6 +6084,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
+            color: None,
         });
         let mut doc = Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() };
         doc.selection = vec![
@@ -5482,6 +6141,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
+            color: None,
         });
         let mut doc = Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() };
         doc.selection = vec![ElementSelection::all(vec![0, 0])];
@@ -5541,6 +6201,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
+            color: None,
         });
         let mut doc = Document {
             layers: vec![layer], selected_layer: 0, selection: vec![],
@@ -5586,6 +6247,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: crate::geometry::element::CommonProps { name: Some("L0".to_string()), ..Default::default() },
+            color: None,
         });
         let mut doc = Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() };
         doc.selection = vec![
@@ -5708,6 +6370,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
+            color: None,
         });
         let mut doc = Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() };
         doc.selection = vec![
@@ -5737,6 +6400,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
+            color: None,
         });
         let mut doc = Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() };
         doc.selection = vec![
@@ -5757,6 +6421,7 @@ mod tests {
                 isolated_blending: false,
                 knockout_group: false,
             common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
+            color: None,
             });
             let mut doc = Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() };
             doc.selection = vec![
@@ -5845,6 +6510,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
+            color: None,
         });
         let doc = Document {
             layers: vec![layer],
@@ -5960,6 +6626,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
+            color: None,
         });
         let doc = Document {
             layers: vec![layer],
@@ -6022,6 +6689,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
+            color: None,
         });
         let doc = Document {
             layers: vec![layer],
@@ -6149,6 +6817,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
+            color: None,
         });
         let doc = Document {
             layers: vec![layer],
@@ -6335,6 +7004,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
+            color: None,
         });
         let doc = Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() };
         let mut model = Model::new(doc, None);
@@ -6574,6 +7244,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
+            color: None,
         });
         let doc = Document {
             layers: vec![layer],
@@ -6683,6 +7354,7 @@ mod tests {
                 transform: layer_transform,
                 ..Default::default()
             },
+            color: None,
         });
         let doc = Document {
             layers: vec![layer],
@@ -7396,10 +8068,12 @@ mod tests {
         // preserving the original element's identity (id/name).
         use crate::geometry::element::{CommonProps, Element, PolygonElem, Transform};
         let mut model = Model::default();
+        let fill = Some(Fill::new(Color::BLACK));
+        let stroke = Some(Stroke::new(Color::BLACK, 2.0));
         let poly = Element::Polygon(PolygonElem {
             points: vec![(10.0, 0.0), (0.0, 10.0), (-10.0, 0.0), (0.0, -10.0)],
-            fill: None,
-            stroke: None,
+            fill,
+            stroke,
             common: CommonProps {
                 id: Some("p1".into()),
                 name: Some("my square".into()),
@@ -7427,6 +8101,9 @@ mod tests {
         // … and the original identity preserved.
         assert_eq!(g.common.id.as_deref(), Some("p1"));
         assert_eq!(g.common.name.as_deref(), Some("my square"));
+        // … and its paint: a promote re-describes the shape, it does not
+        // repaint it (flask STATUS § 567: the fill was dropped).
+        assert_eq!((g.fill, g.stroke), (fill, stroke), "the paint is kept");
     }
 
     #[test]
@@ -8126,6 +8803,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
+            color: None,
         });
         let selection: Selection = if select_first {
             vec![ElementSelection::all(vec![0, 0])]
@@ -8209,6 +8887,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
+            color: None,
         });
         let doc = Document { layers: vec![layer], selected_layer: 0, ..Document::default() };
         let out = crate::geometry::normalize::dedupe_element_ids(&doc);
@@ -8302,6 +8981,7 @@ mod preservation_law_tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L0".into()), ..Default::default() },
+            color: None,
         });
         let doc = Document {
             layers: vec![layer],
@@ -8389,6 +9069,7 @@ mod preservation_law_tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L0".into()), ..Default::default() },
+            color: None,
         });
         let doc = Document {
             layers: vec![layer],
@@ -8591,6 +9272,7 @@ mod preservation_law_tests {
                 isolated_blending: false,
                 knockout_group: false,
                 common: CommonProps { name: Some("L0".into()), ..Default::default() },
+                color: None,
             });
             Model::new(Document {
                 layers: vec![layer], selected_layer: 0, selection,
@@ -9088,6 +9770,7 @@ mod preservation_law_tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
+            color: None,
         });
         let doc = Document {
             layers: vec![layer],
@@ -9166,6 +9849,7 @@ mod preservation_law_tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L0".into()), ..Default::default() },
+            color: None,
         });
         let doc = Document {
             layers: vec![layer],
@@ -9248,6 +9932,35 @@ mod preservation_law_tests {
     /// over the owners THIS FIXTURE contains. A future non-`children`
     /// owner added to `element_ids` and not to `clear_ids` is caught by the
     /// document-level invariant gate (freeze §4 tier 1), not by this test.
+    /// The live transform operation OWNS its child, so `clear_ids` must reach
+    /// it, as `element_ids` does (a duplicate that kept the child's id would
+    /// collide with its source). JasSwift's `clearingIds` walks the same child.
+    #[test]
+    fn clear_ids_reaches_a_transformed_wrappers_child() {
+        use crate::geometry::live::{LiveVariant, TransformedElem};
+        let child = Element::Rect(crate::geometry::element::RectElem {
+            x: 0.0, y: 0.0, width: 1.0, height: 1.0, rx: 0.0, ry: 0.0,
+            fill: None, stroke: None,
+            common: CommonProps { id: Some("inner".into()), ..Default::default() },
+            fill_gradient: None, stroke_gradient: None,
+        });
+        let mut t = TransformedElem::new(Rc::new(child), crate::geometry::element::Transform::scale(2.0, 3.0), false);
+        t.common.id = Some("outer".into());
+        let mut layer = Element::Layer(LayerElem {
+            children: vec![Rc::new(Element::Live(LiveVariant::Transformed(t)))],
+            isolated_blending: false,
+            knockout_group: false,
+            common: CommonProps::default(),
+            color: None,
+        });
+        let doc_of = |l: &Element| Document { layers: vec![l.clone()], ..Document::default() };
+        let before = doc_of(&layer).element_ids();
+        assert_eq!(before.len(), 2, "the fixture must carry both ids, got {before:?}");
+        crate::geometry::element::clear_ids(&mut layer);
+        let after = doc_of(&layer).element_ids();
+        assert!(after.is_empty(), "clear_ids left {after:?}");
+    }
+
     #[test]
     fn clear_ids_leaves_document_element_ids_empty_over_a_nested_compound() {
         let model = rich_compound(crate::geometry::live::CompoundOperation::Union);
@@ -9267,6 +9980,7 @@ mod preservation_law_tests {
                 name: Some("L0".into()),
                 ..Default::default()
             },
+            color: None,
         });
         let doc_of = |l: &Element| Document {
             layers: vec![l.clone()],
@@ -9465,6 +10179,7 @@ mod ungroup_all_preservation_tests {
             },
             isolated_blending: false,
             knockout_group: false,
+            color: None,
         })
     }
 
@@ -9607,6 +10322,7 @@ mod ungroup_all_preservation_tests {
                 },
                 isolated_blending: true,
                 knockout_group: true,
+                color: None,
             })],
             ..Document::default()
         };
@@ -9651,6 +10367,7 @@ mod ungroup_all_preservation_tests {
                 },
                 isolated_blending: false,
                 knockout_group: false,
+                color: None,
             })],
             ..Document::default()
         };

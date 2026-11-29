@@ -223,6 +223,13 @@ private func valueToAnyDlg(_ v: Value) -> Any? {
 /// into a "Artboards: N" label. Default: an empty closure, matching
 /// the back-compat path for dialogs (like color_picker) that read only
 /// ``dialog.*`` / ``state.*``.
+/// The AX identifier of an open dialog's body: `<dialog id>_dialog`. A
+/// level-2 driver (scripts/mac_l2_plan.py, DIALOG_SUFFIX) finds a dialog
+/// step's widget inside it (docs/TESTING.md section 6, the dialog step).
+func dialogAccessibilityId(_ dialogId: String) -> String {
+    dialogId + "_dialog"
+}
+
 struct YamlDialogOverlay: View {
     @Binding var dialogState: YamlDialogState?
     let theme: Theme
@@ -239,6 +246,9 @@ struct YamlDialogOverlay: View {
     /// sync — otherwise a subsequent `open_dialog: <same-id>` effect
     /// would be a no-op transition and the bridge would miss it.
     var onDismiss: (() -> Void)? = nil
+
+    /// The open flyout's Escape monitor (see ``FlyoutEscapeMonitor``).
+    @State private var escapeMonitor = FlyoutEscapeMonitor()
 
     var body: some View {
         if let ds = dialogState {
@@ -345,16 +355,28 @@ struct YamlDialogOverlay: View {
                     .offset(x: anchor.x - o.x + dx, y: anchor.y - o.y + dy)
             }
         }
+        // Escape closes the flyout as the backdrop tap does (SCHEMA.md).
+        .onAppear {
+            escapeMonitor.install {
+                dialogState = nil
+                onDismiss?()
+            }
+        }
+        .onDisappear { escapeMonitor.remove() }
     }
 
     /// The popover's content container: bare (no title bar), shadowed,
     /// width-constrained. Reuses ``dialogBody`` so flyout items render
     /// through the same YamlElementView path as every other dialog.
-    @ViewBuilder
     private func popoverContainer(_ ds: YamlDialogState) -> some View {
-        VStack(spacing: 0) {
+        // A DECLARED width wins (STATUS-flask 692 (2), 2026-10-31): the web and
+        // the Windows plan read the same `width`, so the shells agree. `nil`
+        // leaves the frame unconstrained and the popover intrinsic.
+        let declared = declaredDialogWidth(WorkspaceData.load()?.dialog(ds.id))
+        return VStack(spacing: 0) {
             dialogBody(ds)
         }
+        .frame(width: declared)
         .background(SwiftUI.Color(nsColor: theme.paneBg))
         .cornerRadius(8)
         .overlay(
@@ -366,8 +388,9 @@ struct YamlDialogOverlay: View {
         // rather than the 500pt default dialog width. The alternates
         // items are width:"100%", so a wide frame made the popover a
         // 500px box whose bulk read as ~300px to the right of the cursor
-        // even though its top-left was pinned at the press point.
-        .fixedSize()
+        // even though its top-left was pinned at the press point. With a
+        // declared width only the height stays intrinsic.
+        .fixedSize(horizontal: declared == nil, vertical: true)
     }
 
     private func titleBar(_ ds: YamlDialogState) -> some View {
@@ -429,6 +452,11 @@ struct YamlDialogOverlay: View {
             )
                 .foregroundColor(SwiftUI.Color(nsColor: theme.text))
                 .padding(4)
+                // Row 275 (c): the dialog's body is one AX element CONTAINING
+                // its widgets, named `<dialog id>_dialog`, so a level-2 driver
+                // addresses a dialog step's widget inside the open dialog.
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier(dialogAccessibilityId(ds.id))
         }
     }
 
@@ -449,32 +477,7 @@ struct YamlDialogOverlay: View {
             dialogState = ds
             return
         }
-        store.setDialog(key, value)
-        // Color picker "Only Web Colors": when toggled on, snap each
-        // RGB channel to multiples of 51 (0/51/102/153/204/255). The
-        // r/g/bl setters route through the YAML lambdas which rebuild
-        // dialog.color, so subsequent reads of h/s/b/r/g/bl/c/m/y/k/hex
-        // see the snapped value.
-        if key == "web_only", let on = value as? Bool, on {
-            // Rust clamps BEFORE its cast here (`v.clamp(0.0, 255.0) as i64`,
-            // renderer.rs) and this port clamped after; the inputs are the
-            // 0...255 r/g/bl getters so the two agree today, but the shape is
-            // risk R9's and saturatingInt removes it either way.
-            func snap(_ v: Int) -> Int {
-                let n = (Double(v) / 51.0).rounded() * 51.0
-                return min(max(saturatingInt(n), 0), 255)
-            }
-            func ival(_ k: String) -> Int {
-                if let any = store.getDialog(k) {
-                    if let i = any as? Int { return i }
-                    if let d = any as? Double { return saturatingInt(d.rounded()) }
-                }
-                return 0
-            }
-            store.setDialog("r", snap(ival("r")))
-            store.setDialog("g", snap(ival("g")))
-            store.setDialog("bl", snap(ival("bl")))
-        }
+        DialogWidgetActions.write(key, value, store: store)
         if var ds = dialogState {
             ds.state = store.getDialogState()
             dialogState = ds
@@ -484,41 +487,84 @@ struct YamlDialogOverlay: View {
     /// Dispatch a dialog-body widget-level ``action:`` click. Params
     /// are already resolved against the dialog ctx by YamlElementView.
     ///
-    /// Two action shapes:
-    /// - ``dismiss_dialog`` — close the store and zero the binding.
-    ///   Matches the Python YamlDialogView._dispatch_dialog_action
-    ///   special case (Cancel button idiom).
-    /// - any other action name — route through
-    ///   ``LayersPanel.dispatchYamlAction`` with the resolved params.
-    ///   If the action's effects include ``close_dialog``, the store's
-    ///   dialog id becomes nil; we mirror that by zeroing the binding.
+    /// The act is ``DialogWidgetActions/run(_:params:model:)``, which the
+    /// dialog action corpus drives; this method only zeroes the binding when
+    /// the act left no dialog open.
     private func handleDialogWidgetAction(_ actionName: String,
                                            _ params: [String: Any]) {
-        if actionName == "dismiss_dialog" {
-            model?.stateStore.closeDialog()
-            dialogState = nil
-            return
-        }
         guard let m = model else { return }
-        let abSel = (m.stateStore.getPanelState("artboards")["artboards_panel_selection"] as? [Any])?
-            .compactMap { $0 as? String } ?? []
-        LayersPanel.dispatchYamlAction(
-            actionName, model: m,
-            artboardsPanelSelection: abSel,
-            params: params
-        )
         // The action's effects may have run close_dialog — sync the
         // SwiftUI binding so the overlay dismisses.
-        if m.stateStore.getDialogId() == nil {
+        if DialogWidgetActions.run(actionName, params: params, model: m) {
             dialogState = nil
         }
     }
 
     private func dialogWidth(_ ds: YamlDialogState) -> CGFloat {
-        guard let ws = WorkspaceData.load(),
-              let dlgDef = ws.dialog(ds.id),
-              let w = dlgDef["width"] as? NSNumber else { return 500 }
-        return CGFloat(w.doubleValue)
+        declaredDialogWidth(WorkspaceData.load()?.dialog(ds.id)) ?? 500
     }
+}
+
+/// Whether a key closes a non-modal flyout (SCHEMA.md, "Non-Modal Dialogs":
+/// a button whose effects close it, a press outside it, and Escape). Escape
+/// ALONE: Cmd-Escape is the proposal bar's, and a chord is not Escape. Caps
+/// Lock and the function key do not make a chord.
+func flyoutEscapeDismisses(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> Bool {
+    let chord = modifiers.intersection([.command, .option, .control, .shift])
+    return keyCode == 53 && chord.isEmpty
+}
+
+/// The open flyout's Escape (STATUS-jas row 54). A LOCAL monitor sees the key
+/// before the first responder, which is usually the canvas with its own
+/// Escape for the active tool, so the flyout closes and the tool does not
+/// also act. ⛔ It is removed when the flyout closes, or Escape would be eaten
+/// for the rest of the session; installing again replaces the monitor, it
+/// never stacks a second.
+@MainActor
+final class FlyoutEscapeMonitor {
+    enum Outcome: Equatable { case consumed, passed }
+    private var token: Any?
+    private var onEscape: (() -> Void)?
+
+    var isInstalled: Bool { token != nil }
+    /// How many of these monitors are installed in the process, so a stacked
+    /// second install (or a missed removal) is observable.
+    private(set) static var liveCount = 0
+
+    func install(_ onEscape: @escaping () -> Void) {
+        remove()
+        self.onEscape = onEscape
+        Self.liveCount += 1
+        token = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] evt in
+            guard let self else { return evt }
+            let outcome = MainActor.assumeIsolated {
+                self.handle(keyCode: evt.keyCode, modifiers: evt.modifierFlags)
+            }
+            return outcome == .consumed ? nil : evt
+        }
+    }
+
+    func remove() {
+        if let token { NSEvent.removeMonitor(token); Self.liveCount -= 1 }
+        token = nil
+        onEscape = nil
+    }
+
+    /// The monitor's decision, separated from the event so it can be tested.
+    func handle(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> Outcome {
+        guard let onEscape, flyoutEscapeDismisses(keyCode: keyCode, modifiers: modifiers) else {
+            return .passed
+        }
+        onEscape()
+        return .consumed
+    }
+}
+
+/// A dialog's DECLARED `width`, or nil when it declares none (or a value that
+/// is not a positive number). A modal dialog falls back to 500; a popover to
+/// its intrinsic size.
+func declaredDialogWidth(_ dlgDef: [String: Any]?) -> CGFloat? {
+    guard let w = dlgDef?["width"] as? NSNumber, w.doubleValue > 0 else { return nil }
+    return CGFloat(w.doubleValue)
 }
 

@@ -13,7 +13,38 @@
         "params": {}
       }
     ],
-    "expected_json": "delete_layer_selection_foreground_expected.json"
+    "expected_json": "delete_layer_selection_foreground_expected.json",
+    "expected_panel_scope": {
+      "layers_panel_content": {
+        "layers_panel_selection": []
+      }
+    },
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": "delete_layer_orphan_confirm_ok (the orphan dialog's Delete): the spec says its effects are delete_layer_selection's plus close_dialog, so it is held to delete_layer_selection_foreground's own setup and golden.",
+    "name": "delete_layer_orphan_confirm_ok_deletes_as_delete_layer_selection_does",
+    "setup_svg": "multi_layer.svg",
+    "layers_panel_selection": [
+      [
+        1
+      ]
+    ],
+    "actions": [
+      {
+        "action": "delete_layer_orphan_confirm_ok",
+        "params": {}
+      }
+    ],
+    "expected_json": "delete_layer_selection_foreground_expected.json",
+    "expected_panel_scope": {
+      "layers_panel_content": {
+        "layers_panel_selection": []
+      }
+    },
+    "expected_can_undo": true,
+    "expected_can_redo": false
   },
   {
     "name": "duplicate_layer_selection_foreground",
@@ -29,7 +60,9 @@
         "params": {}
       }
     ],
-    "expected_json": "duplicate_layer_selection_foreground_expected.json"
+    "expected_json": "duplicate_layer_selection_foreground_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
   },
   {
     "name": "new_group_from_layer_row_circle",
@@ -46,7 +79,9 @@
         "params": {}
       }
     ],
-    "expected_json": "new_group_from_layer_row_circle_expected.json"
+    "expected_json": "new_group_from_layer_row_circle_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
   },
   {
     "name": "open_layer_options_edit_reads_the_layer_and_keeps_the_defaults",
@@ -69,7 +104,8 @@
         "name": "Foreground",
         "lock": false,
         "show": true,
-        "preview": true
+        "preview": true,
+        "color": "#4a90d9"
       },
       "state": {
         "name": "Foreground",
@@ -81,7 +117,9 @@
         "dim_images": false,
         "dim_percentage": 50
       }
-    }
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
   },
   {
     "name": "open_layer_options_create_opens_on_the_defaults",
@@ -104,18 +142,59 @@
         "name": "",
         "lock": false,
         "show": true,
-        "preview": true
+        "preview": true,
+        "color": "#4ad94a"
       },
       "state": {
         "name": "",
         "lock": false,
         "show": true,
         "preview": true,
-        "color": "#4a90d9",
-        "color_preset": "light_blue",
+        "color": "#4ad94a",
+        "color_preset": "green",
         "dim_images": false,
         "dim_percentage": 50
       }
-    }
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "name": "open_layer_options_edit_reads_a_stored_colour",
+    "setup_svg": "layer_color.svg",
+    "actions": [
+      {
+        "action": "open_layer_options",
+        "params": {
+          "mode": "edit",
+          "layer_id": "2"
+        }
+      }
+    ],
+    "expected_json": "open_layer_options_edit_stored_colour_expected.json",
+    "expected_dialog": {
+      "id": "layer_options",
+      "params": {
+        "mode": "edit",
+        "layer_id": "2",
+        "name": "Upper",
+        "lock": false,
+        "show": true,
+        "preview": true,
+        "color": "#ff8000"
+      },
+      "state": {
+        "name": "Upper",
+        "lock": false,
+        "show": true,
+        "preview": true,
+        "color": "#ff8000",
+        "color_preset": "custom",
+        "dim_images": false,
+        "dim_percentage": 50
+      }
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
   }
 ]

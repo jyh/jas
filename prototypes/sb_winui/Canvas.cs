@@ -112,11 +112,26 @@ internal sealed class RepaintCmd : Cmd
     internal string Cause = "repaint";
 }
 
-/// <summary>One key for `jas_key_event` (W5-3b), queued like a pointer event.</summary>
+/// <summary>The engine opener (piece 2): open dialog `Id` in the engine with
+/// literal params `Params` (`jas_dialog_open`), as `SB_DIALOG_OPEN` asks.</summary>
+internal sealed class DialogOpenCmd : Cmd
+{
+    internal string Id = "";
+    internal string Params = "{}";
+}
+
+/// <summary>One key (W5-3b), queued like a pointer event. Sent to the engine
+/// by `jas_dispatch_action` as `{"key", "mods"}` (jas §314).</summary>
 internal sealed class KeyCmd : Cmd
 {
     internal uint Code;
     internal uint Mods;
+    /// <summary>A resend after `NeedsClipboard`: the request carries <see cref="Clipboard"/>.</summary>
+    internal bool ClipboardCarried;
+    internal string? Clipboard;
+    /// <summary>jas §644/#753: the focused panel's content id, for a key sent to
+    /// the panel door; null for the document's key door.</summary>
+    internal string? Panel;
 }
 
 internal sealed class PointerCmd : Cmd
@@ -146,6 +161,10 @@ internal sealed class PointerReportCmd : Cmd
     /// that makes `DupFrames` checkable rather than merely present.
     internal int MovesRaised;
     internal int Release;
+    /// G11 step 3: 1 when the shell sent the engine a double-click after THIS
+    /// release (`DoubleClickGate`), else 0. The harness holds it to the script:
+    /// exactly the double's second release reads 1.
+    internal int Double;
     internal double PressX;
     internal double PressY;
     internal double ReleaseX;
@@ -214,6 +233,8 @@ internal sealed class MenuRefreshCmd : Cmd
 internal sealed class SaveCmd : Cmd
 {
     internal string Path = "";
+    /// <summary>jas §305: Save All's save. The window closes only if it wrote the file.</summary>
+    internal bool ThenClose;
 }
 
 /// <summary>Load an SVG the UI thread chose. Same split as <see cref="SaveCmd"/>.</summary>
@@ -234,6 +255,16 @@ internal sealed class QuitCmd : Cmd
 }
 
 /// <summary>
+/// jas §299: a person asked to quit (`menu` or the window's X, `window`). The
+/// ENGINE runs `quit`; its reply decides whether the window closes or stays
+/// to show a dialog (<see cref="ApplyCloseWindow"/>).
+/// </summary>
+internal sealed class QuitRequestCmd : Cmd
+{
+    internal string Via = "";
+}
+
+/// <summary>
 /// Open a pane of the registry (the toolbar, or a dock group) on a panel: read
 /// its plan and publish it under the pane's KEY. Re-opening a key switches its
 /// panel (a dock group's tab).
@@ -244,8 +275,72 @@ internal sealed class DockOpenCmd : Cmd
     internal long AvailW;
 }
 
-/// <summary>A dock layout as the core answered it, with the panel list its tabs are labelled from.</summary>
-internal sealed record DockSnapshot(string Name, string LayoutJson, string PanelListJson);
+/// <summary>A dock layout as the core answered it (`jas_layout_state`'s JSON), with the panel list its tabs are labelled from.</summary>
+internal sealed record DockSnapshot(string Name, string LayoutJson, string PanelListJson, string Cause = "open");
+
+/// <summary>
+/// One `layout_apply` verb for the engine's dock layout (FP-3): the chevron's
+/// `toggle_group_collapsed`. `Group` is the dock group's key, so the answer is
+/// drawn on the group the person touched; `Via` is `hand` or `synth`.
+/// </summary>
+internal sealed class LayoutOpCmd : Cmd
+{
+    internal string Op = "";
+    internal string Group = "";
+    internal string Via = "hand";
+}
+
+/// <summary>(A) W1b: a client attached to the agent pipe; the engine starts it a fresh session.</summary>
+internal sealed class McpAttachCmd : Cmd
+{
+    internal bool Attached = true;
+}
+
+/// <summary>(A) W1b: one whole line from the agent client, as its bytes (McpWire.LineSplitter).</summary>
+internal sealed class McpLineCmd : Cmd
+{
+    internal byte[] Line = Array.Empty<byte>();
+}
+
+/// <summary>(A) W1c: the accept bar's Accept or Reject, decided by the artist.</summary>
+internal sealed class McpDecideCmd : Cmd
+{
+    internal bool Accept;
+    internal string Via = "hand";
+}
+
+/// <summary>
+/// Row 313: the right dock's plan width changed (the splitter's answer). Sets
+/// the width a right-dock group opens at and re-plans every live one.
+/// </summary>
+internal sealed class DockWidthCmd : Cmd
+{
+    internal long AvailW;
+}
+
+/// <summary>
+/// Q-flask-2: an edge group's pane is planned at this width from now on; a
+/// pane already open at another width is re-planned at it.
+/// </summary>
+internal sealed class PaneWidthCmd : Cmd
+{
+    internal string Key = "";
+    internal long AvailW;
+}
+
+/// <summary>
+/// R1-4b S2: ask `jas_layout_edge_rects` for the edge-dock rects over the
+/// canvas cell (W x H, in DIPs, at the origin: the rects come back in the
+/// cell's own coordinates). `Cause` names what asked.
+/// </summary>
+internal sealed class EdgeRectsCmd : Cmd
+{
+    internal double W;
+    internal double H;
+    internal string Cause = "";
+    /// <summary>The ask's number (jas 836 Low 2): an answer to any but the newest ask is dropped.</summary>
+    internal int Seq;
+}
 
 internal sealed class PaneOpenCmd : Cmd
 {
@@ -268,10 +363,6 @@ internal sealed class PanelOpenCmd : Cmd
 }
 
 /// <summary>
-/// A person clicked a panel control. The shell reports WHICH control and the
-/// modifier keys; the engine runs what the panel spec declares (BL1, A6).
-/// </summary>
-/// <summary>
 /// A person chose a menu item the shell does not run itself. The shell reports
 /// WHICH item; the engine runs its action (`jas_dispatch_action`, BL1).
 /// </summary>
@@ -279,6 +370,22 @@ internal sealed class MenuActionCmd : Cmd
 {
     internal string ItemId = "";
     internal string Action = "";
+    /// <summary>A resend after `NeedsClipboard`: the request carries <see cref="Clipboard"/>.</summary>
+    internal bool ClipboardCarried;
+    internal string? Clipboard;
+}
+
+/// <summary>
+/// Row 257 D4: READ a row's context menu (`jas_panel_row_menu`) for the pane
+/// to draw. It is queued right after the row's `secondary_press`, so the menu
+/// is read in the selection that press left. A pick is a <see cref="PanelClickCmd"/>
+/// with <see cref="PanelClickCmd.MenuIndex"/>.
+/// </summary>
+internal sealed class RowMenuCmd : Cmd
+{
+    internal string PanelId = "";
+    internal string Path = "";
+    internal string Via = "hand";
 }
 
 /// <summary>
@@ -293,9 +400,15 @@ internal sealed class PanelMenuCmd : Cmd
     internal string Group = "";
     internal string PanelId = "";
     internal int Index = -1;
+    /// <summary>jas §915: an `items_from` item's row, sent as `"row"`; -1 for a plain item.</summary>
+    internal int Row = -1;
     internal string Via = "hand";
 }
 
+/// <summary>
+/// A person clicked a panel control. The shell reports WHICH control and the
+/// modifier keys; the engine runs what the panel spec declares (BL1, A6).
+/// </summary>
 internal sealed class PanelClickCmd : Cmd
 {
     internal string PanelId = "";
@@ -318,6 +431,34 @@ internal sealed class PanelClickCmd : Cmd
     /// The core parses it by the widget's kind; this shell never does.
     /// </summary>
     internal string? Value;
+
+    /// <summary>
+    /// A timer tick's `seq` (jas 864 item 4): the start's own number, echoed so
+    /// the engine runs only that start. Null on every other act.
+    /// </summary>
+    internal long? Seq;
+
+    /// <summary>
+    /// A slider gesture's RAW parameters (`WIDGET_EVENTS.md` §The stops kind),
+    /// sent as an OBJECT `value` by <see cref="PanelWire.GestureJson"/>; null for
+    /// every other act. Set, it replaces <see cref="Value"/> on the wire and in
+    /// the row.
+    /// </summary>
+    internal Dictionary<string, object>? Gesture;
+
+    /// <summary>
+    /// jas item 40: a `keydown`'s key, as its W3C name (`PanelWire.KeyName`);
+    /// null for every other act.
+    /// </summary>
+    internal string? Key;
+
+    /// <summary>
+    /// Row 257 D4: a row context menu's pick, the item's index in the DECLARED
+    /// list; null for every other act. Set, the act crosses as
+    /// <see cref="RowMenuWire.PickJson"/> (the index a JSON number, which the
+    /// engine requires), and runs through the click's whole reply path.
+    /// </summary>
+    internal int? MenuIndex;
 
     /// <summary>
     /// WHO clicked: `hand` for a person, `synth:&lt;step&gt;` for Q6's replay.
@@ -347,8 +488,14 @@ internal sealed class DialogDismissCmd : Cmd
 /// S2: one published reading of the open dialog, IMMUTABLE for the reason
 /// <see cref="PanelSnapshot"/> is. `Reading` is null when the engine's reply
 /// could not be read, which the UI shows as an error, never as "closed".
+/// `Opener` is the panel control whose act opened the dialog shown, where a
+/// flyout is placed (#783); null when no panel control opened it.
 /// </summary>
-internal sealed record DialogSnapshot(DialogReading? Reading, long AvailW, long Seq, string Cause);
+internal sealed record DialogSnapshot(DialogReading? Reading, long AvailW, long Seq, string Cause,
+                                      DialogOpener? Opener = null);
+
+/// <summary>#783: the panel control whose act opened a dialog, by its plan path.</summary>
+internal sealed record DialogOpener(string Panel, string Widget, string? Path);
 
 /// <summary>
 /// Replay Q6's click sequence on the open panel's widget (W2-6, `SB_PANEL_SYNTH`).
@@ -379,9 +526,11 @@ internal sealed class PanelValueSynthCmd : Cmd
 /// ⛔ IMMUTABLE, FOR THE SAME REASON AS <see cref="MenuSnapshot"/>: the render
 /// thread builds one and swaps the reference, and the UI thread reads whatever
 /// is there, so it can never see a half-written plan. `Seq` lets the drawn row
-/// say how many publications it skipped.
+/// say how many publications it skipped. `AvailW` is the width the plan was
+/// laid out at when the view must draw at that width (an edge group,
+/// Q-flask-2); 0 means the view's own.
 /// </summary>
-internal sealed record PanelSnapshot(string PanelId, string PlanJson, long Seq, string Cause);
+internal sealed record PanelSnapshot(string PanelId, string PlanJson, long Seq, string Cause, long AvailW = 0);
 
 /// <summary>
 /// One published reading of the menu: the STATIC half, the DYNAMIC half, and
@@ -625,7 +774,7 @@ internal sealed unsafe class Canvas : IDisposable
 
     // =======================================================================
     // SB_PROBE (2026-10-10): THE UNATTENDED END-TO-END READING. After each
-    // pointer release the render thread writes ONE file holding what the
+    // pointer release, and after each key, the render thread writes ONE file holding what the
     // gesture produced at every level a harness can judge without a person:
     // the core's document (and its selection), the open panel's resolved plan
     // (the widget tree as the core resolved it), and the hash of the frame now
@@ -640,6 +789,10 @@ internal sealed unsafe class Canvas : IDisposable
             : null;
 
     private bool _probePending;
+
+    /// <summary>The last menu action was deferred for a clipboard read (#514):
+    /// its resend, not this pass, is the one SB_PROBE reads.</summary>
+    private bool _menuDeferred;
     private int _probeSeq;
     private string? _lastHash;
     private string _lastHashSurface = "";
@@ -651,14 +804,15 @@ internal sealed unsafe class Canvas : IDisposable
         PaintAndHash("PROBE");
         try
         {
-            var doc = JasCore.TakeString(JasCore.jas_document_json(_engine));
+            // jas STATUS-flask 1042 item 3: closed is doc=none with no bytes.
+            var (docState, doc) = ProbeWire.Doc(JasCore.jas_document_is_open(_engine), JasCore.TakeString(JasCore.jas_document_json(_engine)));
             var plan = Panel?.PlanJson ?? "";
             string selection;
             using (var d = System.Text.Json.JsonDocument.Parse(doc.Length == 0 ? "{}" : doc))
             {
                 selection = d.RootElement.TryGetProperty("selection", out var sel) ? sel.GetRawText() : "null";
             }
-            var docSha = doc.Length == 0 ? "EMPTY" : Sha256Of(doc);
+            var docSha = ProbeWire.DocSha(docState, doc, Sha256Of);
             var planSha = plan.Length == 0 ? "NONE" : Sha256Of(plan);
             // §260: the canvas strip's tabs (name and active state), so `tree`
             // also watches the document tab. §265: NONE when the strip is not
@@ -667,11 +821,16 @@ internal sealed unsafe class Canvas : IDisposable
             var tabs = PanelWire.TabProbeReading(Panes.TryGetValue(CanvasPaneKey, out var strip), strip?.PlanJson);
             var tabSha = tabs is "NONE" or "UNREADABLE" ? tabs : Sha256Of(tabs);
             var frame = _lastHash ?? "NONE";
+            // Row 275 C2: the open dialog, for a script's {"read": "dialog"}.
+            var dialogSnap = Dialog;
+            var dialog = ProbeWire.DialogField(dialogSnap is not null, dialogSnap?.Reading);
             var body = "{"
                 + $"\"seq\":{_probeSeq},"
                 + $"\"surface\":\"{_lastHashSurface}\","
                 + $"\"frame_hash\":\"{frame}\","
+                + $"\"doc_state\":\"{docState}\","
                 + $"\"doc_sha\":\"{docSha}\","
+                + $"\"dialog\":\"{dialog}\","
                 + $"\"selection\":{selection},"
                 + $"\"plan_panel\":\"{Panel?.PanelId ?? ""}\","
                 + $"\"plan_sha\":\"{planSha}\","
@@ -687,7 +846,7 @@ internal sealed unsafe class Canvas : IDisposable
             // ALONE: pulling `doc` back out of the body through a JSON parser would
             // re-serialize it (1.0 becomes 1) and compare a different document.
             System.IO.File.WriteAllText(System.IO.Path.ChangeExtension(full, ".doc.json"), doc);
-            _report($"PROBE seq={_probeSeq} surface={_lastHashSurface} frame={frame} doc-sha={docSha} "
+            _report($"PROBE seq={_probeSeq} surface={_lastHashSurface} frame={frame} doc={docState} doc-sha={docSha} dialog={dialog} "
                   + $"selection={selection.Replace(" ", "")} plan={Panel?.PanelId ?? "NONE"} plan-sha={planSha} tab-sha={tabSha} "
                   + $"-> {ProbePath} {Tids()}");
         }
@@ -816,6 +975,12 @@ internal sealed unsafe class Canvas : IDisposable
 
     /// <summary>The document has unsaved changes. Raised on the UI thread.</summary>
     internal Action<bool>? DocumentDirtyChanged { get; set; }
+
+    /// <summary>
+    /// flask §556 finding H: the menu action a refused command chord names,
+    /// posted to the UI thread for the menu item to run (`MainWindow.InvokeByKey`).
+    /// </summary>
+    internal Action<string>? MenuKeyChord { get; set; }
 
     /// <summary>
     /// A new <see cref="Menu"/> has been published. Raised on the UI thread.
@@ -956,9 +1121,12 @@ internal sealed unsafe class Canvas : IDisposable
     internal void Pointer(uint kind, double x, double y, uint mods) =>
         _queue.Add(new PointerCmd { Kind = kind, X = x, Y = y, Mods = mods });
 
-    internal void Key(uint code, uint mods) => _queue.Add(new KeyCmd { Code = code, Mods = mods });
+    internal void Key(uint code, uint mods, string? panel = null) => _queue.Add(new KeyCmd { Code = code, Mods = mods, Panel = panel });
 
     internal void PointerReport(PointerReportCmd report) => _queue.Add(report);
+
+    internal void DialogOpen(string id, string paramsJson) =>
+        _queue.Add(new DialogOpenCmd { Id = id, Params = paramsJson });
 
     internal void SetDpiScale(double scale) => _queue.Add(new DpiCmd { Scale = scale });
 
@@ -980,7 +1148,8 @@ internal sealed unsafe class Canvas : IDisposable
     /// </summary>
     internal void RefreshMenu(string cause) => _queue.Add(new MenuRefreshCmd { Cause = cause });
 
-    internal void Save(string path) => _queue.Add(new SaveCmd { Path = path });
+    internal void Save(string path, bool thenClose = false) =>
+        _queue.Add(new SaveCmd { Path = path, ThenClose = thenClose });
 
     internal void Open(string path) => _queue.Add(new OpenCmd { Path = path });
 
@@ -993,6 +1162,404 @@ internal sealed unsafe class Canvas : IDisposable
         _queue.Add(new OpCmd { OpJson = opJson, Label = label });
 
     internal void Quit() => _queue.Add(new QuitCmd());
+
+    internal void RequestQuit(string via) => _queue.Add(new QuitRequestCmd { Via = via });
+
+    /// <summary>The window may close: the engine named `close_window`, or Save All saved. Raised on the UI thread.</summary>
+    internal Action? CloseApproved { get; set; }
+
+    /// <summary>
+    /// jas §299: Quit and the window's X run the engine's `quit`. With nothing
+    /// edited the reply names `close_window: true` and the window closes; an
+    /// edited document's reply names `save_changes_window`, which the dialog
+    /// door shows, and the window stays. A refusal keeps it. Every outcome is
+    /// a row.
+    /// </summary>
+    private void ApplyQuitRequest(QuitRequestCmd cmd)
+    {
+        var head = $"via={cmd.Via}";
+        if (_engine == IntPtr.Zero)
+        {
+            _report($"QUIT ASKED {head} outcome=close -- no engine {Tids()}");
+            PostToUi(() => CloseApproved?.Invoke());
+            return;
+        }
+        var json = System.Text.Encoding.UTF8.GetBytes("{\"action\":\"quit\"}");
+        var reply = JasCore.TakeString(JasCore.jas_dispatch_action(_engine, json, (nuint)json.Length));
+        var channel = JasCore.TakeString(JasCore.jas_last_error_json(_engine));
+        var close = ActWire.CloseWindow(reply);
+        _report($"QUIT ASKED {head} outcome={(close ? "close" : "stay")} reply={(reply.Length == 0 ? "(empty)" : "read")} "
+              + $"channel={(channel.Length == 0 ? "(clear)" : channel)} {Tids()}");
+        if (reply.Length == 0) { return; }
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(reply);
+            OpenNamedDialog(doc.RootElement, $"item=quit action=quit {head}");
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            _report($"RUSTFAIL QUIT REPLY UNREADABLE {head} {Tids()}");
+            return;
+        }
+        ApplyCloseWindow(reply, $"item=quit action=quit {head}");
+        ApplyClipboardWrite(reply, $"item=quit action=quit {head}");
+        ApplyExportPdf(reply, $"item=quit action=quit {head}");
+        ApplyLayoutReply(reply, $"item=quit action=quit {head}");
+        ApplySaveAllThenClose(reply, $"item=quit action=quit {head}");
+        ApplyLibraryWrites(reply, $"item=quit action=quit {head}");
+        ApplyMenuPopup(reply, $"item=quit action=quit {head}", null);
+    }
+
+    /// <summary>
+    /// jas §314: a key goes to the engine as a dispatch, `{"key", "mods"}`, and
+    /// the ENGINE resolves it (the active tool's claim, then `shortcuts.yaml`).
+    /// Its act reply is read as any act's: a dialog it names (Delete's orphan
+    /// confirm), a tab removal, a window close. A key nothing handled
+    /// (`KeyUnhandled`) is no failure and writes no row; any other refusal does.
+    /// </summary>
+    private bool ApplyKey(KeyCmd k)
+    {
+        if (_engine == IntPtr.Zero) { return false; }
+        var name = KeyWire.Name(k.Code);
+        if (name is null)
+        {
+            _report($"RUSTFAIL KEY UNNAMED code=0x{k.Code:X} -- no key name to send {Tids()}");
+            return false;
+        }
+        var request = KeyWire.Request(name, (k.Mods & JasCore.ModShift) != 0,
+                                      (k.Mods & JasCore.ModAlt) != 0, (k.Mods & JasCore.ModCmd) != 0, k.Panel)!;
+        if (k.ClipboardCarried) { request = ActWire.WithClipboard(request, k.Clipboard); }
+        var json = System.Text.Encoding.UTF8.GetBytes(request);
+        var reply = JasCore.TakeString(JasCore.jas_dispatch_action(_engine, json, (nuint)json.Length));
+        var channel = JasCore.TakeString(JasCore.jas_last_error_json(_engine));
+        var head = k.Panel is null ? $"key={name} mods={k.Mods}" : $"key={name} mods={k.Mods} panel={k.Panel}";
+        if (reply.Length == 0)
+        {
+            // jas §644/#753: a key the focused panel does not bind goes on to the
+            // document's key door, so a panel with focus keeps nothing it does
+            // not claim (Delete on a Color panel button still deletes).
+            if (k.Panel is not null && KeyWire.UnboundPanelKey(channel))
+            {
+                _report($"PANEL KEY UNBOUND {head} -> document {Tids()}");
+                _queue.Add(new KeyCmd { Code = k.Code, Mods = k.Mods });
+                return false;
+            }
+            var code = k.Code; var mods = k.Mods;
+            if (ClipboardAsked(channel, k.ClipboardCarried, head, text => _queue.Add(
+                    new KeyCmd { Code = code, Mods = mods, ClipboardCarried = true, Clipboard = text })))
+            {
+                return true;
+            }
+            if (!channel.Contains("\"KeyUnhandled\"", StringComparison.Ordinal))
+            {
+                _report(channel.Length == 0
+                    ? $"RUSTFAIL KEY SILENT {head} -- an empty reply and an empty error channel {Tids()}"
+                    : $"KEY REFUSED {head} channel={channel} {Tids()}");
+            }
+            else if (KeyWire.MenuAction(channel) is string menuAction)
+            {
+                // flask §556 finding H: a command chord the engine leaves to
+                // the menu, which `OnKeyDown` kept from the accelerator.
+                PostToUi(() => MenuKeyChord?.Invoke(menuAction));
+            }
+            return false;
+        }
+        bool docChanged;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(reply);
+            docChanged = doc.RootElement.GetProperty("doc_changed").GetBoolean();
+            OpenNamedDialog(doc.RootElement, head);
+        }
+        catch (Exception ex)
+        {
+            _report($"RUSTFAIL KEY REPLY UNREADABLE {head} {ex.GetType().Name} {Tids()}");
+            return false;
+        }
+        ApplyRemoveTab(reply, head);
+        ApplyCloseWindow(reply, head);
+        ApplyClipboardWrite(reply, head);
+        ApplyExportPdf(reply, head);
+        ApplyLayoutReply(reply, head);
+        ApplySaveAllThenClose(reply, head);
+        ApplyLibraryWrites(reply, head);
+        ApplyMenuPopup(reply, head, null);
+        if (k.Panel is not null)
+        {
+            // A panel key can move panel state with no document change (the
+            // tree's arrows, a rename): re-read the panes as a click does.
+            ApplyMenuRefresh("panel");
+            ApplyPanelRefresh("key");
+            ApplyPanesRefresh("key");
+        }
+        _report($"KEY RAN {head} doc-changed={(docChanged ? "true" : "false")} "
+              + $"dialog={DialogWire.Named(reply) ?? "none"} channel={(channel.Length == 0 ? "(clear)" : channel)} {Tids()}");
+        return false;
+    }
+
+    /// <summary>
+    /// jas §300: a reply that names `close_window: true` closes the window, as
+    /// `remove_tab` closes a tab: `quit` with nothing edited, or Save Changes'
+    /// Don't Save. Read beside <see cref="ApplyRemoveTab"/> on every act reply.
+    /// </summary>
+    private void ApplyCloseWindow(string reply, string head)
+    {
+        if (!ActWire.CloseWindow(reply)) { return; }
+        _report($"WINDOW CLOSE named {head} {Tids()}");
+        PostToUi(() => CloseApproved?.Invoke());
+    }
+
+    /// <summary>
+    /// Finding 1 (#771): a reply's `timers`, handed to the UI thread to run. The
+    /// shell runs only the clock; the engine kept the effects. A malformed act
+    /// is `RUSTFAIL TIMER REFUSED` with its own text, one row each: the engine
+    /// is the reply's only author, so it broke its contract (#778's review).
+    /// </summary>
+    private void ApplyTimers(string reply, PanelClickCmd click, string head)
+    {
+        var (acts, refused) = TimerWire.Parse(reply);
+        foreach (var act in refused)
+        {
+            _report($"RUSTFAIL TIMER REFUSED {head} act={act} {Tids()}");
+        }
+        if (acts.Count == 0) { return; }
+        var named = string.Join(",", acts.Select(a => a.Cancel ? $"cancel:{a.Id}" : $"start:{a.Id}@{a.DelayMs}"));
+        _report($"TIMERS {head} acts={named} {Tids()}");
+        var (panel, widget, path) = (click.PanelId, click.Widget, click.Path);
+        PostToUi(() => TimersRequested?.Invoke(panel, widget, path, acts));
+    }
+
+    /// <summary>A tick's answer, to the UI thread: whether the engine ran the
+    /// timer's effects (non-empty) or answered StaleTimer (empty).</summary>
+    private void AnswerTick(PanelClickCmd click, bool opened)
+    {
+        var (panel, widget) = (click.PanelId, click.Widget);
+        PostToUi(() => TimerAnswered?.Invoke(panel, widget, opened));
+    }
+
+    /// <summary>
+    /// jas §364: a reply that names `clipboard_write: <text>` (Copy, Cut, Cut's
+    /// orphan confirm OK) puts that text on the system clipboard as plain
+    /// text, unchanged. The clipboard is the UI thread's, so the write is
+    /// posted there and its outcome written as a row. Read beside
+    /// <see cref="ApplyCloseWindow"/> on every act reply.
+    /// </summary>
+    private void ApplyClipboardWrite(string reply, string head)
+    {
+        var text = ActWire.ClipboardWrite(reply);
+        if (text is null) { return; }
+        PostToUi(() =>
+        {
+            try
+            {
+                ClipboardShell.Write(text);
+                _report($"CLIPBOARD WRITTEN {head} chars={text.Length} {Tids()}");
+            }
+            catch (Exception ex)
+            {
+                _report($"RUSTFAIL CLIPBOARD WRITE {head} {ex.GetType().Name}: {ex.Message} {Tids()}");
+            }
+        });
+    }
+
+    /// <summary>
+    /// jas §637 (#733): a reply that names `export_pdf: <file name>` (Print >
+    /// Print) asks for the document's PDF to be saved under that suggested
+    /// name. The bytes are the engine's (`jas_document_pdf`, on this thread);
+    /// where they go is the UI's (<see cref="ExportPdfReady"/>). A span that is
+    /// not a PDF is reported and never handed on. Read beside
+    /// <see cref="ApplyClipboardWrite"/> on every act reply.
+    /// </summary>
+    private void ApplyExportPdf(string reply, string head)
+    {
+        var name = ActWire.ExportPdf(reply);
+        if (name is null) { return; }
+        var bytes = JasCore.TakeBytes(JasCore.jas_document_pdf(_engine));
+        if (!ActWire.IsPdf(bytes))
+        {
+            _report($"RUSTFAIL PDF EXPORT NOT A PDF {head} name={PanelWire.RowValue(name)} bytes={bytes.Length} {Tids()}");
+            return;
+        }
+        _report($"PDF EXPORT named {head} name={PanelWire.RowValue(name)} bytes={bytes.Length} {Tids()}");
+        PostToUi(() => ExportPdfReady?.Invoke(name, bytes));
+    }
+
+    /// <summary>
+    /// jas §916: the library files an act reply names in `writes` (the engine
+    /// owns no file system), each written under <see cref="LibraryRoot"/> at
+    /// <see cref="LibraryWrite.RelativePath"/>. Every write is a row: `LIBRARY
+    /// WRITE wrote` with its path and bytes, or `RUSTFAIL LIBRARY WRITE
+    /// REFUSED` naming why (a kind or slug the path refuses, no manifest, an
+    /// I/O error); a refused write is never written somewhere else.
+    /// </summary>
+    private void ApplyLibraryWrites(string reply, string head)
+    {
+        foreach (var w in ActWire.Writes(reply))
+        {
+            var what = $"kind={PanelWire.RowValue(w.Kind)} slug={PanelWire.RowValue(w.Slug)}";
+            if (LibraryWrite.RelativePath(w.Kind, w.Slug) is not { } rel)
+            {
+                _report($"RUSTFAIL LIBRARY WRITE REFUSED {head} {what} -- the kind or slug names no library path {Tids()}");
+                continue;
+            }
+            if (w.Manifest is null)
+            {
+                _report($"RUSTFAIL LIBRARY WRITE REFUSED {head} {what} -- the write carries no manifest {Tids()}");
+                continue;
+            }
+            var path = System.IO.Path.Combine(LibraryRoot, rel.Replace('/', System.IO.Path.DirectorySeparatorChar));
+            try
+            {
+                var bytes = new System.Text.UTF8Encoding(false).GetBytes(w.Manifest);
+                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
+                var tmp = path + ".tmp";
+                System.IO.File.WriteAllBytes(tmp, bytes);
+                System.IO.File.Move(tmp, path, overwrite: true);
+                _report($"LIBRARY WRITE wrote {head} {what} path={PanelWire.RowValue(path)} bytes={bytes.Length} {Tids()}");
+            }
+            catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+            {
+                _report($"RUSTFAIL LIBRARY WRITE REFUSED {head} {what} path={PanelWire.RowValue(path)} -- {ex.GetType().Name} {Tids()}");
+            }
+        }
+    }
+
+    /// <summary>jas §916: the app's data root, `%LOCALAPPDATA%\Jas` (the Mac's is
+    /// `Application Support/Jas`); library writes go under it and the launch reads
+    /// it back (row 149). `SB_LIBRARY_ROOT` moves it (jas §932: a proving run's
+    /// fresh, empty root), see `UserLibrariesWire.RootFor`.</summary>
+    internal static string LibraryRoot => UserLibrariesWire.RootFor(
+        Environment.GetEnvironmentVariable("SB_LIBRARY_ROOT"),
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+
+    /// <summary>
+    /// jas §915: an act reply that names a `menu` asks the shell to pop up that
+    /// panel-menu item's rows at the act's control. The rows are read from
+    /// `jas_panel_menu` of the act's panel and found by the plan row's `id`; the
+    /// window draws them at <paramref name="at"/>. Named, never silent: `PANEL
+    /// MENU POPUP` with the row count, or `RUSTFAIL PANEL MENU POPUP REFUSED`
+    /// when no control anchors it or no plan row carries that id.
+    /// </summary>
+    private void ApplyMenuPopup(string reply, string head, DialogOpener? at)
+    {
+        if (ActWire.Menu(reply) is not { } menu) { return; }
+        var what = $"menu={PanelWire.RowValue(menu)}";
+        if (at is null)
+        {
+            _report($"RUSTFAIL PANEL MENU POPUP REFUSED {head} {what} -- this act has no panel control to pop it up at {Tids()}");
+            return;
+        }
+        var pid = System.Text.Encoding.UTF8.GetBytes(at.Panel);
+        var rowsJson = JasCore.TakeString(JasCore.jas_panel_menu(_engine, pid, (nuint)pid.Length));
+        if (PanelMenuWire.ById(PanelMenuWire.Parse(rowsJson), menu) is not { Rows: { } rows } item)
+        {
+            _report($"RUSTFAIL PANEL MENU POPUP REFUSED {head} {what} panel={at.Panel} -- no plan row of the panel's menu carries that id with rows {Tids()}");
+            return;
+        }
+        var on = rows.Where(r => r.Checked == true).Select(r => r.Index.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        _report($"PANEL MENU POPUP {head} {what} panel={at.Panel} index={item.Index} rows={rows.Count} checked=[{string.Join(",", on)}] {Tids()}");
+        PostToUi(() => PanelMenuPopup?.Invoke(at, item));
+    }
+
+    /// <summary>jas §915: raised on the UI thread with the act's control and the
+    /// plan row whose rows to pop up there.</summary>
+    internal Action<DialogOpener, PanelMenuRow>? PanelMenuPopup { get; set; }
+
+    /// <summary>jas §637: a PDF the engine named is ready to save (its suggested name, its bytes). Raised on the UI thread.</summary>
+    internal Action<string, byte[]>? ExportPdfReady { get; set; }
+
+    /// <summary>
+    /// jas §642 (#738): an act reply that names a `layout` (Window > Toolbar /
+    /// Panels, the canvas maximize) is published as `jas_layout_apply`'s answer
+    /// is: the dock redrawn from it when a dock is loaded, and its panes applied
+    /// either way. Read beside <see cref="ApplyExportPdf"/> on every act reply.
+    /// </summary>
+    private void ApplyLayoutReply(string reply, string head)
+    {
+        if (ActWire.Layout(reply) is not { } layout) { return; }
+        if (_dockName.Length > 0) { PublishLayout(layout, "act"); }
+        else { PublishPanes(layout, "act"); }
+    }
+
+    /// <summary>
+    /// jas §642: the pane state a layout carries, handed to the UI to apply to
+    /// its columns (<see cref="PanesChanged"/>). A layout with no `panes` (an
+    /// older engine) changes nothing.
+    /// </summary>
+    private void PublishPanes(string layout, string cause)
+    {
+        if (LayoutWire.Panes(layout) is not { } panes) { return; }
+        PostToUi(() => PanesChanged?.Invoke(panes, cause));
+    }
+
+    /// <summary>jas §642: the engine's pane state changed (or was loaded). Raised on the UI thread.</summary>
+    internal Action<PaneState, string>? PanesChanged { get; set; }
+
+    /// <summary>
+    /// jas §364: a paste refused with `NeedsClipboard` has run nothing. Read the
+    /// clipboard's text on the UI thread (null when it holds none or the read
+    /// throws) and hand it to <paramref name="resend"/>, which queues THE SAME
+    /// command again carrying it. The pump never waits on the UI thread for it.
+    /// </summary>
+    private void ReadClipboardThenResend(string head, Action<string?> resend)
+    {
+        _report($"CLIPBOARD READ asked {head} {Tids()}");
+        PostToUi(() => ClipboardShell.Read((text, outcome) =>
+        {
+            _report($"CLIPBOARD READ {head} {outcome} {Tids()}");
+            resend(text);
+        }));
+    }
+
+    /// <summary>
+    /// What a refused dispatch asks of the clipboard. True when it was refused
+    /// for it and the read-and-resend is under way; a second refusal after the
+    /// request carried it is written as a failure, never retried.
+    /// </summary>
+    private bool ClipboardAsked(string channel, bool carried, string head, Action<string?> resend)
+    {
+        switch (ActWire.ClipboardStep(ActWire.NeedsClipboard(channel), carried))
+        {
+            case "read":
+                ReadClipboardThenResend(head, resend);
+                return true;
+            case "refused-again":
+                _report($"RUSTFAIL CLIPBOARD REFUSED AGAIN {head} channel={channel} -- the request carried it {Tids()}");
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>The engine's Save All asks the shell to save. Raised on the UI thread.</summary>
+    internal Action? SaveAllRequested { get; set; }
+
+    /// <summary>
+    /// jas §305: a reply that names `save_all_then_close: true` (Save Changes'
+    /// Save All). The engine cannot save, so the shell saves this shell's one
+    /// document and closes only if the save wrote it. With nothing to save it
+    /// closes at once. Read beside <see cref="ApplyCloseWindow"/> on every act
+    /// reply. The modified flag is the MODEL's, read here; an unreadable one
+    /// counts as modified, so the shell saves rather than drop an edit.
+    /// </summary>
+    private void ApplySaveAllThenClose(string reply, string head)
+    {
+        if (!ActWire.SaveAllThenClose(reply)) { return; }
+        var modified = TitleVerdict.DirtyFromModel(JasCore.jas_document_modified(_engine)) ?? true;
+        var step = ActWire.SaveAllStep(_documentOpen, modified);
+        _report($"SAVE ALL named {head} document-open={(_documentOpen ? "true" : "false")} "
+              + $"modified={(modified ? "true" : "false")} step={step} {Tids()}");
+        if (step == "close") { PostToUi(() => CloseApproved?.Invoke()); }
+        else { PostToUi(() => SaveAllRequested?.Invoke()); }
+    }
+
+    /// <summary>Save All's save is done: close only if it wrote the file.</summary>
+    private void ApplyAfterSaveAll(bool saved, string path)
+    {
+        var after = ActWire.AfterSaveAll(saved);
+        _report($"SAVE ALL saved={(saved ? "true" : "false")} path={path} window={after} {Tids()}");
+        if (after == "close") { PostToUi(() => CloseApproved?.Invoke()); }
+    }
 
     /// <summary>
     /// THREAD IDENTITY, ON EVERY ROW (FREEZE §1.3 / A3).
@@ -1024,15 +1591,54 @@ internal sealed unsafe class Canvas : IDisposable
     /// The dialog door (design 2026-10-14): an act's reply names the dialog the
     /// engine opened in its store (`"dialog": <id> | null`, #414). S2: the
     /// shell reads that dialog's plan and publishes it for the overlay host.
-    /// Before S2 this dismissed it unshown (`DIALOG UNSHOWN`).
-    private void OpenNamedDialog(System.Text.Json.JsonElement reply, string head)
+    /// Before S2 this dismissed it unshown (`DIALOG UNSHOWN`). A panel act
+    /// names its control as the `opener`, which places a flyout (#783).
+    private void OpenNamedDialog(System.Text.Json.JsonElement reply, string head, DialogOpener? opener = null)
     {
         if (!reply.TryGetProperty("dialog", out var dialog)
             || dialog.ValueKind != System.Text.Json.JsonValueKind.String)
         {
             return;
         }
-        _report($"DIALOG OPENED {head} dialog={dialog.GetString()} {Tids()}");
+        // `dialog` is state: the one already shown is not shown again (a
+        // `mouse_up` after the tool flyout opened names it a second time).
+        var named = dialog.GetString();
+        if (!DialogWire.Reopens(named, Dialog?.Reading?.Open == true, Dialog?.Reading?.Id))
+        {
+            _report($"DIALOG UNCHANGED {head} dialog={named} {Tids()}");
+            return;
+        }
+        _report($"DIALOG OPENED {head} dialog={named} {Tids()}");
+        _dialogOpener = opener is null || named is null ? null : (named, opener);
+        ApplyDialogRefresh("open");
+    }
+
+    /// <summary>
+    /// The engine opener (piece 2, `SB_DIALOG_OPEN`): open a dialog BY ID in the
+    /// engine (`jas_dialog_open`), with no menubar item, and show it through the
+    /// same refresh a menu-opened dialog takes. The ENGINE returns `Ok` only when
+    /// its open dialog is then that id (`jas_dialog_open`, piece 2); this reads
+    /// the status alone. Any other status is refused by name with the engine's
+    /// own reason (`jas_last_error_json`), never shown as an empty pane.
+    /// </summary>
+    private void ApplyDialogOpen(DialogOpenCmd d)
+    {
+        if (_engine == IntPtr.Zero)
+        {
+            _report($"RUSTFAIL DIALOG OPEN REFUSED dialog={d.Id} -- no engine {Tids()}");
+            return;
+        }
+        var id = System.Text.Encoding.UTF8.GetBytes(d.Id);
+        var ps = System.Text.Encoding.UTF8.GetBytes(d.Params);
+        var rc = JasCore.jas_dialog_open(_engine, id, (nuint)id.Length, ps, (nuint)ps.Length);
+        if (rc != 0)
+        {
+            var why = JasCore.TakeString(JasCore.jas_last_error_json(_engine));
+            _report($"RUSTFAIL DIALOG OPEN REFUSED dialog={d.Id} status={rc} params={d.Params} error={why} {Tids()}");
+            return;
+        }
+        _report($"DIALOG OPENED engine dialog={d.Id} params={d.Params} {Tids()}");
+        _dialogOpener = null;
         ApplyDialogRefresh("open");
     }
 
@@ -1092,6 +1698,10 @@ internal sealed unsafe class Canvas : IDisposable
 
     private long _dialogSeq;
 
+    /// <summary>#783: the dialog a panel act opened, and that act's control.
+    /// Render thread only; dropped when that dialog is no longer the one shown.</summary>
+    private (string Id, DialogOpener Opener)? _dialogOpener;
+
     /// <summary>The newest dialog reading, published by the render thread for the UI thread.</summary>
     internal volatile DialogSnapshot? Dialog;
 
@@ -1115,7 +1725,10 @@ internal sealed unsafe class Canvas : IDisposable
             reading = DialogWire.Read(raw);
         }
         _dialogSeq++;
-        Dialog = new DialogSnapshot(reading, availW, _dialogSeq, cause);
+        // The opener belongs to the dialog it opened: a close, or another
+        // dialog on top, ends it (a nested modal is never placed by it).
+        if (reading is not null && (!reading.Open || _dialogOpener?.Id != reading.Id)) { _dialogOpener = null; }
+        Dialog = new DialogSnapshot(reading, availW, _dialogSeq, cause, _dialogOpener?.Opener);
         PostToUi(() => DialogChanged?.Invoke());
         if (reading is null)
         {
@@ -1167,6 +1780,13 @@ internal sealed unsafe class Canvas : IDisposable
         }
         var after = DialogWire.Named(reply);
         ApplyRemoveTab(reply, head);
+        ApplyCloseWindow(reply, head);
+        ApplyClipboardWrite(reply, head);
+        ApplyExportPdf(reply, head);
+        ApplyLayoutReply(reply, head);
+        ApplySaveAllThenClose(reply, head);
+        ApplyLibraryWrites(reply, head);
+        ApplyMenuPopup(reply, head, null);
         _report($"DIALOG EVENT {head} doc-changed={(docChanged ? "true" : "false")} "
               + $"dialog-after={after ?? "none"} channel={(channel.Length == 0 ? "(clear)" : channel)} {Tids()}");
         ApplyDialogRefresh("event");
@@ -1242,7 +1862,7 @@ internal sealed unsafe class Canvas : IDisposable
         {
             while (true)
             {
-                Cmd first = null!;
+                Cmd? first = null;
                 bool got;
 
                 // ⛔ THE HEAD OF THE LOOP IS BOUNDED ONLY WHEN A LATCH IS ARMED,
@@ -1279,7 +1899,9 @@ internal sealed unsafe class Canvas : IDisposable
                     continue;
                 }
 
-                var batch = new List<Cmd> { first };
+                // `got` is true only when Take or TryTake handed back a command,
+                // so `first` is set here; the compiler cannot see that through `got`.
+                var batch = new List<Cmd> { first! };
                 while (_queue.TryTake(out var more))
                 {
                     batch.Add(more);
@@ -1323,13 +1945,20 @@ internal sealed unsafe class Canvas : IDisposable
         var cause = "repaint";
         var resizes = 0;
         var applied = false;
+        // (A) W1b: did this drain hold a crossing that CAN edit the document?
+        var editing = false;
 
         for (var i = 0; i < batch.Count; i++)
         {
+            if (McpWire.ObserveAfter(batch[i].GetType().Name)) { editing = true; }
             switch (batch[i])
             {
                 case QuitCmd _:
                     return false;
+
+                case QuitRequestCmd q:
+                    ApplyQuitRequest(q);
+                    break;
 
                 case AttachCmd a:
                     ApplyAttach(a);
@@ -1390,6 +2019,10 @@ internal sealed unsafe class Canvas : IDisposable
                     if (p.Kind == JasCore.PointerRelease)
                     {
                         _panelStale = true;
+                        // jas §368: enablement follows the state a gesture
+                        // changes (a selection makes Copy available), so the
+                        // menu is re-read after every act, not only a menu one.
+                        ApplyMenuRefresh("pointer");
                         if (ProbePath is not null) { _probePending = true; }
                     }
                     break;
@@ -1397,22 +2030,40 @@ internal sealed unsafe class Canvas : IDisposable
                 case KeyCmd k:
                     // IN ORDER with the pointer events around it: Escape between a
                     // press and its release is what cancels a marquee.
-                    if (_engine != IntPtr.Zero) { JasCore.jas_key_event(_engine, k.Code, k.Mods); }
+                    // A paste refused for the clipboard ran nothing; it is
+                    // probed when its resend lands, not now.
+                    var keyDeferred = ApplyKey(k);
                     DirtyFromModel();
                     dirty = true;
                     cause = "key";
                     // A shortcut may have switched the tool, so an open panel is re-read.
                     _panelStale = true;
+                    // jas §368: and the menu, whose enablement a key changes as
+                    // surely as a menu item does. A deferred paste refreshes on
+                    // its resend.
+                    if (!keyDeferred) { ApplyMenuRefresh("key"); }
+                    // SB_PROBE: a key lands on the document as a release does
+                    // (shortcut.delete, shortcut.undo), so it is read the same way.
+                    if (ProbePath is not null && !keyDeferred) { _probePending = true; }
                     break;
 
                 case PointerReportCmd pr:
                     ApplyPointerReport(pr);
                     break;
 
+                case DialogOpenCmd dop:
+                    ApplyDialogOpen(dop);
+                    dirty = true;
+                    cause = "dialog";
+                    break;
+
                 case LoadCmd l:
-                    _report(ApplyLoad(l)
+                    var loaded = ApplyLoad(l);
+                    _report(loaded
                         ? $"RUSTOK {LastStatus} {Tids()}"
                         : $"RUSTFAIL {LastStatus} {Tids()}");
+                    // Row 284: a script's app_state, right after the launch's open.
+                    if (loaded) { ApplySeeds(); }
                     dirty = true;
                     cause = "load";
                     _panelStale = true;
@@ -1447,7 +2098,8 @@ internal sealed unsafe class Canvas : IDisposable
                 case SaveCmd sv:
                     // A save to a new path renames the document, so the canvas
                     // tab is re-read.
-                    if (ApplySave(sv.Path)) { _panelStale = true; }
+                    if (ApplySave(sv.Path, out var saved)) { _panelStale = true; }
+                    if (sv.ThenClose) { ApplyAfterSaveAll(saved, sv.Path); }
                     break;
 
                 case OpenCmd op:
@@ -1470,24 +2122,87 @@ internal sealed unsafe class Canvas : IDisposable
                     ApplyDockOpen(dk);
                     break;
 
+                case LayoutOpCmd lo:
+                    ApplyLayoutOp(lo);
+                    break;
+
+                case EdgeRectsCmd er:
+                    ApplyEdgeRects(er);
+                    break;
+
+                case DockWidthCmd dw:
+                    ApplyDockWidth(dw);
+                    break;
+
+                case PaneWidthCmd pw:
+                    ApplyPaneWidth(pw);
+                    break;
+
+                case McpAttachCmd mat:
+                    ApplyMcpAttach(mat);
+                    break;
+
+                case McpLineCmd ml:
+                    // A proposal previews IN the document, so a line can move it
+                    // as a key can: read the model, repaint, re-read the panes.
+                    ApplyMcpLine(ml);
+                    DirtyFromModel();
+                    dirty = true;
+                    cause = "mcp";
+                    _panelStale = true;
+                    ApplyMenuRefresh("mcp");
+                    break;
+
+                case McpDecideCmd md:
+                    ApplyMcpDecide(md);
+                    DirtyFromModel();
+                    dirty = true;
+                    cause = "mcp";
+                    _panelStale = true;
+                    ApplyMenuRefresh("mcp");
+                    break;
+
                 case PanelClickCmd pc:
                     if (ApplyPanelClick(pc)) { dirty = true; cause = "panel"; }
+                    // SB_PROBE (jas §373): a panel step lands on the document as a
+                    // key does, so it is read the same way, run or refused.
+                    if (ProbePath is not null) { _probePending = true; }
                     break;
 
                 case DialogEventCmd de:
                     if (ApplyDialogEvent(de)) { dirty = true; cause = "dialog"; }
+                    // SB_PROBE (jas 1006 A): a dialog event, OK included, lands on
+                    // the document as a panel step does, so it is read the same
+                    // way, run or refused (ProbeWire.Kinds).
+                    if (ProbePath is not null) { _probePending = true; }
                     break;
 
                 case DialogDismissCmd dd:
                     if (ApplyDialogDismiss(dd)) { dirty = true; cause = "dialog"; }
+                    // SB_PROBE (jas 1006 A): a dismiss restores a previewed document.
+                    if (ProbePath is not null) { _probePending = true; }
                     break;
 
                 case MenuActionCmd ma:
                     if (ApplyMenuAction(ma)) { dirty = true; cause = "menu"; }
+                    // jas 1031: a menu act can open a document (File > New after the
+                    // last tab closed), so the cover follows the engine's answer.
+                    if (_engine != IntPtr.Zero && DocumentWire.OpenOf(JasCore.jas_document_is_open(_engine)) is bool docOpen) { SetDocumentOpen(docOpen); }
+                    // SB_PROBE (jas §389): a menu step lands on the document as a
+                    // key does, so it is read the same way; a paste deferred for
+                    // the clipboard is read when its resend lands.
+                    if (ProbePath is not null && !_menuDeferred) { _probePending = true; }
                     break;
 
                 case PanelMenuCmd pm:
                     if (ApplyPanelMenu(pm)) { dirty = true; cause = "panel-menu"; }
+                    // SB_PROBE (jas 1006 A): an item RUN, run or refused; a read
+                    // of the menu (Index < 0) moves nothing and is not probed.
+                    if (ProbePath is not null && pm.Index >= 0) { _probePending = true; }
+                    break;
+
+                case RowMenuCmd rm:
+                    ApplyRowMenu(rm);  // a read: it moves nothing
                     break;
 
                 case PanelSynthCmd ps:
@@ -1500,9 +2215,16 @@ internal sealed unsafe class Canvas : IDisposable
                     // It hashes nothing, so a step that moved the document
                     // asks this drain for a frame, as a person's click does.
                     if (ApplyPanelValueSynth(pv)) { dirty = true; cause = "panel"; }
+                    // SB_PROBE (jas 1006 A): it commits as a person's click does.
+                    if (ProbePath is not null) { _probePending = true; }
                     break;
             }
         }
+
+        // (A) W1b: the artist's edits reach the client by PULL (BL3: no
+        // callback crosses the ABI). Once per drain that held a crossing that
+        // CAN edit, while a client is attached; one that owed nothing is quiet.
+        if (_mcpAttached && editing) { McpWrite(JasCore.jas_mcp_observe(_engine), "observe"); }
 
         // ONE plan re-read per drain, however many commands in it could have
         // moved the document -- the same collapse a repaint gets.
@@ -1805,6 +2527,13 @@ internal sealed unsafe class Canvas : IDisposable
             return;
         }
         JasCore.jas_set_dpi_scale(_engine, _scaleX);
+        // jas row 149: the libraries this shell saved (under `LibraryRoot`, where
+        // `ApplyLibraryWrites` puts them) join the bundle's before the first plan,
+        // as the Mac's do at launch. One row says what the engine took.
+        var root = UserLibrariesWire.RootBytes(LibraryRoot);
+        _report(UserLibrariesWire.Row(JasCore.TakeString(
+            JasCore.jas_engine_load_user_libraries(_engine, root, (nuint)root.Length))) + $" root={LibraryRoot}");
+        TellViewport();
         // The window validated SB_TOOL against `jas_tool_count`; a refusal
         // here would mean the core's list moved under it, and it is named.
         var toolStatus = JasCore.jas_set_tool(_engine, ToolIndex);
@@ -1953,12 +2682,27 @@ internal sealed unsafe class Canvas : IDisposable
         // omission would have been a named negative rather than a silent
         // invariant.
         BindPanelFromRenderThread();
+        TellViewport();
 
         ResizeCost = $"rcw-release={swGc.Elapsed.TotalMilliseconds:F2}ms "
                    + $"resizebuffers={swBuf.Elapsed.TotalMilliseconds:F2}ms "
                    + $"target-recreate={swTgt.Elapsed.TotalMilliseconds:F2}ms";
         LastStatus = $"resized to {SurfaceLabel()} :: {ResizeCost}";
         return true;
+    }
+
+    /// <summary>
+    /// The engine's viewport is this surface, so Fit in Window, Fit Artboard and
+    /// the View menu's zoom centre on what is on screen and not on the model's
+    /// 888x900 default (the 10-30 feel sitting's page, §3). Physical pixels, as
+    /// every pointer is; the core divides by the scale it was told, and a scale
+    /// change alone re-derives it there.
+    /// </summary>
+    private void TellViewport()
+    {
+        if (_engine == IntPtr.Zero || _width == 0 || _height == 0) { return; }
+        var rc = JasCore.jas_set_viewport_size(_engine, _width, _height);
+        if (rc != 0) { _report($"RUSTFAIL jas_set_viewport_size({_width}x{_height}) returned {rc} {Tids()}"); }
     }
 
     private void ApplyPointer(PointerCmd p)
@@ -1974,6 +2718,9 @@ internal sealed unsafe class Canvas : IDisposable
             DirtyFromModel();
             ApplyDialogAfterRelease();
         }
+        // A double-click can change the model too (the selection tool enters
+        // isolation), so it repaints as a release does.
+        else if (p.Kind == JasCore.PointerDoubleClick) { DirtyFromModel(); }
     }
 
     /// <summary>
@@ -2054,7 +2801,7 @@ internal sealed unsafe class Canvas : IDisposable
             ? r.MovesRaised.ToString()
             : "n/a";
         _report(
-            $"POINTER {r.Kind} press={r.Press} move={r.Move} release={r.Release} "
+            $"POINTER {r.Kind} press={r.Press} move={r.Move} release={r.Release} double={r.Double} "
           + $"dup-frames={r.DupFrames} raised={raisedField} "
           + $"id={r.PointerId} device={r.Device} hit={r.Hit} tool=0 pointer={provenance} "
           + $"doc={doc} loads(shell)={_loadsShell} "
@@ -2086,6 +2833,41 @@ internal sealed unsafe class Canvas : IDisposable
               + $"{selField} the scene's completion is posted now "
               + $"surface={_width}x{_height} {Tids()}");
         PostToUi(() => SceneCompleted?.Invoke());
+    }
+
+    /// <summary>Row 284: whether `SB_PANEL_SEED` was applied (once, to the launch's document).</summary>
+    private bool _seedsApplied;
+
+    /// <summary>
+    /// Row 284 (jas STATUS-flask 1027 item 2): `SB_PANEL_SEED` (a script's
+    /// `app_state`, <see cref="SeedWire"/>) seeded into the engine right after the
+    /// launch's open, through `jas_script_seed_panel`, so the panels read it back
+    /// as they would a person's own selection. Once per launch. Named, never
+    /// silent: `SEED panel=… key=… ok` per seed, `SEED DONE seeds=N`, or
+    /// `RUSTFAIL SEED REFUSED` with the knob's or the engine's reason.
+    /// </summary>
+    private void ApplySeeds()
+    {
+        if (_seedsApplied) { return; }
+        _seedsApplied = true;
+        var (seeds, why) = SeedWire.Seeds(Environment.GetEnvironmentVariable("SB_PANEL_SEED"));
+        if (why is not null) { _report($"RUSTFAIL SEED REFUSED -- {why} {Tids()}"); return; }
+        if (seeds.Count == 0) { return; }
+        foreach (var (panel, key, value) in seeds)
+        {
+            var json = System.Text.Encoding.UTF8.GetBytes(SeedWire.Envelope(panel, key, value));
+            var rc = JasCore.jas_script_seed_panel(_engine, json, (nuint)json.Length);
+            if (rc != 0)
+            {
+                var ch = JasCore.TakeString(JasCore.jas_last_error_json(_engine));
+                _report($"RUSTFAIL SEED REFUSED panel={panel} key={key} status={rc} channel={(ch.Length == 0 ? "(clear)" : ch)} {Tids()}");
+                return;
+            }
+            _report($"SEED panel={panel} key={key} ok {Tids()}");
+        }
+        _report($"SEED DONE seeds={seeds.Count} {Tids()}");
+        _panelStale = true;
+        ApplyMenuRefresh("seed");
     }
 
     /// <summary>
@@ -2513,8 +3295,9 @@ internal sealed unsafe class Canvas : IDisposable
         bool ok;
         try
         {
-            // ⭐ AN EMPTY SB_SCENE RESOLVES TO `benchmark` BEFORE IT ARRIVES
-            // HERE (MainWindow), so every historical invocation -- including the
+            // ⭐ AN EMPTY SB_SCENE RESOLVES TO `benchmark` IN A BUILD TREE (and to
+            // `app` in an installed layout) BEFORE IT ARRIVES HERE
+            // (`MainWindow.EffectiveScene`), so every historical invocation -- including the
             // committed 4K sweep, which never set the knob -- keeps meaning what
             // it meant. The sweep now sets it explicitly so its receipts say
             // what they ran.
@@ -3404,6 +4187,9 @@ internal sealed unsafe class Canvas : IDisposable
             LastStatus = $"APP FAILED: could not open '{preload}' — see the OPEN row above";
             return false;
         }
+        // Row 284: a script's app_state, right after the launch's open (the app
+        // scene opens its document here, not through a LoadCmd).
+        if (!string.IsNullOrWhiteSpace(preload)) { ApplySeeds(); }
 
         ApplyMenuRefresh("startup");
         RepaintOnce("app", 0);
@@ -3567,8 +4353,9 @@ internal sealed unsafe class Canvas : IDisposable
     /// every save; two saves either side of an edit must differ, and only a
     /// digest on the row lets a reader see that.
     /// </summary>
-    private bool ApplySave(string path)
+    private bool ApplySave(string path, out bool saved)
     {
+        saved = false;
         if (_engine == IntPtr.Zero) { return false; }
         try
         {
@@ -3585,6 +4372,7 @@ internal sealed unsafe class Canvas : IDisposable
             _documentPath = path;
             JasCore.jas_document_mark_saved(_engine);
             DirtyFromModel();
+            saved = true;
             _report($"RUSTOK SAVE path={path} bytes={svg.Length} sha={sha} {Tids()}");
             if (renamed) { NameDocument(path, "save"); }
             return renamed;
@@ -3733,7 +4521,6 @@ internal sealed unsafe class Canvas : IDisposable
         return (u, r);
     }
 
-    /// <summary>How many elements the core says the document holds.</summary>
     /// <summary>
     /// P1's reading: how many elements the core is holding.
     ///
@@ -4445,10 +5232,13 @@ internal sealed unsafe class Canvas : IDisposable
             }
         }
         var seq = _panes.TryGetValue(open.Key, out var old) ? old.Seq : 0;
-        _panes[open.Key] = new PaneChannel { PanelId = open.PanelId, AvailW = open.AvailW, Seq = seq };
+        // Q-flask-2: an edge group's own width, once its rects have said it.
+        // Row 313: a right-dock key with no width of its own takes the dock's.
+        var availW = DockWire.OpenWidth(open.Key, _paneWidth.TryGetValue(open.Key, out var own) ? own : null, _rightDockAvailW, open.AvailW);
+        _panes[open.Key] = new PaneChannel { PanelId = open.PanelId, AvailW = availW, Seq = seq };
         var plan = ApplyPaneRefresh(open.Key, "open");
         if (plan is null) { return; }
-        _report($"{PaneNoun(open.Key)} OPEN {PaneHead(open.Key)}panel={open.PanelId} avail-w={open.AvailW} "
+        _report($"{PaneNoun(open.Key)} OPEN {PaneHead(open.Key)}panel={open.PanelId} avail-w={availW} "
               + $"{PlanReading(plan)} seq={_panes[open.Key].Seq} {Tids()}");
     }
 
@@ -4469,7 +5259,8 @@ internal sealed unsafe class Canvas : IDisposable
             return null;
         }
         ch.Seq++;
-        Panes[key] = new PanelSnapshot(ch.PanelId, plan, ch.Seq, cause);
+        Panes[key] = new PanelSnapshot(ch.PanelId, plan, ch.Seq, cause,
+            DockWire.SnapshotWidth(key, ch.AvailW));
         PostToUi(() => PaneChanged?.Invoke(key));
         return plan;
     }
@@ -4504,49 +5295,111 @@ internal sealed unsafe class Canvas : IDisposable
             _report($"RUSTFAIL DOCK REFUSED name={open.Name} -- no engine {Tids()}");
             return;
         }
+        // FP-3: the ENGINE holds the dock layout (`jas_layout_load`, seeded from
+        // the same `default_layouts.yaml` dock `jas_dock_layout` answers), so a
+        // chevron or a tab changes it there and the shell draws what it answers.
         var name = System.Text.Encoding.UTF8.GetBytes(open.Name);
-        var layout = JasCore.TakeString(JasCore.jas_dock_layout(name, (nuint)name.Length));
+        var layout = JasCore.TakeString(JasCore.jas_layout_load(_engine, name, (nuint)name.Length));
         if (layout.Length == 0)
         {
-            _report($"RUSTFAIL DOCK REFUSED name={open.Name} -- jas_dock_layout returned the empty span {Tids()}");
+            var ch = JasCore.TakeString(JasCore.jas_last_error_json(_engine));
+            _report($"RUSTFAIL DOCK REFUSED name={open.Name} -- jas_layout_load returned the empty span channel={(ch.Length == 0 ? "(clear)" : ch)} {Tids()}");
             return;
         }
         if (PanelList is null) { PanelList = JasCore.TakeString(JasCore.jas_panel_list()); }
-        var groups = new List<(string Active, int Count)>();
-        var tabsRead = new List<List<string>>();
-        try
+        _dockName = open.Name;
+        _dockAvailW = open.AvailW;
+        _rightDockAvailW = open.AvailW;
+        PublishLayout(layout, "open");
+    }
+
+    private string _dockName = "";
+    private long _dockAvailW;
+
+    /// <summary>Row 313: the right dock's current plan width, which a right-dock
+    /// group with no width of its own opens at (DockWire.OpenWidth).</summary>
+    private long _rightDockAvailW;
+
+    /// <summary>
+    /// Row 313: the right dock's plan width changed. Remember it for every later
+    /// open of a right-dock key (a group that enters the dock after a widen), and
+    /// re-plan each live right-dock key at it now.
+    /// </summary>
+    private void ApplyDockWidth(DockWidthCmd cmd)
+    {
+        _rightDockAvailW = cmd.AvailW;
+        foreach (var key in _panes.Keys.Where(k => k.StartsWith("dock", StringComparison.Ordinal)).ToList())
         {
-            using var doc = System.Text.Json.JsonDocument.Parse(layout);
-            foreach (var g in doc.RootElement.GetProperty("groups").EnumerateArray())
-            {
-                var ids = g.GetProperty("panels").EnumerateArray().Select(v => v.GetString() ?? "").ToList();
-                // The core refuses an empty group or an out-of-range `active`
-                // (`dock_layout`), so one here is a broken reply, refused by name.
-                var active = g.TryGetProperty("active", out var a) ? a.GetInt32() : 0;
-                if (ids.Count == 0 || active < 0 || active >= ids.Count)
-                {
-                    _report($"RUSTFAIL DOCK UNREADABLE name={open.Name} -- a group with {ids.Count} panel(s) "
-                          + $"and active={active} {Tids()}");
-                    return;
-                }
-                groups.Add((ids[active], ids.Count));
-                tabsRead.Add(ids);
-            }
+            ApplyPaneWidth(new PaneWidthCmd { Key = key, AvailW = cmd.AvailW });
         }
-        catch (Exception ex)
+    }
+    /// <summary>Every group's pane key and panels, anchored then floating, as last published.</summary>
+    private List<(string Key, List<string> Panels)> _layoutGroups = new();
+
+    /// <summary>
+    /// Publish a layout the engine answered (FP-3 / FP-4a): the anchored groups
+    /// as `dock{i}`, each floating group as `float{id}g{i}`, the snapshot the UI
+    /// builds its frames from FIRST, then one pane per group on its active panel.
+    /// A key no longer in the layout has its pane closed. `cause` is `open` for a
+    /// load and `op` for a verb that changed the dock's structure.
+    /// </summary>
+    private void PublishLayout(string layout, string cause)
+    {
+        // The core refuses an empty group or an out-of-range `active`, so a reply
+        // the strict reader refuses is a broken reply, refused by name.
+        var read = LayoutWire.Dock(layout);
+        var floating = LayoutWire.Floating(layout);
+        var anchored = LayoutWire.AnchoredDocks(layout);
+        if (read is null || floating is null || anchored is null)
         {
-            _report($"RUSTFAIL DOCK UNREADABLE name={open.Name} {ex.GetType().Name} {Tids()}");
+            _report($"RUSTFAIL DOCK UNREADABLE name={_dockName} cause={cause} -- the engine's layout {Tids()}");
             return;
         }
+        var keyed = new List<(string Key, List<string> Panels, string Active)>();
+        for (var i = 0; i < read.Groups.Count; i++)
+        {
+            var g = read.Groups[i];
+            keyed.Add((DockPaneKey(i), g.Panels.ToList(), g.Panels[g.Active]));
+        }
+        foreach (var f in floating)
+        {
+            for (var i = 0; i < f.Groups.Count; i++)
+            {
+                var g = f.Groups[i];
+                keyed.Add((LayoutWire.FloatKey(f.DockId, i), g.Panels.ToList(), g.Panels[g.Active]));
+            }
+        }
+        // R1-4b S3: a Left or Bottom dock's groups are panes under their edge keys.
+        keyed.AddRange(LayoutWire.EdgeKeyed(anchored));
         // Published FIRST, so the UI has built every group's frame before any
         // group's plan arrives (one thread, one dispatcher queue: in order).
-        _dockTabs = tabsRead;
-        Dock = new DockSnapshot(open.Name, layout, PanelList);
+        _dockTabs = read.Groups.Select(g => g.Panels.ToList()).ToList();
+        _layoutGroups = keyed.Select(k => (k.Key, k.Panels)).ToList();
+        Dock = new DockSnapshot(_dockName, layout, PanelList ?? "", cause);
         PostToUi(() => DockChanged?.Invoke());
-        _report($"DOCK OPEN name={open.Name} groups={groups.Count} panels={groups.Sum(g => g.Count)} {Tids()}");
-        for (var i = 0; i < groups.Count; i++)
+        PublishPanes(layout, cause);
+        var live = keyed.Select(k => k.Key).ToHashSet(StringComparer.Ordinal);
+        foreach (var stale in _panes.Keys.Where(k => (k.StartsWith("dock", StringComparison.Ordinal)
+                                                      || k.StartsWith("float", StringComparison.Ordinal)
+                                                      || k.StartsWith("edge", StringComparison.Ordinal)) && !live.Contains(k)).ToList())
         {
-            ApplyPaneOpen(new PaneOpenCmd { Key = DockPaneKey(i), PanelId = groups[i].Active, AvailW = open.AvailW });
+            _panes.Remove(stale);
+            _paneWidth.Remove(stale);
+            Panes.TryRemove(stale, out _);
+            _report($"PANE CLOSED key={stale} cause={cause} {Tids()}");
+        }
+        if (cause == "open")
+        {
+            _report($"DOCK OPEN name={_dockName} groups={read.Groups.Count} panels={read.Groups.Sum(g => g.Panels.Count)} {Tids()}");
+        }
+        else
+        {
+            _report($"DOCK LAYOUT name={_dockName} groups={read.Groups.Count} floating={floating.Count} "
+                  + $"floating-groups={floating.Sum(f => f.Groups.Count)} cause={cause} {Tids()}");
+        }
+        foreach (var (key, _, active) in keyed)
+        {
+            ApplyPaneOpen(new PaneOpenCmd { Key = key, PanelId = active, AvailW = _dockAvailW });
         }
     }
 
@@ -4576,9 +5429,221 @@ internal sealed unsafe class Canvas : IDisposable
 
     internal void PanelMenu(PanelMenuCmd cmd) => _queue.Add(cmd);
 
+    internal void RowMenu(RowMenuCmd cmd) => _queue.Add(cmd);
+
+    internal void LayoutOp(LayoutOpCmd cmd) => _queue.Add(cmd);
+
+    internal void EdgeRects(EdgeRectsCmd cmd) => _queue.Add(cmd);
+
+    internal void PaneWidth(PaneWidthCmd cmd) => _queue.Add(cmd);
+
+    /// <summary>Row 313: queue the right dock's new plan width.</summary>
+    internal void DockWidth(DockWidthCmd cmd) => _queue.Add(cmd);
+
+    internal void McpAttach(bool attached) => _queue.Add(new McpAttachCmd { Attached = attached });
+
+    internal void McpLine(byte[] line) => _queue.Add(new McpLineCmd { Line = line });
+
+    internal void McpDecide(bool accept, string via) => _queue.Add(new McpDecideCmd { Accept = accept, Via = via });
+
+    /// <summary>(A) W1b: the bytes owed to the agent client, raised on the RENDER thread; the pipe's outbox writes them.</summary>
+    internal Action<byte[]>? McpOut { get; set; }
+
+    /// <summary>(A) W1b: what the accept bar shows changed, on the UI thread.</summary>
+    internal Action<McpWire.PendingRead>? McpPendingChanged { get; set; }
+
+    private bool _mcpAttached;
+    private (string Id, string Name)? _mcpShown;
+
+    /// <summary>A client came or went. On arrival the engine starts a fresh session for it.</summary>
+    private void ApplyMcpAttach(McpAttachCmd cmd)
+    {
+        if (_engine == IntPtr.Zero) { return; }
+        _mcpAttached = cmd.Attached;
+        if (!cmd.Attached)
+        {
+            _report($"MCP DETACHED {Tids()}");
+            return;
+        }
+        var rc = JasCore.jas_mcp_attach(_engine);
+        _report(rc == 1 ? $"MCP ATTACHED {Tids()}" : $"RUSTFAIL MCP ATTACH REFUSED rc={rc} {Tids()}");
+        ApplyMcpPending();
+    }
+
+    /// <summary>One client line: the engine's reply (and what changed outside the session) goes back as it is.</summary>
+    private void ApplyMcpLine(McpLineCmd cmd)
+    {
+        if (_engine == IntPtr.Zero) { return; }
+        var answer = JasCore.jas_mcp_handle(_engine, cmd.Line, (nuint)cmd.Line.Length);
+        McpWrite(answer, "line", cmd.Line.Length);
+        ApplyMcpPending();
+    }
+
+    /// <summary>The artist's Accept or Reject: the client is told the proposal's fate.</summary>
+    private void ApplyMcpDecide(McpDecideCmd cmd)
+    {
+        if (_engine == IntPtr.Zero) { return; }
+        var shown = _mcpShown;
+        var answer = cmd.Accept ? JasCore.jas_mcp_accept(_engine) : JasCore.jas_mcp_reject(_engine);
+        McpWrite(answer, cmd.Accept ? "accept" : "reject");
+        // jas 861 Low: a decide with nothing pending decided nothing; it is
+        // said so, never written as an ACCEPTED of no proposal.
+        _report(shown is { } s
+            ? $"PROPOSAL {(cmd.Accept ? "ACCEPTED" : "REJECTED")} id={s.Id} via={cmd.Via} {Tids()}"
+            : $"PROPOSAL DECIDE IGNORED {(cmd.Accept ? "accept" : "reject")} via={cmd.Via} -- nothing pending {Tids()}");
+        ApplyMcpPending();
+    }
+
+    /// <summary>Hand an engine answer to the pipe and say what crossed: `MCP OUT cause= in-bytes= lines= bytes=`.</summary>
+    private void McpWrite(JasCore.JasBytes answer, string cause, int inBytes = 0)
+    {
+        var text = JasCore.TakeString(answer);
+        var lines = 0;
+        foreach (var c in text) { if (c == '\n') { lines++; } }
+        if (text.Length > 0 && _mcpAttached) { McpOut?.Invoke(System.Text.Encoding.UTF8.GetBytes(text)); }
+        // An observe that owed nothing is quiet: it runs on every editing drain.
+        if (cause == "observe" && lines == 0) { return; }
+        _report($"MCP OUT cause={cause} in-bytes={inBytes} lines={lines} bytes={System.Text.Encoding.UTF8.GetByteCount(text)} {Tids()}");
+    }
+
+    /// <summary>Re-read what the bar shows; a change writes its row and goes to the UI.</summary>
+    private void ApplyMcpPending()
+    {
+        var json = JasCore.TakeString(JasCore.jas_mcp_pending(_engine));
+        var read = McpWire.Pending(json);
+        if (read.Why is not null)
+        {
+            _report($"RUSTFAIL MCP PENDING UNREADABLE -- {read.Why} {Tids()}");
+            return;
+        }
+        (string Id, string Name)? now = read.Id is null ? null : (read.Id, read.Name!);
+        if (McpWire.BarRow(_mcpShown, now) is { } row) { _report($"{row} {Tids()}"); }
+        _mcpShown = now;
+        PostToUi(() => McpPendingChanged?.Invoke(read));
+    }
+
+    /// <summary>Q-flask-2: each edge group's own plan width, by pane key; honoured by every open of that key.</summary>
+    private readonly Dictionary<string, long> _paneWidth = new(StringComparer.Ordinal);
+
+    /// <summary>Q-flask-2: remember the width, and re-plan the pane's current panel if it is open at another.</summary>
+    private void ApplyPaneWidth(PaneWidthCmd cmd)
+    {
+        _paneWidth[cmd.Key] = cmd.AvailW;
+        if (_panes.TryGetValue(cmd.Key, out var ch) && ch.AvailW != cmd.AvailW)
+        {
+            ApplyPaneOpen(new PaneOpenCmd { Key = cmd.Key, PanelId = ch.PanelId, AvailW = cmd.AvailW });
+        }
+    }
+
+    /// <summary>Raised on the UI thread with the ask (its cell and cause) and `jas_layout_edge_rects`'s answer.</summary>
+    internal Action<EdgeRectsCmd, string>? EdgeRectsChanged { get; set; }
+
+    /// <summary>
+    /// R1-4b S2 (jas 823): the engine's edge-dock rects over the cell, asked
+    /// with the cell every time (never stored). A refusal is a row with the
+    /// channel; an answer is written as `EDGE RECTS` and posted to the UI.
+    /// </summary>
+    private void ApplyEdgeRects(EdgeRectsCmd cmd)
+    {
+        if (_engine == IntPtr.Zero) { return; }
+        var cell = System.Text.Encoding.UTF8.GetBytes(LayoutWire.EdgeCell(0, 0, cmd.W, cmd.H, cmd.W, cmd.H));
+        var answer = JasCore.TakeString(JasCore.jas_layout_edge_rects(_engine, cell, (nuint)cell.Length));
+        var size = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{cmd.W:0.##}x{cmd.H:0.##}");
+        if (answer.Length == 0)
+        {
+            var ch = JasCore.TakeString(JasCore.jas_last_error_json(_engine));
+            _report($"RUSTFAIL EDGE RECTS REFUSED cell={size} cause={cmd.Cause} channel={(ch.Length == 0 ? "(clear)" : ch)} {Tids()}");
+            return;
+        }
+        var rects = LayoutWire.EdgeRects(answer);
+        _report($"EDGE RECTS cell={size} {(rects is null ? "unreadable" : LayoutWire.EdgeRectsRow(rects))} cause={cmd.Cause} {Tids()}");
+        PostToUi(() => EdgeRectsChanged?.Invoke(cmd, answer));
+    }
+
+    /// <summary>Raised on the UI thread with a verb's group key, via and the
+    /// layout the engine answered (`jas_layout_state`'s JSON).</summary>
+    internal Action<string, string, string>? LayoutChanged { get; set; }
+
+    /// <summary>Finding 1 (#771): a reply's timer acts, on the UI thread:
+    /// (panel, widget, plan path, acts).</summary>
+    internal Action<string, string, string?, IReadOnlyList<TimerWire.Act>>? TimersRequested { get; set; }
+
+    /// <summary>A tick's answer, on the UI thread: (panel, widget, opened).</summary>
+    internal Action<string, string, bool>? TimerAnswered { get; set; }
+
+    /// <summary>
+    /// A layout verb, run in the engine (FP-3). Every outcome is a row: a refusal
+    /// is `RUSTFAIL DOCK OP REFUSED` with the channel, never a silent no-op; an
+    /// answer is posted to the UI to draw.
+    /// </summary>
+    private void ApplyLayoutOp(LayoutOpCmd cmd)
+    {
+        if (_engine == IntPtr.Zero) { return; }
+        var op = System.Text.Encoding.UTF8.GetBytes(cmd.Op);
+        var answer = JasCore.TakeString(JasCore.jas_layout_apply(_engine, op, (nuint)op.Length));
+        if (answer.Length == 0)
+        {
+            var ch = JasCore.TakeString(JasCore.jas_last_error_json(_engine));
+            _report($"RUSTFAIL DOCK OP REFUSED group={cmd.Group} via={cmd.Via} channel={(ch.Length == 0 ? "(clear)" : ch)} {Tids()}");
+            return;
+        }
+        // A verb that changed WHICH panels sit in WHICH group (a detach, a
+        // redock) re-indexes `dock{i}`, so the dock is republished whole; a
+        // collapse, a move or a raise keeps every key's panels and is drawn in
+        // place (compared as a map: a raise reorders the z-sorted floating list).
+        var before = _layoutGroups;
+        var read = LayoutWire.Dock(answer);
+        var floating = LayoutWire.Floating(answer);
+        var anchored = LayoutWire.AnchoredDocks(answer);
+        var after = read is null || floating is null || anchored is null ? null
+            : read.Groups.Select((g, i) => (Key: DockPaneKey(i), Panels: g.Panels.ToList()))
+                .Concat(floating.SelectMany(f => f.Groups.Select((g, i) => (Key: LayoutWire.FloatKey(f.DockId, i), Panels: g.Panels.ToList()))))
+                .Concat(LayoutWire.EdgeKeyed(anchored).Select(k => (k.Key, k.Panels)))
+                .ToList();
+        var same = LayoutWire.SameStructure(before, after);
+        if (!same)
+        {
+            PublishLayout(answer, "op");
+            return;
+        }
+        var g = cmd.Group; var v = cmd.Via;
+        PostToUi(() => LayoutChanged?.Invoke(g, v, answer));
+    }
+
     /// <summary>Raised on the UI thread with a READ's group, panel, via and rows
     /// (`jas_panel_menu`'s JSON), for the window to draw the flyout.</summary>
     internal Action<string, string, string, string>? PanelMenuRead { get; set; }
+
+    /// <summary>Row 257 D4: raised on the UI thread with a row menu READ's panel,
+    /// row path and entries (`jas_panel_row_menu`'s JSON), for the pane to draw.</summary>
+    internal Action<string, string, string>? RowMenuRead { get; set; }
+
+    /// <summary>
+    /// Row 257 D4: a row's context menu, READ in the engine. Every outcome is a
+    /// row: `ROW MENU READ` names the counts and the disabled indices, `ROW MENU
+    /// REFUSED` the channel; never a silent no-op. It reads only: a pick is a
+    /// panel click (<see cref="PanelClickCmd.MenuIndex"/>).
+    /// </summary>
+    private void ApplyRowMenu(RowMenuCmd cmd)
+    {
+        if (_engine == IntPtr.Zero) { return; }
+        var head = $"panel={cmd.PanelId} path={cmd.Path} via={cmd.Via}";
+        var pid = System.Text.Encoding.UTF8.GetBytes(cmd.PanelId);
+        var path = System.Text.Encoding.UTF8.GetBytes(cmd.Path);
+        var json = JasCore.TakeString(JasCore.jas_panel_row_menu(_engine, pid, (nuint)pid.Length, path, (nuint)path.Length));
+        var ch = JasCore.TakeString(JasCore.jas_last_error_json(_engine));
+        if (json.Length == 0)
+        {
+            _report($"ROW MENU REFUSED {head} channel={(ch.Length == 0 ? "(clear)" : ch)} {Tids()}");
+            return;
+        }
+        var rows = RowMenuWire.Parse(json);
+        var off = rows.Where(r => !r.Separator && !r.Enabled).Select(r => r.Index.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        _report($"ROW MENU READ {head} items={rows.Count(r => !r.Separator)} separators={rows.Count(r => r.Separator)} "
+              + $"disabled=[{string.Join(",", off)}] {Tids()}");
+        var p = cmd.PanelId; var at = cmd.Path;
+        PostToUi(() => RowMenuRead?.Invoke(p, at, json));
+    }
 
     /// <summary>
     /// A panel menu, READ or RUN in the engine. Every outcome is a row: `PANEL
@@ -4608,9 +5673,10 @@ internal sealed unsafe class Canvas : IDisposable
             PostToUi(() => PanelMenuRead?.Invoke(g, p, v, rowsJson));
             return false;
         }
-        var runHead = $"{head} index={cmd.Index} via={cmd.Via}";
-        var json = System.Text.Encoding.UTF8.GetBytes(System.Text.Json.JsonSerializer.Serialize(
-            new Dictionary<string, object> { ["panel"] = cmd.PanelId, ["menu_index"] = cmd.Index }));
+        var runHead = cmd.Row >= 0
+            ? $"{head} index={cmd.Index} row={cmd.Row} via={cmd.Via}"
+            : $"{head} index={cmd.Index} via={cmd.Via}";
+        var json = System.Text.Encoding.UTF8.GetBytes(PanelMenuWire.RunJson(cmd.PanelId, cmd.Index, cmd.Row));
         var reply = JasCore.TakeString(JasCore.jas_dispatch_action(_engine, json, (nuint)json.Length));
         var channel = JasCore.TakeString(JasCore.jas_last_error_json(_engine));
         if (reply.Length == 0)
@@ -4629,6 +5695,13 @@ internal sealed unsafe class Canvas : IDisposable
             changedRows = doc.RootElement.GetProperty("changed").GetArrayLength();
             OpenNamedDialog(doc.RootElement, runHead);
             ApplyRemoveTab(reply, runHead);
+            ApplyCloseWindow(reply, runHead);
+            ApplyClipboardWrite(reply, runHead);
+            ApplyExportPdf(reply, runHead);
+            ApplyLayoutReply(reply, runHead);
+            ApplySaveAllThenClose(reply, runHead);
+            ApplyLibraryWrites(reply, runHead);
+            ApplyMenuPopup(reply, runHead, null);
         }
         catch (Exception ex)
         {
@@ -4650,18 +5723,28 @@ internal sealed unsafe class Canvas : IDisposable
     /// A menu item's action, run by the ENGINE (`jas_dispatch_action`). A refusal
     /// is written by its class (an action the spec gives only a `log:`, a dialog
     /// the shell does not build, an effect no engine runs), never as a silent
-    /// no-op; a run re-reads the menus and every pane, as a click does.
+    /// no-op; a run re-reads the menus and every pane, as a click does. Returns
+    /// true when the action ran, so the canvas repaints.
     /// </summary>
     private bool ApplyMenuAction(MenuActionCmd cmd)
     {
+        _menuDeferred = false;
         if (_engine == IntPtr.Zero) { return false; }
         var head = $"item={cmd.ItemId} action={cmd.Action}";
-        var json = System.Text.Encoding.UTF8.GetBytes(
-            System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string> { ["menu_item"] = cmd.ItemId }));
+        var request = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string> { ["menu_item"] = cmd.ItemId });
+        if (cmd.ClipboardCarried) { request = ActWire.WithClipboard(request, cmd.Clipboard); }
+        var json = System.Text.Encoding.UTF8.GetBytes(request);
         var reply = JasCore.TakeString(JasCore.jas_dispatch_action(_engine, json, (nuint)json.Length));
         var channel = JasCore.TakeString(JasCore.jas_last_error_json(_engine));
         if (reply.Length == 0)
         {
+            var itemId = cmd.ItemId; var action = cmd.Action;
+            if (ClipboardAsked(channel, cmd.ClipboardCarried, head, text => _queue.Add(
+                    new MenuActionCmd { ItemId = itemId, Action = action, ClipboardCarried = true, Clipboard = text })))
+            {
+                _menuDeferred = true;
+                return false;
+            }
             _report(channel.Length == 0
                 ? $"RUSTFAIL MENU ACTION SILENT {head} -- an empty reply and an empty error channel {Tids()}"
                 : $"MENU ACTION REFUSED {head} channel={channel} {Tids()}");
@@ -4676,6 +5759,13 @@ internal sealed unsafe class Canvas : IDisposable
             changedRows = doc.RootElement.GetProperty("changed").GetArrayLength();
             OpenNamedDialog(doc.RootElement, head);
             ApplyRemoveTab(reply, head);
+            ApplyCloseWindow(reply, head);
+            ApplyClipboardWrite(reply, head);
+            ApplyExportPdf(reply, head);
+            ApplyLayoutReply(reply, head);
+            ApplySaveAllThenClose(reply, head);
+            ApplyLibraryWrites(reply, head);
+            ApplyMenuPopup(reply, head, null);
         }
         catch (Exception ex)
         {
@@ -4690,7 +5780,12 @@ internal sealed unsafe class Canvas : IDisposable
         _report($"MENU ACTION RAN {head} outcome={(channel.Length == 0 ? "changed" : "unchanged")} "
               + $"changed-rows={changedRows} doc-changed={(docChanged ? "true" : "false")} "
               + $"channel={(channel.Length == 0 ? "(clear)" : channel)} {Tids()}");
-        return docChanged;
+        // TRUE WHEN IT RAN, not only when the document changed: View > Zoom In,
+        // Zoom Out and the Fits change the view and nothing else, and returning
+        // `docChanged` left them unpainted until the next pointer move (flask,
+        // the 10-30 feel sitting's build, measured without SB_PROBE, whose own
+        // read repainted and hid it). One frame per menu choice costs nothing.
+        return true;
     }
 
     /// <summary>Queue Q6's replay on <paramref name="widget"/> (W2-6). See <see cref="ApplyPanelSynth"/>.</summary>
@@ -4849,7 +5944,8 @@ internal sealed unsafe class Canvas : IDisposable
     ///   * ⛔ SILENCE -- the empty span and an empty channel. The core promises
     ///     never to do this, so it is a RUSTFAIL, never read as any of the above.
     ///
-    /// Returns true when the document moved.
+    /// Returns true when the canvas must repaint (<see cref="PanelWire.PanelEventRepaints"/>):
+    /// the document moved, or the engine answered changed (row 185, mask isolation).
     /// </summary>
     private bool ApplyPanelClick(PanelClickCmd click)
     {
@@ -4874,10 +5970,21 @@ internal sealed unsafe class Canvas : IDisposable
 
         if (reply.Length == 0)
         {
+            // Finding 1 (#771): an empty answer to a tick (StaleTimer: cancelled,
+            // or raced by the release) leaves the slot's click alone. A failed
+            // tick answers the same, so a held click is never held forever.
+            if (click.Event == "timer") { AnswerTick(click, opened: false); }
             if (channel.Length == 0)
             {
                 _report($"RUSTFAIL PANEL CLICK SILENT {head} -- "
                       + $"an empty reply and an empty error channel {Tids()}");
+                return false;
+            }
+            // Row 257 D3: a secondary press on a row that is already selected
+            // runs nothing by design (layers.yaml), so it is INERT, never a refusal.
+            if (click.Event == "secondary_press" && channel.Contains("\"EmptyBehavior\"", StringComparison.Ordinal))
+            {
+                _report($"PANEL CLICK INERT {head} -- the row is already selected; the menu acts on the selection {Tids()}");
                 return false;
             }
             _report($"PANEL CLICK REFUSED {head} channel={channel} {Tids()}");
@@ -4891,11 +5998,23 @@ internal sealed unsafe class Canvas : IDisposable
             using var doc = System.Text.Json.JsonDocument.Parse(reply);
             docChanged = doc.RootElement.GetProperty("doc_changed").GetBoolean();
             changedRows = doc.RootElement.GetProperty("changed").GetArrayLength();
-            OpenNamedDialog(doc.RootElement, head);
+            OpenNamedDialog(doc.RootElement, head, new DialogOpener(click.PanelId, click.Widget, click.Path));
             ApplyRemoveTab(reply, head);
+            ApplyCloseWindow(reply, head);
+            ApplyClipboardWrite(reply, head);
+            ApplyExportPdf(reply, head);
+            ApplyLayoutReply(reply, head);
+            ApplySaveAllThenClose(reply, head);
+            ApplyLibraryWrites(reply, head);
+            ApplyMenuPopup(reply, head, new DialogOpener(click.PanelId, click.Widget, click.Path));
+            ApplyTimers(reply, click, head);
+            // A non-empty answer to a tick: the engine ran the timer's effects
+            // (the flyout opened), so this press's click is dropped.
+            if (click.Event == "timer") { AnswerTick(click, opened: true); }
         }
         catch (Exception ex)
         {
+            if (click.Event == "timer") { AnswerTick(click, opened: false); }
             _report($"RUSTFAIL PANEL CLICK REPLY UNREADABLE {head} {ex.GetType().Name} {Tids()}");
             return false;
         }
@@ -4918,7 +6037,7 @@ internal sealed unsafe class Canvas : IDisposable
                 + $"changed-rows={changedRows} doc-changed={(docChanged ? "true" : "false")} "
                 + $"delta-mismatch={mismatch} delta-hidden={hiddenRows} channel={(channel.Length == 0 ? "(clear)" : channel)} {Tids()}";
         _report(mismatch == "0" ? row : $"RUSTFAIL {row}");
-        return docChanged;
+        return PanelWire.PanelEventRepaints(docChanged, channel);
     }
 
     /// <summary>
@@ -5066,7 +6185,7 @@ internal sealed unsafe class Canvas : IDisposable
     /// harness's (`Get-SbValueVerdicts`, V1-V6). `abc` is a literal because
     /// the sequence is fixed, and the harness reads only its refusal's class.
     ///
-    /// Returns true when a step moved the document, so the drain paints.
+    /// Returns true when a step needs a repaint (PanelWire.PanelEventRepaints), so the drain paints.
     /// </summary>
     private bool ApplyPanelValueSynth(PanelValueSynthCmd cmd)
     {
@@ -5158,8 +6277,13 @@ internal sealed unsafe class Canvas : IDisposable
     /// parse.
     /// </summary>
     private static byte[] PanelEventJson(PanelClickCmd click) =>
-        PanelWire.EventJson(click.Widget, click.Event, click.Value,
-                            click.Alt, click.Shift, click.Ctrl, click.Meta, click.Path);
+        click.MenuIndex is { } menuIndex
+            ? RowMenuWire.PickJson(menuIndex, click.Path, click.Alt, click.Shift, click.Ctrl, click.Meta) ?? Array.Empty<byte>()
+        : click.Gesture is { } gesture
+            ? PanelWire.GestureJson(click.Widget, click.Event, gesture,
+                                    click.Alt, click.Shift, click.Ctrl, click.Meta, click.Path)
+            : PanelWire.EventJson(click.Widget, click.Event, click.Value,
+                                  click.Alt, click.Shift, click.Ctrl, click.Meta, click.Path, click.Key, click.Seq);
 
     /// <summary>
     /// The fields every click row opens with. `event=` and `value=` come AFTER
@@ -5168,6 +6292,10 @@ internal sealed unsafe class Canvas : IDisposable
     /// </summary>
     private static string ClickHead(PanelClickCmd click) =>
         $"panel={click.PanelId} widget={click.Widget} via={click.Via} "
-        + $"event={click.Event} value={PanelWire.RowValue(click.Value)}";
+        + $"event={click.Event} value={ClickValue(click)}";
+
+    /// <summary>The row's `value=`: a gesture's parameters, else the commit's text.</summary>
+    private static string ClickValue(PanelClickCmd click) =>
+        click.Gesture is { } g ? PanelWire.GestureRowValue(g) : PanelWire.RowValue(click.Value);
 
 }

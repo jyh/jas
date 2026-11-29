@@ -1,0 +1,46 @@
+{
+  "item": "artboard_options.fill_white",
+  "spec": "workspace/dialogs/artboard_options.yaml",
+  "setup_svg": "paragraph_justified.svg",
+  "tool": "selection",
+  "app_state": {
+    "panels": {
+      "artboards_panel_content": {
+        "artboards_panel_selection": [
+          "zs8ap4x3"
+        ]
+      }
+    }
+  },
+  "steps": [
+    {
+      "panel_menu": "artboards_panel_content",
+      "action": "open_artboard_options"
+    },
+    {
+      "read": "dialog"
+    },
+    {
+      "dialog": "artboard_options",
+      "widget": "ao_fill_dropdown",
+      "event": "commit",
+      "value": "white"
+    },
+    {
+      "dialog": "artboard_options",
+      "widget": "ao_ok",
+      "event": "click"
+    },
+    {
+      "read": "dialog"
+    },
+    {
+      "read": "document"
+    }
+  ],
+  "expected_dialog": [
+    "artboard_options",
+    null
+  ],
+  "expected_json": "artboard_options.fill_white.expected.json"
+}

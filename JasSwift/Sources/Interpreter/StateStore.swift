@@ -15,6 +15,29 @@ public class StateStore {
     private var panels: [String: [String: Any]] = [:]
     private var activePanel: String?
 
+    /// File writes an effect asked for, in order, for the HOST to drain
+    /// (`brush.save_library`): the interpreter does no file I/O itself.
+    /// Mirrors the reference's `StateStore.pending_writes`.
+    public var pendingWrites: [[String: Any]] = []
+
+    /// The menu an effect asked the HOST to pop up (`open_menu`), by its
+    /// declared menu item id; the latest request wins. Mirrors the
+    /// reference's `StateStore.pending_menu`.
+    public var pendingMenu: String?
+
+    /// The host's writer, installed by the app (``BrushLibraryStore/live``),
+    /// never in a test process. Called on every queued write; a write it
+    /// reports done leaves the queue, a failed one stays.
+    public var pendingWriteSink: (([String: Any]) -> Bool)?
+
+    /// Queue a file write for the host and hand it to the sink if one is
+    /// installed. The ONE way an effect queues a write, so every route drains.
+    public func appendPendingWrite(_ w: [String: Any]) {
+        pendingWrites.append(w)
+        guard let sink = pendingWriteSink else { return }
+        pendingWrites.removeAll { sink($0) }
+    }
+
     // MARK: - Tool state
     //
     // Parallels `panels` but keyed by tool id. YAML tool handlers
@@ -72,7 +95,30 @@ public class StateStore {
     // the brush.* effect handlers and read by the canvas brush
     // registry sync.
 
-    private var data: [String: Any] = [:]
+    /// The store's own `data`. Read and written through ``data``, which
+    /// routes `brush_libraries` to the app-global tier when one is installed.
+    private var ownData: [String: Any] = [:]
+
+    /// The app-global brush libraries (STATUS-jas row 59), installed by the
+    /// workspace into every adopted canvas's store. When set, this store's
+    /// `data.brush_libraries` IS the tier's, so an edit in one tab is read in
+    /// every other, as on the web. `nil` keeps the store's own copy.
+    public var sharedBrushLibraries: AppBrushLibraries?
+
+    private var data: [String: Any] {
+        get {
+            guard let tier = sharedBrushLibraries else { return ownData }
+            var d = ownData
+            d["brush_libraries"] = tier.libs
+            return d
+        }
+        set {
+            guard let tier = sharedBrushLibraries else { ownData = newValue; return }
+            var d = newValue
+            tier.libs = (d.removeValue(forKey: "brush_libraries") as? [String: Any]) ?? [:]
+            ownData = d
+        }
+    }
 
     public func setData(_ data: [String: Any]) {
         self.data = data
@@ -452,16 +498,52 @@ public class StateStore {
     /// Appends, never prepends. A key holding no list starts from an empty
     /// one. Mirrors the reference's `StateStore.list_toggle` (Python's
     /// `list.remove`: the first occurrence only).
-    public func listToggle(_ panelId: String, _ key: String, _ value: Any) {
+    ///
+    /// With `keyField`, membership is `item[keyField] == value` over a list of
+    /// objects: the first such item is removed, else `{keyField: value}` is
+    /// appended beside the literal `insert` fields (the key wins).
+    public func listToggle(_ panelId: String, _ key: String, _ value: Any,
+                           keyField: String? = nil, insert: [String: Any]? = nil) {
         let panelId = Self.panelContentId(panelId)
         guard panels[panelId] != nil else { return }
         var lst = (panels[panelId]?[key] as? [Any]) ?? []
-        if let i = lst.firstIndex(where: { ($0 as? NSObject)?.isEqual(value) ?? false }) {
+        if let keyField {
+            let match: (Any) -> Bool = { item in
+                guard let d = item as? [String: Any], let v = d[keyField] as? NSObject else { return false }
+                return v.isEqual(value)
+            }
+            if let i = lst.firstIndex(where: match) {
+                lst.remove(at: i)
+            } else {
+                var item = insert ?? [:]
+                item[keyField] = value
+                lst.append(item)
+            }
+        } else if let i = lst.firstIndex(where: { Self.sameMember($0, value) }) {
             lst.remove(at: i)
         } else {
             lst.append(value)
         }
         panels[panelId]?[key] = lst
+    }
+
+    /// Set membership for `listToggle`. Equal values match; so do two forms of
+    /// ONE index path, the `{"__path__": [..]}` marker and a bare list of
+    /// child indices. The Layers tree's native writer stores markers while a
+    /// row's `path` is a list, so with plain equality ArrowRight on a
+    /// container the tree collapsed appended a second entry and left it
+    /// collapsed (layers.yaml R-2). Rust reads `collapsed_paths` back into a
+    /// set of index paths, which identifies the two forms the same way; the
+    /// reference never holds both.
+    static func sameMember(_ a: Any, _ b: Any) -> Bool {
+        if let x = a as? NSObject, x.isEqual(b) { return true }
+        func indexPath(_ v: Any) -> [Int]? {
+            let v = (v as? [String: Any]).flatMap { $0.count == 1 ? $0["__path__"] : nil } ?? v
+            guard let l = v as? [Any], l.allSatisfy({ $0 is Int || $0 is NSNumber }) else { return nil }
+            return l.compactMap { ($0 as? NSNumber)?.intValue ?? ($0 as? Int) }
+        }
+        guard let pa = indexPath(a), let pb = indexPath(b) else { return false }
+        return pa == pb
     }
 
     // MARK: - Context for expression evaluation
@@ -482,8 +564,31 @@ public class StateStore {
         // read as `tool.<id>.<key>`.
         ctx["tool"] = tools
 
+        // The data namespace (brush_libraries, swatch_libraries), so a dialog
+        // init or an action reads `data.*` from the store the library effects
+        // write, as `state_store.py` does. Until 2026-10-15 no port's context
+        // carried it, so Brush Options' edit-mode inits were null everywhere.
+        ctx["data"] = data
+
         if dialogId != nil {
-            ctx["dialog"] = dialog
+            // Every `get` evaluated, so a derived key (the Color Picker's and
+            // Swatch Options' r/g/b/h/s/b/c/m/y/k/hex) reads its computed
+            // value beside the stored ones, as the reference's
+            // `eval_context` does. Its scope is the dialog's stored values by
+            // bare name plus `state`, the active panel's `panel` and `param`.
+            var dlg = dialog
+            if !dialogProps.isEmpty {
+                var local: [String: Any] = dialog
+                local["state"] = state
+                local["panel"] = ctx["panel"]
+                if let params = dialogParams { local["param"] = params }
+                for (key, prop) in dialogProps {
+                    if let getExpr = prop["get"] as? String {
+                        dlg[key] = evaluate(getExpr, context: local).toAny() ?? NSNull()
+                    }
+                }
+            }
+            ctx["dialog"] = dlg
             if let params = dialogParams {
                 ctx["param"] = params
             }

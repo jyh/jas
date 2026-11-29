@@ -19,12 +19,18 @@
 use crate::document::model::Model;
 use crate::ffi::{JasEngine, JasStatus};
 use crate::tools::tool::CanvasTool;
+use crate::interpreter::align_host;
+use crate::panel_behavior::ALIGN_PANEL;
 
 /// Which pointer transition crossed. Values are ABI: the shell sends these
 /// integers, so they are appended to, never renumbered.
 pub const KIND_PRESS: u32 = 0;
 pub const KIND_MOVE: u32 = 1;
 pub const KIND_RELEASE: u32 = 2;
+/// A double-click, sent AFTER the second press/release pair (a browser's
+/// `dblclick` order; docs/TESTING.md section 6). It reaches the active tool's
+/// `on_double_click` and nothing else (jas STATUS-flask 750, 756: G11).
+pub const KIND_DOUBLE_CLICK: u32 = 3;
 
 /// Modifier bit flags. ABI, like the kinds above.
 pub const MOD_SHIFT: u32 = 1 << 0;
@@ -37,18 +43,33 @@ pub const MOD_DRAGGING: u32 = 1 << 2;
 /// menu chord is never mistaken for a bare tool letter; no chord acts yet.
 pub const MOD_CMD: u32 = 1 << 3;
 
-/// Named keys for [`jas_key_event`], as their ASCII control codes. Any other
+/// Named keys for [`jas_key_event`] (crate-private since #465), as their ASCII control codes. Any other
 /// `code` is a Unicode scalar: the CHARACTER the key produced, never a
 /// virtual-key number, so the shell need not know the core's key table.
-pub const KEY_BACKSPACE: u32 = 0x08;
-pub const KEY_ENTER: u32 = 0x0D;
-pub const KEY_ESCAPE: u32 = 0x1B;
-pub const KEY_DELETE: u32 = 0x7F;
+pub(crate) const KEY_BACKSPACE: u32 = 0x08;
+pub(crate) const KEY_ENTER: u32 = 0x0D;
+pub(crate) const KEY_ESCAPE: u32 = 0x1B;
+pub(crate) const KEY_DELETE: u32 = 0x7F;
+// The caret keys, as the AppKit function-key code points (NSUpArrowFunctionKey
+// and its neighbours, Unicode private use), so no printable character collides.
+pub(crate) const KEY_ARROW_UP: u32 = 0xF700;
+pub(crate) const KEY_ARROW_DOWN: u32 = 0xF701;
+pub(crate) const KEY_ARROW_LEFT: u32 = 0xF702;
+pub(crate) const KEY_ARROW_RIGHT: u32 = 0xF703;
+pub(crate) const KEY_HOME: u32 = 0xF729;
+pub(crate) const KEY_END: u32 = 0xF72B;
+pub(crate) const KEY_TAB: u32 = 0x09;
 
 /// `select_tool` targets in `workspace/shortcuts.yaml` the shell CANNOT select,
-/// by declaration: `type` is the native Type tool, which `TOOL_IDS` does not
-/// carry (it needs text input, W4 class G). A key bound to one is not handled.
-pub(crate) const KEY_NOT_SELECTABLE: &[&str] = &["type"];
+/// by declaration. A key bound to one is not handled. Empty since 2026-10-20:
+/// `type`, the native Type tool, is in `TOOL_IDS` and takes the keys typed
+/// (the 10-20 feel sitting, finding 3), so its `T` selects it.
+pub(crate) const KEY_NOT_SELECTABLE: &[&str] = &[];
+
+/// Tools in `TOOL_IDS` that are NATIVE, not workspace YAML tools, so the
+/// workspace's tool table does not list them: built by name in `build_tool`.
+#[cfg(test)]
+const NATIVE_TOOL_IDS: &[&str] = &["type", "type_on_path"];
 
 /// The tools the shell may select, by index. Order is ABI.
 ///
@@ -91,6 +112,13 @@ pub const TOOL_IDS: &[&str] = &[
     "shear",
     "smooth",
     "star",
+    // 2026-10-20 (the 10-20 feel sitting, finding 3): the Type tool, APPENDED
+    // so every index above keeps its meaning. It is native, not a workspace
+    // YAML tool, so `build_tool` builds it by name.
+    "type",
+    // 2026-11-12 (STATUS-flask 865: the popover pick was refused on Windows):
+    // Type on a Path, native like Type, APPENDED.
+    "type_on_path",
 ];
 
 /// How many tools the shell may select. Pairs with [`jas_tool_name`].
@@ -225,6 +253,26 @@ pub unsafe extern "C" fn jas_set_dpi_scale(e: *mut JasEngine, scale: f64) -> Jas
     JasStatus::Ok
 }
 
+/// Tell the core the size of the surface it draws into, in PHYSICAL pixels,
+/// the units the shell's swapchain and every pointer are in. The core keeps
+/// the model's viewport in DIPs from it (and re-derives it on a scale change),
+/// which is what Fit in Window, Fit Artboard and the View menu's zoom anchor
+/// centre on. Before this the viewport stayed at the model's 888x900 default
+/// whatever the window was.
+///
+/// ⛔ REFUSED, NOT CLAMPED, like [`jas_set_dpi_scale`]: a zero, negative or
+/// non-finite size cannot describe a surface, and it changes nothing.
+///
+/// # Safety
+/// `e` must be NULL or a pointer from `jas_engine_new` that is still live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jas_set_viewport_size(e: *mut JasEngine, w: f64, h: f64) -> JasStatus {
+    let Some(engine) = (unsafe { e.as_ref() }) else { return JasStatus::NullHandle };
+    if !(w.is_finite() && w > 0.0 && h.is_finite() && h > 0.0) { return JasStatus::BadParamType; }
+    engine.set_surface_px(w, h);
+    JasStatus::Ok
+}
+
 /// ⭐ THE POINTER ITSELF. `x` and `y` are PHYSICAL pixels -- what the shell's
 /// swapchain is sized in -- and this function converts them to DIPs before the
 /// tool sees them. `mods` is a bitmask of `MOD_*`.
@@ -243,11 +291,25 @@ pub unsafe extern "C" fn jas_pointer_event(
     y: f64,
     mods: u32,
 ) -> JasStatus {
+    // Row 78 step 3: the pointer, then the Layers reveal if it moved the selection.
+    let out = unsafe { jas_pointer_event_inner(e, kind, x, y, mods) };
+    if let Some(engine) = unsafe { e.as_ref() } { engine.reveal_layers_selection_if_changed(); }
+    out
+}
+
+/// [`jas_pointer_event`]'s body; the extern wraps it with the Layers reveal.
+unsafe fn jas_pointer_event_inner(
+    e: *mut JasEngine,
+    kind: u32,
+    x: f64,
+    y: f64,
+    mods: u32,
+) -> JasStatus {
     // Recorded BEFORE the null check: a refused call still crossed, and at
     // mousemove rates the refused ones are exactly the ones worth counting.
     crate::ffi_instr::record(crate::ffi_instr::Crossing::PointerEvent, 0, 0);
     let Some(engine) = (unsafe { e.as_ref() }) else { return JasStatus::NullHandle };
-    if !matches!(kind, KIND_PRESS | KIND_MOVE | KIND_RELEASE) {
+    if !matches!(kind, KIND_PRESS | KIND_MOVE | KIND_RELEASE | KIND_DOUBLE_CLICK) {
         return JasStatus::UnknownVerb;
     }
 
@@ -259,6 +321,45 @@ pub unsafe extern "C" fn jas_pointer_event(
     let alt = mods & MOD_ALT != 0;
     let dragging = mods & MOD_DRAGGING != 0;
 
+    // The Gradient panel's eyedropper (row 198, step 4): while its button's
+    // key is set, the next press samples a colour for the selected stop and
+    // the tool never sees it (`gradient_host::pick_stop_colour`). Before the
+    // Align intercept, so a pick is never read as a key-object designation.
+    if kind == KIND_PRESS {
+        let picked = engine.with_store_mut(|store| {
+            engine.with_model_mut(|m| crate::interpreter::gradient_host::pick_stop_colour(m, store, dx, dy))
+        });
+        if picked {
+            return JasStatus::Ok;
+        }
+    }
+
+    // The Align panel's key-object intercept (ALIGN.md §Key-object
+    // designation), in the web canvas's order (`workspace/app.rs`, mousedown):
+    // while Align To is the key object, a plain press designates, re-designates
+    // or clears the key and the tool never sees it. Shift and Alt presses are
+    // selection modifiers and go to the tool. Until 2026-10-18 the engine had
+    // no intercept, so key-object mode could never get a key and every Align
+    // and Distribute button stayed disabled on Windows.
+    if kind == KIND_PRESS && !shift && !alt {
+        let consumed = engine.with_store_mut(|store| {
+            if store.get_panel(ALIGN_PANEL, "align_to").as_str() != Some("key_object") {
+                return false;
+            }
+            let current = align_host::path_value(store.get_panel(ALIGN_PANEL, "key_object_path"));
+            let key = engine.with_model(|m| align_host::designate_key_object(m, current.as_ref(), dx, dy));
+            store.set_panel(ALIGN_PANEL, "key_object_path", align_host::path_store_value(key.as_ref()));
+            true
+        });
+        if consumed {
+            return JasStatus::Ok;
+        }
+    }
+
+    // The tool runs on its own store, so hand it the Artboards panel's facts
+    // (selection, anchor) before every event, as the key route does for a
+    // claimed key: the Artboard tool's handles, click and move read them.
+    let facts = engine.artboard_facts();
     let mut slot = engine.tool_slot();
     if slot.is_none() {
         // Default to the first tool rather than refusing: a shell that never
@@ -273,23 +374,52 @@ pub unsafe extern "C" fn jas_pointer_event(
         *slot = Some((0, built));
     }
     let (_, tool) = slot.as_mut().expect("just built");
+    tool.set_document_facts(&facts);
 
     engine.with_model_mut(|m| match kind {
         KIND_PRESS => tool.on_press(m, dx, dy, shift, alt),
         KIND_MOVE => tool.on_move(m, dx, dy, shift, alt, dragging),
+        // The web's `dblclick` (workspace/app.rs, on_dblclick): the tool's
+        // double-click handler and nothing else. The two clicks before it were
+        // their own press/release pairs.
+        KIND_DOUBLE_CLICK => tool.on_double_click(m, dx, dy),
         _ => tool.on_release(m, dx, dy, shift, alt),
     });
     // A dialog the tool opened (Scale's Alt-click) moves to the engine's store,
-    // where `jas_dialog_plan` reads it (flask STATUS §285).
+    // where `jas_dialog_plan` reads it (flask STATUS §285); the panel writes it
+    // queued (the Artboard tool's click selection) go there too.
     let opened = tool.take_opened_dialog();
+    let writes = tool.drain_pending_panel_writes();
+    let owned = tool.owned_globals();
     drop(slot);
+    crate::ffi::apply_tool_panel_writes(engine, writes);
+    // The globals the tool's handlers own (the transform tools' reference
+    // point) go to the engine's store, where a dialog applies (flask §537).
+    engine.with_store_mut(|store| for (k, v) in owned { store.set(&k, v) });
+    // A key that the tool's event deselected is cleared, as the web canvas
+    // clears it after every press and release (ALIGN.md §Panel state).
+    // The web clears the key after a press and a release; its `dblclick`
+    // clears nothing, so neither does a double-click here.
+    if matches!(kind, KIND_PRESS | KIND_RELEASE) {
+        engine.with_store_mut(|store| {
+            let key = align_host::path_value(store.get_panel(ALIGN_PANEL, "key_object_path"));
+            if key.is_some() {
+                let kept = engine.with_model(|m| align_host::key_object_after_selection(m.document(), key.clone()));
+                if kept != key {
+                    store.set_panel(ALIGN_PANEL, "key_object_path", align_host::path_store_value(kept.as_ref()));
+                }
+            }
+        });
+    }
     if let Some((id, params)) = opened {
         crate::ffi::open_tool_dialog(engine, &id, &params);
     }
     JasStatus::Ok
 }
 
-/// One key press (W5-3a). `code` is a [`KEY_ESCAPE`]-style named key or the
+/// One key press (W5-3a). ⛔ NOT EXPORTED since 2026-10-16 (#465): a shell sends
+/// a key as `jas_dispatch_action({"key"})`, which calls this and replies; this
+/// is the engine's key ORDER, kept in one place. `code` is a [`KEY_ESCAPE`]-style named key or the
 /// Unicode scalar of the character the key produced; `mods` is `MOD_SHIFT |
 /// MOD_ALT | MOD_CMD`. The order is the web keyboard path's
 /// (`workspace/keyboard.rs`):
@@ -298,14 +428,14 @@ pub unsafe extern "C" fn jas_pointer_event(
 ///   2. A character is resolved against `workspace/shortcuts.yaml` IN THE
 ///      CORE (`resolve_key`). Without `MOD_CMD`, a `select_tool` result
 ///      switches the tool as [`jas_set_tool`] does. With `MOD_CMD`, only
-///      `undo` and `redo` act (W5-3c); other command chords stay the menu's.
+///      `undo` and `redo` act here (W5-3c); the clipboard chords are actions
+///      `ffi::dispatch_key` runs, and other command chords stay the menu's.
 /// Returns `Ok` when the key was handled and `UnknownVerb` when nothing
 /// handled it, so the shell can let the key fall through to its own default.
 ///
 /// # Safety
 /// `e` must be NULL or a pointer from `jas_engine_new` that is still live.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jas_key_event(e: *mut JasEngine, code: u32, mods: u32) -> JasStatus {
+pub(crate) unsafe fn jas_key_event(e: *mut JasEngine, code: u32, mods: u32) -> JasStatus {
     let Some(engine) = (unsafe { e.as_ref() }) else { return JasStatus::NullHandle };
     let km = crate::tools::tool::KeyMods {
         shift: mods & MOD_SHIFT != 0,
@@ -313,74 +443,106 @@ pub unsafe extern "C" fn jas_key_event(e: *mut JasEngine, code: u32, mods: u32) 
         alt: mods & MOD_ALT != 0,
         meta: false,
     };
-    let named = match code {
-        KEY_ESCAPE => Some("Escape"),
-        KEY_ENTER => Some("Enter"),
-        KEY_DELETE => Some("Delete"),
-        KEY_BACKSPACE => Some("Backspace"),
-        _ => None,
+    // The key's NAME, as `route_key` takes it: a named key or the character.
+    let name: String = match code {
+        KEY_ESCAPE => "Escape".into(),
+        KEY_ENTER => "Enter".into(),
+        KEY_DELETE => "Delete".into(),
+        KEY_BACKSPACE => "Backspace".into(),
+        KEY_ARROW_UP => "ArrowUp".into(),
+        KEY_ARROW_DOWN => "ArrowDown".into(),
+        KEY_ARROW_LEFT => "ArrowLeft".into(),
+        KEY_ARROW_RIGHT => "ArrowRight".into(),
+        KEY_HOME => "Home".into(),
+        KEY_END => "End".into(),
+        KEY_TAB => "Tab".into(),
+        _ => match char::from_u32(code) {
+            Some(ch) => ch.to_string(),
+            None => return JasStatus::BadParamType,
+        },
     };
-    // flask STATUS §277: Delete and Backspace are `delete_selection` in
-    // `shortcuts.yaml`, and the web keyboard runs it unless the active tool is
-    // editing text (`captures_keyboard`). A YAML tool reports EVERY key handled
-    // once it declares `on_keydown`, so its answer cannot mean "fall through":
-    // the capture test decides, as on the web.
-    if matches!(code, KEY_DELETE | KEY_BACKSPACE) {
-        let captured = engine.tool_slot().as_ref().is_some_and(|(_, t)| t.captures_keyboard());
-        if !captured {
-            return delete_selection_key(engine);
+    // The eyedropper's armed pick takes an Escape first, and nothing else sees
+    // it (`gradient_host::cancel_pick`; the web's and the Mac's order too).
+    if code == KEY_ESCAPE && engine.with_store_mut(crate::interpreter::gradient_host::cancel_pick) {
+        return JasStatus::Ok;
+    }
+    use crate::workspace::resolve_key::{route_key, KeyRoute};
+    // The ORDER is `route_key`'s, shared with the level-1 input-script runner.
+    // flask STATUS §277: a YAML tool reports EVERY key handled once it declares
+    // `on_keydown`, so its answer cannot mean "fall through": whether the tool
+    // CAPTURES the keyboard or CLAIMS the key decides, as on the web.
+    let route = {
+        let slot = engine.tool_slot();
+        route_key(&name, km, |key| {
+            slot.as_ref().is_some_and(|(_, t)| t.captures_keyboard() || t.claims_key(key))
+        })
+    };
+    match route {
+        // Delete and Backspace are the ACTION `delete_selection`:
+        // `ffi::dispatch_key` runs it through `jas_dispatch_action` (its YAML,
+        // which asks before stranding a live reference) before calling here,
+        // so this arm is the not-reached answer too.
+        KeyRoute::DeleteSelection => JasStatus::UnknownVerb,
+        KeyRoute::ToolChar(ch) => {
+            let mut slot = engine.tool_slot();
+            let Some((_, tool)) = slot.as_mut() else { return JasStatus::UnknownVerb };
+            let handled = engine.with_model_mut(|m| tool.on_key_event(m, &ch, km));
+            if handled { JasStatus::Ok } else { JasStatus::UnknownVerb }
         }
+        KeyRoute::ToolKey(key) => {
+            // A claimed Delete reaches a tool that runs on its own store, so
+            // hand it the Artboards panel's selection the engine's store holds
+            // (the Artboard tool's Delete reads `artboards_panel_selection_ids`).
+            if engine.tool_slot().as_ref().is_some_and(|(_, t)| t.claims_key(key)) {
+                let facts = engine.artboard_facts();
+                if let Some((_, t)) = engine.tool_slot().as_mut() {
+                    t.set_document_facts(&facts);
+                }
+            }
+            let mut slot = engine.tool_slot();
+            // Row 186: Escape also exits mask isolation, then mask-editing
+            // (`Model::exit_mask_mode_on_escape`, the web's order: the tool
+            // takes the key, then the mask law runs). It runs with no tool too.
+            let escape_exited = |handled: bool| {
+                key == "Escape" && engine.with_model_mut(Model::exit_mask_mode_on_escape) || handled
+            };
+            let Some((_, tool)) = slot.as_mut() else {
+                drop(slot);
+                return if escape_exited(false) { JasStatus::Ok } else { JasStatus::UnknownVerb };
+            };
+            let handled = engine.with_model_mut(|m| tool.on_key_event(m, key, km));
+            // A dialog the key opened in the tool (the Artboard tool's Delete
+            // falling through to an orphaning `delete_selection`) moves to the
+            // engine's store, as a pointer event's does.
+            let opened = tool.take_opened_dialog();
+            let owned = tool.owned_globals();
+            drop(slot);
+            engine.with_store_mut(|store| for (k, v) in owned { store.set(&k, v) });
+            if let Some((id, params)) = opened {
+                crate::ffi::open_tool_dialog(engine, &id, &params);
+            }
+            if escape_exited(handled) { JasStatus::Ok } else { JasStatus::UnknownVerb }
+        }
+        // Undo / Redo are ACTIONS (`doc.op`): `ffi::dispatch_key` runs them
+        // through `jas_dispatch_action` before calling here (item 36).
+        KeyRoute::Undo | KeyRoute::Redo => JasStatus::UnknownVerb,
+        KeyRoute::SelectTool(id) => match selectable_index(&id) {
+            Some(index) => unsafe { jas_set_tool(e, index) },
+            None => JasStatus::UnknownVerb,
+        },
+        // A clipboard chord is an ACTION that needs the shell's clipboard:
+        // `ffi::dispatch_key` runs it through `jas_dispatch_action` before
+        // calling here, so this arm is the not-reached answer.
+        KeyRoute::Clipboard(_) => JasStatus::UnknownVerb,
+        // A bound caret key (an arrow's `nudge_selection`) is an ACTION:
+        // `ffi::dispatch_key` runs it through `jas_dispatch_action` before
+        // calling here, so this arm is the not-reached answer too.
+        KeyRoute::Action(_) => JasStatus::UnknownVerb,
+        KeyRoute::Unhandled => JasStatus::UnknownVerb,
+        KeyRoute::BadKey => JasStatus::BadParamType,
     }
-    if let Some(key) = named {
-        let mut slot = engine.tool_slot();
-        let Some((_, tool)) = slot.as_mut() else { return JasStatus::UnknownVerb };
-        let handled = engine.with_model_mut(|m| tool.on_key_event(m, key, km));
-        return if handled { JasStatus::Ok } else { JasStatus::UnknownVerb };
-    }
-    let Some(ch) = char::from_u32(code) else { return JasStatus::BadParamType };
-    let chord = crate::workspace::resolve_key::KeyChord::new(&ch.to_string(), km.ctrl, km.shift, km.alt, false);
-    let Some(cmd) = crate::workspace::resolve_key::resolve_key(&chord) else { return JasStatus::UnknownVerb };
-    // W5-3c: a COMMAND chord acts only where the engine can do the action
-    // itself. Undo and redo are the model's (his finding 2026-10-10, "Ctrl-Z is
-    // not working"); every other chord stays the menu's, so it is not handled.
-    if km.ctrl {
-        return match cmd.action.as_str() {
-            "undo" => { engine.with_model_mut(|m| m.undo()); JasStatus::Ok }
-            "redo" => { engine.with_model_mut(|m| m.redo()); JasStatus::Ok }
-            _ => JasStatus::UnknownVerb,
-        };
-    }
-    if cmd.action != "select_tool" {
-        return JasStatus::UnknownVerb;
-    }
-    let Some(index) = cmd.params.get("tool").and_then(|v| v.as_str()).and_then(selectable_index) else {
-        return JasStatus::UnknownVerb;
-    };
-    unsafe { jas_set_tool(e, index) }
 }
 
-/// The Delete key's `delete_selection`, the web keyboard's reference-aware
-/// form: with nothing selected nothing changes (`UnknownVerb`, so the shell may
-/// let the key fall through). When deleting would ORPHAN a live instance, the
-/// web asks first (`delete_orphan_confirm`); the engine cannot open that
-/// dialog from a key yet, so it deletes NOTHING and names the refusal in
-/// `jas_last_error` rather than delete without asking. Otherwise ONE undo step.
-fn delete_selection_key(engine: &JasEngine) -> JasStatus {
-    let paths: Vec<Vec<usize>> =
-        engine.with_document(|d| d.selection.iter().map(|es| es.path.clone()).collect());
-    if paths.is_empty() {
-        return JasStatus::UnknownVerb;
-    }
-    let orphans = engine.with_document(|d| crate::document::dependency_index::orphaned_references(d, &paths).len());
-    if orphans > 0 {
-        engine.set_last_error(format!(
-            r#"{{"key":"Delete","refused":"delete_orphan_confirm","orphans":{orphans}}}"#
-        ));
-        return JasStatus::UnknownVerb;
-    }
-    engine.with_model_mut(|m| crate::document::op_apply::journal_delete_selection(m, "delete_selection"));
-    JasStatus::Ok
-}
 
 /// How many elements the session currently has selected.
 ///
@@ -412,9 +574,80 @@ pub unsafe extern "C" fn jas_selection_len(e: *mut JasEngine) -> usize {
 /// The overlay is skipped, not faked, when no tool has been selected -- a
 /// frame with no tool is a document, which is what `jas_paint_document` has
 /// always drawn.
+/// THE PASTEBOARD: the colour a native frame clears to, under everything,
+/// in screen space -- the web canvas's layer 1 (`app_state.rs`), which fills
+/// the viewport with the theme's `pane_bg` before the view transform, so a
+/// white page shows against it. The active appearance's colour wins over the
+/// base's. `None` when the workspace states none (the caller keeps its clear).
+pub(crate) fn pasteboard_color() -> Option<crate::geometry::element::Color> {
+    crate::interpreter::workspace::Workspace::load().and_then(|ws| pasteboard_color_of(ws.theme()))
+}
+
+/// [`pasteboard_color`] of a theme value (`workspace.json`'s `theme`).
+pub(crate) fn pasteboard_color_of(theme: &serde_json::Value) -> Option<crate::geometry::element::Color> {
+    let active = theme.get("active").and_then(serde_json::Value::as_str);
+    let own = active.and_then(|a| theme.get("appearances")?.get(a)?.get("colors")?.get("pane_bg"));
+    let base = || theme.get("base")?.get("colors")?.get("pane_bg");
+    own.or_else(base)?.as_str().and_then(crate::geometry::element::Color::from_hex)
+}
+
+/// The precision live geometry paints at (row 203): the store's
+/// `boolean_precision`, read as the Boolean ops read it
+/// (`boolean_host::options_from_store`, the bundle default when absent).
+pub(crate) fn engine_paint_precision(engine: &JasEngine) -> f64 {
+    engine.with_store_mut(|s| crate::interpreter::boolean_host::options_from_store(s).precision)
+}
+
 pub(crate) fn emit_frame(engine: &JasEngine, p: &mut dyn crate::painter::Painter) {
+    // THE VIEW, as the web canvas applies it (`app_state.rs`:
+    // `translate(view_offset) . scale(zoom)` around `render::render`): the
+    // document and the selection draw under it, and the tool's overlay after
+    // the pop, because a tool's state is in viewport pixels already. Every tool
+    // converts the pointer through this same view, so without it a pan moved
+    // the hit mapping and not the picture (the 10-20 feel sitting, finding 1).
+    // The identity view pushes nothing, so a frame at it is byte-identical to
+    // what it was.
+    let (z, ox, oy) = engine.with_model(|m| (m.zoom_level, m.view_offset_x, m.view_offset_y));
+    let viewed = (z, ox, oy) != (1.0, 0.0, 0.0) && z > 0.0;
+    if viewed {
+        p.push_state(crate::painter::Transform { a: z, b: 0.0, c: 0.0, d: z, e: ox, f: oy });
+    }
+    // The artboards, the web canvas's layers 2 and 5 (`render::render`): each
+    // fill under the document, each 1 px border above it so no element covers
+    // the edge (the sitting, finding 11). The pasteboard behind them is the
+    // shell's, in screen space, as it is the web canvas's.
     engine.with_document(|doc| {
-        crate::document::paint::emit_document(p, doc, crate::geometry::live::DEFAULT_PRECISION);
+        for ab in &doc.artboards {
+            let fill = match &ab.fill {
+                // A Transparent artboard shows white (`artboard_fill_css`).
+                crate::document::artboard::ArtboardFill::Transparent => Some(crate::geometry::element::Color::rgb(1.0, 1.0, 1.0)),
+                crate::document::artboard::ArtboardFill::Color(hex) => crate::geometry::element::Color::from_hex(hex),
+            };
+            if let Some(c) = fill {
+                p.fill_rect(artboard_rect(ab), &crate::painter::Brush::Solid(c), 1.0);
+            }
+        }
+        // Row 185: the model's mask isolation, as the web canvas's layer 3.
+        let isolation = engine.with_model(|m| m.mask_isolation_path.clone());
+        // Row 203: live geometry at the store's `boolean_precision`, as the
+        // web's `render::render` paints it (the Boolean Options precision).
+        // Row 202: the Model's persistent index, an O(1) clone, as the web's
+        // `render()` installs it, instead of a rebuild per frame.
+        let index = engine.with_model(|m| m.id_index().clone());
+        crate::document::paint::emit_document_with_index(
+            p, doc, index, engine_paint_precision(engine), isolation.as_deref());
+        let border = crate::painter::StrokeStyle {
+            width: 1.0,
+            cap: crate::geometry::element::LineCap::Butt,
+            join: crate::geometry::element::LineJoin::Miter,
+            miter: 10.0,
+            dash: Vec::new(),
+        };
+        // `ARTBOARD_BORDER_COLOR`, rgb(48,48,48).
+        let ink = crate::painter::Brush::Solid(crate::geometry::element::Color::rgb(48.0 / 255.0, 48.0 / 255.0, 48.0 / 255.0));
+        for ab in &doc.artboards {
+            p.stroke_rect(artboard_rect(ab), &ink, &border, 1.0);
+        }
     });
     // The SELECTION HIGHLIGHT, between the document and the tool's overlay --
     // the web canvas's order. Drawn whether or not a tool is set (a selection
@@ -422,9 +655,12 @@ pub(crate) fn emit_frame(engine: &JasEngine, p: &mut dyn crate::painter::Painter
     // selected, so an unselected frame is still exactly a document.
     engine.with_document(|doc| {
         let mut ctx = crate::painter::overlay_ctx::OverlayCtx::new(p);
-        crate::painter::selection_overlay::draw_selection_overlays(&mut ctx, doc);
+        crate::painter::selection_overlay::draw_selection_overlays(&mut ctx, doc, z);
         ctx.finish();
     });
+    if viewed {
+        p.pop_state();
+    }
     let mut slot = engine.tool_slot();
     if let Some((_, tool)) = slot.as_mut() {
         let mut ctx = crate::painter::overlay_ctx::OverlayCtx::new(p);
@@ -433,9 +669,19 @@ pub(crate) fn emit_frame(engine: &JasEngine, p: &mut dyn crate::painter::Painter
     }
 }
 
+fn artboard_rect(ab: &crate::document::artboard::Artboard) -> crate::painter::Rect {
+    crate::painter::Rect { x: ab.x, y: ab.y, w: ab.width, h: ab.height }
+}
+
 /// Build a `YamlTool` from the embedded workspace bundle -- the same path the
 /// running app uses.
 fn build_tool(id: &str) -> Option<Box<dyn CanvasTool>> {
+    if id == "type" {
+        return Some(Box::new(crate::tools::type_tool::TypeTool::new()));
+    }
+    if id == "type_on_path" {
+        return Some(Box::new(crate::tools::type_on_path_tool::TypeOnPathTool::new()));
+    }
     let ws = crate::interpreter::workspace::Workspace::load()?;
     let spec = ws.data().get("tools")?.get(id)?;
     Some(Box::new(crate::tools::yaml_tool::YamlTool::from_workspace_tool(spec)?))
@@ -444,6 +690,33 @@ fn build_tool(id: &str) -> Option<Box<dyn CanvasTool>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// THE PASTEBOARD (flask's ⚠️(1) on #595: the white page was invisible on a
+    /// white canvas). The web fills the viewport with the theme's `pane_bg`
+    /// before the view (`app_state.rs`, layer 1); the native frame clears to it.
+    /// The ACTIVE appearance's colours win over the base's, as a theme reads.
+    #[test]
+    fn the_pasteboard_is_the_active_appearances_pane_bg_over_the_base() {
+        let base = serde_json::json!({"active": "dark", "base": {"colors": {"pane_bg": "#3c3c3c"}},
+                                      "appearances": {"dark": {"label": "Dark"}}});
+        assert_eq!(pasteboard_color_of(&base), crate::geometry::element::Color::from_hex("#3c3c3c"),
+                   "an appearance with no colours reads the base");
+        let light = serde_json::json!({"active": "light", "base": {"colors": {"pane_bg": "#3c3c3c"}},
+                                       "appearances": {"light": {"colors": {"pane_bg": "#f0f0f0"}}}});
+        assert_eq!(pasteboard_color_of(&light), crate::geometry::element::Color::from_hex("#f0f0f0"),
+                   "the active appearance's own colour wins");
+        assert_eq!(pasteboard_color_of(&serde_json::json!({})), None, "no theme, no colour: the caller keeps its clear");
+        assert_eq!(pasteboard_color_of(&serde_json::json!({"base": {"colors": {"pane_bg": "nope"}}})), None,
+                   "a colour that does not parse is none, never black");
+        // The shipped workspace has one, and it is what the theme file states
+        // for its active appearance, read here by the same two keys.
+        let ws = crate::interpreter::workspace::Workspace::load().expect("the workspace");
+        let t = ws.theme();
+        let active = t["active"].as_str().expect("an active appearance");
+        let want = t["appearances"][active]["colors"]["pane_bg"].as_str()
+            .or_else(|| t["base"]["colors"]["pane_bg"].as_str()).expect("a pane_bg");
+        assert_eq!(pasteboard_color(), crate::geometry::element::Color::from_hex(want));
+    }
     use crate::document::document::{Document, ElementSelection};
     use crate::geometry::element::{CommonProps, Element, LayerElem, RectElem};
     use crate::ffi::{jas_engine_free, jas_engine_new};
@@ -468,6 +741,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
+            color: None,
         });
         unsafe { &*e }.with_model_mut(|m| {
             *m = Model::new(
@@ -494,6 +768,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
+            color: None,
         });
         unsafe { &*e }.with_model_mut(|m| {
             *m = Model::new(
@@ -531,6 +806,182 @@ mod tests {
 
         assert_eq!(selection_len(e), 1,
                    "the marquee enclosed the rect, so the tool selected it");
+        unsafe { jas_engine_free(e) };
+    }
+
+    fn engine_on_fixture(fixture: &str) -> *mut JasEngine {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+        let svg = std::fs::read_to_string(format!("{root}/test_fixtures/svg/{fixture}")).unwrap();
+        let e = jas_engine_new();
+        unsafe { &*e }.replace_document(crate::geometry::svg::try_svg_to_document(&svg).unwrap());
+        e
+    }
+
+    fn selected_paths(e: *mut JasEngine) -> Vec<Vec<usize>> {
+        unsafe { &*e }.with_document(|d| d.selection.iter().map(|s| s.path.to_vec()).collect())
+    }
+
+    /// The midpoint of the line inside complex_document.svg's group `[0, 2]`,
+    /// read from the document, never typed (jas STATUS-flask 756).
+    fn grouped_line_midpoint(e: *mut JasEngine) -> (f64, f64) {
+        unsafe { &*e }.with_document(|d| match d.get_element(&vec![0, 2, 0].into()) {
+            Some(Element::Line(l)) => ((l.x1 + l.x2) / 2.0, (l.y1 + l.y2) / 2.0),
+            other => panic!("the fixture's [0, 2, 0] is not a line: {other:?}"),
+        })
+    }
+
+    /// G11 THROUGH THE C ABI (jas STATUS-flask 750, 756): press, release, press,
+    /// release, then KIND_DOUBLE_CLICK on a group enters it, so the next click
+    /// on the same point selects the group's CHILD. The grammar's order, a
+    /// browser's `dblclick` order. Mirrors jas's Swift arm.
+    #[test]
+    fn a_double_click_on_a_group_enters_it_so_a_click_selects_its_child() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on_fixture("complex_document.svg");
+        let (x, y) = grouped_line_midpoint(e);
+        unsafe {
+            assert_eq!(jas_set_tool(e, 0), JasStatus::Ok, "index 0 is 'selection'");
+            for _ in 0..2 {
+                assert_eq!(jas_pointer_event(e, KIND_PRESS, x, y, 0), JasStatus::Ok);
+                assert_eq!(jas_pointer_event(e, KIND_RELEASE, x, y, 0), JasStatus::Ok);
+            }
+            assert_eq!(jas_pointer_event(e, KIND_DOUBLE_CLICK, x, y, 0), JasStatus::Ok,
+                       "the double-click kind is accepted");
+            assert_eq!(jas_pointer_event(e, KIND_PRESS, x, y, 0), JasStatus::Ok);
+            assert_eq!(jas_pointer_event(e, KIND_RELEASE, x, y, 0), JasStatus::Ok);
+        }
+        assert_eq!(selected_paths(e), vec![vec![0, 2, 0]],
+                   "inside the isolated group, a click selects the child");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// ROW 198, STEP 4: THE GRADIENT EYEDROPPER'S PRESS. With the button's key
+    /// set, a press on the blue rect writes blue to the selected stop of the
+    /// SELECTED (red) rect, clears the key, and the tool never sees it: the
+    /// red rect stays selected. The control is a press on empty canvas with
+    /// the key set: nothing is written, the key is cleared, the selection stays.
+    #[test]
+    fn the_gradient_eyedropper_press_picks_the_stop_colour_and_the_tool_never_sees_it() {
+        use crate::interpreter::gradient_host::{GRADIENT_PANEL, PICKING_KEY};
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on_fixture("three_rects.svg");
+        // The panel is opened with stop 0 selected, as the dock opens it (a
+        // `set_panel` on a panel the store never opened writes nothing).
+        let arm = |e: *mut JasEngine| unsafe { &*e }.with_store_mut(|s| {
+            s.init_panel(GRADIENT_PANEL, [("selected_stop_index".to_string(), serde_json::json!(0))].into_iter().collect());
+            s.set(PICKING_KEY, serde_json::json!(true));
+        });
+        let fill_stops = |e: *mut JasEngine| unsafe { &*e }.with_document(|d| {
+            d.get_element(&vec![0, 0].into()).and_then(|r| r.fill_gradient().cloned())
+                .map(|g| g.stops.iter().map(|s| s.color.to_hex()).collect::<Vec<_>>())
+        });
+        unsafe {
+            assert_eq!(jas_set_tool(e, 0), JasStatus::Ok);
+            assert_eq!(jas_pointer_event(e, KIND_PRESS, 20.0, 20.0, 0), JasStatus::Ok);
+            assert_eq!(jas_pointer_event(e, KIND_RELEASE, 20.0, 20.0, 0), JasStatus::Ok);
+        }
+        assert_eq!(selected_paths(e), vec![vec![0, 0]], "the red rect is selected");
+        // Control first: a pick on nothing writes nothing and ends the pick.
+        arm(e);
+        unsafe { assert_eq!(jas_pointer_event(e, KIND_PRESS, 155.0, 5.0, 0), JasStatus::Ok) };
+        assert_eq!(fill_stops(e), None, "a pick on nothing writes no gradient");
+        assert_eq!(unsafe { &*e }.with_store_mut(|s| s.get(PICKING_KEY).clone()), serde_json::json!(false));
+        assert_eq!(selected_paths(e), vec![vec![0, 0]], "and the tool did not deselect");
+        // The pick on the blue rect, at its centre as the document holds it
+        // (the import scales px to pt, so the SVG's numbers are not the point).
+        let (bx, by) = unsafe { &*e }.with_document(|d| match d.get_element(&vec![0, 2].into()) {
+            Some(Element::Rect(r)) => (r.x + r.width / 2.0, r.y + r.height / 2.0),
+            other => panic!("the fixture's [0, 2] is not a rect: {other:?}"),
+        });
+        arm(e);
+        unsafe { assert_eq!(jas_pointer_event(e, KIND_PRESS, bx, by, 0), JasStatus::Ok) };
+        assert_eq!(fill_stops(e), Some(vec!["0000ff".to_string(), "ffffff".to_string()]),
+                   "stop 0 of the red rect's seed takes the blue");
+        assert_eq!(selected_paths(e), vec![vec![0, 0]], "the tool never saw the press");
+        assert_eq!(unsafe { &*e }.with_store_mut(|s| s.get(PICKING_KEY).clone()), serde_json::json!(false));
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// The CONTROL: the same clicks with no double-click select the GROUP, so
+    /// the arm above is decided by the double-click and nothing else.
+    #[test]
+    fn the_same_clicks_without_the_double_click_select_the_group() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on_fixture("complex_document.svg");
+        let (x, y) = grouped_line_midpoint(e);
+        unsafe {
+            assert_eq!(jas_set_tool(e, 0), JasStatus::Ok);
+            for _ in 0..3 {
+                assert_eq!(jas_pointer_event(e, KIND_PRESS, x, y, 0), JasStatus::Ok);
+                assert_eq!(jas_pointer_event(e, KIND_RELEASE, x, y, 0), JasStatus::Ok);
+            }
+        }
+        assert_eq!(selected_paths(e), vec![vec![0, 2]], "not isolated: a click selects the group");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// The kinds are ABI and APPENDED: 3 is the double-click, and the next
+    /// integer is still refused by name, never read as a release.
+    #[test]
+    fn the_double_click_kind_is_three_and_four_is_still_unknown() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        assert_eq!((KIND_PRESS, KIND_MOVE, KIND_RELEASE, KIND_DOUBLE_CLICK), (0, 1, 2, 3));
+        let e = engine_on_fixture("complex_document.svg");
+        assert_eq!(unsafe { jas_pointer_event(e, 4, 1.0, 1.0, 0) }, JasStatus::UnknownVerb);
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// ALIGN.md §Key-object designation through the C ABI: in key-object mode
+    /// a PLAIN press designates the selected element under it and the tool
+    /// never sees it; a SHIFT press goes to the tool (here it toggles B out of
+    /// the selection), and the key that left the selection is cleared.
+    #[test]
+    fn a_plain_press_designates_the_key_and_a_shift_press_that_deselects_it_clears_it() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        seed_two(e);
+        let key = || unsafe { &*e }.with_store_mut(|s|
+            align_host::path_value(s.get_panel(ALIGN_PANEL, "key_object_path")));
+        unsafe {
+            assert_eq!(jas_set_tool(e, 0), JasStatus::Ok);
+            jas_pointer_event(e, KIND_PRESS, 10.0, 20.0, 0);
+            jas_pointer_event(e, KIND_MOVE, 330.0, 120.0, MOD_DRAGGING);
+            jas_pointer_event(e, KIND_RELEASE, 330.0, 120.0, 0);
+        }
+        assert_eq!(selection_len(e), 2, "the marquee selected A and B");
+        // Selection mode first: a plain press is the tool's (no key written).
+        unsafe {
+            jas_pointer_event(e, KIND_PRESS, 250.0, 60.0, 0);
+            jas_pointer_event(e, KIND_RELEASE, 250.0, 60.0, 0);
+        }
+        assert_eq!(key(), None, "outside key-object mode nothing is designated");
+        // A shell's open seeds the panel's scope; a write to an unseeded
+        // scope is dropped by the store.
+        unsafe { &*e }.with_store_mut(|s| {
+            s.init_panel(ALIGN_PANEL, Default::default());
+            s.set_panel(ALIGN_PANEL, "align_to", serde_json::json!("key_object"));
+        });
+        // Re-select both (the press above may have narrowed the selection).
+        unsafe { &*e }.with_model_mut(|m| {
+            let mut d = m.document().clone();
+            d.selection = vec![ElementSelection::all(vec![0, 0]), ElementSelection::all(vec![0, 1])];
+            m.set_document_for_test(d);
+        });
+        unsafe {
+            assert_eq!(jas_pointer_event(e, KIND_PRESS, 250.0, 60.0, 0), JasStatus::Ok);
+        }
+        assert_eq!(key(), Some(vec![0, 1]), "a plain press on B designates B");
+        assert_eq!(selection_len(e), 2, "the designating press never reached the tool");
+        unsafe {
+            jas_pointer_event(e, KIND_RELEASE, 250.0, 60.0, 0);
+        }
+        assert_eq!(key(), Some(vec![0, 1]), "the release leaves a still-selected key alone");
+        unsafe {
+            jas_pointer_event(e, KIND_PRESS, 250.0, 60.0, MOD_SHIFT);
+            jas_pointer_event(e, KIND_RELEASE, 250.0, 60.0, MOD_SHIFT);
+        }
+        assert_eq!(selection_len(e), 1, "the shift press reached the tool, which toggled B off");
+        assert_eq!(key(), None, "B left the selection, so the key is cleared");
         unsafe { jas_engine_free(e) };
     }
 
@@ -605,11 +1056,15 @@ mod tests {
     fn the_tool_list_is_every_workspace_tool_and_appends_only() {
         let ws = crate::interpreter::workspace::Workspace::load().expect("the workspace bundle");
         let mut want: Vec<String> = ws.data()["tools"].as_object().expect("tools").keys().cloned().collect();
+        for id in NATIVE_TOOL_IDS {
+            assert!(!want.iter().any(|w| w == id), "`{id}` is declared native but the workspace lists it");
+            want.push(id.to_string());
+        }
         want.sort();
         let mut got: Vec<String> = TOOL_IDS.iter().map(|s| s.to_string()).collect();
         got.sort();
         assert!(want.len() >= 20, "the workspace's tool set is not vacuous: {}", want.len());
-        assert_eq!(got, want, "TOOL_IDS is exactly the workspace's tools");
+        assert_eq!(got, want, "TOOL_IDS is exactly the workspace's tools and the declared native ones");
         assert_eq!(TOOL_IDS.len(), want.len(), "no id twice");
         assert_eq!(&TOOL_IDS[..9],
                    &["selection", "interior_selection", "partial_selection", "rect", "ellipse", "line", "pen", "pencil", "zoom"],
@@ -779,6 +1234,66 @@ mod tests {
     /// draws the document alone, so a selected element looked exactly like an
     /// unselected one. Asserted through a `RecordingPainter` rather than a GPU
     /// surface, which is why the law is testable at all.
+    /// Row 203: the frame paints live geometry at the STORE's
+    /// `boolean_precision`, as the web's `render::render` does
+    /// (`app_state.rs`, `boolean_panel.precision`), not at a fixed
+    /// `DEFAULT_PRECISION`. A live union of two CIRCLES (curves, so the
+    /// flattening depends on the precision; rects would not) paints a
+    /// different display list at 0.5 than at the default, and setting the
+    /// store back to the default paints the default frame again.
+    /// Row 202: the frame resolves a by-id reference through the Model's
+    /// persistent index (borrowed, not rebuilt per frame): a reference to a
+    /// sibling paints its target. A frame handed any other index reds here.
+    #[test]
+    fn a_frame_resolves_a_reference_through_the_models_index() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        use crate::geometry::element::{Color, CommonProps, Element, Fill, RectElem};
+        use crate::geometry::live::{ElementRef, LiveVariant, ReferenceElem};
+        use crate::painter::recording::{Command, RecordingPainter};
+        let white = || Some(Fill { color: Color::WHITE, opacity: 1.0 });
+        let mut doc = crate::document::document::Document::default();
+        let kids = doc.layers[0].children_mut().unwrap();
+        kids.push(std::rc::Rc::new(Element::Rect(RectElem {
+            x: 10.0, y: 20.0, width: 30.0, height: 40.0, rx: 0.0, ry: 0.0, fill: white(), stroke: None,
+            common: CommonProps { id: Some("m1".into()), ..CommonProps::default() },
+            fill_gradient: None, stroke_gradient: None })));
+        kids.push(std::rc::Rc::new(Element::Live(LiveVariant::Reference(ReferenceElem {
+            target: ElementRef("m1".into()), transform: None, fill: white(), stroke: None,
+            common: CommonProps::default() }))));
+        let e = jas_engine_new();
+        unsafe { &*e }.replace_document(doc);
+        let mut p = RecordingPainter::new();
+        emit_frame(unsafe { &*e }, &mut p);
+        let fills = p.commands().iter().filter(|c| matches!(c, Command::FillPath { .. })).count();
+        // The rect paints as a FillRect; the reference, resolved, as the one
+        // FillPath (its target's ring at 10,20).
+        assert_eq!(fills, 1, "the reference paints its target: {:?}", p.commands());
+        unsafe { jas_engine_free(e) };
+    }
+
+    #[test]
+    fn a_frame_paints_live_geometry_at_the_stores_boolean_precision() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        use crate::painter::recording::RecordingPainter;
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:jas="urn:jas:1" viewBox="0 0 200 120" width="200" height="120"><g inkscape:groupmode="layer" inkscape:label="Layer 1"><g data-jas-live="compound_shape" data-jas-operation="union" fill="rgb(0,255,0)" stroke="none"><circle cx="60" cy="60" r="40" fill="rgb(0,0,255)" stroke="none"/><circle cx="110" cy="60" r="40" fill="rgb(0,0,255)" stroke="none"/></g></g></svg>"#;
+        let e = jas_engine_new();
+        unsafe { &*e }.replace_document(crate::geometry::svg::try_svg_to_document(svg).unwrap());
+        let frame = |e: *mut JasEngine| {
+            let mut p = RecordingPainter::new();
+            emit_frame(unsafe { &*e }, &mut p);
+            format!("{:?}", p.commands())
+        };
+        let set = |e: *mut JasEngine, v: f64| unsafe { &*e }.with_store_mut(|s| s.set("boolean_precision", serde_json::json!(v)));
+        set(e, crate::geometry::live::DEFAULT_PRECISION);
+        let at_default = frame(e);
+        set(e, 0.5);
+        let coarse = frame(e);
+        assert_ne!(coarse, at_default, "the frame reads the store's precision");
+        set(e, crate::geometry::live::DEFAULT_PRECISION);
+        assert_eq!(frame(e), at_default, "the control: the default again paints the default frame");
+        unsafe { jas_engine_free(e) };
+    }
+
     #[test]
     fn a_frame_draws_the_document_then_the_overlay_on_top() {
         // ⭐ ROW EK: the ONE crate-level counter lock. This test reaches an
@@ -814,6 +1329,143 @@ mod tests {
         // wrong on a screen.
         assert_eq!(&cmds[..doc_only], &bare.commands()[..doc_only],
                    "the document half is unchanged and comes FIRST");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// ⭐ THE TYPE TOOL TYPES. The 10-20 feel sitting, finding 3: all ten of
+    /// his clicks on the Type button answered `unchanged`, because no shell
+    /// tool answered `type`, so he could not place a caret or type a word.
+    /// Through the exports a shell calls: select it, click empty canvas, type
+    /// two keys, and the document holds a text that says what was typed.
+    #[test]
+    fn the_type_tool_places_a_text_and_takes_the_keys_typed() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        seed(e);
+        let texts = |e: *mut JasEngine| -> Vec<String> {
+            unsafe { &*e }.with_model(|m| {
+                fn walk(el: &crate::geometry::element::Element, out: &mut Vec<String>) {
+                    if let crate::geometry::element::Element::Text(t) = el { out.push(t.content()); }
+                    for c in el.children().unwrap_or(&[]) { walk(c, out); }
+                }
+                let mut out = vec![];
+                for l in &m.document().layers { walk(l, &mut out); }
+                out
+            })
+        };
+        assert!(texts(e).is_empty(), "control: the seed holds no text");
+        let ty = TOOL_IDS.iter().position(|t| *t == "type").expect("the Type tool is a shell tool");
+        assert_eq!(unsafe { jas_set_tool(e, ty) }, JasStatus::Ok, "the Type tool builds in this engine");
+        unsafe {
+            // Empty canvas, clear of the seeded rect at (20,30)+100x80.
+            jas_pointer_event(e, KIND_PRESS, 300.0, 300.0, 0);
+            jas_pointer_event(e, KIND_RELEASE, 300.0, 300.0, 0);
+        }
+        // The route a shell's `{"key": …}` ends in (`ffi::dispatch_key`).
+        for k in ['H', 'i'] {
+            assert_eq!(unsafe { jas_key_event(e, k as u32, 0) }, JasStatus::Ok, "the key {k} reached the tool");
+        }
+        assert_eq!(texts(e), vec!["Hi".to_string()], "one text, holding what was typed");
+        // The caret keys (#596's named gaps): Left, Home and End move the
+        // caret the next key types at.
+        let typed = |e: *mut JasEngine, key: u32, ch: char| unsafe {
+            assert_eq!(jas_key_event(e, key, 0), JasStatus::Ok, "the caret key {key:#x} reached the tool");
+            assert_eq!(jas_key_event(e, ch as u32, 0), JasStatus::Ok);
+        };
+        typed(e, KEY_ARROW_LEFT, 'X');
+        assert_eq!(texts(e), vec!["HXi".to_string()], "Left moved the caret back one");
+        typed(e, KEY_HOME, 'A');
+        assert_eq!(texts(e), vec!["AHXi".to_string()], "Home moved it to the start");
+        typed(e, KEY_END, 'Z');
+        assert_eq!(texts(e), vec!["AHXiZ".to_string()], "End moved it to the end");
+        typed(e, KEY_ARROW_RIGHT, 'Y');
+        assert_eq!(texts(e), vec!["AHXiZY".to_string()], "Right at the end stays at the end");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// ⭐ THE FRAME DRAWS THE VIEW. The 10-20 feel sitting, findings 1 and 11:
+    /// a Hand drag moved the pointer's hit mapping and not the picture, and
+    /// zoom and fit changed nothing he could see, because this frame drew in
+    /// document space while every tool converts the pointer through the view
+    /// (`yaml_tool::pointer_event_payload`). The web canvas's law
+    /// (`app_state.rs`, `translate(view_offset) . scale(zoom)` around
+    /// `render::render`, restored before the tool overlay): the document and
+    /// the selection draw under the view; the tool's overlay draws after the
+    /// pop, in viewport pixels, because a tool's state is already in them.
+    #[test]
+    fn a_frame_draws_the_document_and_selection_under_the_view_and_the_overlay_outside_it() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        use crate::painter::recording::{Command, RecordingPainter};
+
+        let e = jas_engine_new();
+        seed(e);
+        // The identity view pushes nothing: a frame is exactly what it was, so
+        // no baseline frozen at the identity view can move.
+        let mut identity = RecordingPainter::new();
+        emit_frame(unsafe { &*e }, &mut identity);
+        assert!(!identity.commands().iter().any(|c| matches!(c, Command::PushState { .. })),
+                "the seeded rect draws no state of its own, so a push here is the view's");
+
+        // The sitting's own pan, (+32, -12) DIPs, at a zoom that is not 1.
+        unsafe { &*e }.with_model_mut(|m| {
+            m.view_offset_x = 32.0;
+            m.view_offset_y = -12.0;
+            m.zoom_level = 1.5;
+        });
+        unsafe {
+            jas_set_tool(e, 0);
+            jas_pointer_event(e, KIND_PRESS, 10.0, 20.0, 0);
+            jas_pointer_event(e, KIND_MOVE, 140.0, 120.0, MOD_DRAGGING);
+        }
+        let mut framed = RecordingPainter::new();
+        emit_frame(unsafe { &*e }, &mut framed);
+        let cmds = framed.commands();
+        let Some(Command::PushState { transform: t }) = cmds.first() else {
+            panic!("the frame must open with the view: {:?}", cmds.first());
+        };
+        assert_eq!((t.a, t.b, t.c, t.d, t.e, t.f), (1.5, 0.0, 0.0, 1.5, 32.0, -12.0),
+                   "translate(view_offset) . scale(zoom), as the web canvas pushes it");
+        // The document between the push and its pop is the identity frame's.
+        let n = identity.commands().len();
+        assert_eq!(&cmds[1..=n], identity.commands(), "the document draws unchanged, inside the view");
+        assert!(matches!(cmds[n + 1], Command::PopState), "the view closes after the document: {:?}", cmds[n + 1]);
+        assert!(cmds.len() > n + 2, "the marquee draws after the pop, in viewport pixels");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// ⭐ THE FRAME DRAWS THE ARTBOARD. The 10-20 feel sitting, finding 11: no
+    /// artboard was drawn, so Align To: Artboard moved shapes to an edge he
+    /// could not see. The web canvas's layers (`render::render`, layers 2 and
+    /// 5): each artboard's fill BEFORE the document (a Transparent one shows
+    /// white, `artboard_fill_css`), its 1 px rgb(48,48,48) border AFTER it, so
+    /// no element covers the edge; both under the view.
+    #[test]
+    fn a_frame_fills_the_artboard_under_the_document_and_borders_it_above() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        use crate::geometry::element::Color;
+        use crate::painter::recording::{Command, RecordingPainter};
+        use crate::painter::{Brush, Rect};
+
+        let e = jas_engine_new();
+        seed(e);
+        let ab = unsafe { &*e }.with_model(|m| m.document().artboards.clone());
+        assert_eq!(ab.len(), 1, "the seeded document carries the invariant's one artboard");
+        let r = Rect { x: ab[0].x, y: ab[0].y, w: ab[0].width, h: ab[0].height };
+        assert_eq!((r.w, r.h), (612.0, 792.0), "the default artboard, which no rect of the seed fills");
+        let mut p = RecordingPainter::new();
+        emit_frame(unsafe { &*e }, &mut p);
+        let cmds = p.commands();
+        let fill = cmds.iter().position(|c| matches!(c,
+            Command::FillRect { rect, brush: Brush::Solid(col), .. } if *rect == r && *col == Color::rgb(1.0, 1.0, 1.0)));
+        let rect = cmds.iter().position(|c| matches!(c,
+            Command::FillRect { rect, .. } if (rect.x, rect.y, rect.w, rect.h) == (20.0, 30.0, 100.0, 80.0)));
+        let border = cmds.iter().position(|c| matches!(c,
+            Command::StrokeRect { rect, brush: Brush::Solid(col), stroke, .. }
+                if *rect == r && *col == Color::from_hex("303030").unwrap() && stroke.width == 1.0));
+        let (Some(fill), Some(rect), Some(border)) = (fill, rect, border) else {
+            panic!("the artboard fill {fill:?}, the seeded rect {rect:?} and the artboard border {border:?} must all draw: {cmds:?}");
+        };
+        assert!(fill < rect && rect < border, "fill {fill} < document {rect} < border {border}");
         unsafe { jas_engine_free(e) };
     }
 
@@ -858,6 +1510,38 @@ mod tests {
         unsafe { jas_engine_free(e) };
     }
 
+    /// ⭐ THE ANCHOR SQUARES ARE A FIXED SCREEN SIZE (the Captain's ruling, 10-30
+    /// feel sitting, finding 9): the frame draws them under the view, so at
+    /// zoom 2 each is HALF `HANDLE_DRAW_SIZE` in document units -- the view's
+    /// zoom is what reaches the overlay, not a constant.
+    #[test]
+    fn the_frames_anchor_squares_are_divided_by_the_zoom() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        use crate::painter::recording::{Command, RecordingPainter};
+        use crate::tool_consts::HANDLE_DRAW_SIZE;
+
+        let e = jas_engine_new();
+        seed(e);
+        unsafe {
+            assert_eq!(jas_set_tool(e, 0), JasStatus::Ok);
+            jas_pointer_event(e, KIND_PRESS, 60.0, 60.0, 0);
+            jas_pointer_event(e, KIND_RELEASE, 60.0, 60.0, 0);
+        }
+        assert_eq!(unsafe { &*e }.with_model(|m| m.document().selection.len()), 1,
+                   "the click selected the rect");
+        unsafe { &*e }.with_model_mut(|m| m.zoom_level = 2.0);
+        let mut framed = RecordingPainter::new();
+        emit_frame(unsafe { &*e }, &mut framed);
+        let s = HANDLE_DRAW_SIZE / 2.0;
+        let squares = framed.commands().iter().filter(|c| matches!(c,
+            Command::FillRect { rect, .. } if rect.w == s && rect.h == s)).count();
+        assert_eq!(squares, 4, "four anchor squares of {s} document units at zoom 2");
+        let unscaled = framed.commands().iter().filter(|c| matches!(c,
+            Command::FillRect { rect, .. } if rect.w == HANDLE_DRAW_SIZE && rect.h == HANDLE_DRAW_SIZE)).count();
+        assert_eq!(unscaled, 0, "no square kept the zoom-1 size");
+        unsafe { jas_engine_free(e) };
+    }
+
     /// THE TOOLBAR SEAM: the workspace names a tool, the pointer drives one,
     /// and they must be the same tool.
     #[test]
@@ -868,7 +1552,10 @@ mod tests {
         }
         assert_eq!(selectable_index("add_anchor"), idx("add_anchor_point"));
         assert_eq!(selectable_index("delete_anchor"), idx("delete_anchor_point"));
-        assert_eq!(selectable_index("type"), None, "the type tools are native, not built here");
+        // The Type tool is a shell tool since 2026-10-20 (the 10-20 feel
+        // sitting, finding 3: he could not select it, so he could not type).
+        assert_eq!(selectable_index("type"), idx("type"));
+        assert!(idx("type").is_some(), "the Type tool is selectable");
         assert_eq!(selectable_index("no_such_tool"), None);
     }
 
@@ -903,10 +1590,28 @@ mod tests {
         let e = jas_engine_new();
         let engine = unsafe { &*e };
         assert_eq!(unsafe { jas_set_tool(e, 0) }, JasStatus::Ok);
-        engine.set_active_tool_state("type");
+        // A name no tool answers (Type on a Path was this arm's subject until
+        // 2026-11-12, when it became a shell tool: STATUS-flask 865).
+        engine.set_active_tool_state("no_such_tool");
         assert_eq!(sync_tool_to_state(engine), ToolSync::Refused);
         assert_eq!(engine.tool_slot().as_ref().map(|(i, _)| *i), Some(0));
         assert_eq!(engine.active_tool_state().as_deref(), Some("selection"), "written back");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Type on a Path is a shell tool (2026-11-12, measured refused on Windows
+    /// in STATUS-flask 865): the toolbar popover's pick writes `type_on_path`,
+    /// and the pointer now drives it rather than writing the old tool back.
+    #[test]
+    fn type_on_a_path_is_a_shell_tool() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let engine = unsafe { &*e };
+        assert_eq!(unsafe { jas_set_tool(e, 0) }, JasStatus::Ok);
+        engine.set_active_tool_state("type_on_path");
+        assert_eq!(sync_tool_to_state(engine), ToolSync::Switched);
+        assert_eq!(engine.tool_slot().as_ref().map(|(i, _)| TOOL_IDS[*i]), Some("type_on_path"));
+        assert_eq!(engine.active_tool_state().as_deref(), Some("type_on_path"), "not written back");
         unsafe { jas_engine_free(e) };
     }
 
@@ -1043,6 +1748,16 @@ mod tests {
     /// resolves through `shortcuts.yaml` in the core like a tool letter does.
     /// Ctrl+Z undoes a drag that moved the rect, back to the document byte for
     /// byte; Ctrl+Shift+Z redoes it, back to the moved document byte for byte.
+    /// A Ctrl chord through the shell's key door (`jas_dispatch_action` with
+    /// `{"key", "mods"}`), the path a shell takes.
+    fn chord(e: *mut JasEngine, key: &str, shift: bool) {
+        let req = serde_json::json!({"key": key, "mods": {"ctrl": true, "shift": shift}}).to_string();
+        unsafe {
+            let r = crate::ffi::jas_dispatch_action(e, req.as_ptr(), req.len());
+            crate::ffi::jas_free(r);
+        }
+    }
+
     #[test]
     fn ctrl_z_undoes_a_move_and_ctrl_shift_z_redoes_it() {
         let _counters = crate::ffi_instr::test_lock::lock();
@@ -1068,9 +1783,11 @@ mod tests {
         let moved = doc(e);
         assert_ne!(moved, before, "the control: the drag moved the rect");
         unsafe {
-            assert_eq!(jas_key_event(e, 'z' as u32, MOD_CMD), JasStatus::Ok);
+            // Through the shell's key door: Undo / Redo run their actions'
+            // YAML there (`doc.op`, STATUS-jas item 36), not in this function.
+            chord(e, "z", false);
             assert_eq!(doc(e), before, "Ctrl+Z restores the document");
-            assert_eq!(jas_key_event(e, 'Z' as u32, MOD_CMD | MOD_SHIFT), JasStatus::Ok);
+            chord(e, "Z", true);
             assert_eq!(doc(e), moved, "Ctrl+Shift+Z restores the move");
             // A chord the table binds to something the engine does not do yet is
             // NOT handled, and changes nothing.
@@ -1119,82 +1836,62 @@ mod tests {
         let doc = |e: *mut JasEngine| unsafe { &*e }.with_document(|d| {
             crate::geometry::test_json::document_to_test_json(d)
         });
-        for key in [KEY_DELETE, KEY_BACKSPACE] {
+        // The shell's key door (`jas_dispatch_action` with `{"key"}`), which runs
+        // Delete and Backspace as the action `delete_selection`, its YAML.
+        let key = |e: *mut JasEngine, name: &str| -> String {
+            let req = format!(r#"{{"key":"{name}"}}"#);
+            unsafe {
+                let r = crate::ffi::jas_dispatch_action(e, req.as_ptr(), req.len());
+                let s = String::from_utf8_lossy(std::slice::from_raw_parts(r.ptr, r.len)).into_owned();
+                crate::ffi::jas_free(r);
+                s
+            }
+        };
+        for name in ["Delete", "Backspace"] {
             let e = jas_engine_new();
             seed(e);
             unsafe {
                 jas_set_tool(e, 0);
-                // Nothing selected: the key changes nothing and is not handled.
+                // Nothing selected: the key changes nothing and leaves no undo step.
                 let empty = doc(e);
-                assert_eq!(jas_key_event(e, key, 0), JasStatus::UnknownVerb, "key {key:#x}, nothing selected");
-                assert_eq!(doc(e), empty);
-                assert_eq!(crate::ffi::jas_document_modified(e), 0);
+                let _ = key(e, name);
+                assert_eq!(doc(e), empty, "{name}, nothing selected");
+                assert_eq!(crate::ffi::jas_document_modified(e), 0, "{name}, nothing selected: no edit");
+                assert!(!(&*e).with_model_mut(|m| m.can_undo()), "{name}, nothing selected: no undo step");
                 jas_pointer_event(e, KIND_PRESS, 60.0, 60.0, 0);
                 jas_pointer_event(e, KIND_RELEASE, 60.0, 60.0, 0);
                 assert_eq!(jas_selection_len(e), 1, "the control: the click selected the rect");
                 let before = doc(e);
-                assert_eq!(jas_key_event(e, key, 0), JasStatus::Ok, "key {key:#x}");
-                assert_eq!(jas_selection_len(e), 0, "key {key:#x}: the selection is empty");
-                assert_ne!(doc(e), before, "key {key:#x}: the rect is gone");
-                assert!(!doc(e).contains("\"rect\""), "key {key:#x}: no rect remains: {}", doc(e));
-                assert_eq!(crate::ffi::jas_document_modified(e), 1, "key {key:#x}: an edit");
-                assert_eq!(jas_key_event(e, 'z' as u32, MOD_CMD), JasStatus::Ok);
-                assert!(doc(e).contains("\"rect\""), "key {key:#x}: Ctrl+Z brings the rect back");
+                let _ = key(e, name);
+                assert_eq!(jas_selection_len(e), 0, "{name}: the selection is empty");
+                assert_ne!(doc(e), before, "{name}: the rect is gone");
+                assert!(!doc(e).contains("\"rect\""), "{name}: no rect remains: {}", doc(e));
+                assert_eq!(crate::ffi::jas_document_modified(e), 1, "{name}: an edit");
+                chord(e, "z", false);
+                assert!(doc(e).contains("\"rect\""), "{name}: Ctrl+Z brings the rect back");
                 jas_engine_free(e);
             }
         }
     }
 
-    /// The Delete key never orphans a live instance without asking. The web
-    /// opens `delete_orphan_confirm`; the engine cannot from a key yet, so it
-    /// deletes NOTHING and names the refusal. The control: the same document
-    /// with the instance selected too orphans nothing, and deletes.
-    #[test]
-    fn the_delete_key_refuses_by_name_to_orphan_an_instance() {
-        let _counters = crate::ffi_instr::test_lock::lock();
-        let doc = |e: *mut JasEngine| unsafe { &*e }.with_document(|d| {
-            crate::geometry::test_json::document_to_test_json(d)
-        });
-        let e = jas_engine_new();
-        seed(e);
-        unsafe {
-            jas_set_tool(e, 0);
-            jas_pointer_event(e, KIND_PRESS, 60.0, 60.0, 0);
-            jas_pointer_event(e, KIND_RELEASE, 60.0, 60.0, 0);
-            let path = (&*e).with_document(|d| d.selection.iter().next().map(|es| es.path.clone())).expect("the rect");
-            (&*e).with_model_mut(crate::workspace::menu_native::make_instance);
-            assert!(doc(e).contains("\"rect\"") && doc(e).matches("\"type\"").count() > 2, "the control: an instance exists");
-            (&*e).with_model_mut(|m| crate::document::controller::Controller::select_element(m, &path));
-            let before = doc(e);
-            assert_eq!(jas_key_event(e, KEY_DELETE, 0), JasStatus::UnknownVerb);
-            assert_eq!(doc(e), before, "nothing deleted");
-            let err = crate::ffi::jas_last_error_json(e);
-            let text = String::from_utf8_lossy(std::slice::from_raw_parts(err.ptr, err.len)).into_owned();
-            crate::ffi::jas_free(err);
-            assert!(text.contains("delete_orphan_confirm"), "the refusal is named: {text}");
-            (&*e).with_model_mut(|m| { crate::document::controller::Controller::select_all(m); });
-            assert_eq!(jas_key_event(e, KEY_DELETE, 0), JasStatus::Ok, "the control: no orphan, deleted");
-            assert!(!doc(e).contains("\"rect\""));
-            jas_engine_free(e);
-        }
-    }
-
     /// A dialog a TOOL opens reaches the engine's store (flask STATUS §283,
-    /// §285): Scale's Alt-held click without a drag opens `scale_options`
-    /// (`scale.yaml`). The tool's handlers run on its own private store, so
-    /// before this its `open_dialog` resolved against no dialog table and was
-    /// dropped. The control: the same click without Alt opens nothing.
+    /// §285): an Alt-held click without a drag opens the transform tool's
+    /// options dialog (`scale.yaml`, `rotate.yaml`, `shear.yaml`). The tool's
+    /// handlers run on its own private store, so before this its `open_dialog`
+    /// resolved against no dialog table and was dropped. The control: the same
+    /// click without Alt opens nothing. Scale was the only tool driven until
+    /// 2026-10-15; Rotate and Shear share its shape and are driven here too.
     #[test]
     fn a_tool_opened_dialog_reaches_the_engine() {
         let _counters = crate::ffi_instr::test_lock::lock();
-        let open = |mods: u32| -> String {
+        let open = |tool: &str, mods: u32| -> String {
             let e = jas_engine_new();
             seed(e);
             unsafe {
                 jas_set_tool(e, 0);
                 jas_pointer_event(e, KIND_PRESS, 60.0, 60.0, 0);
                 jas_pointer_event(e, KIND_RELEASE, 60.0, 60.0, 0);
-                assert_eq!(jas_set_tool(e, selectable_index("scale").expect("scale")), JasStatus::Ok);
+                assert_eq!(jas_set_tool(e, selectable_index(tool).expect(tool)), JasStatus::Ok);
                 assert_eq!(jas_pointer_event(e, KIND_PRESS, 80.0, 80.0, mods), JasStatus::Ok);
                 assert_eq!(jas_pointer_event(e, KIND_RELEASE, 80.0, 80.0, mods), JasStatus::Ok);
                 let b = crate::ffi::jas_dialog_plan(e, 380, 640);
@@ -1204,9 +1901,83 @@ mod tests {
                 plan
             }
         };
-        assert!(open(0).starts_with(r#"{"open":false"#), "the control: no Alt, no dialog: {}", open(0));
-        let alt = open(MOD_ALT);
-        assert!(alt.contains(r#""id":"scale_options""#) && alt.contains(r#""open":true"#), "{alt}");
+        for tool in ["scale", "rotate", "shear"] {
+            let plain = open(tool, 0);
+            assert!(plain.starts_with(r#"{"open":false"#), "{tool}: the control, no Alt, no dialog: {plain}");
+            let alt = open(tool, MOD_ALT);
+            let id = format!(r#""id":"{tool}_options""#);
+            assert!(alt.contains(&id) && alt.contains(r#""open":true"#), "{tool}: {alt}");
+        }
+    }
+
+    /// The reference point a transform tool's click sets is APP state
+    /// (`state.transform_reference_point`, shared by Scale, Rotate and Shear),
+    /// so it must reach the engine's store, where the tool's options dialog
+    /// applies (flask STATUS §537). The tool's handlers write it on their own
+    /// private store; before this only the opened dialog moved to the engine,
+    /// so Rotate Options turned about the selection's centre (70, 70), not the
+    /// Alt+click. Driven: Alt+click with Rotate at (300, 200), OK at +90, and
+    /// the transform's fixed point is the click. The control: a plain click
+    /// stores the point too, so a dialog opened later from the toolbar sees it.
+    #[test]
+    fn a_transform_tools_click_point_reaches_the_engines_store() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let point = |e: *mut JasEngine| -> serde_json::Value {
+            unsafe { &*e }.with_store_mut(|s| s.get("transform_reference_point").clone())
+        };
+        for tool in ["scale", "rotate", "shear"] {
+            let e = jas_engine_new();
+            seed(e);
+            unsafe {
+                jas_set_tool(e, 0);
+                jas_pointer_event(e, KIND_PRESS, 60.0, 60.0, 0);
+                jas_pointer_event(e, KIND_RELEASE, 60.0, 60.0, 0);
+                assert_eq!(jas_set_tool(e, selectable_index(tool).expect(tool)), JasStatus::Ok);
+                assert_eq!(jas_pointer_event(e, KIND_PRESS, 300.0, 200.0, 0), JasStatus::Ok);
+                assert_eq!(jas_pointer_event(e, KIND_RELEASE, 300.0, 200.0, 0), JasStatus::Ok);
+                assert_eq!(point(e), serde_json::json!([300.0, 200.0]), "{tool}: a plain click stores the point");
+                jas_engine_free(e);
+            }
+        }
+        // End to end: the Rotate Options apply turns about the Alt+click.
+        let e = jas_engine_new();
+        seed(e);
+        unsafe {
+            jas_set_tool(e, 0);
+            jas_pointer_event(e, KIND_PRESS, 60.0, 60.0, 0);
+            jas_pointer_event(e, KIND_RELEASE, 60.0, 60.0, 0);
+            assert_eq!(jas_set_tool(e, selectable_index("rotate").unwrap()), JasStatus::Ok);
+            jas_pointer_event(e, KIND_PRESS, 300.0, 200.0, MOD_ALT);
+            jas_pointer_event(e, KIND_RELEASE, 300.0, 200.0, MOD_ALT);
+            let ev = |json: &str| {
+                let b = crate::ffi::jas_dialog_event(e, json.as_ptr(), json.len());
+                let r = String::from_utf8_lossy(std::slice::from_raw_parts(b.ptr, b.len)).into_owned();
+                crate::ffi::jas_free(b);
+                r
+            };
+            let r = ev(r#"{"widget":"ro_angle","event":"commit","value":"90"}"#);
+            assert!(!r.is_empty(), "the angle commit ran: {r}");
+            let b = crate::ffi::jas_dialog_plan(e, 380, 640);
+            let plan: serde_json::Value = serde_json::from_slice(std::slice::from_raw_parts(b.ptr, b.len)).unwrap();
+            crate::ffi::jas_free(b);
+            let leaves = plan["plan"]["leaves"].as_array().expect("Rotate Options is open").clone();
+            let ok = leaves.iter().find(|l| l["type"] == "button" && l.to_string().contains("\"OK\""))
+                .expect("an OK button")["path"].clone();
+            let r = ev(&serde_json::json!({"path": ok, "event": "click"}).to_string());
+            assert!(r.contains(r#""dialog":null"#), "OK closed the dialog: {r}");
+            let t = (&*e).with_model(|m| {
+                let el = m.document().get_element(&vec![0, 0]).expect("the rect");
+                el.common().transform.expect("OK applied a transform")
+            });
+            // The fixed point p of x -> M x + t: (I - M) p = t.
+            let (a, b, c, d) = (1.0 - t.a, -t.b, -t.c, 1.0 - t.d);
+            let det = a * d - b * c;
+            let px = (d * t.e - c * t.f) / det;
+            let py = (a * t.f - b * t.e) / det;
+            assert!((px - 300.0).abs() < 1e-6 && (py - 200.0).abs() < 1e-6,
+                "Rotate Options turned about ({px}, {py}), not the Alt+click (300, 200): {t:?}");
+            jas_engine_free(e);
+        }
     }
 
     /// W5-3a: Escape reaches the active tool. The selection tool cancels its

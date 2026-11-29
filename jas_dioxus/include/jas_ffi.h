@@ -100,6 +100,13 @@
 #define KIND_RELEASE 2
 
 /**
+ * A double-click, sent AFTER the second press/release pair (a browser's
+ * `dblclick` order; docs/TESTING.md section 6). It reaches the active tool's
+ * `on_double_click` and nothing else (jas STATUS-flask 750, 756: G11).
+ */
+#define KIND_DOUBLE_CLICK 3
+
+/**
  * Modifier bit flags. ABI, like the kinds above.
  */
 #define MOD_SHIFT (1 << 0)
@@ -118,19 +125,6 @@
  * menu chord is never mistaken for a bare tool letter; no chord acts yet.
  */
 #define MOD_CMD (1 << 3)
-
-/**
- * Named keys for [`jas_key_event`], as their ASCII control codes. Any other
- * `code` is a Unicode scalar: the CHARACTER the key produced, never a
- * virtual-key number, so the shell need not know the core's key table.
- */
-#define KEY_BACKSPACE 8
-
-#define KEY_ENTER 13
-
-#define KEY_ESCAPE 27
-
-#define KEY_DELETE 127
 
 #if (defined(JAS_WITH_D2D) && defined(_WIN32))
 /**
@@ -313,6 +307,14 @@
 #define MIN_CANVAS_HEIGHT 200.0
 
 #define MIN_PANE_DOCK_WIDTH 150.0
+
+/**
+ * Row 312: `layout.yaml` dock_pane `max_width: 500` ("resizable between
+ * 150px and 500px"). Derived from the pane's KIND, not stored in its
+ * serialized config, so a layout saved before the clamp existed is clamped
+ * too. Twin: JasSwift `maxPaneDockWidth`.
+ */
+#define MAX_PANE_DOCK_WIDTH 500.0
 
 #define MIN_PANE_DOCK_HEIGHT 100.0
 
@@ -518,10 +520,13 @@ struct JasBytes jas_menu_structure(void);
  * * the **engine** supplies `active_document.{has_selection, selection_count,
  *   can_undo, can_redo, is_modified}` and **WINS** on them — a shell that could
  *   assert `can_undo` would be holding document state, which is **BL1**;
+ * * once a layout is loaded ([`jas_layout_load`]) the engine also supplies
+ *   `panes.*` from the pane layout it holds, and **WINS** on it: the Window
+ *   menu's Toolbar / Panels run on that layout, so their checkmarks read it;
  * * the **shell** supplies everything else (`state.tab_count`,
  *   `active_document.has_filename`, `workspace.has_saved_layout`, `panels.*`,
- *   `panes.*`) — tabs, filenames and chrome visibility are session facts and
- *   have never been the engine's.
+ *   and `panes.*` before a layout load) — tabs, filenames and the rest of the
+ *   chrome are session facts and are not the engine's.
  *
  * A NULL or empty ctx is therefore **not** "empty scope": it is "the shell
  * supplies nothing", and every session predicate falls to the evaluator's own
@@ -569,8 +574,8 @@ struct JasBytes jas_bind_values(struct JasEngine *e, const uint8_t *panel_id, ui
  *    assumed the two were separate calls; folding them is why this comes in
  *    under it.
  * 2. **Only rows that CHANGED are sent.** The trivial alternative is to re-read
- *    the panel whole, which is 7,038 bytes on the colour panel and is where
- *    gate ③'s ceiling comes from.
+ *    the panel whole, which was 7,038 bytes on the colour panel when gate ③'s
+ *    ceiling was taken from it (6,945 since 2026-10-26).
  * 3. ⭐ **Every OPEN panel is re-resolved, not just the edited one.** Refreshing
  *    only the edited panel is cheaper and is WRONG in general — a colour change
  *    with a selection moves what other panels display. The cost of being right
@@ -675,6 +680,108 @@ struct JasBytes jas_panel_list(void);
 struct JasBytes jas_dock_layout(const uint8_t *name, uintptr_t len);
 
 /**
+ * **Load the dock layout** named `name` from `default_layouts.yaml` into the
+ * engine (floating panels, FP-2), replacing any layout it held, and answer it
+ * as [`jas_layout_state`] does. Seeded through the same strict reader as
+ * [`jas_dock_layout`], so the groups are the ones that call answers.
+ *
+ * A refusal is the empty span and leaves any held layout unchanged:
+ * `BadUtf8`, or `LayoutRefused` (detail: the name) for a layout the bundle
+ * does not hold or declares defectively.
+ * **BL4**: the span is Rust-owned. Copy it, then release with [`jas_free`].
+ *
+ * # Safety
+ * `e` must be NULL or an engine from [`jas_engine_new`]; `name` NULL or valid
+ * for `len` bytes.
+ */
+struct JasBytes jas_layout_load(struct JasEngine *e, const uint8_t *name, uintptr_t len);
+
+/**
+ * **The dock layout** the engine holds, as a shell draws it:
+ * `{"name", "anchored":[{"id","edge","collapsed","width","groups":[{"panels":
+ * ["<content id>"...],"active","collapsed"}]}], "floating":[{... "x","y","z"}],
+ * "z_order":[<dock id>...]}`; a floating dock also carries `z`, its stacking
+ * index (draw in ascending `z`). With a pane layout it also carries `panes`,
+ * `canvas_maximized` and `pane_widths: {"dock": <w>}`, the dock pane's width
+ * as `resize_pane` clamped it (150-500, row 312), which is the width a shell
+ * draws. The empty span with `NoLayout` before a load.
+ * **BL4**: the span is Rust-owned. Copy it, then release with [`jas_free`].
+ *
+ * # Safety
+ * `e` must be NULL or an engine from [`jas_engine_new`].
+ */
+struct JasBytes jas_layout_state(struct JasEngine *e);
+
+/**
+ * **One layout verb** (`{"op":"detach_group","dock_id":0,"group_idx":1,
+ * "x":..,"y":..}`), run by the same `layout_apply` the cross-language corpus
+ * pins, answered with the layout after it as [`jas_layout_state`] does.
+ *
+ * The dispatcher SKIPS what it does not know; this entry REFUSES it, because
+ * a shell would read an unchanged layout as an answer. A refusal is the empty
+ * span and changes nothing: `BadUtf8`, `BadJson`, `NoLayout`, or
+ * `BadLayoutOp` (detail: the verb) for an op that is not an object, has no
+ * `op`, names no verb, or lacks a field its verb requires.
+ * **BL4**: the span is Rust-owned. Copy it, then release with [`jas_free`].
+ *
+ * # Safety
+ * `e` must be NULL or an engine from [`jas_engine_new`]; `op` NULL or valid
+ * for `len` bytes.
+ */
+struct JasBytes jas_layout_apply(struct JasEngine *e, const uint8_t *op, uintptr_t len);
+
+/**
+ * **The edge-dock rectangles** (WORKSPACE.md "Where each edge dock is
+ * drawn") cut from the SHELL's own canvas cell: `cell` is
+ * `{"x","y","w","h","viewport_w","viewport_h"}` in DIPs, and the answer is
+ * `{"edge_rects":{"left","bottom","canvas"}}`, an edge with no dock as
+ * `null`. The engine's pane layout is nominal ([`ENGINE_PANE_VIEWPORT`]), so
+ * the cell is the shell's to pass, on every call; it is never stored, so it
+ * cannot go stale (jas 823). Rule 8 reads the held `canvas_maximized`.
+ *
+ * A query: it changes nothing. A refusal is the empty span: `BadUtf8`,
+ * `BadJson`, `NoLayout`, or `BadCell` (detail: the key) for a key that is
+ * missing, not a number, or (for `w`, `h`) negative.
+ * **BL4**: the span is Rust-owned. Copy it, then release with [`jas_free`].
+ *
+ * # Safety
+ * `e` must be NULL or an engine from [`jas_engine_new`]; `cell` NULL or valid
+ * for `len` bytes.
+ */
+struct JasBytes jas_layout_edge_rects(struct JasEngine *e, const uint8_t *cell, uintptr_t len);
+
+/**
+ * The entries a native shell draws for the context menu at a row (STATUS-jas
+ * row 257): `path_json` is the row widget's plan path (the path the shell
+ * sends with that row's events), as a JSON array of indices. The reply is a
+ * JSON array in the declared order: `{"separator": true, "index": n}` or
+ * `{"index": n, "label": "…", "enabled": bool, "action": "…", "params": {…}}`,
+ * with the label and action resolved in the row's scope and the params as
+ * declared. A pick sends `{"widget": "context_menu", "path": <the same path>,
+ * "event": "context_menu", "value": <index>}` through [`jas_panel_behavior`],
+ * which uses the same holder and scope, so it runs the item drawn.
+ *
+ * # ⛔ A refusal draws NOTHING
+ *
+ * A path that names nothing, or names no node with a `context_menu:`, returns
+ * the empty span, and [`jas_last_error_json`] reads
+ * `{"panel_event":"<class>","detail":"<detail>"}` (`NoRow`, `MissingTarget`,
+ * `NoContextMenu`, `MissingTarget` for an unknown panel, `BadUtf8`,
+ * `BadJson`).
+ *
+ * **BL4**: copy the span, then release with [`jas_free`].
+ *
+ * # Safety
+ * `e` must be NULL or live; both spans must be NULL or valid for their
+ * stated lengths.
+ */
+struct JasBytes jas_panel_row_menu(struct JasEngine *e,
+                                   const uint8_t *panel_id,
+                                   uintptr_t panel_len,
+                                   const uint8_t *path_json,
+                                   uintptr_t path_len);
+
+/**
  * **A widget's behavior**, run in the engine (wave 2, A6).
  *
  * `{"widget":"align_left_button","event":"click","alt":false}`: the shell
@@ -697,11 +804,35 @@ struct JasBytes jas_dock_layout(const uint8_t *name, uintptr_t len);
  * # The reply
  *
  * `{"changed": [<row>...], "doc_changed": <bool>, "dialog": <id> | null,
- * "remove_tab": <index> | null}` ([`act_reply`]). `remove_tab` names a tab
+ * "remove_tab": <index> | null, "close_window": <bool>,
+ * "save_all_then_close": <bool>, "clipboard_write": <text> | null,
+ * "export_pdf": <file name> | null, "layout": <layout> | null,
+ * "menu": <menu item id> | null, "writes": [<write>...]}` ([`act_reply`];
+ * `clipboard_write` and `layout` are [`jas_dispatch_action`]'s, and `export_pdf`
+ * is the Print button's).
+ * `close_window` names a window close the shell must do (the engine owns no
+ * window): `quit` with nothing edited, or Save Changes' Don't Save.
+ * `save_all_then_close` (Save Changes' Save All) names "save every modified
+ * document, then close the window only if every save succeeded"; it never
+ * comes with `close_window`, so a shell cannot close before saving. `remove_tab` names a tab
  * the shell must remove (the engine owns no tabs): an unedited `close_tab`,
  * or Save Changes' Discard (design 2026-10-14 §10). Each row is a
  * [`jas_panel_event`] delta row, tagged with its `panel`, across every open
  * panel. `doc_changed` says the document moved, so the shell repaints.
+ *
+ * # A timer (`start_timer` / `cancel_timer`)
+ *
+ * A behavior that starts a timer (a tool slot's press-and-hold, `mouse_down`)
+ * makes the reply carry `"timers": [{"start": <id>, "delay_ms": <n>, "seq": <n>}]`, and
+ * one that cancels it (`mouse_up`) carries `{"cancel": <id>}`. The key is
+ * present only when the act started or cancelled one. The ENGINE keeps the
+ * timer's effects; the shell keeps only the clock and, when it fires, sends
+ * `{"event": "timer", "value": <id>, "seq": <seq>}` through this door with
+ * the same panel id, echoing the start's `seq`. That tick runs the kept
+ * effects (the reply is the act reply) if THAT start is still pending; one
+ * cancelled, already fired, never started, or re-armed by a later press of
+ * the same slot (a different `seq`, or none) is the empty span with
+ * `StaleTimer`, so a tick that races a release runs nothing.
  *
  * # ⛔ A refusal runs NOTHING
  *
@@ -732,7 +863,26 @@ struct JasBytes jas_panel_behavior(struct JasEngine *e,
  * item was chosen, BL1, and never authors params; the menu structure carries
  * none), or `{"action": <id>, "params": {...}}` directly, `params` optional.
  * The core runs the action's effects as `jas_panel_behavior` runs a widget's,
- * with no panel made active.
+ * with no panel made active. `{"panel": <content id>, "action": <id>,
+ * "params": {...}}` (no `menu_index`) runs it with that panel active and in
+ * its scope, as the panel's own widget runs it (a Layers breadcrumb's
+ * `exit_isolation_to_level`, on no menu); its params are values, as above.
+ *
+ * `{"key": <name>, "mods": {"shift": b, "alt": b, "ctrl": b}}` is a KEY: the
+ * engine resolves it (the active tool, then `shortcuts.yaml`; an unclaimed
+ * Delete or Backspace is the action `delete_selection`) and replies as for an
+ * action. `<name>` is `Delete`, `Backspace`, `Enter`, `Escape` or one
+ * character; anything else is refused `BadKey`. A key nothing handled replies
+ * EMPTY with `KeyUnhandled`, so the shell may apply its own default.
+ *
+ * `{"panel": <content id>, "key": <name>, "mods": {...}}` is a key on a focused
+ * PANEL: it resolves against that panel's `keyboard:` rows in the panel's scope
+ * (`mods.ctrl` or `mods.meta` is the rows' `Ctrl`) and runs the row's action as
+ * `{"panel", "action", "params"}` does. A COMMAND chord (`ctrl` or `meta`) no
+ * row binds continues as the plain key above, so the menubar's shortcuts
+ * (Ctrl+Z's Undo) reach a focused panel. An UNMODIFIED key no row binds
+ * replies EMPTY with `UnboundPanelKey` (`"<panel>: <key>"`): the tool
+ * letters belong to the canvas.
  *
  * The owner's notes (2026-10-11): the Windows menus drew every item live and
  * ran five; File > New made no tab, because nothing ran `new_document`.
@@ -742,14 +892,33 @@ struct JasBytes jas_panel_behavior(struct JasEngine *e,
  * [`jas_panel_behavior`]'s ([`act_reply`]), so the shell repaints and
  * re-reads exactly as after a click, and opens the dialog it names.
  *
+ * # The clipboard
+ *
+ * The engine owns no system clipboard; the shell does. Copy and Cut (the
+ * menu items, the actions, Ctrl+C and Ctrl+X) reply
+ * `"clipboard_write": <text>`: the selection as SVG markup, plain text, which
+ * the shell puts on the system clipboard as it is, never looking inside. Every
+ * other reply carries `"clipboard_write": null`, and a Cut that would orphan
+ * an instance names `cut_orphan_confirm` in `dialog` and writes nothing until
+ * that dialog's OK, whose reply carries the payload.
+ * A paste (`paste`, `paste_in_place`, `paste_preserving_layers`, Ctrl+V,
+ * Ctrl+Shift+V) sent WITHOUT a `"clipboard"` field is refused
+ * `NeedsClipboard`, the action as detail, before anything runs: the shell
+ * reads its clipboard's text and sends the SAME request again with
+ * `"clipboard": <text>`, or `"clipboard": null` when it cannot read one.
+ * Nothing to paste (null or "") replies normally and reads `Unchanged`.
+ *
  * # ⛔ A refusal runs NOTHING
  *
  * The empty span, and [`jas_last_error_json`] reads `{"panel_event":
  * "<class>","detail":"<detail>"}`: `BadUtf8`, `BadJson`, `UnknownMenuItem` (a
  * menu item id the menubar does not hold, named), `MissingAction` (no
  * `action` string), `UnknownAction` (an id the workspace does not define,
- * named), or `PlatformEffect` (an effect only the shell can run, such as a
- * native dialog, found by the pre-flight before anything moved). An action
+ * named), `NeedsClipboard` (a paste sent without its `clipboard` field, the
+ * action named), `BadParamDefault` (a declared string default holding both
+ * quote characters, which an expression param cannot carry, named
+ * `<action>.<param>`), or `PlatformEffect` (an effect only the shell can run, such
+ * as a native dialog, found by the pre-flight before anything moved). An action
  * that ran and changed nothing replies normally and ALSO reads `Unchanged`.
  *
  * **BL4**: copy the span, then release with [`jas_free`].
@@ -807,6 +976,81 @@ uint8_t jas_document_mark_saved(struct JasEngine *e);
 uint8_t jas_dialog_dismiss(struct JasEngine *e);
 
 /**
+ * **The document as a PDF** (Print > Print): the bytes a shell saves under
+ * the file name a reply's `export_pdf` names, from `geometry::pdf`, the
+ * builder the web's Print downloads. The engine owns no file system, so the
+ * shell does the save. NULL handle: the empty span.
+ * **BL4**: copy the span, then release with [`jas_free`].
+ *
+ * # Safety
+ * `e` must be NULL or a pointer from `jas_engine_new` that is still live.
+ */
+struct JasBytes jas_document_pdf(struct JasEngine *e);
+
+/**
+ * **Lay the user's saved libraries over the bundle's** (row 149): `root` is
+ * the shell's saved-libraries directory, UTF-8, the folder that holds
+ * `brushes/<slug>/library.json`, `swatches/<id>.json` and
+ * `gradients/<id>.json` (the layout the shell's library writes use, and the
+ * Mac's). Each library the user saved replaces the bundle's of the same
+ * slug, and a new slug is added, as the Mac does at launch
+ * (`BrushLibraryStore.merged`). A file that is not a JSON object is skipped.
+ * Call it once, after [`jas_engine_new`] and before the first plan.
+ *
+ * Answers `{"brush_libraries":N,"swatch_libraries":N,"gradient_libraries":N}`,
+ * the count of user libraries taken per kind (an absent root takes 0 of
+ * each and changes nothing). A NULL engine or bad UTF-8 is the empty span.
+ * **BL4**: the span is Rust-owned. Copy it, then release with [`jas_free`].
+ *
+ * # Safety
+ * `e` must be NULL or a live engine; `root` must be NULL or valid for `len` bytes.
+ */
+struct JasBytes jas_engine_load_user_libraries(struct JasEngine *e,
+                                               const uint8_t *root,
+                                               uintptr_t len);
+
+/**
+ * Row 284 (jas STATUS-flask 1027 item 2): THE SCRIPT SEED DOOR, A SCRIPT
+ * SEAM: no person's act reaches it; a driver seeds a script's starting state
+ * through it before the first act, as Rust's replay does. A script's
+ * `app_state.panels.<content id>.<key>` reaches a native shell's engine as it
+ * reaches Rust's replay: `{"panel": <content id>, "key": <key>, "value": ...}`
+ * sets one key the panel's `state:` declares ([`JasEngine::script_seed_panel`],
+ * the value as [`seed_panel_value`] stores it), so the shell reads it back as
+ * it would a person's own selection. `Ok` and no error on a set. Refused by
+ * name on [`jas_last_error_json`], with nothing changed: `MissingParam` (no
+ * panel, key or value), `BadParamType` (not an object), `BadJson`, `BadUtf8`,
+ * and `MissingTarget` carrying `UnknownPanel` or `UndeclaredPanelKey`.
+ *
+ * # Safety
+ * `e` must be NULL or a live engine; `json` must be readable for `len` bytes.
+ */
+JasStatus jas_script_seed_panel(struct JasEngine *e, const uint8_t *json, uintptr_t len);
+
+/**
+ * Open a dialog BY ID in the engine's store (jas STATUS-flask 756, piece 2;
+ * the level-2 dialog pass, flask STATUS 749): the same `open_dialog` effect
+ * a tool's dialog takes ([`open_tool_dialog`]), with `params_json` a JSON
+ * object whose values are strings, numbers, booleans or null, each passed
+ * as a literal. A test seam: a shell opens a dialog through its own opener.
+ *
+ * `Ok` only when the named dialog is then the TOP open dialog. Every refusal
+ * is named in [`jas_last_error_json`] and opens nothing: `MissingTarget` (no
+ * spec defines the id), `BadParamType` (params not an object, or a value no
+ * literal carries: the detail names `dialog.param`), `BadUtf8`, `BadJson`,
+ * and `NullHandle`.
+ *
+ * # Safety
+ * `e` must be NULL or a live engine; `id` and `params_json` must be readable
+ * for `id_len` and `params_len` bytes.
+ */
+JasStatus jas_dialog_open(struct JasEngine *e,
+                          const uint8_t *id,
+                          uintptr_t id_len,
+                          const uint8_t *params_json,
+                          uintptr_t params_len);
+
+/**
  * **The open dialog's plan** (the dialog door, design 2026-10-14): the panel
  * planner over the dialog's `content`, so the shell materializes a dialog
  * body with the code that materializes a panel. The context is the engine's
@@ -845,6 +1089,9 @@ struct JasBytes jas_dialog_plan(struct JasEngine *e, int64_t avail_w, int64_t av
  * AFTER the act: `null` when the click closed it, the parent's id when a
  * nested dialog returned to it, a new id when the click opened one. The
  * shell then re-reads [`jas_dialog_plan`].
+ * Its `doc_changed` is also true when the act moved the store's
+ * `boolean_precision` (Boolean Options' OK), which live geometry paints at,
+ * so the shell repaints though the document did not move.
  *
  * # ⛔ A refusal runs NOTHING
  *
@@ -876,6 +1123,18 @@ struct JasBytes jas_dialog_event(struct JasEngine *e,
 uint8_t jas_document_close(struct JasEngine *e);
 
 /**
+ * **Whether the engine holds an open document** (jas STATUS-flask 1031): 1
+ * when one is open, 0 when none is (the last tab closed, [`jas_document_close`]),
+ * 255 for a null engine. A shell covers its surface while none is open, and an
+ * act can open one (File > New after the last tab closed), so the shell ASKS
+ * after an act rather than guess from a changed document.
+ *
+ * # Safety
+ * `e` must be NULL or a pointer from `jas_engine_new` that is still live.
+ */
+uint8_t jas_document_is_open(struct JasEngine *e);
+
+/**
  * **The shell names the document it opened or saved** (flask §256): the
  * model's `filename`, which the canvas tab shows (`workspace.open_documents`,
  * owner note 4b). [`crate::ffi_paint::jas_load_svg`] takes bytes only and the
@@ -899,8 +1158,9 @@ uint8_t jas_document_set_filename(struct JasEngine *e, const uint8_t *name, uint
  * the Windows dock had no panel menu). A JSON array with ONE ROW PER NODE of
  * the panel's `menu:`, in order, each `{"index", "kind"}`: `kind` is `item`
  * or `separator` (any other node is `unknown`, never guessed at). An item
- * also carries `label`, `action`, `enabled` and `checked` (a bool for a
- * checkable item, null otherwise).
+ * also carries `id` (the node's `id`, or null), `label`, `action`, `enabled`
+ * and `checked` (a bool for a checkable item, null otherwise). An act reply's
+ * `menu` names an item by its `id`.
  *
  * ⭐ THE STATE IS THE SHARED WALK'S, NOT THIS FUNCTION'S. `enabled` and
  * `checked` are [`menu_state`]'s rows for the menu, evaluated in the panel's
@@ -1000,6 +1260,74 @@ struct JasBytes jas_widget_tree(struct JasEngine *e,
                                 uintptr_t ctx_len);
 
 /**
+ * **A client attached: start a fresh session** for it, as the Mac makes one
+ * `McpSession` per client. The previous client's subscription and proposal
+ * counter are gone; a proposal it left pending stays in the document until
+ * the artist decides it. 1 when reset, 255 for a null engine.
+ *
+ * # Safety
+ * `e` must be NULL or a pointer from `jas_engine_new` that is still live.
+ */
+uint8_t jas_mcp_attach(struct JasEngine *e);
+
+/**
+ * **One line from the client**: what changed outside the session since it
+ * last looked ([`jas_mcp_observe`]'s lines), then the reply and its
+ * notifications. A line that is not UTF-8 is answered as a JSON-RPC parse
+ * error, never dropped. NULL handle: the empty span.
+ *
+ * # Safety
+ * `e` must be NULL or a live engine pointer; `line` must be NULL or valid
+ * for `len` bytes.
+ */
+struct JasBytes jas_mcp_handle(struct JasEngine *e, const uint8_t *line, uintptr_t len);
+
+/**
+ * **The bar's Accept**: the pending proposal lands as ONE undoable
+ * transaction under the client's actor (`ai`), and the client is told its
+ * fate. Nothing pending: the empty span (any outside change is still
+ * reported). NULL handle: the empty span.
+ *
+ * # Safety
+ * `e` must be NULL or a pointer from `jas_engine_new` that is still live.
+ */
+struct JasBytes jas_mcp_accept(struct JasEngine *e);
+
+/**
+ * **The bar's Reject**: the document returns to what it was before the
+ * preview, nothing is journaled, and the client is told. As
+ * [`jas_mcp_accept`] otherwise.
+ *
+ * # Safety
+ * `e` must be NULL or a pointer from `jas_engine_new` that is still live.
+ */
+struct JasBytes jas_mcp_reject(struct JasEngine *e);
+
+/**
+ * **What the artist did outside the session, for the client**: a pending
+ * proposal withdrawn by an edit or an undo, and, to a subscriber, a change to
+ * the settled document, each reported once. The shell calls this after each
+ * crossing that can edit (a pointer, an action, a dispatch) while a client is
+ * attached, and writes the lines to it: no callback crosses this ABI (BL3),
+ * so the shell pulls what the Mac's model pushes. NULL handle: the empty span.
+ *
+ * # Safety
+ * `e` must be NULL or a pointer from `jas_engine_new` that is still live.
+ */
+struct JasBytes jas_mcp_observe(struct JasEngine *e);
+
+/**
+ * **What the accept bar shows**: `{"id": "...", "name": "..."}` for the
+ * pending proposal, or `null` when none is. The bar draws "Proposed: <name>"
+ * with Accept and Reject while this is not null, as the Mac's does. NULL
+ * handle: the empty span. **BL4**: copy, then [`jas_free`].
+ *
+ * # Safety
+ * `e` must be NULL or a pointer from `jas_engine_new` that is still live.
+ */
+struct JasBytes jas_mcp_pending(struct JasEngine *e);
+
+/**
  * How many tools the shell may select. Pairs with [`jas_tool_name`].
  *
  * # Safety
@@ -1044,6 +1372,22 @@ JasStatus jas_set_tool(struct JasEngine *e, uintptr_t index);
 JasStatus jas_set_dpi_scale(struct JasEngine *e, double scale);
 
 /**
+ * Tell the core the size of the surface it draws into, in PHYSICAL pixels,
+ * the units the shell's swapchain and every pointer are in. The core keeps
+ * the model's viewport in DIPs from it (and re-derives it on a scale change),
+ * which is what Fit in Window, Fit Artboard and the View menu's zoom anchor
+ * centre on. Before this the viewport stayed at the model's 888x900 default
+ * whatever the window was.
+ *
+ * ⛔ REFUSED, NOT CLAMPED, like [`jas_set_dpi_scale`]: a zero, negative or
+ * non-finite size cannot describe a surface, and it changes nothing.
+ *
+ * # Safety
+ * `e` must be NULL or a pointer from `jas_engine_new` that is still live.
+ */
+JasStatus jas_set_viewport_size(struct JasEngine *e, double w, double h);
+
+/**
  * ⭐ THE POINTER ITSELF. `x` and `y` are PHYSICAL pixels -- what the shell's
  * swapchain is sized in -- and this function converts them to DIPs before the
  * tool sees them. `mods` is a bitmask of `MOD_*`.
@@ -1056,25 +1400,6 @@ JasStatus jas_set_dpi_scale(struct JasEngine *e, double scale);
  * `e` must be NULL or a pointer from `jas_engine_new` that is still live.
  */
 JasStatus jas_pointer_event(struct JasEngine *e, uint32_t kind, double x, double y, uint32_t mods);
-
-/**
- * One key press (W5-3a). `code` is a [`KEY_ESCAPE`]-style named key or the
- * Unicode scalar of the character the key produced; `mods` is `MOD_SHIFT |
- * MOD_ALT | MOD_CMD`. The order is the web keyboard path's
- * (`workspace/keyboard.rs`):
- *   1. Escape, Enter, Delete and Backspace go to the ACTIVE TOOL's
- *      `on_key_event` (Escape cancels a marquee, Enter commits the pen).
- *   2. A character is resolved against `workspace/shortcuts.yaml` IN THE
- *      CORE (`resolve_key`). Without `MOD_CMD`, a `select_tool` result
- *      switches the tool as [`jas_set_tool`] does. With `MOD_CMD`, only
- *      `undo` and `redo` act (W5-3c); other command chords stay the menu's.
- * Returns `Ok` when the key was handled and `UnknownVerb` when nothing
- * handled it, so the shell can let the key fall through to its own default.
- *
- * # Safety
- * `e` must be NULL or a pointer from `jas_engine_new` that is still live.
- */
-JasStatus jas_key_event(struct JasEngine *e, uint32_t code, uint32_t mods);
 
 /**
  * How many elements the session currently has selected.

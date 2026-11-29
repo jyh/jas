@@ -669,6 +669,448 @@ private func modelWithPath(_ cmds: [PathCommand]) -> Model {
     #expect(model.document.selection.contains { $0.path == [0, 0] })
 }
 
+/// The control-point probe hits a corner WHERE IT IS DRAWN: through the
+/// group's transform and the element's own, which is where the handle square
+/// is drawn (`selectionHandleRects`). A Group translated (100, 0) holds a rect
+/// (0, 0, 10 x 10) scaled 2x by its own transform, so corner 2 (local 10, 10)
+/// is drawn at (120, 20), and (10, 10) draws nothing. Twin of Rust
+/// `the_control_point_probe_hits_a_corner_where_it_is_drawn`.
+@Test func theControlPointProbeHitsACornerWhereItIsDrawn() {
+    func probe(_ x: Double, _ y: Double) -> (String?, [ElementSelection]) {
+        let rect: Element = .rect(Rect(x: 0, y: 0, width: 10, height: 10, transform: .scale(2, 2)))
+        let group: Element = .group(Group(children: [rect], transform: .translate(100, 0)))
+        let model = Model(document: Document(layers: [Layer(name: "L", children: [group])],
+                                             selectedLayer: 0, selection: []))
+        let store = StateStore()
+        runEffects([["doc.path.probe_partial_hit": ["x": x, "y": y, "hit_radius": 4]]],
+                   ctx: [:], store: store, platformEffects: buildYamlToolEffects(model: model))
+        return (store.getTool("partial_selection", "mode") as? String, model.document.selection)
+    }
+    let (hitMode, hitSel) = probe(120, 20)
+    #expect(hitMode == "moving_pending", "the drawn corner is a hit")
+    #expect(hitSel == [ElementSelection.partial([0, 0, 0], [2])])
+    let (missMode, missSel) = probe(10, 10)
+    #expect(missMode == "marquee", "the untransformed position draws nothing")
+    #expect(missSel.isEmpty)
+}
+
+/// ROUTE 4 SLICE 3b: the probe reaches a Transformed wrapper's CHILD only while
+/// that wrapper is the innermost isolation entry, and hits the child's points
+/// where they are drawn (frame `W·M`). The wrapper scales a rect (2, 2, 10 x 10)
+/// by (2, 3), so corner 2 (local 12, 12) is drawn at (24, 36). Twin of Rust
+/// `the_probe_reaches_a_wrapped_childs_corner_only_while_isolated`.
+@Test func theProbeReachesAWrappedChildsCornerOnlyWhileIsolated() {
+    func probe(_ stack: [[Int]], _ x: Double, _ y: Double) -> (String?, [ElementSelection]) {
+        let w = TransformedElem(child: .rect(Rect(x: 2, y: 2, width: 10, height: 10)),
+                                matrix: .scale(2, 3), scaleStrokes: false)
+        let model = Model(document: Document(layers: [Layer(name: "L", children: [.live(.transformed(w))])],
+                                             selectedLayer: 0, selection: []))
+        model.layersIsolationStack = stack
+        let store = StateStore()
+        runEffects([["doc.path.probe_partial_hit": ["x": x, "y": y, "hit_radius": 4]]],
+                   ctx: [:], store: store, platformEffects: buildYamlToolEffects(model: model))
+        return (store.getTool("partial_selection", "mode") as? String, model.document.selection)
+    }
+    #expect(probe([], 24, 36).1.allSatisfy { $0.path != [0, 0, 0] }, "not isolated: the child is unreachable")
+    let (mode, sel) = probe([[0, 0]], 24, 36)
+    #expect(mode == "moving_pending")
+    #expect(sel == [ElementSelection.partial([0, 0, 0], [2])], "isolated: the drawn corner")
+    #expect(probe([[0, 0]], 12, 12).0 == "marquee", "isolated: the untransformed corner draws nothing")
+    #expect(probe([[0]], 24, 36).1.allSatisfy { $0.path != [0, 0, 0] }, "isolated into the LAYER only")
+}
+
+/// A Bezier HANDLE is grabbed where it is DRAWN and dragged in DOCUMENT space,
+/// as a pair. A curve whose middle anchor (30, 0) has its in-handle at (20, 10),
+/// inside a group at matrix(2,0,0,2,100,0): drawn at (140, 20); a (10, 10) drag
+/// moves it (5, 5) locally. Twin of Rust
+/// `a_bezier_handle_is_grabbed_where_drawn_and_dragged_in_document_space`.
+@Test func aBezierHandleIsGrabbedWhereDrawnAndDraggedInDocumentSpace() {
+    let curve: [PathCommand] = [
+        .moveTo(0, 0),
+        .curveTo(x1: 10, y1: 10, x2: 20, y2: 10, x: 30, y: 0),
+        .curveTo(x1: 40, y1: -10, x2: 50, y2: -10, x: 60, y: 0),
+    ]
+    let group: Element = .group(Group(children: [.path(Path(d: curve, fillRule: .nonzero))],
+                                      transform: Transform(a: 2, b: 0, c: 0, d: 2, e: 100, f: 0)))
+    let model = Model(document: Document(layers: [Layer(name: "L", children: [group])],
+                                         selectedLayer: 0, selection: [ElementSelection.all([0, 0, 0])]))
+    let store = StateStore()
+    let fx = buildYamlToolEffects(model: model)
+    runEffects([["doc.path.probe_partial_hit": ["x": 140, "y": 20, "hit_radius": 4]]], ctx: [:], store: store, platformEffects: fx)
+    #expect(store.getTool("partial_selection", "mode") as? String == "handle", "the drawn handle is a hit")
+    #expect(store.getTool("partial_selection", "handle_type") as? String == "in")
+    runEffects([["doc.move_path_handle": ["dx": 10, "dy": 10]]], ctx: [:], store: store, platformEffects: fx)
+    guard case .path(let p) = model.document.getElement([0, 0, 0]),
+          case .curveTo(_, _, let x2, let y2, _, _) = p.d[1] else { Issue.record("a curve"); return }
+    #expect(x2 == 25 && y2 == 15, "moved (5,5) locally: \(p.d[1])")
+}
+
+// MARK: - the Anchor Point tool hits and edits a path WHERE IT IS DRAWN
+//
+// Transform-correct path verbs, S1: both anchor probes walk every depth on
+// `findInEditablePaths` and compare through the path's frame, and
+// `commit_anchor_edit` maps its release point (corner) and its drag (handle)
+// back into local space. Twins of the Rust `the_anchor_point_tool_*` tests.
+
+/// The open path (0,0) -> (30,30) -> (60,0): a CORNER at (30,30).
+private let s1CornerPath: Element = .path(Path(d: [.moveTo(0, 0), .lineTo(30, 30), .lineTo(60, 0)], fillRule: .nonzero))
+
+/// `elem` inside an identity Group inside a Group rotated 90 degrees and moved
+/// to (100, 50): local (x, y) is drawn at (100 - y, 50 + x).
+private func s1RotatedModel(_ elem: Element) -> Model {
+    let inner: Element = .group(Group(children: [elem]))
+    let outer: Element = .group(Group(children: [inner], transform: Transform(a: 0, b: 1, c: -1, d: 0, e: 100, f: 50)))
+    return Model(document: Document(layers: [Layer(name: "L", children: [outer])], selectedLayer: 0, selection: []))
+}
+
+/// Press at `from`, release at `to`: the probe then the commit. Returns the
+/// mode the probe chose.
+@discardableResult
+private func s1AnchorDrag(_ model: Model, _ from: (Double, Double), _ to: (Double, Double)) -> String? {
+    let store = StateStore()
+    let fx = buildYamlToolEffects(model: model)
+    runEffects([["doc.path.probe_anchor_hit": ["x": from.0, "y": from.1, "hit_radius": 5]]],
+               ctx: [:], store: store, platformEffects: fx)
+    let mode = store.getTool("anchor_point", "mode") as? String
+    runEffects([["doc.path.commit_anchor_edit": ["origin_x": from.0, "origin_y": from.1,
+                                                 "target_x": to.0, "target_y": to.1]]],
+               ctx: [:], store: store, platformEffects: fx)
+    return mode
+}
+
+private func s1Commands(_ model: Model, _ path: ElementPath) -> [PathCommand] {
+    guard case .path(let p) = model.document.getElement(path) else { return [] }
+    return p.d
+}
+
+/// The corner (30,30) is drawn at (70,80); a release at (70,90) is local
+/// (40,30), so the out-handle lands there and the in-handle mirrors to (20,30).
+@Test func theAnchorPointToolConvertsACornerWhereItIsDrawnUnderRotation() {
+    #expect(s1AnchorDrag(s1RotatedModel(s1CornerPath), (30, 30), (40, 30)) == "idle", "the local position draws nothing")
+    let model = s1RotatedModel(s1CornerPath)
+    #expect(s1AnchorDrag(model, (70, 80), (70, 90)) == "pressed_corner")
+    let d = s1Commands(model, [0, 0, 0, 0])
+    guard d.count == 3, case .curveTo(_, _, let x2, let y2, let x, let y) = d[1],
+          case .curveTo(let x1, let y1, _, _, _, _) = d[2] else { Issue.record("two curves: \(d)"); return }
+    #expect((x2, y2, x, y) == (20, 30, 30, 30), "in-handle mirrored to local (20,30): \(d[1])")
+    #expect((x1, y1) == (40, 30), "out-handle at the release point's local image (40,30): \(d[2])")
+}
+
+/// Anchor 1 (30,0) has its in-handle at local (20,10), drawn at (90,70). A
+/// (0,10) document drag is the local delta (10,0), so the handle moves to
+/// (30,10); an unmapped drag gives (20,20) and a transposed one (10,10).
+@Test func theAnchorPointToolDragsAHandleInDocumentSpaceUnderRotation() {
+    let curve: [PathCommand] = [
+        .moveTo(0, 0),
+        .curveTo(x1: 10, y1: 10, x2: 20, y2: 10, x: 30, y: 0),
+        .curveTo(x1: 40, y1: -10, x2: 50, y2: -10, x: 60, y: 0),
+    ]
+    let model = s1RotatedModel(.path(Path(d: curve, fillRule: .nonzero)))
+    #expect(s1AnchorDrag(model, (90, 70), (90, 80)) == "pressed_handle")
+    let d = s1Commands(model, [0, 0, 0, 0])
+    guard d.count == 3, case .curveTo(_, _, let x2, let y2, _, _) = d[1] else { Issue.record("a curve: \(d)"); return }
+    #expect((x2, y2) == (30, 10), "the in-handle moved (10,0) locally: \(d[1])")
+}
+
+/// The tool reaches a Transformed wrapper's child only while the wrapper is
+/// the innermost isolation entry, under W·M. The wrapper scales the corner
+/// path by (2,3), so the corner (30,30) is drawn at (60,90).
+@Test func theAnchorPointToolReachesAWrappedPathOnlyWhileIsolated() {
+    func probe(_ stack: [[Int]], _ x: Double, _ y: Double) -> String? {
+        let w = TransformedElem(child: s1CornerPath, matrix: .scale(2, 3), scaleStrokes: false)
+        let model = Model(document: Document(layers: [Layer(name: "L", children: [.live(.transformed(w))])],
+                                             selectedLayer: 0, selection: []))
+        model.layersIsolationStack = stack
+        let store = StateStore()
+        runEffects([["doc.path.probe_anchor_hit": ["x": x, "y": y, "hit_radius": 5]]],
+                   ctx: [:], store: store, platformEffects: buildYamlToolEffects(model: model))
+        return store.getTool("anchor_point", "mode") as? String
+    }
+    #expect(probe([], 60, 90) == "idle", "not isolated: a wrapper is one element")
+    #expect(probe([[0, 0]], 60, 90) == "pressed_corner", "isolated: the drawn corner")
+    #expect(probe([[0, 0]], 30, 30) == "idle", "isolated: the local corner draws nothing")
+}
+
+/// A path whose frame is SINGULAR (a group scaled to zero width) is skipped:
+/// its corner collapses onto (0,30) and cannot be mapped back.
+@Test func theAnchorPointToolSkipsAPathWithASingularFrame() {
+    let group: Element = .group(Group(children: [s1CornerPath], transform: .scale(0, 1)))
+    let model = Model(document: Document(layers: [Layer(name: "L", children: [group])], selectedLayer: 0, selection: []))
+    let store = StateStore()
+    runEffects([["doc.path.probe_anchor_hit": ["x": 0, "y": 30, "hit_radius": 5]]],
+               ctx: [:], store: store, platformEffects: buildYamlToolEffects(model: model))
+    #expect(store.getTool("anchor_point", "mode") as? String == "idle")
+}
+
+// MARK: - S2: Delete and Add Anchor Point hit a path WHERE IT IS DRAWN
+// Twins of the Rust `the_delete_anchor_point_tool_*` / `the_add_anchor_point_tool_*` tests.
+
+private func s2Click(_ model: Model, _ effect: String, _ x: Double, _ y: Double) {
+    runEffects([[effect: ["x": x, "y": y, "hit_radius": 5]]],
+               ctx: [:], store: StateStore(), platformEffects: buildYamlToolEffects(model: model))
+}
+
+/// The corner (30,30) is drawn at (70,80) under the rotated frame; a click
+/// there deletes it, a click at the local position deletes nothing.
+@Test func theDeleteAnchorPointToolDeletesACornerWhereItIsDrawnUnderRotation() {
+    let model = s1RotatedModel(s1CornerPath)
+    s2Click(model, "doc.path.delete_anchor_near", 30, 30)
+    #expect(s1Commands(model, [0, 0, 0, 0]).count == 3, "the local position draws nothing")
+    s2Click(model, "doc.path.delete_anchor_near", 70, 80)
+    #expect(s1Commands(model, [0, 0, 0, 0]) == [.moveTo(0, 0), .lineTo(60, 0)])
+}
+
+/// Delete reaches a Transformed wrapper's child only while isolated into it.
+/// The wrapper scales the corner path by (2,3): corner drawn at (60,90).
+@Test func theDeleteAnchorPointToolReachesAWrappedPathOnlyWhileIsolated() {
+    let w = TransformedElem(child: s1CornerPath, matrix: .scale(2, 3), scaleStrokes: false)
+    let model = Model(document: Document(layers: [Layer(name: "L", children: [.live(.transformed(w))])],
+                                         selectedLayer: 0, selection: []))
+    s2Click(model, "doc.path.delete_anchor_near", 60, 90)
+    #expect(s1Commands(model, [0, 0, 0]).count == 3, "not isolated: a wrapper is one element")
+    model.layersIsolationStack = [[0, 0]]
+    s2Click(model, "doc.path.delete_anchor_near", 60, 90)
+    #expect(s1Commands(model, [0, 0, 0]).count == 2, "isolated: the drawn corner is deleted")
+}
+
+/// Add measures in DOCUMENT space. The segment (0,0)-(10,10) in a group scaled
+/// (1,4) is drawn to (10,40); a click at (4,4) is closest at t = 2/17, so the
+/// new anchor is local (20/17, 20/17). Mapping the click to local first, (4,1),
+/// would pick t = 0.25 and put it at (2.5, 2.5).
+@Test func theAddAnchorPointToolMeasuresTheDrawnSegmentUnderNonUniformScale() {
+    let group: Element = .group(Group(children: [.path(Path(d: [.moveTo(0, 0), .lineTo(10, 10)], fillRule: .nonzero))],
+                                      transform: .scale(1, 4)))
+    let model = Model(document: Document(layers: [Layer(name: "L", children: [group])], selectedLayer: 0, selection: []))
+    s2Click(model, "doc.path.insert_anchor_on_segment_near", 4, 4)
+    let d = s1Commands(model, [0, 0, 0])
+    guard d.count == 3, case .lineTo(let x, let y) = d[1] else { Issue.record("one anchor inserted: \(d)"); return }
+    let want = 20.0 / 17.0
+    #expect(abs(x - want) < 1e-12 && abs(y - want) < 1e-12, "inserted at local (\(x), \(y)), want (\(want), \(want))")
+}
+
+// MARK: - S3: the Partial Selection marquee selects where a thing is DRAWN
+// Twins of the Rust `the_marquee_*` tests.
+
+private func s3Marquee(_ model: Model, _ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double) -> [ElementSelection] {
+    runEffects([["doc.partial_select_in_rect": ["x1": x1, "y1": y1, "x2": x2, "y2": y2, "additive": false]]],
+               ctx: [:], store: StateStore(), platformEffects: buildYamlToolEffects(model: model))
+    return model.document.selection
+}
+
+/// Under the rotated frame the corner anchor 1, local (30,30), is drawn at
+/// (70,80); the other two anchors are drawn at (100,50) and (100,110).
+@Test func theMarqueeSelectsAControlPointWhereItIsDrawnUnderRotation() {
+    let model = s1RotatedModel(s1CornerPath)
+    #expect(s3Marquee(model, 65, 75, 75, 85) == [ElementSelection.partial([0, 0, 0, 0], [1])])
+    #expect(s3Marquee(model, 25, 25, 35, 35).isEmpty, "the local position draws nothing")
+}
+
+/// A filled rect (0,0,30,30) in a group scaled 2 and moved (60,30) is drawn
+/// over (60..120, 30..90). A marquee inside it holds no corner and still
+/// touches the body: the element is selected with no control points.
+@Test func theMarqueeHitsABodyWhereItIsDrawnInAScaledGroup() {
+    let rect: Element = .rect(Rect(x: 0, y: 0, width: 30, height: 30, fill: Fill(color: Color(r: 1, g: 0, b: 0))))
+    let group: Element = .group(Group(children: [rect], transform: Transform(a: 2, b: 0, c: 0, d: 2, e: 60, f: 30)))
+    let model = Model(document: Document(layers: [Layer(name: "L", children: [group])], selectedLayer: 0, selection: []))
+    #expect(s3Marquee(model, 80, 50, 90, 60) == [ElementSelection.partial([0, 0, 0], [])])
+    #expect(s3Marquee(model, 130, 100, 140, 110).isEmpty, "outside the drawn body")
+    #expect(s3Marquee(model, 10, 10, 20, 20).isEmpty, "the local body draws nothing")
+}
+
+/// The marquee reaches a Transformed wrapper's child only while isolated into
+/// it. The wrapper scales a rect (2,2,10x10) by (2,3): corner 2 drawn at (24,36).
+@Test func theMarqueeReachesAWrappedChildsCornerOnlyWhileIsolated() {
+    let w = TransformedElem(child: .rect(Rect(x: 2, y: 2, width: 10, height: 10)), matrix: .scale(2, 3), scaleStrokes: false)
+    let model = Model(document: Document(layers: [Layer(name: "L", children: [.live(.transformed(w))])],
+                                         selectedLayer: 0, selection: []))
+    #expect(s3Marquee(model, 22, 34, 26, 38).allSatisfy { $0.path != [0, 0, 0] }, "not isolated: the child is unreachable")
+    model.layersIsolationStack = [[0, 0]]
+    #expect(s3Marquee(model, 22, 34, 26, 38) == [ElementSelection.partial([0, 0, 0], [2])], "isolated: the drawn corner")
+}
+
+/// Under a SINGULAR frame (a group scaled to zero width) the marquee selects
+/// nothing: the path's corner collapses onto (0,30).
+@Test func theMarqueeSkipsAnElementWithASingularFrame() {
+    let group: Element = .group(Group(children: [s1CornerPath], transform: .scale(0, 1)))
+    let model = Model(document: Document(layers: [Layer(name: "L", children: [group])], selectedLayer: 0, selection: []))
+    #expect(s3Marquee(model, -5, 25, 5, 35).isEmpty)
+}
+
+// MARK: - S4a: Smooth hits and fits where a path is DRAWN
+// The ORACLE: smoothing P inside a frame F, then mapping through F, equals
+// smoothing F(P) at the top level. Twin of Rust `the_smooth_tool_fits_in_document_space`.
+
+private func s4Zigzag() -> [PathCommand] {
+    [.moveTo(0, 0)] + (1...12).map { i in .lineTo(5 * Double(i), i % 2 == 1 ? 3 : 0) }
+}
+
+private func s4Smooth(_ d: [PathCommand], frame: Transform?, _ x: Double, _ y: Double) -> [PathCommand] {
+    let pathElem: Element = .path(Path(d: d, fillRule: .nonzero))
+    let child: Element = frame.map { .group(Group(children: [pathElem], transform: $0)) } ?? pathElem
+    let path: ElementPath = frame == nil ? [0, 0] : [0, 0, 0]
+    let model = Model(document: Document(layers: [Layer(name: "L", children: [child])], selectedLayer: 0,
+                                         selection: [ElementSelection.all(path)]))
+    runEffects([["doc.path.smooth_at_cursor": ["x": x, "y": y, "radius": 40, "fit_error": 2]]],
+               ctx: [:], store: StateStore(), platformEffects: buildYamlToolEffects(model: model))
+    return s1Commands(model, path)
+}
+
+private func s4Points(_ c: PathCommand) -> [Double] {
+    switch c {
+    case .moveTo(let x, let y), .lineTo(let x, let y): return [x, y]
+    case .curveTo(let x1, let y1, let x2, let y2, let x, let y): return [x1, y1, x2, y2, x, y]
+    default: return [.nan]
+    }
+}
+
+@Test func theSmoothToolFitsInDocumentSpace() {
+    let f = Transform(a: 2, b: 0, c: 0, d: 3, e: 100, f: 50)
+    // The cursor is local (30, 1.5), drawn at (160, 54.5).
+    let top = s4Smooth(mapPathCommands(s4Zigzag(), f), frame: nil, 160, 54.5)
+    let grouped = s4Smooth(s4Zigzag(), frame: f, 160, 54.5)
+    #expect(top.count < 13, "the oracle must smooth something: \(top.count) commands")
+    let mapped = mapPathCommands(grouped, f)
+    #expect(mapped.count == top.count)
+    for (a, b) in zip(mapped, top) {
+        let (pa, pb) = (s4Points(a), s4Points(b))
+        #expect(pa.count == pb.count && zip(pa, pb).allSatisfy { abs($0 - $1) < 1e-9 }, "\(a) vs \(b)")
+    }
+    #expect(s4Smooth(s4Zigzag(), frame: f, 30, 1.5) == s4Zigzag(), "the local position draws nothing")
+}
+
+/// Under a SINGULAR frame Smooth leaves the path alone. Twin of Rust
+/// `the_smooth_tool_skips_a_path_with_a_singular_frame`.
+@Test func theSmoothToolSkipsAPathWithASingularFrame() {
+    #expect(s4Smooth(s4Zigzag(), frame: .scale(1, 0), 30, 0) == s4Zigzag())
+}
+
+// MARK: - S4b: the Paintbrush edit hits and fits where a path is DRAWN
+// Twins of the Rust `the_paintbrush_*` tests.
+
+private func s4bEdit(_ d: [PathCommand], frame: Transform?, press: (Double, Double),
+                     drag: [(Double, Double)]) -> (String?, [PathCommand]) {
+    let pathElem: Element = .path(Path(d: d, fillRule: .nonzero))
+    let child: Element = frame.map { .group(Group(children: [pathElem], transform: $0)) } ?? pathElem
+    let path: ElementPath = frame == nil ? [0, 0] : [0, 0, 0]
+    let model = Model(document: Document(layers: [Layer(name: "L", children: [child])], selectedLayer: 0,
+                                         selection: [ElementSelection.all(path)]))
+    let store = StateStore()
+    let fx = buildYamlToolEffects(model: model)
+    runEffects([["doc.paintbrush.edit_start": ["x": press.0, "y": press.1, "within": 12]]],
+               ctx: [:], store: store, platformEffects: fx)
+    let mode = store.getTool("paintbrush", "mode") as? String
+    let buffer = frame == nil ? "s4b_top_swift" : "s4b_grouped_swift"
+    pointBuffersClear(buffer)
+    for p in drag { pointBuffersPush(buffer, p.0, p.1) }
+    runEffects([["doc.paintbrush.edit_commit": ["buffer": buffer, "fit_error": 2, "within": 12]]],
+               ctx: [:], store: store, platformEffects: fx)
+    pointBuffersClear(buffer)
+    return (mode, s1Commands(model, path))
+}
+
+@Test func thePaintbrushEditFitsInDocumentSpace() {
+    let f = Transform(a: 2, b: 0, c: 0, d: 3, e: 100, f: 50)
+    let d: [PathCommand] = [.moveTo(0, 0), .lineTo(20, 0), .lineTo(40, 0), .lineTo(60, 0)]
+    let drag: [(Double, Double)] = [(140, 52), (150, 60), (160, 64), (170, 60), (180, 51)]
+    let (topMode, top) = s4bEdit(mapPathCommands(d, f), frame: nil, press: (140, 50), drag: drag)
+    let (mode, grouped) = s4bEdit(d, frame: f, press: (140, 50), drag: drag)
+    #expect(topMode == "edit", "the oracle must enter edit mode")
+    #expect(mode == "edit", "the drawn point is a hit")
+    #expect(top != mapPathCommands(d, f), "the oracle must edit something")
+    let mapped = mapPathCommands(grouped, f)
+    #expect(mapped.count == top.count)
+    for (a, b) in zip(mapped, top) {
+        let (pa, pb) = (s4Points(a), s4Points(b))
+        #expect(pa.count == pb.count && zip(pa, pb).allSatisfy { abs($0 - $1) < 1e-9 }, "\(a) vs \(b)")
+    }
+    #expect(s4bEdit(d, frame: f, press: (20, 0), drag: drag).0 != "edit", "the local position draws nothing")
+}
+
+@Test func thePaintbrushEditSkipsAPathWithASingularFrame() {
+    let d: [PathCommand] = [.moveTo(0, 0), .lineTo(20, 0), .lineTo(40, 0)]
+    let (mode, out) = s4bEdit(d, frame: .scale(0, 1), press: (0, 0), drag: [(0, 0), (0, 5), (0, 0)])
+    #expect(mode != "edit")
+    #expect(out == d)
+}
+
+/// The COMMIT refuses a singular frame on its own: the edit state is primed by
+/// hand, at entry 2, because the collapsed points all tie and the exit search
+/// returns index 0 (an entry of 0 would end as a degenerate range first).
+@Test func thePaintbrushCommitSkipsAPathWithASingularFrame() {
+    let d: [PathCommand] = [.moveTo(0, 0), .lineTo(20, 0), .lineTo(40, 0)]
+    let group: Element = .group(Group(children: [.path(Path(d: d, fillRule: .nonzero))], transform: .scale(0, 1)))
+    let model = Model(document: Document(layers: [Layer(name: "L", children: [group])], selectedLayer: 0, selection: []))
+    let store = StateStore()
+    store.setTool("paintbrush", "edit_target_path", ["__path__": [0, 0, 0]])
+    store.setTool("paintbrush", "edit_entry_idx", 2)
+    let buffer = "s4b_singular_swift"
+    pointBuffersClear(buffer)
+    for p in [(0.0, 0.0), (0.0, 5.0), (0.0, 10.0), (0.0, 0.0)] { pointBuffersPush(buffer, p.0, p.1) }
+    runEffects([["doc.paintbrush.edit_commit": ["buffer": buffer, "fit_error": 2, "within": 12]]],
+               ctx: [:], store: store, platformEffects: buildYamlToolEffects(model: model))
+    pointBuffersClear(buffer)
+    #expect(s1Commands(model, [0, 0, 0]) == d)
+}
+
+// MARK: - S6: the Selection marquee and lasso select where a thing is DRAWN
+// Twins of the Rust `the_selection_*` tests.
+
+private func s6Model(layer layerT: Transform?, group groupT: Transform?) -> Model {
+    let rect: Element = .rect(Rect(x: 0, y: 0, width: 30, height: 30, fill: Fill(color: Color(r: 1, g: 0, b: 0))))
+    let child: Element = groupT.map { .group(Group(children: [rect], transform: $0)) } ?? rect
+    return Model(document: Document(layers: [Layer(name: "L", children: [child], transform: layerT)],
+                                    selectedLayer: 0, selection: []))
+}
+
+@Test func theSelectionLassoSelectsAMemberWhereItIsDrawn() {
+    let model = s6Model(layer: nil, group: Transform(a: 2, b: 0, c: 0, d: 2, e: 60, f: 30))
+    Controller(model: model).selectPolygon(polygon: [(80, 50), (100, 50), (90, 70)])
+    #expect(model.document.selection == [ElementSelection.all([0, 0])])
+    Controller(model: model).selectPolygon(polygon: [(5, 5), (25, 5), (15, 25)])
+    #expect(model.document.selection.isEmpty, "the local body draws nothing")
+}
+
+@Test func theSelectionMarqueeHonoursTheLayersTransform() {
+    let model = s6Model(layer: .translate(200, 0), group: nil)
+    Controller(model: model).selectRect(x: 210, y: 10, width: 5, height: 5)
+    #expect(model.document.selection == [ElementSelection.all([0, 0])])
+    Controller(model: model).selectRect(x: 10, y: 10, width: 5, height: 5)
+    #expect(model.document.selection.isEmpty, "the untranslated position draws nothing")
+}
+
+@Test func theSelectionMarqueeSkipsAMemberWithASingularFrame() {
+    let model = s6Model(layer: nil, group: .scale(0, 1))
+    Controller(model: model).selectRect(x: -5, y: -5, width: 10, height: 40)
+    #expect(model.document.selection.isEmpty)
+    Controller(model: model).selectPolygon(polygon: [(-5, -5), (5, -5), (0, 40)])
+    #expect(model.document.selection.isEmpty)
+}
+
+// MARK: - S5: the Path Eraser cuts where a path is DRAWN
+// Twins of the Rust `the_eraser_*` tests.
+
+private func s5Erase(_ len: Double, _ t: Transform, _ x: Double, _ y: Double) -> Model {
+    let path: Element = .path(Path(d: [.moveTo(0, 0), .lineTo(len, 0)], transform: t, fillRule: .nonzero))
+    let model = Model(document: Document(layers: [Layer(name: "L", children: [path])], selectedLayer: 0, selection: []))
+    runEffects([["doc.path.erase_at_rect": ["last_x": x, "last_y": y, "x": x, "y": y, "eraser_size": 2]]],
+               ctx: [:], store: StateStore(), platformEffects: buildYamlToolEffects(model: model))
+    return model
+}
+
+/// The line is 3 long locally and drawn 30 long (scaled 10), so an erase at
+/// its drawn middle splits it in two; judged by its local bounds it would be
+/// deleted. Twin of Rust `the_eraser_judges_fit_by_the_drawn_bounds`.
+@Test func theEraserJudgesFitByTheDrawnBounds() {
+    #expect(s5Erase(3, .scale(10, 10), 15, 0).document.layers[0].children.count == 2)
+}
+
+/// Under a SINGULAR transform the eraser leaves the path alone.
+@Test func theEraserSkipsAPathWithASingularFrame() {
+    let model = s5Erase(30, .scale(0, 1), 0, 0)
+    #expect(model.document.layers[0].children.count == 1)
+    #expect(s1Commands(model, [0, 0]).count == 2)
+}
+
 @Test func docPathCommitPartialMarqueeRectSelects() {
     let model = twoRectModel()
     let store = StateStore()
@@ -1840,4 +2282,65 @@ private func s7CommandCount(
     #expect(s7CommandCount(false, ins, 15, 107.5, at: [0, 1, 0]) == 4)
     #expect(s7CommandCount(true, ins, 15, 7.5, at: [0, 0]) == 3)
     #expect(s7CommandCount(true, ins, 15, 107.5, at: [0, 1, 0]) == 3)
+}
+
+// MARK: - brush.options_confirm reads whole numbers (bank 10-16 §1 item 1)
+//
+// A dialog commit stores an integral number as a Swift `Int`
+// (`valueToAnyDlg` -> `intIfIntegral`), and `as? Double` does not read a Swift
+// `Int` out of `Any`: the shape that collapsed the artboard resize (#470). The
+// defaults (0, 100, 5) are themselves whole, so only a value that DIFFERS from
+// its default can show the read failing.
+
+private func brushConfirm(_ dialog: [String: Any], mode: String = "create",
+                          slug: String = "") -> [String: Any]? {
+    let store = StateStore()
+    store.setDataPath("brush_libraries", ["lib": ["brushes": [
+        ["name": "Old", "slug": "old", "type": "calligraphic",
+         "angle": 1.0, "roundness": 2.0, "size": 3.0],
+    ]]])
+    store.initDialog("brush_options", defaults: dialog,
+                     params: ["mode": mode, "library": "lib", "brush_slug": slug])
+    let effects = buildYamlToolEffects(model: Model())
+    _ = effects["brush.options_confirm"]!(NSNull(), [:], store)
+    let brushes = store.getDataPath("brush_libraries.lib.brushes") as? [[String: Any]] ?? []
+    return brushes.first { ($0["slug"] as? String) == (mode == "create" ? "new" : slug) }
+}
+
+private func num(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue ?? (v as? Double) }
+
+@Test func brushOptionsConfirmCreateReadsWholeNumbers() {
+    let b = brushConfirm(["brush_name": "New", "brush_type": "calligraphic",
+                          "angle": 45, "roundness": 50, "size": 12])
+    #expect(num(b?["angle"]) == 45)
+    #expect(num(b?["roundness"]) == 50)
+    #expect(num(b?["size"]) == 12)
+}
+
+@Test func brushOptionsConfirmLibraryEditReadsWholeNumbers() {
+    let b = brushConfirm(["brush_name": "Old", "brush_type": "calligraphic",
+                          "angle": 45, "roundness": 50, "size": 12],
+                         mode: "library_edit", slug: "old")
+    #expect(num(b?["angle"]) == 45)
+    #expect(num(b?["roundness"]) == 50)
+    #expect(num(b?["size"]) == 12)
+}
+
+@Test func brushOptionsConfirmStillReadsFractions() {
+    // The control: a Double reads today, and must keep reading.
+    let b = brushConfirm(["brush_name": "New", "brush_type": "calligraphic",
+                          "angle": 45.5, "roundness": 50.5, "size": 12.5])
+    #expect(num(b?["angle"]) == 45.5)
+    #expect(num(b?["roundness"]) == 50.5)
+    #expect(num(b?["size"]) == 12.5)
+}
+
+// MARK: - strokeCompensation (Scale Strokes under a stored transform)
+
+@Test func strokeCompensationOnLeavesOffDividesAndAZeroScaleCompensatesNothing() {
+    #expect(strokeCompensation(sx: 1.5, sy: 1.5, scaleStrokes: true) == nil)
+    #expect(abs(strokeCompensation(sx: 1.5, sy: 1.5, scaleStrokes: false)! - 1.0 / 1.5) < 1e-12)
+    // A 0 % scale collapses the shape; 1/0 would write an infinite width.
+    #expect(strokeCompensation(sx: 0, sy: 2, scaleStrokes: false) == nil)
+    #expect(strokeCompensation(sx: 2, sy: 0, scaleStrokes: false) == nil)
 }

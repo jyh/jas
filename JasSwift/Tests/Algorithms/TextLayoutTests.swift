@@ -287,6 +287,54 @@ private func fixedMeasure(_ width: Double) -> (String) -> Double {
     #expect(computeCounters(segs) == [1, 0, 1])
 }
 
+// List-marker paragraph starts (PARAGRAPH.md: a paragraph is a
+// wrapper tspan; the run rule counts consecutive paragraphs). A
+// marker paragraph starts at each segment's first line AND after
+// each hard break inside a segment; a soft wrap starts nothing.
+private func markerReadout(_ content: String, _ segs: [ParagraphSegment],
+                           maxWidth: Double = 0) -> [String] {
+    let l = layoutTextWithParagraphs(content, maxWidth: maxWidth, fontSize: 10,
+                                     paragraphs: segs, measure: fixedMeasure(10))
+    return listMarkerParagraphs(lines: l.lines, segs: segs).map {
+        "\($0.lineIdx):\(markerText($0.style ?? "", counter: $0.counter))"
+    }
+}
+
+@Test func listMarkerEachWrapperStartsAParagraph() {
+    // Two num-decimal wrappers with no "\n" between them: the
+    // second wrapper is the second list item.
+    let segs = [
+        ParagraphSegment(charStart: 0, charEnd: 3, listStyle: "num-decimal"),
+        ParagraphSegment(charStart: 3, charEnd: 6, listStyle: "num-decimal"),
+    ]
+    #expect(markerReadout("OneTwo", segs) == ["0:1.", "1:2."])
+}
+
+@Test func listMarkerHardBreakInsideOneWrapperStartsAParagraph() {
+    let segs = [ParagraphSegment(charStart: 0, charEnd: 3, listStyle: "num-decimal")]
+    #expect(markerReadout("a\nb", segs) == ["0:1.", "1:2."])
+}
+
+@Test func listMarkerSoftWrapStartsNothing() {
+    // "aa bb" at 30 wide (marker gap 0) wraps into two lines of
+    // one paragraph: one marker.
+    let segs = [ParagraphSegment(charStart: 0, charEnd: 5, listStyle: "num-decimal",
+                                 markerGap: 0)]
+    let l = layoutTextWithParagraphs("aa bb", maxWidth: 30, fontSize: 10,
+                                     paragraphs: segs, measure: fixedMeasure(10))
+    #expect(l.lines.count == 2)
+    #expect(markerReadout("aa bb", segs, maxWidth: 30) == ["0:1."])
+}
+
+@Test func listMarkerBulletWrapperBreaksTheRun() {
+    let segs = [
+        ParagraphSegment(charStart: 0, charEnd: 1, listStyle: "num-decimal"),
+        ParagraphSegment(charStart: 1, charEnd: 2, listStyle: "bullet-disc"),
+        ParagraphSegment(charStart: 2, charEnd: 3, listStyle: "num-decimal"),
+    ]
+    #expect(markerReadout("abc", segs) == ["0:1.", "1:\u{2022}", "2:1."])
+}
+
 @Test func listStylePushesTextByMarkerGap() {
     let m: (String) -> Double = { Double($0.count) * 10.0 }
     let segs = [ParagraphSegment(charStart: 0, charEnd: 2,
@@ -482,4 +530,31 @@ private func fixedMeasure(_ width: Double) -> (String) -> Double {
                                       paragraphs: segs, measure: m)
     #expect(l.charCount == 17)
     #expect(l.glyphs.count == 17)
+}
+
+/// A hyphenated paragraph lays out by the per-character widths too (each
+/// character in its own tspan's face), as Rust's `layout_inner` does for its
+/// hyphenating path: here "information" is twice as wide as the measurer says.
+/// At 20 per character only "infor" (100) and the hyphen (10) fit after
+/// "go " (30) in 150; at the measurer's 10 the break would come later. The
+/// twin of jas_dioxus `a_hyphenated_line_draws_its_hyphen_in_the_broken_words_tspan`.
+@Test func aHyphenatedLayoutPlacesEachCharacterByItsOwnWidth() {
+    let m: (String) -> Double = { Double($0.count) * 10.0 }
+    let widths = Array(repeating: 10.0, count: 3) + Array(repeating: 20.0, count: 11)
+    let segs = [ParagraphSegment(charStart: 0, charEnd: 14, hyphenate: true)]
+    let l = layoutTextWithParagraphs("go information", maxWidth: 150, fontSize: 16,
+                                     paragraphs: segs, measure: m, perCharWidths: widths)
+    #expect(l.lines.count == 2)
+    #expect(l.lines[0].trailingHyphen, "line 1 breaks inside the word")
+    #expect(l.lines[0].end == 8, "only \"infor\" fits at its own width: \(l.lines[0].end)")
+    guard l.lines.count == 2 else { return }
+    let x = { (i: Int) in l.glyphs.first(where: { $0.idx == i && $0.line == (i < 8 ? 0 : 1) })?.x ?? -1 }
+    #expect(x(4) - x(3) == 20, "a bold character advances its own width")
+    #expect(x(9) - x(8) == 20, "the tail too")
+    #expect(l.glyphs.last(where: { $0.line == 0 })?.x == 130, "the hyphen follows the prefix at its own width")
+    // CONTROL: unhyphenated, the same widths already place the characters.
+    let plain = layoutTextWithParagraphs("go information", maxWidth: 150, fontSize: 16,
+                                         paragraphs: [ParagraphSegment(charStart: 0, charEnd: 14)],
+                                         measure: m, perCharWidths: widths)
+    #expect(plain.glyphs.first(where: { $0.idx == 4 })!.x - plain.glyphs.first(where: { $0.idx == 3 })!.x == 20)
 }

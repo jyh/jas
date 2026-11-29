@@ -52,6 +52,7 @@ actions:
       duplicate. Otherwise create a new tab, parse the SVG, and display it
       on the canvas. The tab label shows the filename.
     category: file
+    native: "the OS file-open dialog, then a tab per file the shell reads"
     effects:
       - log: "open_file: show native file dialog"
   save:
@@ -76,6 +77,7 @@ actions:
       SVG, updates the tab label to the new filename, and clears the
       modified flag.
     category: file
+    native: "the OS save dialog; the shell writes the file the engine serialises"
     enabled_when: "state.tab_count > 0"
     effects:
       - log: "save_as: show native save dialog"
@@ -88,6 +90,7 @@ actions:
       artist can take a revert back, and the modified flag is reset. Only
       enabled when the document has a filename and has been modified.
     category: file
+    native: "the shell re-reads the bytes the tab was opened from or last saved as"
     enabled_when: "active_document.is_modified and active_document.has_filename"
     effects:
       - log: "revert: reload {{active_document.filename}}"
@@ -103,7 +106,32 @@ actions:
           then:
             - open_dialog: { id: save_changes_window }
           else:
-            - log: "quit: close window"
+            - dispatch: close_window
+  close_window:
+    description: >
+      Close the application window without prompting. The host does it: a
+      native app closes its window, and the engine, which owns no window,
+      names it in its reply (`"close_window": true`) for the shell to act on,
+      as `remove_tab` names a tab removal. Reached from `quit` when no
+      document is modified, and from Save Changes' Don't Save. The browser
+      app has no window of its own to close, so there it does nothing.
+    category: file
+    effects:
+      - log: "close_window"
+  save_all_then_close:
+    description: >
+      Save every modified document, then close the application window. The
+      host does it, in that order, and closes only after every save
+      succeeded: a native app saves each tab and quits, and the engine, which
+      can neither save nor close, names it in its reply
+      (`"save_all_then_close": true`) for the shell to act on, as
+      `close_window` names a bare close. It is never `close_window`, because a
+      shell that closed on that before saving would lose the edits. Reached
+      from Save Changes' Save All. The browser app has no window of its own
+      to close, so there it does nothing.
+    category: file
+    effects:
+      - log: "save_all_then_close"
 
   # ── Edit ──────────────────────────────────────────────────
   undo:
@@ -115,8 +143,9 @@ actions:
     category: edit
     tier: 3
     enabled_when: "active_document.can_undo"
+    # The op layer's history (every runner's Model): STATUS-jas item 36.
     effects:
-      - log: "undo"
+      - doc.op: { op: undo }
   redo:
     description: >
       Redo the last undone operation. Pops the most recent entry from the
@@ -126,8 +155,9 @@ actions:
     category: edit
     tier: 3
     enabled_when: "active_document.can_redo"
+    # The op layer's history (every runner's Model): STATUS-jas item 36.
     effects:
-      - log: "redo"
+      - doc.op: { op: redo }
   cut:
     description: >
       Copy the selected objects to the clipboard as SVG markup, then delete
@@ -147,8 +177,10 @@ actions:
     category: edit
     tier: 3
     enabled_when: "active_document.has_selection"
+    # The payload is engine law; writing it to the system clipboard is the
+    # shell's (the engine names it as `clipboard_write`).
     effects:
-      - log: "copy: selection to clipboard"
+      - doc.copy_selection_to_clipboard
   paste:
     description: >
       Paste objects from the clipboard into the active document, offset 24
@@ -229,8 +261,11 @@ actions:
     category: edit
     tier: 3
     enabled_when: "state.tab_count > 0 && !active_document.active_layer_locked"
+    # The clipboard is the shell's to read; the paste law is the op layer's.
+    params:
+      clipboard: { type: string }
     effects:
-      - log: "paste: offset 24pt"
+      - doc.paste: { text: "param.clipboard", offset: 24, preserve_layers: false }
   paste_preserving_layers:
     description: >
       Paste objects from the clipboard while keeping the layer structure the
@@ -298,8 +333,11 @@ actions:
     category: edit
     tier: 3
     enabled_when: "state.tab_count > 0"
+    # The clipboard is the shell's to read; the paste law is the op layer's.
+    params:
+      clipboard: { type: string }
     effects:
-      - log: "paste_preserving_layers: offset 24pt"
+      - doc.paste: { text: "param.clipboard", offset: 24, preserve_layers: true }
   paste_in_place:
     description: >
       Paste objects from the clipboard at their original coordinates (no
@@ -326,8 +364,11 @@ actions:
     category: edit
     tier: 3
     enabled_when: "state.tab_count > 0 && !active_document.active_layer_locked"
+    # The clipboard is the shell's to read; the paste law is the op layer's.
+    params:
+      clipboard: { type: string }
     effects:
-      - log: "paste_in_place: offset 0"
+      - doc.paste: { text: "param.clipboard", offset: 0, preserve_layers: false }
   select_all:
     description: >
       Select all unlocked, visible objects in the active document. Hidden
@@ -360,16 +401,77 @@ actions:
     tier: 3
     enabled_when: "state.tab_count > 0"
     effects:
-      - log: "select_all"
+      # Through the op layer (`doc.op`), with no `snapshot`: selecting is not
+      # an edit. Until 2026-10-25 a `log` stub whose meaning lived in each
+      # port's native menu table and in two direct calls beside it.
+      - doc.op: { op: select_all }
   delete_selection:
     description: >
-      Delete the selected objects from the canvas. The deletion is recorded
-      on the undo stack. After deletion, the selection becomes empty.
+      Delete the selected objects from the canvas, as one undo step; the
+      selection becomes empty. The delete is reference-aware (warn, then
+      orphan): when deleting the selection would leave one or more live
+      instances pointing at a deleted target, nothing is deleted yet and the
+      delete_orphan_confirm dialog opens with that count; its Delete button
+      (delete_orphan_confirm_ok) commits the same delete and Cancel changes
+      nothing. A selection that holds a target and every reference to it
+      strands nothing, so it deletes at once. Every Delete route runs this:
+      the Delete and Backspace keys and a tool that dispatches
+      delete_selection; on the Mac, the canvas context menu's Delete too.
+      The menubar has no Delete item.
     category: edit
     tier: 3
     enabled_when: "active_document.has_selection"
     effects:
-      - log: "delete_selection"
+      - if:
+          condition: "active_document.selection_orphan_count > 0"
+          then:
+            - open_dialog:
+                id: delete_orphan_confirm
+                params: { count: "active_document.selection_orphan_count" }
+          else:
+            - snapshot
+            - doc.op: { op: delete_selection }
+  nudge_selection:
+    description: >
+      Move the selected objects by a small fixed step from the keyboard.
+      The arrow keys bind it (workspace/shortcuts.yaml): an arrow moves
+      the selection 1 pt in its direction and Shift with an arrow moves
+      it 10 pt. Up is toward smaller y, because the document's y axis
+      points down. The steps are the field's convention, a small step
+      and a large step ten times it under Shift: Figma nudges by 1 and
+      by 10 with Shift (help.figma.com, "Before you start", the nudge
+      amount preference), and Inkscape by 2 px and ten times that with
+      Shift (inkscape.org/doc/keys.html, Behavior > Steps).
+
+      The move is the same one a Selection-tool drag makes
+      (doc.translate_selection, journaled as the op move_selection), so
+      a nudge moves exactly what a drag of the same distance moves.
+      Undo follows the drag too: consecutive nudges of the SAME selection
+      coalesce into ONE undo step, as the frames of one drag do (the
+      journal's drag coalescing, OP_LOG.md §9), so pressing an arrow ten
+      times and undoing once puts the selection back where the first
+      press found it. Any other edit, or a different selection, between
+      two nudges starts a new step.
+
+      It does nothing when nothing is selected, and that is not an edit:
+      no undo step is recorded. An arrow pressed while the keyboard
+      belongs to something else does not reach this action at all: a
+      text field or a focused panel control keeps its own arrow keys,
+      and so does a tool that is editing text (the Type tool moves its
+      caret).
+    category: edit
+    tier: 3
+    enabled_when: "active_document.has_selection"
+    # No defaults: every binding in shortcuts.yaml supplies both, and the
+    # param-defaults census (ActionParamDefaultsTests) stays at three.
+    params:
+      dx: { type: number }
+      dy: { type: number }
+    effects:
+      - "doc.snapshot": {}
+      - "doc.translate_selection":
+          dx: "param.dx"
+          dy: "param.dy"
 
   # ── Object ────────────────────────────────────────────────
   group:
@@ -422,18 +524,28 @@ actions:
     tier: 3
     enabled_when: "active_document.selection_count >= 2"
     effects:
-      - log: "group"
+      # One undo step through the op layer (`doc.op`); until 2026-10-25 a
+      # `log` stub whose meaning lived in each port's native menu table.
+      - snapshot
+      - doc.op: { op: group_selection }
   ungroup:
     description: >
       Ungroup the selected Group elements one level, replacing each group
-      with its direct children at the group's z-order position. Non-group
-      objects in the selection are left unchanged. The children become the
-      new selection.
+      with its direct children at the group's z-order position, inside the
+      group's own parent: a group nested in another group gives its members
+      to that outer group, not to the layer. When a group and one of its
+      ancestors are both selected, both are ungrouped and every member lands
+      at the outer group's position. Non-group objects in the selection are
+      left unchanged. The children become the new selection, in every layer
+      and group the selection touched.
     category: object
     tier: 3
     enabled_when: "active_document.has_selection"
     effects:
-      - log: "ungroup"
+      # One undo step through the op layer (`doc.op`); until 2026-10-25 a
+      # `log` stub whose meaning lived in each port's native menu table.
+      - snapshot
+      - doc.op: { op: ungroup_selection }
   ungroup_all:
     description: >
       Recursively ungroup every unlocked Group in the document until no
@@ -446,7 +558,10 @@ actions:
     tier: 3
     enabled_when: "state.tab_count > 0"
     effects:
-      - log: "ungroup_all"
+      # One undo step through the op layer (`doc.op`); until 2026-10-25 a
+      # `log` stub whose meaning lived in each port's native menu table.
+      - snapshot
+      - doc.op: { op: ungroup_all }
   lock:
     description: >
       Lock the selected elements to prevent editing. Locked objects cannot
@@ -475,7 +590,10 @@ actions:
     tier: 3
     enabled_when: "active_document.has_selection"
     effects:
-      - log: "lock"
+      # One undo step through the op layer (`doc.op`); until 2026-10-25 a
+      # `log` stub whose meaning lived in each port's native menu table.
+      - snapshot
+      - doc.op: { op: lock_selection }
   unlock_all:
     description: >
       Unlock all locked elements in the active document, making them
@@ -489,7 +607,11 @@ actions:
     tier: 3
     enabled_when: "state.tab_count > 0"
     effects:
-      - log: "unlock_all"
+      # One undo step through the op layer every port has (`doc.op`); until
+      # 2026-10-25 a `log` stub whose meaning lived in each port's native menu
+      # table (menu_native.rs, MenuActions.swift).
+      - snapshot
+      - doc.op: { op: unlock_all }
   hide_selection:
     description: >
       Hide the selected elements from the canvas. Hidden objects are not
@@ -500,7 +622,11 @@ actions:
     tier: 3
     enabled_when: "active_document.has_selection"
     effects:
-      - log: "hide_selection"
+      # One undo step through the op layer every port has (`doc.op`); until
+      # 2026-10-25 a `log` stub whose meaning lived in each port's native menu
+      # table (menu_native.rs, MenuActions.swift).
+      - snapshot
+      - doc.op: { op: hide_selection }
   show_all:
     description: >
       Show all hidden elements in the active document, making them visible
@@ -510,7 +636,11 @@ actions:
     tier: 3
     enabled_when: "state.tab_count > 0"
     effects:
-      - log: "show_all"
+      # One undo step through the op layer every port has (`doc.op`); until
+      # 2026-10-25 a `log` stub whose meaning lived in each port's native menu
+      # table (menu_native.rs, MenuActions.swift).
+      - snapshot
+      - doc.op: { op: show_all }
 
   # ── View ──────────────────────────────────────────────────
   zoom_in:
@@ -699,7 +829,8 @@ actions:
     description: >
       Open the modal color picker dialog for the color the target param
       names. The target is "fill" or "stroke", the active fill or stroke
-      color, or a field of the dialog that is open now, written
+      color, "gradient_stop", the selected stop of the selection's gradient
+      (the Gradient panel), or a field of the dialog that is open now, written
       "dialog.<field>" (Layer Options' swatch passes "dialog.color",
       Artboard Options' passes "dialog.fill"), and then the opener also
       passes that field's current color as the color param. The picker
@@ -763,9 +894,22 @@ actions:
       SHAPE's fill: clicking Solid on a stroke-only shape paints its fill
       black. With nothing selected it asks about the default fill, and with a
       mixed selection the guard sees the default standing in scope and the
-      click is a no-op.
+      click is a no-op. It also DEMOTES (GRADIENT.md §Demotion to solid; this
+      button is the one demote trigger), FIRST: every selected member whose
+      active attribute holds a gradient takes the gradient's FIRST stop as its
+      solid colour and the gradient is discarded. The solid's other properties
+      are kept (a fill's opacity; a stroke's width, caps and dashes). One undo
+      step for the whole click. KNOWN LIMIT: a member with NO solid under its
+      gradient ends black, not on its first stop, because the null guard reads
+      the active colour as it stood when the click began (none) and runs after
+      the demote. Its first stop is black anyway unless it was edited. The
+      demote runs first because the other order splits the ports: a colour
+      write clears the gradient in one port and carries it in the other (the
+      named cross-port delta under EDIT_SEMANTICS_FREEZE §3.6, unruled).
     category: fill_stroke
     effects:
+      - snapshot
+      - doc.demote_to_solid: { fill_on_top: "state.fill_on_top" }
       - if:
           condition: "state.fill_on_top"
           then:
@@ -781,17 +925,22 @@ actions:
 
   set_fill_type_gradient:
     description: >
-      Sets the active attribute (fill or stroke, per fill_on_top) to gradient
-      fill mode. Currently a placeholder — gradient editing is not yet
-      implemented, so this action declares NO effects and a dispatch is a
-      silent no-op. Because of that, the control that invokes it (the
-      fill/stroke widget's Gradient button) is rendered DISABLED rather than
-      merely inert: an enabled control that can never do anything is a dead
-      control. The behavior stays declared on the button, so the wiring is
-      already in place when this action grows effects — at which point the
-      button's bind.disabled comes off in the same change.
+      Ensures the active attribute (fill or stroke, per fill_on_top) is a
+      gradient (GRADIENT.md §Fill-type coupling, the Gradient button). Every
+      selected paintable member whose active attribute holds no gradient is
+      promoted from ITS OWN seed: a solid colour C gives [C@0, #ffffff@100],
+      none gives [#000000@0, #ffffff@100]; linear, angle 0, aspect 100 %,
+      classic, no dither, within. A member that already holds a gradient keeps
+      it, a selected group reaches its members at any depth, and the solid
+      fill/stroke under the gradient is left alone (it is what the Color
+      button demotes to). Each member keeps its own colour rather than all
+      taking the first member's: the button ensures each attribute's TYPE.
+      With nothing selected, or every member already a gradient, nothing
+      changes and no undo step is added.
     category: fill_stroke
-    effects: []
+    effects:
+      - snapshot
+      - doc.promote_to_gradient: { fill_on_top: "state.fill_on_top" }
 
   invert_active_color:
     description: >
@@ -849,12 +998,14 @@ actions:
       Toggle a pane's visibility. When hidden, the pane is removed from
       the layout and adjacent panes may expand to fill the space. When
       shown, the pane reappears at its last position. Controlled via the
-      Window menu checkmarks for Toolbar and Panels.
+      Window menu checkmarks for Toolbar and Panels and by the toolbar's
+      close button. The pane layout decides: the pane is hidden if it is
+      visible and shown if it is hidden (the layout op `toggle_pane`).
     category: window
     params:
       pane: { type: enum, values: [toolbar, canvas, dock] }
     effects:
-      - toggle: "{{param.pane}}_visible"
+      - layout: { op: toggle_pane, kind: param.pane }
   toggle_panel:
     description: >
       Show or hide a dock panel from the Window menu. Every Window-menu
@@ -870,31 +1021,35 @@ actions:
       to dock_main's LAST group, and it becomes that group's active
       (front) tab. When the panel IS on screen it is hidden: it is removed
       from its group via the close_panel operation, and if that leaves the
-      group empty the group is removed automatically.
+      group empty the group is removed automatically. A panel that is in a
+      group but drawn nowhere (a background tab, or inside a collapsed group
+      or dock) is NOT on screen: it is raised where it stands (made its
+      group's active tab, its group and dock expanded), never closed.
 
-      Dock-group mutation cannot be expressed with the declarative effect
-      vocabulary, so each active port implements this action natively
-      against its own workspace_layout dock model per the contract stated
-      in this description. Exact equivalence is the law: all ports show,
-      hide, place, and activate identically. This is the single generic
-      panel-toggle path — there are no per-panel variants.
+      Whenever this leaves the panel on screen (shown or raised), the dock
+      that holds it scrolls, if it scrolls at all, so that the panel's group
+      is inside the dock's visible area: a person who asked for a panel sees
+      it. This is a view act; the layout is unchanged. "On screen" above is
+      still the layout's fact, so a click on an active panel that is scrolled
+      out of view hides it (a stated limit, not yet decided otherwise).
+
+      The layout op `toggle_panel` decides, on the dock layout: it hides the
+      panel if it is on screen and reveals it otherwise, exactly as above.
+      This is the single generic panel-toggle path — there are no per-panel
+      variants.
     category: window
     params:
       panel: { type: enum, values: [layers, color, swatches, brushes, gradient, stroke, properties, character, paragraph, artboards, align, boolean, opacity, magic_wand, symbols, concepts] }
     effects:
-      # Native-implemented per the description above: dock-group placement,
-      # dock visibility/expansion, and activation all happen in each port's
-      # native code, not through a declarative effect. This breadcrumb is
-      # the only declarative trace (mirrors the open_file / save_as native
-      # dialogs), NOT the behavior.
-      - log: "toggle_panel (native): {{param.panel}}"
+      - layout: { op: toggle_panel, kind: param.panel }
   toggle_canvas_maximize:
     description: >
       Toggle the canvas pane between maximized (fills the entire viewport,
-      title bar hidden) and its normal size within the pane layout.
+      title bar hidden) and its normal size within the pane layout. The
+      flag lives on the pane layout (the layout op `toggle_canvas_maximized`).
     category: window
     effects:
-      - toggle: canvas_maximized
+      - layout: { op: toggle_canvas_maximized }
   maximize_canvas:
     description: >
       Maximize the canvas pane to fill the entire viewport. The canvas
@@ -1095,6 +1250,8 @@ actions:
       Show a hidden panel by adding it to the last group of the anchored
       dock. Makes the dock visible and expanded, and activates the newly
       shown panel.
+      The dock then scrolls, if it scrolls at all, so that the panel's group
+      is inside its visible area (a view act, as in toggle_panel).
     category: panel
     params:
       panel: { type: enum, values: [layers, color, stroke, properties, align] }
@@ -1153,14 +1310,15 @@ actions:
       - close_dialog
   close_without_saving:
     description: >
-      Close the tab or window without saving changes. Called from the
-      save-changes dialog when the user clicks Discard or Don't Save.
-      Closes the dialog first, then proceeds with the close operation,
-      discarding any unsaved modifications.
+      Close the window without saving changes. Called from the
+      save_changes_window dialog when the user clicks Don't Save (the tab
+      dialog's Discard is `discard_and_close_tab`). Closes the dialog, then
+      closes the window with `close_window`, discarding any unsaved
+      modifications.
     category: dialog
     effects:
       - close_dialog: null
-      - log: "close_without_saving"
+      - dispatch: close_window
   discard_and_close_tab:
     description: >
       Close a document tab without saving its changes. Called from the
@@ -1190,57 +1348,98 @@ actions:
     description: >
       Save all modified documents and then close the application window.
       Called from the save_changes_window dialog when the user clicks
-      Save All. Iterates through all open tabs, saves any with unsaved
-      changes, then closes the dialog and the application.
+      Save All. Closes the dialog, then hands the saving and the close to
+      the host with `save_all_then_close`, which saves every tab with
+      unsaved changes and closes the application only after they are saved.
     category: dialog
     effects:
-      - log: "save_all_and_close"
       - close_dialog: null
+      - dispatch: save_all_then_close
 
 
   new_swatch:
     description: >
-      Create a new swatch in the active library using the current fill/stroke color (per fill_on_top). Opens the Swatch Options dialog in create mode, initialized from the active color.
+      Create a new swatch in the active library using the current fill/stroke color (per fill_on_top). Opens the Swatch Options dialog in create mode, initialized from the active color, on the panel's selected library (panel.selected_library), which its OK appends to. With no library selected, OK appends nothing.
     category: swatches
     effects:
       # Each param is an EXPRESSION, so a literal is quoted inside it: a bare
       # `create` is an unknown name and evaluates to null in every port.
-      - open_dialog: { id: 'swatch_options', params: {'mode': "'create'", 'color': 'if state.fill_on_top then state.fill_color else state.stroke_color', 'color_mode': "'rgb'", 'swatch_name': "''"} }
+      - open_dialog: { id: 'swatch_options', params: {'mode': "'create'", 'color': 'if state.fill_on_top then state.fill_color else state.stroke_color', 'color_mode': "'rgb'", 'swatch_name': "''", 'library': 'panel.selected_library'} }
 
   duplicate_swatch:
     description: >
-      Duplicate the currently selected swatch(es) in the active library. New swatches are inserted immediately after the originals with " copy" appended to the name.
+      Duplicate every swatch in panel.selected_swatches (indices into
+      panel.selected_library). The indices are taken in ascending order and
+      a negative or out-of-range index is skipped. Each copy keeps every
+      field of its original, has " copy" appended to its name, and is
+      inserted immediately after its original; later originals shift down
+      by one per copy already inserted. The copies become the new
+      selection. Not undoable: swatch libraries are app-global and undo is
+      per document.
     category: swatches
     effects:
-      - log: "duplicate_swatch"
+      - "swatch.duplicate_selected":
+          library: "panel.selected_library"
+          indices: "panel.selected_swatches"
 
   delete_swatch:
     description: >
-      Delete the currently selected swatch(es) from the active library. Selection is cleared after deletion.
+      Permanently remove every swatch in panel.selected_swatches (indices
+      into panel.selected_library). The indices are taken in descending
+      order, so one removal never shifts another, and a negative or
+      out-of-range index is skipped. The selection is cleared. Not
+      undoable: swatch libraries are app-global and undo is per document.
     category: swatches
     effects:
-      - log: "delete_swatch"
+      - "swatch.delete_selected":
+          library: "panel.selected_library"
+          indices: "panel.selected_swatches"
 
   select_all_unused_swatches:
     description: >
-      Select all swatches in the panel whose color does not appear anywhere in the current document as a fill or stroke color.
+      Replace panel.selected_swatches with the index of every swatch in
+      panel.selected_library whose color appears nowhere in the current
+      document as a fill or stroke color, in library order. Colors compare
+      as lower-case six-digit hex without the "#", so a swatch declared
+      "#FF0000" matches a red fill. Every element counts, selected or not,
+      at any depth inside layers and groups. An empty document selects
+      every swatch. The library itself is not changed.
     category: swatches
     effects:
-      - log: "select_all_unused_swatches"
+      - "swatch.select_unused":
+          library: "panel.selected_library"
 
   add_used_colors:
     description: >
-      Scan the active document for all unique fill and stroke colors in use and add swatches for any that are not already present in the active swatch library. New swatches are appended to the end of the library.
+      Scan the current document for every unique fill and stroke color in
+      use (every element, at any depth) and append a swatch to
+      panel.selected_library for each one the library does not already
+      hold. Colors compare as lower-case six-digit hex without the "#". The
+      new swatches are appended in ascending hex order, each named
+      "R=<r> G=<g> B=<b>" with its decimal components, with color "#<hex>",
+      color_mode rgb, color_type process and global false. The selection is
+      not changed.
     category: swatches
     effects:
-      - log: "add_used_colors"
+      - "swatch.add_used_colors":
+          library: "panel.selected_library"
 
   sort_swatches_by_name:
     description: >
-      Permanently reorder swatches in the active library alphabetically by swatch name. This modifies the library data in place.
+      Permanently reorder panel.selected_library's swatches by name,
+      case-sensitive and lexicographic by Unicode code point: every
+      upper-case ASCII letter sorts before every lower-case one, and two
+      names that differ only in Unicode normalization are NOT equal (a
+      decomposed "e" + combining acute sorts with the "e"s, a precomposed
+      "é" after "z"). No locale collation. The sort is stable, so swatches
+      with equal names keep their relative order; a swatch with no name
+      sorts as the empty string. The selection is cleared, because it holds
+      indices and the indices now name different swatches. Only the
+      selected library moves; an unknown library is a no-op.
     category: swatches
     effects:
-      - log: "sort_swatches_by_name"
+      - "swatch.sort_by_name":
+          library: "panel.selected_library"
 
   set_swatch_thumbnail_size:
     description: >
@@ -1253,7 +1452,15 @@ actions:
 
   open_swatch_options:
     description: >
-      Open the Swatch Options dialog. In edit mode, populates fields from the selected swatch (passed via params: swatch_name, color, color_mode, library, index). In create mode, populates from the current active color.
+      Open the Swatch Options dialog on one swatch: the one the caller
+      names by library and index (a library tile's double-click passes
+      them, with its name, color and color mode), else the FIRST selected
+      swatch (panel.selected_swatches[0] in panel.selected_library), which
+      is what the panel menu means, since it passes only the mode. In edit
+      mode a field the caller did not pass is read from that swatch. In
+      create mode the dialog starts from the passed name, color (a
+      recent-colour tile passes its colour) and color mode, and the swatch
+      is appended to that library on OK.
     category: swatches
     params:
       mode: { type: enum, values: ['edit', 'create'] }
@@ -1263,29 +1470,209 @@ actions:
       library: { type: string, optional: True }
       index: { type: number, optional: True }
     effects:
-      - open_dialog: { id: 'swatch_options', params: {'mode': 'param.mode', 'swatch_name': 'param.swatch_name', 'color': 'param.color', 'color_mode': 'param.color_mode', 'library': 'param.library', 'index': 'param.index'} }
+      - open_dialog:
+          id: swatch_options
+          params:
+            mode: "param.mode"
+            swatch_name: "if param.mode == 'edit' and param.swatch_name == null then data.swatch_libraries[panel.selected_library].swatches[panel.selected_swatches.0].name else param.swatch_name"
+            color: "if param.mode == 'edit' and param.color == null then data.swatch_libraries[panel.selected_library].swatches[panel.selected_swatches.0].color else param.color"
+            color_mode: "if param.mode == 'edit' and param.color_mode == null then data.swatch_libraries[panel.selected_library].swatches[panel.selected_swatches.0].color_mode else param.color_mode"
+            library: "if param.library == null then panel.selected_library else param.library"
+            index: "if param.index == null then panel.selected_swatches.0 else param.index"
 
   swatch_options_confirm:
     description: >
-      Confirm the Swatch Options dialog. In edit mode, updates the selected swatch with the dialog values. In create mode, appends a new swatch to the selected library. Closes the dialog.
+      Confirm the Swatch Options dialog with the dialog's name, color and
+      color mode and the swatch it was opened on (library, index), all
+      passed by the OK button. In edit mode that swatch is REPLACED by
+      {name, color, color_mode, color_type: process, global: false}; an
+      index out of range changes nothing. In create mode the swatch is
+      appended to that library. An unknown library changes nothing. The dialog closes either way. Not undoable: swatch
+      libraries are app-global and undo is per document.
     category: swatches
+    params:
+      mode: { type: string }
+      swatch_name: { type: string }
+      color: { type: color }
+      color_mode: { type: string }
+      library: { type: string }
+      index: { type: number, optional: True }
     effects:
-      - log: "swatch_options_confirm"
-      - close_dialog: None
+      - "swatch.store":
+          mode: "param.mode"
+          library: "param.library"
+          index: "param.index"
+          name: "param.swatch_name"
+          color: "param.color"
+          color_mode: "param.color_mode"
+      - close_dialog: null
+
+  toggle_swatch_library_open:
+    description: >
+      Open or close one swatch library in the Swatches panel. The library
+      is named by its id (param.library). If an entry with that id is in
+      panel.open_libraries it is removed, whatever its collapsed state;
+      otherwise the entry {id: <id>, collapsed: false} is appended, so a
+      library opens expanded below the ones already open. Closing the
+      library that holds the swatch selection leaves the selection as it
+      is.
+    category: swatches
+    params:
+      library: { type: string }
+    effects:
+      - list_toggle:
+          target: panel.open_libraries
+          panel: swatches
+          value: param.library
+          key: id
+          insert: { collapsed: false }
+
+  gradient_save_library:
+    description: >
+      Open the Save Gradient Library dialog on the Gradient panel's active
+      library. The dialog receives the library's id as param.library and
+      proposes its display name as the name to save under (empty when it has
+      none). Saving is the dialog's Save button, gradient_save_library_confirm.
+    category: panel
+    effects:
+      - open_dialog:
+          id: gradient_library_save
+          params:
+            library: "panel.active_library_id"
+            name: "data.gradient_libraries[panel.active_library_id].name"
+
+  gradient_save_library_confirm:
+    description: >
+      Save the gradient library the dialog was opened on under the entered
+      name, then close the dialog. The rules are Save Brush Library's and
+      Save Swatch Library's: the name becomes an id (lower-case ASCII letters
+      and digits kept, every other run of characters one underscore, leading
+      and trailing underscores trimmed, "library" if nothing is left); when
+      the id is the source library's own id the save is in place and only
+      the name changes; when it names a different existing library the first
+      free "_2", "_3", ... suffix is taken. A new library is a copy of the
+      source with the new name and becomes the ACTIVE library, because the
+      Gradient panel shows one library at a time. Every save asks the host to
+      write the library's file (the interpreter itself writes no file): on
+      the web as a download of <id>.json, on the Mac under the user's
+      Application Support gradients folder, each the shape of the
+      workspace/gradients/ files. An empty name or a missing source library
+      saves nothing. A desktop host (the Mac, Windows) reads its saved libraries back at
+      the next launch: each replaces the bundle's library of the same id, and a
+      new id is added (test_fixtures/algorithms/user_library_merge.json).
+    category: panel
+    params:
+      library: { type: string, description: "Id of the library being saved" }
+      name: { type: string, description: "The name to save it under" }
+    effects:
+      - gradient.save_library: { library: "param.library", name: "param.name" }
+      - close_dialog: null
+
+  gradient_reverse:
+    description: >
+      Reverse Gradient, the Gradient panel menu's first row (GRADIENT.md
+      §Panel menu): flip the stops of the gradient the panel shows end to
+      end. The panel's stops are taken in location order (two stops at the
+      same location keep their stored order), reversed, and each moves to
+      100 minus its location, so the last colour now starts the gradient.
+      Each midpoint keeps its place between the same two colours: the
+      midpoint between two neighbours is that pair's old midpoint measured
+      from the other end (100 minus it), and the new last stop's midpoint
+      is 50. Colours and opacities are unchanged. The new stops are written
+      to gradient_stops, the slider's whole-list write, so they reach the
+      selection's gradient (its fill or stroke, per fill_on_top) the same
+      way a slider gesture does. The menu row is enabled only while
+      something is selected, the selection's active attribute holds a
+      gradient (the panel is not showing a seeded preview), and that
+      gradient is not freeform.
+    category: panel
+    effects:
+      - set: { gradient_stops: "gradient_reversed(panel.stops)" }
+
+  gradient_distribute_stops:
+    description: >
+      Distribute Stops Evenly, the Gradient panel menu's second row
+      (GRADIENT.md §Panel menu): space the stops of the gradient the panel
+      shows at equal intervals. The panel's stops are taken in location
+      order (two stops at the same location keep their stored order); the
+      first moves to 0 %, the last to 100 %, and stop i of n to
+      100 × i ÷ (n − 1) %. Every midpoint resets to 50. Colours and
+      opacities are unchanged. The new stops are written to gradient_stops,
+      the slider's whole-list write, so they reach the selection's gradient
+      the same way a slider gesture does. The menu row is enabled under the
+      same conditions as Reverse Gradient, and only with more than two
+      stops: two stops are already at 0 % and 100 % after any distribution.
+    category: panel
+    effects:
+      - set: { gradient_stops: "gradient_distributed(panel.stops)" }
+
+  gradient_reset_midpoints:
+    description: >
+      Reset Midpoints, the Gradient panel menu's third row (GRADIENT.md
+      §Panel menu): return every midpoint of the gradient the panel shows to
+      50 %, halfway between its two stops. Stop locations, colours,
+      opacities and their stored order are unchanged. The new stops are
+      written to gradient_stops, the slider's whole-list write, so they
+      reach the selection's gradient the same way a slider gesture does.
+      The menu row is enabled under the same conditions as Reverse
+      Gradient.
+    category: panel
+    effects:
+      - set: { gradient_stops: "gradient_midpoints_reset(panel.stops)" }
+
+  set_gradient_active_library:
+    description: >
+      Make one gradient library the Gradient panel's active library
+      (panel.active_library_id), the one whose tiles the preset strip
+      shows. The library is named by its id (param.library); nothing
+      checks that a library with that id exists, as the dropdown's own
+      write does not.
+    category: panel
+    params:
+      library: { type: string }
+    effects:
+      - set_panel_state: { panel: gradient, key: active_library_id, value: "param.library" }
 
   save_swatch_library:
     description: >
-      Open the Save Swatch Library dialog prompting the user for a library name and saving the active library to workspace/swatches/.
+      Open the Save Swatch Library dialog on the Swatches panel's selected
+      library. The dialog receives the library's id as param.library and
+      proposes the library's display name as the name to save under (empty
+      when the library has no name). Saving is the dialog's Save button,
+      save_swatch_library_confirm.
     category: swatches
     effects:
-      - open_dialog: { id: 'swatch_library_save' }
+      - open_dialog:
+          id: swatch_library_save
+          params:
+            library: "panel.selected_library"
+            name: "data.swatch_libraries[panel.selected_library].name"
 
   save_swatch_library_confirm:
     description: >
-      Confirm saving the swatch library under the entered name. Closes the dialog on success.
+      Save the swatch library the dialog was opened on under the entered
+      name, then close the dialog. The rules are Save Brush Library's: the
+      name becomes an id (lower-case ASCII letters and digits kept, every
+      other run of characters one underscore, leading and trailing
+      underscores trimmed, "library" if nothing is left); when the id is the
+      source library's own id the save is in place and only the name
+      changes; when it names a different existing library the first free
+      "_2", "_3", ... suffix is taken. A new library is a copy of the source
+      with the new name; it is opened expanded at the end of the
+      open-library list and becomes the selected library, with the swatch
+      selection kept. Every save asks the host to write the library's file
+      (the interpreter itself writes no file): on the web, as a download of
+      <id>.json, the shape of the workspace/swatches/ files. An empty name
+      or a missing source library saves nothing. A desktop host (the Mac, Windows) reads its saved libraries back at
+      the next launch: each replaces the bundle's library of the same id, and a
+      new id is added (test_fixtures/algorithms/user_library_merge.json).
     category: swatches
+    params:
+      library: { type: string, description: "Id of the library being saved" }
+      name: { type: string, description: "The name to save it under" }
     effects:
-      - log: "save_swatch_library_confirm"
+      - swatch.save_library: { library: "param.library", name: "param.name" }
+      - close_dialog: null
       - close_dialog: None
 
   # ── Stroke ───────────────────────────────────────────────
@@ -1327,6 +1714,136 @@ actions:
     effects:
       - set_panel_state: { panel: stroke, key: align_stroke, value: "param.align" }
       - set: { stroke_align: "param.align" }
+
+  toggle_opacity_thumbnails:
+    description: >
+      Show or hide the Opacity panel's preview thumbnails (the panel menu's Hide Thumbnails / Show Thumbnails). The checkmark reads panel.thumbnails_hidden.
+    category: appearance
+    effects:
+      - set_panel_state: { panel: opacity, key: thumbnails_hidden, value: "not panel.thumbnails_hidden" }
+
+  toggle_opacity_options:
+    description: >
+      Show or hide the Opacity panel's options row (the panel menu's Show Options). The checkmark reads panel.options_shown.
+    category: appearance
+    effects:
+      - set_panel_state: { panel: opacity, key: options_shown, value: "not panel.options_shown" }
+
+  toggle_opacity_slider:
+    description: >
+      Show or hide the Opacity panel's slider row (the chevron beside the Opacity field). Panel-local UI: the document is unchanged.
+    category: appearance
+    effects:
+      - set_panel_state: { panel: opacity, key: slider_shown, value: "not panel.slider_shown" }
+
+  toggle_new_masks_clipping:
+    description: >
+      Flip the document preference for whether a newly made opacity mask clips (the panel menu's New Opacity Masks Are Clipping). Existing masks are unchanged. Make Mask and Make Opacity Mask read it.
+    category: appearance
+    effects:
+      - set_panel_state: { panel: opacity, key: new_masks_clipping, value: "not panel.new_masks_clipping" }
+
+  toggle_new_masks_inverted:
+    description: >
+      Flip the document preference for whether a newly made opacity mask is inverted (the panel menu's New Opacity Masks Are Inverted). Existing masks are unchanged. Make Mask and Make Opacity Mask read it.
+    category: appearance
+    effects:
+      - set_panel_state: { panel: opacity, key: new_masks_inverted, value: "not panel.new_masks_inverted" }
+
+  toggle_page_isolated_blending:
+    description: >
+      Turn Page Isolated Blending on or off (the Opacity panel menu). When it
+      is on, the document's top-level layers composite onto a transparent
+      backdrop first, and the result lands on the page once, so a layer with
+      a blending mode blends with the layers beneath it but never with the
+      artboard's fill. When it is off (the default, and every document saved
+      before the setting existed), the layers composite straight onto the
+      page. The setting is saved with the document, and changing it is one
+      undoable step.
+    category: appearance
+    effects:
+      - doc.set_document_setup_field: { field: "page_isolated_blending", value: "not active_document.document_setup.page_isolated_blending" }
+
+  toggle_page_knockout_group:
+    description: >
+      Turn Page Knockout Group on or off (the Opacity panel menu). When it is
+      on, each of the document's top-level layers composites against what
+      was on the page before any layer was drawn (the artboard's fill) rather
+      than against the layers beneath it: where a layer paints, nothing of
+      the layers beneath it shows through, however transparent the layer is
+      or whatever its blending mode, and where it paints nothing they show as
+      usual. With Page Isolated Blending also on, the layers knock out
+      against a transparent backdrop and the result lands on the page once.
+      When it is off (the default, and every document saved before the
+      setting existed), the layers composite onto each other as usual. The
+      setting is saved with the document, and changing it is one undoable
+      step.
+    category: appearance
+    effects:
+      - doc.set_document_setup_field: { field: "page_knockout_group", value: "not active_document.document_setup.page_knockout_group" }
+
+  toggle_snap_to_glyph_visible:
+    description: >
+      Show or hide the Character panel's Snap to Glyph options (the panel menu's Show Snap to Glyph Options). Panel display only: the document is unchanged.
+    category: panel
+    effects:
+      - set_panel_state: { panel: character, key: snap_to_glyph_visible, value: "not panel.snap_to_glyph_visible" }
+
+  toggle_all_caps:
+    description: >
+      Toggle All Caps on the selected text (the Character panel menu's All Caps, the same field as the panel's All Caps toggle). Turning it on clears Small Caps; the write goes through the Character panel's field-scoped apply, so no other character attribute changes.
+    category: paragraph
+    effects:
+      - set_panel_state: { panel: character, key: all_caps, value: "not panel.all_caps" }
+
+  toggle_small_caps:
+    description: >
+      Toggle Small Caps on the selected text (the Character panel menu's Small Caps, the same field as the panel's Small Caps toggle). Turning it on clears All Caps; the write goes through the Character panel's field-scoped apply, so no other character attribute changes.
+    category: paragraph
+    effects:
+      - set_panel_state: { panel: character, key: small_caps, value: "not panel.small_caps" }
+
+  toggle_superscript:
+    description: >
+      Toggle Superscript on the selected text (the Character panel menu's Superscript, the same field as the panel's Superscript toggle). Turning it on clears Subscript; the write goes through the Character panel's field-scoped apply, so no other character attribute changes.
+    category: paragraph
+    effects:
+      - set_panel_state: { panel: character, key: superscript, value: "not panel.superscript" }
+
+  toggle_subscript:
+    description: >
+      Toggle Subscript on the selected text (the Character panel menu's Subscript, the same field as the panel's Subscript toggle). Turning it on clears Superscript; the write goes through the Character panel's field-scoped apply, so no other character attribute changes.
+    category: paragraph
+    effects:
+      - set_panel_state: { panel: character, key: subscript, value: "not panel.subscript" }
+
+  make_opacity_mask:
+    description: >
+      Make an opacity mask on every selected element that has none (the panel menu's Make Opacity Mask): an empty group as its subtree, linked and enabled, its clip and invert taken from the panel's new-mask preferences. An element that already has a mask keeps it. The document op make_mask.
+    category: appearance
+    effects:
+      - doc.op: { op: make_mask, clip: "panel.new_masks_clipping", invert: "panel.new_masks_inverted" }
+
+  release_opacity_mask:
+    description: >
+      Remove the opacity mask from every selected element (the panel menu's Release Opacity Mask). The document op release_mask.
+    category: appearance
+    effects:
+      - doc.op: { op: release_mask }
+
+  disable_opacity_mask:
+    description: >
+      Toggle whether the selected opacity masks are disabled (the panel menu's Disable Opacity Mask), first-wins: the first selected mask's state decides, and every selected mask takes the opposite. A selection with no mask changes nothing. The document op toggle_mask_disabled.
+    category: appearance
+    effects:
+      - doc.op: { op: toggle_mask_disabled }
+
+  unlink_opacity_mask:
+    description: >
+      Toggle whether the selected opacity masks' transforms are linked to their elements (the panel menu's Unlink Opacity Mask), first-wins as Disable is. A selection with no mask changes nothing. The document op toggle_mask_linked.
+    category: appearance
+    effects:
+      - doc.op: { op: toggle_mask_linked }
 
   toggle_dashed_line:
     description: >
@@ -1636,9 +2153,14 @@ actions:
     category: layers
     tier: 3
     params:
-      element_id: { type: string }
+      path: { type: path, description: "The row's element path (child indices; STATUS-jas item 38)." }
     effects:
-      - log: "cycle_element_visibility"
+      # One undo step through the op layer; `path` is evaluated (doc.op).
+      - snapshot
+      - doc.op: { op: cycle_element_visibility, path: "param.path" }
+      # A manual visibility change discards a pending solo (solo_element_visibility).
+      - set_panel_state: { panel: layers, key: solo_path, value: "null" }
+      - set_panel_state: { panel: layers, key: solo_saved, value: "[]" }
 
   solo_element_visibility:
     description: >
@@ -1654,9 +2176,43 @@ actions:
     category: layers
     tier: 3
     params:
-      element_id: { type: string }
+      path: { type: path, description: "The row's element path (child indices; STATUS-jas item 38)." }
     effects:
-      - log: "solo_element_visibility"
+      # STATUS-jas item 8. The state is two keys (no expression can build an
+      # object): `solo_path`, and `solo_saved` as [path, visibility] pairs.
+      # Siblings and their visibilities come from the element tree's rows with
+      # nothing collapsed (a row carries `visibility`); a sibling shares the
+      # clicked path's parent. Each half is one undo step.
+      - if:
+          condition: "panel.solo_path != null and as_path(panel.solo_path) == as_path(param.path)"
+          then:
+            - snapshot
+            - foreach:
+                source: "panel.solo_saved"
+                as: saved
+              do:
+                - doc.op: { op: set_element_visibility, path: "saved[0]", visibility: "saved[1]" }
+            - set_panel_state: { panel: layers, key: solo_path, value: "null" }
+            - set_panel_state: { panel: layers, key: solo_saved, value: "[]" }
+          else:
+            - let:
+                solo_sibs: "filter(tree_visible_rows(active_document.element_tree, [], [], null), fun r -> as_path(r.path).parent == as_path(param.path).parent and as_path(r.path) != as_path(param.path))"
+            - snapshot
+            - set_panel_state: { panel: layers, key: solo_saved, value: "map(solo_sibs, fun r -> [as_path(r.path), r.visibility])" }
+            - set_panel_state: { panel: layers, key: solo_path, value: "as_path(param.path)" }
+            - foreach:
+                source: "solo_sibs"
+                as: sib
+              do:
+                - doc.op: { op: set_element_visibility, path: "as_path(sib.path)", visibility: "'invisible'" }
+            # The soloed element is shown if it was hidden; an Outline one stays
+            # Outline (both native trees' rule).
+            - let:
+                solo_self: "filter(tree_visible_rows(active_document.element_tree, [], [], null), fun r -> as_path(r.path) == as_path(param.path))"
+            - if:
+                condition: "solo_self.length > 0 and solo_self[0].visibility == 'invisible'"
+                then:
+                  - doc.op: { op: set_element_visibility, path: "as_path(param.path)", visibility: "'preview'" }
 
   toggle_element_lock:
     description: >
@@ -1676,9 +2232,11 @@ actions:
     category: layers
     tier: 3
     params:
-      element_id: { type: string }
+      path: { type: path, description: "The row's element path (child indices; STATUS-jas item 38)." }
     effects:
-      - log: "toggle_element_lock"
+      # One undo step through the op layer; `path` is evaluated (doc.op).
+      - snapshot
+      - doc.op: { op: toggle_element_lock, path: "param.path" }
 
   toggle_element_twirl:
     description: >
@@ -1689,9 +2247,10 @@ actions:
     category: layers
     tier: 3
     params:
-      element_id: { type: string }
+      path: { type: path, description: "The row's element path (child indices; STATUS-jas item 38)." }
     effects:
-      - log: "toggle_element_twirl"
+      # Panel state only: the path joins or leaves collapsed_paths.
+      - list_toggle: { target: "panel.collapsed_paths", value: "param.path", panel: layers }
 
   # Isolation mode
 
@@ -1699,8 +2258,9 @@ actions:
     description: >
       Enter isolation mode for a container (layer or group). All content
       outside the isolated container is dimmed to 10% opacity and becomes
-      non-interactive. The current visibility state of every element is
-      saved before entering. Isolation is a stack: entering isolation
+      non-interactive. (Saving every element's visibility on entry is
+      declared and NOT IMPLEMENTED; see layers.yaml, isolation_stack.)
+      Isolation is a stack: entering isolation
       while already in isolation pushes a new level. Panel selection and
       element selection are constrained to descendants of the isolated
       container. New Layer and Collect in New Layer are disabled.
@@ -1728,9 +2288,10 @@ actions:
 
   exit_isolation_mode:
     description: >
-      Exit one level of isolation mode. The visibility states saved on
-      entry to the current level are restored. If at the outermost
-      isolation level, isolation mode is fully exited.
+      Exit one level of isolation mode. If at the outermost isolation
+      level, isolation mode is fully exited. Visibility save/restore is
+      declared and NOT IMPLEMENTED: this pops the level and restores
+      nothing (layers.yaml, isolation_stack).
     category: layers
     tier: 3
     enabled_when: "panel.isolation_stack.length > 0"
@@ -1740,16 +2301,29 @@ actions:
   exit_isolation_to_level:
     description: >
       Exit isolation mode to a specific level, as triggered by clicking
-      a breadcrumb segment. Pops all isolation levels above the target
-      level, restoring saved visibility states for each popped level.
-      A level_index of 0 exits isolation entirely.
+      a breadcrumb segment. level_index is the number of levels KEPT: the
+      first crumb passes 1 and keeps the outermost level, the n-th crumb
+      keeps n, and the chevron passes 0, which exits isolation entirely.
+      Every level above the target is popped, one at a time, exactly as
+      exit_isolation_mode pops one, so each popped level is restored as
+      that action restores it. A level_index at or above the stack's
+      length pops nothing.
     category: layers
     tier: 3
     params:
       level_index: { type: number }
     enabled_when: "panel.isolation_stack.length > 0"
     effects:
-      - log: "exit_isolation_to_level"
+      # One pop per level above the target: range(level_index, length) has
+      # length - level_index members and is empty when nothing is above it.
+      # It was a bare `- log:` until 2026-10-25, so both breadcrumbs (the
+      # web's and the Mac's) truncated their own stacks natively to the same
+      # length and the declared route never ran.
+      - foreach:
+          source: "range(param.level_index, panel.isolation_stack.length)"
+          as: _level
+        do:
+          - pop: panel.isolation_stack
 
   # Panel selection and element selection
 
@@ -1762,13 +2336,64 @@ actions:
       element; selecting a collapsed group includes all its descendants.
       Command-click toggles the element in or out of the current
       selection. Panel selection is independent of element selection.
-      In isolation mode, constrained to the isolated subtree.
+      The layer holding the last panel-selected row becomes the target
+      layer, where a new element is drawn or pasted; when the selection
+      is left empty the target layer does not change. Setting it is not
+      an undoable step. In isolation mode, constrained to the isolated
+      subtree.
     category: layers
     tier: 3
     params:
-      element_id: { type: string }
+      path: { type: path, description: "The row's element path (child indices; STATUS-jas item 38)." }
+      modifier: { type: string, default: "none", description: "none | toggle (Command or Ctrl) | shift." }
     effects:
-      - log: "layers_panel_select"
+      # STATUS-jas item 38 step 3c, stored as paths. none: the row becomes the
+      # whole selection. toggle: the row goes in or out. shift: the visible rows
+      # from the selection's LAST entry to this row, inclusive (the web's rule;
+      # with nothing selected it is a plain click). A collapsed group in the
+      # range brings its hidden descendants (tree_row_range's fourth argument,
+      # the full element tree), as the description says.
+      - let:
+          kept_rows: "filter(panel.layers_panel_selection, fun r -> r != as_path(param.path))"
+      - let:
+          shift_rows: >
+            tree_row_range(tree_visible_rows(active_document.element_tree,
+                panel.collapsed_paths, panel.layers_panel_selection,
+                panel.renaming_element),
+              panel.layers_panel_selection[panel.layers_panel_selection.length - 1],
+              param.path, active_document.element_tree)
+      - let:
+          target_row: >
+            if param.modifier == 'toggle'
+                and mem(as_path(param.path), panel.layers_panel_selection)
+              then (if kept_rows.length > 0 then kept_rows[kept_rows.length - 1] else null)
+            else if param.modifier == 'shift' and panel.layers_panel_selection.length > 0
+              then (if shift_rows.length > 0 then shift_rows[shift_rows.length - 1] else null)
+            else as_path(param.path)
+      - if:
+          condition: "param.modifier == 'toggle'"
+          then:
+            - list_toggle: { target: "panel.layers_panel_selection", value: "as_path(param.path)", panel: layers }
+          else:
+            - set_panel_state:
+                panel: layers
+                key: layers_panel_selection
+                value: >
+                  if param.modifier == 'shift' and panel.layers_panel_selection.length > 0
+                    then tree_row_range(tree_visible_rows(active_document.element_tree,
+                           panel.collapsed_paths, panel.layers_panel_selection,
+                           panel.renaming_element),
+                         panel.layers_panel_selection[panel.layers_panel_selection.length - 1],
+                         param.path, active_document.element_tree)
+                    else [as_path(param.path)]
+      # STATUS-jas item 38 (iii): the new selection's LAST entry's top-level
+      # layer becomes the document's target layer (the web's rule since 05-01;
+      # no undo step). `target_row` is that entry, computed by the lets above
+      # from the selection BEFORE this action's write; null when it is empty.
+      - if:
+          condition: "target_row != null"
+          then:
+            - doc.op: { op: set_target_layer, path: "target_row" }
 
   layers_element_select:
     description: >
@@ -1782,9 +2407,14 @@ actions:
     category: layers
     tier: 3
     params:
-      element_id: { type: string }
+      path: { type: path, description: "The row's element path (child indices; STATUS-jas item 38)." }
     effects:
-      - log: "layers_element_select"
+      # A plain click (STATUS-jas item 38 step 3c): the row's element becomes
+      # the whole element selection, through the op layer's `select_path`
+      # (a selection, not an edit: no snapshot). Not `select_element`, which
+      # lifts a grouped child to its group as a canvas click does; both native
+      # trees' squares select the element itself. Shift and Command are a later step.
+      - doc.op: { op: select_path, path: "param.path" }
 
   layers_select_all:
     description: >
@@ -1794,45 +2424,160 @@ actions:
     category: layers
     tier: 3
     effects:
-      - log: "layers_select_all"
+      # STATUS-jas item 8 class L. "Visible" is the tree's rows as drawn
+      # (`tree_visible_rows`, the rows Shift-click and the arrow keys walk), so
+      # a collapsed container's descendants are not listed: selecting the
+      # container already covers them. In isolation, a row is kept when the
+      # isolated container's path is a proper prefix of its own. A row's
+      # `path` is a plain list in some runtimes, so every use goes through
+      # `as_path`, and the stored selection holds path markers. Panel state
+      # only; the target layer does not change.
+      - let:
+          sa_rows: "tree_visible_rows(active_document.element_tree, panel.collapsed_paths, panel.layers_panel_selection, panel.renaming_element)"
+      - let:
+          sa_root: "if panel.isolation_stack.length > 0 then panel.isolation_stack[panel.isolation_stack.length - 1] else null"
+      - set_panel_state:
+          panel: layers
+          key: layers_panel_selection
+          value: "map(filter(sa_rows, fun r -> sa_root == null or (as_path(r.path).depth > as_path(sa_root).depth and all(range(0, as_path(sa_root).depth), fun i -> as_path(r.path).indices[i] == as_path(sa_root).indices[i]))), fun r -> as_path(r.path))"
 
   layers_nav_up:
     description: >
-      Move the panel-selection focus to the previous visible row in the
-      layers panel. If at the first row, no-op.
+      Move the panel-selection focus to the previous visible row in
+      the layers panel. If at the first row, no-op. The focus is the
+      last panel-selected row; with no row selected, Up selects the
+      last visible row. A move selects the new row alone, exactly as a
+      plain click on it does, so its layer becomes the target layer.
     category: layers
     tier: 3
     effects:
-      - log: "layers_nav_up"
+      # STATUS-jas item 8 class L. The focus is the LAST panel-selected row
+      # (jas_flask's and the web tree's rule).
+      # Rows are the visible rows, top first, as the tree draws them.
+      - let:
+          nav_rows: "tree_visible_rows(active_document.element_tree, panel.collapsed_paths, panel.layers_panel_selection, panel.renaming_element)"
+      - let:
+          nav_focus: "if panel.layers_panel_selection.length > 0 then panel.layers_panel_selection[panel.layers_panel_selection.length - 1] else null"
+      - let:
+          nav_before: "if nav_focus != null and nav_rows.length > 0 then tree_row_range(nav_rows, nav_rows[0].path, nav_focus) else []"
+      # A move is a plain row click, so the target layer follows it.
+      # With nothing selected, Up selects the last row.
+      - if:
+          condition: "nav_focus == null and nav_rows.length > 0"
+          then:
+            - dispatch: { action: layers_panel_select, params: { path: "nav_rows[nav_rows.length - 1].path" } }
+          else:
+            - if:
+                condition: "nav_before.length > 1"
+                then:
+                  - dispatch: { action: layers_panel_select, params: { path: "nav_before[nav_before.length - 2]" } }
 
   layers_nav_down:
     description: >
       Move the panel-selection focus to the next visible row in the
-      layers panel. If at the last row, no-op.
+      layers panel. If at the last row, no-op. The focus is the last
+      panel-selected row; with no row selected, Down selects the first
+      visible row. A move selects the new row alone, exactly as a
+      plain click on it does, so its layer becomes the target layer.
     category: layers
     tier: 3
     effects:
-      - log: "layers_nav_down"
+      # STATUS-jas item 8 class L. The focus is the LAST panel-selected row
+      # (jas_flask's and the web tree's rule).
+      # Rows are the visible rows, top first, as the tree draws them.
+      - let:
+          nav_rows: "tree_visible_rows(active_document.element_tree, panel.collapsed_paths, panel.layers_panel_selection, panel.renaming_element)"
+      - let:
+          nav_focus: "if panel.layers_panel_selection.length > 0 then panel.layers_panel_selection[panel.layers_panel_selection.length - 1] else null"
+      - let:
+          nav_after: "if nav_focus != null and nav_rows.length > 0 then tree_row_range(nav_rows, nav_focus, nav_rows[nav_rows.length - 1].path) else []"
+      # A move is a plain row click, so the target layer follows it.
+      # With nothing selected, Down selects the first row (the web tree's
+      # rule, and an outline view's).
+      - if:
+          condition: "nav_focus == null and nav_rows.length > 0"
+          then:
+            - dispatch: { action: layers_panel_select, params: { path: "nav_rows[0].path" } }
+          else:
+            - if:
+                condition: "nav_after.length > 1"
+                then:
+                  - dispatch: { action: layers_panel_select, params: { path: "nav_after[1]" } }
 
   layers_nav_right:
     description: >
       If the focused row is a collapsed container, expand it. If it is
-      an expanded container, move focus to its first child. If it is a
-      leaf, no-op.
+      an expanded container, move focus to its first child; an empty
+      container has none, and the key does nothing. If it is a leaf,
+      no-op. The focus is the last panel-selected row; with no row
+      selected the key does nothing. Expanding or collapsing does not
+      move the selection; a move selects the new row alone, exactly as
+      a plain click on it does, so its layer becomes the target layer.
     category: layers
     tier: 3
     effects:
-      - log: "layers_nav_right"
+      # STATUS-jas item 8 class L. The focus is the LAST panel-selected row
+      # (jas_flask's and the web tree's rule).
+      # Rows are the visible rows, top first, as the tree draws them.
+      - let:
+          nav_rows: "tree_visible_rows(active_document.element_tree, panel.collapsed_paths, panel.layers_panel_selection, panel.renaming_element)"
+      - let:
+          nav_focus: "if panel.layers_panel_selection.length > 0 then panel.layers_panel_selection[panel.layers_panel_selection.length - 1] else null"
+      - let:
+          nav_hit: "filter(nav_rows, fun r -> as_path(r.path) == as_path(nav_focus))"
+      - let:
+          nav_after: "if nav_focus != null and nav_rows.length > 0 then tree_row_range(nav_rows, nav_focus, nav_rows[nav_rows.length - 1].path) else []"
+      # The row right after an expanded container is its first child exactly
+      # when it is one level deeper (rows are depth first); an empty
+      # container has none, and the key does nothing.
+      - let:
+          nav_next: "if nav_after.length > 1 then filter(nav_rows, fun r -> as_path(r.path) == as_path(nav_after[1])) else []"
+      - if:
+          condition: "nav_hit.length > 0 and nav_hit[0].is_container and nav_hit[0].collapsed"
+          then:
+            - list_toggle: { target: "panel.collapsed_paths", value: "nav_hit[0].path", panel: layers }
+          else:
+            - if:
+                condition: "nav_hit.length > 0 and nav_hit[0].is_container and nav_next.length > 0 and nav_next[0].depth == nav_hit[0].depth + 1"
+                then:
+                  - dispatch: { action: layers_panel_select, params: { path: "nav_next[0].path" } }
 
   layers_nav_left:
     description: >
       If the focused row is an expanded container, collapse it. If it
-      is a collapsed container or a leaf, move focus to its parent.
-      If already at a top-level layer, no-op.
+      is a collapsed container or a leaf, move focus to its parent. If
+      already at a top-level layer, no-op. The focus is the last
+      panel-selected row; with no row selected the key does nothing.
+      Expanding or collapsing does not move the selection; a move
+      selects the new row alone, exactly as a plain click on it does,
+      so its layer becomes the target layer.
     category: layers
     tier: 3
     effects:
-      - log: "layers_nav_left"
+      # STATUS-jas item 8 class L. The focus is the LAST panel-selected row
+      # (jas_flask's and the web tree's rule).
+      # Rows are the visible rows, top first, as the tree draws them.
+      - let:
+          nav_rows: "tree_visible_rows(active_document.element_tree, panel.collapsed_paths, panel.layers_panel_selection, panel.renaming_element)"
+      - let:
+          nav_focus: "if panel.layers_panel_selection.length > 0 then panel.layers_panel_selection[panel.layers_panel_selection.length - 1] else null"
+      - let:
+          nav_hit: "filter(nav_rows, fun r -> as_path(r.path) == as_path(nav_focus))"
+      - let:
+          nav_before: "if nav_focus != null and nav_rows.length > 0 then tree_row_range(nav_rows, nav_rows[0].path, nav_focus) else []"
+      # The parent is the nearest row above at one level up; a top-level
+      # layer has none, and the key does nothing.
+      - let:
+          nav_parents: "if nav_hit.length > 0 then filter(nav_rows, fun r -> mem(as_path(r.path), nav_before) and r.depth == nav_hit[0].depth - 1) else []"
+      - if:
+          condition: "nav_hit.length > 0 and nav_hit[0].is_container and not nav_hit[0].collapsed"
+          then:
+            - list_toggle: { target: "panel.collapsed_paths", value: "nav_hit[0].path", panel: layers }
+          else:
+            - if:
+                condition: "nav_parents.length > 0"
+                then:
+                  - dispatch: { action: layers_panel_select, params: { path: "nav_parents[nav_parents.length - 1].path" } }
 
   # Rename
 
@@ -1845,10 +2590,17 @@ actions:
     category: layers
     tier: 3
     params:
-      element_id: { type: string }
+      path: { type: path, description: "The row's element path (child indices; STATUS-jas item 38)." }
     enabled_when: "active_document.layers_panel_selection_count == 1"
     effects:
-      - log: "rename_element"
+      # Stored as the PLAIN index list layers.yaml declares, whatever form it
+      # arrives in: the name double-click passes `node.path` (a list) and F2 /
+      # Enter pass a selection entry (a PATH), and `lp_name_edit` shows only
+      # when this EQUALS the row's `node.path` (STATUS-flask §646).
+      - set_panel_state:
+          panel: layers
+          key: renaming_element
+          value: "as_path(param.path).indices"
 
   confirm_rename:
     description: >
@@ -1858,8 +2610,21 @@ actions:
       undoable action.
     category: layers
     tier: 3
+    params:
+      path: { type: path, description: "The renamed row's element path (STATUS-jas item 38)." }
+      name: { type: string, description: "The typed name; empty clears it, so the row shows its type name." }
     effects:
-      - log: "confirm_rename"
+      # No name (the template's Enter / blur until the text_input event value
+      # is defined) renames nothing; an empty name clears it.
+      - if:
+          condition: "param.name != null"
+          then:
+            - snapshot
+            - doc.op: { op: set_element_name, path: "param.path", name: "param.name" }
+      - set_panel_state:
+          panel: layers
+          key: renaming_element
+          value: "null"
 
   cancel_rename:
     description: >
@@ -1868,7 +2633,10 @@ actions:
     category: layers
     tier: 3
     effects:
-      - log: "cancel_rename"
+      - set_panel_state:
+          panel: layers
+          key: renaming_element
+          value: "null"
 
   # Search and filter
 
@@ -1950,7 +2718,14 @@ actions:
       resolved via element_at(path_from_id(layer_id)) and passed as
       dialog params so the dialog's init: block populates the inputs.
       In create mode, layer_id is null and the dialog's defaults take
-      effect (name "Layer N", color preset, visible+preview+unlocked).
+      effect (name "Layer N", visible+preview+unlocked).
+      The colour (STATUS-jas row 53(b)) is passed as the color param.
+      In edit mode it is the layer's own stored colour, or the dialog's
+      declared default #4a90d9 (Light Blue) when the layer has none, so
+      the swatch always shows a colour. In create mode it is the next
+      colour in the nine-preset cycle: the preset at index (number of
+      top-level layers) mod 9, in the order Light Blue, Red, Green,
+      Blue, Yellow, Magenta, Cyan, Light Gray, Dark Green.
     category: layers
     tier: 3
     params:
@@ -1971,6 +2746,10 @@ actions:
             lock: "if layer_elem != null then layer_elem.common.locked else false"
             show: "layer_elem == null or layer_elem.common.visibility != 'invisible'"
             preview: "layer_elem == null or layer_elem.common.visibility == 'preview'"
+            color: >
+              if layer_elem != null
+                then (if layer_elem.color then layer_elem.color else '#4a90d9')
+                else ['#4a90d9', '#d94a4a', '#4ad94a', '#4a4ad9', '#d9d94a', '#d94ad9', '#4ad9d9', '#b0b0b0', '#2a7a2a'][mod(active_document.top_level_layers.length, 9)]
 
   layer_options_confirm:
     description: >
@@ -1982,12 +2761,16 @@ actions:
       at that path in place. Visibility is derived from the show and
       preview booleans: show=false maps to invisible; show=true with
       preview=true maps to preview; show=true with preview=false maps
-      to outline. One undo snapshot covers the operation. Closes the
-      dialog on success.
+      to outline. When a color is passed (a #rrggbb string), it is
+      written as the layer's own colour, on the new layer in create
+      mode and on the edited layer in edit mode (STATUS-jas row 53(b));
+      when none is passed the layer's colour is left as it was. One
+      undo snapshot covers the operation. Closes the dialog on success.
     category: layers
     tier: 3
     params:
       layer_id: { type: string, nullable: true }
+      color: { type: color, nullable: true }
       name: { type: string }
       lock: { type: bool }
       show: { type: bool }
@@ -2008,6 +2791,13 @@ actions:
                   name: "param.name"
                   common.locked: "param.lock"
                   common.visibility: target_visibility
+            - if:
+                condition: "param.color"
+                then:
+                  - doc.set:
+                      path: "path_from_id(param.layer_id)"
+                      fields:
+                        color: "param.color"
           else:
             - let:
                 insert_index: "active_document.new_layer_insert_index"
@@ -2023,6 +2813,13 @@ actions:
                 fields:
                   common.locked: "param.lock"
                   common.visibility: target_visibility
+            - if:
+                condition: "param.color"
+                then:
+                  - doc.set:
+                      path: "path(insert_index)"
+                      fields:
+                        color: "param.color"
       - close_dialog
 
   # Scrolling
@@ -2033,11 +2830,22 @@ actions:
       selected on the canvas. If the element is inside a collapsed
       group, the group and all ancestor groups are auto-expanded first.
       If multiple elements are selected, scrolls to the first selected
-      element in document order.
+      element in document order. Every selected element's collapsed
+      ancestors open, not only the first one's; a selected container
+      itself stays collapsed, and every other collapsed container keeps
+      its state. It runs when the canvas selection changes, never while
+      the tree draws. The scroll is the view's: the store holds no
+      scroll position.
     category: layers
     tier: 3
     effects:
-      - log: "scroll_to_selected"
+      # Row 78: the reveal as a store effect. tree_reveal keeps the entries
+      # that are not a strict ancestor of a selected path, in stored order
+      # and form (element_tree.json reveal_cases).
+      - set_panel_state:
+          panel: layers
+          key: collapsed_paths
+          value: "tree_reveal(panel.collapsed_paths, active_document.element_selection)"
 
   # ── Paragraph panel ───────────────────────────────────────
   toggle_hanging_punctuation:
@@ -2059,8 +2867,8 @@ actions:
       - open_dialog: { id: paragraph_justification }
   paragraph_justification_confirm:
     description: >
-      OK handler for the Justification dialog. The native apps
-      intercept this action via apply_dialog_confirm, reading the 11
+      OK handler for the Justification dialog. The native apps and
+      the engine intercept this action before its effects run, reading the 11
       dialog state fields (word/letter/glyph spacing min/desired/max
       + auto-leading + single-word-justify) and writing them as
       jas:* attributes onto every paragraph wrapper tspan in the
@@ -2083,8 +2891,8 @@ actions:
       - open_dialog: { id: paragraph_hyphenation }
   paragraph_hyphenation_confirm:
     description: >
-      OK handler for the Hyphenation dialog. The native apps
-      intercept this action via apply_dialog_confirm, reading the 7
+      OK handler for the Hyphenation dialog. The native apps and
+      the engine intercept this action before its effects run, reading the 7
       dialog state fields (min-word, after-first-N, before-last-N,
       hyphen-limit, zone, better/faster bias, capitalized-words) plus
       the master hyphenate toggle, and writing them as jas:hyphenate-*
@@ -2576,6 +3384,28 @@ actions:
       - snapshot
       - release_compound_shape: true
 
+  release_transform:
+    description: >
+      Ends a live transform operation (route 4: Scale writes the
+      operation into the element tree as a Transformed wrapper around
+      its element). For every Transformed wrapper in the selection,
+      including through groups and layers, replaces the wrapper IN
+      PLACE by its child with the operation composed in, so the
+      drawing does not change: with Scale Strokes on, the matrix goes
+      into the child's transform (the stroke stays scaled); with Scale
+      Strokes off, the matrix is baked into the child's coordinates
+      and the stroke keeps its width (a rectangle stays a rectangle
+      under an axis-aligned scale and becomes a path only when the
+      matrix rotates or shears it; an ellipse stays an ellipse). The
+      wrapper's own transform composes on top and its opacity
+      multiplies into the child's; its id and name end with it, and
+      the child keeps its own. The selection stays on the released
+      elements. Does nothing when no wrapper is selected.
+    category: transform
+    effects:
+      - snapshot
+      - release_transform: true
+
   expand_compound_shape:
     description: >
       Flattens every compound shape in the selection into static
@@ -2687,17 +3517,27 @@ actions:
       Flask computes an empty list — element bounds are not available
       server-side — so it deletes nothing, which is the same behaviour it had
       as a stub and is a correct degradation rather than a divergence.
+
+      When nothing is deletable (every artboard holds artwork, or the only
+      empty one is the preserved artboard at position 1) the command does
+      nothing at all: no undo step is recorded, the Artboards panel selection
+      and its anchor are kept, and the Rearrange badge (rearrange_dirty, "the
+      artboards list has changed") is not set, because the list did not change.
+      The row stays enabled so a person can ask; it simply finds nothing.
     category: artboards
     effects:
-      - snapshot
-      - foreach:
-          source: active_document.deletable_empty_artboard_ids
-          as: ab_id
-        do:
-          - doc.delete_artboard_by_id: ab_id
-      - set_panel_state: { panel: artboards, key: artboards_panel_selection, value: "[]" }
-      - set_panel_state: { panel: artboards, key: panel_selection_anchor, value: "null" }
-      - set_panel_state: { panel: artboards, key: rearrange_dirty, value: "true" }
+      - if:
+          condition: "active_document.deletable_empty_artboard_ids.length > 0"
+          then:
+            - snapshot
+            - foreach:
+                source: active_document.deletable_empty_artboard_ids
+                as: ab_id
+              do:
+                - doc.delete_artboard_by_id: ab_id
+            - set_panel_state: { panel: artboards, key: artboards_panel_selection, value: "[]" }
+            - set_panel_state: { panel: artboards, key: panel_selection_anchor, value: "null" }
+            - set_panel_state: { panel: artboards, key: rearrange_dirty, value: "true" }
 
   artboards_panel_select:
     description: >
@@ -2980,10 +3820,20 @@ actions:
             - set: { dialog.width: "1000", dialog.height: "1000" }
 
   toggle_artboard_chain_link:
-    description: "Toggle dialog.chain_link_engaged; capture dialog.chain_link_ratio on engage."
+    description: >
+      Toggle the Artboard Options dialog's chain link (ARTBOARDS.md,
+      CHAIN_LINK_BUTTON). Engaging it captures dialog.chain_link_ratio as the
+      current width divided by height; while it stays engaged, an edit to
+      Width or Height rescales the other side against that ratio (the inputs'
+      own commit behaviors). Disengaging leaves both sizes as they are. The
+      link is dialog-session state: off on every open, never stored.
     category: artboards
     effects:
-      - log: "toggle_artboard_chain_link (native)"
+      - set: { dialog.chain_link_engaged: "not dialog.chain_link_engaged" }
+      - if:
+          condition: "dialog.chain_link_engaged"
+          then:
+            - set: { dialog.chain_link_ratio: "dialog.width / dialog.height" }
 
   toggle_artboard_orientation:
     description: >
@@ -3005,12 +3855,36 @@ actions:
       - set: { dialog.width: "dialog.width - dialog.height" }
 
   set_artboard_fill_preset:
-    description: "Translate dialog.fill dropdown selection into dialog.fill hex / transparent."
+    description: >
+      The Artboard Options fill dropdown's pick, written into dialog.fill
+      (ARTBOARDS.md, FILL_DROPDOWN): Transparent writes "transparent",
+      White writes "#ffffff" and Black writes "#000000". Custom… opens the
+      free-color picker over the dialog with dialog.fill as its target and
+      its starting color, as the fill swatch beside the dropdown does; the
+      color chosen there becomes the fill. The dropdown shows "custom" for
+      any other fill.
     category: artboards
     params:
       preset: { type: string }
     effects:
-      - log: "set_artboard_fill_preset (native)"
+      - if:
+          condition: "param.preset == 'transparent'"
+          then:
+            - set: { dialog.fill: "'transparent'" }
+      - if:
+          condition: "param.preset == 'white'"
+          then:
+            - set: { dialog.fill: "'#ffffff'" }
+      - if:
+          condition: "param.preset == 'black'"
+          then:
+            - set: { dialog.fill: "'#000000'" }
+      - if:
+          condition: "param.preset == 'custom'"
+          then:
+            - dispatch:
+                action: open_color_picker
+                params: { target: '"dialog.fill"', color: "dialog.fill" }
 
   set_artboard_reference_point:
     description: "Update the panel.reference_point preference from the 3x3 widget."
@@ -3024,14 +3898,46 @@ actions:
           value: "param.anchor"
 
   convert_to_artboards:
-    description: "Phase-1 deferred. Grayed with 'Coming soon' tooltip."
+    description: >
+      Turn selected artwork into artboards. NOT BUILT YET: it is deferred
+      by the artboards specification, so the Artboards panel menu shows
+      it greyed out with the tooltip "Coming soon", it is never enabled,
+      and its effect is only a log line marking it unbuilt.
+
+      What it will do when built. It acts on the canvas SELECTION, not on
+      the artboards selected in the panel. For each selected top-level
+      object that has a non-zero size and does not sit inside a locked
+      layer or group, it creates an artboard exactly covering that
+      object's visible bounding box, and deletes the object. The new
+      artboards are added at the end of the artboard list, lowest-stacked
+      object first, so the object lowest in the layer order gets the
+      lowest new artboard number. Afterwards nothing is selected on the
+      canvas, and the new artboards are the ones selected in the panel.
     category: artboards
     enabled_when: "false"
     effects:
       - log: "convert_to_artboards (deferred)"
 
   rearrange_artboards:
-    description: "Phase-1 deferred. Grayed with 'Coming soon' tooltip."
+    description: >
+      Open the Rearrange All Artboards dialog. NOT BUILT YET: the dialog is
+      deferred by the artboards specification, so the Artboards panel
+      menu's "Rearrange..." item and the panel's Rearrange footer button
+      are greyed out with the tooltip "Coming soon", this action is never
+      enabled, and its effect is only a log line marking it unbuilt.
+
+      What it will do when built. It opens a dialog that lays every
+      artboard out again on a grid, in the order the artboards panel
+      lists them: the first goes top-left (top-right when the direction
+      is right-to-left). The dialog chooses one of four layouts (a grid
+      filled row by row, which is the default; a grid filled column by
+      column; one horizontal row; one vertical column), a number of
+      columns for the two grid layouts (by default the square root of
+      the artboard count, rounded up), a direction (left-to-right by
+      default, or mirrored), one spacing in points used both across and
+      down (20 by default), and whether the artwork on each artboard
+      moves with it (on by default). It will be enabled only when the
+      document has at least two artboards.
     category: artboards
     enabled_when: "false"
     effects:
@@ -3089,14 +3995,15 @@ actions:
 
   document_setup_toggle_bleed_uniform:
     description: >
-      Toggle dialog.bleed_uniform. Phase-1A deferral: dialog state
-      mutation from action effects is not yet wired (matches
-      toggle_artboard_chain_link precedent). The chain-link icon
-      ships visually but the click is a no-op until the dialog-state
-      effect framework lands.
+      Toggle the Document Setup dialog's bleed chain link
+      (dialog.bleed_uniform). While it is engaged, an edit to any one
+      bleed side writes the same value to all four (the side inputs' own
+      commit behaviors); disengaging leaves the four as they are. The
+      state persists with the document through the dialog's OK, so the
+      user's preferred mode survives across sessions.
     category: document
     effects:
-      - log: "document_setup_toggle_bleed_uniform (native, deferred)"
+      - set: { dialog.bleed_uniform: "not dialog.bleed_uniform" }
 
   # ─── Print dialog (PRINT.md §1B) ─────────────────────────
 
@@ -3407,13 +4314,16 @@ actions:
 
   noop:
     description: >
-      Disabled-button stub. Used by Phase-1B Print dialog footer
-      buttons (Page Setup..., Setup...) that are placeholders until
-      OS-driver hookup lands.
+      Does nothing, on purpose. It backs the Print dialog's Page Setup...
+      and Setup... footer buttons, which stand for the operating system's
+      page-setup and printer-setup dialogs. Those dialogs are not built
+      yet, so both buttons are shown greyed out and can never be pressed:
+      this action is never enabled, and if it were run it would change
+      nothing at all. Its effect list is empty because there is nothing
+      for it to do, not because its behaviour lives somewhere else.
     category: document
     enabled_when: "false"
-    effects:
-      - log: "noop"
+    effects: []
 
   # ─── Brushes panel ───────────────────────────────────────
   # Action stubs for the Brushes panel and its menu. Phase 1
@@ -3688,6 +4598,17 @@ actions:
           sx:   "if param.uniform then param.uniform_pct / 100.0 else param.horizontal_pct / 100.0"
           sy:   "if param.uniform then param.uniform_pct / 100.0 else param.vertical_pct / 100.0"
           copy: "param.copy"
+          # The flags are PASSED, never read back from state: the confirm's own
+          # `set` above writes state.scale_strokes, but an action's evaluation
+          # context carries its own `state` map, which shadows the store, so
+          # the apply read the default and ignored Scale Strokes OFF
+          # (2026-10-16).
+          scale_strokes: "param.scale_strokes"
+          scale_corners: "param.scale_corners"
+          # Route 4 slice 5 (ruled 2026-10-16): the scale is a live Transformed
+          # wrapper around each selected element, which draws the stroke by its
+          # own Scale Strokes flag, never a stored transform.
+          wrap: "true"
           # OP_LOG.md §9 Phase P7: the CONFIRM apply journals one scale_transform
           # op (a bracketed edit recording the resolved matrix params). Only the
           # confirm path sets journal:true; the preview path below omits it so it
@@ -3710,6 +4631,12 @@ actions:
           sx:   "if dialog.uniform then dialog.uniform_pct / 100.0 else dialog.horizontal_pct / 100.0"
           sy:   "if dialog.uniform then dialog.uniform_pct / 100.0 else dialog.vertical_pct / 100.0"
           copy: "false"
+          scale_strokes: "dialog.scale_strokes"
+          scale_corners: "dialog.scale_corners"
+          # Route 4 slice 5 (ruled 2026-10-16): the scale is a live Transformed
+          # wrapper around each selected element, which draws the stroke by its
+          # own Scale Strokes flag, never a stored transform.
+          wrap: "true"
 
   scale_options_reset:
     description: >
@@ -3960,13 +4887,16 @@ actions:
 
   toggle_brush_category:
     description: >
-      Toggle a brush type's membership in panel.category_filter.
-      Unchecking all five hides every tile.
+      Toggle a brush type's membership in panel.category_filter: a type
+      in the filter is removed, a type not in it is appended. The panel
+      shows only brushes whose type is in the filter, so unchecking all
+      five hides every tile. Bound to the panel menu's five "Show <Type>
+      Brushes" checkboxes, each passing its own type.
     category: brushes
     params:
       type: { type: string }
     effects:
-      - log: "toggle_brush_category (type={{param.type}})"
+      - list_toggle: { target: "panel.category_filter", value: "param.type" }
 
   toggle_brush_library_persistent:
     description: >
@@ -3975,26 +4905,82 @@ actions:
       libraries auto-open on app launch.
     category: brushes
     effects:
-      - log: "toggle_brush_library_persistent"
+      - preferences.toggle_member:
+          key: brushes.persistent_libraries
+          value: panel.selected_library
 
   save_brush_library:
     description: >
-      Open the Save Brush Library dialog, prompting for a name.
-      The selected library's manifest and artwork files are
-      written to workspace/brushes/<new_slug>/.
+      Open the Save Brush Library dialog on the Brushes panel's selected
+      library. The dialog receives the library's slug as param.library and
+      proposes the library's display name as the name to save under
+      (empty when the library has no name). Saving is the dialog's Save
+      button, save_brush_library_confirm.
     category: brushes
     effects:
-      - log: "save_brush_library"
+      - open_dialog:
+          id: brush_library_save
+          params:
+            library: "panel.selected_library"
+            name: "data.brush_libraries[panel.selected_library].name"
+
+  save_brush_library_confirm:
+    description: >
+      Save the library the dialog was opened on under the entered name,
+      then close the dialog. The name becomes a slug: lower-case ASCII
+      letters and digits are kept, every other run of characters becomes
+      one underscore, and leading and trailing underscores are trimmed
+      (an empty result is "library"). When the slug is the source
+      library's own slug the save is in place and only the name changes.
+      When it names a different existing library the first free "_2",
+      "_3", ... suffix is taken. A new library is a copy of the source with
+      the new name; it is opened expanded at the end of the open-library
+      list and becomes the selected library, with the brush selection
+      kept. Every save asks the host to write the library's library.json
+      (the interpreter itself writes no file): on the Mac, under the
+      user's Application Support brushes folder; on the web, as a
+      download. An empty name or a missing source library saves nothing. A desktop host (the Mac, Windows) reads its saved libraries back at
+      the next launch: each replaces the bundle's library of the same id, and a
+      new id is added (test_fixtures/algorithms/user_library_merge.json).
+    category: brushes
+    params:
+      library: { type: string, description: "Slug of the library being saved" }
+      name: { type: string, description: "The name to save it under" }
+    effects:
+      - brush.save_library: { library: "param.library", name: "param.name" }
+      - close_dialog: null
 
   open_brush_libraries_menu:
     description: >
-      Show the dynamic Open Brush Library submenu listing all
-      libraries discovered under workspace/brushes/. Selecting an
-      unopened library appends to panel.open_libraries; selecting
-      an already-open library closes it.
+      Pop up the Brushes panel menu's Open Brush Library submenu
+      (bp_menu_open_library) at the clicked button. Its rows are the
+      menu item's declared items_from, so the toolbar button and the
+      panel menu list the same libraries; choosing one runs
+      toggle_brush_library_open. Popping the menu up is the host's
+      (the interpreter records the request and draws nothing).
     category: brushes
     effects:
-      - log: "open_brush_libraries_menu"
+      - open_menu: { id: bp_menu_open_library }
+
+  toggle_brush_library_open:
+    description: >
+      Open or close one brush library in the Brushes panel. The library is
+      named by its slug (param.library). If an entry with that id is in
+      panel.open_libraries it is removed, whatever its collapsed state;
+      otherwise the entry {id: <slug>, collapsed: false} is appended, so a
+      library opens expanded below the ones already open. Closing the
+      library that holds the brush selection leaves the selection as it
+      is.
+    category: brushes
+    params:
+      library: { type: string }
+    effects:
+      - list_toggle:
+          target: panel.open_libraries
+          panel: brushes
+          value: param.library
+          key: id
+          insert: { collapsed: false }
 
   apply_brush_to_selection:
     description: >
@@ -4071,63 +5057,108 @@ actions:
       canvas looks unchanged. Enabled only when exactly one whole canvas
       element is selected. A fresh master id and instance id are minted by
       the initiator (value-in-op) and carried in the operation; never
-      minted inside the shared core. Single undo op.
+      minted inside the shared core. An element that already has an id keeps
+      it as the master's id, so the master is known only after the operation:
+      the effect returns it, and the Symbols panel then selects it, so Place
+      Instance and Delete target it at once. Single undo op. Unless exactly
+      one whole element is selected, nothing happens.
     category: symbols
     enabled_when: "active_document.selection_count == 1"
     effects:
-      - log: "new_symbol"
+      - snapshot
+      - doc.new_symbol: {}
+        as: master
+      - if:
+          condition: "master != null"
+          then:
+            - set_panel_state: { panel: symbols, key: selected_symbol, value: "master" }
 
   make_instance:
     description: >
-      The Object-menu entry point for Make Symbol (SYMBOLS.md §7): promote the
-      single selected canvas element to a master and leave an instance of it in
-      its place. Enabled only when exactly one whole canvas element is selected.
-      A `log` stub like the other symbol mutators; the real work lives in each
-      app's native arm, which mints the master + instance ids by the value-in-op
-      rule. (This declaration closes a dangling Object-menu action reference.)
+      Object > Make Instance: leave a live, by-id REFERENCE to the single
+      selected canvas element beside it, offset 24 pt right and 24 pt down,
+      and select the reference. Enabled only when exactly one whole canvas
+      element is selected; anything else changes nothing. This is NOT Make
+      Symbol (SYMBOLS.md section 7 keeps the two apart: Make Symbol promotes
+      the element to a master, Make Instance offsets a reference to it).
+
+      The target keeps its place and gains an id if it had none; the
+      reference renders the target's current geometry wherever the target
+      is edited later. Both ids are minted by the app before the edit, each
+      unique in the document (the value-in-op rule), so the recorded edit
+      replays to the same ids. The whole operation is ONE undo step.
     category: symbols
     enabled_when: "active_document.selection_count == 1"
     effects:
-      - log: "make_instance"
+      # One undo step: the reference, then the offset. Until 2026-10-25 a
+      # `log` stub whose meaning lived in each app's native menu arm, under a
+      # description of Make Symbol.
+      - snapshot
+      - doc.make_instance: { offset: 24 }
 
   place_instance:
     description: >
       Append a new instance of the panel-selected master to the active
       layer and select it (SYMBOLS.md §7 Place Instance). Enabled only
       when a master is panel-selected. A fresh instance id is minted by
-      the initiator (value-in-op). Single undo op.
+      the initiator (value-in-op). Single undo op. With no master
+      selected, nothing happens.
     category: symbols
     enabled_when: "panel.selected_symbol != null"
     effects:
-      - log: "place_instance"
+      - snapshot
+      - doc.place_instance: { master: "panel.selected_symbol" }
 
   delete_symbol_action:
     description: >
       Delete the panel-selected master from the master store (SYMBOLS.md
       §7 Delete Symbol). Reference-aware: when the master still has live
-      instances (usage count > 0) a confirmation warning first reports how
-      many instances will be left empty; confirming deletes the master.
-      With no instances it deletes silently. The master's instances are
-      never touched — they become recoverable via undo. Enabled only when
-      a master is panel-selected. Single undo op.
+      instances (its count in active_document.symbol_usage is above 0),
+      nothing is deleted yet and the delete_symbol_orphan_confirm dialog
+      opens with that count and the master's id; its Delete button
+      (delete_symbol_orphan_confirm_ok) deletes that master and Cancel
+      changes nothing. With no instances the master is deleted at once and
+      the panel selection clears. The master's instances are never touched:
+      they stay in place, resolving to nothing, and undo brings the master
+      back. A selected id that names no master deletes nothing. Enabled only
+      when a master is panel-selected. Single undo op.
     category: symbols
     enabled_when: "panel.selected_symbol != null"
     effects:
-      - log: "delete_symbol_action"
+      - if:
+          condition: "active_document.symbol_usage[panel.selected_symbol] > 0"
+          then:
+            - open_dialog:
+                id: delete_symbol_orphan_confirm
+                params:
+                  count: "active_document.symbol_usage[panel.selected_symbol]"
+                  master: "panel.selected_symbol"
+          else:
+            - snapshot
+            - doc.delete_symbol: { master: "panel.selected_symbol" }
+            - set_panel_state: { panel: symbols, key: selected_symbol, value: "null" }
 
   delete_symbol_orphan_confirm_ok:
     description: >
       Confirm the reference-aware Symbols-panel delete from the
-      delete_symbol_orphan_confirm dialog. The panel Delete entry point
-      opens that dialog only when the panel-selected master still has live
-      instances; clicking Delete here commits the deletion. A DISTINCT
-      action id from delete_symbol_action so the native warn intercept does
-      not re-fire. The native arm snapshots and removes the master; the
-      orphaned instances resolve to nothing until undone. Cancel uses
-      dismiss_dialog (no snapshot, no delete).
+      delete_symbol_orphan_confirm dialog. delete_symbol_action opens that
+      dialog only when the panel-selected master still has live instances,
+      and passes the master's id; clicking Delete here deletes THAT master
+      (`param.master`, which the dialog's Delete button passes from the
+      dialog's own `master` param: the one the user was asked about), clears the
+      Symbols panel's selection and closes the dialog, as one undo step. A
+      DISTINCT action id from delete_symbol_action so the question is not
+      asked again. The orphaned instances stay in place, resolving to
+      nothing until undone. Cancel uses dismiss_dialog (no snapshot, no
+      delete).
     category: dialog
+    params:
+      master: { type: string, description: "The id of the master to delete: the one the dialog asked about." }
     effects:
-      - log: "delete_symbol_orphan_confirm_ok"
+      - snapshot
+      - doc.delete_symbol: { master: "param.master" }
+      - set_panel_state: { panel: symbols, key: selected_symbol, value: "null" }
+      - close_dialog
 
   # ── Concepts panel (CONCEPTS.md §6 / VISION.md §6.3) ──────────────
   #
@@ -4158,13 +5189,17 @@ actions:
     description: >
       Append a new generated instance of the panel-selected concept to the active
       layer and select it (CONCEPTS.md §6). The instance is created with the
-      concept's declared default parameters; a fresh element id is minted by the
-      initiator (value-in-op) and carried in the operation, never minted inside the
+      concept's declared default parameters, read from the concept registry; a
+      fresh element id is minted by the initiator (value-in-op) against every id
+      in the document and carried in the operation, never minted inside the
       shared core. Enabled only when a concept is panel-selected. Single undo op.
+      With no concept selected, or one the registry does not declare, nothing
+      happens.
     category: concepts
     enabled_when: "panel.selected_concept != null"
     effects:
-      - log: "place_concept_instance"
+      - snapshot
+      - doc.place_concept_instance: { concept: "panel.selected_concept" }
 
   set_concept_param:
     description: >
@@ -4172,45 +5207,59 @@ actions:
       and re-generate it live (CONCEPTS.md §6.4 — "tune the same parameters without
       redoing anything"). Dispatched by a Concepts-panel parameter field on commit:
       `param.name` is the parameter; the field's committed numeric value is injected
-      as `param.value`. A `log` stub like the other concept mutators — each app's
-      native arm finds the single selected `Generated` element, writes
-      `params[name] = value`, and the geometry re-derives from the generator at the
-      next render. Single undo op.
+      as `param.value`. The one selected element must be a generated instance; its
+      `params[name]` becomes the value, carried in the operation (value-in-op), and
+      the geometry re-derives from the generator at the next render. A value that
+      is a numeric string is read as its number. Single undo op. Nothing happens
+      when the value is not a finite number, or unless exactly one generated
+      instance is selected.
     category: concepts
     params:
       name: { type: string }
       value: { type: number }
     effects:
-      - log: "set_concept_param"
+      - snapshot
+      - doc.set_concept_param: { name: "param.name", value: "param.value" }
 
   apply_concept_operation:
     description: >
       Apply a named concept operation to the selected generated instance
       (CONCEPTS.md §9). Dispatched by a Concepts-panel operation button: `op_id`
-      names one of the concept's declared operations (e.g. `add_tooth`). A `log`
-      stub like the other concept mutators — each app's native arm finds the
-      single selected `Generated`, looks the operation up in the registry,
-      evaluates its `set:` expressions over the instance's current params bound
-      under `param`, and bakes the resulting param changes into one journaled
-      op (value-in-op); the geometry re-derives from the generator at the next
-      render. Single undo op.
+      names one of the concept's declared operations (e.g. `add_tooth`). The
+      one selected element must be a generated instance; the operation is
+      looked up in its concept's `operations`, and each of its `set:`
+      expressions is evaluated over the instance's CURRENT params, bound under
+      `param` (so `remove_side`'s `max(param.sides - 1, 3)` clamps against the
+      sides the instance has now). Every expression that gives a number
+      other than the param's current value becomes a param change, and the
+      changes are merged into the instance's params; one that does not give a
+      number, or gives the value the param already has, is skipped. The
+      geometry re-derives from the generator at the next render. With an
+      unknown operation, no change left (Remove Side on a triangle), or unless
+      exactly one generated instance is selected, nothing happens and nothing
+      is recorded. Single undo op.
     category: concepts
     params:
       op_id: { type: string }
     effects:
-      - log: "apply_concept_operation"
+      - snapshot
+      - doc.apply_concept_operation: { op_id: "param.op_id" }
 
   promote_to_concept:
     description: >
       Promote the single selected raw shape to a live concept instance
-      (CONCEPTS.md §10 — the fitter / promote, the inverse of expand). A `log`
-      stub like the other concept verbs — each app's native arm extracts the
-      selected element's world-space vertices, tries every registered concept's
-      `fitter` expression over them (bound under `shape.points`), and on the
-      first match replaces the element with a `Generated` instance carrying the
-      recovered params plus a placement transform (translate · rotate). A
-      no-match is a silent no-op. Enabled for a single selected element; single
-      undo op.
+      (CONCEPTS.md §10 — the fitter / promote, the inverse of expand). The one
+      selected element must be a polygon or a polyline; its transform is baked
+      into its points, so the fitters see world space. Every registered
+      concept's `fitter` expression is tried over those points (bound under
+      `shape.points`) in sorted concept-id order, and the first that returns a
+      list of at least k + 3 numbers (the concept's k params in declared order,
+      then cx, cy and the rotation in degrees) wins: the element is replaced
+      at its path by a `Generated` instance carrying those params and the
+      placement transform translate(cx, cy) · rotate(rotation). A value in
+      that list that is not a number reads 0. With no match, or unless exactly
+      one polygon or polyline is selected, nothing happens. Single undo op.
     category: concepts
     effects:
-      - log: "promote_to_concept"
+      - snapshot
+      - doc.promote_to_concept: {}

@@ -332,16 +332,35 @@ public struct Document: Equatable {
     /// Pure. Mirrors Rust `cycle_element_visibility_at`, OCaml
     /// `Document.cycle_element_visibility_at`, and the Python eye handler.
     public func cyclingElementVisibility(at path: ElementPath) -> Document {
+        settingElementVisibility(at: path, getElement(path).visibility.cycled)
+    }
+
+    /// The Layers solo's write (STATUS-jas item 8): the element at `path`'s OWN
+    /// visibility set to `visibility`; nothing is written onto its descendants.
+    /// An element that becomes invisible leaves the selection with its
+    /// descendants, as the eye cycle's does. Mirrors Rust
+    /// `Document::setting_element_visibility` and the reference's
+    /// `setting_element_visibility`.
+    public func settingElementVisibility(at path: ElementPath, _ visibility: Visibility) -> Document {
         let e = getElement(path)
-        let newVis = e.visibility.cycled
-        let doc = replaceElement(path, with: e.withVisibility(newVis))
-        if newVis == .invisible {
+        let doc = replaceElement(path, with: e.withVisibility(visibility))
+        if visibility == .invisible {
             let filtered = doc.selection.filter {
                 !($0.path == path || $0.path.starts(with: path))
             }
             return doc.replacing(selection: filtered)
         }
         return doc
+    }
+
+    /// The Layers rename commit (STATUS-jas item 38): the element at `path` is
+    /// named `name`; an empty name clears it, so the row shows its type label.
+    /// A path naming no element returns the document unchanged. Mirrors Rust
+    /// `Document::naming_element` and the reference's `naming_element`.
+    public func namingElement(at path: ElementPath, _ name: String) -> Document {
+        guard let e = tryGetElement(path) else { return self }
+        // `withName` already reads an empty name as no name, for every kind.
+        return replaceElement(path, with: e.withName(name))
     }
 
     /// Layers LOCK-button behaviour — the twin of
@@ -428,6 +447,8 @@ public struct Document: Equatable {
             case .live(let variant):
                 switch variant {
                 case .compoundShape(let cs): for operand in cs.operands { walk(operand) }
+                // The wrapped child is owned and keeps its own id.
+                case .transformed(let t): walk(t.child)
                 case .reference, .recorded, .generated: break
                 }
             default: break
@@ -469,7 +490,9 @@ public struct Document: Equatable {
         guard first >= 0, first < layers.count else { return nil }
         var node: Element = .layer(layers[first])
         for idx in path.dropFirst() {
-            let children = childrenOf(node)
+            // `pathChildren`, not `childrenOf`: a leaf has none, so a path
+            // walking THROUGH one is dangling (nil), never a trap.
+            let children = node.pathChildren
             guard idx >= 0, idx < children.count else { return nil }
             node = children[idx]
         }
@@ -488,8 +511,10 @@ public struct Document: Equatable {
         var node: Element = .layer(layers[path[0]])
         var effective = node.visibility
         for idx in path.dropFirst() {
-            let children = childrenOf(node)
-            guard idx < children.count else { return effective }
+            // A leaf has no children: a path through one stops here, as
+            // Rust's `effective_visibility` does.
+            let children = node.pathChildren
+            guard idx >= 0, idx < children.count else { return effective }
             node = children[idx]
             if node.visibility < effective { effective = node.visibility }
         }
@@ -592,6 +617,7 @@ public struct Document: Equatable {
     /// Return a new document with the element at path removed.
     public func deleteElement(_ path: ElementPath) -> Document {
         guard !path.isEmpty else { fatalError("Path must be non-empty") }
+        let path = deletionTarget(path)
         var newLayers = layers
         if path.count == 1 {
             newLayers.remove(at: path[0])
@@ -605,8 +631,21 @@ public struct Document: Equatable {
     }
 
     /// Return a new document with all selected elements removed and selection cleared.
+    /// What deleting `path` removes: the path itself, except that a
+    /// Transformed wrapper never loses its child, so deleting a wrapped child
+    /// (`[.., w, 0]`) deletes the wrapper, at every depth of nesting (route 4
+    /// slice 3b). Twin of Rust `Document::deletion_target`.
+    public func deletionTarget(_ path: ElementPath) -> ElementPath {
+        var p = path
+        while p.count > 2, case .live(.transformed)? = tryGetElement(Array(p.dropLast())) {
+            p = Array(p.dropLast())
+        }
+        return p
+    }
+
     public func deleteSelection() -> Document {
-        let sortedPaths = selection.map(\.path).sorted { $0.lexicographicallyPrecedes($1) }.reversed()
+        let sortedPaths = Set(selection.map { deletionTarget($0.path) })
+            .sorted { $0.lexicographicallyPrecedes($1) }.reversed()
         var doc = self
         for path in sortedPaths {
             doc = doc.deleteElement(path)
@@ -775,12 +814,23 @@ public struct RebuildResolver: ElementResolver {
 
 // MARK: - Private helpers
 
+/// The children a path walks through: a Group's or Layer's, and a Transformed
+/// wrapper's single child (`[.., w, 0]`, route 4 slice 3b). Traps for anything
+/// else, as before.
 private func childrenOf(_ elem: Element) -> [Element] {
     switch elem {
-    case .group(let g): return g.children
-    case .layer(let l): return l.children
+    case .group, .layer, .live(.transformed): return elem.pathChildren
     default: fatalError("Element has no children")
     }
+}
+
+/// A Transformed wrapper's single slot can be REPLACED and never inserted into
+/// or removed from, so a wrapper never gains or loses its child. Rust's
+/// `insert_*_in_children` / `remove_from_children` skip a wrapper the same way
+/// (it offers no `children_mut`).
+private func isWrapper(_ elem: Element) -> Bool {
+    if case .live(.transformed) = elem { return true }
+    return false
 }
 
 /// Replace a container's children and change NOTHING else.
@@ -807,12 +857,16 @@ private func withChildren(_ elem: Element, _ newChildren: [Element]) -> Element 
         return .group(g.withChildren(newChildren))
     case .layer(let l):
         return .layer(l.withChildren(newChildren))
+    case .live(.transformed(var t)) where newChildren.count == 1:
+        t.child = newChildren[0]
+        return .live(.transformed(t))
     default:
         fatalError("Element has no children")
     }
 }
 
 private func insertAfterInGroup(_ node: Element, _ rest: [Int], _ newElem: Element) -> Element {
+    if rest.count == 1 && isWrapper(node) { return node }
     var children = childrenOf(node)
     if rest.count == 1 {
         children.insert(newElem, at: rest[0] + 1)
@@ -833,6 +887,7 @@ private func replaceInGroup(_ node: Element, _ rest: [Int], _ newElem: Element) 
 }
 
 private func removeFromGroup(_ node: Element, _ rest: [Int]) -> Element {
+    if rest.count == 1 && isWrapper(node) { return node }
     var children = childrenOf(node)
     if rest.count == 1 {
         children.remove(at: rest[0])

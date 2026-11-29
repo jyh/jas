@@ -967,6 +967,108 @@ thread_local! {
     /// `crate::surface::promote_to_luminance`), and as the isolated artwork
     /// surface of the alpha-based laws.
     static MASK_LUMA_CANVAS: RefCell<Vec<WebSurface>> = const { RefCell::new(Vec::new()) };
+    /// The page's isolated layer (row 192 B1): the top-level layers draw here
+    /// when `page_isolated_blending` is set, and the result composites onto
+    /// the canvas once. One slot: the page is never nested in itself.
+    static PAGE_CANVAS: RefCell<Vec<WebSurface>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The top-level layers, under the page's compositing (OPACITY.md §Page-level
+/// items, rows 192 B1 and 209; the native walk's `document::paint::emit_layers`).
+///
+/// * `page_isolated_blending` — the layers draw onto a transparent scratch at
+///   the canvas's transform and composite onto `ctx` once (source-over, at
+///   `ctx`'s alpha), so a blended layer blends with the layers beneath it but
+///   never with the artboard fill already on `ctx`. Without a DOM for the
+///   scratch, it draws the layers straight onto `ctx` (not isolated) rather
+///   than draw nothing.
+/// * `page_knockout_group` — the layers are the children of one knockout group
+///   (AMENDMENT A7), see [`draw_knockout_layers`]; inside the isolated scratch
+///   when both are set, where the initial backdrop is transparent.
+fn draw_page_layers(
+    ctx: &CanvasRenderingContext2d,
+    target: TargetSize,
+    doc: &Document,
+    precision: f64,
+) {
+    let sized = target.w > 0 && target.h > 0;
+    let page = if doc.document_setup.page_isolated_blending && sized {
+        scratch_from_cell(&PAGE_CANVAS, 0, target.w, target.h)
+    } else {
+        None
+    };
+    let surface_ctx = match &page {
+        Some(page) => {
+            page.reset();
+            if let Some((a, b, c, d, e, f)) = read_ctx_transform(ctx) {
+                page.ctx().set_transform(a, b, c, d, e, f).ok();
+            }
+            page.ctx()
+        }
+        None => ctx,
+    };
+    let knocked_out = doc.document_setup.page_knockout_group
+        && sized
+        && draw_knockout_layers(surface_ctx, target, doc, precision);
+    if !knocked_out {
+        for layer in &doc.layers {
+            draw_element(surface_ctx, target, layer, Visibility::Preview, precision);
+        }
+    }
+    if let Some(page) = page {
+        page.composite_onto(ctx, CompositeOp::Blend(crate::painter::BlendMode::Normal), ctx.global_alpha());
+    }
+}
+
+/// THE PAGE KNOCKOUT GROUP ON THE WEB (AMENDMENT A7, row 209): the top-level
+/// layers are the children of one knockout group whose initial backdrop `B0`
+/// is what `ctx` holds now (the artboard fills; transparent inside the
+/// isolated page scratch). The bracket is the web PAINTER's
+/// (`Canvas2dPainter`'s four A7 ops, one implementation for both walks): it
+/// copies `B0`, takes each layer's SHAPE from the seam lowering of the layer
+/// through [`OpaqueShape`](crate::painter::element_render::OpaqueShape) (the
+/// caller's shape, never derived from the body), and the layer's BODY is drawn
+/// by this legacy walk onto the painter's child surface `T ← B0`, so a body
+/// renders exactly as it does without knockout.
+///
+/// Returns `false`, having drawn nothing, when it cannot take the bracket —
+/// no transform to open the painter's surfaces in, or a top-level layer whose
+/// subtree the seam cannot lower (rich text, a freeform gradient): that
+/// layer's shape would be missing, and a missing shape makes the layer vanish
+/// (`f = 0` leaves `S` untouched), which is worse than the ordinary
+/// compositing the caller then draws. ⚠️ So on the web such a page renders
+/// WITHOUT knockout; `a_page_the_seam_cannot_shape_falls_back_to_ordinary`
+/// pins that limit.
+fn draw_knockout_layers(
+    ctx: &CanvasRenderingContext2d,
+    target: TargetSize,
+    doc: &Document,
+    precision: f64,
+) -> bool {
+    use crate::painter::capability::Caps;
+    use crate::painter::element_render::{emit_element, subtree_needs_legacy, OpaqueShape};
+    use crate::painter::Painter as _;
+    let Some((a, b, c, d, e, f)) = read_ctx_transform(ctx) else {
+        return false;
+    };
+    let mut painter = crate::painter::canvas2d::Canvas2dPainter::at_frame(
+        ctx,
+        Transform { a, b, c, d, e, f },
+    );
+    let caps = Caps::of(&painter);
+    if doc.layers.iter().any(|l| subtree_needs_legacy(l, caps)) {
+        return false;
+    }
+    let _ctx_guard = CtxSaveGuard::new(ctx);
+    painter.push_knockout_layer();
+    for layer in &doc.layers {
+        painter.push_knockout_shape();
+        emit_element(&mut OpaqueShape::new(&mut painter), layer, 1.0);
+        painter.pop_knockout_shape();
+        painter.with_target(|t| draw_element(t, target, layer, Visibility::Preview, precision));
+    }
+    painter.pop_knockout_layer();
+    true
 }
 
 /// Read the six-component current transform from a Canvas2D context.
@@ -1929,15 +2031,20 @@ fn draw_element_body(
         Element::Text(e) => {
             let fill_op = apply_fill(ctx, e.fill.as_ref(), None, (0.0, 0.0, 0.0, 0.0));
             ctx.set_global_alpha(base_alpha * fill_op);
-            // Multi-tspan text renders each tspan with its own
-            // effective font (family / size / weight / style) and
-            // text-decoration on a shared baseline. Single no-override
-            // tspan falls through to the flat fast path below. First
-            // pass covers the visible subset — font + decoration
-            // overrides per tspan; per-tspan baseline-shift / rotate /
-            // transform / dx / wrapping come in follow-ups.
+            // Multi-tspan text that is laid out (area text, a set leading,
+            // a paragraph field) draws the shared plan (`text_runs::plan`):
+            // it wraps, each run in its tspan's font, as the walk draws it
+            // (STATUS-flask § 454 / § 455). What the plan does not draw
+            // (`runs_plan_excludes`), and point text, renders each tspan
+            // with its own effective font and decoration on one shared
+            // baseline. Single no-override tspan falls through to the flat
+            // fast path below.
             let is_flat = e.render_is_flat();
-            if !is_flat {
+            if !is_flat && crate::painter::element_render::needs_layout(e)
+                && !crate::painter::element_render::runs_plan_excludes(e)
+            {
+                draw_laid_out_runs(ctx, e);
+            } else if !is_flat {
                 draw_segmented_text(ctx, e);
             } else {
             // Baseline-shift: super/sub render at a smaller size and
@@ -2044,13 +2151,24 @@ fn draw_element_body(
             // §Alignment sub-mapping per area / point text.
             let segments = crate::algorithms::text_layout_paragraph::
                 build_segments_from_text(&e.tspans, &content_str, e.is_area_text());
-            let layout = crate::algorithms::text_layout::layout_with_paragraphs(
+            // Tracking and kerning are IN the layout: each character's width
+            // carries the advance `letterSpacing` draws with, so a tracked line
+            // wraps and aligns at the width it is drawn at (the shared plan's
+            // law, `text_runs::plan`). Untracked text lays out exactly as before.
+            let spaced_widths: Option<Vec<f64>> = (ls_px != 0.0).then(|| {
+                content_str.chars().map(|c| measure(&c.to_string()) + ls_px).collect()
+            });
+            let layout = crate::algorithms::text_layout::layout_with_paragraphs_widths(
                 &content_str,
                 max_w,
                 leading_px,
                 &segments,
                 measure.as_ref(),
+                spaced_widths.as_deref(),
             );
+            // A line's drawn width: measured, plus the advance after each
+            // character when tracked.
+            let natural = |s: &str| measure(s) + ls_px * s.chars().count() as f64;
             let chars: Vec<char> = content_str.chars().collect();
             let has_underline = e.text_decoration.split_whitespace().any(|t| t == "underline");
             let has_strike = e.text_decoration.split_whitespace().any(|t| t == "line-through");
@@ -2061,7 +2179,7 @@ fn draw_element_body(
                 // this line's own width (`TextElem::anchor_shift`, the law the
                 // bounds and every other renderer share). 0 for start and for
                 // area text, so every unanchored line draws exactly as before.
-                let x0 = if e.text_anchor.is_empty() { e.x } else { e.x + e.anchor_shift(measure(s)) };
+                let x0 = if e.text_anchor.is_empty() { e.x } else { e.x + e.anchor_shift(natural(s)) };
                 let baseline = e.y + line.baseline_y + y_shift;
                 // Per-line x shift comes from the first glyph's x,
                 // which the paragraph-aware layout already shifted
@@ -2088,7 +2206,7 @@ fn draw_element_body(
                     .filter(|g| !g.is_trailing_space)
                     .map(|g| g.x)
                     .fold(f64::INFINITY, f64::min);
-                let natural_w = measure(s);
+                let natural_w = natural(s);
                 let layout_w = (last_visible_right - first_visible_x).max(0.0);
                 let glues_stretched = layout_w > natural_w + 0.5;
                 if rotate_rad == 0.0 && !glues_stretched {
@@ -2162,7 +2280,7 @@ fn draw_element_body(
                     }
                 }
                 if has_underline || has_strike {
-                    let w = measure(s);
+                    let w = natural(s);
                     draw_text_decorations(
                         ctx, line_x, baseline, w, effective_fs,
                         has_underline, has_strike, e.fill.as_ref(),
@@ -2176,70 +2294,13 @@ fn draw_element_body(
             // the run rule (consecutive same-style num-* paragraphs
             // count up; anything else resets) holds across the
             // element's whole content.
-            if !segments.is_empty() {
-                // A list-style segment may span multiple paragraphs
-                // (the user typed "a\nb\nc" then clicked bullets — the
-                // model has one wrapper covering all three lines). The
-                // bullet must appear on every paragraph, so walk the
-                // layout's lines and treat any line whose predecessor
-                // ended at a hard break ('\n') as a sub-paragraph
-                // start. Counter values follow the §Counter run rule
-                // across the flattened sub-paragraph sequence.
-                let owning_seg_for_line = |line_start: usize| -> Option<usize> {
-                    segments.iter().position(|s|
-                        s.char_start <= line_start && line_start < s.char_end)
-                };
-                #[derive(Clone)]
-                struct SubPara { line_idx: usize, style: Option<String>, left_indent: f64 }
-                let mut sub_paras: Vec<SubPara> = Vec::new();
-                let mut prev_hard_break = true;
-                for (li, line) in layout.lines.iter().enumerate() {
-                    if prev_hard_break {
-                        let (style, left_indent) = match owning_seg_for_line(line.start) {
-                            Some(si) => (segments[si].list_style.clone(), segments[si].left_indent),
-                            None => (None, 0.0),
-                        };
-                        sub_paras.push(SubPara { line_idx: li, style, left_indent });
-                    }
-                    prev_hard_break = line.hard_break;
-                }
-                // Per-style counter run: consecutive same num-* style
-                // sub-paragraphs continue counting; a different style
-                // (or bullet, or none) breaks the run.
-                let mut counters: Vec<usize> = Vec::with_capacity(sub_paras.len());
-                let mut prev_num: Option<String> = None;
-                let mut current = 0usize;
-                for sp in &sub_paras {
-                    match sp.style.as_deref() {
-                        Some(s) if s.starts_with("num-") => {
-                            if prev_num.as_deref() == Some(s) {
-                                current += 1;
-                            } else {
-                                current = 1;
-                            }
-                            counters.push(current);
-                            prev_num = Some(s.to_string());
-                        }
-                        _ => {
-                            counters.push(0);
-                            prev_num = None;
-                            current = 0;
-                        }
-                    }
-                }
-                for (sp, counter) in sub_paras.iter().zip(counters.iter()) {
-                    let style = match &sp.style {
-                        Some(s) if !s.is_empty() => s,
-                        _ => continue,
-                    };
-                    let marker = crate::algorithms::text_layout_paragraph::
-                        marker_text(style, *counter);
-                    if marker.is_empty() { continue; }
-                    let line = &layout.lines[sp.line_idx];
-                    let baseline = e.y + line.baseline_y + y_shift;
-                    let marker_x = e.x + sp.left_indent;
-                    ctx.fill_text(&marker, marker_x, baseline).ok();
-                }
+            // NODE 30 (jas section 444): the markers come from the law the
+            // walk shares, `list_marker_paragraphs`: a paragraph starts after
+            // a hard break OR at a wrapper's first line, and consecutive
+            // same-style num-* paragraphs count up.
+            for m in crate::algorithms::text_layout_paragraph::list_marker_paragraphs(&layout, &segments) {
+                let baseline = e.y + layout.lines[m.line].baseline_y + y_shift;
+                ctx.fill_text(&m.text, e.x + m.indent, baseline).ok();
             }
             // Reset letterSpacing so subsequent text elements without
             // the attribute draw without inheriting this one's value.
@@ -2328,6 +2389,16 @@ fn draw_element_body(
                 draw_element_scaled(ctx, target, child, effective, precision, elem_scale);
             }
         }
+        // ⭐ THE LIVE TRANSFORM OPERATION (council 2026-10-16, ruling 4) draws
+        // through the seam, the renderer of record, so the web walk and the
+        // native walk cannot disagree about Scale Strokes. The context already
+        // carries the wrapper's own transform and alpha.
+        // ⚠️ LIMIT: the child is drawn by the seam's stroke model, which does
+        // not counter-scale against an ANCESTOR's transform as this walk does.
+        Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) => {
+            let mut painter = crate::painter::canvas2d::Canvas2dPainter::new(ctx);
+            crate::painter::element_render::emit_transformed(&mut painter, t, base_alpha, effective);
+        }
         Element::Live(v) => {
             // Evaluate the live element, resolving references against the
             // render-scoped index. The cycle guard is a fresh local per
@@ -2363,6 +2434,12 @@ fn draw_element_body(
                     ge.evaluate_with(precision, &RenderResolver, &mut visiting),
                     ge.fill.clone(),
                     ge.stroke.clone(),
+                ),
+                // Drawn by the arm above; here only so the match is total.
+                crate::geometry::live::LiveVariant::Transformed(t) => (
+                    t.evaluate_with(precision, &RenderResolver, &mut visiting),
+                    None,
+                    None,
                 ),
             };
             let (mut fill_op, mut stroke_op, mut stroke_align) =
@@ -2429,6 +2506,93 @@ fn draw_element_body(
 /// across spans in the same Text. Omits per-tspan baseline-shift,
 /// transform, rotate, dx, small-caps, and multi-line wrapping —
 /// those still collapse to the element-wide defaults for now.
+/// Non-flat text the router admitted: the shared plan
+/// (`text_runs::plan`), each character measured in its tspan's canvas font,
+/// each run drawn in that font at `x + run.x` on its line's baseline, the
+/// decoration lines (as `draw_text_decorations` strokes them), then the list
+/// markers in the element's font. The canvas always measures, so
+/// the plan always exists here.
+fn draw_laid_out_runs(
+    ctx: &CanvasRenderingContext2d,
+    e: &crate::geometry::element::TextElem,
+) {
+    let css = |f: &crate::algorithms::text_runs::RunFace| {
+        crate::tools::text_measure::font_string(f.style, f.weight, f.size, f.family)
+    };
+    let canvas = |f: &crate::algorithms::text_runs::RunFace| {
+        Some(crate::tools::text_measure::make_measurer(&css(f), f.size))
+    };
+    let Some(plan) = crate::algorithms::text_runs::plan(e, &canvas) else { return };
+    // A scale is the flat path's frame around the whole draw, about the box's
+    // top-left; the router admits only readable values. Dropping the guard
+    // at the end of this function restores it.
+    let (h_scale, v_scale, _) = crate::painter::element_render::text_transform(e).unwrap_or((1.0, 1.0, 0.0));
+    let _scale_guard = if h_scale != 1.0 || v_scale != 1.0 {
+        let guard = CtxSaveGuard::new(ctx);
+        ctx.translate(e.x, e.y).ok();
+        ctx.scale(h_scale, v_scale).ok();
+        ctx.translate(-e.x, -e.y).ok();
+        Some(guard)
+    } else {
+        None
+    };
+    // Tracking and kerning: the plan's widths carry the advance, so every run
+    // draws with it, as the flat path sets `letterSpacing`.
+    let spaced = plan.letter_spacing != 0.0;
+    if spaced {
+        let _ = js_sys::Reflect::set(ctx, &js_sys::JsString::from("letterSpacing"),
+            &js_sys::JsString::from(format!("{}px", plan.letter_spacing).as_str()));
+    }
+    for line in &plan.lines {
+        for r in &line.runs {
+            // The plan resolves the run's size (a baseline shift scales it).
+            let face = crate::algorithms::text_runs::tspan_face(e, &e.tspans[r.tspan]);
+            ctx.set_font(&css(&crate::algorithms::text_runs::RunFace { size: r.size, ..face }));
+            let (x, y) = (e.x + r.x, e.y + line.baseline_y + r.dy);
+            if r.rotate != 0.0 {
+                // A rotated run is one glyph, turned about its baseline origin.
+                ctx.save();
+                ctx.translate(x, y).ok();
+                ctx.rotate(r.rotate.to_radians()).ok();
+                ctx.fill_text(&r.text, 0.0, 0.0).ok();
+                ctx.restore();
+            } else {
+                ctx.fill_text(&r.text, x, y).ok();
+            }
+        }
+    }
+    if spaced {
+        let _ = js_sys::Reflect::set(ctx, &js_sys::JsString::from("letterSpacing"), &js_sys::JsString::from("0px"));
+    }
+    for d in &plan.decorations {
+        let color = match e.fill.as_ref() {
+            Some(f) => css_color(&f.color),
+            None => "currentColor".to_string(),
+        };
+        ctx.set_stroke_style_str(&color);
+        ctx.set_line_width(d.thickness);
+        ctx.begin_path();
+        if d.rotate != 0.0 {
+            // A turned glyph's piece, in its run's frame.
+            ctx.save();
+            ctx.translate(e.x + d.x0, e.y + d.origin_y).ok();
+            ctx.rotate(d.rotate.to_radians()).ok();
+            ctx.move_to(0.0, d.y - d.origin_y);
+            ctx.line_to(d.x1 - d.x0, d.y - d.origin_y);
+            ctx.stroke();
+            ctx.restore();
+            continue;
+        }
+        ctx.move_to(e.x + d.x0, e.y + d.y);
+        ctx.line_to(e.x + d.x1, e.y + d.y);
+        ctx.stroke();
+    }
+    for m in &plan.markers {
+        ctx.set_font(&css(&crate::algorithms::text_runs::RunFace { size: m.size, ..crate::algorithms::text_runs::element_face(e) }));
+        ctx.fill_text(&m.text, e.x + m.x, e.y + m.baseline_y).ok();
+    }
+}
+
 fn draw_segmented_text(
     ctx: &CanvasRenderingContext2d,
     e: &crate::geometry::element::TextElem,
@@ -2661,6 +2825,8 @@ fn trace_element_path(ctx: &CanvasRenderingContext2d, elem: &Element) {
                     crate::geometry::live::DEFAULT_PRECISION, &RenderResolver, &mut visiting),
                 crate::geometry::live::LiveVariant::Generated(ge) => ge.evaluate_with(
                     crate::geometry::live::DEFAULT_PRECISION, &RenderResolver, &mut visiting),
+                crate::geometry::live::LiveVariant::Transformed(t) => t.evaluate_with(
+                    crate::geometry::live::DEFAULT_PRECISION, &RenderResolver, &mut visiting),
             };
             for ring in &ps {
                 if ring.len() < 2 { continue; }
@@ -2678,7 +2844,10 @@ fn trace_element_path(ctx: &CanvasRenderingContext2d, elem: &Element) {
 // `document::selection_geometry` so a native frame (`ffi_pointer::emit_frame`,
 // the WinUI shell) can draw the same squares; re-exported so call sites here
 // and the tests below are unchanged.
-pub use crate::document::selection_geometry::{selection_handle_rects, selection_outline_scale};
+pub use crate::document::selection_geometry::{
+    handle_zoom, selection_handle_rects, selection_handle_rects_at_zoom, selection_outline_scale,
+    selection_outline_scale_at_zoom,
+};
 
 // The transform-aware (EVALUATED) bboxes moved to the NATIVE module
 // `document::evaluated_bounds` so the algorithm_roundtrip binary — built
@@ -2689,7 +2858,7 @@ pub use crate::document::selection_geometry::{selection_handle_rects, selection_
 pub use crate::document::evaluated_bounds::selection_evaluated_bounds;
 
 
-fn draw_selection_overlays(ctx: &CanvasRenderingContext2d, doc: &Document) {
+fn draw_selection_overlays(ctx: &CanvasRenderingContext2d, doc: &Document, zoom: f64) {
     let sel_color = "rgba(0, 120, 215, 0.9)";
     ctx.set_stroke_style_str(sel_color);
     ctx.set_line_width(1.0);
@@ -2716,14 +2885,18 @@ fn draw_selection_overlays(ctx: &CanvasRenderingContext2d, doc: &Document) {
         // restore() stood (see CtxSaveGuard).
         {
             let _ctx_guard = CtxSaveGuard::new(ctx);
-            apply_transform(ctx, elem.transform());
+            // The FULL local-to-document frame (ancestors included), as
+            // the native overlay does, so a wrapped child or a grouped
+            // child's outline sits where it is drawn.
+            let frame = crate::document::evaluated_bounds::accumulated_transform(doc, &es.path, true);
+            apply_transform(ctx, frame.as_ref());
 
             // Counter-scale the fixed outline pen width by the element
-            // transform's scale (selection_outline_scale) so the outline trace
-            // — drawn UNDER that transform — renders at a constant width
-            // regardless of the element's scale (it stays zoom-scaled, like
-            // the handle squares).
-            let outline_scale = selection_outline_scale(doc, &es.path);
+            // transform's scale AND the view zoom
+            // (selection_outline_scale_at_zoom) so the outline trace, drawn
+            // UNDER both, is 1 screen px at every zoom and every element
+            // scale, like the handle squares (finding 9's scope, 2026-10-31).
+            let outline_scale = selection_outline_scale_at_zoom(doc, &es.path, zoom);
             let inv = if outline_scale > 1e-6 { 1.0 / outline_scale } else { 1.0 };
             ctx.set_line_width(inv);
 
@@ -2769,8 +2942,9 @@ fn draw_selection_overlays(ctx: &CanvasRenderingContext2d, doc: &Document) {
                 }
 
                 // NOTE: the control-point handle SQUARES are intentionally NOT
-                // drawn here. They are drawn below via `selection_handle_rects`
-                // at a FIXED screen size under the view (pan/zoom) transform
+                // drawn here. They are drawn below via
+                // `selection_handle_rects_at_zoom` at a FIXED screen size (the
+                // rects divided by the zoom) under the view (pan/zoom) transform
                 // only — the element transform was restored — so an element's
                 // transform moves them but never scales the glyphs. The
                 // outline trace above stays under the element transform (it
@@ -2789,10 +2963,10 @@ fn draw_selection_overlays(ctx: &CanvasRenderingContext2d, doc: &Document) {
         // have set it to `inv` (counter-scaled), but the handle SQUARES are a
         // separate fixed-size pass (drawn after `restore`, under the view
         // transform only) and must NOT be counter-scaled by the element scale.
-        ctx.set_line_width(1.0);
+        ctx.set_line_width(1.0 / handle_zoom(zoom));
         ctx.set_stroke_style_str(sel_color);
         for (i, (hx, hy, hw, hh)) in
-            selection_handle_rects(doc, &es.path).into_iter().enumerate()
+            selection_handle_rects_at_zoom(doc, &es.path, zoom).into_iter().enumerate()
         {
             if es.kind.contains(i) {
                 ctx.set_fill_style_str(sel_color);
@@ -3067,6 +3241,7 @@ pub fn render(
     brush_libraries: &serde_json::Value,
     id_index: &IdIndex,
     generation: u64,
+    zoom: f64,
 ) {
     // Install the brush registry for this render. Dropped on exit
     // (guard restores the prior value), so nested renders nest safely.
@@ -3132,9 +3307,7 @@ pub fn render(
             draw_element(ctx, target, iso_elem, Visibility::Preview, precision);
         }
     } else {
-        for layer in &doc.layers {
-            draw_element(ctx, target, layer, Visibility::Preview, precision);
-        }
+        draw_page_layers(ctx, target, doc, precision);
     }
 
     // Layer 4: fade overlay (dims regions outside any artboard).
@@ -3157,8 +3330,9 @@ pub fn render(
     // Layer 8: per-artboard display marks.
     draw_artboard_display_marks(ctx, doc);
 
-    // Layer 9: selection overlays — unchanged.
-    draw_selection_overlays(ctx, doc);
+    // Layer 9: selection overlays; `zoom` keeps the anchor squares a fixed
+    // screen size.
+    draw_selection_overlays(ctx, doc, zoom);
 }
 
 #[cfg(test)]
@@ -4239,6 +4413,23 @@ mod tests {
         let doc = hr_doc_with(hr_rect(Some(Transform::scale(2.0, 8.0))));
         assert_eq!(selection_outline_scale(&doc, &[0, 0]), 4.0);
     }
+
+    /// Finding 9's scope (2026-10-31): the outline pen is ALSO divided by the
+    /// view zoom, so it is 1 screen px. The element scale and the zoom
+    /// multiply; a non-view zoom (0, negative, NaN) counts as 1, as the
+    /// squares' `handle_zoom` does.
+    #[test]
+    fn outline_scale_at_zoom_multiplies_element_scale_by_zoom() {
+        let plain = hr_doc_with(hr_rect(None));
+        let scaled = hr_doc_with(hr_rect(Some(Transform::scale(2.0, 2.0))));
+        assert_eq!(selection_outline_scale_at_zoom(&plain, &[0, 0], 1.0), 1.0);
+        assert_eq!(selection_outline_scale_at_zoom(&plain, &[0, 0], 4.0), 4.0);
+        assert_eq!(selection_outline_scale_at_zoom(&scaled, &[0, 0], 4.0), 8.0);
+        assert_eq!(selection_outline_scale_at_zoom(&scaled, &[0, 0], 0.5), 1.0);
+        for z in [0.0, -2.0, f64::NAN] {
+            assert_eq!(selection_outline_scale_at_zoom(&scaled, &[0, 0], z), 2.0, "zoom {z}");
+        }
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -5172,5 +5363,460 @@ mod fill_rule_pixel_tests {
         let (painter_overlap, _) = painter(&union);
         assert_eq!(legacy_overlap, 255, "a union's overlap is INSIDE the result");
         assert_eq!(painter_overlap, 255, "a union's overlap is INSIDE the result");
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// The shared laid-out-runs plan on the legacy canvas (STATUS-flask § 454/455)
+// ═══════════════════════════════════════════════════════════════════════════
+// Non-flat AREA text drew through `draw_segmented_text`: one baseline at
+// y + 0.8 x size, no wrap, so a narrow box inked one long line and nothing
+// below it. Through `text_runs::plan` it wraps. The plan's layout is pinned
+// natively (`algorithms::text_runs` tests); this arm proves the canvas DRAWS it.
+#[cfg(all(test, target_arch = "wasm32"))]
+mod laid_out_runs_pixel_tests {
+    use super::*;
+    use crate::geometry::element::{CommonProps, Fill, TextElem};
+    use crate::geometry::tspan::Tspan;
+    use wasm_bindgen_test::*;
+
+    wasm_bindgen_test_configure!(run_in_browser);
+
+    /// Area text at (1, 2), size 20, in a `width` box: wrapper, plain, bold, plain.
+    fn styled_area(width: f64) -> Element {
+        let mut e = TextElem::from_string(
+            1.0, 2.0, "", "sans-serif", 20.0, "normal", "normal", "none", width, 200.0, None, None,
+            CommonProps::default(),
+        );
+        e.fill = Some(Fill { color: Color::BLACK, opacity: 1.0 });
+        let mut w = Tspan::default();
+        w.jas_role = Some("paragraph".into());
+        let run = |s: &str, bold: bool| {
+            let mut t = Tspan::default_tspan();
+            t.content = s.into();
+            t.font_weight = bold.then(|| "bold".to_string());
+            t
+        };
+        e.tspans = vec![w, run("One fine day ", false), run("extraordinarily patiently", true), run(" sat", false)];
+        Element::Text(e)
+    }
+
+    /// Whether any pixel in rows `y0..y1` (x 0..300) carries ink.
+    fn inks(elem: &Element, y0: u32, y1: u32) -> bool {
+        let s = WebSurface::offscreen(300, 100).expect("a DOM is present in the browser lane");
+        let ctx = s.ctx().clone();
+        draw_element_scaled(&ctx, TargetSize::of(&s), elem, Visibility::Preview, 1.0, 1.0);
+        let px = s.read_rgba(0, y0, 300, y1 - y0).expect("in bounds");
+        px.chunks(4).any(|p| p[3] > 0)
+    }
+
+    /// Line 1's baseline is y 2 + 16 = 18; line 2's is 38. Rows 26..40 hold
+    /// only a second line's glyphs (line 1's descenders end near 23).
+    #[wasm_bindgen_test]
+    fn styled_area_text_wraps_on_the_legacy_canvas() {
+        // The instrument first: both boxes ink their first line.
+        assert!(inks(&styled_area(2000.0), 5, 18), "control: the wide box draws line 1");
+        assert!(inks(&styled_area(140.0), 5, 18), "control: the narrow box draws line 1");
+        assert!(!inks(&styled_area(2000.0), 26, 40), "control: a wide box has no second line");
+        assert!(inks(&styled_area(140.0), 26, 40), "a narrow box wraps the styled text onto a second line");
+    }
+
+    /// The columns of a 300 x 150 surface that carry any ink, as (first, last).
+    fn ink_extent(elem: &Element) -> Option<(u32, u32)> {
+        let s = WebSurface::offscreen(300, 150).expect("a DOM is present in the browser lane");
+        let ctx = s.ctx().clone();
+        draw_element_scaled(&ctx, TargetSize::of(&s), elem, Visibility::Preview, 1.0, 1.0);
+        let px = s.read_rgba(0, 0, 300, 150).expect("in bounds");
+        let cols: Vec<u32> = (0..300u32)
+            .filter(|&x| (0..150u32).any(|y| px[((y * 300 + x) * 4 + 3) as usize] > 0))
+            .collect();
+        Some((*cols.first()?, *cols.last()?))
+    }
+
+    /// A TURNED range on POINT text turns EACH glyph about its own origin
+    /// (TSPAN.md "Rotation"), so "MMMM" turned 90 degrees stays spread along
+    /// the line: about three advances plus a cap height wide (~64 px at size
+    /// 20). Turned as ONE block about its first glyph, which is what the
+    /// segmented path drew, it stands in a column one cap height wide
+    /// (~15 px). Margin: 40 px against ~64 and ~15. The control is the same
+    /// run unturned (four advances, ~67 px).
+    #[wasm_bindgen_test]
+    fn a_turned_range_on_point_text_turns_each_glyph() {
+        let point = |rotate: Option<f64>| {
+            let mut e = TextElem::from_string(
+                10.0, 30.0, "", "sans-serif", 20.0, "normal", "normal", "none", 0.0, 0.0, None, None,
+                CommonProps::default(),
+            );
+            e.fill = Some(Fill { color: Color::BLACK, opacity: 1.0 });
+            let mut t = Tspan::default_tspan();
+            t.content = "MMMM".into();
+            t.rotate = rotate;
+            e.tspans = vec![t];
+            Element::Text(e)
+        };
+        let (a, b) = ink_extent(&point(None)).expect("control: the unturned run inks");
+        assert!(b - a > 40, "control: the unturned run is wide ({a}..{b})");
+        let (a, b) = ink_extent(&point(Some(90.0))).expect("the turned run inks");
+        assert!(b - a > 40, "each glyph turned at its own x keeps the run wide ({a}..{b}); a block turn is one cap height wide");
+    }
+
+    /// Whether any pixel in the box (x0..x1, y0..y1) carries ink.
+    fn inks_in(elem: &Element, x0: u32, x1: u32, y0: u32, y1: u32) -> bool {
+        let s = WebSurface::offscreen(300, 100).expect("a DOM is present in the browser lane");
+        let ctx = s.ctx().clone();
+        draw_element_scaled(&ctx, TargetSize::of(&s), elem, Visibility::Preview, 1.0, 1.0);
+        let px = s.read_rgba(x0, y0, x1 - x0, y1 - y0).expect("in bounds");
+        px.chunks(4).any(|p| p[3] > 0)
+    }
+
+    /// The plan's underline is stroked: under "One" (no descenders) the row
+    /// at baseline + 0.12 x size (y 18 + 2.4) is inked only when the first
+    /// tspan is underlined.
+    #[wasm_bindgen_test]
+    fn a_styled_runs_underline_is_drawn_on_the_legacy_canvas() {
+        let plain = styled_area(2000.0);
+        let mut under = styled_area(2000.0);
+        if let Element::Text(t) = &mut under {
+            t.tspans[1].text_decoration = Some(vec!["underline".into()]);
+        }
+        assert!(inks_in(&plain, 2, 30, 5, 18), "control: the word is drawn");
+        assert!(!inks_in(&plain, 2, 30, 20, 22), "control: nothing under \"One\" without an underline");
+        assert!(inks_in(&under, 2, 30, 20, 22), "the underline is drawn under \"One\"");
+    }
+
+    /// The plan's baseline shift is drawn: under `super` the line's baseline
+    /// moves from y 18 to y 2 + 0.8 x 14 - 7 = 6.2, so the rows 10..18 the
+    /// plain text inks under "One" are empty.
+    #[wasm_bindgen_test]
+    fn a_super_baseline_shift_moves_styled_text_up_on_the_legacy_canvas() {
+        let plain = styled_area(2000.0);
+        let mut sup = styled_area(2000.0);
+        if let Element::Text(t) = &mut sup {
+            t.baseline_shift = "super".into();
+        }
+        assert!(inks_in(&plain, 2, 30, 10, 18), "control: the plain line inks rows 10..18");
+        assert!(inks_in(&sup, 2, 30, 0, 7), "control: the shifted line is drawn");
+        assert!(!inks_in(&sup, 2, 30, 10, 18), "the shifted line is drawn above row 10");
+    }
+
+    /// Tracking is in the layout, on the flat path and on the plan's: a box
+    /// 4 px wider than the untracked line holds it on one line, and 0.1 em of
+    /// tracking (2 px after each of its characters) wraps it.
+    #[wasm_bindgen_test]
+    fn tracking_wraps_a_line_that_fits_untracked() {
+        let text = "One fine day the cat";
+        let w = crate::tools::text_measure::make_measurer("normal normal 20px sans-serif", 20.0)(text) + 4.0;
+        let flat = |ls: &str| {
+            let mut e = TextElem::from_string(
+                1.0, 2.0, text, "sans-serif", 20.0, "normal", "normal", "none", w, 200.0, None, None,
+                CommonProps::default(),
+            );
+            e.fill = Some(Fill { color: Color::BLACK, opacity: 1.0 });
+            e.letter_spacing = ls.into();
+            Element::Text(e)
+        };
+        assert!(inks(&flat(""), 5, 18), "control: the flat line is drawn");
+        assert!(!inks(&flat(""), 26, 40), "control: untracked, it fits one line");
+        assert!(inks(&flat("0.1em"), 26, 40), "tracked, the flat line wraps");
+        // A bold second run makes the text NON-flat, so it takes the plan (two
+        // plain runs would read as flat and test the flat path again).
+        let mm = |font: &str, s: &str| crate::tools::text_measure::make_measurer(font, 20.0)(s);
+        let sw = mm("normal normal 20px sans-serif", "One fine day ") + mm("normal bold 20px sans-serif", "the cat") + 4.0;
+        let styled = |ls: &str| {
+            let mut el = styled_area(sw);
+            if let Element::Text(t) = &mut el {
+                t.tspans = vec![t.tspans[0].clone(), {
+                    let mut a = Tspan::default_tspan(); a.content = "One fine day ".into(); a
+                }, {
+                    let mut b = Tspan::default_tspan(); b.content = "the cat".into(); b.font_weight = Some("bold".into()); b
+                }];
+                t.letter_spacing = ls.into();
+                assert!(!t.render_is_flat(), "the styled half must take the plan");
+            }
+            el
+        };
+        assert!(!inks(&styled(""), 26, 40), "control: the styled text fits one line untracked");
+        assert!(inks(&styled("0.1em"), 26, 40), "tracked, the styled text wraps");
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Row 192 B1, IN PIXELS: page isolation in the web walk. A Multiply layer over
+// a yellow "artboard" (painted on the target first, as `render` paints the
+// artboard fills) blends with it when the page is not isolated, and shows its
+// own colour when it is (Multiply over a transparent backdrop is the source).
+// ═══════════════════════════════════════════════════════════════════════════
+#[cfg(all(test, target_arch = "wasm32"))]
+mod page_isolation_pixel_tests {
+    use super::*;
+    use crate::geometry::element::{Color, CommonProps, Fill, RectElem};
+    use std::rc::Rc;
+    use wasm_bindgen_test::*;
+
+    wasm_bindgen_test_configure!(run_in_browser);
+
+    fn centre(isolated: bool) -> [u8; 4] {
+        let s = WebSurface::offscreen(16, 16).expect("a DOM is present in the browser lane");
+        let ctx = s.ctx().clone();
+        ctx.set_fill_style_str("#ffff00");
+        ctx.fill_rect(0.0, 0.0, 16.0, 16.0);
+        let mut doc = Document::default();
+        let mut rect = Element::Rect(RectElem {
+            x: 0.0, y: 0.0, width: 16.0, height: 16.0, rx: 0.0, ry: 0.0,
+            fill: Some(Fill { color: Color::rgb(0.0, 0.5, 1.0), opacity: 1.0 }), stroke: None,
+            common: CommonProps::default(), fill_gradient: None, stroke_gradient: None,
+        });
+        rect.common_mut().mode = crate::painter::BlendMode::Multiply;
+        doc.layers[0].children_mut().unwrap().push(Rc::new(rect));
+        doc.document_setup.page_isolated_blending = isolated;
+        draw_page_layers(&ctx, TargetSize::of(&s), &doc, 1.0);
+        let px = s.read_rgba(8, 8, 1, 1).expect("in bounds");
+        [px[0], px[1], px[2], px[3]]
+    }
+
+    #[wasm_bindgen_test]
+    fn a_page_that_is_not_isolated_blends_its_layers_with_the_artboard() {
+        let px = centre(false);
+        // Multiply of (0, .5, 1) over yellow (1, 1, 0): blue is gone.
+        assert!(px[2] < 40 && px[1] > 90, "multiplied against the artboard: {px:?}");
+    }
+
+    #[wasm_bindgen_test]
+    fn an_isolated_page_composites_its_layers_onto_the_artboard_once() {
+        let px = centre(true);
+        // Multiply over the scratch's transparent backdrop is the source, which
+        // then lands Normal: the layer's own blue.
+        assert!(px[2] > 215 && px[0] < 40, "the layer's own colour: {px:?}");
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// A7 (f), THIS BACKEND: Canvas2D's ADDITIVE composite (`lighter`), measured
+// against the law S + T before the ratified knockout bracket is built (his
+// 11-21 condition; design block §6). One premultiplied pixel S is put in place
+// with `copy`, T is drawn over it with `lighter`, and getImageData reads it
+// back UNpremultiplied, so the law's sum is compared un-premultiplied. The
+// expectation is computed from the same inputs, never typed. The CONTROL
+// draws the same pair `source-over` and must MISS the law. Measured locally
+// (headless Chrome 158, software raster): worst 1 on all three pairs.
+// ═══════════════════════════════════════════════════════════════════════════
+#[cfg(all(test, target_arch = "wasm32"))]
+mod a7_plus_pixel_tests {
+    use super::*;
+    use wasm_bindgen_test::*;
+
+    wasm_bindgen_test_configure!(run_in_browser);
+
+    const CASES: [(&str, [f64; 4], [f64; 4]); 3] = [
+        ("edge f=0.5", [0.5, 0.0, 0.0, 0.5], [0.2, 0.3, 0.1, 0.5]),
+        ("partial alpha", [0.5, 0.0, 0.0, 0.5], [0.1, 0.15, 0.05, 0.25]),
+        ("f=0.25", [0.75, 0.0, 0.0, 0.75], [0.1, 0.15, 0.05, 0.25]),
+    ];
+
+    fn css(p: [f64; 4]) -> String {
+        if p[3] == 0.0 { return "rgba(0,0,0,0)".into(); }
+        format!("rgba({},{},{},{})", p[0] / p[3] * 255.0, p[1] / p[3] * 255.0, p[2] / p[3] * 255.0, p[3])
+    }
+
+    fn composite(s: [f64; 4], t: [f64; 4], op: &str) -> [i32; 4] {
+        let surf = WebSurface::offscreen(1, 1).expect("a DOM is present in the browser lane");
+        let ctx = surf.ctx();
+        ctx.set_global_composite_operation("copy").ok();
+        ctx.set_fill_style_str(&css(s));
+        ctx.fill_rect(0.0, 0.0, 1.0, 1.0);
+        ctx.set_global_composite_operation(op).ok();
+        ctx.set_fill_style_str(&css(t));
+        ctx.fill_rect(0.0, 0.0, 1.0, 1.0);
+        let px = surf.read_rgba(0, 0, 1, 1).expect("readback");
+        [px[0] as i32, px[1] as i32, px[2] as i32, px[3] as i32]
+    }
+
+    fn law(s: [f64; 4], t: [f64; 4]) -> [i32; 4] {
+        let sum: Vec<f64> = (0..4).map(|i| (s[i] + t[i]).min(1.0)).collect();
+        let a = sum[3];
+        [sum[0] / a, sum[1] / a, sum[2] / a, a].map(|v| (v.min(1.0) * 255.0).round() as i32)
+    }
+
+    #[wasm_bindgen_test]
+    fn a7_the_additive_composite_is_s_plus_t() {
+        let mut report = Vec::new();
+        let (mut worst_plus, mut best_control) = (0, i32::MAX);
+        for (name, s, t) in CASES {
+            let want = law(s, t);
+            let off = |g: [i32; 4]| (0..4).map(|i| (g[i] - want[i]).abs()).max().unwrap();
+            let plus = composite(s, t, "lighter");
+            let over = composite(s, t, "source-over");
+            worst_plus = worst_plus.max(off(plus));
+            best_control = best_control.min(off(over));
+            report.push(format!("{name}: lighter {plus:?} source-over {over:?} law {want:?}"));
+        }
+        let report = report.join("; ");
+        assert!(best_control > 3, "CONTROL: source-over met the law: {report}");
+        assert!(worst_plus <= 3, "A7 (f) NOT EXACT on Canvas2D (worst {worst_plus}): STOP, bring this to him: {report}");
+    }
+
+    // ─── A7.1, MEASURE-FIRST (council 11-22): the two platform behaviours
+    // Route D rests on, measured BEFORE it is built (addendum A7.1 §5, first
+    // bullet). (1) `difference` of two OPAQUE pixels is |T − Q| with alpha 1;
+    // (2) `lighter` whose alpha sum exceeds 1 SATURATES alpha at 1 and keeps
+    // the premultiplied colour sum. E1 and E2 are the fixture's own edge pixel
+    // (`a7_fixture`: B0 = (0.8, 0.8, 0.2), f = 0.5, so Q' = (1−f)·B0 =
+    // (0.4, 0.4, 0.1); S = (1−f)·RED), so the saturation rows ARE the addendum's
+    // A7.1 column (128, 0, 128 and 179, 51, 77); plus a generic pair and Q > T.
+
+    /// (name, T = the destination, Q' = the source), straight RGB, both opaque.
+    const DIFF_CASES: [(&str, [f64; 4], [f64; 4]); 4] = [
+        ("E1 bracket", [0.4, 0.4, 0.6, 1.0], [0.4, 0.4, 0.1, 1.0]),
+        ("E2 bracket", [0.6, 0.6, 0.4, 1.0], [0.4, 0.4, 0.1, 1.0]),
+        ("generic", [0.8, 0.6, 0.2, 1.0], [0.3, 0.1, 0.2, 1.0]),
+        ("Q > T", [0.2, 0.6, 0.1, 1.0], [0.5, 0.1, 0.3, 1.0]),
+    ];
+
+    /// (name, S = (1−f)·S erased, premultiplied; T = the opaque bracket), the
+    /// alpha sum > 1 in every row and every colour sum <= 1 (the law's domain).
+    const SAT_CASES: [(&str, [f64; 4], [f64; 4]); 4] = [
+        ("E1 f=0.5", [0.5, 0.0, 0.0, 0.5], [0.0, 0.0, 0.5, 1.0]),
+        ("E2 f=0.5", [0.5, 0.0, 0.0, 0.5], [0.2, 0.2, 0.3, 1.0]),
+        ("generic f=0.5", [0.3, 0.2, 0.1, 0.5], [0.25, 0.4, 0.3, 1.0]),
+        ("f=0.25", [0.3, 0.45, 0.15, 0.75], [0.2, 0.1, 0.5, 1.0]),
+    ];
+
+    fn bytes(p: [f64; 4]) -> [i32; 4] {
+        p.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as i32)
+    }
+
+    #[wasm_bindgen_test]
+    fn a71_difference_of_two_opaque_pixels_is_the_absolute_difference() {
+        let mut report = Vec::new();
+        let (mut worst, mut best_control) = (0, i32::MAX);
+        for (name, t, q) in DIFF_CASES {
+            let want = bytes([(t[0] - q[0]).abs(), (t[1] - q[1]).abs(), (t[2] - q[2]).abs(), 1.0]);
+            let off = |g: [i32; 4]| (0..4).map(|i| (g[i] - want[i]).abs()).max().unwrap();
+            let diff = composite(t, q, "difference");
+            let over = composite(t, q, "source-over");
+            worst = worst.max(off(diff));
+            best_control = best_control.min(off(over));
+            report.push(format!("{name}: difference {diff:?} source-over {over:?} law {want:?}"));
+        }
+        let report = report.join("; ");
+        console_log!("A7.1 Canvas2D difference worst {worst}: {report}");
+        assert!(best_control > 3, "CONTROL: source-over met |T−Q|: {report}");
+        assert!(worst <= 3, "A7.1 (1) NOT EXACT on Canvas2D (worst {worst}): STOP, bring this to him: {report}");
+    }
+
+    #[wasm_bindgen_test]
+    fn a71_lighter_saturates_alpha_at_one_with_the_colour_sum_intact() {
+        let mut report = Vec::new();
+        let (mut worst, mut best_control) = (0, i32::MAX);
+        for (name, s, t) in SAT_CASES {
+            let want = law(s, t);
+            let off = |g: [i32; 4]| (0..4).map(|i| (g[i] - want[i]).abs()).max().unwrap();
+            let plus = composite(s, t, "lighter");
+            let over = composite(s, t, "source-over");
+            worst = worst.max(off(plus));
+            best_control = best_control.min(off(over));
+            report.push(format!("{name}: lighter {plus:?} source-over {over:?} law {want:?}"));
+        }
+        let report = report.join("; ");
+        console_log!("A7.1 Canvas2D lighter-saturation worst {worst}: {report}");
+        assert!(best_control > 3, "CONTROL: source-over met S + T: {report}");
+        assert!(worst <= 3, "A7.1 (2) NOT EXACT on Canvas2D (worst {worst}): STOP, bring this to him: {report}");
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// A7 — THE PAGE KNOCKOUT GROUP ON THE WEB (row 209), in a real browser. The
+// SHIPPING walk (`draw_page_layers`) on the design block's §5 scene
+// (`document::paint::a7_fixture`): `B0` painted first, as `render()` paints
+// the artboard fills, then the page. Four regimes × three pixels, each
+// expectation computed from the scene's inputs by the law
+// (`a7_fixture::expect`, see its derivation), never typed; every failure
+// message carries the measured values.
+// ═══════════════════════════════════════════════════════════════════════════
+#[cfg(all(test, target_arch = "wasm32"))]
+mod a7_knockout_pixel_tests {
+    use super::*;
+    use crate::document::paint::a7_fixture as fx;
+    use wasm_bindgen_test::*;
+
+    wasm_bindgen_test_configure!(run_in_browser);
+
+    fn render_at(doc: &Document, xs: &[u32]) -> Vec<[i32; 3]> {
+        let s = WebSurface::offscreen(fx::W, fx::H).expect("a DOM is present in the browser lane");
+        let ctx = s.ctx().clone();
+        ctx.set_fill_style_str(&format!("rgb({},{},{})",
+            (fx::B0[0] * 255.0).round(), (fx::B0[1] * 255.0).round(), (fx::B0[2] * 255.0).round()));
+        ctx.fill_rect(0.0, 0.0, fx::W as f64, fx::H as f64);
+        draw_page_layers(&ctx, TargetSize::of(&s), doc, 1.0);
+        xs.iter().map(|&x| {
+            let p = s.read_rgba(x, fx::Y, 1, 1).expect("in bounds");
+            [p[0] as i32, p[1] as i32, p[2] as i32]
+        }).collect()
+    }
+
+    #[wasm_bindgen_test]
+    fn a7_the_web_page_knockout_group_composites_by_the_law() {
+        let xs = [fx::OVERLAP_X, fx::LEAF_X, fx::OUTSIDE_X];
+        let mut report = Vec::new();
+        let mut worst = 0;
+        for (name, iso, ko) in fx::REGIMES {
+            let got = render_at(&fx::document(iso, ko), &xs);
+            for (i, &x) in xs.iter().enumerate() {
+                let want = fx::expect(iso, ko, &fx::children_at(x));
+                worst = worst.max(fx::off(got[i], want));
+                report.push(format!("{name} x={x}: got {:?} law {want:?}", got[i]));
+            }
+        }
+        let report = report.join("; ");
+        assert!(worst <= fx::TOL, "A7 on the web walk off the law by {worst}: {report}");
+    }
+
+    /// THE EDGE ARMS (A7.1 §4): `f = 0.5` at layer 2's half-pixel edge, for
+    /// each of `fx::EDGES`. A7.1 counts coverage once; the ratified child term
+    /// (`f·T`, mutant M8) reads `expect_by(.., Ratified)` there, which
+    /// `assert_edge_arms_separate` proves is more than 2·TOL away. The
+    /// interior pixels of each scene equal what the law gives there.
+    #[wasm_bindgen_test]
+    fn a7_the_web_knockout_edge_pixels_count_coverage_once() {
+        let mut report = Vec::new();
+        let mut worst = 0;
+        for (arm, &(name, ..)) in fx::EDGES.iter().enumerate() {
+            let got = render_at(&fx::edge_document(arm, false, true), &[fx::EDGE_X]);
+            let want = fx::expect(false, true, &fx::edge_children(arm));
+            let ratified = fx::expect_by(false, true, &fx::edge_children(arm), fx::ChildTerm::Ratified);
+            worst = worst.max(fx::off(got[0], want));
+            report.push(format!("{name}: got {:?} A7.1 {want:?} ratified {ratified:?}", got[0]));
+        }
+        let report = report.join("; ");
+        console_log!("A7.1 web walk edge arms worst {worst}: {report}");
+        assert!(worst <= fx::TOL, "A7.1 edge arms on the web walk off the law by {worst}: {report}");
+        let got = render_at(&fx::edge_document(0, false, true), &[5, 25]);
+        let ordinary = render_at(&fx::edge_document(0, false, false), &[5, 25]);
+        for i in 0..2 {
+            assert!(fx::off(got[i], ordinary[i]) <= fx::TOL,
+                    "interior pixel {i}: knockout {:?} != ordinary {:?}", got[i], ordinary[i]);
+        }
+    }
+
+    /// ⚠️ THE STATED LIMIT: a page whose layer the seam cannot shape (here a
+    /// freeform-gradient fill, which never crosses the seam) draws WITHOUT
+    /// knockout on the web, exactly as the neither-flag page does, rather than
+    /// lose that layer's shape (and so the layer itself).
+    #[wasm_bindgen_test]
+    fn a_page_the_seam_cannot_shape_falls_back_to_ordinary() {
+        use crate::geometry::element::{Gradient, GradientType};
+        let mut doc = fx::document(false, true);
+        let mut plain = fx::document(false, false);
+        for d in [&mut doc, &mut plain] {
+            let kids = d.layers[0].children_mut().unwrap();
+            let mut e = (*kids[0]).clone();
+            if let Element::Rect(r) = &mut e {
+                r.fill_gradient = Some(Box::new(Gradient { gtype: GradientType::Freeform, ..Gradient::default() }));
+            }
+            kids[0] = std::rc::Rc::new(e);
+        }
+        let xs = [fx::OVERLAP_X, fx::LEAF_X];
+        let (ko, ordinary) = (render_at(&doc, &xs), render_at(&plain, &xs));
+        assert_eq!(ko, ordinary, "the unshapeable page must draw as the neither-flag page");
     }
 }

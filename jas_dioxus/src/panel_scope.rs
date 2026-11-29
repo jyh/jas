@@ -189,9 +189,10 @@ impl PanelState {
             "active_document": {
                 "artboards": artboards_json(doc),
                 "artboards_count": doc.artboards.len(),
-                // No panel-selection model in this slice. Stated as an empty
-                // list rather than omitted, because `mem(x, null)` and
-                // `mem(x, [])` are different questions to the evaluator.
+                // The slice holds no panel selection; `engine_scope`
+                // overwrites this with the store's (`artboard_facts`). Stated
+                // as an empty list rather than omitted, because
+                // `mem(x, null)` and `mem(x, [])` are different questions.
                 "artboards_panel_selection_ids": Value::Array(vec![]),
             },
         })
@@ -368,6 +369,9 @@ pub fn document_facts(model: &Model) -> Map<String, Value> {
         crate::interpreter::document_views::brushed_stroke_facts(model.document());
     m.insert("selection_has_brushed_stroke".into(), has_brushed.into());
     m.insert("selection_is_single_brushed_stroke".into(), single_brushed.into());
+    m.insert("selection_orphan_count".into(),
+             crate::interpreter::document_views::selection_orphan_count(model.document()).into());
+    m.insert("symbol_usage".into(), crate::interpreter::document_views::symbol_usage(model.document()));
     // The per-document recent colours (`active_document.recent_colors`), which
     // `set_active_color` pushes onto the model and Color and Swatches read.
     m.insert("recent_colors".into(), serde_json::json!(model.recent_colors));
@@ -385,6 +389,43 @@ pub fn sync_colour_state(store: &mut StateStore, slice: &PanelState) {
     // both directions: here after an edit, in `adopt_store_state` after an
     // action. A no-op until `seed_colour_mode` has given the panel its scope.
     store.set_panel(COLOUR_PANEL, "mode", Value::String(slice.mode.clone()));
+}
+
+/// The store's Gradient panel scope takes the selection's gradient as SHOWN
+/// (`gradient_host::live_values`: type, angle, stops and the rest, or nothing
+/// with an empty selection), so an action run in that panel's scope reads the
+/// gradient the panel draws. The action runner reads `panel.*` from the STORE
+/// (`panel_behavior::run_batch`), while `engine_scope` lays these values over
+/// the panel only for the dock, so a menu row's `gradient_reversed(panel.stops)`
+/// read the store's black→white default over a red→blue selection (row 147).
+/// W2b-7's law again; the web syncs the same way before a gradient key
+/// (`renderer.rs` `apply_set_effects`). Not while the slider's press snapshot
+/// stands: then the store's stops ARE the preview (WIDGET_EVENTS.md §The
+/// stops kind).
+pub fn sync_gradient_state(store: &mut StateStore, model: &Model, fill_on_top: bool) {
+    let pressed = store.panel_scope(crate::interpreter::gradient_host::GRADIENT_PANEL)
+        .and_then(|own| own.get(&format!("stops{}", crate::panel_behavior::PRESS_SUFFIX)).cloned())
+        .is_some_and(|v| !v.is_null());
+    if pressed {
+        return;
+    }
+    for (k, v) in crate::interpreter::gradient_host::live_values(model.document(), fill_on_top) {
+        store.set_panel(crate::interpreter::gradient_host::GRADIENT_PANEL, &k, v);
+    }
+}
+
+/// The store's Character panel scope takes the selection's fields as SHOWN
+/// (`character_host::live_values`, or nothing without a selected text), so a
+/// menu row run in that panel's scope negates what the menu checks. The
+/// runner reads `panel.*` from the STORE, and a toggle writes one key and
+/// never clears its sibling, so after All Caps then Small Caps the store's
+/// `all_caps` stayed true and the next All Caps wrote `not true`, a dead
+/// click (STATUS-flask §944). [`sync_gradient_state`]'s law, for Character.
+pub fn sync_character_state(store: &mut StateStore, model: &Model) {
+    use crate::interpreter::character_host::{live_values, CHARACTER_PANEL};
+    for (k, v) in live_values(model.document()) {
+        store.set_panel(CHARACTER_PANEL, &k, v);
+    }
 }
 
 /// Give the colour panel a store scope holding ONLY `mode`, the one key a
@@ -447,7 +488,14 @@ fn engine_document_view(store: &StateStore, model: &Model) -> Value {
     let artboards: Vec<String> = read("artboards", "artboards_panel_selection")
         .and_then(|v| v.as_array().map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()))
         .unwrap_or_default();
-    let anchor = read("artboards", "artboards_panel_anchor");
+    // The panel's own state key (`artboards.yaml` declares
+    // `panel_selection_anchor`); the view publishes it as
+    // `artboards_panel_anchor`. Until 2026-10-16 this read the view's name,
+    // which no store holds. ⚠️ A SURVIVING MUTANT, RECORDED: reverting this
+    // key reds nothing, because the one caller (`engine_scope`) extends the
+    // view with `artboard_facts`, which publishes the same key from the same
+    // store key; that arm is `the_engine_scope_derives_the_artboard_facts…`.
+    let anchor = read("artboards", "panel_selection_anchor");
     crate::interpreter::document_views::active_document_view(
         model, &layers, &artboards, anchor.as_ref().and_then(Value::as_str))
 }
@@ -497,12 +545,53 @@ pub fn engine_scope_open(slice: &PanelState, store: &StateStore, model: &Model, 
         if panel_id == crate::interpreter::properties_host::PROPERTIES_PANEL {
             panel.extend(crate::interpreter::properties_host::live_values(model.document()));
         }
+        // G11 (STATUS-jas row 73): the Layers isolation stack is the MODEL's
+        // (`effects::ISOLATION_STACK` writes it there), published here as the
+        // `panel.isolation_stack` the breadcrumb and `exit_isolation_mode` read.
+        if panel_id == "layers_panel_content" {
+            panel.insert("isolation_stack".into(), Value::Array(model.isolation_stack.iter()
+                .map(|p| json!({"__path__": p})).collect()));
+        }
         // W2b-7. The Paragraph panel's fields describe the SELECTION, so the
         // scope must be derived from the document exactly as Properties' is.
         // A store-backed scope makes a boolean press read a stale sibling and
         // negate the wrong value — `paragraph_host::live_values` says how.
         if panel_id == crate::interpreter::paragraph_host::PARAGRAPH_PANEL {
             panel.extend(crate::interpreter::paragraph_host::live_values(model.document()));
+        }
+        // STATUS-flask §944. The Character panel's fields describe the
+        // selection too, and its two exclusive pairs are the W2b-7 defect on
+        // a third panel: a toggle writes one key and never clears its
+        // sibling, so a store-backed scope checked All Caps beside Small Caps
+        // and made the next All Caps negate a stale `true`.
+        if panel_id == crate::interpreter::character_host::CHARACTER_PANEL {
+            panel.extend(crate::interpreter::character_host::live_values(model.document()));
+        }
+        // The Stroke panel's cap, join, weight and arrowheads describe the
+        // selection too (both docks overlay them), so a `disabled` bind reads
+        // the selected join: `stk_miter_limit` is disabled at a bevel join.
+        if panel_id == crate::interpreter::stroke_host::STROKE_PANEL {
+            panel.extend(crate::interpreter::stroke_host::live_values(model.document()));
+        }
+        // The Gradient panel's type, angle, stops and the rest describe the
+        // selection's active attribute too; the slider drew the store's default
+        // stops over a selected gradient until this (flask §495). A boolean
+        // (`dither`) negates what it reads, so this is W2b-7's law again.
+        if panel_id == crate::interpreter::gradient_host::GRADIENT_PANEL {
+            panel.extend(crate::interpreter::gradient_host::live_values(model.document(),
+                                                                       slice.fill_on_top));
+        }
+        // WIDGET_EVENTS.md §The stops kind: while the slider's press snapshot
+        // stands, its preview is the store's, so the store's stops and
+        // selection stand over the document's until the release commits.
+        let pressed = |k: &str| own.get(&format!("{k}{}", crate::panel_behavior::PRESS_SUFFIX))
+            .map_or(false, |v| !v.is_null());
+        if pressed("stops") {
+            for k in ["stops", "selected_stop_index", "selected_midpoint_index"] {
+                if let Some(v) = own.get(k) {
+                    panel.insert(k.into(), v.clone());
+                }
+            }
         }
     }
     if let Some(doc) = scope["active_document"].as_object_mut() {
@@ -541,14 +630,17 @@ pub fn engine_scope_open(slice: &PanelState, store: &StateStore, model: &Model, 
     scope
 }
 
-/// W2b-15. Seed the store's `data` with the workspace bundle's brush and swatch
-/// libraries, the values the web's `AppState` starts from. They live in the
-/// STORE, not in a view, because the library effects write them there
-/// (`set_data_path`), so an edit and the next plan read the same copy.
+/// W2b-15. Seed the store's `data` with the workspace bundle's brush, swatch
+/// and gradient libraries, the values the web's `AppState` starts from. They
+/// live in the STORE, not in a view, because the library effects write them
+/// there (`set_data_path`), so an edit and the next plan read the same copy.
+/// The gradient libraries are read-only so far, and are here so Open Gradient
+/// Library's `keys(data.gradient_libraries)` plans its rows (row 8, §3.4;
+/// until 2026-11-17 the engine planned it with none).
 pub fn seed_library_data(store: &mut StateStore) {
     let Some(ws) = crate::interpreter::workspace::Workspace::load() else { return };
     let mut data = Map::new();
-    for key in ["brush_libraries", "swatch_libraries"] {
+    for key in ["brush_libraries", "swatch_libraries", "gradient_libraries"] {
         data.insert(key.into(), ws.data().get(key).cloned().unwrap_or_else(|| serde_json::json!({})));
     }
     store.set_data(Value::Object(data));
@@ -561,12 +653,13 @@ pub fn seed_library_data(store: &mut StateStore) {
 /// * `current_artboard` / `current_artboard_id`: the first SELECTED artboard in
 ///   DOCUMENT order, else the first artboard; `{}` and `null` when there is none,
 ///   so `current_artboard.width` does not null-deref;
-/// * `next_artboard_name`: the smallest unused "Artboard N".
+/// * `next_artboard_name`: the smallest unused "Artboard N";
+/// * `artboards_panel_anchor`: the store's `panel_selection_anchor`, else null.
 ///
 /// Before it the scope stated the selection as a hard-coded `[]` and carried no
 /// `current_artboard`, so `ap_new` created a default-sized artboard where the
 /// action says "the current artboard's size".
-fn artboard_facts(store: &StateStore, doc: &Document) -> Map<String, Value> {
+pub(crate) fn artboard_facts(store: &StateStore, doc: &Document) -> Map<String, Value> {
     let selected: Vec<String> = store
         .panel_scope("artboards")
         .and_then(|p| p.get("artboards_panel_selection"))
@@ -580,6 +673,12 @@ fn artboard_facts(store: &StateStore, doc: &Document) -> Map<String, Value> {
         .or_else(|| doc.artboards.first());
     let mut m = Map::new();
     m.insert("artboards_panel_selection_ids".into(), json!(selected));
+    // The shift-click range's anchor (the panel's `panel_selection_anchor`),
+    // under the view's name, as `document_views::active_document_view`
+    // publishes it: the Artboard tool's canvas Shift-click reads it.
+    let anchor = store.panel_scope("artboards").and_then(|p| p.get("panel_selection_anchor"))
+        .filter(|v| v.is_string()).cloned().unwrap_or(Value::Null);
+    m.insert("artboards_panel_anchor".into(), anchor);
     m.insert("current_artboard_id".into(), current.map_or(Value::Null, |a| json!(a.id)));
     m.insert(
         "current_artboard".into(),
@@ -787,6 +886,74 @@ mod tests {
         d
     }
 
+    /// The Gradient panel's fields describe the SELECTION (W2b-7's law). Until
+    /// this the engine's scope was the store's panel alone, so a selected blue
+    /// radial drew `gradient.yaml`'s black→white linear default (flask §495).
+    /// Nothing selected leaves the store's panel standing.
+    /// Row 147: the store's Gradient scope takes the selection's gradient
+    /// (the action runner reads `panel.stops` from the store), except while
+    /// the slider's press snapshot is held; a released press leaves `null`.
+    #[test]
+    fn sync_gradient_state_lays_the_selection_over_the_store_unless_a_press_is_held() {
+        use crate::interpreter::gradient_host::{self, GRADIENT_PANEL};
+        use crate::interpreter::state_store::StateStore;
+        let preview = json!([
+            {"color": "#ff0000", "opacity": 100.0, "location": 0.0, "midpoint_to_next": 50.0},
+            {"color": "#00ff00", "opacity": 100.0, "location": 100.0, "midpoint_to_next": 50.0},
+        ]);
+        let m = crate::document::test_fixture::model_with(
+            vec![crate::document::test_fixture::rect(0.0, 0.0, 10.0, 10.0)], &[0]);
+        let want = gradient_host::live_values(m.document(), true);
+        assert_ne!(want["stops"], preview, "the arm would be vacuous");
+        let press_key = format!("stops{}", crate::panel_behavior::PRESS_SUFFIX);
+        for (press, synced) in [(Value::Null, true), (preview.clone(), false)] {
+            let mut store = StateStore::new();
+            store.init_panel(GRADIENT_PANEL, std::collections::HashMap::from([
+                ("stops".to_string(), preview.clone()),
+                ("preview_state".to_string(), json!(false)),
+                (press_key.clone(), press.clone()),
+            ]));
+            sync_gradient_state(&mut store, &m, true);
+            let own = store.panel_scope(GRADIENT_PANEL).unwrap();
+            if synced {
+                assert_eq!(own["stops"], want["stops"], "a released press syncs");
+                // A solid rect reads as a seeded preview.
+                assert_eq!(own["preview_state"], json!(true));
+            } else {
+                assert_eq!(own["stops"], preview, "a held press keeps the store's preview");
+                assert_eq!(own["preview_state"], json!(false));
+            }
+        }
+    }
+
+    #[test]
+    fn the_engine_gradient_panel_reads_the_selection_and_else_the_store() {
+        use crate::interpreter::gradient_host::{self, GRADIENT_PANEL};
+        use crate::interpreter::state_store::StateStore;
+        let mut store = StateStore::new();
+        store.init_panel("gradient", std::collections::HashMap::from([
+            ("type".to_string(), json!("linear")),
+            ("angle".to_string(), json!(45.0)),
+        ]));
+        let mut m = crate::document::test_fixture::model_with(
+            vec![crate::document::test_fixture::rect(0.0, 0.0, 10.0, 10.0)], &[0]);
+        assert!(gradient_host::apply_render_key(&mut m, true, "gradient_type", &json!("radial")));
+        let panel = |m: &Model, fill_on_top: bool| {
+            let slice = PanelState { fill_on_top, ..PanelState::default() };
+            engine_scope(&slice, &store, m, GRADIENT_PANEL)["panel"].clone()
+        };
+        let p = panel(&m, true);
+        assert_eq!((&p["type"], &p["angle"]), (&json!("radial"), &json!(0.0)), "{p}");
+        assert_eq!(p["stops"][1]["color"], json!("#ffffff"), "{p}");
+        // The stroke is on top and the rect has none: the seed, not the fill's.
+        assert_eq!(panel(&m, false)["type"], json!("linear"));
+        let mut none = m.document().clone();
+        none.selection.clear();
+        m.set_document_for_test(none);
+        let p = panel(&m, true);
+        assert_eq!((&p["type"], &p["angle"]), (&json!("linear"), &json!(45.0)), "{p}");
+    }
+
     /// W2b-15. The Concepts panel's `foreach source: "data.concepts"` reads the
     /// workspace's concept registry, as the web's `data` does. Before it the
     /// engine's scope carried no `data`, so the plan drew 0 rows where the
@@ -849,6 +1016,24 @@ mod tests {
         assert!(crate::interpreter::boolean_host::run(
             &mut m, "boolean_union_compound", &BooleanOptions::default()));
         assert_eq!(read(&m), Value::Bool(true), "a compound shape is selected");
+    }
+
+    /// The engine's scope answers the reference-aware delete's question from
+    /// the ONE definition the web view also calls (`document_views`).
+    #[test]
+    fn the_engine_scope_answers_the_selection_orphan_count() {
+        use crate::document::controller::Controller;
+        use crate::document::test_fixture::{model_with, rect};
+        let read = |m: &Model| {
+            engine_scope(&PanelState::default(), &StateStore::new(), m, "layers_panel_content")
+                ["active_document"]["selection_orphan_count"].clone()
+        };
+        let mut m = model_with(vec![rect(0.0, 0.0, 10.0, 10.0), rect(20.0, 0.0, 10.0, 10.0)], &[0]);
+        crate::workspace::menu_native::make_instance(&mut m);
+        Controller::select_element(&mut m, &vec![0, 1]);
+        assert_eq!(read(&m), Value::from(0), "an unreferenced rect");
+        Controller::select_element(&mut m, &vec![0, 0]);
+        assert_eq!(read(&m), Value::from(1), "the referenced rect");
     }
 
     /// W2b-18. The engine's scope answers the Brushes panel's two gates from
@@ -1293,11 +1478,14 @@ mod tests {
         let panel = "artboards_panel_content";
 
         let mut store = StateStore::new();
-        store.init_panel("artboards", std::collections::HashMap::from([(
-            "artboards_panel_selection".to_string(),
-            json!(["c", 7, "b"]),
-        )]));
+        store.init_panel("artboards", std::collections::HashMap::from([
+            ("artboards_panel_selection".to_string(), json!(["c", 7, "b"])),
+            ("panel_selection_anchor".to_string(), json!("c")),
+        ]));
         let ad = engine_scope(&slice, &store, &model, panel)["active_document"].clone();
+        // The panel's anchor key, published under the view's name (until
+        // 2026-10-16 the view read its own name from the store: always null).
+        assert_eq!(ad["artboards_panel_anchor"], json!("c"), "{ad}");
         // Only strings are ids (the reference filters the same way).
         assert_eq!(ad["artboards_panel_selection_ids"], json!(["c", "b"]), "{ad}");
         // DOCUMENT order: "b" precedes "c" in the list, though "c" was selected first.
@@ -1315,5 +1503,6 @@ mod tests {
         assert_eq!(empty["artboards_panel_selection_ids"], json!([]), "{empty}");
         assert_eq!(empty["current_artboard_id"], json!("a"), "{empty}");
         assert_eq!(empty["current_artboard"]["width"], json!(100.0), "{empty}");
+        assert_eq!(empty["artboards_panel_anchor"], json!(null), "{empty}");
     }
 }

@@ -87,7 +87,7 @@ pub(crate) mod tests {
             // Tspan-bearing text fixtures (TSPAN.md): styled runs + xml:space
             // content round-trip through test_json. Mirrors the Swift
             // jsonRoundtripAllExpected registration.
-            "text_with_tspans", "text_path_with_tspans", "text_xml_space_preserve",
+            "text_with_tspans", "text_tspan_character_attrs", "text_path_with_tspans", "text_xml_space_preserve",
             "group_nested", "transform_translate", "transform_rotate",
             "multi_layer", "complex_document",
             // Stable identity: elements carrying an `id` must survive the
@@ -124,6 +124,8 @@ pub(crate) mod tests {
             // A Line's width profile (`jas:width-points`) across the SVG
             // boundary; the three readers parse the same bytes.
             "line_width_profile",
+            // STATUS-jas row 53(b): a layer's optional colour (`jas:layer-color`).
+            "layer_color",
         ];
         for name in &names {
             let json1 = read_fixture(&format!("expected/{}.json", name));
@@ -150,7 +152,7 @@ pub(crate) mod tests {
             // content round-trip through the binary codec (self-roundtrip
             // only; no Python-generated .bin exists for these). Mirrors the
             // Swift binaryRoundtripAllExpected registration.
-            "text_with_tspans", "text_path_with_tspans", "text_xml_space_preserve",
+            "text_with_tspans", "text_tspan_character_attrs", "text_path_with_tspans", "text_xml_space_preserve",
             "group_nested", "transform_translate", "transform_rotate",
             "multi_layer", "complex_document",
             // Stable identity (binary v2): id+name round-trip generically.
@@ -178,6 +180,8 @@ pub(crate) mod tests {
             // A Line's width profile (`jas:width-points`) across the SVG
             // boundary; the three readers parse the same bytes.
             "line_width_profile",
+            // STATUS-jas row 53(b): a layer's optional colour (`jas:layer-color`).
+            "layer_color",
         ];
         for name in &names {
             let json1 = read_fixture(&format!("expected/{}.json", name));
@@ -318,7 +322,7 @@ pub(crate) mod tests {
             "text_basic", "text_path_basic",
             "group_nested", "transform_translate", "transform_rotate",
             "multi_layer", "complex_document",
-            "text_with_tspans", "text_xml_space_preserve", "text_path_with_tspans",
+            "text_with_tspans", "text_tspan_character_attrs", "text_xml_space_preserve", "text_path_with_tspans",
             // Import normalization: duplicate ids collapse to first-pre-order-wins.
             "dup_id_import",
             // The same normalization reaching INSIDE a live compound's operands.
@@ -345,6 +349,8 @@ pub(crate) mod tests {
             // A Line's width profile (`jas:width-points`) across the SVG
             // boundary; the three readers parse the same bytes.
             "line_width_profile",
+            // STATUS-jas row 53(b): a layer's optional colour (`jas:layer-color`).
+            "layer_color",
         ];
         for name in &names {
             let svg = read_fixture(&format!("svg/{}.svg", name));
@@ -366,7 +372,7 @@ pub(crate) mod tests {
             "text_basic", "text_path_basic",
             "group_nested", "transform_translate", "transform_rotate",
             "multi_layer", "complex_document",
-            "text_with_tspans", "text_xml_space_preserve", "text_path_with_tspans",
+            "text_with_tspans", "text_tspan_character_attrs", "text_xml_space_preserve", "text_path_with_tspans",
             // Live elements round-trip through SVG (Phase 2a): reference as
             // <use href>, compound as <g data-jas-live ...data-jas-operation>.
             "live_reference", "live_compound",
@@ -394,6 +400,8 @@ pub(crate) mod tests {
             // A Line's width profile (`jas:width-points`) across the SVG
             // boundary; the three readers parse the same bytes.
             "line_width_profile",
+            // STATUS-jas row 53(b): a layer's optional colour (`jas:layer-color`).
+            "layer_color",
             // G1: a document whose paint arrives by CSS class re-exports it as
             // attributes, and that export reads back to the same document.
             "css_class_paint", "css_class_paint_inlined",
@@ -460,6 +468,13 @@ pub(crate) mod tests {
         assert_svg_parse("text_with_tspans");
     }
 
+    /// A tspan's per-range character attributes (baseline shift, case,
+    /// small caps, tracking, leading, language, ...) read from SVG.
+    #[test]
+    fn svg_parse_text_tspan_character_attrs() {
+        assert_svg_parse("text_tspan_character_attrs");
+    }
+
     #[test]
     fn svg_parse_text_xml_space_preserve() {
         assert_svg_parse("text_xml_space_preserve");
@@ -475,44 +490,13 @@ pub(crate) mod tests {
         assert_svg_parse("line_basic");
     }
 
-    /// The `mcp_exchanges.json` matcher (its `_doc` states the rules): a
-    /// subset match on objects, exact length on arrays, `"<any>"`, an expected
-    /// object against an actual JSON string, and `"<settled>"`.
-    fn mcp_match(want: &serde_json::Value, got: &serde_json::Value, settled: &serde_json::Value, at: &str) {
-        use serde_json::Value;
-        match want {
-            Value::String(w) if w == "<any>" => {}
-            Value::String(w) if w == "<settled>" => assert_eq!(got, settled, "{at}: not the settled document"),
-            Value::Object(wm) => {
-                let parsed;
-                let got = match got {
-                    Value::String(t) => { parsed = serde_json::from_str::<Value>(t).unwrap_or(Value::Null); &parsed }
-                    g => g,
-                };
-                let gm = got.as_object().unwrap_or_else(|| panic!("{at}: expected an object, got {got}"));
-                for (k, wv) in wm {
-                    let gv = gm.get(k).unwrap_or_else(|| panic!("{at}: missing key `{k}` in {got}"));
-                    mcp_match(wv, gv, settled, &format!("{at}.{k}"));
-                }
-            }
-            Value::Array(wa) => {
-                let ga = got.as_array().unwrap_or_else(|| panic!("{at}: expected an array, got {got}"));
-                assert_eq!(wa.len(), ga.len(), "{at}: array length; got {got}");
-                for (i, (wv, gv)) in wa.iter().zip(ga).enumerate() {
-                    mcp_match(wv, gv, settled, &format!("{at}[{i}]"));
-                }
-            }
-            w => assert_eq!(w, got, "{at}"),
-        }
-    }
-
     /// A4, the transport conformance corpus: every case of
     /// `operations/mcp_exchanges.json` replayed through `mcp::Session`. Swift's
     /// twin is `mcpExchanges`. Anti-vacuity: the corpus has cases, and every
     /// step's outgoing count is asserted (an empty expectation is a claim).
     #[test]
     fn mcp_exchanges() {
-        use crate::mcp::Session;
+        use crate::mcp::{exchange_match as mcp_match, Session};
         let file: serde_json::Value = serde_json::from_str(&read_fixture("operations/mcp_exchanges.json")).unwrap();
         let cases = file["cases"].as_array().unwrap();
         assert!(cases.len() >= 8, "mcp_exchanges has {} cases", cases.len());
@@ -699,6 +683,15 @@ pub(crate) mod tests {
     #[test]
     fn svg_parse_line_width_profile() {
         assert_svg_parse("line_width_profile");
+    }
+
+    /// STATUS-jas row 53(b). Four layers: a colour, none (stays absent,
+    /// never synthesised), an uppercase colour (stored lowercase), and an
+    /// unparsable value (dropped, the layer kept). Mirrors the reference
+    /// `test_svg_parse_layer_color` and Swift `svgParseLayerColor`.
+    #[test]
+    fn svg_parse_layer_color() {
+        assert_svg_parse("layer_color");
     }
 
     #[test]
@@ -923,6 +916,48 @@ pub(crate) mod tests {
             assert_eq!(color_bar_hex(u, v), tc["expected"].as_str().unwrap(),
                        "color_bar '{}': ({u}, {v})", tc["name"]);
         }
+    }
+
+    /// The Color Picker's two picks (`strip_value`, `gradient_sb`): a
+    /// normalized point -> the value written. Goldens derived from the spec's
+    /// formula (`scripts/derive_picker_picks_goldens.py`). `expected` within
+    /// 1e-9; `written` is the pick's `.round()`, half away from zero. Mirrored
+    /// by Swift's `algorithmPickerPicksVectors` and the reference's
+    /// `test_picker_picks.py`.
+    #[test]
+    fn algorithm_picker_picks_vectors() {
+        use crate::interpreter::color_util::{gradient_sb, strip_value};
+        let doc: serde_json::Value = serde_json::from_str(&read_fixture("algorithms/picker_picks.json"))
+            .expect("Failed to parse picker_picks.json");
+        let vectors = doc["vectors"].as_array().expect("picker_picks.json has no vectors");
+        let (mut strips, mut fields) = (0, 0);
+        for tc in vectors {
+            let name = tc["name"].as_str().unwrap();
+            let v = tc["v"].as_f64().unwrap();
+            match tc["function"].as_str().unwrap() {
+                "strip_value" => {
+                    strips += 1;
+                    let got = strip_value(v, tc["max"].as_f64().unwrap());
+                    let want = tc["expected"].as_f64().unwrap();
+                    assert!((got - want).abs() < 1e-9, "strip_value '{name}': {got}, corpus pins {want}");
+                    assert_eq!(got.round() as i64, tc["written"].as_i64().unwrap(), "strip_value '{name}' written");
+                }
+                "gradient_sb" => {
+                    fields += 1;
+                    let (s, b) = gradient_sb(tc["u"].as_f64().unwrap(), v);
+                    let want = tc["expected"].as_array().unwrap();
+                    let (ws, wb) = (want[0].as_f64().unwrap(), want[1].as_f64().unwrap());
+                    assert!((s - ws).abs() < 1e-9 && (b - wb).abs() < 1e-9,
+                            "gradient_sb '{name}': ({s}, {b}), corpus pins ({ws}, {wb})");
+                    let written = tc["written"].as_array().unwrap();
+                    assert_eq!((s.round() as i64, b.round() as i64),
+                               (written[0].as_i64().unwrap(), written[1].as_i64().unwrap()),
+                               "gradient_sb '{name}' written");
+                }
+                other => panic!("picker_picks '{name}': unknown function {other}"),
+            }
+        }
+        assert!(strips >= 8 && fields >= 8, "picker_picks.json has {strips} strip and {fields} field vectors");
     }
 
     /// The `options` corpus (SCHEMA.md, `options`): how a literal list reads
@@ -1654,6 +1689,9 @@ pub(crate) mod tests {
     /// polygon / star).
     const GESTURE_FIXTURES: &[&str] = &[
         "draw_rect.json",
+        // INVISIBLE (2026-10-17): every hit walker skips a hidden path, set up
+        // through `setup_test_json` because SVG cannot carry a hidden element.
+        "hidden_paths_are_not_hit.json",
         // VIEWSEED: the same Rect drag at a NON-identity view (zoom 2, offset
         // (-100, -50)). Every other gesture vector runs at the identity view,
         // where the screen→doc conversion in pointer_event_payload is
@@ -1720,6 +1758,7 @@ pub(crate) mod tests {
         // don't matter, and the result is unambiguously both elements:
         // [{kind:"all", path:[0,0]}, {kind:"all", path:[0,1]}].
         "select_marquee.json",
+        "select_marquee_in_scaled_group.json",
         // Blob Brush paint with an app-level fill precondition (the
         // hollow-blob regression gate). The case sets `app_state`:
         // {fill_color:#ff0000, blob_brush_size:10}, which the runner
@@ -1737,6 +1776,7 @@ pub(crate) mod tests {
         // keys were bridged the live tool used fit_error=0 (no smoothing)
         // and dropped the fill. See PAINTBRUSH_TOOL.md.
         "paintbrush_paint_fill.json",
+        "paintbrush_edit_in_scaled_group.json",
         "recorded_rect.json",
         "recorded_rect_panzoom.json",
         "recorded_blob_dot.json",
@@ -1799,7 +1839,15 @@ pub(crate) mod tests {
         "lasso_around_rect.json",
         "magic_wand_click.json",
         "partial_selection_marquee_corner.json",
+        "partial_selection_marquee_in_scaled_group.json",
         "partial_selection_drag_corner_anchor.json",
+        // The control-point probe hits a corner WHERE IT IS DRAWN, through its
+        // group's transform (2026-10-16): a rect (0,0,30,30 pt) in a group
+        // scaled 2x and translated (60,30) pt draws its corner 2 at (120,90).
+        // The press there grabs it and the (10,10) drag lands as (5,5) in
+        // the rect's own space. Before the fix the press missed and the drag
+        // was a marquee that changed nothing.
+        "partial_selection_drag_corner_in_scaled_group.json",
         "artboard_drag.json",
         // YAML coverage census, NOT_YET_BUILT tools (2026-10-12): the first
         // gesture case for the last twelve tools. Most act on a selection, which
@@ -1810,11 +1858,17 @@ pub(crate) mod tests {
         "eyedropper_click_copies_to_selection.json",
         "pen_closed_triangle.json",
         "add_anchor_point_on_line.json",
+        "add_anchor_point_in_scaled_group.json",
         "delete_anchor_point_corner.json",
+        "delete_anchor_point_in_scaled_group.json",
         "anchor_point_drag_corner_to_smooth.json",
+        "anchor_point_drag_corner_to_smooth_in_scaled_group.json",
         "anchor_point_press_smooth_collapses.json",
         "smooth_zigzag.json",
+        "smooth_zigzag_in_scaled_group.json",
         "path_eraser_cuts_line.json",
+        "path_eraser_cuts_transformed_line.json",
+        "path_eraser_cuts_line_in_scaled_group.json",
         "hand_drag_pans.json",
         "zoom_click_zooms_in.json",
     ];
@@ -1827,6 +1881,12 @@ pub(crate) mod tests {
     /// the `corpus_replay` bin run, so corpus replay and recording
     /// verification can never drift apart.
     fn run_gesture_model(tc: &serde_json::Value) -> Model {
+        // `setup_test_json` is the door for a setup SVG cannot carry (a hidden
+        // element), as the operations corpus's `setup_document` is.
+        if let Some(name) = tc.get("setup_test_json").and_then(|v| v.as_str()) {
+            let doc = test_json_to_document(&read_fixture(&format!("expected/{name}")));
+            return crate::recorder::replay::run_gesture_case_on(tc, doc);
+        }
         let setup_svg = read_fixture(&format!("svg/{}", tc["setup_svg"].as_str().unwrap()));
         crate::recorder::replay::run_gesture_case(tc, &setup_svg)
     }
@@ -1925,6 +1985,15 @@ pub(crate) mod tests {
 
         assert_gesture_exact(tc, model.document());
         assert_view_triple(tc, &model);
+        // `expected_can_undo`: whether the gesture left an undo step (row
+        // 241). Swift's gesture runner reads the same key.
+        if let Some(want) = tc.get("expected_can_undo") {
+            let want = want.as_bool().unwrap_or_else(|| {
+                panic!("Gesture test '{name}': expected_can_undo is not a bool: {want}")
+            });
+            assert_eq!(model.can_undo(), want,
+                "Gesture test '{name}': can_undo is {} but the corpus pins {want}", model.can_undo());
+        }
     }
 
     #[cfg(feature = "web")]
@@ -1940,13 +2009,57 @@ pub(crate) mod tests {
         }
     }
 
+    /// THE COPY PAYLOAD (Edit > Copy, Ctrl+C): the selection's elements, in
+    /// selection order, in one unnamed layer with no artboard, as SVG. Every
+    /// app puts these bytes on the system clipboard, so the cases pin them
+    /// byte for byte across the ports (`test_fixtures/clipboard/`). An empty
+    /// selection has no payload (`expected_svg: null`).
+    fn copy_payload_of(case: &serde_json::Value) -> Option<String> {
+        use crate::document::document::ElementSelection;
+        let mut doc = crate::geometry::svg::svg_to_document(
+            &read_fixture(&format!("svg/{}", case["setup_svg"].as_str().unwrap())));
+        doc.selection = case["select"].as_array().unwrap().iter()
+            .map(|p| ElementSelection::all(p.as_array().unwrap().iter()
+                .map(|i| i.as_u64().unwrap() as usize).collect()))
+            .collect();
+        crate::document::op_apply::selection_clipboard_svg(&doc)
+    }
+
+    #[test]
+    fn copy_payload_corpus() {
+        let cases: serde_json::Value =
+            serde_json::from_str(&read_fixture("clipboard/copy_payload.json")).unwrap();
+        let cases = cases.as_array().unwrap();
+        assert!(cases.len() >= 3, "the copy-payload corpus lost cases: {}", cases.len());
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let expected = case["expected_svg"].as_str()
+                .map(|f| read_fixture(&format!("clipboard/{f}")));
+            assert_eq!(copy_payload_of(case), expected, "copy payload {name}");
+        }
+    }
+
+    /// Bootstrap: cargo test generate_copy_payload_expected -- --ignored
+    #[test]
+    #[ignore]
+    fn generate_copy_payload_expected() {
+        let cases: serde_json::Value =
+            serde_json::from_str(&read_fixture("clipboard/copy_payload.json")).unwrap();
+        for case in cases.as_array().unwrap() {
+            if let Some(f) = case["expected_svg"].as_str() {
+                std::fs::write(format!("{FIXTURES}/clipboard/{f}"), copy_payload_of(case).unwrap()).unwrap();
+            }
+        }
+    }
+
     /// THE INPUT SCRIPTS (docs/TESTING.md section 6): one per spec item, shared
     /// by level 1 (each port's core, here) and level 2 (each live app). Level 1
     /// supplies the EXPECTED read-back. A script is a gesture case with `steps`:
     /// its pointer steps are the gesture events; any other step this runner
     /// cannot replay yet is REFUSED by name, never skipped; and the script must
     /// end on `{"read": "document"}`, or it asserts nothing.
-    const SCRIPT_FIXTURES: &[&str] = &["selection.drag.json", "rect.draw.json", "ellipse.draw.json", "line.draw.json", "polygon.draw.json"];
+    const SCRIPT_FIXTURES: &[&str] = &["selection.drag.json", "rect.draw.json", "ellipse.draw.json", "line.draw.json", "polygon.draw.json",
+                                       "shortcut.delete.json", "shortcut.undo.json", "rounded_rect.draw.json", "star.draw.json", "pencil.draw.json", "rect.draw_shift.json", "partial_selection.marquee.json", "shortcut.redo.json", "ellipse.draw_shift.json", "selection.drag_alt.json", "magic_wand.click.json", "shortcut.nudge.json"];
 
     #[cfg(feature = "web")]
     fn script_as_gesture_case(script: &serde_json::Value) -> serde_json::Value {
@@ -1956,9 +2069,20 @@ pub(crate) mod tests {
                    "script {item}: must end on a document read");
         let mut events = vec![];
         for (i, st) in steps[..steps.len() - 1].iter().enumerate() {
-            match st.get("kind").and_then(|k| k.as_str()) {
-                Some("press" | "move" | "release") => events.push(st.clone()),
-                _ => panic!("script {item}: step {i} {st} is not replayable at level 1 yet (pointer steps only)"),
+            match (st.get("kind").and_then(|k| k.as_str()), st.get("key").and_then(|k| k.as_str())) {
+                (Some("press" | "move" | "release" | "double_click"), _) => events.push(st.clone()),
+                // A KEY step (the key corpus's chord form): the engine's key
+                // order, `replay::replay_key`. The engine takes no `meta`.
+                (None, Some(key)) => {
+                    assert!(!st.get("meta").and_then(|v| v.as_bool()).unwrap_or(false),
+                            "script {item}: step {i} {st} carries meta, which the engine's key route does not take");
+                    let mut ev = serde_json::json!({"kind": "key", "key": key});
+                    for m in ["ctrl", "shift", "alt"] {
+                        if let Some(v) = st.get(m) { ev[m] = v.clone(); }
+                    }
+                    events.push(ev);
+                }
+                _ => panic!("script {item}: step {i} {st} is not replayable at level 1 yet (pointer and key steps only)"),
             }
         }
         serde_json::json!({
@@ -1966,6 +2090,34 @@ pub(crate) mod tests {
             "app_state": script.get("app_state").cloned().unwrap_or(serde_json::json!({})),
             "events": events,
         })
+    }
+
+    #[cfg(feature = "web")]
+    #[test]
+    /// G11's double_click pointer step (jas STATUS-flask 756) at level 1 in the
+    /// gesture runner: press, release, press, release, double on
+    /// complex_document.svg's group [0, 2], then a click, selects [0, 2, 0];
+    /// the control (no double) selects [0, 2]. The point is read from the fixture.
+    fn a_script_double_click_step_replays_in_the_gesture_runner() {
+        let doc = crate::geometry::svg::svg_to_document(&read_fixture("svg/complex_document.svg"));
+        let (x, y) = match doc.get_element(&vec![0, 2, 0].into()) {
+            Some(crate::geometry::element::Element::Line(l)) => ((l.x1 + l.x2) / 2.0, (l.y1 + l.y2) / 2.0),
+            other => panic!("the fixture's [0, 2, 0] is not a line: {other:?}"),
+        };
+        let script = |double: bool| {
+            let click = |k: &str| serde_json::json!({"kind": k, "x": x, "y": y});
+            let mut steps = vec![click("press"), click("release"), click("press"), click("release")];
+            if double { steps.push(click("double_click")); }
+            steps.extend([click("press"), click("release"), serde_json::json!({"read": "document"})]);
+            serde_json::json!({"item": "g11", "setup_svg": "complex_document.svg", "tool": "selection",
+                               "app_state": {}, "steps": steps})
+        };
+        let paths = |tc: serde_json::Value| -> Vec<serde_json::Value> {
+            let v: serde_json::Value = serde_json::from_str(&run_gesture_test(&script_as_gesture_case(&tc))).unwrap();
+            v["selection"].as_array().cloned().unwrap_or_default().iter().map(|s| s["path"].clone()).collect()
+        };
+        assert_eq!(paths(script(true)), vec![serde_json::json!([0, 2, 0])], "isolated: the click selects the child");
+        assert_eq!(paths(script(false)), vec![serde_json::json!([0, 2])], "no double: the click selects the group");
     }
 
     #[cfg(feature = "web")]
@@ -1979,6 +2131,149 @@ pub(crate) mod tests {
             let actual = run_gesture_test(&script_as_gesture_case(&script));
             assert_eq!(actual, expected.trim(), "script {f}: the level-1 read-back moved");
         }
+    }
+
+    #[cfg(feature = "web")]
+    /// The width a scaled element's stroke is DRAWN at: the recorded stroke
+    /// width times sqrt|det| of the transform stack around it (both backends
+    /// stroke in the transformed space). One rect, one stroke.
+    fn drawn_stroke_width(doc: &crate::document::document::Document) -> f64 {
+        use crate::geometry::element::Transform;
+        use crate::painter::recording::{Command, RecordingPainter};
+        let mut rec = RecordingPainter::new();
+        crate::document::paint::emit_document(&mut rec, doc, crate::geometry::live::DEFAULT_PRECISION);
+        let mut stack: Vec<Transform> = vec![Transform::IDENTITY];
+        let mut drawn = vec![];
+        for c in rec.commands() {
+            match c {
+                Command::PushState { transform } => {
+                    let top = *stack.last().unwrap();
+                    stack.push(top.multiply(transform));
+                }
+                Command::PopState => { stack.pop(); }
+                Command::StrokeRect { stroke, .. } | Command::StrokePath { stroke, .. } => {
+                    let m = stack.last().unwrap();
+                    drawn.push(stroke.width * (m.a * m.d - m.b * m.c).abs().sqrt());
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(drawn.len(), 1, "one stroke expected: {:?}", rec.commands());
+        drawn[0]
+    }
+
+    #[cfg(feature = "web")]
+    /// SCALE_TOOL.md § Apply behavior: with Scale Strokes the stroke width is
+    /// multiplied by sqrt|sx*sy|, and without it the width is preserved. So a
+    /// 150 % scale of a 2-unit stroke is DRAWN at 3 with the option and at 2
+    /// without, whatever representation the document stores.
+    #[test]
+    fn a_scaled_strokes_drawn_width_follows_scale_strokes() {
+        // The same rect bare, and inside a group that is what is selected: a
+        // group has no stroke, so the factor must reach its leaves.
+        let bare = read_fixture("svg/rect_with_stroke.svg");
+        let grouped = bare.replace("<rect ", "<g><rect ").replace("/>\n  </g>", "/></g>\n  </g>");
+        assert!(grouped.contains("<g><rect ") && grouped.contains("/></g>"), "the grouped setup: {grouped}");
+        let mut wrong = vec![];
+        for (setup, svg) in [("bare", &bare), ("grouped", &grouped)] {
+        for (scale_strokes, want) in [(true, 3.0), (false, 2.0)] {
+            let tc = serde_json::json!({
+                "name": "drawn", "setup_svg": "rect_with_stroke.svg", "selection": [[0, 0]],
+                "actions": [{"action": "scale_options_confirm", "params": {
+                    "uniform": true, "uniform_pct": 150, "horizontal_pct": 100, "vertical_pct": 100,
+                    "scale_strokes": scale_strokes, "scale_corners": false, "preview": false, "copy": false}}],
+            });
+            let st = crate::recorder::replay::run_action_case(&tc, svg);
+            let doc = st.tabs[st.active_tab].model.document().clone();
+            // The setup's width is 2.6667 px = 2.000025 pt.
+            let got = drawn_stroke_width(&doc) / 2.000025 * 2.0;
+            if (got - want).abs() >= 1e-3 {
+                wrong.push(format!("{setup} scale_strokes={scale_strokes}: drawn at {got}, want {want}"));
+            }
+        }
+        }
+        assert!(wrong.is_empty(), "a 2-unit stroke scaled 150 %: {wrong:?}");
+    }
+
+    #[cfg(feature = "web")]
+    /// Every point of every filled path, through the transform stack around
+    /// it: the geometry as DRAWN.
+    fn drawn_fill_points(doc: &crate::document::document::Document) -> Vec<(f64, f64)> {
+        use crate::geometry::element::{PathCommand, Transform};
+        use crate::painter::recording::{Command, RecordingPainter};
+        let mut rec = RecordingPainter::new();
+        crate::document::paint::emit_document(&mut rec, doc, crate::geometry::live::DEFAULT_PRECISION);
+        let mut stack: Vec<Transform> = vec![Transform::IDENTITY];
+        let mut pts = vec![];
+        for c in rec.commands() {
+            match c {
+                Command::PushState { transform } => { let top = *stack.last().unwrap(); stack.push(top.multiply(transform)); }
+                Command::PopState => { stack.pop(); }
+                Command::FillPath { path, .. } => {
+                    let m = *stack.last().unwrap();
+                    for pc in path {
+                        match *pc {
+                            PathCommand::MoveTo { x, y } | PathCommand::LineTo { x, y } => pts.push(m.apply_point(x, y)),
+                            PathCommand::CurveTo { x1, y1, x2, y2, x, y } => {
+                                pts.push(m.apply_point(x1, y1)); pts.push(m.apply_point(x2, y2)); pts.push(m.apply_point(x, y));
+                            }
+                            PathCommand::QuadTo { x1, y1, x, y } => {
+                                pts.push(m.apply_point(x1, y1)); pts.push(m.apply_point(x, y));
+                            }
+                            PathCommand::ClosePath => {}
+                            // An arc's radii are local: under an axis-aligned
+                            // transform (b = c = 0, asserted) they draw at
+                            // rx·|a| and ry·|d|, carried as a pseudo-point.
+                            PathCommand::ArcTo { rx, ry, x, y, .. } => {
+                                assert!(m.b.abs() < 1e-12 && m.c.abs() < 1e-12, "axis-aligned only: {m:?}");
+                                pts.push(m.apply_point(x, y)); pts.push((rx * m.a.abs(), ry * m.d.abs()));
+                            }
+                            other => panic!("drawn_fill_points does not read {other:?}"),
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        pts
+    }
+
+    #[cfg(feature = "web")]
+    /// SCALE_TOOL.md § Apply behavior, Scale Corners: ON scales a rounded
+    /// rect's radii with it (rx ← rx·|sx|), OFF keeps them. So a 150 % scale of
+    /// a 72 × 36 rect with radius 6 about its centre is DRAWN as the 108 × 54
+    /// rect at (-18, -9) with radius 9 (ON) or 6 (OFF), whatever the document
+    /// stores.
+    #[test]
+    fn a_scaled_rounded_rects_drawn_radius_follows_scale_corners() {
+        let svg = |x: f64, y: f64, w: f64, h: f64, r: f64| format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 96 48" width="96" height="48">
+  <g inkscape:groupmode="layer" inkscape:label="Layer 1">
+    <rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{r}" ry="{r}" fill="rgb(0,0,255)" stroke="none"/>
+  </g>
+</svg>"#);
+        // SVG px; the codec reads 0.75 pt per px, so build both from one unit.
+        let setup = svg(0.0, 0.0, 96.0, 48.0, 8.0);
+        let mut wrong = vec![];
+        for (scale_corners, r) in [(true, 12.0), (false, 8.0)] {
+            let tc = serde_json::json!({
+                "name": "drawn", "setup_svg": "inline", "selection": [[0, 0]],
+                "actions": [{"action": "scale_options_confirm", "params": {
+                    "uniform": true, "uniform_pct": 150, "horizontal_pct": 100, "vertical_pct": 100,
+                    "scale_strokes": true, "scale_corners": scale_corners, "preview": false, "copy": false}}],
+            });
+            let st = crate::recorder::replay::run_action_case(&tc, &setup);
+            let got = drawn_fill_points(st.tabs[st.active_tab].model.document());
+            let want_doc = crate::geometry::svg::svg_to_document(&svg(-24.0, -12.0, 144.0, 72.0, r));
+            let want = drawn_fill_points(&want_doc);
+            let far = got.len() != want.len() || got.iter().zip(&want)
+                .any(|(a, b)| (a.0 - b.0).abs() > 1e-3 || (a.1 - b.1).abs() > 1e-3);
+            if far || got.is_empty() {
+                wrong.push(format!("scale_corners={scale_corners}: drawn {got:?}\n  want {want:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "a radius-8 px rect scaled 150 %: {}", wrong.join("\n"));
     }
 
     #[cfg(feature = "web")]
@@ -2781,6 +3076,10 @@ pub(crate) mod tests {
         "new_symbol.json",
         "place_instance.json",
         "place_concept_instance.json",
+        // set_concept_param, held to place_concept_instance's golden.
+        "concept_param_actions.json",
+        // promote_to_concept, held to the fitter corpus's answer.
+        "promote_concept_actions.json",
         // Object / Edit menu model-pure verbs (select_all, group, ungroup,
         // ungroup_all, lock, hide_selection, make_instance). These are
         // bespoke-native: their actions.yaml entries are `log` stubs (the
@@ -2796,6 +3095,15 @@ pub(crate) mod tests {
         // state reader never republished, so the Color panel's guards kept
         // reading the old colour). See `assert_action_panel_state`.
         "fill_stroke_none.json",
+        // The Gradient button, held to the op layer's own goldens.
+        "fill_type_actions.json",
+        // The Symbols orphan dialog's Delete, held to new_symbol's golden.
+        "symbol_delete_actions.json",
+        // The YAML window verbs (design "the YAML window verbs run on the
+        // layout-op runtime"): each seeds a pane layout and pins the layout
+        // it leaves (`expected_layout`), held to goldens the layout ops made.
+        "window_actions.json",
+        "state_actions.json",
         // COLORTIERS: the action-dispatch `state` scope is SELECTION-AWARE.
         // `set_fill_type_solid` on a stroke-only SELECTION must read that
         // selection's None and paint it; Rust's `build_appstate_ctx` used to
@@ -2825,6 +3133,9 @@ pub(crate) mod tests {
         // YAML coverage census (2026-10-10): the Stroke panel cap, join and
         // a dashed toggle, dispatched with a stroked rect selected.
         "stroke_actions.json",
+        "brush_actions.json",
+        "transform_options_actions.json",
+        "options_confirm_actions.json",
         // YAML coverage census (2026-10-11): the Artboards panel verbs, each after an
         // artboards_panel_select, which is itself a verb with no other case.
         "artboard_actions.json",
@@ -2852,6 +3163,12 @@ pub(crate) mod tests {
         // All's group-expansion difference (SCOPE-effective-locked.md D2 / Q2)
         // is UNRULED and would red here for a reason that is not about lock.
         "lock_inheritance_actions.json",
+        // NUDGE (council 10-22 ledger, the helm's ruling on flask STATUS 522):
+        // the arrow keys move the selection 1 pt, or 10 pt with Shift, through
+        // the SAME doc.translate_selection a Selection-tool drag runs. The
+        // off-axis case is a nudge of the SECOND rect, so a mover that ignores
+        // the selection or swaps dx/dy reds; nothing selected changes nothing.
+        "nudge_actions.json",
     ];
 
     #[cfg(feature = "web")]
@@ -2875,7 +3192,28 @@ pub(crate) mod tests {
         tc: &serde_json::Value,
     ) -> (crate::workspace::app_state::AppState, Vec<serde_json::Value>) {
         let setup_svg = read_fixture(&format!("svg/{}", tc["setup_svg"].as_str().unwrap()));
-        crate::recorder::replay::run_action_case_deferred(tc, &setup_svg)
+        // `setup_layout` names a layout golden; the replay takes its JSON.
+        let mut tc = tc.clone();
+        if let Some(f) = tc.get("setup_layout").and_then(|v| v.as_str()).map(str::to_string) {
+            let layout = read_fixture(&format!("expected/{}", f));
+            tc["setup_layout_json"] = serde_json::Value::String(layout.trim().to_string());
+        }
+        crate::recorder::replay::run_action_case_deferred(&tc, &setup_svg)
+    }
+
+    #[cfg(feature = "web")]
+    /// OPTIONAL: `expected_layout`, a `workspace_operations/` golden the
+    /// action's `workspace_layout` must equal. The window verbs move panes,
+    /// not the document, so the document golden alone would pass a no-op.
+    fn assert_action_layout(tc: &serde_json::Value, st: &crate::workspace::app_state::AppState) {
+        let Some(f) = tc.get("expected_layout").and_then(|v| v.as_str()) else { return };
+        let name = tc["name"].as_str().unwrap();
+        let expected = read_fixture(&format!("workspace_operations/{}", f));
+        let actual = crate::workspace::test_json::workspace_to_test_json(&st.workspace_layout);
+        if actual != expected.trim() {
+            eprintln!("=== EXPECTED LAYOUT ({}) ===\n{}\n=== ACTUAL ===\n{}", name, expected.trim(), actual);
+            panic!("Action test '{}': the layout it left is not {}", name, f);
+        }
     }
 
     #[cfg(feature = "web")]
@@ -3022,6 +3360,55 @@ pub(crate) mod tests {
         assert_action_panel_scope(tc, &st);
         assert_action_view(tc, &st);
         assert_action_dialog(tc, &st, &deferred);
+        assert_action_layout(tc, &st);
+        assert_action_can_undo(tc, &st);
+        assert_action_can_redo(tc, &st);
+    }
+
+    #[cfg(feature = "web")]
+    /// OPTIONAL assertion: `expected_can_undo` (a bool), whether the active
+    /// tab's model has an undo step after the case's actions. The document
+    /// and the panel scope cannot see the undo stack, so a no-op that left an
+    /// undo step (Undo then consumes a keystroke and changes nothing) would
+    /// pass every other block (row 223). No port does today: two guards each
+    /// prevent it (the action's `if` never opens a transaction, and a
+    /// transaction with no net change is dropped, OP_LOG.md §5). Either alone
+    /// hides the other, so the key reds only when both are removed (driven on
+    /// Swift 11-23). Mirrors Swift's `assertActionCanUndo`.
+    fn assert_action_can_undo(
+        tc: &serde_json::Value, st: &crate::workspace::app_state::AppState,
+    ) {
+        let Some(want) = tc.get("expected_can_undo") else { return };
+        let name = tc["name"].as_str().unwrap();
+        let want = want.as_bool().unwrap_or_else(|| {
+            panic!("Action test '{name}': expected_can_undo is not a bool: {want}")
+        });
+        let got = st.tabs[st.active_tab].model.can_undo();
+        assert_eq!(
+            got, want,
+            "Action test '{name}': can_undo is {got} but the corpus pins {want}"
+        );
+    }
+
+    #[cfg(feature = "web")]
+    /// OPTIONAL assertion: `expected_can_redo` (a bool), whether the active
+    /// tab's model has a redo step after the case's actions. An undo returns
+    /// the document to a golden a no-op would also match, so without this key
+    /// an undo that dropped its step instead of moving it to the redo stack
+    /// would pass (row 229). Mirrors Swift's `assertActionCanRedo`.
+    fn assert_action_can_redo(
+        tc: &serde_json::Value, st: &crate::workspace::app_state::AppState,
+    ) {
+        let Some(want) = tc.get("expected_can_redo") else { return };
+        let name = tc["name"].as_str().unwrap();
+        let want = want.as_bool().unwrap_or_else(|| {
+            panic!("Action test '{name}': expected_can_redo is not a bool: {want}")
+        });
+        let got = st.tabs[st.active_tab].model.can_redo();
+        assert_eq!(
+            got, want,
+            "Action test '{name}': can_redo is {got} but the corpus pins {want}"
+        );
     }
 
     /// JSON equality with ONE number type, as JSON and the reference have it:
@@ -3079,15 +3466,21 @@ pub(crate) mod tests {
         });
         let id = od.get("id").and_then(|v| v.as_str()).unwrap_or("");
         let raw = od.get("params").and_then(|p| p.as_object()).cloned().unwrap_or_default();
+        let outer = crate::interpreter::renderer::build_dialog_outer_scope(st);
         let ds = crate::interpreter::dialog_state::build_dialog_state(
             id,
             &raw,
             &crate::workspace::dock_panel::build_live_state_map(st),
-            &crate::interpreter::renderer::build_dialog_outer_scope(st),
+            &outer,
         )
         .unwrap_or_else(|| panic!("Action test '{name}': the workspace defines no dialog {id:?}"));
         assert_eq!(serde_json::json!(ds.id), expected["id"], "Action test '{name}': the dialog opened");
-        for (section, got) in [("params", &ds.params), ("state", &ds.state)] {
+        // `state` is the dialog namespace a widget reads: stored values plus
+        // every derived (`get`) key, as the reference's `eval_context` builds it.
+        let params: std::collections::HashMap<String, serde_json::Value> = ds.params.clone();
+        let state: std::collections::HashMap<String, serde_json::Value> =
+            ds.eval_context_with_outer(Some(&outer)).into_iter().collect();
+        for (section, got) in [("params", &params), ("state", &state)] {
             let Some(want) = expected.get(section).and_then(|v| v.as_object()) else { continue };
             for (key, value) in want {
                 // ABSENT is not NULL: the key must be there for a null to pass.
@@ -5064,9 +5457,63 @@ pub(crate) mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
+            color: None,
         });
         crate::document::document::Document {
             layers: vec![layer], artboards: vec![], ..Default::default()
+        }
+    }
+
+    /// The canonical TRANSFORMED document (council 2026-10-16, ruling 4): an
+    /// OFF 200 % x 300 % wrapper of a named, stroked, rotated rect, inside an ON
+    /// shear wrapper that carries its own id, name, opacity and transform. Built
+    /// identically in each port's harness. Mirrors JasSwift
+    /// `transformedCanonicalDocument`.
+    fn transformed_canonical_document() -> crate::document::document::Document {
+        use crate::geometry::element::{
+            Color, CommonProps, Element, Fill, LayerElem, RectElem, Stroke, Transform,
+        };
+        use crate::geometry::live::{LiveVariant, TransformedElem};
+        use std::rc::Rc;
+        let rect = Element::Rect(RectElem {
+            x: 1.0, y: 2.0, width: 10.0, height: 5.0, rx: 0.0, ry: 0.0,
+            fill: Some(Fill::new(Color::rgb(1.0, 0.0, 0.0))),
+            stroke: Some(Stroke::new(Color::rgb(0.0, 0.0, 0.0), 1.0)),
+            common: CommonProps {
+                id: Some("r".into()), name: Some("box".into()),
+                transform: Some(Transform::rotate(30.0)), ..CommonProps::default()
+            },
+            fill_gradient: None, stroke_gradient: None,
+        });
+        let off = TransformedElem::new(Rc::new(rect), Transform::scale(2.0, 3.0), false);
+        let mut on = TransformedElem::new(
+            Rc::new(Element::Live(LiveVariant::Transformed(off))), Transform::shear(0.25, 0.0), true);
+        on.common = CommonProps {
+            id: Some("w".into()), name: Some("scaled".into()), opacity: 0.5,
+            transform: Some(Transform::translate(5.0, 7.0)), ..CommonProps::default()
+        };
+        let layer = Element::Layer(LayerElem {
+            children: vec![Rc::new(Element::Live(LiveVariant::Transformed(on)))],
+            isolated_blending: false,
+            knockout_group: false,
+            common: CommonProps::default(),
+            color: None,
+        });
+        crate::document::document::Document {
+            layers: vec![layer], artboards: vec![], ..Default::default()
+        }
+    }
+
+    /// Cross-language pin: a nested Transformed wrapper serializes
+    /// byte-identically in both active ports, through test JSON.
+    #[test]
+    fn transformed_cross_language() {
+        let actual = document_to_test_json(&transformed_canonical_document());
+        let expected = read_fixture("operations/transformed_nested.json");
+        let expected = expected.trim();
+        if actual != expected {
+            eprintln!("=== EXPECTED ===\n{expected}\n=== ACTUAL ===\n{actual}");
+            panic!("transformed cross-language serialization mismatch");
         }
     }
 
@@ -5249,6 +5696,14 @@ pub(crate) mod tests {
         run_operation_fixture("operations/controller_ops.json");
     }
 
+    /// Row 169: the opacity-mask ops by name (`doc.op`), each the Controller
+    /// law: make (clip and invert from the op), release, and make leaving an
+    /// existing mask untouched. Swift runs the same file.
+    #[test]
+    fn mask_ops_fixture() {
+        run_operation_fixture("operations/mask_ops.json");
+    }
+
     #[test]
     fn operation_tspan_ops() {
         run_operation_fixture("operations/tspan_ops.json");
@@ -5424,6 +5879,13 @@ pub(crate) mod tests {
         run_operation_fixture("operations/lock_inheritance.json");
     }
 
+    /// G11 step 4: `select_rect` with `root` walks the isolation root's
+    /// children; without `root` it is the layer walk. Goldens from the reference.
+    #[test]
+    fn operation_isolation_marquee() {
+        run_operation_fixture("operations/isolation_marquee.json");
+    }
+
     /// MATERIALIZATION IS REPEALED — transcripts/LAYER_STRUCTURE.md §13.
     ///
     /// The shipped spec (`workspace/panels/layers.yaml`, `workspace/actions.yaml`
@@ -5440,6 +5902,15 @@ pub(crate) mod tests {
     #[test]
     fn operation_lock_toggle_no_materialization() {
         run_operation_fixture("operations/lock_toggle_no_materialization.json");
+    }
+
+    /// STATUS-jas item 38 step 2: the Layers row's eye and rename ops, through
+    /// `Document::cycling_element_visibility` / `naming_element`.
+    #[test]
+    fn operation_layers_row_ops() {
+        run_operation_fixture("operations/layers_row_ops.json");
+        run_operation_fixture("operations/select_path.json");
+        run_operation_fixture("operations/set_target_layer.json");
     }
 
     /// `Object > Lock` STOPPED MATERIALIZING — transcripts/LAYER_STRUCTURE.md
@@ -5990,6 +6461,24 @@ pub(crate) mod tests {
         run_operation_fixture("operations/set_attr_on_selection.json");
     }
 
+    /// The fill/stroke widget's Gradient button's op (GRADIENT.md §Fill-type
+    /// coupling): each selected member takes its own seed on the active
+    /// attribute (red rect, none path; a line has no fill gradient), a second
+    /// op promotes nothing more, a missing `fill_on_top` skips.
+    #[test]
+    fn operation_promote_to_gradient() {
+        run_operation_fixture("operations/promote_to_gradient.json");
+    }
+
+    /// The Color button's demote (GRADIENT.md §Demotion to solid): promote then
+    /// demote restores each member's solid (a none fill ends on its seed's
+    /// first stop, black); with no gradient, nothing; a missing `fill_on_top`
+    /// skips.
+    #[test]
+    fn operation_demote_to_solid() {
+        run_operation_fixture("operations/demote_to_solid.json");
+    }
+
     /// OP_LOG.md §9 Phase P6 — pin the ACTUAL stroke_brush mutation (the
     /// canonical-document gate is blind to it). Reads the PathElem fields after
     /// both the live run AND a journal replay, asserting they agree and carry the
@@ -6184,6 +6673,14 @@ pub(crate) mod tests {
         run_operation_fixture("operations/transform_scale.json");
     }
 
+    /// Route 4 slice 5: `scale_transform` with `wrap: true` wraps the rect,
+    /// absorbs a same-flag scale (also over a move's translation), and nests
+    /// under a different flag. Twin: JasSwift `operationTransformScaleWrapped`.
+    #[test]
+    fn operation_transform_scale_wrapped() {
+        run_operation_fixture("operations/transform_scale_wrapped.json");
+    }
+
     #[test]
     fn operation_transform_rotate() {
         run_operation_fixture("operations/transform_rotate.json");
@@ -6211,6 +6708,7 @@ pub(crate) mod tests {
     fn operation_transform_replay_is_deterministic() {
         for fixture in &[
             "operations/transform_scale.json",
+            "operations/transform_scale_wrapped.json",
             "operations/transform_rotate.json",
             "operations/transform_shear.json",
             "operations/transform_copy.json",
@@ -6316,11 +6814,12 @@ pub(crate) mod tests {
             assert_eq!(p["ry"], 36.0, "ry resolved to the selection-bounds center literal");
             assert_eq!(p["scale_strokes"], true, "resolved scale_strokes flag literal");
             assert_eq!(p["scale_corners"], false, "resolved scale_corners flag literal");
+            assert_eq!(p["wrap"], true, "route 4 slice 5: the op records that it wraps");
             assert_eq!(txn.ops[0].targets, vec!["rect-1".to_string()],
                 "targets carry the pre-mutation selection id");
-            // (c) the live document is transformed.
-            assert!(transformed_at(&model, &[0, 0]),
-                "the selected rect carries a transform after confirm");
+            // (c) the live document is scaled: route 4 slice 5 wraps the rect.
+            assert!(wrapped_at(&model, &[0, 0]),
+                "the selected rect is wrapped in a Transformed after confirm");
             // (d) checkpoint_equivalence.
             assert_confirm_replay_equivalent(&model);
         }
@@ -6410,7 +6909,9 @@ pub(crate) mod tests {
             run_effects(&effects, &serde_json::json!({}), &mut store,
                 Some(&mut model), None, None, Some(action));
             // The live document IS mutated (the preview is visible) ...
-            assert!(transformed_at(&model, &[0, 0]),
+            // Scale wraps (route 4 slice 5); rotate and shear store a transform.
+            let changed = if action.starts_with("scale") { wrapped_at(&model, &[0, 0]) } else { transformed_at(&model, &[0, 0]) };
+            assert!(changed,
                 "{action}: the preview re-apply does mutate the live document");
             // ... but NO transform op is journaled — the preview is out-of-band.
             let has_transform_op = model.journal().iter()
@@ -6447,14 +6948,21 @@ pub(crate) mod tests {
             "copy_selection.targets = pre-mutation source id");
         // The original rect (now at [0,0]) is untouched; the copy (at [0,1])
         // carries the transform.
-        assert!(!transformed_at(&model, &[0, 0]),
+        assert!(!transformed_at(&model, &[0, 0]) && !wrapped_at(&model, &[0, 0]),
             "the original is untouched by a copy-transform");
-        assert!(transformed_at(&model, &[0, 1]),
-            "the duplicate carries the composed matrix");
+        assert!(wrapped_at(&model, &[0, 1]),
+            "the duplicate is wrapped (route 4 slice 5)");
         assert_confirm_replay_equivalent(&model);
     }
 
     /// True iff the element at `path` carries a (non-None) common transform.
+    /// Route 4 slice 5: a scale leaves a Transformed wrapper at the path.
+    fn wrapped_at(model: &Model, path: &[usize]) -> bool {
+        matches!(model.document().get_element(&path.to_vec()),
+                 Some(crate::geometry::element::Element::Live(
+                     crate::geometry::live::LiveVariant::Transformed(_))))
+    }
+
     fn transformed_at(model: &Model, path: &[usize]) -> bool {
         model.document().get_element(&path.to_vec())
             .map(|e| e.common().transform.is_some())
@@ -6513,7 +7021,7 @@ pub(crate) mod tests {
         });
         run_effects(&handler("on_mousemove"), &move_ctx, &mut store,
             Some(&mut model), None, None, Some("scale_tool.on_mousemove"));
-        assert!(!transformed_at(&model, &[0, 0]),
+        assert!(!transformed_at(&model, &[0, 0]) && !wrapped_at(&model, &[0, 0]),
             "on_mousemove must NOT mutate the document (the preview is the overlay)");
         assert_eq!(model.journal().len(), journal_len_after_down,
             "on_mousemove journals NOTHING (out-of-band preview, OP_LOG.md §8)");
@@ -6523,8 +7031,8 @@ pub(crate) mod tests {
         let up_ctx = move_ctx.clone();
         run_effects(&handler("on_mouseup"), &up_ctx, &mut store,
             Some(&mut model), None, None, Some("scale_tool.on_mouseup"));
-        assert!(transformed_at(&model, &[0, 0]),
-            "the drag-release commit transforms the selected rect");
+        assert!(wrapped_at(&model, &[0, 0]),
+            "the drag-release commit wraps the selected rect (route 4 slice 5)");
         assert!(model.journal().len() > journal_len_before,
             "the drag release committed a transaction");
         let txn = model.journal().last().expect("the drag-release transaction");
@@ -6629,9 +7137,11 @@ pub(crate) mod tests {
             &[
                 "toggle_group_collapsed", "set_active_panel", "close_panel",
                 "show_panel", "reorder_panel", "move_panel_to_group",
-                "detach_group", "redock", "set_pane_position", "tile_panes",
+                "detach_group", "redock", "detach_panel", "set_floating_position",
+                "bring_to_front", "snap_to_edge", "clamp_floating_docks", "set_pane_position", "tile_panes",
                 "toggle_canvas_maximized", "resize_pane", "hide_pane",
-                "show_pane", "bring_pane_to_front",
+                "show_pane", "bring_pane_to_front", "set_canvas_maximized",
+                "toggle_pane", "set_dock_collapsed", "toggle_dock_collapsed",
             ]
         }
     }
@@ -6693,6 +7203,56 @@ pub(crate) mod tests {
     #[test]
     fn workspace_panel_ops() {
         run_workspace_operation_fixture("workspace_operations/panel_ops.json");
+    }
+
+    /// The edge-dock law over an APP's own canvas cell (WORKSPACE.md "Where
+    /// each edge dock is drawn", jas 823): each row builds a layout, passes a
+    /// cell, and pins the rectangles `edge_rects_reply` answers, the body of
+    /// `jas_layout_edge_rects`. One row's cell differs from the held pane
+    /// layout, so an answer cut from the held layout instead of the cell reds.
+    #[test]
+    fn workspace_edge_dock_rects() {
+        let tests: serde_json::Value =
+            serde_json::from_str(&read_fixture("workspace_operations/edge_dock_rects.json")).unwrap();
+        let mut rows = 0;
+        for tc in tests.as_array().unwrap() {
+            let name = tc["name"].as_str().unwrap();
+            let setup = read_fixture(&format!("expected/{}", tc["setup"].as_str().unwrap()));
+            let mut layout = test_json_to_workspace(setup.trim());
+            for op in tc["ops"].as_array().unwrap() {
+                let before = workspace_to_test_json(&layout);
+                apply_workspace_op(&mut layout, op);
+                assert_ne!(workspace_to_test_json(&layout), before, "{name}: {} changed nothing", op["op"]);
+            }
+            let got = crate::workspace::edge_dock::edge_rects_reply(&layout, &tc["cell"])
+                .unwrap_or_else(|(class, detail)| panic!("{name}: refused {class} {detail}"));
+            assert_eq!(got["edge_rects"], tc["expected"], "{name}");
+            rows += 1;
+        }
+        assert!(rows >= 4, "the edge-dock corpus replayed only {rows} rows");
+    }
+
+    /// Every op in the panel corpus CHANGES the layout. `layout_apply` skips an
+    /// unknown verb silently, so a row whose verb is not wired would replay as
+    /// a no-op, and a golden generated from that replay would pin the no-op.
+    #[test]
+    fn workspace_panel_ops_each_change_the_layout() {
+        let tests: serde_json::Value =
+            serde_json::from_str(&read_fixture("workspace_operations/panel_ops.json")).unwrap();
+        let mut ops_seen = 0;
+        for tc in tests.as_array().unwrap() {
+            let name = tc["name"].as_str().unwrap();
+            let setup = read_fixture(&format!("expected/{}", tc["setup"].as_str().unwrap()));
+            let mut layout = test_json_to_workspace(setup.trim());
+            for (i, op) in tc["ops"].as_array().unwrap().iter().enumerate() {
+                let before = workspace_to_test_json(&layout);
+                apply_workspace_op(&mut layout, op);
+                assert_ne!(workspace_to_test_json(&layout), before,
+                           "{name}: op {i} ({}) left the layout unchanged", op["op"]);
+                ops_seen += 1;
+            }
+        }
+        assert!(ops_seen >= 20, "the panel corpus replayed only {ops_seen} ops");
     }
 
     #[test]
@@ -6960,6 +7520,37 @@ pub(crate) mod tests {
         }
     }
 
+    /// Layout DIALOGS through the same pass, from their own golden:
+    /// `dialog_layout.json` (STATUS-flask 705; #806's review). A case names a
+    /// dialog, whose `content` is planned at the dialog's declared width, the
+    /// width every shell plans it at.
+    #[test]
+    fn algorithm_dialog_layout_vectors() {
+        use crate::interpreter::panel_layout::layout_panel;
+
+        let json_str = read_fixture("algorithms/dialog_layout.json");
+        let tests: serde_json::Value = serde_json::from_str(&json_str).unwrap();
+        let bundle_str =
+            std::fs::read_to_string(format!("{}/../workspace/workspace.json", FIXTURES)).unwrap();
+        let bundle: serde_json::Value = serde_json::from_str(&bundle_str).unwrap();
+        let cases = tests.as_array().unwrap();
+        assert!(!cases.is_empty(), "dialog_layout.json has no vectors");
+
+        for tc in cases {
+            let name = tc["name"].as_str().unwrap();
+            assert_eq!(tc["function"].as_str(), Some("layout_panel"), "{name}");
+            let dialog_id = tc["args"]["dialog"].as_str().unwrap();
+            let content = &bundle["dialogs"][dialog_id]["content"];
+            assert!(content.is_object(), "no dialog '{dialog_id}' with content");
+            let avail_w = tc["args"]["avail_w"].as_i64().unwrap();
+            let avail_h = tc["args"]["avail_h"].as_i64().unwrap_or(0);
+            let empty = serde_json::json!({});
+            let ctx = tc["args"].get("ctx").unwrap_or(&empty);
+            let actual = layout_panel(&serde_json::json!({"content": content}), avail_w, avail_h, ctx);
+            assert_eq!(&actual, &tc["expected"], "Dialog layout '{}' mismatch", name);
+        }
+    }
+
     // ---------------------------------------------------------------
     // Panel widget-TREE (structural snapshot) algorithm test vectors
     // ---------------------------------------------------------------
@@ -7062,7 +7653,12 @@ pub(crate) mod tests {
             let name = tc["name"].as_str().unwrap();
             let func = tc["function"].as_str().unwrap();
             assert_eq!(func, "bind_values", "Unknown function: {}", func);
-            let panel_id = tc["args"]["panel"].as_str().unwrap();
+            // A case names a compiled panel (`panel`) or a dialog (`dialog`).
+            let subject = match tc["args"]["dialog"].as_str() {
+                Some(dialog_id) => &bundle["dialogs"][dialog_id],
+                None => &panels[tc["args"]["panel"].as_str().unwrap()],
+            };
+            assert!(subject.is_object(), "Panel bind values '{}': no such subject", name);
             // ctx is a JSON object data scope (state / panel / data namespaces);
             // it passes straight to the expr evaluator, as in the two sibling
             // panel passes. Default to empty (everything resolves to null).
@@ -7070,7 +7666,7 @@ pub(crate) mod tests {
             let ctx = tc["args"].get("ctx").unwrap_or(&empty);
             let expected = &tc["expected"];
 
-            let actual = bind_values(&panels[panel_id], ctx);
+            let actual = bind_values(subject, ctx);
             assert_eq!(&actual, expected, "Panel bind values '{}' mismatch", name);
         }
     }
@@ -7174,6 +7770,37 @@ pub(crate) mod tests {
 
             let actual = menu_state(menubar, ctx);
             assert_eq!(&actual, expected, "Menu state '{}' mismatch", name);
+        }
+    }
+
+    /// The two DYNAMIC submenus (`menu_workspace`, `menu_appearance`): the
+    /// entries each lists, which `menu_state.json` cannot see. Generated from
+    /// the reference by scripts/gen_submenu_entries_corpus.py.
+    #[test]
+    fn algorithm_submenu_entries_vectors() {
+        use crate::interpreter::menu_state::{appearance_entries, workspace_entries};
+
+        let tests: serde_json::Value =
+            serde_json::from_str(&read_fixture("algorithms/submenu_entries.json")).unwrap();
+        let cases = tests.as_array().unwrap();
+        assert!(cases.len() >= 9, "the corpus has {} cases", cases.len());
+        for tc in cases {
+            let name = tc["name"].as_str().unwrap();
+            let args = &tc["args"];
+            let strings = |v: &serde_json::Value| -> Vec<String> {
+                v.as_array().unwrap().iter().map(|s| s.as_str().unwrap().to_string()).collect()
+            };
+            let actual = match tc["function"].as_str().unwrap() {
+                "workspace_entries" => workspace_entries(&strings(&args["saved"]), args["active"].as_str().unwrap()),
+                "appearance_entries" => {
+                    let apps: Vec<(String, String)> = args["appearances"].as_array().unwrap().iter()
+                        .map(|a| (a["name"].as_str().unwrap().to_string(), a["label"].as_str().unwrap().to_string()))
+                        .collect();
+                    appearance_entries(&apps, args["active"].as_str())
+                }
+                other => panic!("Unknown function: {other}"),
+            };
+            assert_eq!(&actual, &tc["expected"], "submenu entries '{name}' mismatch");
         }
     }
 
@@ -7373,6 +8000,67 @@ pub(crate) mod tests {
         }
     }
 
+    /// A tile's selection outline (`bind.selected_in`), scoped by its
+    /// `select`'s library. Expected values come from the RULE, applied by the
+    /// corpus's generator, not from either port. Swift runs the same file.
+    #[test]
+    fn algorithm_tile_selected_in_vectors() {
+        let json_str = read_fixture("algorithms/tile_selected_in.json");
+        let doc: serde_json::Value = serde_json::from_str(&json_str).unwrap();
+        let cases = doc["cases"].as_array().unwrap();
+        // Anti-vacuity: both answers, and the case the scope law exists for.
+        let trues = cases.iter().filter(|c| c["expected"] == true).count();
+        assert!(trues >= 3 && cases.len() - trues >= 3, "{trues} true of {}", cases.len());
+        assert!(cases.iter().any(|c| c["name"] == "swatch_same_index_in_another_library_is_not_selected"));
+        let mut failures = Vec::new();
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let want = c["expected"].as_bool().unwrap();
+            let got = crate::interpreter::tile_selection::selected_in(&c["element"], &c["context"]);
+            if got != want {
+                failures.push(format!("{name}: got {got}, want {want}"));
+            }
+        }
+        assert!(failures.is_empty(), "{} of {} cases wrong:\n{}", failures.len(), cases.len(), failures.join("\n"));
+    }
+
+    /// Laying a user's saved libraries over the bundle's (the Mac's launch
+    /// merge; the engine's for the Windows shell). Each case's files go into
+    /// an empty directory and the engine's loader reads it. Expected values
+    /// come from the RULE (the corpus's generator). Swift runs the same file.
+    #[test]
+    fn algorithm_user_library_merge_vectors() {
+        use crate::interpreter::user_libraries::{load_user_libraries, merged_libraries, USER_LIBRARY_KINDS};
+        let doc: serde_json::Value =
+            serde_json::from_str(&read_fixture("algorithms/user_library_merge.json")).unwrap();
+        let bundle = &doc["bundle"];
+        let cases = doc["cases"].as_array().unwrap();
+        let unchanged = |c: &serde_json::Value| USER_LIBRARY_KINDS.iter().all(|(k, _)| c["expected"][*k] == bundle[*k]);
+        let kept = cases.iter().filter(|c| unchanged(c)).count();
+        assert!(kept >= 3 && cases.len() - kept >= 3, "{kept} of {} cases keep the bundle", cases.len());
+        let base = std::env::temp_dir().join(format!("jas-user-libs-{}", std::process::id()));
+        let mut failures = Vec::new();
+        for (i, c) in cases.iter().enumerate() {
+            let name = c["name"].as_str().unwrap();
+            let root = base.join(format!("{i:02}"));
+            std::fs::create_dir_all(&root).unwrap();
+            for (rel, text) in c["files"].as_object().unwrap() {
+                let path = root.join(rel);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(&path, text.as_str().unwrap()).unwrap();
+            }
+            let user = load_user_libraries(&root);
+            for (kind, _) in USER_LIBRARY_KINDS {
+                let got = merged_libraries(&bundle[kind], &user[kind]);
+                if got != c["expected"][kind] {
+                    failures.push(format!("{name} [{kind}]: got {got}, want {}", c["expected"][kind]));
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(failures.is_empty(), "{} wrong:\n{}", failures.len(), failures.join("\n"));
+    }
+
     /// FLOATSPELL: the one spelling of a full-precision f64. Expected values
     /// come from the RULE (computed in Python), not from either port, so this
     /// binds Rust as tightly as it binds Swift.
@@ -7567,6 +8255,197 @@ pub(crate) mod tests {
         serde_json::Value::Object(out)
     }
 
+    // Runs test_fixtures/gradient_stop/stop_edit.json, the shared corpus
+    // for the Gradient panel's stop-edit law (GRADIENT.md, STOP_OPACITY_COMBO
+    // and STOP_LOCATION_COMBO). The reference (`gradient_law.edit_stop`) and
+    // Swift read the same file.
+    #[test]
+    fn gradient_stop_edit_corpus() {
+        use crate::geometry::element::{Color, GradientStop};
+        use crate::interpreter::gradient_host::edit_stop;
+        fn stop(v: &serde_json::Value) -> GradientStop {
+            GradientStop {
+                color: Color::from_hex(v["color"].as_str().unwrap()).unwrap(),
+                opacity: v["opacity"].as_f64().unwrap(),
+                location: v["location"].as_f64().unwrap(),
+                midpoint_to_next: v["midpoint_to_next"].as_f64().unwrap(),
+            }
+        }
+        let raw = read_fixture("gradient_stop/stop_edit.json");
+        let corpus: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let (mut refused, mut written) = (0usize, 0usize);
+        for vec in corpus["vectors"].as_array().unwrap() {
+            let name = vec["name"].as_str().unwrap();
+            let stops: Vec<GradientStop> = vec["stops"].as_array().unwrap().iter().map(stop).collect();
+            let got = edit_stop(&stops, vec["index"].as_i64().unwrap(),
+                                vec["field"].as_str().unwrap(), &vec["value"]);
+            if vec["expected"].is_null() {
+                assert!(got.is_none(), "gradient_stop '{}': must refuse", name);
+                refused += 1;
+            } else {
+                let (out, idx) = got.unwrap_or_else(|| panic!("gradient_stop '{}': refused", name));
+                let want: Vec<GradientStop> = vec["expected"]["stops"].as_array().unwrap().iter().map(stop).collect();
+                assert_eq!(out, want, "gradient_stop '{}': stops", name);
+                assert_eq!(idx as i64, vec["expected"]["index"].as_i64().unwrap(), "gradient_stop '{}': index", name);
+                written += 1;
+            }
+        }
+        assert!(refused >= 3 && written >= 5, "corpus too thin: {} refused, {} written", refused, written);
+    }
+
+    // Runs test_fixtures/gradient_stop/stop_color.json, the shared corpus for
+    // the stop-colour law (row 198). The reference (`gradient_law.set_stop_color`)
+    // and Swift read the same file.
+    #[test]
+    fn gradient_stop_color_corpus() {
+        use crate::geometry::element::{Color, GradientStop};
+        use crate::interpreter::gradient_host::set_stop_color;
+        fn stop(v: &serde_json::Value) -> GradientStop {
+            GradientStop {
+                color: Color::from_hex(v["color"].as_str().unwrap()).unwrap(),
+                opacity: v["opacity"].as_f64().unwrap(),
+                location: v["location"].as_f64().unwrap(),
+                midpoint_to_next: v["midpoint_to_next"].as_f64().unwrap(),
+            }
+        }
+        let corpus: serde_json::Value = serde_json::from_str(&read_fixture("gradient_stop/stop_color.json")).unwrap();
+        let (mut refused, mut written) = (0usize, 0usize);
+        for vec in corpus["vectors"].as_array().unwrap() {
+            let name = vec["name"].as_str().unwrap();
+            let stops: Vec<GradientStop> = vec["stops"].as_array().unwrap().iter().map(stop).collect();
+            let got = set_stop_color(&stops, vec["index"].as_i64().unwrap(), &vec["value"]);
+            if vec["expected"].is_null() {
+                assert!(got.is_none(), "stop_color '{}': must refuse, got {:?}", name, got);
+                refused += 1;
+            } else {
+                let (out, idx) = got.unwrap_or_else(|| panic!("stop_color '{}': refused", name));
+                let want: Vec<GradientStop> = vec["expected"]["stops"].as_array().unwrap().iter().map(stop).collect();
+                assert_eq!(out, want, "stop_color '{}': stops", name);
+                assert_eq!(idx as i64, vec["expected"]["index"].as_i64().unwrap(), "stop_color '{}': index", name);
+                written += 1;
+            }
+        }
+        assert!(refused >= 6 && written >= 2, "corpus too thin: {} refused, {} written", refused, written);
+    }
+
+    // Runs test_fixtures/gradient_stop/menu_transform.json, the shared corpus
+    // for the Gradient panel menu's three stop transforms (GRADIENT.md §Panel
+    // menu), through the law and through the expression builtin the YAML
+    // calls. The reference (`gradient_law.py`) and Swift read the same file.
+    #[test]
+    fn gradient_menu_transform_corpus() {
+        use crate::interpreter::expr::eval;
+        use crate::interpreter::expr_types::Value as EV;
+        use crate::interpreter::gradient_host::{distribute_stops, reset_midpoints, reverse_stops};
+        // Numbers compare as numbers (the law writes f64; the fixture has ints).
+        fn same(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+            match (a, b) {
+                (serde_json::Value::Number(x), serde_json::Value::Number(y)) => x.as_f64() == y.as_f64(),
+                (serde_json::Value::Array(x), serde_json::Value::Array(y)) =>
+                    x.len() == y.len() && x.iter().zip(y).all(|(p, q)| same(p, q)),
+                (serde_json::Value::Object(x), serde_json::Value::Object(y)) =>
+                    x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| same(v, w))),
+                _ => a == b,
+            }
+        }
+        let raw = read_fixture("gradient_stop/menu_transform.json");
+        let corpus: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let mut ran: std::collections::BTreeMap<String, (usize, usize)> = Default::default();
+        for vec in corpus["vectors"].as_array().unwrap() {
+            let name = vec["name"].as_str().unwrap();
+            let op = vec["op"].as_str().unwrap();
+            let (law, builtin): (fn(&serde_json::Value) -> Option<Vec<serde_json::Value>>, &str) = match op {
+                "reverse" => (reverse_stops, "gradient_reversed"),
+                "distribute" => (distribute_stops, "gradient_distributed"),
+                "reset_midpoints" => (reset_midpoints, "gradient_midpoints_reset"),
+                other => panic!("gradient_menu_transform '{}': unknown op {}", name, other),
+            };
+            let want = &vec["expected"];
+            let got = law(&vec["stops"]);
+            let ctx = serde_json::json!({"panel": {"stops": vec["stops"].clone()}});
+            let via_expr = eval(&format!("{}(panel.stops)", builtin), &ctx);
+            let e = ran.entry(op.to_string()).or_default();
+            if want.is_null() {
+                assert!(got.is_none(), "gradient_menu_transform '{}': the law must refuse, got {:?}", name, got);
+                assert!(matches!(via_expr, EV::Null), "gradient_menu_transform '{}': the builtin must be null, got {:?}", name, via_expr);
+                e.0 += 1;
+            } else {
+                let out = serde_json::Value::Array(got.unwrap_or_else(|| panic!("gradient_menu_transform '{}': refused", name)));
+                assert!(same(&out, want), "gradient_menu_transform '{}': law {} != {}", name, out, want);
+                match via_expr {
+                    EV::List(l) => {
+                        let l = serde_json::Value::Array(l);
+                        assert!(same(&l, want), "gradient_menu_transform '{}': builtin {} != {}", name, l, want);
+                    }
+                    other => panic!("gradient_menu_transform '{}': builtin gave {:?}", name, other),
+                }
+                e.1 += 1;
+            }
+        }
+        // Every op witnessed refusing AND writing, at least twice each.
+        assert_eq!(ran.len(), 3, "ops run: {:?}", ran);
+        for (op, (r, w)) in &ran {
+            assert!(*r >= 2 && *w >= 2, "gradient_menu_transform op {} too thin: {} refused, {} written", op, r, w);
+        }
+        // The builtin takes exactly one argument.
+        let ctx = serde_json::json!({"panel": {"stops": corpus["vectors"][0]["stops"].clone()}});
+        for b in ["gradient_reversed", "gradient_distributed", "gradient_midpoints_reset"] {
+            assert!(matches!(eval(&format!("{}()", b), &ctx), EV::Null), "{}()", b);
+            assert!(matches!(eval(&format!("{}(panel.stops, panel.stops)", b), &ctx), EV::Null), "{}(a, b)", b);
+        }
+    }
+
+    // Runs test_fixtures/gradient_stop/slider.json, the shared corpus for the
+    // Gradient slider's law (GRADIENT.md, "The slider law (precisely)"). The
+    // reference (`gradient_law.py`) and Swift read the same file.
+    #[test]
+    fn gradient_slider_corpus() {
+        use crate::geometry::element::{Color, GradientStop};
+        use crate::interpreter::gradient_host::{add_stop, delete_stop, drag_midpoint, drag_stop, set_midpoint};
+        fn stop(v: &serde_json::Value) -> GradientStop {
+            GradientStop {
+                color: Color::from_hex(v["color"].as_str().unwrap()).unwrap(),
+                opacity: v["opacity"].as_f64().unwrap(),
+                location: v["location"].as_f64().unwrap(),
+                midpoint_to_next: v["midpoint_to_next"].as_f64().unwrap(),
+            }
+        }
+        let raw = read_fixture("gradient_stop/slider.json");
+        let corpus: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let mut ran: std::collections::BTreeMap<String, (usize, usize)> = Default::default();
+        for vec in corpus["vectors"].as_array().unwrap() {
+            let name = vec["name"].as_str().unwrap();
+            let op = vec["op"].as_str().unwrap();
+            let stops: Vec<GradientStop> = vec["stops"].as_array().unwrap().iter().map(stop).collect();
+            let int = |k: &str| vec[k].as_i64().unwrap();
+            // Every op's result as (stops, selected stop or None).
+            let got: Option<(Vec<GradientStop>, Option<usize>)> = match op {
+                "add_stop" => add_stop(&stops, &vec["location"]).map(|(s, i)| (s, Some(i))),
+                "delete_stop" => delete_stop(&stops, int("index")).map(|(s, i)| (s, Some(i))),
+                "drag_stop" => drag_stop(&stops, int("index"), &vec["location"], &vec["dy"]).map(|(s, i)| (s, Some(i))),
+                "set_midpoint" => set_midpoint(&stops, int("pair"), &vec["value"]).map(|s| (s, None)),
+                "drag_midpoint" => drag_midpoint(&stops, int("pair"), &vec["location"]).map(|s| (s, None)),
+                other => panic!("gradient_slider '{}': unknown op {}", name, other),
+            };
+            let tally = ran.entry(op.to_string()).or_default();
+            if vec["expected"].is_null() {
+                assert!(got.is_none(), "gradient_slider '{}': must refuse", name);
+                tally.0 += 1;
+            } else {
+                let (out, idx) = got.unwrap_or_else(|| panic!("gradient_slider '{}': refused", name));
+                let want: Vec<GradientStop> = vec["expected"]["stops"].as_array().unwrap().iter().map(stop).collect();
+                assert_eq!(out, want, "gradient_slider '{}': stops", name);
+                assert_eq!(idx.map(|i| i as i64), vec["expected"]["index"].as_i64(), "gradient_slider '{}': index", name);
+                tally.1 += 1;
+            }
+        }
+        // Every op witnessed refusing and writing, as the reference requires.
+        assert_eq!(ran.len(), 5, "ops run: {:?}", ran);
+        for (op, (refused, written)) in &ran {
+            assert!(*refused >= 1 && *written >= 3, "corpus too thin for {}: {} refused, {} written", op, refused, written);
+        }
+    }
+
     #[cfg(feature = "web")]
     #[test]
     fn stroke_apply_panel_edit_corpus() {
@@ -7680,6 +8559,7 @@ pub(crate) mod tests {
                 isolated_blending: false,
                 knockout_group: false,
                 common: CommonProps { name: Some("L".into()), ..Default::default() },
+                color: None,
             });
             let mut model = Model::default();
             model.set_document_for_test(Document {
@@ -7792,32 +8672,23 @@ pub(crate) mod tests {
     }
 
     #[cfg(feature = "web")]
-    /// A fixture panel map as `CharacterPanelState`. Unlike the Stroke
-    /// corpus there is no panel-vs-global scope question: every Character
-    /// control binds `panel.<field>` only.
+    /// A fixture panel map as `CharacterPanelState`, through the production
+    /// reader (`CharacterPanelState::set_field`). Unlike the Stroke corpus
+    /// there is no panel-vs-global scope question: every Character control
+    /// binds `panel.<field>` only.
+    ///
+    /// ⛔ This used to be its own field-by-field reader, a copy of
+    /// `set_field`'s types — including its string-only kerning, so a kerning
+    /// committed as a number (what the number_input sends) was dropped by
+    /// the subject and by the test alike and the corpus agreed by
+    /// construction.
     fn character_panel_from_json(
         panel: &serde_json::Value,
     ) -> crate::workspace::app_state::CharacterPanelState {
         let mut cp = crate::workspace::app_state::CharacterPanelState::default();
-        let s = |k: &str| panel[k].as_str().map(|v| v.to_string());
-        if let Some(v) = s("font_family") { cp.font_family = v; }
-        if let Some(v) = s("style_name") { cp.style_name = v; }
-        if let Some(v) = panel["font_size"].as_f64() { cp.font_size = v; }
-        if let Some(v) = panel["leading"].as_f64() { cp.leading = v; }
-        if let Some(v) = s("kerning") { cp.kerning = v; }
-        if let Some(v) = panel["tracking"].as_f64() { cp.tracking = v; }
-        if let Some(v) = panel["vertical_scale"].as_f64() { cp.vertical_scale = v; }
-        if let Some(v) = panel["horizontal_scale"].as_f64() { cp.horizontal_scale = v; }
-        if let Some(v) = panel["baseline_shift"].as_f64() { cp.baseline_shift = v; }
-        if let Some(v) = panel["character_rotation"].as_f64() { cp.character_rotation = v; }
-        if let Some(v) = panel["all_caps"].as_bool() { cp.all_caps = v; }
-        if let Some(v) = panel["small_caps"].as_bool() { cp.small_caps = v; }
-        if let Some(v) = panel["superscript"].as_bool() { cp.superscript = v; }
-        if let Some(v) = panel["subscript"].as_bool() { cp.subscript = v; }
-        if let Some(v) = panel["underline"].as_bool() { cp.underline = v; }
-        if let Some(v) = panel["strikethrough"].as_bool() { cp.strikethrough = v; }
-        if let Some(v) = s("language") { cp.language = v; }
-        if let Some(v) = s("anti_aliasing") { cp.anti_aliasing = v; }
+        for (k, v) in panel.as_object().expect("a fixture panel is an object") {
+            cp.set_field(k, v);
+        }
         cp
     }
 
@@ -8254,6 +9125,7 @@ pub(crate) mod tests {
             common: lc,
             isolated_blending: true,
             knockout_group: true,
+            color: Some("#4a90d9".into()),
         })];
         d
     }
@@ -8338,10 +9210,12 @@ pub(crate) mod tests {
             ("fill_rule", s(a.fill_rule == before.fill_rule)),
             ("group.isolated_blending", s(ag.isolated_blending == bg.isolated_blending)),
             ("group.knockout_group", s(ag.knockout_group == bg.knockout_group)),
+            ("layer.color", s(al.color == bl.color)),
             ("layer.isolated_blending", s(al.isolated_blending == bl.isolated_blending)),
             ("layer.knockout_group", s(al.knockout_group == bl.knockout_group)),
             ("line.width_points", s(an.width_points == bn.width_points)),
             ("stroke.align", s(a.stroke.map(|x| x.align) == before.stroke.map(|x| x.align))),
+            ("stroke.arrow_align", s(a.stroke.map(|x| x.arrow_align) == before.stroke.map(|x| x.arrow_align))),
             ("stroke.dash_align_anchors",
              s(a.stroke.map(|x| x.dash_align_anchors) == before.stroke.map(|x| x.dash_align_anchors))),
             // The ACTIVE slice, not the fixed six-slot array: the two ports
@@ -8351,6 +9225,12 @@ pub(crate) mod tests {
              s(a.stroke.map(|x| x.dash_array().to_vec()) == before.stroke.map(|x| x.dash_array().to_vec()))),
             ("stroke.miter_limit",
              s(a.stroke.map(|x| x.miter_limit) == before.stroke.map(|x| x.miter_limit))),
+            ("stroke.end_arrow", s(a.stroke.map(|x| x.end_arrow) == before.stroke.map(|x| x.end_arrow))),
+            ("stroke.end_arrow_scale",
+             s(a.stroke.map(|x| x.end_arrow_scale) == before.stroke.map(|x| x.end_arrow_scale))),
+            ("stroke.start_arrow", s(a.stroke.map(|x| x.start_arrow) == before.stroke.map(|x| x.start_arrow))),
+            ("stroke.start_arrow_scale",
+             s(a.stroke.map(|x| x.start_arrow_scale) == before.stroke.map(|x| x.start_arrow_scale))),
             ("stroke_brush", s(a.stroke_brush == before.stroke_brush)),
             ("stroke_brush_overrides", s(a.stroke_brush_overrides == before.stroke_brush_overrides)),
             ("stroke_gradient", s(a.stroke_gradient == before.stroke_gradient)),
@@ -8436,7 +9316,7 @@ pub(crate) mod tests {
         let c = CommonProps::default;
         vec![
             Element::Layer(LayerElem { children: vec![], isolated_blending: false,
-                                       knockout_group: false, common: c() }),
+                                       knockout_group: false, common: c(), color: None }),
             Element::Group(GroupElem { children: vec![], isolated_blending: false,
                                        knockout_group: false, common: c() }),
             Element::Line(LineElem { x1: 0.0, y1: 0.0, x2: 1.0, y2: 1.0, stroke: None,
@@ -8501,6 +9381,7 @@ pub(crate) mod tests {
             children: kids.into_iter().map(std::rc::Rc::new).collect(),
             isolated_blending: false, knockout_group: false,
             common: CommonProps::default(),
+            color: None,
         });
         let doc = |kids: Vec<Element>| Document {
             layers: vec![layer(kids)], selected_layer: 0, ..Document::default()
@@ -8627,6 +9508,7 @@ pub(crate) mod tests {
             common: lc,
             isolated_blending: false,
             knockout_group: false,
+            color: None,
         })];
 
         let svg = document_to_svg(&doc);
@@ -8738,7 +9620,26 @@ pub(crate) mod tests {
                         if g.common.name.as_deref() == Some("__seed_wrapper__"));
                     if is_seed {
                         if let Element::Group(g) = &cleaned {
-                            for gc in &g.children { next.push(gc.clone()); }
+                            // An operation may TRANSFORM the wrapper (Scale,
+                            // Rotate, Shear on a selected group). Dropping the
+                            // wrapper dropped that transform, so every transform
+                            // read as a disagreement by construction. Compose it
+                            // into each child instead: the child's world
+                            // transform is wrapper ∘ child (2026-10-16).
+                            for gc in &g.children {
+                                match &g.common.transform {
+                                    Some(w) => {
+                                        let mut c = (**gc).clone();
+                                        let composed = match c.common().transform {
+                                            Some(t) => w.multiply(&t),
+                                            None => *w,
+                                        };
+                                        c.common_mut().transform = Some(composed);
+                                        next.push(std::rc::Rc::new(c));
+                                    }
+                                    None => next.push(gc.clone()),
+                                }
+                            }
                         }
                     } else {
                         next.push(std::rc::Rc::new(cleaned));
@@ -8809,6 +9710,15 @@ pub(crate) mod tests {
             // [0,1,0],[0,1,1] inside the wrapper, and `unwrap_seeds` remaps
             // layers but not selection paths. Mirrors Swift's `seedKnown`.
             "compound_layer_actions.json::release_compound_shape_restores_its_operands",
+            // Route 4 slice 5 (2026-10-16): Scale wraps WHATEVER is selected, so
+            // the seeded version is wrapper{group{rect}} where the plain one is
+            // wrapper{rect}, around a byte-identical rect (MEASURED, both JSONs
+            // printed). The seed group sits inside a LIVE element, which
+            // `unwrap_seeds` cannot reach: the make_compound_shape mechanism.
+            "transform_options_actions.json::scale_options_confirm_uniform_150",
+            "transform_options_actions.json::scale_options_confirm_uniform_150_strokes_off",
+            "transform_options_actions.json::scale_options_confirm_uniform_150_corners_off_named",
+            "transform_options_actions.json::scale_options_confirm_copy_nonuniform",
         ];
 
         let mut checked = 0usize;

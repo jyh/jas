@@ -100,10 +100,12 @@ LEDGER: dict[str, dict[str, str]] = {
             "transform must compose about the RESOLVED box, which is more than "
             "swapping the accessor.",
     },
-    "interpreter/renderer.rs": {
+    "element_preview.rs": {
         "let (x, y, w, h) = elem.bounds();":
             "REACHABLE, UNCONVERTED — the Layers-panel thumbnail "
-            "(`tree_preview_svg`). An instance yields w=h=0 and the function "
+            "(`preview_svg`, moved here from renderer.rs's `tree_preview_svg` "
+            "for row 52 so the FFI build reaches it; the web tree and the "
+            "plan's `thumbnail.svg` both call it). An instance yields w=h=0 and the function "
             "returns an empty string, so instances show no thumbnail. MEASURED "
             "2026-08-05: resolving the box alone would NOT fix it. The body "
             "calls `geometry::svg::element_svg`, whose Reference arm emits "
@@ -115,6 +117,17 @@ LEDGER: dict[str, dict[str, str]] = {
             "format's boundary — not an accessor swap.",
     },
     "interpreter/effects.rs": {
+        "None => child.bounds(),":
+            "UNREACHABLE for an instance — the Path Eraser's fits-inside test "
+            "(`path_erase_at_rect`, transform-correct path verbs S5). The "
+            "receiver was matched as `Element::Path` a few lines above, so it "
+            "is never a symbol instance and the resolver-less box is exact. "
+            "Until S5 this site read `let bounds = child.bounds();` and was "
+            "covered only by that key's artboard verdict, by text.",
+        "Some(t) => crate::geometry::element::aabb_through(child.bounds(), &t),":
+            "UNREACHABLE for an instance — the same Path Eraser site, the "
+            "document-space box for a path with a frame. The receiver is an "
+            "`Element::Path`.",
         "let bounds = model.document().bounds();":
             "RESOLVED — `Document::bounds` resolves since FITPHANTOM.",
         "let b = model.document().bounds();":

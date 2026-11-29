@@ -272,6 +272,42 @@ fn apply_pending_panel_writes(
 
 /// Toolbar content rendered from YAML. Takes revision as prop so it only
 /// re-renders on state changes, not during layout drag/resize.
+
+/// The DOM id of the pane area under the menubar (row 116).
+const PANE_AREA_ID: &str = "jas-pane-area";
+
+/// The size the panes are laid out in: the pane area's client size (the
+/// window less the menubar), or the window's before the area exists (the
+/// first render). Measured 11-12 on main `c22a0e65` at 1600x900: the area was
+/// 874 px and every pane, sized to the window, was 900.
+#[cfg(target_arch = "wasm32")]
+fn pane_area_size(win: &web_sys::Window) -> (f64, f64) {
+    if let Some(el) = win.document().and_then(|d| d.get_element_by_id(PANE_AREA_ID)) {
+        let (w, h) = (el.client_width() as f64, el.client_height() as f64);
+        if w > 0.0 && h > 0.0 {
+            return (w, h);
+        }
+    }
+    let vw = win.inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(1000.0);
+    let vh = win.inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(700.0);
+    (vw, vh)
+}
+
+/// The pane area's top-left in window coordinates (row 118): the offset that
+/// turns a pointer's page position into the pane area's frame, where floating
+/// docks are placed and drawn (WORKSPACE.md "Floating dock positions").
+/// `(0, 0)` before the area exists, which is the window's own frame.
+#[cfg(target_arch = "wasm32")]
+fn pane_area_origin(win: &web_sys::Window) -> (f64, f64) {
+    win.document()
+        .and_then(|d| d.get_element_by_id(PANE_AREA_ID))
+        .map(|el| {
+            let r = el.get_bounding_client_rect();
+            (r.left(), r.top())
+        })
+        .unwrap_or((0.0, 0.0))
+}
+
 #[component]
 fn YamlToolbarContent(revision: u64) -> Element {
     use std::sync::OnceLock;
@@ -355,6 +391,21 @@ pub fn App() -> Element {
     }
 
     let mut revision = use_signal(|| 0u64);
+    // The level-2 test hook: window.__jasTest, installed only when the
+    // page's query carries ?jas_test=1 (see test_hook.rs). Absent otherwise.
+    {
+        let app_test = app.clone();
+        use_hook(move || {
+            #[cfg(target_arch = "wasm32")]
+            {
+                crate::workspace::test_hook::install(app_test.clone(), revision);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let _ = &app_test;
+            }
+        });
+    }
     let mut layout_revision = use_signal(|| 0u64);
     // Drag-frame signal — bumped by tool mousemove handlers that only
     // need a canvas repaint (overlay update). Avoids re-rendering the
@@ -435,8 +486,7 @@ pub fn App() -> Element {
                 use wasm_bindgen::closure::Closure;
                 let cb = Closure::<dyn FnMut()>::new(move || {
                     if let Some(win) = web_sys::window() {
-                        let vw = win.inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(1000.0);
-                        let vh = win.inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(700.0);
+                        let (vw, vh) = pane_area_size(&win);
                         if let Ok(mut st) = app_r.try_borrow_mut() {
                             if let Some(ref mut pl) = st.workspace_layout.pane_layout {
                                 pl.on_viewport_resize(vw, vh);
@@ -459,6 +509,32 @@ pub fn App() -> Element {
             }
             #[cfg(not(target_arch = "wasm32"))]
             { let _ = (&app_r, &mut rev_r); }
+        });
+    }
+
+    // Row 116: once the pane area exists (after the first render), lay the
+    // panes out in ITS size. The first layout falls back to the window, which
+    // is the area plus the menubar, so without this every pane's bottom edge
+    // sat below the window. Reads no signal, so it runs once; it bumps the
+    // revision only when the size differs, so it cannot loop.
+    {
+        let app_m = app.clone();
+        let mut rev_m = revision;
+        use_effect(move || {
+            #[cfg(target_arch = "wasm32")]
+            if let Some(win) = web_sys::window() {
+                let (w, h) = pane_area_size(&win);
+                let mut changed = false;
+                if let Ok(mut st) = app_m.try_borrow_mut() {
+                    // The shared rule (row 315): the Mac calls it at launch.
+                    changed = st.workspace_layout.refit_pane_layout(w, h);
+                }
+                if changed {
+                    rev_m += 1;
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            { let _ = (&app_m, &mut rev_m); }
         });
     }
 
@@ -598,6 +674,19 @@ pub fn App() -> Element {
     // mouseup can open a dialog a TOOL opened; the context provider is
     // registered below alongside the other menu-bar signals). ---
     let yaml_dialog = use_signal(|| Option::<crate::interpreter::dialog_view::DialogState>::None);
+    // Row 291: the level-2 hook's `dialog()` reads this signal, which exists
+    // only from here, after the hook itself was installed (a no-op without
+    // the hook's flag).
+    use_hook(move || {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::workspace::test_hook::install_dialog(yaml_dialog);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = yaml_dialog;
+        }
+    });
 
     let on_mousedown = {
         let act = act.clone();
@@ -616,6 +705,11 @@ pub fn App() -> Element {
                 // active tool. Shift / alt clicks are selection
                 // modifiers — let them through so shift-toggle and
                 // alt-drag still work in key-object mode.
+                // The Gradient panel's eyedropper pick (row 198), before the
+                // Align intercept, as the engine's pointer route orders them.
+                if st.try_pick_gradient_stop(cx, cy) {
+                    return;
+                }
                 if !shift && !alt && st.try_designate_align_key_object(cx, cy) {
                     return;
                 }
@@ -626,6 +720,7 @@ pub fn App() -> Element {
                 // empty defaults (else the blob brush commits fill=None).
                 // Built from &st BEFORE the mutable tab borrow below.
                 let app_state = crate::workspace::dock_panel::build_tool_state_map(st);
+                let facts = st.artboard_tool_facts();
                 let pending = if let Some(tab) = st.tab_mut()
                     && let Some(tool) = tab.tools.get_mut(&kind) {
                         // Recorder seam hook (dormant unless armed):
@@ -635,6 +730,7 @@ pub fn App() -> Element {
                             "press", cx, cy, shift, alt, false, kind, &app_state, &tab.model,
                         );
                         tool.sync_global_state(&app_state);
+                        tool.set_document_facts(&facts);
                         tool.on_press(&mut tab.model, cx, cy, shift, alt);
                         tool.drain_pending_panel_writes()
                     } else {
@@ -671,12 +767,14 @@ pub fn App() -> Element {
             (act_canvas.borrow_mut())(Box::new(move |st: &mut AppState| {
                 let kind = st.active_tool;
                 let app_state = crate::workspace::dock_panel::build_tool_state_map(st);
+                let facts = st.artboard_tool_facts();
                 let pending = if let Some(tab) = st.tab_mut()
                     && let Some(tool) = tab.tools.get_mut(&kind) {
                         crate::recorder::hooks::pointer_event(
                             "move", cx, cy, shift, alt, dragging, kind, &app_state, &tab.model,
                         );
                         tool.sync_global_state(&app_state);
+                        tool.set_document_facts(&facts);
                         tool.on_move(&mut tab.model, cx, cy, shift, alt, dragging);
                         tool.drain_pending_panel_writes()
                     } else {
@@ -700,12 +798,14 @@ pub fn App() -> Element {
             (act.borrow_mut())(Box::new(move |st: &mut AppState| {
                 let kind = st.active_tool;
                 let app_state = crate::workspace::dock_panel::build_tool_state_map(st);
+                let facts = st.artboard_tool_facts();
                 let (pending, opened) = if let Some(tab) = st.tab_mut()
                     && let Some(tool) = tab.tools.get_mut(&kind) {
                         crate::recorder::hooks::pointer_event(
                             "release", cx, cy, shift, alt, false, kind, &app_state, &tab.model,
                         );
                         tool.sync_global_state(&app_state);
+                        tool.set_document_facts(&facts);
                         tool.on_release(&mut tab.model, cx, cy, shift, alt);
                         (tool.drain_pending_panel_writes(), tool.take_opened_dialog())
                     } else {
@@ -732,8 +832,10 @@ pub fn App() -> Element {
             let cy = coords.y;
             (act.borrow_mut())(Box::new(move |st: &mut AppState| {
                 let kind = st.active_tool;
+                let facts = st.artboard_tool_facts();
                 let pending = if let Some(tab) = st.tab_mut()
                     && let Some(tool) = tab.tools.get_mut(&kind) {
+                        tool.set_document_facts(&facts);
                         tool.on_double_click(&mut tab.model, cx, cy);
                         tool.drain_pending_panel_writes()
                     } else {
@@ -833,6 +935,7 @@ pub fn App() -> Element {
         was_dropped,
         last_drag_pos,
         title_drag,
+        layout_revision,
     });
 
 
@@ -857,8 +960,7 @@ pub fn App() -> Element {
             #[cfg(target_arch = "wasm32")]
             {
                 if let Some(win) = web_sys::window() {
-                    let vw = win.inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(1000.0);
-                    let vh = win.inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(700.0);
+                    let (vw, vh) = pane_area_size(&win);
                     st.workspace_layout.ensure_pane_layout(vw, vh);
                     if let Some(ref mut pl) = st.workspace_layout.pane_layout {
                         pl.repair_snaps(vw, vh);
@@ -911,14 +1013,25 @@ pub fn App() -> Element {
     };
     // --- Tab bar ---
     let borrowed = app.borrow();
-    let tab_info: Vec<(usize, String, bool)> = borrowed.tabs.iter().enumerate().map(|(i, tab)| {
-        (i, tab.model.filename.clone(), i == borrowed.active_tab)
+    // Row 302: each tab and its close button carry the ids the engine's plan
+    // gives them (`canvas_tab_<i>`, `canvas_tab_close_<i>`), resolved from the
+    // spec's `canvas_tab_bar` templates; a withheld id ("") sets no attribute.
+    let tab_ids = crate::interpreter::workspace::canvas_tab_ids(
+        &borrowed.tabs.iter().map(|t| (t.model.filename.clone(), t.model.is_modified())).collect::<Vec<_>>());
+    let tab_info: Vec<(usize, String, bool, Option<String>, Option<String>)> = borrowed.tabs.iter().enumerate().map(|(i, tab)| {
+        // Row 115: the label is the spec's (layout.yaml `canvas_tab_bar`),
+        // which marks a modified document "name *".
+        let label = crate::interpreter::workspace::canvas_tab_label(&tab.model.filename, tab.model.is_modified());
+        let (tab_id, close_id) = tab_ids.get(i).cloned().unwrap_or_default();
+        let nonempty = |s: String| if s.is_empty() { None } else { Some(s) };
+        (i, label, i == borrowed.active_tab, nonempty(tab_id), nonempty(close_id))
     }).collect();
     let has_tabs = !borrowed.tabs.is_empty();
     drop(borrowed);
 
-    let tab_buttons: Vec<Result<VNode, RenderError>> = tab_info.iter().map(|(i, name, is_active)| {
+    let tab_buttons: Vec<Result<VNode, RenderError>> = tab_info.iter().map(|(i, name, is_active, tab_id, close_id)| {
         let idx = *i;
+        let (tab_id, close_id) = (tab_id.clone(), close_id.clone());
         let act = act.clone();
         let bg = if *is_active { THEME_BG_TAB } else { THEME_BG_TAB_INACTIVE };
         let border_bottom = if *is_active { "2px solid #4a4a4a" } else { "2px solid #555" };
@@ -926,7 +1039,8 @@ pub fn App() -> Element {
         rsx! {
             div {
                 key: "tab-{idx}",
-                style: "display:inline-flex; align-items:center; padding:4px 8px; margin-right:1px; background:{bg}; border:1px solid {THEME_BORDER}; border-bottom:{border_bottom}; cursor:pointer; font-size:12px; color:{THEME_TEXT}; user-select:none;",
+                id: tab_id,
+                style: "display:inline-flex; align-items:center; padding:4px 8px; margin-right:1px; background:{bg}; border-width:1px; border-style:solid; border-top-color:{THEME_BORDER}; border-right-color:{THEME_BORDER}; border-bottom-color:{THEME_BORDER}; border-left-color:{THEME_BORDER}; border-bottom:{border_bottom}; cursor:pointer; font-size:12px; color:{THEME_TEXT}; user-select:none;",
                 onclick: move |_| {
                     let act = act.clone();
                     (act.borrow_mut())(Box::new(move |st: &mut AppState| {
@@ -939,6 +1053,7 @@ pub fn App() -> Element {
                     let app_for_close = app.clone();
                     rsx! {
                         span {
+                            id: close_id,
                             style: "margin-left:6px; color:{THEME_TEXT_BUTTON}; cursor:pointer; font-size:14px; line-height:1;",
                             onclick: move |evt: Event<MouseData>| {
                                 evt.stop_propagation();
@@ -1041,6 +1156,27 @@ pub fn App() -> Element {
         .map(|p| p.config.clone())
         .unwrap_or_else(|| super::workspace::PaneConfig::for_kind(PaneKind::Canvas));
     let canvas_border = if canvas_maximized { "none" } else { "1px solid #555" };
+
+    // WORKSPACE.md §"Anchored Docks by Edge": the Left column and the Bottom
+    // row are cut from the canvas pane's rectangle, and the canvas is drawn
+    // in what remains (rules 2–5, 8). The pane itself keeps its geometry, so
+    // its drag and resize handles below still read `cx`/`cy`/`cw`/`ch`.
+    let edge_rects = layout_snapshot.edge_dock_rects();
+    let (ccx, ccy, ccw, cch) = edge_rects
+        .map_or((cx, cy, cw, ch), |r| (r.canvas.x, r.canvas.y, r.canvas.w, r.canvas.h));
+    // Rule 7: above the canvas, below every floating dock (z 900 and up).
+    let edge_dock_style = |r: super::edge_dock::EdgeRect| format!(
+        "position:absolute; left:{}px; top:{}px; width:{}px; height:{}px; z-index:800; \
+         display:flex; overflow:hidden; background-color:{THEME_BG}; border-width:1px; border-style:solid; border-top-color:{THEME_BORDER}; border-right-color:{THEME_BORDER}; border-bottom-color:{THEME_BORDER}; border-left-color:{THEME_BORDER}; \
+         box-sizing:border-box;",
+        r.x, r.y, r.w, r.h,
+    );
+    let left_dock_style: Option<String> = edge_rects.and_then(|r| r.left).map(|r|
+        format!("{} flex-direction:column; {}", edge_dock_style(r), dock_scroll_y()));
+    let edge_dock_left_key = "edge-dock-left";
+    let edge_dock_bottom_key = "edge-dock-bottom";
+    let bottom_dock_style: Option<String> = edge_rects.and_then(|r| r.bottom).map(|r|
+        format!("{} flex-direction:row;", edge_dock_style(r)));
 
     let collapsed_dock_width = 36.0;
     let (dx, dy, dw, dh, dock_z) = pane_snapshot.as_ref()
@@ -1321,14 +1457,19 @@ pub fn App() -> Element {
                 // Track drag position and detect edge snapping
                 let coords = evt.data().page_coordinates();
                 last_drag_pos.set((coords.x, coords.y));
-                // Check if near a screen edge for snap-to-dock
+                // Snap-to-dock: near a screen edge the target is that edge;
+                // away from every edge an edge target is cleared, so only a
+                // DROP in the band snaps (root_dragover_target).
                 #[cfg(target_arch = "wasm32")]
                 {
                     if let Some(win) = web_sys::window() {
                         let vw = win.inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(1000.0);
                         let vh = win.inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(700.0);
-                        if let Some(edge) = WorkspaceLayout::is_near_edge(coords.x, coords.y, vw, vh) {
-                            drop_target_sig.set(Some(DropTarget::Edge(edge)));
+                        let near = WorkspaceLayout::is_near_edge(coords.x, coords.y, vw, vh);
+                        let cur = *drop_target_sig.peek();
+                        let next = super::workspace::root_dragover_target(cur, near);
+                        if next != cur {
+                            drop_target_sig.set(next);
                         }
                     }
                 }
@@ -1353,7 +1494,16 @@ pub fn App() -> Element {
                     use super::workspace::DragPayload;
                     if !was_dropped() {
                         if let Some(payload) = drag_source() {
-                            let (x, y) = last_drag_pos();
+                            // The pointer is in window coordinates; a floating dock
+                            // is placed in the pane area's frame (row 118). The snap
+                            // band already decided `cur_tgt` in the window's frame,
+                            // which is flush with the area on every band's side.
+                            let (px, py) = last_drag_pos();
+                            #[cfg(target_arch = "wasm32")]
+                            let (ox, oy) = web_sys::window().map(|w| pane_area_origin(&w)).unwrap_or((0.0, 0.0));
+                            #[cfg(not(target_arch = "wasm32"))]
+                            let (ox, oy) = (0.0, 0.0);
+                            let (x, y) = (px - ox, py - oy);
                             let cur_tgt = drop_target_sig();
                             // 3d-2 DEVIATION (deferred, OP_LOG.md §12 Fork 5): the
                             // `detach_group` calls below are NOT routed through
@@ -1401,7 +1551,7 @@ pub fn App() -> Element {
                     was_dropped.set(false);
                 }
             },
-            style: "position:relative; width:100%; height:100%; overflow:hidden; outline:none; font-family:sans-serif; background:{THEME_BG_DARK}; border-left:{snap_left}; border-right:{snap_right}; border-bottom:{snap_bottom}; box-sizing:border-box; display:flex; flex-direction:column;",
+            style: "position:relative; width:100%; height:100%; overflow:hidden; outline:none; font-family:sans-serif; background-color:{THEME_BG_DARK}; border-left:{snap_left}; border-right:{snap_right}; border-bottom:{snap_bottom}; box-sizing:border-box; display:flex; flex-direction:column;",
 
             // ===== Menu bar (full width, top of window) =====
             MenuBarView {
@@ -1411,12 +1561,13 @@ pub fn App() -> Element {
 
             // ===== Pane container (fills remaining space) =====
             div {
+                id: PANE_AREA_ID,
                 style: "flex:1; position:relative; overflow:hidden;",
 
             // ===== Toolbar pane (position:absolute) =====
             if pane_snapshot.as_ref().is_some_and(|pl| pl.is_pane_visible(PaneKind::Toolbar)) {
             div {
-                style: "position:absolute; left:{tx}px; top:{ty}px; width:{tw}px; height:{th}px; z-index:{toolbar_z}; display:flex; flex-direction:column; overflow:hidden; background:{THEME_BG}; border:1px solid {THEME_BORDER}; box-sizing:border-box;",
+                style: "position:absolute; left:{tx}px; top:{ty}px; width:{tw}px; height:{th}px; z-index:{toolbar_z}; display:flex; flex-direction:column; overflow:hidden; background-color:{THEME_BG}; border-width:1px; border-style:solid; border-top-color:{THEME_BORDER}; border-right-color:{THEME_BORDER}; border-bottom-color:{THEME_BORDER}; border-left-color:{THEME_BORDER}; box-sizing:border-box;",
                 onmousedown: {
                     let act = act.clone();
                     move |_| {
@@ -1433,7 +1584,7 @@ pub fn App() -> Element {
 
                 // Title bar
                 div {
-                    style: "height:20px; min-height:20px; cursor:grab; background:{THEME_BG_DARK}; flex-shrink:0; display:flex; align-items:center; padding:0 4px; user-select:none;",
+                    style: "height:20px; min-height:20px; cursor:grab; background-color:{THEME_BG_DARK}; flex-shrink:0; display:flex; align-items:center; padding:0 4px; user-select:none;",
                     onmousedown: move |evt: Event<MouseData>| {
                         evt.stop_propagation();
                         let coords = evt.data().page_coordinates();
@@ -1469,7 +1620,7 @@ pub fn App() -> Element {
 
             // ===== Canvas pane (position:absolute) =====
             div {
-                style: "position:absolute; left:{cx}px; top:{cy}px; width:{cw}px; height:{ch}px; z-index:{canvas_z}; display:flex; flex-direction:column; overflow:hidden; background:{THEME_BG}; border:{canvas_border}; box-sizing:border-box;",
+                style: "position:absolute; left:{ccx}px; top:{ccy}px; width:{ccw}px; height:{cch}px; z-index:{canvas_z}; display:flex; flex-direction:column; overflow:hidden; background-color:{THEME_BG}; border:{canvas_border}; box-sizing:border-box;",
                 onmousedown: {
                     let act = act.clone();
                     move |_: Event<MouseData>| {
@@ -1489,7 +1640,7 @@ pub fn App() -> Element {
                 // Title bar (hidden when maximized)
                 if !canvas_maximized {
                     div {
-                        style: "height:20px; min-height:20px; cursor:grab; background:{THEME_BG_DARK}; flex-shrink:0; display:flex; align-items:center; padding:0 4px; user-select:none;",
+                        style: "height:20px; min-height:20px; cursor:grab; background-color:{THEME_BG_DARK}; flex-shrink:0; display:flex; align-items:center; padding:0 4px; user-select:none;",
                         onmousedown: move |evt: Event<MouseData>| {
                             evt.stop_propagation();
                             let coords = evt.data().page_coordinates();
@@ -1517,7 +1668,7 @@ pub fn App() -> Element {
                 // Restore button (visible only when maximized)
                 if canvas_maximized {
                     button {
-                        style: "position:absolute; top:4px; right:4px; z-index:200; background:{THEME_BG_DARK}; border:1px solid {THEME_BORDER}; color:{THEME_TEXT}; cursor:pointer; padding:2px 8px; font-size:10px; border-radius:3px;",
+                        style: "position:absolute; top:4px; right:4px; z-index:200; background-color:{THEME_BG_DARK}; border-width:1px; border-style:solid; border-top-color:{THEME_BORDER}; border-right-color:{THEME_BORDER}; border-bottom-color:{THEME_BORDER}; border-left-color:{THEME_BORDER}; color:{THEME_TEXT}; cursor:pointer; padding:2px 8px; font-size:10px; border-radius:3px;",
                         title: "Restore canvas (double-click tab bar)",
                         onclick: {
                             let act = act.clone();
@@ -1536,7 +1687,7 @@ pub fn App() -> Element {
 
                 // Tab bar
                 div {
-                    style: "display:flex; background:{THEME_BG_DARK}; border-bottom:1px solid {THEME_BORDER}; padding:2px 4px 0; min-height:28px; align-items:flex-end; flex-shrink:0;",
+                    style: "display:flex; background-color:{THEME_BG_DARK}; border-bottom-width:1px; border-bottom-style:solid; border-bottom-color:{THEME_BORDER}; padding:2px 4px 0; min-height:28px; align-items:flex-end; flex-shrink:0;",
                     for btn in tab_buttons {
                         {btn}
                     }
@@ -1549,6 +1700,14 @@ pub fn App() -> Element {
                         canvas {
                             id: "jas-canvas",
                             style: "display:block; width:100%; height:100%; cursor:{canvas_cursor};",
+                            // Capture the pointer at the press, so a drag that ends
+                            // over the pane's 4 px edge handle (below, on top of the
+                            // canvas's edge) still delivers its moves and its release
+                            // HERE. Without it a marquee dragged to the window's edge
+                            // lost its release (web level 2, jyh/jas #836: 47 scripts).
+                            onpointerdown: move |evt: Event<PointerData>| {
+                                crate::interpreter::renderer::capture_pointer_on("jas-canvas", evt.data().pointer_id());
+                            },
                             onmousedown: on_mousedown,
                             onmousemove: on_mousemove,
                             onmouseup: on_mouseup,
@@ -1584,10 +1743,36 @@ pub fn App() -> Element {
             }
             // (canvas pane is always visible, no close button)
 
+            // ===== Left and Bottom anchored docks (WORKSPACE.md §"Anchored
+            // Docks by Edge"). Without these, a dock snapped to the left or
+            // bottom edge left the floating layer and was drawn nowhere.
+            // The rsx! macro refuses a literal `key` (it guards list items
+            // against colliding); each loop runs over an Option, so a
+            // constant identity is correct and keeps a resize from
+            // remounting the dock. Hence a formatted constant.
+            for style in left_dock_style {
+                div {
+                    key: "{edge_dock_left_key}",
+                    id: "jas-edge-dock-left",
+                    style: "{style}",
+                    onmousedown: move |evt: Event<MouseData>| { evt.stop_propagation(); },
+                    DockGroupsView { edge: DockEdge::Left }
+                }
+            }
+            for style in bottom_dock_style {
+                div {
+                    key: "{edge_dock_bottom_key}",
+                    id: "jas-edge-dock-bottom",
+                    style: "{style}",
+                    onmousedown: move |evt: Event<MouseData>| { evt.stop_propagation(); },
+                    DockGroupsView { edge: DockEdge::Bottom }
+                }
+            }
+
             // ===== Dock pane (position:absolute) =====
             if pane_snapshot.as_ref().is_some_and(|pl| pl.is_pane_visible(PaneKind::Dock)) {
             div {
-                style: "position:absolute; left:{dx}px; top:{dy}px; width:{dw}px; height:{dh}px; z-index:{dock_z}; display:flex; flex-direction:column; overflow:hidden; background:{THEME_BG}; border:1px solid {THEME_BORDER}; box-sizing:border-box;",
+                style: "position:absolute; left:{dx}px; top:{dy}px; width:{dw}px; height:{dh}px; z-index:{dock_z}; display:flex; flex-direction:column; overflow:hidden; background-color:{THEME_BG}; border-width:1px; border-style:solid; border-top-color:{THEME_BORDER}; border-right-color:{THEME_BORDER}; border-bottom-color:{THEME_BORDER}; border-left-color:{THEME_BORDER}; box-sizing:border-box;",
                 onmousedown: {
                     let act = act.clone();
                     move |evt: Event<MouseData>| {
@@ -1603,7 +1788,7 @@ pub fn App() -> Element {
 
                 // Title bar with collapse chevron and close button
                 div {
-                    style: "height:20px; min-height:20px; cursor:grab; background:{THEME_BG_DARK}; flex-shrink:0; display:flex; align-items:center; padding:0 4px; user-select:none; border-bottom:1px solid {THEME_BORDER};",
+                    style: "height:20px; min-height:20px; cursor:grab; background-color:{THEME_BG_DARK}; flex-shrink:0; display:flex; align-items:center; padding:0 4px; user-select:none; border-bottom-width:1px; border-bottom-style:solid; border-bottom-color:{THEME_BORDER};",
                     onmousedown: move |evt: Event<MouseData>| {
                         evt.stop_propagation();
                         let coords = evt.data().page_coordinates();
@@ -1657,8 +1842,8 @@ pub fn App() -> Element {
 
                 // Panel groups
                 div {
-                    style: "flex:1; overflow-y:auto;",
-                    DockGroupsView {}
+                    style: "flex:1; {dock_scroll_y()}",
+                    DockGroupsView { edge: DockEdge::Right }
                 }
 
                 // Left edge resize handle
@@ -1701,8 +1886,12 @@ pub fn App() -> Element {
                 }
             }
 
-            // Floating docks (position:fixed overlays)
+            // Floating docks (position:absolute in the pane area, row 118)
             FloatingDocksView {}
+
+            // The dock's drop feedback, the one subscriber to the drag signals
+            // (row 124): a sibling, so its re-render never touches the dock tree.
+            super::dock_panel::DockDropOverlay {}
 
             } // close pane container div
 
@@ -1833,5 +2022,28 @@ mod tests {
         for m in ["Control", "Shift", "Alt", "Meta"] {
             assert!(js.contains(m), "{m} is in the modifier-exclusion set");
         }
+    }
+}
+
+/// A dock column's vertical scroll (row 66 (b)): the right dock and a left
+/// edge dock. Path B bodies inside it are planned at
+/// `renderer::path_b_avail_w(renderer::scrollbar_px())`.
+pub(crate) fn dock_scroll_y() -> &'static str {
+    "overflow-y:auto; scrollbar-gutter:stable;"
+}
+
+/// Row 66 (b): the dock reserves its scrollbar's gutter at all times, so the
+/// Path B width does not depend on whether the panels overflow the column
+/// today. Where scrollbars overlay the content the gutter is 0 wide.
+#[cfg(test)]
+mod dock_scroll_gutter_tests {
+    use super::dock_scroll_y;
+
+    #[test]
+    fn a_dock_column_reserves_its_scrollbar_gutter() {
+        let s = dock_scroll_y();
+        let decls: Vec<(&str, &str)> = s.split(';').filter_map(|d| d.split_once(':')).map(|(k, v)| (k.trim(), v.trim())).collect();
+        assert!(decls.contains(&("overflow-y", "auto")), "{s}");
+        assert!(decls.contains(&("scrollbar-gutter", "stable")), "{s}");
     }
 }

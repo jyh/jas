@@ -17,9 +17,12 @@ pub mod surface;
 // The Brushes panel's thumbnail as SVG markup. NOT gated: the web view draws
 // it and the panel plan sends it to a native shell, so both builds need it.
 pub mod brush_preview;
+pub mod element_preview;
 // The Color panel's colour bar picture. NOT gated, for the same reason: the
 // web view draws it and the panel plan sends it to a native shell.
 pub mod color_bar_picture;
+#[cfg(feature = "ffi")]
+pub mod color_picker_picture;
 // The extern "C" boundary for a native shell (S-A). Behind `feature = "ffi"`,
 // so the default web build and the wasm target never see it.
 #[cfg(feature = "ffi")]
@@ -43,10 +46,18 @@ pub mod panel_scope;
 // values, in the engine (wave 2, A5). Same gate as the boundary it serves.
 #[cfg(feature = "ffi")]
 pub mod panel_plan;
+// The engine's dock layout, seeded from `default_layouts.yaml` through
+// `panel_plan::dock_layout` and read back for a shell (floating panels, FP-2).
+#[cfg(feature = "ffi")]
+pub mod layout_seed;
 // A widget's BEHAVIOR run in the engine, with the pre-flight refusal (wave 2,
 // A6). Same gate as the boundary it serves.
 #[cfg(feature = "ffi")]
 pub mod panel_behavior;
+// The input scripts replayed through the engine's ABI: Rust's level 1 for a
+// panel step (docs/TESTING.md section 6).
+#[cfg(all(test, feature = "ffi"))]
+mod ffi_script_replay;
 
 // S-B SPIKE SEAM, not ratified ABI. Needs BOTH features: the paint entry
 // point is meaningless without the Direct2D backend, and it is kept out of
@@ -62,6 +73,10 @@ pub mod document;
 // The agent API's MCP transport core (docs/AGENT_API.md §4, node A3). Pure: no
 // I/O and no dependency beyond serde_json, so it compiles in every build.
 pub mod mcp;
+// `jas_mcp --attach` on Windows: the relay to a running shell's named pipe
+// (O25 A6 R3). Windows-only, and std plus nine kernel32 calls.
+#[cfg(windows)]
+pub mod mcp_pipe;
 pub mod geometry;
 // The immediate-mode Painter seam (contract v2, RATIFIED + FROZEN 2026-07-23).
 // Always compiled (pure-native core; the Canvas2dPainter backend is

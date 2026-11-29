@@ -165,7 +165,25 @@ public struct KeyChord: Equatable {
 /// carries none.
 public struct ResolvedCommand: Equatable {
     public let action: String
-    public let params: [String: String]
+    public let params: [String: ShortcutParam]
+}
+
+/// One shortcut param value: a string (`select_tool`'s `tool`) or a number (a
+/// nudge's `dx`/`dy`). The NUMBER keeps the bundle's own `NSNumber`, so the
+/// key corpus serializes `-1` as the Rust golden does, never `-1.0`.
+public enum ShortcutParam: Equatable {
+    case string(String)
+    case number(NSNumber)
+
+    public var string: String? { if case .string(let s) = self { return s } else { return nil } }
+    public var number: Double? { if case .number(let n) = self { return n.doubleValue } else { return nil } }
+    /// The value as JSON data (for the corpus serializer and an action's params).
+    public var json: Any {
+        switch self {
+        case .string(let s): return s
+        case .number(let n): return n
+        }
+    }
 }
 
 /// Canonicalize a key token: a single ASCII letter is uppercased; every other
@@ -229,14 +247,62 @@ public func resolveKeyIn(_ chord: KeyChord, shortcuts: [Any]) -> ResolvedCommand
               let parsed = parseShortcutChord(keyStr) else { continue }
         if parsed == chord {
             let action = (obj["action"] as? String) ?? ""
-            var params: [String: String] = [:]
+            var params: [String: ShortcutParam] = [:]
             if let p = obj["params"] as? [String: Any] {
                 for (k, v) in p {
-                    if let s = v as? String { params[k] = s }
+                    if let s = v as? String {
+                        params[k] = .string(s)
+                    } else if let n = v as? NSNumber {
+                        params[k] = .number(n)
+                    }
                 }
             }
             return ResolvedCommand(action: action, params: params)
         }
+    }
+    return nil
+}
+
+/// Every `keyboard:` row under `node`, at any depth, in document order: the
+/// panel's own (artboards.yaml) and any element's (layers.yaml puts its rows on
+/// the tree_view). Mirrors Rust `panel_keyboard_rows`.
+private func panelKeyboardRows(_ node: Any) -> [Any] {
+    var out: [Any] = []
+    if let m = node as? [String: Any] {
+        if let rows = m["keyboard"] as? [Any] { out.append(contentsOf: rows) }
+        for (k, v) in m where k != "keyboard" { out.append(contentsOf: panelKeyboardRows(v)) }
+    } else if let a = node as? [Any] {
+        for v in a { out.append(contentsOf: panelKeyboardRows(v)) }
+    }
+    return out
+}
+
+/// Resolve a chord on a focused panel (`test_fixtures/panel_keys/`, STATUS-jas
+/// item 8 class L step 2). The first of the panel's `keyboard:` rows whose key
+/// parses to `chord` and whose `enabled_when` (if any) holds in `context` wins;
+/// its action may be a `{{...}}` template, and its string params are
+/// expressions, with a `dispatch` effect's bare-identifier rule (a null is kept
+/// as NSNull). nil when no row matches. Mirrors Rust `resolve_panel_key`.
+public func resolvePanelKey(_ panel: Any, chord: KeyChord,
+                            context: [String: Any]) -> (action: String, params: [String: Any])? {
+    for entry in panelKeyboardRows(panel) {
+        guard let row = entry as? [String: Any],
+              let keyStr = row["key"] as? String,
+              parseShortcutChord(keyStr) == chord else { continue }
+        if let cond = row["enabled_when"] as? String, !cond.isEmpty,
+           !evaluate(cond, context: context).toBool() { continue }
+        guard let raw = row["action"] as? String, !raw.isEmpty else { continue }
+        let action = raw.contains("{{") ? evaluateText(raw, context: context) : raw
+        var params: [String: Any] = [:]
+        for (k, v) in (row["params"] as? [String: Any]) ?? [:] {
+            guard let expr = v as? String else { params[k] = v; continue }
+            if let any = storedValue(evaluate(expr, context: context)) {
+                params[k] = any
+            } else {
+                params[k] = isBareIdentifier(expr) ? expr : NSNull()
+            }
+        }
+        return (action, params)
     }
     return nil
 }
@@ -279,4 +345,63 @@ public func parseShortcut(_ shortcut: String) -> ParsedShortcut? {
         key = Character(first.lowercased())
     }
     return ParsedShortcut(key: key, modifiers: modifiers)
+}
+
+/// What one key press does, decided in ONE place: the engine's key order
+/// (Rust `workspace::resolve_key::route_key`, which `jas_key_event` runs) and
+/// the level-1 input-script runner's (docs/TESTING.md section 6). Callers carry
+/// out the decision on their own model.
+public enum KeyRoute: Equatable {
+    /// The action `delete_selection` (an unclaimed Delete or Backspace).
+    case deleteSelection
+    /// A caret key no tool takes that `shortcuts.yaml` binds: this ACTION (the
+    /// arrows' `nudge_selection`).
+    case action(ResolvedCommand)
+    /// The active tool's `onKeyEvent`, with this named key.
+    case toolKey(String)
+    case undo
+    case redo
+    /// Switch to this tool id (a `select_tool` shortcut, unmodified).
+    case selectTool(String)
+    /// Nothing handles it.
+    case unhandled
+    /// Not a key token the engine takes: a named key or one character.
+    case badKey
+}
+
+/// Mirrors Rust `route_key`. `name` is `Escape`, `Enter`, `Delete`,
+/// `Backspace` or one character; `toolTakes(key)` says whether the active tool
+/// captures the keyboard or claims that key. `mods.ctrl` is the command chord.
+public func routeKey(_ name: String, _ mods: KeyMods, toolTakes: (String) -> Bool) -> KeyRoute {
+    switch name {
+    case "Delete", "Backspace":
+        // An unclaimed Delete or Backspace is `delete_selection`, unless the
+        // tool is editing text or claims the key (the Artboard tool's Delete).
+        return toolTakes(name) ? .toolKey(name) : .deleteSelection
+    case "Escape", "Enter":
+        return .toolKey(name)
+    // The caret keys: a tool editing text takes them (the Type tool moves its
+    // caret); otherwise a key shortcuts.yaml binds runs its action (an arrow,
+    // or Shift with one, is `nudge_selection`) and the rest are unhandled.
+    case "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "Tab":
+        if toolTakes(name) { return .toolKey(name) }
+        let chord = KeyChord(key: name, ctrl: mods.ctrl, shift: mods.shift, alt: mods.alt, meta: false)
+        guard let cmd = resolveKeyChord(chord) else { return .unhandled }
+        return .action(cmd)
+    default:
+        break
+    }
+    guard name.count == 1 else { return .badKey }
+    let chord = KeyChord(key: name, ctrl: mods.ctrl, shift: mods.shift, alt: mods.alt, meta: false)
+    guard let cmd = resolveKeyChord(chord) else { return .unhandled }
+    // A COMMAND chord acts only where the core can do the action itself.
+    if mods.ctrl {
+        switch cmd.action {
+        case "undo": return .undo
+        case "redo": return .redo
+        default: return .unhandled
+        }
+    }
+    guard cmd.action == "select_tool", let tool = cmd.params["tool"]?.string else { return .unhandled }
+    return .selectTool(tool)
 }

@@ -194,9 +194,11 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         let brushSlug = (params["brush_slug"] as? String) ?? ""
         let name = (dialog["brush_name"] as? String) ?? "Brush"
         let brushType = (dialog["brush_type"] as? String) ?? "calligraphic"
-        let angle = (dialog["angle"] as? Double) ?? 0.0
-        let roundness = (dialog["roundness"] as? Double) ?? 100.0
-        let size = (dialog["size"] as? Double) ?? 5.0
+        // Through NSNumber: a dialog commit stores a whole number as a Swift
+        // Int, which `as? Double` does not read (the artboard resize, #470).
+        let angle = (dialog["angle"] as? NSNumber)?.doubleValue ?? 0.0
+        let roundness = (dialog["roundness"] as? NSNumber)?.doubleValue ?? 100.0
+        let size = (dialog["size"] as? NSNumber)?.doubleValue ?? 5.0
         let angleVar = (dialog["angle_variation"] as? [String: Any]) ?? ["mode": "fixed"]
         let roundnessVar = (dialog["roundness_variation"] as? [String: Any]) ?? ["mode": "fixed"]
         let sizeVar = (dialog["size_variation"] as? [String: Any]) ?? ["mode": "fixed"]
@@ -337,6 +339,49 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         return nil
     }
 
+    // brush.save_library — { library, name }: Save Brush Library's confirm
+    // (the 2026-10-28 jas brush-library design, B.2; the reference's arm in
+    // effects.py). Slug: ASCII letters lower-cased, ASCII letters and digits
+    // kept, every other run one `_`, ends trimmed, `library` if empty. The
+    // source's own slug saves IN PLACE; another existing slug takes the first
+    // free `_2`, `_3`, … . A NEW library opens expanded and becomes the
+    // selected library. One `{kind, slug, manifest}` request goes on
+    // `store.pendingWrites` for the host. An empty name or a missing source
+    // is a no-op.
+    effects["brush.save_library"] = { spec, ctx, store in
+        guard let args = spec as? [String: Any],
+              let libs = store.getDataPath("brush_libraries") as? [String: Any],
+              let (slug, saved) = savedLibrary(libs, args: args, store: store, ctx: ctx) else { return nil }
+        store.setDataPath("brush_libraries.\(slug.slug)", saved)
+        finishLibrarySave(store, kind: "brush", panel: "brushes", slug: slug, saved: saved)
+        syncCanvasBrushes(store: store)
+        return nil
+    }
+
+    // swatch.save_library — { library, name }: the same law over the swatch
+    // libraries (design §3.4), which are app-global here
+    // (`model.swatchLibraries`), queuing a `swatch_library` write.
+    effects["swatch.save_library"] = { spec, ctx, store in
+        guard let args = spec as? [String: Any],
+              let (slug, saved) = savedLibrary(model.swatchLibraries.libs, args: args,
+                                               store: store, ctx: ctx) else { return nil }
+        model.swatchLibraries.libs[slug.slug] = saved
+        finishLibrarySave(store, kind: "swatch", panel: "swatches", slug: slug, saved: saved)
+        return nil
+    }
+
+    // gradient.save_library — { library, name }: the same law over the
+    // app-global gradient tier (`model.gradientLibraries`, design 2026-11-17
+    // §2); a NEW library becomes the active one.
+    effects["gradient.save_library"] = { spec, ctx, store in
+        guard let args = spec as? [String: Any],
+              let (slug, saved) = savedLibrary(model.gradientLibraries.libs, args: args,
+                                               store: store, ctx: ctx) else { return nil }
+        model.gradientLibraries.libs[slug.slug] = saved
+        finishLibrarySave(store, kind: "gradient", panel: "gradient", slug: slug, saved: saved)
+        return nil
+    }
+
     // brush.select_unused — { library }: replace the panel's brush selection
     // with every slug of that library, in library order, that no element in
     // the document carries as `strokeBrush == "<library>/<slug>"` (at any
@@ -363,6 +408,127 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         let unused = brushes.compactMap { $0["slug"] as? String }
             .filter { !used.contains("\(libId)/\($0)") }
         store.setPanel("brushes", "selected_brushes", unused)
+        return nil
+    }
+
+    // THE SWATCHES PANEL'S FIVE LIBRARY VERBS (actions.yaml; the reference is
+    // workspace_interpreter/effects.py). They act on `model.swatchLibraries`,
+    // the app-global libraries (``AppSwatchLibraries``), never the per-canvas
+    // store; the selection is the panel's `selected_swatches` (INDICES).
+    func swatchIndices(_ arg: Any?, _ store: StateStore, _ ctx: [String: Any]) -> [Int] {
+        var raw: [Any] = []
+        if let a = arg as? [Any] { raw = a }
+        else if let e = arg as? String, case .list(let items) = evalExprAsValue(e, store: store, ctx: ctx) {
+            raw = items.map { $0.value as Any }
+        }
+        return raw.compactMap { v -> Int? in
+            guard let n = v as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue >= 0 else { return nil }
+            return Int(n.doubleValue)
+        }
+    }
+    func swatchLibrary(_ spec: Any?, _ store: StateStore, _ ctx: [String: Any]) -> (String, [[String: Any]])? {
+        guard let args = spec as? [String: Any] else { return nil }
+        let libId = evalStringValue(args["library"], store: store, ctx: ctx)
+        guard !libId.isEmpty, let swatches = model.swatchLibraries.swatches(of: libId) else { return nil }
+        return (libId, swatches)
+    }
+    func swatchHex(_ s: [String: Any]) -> String {
+        SwatchesPanel.normalizeHex((s["color"] as? String) ?? "")
+    }
+    effects["swatch.duplicate_selected"] = { spec, ctx, store in
+        guard var (libId, swatches) = swatchLibrary(spec, store, ctx) else { return nil }
+        let indices = swatchIndices((spec as? [String: Any])?["indices"], store, ctx)
+        var offset = 0
+        var picked: [Int] = []
+        for i in indices.sorted() {
+            let pos = i + offset
+            guard pos < swatches.count else { continue }
+            var copy = swatches[pos]
+            copy["name"] = "\((copy["name"] as? String) ?? "") copy"
+            swatches.insert(copy, at: pos + 1)
+            picked.append(pos + 1)
+            offset += 1
+        }
+        model.swatchLibraries.setSwatches(swatches, of: libId)
+        store.setPanel("swatches", "selected_swatches", picked)
+        _ = libId
+        return nil
+    }
+    effects["swatch.delete_selected"] = { spec, ctx, store in
+        guard var (libId, swatches) = swatchLibrary(spec, store, ctx) else { return nil }
+        let indices = swatchIndices((spec as? [String: Any])?["indices"], store, ctx)
+        for i in indices.sorted(by: >) where i < swatches.count {
+            swatches.remove(at: i)
+        }
+        model.swatchLibraries.setSwatches(swatches, of: libId)
+        store.setPanel("swatches", "selected_swatches", [Int]())
+        _ = libId
+        return nil
+    }
+    // Stable, by CODE POINT (the brush sort's law): not String `<`, which is
+    // canonical-equivalence aware, and not `sort`, which is not stable.
+    effects["swatch.sort_by_name"] = { spec, ctx, store in
+        guard let (libId, swatches) = swatchLibrary(spec, store, ctx) else { return nil }
+        func name(_ s: [String: Any]) -> String.UnicodeScalarView { ((s["name"] as? String) ?? "").unicodeScalars }
+        let sorted = swatches.enumerated().sorted { x, y in
+            let (a, b) = (name(x.element), name(y.element))
+            if a.elementsEqual(b) { return x.offset < y.offset }
+            return a.lexicographicallyPrecedes(b)
+        }.map(\.element)
+        model.swatchLibraries.setSwatches(sorted, of: libId)
+        store.setPanel("swatches", "selected_swatches", [Int]())
+        return nil
+    }
+    effects["swatch.select_unused"] = { spec, ctx, store in
+        guard let (_, swatches) = swatchLibrary(spec, store, ctx) else { return nil }
+        let used = SwatchesPanel.documentColors(model.document)
+        store.setPanel("swatches", "selected_swatches",
+                       swatches.indices.filter { !used.contains(swatchHex(swatches[$0])) })
+        return nil
+    }
+    effects["swatch.add_used_colors"] = { spec, ctx, store in
+        guard var (libId, swatches) = swatchLibrary(spec, store, ctx) else { return nil }
+        let have = Set(swatches.map(swatchHex))
+        for hex in SwatchesPanel.documentColors(model.document).sorted() {
+            guard !have.contains(hex), hex.count == 6,
+                  let r = UInt8(hex.prefix(2), radix: 16),
+                  let g = UInt8(hex.dropFirst(2).prefix(2), radix: 16),
+                  let b = UInt8(hex.dropFirst(4).prefix(2), radix: 16) else { continue }
+            swatches.append(["name": "R=\(r) G=\(g) B=\(b)", "color": "#\(hex)",
+                             "color_mode": "rgb", "color_type": "process", "global": false])
+        }
+        model.swatchLibraries.setSwatches(swatches, of: libId)
+        _ = libId
+        return nil
+    }
+
+    // swatch.store — Swatch Options' OK: edit REPLACES the swatch at `index`
+    // (a non-integer, negative or out-of-range index changes nothing), create
+    // appends; every operand is an expression. On the app-global libraries.
+    effects["swatch.store"] = { spec, ctx, store in
+        guard let args = spec as? [String: Any] else { return nil }
+        let libId = evalStringValue(args["library"], store: store, ctx: ctx)
+        guard !libId.isEmpty, var swatches = model.swatchLibraries.swatches(of: libId) else { return nil }
+        func value(_ k: String) -> Value { evalExprAsValue(args[k], store: store, ctx: ctx) }
+        var hex = "000000"
+        switch value("color") {
+        case .color(let c), .string(let c): hex = SwatchesPanel.normalizeHex(c)
+        default: break
+        }
+        var mode = "rgb"
+        if case .string(let m) = value("color_mode"), !m.isEmpty { mode = m }
+        var name = ""
+        if case .string(let n) = value("name") { name = n }
+        let swatch: [String: Any] = ["name": name, "color": "#\(hex)", "color_mode": mode,
+                                     "color_type": "process", "global": false]
+        if case .string("edit") = value("mode") {
+            guard case .number(let i) = value("index"), i >= 0, i == i.rounded(), Int(i) < swatches.count
+            else { return nil }
+            swatches[Int(i)] = swatch
+        } else {
+            swatches.append(swatch)
+        }
+        model.swatchLibraries.setSwatches(swatches, of: libId)
         return nil
     }
 
@@ -449,9 +615,27 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
     effects["doc.select_in_rect"] = { spec, ctx, store in
         guard let args = spec as? [String: Any] else { return nil }
         let (rx, ry, rw, rh, additive) = normalizeRectArgs(args, store: store, ctx: ctx)
-        opApply(model, Controller(model: model),
-                ["op": "select_rect", "x": rx, "y": ry,
-                 "width": rw, "height": rh, "extend": additive])
+        var op: [String: Any] = ["op": "select_rect", "x": rx, "y": ry,
+                                 "width": rw, "height": rh, "extend": additive]
+        // G11: `root` (selection.yaml passes the innermost isolation entry)
+        // rides the op ONLY when non-empty, so an op recorded outside isolation
+        // is byte-identical to before. Twin of Rust effects.rs.
+        if let e = args["root"] as? String {
+            var root: [Int] = []
+            switch evalExprAsValue(e, store: store, ctx: ctx) {
+            case .path(let p): root = p
+            case .list(let items):
+                let ints = items.compactMap { v -> Int? in
+                    guard let n = v.value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+                          n.intValue >= 0 else { return nil }
+                    return n.intValue
+                }
+                if ints.count == items.count { root = ints }
+            default: break
+            }
+            if !root.isEmpty { op["root"] = root }
+        }
+        opApply(model, Controller(model: model), op)
         return nil
     }
 
@@ -670,12 +854,21 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         // opApply (a BRACKETED edit + one recorded scale_transform op). Absent/
         // false journal (the PREVIEW path and live drag) keeps the unbracketed
         // scaleApply, which journals nothing (the out-of-band preview channel).
+        // The flags the caller PASSES win over state (the dialog's confirm
+        // and preview do): an action's context carries its own `state` map,
+        // which shadows the store. Mirrors Rust (2026-10-16).
+        let (stStrokes, stCorners) = resolveScaleFlags(store: store, ctx: ctx)
+        let flags = (
+            args["scale_strokes"] != nil ? evalBool(args["scale_strokes"], store: store, ctx: ctx) : stStrokes,
+            args["scale_corners"] != nil ? evalBool(args["scale_corners"], store: store, ctx: ctx) : stCorners)
+        // `wrap` (route 4 slice 5): emit a Transformed wrapper, opt-in.
+        let wrap = evalBool(args["wrap"], store: store, ctx: ctx)
         if evalBool(args["journal"], store: store, ctx: ctx) {
             scaleApplyJournaled(model: model, store: store, ctx: ctx,
-                                sx: sx, sy: sy, copy: copy)
+                                sx: sx, sy: sy, copy: copy, flags: flags, wrap: wrap)
         } else {
             scaleApply(model: model, store: store, ctx: ctx,
-                       sx: sx, sy: sy, copy: copy)
+                       sx: sx, sy: sy, copy: copy, flags: flags, wrap: wrap)
         }
         return nil
     }
@@ -1113,12 +1306,11 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         guard let args = spec as? [String: Any] else { return nil }
         let (rx, ry, rw, rh, additive) = normalizeRectArgs(args, store: store, ctx: ctx)
         if rw > 1.0 || rh > 1.0 {
-            // Marquee commit is selection-only (non-undoable). beginTxn mirrors
-            // Rust's commit_partial_marquee; directSelectRect writes unbracketed,
-            // so the txn nets no journaled change and commitTxn's no-op rule
-            // drops the checkpoint (no orphan undo step). The runEffects owner
-            // commits. Replaces the legacy snapshot() that left a stray step.
-            model.beginTxn()
+            // Marquee commit is selection-only (non-undoable), so no
+            // transaction: directSelectRect writes unbracketed (.selection). A
+            // beginTxn here was KEPT, not dropped (the selection is a net
+            // document change), and left an undo step a selection must not
+            // have (OP_LOG.md section 4; row 243, measured). Mirrors Rust.
             Controller(model: model).directSelectRect(
                 x: rx, y: ry, width: rw, height: rh, extend: additive)
         } else if !additive {
@@ -1281,10 +1473,11 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
     // ARTBOARD_TOOL.md §Mousedown disambiguation order. Sets
     // tool.artboard.{mode, hit_artboard_id, hit_handle_pos} and
     // (for interior / empty hits) writes panel-selection per the
-    // click rules from ARTBOARDS.md §Selection semantics. Swift's
-    // StateStore is the panel-state authority — store.setPanel
-    // updates the panel UI directly (no separate AppState plumbing
-    // needed, unlike Rust which has a pending-writes buffer).
+    // click rules from ARTBOARDS.md §Selection semantics. The tool runs
+    // on its own store, so the writes go to the MODEL's store, where the
+    // Artboards panel reads them (`artboardsPanelWrite`); Rust queues them
+    // and its host applies them after the event. Until 2026-10-16 they
+    // went to the tool's own store, which no panel reads.
     effects["doc.artboard.probe_hit"] = { spec, ctx, store in
         guard let args = spec as? [String: Any] else { return nil }
         let x = evalNumber(args["x"], store: store, ctx: ctx)
@@ -1292,7 +1485,7 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         let shift = evalBool(args["shift"], store: store, ctx: ctx)
         let cmd = evalBool(args["cmd"], store: store, ctx: ctx)
         let alt = evalBool(args["alt"], store: store, ctx: ctx)
-        artboardProbeHit(model: model, store: store,
+        artboardProbeHit(model: model, store: store, ctx: ctx,
                          x: x, y: y,
                          shiftHeld: shift, cmdHeld: cmd, altHeld: alt)
         return nil
@@ -1327,7 +1520,7 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         let cursorY = evalNumber(args["cursor_y"], store: store, ctx: ctx)
         let shiftHeld = evalBool(args["shift_held"], store: store, ctx: ctx)
         artboardMoveApply(
-            model: model, store: store,
+            model: model, store: store, ctx: ctx,
             pressX: pressX, pressY: pressY,
             cursorX: cursorX, cursorY: cursorY,
             shiftHeld: shiftHeld)
@@ -1337,8 +1530,21 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
     // doc.artboard.move_commit — drag-to-move commit with integer-pt
     // rounded displacement (preserves multi-select relative spacing
     // per ARTBOARD_TOOL.md §Common rules).
-    effects["doc.artboard.move_commit"] = { _, _, store in
-        artboardMoveCommit(model: model, store: store)
+    // doc.artboard.click_narrow — the mouseup half of a plain click on an
+    // artboard that was already selected (tool.artboard.click_narrows,
+    // latched by probe_hit): the selection narrows to it. A no-op when the
+    // press latched nothing. ARTBOARD_TOOL.md §Click-to-activate.
+    effects["doc.artboard.click_narrow"] = { _, _, store in
+        let abCtx = (store.evalContext()["tool"] as? [String: Any])?["artboard"] as? [String: Any]
+        if let id = abCtx?["click_narrows"] as? String {
+            artboardsPanelWrite(model, "artboards_panel_selection", [id])
+            artboardsPanelWrite(model, "panel_selection_anchor", id)
+        }
+        return nil
+    }
+
+    effects["doc.artboard.move_commit"] = { _, ctx, store in
+        artboardMoveCommit(model: model, store: store, ctx: ctx)
         return nil
     }
 
@@ -1366,7 +1572,7 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         let cursorX = evalNumber(args["cursor_x"], store: store, ctx: ctx)
         let cursorY = evalNumber(args["cursor_y"], store: store, ctx: ctx)
         artboardMoveApply(
-            model: model, store: store,
+            model: model, store: store, ctx: ctx,
             pressX: pressX, pressY: pressY,
             cursorX: cursorX, cursorY: cursorY,
             shiftHeld: false)
@@ -1374,8 +1580,8 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
     }
 
     // doc.artboard.duplicate_commit — same path as move_commit.
-    effects["doc.artboard.duplicate_commit"] = { _, _, store in
-        artboardMoveCommit(model: model, store: store)
+    effects["doc.artboard.duplicate_commit"] = { _, ctx, store in
+        artboardMoveCommit(model: model, store: store, ctx: ctx)
         return nil
     }
 
@@ -1421,8 +1627,17 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
     // ARTBOARDS.md §At-least-one-artboard invariant. Snapshots for
     // undo. Silent no-op when selection spans every artboard
     // (tooltip surface deferred per spec).
-    effects["doc.artboard.delete_panel_selected"] = { _, _, store in
-        artboardDeletePanelSelected(model: model, store: store)
+    effects["doc.artboard.delete_panel_selected"] = { _, ctx, store in
+        artboardDeletePanelSelected(model: model, store: store, ctx: ctx)
+        return nil
+    }
+
+    // `dispatch: delete_selection` from a tool (the Artboard tool's Delete
+    // falls through to it): the reference-aware delete, actions.yaml's, run on
+    // the model with the full active-document view (a tool's own context
+    // carries only part of it), the confirm presented as the Mac's NSAlert.
+    effects["action:delete_selection"] = { _, _, _ in
+        JasCommands.runDeleteSelection(model)
         return nil
     }
 
@@ -1460,6 +1675,11 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         model.editDocument(doc.replacing(artboards: newAbs))
         return nil
     }
+
+    // G11 (STATUS-jas row 73): an isolation action dispatched from a tool
+    // writes panel.isolation_stack, which is the DOCUMENT's stack. The routes
+    // are shared with the Layers panel's table (`layersStackEffects`).
+    effects.merge(layersStackEffects(model: model)) { mine, _ in mine }
 
     return effects
 }
@@ -1640,35 +1860,23 @@ private func resolveStrokeField(
 
 // MARK: - Path-editing helpers (doc.path.* effects)
 
-/// Walk layers (one level of group nesting) looking for a Path whose
-/// command list has an anchor within `radius` of (x, y). Returns
-/// `(element path, command index)`.
+/// Find a Path with an anchor within `radius` of (x, y), comparing each
+/// anchor where it is DRAWN (see `findInEditablePaths`, which also skips a
+/// locked Path at any depth). Returns `(element path, command index)`. Twin
+/// of Rust `find_path_anchor_near`.
 private func findPathAnchorNear(
-    _ doc: Document, x: Double, y: Double, radius: Double
+    _ doc: Document, isolated: [Int]?, x: Double, y: Double, radius: Double
 ) -> (ElementPath, Int)? {
-    for (li, layer) in doc.layers.enumerated() {
-        for (ci, child) in layer.children.enumerated() {
-            if case .path(let pe) = child, !pe.locked,
-               let idx = anchorIndexNear(pe.d, x: x, y: y, radius: radius) {
-                return ([li, ci], idx)
-            }
-            if case .group(let g) = child, !g.locked {
-                for (gi, gc) in g.children.enumerated() {
-                    if case .path(let pe) = gc, !pe.locked,
-                       let idx = anchorIndexNear(pe.d, x: x, y: y, radius: radius) {
-                        return ([li, ci, gi], idx)
-                    }
-                }
-            }
-        }
+    findInEditablePaths(doc, isolated: isolated) { path, pe, frame in
+        anchorIndexNear(pe.d, frame: frame, x: x, y: y, radius: radius).map { (path, $0) }
     }
-    return nil
 }
 
-/// Return the command index of the anchor on `d` closest to (x, y)
-/// within `radius`. Only MoveTo / LineTo / CurveTo count as anchors.
+/// Return the command index of the anchor on `d` within `radius` of (x, y),
+/// each anchor compared where `frame` draws it. Only MoveTo / LineTo /
+/// CurveTo count as anchors.
 private func anchorIndexNear(
-    _ d: [PathCommand], x: Double, y: Double, radius: Double
+    _ d: [PathCommand], frame: Transform?, x: Double, y: Double, radius: Double
 ) -> Int? {
     for (i, cmd) in d.enumerated() {
         let pt: (Double, Double)
@@ -1678,7 +1886,8 @@ private func anchorIndexNear(
         case .curveTo(_, _, _, _, let px, let py): pt = (px, py)
         default: continue
         }
-        let dx = x - pt.0, dy = y - pt.1
+        let a = drawnPoint(frame, pt)
+        let dx = x - a.0, dy = y - a.1
         if (dx * dx + dy * dy).squareRoot() <= radius {
             return i
         }
@@ -1814,7 +2023,7 @@ private func pathDeleteAnchorNear(
     model: Model, x: Double, y: Double, radius: Double
 ) {
     guard let (path, anchorIdx) = findPathAnchorNear(
-        model.document, x: x, y: y, radius: radius
+        model.document, isolated: model.layersIsolationStack.last, x: x, y: y, radius: radius
     ) else { return }
     guard case .path(let pe) = model.document.getElement(path) else { return }
     // Undoable edit: editDocument self-brackets one undo step (joins the
@@ -1840,25 +2049,23 @@ private func pathInsertAnchorOnSegmentNear(
     model: Model, x: Double, y: Double, radius: Double
 ) {
     var best: (ElementPath, Int, Double, Double)? = nil
-    func tryPath(_ pe: Path, at path: ElementPath) {
-        guard let (segIdx, t) = closestSegmentAndT(pe.d, x, y) else { return }
-        let dist = projectionDistance(pe.d, segIdx: segIdx, x: x, y: y)
+    // `d` is the path's commands mapped to DOCUMENT space, so the closest
+    // segment, its `t` and the distance are measured where the path is drawn.
+    // The `t` carries back to the local commands exactly (an affine map takes
+    // a segment's point at `t` to its image's point at `t`). Mapping the
+    // cursor into local space instead is wrong under a non-uniform scale.
+    // Twin of Rust `path_insert_anchor_on_segment_near`.
+    func tryPath(_ d: [PathCommand], at path: ElementPath) {
+        guard let (segIdx, t) = closestSegmentAndT(d, x, y) else { return }
+        let dist = projectionDistance(d, segIdx: segIdx, x: x, y: y)
         if let cur = best, cur.3 <= dist { return }
         best = (path, segIdx, t, dist)
     }
-    for (li, layer) in model.document.layers.enumerated() {
-        for (ci, child) in layer.children.enumerated() {
-            if case .path(let pe) = child, !pe.locked {
-                tryPath(pe, at: [li, ci])
-            }
-            if case .group(let g) = child, !g.locked {
-                for (gi, gc) in g.children.enumerated() {
-                    if case .path(let pe) = gc, !pe.locked {
-                        tryPath(pe, at: [li, ci, gi])
-                    }
-                }
-            }
-        }
+    // Every editable Path at any depth; the visitor never stops the walk, so
+    // the globally closest segment wins.
+    let _: Bool? = findInEditablePaths(model.document, isolated: model.layersIsolationStack.last) { path, pe, frame in
+        tryPath(frame.map { mapPathCommands(pe.d, $0) } ?? pe.d, at: path)
+        return nil
     }
     guard let hit = best, hit.3 <= radius else { return }
     guard case .path(let pe) = model.document.getElement(hit.0) else { return }
@@ -1922,84 +2129,143 @@ private func pathEraseAtRect(
     // avoiding them is merely conservative, never wrong.
     var existingIds = model.document.elementIds
 
+    // F3 (the helm's ruling, 2026-10-17): the eraser DESCENDS into groups,
+    // by the anchor tools' rule: any group depth, anything locked or hidden
+    // skipped (with all it holds). The fragments of an erased path are
+    // spliced into the SAME parent at the erased path's index, under the
+    // parent's transform, and nothing is hoisted. A Transformed live element
+    // is ONE element and is not entered (its child slot holds exactly one
+    // element, so a split could not be spliced there). The walk is FORWARD,
+    // so fragment ids are minted in document order. Twin of Rust
+    // `erase_in_children` / `erase_one_path`.
+    var aborted = false
+
+    /// One path: nil when not hit, its fragments when hit (empty when the
+    /// whole path fits inside the eraser). A failed mint sets `aborted`.
+    func eraseOnePath(_ pe: Path, _ path: ElementPath) -> [Element]? {
+        // The eraser sweeps DOCUMENT space, so the path is tested where it
+        // is DRAWN (transform-correct path verbs S5): flattened points go
+        // through its full frame. The hit's flat indices and t carry over
+        // (an affine map preserves ratios along a line); its entry and exit
+        // POINTS are mapped back to local space before the split. A
+        // singular frame is left alone. Twin of Rust `path_erase_at_rect`.
+        let frame = accumulatedTransform(model.document, path, includeOwn: true)
+        var inv: Transform? = nil
+        if let f = frame {
+            guard let i = f.inverse() else { return nil }
+            inv = i
+        }
+        let localFlat = flattenPathCommands(pe.d)
+        let flat = frame.map { f in localFlat.map { f.applyPoint($0.0, $0.1) } } ?? localFlat
+        guard flat.count >= 2 else { return nil }
+        guard let docHit = findEraserHit(
+            flat, minX, minY, maxX, maxY
+        ) else { return nil }
+        let hit = inv.map { i in
+            EraserHit(firstFlatIdx: docHit.firstFlatIdx, lastFlatIdx: docHit.lastFlatIdx,
+                      entryTSeg: docHit.entryTSeg, entry: i.applyPoint(docHit.entry.0, docHit.entry.1),
+                      exitTSeg: docHit.exitTSeg, exitPt: i.applyPoint(docHit.exitPt.0, docHit.exitPt.1))
+        } ?? docHit
+        // "Fits inside the eraser" is a DOCUMENT-space size.
+        let bounds = frame.map { aabbThrough(pe.bounds, $0) } ?? pe.bounds
+        if bounds.width <= eraserSize * 2 && bounds.height <= eraserSize * 2 {
+            // bbox fits inside the eraser — drop entirely.
+            return []
+        }
+        let isClosed = pe.d.contains { if case .closePath = $0 { return true }; return false }
+        let results = splitPathAtEraser(pe.d, hit, isClosed)
+            .filter { $0.count >= 2 }
+        // ERASE DOES NOT REMOVE IDENTITY — "it is still the same object."
+        // Branch on the surviving-fragment count; Rust's path_erase_at_rect
+        // branches identically so the two ports agree in BOTH arms. One
+        // fragment is the one-element case and keeps everything including
+        // `id`; a severing erase gives each fragment a FRESH id (see
+        // pathWithCommands). A failed mint aborts the whole erase — never
+        // a half-identified split. The child list is rebuilt FRONT-TO-BACK
+        // and Rust rebuilds it the same way, so fragment ids are handed
+        // out in document order in both ports.
+        var identities: [PathEditIdentity] = [.sameElement]
+        if results.count > 1 {
+            guard let minted = mintUniqueIds(
+                results.count, existing: &existingIds,
+                mint: { generateElementId() })
+            else { aborted = true; return nil }
+            identities = minted.map { .splitFragment(id: $0) }
+        }
+        let severed = results.count > 1
+        var out: [Element] = []
+        for (cmds, identity) in zip(results, identities) {
+            let open = cmds.filter { if case .closePath = $0 { return false }; return true }
+            var frag = pathWithCommands(pe, open, identity: identity, rings: .preserved)
+            if severed {
+                // LINEAR GRADIENTS ARE REMAPPED on the severing arm (S-2,
+                // ruled 2026-07-26). A gradient carries no position -- a
+                // linear one resolves angle + stops against the element's
+                // OWN bbox centre and half-diagonal -- so a fragment that
+                // inherited the parent's stops verbatim re-fitted the
+                // whole ramp to its own smaller box.
+                //
+                // Only the severing arm needs this. A single surviving
+                // fragment is the 1 -> 1 case, which the Theseus law owns;
+                // changing it is a separate ruling. RADIAL is deliberately
+                // left alone (its centre is forced to the bbox centre and
+                // the model has nowhere to record an anchor; JYH accepted
+                // the recentre) and FREEFORM paints nothing. Mirrors
+                // Rust's remap_linear_gradients call site.
+                let fb = Element.path(frag).bounds
+                frag = remapFragmentLinearGradients(
+                    frag,
+                    parent: (bounds.x, bounds.y, bounds.width, bounds.height),
+                    fragment: (fb.x, fb.y, fb.width, fb.height))
+            }
+            out.append(.path(frag))
+        }
+        return out
+    }
+
+    /// One child list at `prefix`: the rebuilt list when anything in it (at
+    /// any group depth) was erased, else nil.
+    func eraseInChildren(_ children: [Element], _ prefix: ElementPath, _ parentVis: Visibility) -> [Element]? {
+        var out: [Element] = []
+        var changed = false
+        for (ci, child) in children.enumerated() {
+            if aborted { return nil }
+            let path = prefix + [ci]
+            // INVISIBLE (2026-10-17): a hidden element, or one under a hidden
+            // ancestor or layer, is not erased; nor is a locked one.
+            let vis = min(parentVis, child.visibility)
+            if child.isLocked || vis == .invisible {
+                out.append(child)
+                continue
+            }
+            var replaced: [Element]? = nil
+            switch child {
+            case .group(let g):
+                if let rebuilt = eraseInChildren(g.children, path, vis) {
+                    replaced = [.group(g.withChildren(rebuilt))]
+                }
+            case .path(let pe):
+                replaced = eraseOnePath(pe, path)
+            default:
+                break
+            }
+            if let r = replaced {
+                out.append(contentsOf: r)
+                changed = true
+            } else {
+                out.append(child)
+            }
+        }
+        return changed ? out : nil
+    }
+
     var newLayers = model.document.layers
     var changed = false
     for li in 0..<newLayers.count {
         let layer = newLayers[li]
-        var newChildren: [Element] = []
-        var layerChanged = false
-        for child in layer.children {
-            guard case .path(let pe) = child, !pe.locked else {
-                newChildren.append(child)
-                continue
-            }
-            let flat = flattenPathCommands(pe.d)
-            guard flat.count >= 2 else {
-                newChildren.append(child)
-                continue
-            }
-            guard let hit = findEraserHit(
-                flat, minX, minY, maxX, maxY
-            ) else {
-                newChildren.append(child)
-                continue
-            }
-            let bounds = pe.bounds
-            if bounds.width <= eraserSize * 2 && bounds.height <= eraserSize * 2 {
-                // bbox fits inside the eraser — drop entirely.
-                layerChanged = true
-                continue
-            }
-            let isClosed = pe.d.contains { if case .closePath = $0 { return true }; return false }
-            let results = splitPathAtEraser(pe.d, hit, isClosed)
-                .filter { $0.count >= 2 }
-            // ERASE DOES NOT REMOVE IDENTITY — "it is still the same object."
-            // Branch on the surviving-fragment count; Rust's path_erase_at_rect
-            // branches identically so the two ports agree in BOTH arms. One
-            // fragment is the one-element case and keeps everything including
-            // `id`; a severing erase gives each fragment a FRESH id (see
-            // pathWithCommands). A failed mint aborts the whole erase — never
-            // a half-identified split. The child list is rebuilt FRONT-TO-BACK
-            // and Rust rebuilds it the same way, so fragment ids are handed
-            // out in document order in both ports.
-            var identities: [PathEditIdentity] = [.sameElement]
-            if results.count > 1 {
-                guard let minted = mintUniqueIds(
-                    results.count, existing: &existingIds,
-                    mint: { generateElementId() })
-                else { return }
-                identities = minted.map { .splitFragment(id: $0) }
-            }
-            let severed = results.count > 1
-            for (cmds, identity) in zip(results, identities) {
-                let open = cmds.filter { if case .closePath = $0 { return false }; return true }
-                var frag = pathWithCommands(pe, open, identity: identity, rings: .preserved)
-                if severed {
-                    // LINEAR GRADIENTS ARE REMAPPED on the severing arm (S-2,
-                    // ruled 2026-07-26). A gradient carries no position -- a
-                    // linear one resolves angle + stops against the element's
-                    // OWN bbox centre and half-diagonal -- so a fragment that
-                    // inherited the parent's stops verbatim re-fitted the
-                    // whole ramp to its own smaller box.
-                    //
-                    // Only the severing arm needs this. A single surviving
-                    // fragment is the 1 -> 1 case, which the Theseus law owns;
-                    // changing it is a separate ruling. RADIAL is deliberately
-                    // left alone (its centre is forced to the bbox centre and
-                    // the model has nowhere to record an anchor; JYH accepted
-                    // the recentre) and FREEFORM paints nothing. Mirrors
-                    // Rust's remap_linear_gradients call site.
-                    let fb = Element.path(frag).bounds
-                    frag = remapFragmentLinearGradients(
-                        frag,
-                        parent: (bounds.x, bounds.y, bounds.width, bounds.height),
-                        fragment: (fb.x, fb.y, fb.width, fb.height))
-                }
-                newChildren.append(.path(frag))
-            }
-            layerChanged = true
-        }
-        if layerChanged {
+        let rebuilt = eraseInChildren(layer.children, [li], layer.visibility)
+        if aborted { return }
+        if let newChildren = rebuilt {
             // T4, THE BYSTANDER CLAUSE: the layer is a container this edit
             // rebuilt only to reach the paths inside it, so it must come back
             // unchanged. This was a ten-field hand list that forwarded
@@ -2044,74 +2310,96 @@ private func decodePath(_ v: Any?) -> ElementPath? {
     return out
 }
 
-/// Find a path-handle hit: (element path, anchor index, "in"|"out").
-private func findPathHandleNear(
-    _ doc: Document, x: Double, y: Double, radius: Double
-) -> (ElementPath, Int, String)? {
-    func check(_ pe: Path, at path: ElementPath)
-        -> (ElementPath, Int, String)?
-    {
-        let anchors = Element.path(pe).controlPointPositions
-        for ai in anchors.indices {
-            let (hIn, hOut) = pathHandlePositions(pe.d, anchorIdx: ai)
-            if let h = hIn {
-                let dx = x - h.0, dy = y - h.1
-                if (dx * dx + dy * dy).squareRoot() < radius {
-                    return (path, ai, "in")
-                }
+/// Visit every Path the anchor tools may edit, in document order, with the
+/// FRAME that maps its LOCAL space to DOCUMENT space (every ancestor's frame
+/// and its own transform; `nil` is the identity). The first non-nil result
+/// the visitor returns stops the walk and is returned.
+///
+/// The walk is the Partial Selection probe's (`findElementCpNear`): any group
+/// depth, anything locked or hidden skipped (a hidden ancestor hides it too:
+/// INVISIBLE, 2026-10-17), and a Transformed wrapper entered only when
+/// it IS `isolated` (the innermost isolation entry), under the frame `W·M` it
+/// gives its child. The order stays FORWARD (the first hit is the bottom-most
+/// path), as these tools have always done; a path whose frame is SINGULAR is
+/// skipped, because a point drawn on a collapsed path cannot be mapped back.
+/// Twin of Rust `find_in_editable_paths`.
+private func findInEditablePaths<R>(
+    _ doc: Document, isolated: [Int]?,
+    _ visit: (ElementPath, Path, Transform?) -> R?
+) -> R? {
+    func compose(_ outer: Transform?, _ inner: Transform?) -> Transform? {
+        guard let o = outer else { return inner }
+        guard let i = inner else { return o }
+        return o.multiply(i)
+    }
+    func walk(_ elem: Element, _ path: ElementPath, _ frame: Transform?) -> R? {
+        if elem.isLocked { return nil }
+        // INVISIBLE (the helm's ruling, 2026-10-17): a hidden element is not
+        // hit, and returning here hides its whole subtree, as in
+        // `findElementCpNear`.
+        if elem.visibility == .invisible { return nil }
+        if case .live(.transformed(let t)) = elem, isolated == path {
+            return walk(t.child, path + [0], compose(frame, elem.childFrameTransform))
+        }
+        if case .group(let g) = elem {
+            let childFrame = compose(frame, g.transform)
+            for (i, child) in g.children.enumerated() {
+                if let r = walk(child, path + [i], childFrame) { return r }
             }
-            if let h = hOut {
-                let dx = x - h.0, dy = y - h.1
-                if (dx * dx + dy * dy).squareRoot() < radius {
-                    return (path, ai, "out")
-                }
-            }
+            return nil
+        }
+        if case .path(let pe) = elem {
+            let full = compose(frame, elem.transform)
+            if let f = full, f.inverse() == nil { return nil }
+            return visit(path, pe, full)
         }
         return nil
     }
-    for (li, layer) in doc.layers.enumerated() {
+    for (li, layer) in doc.layers.enumerated() where layer.visibility != .invisible {
         for (ci, child) in layer.children.enumerated() {
-            if case .path(let pe) = child, !pe.locked,
-               let r = check(pe, at: [li, ci]) { return r }
-            if case .group(let g) = child, !g.locked {
-                for (gi, gc) in g.children.enumerated() {
-                    if case .path(let pe) = gc, !pe.locked,
-                       let r = check(pe, at: [li, ci, gi]) { return r }
-                }
-            }
+            if let r = walk(child, [li, ci], layer.transform) { return r }
         }
     }
     return nil
 }
 
-/// Find a path-anchor hit using the control-point enumeration.
-/// Returns (element path, anchor index within controlPointPositions).
-private func findPathAnchorByCp(
-    _ doc: Document, x: Double, y: Double, radius: Double
-) -> (ElementPath, Int)? {
-    func check(_ pe: Path, at path: ElementPath) -> (ElementPath, Int)? {
+/// Where a path-local point is DRAWN, through the path's frame.
+private func drawnPoint(_ frame: Transform?, _ p: (Double, Double)) -> (Double, Double) {
+    frame.map { $0.applyPoint(p.0, p.1) } ?? p
+}
+
+/// Find a path-handle hit, comparing each handle where it is DRAWN (see
+/// `findInEditablePaths`): (element path, anchor index, "in"|"out").
+private func findPathHandleNear(
+    _ doc: Document, isolated: [Int]?, x: Double, y: Double, radius: Double
+) -> (ElementPath, Int, String)? {
+    findInEditablePaths(doc, isolated: isolated) { path, pe, frame in
         let anchors = Element.path(pe).controlPointPositions
-        for (i, pt) in anchors.enumerated() {
-            let dx = x - pt.0, dy = y - pt.1
-            if (dx * dx + dy * dy).squareRoot() < radius {
-                return (path, i)
+        for ai in anchors.indices {
+            let (hIn, hOut) = pathHandlePositions(pe.d, anchorIdx: ai)
+            for (h, kind) in [(hIn, "in"), (hOut, "out")] {
+                guard let h = h else { continue }
+                let d = drawnPoint(frame, h)
+                if hypot(x - d.0, y - d.1) < radius { return (path, ai, kind) }
             }
         }
         return nil
     }
-    for (li, layer) in doc.layers.enumerated() {
-        for (ci, child) in layer.children.enumerated() {
-            if case .path(let pe) = child, !pe.locked,
-               let r = check(pe, at: [li, ci]) { return r }
-            if case .group(let g) = child, !g.locked {
-                for (gi, gc) in g.children.enumerated() {
-                    if case .path(let pe) = gc, !pe.locked,
-                       let r = check(pe, at: [li, ci, gi]) { return r }
-                }
-            }
+}
+
+/// Find a path-anchor hit using the control-point enumeration, comparing each
+/// anchor where it is DRAWN (see `findInEditablePaths`). Returns (element
+/// path, anchor index within controlPointPositions).
+private func findPathAnchorByCp(
+    _ doc: Document, isolated: [Int]?, x: Double, y: Double, radius: Double
+) -> (ElementPath, Int)? {
+    findInEditablePaths(doc, isolated: isolated) { path, pe, frame in
+        for (i, a) in Element.path(pe).controlPointPositions.enumerated() {
+            let d = drawnPoint(frame, a)
+            if hypot(x - d.0, y - d.1) < radius { return (path, i) }
         }
+        return nil
     }
-    return nil
 }
 
 /// Implementation of doc.path.probe_anchor_hit. Writes state into the
@@ -2121,7 +2409,7 @@ private func pathProbeAnchorHit(
     x: Double, y: Double, radius: Double
 ) {
     if let (path, anchorIdx, handleType) = findPathHandleNear(
-        model.document, x: x, y: y, radius: radius
+        model.document, isolated: model.layersIsolationStack.last, x: x, y: y, radius: radius
     ) {
         store.setTool("anchor_point", "mode", "pressed_handle")
         store.setTool("anchor_point", "handle_type", handleType)
@@ -2130,7 +2418,7 @@ private func pathProbeAnchorHit(
         return
     }
     if let (path, anchorIdx) = findPathAnchorByCp(
-        model.document, x: x, y: y, radius: radius
+        model.document, isolated: model.layersIsolationStack.last, x: x, y: y, radius: radius
     ) {
         guard case .path(let pe) = model.document.getElement(path) else { return }
         let mode = isSmoothPoint(pe.d, anchorIdx: anchorIdx)
@@ -2171,17 +2459,25 @@ private func pathCommitAnchorEdit(
     case "pressed_corner":
         let moved = hypot(targetX - originX, targetY - originY)
         if moved <= 1.0 { return }
+        // The release point is in DOCUMENT space; the handle it places lives
+        // in the path's LOCAL space. The mirrored handle `2a - h` commutes
+        // with any affine map, so mapping the one point is exact.
+        let (hx, hy) = documentPointToPathLocal(model.document, path, targetX, targetY)
         let newCmds = convertCornerToSmooth(
-            pe.d, anchorIdx: anchorIdx, hx: targetX, hy: targetY)
+            pe.d, anchorIdx: anchorIdx, hx: hx, hy: hy)
         model.editDocument(model.document.replaceElement(
             path, with: .path(pathWithCommands(pe, newCmds, identity: .sameElement, rings: .preserved))))
     case "pressed_handle":
         let handleType = (store.getTool("anchor_point", "handle_type") as? String) ?? ""
         let dx = targetX - originX, dy = targetY - originY
         if abs(dx) <= 0.5 && abs(dy) <= 0.5 { return }
+        // The drag is a DOCUMENT-space delta; the handle moves in the path's
+        // LOCAL space (the mapping `Controller.movePathHandle` uses). The
+        // threshold above stays a screen-space distance.
+        let (ldx, ldy) = documentDeltaToPathLocal(model.document, path, dx, dy)
         let newCmds = movePathHandleIndependent(
             pe.d, anchorIdx: anchorIdx,
-            handleType: handleType, dx: dx, dy: dy)
+            handleType: handleType, dx: ldx, dy: ldy)
         model.editDocument(model.document.replaceElement(
             path, with: .path(pathWithCommands(pe, newCmds, identity: .sameElement, rings: .preserved))))
     default: break
@@ -2196,9 +2492,17 @@ private func pathProbePartialHit(
     // 1. Handle hit on a selected Path.
     for es in model.document.selection {
         guard case .path(let pe) = model.document.getElement(es.path) else { continue }
+        // A handle is compared where it is DRAWN, through the path's full
+        // frame; `Controller.movePathHandle` maps the drag back through it.
+        let frame = accumulatedTransform(model.document, es.path, includeOwn: true)
+        func drawn(_ h: (Double, Double)?) -> (Double, Double)? {
+            guard let h = h else { return nil }
+            return frame.map { $0.applyPoint(h.0, h.1) } ?? h
+        }
         let anchors = Element.path(pe).controlPointPositions
         for ai in anchors.indices {
-            let (hIn, hOut) = pathHandlePositions(pe.d, anchorIdx: ai)
+            let (localIn, localOut) = pathHandlePositions(pe.d, anchorIdx: ai)
+            let (hIn, hOut) = (drawn(localIn), drawn(localOut))
             func matches(_ h: (Double, Double)?) -> Bool {
                 guard let h = h else { return false }
                 return hypot(x - h.0, y - h.1) < radius
@@ -2221,7 +2525,7 @@ private func pathProbePartialHit(
     }
     // 2. Control-point hit on any unlocked element (recurses into groups).
     if let (path, cpIdx) = findElementCpNear(
-        model.document, x: x, y: y, radius: radius
+        model.document, isolated: model.layersIsolationStack.last, x: x, y: y, radius: radius
     ) {
         let alreadySelected = model.document.selection.contains { es in
             es.path == path && es.kind.contains(cpIdx)
@@ -2260,23 +2564,42 @@ private func pathProbePartialHit(
 /// Recurse through layer / group children looking for a control-point
 /// hit on an unlocked, visible element.
 private func findElementCpNear(
-    _ doc: Document, x: Double, y: Double, radius: Double
+    _ doc: Document, isolated: [Int]? = nil, x: Double, y: Double, radius: Double
 ) -> (ElementPath, Int)? {
     let cpResolver = IdIndexResolver(index: rebuildIdIndex(doc))
-    func recurse(_ elem: Element, _ path: ElementPath) -> (ElementPath, Int)? {
+    // `frame` maps the element's PARENT space to DOCUMENT space (`nil` is the
+    // identity). A control point is compared where it is DRAWN, through the
+    // parent frame and the element's own transform, which is where
+    // `selectionHandleRects` draws its square. Twin of Rust `cp_recursive`.
+    func compose(_ outer: Transform?, _ inner: Transform?) -> Transform? {
+        guard let o = outer else { return inner }
+        guard let i = inner else { return o }
+        return o.multiply(i)
+    }
+    // `isolated` is the innermost isolation entry. A Transformed wrapper is
+    // ONE element unless it IS that entry; then the probe reaches its child
+    // under the frame `W·M` (route 4 slice 3b). Twin of Rust `cp_recursive`.
+    func recurse(_ elem: Element, _ path: ElementPath, _ frame: Transform?) -> (ElementPath, Int)? {
         if elem.visibility == .invisible { return nil }
+        if case .live(.transformed(let t)) = elem, isolated == path {
+            if t.child.isLocked { return nil }
+            return recurse(t.child, path + [0], compose(frame, elem.childFrameTransform))
+        }
         if case .group(let g) = elem {
+            let childFrame = compose(frame, g.transform)
             for (i, child) in g.children.enumerated().reversed() {
                 if child.isLocked { continue }
-                if let r = recurse(child, path + [i]) { return r }
+                if let r = recurse(child, path + [i], childFrame) { return r }
             }
             return nil
         }
+        let full = compose(frame, elem.transform)
         // RESOLVED: the resolver-less form collapses a symbol instance's four
         // corners onto the document ORIGIN, so a click near (0,0) grabbed a
         // "handle" of an instance drawn somewhere else entirely.
         let cps = elem.controlPointPositions(resolvedBy: cpResolver)
-        for (i, pt) in cps.enumerated() {
+        for (i, local) in cps.enumerated() {
+            let pt = full.map { $0.applyPoint(local.0, local.1) } ?? local
             if hypot(x - pt.0, y - pt.1) < radius {
                 return (path, i)
             }
@@ -2288,7 +2611,7 @@ private func findElementCpNear(
         for (ci, child) in layer.children.enumerated().reversed() {
             if child.isLocked { continue }
             if child.visibility == .invisible { continue }
-            if let r = recurse(child, [li, ci]) { return r }
+            if let r = recurse(child, [li, ci], layer.transform) { return r }
         }
     }
     return nil
@@ -2322,9 +2645,15 @@ private func paintbrushEditStart(
     for es in model.document.selection {
         guard case .path(let pe) = model.document.getElement(es.path),
               !pe.locked, pe.d.count >= 2 else { continue }
+        // Compared where the path is DRAWN (transform-correct path verbs
+        // S4b): each flat point through the path's full frame; a singular
+        // frame is skipped. Twin of Rust `path_paintbrush_edit_start`.
+        let frame = accumulatedTransform(model.document, es.path, includeOwn: true)
+        if let f = frame, f.inverse() == nil { continue }
         let (flat, _) = flattenWithCmdMap(pe.d)
         guard !flat.isEmpty else { continue }
-        for (i, pt) in flat.enumerated() {
+        for (i, local) in flat.enumerated() {
+            let pt = frame.map { $0.applyPoint(local.0, local.1) } ?? local
             let dx = pt.0 - x, dy = pt.1 - y
             let dsq = dx * dx + dy * dy
             if dsq > withinSq { continue }
@@ -2360,7 +2689,19 @@ private func paintbrushEditCommit(
 
     guard case .path(let targetPe) = model.document.getElement(targetPath),
           !targetPe.locked, targetPe.d.count >= 2 else { return }
-    let (flat, cmdMap) = flattenWithCmdMap(targetPe.d)
+    // The drag buffer is in DOCUMENT space, so the exit search and the fit run
+    // there too (transform-correct path verbs S4b, fork F4): flat points and
+    // the splice's start point go through the path's full frame, and the
+    // fitted control points come back through its inverse. A singular frame
+    // is skipped. Twin of Rust `path_paintbrush_edit_commit`.
+    let frame = accumulatedTransform(model.document, targetPath, includeOwn: true)
+    var inv: Transform? = nil
+    if let f = frame {
+        guard let i = f.inverse() else { return }
+        inv = i
+    }
+    let (localFlat, cmdMap) = flattenWithCmdMap(targetPe.d)
+    let flat = frame.map { f in localFlat.map { f.applyPoint($0.0, $0.1) } } ?? localFlat
     guard !flat.isEmpty, entryIdx < flat.count else { return }
 
     let last = dragPoints.last!
@@ -2384,7 +2725,8 @@ private func paintbrushEditCommit(
     // the path's flow.
     let orderedDrag: [(Double, Double)] =
         exitIdx < entryIdx ? dragPoints.reversed() : dragPoints
-    let startPt = cmdStartPoint(targetPe.d, c0)
+    let localStart = cmdStartPoint(targetPe.d, c0)
+    let startPt = frame.map { $0.applyPoint(localStart.0, localStart.1) } ?? localStart
     var pointsToFit: [(Double, Double)] = [startPt]
     pointsToFit.append(contentsOf: orderedDrag)
     guard pointsToFit.count >= 2 else { return }
@@ -2394,11 +2736,13 @@ private func paintbrushEditCommit(
 
     var newCmds: [PathCommand] = []
     newCmds.append(contentsOf: targetPe.d[..<c0])
+    func back(_ x: Double, _ y: Double) -> (Double, Double) { inv.map { $0.applyPoint(x, y) } ?? (x, y) }
     for seg in segments {
+        let p1 = back(seg.c1x, seg.c1y), p2 = back(seg.c2x, seg.c2y), p3 = back(seg.p2x, seg.p2y)
         newCmds.append(.curveTo(
-            x1: seg.c1x, y1: seg.c1y,
-            x2: seg.c2x, y2: seg.c2y,
-            x: seg.p2x, y: seg.p2y))
+            x1: p1.0, y1: p1.1,
+            x2: p2.0, y2: p2.1,
+            x: p3.0, y: p3.1))
     }
     newCmds.append(contentsOf: targetPe.d[(c1 + 1)...])
 
@@ -2418,7 +2762,21 @@ private func pathSmoothAtCursor(
         let path = es.path
         guard case .path(let pe) = model.document.getElement(path),
               !pe.locked, pe.d.count >= 2 else { continue }
-        let (flat, cmdMap) = flattenWithCmdMap(pe.d)
+        // Hit and fit where the path is DRAWN (transform-correct path verbs
+        // S4, fork F4): the flattened points are mapped through the path's
+        // full frame, so the radius and `fitError` are document-space
+        // tolerances, and the fitted control points are mapped back through
+        // the inverse. `cmdMap` carries over (uniform flattening). A singular
+        // frame is skipped; with no frame nothing is mapped. Twin of Rust
+        // `path_smooth_at_cursor`.
+        let frame = accumulatedTransform(model.document, path, includeOwn: true)
+        var inv: Transform? = nil
+        if let f = frame {
+            guard let i = f.inverse() else { continue }
+            inv = i
+        }
+        let (localFlat, cmdMap) = flattenWithCmdMap(pe.d)
+        let flat = frame.map { f in localFlat.map { f.applyPoint($0.0, $0.1) } } ?? localFlat
         guard flat.count >= 2 else { continue }
         var firstHit: Int? = nil
         var lastHit: Int? = nil
@@ -2447,7 +2805,8 @@ private func pathSmoothAtCursor(
         let rangeFlat: [(Double, Double)] = flat.enumerated()
             .filter { (i, _) in cmdMap[i] >= firstCmd && cmdMap[i] <= lastCmd }
             .map { $0.1 }
-        let startPt = cmdStartPoint(pe.d, firstCmd)
+        let localStart = cmdStartPoint(pe.d, firstCmd)
+        let startPt = frame.map { $0.applyPoint(localStart.0, localStart.1) } ?? localStart
         var pointsToFit = [startPt]
         pointsToFit.append(contentsOf: rangeFlat)
         guard pointsToFit.count >= 2 else { continue }
@@ -2455,11 +2814,13 @@ private func pathSmoothAtCursor(
         guard !segments.isEmpty else { continue }
         var newCmds: [PathCommand] = []
         newCmds.append(contentsOf: pe.d[..<firstCmd])
+        func back(_ x: Double, _ y: Double) -> (Double, Double) { inv.map { $0.applyPoint(x, y) } ?? (x, y) }
         for seg in segments {
+            let c1 = back(seg.c1x, seg.c1y), c2 = back(seg.c2x, seg.c2y), p2 = back(seg.p2x, seg.p2y)
             newCmds.append(.curveTo(
-                x1: seg.c1x, y1: seg.c1y,
-                x2: seg.c2x, y2: seg.c2y,
-                x: seg.p2x, y: seg.p2y))
+                x1: c1.0, y1: c1.1,
+                x2: c2.0, y2: c2.1,
+                x: p2.0, y: p2.1))
         }
         newCmds.append(contentsOf: pe.d[(lastCmd + 1)...])
         guard newCmds.count < pe.d.count else { continue }
@@ -3192,9 +3553,13 @@ private func dragToRotateAngle(
     px: Double, py: Double, cx: Double, cy: Double,
     rx: Double, ry: Double, shift: Bool
 ) -> Double {
+    // `atan2` in the y-down document grows CLOCKWISE on screen, and the angle
+    // is counter-clockwise (``TransformApply/rotateMatrix(thetaDeg:rx:ry:)``),
+    // so the swept angle is press minus cursor: the selection still follows
+    // the cursor.
     let thetaPress  = atan2(py - ry, px - rx)
     let thetaCursor = atan2(cy - ry, cx - rx)
-    var thetaDeg = (thetaCursor - thetaPress) * (180 / Double.pi)
+    var thetaDeg = (thetaPress - thetaCursor) * (180 / Double.pi)
     if shift { thetaDeg = (thetaDeg / 45.0).rounded() * 45.0 }
     return thetaDeg
 }
@@ -3253,7 +3618,7 @@ private func resolveScaleFlags(store: StateStore, ctx: [String: Any]) -> (Bool, 
 /// the live mutation byte-identical to replay. Mirrors Rust `scale_apply_journaled`.
 private func scaleApplyJournaled(
     model: Model, store: StateStore, ctx: [String: Any],
-    sx: Double, sy: Double, copy: Bool
+    sx: Double, sy: Double, copy: Bool, flags: (Bool, Bool), wrap: Bool
 ) {
     if abs(sx - 1.0) < 1e-9 && abs(sy - 1.0) < 1e-9 { return }
     let controller = Controller(model: model)
@@ -3263,11 +3628,14 @@ private func scaleApplyJournaled(
     // Resolve the reference point + flags AFTER the copy (matching the preview
     // path, which resolves the ref point post-copy against the duplicates).
     let (rx, ry) = resolveReferencePoint(model: model, store: store, ctx: ctx)
-    let (scaleStrokes, scaleCorners) = resolveScaleFlags(store: store, ctx: ctx)
-    opApply(model, controller, [
+    let (scaleStrokes, scaleCorners) = flags
+    var op: [String: Any] = [
         "op": "scale_transform", "sx": sx, "sy": sy, "rx": rx, "ry": ry,
         "scale_strokes": scaleStrokes, "scale_corners": scaleCorners,
-    ])
+    ]
+    // Recorded only when set, as Rust does.
+    if wrap { op["wrap"] = true }
+    opApply(model, controller, op)
 }
 
 /// Rotate apply — JOURNALED (CONFIRM) path. Resolves angle + reference point to
@@ -3315,37 +3683,24 @@ private func shearApplyJournaled(
 /// the matrix to the duplicates.
 private func scaleApply(
     model: Model, store: StateStore, ctx: [String: Any],
-    sx: Double, sy: Double, copy: Bool
+    sx: Double, sy: Double, copy: Bool, flags: (Bool, Bool), wrap: Bool
 ) {
     if abs(sx - 1.0) < 1e-9 && abs(sy - 1.0) < 1e-9 { return }
     if copy { Controller(model: model).copySelection(dx: 0, dy: 0) }
     let (rx, ry) = resolveReferencePoint(model: model, store: store, ctx: ctx)
     let matrix = TransformApply.scaleMatrix(sx: sx, sy: sy, rx: rx, ry: ry)
 
-    let evalCtx = store.evalContext(extra: ctx)
-    let scaleStrokes: Bool = {
-        if case .bool(let b) = evaluate("state.scale_strokes", context: evalCtx) { return b }
-        return true
-    }()
-    let scaleCorners: Bool = {
-        if case .bool(let b) = evaluate("state.scale_corners", context: evalCtx) { return b }
-        return false
-    }()
-    let strokeFactor = TransformApply.strokeWidthFactor(sx: sx, sy: sy)
-
-    var newDoc = model.document
-    for es in newDoc.selection {
-        guard isValidPath(newDoc, es.path) else { continue }
-        let elem = newDoc.getElement(es.path)
-        var newElem = elem.withTransformPremultiplied(matrix)
-        if scaleStrokes {
-            newElem = scaleElementStrokeWidth(newElem, factor: strokeFactor)
-        }
-        if scaleCorners {
-            newElem = scaleElementCorners(newElem, sxAbs: abs(sx), syAbs: abs(sy))
-        }
-        newDoc = newDoc.replaceElement(es.path, with: newElem)
-    }
+    // The SHARED compose, as the confirm path and Rust's preview use, so the
+    // preview draws what OK will commit (2026-10-16).
+    let (scaleStrokes, scaleCorners) = flags
+    let paths = model.document.selection.map { $0.path }
+    let corners = cornerCompensation(sx: sx, sy: sy, scaleCorners: scaleCorners)
+    let newDoc = wrap
+        ? wrapScaleOverPaths(model.document, paths, matrix, scaleStrokes: scaleStrokes, corners: corners)
+        : composeMatrixOverPaths(
+            model.document, paths, matrix,
+            strokeFactor: strokeCompensation(sx: sx, sy: sy, scaleStrokes: scaleStrokes),
+            corners: corners)
     // PREVIEW (out-of-band) write: non-undoable; the copySelection above
     // self-brackets its own undo step. Mirrors Rust scale/rotate/shear_apply.
     model.setDocumentUnbracketed(newDoc, intent: .previewReapply)
@@ -3398,34 +3753,6 @@ private func shearApply(
     model.setDocumentUnbracketed(newDoc, intent: .previewReapply)
 }
 
-/// Multiply the element's stroke-width by `factor` if present.
-private func scaleElementStrokeWidth(_ elem: Element, factor: Double) -> Element {
-    guard let stroke = elem.stroke else { return elem }
-    let newStroke = Stroke(
-        color: stroke.color, width: stroke.width * factor,
-        linecap: stroke.linecap, linejoin: stroke.linejoin,
-        miterLimit: stroke.miterLimit, align: stroke.align,
-        dashPattern: stroke.dashPattern,
-        startArrow: stroke.startArrow, endArrow: stroke.endArrow,
-        startArrowScale: stroke.startArrowScale,
-        endArrowScale: stroke.endArrowScale,
-        arrowAlign: stroke.arrowAlign, opacity: stroke.opacity)
-    return withStroke(elem, stroke: newStroke)
-}
-
-/// Scale a rounded_rect's rx / ry by (sxAbs, syAbs). No-op on
-/// other element types — corner radii are only modeled on Rect.
-private func scaleElementCorners(_ elem: Element, sxAbs: Double, syAbs: Double) -> Element {
-    if case .rect(let r) = elem {
-        return .rect(Rect(
-            x: r.x, y: r.y, width: r.width, height: r.height,
-            rx: r.rx * sxAbs, ry: r.ry * syAbs,
-            fill: r.fill, stroke: r.stroke, opacity: r.opacity,
-            transform: r.transform, locked: r.locked, visibility: r.visibility))
-    }
-    return elem
-}
-
 private func evalNumber(_ arg: Any?, store: StateStore, ctx: [String: Any]) -> Double {
     if arg == nil { return 0 }
     if let n = arg as? NSNumber { return n.doubleValue }
@@ -3447,8 +3774,7 @@ private func evalNumber(_ arg: Any?, store: StateStore, ctx: [String: Any]) -> D
 /// jas_dioxus/src/interpreter/effects.rs.
 internal func readPrefNumber(_ key: String, default defaultValue: Double) -> Double {
     if let overridden = ViewportPrefOverride.values[key] { return overridden }
-    guard let ws = WorkspaceData.load() else { return defaultValue }
-    if let prefs = ws.data["preferences"] as? [String: Any],
+    if let prefs = Preferences.current(),
        let viewport = prefs["viewport"] as? [String: Any],
        let n = viewport[key] as? NSNumber {
         return n.doubleValue
@@ -3755,6 +4081,64 @@ private func brushUpdateInLibrary(store: StateStore, libId: String, slug: String
 
 /// Push the current data.brush_libraries through to the canvas
 /// renderer's brush registry so the next paint sees the updates.
+/// The slug a library save writes under and whether it is a NEW library
+/// (not the source's own slug).
+private struct LibrarySlug { let slug: String; let isNew: Bool }
+
+/// `brush.save_library` / `swatch.save_library`'s shared law over `libs`: the
+/// slug from the name, in place on the source's own slug, else the first free
+/// `_2`, `_3`, ...; the copy with `name` set. Nil (a no-op) for an empty name
+/// or a missing source.
+private func savedLibrary(_ libs: [String: Any], args: [String: Any], store: StateStore,
+                          ctx: [String: Any]) -> (LibrarySlug, [String: Any])? {
+    let libId = evalStringValue(args["library"], store: store, ctx: ctx)
+    let name = evalStringValue(args["name"], store: store, ctx: ctx)
+    guard !libId.isEmpty, !name.isEmpty, var saved = libs[libId] as? [String: Any] else { return nil }
+    var slug = brushLibrarySlug(name)
+    if slug != libId, libs[slug] != nil {
+        var n = 2
+        while libs["\(slug)_\(n)"] != nil { n += 1 }
+        slug = "\(slug)_\(n)"
+    }
+    saved["name"] = name
+    return (LibrarySlug(slug: slug, isNew: slug != libId), saved)
+}
+
+/// A NEW library opens expanded and becomes the selected library; every save
+/// queues one `{kind: <kind>_library, slug, manifest}` write for the host.
+private func finishLibrarySave(_ store: StateStore, kind: String, panel: String,
+                               slug: LibrarySlug, saved: [String: Any]) {
+    if slug.isNew && kind == "gradient" {
+        // The Gradient panel shows ONE library: the new one becomes active.
+        store.setPanel(panel, "active_library_id", slug.slug)
+    } else if slug.isNew {
+        store.listToggle(panel, "open_libraries", slug.slug, keyField: "id", insert: ["collapsed": false])
+        store.setPanel(panel, "selected_library", slug.slug)
+    }
+    store.appendPendingWrite(["kind": "\(kind)_library", "slug": slug.slug, "manifest": saved])
+}
+
+/// Save Brush Library's slug (`brush.save_library`): ASCII-only lower-casing
+/// (never `lowercased()`, which is Unicode-wide: the Kelvin sign becomes "k"),
+/// ASCII letters and digits kept, every other run one `_`, ends trimmed,
+/// `library` when nothing is left. The reference's `_brush_library_slug`.
+func brushLibrarySlug(_ name: String) -> String {
+    var out = ""
+    var pendingSep = false
+    for u in name.unicodeScalars {
+        var v = u.value
+        if v >= 65 && v <= 90 { v += 32 }
+        if (v >= 97 && v <= 122) || (v >= 48 && v <= 57) {
+            if pendingSep && !out.isEmpty { out.append("_") }
+            pendingSep = false
+            out.unicodeScalars.append(Unicode.Scalar(v)!)
+        } else {
+            pendingSep = true
+        }
+    }
+    return out.isEmpty ? "library" : out
+}
+
 private func syncCanvasBrushes(store: StateStore) {
     let libs = (store.getDataPath("brush_libraries") as? [String: Any]) ?? [:]
     setCanvasBrushLibraries(libs)
@@ -4027,20 +4411,21 @@ private func readEyedropperConfig(
 /// selection per the click rules. (x, y) are in document coordinates
 /// — the canvas widget transforms viewport pixels before passing.
 private func artboardProbeHit(
-    model: Model, store: StateStore,
+    model: Model, store: StateStore, ctx: [String: Any],
     x: Double, y: Double,
     shiftHeld: Bool, cmdHeld: Bool, altHeld: Bool
 ) {
     // Reset hit-state defaults.
     store.setTool("artboard", "hit_artboard_id", nil)
     store.setTool("artboard", "hit_handle_pos", nil)
+    store.setTool("artboard", "click_narrows", nil)
 
     let doc = model.document
 
     // 1. Resize handle of the single panel-selected artboard.
-    let active = store.evalContext()["active_document"] as? [String: Any]
-    let selIds = (active?["artboards_panel_selection_ids"] as? [Any])?
-        .compactMap { $0 as? String } ?? []
+    // The selection is the CALL's `active_document` first (the host hands
+    // the tool the panel's facts), then the store's context.
+    let selIds = readArtboardPanelSelection(store, ctx)
     if selIds.count == 1,
        let ab = doc.artboards.first(where: { $0.id == selIds[0] })
     {
@@ -4078,9 +4463,8 @@ private func artboardProbeHit(
         store.setTool("artboard", "hit_artboard_id", hit.id)
 
         // Panel-selection write per click rules.
-        let currentSel = (active?["artboards_panel_selection_ids"] as? [Any])?
-            .compactMap { $0 as? String } ?? []
-        let anchor = active?["artboards_panel_anchor"] as? String
+        let currentSel = readArtboardPanelSelection(store, ctx)
+        let anchor = artboardPanelFact(store, ctx, "artboards_panel_anchor") as? String
 
         if shiftHeld {
             // Range from anchor to hit, using document.artboards order.
@@ -4088,13 +4472,13 @@ private func artboardProbeHit(
             if let a = anchor, let ai = ids.firstIndex(of: a),
                let ti = ids.firstIndex(of: hit.id) {
                 let lo = min(ai, ti); let hi = max(ai, ti)
-                store.setPanel("artboards", "artboards_panel_selection",
+                artboardsPanelWrite(model, "artboards_panel_selection",
                                Array(ids[lo...hi]))
                 // Anchor unchanged.
             } else {
                 // No anchor — fall back to plain replace.
-                store.setPanel("artboards", "artboards_panel_selection", [hit.id])
-                store.setPanel("artboards", "panel_selection_anchor", hit.id)
+                artboardsPanelWrite(model, "artboards_panel_selection", [hit.id])
+                artboardsPanelWrite(model, "panel_selection_anchor", hit.id)
             }
         } else if cmdHeld {
             var newSel = currentSel
@@ -4103,12 +4487,18 @@ private func artboardProbeHit(
             } else {
                 newSel.append(hit.id)
             }
-            store.setPanel("artboards", "artboards_panel_selection", newSel)
+            artboardsPanelWrite(model, "artboards_panel_selection", newSel)
             // Anchor unchanged.
+        } else if currentSel.contains(hit.id) {
+            // Plain press on an artboard ALREADY selected: leave the
+            // selection alone, so a drag moves every selected artboard
+            // (§Drag-to-move, multi-select). The click resolves at mouseup
+            // (§Click-to-activate): `doc.artboard.click_narrow`. Rust, the same.
+            store.setTool("artboard", "click_narrows", hit.id)
         } else {
             // Plain — replace, set anchor.
-            store.setPanel("artboards", "artboards_panel_selection", [hit.id])
-            store.setPanel("artboards", "panel_selection_anchor", hit.id)
+            artboardsPanelWrite(model, "artboards_panel_selection", [hit.id])
+            artboardsPanelWrite(model, "panel_selection_anchor", hit.id)
         }
         return
     }
@@ -4116,8 +4506,8 @@ private func artboardProbeHit(
     // 3. Empty canvas — drag-to-create on threshold; click clears
     //    panel-selection.
     store.setTool("artboard", "mode", "creating")
-    store.setPanel("artboards", "artboards_panel_selection", [String]())
-    store.setPanel("artboards", "panel_selection_anchor", nil)
+    artboardsPanelWrite(model, "artboards_panel_selection", [String]())
+    artboardsPanelWrite(model, "panel_selection_anchor", nil)
 }
 
 /// Implementation of doc.artboard.probe_hover per
@@ -4171,11 +4561,32 @@ private func artboardProbeHover(
     store.setTool("artboard", "hover_kind", "empty")
 }
 
-/// Read the panel-selected artboard ids from the eval context.
-private func readArtboardPanelSelection(_ store: StateStore) -> [String] {
-    let active = store.evalContext()["active_document"] as? [String: Any]
-    return (active?["artboards_panel_selection_ids"] as? [Any])?
+/// One `active_document` fact a canvas-side artboard effect reads (the
+/// Artboards panel's selection or anchor): the CALL's `active_document` first,
+/// then the store's own context. A tool runs on its own store, so its host
+/// hands it the panel's facts before every event (`setDocumentFacts`); Rust's
+/// `artboard_panel_fact`, the same order.
+private func artboardPanelFact(_ store: StateStore, _ ctx: [String: Any], _ key: String) -> Any? {
+    if let v = (ctx["active_document"] as? [String: Any])?[key], !(v is NSNull) { return v }
+    return (store.evalContext()["active_document"] as? [String: Any])?[key]
+}
+
+/// The panel-selected artboard ids, by ``artboardPanelFact``.
+private func readArtboardPanelSelection(_ store: StateStore, _ ctx: [String: Any]) -> [String] {
+    (artboardPanelFact(store, ctx, "artboards_panel_selection_ids") as? [Any])?
         .compactMap { $0 as? String } ?? []
+}
+
+/// Write one Artboards-panel key in the MODEL's store, where the panel reads
+/// it, seeding the panel's scope from its declared defaults first: `setPanel`
+/// drops a write to a panel with no scope (Rust `apply_tool_panel_writes`).
+private func artboardsPanelWrite(_ model: Model, _ key: String, _ value: Any?) {
+    let store = model.stateStore
+    if !store.hasPanel(artboardsPanelScope) {
+        store.initPanel(artboardsPanelScope,
+                        defaults: WorkspaceData.load()?.panelStateDefaults(artboardsPanelScope) ?? [:])
+    }
+    store.setPanel(artboardsPanelScope, key, value)
 }
 
 /// True iff `inner` (an element's bbox) is fully contained in
@@ -4323,7 +4734,7 @@ private func artboardTranslateFromPreview(
 /// doc.artboard.move_apply implementation per ARTBOARD_TOOL.md
 /// §Drag-to-move.
 private func artboardMoveApply(
-    model: Model, store: StateStore,
+    model: Model, store: StateStore, ctx: [String: Any],
     pressX: Double, pressY: Double,
     cursorX: Double, cursorY: Double,
     shiftHeld: Bool
@@ -4333,7 +4744,7 @@ private func artboardMoveApply(
     if shiftHeld {
         if abs(dx) > abs(dy) { dy = 0 } else { dx = 0 }
     }
-    var targetIds = readArtboardPanelSelection(store)
+    var targetIds = readArtboardPanelSelection(store, ctx)
     if targetIds.isEmpty {
         // Single-artboard fallback to hit_artboard_id (set by
         // probe_hit). Same shape as Rust.
@@ -4530,8 +4941,12 @@ private func artboardResizeApply(
 private func artboardResizeCommit(model: Model, store: StateStore) {
     let toolCtx = store.evalContext()["tool"] as? [String: Any]
     guard let abCtx = toolCtx?["artboard"] as? [String: Any] else { return }
-    let cursorX = (abCtx["cursor_x"] as? Double) ?? 0
-    let cursorY = (abCtx["cursor_y"] as? Double) ?? 0
+    // Through NSNumber, as artboardMoveCommit reads them: the evaluator
+    // stores a whole-number cursor as an Int, and a plain `as? Double` then
+    // reads 0, so a resize ending on a whole point collapsed the artboard to
+    // 1 x 1 (found 2026-10-16 by the first test to drive a resize here).
+    let cursorX = (abCtx["cursor_x"] as? NSNumber)?.doubleValue ?? 0
+    let cursorY = (abCtx["cursor_y"] as? NSNumber)?.doubleValue ?? 0
     let shiftHeld = (abCtx["shift_held"] as? Bool) ?? false
     let altHeld = (abCtx["alt_held"] as? Bool) ?? false
     let handlePos = (abCtx["hit_handle_pos"] as? String) ?? ""
@@ -4634,8 +5049,8 @@ private func artboardDuplicateInit(model: Model, store: StateStore) {
 
 /// doc.artboard.delete_panel_selected — at-least-one invariant
 /// per ARTBOARDS.md.
-private func artboardDeletePanelSelected(model: Model, store: StateStore) {
-    let targetIds = readArtboardPanelSelection(store)
+private func artboardDeletePanelSelected(model: Model, store: StateStore, ctx: [String: Any]) {
+    let targetIds = readArtboardPanelSelection(store, ctx)
     if targetIds.isEmpty { return }
     let total = model.document.artboards.count
     if targetIds.count >= total { return }  // invariant block
@@ -4651,7 +5066,7 @@ private func artboardDeletePanelSelected(model: Model, store: StateStore) {
 /// doc.artboard.move_commit — re-applies translate with integer-pt
 /// rounded displacement vector (preserves multi-select relative
 /// spacing).
-private func artboardMoveCommit(model: Model, store: StateStore) {
+private func artboardMoveCommit(model: Model, store: StateStore, ctx: [String: Any]) {
     let toolCtx = store.evalContext()["tool"] as? [String: Any]
     guard let abCtx = toolCtx?["artboard"] as? [String: Any] else { return }
     // press_x / cursor_x are stored via `set: ... = event.x`, whose
@@ -4675,7 +5090,7 @@ private func artboardMoveCommit(model: Model, store: StateStore) {
     dx = dx.rounded()
     dy = dy.rounded()
 
-    var targetIds = readArtboardPanelSelection(store)
+    var targetIds = readArtboardPanelSelection(store, ctx)
     if targetIds.isEmpty {
         if let id = abCtx["hit_artboard_id"] as? String {
             targetIds = [id]

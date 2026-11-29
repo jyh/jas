@@ -44,7 +44,9 @@
         "col": 0,
         "visible": true,
         "dyn_visible": false,
-        "bind": [],
+        "bind": [
+          "value"
+        ],
         "style": []
       },
       {
@@ -203,7 +205,7 @@
           0
         ],
         "type": "icon_button",
-        "id": "",
+        "id": "arrow_alt_partial_selection",
         "kind": "icon_button",
         "col": 0,
         "visible": true,
@@ -222,7 +224,7 @@
           1
         ],
         "type": "icon_button",
-        "id": "",
+        "id": "arrow_alt_interior_selection",
         "kind": "icon_button",
         "col": 0,
         "visible": true,
@@ -241,7 +243,7 @@
           2
         ],
         "type": "icon_button",
-        "id": "",
+        "id": "arrow_alt_magic_wand",
         "kind": "icon_button",
         "col": 0,
         "visible": true,
@@ -532,7 +534,9 @@
         "col": 0,
         "visible": true,
         "dyn_visible": false,
-        "bind": [],
+        "bind": [
+          "icon"
+        ],
         "style": [
           "size"
         ]
@@ -1266,7 +1270,7 @@
           2
         ],
         "type": "button",
-        "id": "",
+        "id": "ao_cancel",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -1280,7 +1284,7 @@
           3
         ],
         "type": "button",
-        "id": "",
+        "id": "ao_ok",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -2568,6 +2572,104 @@
     ]
   },
   {
+    "name": "brush_library_save",
+    "function": "widget_tree",
+    "args": {
+      "dialog": "brush_library_save",
+      "ctx": {}
+    },
+    "expected": [
+      {
+        "path": [],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          1
+        ],
+        "type": "text_input",
+        "id": "brush_lib_name_input",
+        "kind": "text_input",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "value"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          2
+        ],
+        "type": "row",
+        "id": "",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "gap",
+          "justify"
+        ]
+      },
+      {
+        "path": [
+          2,
+          0
+        ],
+        "type": "button",
+        "id": "",
+        "kind": "button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          2,
+          1
+        ],
+        "type": "button",
+        "id": "",
+        "kind": "button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "disabled"
+        ],
+        "style": []
+      }
+    ]
+  },
+  {
     "name": "brush_options",
     "function": "widget_tree",
     "args": {
@@ -3397,6 +3499,7 @@
         "style": [
           "flex",
           "min_height",
+          "min_width",
           "width"
         ]
       },
@@ -3412,7 +3515,9 @@
         "col": 0,
         "visible": true,
         "dyn_visible": false,
-        "bind": [],
+        "bind": [
+          "checked"
+        ],
         "style": []
       },
       {
@@ -3558,7 +3663,9 @@
         "col": 0,
         "visible": true,
         "dyn_visible": false,
-        "bind": [],
+        "bind": [
+          "value"
+        ],
         "style": [
           "width"
         ]
@@ -3652,7 +3759,9 @@
         "col": 0,
         "visible": true,
         "dyn_visible": false,
-        "bind": [],
+        "bind": [
+          "value"
+        ],
         "style": [
           "width"
         ]
@@ -3746,7 +3855,9 @@
         "col": 0,
         "visible": true,
         "dyn_visible": false,
-        "bind": [],
+        "bind": [
+          "value"
+        ],
         "style": [
           "width"
         ]
@@ -3966,7 +4077,9 @@
         "col": 0,
         "visible": true,
         "dyn_visible": false,
-        "bind": [],
+        "bind": [
+          "value"
+        ],
         "style": [
           "width"
         ]
@@ -4060,7 +4173,9 @@
         "col": 0,
         "visible": true,
         "dyn_visible": false,
-        "bind": [],
+        "bind": [
+          "value"
+        ],
         "style": [
           "width"
         ]
@@ -4154,7 +4269,9 @@
         "col": 0,
         "visible": true,
         "dyn_visible": false,
-        "bind": [],
+        "bind": [
+          "value"
+        ],
         "style": [
           "width"
         ]
@@ -4231,7 +4348,9 @@
         "col": 0,
         "visible": true,
         "dyn_visible": false,
-        "bind": [],
+        "bind": [
+          "value"
+        ],
         "style": [
           "width"
         ]
@@ -4307,7 +4426,9 @@
         "col": 0,
         "visible": true,
         "dyn_visible": false,
-        "bind": [],
+        "bind": [
+          "value"
+        ],
         "style": [
           "width"
         ]
@@ -4383,7 +4504,9 @@
         "col": 0,
         "visible": true,
         "dyn_visible": false,
-        "bind": [],
+        "bind": [
+          "value"
+        ],
         "style": [
           "width"
         ]
@@ -4459,7 +4582,9 @@
         "col": 0,
         "visible": true,
         "dyn_visible": false,
-        "bind": [],
+        "bind": [
+          "value"
+        ],
         "style": [
           "width"
         ]
@@ -4535,7 +4660,9 @@
         "col": 0,
         "visible": true,
         "dyn_visible": false,
-        "bind": [],
+        "bind": [
+          "value"
+        ],
         "style": [
           "width"
         ]
@@ -6296,6 +6423,104 @@
     ]
   },
   {
+    "name": "gradient_library_save",
+    "function": "widget_tree",
+    "args": {
+      "dialog": "gradient_library_save",
+      "ctx": {}
+    },
+    "expected": [
+      {
+        "path": [],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          1
+        ],
+        "type": "text_input",
+        "id": "gradient_lib_name_input",
+        "kind": "text_input",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "value"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          2
+        ],
+        "type": "row",
+        "id": "",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "gap",
+          "justify"
+        ]
+      },
+      {
+        "path": [
+          2,
+          0
+        ],
+        "type": "button",
+        "id": "",
+        "kind": "button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          2,
+          1
+        ],
+        "type": "button",
+        "id": "",
+        "kind": "button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "disabled"
+        ],
+        "style": []
+      }
+    ]
+  },
+  {
     "name": "hand_alternates",
     "function": "widget_tree",
     "args": {
@@ -6322,7 +6547,7 @@
           0
         ],
         "type": "icon_button",
-        "id": "",
+        "id": "hand_alt_hand",
         "kind": "icon_button",
         "col": 0,
         "visible": true,
@@ -6341,7 +6566,7 @@
           1
         ],
         "type": "icon_button",
-        "id": "",
+        "id": "hand_alt_zoom",
         "kind": "icon_button",
         "col": 0,
         "visible": true,
@@ -6958,7 +7183,7 @@
           1
         ],
         "type": "button",
-        "id": "",
+        "id": "lo_cancel",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -6972,7 +7197,7 @@
           2
         ],
         "type": "button",
-        "id": "",
+        "id": "lo_ok",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -9189,7 +9414,7 @@
           0
         ],
         "type": "icon_button",
-        "id": "",
+        "id": "pen_alt_pen",
         "kind": "icon_button",
         "col": 0,
         "visible": true,
@@ -9208,7 +9433,7 @@
           1
         ],
         "type": "icon_button",
-        "id": "",
+        "id": "pen_alt_add_anchor_point",
         "kind": "icon_button",
         "col": 0,
         "visible": true,
@@ -9227,7 +9452,7 @@
           2
         ],
         "type": "icon_button",
-        "id": "",
+        "id": "pen_alt_delete_anchor_point",
         "kind": "icon_button",
         "col": 0,
         "visible": true,
@@ -9246,7 +9471,7 @@
           3
         ],
         "type": "icon_button",
-        "id": "",
+        "id": "pen_alt_anchor_point",
         "kind": "icon_button",
         "col": 0,
         "visible": true,
@@ -9289,7 +9514,7 @@
           0
         ],
         "type": "icon_button",
-        "id": "",
+        "id": "pencil_alt_pencil",
         "kind": "icon_button",
         "col": 0,
         "visible": true,
@@ -9308,7 +9533,7 @@
           1
         ],
         "type": "icon_button",
-        "id": "",
+        "id": "pencil_alt_paintbrush",
         "kind": "icon_button",
         "col": 0,
         "visible": true,
@@ -9327,7 +9552,7 @@
           2
         ],
         "type": "icon_button",
-        "id": "",
+        "id": "pencil_alt_blob_brush",
         "kind": "icon_button",
         "col": 0,
         "visible": true,
@@ -9346,7 +9571,7 @@
           3
         ],
         "type": "icon_button",
-        "id": "",
+        "id": "pencil_alt_path_eraser",
         "kind": "icon_button",
         "col": 0,
         "visible": true,
@@ -9365,7 +9590,7 @@
           4
         ],
         "type": "icon_button",
-        "id": "",
+        "id": "pencil_alt_smooth",
         "kind": "icon_button",
         "col": 0,
         "visible": true,
@@ -9792,7 +10017,7 @@
           0
         ],
         "type": "button",
-        "id": "",
+        "id": "sct_cancel_btn",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -9806,7 +10031,7 @@
           1
         ],
         "type": "button",
-        "id": "",
+        "id": "sct_discard_btn",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -9820,7 +10045,7 @@
           2
         ],
         "type": "button",
-        "id": "",
+        "id": "sct_save_btn",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -9887,7 +10112,7 @@
           0
         ],
         "type": "button",
-        "id": "",
+        "id": "scw_cancel_btn",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -9901,7 +10126,7 @@
           1
         ],
         "type": "button",
-        "id": "",
+        "id": "scw_dont_save_btn",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -9915,7 +10140,7 @@
           2
         ],
         "type": "button",
-        "id": "",
+        "id": "scw_save_btn",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -9929,7 +10154,7 @@
           3
         ],
         "type": "button",
-        "id": "",
+        "id": "scw_save_all_btn",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -9966,7 +10191,7 @@
           0
         ],
         "type": "icon_button",
-        "id": "",
+        "id": "scale_alt_scale",
         "kind": "icon_button",
         "col": 0,
         "visible": true,
@@ -9985,7 +10210,7 @@
           1
         ],
         "type": "icon_button",
-        "id": "",
+        "id": "scale_alt_shear",
         "kind": "icon_button",
         "col": 0,
         "visible": true,
@@ -10635,7 +10860,7 @@
           0
         ],
         "type": "icon_button",
-        "id": "",
+        "id": "shape_alt_rectangle",
         "kind": "icon_button",
         "col": 0,
         "visible": true,
@@ -10654,7 +10879,7 @@
           1
         ],
         "type": "icon_button",
-        "id": "",
+        "id": "shape_alt_rounded_rectangle",
         "kind": "icon_button",
         "col": 0,
         "visible": true,
@@ -10673,7 +10898,7 @@
           2
         ],
         "type": "icon_button",
-        "id": "",
+        "id": "shape_alt_ellipse",
         "kind": "icon_button",
         "col": 0,
         "visible": true,
@@ -10692,7 +10917,7 @@
           3
         ],
         "type": "icon_button",
-        "id": "",
+        "id": "shape_alt_polygon",
         "kind": "icon_button",
         "col": 0,
         "visible": true,
@@ -10711,7 +10936,7 @@
           4
         ],
         "type": "icon_button",
-        "id": "",
+        "id": "shape_alt_star",
         "kind": "icon_button",
         "col": 0,
         "visible": true,
@@ -11125,7 +11350,9 @@
         "col": 0,
         "visible": true,
         "dyn_visible": false,
-        "bind": [],
+        "bind": [
+          "value"
+        ],
         "style": []
       },
       {
@@ -13285,7 +13512,7 @@
           0
         ],
         "type": "icon_button",
-        "id": "",
+        "id": "text_alt_type",
         "kind": "icon_button",
         "col": 0,
         "visible": true,
@@ -13304,7 +13531,7 @@
           1
         ],
         "type": "icon_button",
-        "id": "",
+        "id": "text_alt_type_on_a_path",
         "kind": "icon_button",
         "col": 0,
         "visible": true,
@@ -13365,7 +13592,9 @@
         "col": 0,
         "visible": true,
         "dyn_visible": false,
-        "bind": [],
+        "bind": [
+          "value"
+        ],
         "style": []
       },
       {

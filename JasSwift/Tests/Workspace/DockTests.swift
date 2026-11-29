@@ -594,21 +594,34 @@ private func testLayout() -> WorkspaceLayout {
 }
 
 @Test func toggleGradientAndConceptsShowThenHide() {
-    // The two halves the JasCommands toggle_panel arm calls, for the panels
-    // that were unreachable: SHOW (showPanelInLastGroup) then HIDE (closePanel
-    // at the summoned address). Empty group auto-removed on hide.
+    // The op the JasCommands toggle_panel arm calls (`opTogglePanel`, the
+    // action's YAML `layout:` effect), for the panels that were unreachable:
+    // the first toggle SHOWS (appended to the last group), the second HIDES
+    // (the emptied group, if any, auto-removed). The arm itself is a private
+    // SwiftUI Commands method with no harness; its one line is this op.
     for kind: PanelKind in [.gradient, .concepts] {
         var l = testLayout()
-        let id = rightDockId(l)
         #expect(!l.isPanelVisible(kind))
-        l.showPanelInLastGroup(kind)
-        #expect(l.isPanelVisible(kind))
-        // Locate + close it (mirrors findPanel + opClosePanel in the arm).
-        let g = l.dock(id)!.groups.firstIndex { $0.panels.contains(kind) }!
-        let p = l.dock(id)!.groups[g].panels.firstIndex(of: kind)!
-        l.closePanel(pa(id.value, g, p))
-        #expect(!l.isPanelVisible(kind), "\(kind) hidden after toggle-off")
+        layoutApply(&l, opTogglePanel(kind))
+        #expect(l.panelOnScreen(kind), "\(kind) shown by the first toggle")
+        layoutApply(&l, opTogglePanel(kind))
+        #expect(!l.isPanelVisible(kind), "\(kind) hidden by the second")
     }
+}
+
+@Test func toggleColorReopenKeepsTheMode() {
+    // COLOR.md §Color modes: the mode is panel-local state kept for the
+    // session; a reopen re-populates the channel values, never the mode.
+    // Mirror of the Rust toggle_panel_color_reopen_keeps_the_mode. Driven
+    // from a non-default mode, so a reset to the HSB default reds.
+    var l = testLayout()
+    #expect(l.panelOnScreen(.color))
+    l.colorPanelMode = .cmyk
+    layoutApply(&l, opTogglePanel(.color))
+    #expect(!l.panelOnScreen(.color), "closed by the first toggle")
+    layoutApply(&l, opTogglePanel(.color))
+    #expect(l.panelOnScreen(.color), "reopened by the second")
+    #expect(l.colorPanelMode == .cmyk)
 }
 
 @Test func panelKindStrRoundTripsGradientAndConcepts() {
@@ -985,6 +998,10 @@ private func testLayout() -> WorkspaceLayout {
     var l = testLayout()
     let id = rightDockId(l)
     let fid = l.detachGroup(ga(id.value, 0), x: -500, y: -100)!
+    // The detach floors y itself (`floatingTop`), so put a stored y above the
+    // area back by hand: a layout saved before that floor can still load one,
+    // and the clamp's own y floor is what this witnesses.
+    l.floating[l.floating.firstIndex(where: { $0.dock.id == fid })!].y = -100
     l.clampFloatingDocks(viewportW: 1000, viewportH: 800)
     let fd = l.floatingDock(fid)!
     #expect(fd.x >= -fd.dock.width + 50)
@@ -1267,4 +1284,77 @@ private func testLayout() -> WorkspaceLayout {
     #expect(c.savedLayouts.contains("Custom"))
     c.registerLayout("Custom")
     #expect(c.savedLayouts.count == 2)
+}
+
+// MARK: - toggle_pane op (the Window menu's Toolbar / Panels item)
+
+/// The Window menu dispatches `opTogglePane`: once hides the visible toolbar,
+/// twice shows it again. Pins the builder's spelling against `layoutApply`,
+/// which skips an unknown verb silently. Mirror of Rust's
+/// `op_toggle_pane_hides_then_shows`.
+@Test func opTogglePaneHidesThenShows() {
+    var l = WorkspaceLayout.defaultLayout()
+    l.ensurePaneLayout(viewportW: 1200, viewportH: 800)
+    #expect(l.panes()!.isPaneVisible(.toolbar))
+    layoutApply(&l, opTogglePane(.toolbar))
+    #expect(!l.panes()!.isPaneVisible(.toolbar), "one toggle hides the toolbar")
+    layoutApply(&l, opTogglePane(.toolbar))
+    #expect(l.panes()!.isPaneVisible(.toolbar), "a second toggle shows it again")
+}
+
+/// Row 160: the default dock IS `default_layouts.yaml`'s `Default`, read from
+/// the compiled bundle, never a hand copy. The expectation is derived from the
+/// bundle's bytes here (the twin of Rust's
+/// `the_default_dock_is_the_specs_default_layout`), so a YAML edit moves it.
+@Test func theDefaultDockIsTheSpecsDefaultLayout() throws {
+    let ws = try #require(WorkspaceData.load(), "the compiled bundle")
+    let layouts = try #require(ws.data["default_layouts"] as? [String: Any])
+    let dflt = try #require(layouts["Default"] as? [String: Any])
+    let dock = try #require(dflt["dock"] as? [String: Any])
+    let main = try #require(dock["dock_main"] as? [String: Any])
+    let groups = try #require(main["groups"] as? [[String: Any]])
+    let want: [[String]] = groups.map { ($0["panels"] as? [String]) ?? [] }
+    let wantActive: [Int] = groups.map { ($0["active"] as? Int) ?? 0 }
+    #expect(want.count >= 2, "a real population: \(want)")
+    let l = WorkspaceLayout.defaultLayout()
+    let got = l.anchoredDock(.right)!.groups
+    #expect(got.map { $0.panels.map(layoutPanelKindStr) } == want, "the default dock vs default_layouts.yaml Default")
+    #expect(got.map { $0.active } == wantActive)
+}
+
+// Row 315 (measured live on the Mac 11-28): a layout saved in a 480-high window
+// kept its 452-high dock when the app opened at 900, because launch only ran
+// `ensurePaneLayout` (which creates and never refits) and `.onChange(of:)` does
+// not fire for the size a window opens at; a wheel below the old dock reached
+// nothing. Twin of Rust `refit_pane_layout` (the web's row 116 rule at mount).
+@Test func refitPaneLayoutRescalesALayoutSavedAtAnotherSize() {
+    var l = WorkspaceLayout.named("Default")
+    l.ensurePaneLayout(viewportW: 1200, viewportH: 452)
+    func dockH(_ l: WorkspaceLayout) -> Double? { l.panes()?.panes.first { $0.kind == .dock }?.height }
+    #expect(dockH(l) == 452)
+    l.markSaved()
+    let changed = l.refitPaneLayout(viewportW: 1200, viewportH: 872)
+    #expect(changed, "a different size refits")
+    #expect(l.panes()?.viewportWidth == 1200 && l.panes()?.viewportHeight == 872)
+    #expect(dockH(l) == 872, "the dock takes the new height")
+    #expect(l.needsSave(), "a refit bumps the layout")
+}
+
+@Test func refitPaneLayoutIsANoopAtTheSameSize() {
+    var l = WorkspaceLayout.named("Default")
+    l.ensurePaneLayout(viewportW: 1200, viewportH: 900)
+    l.markSaved()
+    let before = l.panes()?.panes.map { [$0.x, $0.y, $0.width, $0.height] }
+    let changed = l.refitPaneLayout(viewportW: 1200.4, viewportH: 899.6)
+    #expect(!changed, "within 0.5 is the same size")
+    #expect(!l.needsSave(), "no bump")
+    #expect(l.panes()?.panes.map { [$0.x, $0.y, $0.width, $0.height] } == before, "nothing moved")
+}
+
+@Test func refitPaneLayoutWithoutAPaneLayoutDoesNothing() {
+    var l = WorkspaceLayout.named("Default")
+    #expect(l.paneLayout == nil)
+    let changed = l.refitPaneLayout(viewportW: 1200, viewportH: 900)
+    #expect(!changed)
+    #expect(l.paneLayout == nil)
 }

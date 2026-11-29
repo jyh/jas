@@ -11,6 +11,26 @@ from workspace_interpreter.expr_parser import (
 from workspace_interpreter import color_util
 
 
+def _index_path(v: Value):
+    """A PATH value, a list of non-negative integers, or a ``__path__`` marker
+    as a tuple of indices; ``None`` for anything else (``as_path``)."""
+    if v.type == ValueType.PATH:
+        return tuple(v.value)
+    items = v.value
+    if v.type == ValueType.STRING and isinstance(items, dict):
+        items = items.get("__path__") if len(items) == 1 else None
+    elif v.type != ValueType.LIST:
+        items = None
+    if not isinstance(items, (list, tuple)):
+        return None
+    out = []
+    for i in items:
+        if isinstance(i, bool) or not isinstance(i, (int, float)) or i < 0 or i != int(i):
+            return None
+        out.append(int(i))
+    return tuple(out)
+
+
 def eval_node(node, ctx: dict) -> Value:
     """Evaluate an AST node against a context dict of namespaces.
 
@@ -101,6 +121,24 @@ def _eval_literal(node: Literal, ctx: dict = None) -> Value:
 # ── Path resolution ──────────────────────────────────────────
 
 
+def _path_member(indices: tuple, member: str) -> Value:
+    """A PATH's computed property (Phase 3 §6.2): ``depth``, ``parent``,
+    ``id`` and ``indices``; null for any other name. One copy for both
+    readers: a dot access on a computed value, and a dotted name whose head
+    is a PATH (a lambda parameter, STATUS-jas row 143)."""
+    if member == "depth":
+        return Value.number(len(indices))
+    if member == "parent":
+        if len(indices) == 0:
+            return Value.null()
+        return Value.path(indices[:-1])
+    if member == "id":
+        return Value.string(".".join(str(i) for i in indices))
+    if member == "indices":
+        return Value.list_(list(indices))
+    return Value.null()
+
+
 def _eval_path(segments: list[str], ctx: dict) -> Value:
     if not segments:
         return Value.null()
@@ -110,7 +148,10 @@ def _eval_path(segments: list[str], ctx: dict) -> Value:
     if obj is None:
         return Value.null()
 
-    for seg in segments[1:]:
+    for i, seg in enumerate(segments[1:]):
+        if isinstance(obj, Value) and obj.type == ValueType.PATH:
+            # A typed PATH (a lambda parameter): its member, then nothing more.
+            return _path_member(obj.value, seg) if i == len(segments) - 2 else Value.null()
         if isinstance(obj, dict):
             if seg in obj:
                 obj = obj[seg]
@@ -146,18 +187,7 @@ def _eval_dot_access(node: DotAccess, ctx: dict) -> Value:
 
     # Path computed properties (Phase 3 §6.2)
     if obj_val.type == ValueType.PATH:
-        indices = obj_val.value  # tuple[int, ...]
-        if node.member == "depth":
-            return Value.number(len(indices))
-        if node.member == "parent":
-            if len(indices) == 0:
-                return Value.null()
-            return Value.path(indices[:-1])
-        if node.member == "id":
-            return Value.string(".".join(str(i) for i in indices))
-        if node.member == "indices":
-            return Value.list_(list(indices))
-        return Value.null()
+        return _path_member(obj_val.value, node.member)
 
     # List methods
     if obj_val.type == ValueType.LIST and node.member == "length":
@@ -248,7 +278,10 @@ def _apply_closure(closure: Value, args: list[Value], caller_ctx: dict) -> Value
         if k in caller_ctx:
             call_ctx[k] = caller_ctx[k]
     for p, a in zip(params, args):
-        call_ctx[p] = a.value if a.type != ValueType.CLOSURE else a
+        # A CLOSURE and a PATH stay typed. A PATH's bare value is a tuple, which
+        # reads back as the string "(0,)", so `.depth` and `as_path` of a lambda
+        # parameter were null (STATUS-jas row 143).
+        call_ctx[p] = a if a.type in (ValueType.CLOSURE, ValueType.PATH) else a.value
     return eval_node(body, call_ctx)
 
 
@@ -263,6 +296,14 @@ _COLOR_DECOMPOSE = {
     "cmyk_m": lambda r, g, b: color_util.rgb_to_cmyk(r, g, b)[1],
     "cmyk_y": lambda r, g, b: color_util.rgb_to_cmyk(r, g, b)[2],
     "cmyk_k": lambda r, g, b: color_util.rgb_to_cmyk(r, g, b)[3],
+}
+
+
+#: The Gradient panel menu's stop transforms: builtin name → gradient_law function.
+_GRADIENT_TRANSFORMS = {
+    "gradient_reversed": "reverse_stops",
+    "gradient_distributed": "distribute_stops",
+    "gradient_midpoints_reset": "reset_midpoints",
 }
 
 
@@ -412,6 +453,50 @@ def _eval_func(node: FuncCall, ctx: dict) -> Value:
             indices.append(int(v.value))
         return Value.path(tuple(indices))
 
+    if name == "as_path":
+        # A list of child indices, or a path marker, as a PATH value; null for
+        # anything else (STATUS-jas item 38 step 3c: an effect writing paths
+        # from a row's `node.path`, which is a list).
+        if len(node.args) != 1:
+            return Value.null()
+        p = _index_path(eval_node(node.args[0], ctx))
+        return Value.null() if p is None else Value.path(p)
+
+    if name == "tree_row_range":
+        # The rows' paths from one row to another, inclusive, in row order, as
+        # path markers; [] when either end is not a row (STATUS-jas item 38
+        # step 3c: a Shift-click on a Layers row). An end is a path, a list or
+        # a marker, as `as_path` reads one. An optional fourth argument is the
+        # element tree's full row list: a row in the range marked `collapsed`
+        # then brings every row under it from that list, right after it, in its
+        # order ("selecting a collapsed group includes all its descendants").
+        if len(node.args) not in (3, 4):
+            return Value.null()
+        rows = eval_node(node.args[0], ctx)
+        if rows.type != ValueType.LIST:
+            return Value.null()
+        paths = [_index_path(Value.from_python(r.get("path"))) if isinstance(r, dict) else None
+                 for r in rows.value]
+        ends = [_index_path(eval_node(a, ctx)) for a in node.args[1:3]]
+        if None in ends or ends[0] not in paths or ends[1] not in paths:
+            return Value.list_([])
+        lo, hi = sorted((paths.index(ends[0]), paths.index(ends[1])))
+        every = []
+        if len(node.args) == 4:
+            full = eval_node(node.args[3], ctx)
+            if full.type == ValueType.LIST:
+                every = [_index_path(Value.from_python(r.get("path"))) if isinstance(r, dict) else None
+                         for r in full.value]
+        out = []
+        for k in range(lo, hi + 1):
+            out.append(paths[k])
+            row = rows.value[k]
+            if every and isinstance(row, dict) and row.get("collapsed") is True:
+                n = len(paths[k])
+                out.extend(q for q in every
+                           if q is not None and len(q) > n and q[:n] == paths[k])
+        return Value.list_([{"__path__": list(p)} for p in out])
+
     if name == "path_child":
         if len(node.args) != 2:
             return Value.null()
@@ -420,6 +505,75 @@ def _eval_func(node: FuncCall, ctx: dict) -> Value:
         if p.type != ValueType.PATH or i.type != ValueType.NUMBER:
             return Value.null()
         return Value.path(p.value + (int(i.value),))
+
+    if name == "tree_visible_rows":
+        # The Layers tree's rows to draw (STATUS-jas item 38): `layers.yaml`
+        # `lp_tree`'s foreach source. Paths arrive as lists or path markers.
+        from workspace_interpreter.state_store import tree_visible_rows
+        if len(node.args) != 4:
+            return Value.null()
+        rows, collapsed, psel, ren = (eval_node(a, ctx) for a in node.args)
+
+        def as_path(v):
+            if isinstance(v, Value):
+                v = v.value
+            if isinstance(v, dict) and "__path__" in v:
+                v = v["__path__"]
+            return tuple(v) if isinstance(v, (list, tuple)) else None
+
+        def paths(v):
+            return [p for p in (as_path(x) for x in (v.value if v.type == ValueType.LIST else [])) if p is not None]
+
+        if rows.type != ValueType.LIST:
+            return Value.null()
+        return Value.list_(tree_visible_rows(rows.value, paths(collapsed), paths(psel), as_path(ren)))
+
+    if name == "tree_reveal":
+        # The Layers reveal (row 78, layers.yaml "When an element is selected
+        # on the canvas ..."): `scroll_to_selected`'s value for collapsed_paths.
+        # The collapsed entries that are NOT a strict ancestor of a selected
+        # path, in stored order and stored form; a selected container itself
+        # stays collapsed, and an entry that is not a path is kept. Paths
+        # arrive as path values, lists or markers (`as_path`'s reading).
+        if len(node.args) != 2:
+            return Value.null()
+        collapsed, selection = (eval_node(a, ctx) for a in node.args)
+        if collapsed.type != ValueType.LIST or selection.type != ValueType.LIST:
+            return Value.null()
+        selected = [p for p in (_index_path(Value.from_python(x) if not isinstance(x, Value) else x)
+                                for x in selection.value) if p is not None]
+
+        def opens(entry):
+            c = _index_path(Value.from_python(entry) if not isinstance(entry, Value) else entry)
+            return c is not None and any(len(c) < len(q) and q[:len(c)] == c for q in selected)
+
+        return Value.list_([e for e in collapsed.value if not opens(e)])
+
+    if name == "tree_rows_at":
+        # The rows of `element_tree` at the given paths, IN THE ORDER OF THE
+        # PATHS; a path with no row is skipped (row 72(a): `layers.yaml`
+        # `lp_breadcrumb`'s foreach source, over `panel.isolation_stack`).
+        # Paths arrive as lists or path markers.
+        if len(node.args) != 2:
+            return Value.null()
+        rows, ps = (eval_node(a, ctx) for a in node.args)
+        if rows.type != ValueType.LIST:
+            return Value.null()
+
+        def as_path(v):
+            if isinstance(v, Value):
+                v = v.value
+            if isinstance(v, dict) and "__path__" in v:
+                v = v["__path__"]
+            return tuple(v) if isinstance(v, (list, tuple)) else None
+
+        by_path = {}
+        for r in rows.value:
+            p = as_path(r.get("path")) if isinstance(r, dict) else None
+            if p is not None and p not in by_path:
+                by_path[p] = r
+        wanted = (as_path(x) for x in (ps.value if ps.type == ValueType.LIST else []))
+        return Value.list_([by_path[p] for p in wanted if p in by_path])
 
     if name == "path_from_id":
         if len(node.args) != 1:
@@ -467,6 +621,30 @@ def _eval_func(node: FuncCall, ctx: dict) -> Value:
                 return Value.null()
             cur = children[idx]
         return Value.from_python(cur)
+
+    # keys: map → list of strings, sorted by Unicode code point (no locale
+    # collation). The order is defined because Rust's serde_json map and
+    # Swift's Dictionary keep no insertion order. A non-map gives [].
+    # (A dict rides as a STRING-typed Value holding the dict; see from_python.)
+    if name == "keys":
+        if len(node.args) != 1:
+            return Value.list_([])
+        arg = eval_node(node.args[0], ctx)
+        if not isinstance(arg.value, dict):
+            return Value.list_([])
+        return Value.list_(sorted(str(k) for k in arg.value))
+
+    # gradient_reversed / gradient_distributed / gradient_midpoints_reset:
+    # stops → stops — the Gradient panel menu's three transforms
+    # (GRADIENT.md §Panel menu; the law is gradient_law, pinned by
+    # test_fixtures/gradient_stop/menu_transform.json). null when refused.
+    if name in ("gradient_reversed", "gradient_distributed", "gradient_midpoints_reset"):
+        if len(node.args) != 1:
+            return Value.null()
+        from workspace_interpreter import gradient_law
+        arg = eval_node(node.args[0], ctx)
+        out = getattr(gradient_law, _GRADIENT_TRANSFORMS[name])(arg.value)
+        return Value.null() if out is None else Value.list_(out)
 
     # reverse: list → list — reverses a list (useful for foreach over
     # index-sensitive paths where deletion order matters)
@@ -707,15 +885,26 @@ def _eval_func(node: FuncCall, ctx: dict) -> Value:
 
     # ── Doc-aware primitives ──────────────────────────────────
 
+    # hit_test(x, y[, root]) — a third argument, the isolation root (G11,
+    # STATUS-jas row 73), scopes the scan to that container's children: null
+    # (or an empty path) is the plain top-level scan; anything that is not a
+    # path reads as null, as a bad coordinate does.
     if name == "hit_test":
-        if len(node.args) != 2:
+        if len(node.args) not in (2, 3):
             return Value.null()
         from workspace_interpreter import doc_primitives
         vx = eval_node(node.args[0], ctx)
         vy = eval_node(node.args[1], ctx)
         if vx.type != ValueType.NUMBER or vy.type != ValueType.NUMBER:
             return Value.null()
-        path = doc_primitives.hit_test(vx.value, vy.value)
+        root = None
+        if len(node.args) == 3:
+            vr = eval_node(node.args[2], ctx)
+            if vr.type != ValueType.NULL:
+                root = _index_path(vr)
+                if root is None:
+                    return Value.null()
+        path = doc_primitives.hit_test(vx.value, vy.value, list(root) if root else None)
         return Value.path(path) if path is not None else Value.null()
 
     if name == "hit_test_deep":
@@ -728,6 +917,18 @@ def _eval_func(node: FuncCall, ctx: dict) -> Value:
             return Value.null()
         path = doc_primitives.hit_test_deep(vx.value, vy.value)
         return Value.path(path) if path is not None else Value.null()
+
+    # is_group(path) — true iff the registered document resolves the path to a
+    # Group (G11: the selection tool's double-click enters only a group).
+    # False for a non-path, no document, or a path that does not resolve.
+    if name == "is_group":
+        if len(node.args) != 1:
+            return Value.bool_(False)
+        from workspace_interpreter import doc_primitives
+        v = eval_node(node.args[0], ctx)
+        if v.type != ValueType.PATH:
+            return Value.bool_(False)
+        return Value.bool_(doc_primitives.is_group(v.value))
 
     if name == "selection_contains":
         if len(node.args) != 1:

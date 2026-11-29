@@ -13,8 +13,9 @@ anchors.
 | Anchor Point (Convert)| C        | Click / drag to toggle corner ↔ smooth |
 
 All three operate only on Path elements (not on Line / Rect /
-Polygon / Star). They walk the document one level of Group
-nesting, so an anchor inside an unlocked Group is reachable.
+Polygon / Star). All three walk every unlocked, visible Path at any
+Group depth and hit a path where it is DRAWN, through its full frame
+(see "Where a path is drawn" under the Anchor Point tool).
 
 ## Add Anchor Point tool
 
@@ -23,9 +24,16 @@ there. The click tolerance is 8 px.
 
 **Algorithm:**
 
-1. For every unlocked Path in the document (including one level
-   inside Groups), compute the closest segment to the cursor
-   using the `closest_segment_and_t` kernel.
+1. For every unlocked, visible Path in the document (at any Group depth),
+   map its commands through the path's full frame into document
+   space and compute the closest segment to the cursor there,
+   using the `closest_segment_and_t` kernel. The distance is a
+   document-space distance. The `t` found on the mapped segment is
+   the same `t` on the path's own segment, because an affine map
+   takes a segment's point at `t` to its image's point at `t`. (The
+   cursor is never mapped into the path's local space instead:
+   under a non-uniform scale that changes both the closest `t` and
+   the radius.)
 2. Keep the globally-closest (path, segment index, t, distance)
    tuple.
 3. If the minimum distance exceeds `hit_radius` (8 px), no-op.
@@ -55,8 +63,9 @@ anchor is deletable.
 
 **Algorithm:**
 
-1. Find the anchor nearest the cursor across all unlocked
-   Paths (same one-level-deep Group recursion as Add).
+1. Find the first anchor within `hit_radius` of the cursor across
+   all unlocked, visible Paths, at any Group depth, each anchor compared
+   where it is drawn.
 2. If no anchor is within `hit_radius` (8 px), no-op.
 3. Otherwise, snapshot and call `delete_anchor_from_path`:
    - Interior deletion merges the two adjacent segments into
@@ -90,6 +99,28 @@ handle independently.
    anchor. A sub-1-pixel drag is treated as a no-op (a plain
    click on a corner anchor is intentionally unchanged).
 4. **Miss** → `idle`, mouseup is a no-op.
+
+**Where a path is drawn.** The probe visits every unlocked, visible
+Path at any Group depth, in document order (the first hit is the bottom-most
+path), and compares each handle and anchor where it is DRAWN: through
+the path's full frame, every ancestor's transform and its own. So a
+path inside a scaled or rotated Group is hit at the anchor the user
+sees, and nowhere else. A Transformed live element is one element,
+and the probe reaches its child only while that element is the
+innermost isolation entry, under the frame the element gives its
+child. A path whose frame is singular (collapsed to a line or a
+point) is skipped, since a drawn point on it cannot be mapped back.
+A hidden path is never hit, and neither is a path whose group or
+layer is hidden: what the user cannot see, these tools cannot edit.
+
+The commit speaks document space and edits local space. The
+corner's release point is mapped back through the inverse frame
+before the smooth handles are placed, which is exact because the
+mirrored in-handle commutes with any affine map. The handle's drag
+is a document-space delta, mapped through the inverse frame's
+linear part, as the Partial Selection tool's handle move does. The
+no-op thresholds (1 px for a corner, 0.5 px for a handle) stay
+document-space distances.
 
 **No live preview.** The final document state is computed on
 mouseup; the user doesn't see the rearranged handles while

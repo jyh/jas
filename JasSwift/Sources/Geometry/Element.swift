@@ -12,19 +12,128 @@ func renderedTextWidth(_ s: String, family: String, weight: String, style: Strin
     var traits: NSFontDescriptor.SymbolicTraits = []
     if weight == "bold" { traits.insert(.bold) }
     if style == "italic" { traits.insert(.italic) }
-    let baseFont = NSFont(name: family, size: CGFloat(size)) ?? NSFont.systemFont(ofSize: CGFloat(size))
-    let font: NSFont
-    if !traits.isEmpty {
-        let desc = baseFont.fontDescriptor.withSymbolicTraits(traits)
-        font = NSFont(descriptor: desc, size: CGFloat(size)) ?? baseFont
-    } else {
-        font = baseFont
+    // The lookup AND the measure hold the lock (row 178): with the measure
+    // outside it, a concurrent run intermittently measured an italic job in
+    // the REGULAR face (CI 4dc577dd: Georgia 14.162 pt read 79.364, the
+    // regular width, where Georgia-Italic is 80.477), 2 runs in 20 locally.
+    return withFontLookup {
+        let baseFont = NSFont(name: family, size: CGFloat(size)) ?? NSFont.systemFont(ofSize: CGFloat(size))
+        let font = faceWithTraits(baseFont, traits, size: CGFloat(size))
+        return Double(NSAttributedString(string: s, attributes: [.font: font]).size().width)
     }
-    return Double(NSAttributedString(string: s, attributes: [.font: font]).size().width)
     #else
     return Double(s.count) * size * approxCharWidthFactor
     #endif
 }
+
+#if canImport(AppKit)
+/// One font lookup at a time in this process (STATUS-jas row 140).
+///
+/// Measured 2026-11-16: a parallel `swift test` of the forms tests hung 3 runs
+/// of 3. Each time, 14 threads sat in `renderedTextWidth` → `NSFont(name:size:)`
+/// → CoreText → a SYNCHRONOUS XPC to the system font service
+/// (`XTypeXPCClient XTCopyFontWithName` / `XTCopyFontProviders`), and none got a
+/// reply. A fresh process got fonts in milliseconds meanwhile, so the service
+/// was healthy and the wedge was this process's concurrent lookups. Every
+/// `NSFont` construction in the app goes through this lock. The measuring that
+/// follows a lookup does not, because no hung stack was in it.
+private let fontLookupLock = NSLock()
+
+func withFontLookup<T>(_ body: () -> T) -> T {
+    fontLookupLock.lock()
+    defer { fontLookupLock.unlock() }
+    return body()
+}
+
+/// How many trait lookups found no face and measured the base face instead
+/// (STATUS-jas row 188). Written and read under `fontLookupLock`.
+nonisolated(unsafe) private var faceLookupFailureCount = 0
+
+/// The face/traits pairs already logged by ``faceWithTraits``, under the lock.
+nonisolated(unsafe) private var faceLookupLogged: Set<String> = []
+
+/// Whether ``faceWithTraits`` has logged `key`, for a caller holding the lock.
+func faceLookupWasLoggedHoldingLock(_ key: String) -> Bool { faceLookupLogged.contains(key) }
+
+/// ``faceLookupFailureCount``, read under the lock.
+func faceLookupFailures() -> Int { withFontLookup { faceLookupFailureCount } }
+
+/// ``faceLookupFailureCount`` for a caller that already holds `withFontLookup`,
+/// so a test can read it before and after a lookup with no other thread's
+/// failure landing in between (the counter is process-wide and tests run in
+/// parallel).
+func faceLookupFailuresHoldingLock() -> Int { faceLookupFailureCount }
+
+/// How many trait lookups the AppKit lookup missed and CoreText found
+/// (STATUS-jas row 188, 11-21). Written and read under `fontLookupLock`.
+nonisolated(unsafe) private var faceLookupRescueCount = 0
+
+/// ``faceLookupRescueCount`` for a caller that already holds `withFontLookup`.
+func faceLookupRescuesHoldingLock() -> Int { faceLookupRescueCount }
+
+/// `base` with `traits` by CoreText (`CTFontCreateCopyWithSymbolicTraits`), the
+/// second mechanism ``faceWithTraits`` asks when the AppKit lookup misses.
+func coreTextFace(_ base: NSFont, _ traits: NSFontDescriptor.SymbolicTraits, _ size: CGFloat) -> NSFont? {
+    let t = CTFontSymbolicTraits(rawValue: traits.rawValue)
+    guard let ct = CTFontCreateCopyWithSymbolicTraits(base as CTFont, size, nil, t, t) else { return nil }
+    return ct as NSFont
+}
+
+/// `base` with the symbolic `traits` applied (STATUS-jas row 188). The caller
+/// holds `withFontLookup`. `lookup` is the AppKit lookup and `alternate` the
+/// CoreText one, parameters so a test can make either fail.
+///
+/// `nil` for either means the REAL mechanism. A line from an injected one is
+/// filed under its own dedupe key and labelled `(injected)`: until 11-22 a test's
+/// provoked miss took the real key, so a production miss of the same face in
+/// the same run printed nothing, and CI's log could not show a recurrence.
+func faceWithTraits(_ base: NSFont, _ traits: NSFontDescriptor.SymbolicTraits, size: CGFloat,
+                    lookup injectedLookup: ((NSFontDescriptor, CGFloat) -> NSFont?)? = nil,
+                    alternate injectedAlternate: ((NSFont, NSFontDescriptor.SymbolicTraits, CGFloat) -> NSFont?)? = nil) -> NSFont {
+    if traits.isEmpty { return base }
+    let lookup = injectedLookup ?? { NSFont(descriptor: $0, size: $1) }
+    let alternate = injectedAlternate ?? coreTextFace
+    let injected = injectedLookup != nil || injectedAlternate != nil
+    let keyPrefix = injected ? "injected/" : ""
+    let label = injected ? "jas (injected)" : "jas"
+    let desc = base.fontDescriptor.withSymbolicTraits(traits)
+    // CI has seen this lookup return nil intermittently, and the width was then
+    // the base face's (row 188). Try once more; then SAY so before falling back.
+    if let face = lookup(desc, size) ?? lookup(desc, size) { return face }
+    // 11-21 (CI run 44884499909): both tries missed Georgia bold, a face macOS
+    // ships. Ask CoreText before falling back, and take its face only when it
+    // carries every trait asked for. A rescue is counted apart from a failure
+    // and logged once, so a CI log still says the AppKit lookup missed.
+    if let face = alternate(base, traits, size),
+       face.fontDescriptor.symbolicTraits.isSuperset(of: traits) {
+        faceLookupRescueCount += 1
+        if faceLookupLogged.insert("\(keyPrefix)rescue/\(base.fontName)/\(traits.rawValue)").inserted {
+            NSLog("%@: the AppKit lookup missed %@ with traits 0x%x at %.3f pt; CoreText found %@ (row 188)",
+                  label, base.fontName, traits.rawValue, Double(size), face.fontName)
+        }
+        return face
+    }
+    faceLookupFailureCount += 1
+    // Row 188(b): keep as many of the traits as the family has. Bold alone,
+    // then italic alone, then the base face. Futura-Medium has no bold italic
+    // (measured on macOS 11-20), and the base face lost the bold as well.
+    // Bold goes first because the weight moves a width more than the slant.
+    // A partial face is still counted above: it is not the face asked for.
+    var face = base
+    if traits.isSuperset(of: [.bold, .italic]) {
+        for single: NSFontDescriptor.SymbolicTraits in [.bold, .italic] {
+            if let f = lookup(base.fontDescriptor.withSymbolicTraits(single), size) { face = f; break }
+        }
+    }
+    // Logged ONCE per face and traits: a family with no such face fails on
+    // every measure, and CI's first run of this read 18 lines for it in one suite.
+    if faceLookupLogged.insert("\(keyPrefix)\(base.fontName)/\(traits.rawValue)").inserted {
+        NSLog("%@: no face for %@ with traits 0x%x at %.3f pt; measuring %@ (row 188)",
+              label, base.fontName, traits.rawValue, Double(size), face.fontName)
+    }
+    return face
+}
+#endif
 
 /// Line segments per Bezier curve when flattening paths.
 public let elementFlattenSteps = 20
@@ -1677,6 +1786,10 @@ public enum Element: Equatable {
             case .compoundShape(var cs):
                 cs.operands = cs.operands.map { $0.clearingIds() }
                 return .live(.compoundShape(cs))
+            // The wrapped child is owned, so its ids are cleared too.
+            case .transformed(var t):
+                t.child = t.child.clearingIds()
+                return .live(.transformed(t))
             case .reference, .recorded, .generated:
                 return .live(cleared)
             }
@@ -1924,7 +2037,7 @@ public enum Element: Equatable {
     /// full-field rebuild it replaced was enumerated as complete — but it was
     /// the same shape as five arms that were not, and no battery watched it.
     /// `TransformAndStrokeTheseusTests.swift` watches it now.
-    private func withTransformSet(_ t: Transform) -> Element {
+    func withTransformSet(_ t: Transform) -> Element {
         switch self {
         case .line(var v): v.transform = t; return .line(v)
         case .rect(var v): v.transform = t; return .rect(v)
@@ -2044,6 +2157,39 @@ public func withFillGradient(_ element: Element, fillGradient: Gradient?) -> Ele
     default:
         return element
     }
+}
+
+/// `element` with its active attribute (fill when `fillOnTop`, else stroke)
+/// promoted from its own solid colour's seed (``seedGradient(_:)``), or
+/// `element` itself when that attribute already holds a gradient or it cannot
+/// carry one. The solid fill/stroke is kept: it is the demote target. Rust's
+/// `promote_leaf_to_gradient`.
+public func promoteLeafToGradient(_ element: Element, fillOnTop: Bool) -> Element {
+    if fillOnTop {
+        if element.fillGradient != nil { return element }
+        return withFillGradient(element, fillGradient: seedGradient(element.fill?.color))
+    }
+    if element.strokeGradient != nil { return element }
+    return withStrokeGradient(element, strokeGradient: seedGradient(element.stroke?.color))
+}
+
+/// `element` with its active attribute's gradient (fill when `fillOnTop`,
+/// else stroke) demoted to a solid of the gradient's FIRST stop (GRADIENT.md
+/// §Demotion to solid), or `element` itself when that attribute holds no
+/// gradient. The solid's other properties are kept; a member with no solid
+/// under the gradient gets one. A gradient with no stops is discarded and the
+/// solid left as it was. Rust's `demote_leaf_to_solid`.
+public func demoteLeafToSolid(_ element: Element, fillOnTop: Bool) -> Element {
+    if fillOnTop {
+        guard let g = element.fillGradient else { return element }
+        let out = withFillGradient(element, fillGradient: nil)
+        guard let c = g.stops.first.flatMap({ Color.fromHex($0.color) }) else { return out }
+        return withFill(out, fill: Fill(color: c, opacity: element.fill?.opacity ?? 1.0))
+    }
+    guard let g = element.strokeGradient else { return element }
+    let out = withStrokeGradient(element, strokeGradient: nil)
+    guard let c = g.stops.first.flatMap({ Color.fromHex($0.color) }) else { return out }
+    return withStroke(out, stroke: ColorPanel.recolorStroke(element.stroke, c))
 }
 
 /// Return a copy of the element with its `strokeGradient` replaced.
@@ -3616,6 +3762,12 @@ public struct Layer: Equatable {
     public internal(set) var isolatedBlending: Bool
     /// See ``Group/knockoutGroup``.
     public internal(set) var knockoutGroup: Bool
+    /// The layer's own colour (STATUS-jas row 53(b)): a lowercase `#rrggbb`,
+    /// or nil for a layer that has none. No reader invents one; the Layers
+    /// row falls back to the selection colour. Layer Options writes it.
+    /// Group has no such field. Every codec reads through
+    /// ``normalizeLayerColor(_:)``.
+    public internal(set) var color: String?
 
     /// Convenience accessor that returns the empty string when the
     /// layer is unnamed. Most callers should use `name ?? ""` directly,
@@ -3630,7 +3782,8 @@ public struct Layer: Equatable {
                 isolatedBlending: Bool = false,
                 knockoutGroup: Bool = false,
                 mask: Mask? = nil,
-                id: String? = nil) {
+                id: String? = nil,
+                color: String? = nil) {
         self.name = Layer.normalizedName(name)
         self.id = id
         self.children = children
@@ -3641,6 +3794,7 @@ public struct Layer: Equatable {
         self.isolatedBlending = isolatedBlending
         self.knockoutGroup = knockoutGroup
         self.mask = mask
+        self.color = color
     }
 
     public var bounds: BBox {
@@ -3651,6 +3805,17 @@ public struct Layer: Equatable {
         let maxY = all.map { $0.y + $0.height }.max()!
         return (minX, minY, maxX - minX, maxY - minY)
     }
+}
+
+/// A layer colour as stored: `#rrggbb` lowercased, or nil for anything else
+/// (absent, empty, a name, a short form), so an unparsable value drops the
+/// colour and keeps the layer. Mirrors the reference `normalize_layer_color`
+/// and Rust `normalize_layer_color`.
+public func normalizeLayerColor(_ v: String?) -> String? {
+    guard let v = v, v.count == 7, v.hasPrefix("#") else { return nil }
+    let hex = v.dropFirst()
+    guard hex.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return nil }
+    return "#" + hex.lowercased()
 }
 
 // MARK: - Stable-identity helpers
@@ -3752,6 +3917,11 @@ extension Layer {
 
     public func withVisibility(_ visibility: Visibility) -> Layer {
         var v = self; v.visibility = visibility; return v
+    }
+
+    /// Clone-then-mutate the layer's own colour (STATUS-jas row 53(b)).
+    public func withColor(_ color: String?) -> Layer {
+        var v = self; v.color = color; return v
     }
 }
 

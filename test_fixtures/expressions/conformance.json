@@ -36,6 +36,36 @@
     "type": "bool"
   },
   {
+    "expr": "state.a == state.b",
+    "state": {
+      "a": [
+        0,
+        1
+      ],
+      "b": [
+        0,
+        1
+      ]
+    },
+    "expected": true,
+    "type": "bool"
+  },
+  {
+    "expr": "state.a == state.c",
+    "state": {
+      "a": [
+        0,
+        1
+      ],
+      "c": [
+        0,
+        2
+      ]
+    },
+    "expected": false,
+    "type": "bool"
+  },
+  {
     "expr": "state.count > 0",
     "state": {
       "count": 3
@@ -768,6 +798,106 @@
     "type": "number"
   },
   {
+    "expr": "filter(state.sel, fun p -> p.depth == 1).length",
+    "state": {
+      "sel": [
+        {
+          "__path__": [
+            0
+          ]
+        },
+        {
+          "__path__": [
+            1,
+            0
+          ]
+        },
+        {
+          "__path__": [
+            2
+          ]
+        }
+      ]
+    },
+    "expected": 2,
+    "type": "number"
+  },
+  {
+    "expr": "any(state.sel, fun p -> p.depth == 2)",
+    "state": {
+      "sel": [
+        {
+          "__path__": [
+            0
+          ]
+        },
+        {
+          "__path__": [
+            1,
+            0
+          ]
+        }
+      ]
+    },
+    "expected": true,
+    "type": "bool"
+  },
+  {
+    "expr": "reverse([1, 2, 3])[0]",
+    "expected": 3,
+    "type": "number"
+  },
+  {
+    "expr": "fold(reverse([1, 2, 3]), 0, fun (acc, x) -> acc * 10 + x)",
+    "expected": 321,
+    "type": "number"
+  },
+  {
+    "expr": "reverse([]).length",
+    "expected": 0,
+    "type": "number"
+  },
+  {
+    "expr": "reverse(5) == null",
+    "expected": true,
+    "type": "bool"
+  },
+  {
+    "expr": "anchor_offset_x('top_right', 100)",
+    "expected": 100,
+    "type": "number"
+  },
+  {
+    "expr": "anchor_offset_x('center', 100)",
+    "expected": 50,
+    "type": "number"
+  },
+  {
+    "expr": "anchor_offset_x('nowhere', 100)",
+    "expected": 0,
+    "type": "number"
+  },
+  {
+    "expr": "anchor_offset_y('bottom_center', 80)",
+    "expected": 80,
+    "type": "number"
+  },
+  {
+    "expr": "anchor_offset_y('middle_left', 80)",
+    "expected": 40,
+    "type": "number"
+  },
+  {
+    "expr": "anchor_offset_y('top_right', 80)",
+    "expected": 0,
+    "type": "number"
+  },
+  {
+    "expr": "anchor_offset_x(5, 10) == null",
+    "expected": true,
+    "type": "bool"
+  },
+  {
     "expr": "all([true, false])",
     "expected": null,
     "type": "null"
@@ -1016,5 +1146,625 @@
     "expr": "\"\" + 5",
     "expected": "5",
     "type": "string"
+  },
+  {
+    "expr": "as_path(state.a) == path(1, 0)",
+    "state": {
+      "a": [
+        1,
+        0
+      ]
+    },
+    "expected": true,
+    "type": "bool"
+  },
+  {
+    "expr": "\"\" + as_path(state.a)",
+    "state": {
+      "a": [
+        1,
+        0
+      ]
+    },
+    "expected": "1.0",
+    "type": "string"
+  },
+  {
+    "expr": "\"\" + as_path(state.m)",
+    "state": {
+      "m": {
+        "__path__": [
+          2,
+          3
+        ]
+      }
+    },
+    "expected": "2.3",
+    "type": "string"
+  },
+  {
+    "expr": "as_path(state.e) == path()",
+    "state": {
+      "e": []
+    },
+    "expected": true,
+    "type": "bool"
+  },
+  {
+    "expr": "as_path(state.neg) == null",
+    "state": {
+      "neg": [
+        1,
+        -1
+      ]
+    },
+    "expected": true,
+    "type": "bool"
+  },
+  {
+    "expr": "as_path(state.frac) == null",
+    "state": {
+      "frac": [
+        1.5
+      ]
+    },
+    "expected": true,
+    "type": "bool"
+  },
+  {
+    "expr": "as_path(state.s) == null",
+    "state": {
+      "s": "1.0"
+    },
+    "expected": true,
+    "type": "bool"
+  },
+  {
+    "expr": "tree_row_range(state.rows, path(0), path(1, 0)).length",
+    "state": {
+      "rows": [
+        {
+          "path": [
+            0
+          ]
+        },
+        {
+          "path": [
+            1
+          ]
+        },
+        {
+          "path": [
+            1,
+            0
+          ]
+        },
+        {
+          "path": [
+            2
+          ]
+        }
+      ]
+    },
+    "expected": 3,
+    "type": "number"
+  },
+  {
+    "expr": "\"\" + as_path(tree_row_range(state.rows, path(1, 0), path(0))[0])",
+    "state": {
+      "rows": [
+        {
+          "path": [
+            0
+          ]
+        },
+        {
+          "path": [
+            1
+          ]
+        },
+        {
+          "path": [
+            1,
+            0
+          ]
+        },
+        {
+          "path": [
+            2
+          ]
+        }
+      ]
+    },
+    "expected": "0",
+    "type": "string"
+  },
+  {
+    "expr": "\"\" + as_path(tree_row_range(state.rows, state.from, state.to)[1])",
+    "state": {
+      "rows": [
+        {
+          "path": [
+            0
+          ]
+        },
+        {
+          "path": [
+            1
+          ]
+        },
+        {
+          "path": [
+            1,
+            0
+          ]
+        },
+        {
+          "path": [
+            2
+          ]
+        }
+      ],
+      "from": {
+        "__path__": [
+          2
+        ]
+      },
+      "to": [
+        1
+      ]
+    },
+    "expected": "1.0",
+    "type": "string"
+  },
+  {
+    "expr": "tree_row_range(state.rows, path(0), path(0)).length",
+    "state": {
+      "rows": [
+        {
+          "path": [
+            0
+          ]
+        },
+        {
+          "path": [
+            1
+          ]
+        }
+      ]
+    },
+    "expected": 1,
+    "type": "number"
+  },
+  {
+    "expr": "tree_row_range(state.rows, path(0), path(5)).length",
+    "state": {
+      "rows": [
+        {
+          "path": [
+            0
+          ]
+        },
+        {
+          "path": [
+            1
+          ]
+        }
+      ]
+    },
+    "expected": 0,
+    "type": "number"
+  },
+  {
+    "expr": "tree_row_range(state.rows, path(0), path(1), state.all).length",
+    "state": {
+      "rows": [
+        {
+          "path": [
+            0
+          ],
+          "collapsed": true
+        },
+        {
+          "path": [
+            1
+          ],
+          "collapsed": false
+        }
+      ],
+      "all": [
+        {
+          "path": [
+            0
+          ]
+        },
+        {
+          "path": [
+            0,
+            0
+          ]
+        },
+        {
+          "path": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "path": [
+            0,
+            1
+          ]
+        },
+        {
+          "path": [
+            1
+          ]
+        },
+        {
+          "path": [
+            1,
+            0
+          ]
+        }
+      ]
+    },
+    "expected": 5,
+    "type": "number"
+  },
+  {
+    "expr": "\"\" + as_path(tree_row_range(state.rows, path(1), path(0), state.all)[2])",
+    "state": {
+      "rows": [
+        {
+          "path": [
+            0
+          ],
+          "collapsed": true
+        },
+        {
+          "path": [
+            1
+          ],
+          "collapsed": false
+        }
+      ],
+      "all": [
+        {
+          "path": [
+            0
+          ]
+        },
+        {
+          "path": [
+            0,
+            0
+          ]
+        },
+        {
+          "path": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "path": [
+            0,
+            1
+          ]
+        },
+        {
+          "path": [
+            1
+          ]
+        },
+        {
+          "path": [
+            1,
+            0
+          ]
+        }
+      ]
+    },
+    "expected": "0.0.0",
+    "type": "string"
+  },
+  {
+    "expr": "\"\" + as_path(tree_row_range(state.rows, path(0), path(1), state.all)[4])",
+    "state": {
+      "rows": [
+        {
+          "path": [
+            0
+          ],
+          "collapsed": true
+        },
+        {
+          "path": [
+            1
+          ],
+          "collapsed": false
+        }
+      ],
+      "all": [
+        {
+          "path": [
+            0
+          ]
+        },
+        {
+          "path": [
+            0,
+            0
+          ]
+        },
+        {
+          "path": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "path": [
+            0,
+            1
+          ]
+        },
+        {
+          "path": [
+            1
+          ]
+        },
+        {
+          "path": [
+            1,
+            0
+          ]
+        }
+      ]
+    },
+    "expected": "1",
+    "type": "string"
+  },
+  {
+    "expr": "tree_row_range(state.rows, path(0), path(1)).length",
+    "state": {
+      "rows": [
+        {
+          "path": [
+            0
+          ],
+          "collapsed": true
+        },
+        {
+          "path": [
+            1
+          ],
+          "collapsed": false
+        }
+      ],
+      "all": [
+        {
+          "path": [
+            0
+          ]
+        },
+        {
+          "path": [
+            0,
+            0
+          ]
+        },
+        {
+          "path": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "path": [
+            0,
+            1
+          ]
+        },
+        {
+          "path": [
+            1
+          ]
+        },
+        {
+          "path": [
+            1,
+            0
+          ]
+        }
+      ]
+    },
+    "expected": 2,
+    "type": "number"
+  },
+  {
+    "expr": "tree_row_range(state.rows, path(0), path(1), state.all).length",
+    "state": {
+      "rows": [
+        {
+          "path": [
+            0
+          ],
+          "collapsed": false
+        },
+        {
+          "path": [
+            1
+          ],
+          "collapsed": false
+        }
+      ],
+      "all": [
+        {
+          "path": [
+            0
+          ]
+        },
+        {
+          "path": [
+            0,
+            0
+          ]
+        },
+        {
+          "path": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "path": [
+            0,
+            1
+          ]
+        },
+        {
+          "path": [
+            1
+          ]
+        },
+        {
+          "path": [
+            1,
+            0
+          ]
+        }
+      ]
+    },
+    "expected": 2,
+    "type": "number"
+  },
+  {
+    "expr": "tree_row_range(state.rows, path(1), path(1), state.all).length",
+    "state": {
+      "rows": [
+        {
+          "path": [
+            0
+          ],
+          "collapsed": true
+        },
+        {
+          "path": [
+            1
+          ],
+          "collapsed": false
+        }
+      ],
+      "all": [
+        {
+          "path": [
+            0
+          ]
+        },
+        {
+          "path": [
+            0,
+            0
+          ]
+        },
+        {
+          "path": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "path": [
+            0,
+            1
+          ]
+        },
+        {
+          "path": [
+            1
+          ]
+        },
+        {
+          "path": [
+            1,
+            0
+          ]
+        }
+      ]
+    },
+    "expected": 1,
+    "type": "number"
+  },
+  {
+    "expr": "keys(state.m)",
+    "state": {
+      "m": {
+        "b": 1,
+        "a": 2,
+        "B": 3
+      }
+    },
+    "expected": [
+      "B",
+      "a",
+      "b"
+    ],
+    "type": "list"
+  },
+  {
+    "expr": "keys(state.m)",
+    "state": {
+      "m": {}
+    },
+    "expected": [],
+    "type": "list"
+  },
+  {
+    "expr": "keys(state.xs)",
+    "state": {
+      "xs": [
+        1,
+        2
+      ]
+    },
+    "expected": [],
+    "type": "list"
+  },
+  {
+    "expr": "keys(state.missing)",
+    "state": {
+      "x": 1
+    },
+    "expected": [],
+    "type": "list"
+  },
+  {
+    "expr": "keys(state.m, state.m)",
+    "state": {
+      "m": {
+        "a": 1
+      }
+    },
+    "expected": [],
+    "type": "list"
+  },
+  {
+    "expr": "keys(state.m).length",
+    "state": {
+      "m": {
+        "a": 1,
+        "b": 2
+      }
+    },
+    "expected": 2,
+    "type": "number"
   }
 ]

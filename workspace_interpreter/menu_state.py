@@ -36,7 +36,8 @@ booleans from it.
 
 from __future__ import annotations
 
-from .expr import evaluate
+from .expr import evaluate, evaluate_text
+from .expr_types import ValueType
 
 
 def _eval_bool(expr: str, ctx: dict) -> bool:
@@ -50,13 +51,18 @@ def menu_state(menubar: list, ctx: dict) -> list[dict]:
     """Walk the compiled ``menubar`` and evaluate each action item's
     ``enabled_when`` / ``checked_when`` against ``ctx``.
 
-    Returns a flat pre-order list of ``{path, action, enabled, checked}`` for
+    Returns a flat pre-order list of ``{path, action, label, enabled,
+    checked}`` for
     every action item. Separators (bare ``"separator"`` strings) and the
     submenu nodes themselves are skipped; submenu CHILDREN are walked with an
     extended path so their predicates (e.g. ``workspace.has_saved_layout`` on
     Revert to Saved) are covered. ``enabled`` defaults to True when there is no
     ``enabled_when``; ``checked`` is the evaluated bool when ``checked_when`` is
-    present, else ``None``.
+    present, else ``None``. ``label`` is the item's label with each ``{{expr}}``
+    region evaluated against ``ctx`` (``evaluate_text``), so a label that says
+    what its action will do (the Layers panel's "Hide All Layers" / "Show All
+    Layers") is resolved by the walk every port shares, never by a native
+    table; ``None`` when the item has no label.
     """
     out: list[dict] = []
 
@@ -70,9 +76,11 @@ def menu_state(menubar: list, ctx: dict) -> list[dict]:
                 continue
             ew = item.get("enabled_when")
             cw = item.get("checked_when")
+            label = item.get("label")
             out.append({
                 "path": path,
                 "action": item.get("action", ""),
+                "label": evaluate_text(label, ctx) if isinstance(label, str) else None,
                 "enabled": _eval_bool(ew, ctx) if ew else True,
                 "checked": _eval_bool(cw, ctx) if cw else None,
             })
@@ -80,3 +88,66 @@ def menu_state(menubar: list, ctx: dict) -> list[dict]:
     for m, menu in enumerate(menubar):
         _walk(menu.get("items", []), [m])
     return out
+
+
+# The two DYNAMIC submenus (menubar.yaml `menu_workspace`, `menu_appearance`):
+# the entries each lists above its static items, as `{name, label, checked}`.
+# The live renderers build their buttons from these; the corpus
+# (test_fixtures/algorithms/submenu_entries.json) pins them across ports.
+
+#: The default layout's name. It is the layout every session falls back to,
+#: so the Workspace submenu never lists it (it is reached by Reset to Default).
+DEFAULT_LAYOUT_NAME = "Workspace"
+
+#: The appearance in force when none is stored.
+DEFAULT_APPEARANCE_NAME = "dark_gray"
+
+
+def workspace_entries(saved: list[str], active: str) -> list[dict]:
+    """The Workspace submenu's layout entries: every saved layout but the
+    default one, in saved order, labelled by its name, the active one
+    checked."""
+    return [{"name": n, "label": n, "checked": n == active}
+            for n in saved if n != DEFAULT_LAYOUT_NAME]
+
+
+def appearance_entries(appearances: list[dict], active: str | None) -> list[dict]:
+    """The Appearance submenu's entries: every available appearance in order,
+    labelled by its label, the active one checked; no stored appearance
+    means the default one is active."""
+    current = active if active is not None else DEFAULT_APPEARANCE_NAME
+    return [{"name": a["name"], "label": a["label"], "checked": a["name"] == current}
+            for a in appearances]
+
+
+def items_from_entries(spec: dict, ctx: dict) -> list[dict]:
+    """A dynamic submenu's rows from its declared ``items_from`` (the generic
+    form of the two functions above; the 2026-10-28 jas brush-library design,
+    A.2). ``source`` is evaluated against ``ctx``; for each element, bound to
+    ``as`` in a COPY of ``ctx``, the row is ``{label, action, params, enabled,
+    checked}``: ``label`` a ``{{}}`` template, every ``params`` value an
+    expression, ``enabled`` True without ``enabled_when``, ``checked`` None
+    without ``checked_when``, ``action`` verbatim. A source that is not a list
+    gives no rows."""
+    if not isinstance(spec, dict):
+        return []
+    src = evaluate(str(spec.get("source", "null")), ctx)
+    if src.type != ValueType.LIST:
+        return []
+    name = spec.get("as") or "item"
+    item = spec.get("item") if isinstance(spec.get("item"), dict) else {}
+    rows = []
+    for element in src.value:
+        bound = {**ctx, name: element}
+        label = item.get("label")
+        ew, cw = item.get("enabled_when"), item.get("checked_when")
+        params = item.get("params") if isinstance(item.get("params"), dict) else {}
+        rows.append({
+            "label": evaluate_text(label, bound) if isinstance(label, str) else None,
+            "action": item.get("action", ""),
+            "params": {k: (evaluate(v, bound).value if isinstance(v, str) else v)
+                       for k, v in params.items()},
+            "enabled": _eval_bool(ew, bound) if ew else True,
+            "checked": _eval_bool(cw, bound) if cw else None,
+        })
+    return rows

@@ -2028,6 +2028,30 @@ Test-Case 'rt: a hidden leaf that is ON SCREEN is named' {
     $u = New-SbUiaDump @((New-SbUiaRow 'a' $true $false), (New-SbUiaRow 'b' $false $false), (New-SbUiaRow 'c' $true $false))
     (Compare-SbRenderedTree -Plan $rtPlan -Uia $u).Mismatches -join ';'
 } 'c visible: plan=false rendered=true'
+# O97 (flask STATUS 727): since e347004b (10-17) the panel's host carries the
+# panel content id as its AutomationId, so the hand can find a widget inside its
+# panel. uia_tree.ps1's walk stops at the first element with an AutomationId (a
+# plan widget is a leaf), so it read the host as the panel's only leaf and every
+# planned widget as ABSENT. The walk passes THROUGH exactly the one id it is told
+# to (rendered_tree.ps1 names its -Panel), and through nothing by guess.
+Test-Case 'rt walk: an element with no AutomationId is walked through' {
+    Test-SbUiaWalkThrough '' 'align_panel_content'
+} $true
+Test-Case 'rt walk: the panel host named by -Through is walked through' {
+    Test-SbUiaWalkThrough 'align_panel_content' 'align_panel_content'
+} $true
+Test-Case 'rt walk: a widget id is a leaf' {
+    Test-SbUiaWalkThrough 'align_left_button' 'align_panel_content'
+} $false
+Test-Case 'rt walk: ANOTHER panel host is a leaf, never walked through by its shape' {
+    Test-SbUiaWalkThrough 'layers_panel_content' 'align_panel_content'
+} $false
+Test-Case 'rt walk: with no -Through, a panel host is a leaf (the old walk, unchanged)' {
+    Test-SbUiaWalkThrough 'align_panel_content' ''
+} $false
+Test-Case 'rt walk: the match is exact, case included' {
+    Test-SbUiaWalkThrough 'Align_Panel_Content' 'align_panel_content'
+} $false
 Test-Case 'rt: a visible leaf missing from the tree is named' {
     $u = New-SbUiaDump @((New-SbUiaRow 'b' $false $false))
     (Compare-SbRenderedTree -Plan $rtPlan -Uia $u).Mismatches -join ';'
@@ -2040,6 +2064,36 @@ Test-Case 'rt: a reader that FAILED is a refusal, never a vacuous agreement' {
     $u = [ordered]@{ pid = 1; session = 0; error = 'no top-level UIA element'; count = 0; rows = @() } | ConvertTo-Json
     (Compare-SbRenderedTree -Plan $rtPlan -Uia $u).Verdict
 } 'REFUSED: uia error: no top-level UIA element'
+# O97 (flask STATUS 728): the shell draws a hit surface, carrying the entry's id,
+# for every `chrome` or `containers` entry whose `events` is non-empty, unless it
+# lies under a `hidden` path (PanelWire.HitBoxes, jas section 612). Layers'
+# select square (`lp_select`, a chrome entry answering click) is one, and the
+# compare read it as an extra because it read leaves only.
+$rtSurfPlan = Get-SbFixture { [ordered]@{
+    leaves = @((New-SbPlanLeaf 'a' @{ 'bind.disabled' = 'false' }))
+    chrome = @(
+        [ordered]@{ path = @(3, 0, 8); type = 'container'; id = 'sq'; events = @('click'); values = @{ 'bind.border' = '1px solid #555555' } },
+        [ordered]@{ path = @(3, 0); type = 'container'; id = ''; events = @('click'); values = @{} },
+        [ordered]@{ path = @(4); type = 'container'; id = 'deco'; events = @(); values = @{} })
+    containers = @([ordered]@{ path = @(5); type = 'container'; id = 'row'; events = @('double_click'); values = @{} })
+    hidden = @(,@(5))
+} | ConvertTo-Json -Depth 6 }
+Test-Case 'rt surfaces: an id-carrying chrome entry that answers events is a planned element, and its surface agrees' {
+    $u = New-SbUiaDump @((New-SbUiaRow 'a' $true $false), (New-SbUiaRow 'sq' $true $false))
+    (Compare-SbRenderedTree -Plan $rtSurfPlan -Uia $u).Verdict
+} 'compared=2 mismatches=0'
+Test-Case 'rt surfaces: ...and a missing surface is named ABSENT' {
+    $u = New-SbUiaDump @((New-SbUiaRow 'a' $true $false))
+    (Compare-SbRenderedTree -Plan $rtSurfPlan -Uia $u).Mismatches -join ';'
+} 'sq visible: plan=true rendered=ABSENT'
+Test-Case 'rt surfaces: a chrome entry with NO events draws no surface, so its id on the tree is an extra' {
+    $u = New-SbUiaDump @((New-SbUiaRow 'a' $true $false), (New-SbUiaRow 'sq' $true $false), (New-SbUiaRow 'deco' $true $false))
+    (Compare-SbRenderedTree -Plan $rtSurfPlan -Uia $u).Mismatches -join ';'
+} 'deco extra: plan=ABSENT rendered=present'
+Test-Case 'rt surfaces: a container under a HIDDEN path draws no surface, so its id on the tree is an extra' {
+    $u = New-SbUiaDump @((New-SbUiaRow 'a' $true $false), (New-SbUiaRow 'sq' $true $false), (New-SbUiaRow 'row' $true $false))
+    (Compare-SbRenderedTree -Plan $rtSurfPlan -Uia $u).Mismatches -join ';'
+} 'row extra: plan=ABSENT rendered=present'
 Test-Case 'rt: an EMPTY plan is a refusal, never compared=0 mismatches=0' {
     (Compare-SbRenderedTree -Plan '{"leaves":[]}' -Uia $rtAgree).Verdict
 } 'REFUSED: the plan has no addressable leaf'
@@ -2086,12 +2140,652 @@ $sRelease = [ordered]@{ kind = 'release'; x = 72; y = 60 }
 $sRead = [ordered]@{ read = 'document' }
 function Show-SbScript($s) {
     if ($null -ne $s.Refusal) { return "REFUSED: $($s.Refusal)" }
-    "$($s.Item) svg=$($s.Svg) tool=$($s.Tool) at=($($s.DocX),$($s.DocY)) by=($($s.Dx),$($s.Dy)) k=$($s.Moves) read=$($s.Read) expected=$($s.Expected)"
+    "$($s.Item) svg=$($s.Svg) tool=$($s.Tool) at=($($s.DocX),$($s.DocY)) by=($($s.Dx),$($s.Dy)) k=$($s.Moves) read=$($s.Read) expected=$($s.Expected)$(if ($s.Shift -and $s.Shift -ne 'none') { " shift=$($s.Shift)" })$(if ($s.Alt -and $s.Alt -ne 'none') { " alt=$($s.Alt)" })$(if ($s.KeyText) { " keys=$($s.KeyText)" })$(if ($s.PanelShow) { " panels=$($s.PanelShow)" })$(if ($s.Double -and $s.Double -ne 'none') { " double=$($s.Double)" })"
 }
+
+# A script with no `expected_json` used to pass prove_e2e's up-front check:
+# `Join-Path <dir> ''` is the script's own DIRECTORY, which Test-Path finds,
+# so the run drove the app and then threw reading a directory as the expected
+# document (measured 10-20 on a scratch stacked-style script). Refused by name.
+Test-Case 'is: a script that names no expected_json is REFUSED by name' {
+    $j = New-SbScript @($sPress, $sMove, $sRelease, $sRead) | ConvertFrom-Json
+    $j.PSObject.Properties.Remove('expected_json')
+    Show-SbScript (Read-SbInputScript ($j | ConvertTo-Json -Depth 6))
+} 'REFUSED: the script names no expected_json'
+Test-Case 'is: an empty expected_json is REFUSED by name' {
+    $j = New-SbScript @($sPress, $sMove, $sRelease, $sRead) | ConvertFrom-Json
+    $j.expected_json = ' '
+    Show-SbScript (Read-SbInputScript ($j | ConvertTo-Json -Depth 6))
+} 'REFUSED: the script names no expected_json'
+# Row 275 C1 (jas STATUS-flask 1006 C, census in 1007): a form this driver
+# does not deliver is REFUSED BY NAME, never dropped and never misnamed. The
+# census found three forms accepted with a key silently ignored (an unknown
+# top-level key, an unknown key on a panel step, and a `dialog` key on a step
+# that also names a panel, which was delivered as a PANEL step), and two
+# refused under another form's name (`panel_menu` read as a pointer step of
+# kind '', a dialog step as a panel step with no panel). And the proposed
+# scripts were refused for their missing expected_json, which hid all of it:
+# the form checks now run first.
+function New-SbFormScript([object[]]$Extra, [hashtable]$Top = @{}) {
+    $o = [ordered]@{ item = 'selection.drag'; setup_svg = 'complex_document.svg'; tool = 'selection'
+                     app_state = @{}; steps = @($sPress, $fRelease) + $Extra + @($sRead); expected_json = 'x.expected.json' }
+    foreach ($k in $Top.Keys) { $o[$k] = $Top[$k] }
+    $o | ConvertTo-Json -Depth 8
+}
+$fRelease = [ordered]@{ kind = 'release'; x = 36; y = 36 }
+$fPanel = [ordered]@{ panel = 'artboards_panel_content'; widget = 'ap_options'; event = 'click' }
+Test-Case 'is: an unknown top-level key is REFUSED by name, not dropped' {
+    Show-SbScript (Read-SbInputScript (New-SbFormScript @() @{ zork = 1 }))
+} "REFUSED: top-level key 'zork' is not a script key (docs/TESTING.md section 6)"
+Test-Case 'is: a top-level key of a form this driver does not deliver (expected_state_json) is REFUSED by name' {
+    Show-SbScript (Read-SbInputScript (New-SbFormScript @() @{ expected_state_json = 's.json' }))
+} "REFUSED: top-level key 'expected_state_json': this driver does not deliver it yet"
+Test-Case 'is: the proposed key is a script key (a PROPOSED script says why it is one)' {
+    Show-SbScript (Read-SbInputScript (New-SbFormScript @() @{ proposed = 'row 275' }))
+} 'selection.drag svg=complex_document.svg tool=selection at=(36,36) by=(0,0) k=0 read=document expected=x.expected.json'
+Test-Case 'is: a panel_menu step is read as a panel_menu step, not as a pointer step of kind ''''' {
+    Show-SbScript (Read-SbInputScript (New-SbFormScript @([ordered]@{ panel_menu = 'artboards_panel_content'; action = 'open_artboard_options' })))
+} 'selection.drag svg=complex_document.svg tool=selection at=(36,36) by=(0,0) k=0 read=document expected=x.expected.json panels=panel_menu:artboards_panel_content/open_artboard_options'
+Test-Case 'is: a dialog step is read as a dialog step, never as a panel step with no panel' {
+    Show-SbScript (Read-SbInputScript (New-SbFormScript @([ordered]@{ dialog = 'artboard_options'; widget = 'ao_fill_dropdown'; event = 'commit'; value = 'white' })))
+} 'selection.drag svg=complex_document.svg tool=selection at=(36,36) by=(0,0) k=0 read=document expected=x.expected.json panels=dialog:artboard_options/ao_fill_dropdown:commit=white'
+Test-Case 'is: a dialog step that ALSO names a panel is a dialog step, never delivered as a panel step' {
+    Show-SbScript (Read-SbInputScript (New-SbFormScript @([ordered]@{ panel = 'artboards_panel_content'; dialog = 'artboard_options'; widget = 'ao_ok'; event = 'click' })))
+} "REFUSED: step 2 dialog step key 'panel' is not a dialog-step key"
+Test-Case 'is: an unknown key on a panel step is REFUSED by name, not dropped' {
+    $p = [ordered]@{}; foreach ($k in $fPanel.Keys) { $p[$k] = $fPanel[$k] }; $p['zork'] = 1
+    Show-SbScript (Read-SbInputScript (New-SbFormScript @($p)))
+} "REFUSED: step 2 panel step key 'zork' is not a panel-step key"
+Test-Case 'is: a panel step key this driver does not deliver (hover_ms) is REFUSED by name, not dropped' {
+    $p = [ordered]@{}; foreach ($k in $fPanel.Keys) { $p[$k] = $fPanel[$k] }; $p['hover_ms'] = 400
+    Show-SbScript (Read-SbInputScript (New-SbFormScript @($p)))
+} "REFUSED: step 2 panel step key 'hover_ms': this driver does not deliver it yet"
+Test-Case 'is: a press held (hold_ms) is REFUSED by name, not delivered as a click' {
+    $j = New-SbFormScript @() | ConvertFrom-Json
+    $j.steps[0] | Add-Member -NotePropertyName hold_ms -NotePropertyValue 400
+    Show-SbScript (Read-SbInputScript ($j | ConvertTo-Json -Depth 8))
+} "REFUSED: step 0 pointer step key 'hold_ms': this driver does not deliver it yet"
+Test-Case 'is: read=state with keys is REFUSED by name for its keys, not read as a bare read' {
+    $j = New-SbFormScript @([ordered]@{ read = 'state'; keys = @('active_tool') })
+    Show-SbScript (Read-SbInputScript $j)
+} "REFUSED: step 2 read step key 'keys': this driver does not deliver it yet"
+# Over the REAL files: both proposed scripts name their FIRST undelivered form,
+# not a missing expected_json hiding it. Since row 275's expectations they carry
+# a top-level expected_dialog list, which this driver reads since row 275 C2,
+# so the form named was their panel_menu step until row 284 delivered it; now it
+# is their seeded app_state (jas 1027 item 2's seed door).
+$fRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+foreach ($fp in 'fill_white', 'preset_a4') {
+    $want = if ($fp -eq 'fill_white') { 'ao_fill_dropdown:commit=white' } else { 'ao_preset:commit=a4' }
+    Test-Case "is: the admitted artboard_options.$fp is ACCEPTED whole (no gesture, the dock, the seed)" {
+        $t = [System.IO.File]::ReadAllText((Join-Path $fRoot "test_fixtures\input_scripts\artboard_options.$fp.json"), [System.Text.Encoding]::UTF8)
+        $r = Read-SbInputScript $t
+        if ($null -ne $r.Refusal) { "REFUSED: $($r.Refusal)" } else { "nogesture=$($r.NoGesture) mode=$($r.Mode) panels=$($r.PanelShow) reads-after=$(@($r.DialogReads) -join ',') expect=$(@($r.ExpectedDialog) -join ',') seed=$($r.AppState)" }
+    } "nogesture=True mode=dock panels=panel_menu:artboards_panel_content/open_artboard_options;dialog:artboard_options/$want;dialog:artboard_options/ao_ok:click reads-after=1,3 expect=artboard_options,none seed={`"panels`":{`"artboards_panel_content`":{`"artboards_panel_selection`":[`"zs8ap4x3`"]}}}"
+}
+# And the control: no SHIPPED script is refused by the new form checks (they
+# would have stopped gating), and the read found the corpus at all.
+Test-Case 'is: no shipped input script is refused by a form check, over the whole corpus' {
+    $files = @(Get-ChildItem (Join-Path $fRoot 'test_fixtures\input_scripts') -Filter '*.json' | Where-Object { $_.Name -notlike '*.expected.json' })
+    $hit = @($files | Where-Object {
+        $r = Read-SbInputScript ([System.IO.File]::ReadAllText($_.FullName, [System.Text.Encoding]::UTF8))
+        $null -ne $r.Refusal -and $r.Refusal -match "key '|is a \w+ step: this driver does not deliver"
+    } | ForEach-Object { $_.Name })
+    "read=$(if ($files.Count -ge 100) { 'corpus' } else { $files.Count }) refused-by-form=$($hit.Count)$(if ($hit.Count) { ' ' + ($hit -join ',') })"
+} 'read=corpus refused-by-form=0'
+
+# ROW 275 C2 (STATUS-flask 1006 C, jas 1009 (3)): THE DIALOG STEP and
+# `{"read": "dialog"}` against `expected_dialog`. A dialog step is delivered
+# after the gesture, in script order with the panel steps, by the widget's id
+# inside the OPEN dialog. Each dialog read is the `dialog=` field of the probe
+# the act before it wrote, so the reader records, per read, how many probing
+# acts follow the release before it. `expected_dialog` is one value for one
+# read, or a list with one entry per read in step order (null: none open).
+$fOpen = [ordered]@{ panel = 'artboards_panel_content'; widget = 'ap_options'; event = 'click' }
+$fFill = [ordered]@{ dialog = 'artboard_options'; widget = 'ao_fill_dropdown'; event = 'commit'; value = 'white' }
+$fOk = [ordered]@{ dialog = 'artboard_options'; widget = 'ao_ok'; event = 'click' }
+$fReadDialog = [ordered]@{ read = 'dialog' }
+function Show-SbDialogPlan($r) {
+    if ($null -ne $r.Refusal) { return "REFUSED: $($r.Refusal)" }
+    "panels=$($r.PanelShow) dialogs=$($r.Dialogs) reads-after=$(@($r.DialogReads) -join ',') expect=$(@($r.ExpectedDialog) -join ',')"
+}
+Test-Case 'is: a dialog step and two dialog reads with a list expected_dialog are accepted and carried in order' {
+    Show-SbDialogPlan (Read-SbInputScript (New-SbFormScript @($fOpen, $fReadDialog, $fFill, $fOk, $fReadDialog) @{ expected_dialog = @('artboard_options', $null) }))
+} 'panels=artboards_panel_content/ap_options:click;dialog:artboard_options/ao_fill_dropdown:commit=white;dialog:artboard_options/ao_ok:click dialogs=2 reads-after=1,3 expect=artboard_options,none'
+Test-Case 'is: one dialog read takes a scalar expected_dialog' {
+    Show-SbDialogPlan (Read-SbInputScript (New-SbFormScript @($fOpen, $fReadDialog) @{ expected_dialog = 'artboard_options' }))
+} 'panels=artboards_panel_content/ap_options:click dialogs=0 reads-after=1 expect=artboard_options'
+Test-Case 'is: one dialog read takes a null scalar (no dialog open)' {
+    Show-SbDialogPlan (Read-SbInputScript (New-SbFormScript @($fReadDialog) @{ expected_dialog = $null }))
+} 'panels= dialogs=0 reads-after=0 expect=none'
+Test-Case 'is: a scalar expected_dialog with two dialog reads is REFUSED by name' {
+    Show-SbDialogPlan (Read-SbInputScript (New-SbFormScript @($fOpen, $fReadDialog, $fOk, $fReadDialog) @{ expected_dialog = 'artboard_options' }))
+} 'REFUSED: expected_dialog is one value and the script reads dialog 2 times: name one entry per read, as a list'
+Test-Case 'is: a list expected_dialog of the wrong length is REFUSED by name' {
+    Show-SbDialogPlan (Read-SbInputScript (New-SbFormScript @($fOpen, $fReadDialog, $fOk, $fReadDialog) @{ expected_dialog = @('artboard_options') }))
+} 'REFUSED: expected_dialog lists 1 entry and the script reads dialog 2 times'
+Test-Case 'is: an expected_dialog entry that is neither a dialog id nor null is REFUSED by name' {
+    Show-SbDialogPlan (Read-SbInputScript (New-SbFormScript @($fReadDialog) @{ expected_dialog = 7 }))
+} "REFUSED: expected_dialog entry 1 ('7') is neither a dialog id nor null"
+Test-Case 'is: a dialog read with no expected_dialog is REFUSED by name' {
+    Show-SbDialogPlan (Read-SbInputScript (New-SbFormScript @($fOpen, $fReadDialog)))
+} 'REFUSED: the script reads dialog 1 time(s) and names no expected_dialog'
+Test-Case 'is: an expected_dialog with no dialog read is REFUSED by name' {
+    Show-SbDialogPlan (Read-SbInputScript (New-SbFormScript @($fOpen) @{ expected_dialog = 'artboard_options' }))
+} 'REFUSED: expected_dialog is given and the script has no read=dialog step'
+Test-Case 'is: a dialog step before the gesture ends is REFUSED by name' {
+    $j = New-SbFormScript @() | ConvertFrom-Json
+    $j.steps = @($sPress, $fOk, $fRelease, $sRead)
+    Show-SbDialogPlan (Read-SbInputScript ($j | ConvertTo-Json -Depth 8))
+} 'REFUSED: step 1 dialog artboard_options/ao_ok comes before the gesture ends: send_hand.ps1 delivers dialog steps only after the release'
+Test-Case 'is: a dialog read before the gesture ends is REFUSED by name' {
+    $j = New-SbFormScript @() @{ expected_dialog = $null } | ConvertFrom-Json
+    $j.steps = @($sPress, $fReadDialog, $fRelease, $sRead)
+    Show-SbDialogPlan (Read-SbInputScript ($j | ConvertTo-Json -Depth 8))
+} 'REFUSED: step 1 read dialog comes before the gesture ends: a dialog read is the probe an act after the release writes'
+Test-Case 'is: a dialog commit with no string value is REFUSED by name' {
+    Show-SbDialogPlan (Read-SbInputScript (New-SbFormScript @($fOpen, [ordered]@{ dialog = 'artboard_options'; widget = 'ao_fill_dropdown'; event = 'commit' }, $fReadDialog) @{ expected_dialog = 'artboard_options' }))
+} 'REFUSED: step 3 dialog artboard_options/ao_fill_dropdown commit carries no string value'
+Test-Case 'is: a dialog step event other than click or commit is REFUSED by name' {
+    Show-SbDialogPlan (Read-SbInputScript (New-SbFormScript @($fOpen, [ordered]@{ dialog = 'artboard_options'; widget = 'ao_ok'; event = 'double_click' })))
+} "REFUSED: step 3 dialog artboard_options/ao_ok event 'double_click': this driver delivers click and commit"
+# The dialog-read VERDICT (prove_e2e), over the shell's PROBE rows: read k is
+# the probe BaseSeq + its reads-after, and its `dialog=` field (none: closed).
+$dRows = @(
+    'PROBE seq=1 surface=1x1 frame=f doc-sha=a dialog=none selection=[] plan=p',
+    'PROBE seq=2 surface=1x1 frame=f doc-sha=a dialog=artboard_options selection=[] plan=p',
+    'PROBE seq=3 surface=1x1 frame=f doc-sha=a dialog=artboard_options selection=[] plan=p',
+    'PROBE seq=4 surface=1x1 frame=f doc-sha=b dialog=none selection=[] plan=p')
+Test-Case 'dialog reads: each read is its own probe, and both agree' {
+    Get-SbDialogReadVerdict -Rows $dRows -BaseSeq 1 -Reads @(1, 3) -Expected @('artboard_options', 'none')
+} 'PASS(reads=2)'
+Test-Case 'dialog reads: a read that disagrees FAILS, naming the read, its probe and both values' {
+    Get-SbDialogReadVerdict -Rows $dRows -BaseSeq 1 -Reads @(1, 2) -Expected @('artboard_options', 'none')
+} 'FAIL(read 2 at probe 3: dialog=artboard_options want=none)'
+Test-Case 'dialog reads: a probe that never came FAILS by name' {
+    Get-SbDialogReadVerdict -Rows $dRows -BaseSeq 1 -Reads @(9) -Expected @('none')
+} 'FAIL(read 1: no PROBE seq=10 row)'
+Test-Case 'dialog reads: a PROBE row with no dialog= field (a shell before row 275 C2) FAILS, never passes as none' {
+    Get-SbDialogReadVerdict -Rows @('PROBE seq=2 surface=1x1 frame=f doc-sha=a selection=[] plan=p') -BaseSeq 1 -Reads @(1) -Expected @('none')
+} 'FAIL(read 1 at probe 2: the PROBE row carries no dialog= field)'
+Test-Case 'dialog reads: seq=1 is not seq=12 (the probe number is a whole token)' {
+    Get-SbDialogReadVerdict -Rows @('PROBE seq=12 surface=1x1 frame=f doc-sha=a dialog=none selection=[] plan=p') -BaseSeq 1 -Reads @(0) -Expected @('none')
+} 'FAIL(read 1: no PROBE seq=1 row)'
+# jas STATUS-flask 1047 item 1: a probe read with no document open (doc_state
+# none, since #1160) is refused by name, and its null selection is never
+# @($null)'s one element.
+Test-Case 'probe doc: a closed document (doc_state none) is refused by name; open and pre-#1160 probes are read' {
+    $pc = '{"doc_state":"none","selection":null,"doc":null}' | ConvertFrom-Json
+    $po = '{"doc_state":"open","selection":[]}' | ConvertFrom-Json
+    $pp = '{"selection":[]}' | ConvertFrom-Json
+    @("$(Get-SbProbeDocRefusal $pc)", "$(Get-SbProbeDocRefusal $po)", "$(Get-SbProbeDocRefusal $pp)") -join '|'
+} 'doc=none: no document was open at the read||'
+Test-Case 'probe selection: counted only from an array, so null is 0 and never one' {
+    @(@('null', '[]', '[{"path":[0,1]}]', '[{"path":[0,1]},{"path":[0,2]}]') | ForEach-Object {
+        Get-SbProbeSelectionCount ('{"selection":' + $_ + '}' | ConvertFrom-Json) }) -join '|'
+} '0|0|1|2'
+# jas STATUS-flask 1057 item 3: the doc=none guard's PERMANENT driver. (a) A
+# REAL closed-document probe and its certificate line, captured on Windows
+# (selftest_fixtures/closed_doc, README there): the guard refuses that probe by
+# name, the certificate carries exactly that refusal, and its selection counts
+# 0. (b) prove_e2e.ps1 CALLS the guard, inside an `if` that exits, before its
+# first selection count and read-back, read from the script's own syntax
+# tree, so deleting the call reds here, not only in a nightly.
+Test-Case 'doc=none driver: the captured closed-document probe is refused by name, and its certificate carries that refusal' {
+    $fx = Join-Path (Join-Path $PSScriptRoot 'selftest_fixtures') 'closed_doc'
+    $pr = [System.IO.File]::ReadAllText((Join-Path $fx 'probe.json'), [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+    $cert = ([System.IO.File]::ReadAllText((Join-Path $fx 'cert.txt'), [System.Text.Encoding]::UTF8)).Trim()
+    $why = Get-SbProbeDocRefusal $pr
+    "refusal=[$why] cert-carries-it=$($null -ne $why -and $cert.EndsWith(' verdict=NOT RUN -- ' + $why)) selection=$(Get-SbProbeSelectionCount $pr)"
+} 'refusal=[doc=none: no document was open at the read] cert-carries-it=True selection=0'
+Test-Case 'doc=none driver: prove_e2e calls the guard, in an if that exits, before it counts a selection or reads back' {
+    $errs = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'prove_e2e.ps1'), [ref]$null, [ref]$errs)
+    $cmds = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true))
+    $at = { param($name) @($cmds | Where-Object { $_.GetCommandName() -eq $name } | ForEach-Object { $_.Extent.StartOffset } | Sort-Object) }
+    $guard = @(& $at 'Get-SbProbeDocRefusal')
+    $sel = @(& $at 'Get-SbProbeSelectionCount'); $rb = @(& $at 'Compare-SbReadBack')
+    $exits = $false
+    if ($guard.Count -gt 0) {
+        $call = @($cmds | Where-Object { $_.GetCommandName() -eq 'Get-SbProbeDocRefusal' })[0]
+        $if = $call.Parent
+        while ($null -ne $if -and $if -isnot [System.Management.Automation.Language.IfStatementAst]) { $if = $if.Parent }
+        if ($null -ne $if) { $exits = @($if.Clauses[0].Item2.FindAll({ param($n) $n -is [System.Management.Automation.Language.ExitStatementAst] }, $true)).Count -gt 0 }
+    }
+    "parse-errors=$(@($errs).Count) guard=$(if ($guard.Count) { 'found' } else { 'MISSING' }) exits=$exits before-selection=$($guard.Count -gt 0 -and $sel.Count -gt 0 -and $guard[0] -lt $sel[0]) before-readback=$($guard.Count -gt 0 -and $rb.Count -gt 0 -and $guard[0] -lt $rb[0])"
+} 'parse-errors=0 guard=found exits=True before-selection=True before-readback=True'
+# ROW 309b (jas STATUS-flask 1077): a row surface's plan path moved from its
+# Name (now the plan summary a screen reader speaks, or empty) to its HelpText.
+# send_hand.ps1's row collector must match `surface [` on HelpText and carry
+# HelpText as each row's key; a matcher left on Name finds no row at all.
+Test-Case 'row 309b: send_hand collects row surfaces by HelpText, never by Name' {
+    $errs = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'send_hand.ps1'), [ref]$null, [ref]$errs)
+    $pat = '^surface \['
+    $matchers = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.BinaryExpressionAst] -and
+        $n.Right -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $n.Right.Value -eq $pat }, $true))
+    $on = @($matchers | ForEach-Object { if ($_.Left -is [System.Management.Automation.Language.MemberExpressionAst]) { $_.Left.Member.Value } else { '?' } }) -join ','
+    $assign = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$surfs' }, $true))
+    $key = @($assign | ForEach-Object { if ($_.Extent.Text -match 'Name = \$_\.Current\.(\w+)') { $Matches[1] } else { '?' } }) -join ','
+    "parse-errors=$(@($errs).Count) surface-matchers=$($matchers.Count) on=$on surfs-key=$key"
+} 'parse-errors=0 surface-matchers=1 on=HelpText surfs-key=HelpText'
+Test-Case 'dialog reads: reads and expectations of different lengths FAIL by name, never compare against an empty want' {
+    Get-SbDialogReadVerdict -Rows $dRows -BaseSeq 1 -Reads @(1, 3) -Expected @('artboard_options')
+} 'FAIL(2 dialog read(s) and 1 expected entry: the reader pairs them one to one)'
+Test-Case 'dialog reads: a script with none reads none' {
+    Get-SbDialogReadVerdict -Rows $dRows -BaseSeq 1 -Reads @() -Expected @()
+} 'none'
+
+# ROW 275 C3 (jas's #1125 review): dialog reads pair with probes BY COUNT. A
+# step the shell may defer for the clipboard (a paste: the engine asks for the
+# clipboard, the shell reads it and RESENDS the act, which probes then) can
+# land its probe after a later act's, so a dialog read after one could pair
+# with the wrong probe and pass. Until reads pair by the act's own row, that
+# shape is refused by name. The paste set is the spec's, and the census below
+# re-derives it from the yaml, so a new clipboard action reds this file.
+$cKeyPaste = [ordered]@{ key = 'V'; ctrl = $true }
+$cKeyDelete = [ordered]@{ key = 'Delete' }
+$cMenuPaste = [ordered]@{ menu = 'menu_paste' }
+Test-Case 'is: a dialog read after a paste KEY is REFUSED by name (it may pair with the wrong probe)' {
+    Show-SbDialogPlan (Read-SbInputScript (New-SbFormScript @($cKeyPaste, $fOpen, $fReadDialog) @{ expected_dialog = 'artboard_options' }))
+} 'REFUSED: step 4 read dialog comes after step 2 (key ctrl+V), which the shell may defer for the clipboard: this driver pairs dialog reads with probes by count, so it refuses that shape'
+Test-Case 'is: a dialog read after a paste MENU step is REFUSED by name' {
+    Show-SbDialogPlan (Read-SbInputScript (New-SbFormScript @($cMenuPaste, $fOpen, $fReadDialog) @{ expected_dialog = 'artboard_options' }))
+} 'REFUSED: step 4 read dialog comes after step 2 (menu menu_paste), which the shell may defer for the clipboard: this driver pairs dialog reads with probes by count, so it refuses that shape'
+Test-Case 'is: a dialog read BEFORE a paste is accepted (only a read after one can mis-pair)' {
+    Show-SbDialogPlan (Read-SbInputScript (New-SbFormScript @($fOpen, $fReadDialog, $cMenuPaste) @{ expected_dialog = 'artboard_options' }))
+} 'panels=artboards_panel_content/ap_options:click;menu:menu_paste dialogs=0 reads-after=1 expect=artboard_options'
+Test-Case 'is: a dialog read after a key that is not a paste is accepted' {
+    Show-SbDialogPlan (Read-SbInputScript (New-SbFormScript @($cKeyDelete, $fOpen, $fReadDialog) @{ expected_dialog = 'artboard_options' }))
+} 'panels=artboards_panel_content/ap_options:click dialogs=0 reads-after=2 expect=artboard_options'
+# The census: every action whose effects read `param.clipboard`
+# (workspace/actions.yaml), every menubar item that runs one, and every
+# shortcut bound to one, is in the reader's lists, and nothing else is.
+Test-Case 'is: the clipboard-deferred steps are exactly the spec''s paste actions, by menu item and by shortcut' {
+    $ws = Join-Path $fRoot 'workspace'
+    $acts = [System.IO.File]::ReadAllText((Join-Path $ws 'actions.yaml'), [System.Text.Encoding]::UTF8)
+    $blocks = [regex]::Split($acts, '(?m)^(?=  [a-z_]+:\s*$)')
+    $clipActs = @($blocks | Where-Object { $_ -match 'param\.clipboard' } | ForEach-Object { [regex]::Match($_, '^  ([a-z_]+):').Groups[1].Value } | Where-Object { $_ })
+    $mb = [System.IO.File]::ReadAllText((Join-Path $ws 'menubar.yaml'), [System.Text.Encoding]::UTF8)
+    $menus = @([regex]::Matches($mb, 'id:\s*(\w+),[^}\n]*?action:\s*(\w+)') | Where-Object { $clipActs -ccontains $_.Groups[2].Value } | ForEach-Object { $_.Groups[1].Value } | Sort-Object)
+    $sc = [System.IO.File]::ReadAllText((Join-Path $ws 'shortcuts.yaml'), [System.Text.Encoding]::UTF8)
+    $chords = @([regex]::Matches($sc, 'key:\s*"([^"]+)",\s*action:\s*(\w+)') | Where-Object { $clipActs -ccontains $_.Groups[2].Value } | ForEach-Object {
+        $parts = $_.Groups[1].Value -split '\+'
+        $mods = @($parts[0..($parts.Count - 2)] | ForEach-Object { $_.ToLowerInvariant() })
+        (@(@('ctrl', 'shift', 'alt') | Where-Object { $mods -ccontains $_ }) + @($parts[-1])) -join '+'
+    } | Sort-Object)
+    "actions=$($clipActs -join ',') menus-match=$((($menus -join ',') -ceq ((@($SbClipboardMenus) | Sort-Object) -join ','))) chords-match=$((($chords -join ',') -ceq ((@($SbClipboardKeyChords) | Sort-Object) -join ','))) menus=$($menus.Count) chords=$($chords.Count)"
+} 'actions=paste,paste_preserving_layers,paste_in_place menus-match=True chords-match=True menus=3 chords=2'
+
+# ROW E (jas STATUS-flask 1013/1014): `"row": [i, j, ...]` ON A PANEL STEP.
+# UIA gives a Layers row's widgets no row identity (flask 1014 census), so the
+# row is resolved in two joins, each refused by name when it is not unique:
+# (1) the row PATH -> the drawn row k, in the newest probe's plan: the one
+# `bind.source` item whose `path` is the row (lp_preview's `bind.element_path`
+# is the second witness); (2) k -> the widget, by UIA rect containment in the
+# row's own hit surface `surface [<foreach path>,k]`, which must be on screen,
+# overlap no other row, and hold exactly one such widget, which no other row
+# holds. A label guard refuses a stale plan; it cannot tell two rows of one
+# label apart, so the containment is unique on its own (jas 11-26 02:5x).
+$eRow = [ordered]@{ panel = 'layers_panel_content'; widget = 'lp_eye'; event = 'click'; row = @(0) }
+Test-Case 'is: a panel step with a row is carried, and its row shown' {
+    Show-SbScript (Read-SbInputScript (New-SbFormScript @($eRow)))
+} 'selection.drag svg=complex_document.svg tool=selection at=(36,36) by=(0,0) k=0 read=document expected=x.expected.json panels=layers_panel_content/lp_eye@[0]:click'
+Test-Case 'is: a row that is not a non-empty list of non-negative integers is REFUSED by name' {
+    @(@(), @(-1), @(1.5), 'x') | ForEach-Object {
+        $p = [ordered]@{ panel = 'layers_panel_content'; widget = 'lp_eye'; event = 'click'; row = $_ }
+        $r = Read-SbInputScript (New-SbFormScript @($p))
+        if ($null -ne $r.Refusal -and $r.Refusal -like 'step 2 panel layers_panel_content/lp_eye row *') { 'R' } else { "A($($r.Refusal))" }
+    } | ForEach-Object -Begin { $o = '' } -Process { $o += $_ } -End { $o }
+} 'RRRR'
+# Join 1, over a plan shaped as the shell writes it (flask 1014: lp_tree at [3]).
+$ePlan = @{
+    leaves = @(
+        @{ id = 'lp_preview'; path = @(3, 0, 5); values = @{ 'bind.element_path' = '[1]' } },
+        @{ id = 'lp_preview'; path = @(3, 1, 5); values = @{ 'bind.element_path' = '[1,0]' } },
+        @{ id = 'lp_preview'; path = @(3, 2, 5); values = @{ 'bind.element_path' = '[0]' } })
+    containers = @(@{ id = 'lp_tree'; path = @(3); values = @{ 'bind.source' = '[{"path":[1],"name":"Text","type_label":"Layer"},{"path":[1,0],"name":"","type_label":"Text"},{"path":[0],"name":"Shapes","type_label":"Layer"}]' } })
+} | ConvertTo-Json -Depth 8
+function Show-SbPlanRow($r) { if ($r.Refusal) { "REFUSED: $($r.Refusal)" } else { "k=$($r.K) surface=$($r.Surface) label=$($r.Label) rows=$($r.Rows)" } }
+Test-Case 'row join 1: a drawn row resolves to its index, surface and label (a named row, an unnamed one)' {
+    (Show-SbPlanRow (Resolve-SbPlanRow -PlanJson $ePlan -Row @(1))) + ' | ' + (Show-SbPlanRow (Resolve-SbPlanRow -PlanJson $ePlan -Row @(1, 0)))
+} 'k=0 surface=surface [3,0] label=Text rows=3 | k=1 surface=surface [3,1] label=<Text> rows=3'
+Test-Case 'row join 1: a row that is NOT DRAWN (collapsed under its parent, or no such element) is REFUSED by name' {
+    Show-SbPlanRow (Resolve-SbPlanRow -PlanJson $ePlan -Row @(0, 2))
+} 'REFUSED: row [0,2] is not a drawn row in the plan (collapsed under its parent, filtered out, or no such element): a row the panel does not draw cannot be pressed'
+Test-Case 'row join 1: the second witness disagreeing (lp_preview names another element) is REFUSED by name' {
+    $bad = $ePlan -replace '"bind.element_path":\s*"\[1,0\]"', '"bind.element_path": "[0,0]"'
+    Show-SbPlanRow (Resolve-SbPlanRow -PlanJson $bad -Row @(1, 0))
+} "REFUSED: row [1,0] is drawn row 1 of [3], but that row's bind.element_path reads [0,0]: the plan's two witnesses disagree"
+Test-Case 'row join 1: a row two foreach sources both draw is REFUSED by name' {
+    $two = $ePlan | ConvertFrom-Json
+    $two.containers = @($two.containers[0], [pscustomobject]@{ id = 'other'; path = @(4); values = [pscustomobject]@{ 'bind.source' = '[{"path":[1]}]' } })
+    Show-SbPlanRow (Resolve-SbPlanRow -PlanJson ($two | ConvertTo-Json -Depth 8) -Row @(1))
+} 'REFUSED: row [1] is drawn 2 times in the plan ([3] row 0, [4] row 0): this driver will not guess which one'
+Test-Case 'row join 1: a plan that does not parse is REFUSED by name' {
+    Show-SbPlanRow (Resolve-SbPlanRow -PlanJson '{not json' -Row @(1))
+} 'REFUSED: the plan does not parse'
+# Join 2, over UIA rects as the census measured them (physical px).
+function New-SbRect([string]$Name, [double]$X, [double]$Y, [double]$W, [double]$H, [bool]$Off = $false) {
+    [pscustomobject]@{ Name = $Name; X = $X; Y = $Y; W = $W; H = $H; Offscreen = $Off }
+}
+$eSurf = @((New-SbRect 'surface [3,0]' 2559 749 342 36), (New-SbRect 'surface [3,1]' 2559 785 342 36), (New-SbRect 'surface [3,2]' 2559 821 342 36))
+$eEyes = @((New-SbRect 'lp_eye' 2568 755 24 24), (New-SbRect 'lp_eye' 2592 791 24 24), (New-SbRect 'lp_eye' 2568 827 24 24))
+function Show-SbRowPick($r) { if ($r.Refusal) { "REFUSED: $($r.Refusal)" } else { "widget=$($r.Index)" } }
+Test-Case 'row join 2: the widget inside the row surface, and only that one, is picked' {
+    Show-SbRowPick (Select-SbRowWidget -Surfaces $eSurf -Widgets $eEyes -Want 'surface [3,1]' -Widget 'lp_eye')
+} 'widget=1'
+Test-Case 'row join 2: a row surface that is not in the UI is REFUSED by name' {
+    Show-SbRowPick (Select-SbRowWidget -Surfaces $eSurf -Widgets $eEyes -Want 'surface [3,5]' -Widget 'lp_eye')
+} "REFUSED: the row's surface 'surface [3,5]' is not in the UI: a row the panel does not draw cannot be pressed"
+Test-Case 'row join 2: a row SCROLLED OUT (offscreen, or no rect) is REFUSED by name' {
+    $s = @($eSurf[0], (New-SbRect 'surface [3,1]' 2559 785 342 36 $true), $eSurf[2])
+    (Show-SbRowPick (Select-SbRowWidget -Surfaces $s -Widgets $eEyes -Want 'surface [3,1]' -Widget 'lp_eye')) + ' | ' +
+    (Show-SbRowPick (Select-SbRowWidget -Surfaces @($eSurf[0], (New-SbRect 'surface [3,1]' 0 0 0 0), $eSurf[2]) -Widgets $eEyes -Want 'surface [3,1]' -Widget 'lp_eye'))
+} "REFUSED: the row's surface 'surface [3,1]' has no rect on screen (scrolled out of the panel): it cannot be pressed | REFUSED: the row's surface 'surface [3,1]' has no rect on screen (scrolled out of the panel): it cannot be pressed"
+Test-Case 'row join 2: two row surfaces that OVERLAP are REFUSED by name (containment would not be unique)' {
+    $s = @($eSurf[0], (New-SbRect 'surface [3,1]' 2559 770 342 36), $eSurf[2])
+    Show-SbRowPick (Select-SbRowWidget -Surfaces $s -Widgets $eEyes -Want 'surface [3,1]' -Widget 'lp_eye')
+} "REFUSED: the row's surface 'surface [3,1]' overlaps 'surface [3,0]': a widget's row cannot be told by its rect"
+Test-Case 'row join 2: no such widget inside the row is REFUSED by name' {
+    Show-SbRowPick (Select-SbRowWidget -Surfaces $eSurf -Widgets @($eEyes[0], $eEyes[2]) -Want 'surface [3,1]' -Widget 'lp_eye')
+} "REFUSED: no 'lp_eye' lies inside 'surface [3,1]' (2 found in the panel, none in that row)"
+Test-Case 'row join 2: two such widgets inside the row are REFUSED by name' {
+    Show-SbRowPick (Select-SbRowWidget -Surfaces $eSurf -Widgets @($eEyes[0], $eEyes[1], (New-SbRect 'lp_eye' 2650 791 24 24), $eEyes[2]) -Want 'surface [3,1]' -Widget 'lp_eye')
+} "REFUSED: 2 'lp_eye' lie inside 'surface [3,1]': this driver will not guess which one a person meant"
+Test-Case 'row join 2: a widget that also lies in ANOTHER row is REFUSED by name (two same-label rows stay apart)' {
+    $s = @($eSurf[0], $eSurf[1], (New-SbRect 'surface [4,0]' 2559 785 342 36))
+    Show-SbRowPick (Select-SbRowWidget -Surfaces $s -Widgets $eEyes -Want 'surface [3,1]' -Widget 'lp_eye')
+} "REFUSED: the row's surface 'surface [3,1]' overlaps 'surface [4,0]': a widget's row cannot be told by its rect"
+
+# ROW F (jas STATUS-flask 1016/1018): `"at": [i, ...]` ON A PANEL STEP, a
+# widget inside a generic `foreach` repeat by each enclosing repeat's iteration
+# index, outermost first. The plan names each repeat it expands (`repeats`,
+# #1131): iteration k's widgets sit under `path + [k]`. A repeat of document
+# elements (`elements: true`, the Layers tree) is `row`'s, and `at` there is
+# refused, as both level-1 runners refuse it. The join to the widget is E's:
+# rect containment in the iteration's surface, with E's guards.
+$fAt = [ordered]@{ panel = 'artboards_panel_content'; widget = 'ap_options'; event = 'click'; at = @(1) }
+Test-Case 'is: a panel step with an at is carried, and its at shown' {
+    Show-SbScript (Read-SbInputScript (New-SbFormScript @($fAt)))
+} 'selection.drag svg=complex_document.svg tool=selection at=(36,36) by=(0,0) k=0 read=document expected=x.expected.json panels=artboards_panel_content/ap_options#[1]:click'
+Test-Case 'is: a step naming both row and at is REFUSED by name (one address per widget)' {
+    $p = [ordered]@{ panel = 'layers_panel_content'; widget = 'lp_eye'; event = 'click'; row = @(0); at = @(0) }
+    Show-SbScript (Read-SbInputScript (New-SbFormScript @($p)))
+} 'REFUSED: step 2 panel layers_panel_content/lp_eye names both row and at: a widget has one address'
+Test-Case 'is: an at on a commit (a text or pick step) is REFUSED by name' {
+    $p = [ordered]@{ panel = 'artboards_panel_content'; widget = 'ap_name'; event = 'commit'; value = 'x'; at = @(0) }
+    Show-SbScript (Read-SbInputScript (New-SbFormScript @($p)))
+} 'REFUSED: step 2 panel artboards_panel_content/ap_name at is delivered on a click only, as the level-1 runners deliver it'
+Test-Case 'is: an at that is not a non-empty list of non-negative integers is REFUSED by name' {
+    $p = [ordered]@{ panel = 'artboards_panel_content'; widget = 'ap_options'; event = 'click'; at = @(-1) }
+    Show-SbScript (Read-SbInputScript (New-SbFormScript @($p)))
+} 'REFUSED: step 2 panel artboards_panel_content/ap_options at must be a non-empty list of non-negative integers (an iteration index per enclosing repeat)'
+# The join, over a plan shaped as #1131 writes it.
+$fPlan = @{
+    leaves = @(
+        @{ id = 'ap_name'; path = @(0, 0, 1) }, @{ id = 'ap_options'; path = @(0, 0, 3) },
+        @{ id = 'ap_name'; path = @(0, 1, 1) }, @{ id = 'ap_options'; path = @(0, 1, 3) },
+        @{ id = 'ap_new'; path = @(1, 4) }, @{ id = 'lp_eye'; path = @(2, 0, 1) })
+    containers = @()
+    repeats = @(@{ path = @(0); id = 'ap_list'; rows = 2; elements = $false }, @{ path = @(2); id = 'lp_tree'; rows = 1; elements = $true })
+} | ConvertTo-Json -Depth 8
+function Show-SbPlanAt($r) { if ($r.Refusal) { "REFUSED: $($r.Refusal)" } else { "surface=$($r.Surface) repeat=$($r.Foreach) rows=$($r.Rows)" } }
+Test-Case 'at join: an iteration resolves to its surface under the repeat' {
+    (Show-SbPlanAt (Resolve-SbPlanAt -PlanJson $fPlan -At @(1) -Widget 'ap_options')) + ' | ' + (Show-SbPlanAt (Resolve-SbPlanAt -PlanJson $fPlan -At @(0) -Widget 'ap_name'))
+} 'surface=surface [0,1] repeat=[0] rows=2 | surface=surface [0,0] repeat=[0] rows=2'
+Test-Case 'at join: an index past the rows is REFUSED by name' {
+    Show-SbPlanAt (Resolve-SbPlanAt -PlanJson $fPlan -At @(2) -Widget 'ap_options')
+} "REFUSED: at [2] is past the rows: repeat [0] (ap_list) draws 2"
+Test-Case 'at join: a count of indices other than the enclosing repeats is REFUSED by name' {
+    Show-SbPlanAt (Resolve-SbPlanAt -PlanJson $fPlan -At @(0, 0) -Widget 'ap_options')
+} "REFUSED: at [0,0] names 2 indices and 'ap_options' sits in 1 repeat ([0] ap_list): name one per enclosing repeat, outermost first"
+Test-Case 'at join: a widget in no repeat (or a plan with no repeats key) is REFUSED by name' {
+    $none = ($fPlan | ConvertFrom-Json); $none.PSObject.Properties.Remove('repeats')
+    (Show-SbPlanAt (Resolve-SbPlanAt -PlanJson $fPlan -At @(0) -Widget 'ap_new')) + ' | ' + (Show-SbPlanAt (Resolve-SbPlanAt -PlanJson ($none | ConvertTo-Json -Depth 8) -At @(0) -Widget 'ap_options'))
+} "REFUSED: 'ap_new' sits in no repeat the plan expands: at names an iteration of one | REFUSED: 'ap_options' sits in no repeat the plan expands: at names an iteration of one"
+Test-Case 'at join: a repeat of document elements is REFUSED by name (it is row''s)' {
+    Show-SbPlanAt (Resolve-SbPlanAt -PlanJson $fPlan -At @(0) -Widget 'lp_eye')
+} "REFUSED: repeat [2] (lp_tree) is a repeat of document elements: name the row by 'row', not 'at'"
+Test-Case 'at join: a widget the plan does not hold is REFUSED by name' {
+    Show-SbPlanAt (Resolve-SbPlanAt -PlanJson $fPlan -At @(0) -Widget 'zz')
+} "REFUSED: no 'zz' in the plan"
+Test-Case 'at join: nested repeats, outermost first' {
+    $n = @{ leaves = @(@{ id = 'cell'; path = @(0, 1, 2, 2, 0) }, @{ id = 'cell'; path = @(0, 1, 2, 0, 0) }, @{ id = 'cell'; path = @(0, 0, 2, 0, 0) })
+            containers = @()
+            repeats = @(@{ path = @(0); id = 'outer'; rows = 2; elements = $false }, @{ path = @(0, 0, 2); id = 'inner'; rows = 1; elements = $false }, @{ path = @(0, 1, 2); id = 'inner'; rows = 3; elements = $false }) } | ConvertTo-Json -Depth 8
+    (Show-SbPlanAt (Resolve-SbPlanAt -PlanJson $n -At @(1, 2) -Widget 'cell')) + ' | ' + (Show-SbPlanAt (Resolve-SbPlanAt -PlanJson $n -At @(0, 1) -Widget 'cell'))
+} 'surface=surface [0,1,2,2] repeat=[0,1,2] rows=3 | REFUSED: at [0,1] is past the rows: repeat [0,0,2] (inner) draws 1'
+# jas STATUS-flask 1020, N1 and N2 (#1132 review). N1: a widget whose path IS
+# the iteration node (`path + [k]`, the iteration's own container) resolves;
+# the equality arm of the hits filter must be live, not swallowed into the
+# script block's arguments after `&`. N2: an inner repeat at exactly
+# `outer + [k]` (the template is itself a foreach) has an EMPTY suffix, and a
+# repeat at the root path `[]` has an empty prefix; neither may count down.
+Test-Case 'at join N1: a widget AT the iteration node itself (path + [k]) resolves, not "holds none"' {
+    $p = @{ leaves = @(); containers = @(@{ id = 'ap_row'; path = @(0, 0) }, @{ id = 'ap_row'; path = @(0, 1) })
+            repeats = @(@{ path = @(0); id = 'ap_list'; rows = 2; elements = $false }) } | ConvertTo-Json -Depth 8
+    Show-SbPlanAt (Resolve-SbPlanAt -PlanJson $p -At @(1) -Widget 'ap_row')
+} 'surface=surface [0,1] repeat=[0] rows=2'
+Test-Case 'at join N2: an inner repeat at exactly outer + [k] (an empty suffix) resolves' {
+    $p = @{ leaves = @(@{ id = 'cell'; path = @(0, 1, 2) }, @{ id = 'cell'; path = @(0, 0, 0) })
+            containers = @()
+            repeats = @(@{ path = @(0); id = 'outer'; rows = 2; elements = $false }, @{ path = @(0, 0); id = 'inner'; rows = 1; elements = $false }, @{ path = @(0, 1); id = 'inner'; rows = 3; elements = $false }) } | ConvertTo-Json -Depth 8
+    Show-SbPlanAt (Resolve-SbPlanAt -PlanJson $p -At @(1, 2) -Widget 'cell')
+} 'surface=surface [0,1,2] repeat=[0,1] rows=3'
+Test-Case 'at join N2: a repeat at the root path [] (an empty prefix) resolves' {
+    $p = @{ leaves = @(@{ id = 'x'; path = @(0, 0) }, @{ id = 'x'; path = @(1, 0) }); containers = @()
+            repeats = @(@{ path = @(); id = 'root'; rows = 2; elements = $false }) } | ConvertTo-Json -Depth 8
+    Show-SbPlanAt (Resolve-SbPlanAt -PlanJson $p -At @(1) -Widget 'x')
+} 'surface=surface [1] repeat=[] rows=2'
+
+Test-Case 'at join: a plan that does not parse is REFUSED by name' {
+    Show-SbPlanAt (Resolve-SbPlanAt -PlanJson '{nope' -At @(0) -Widget 'ap_name')
+} 'REFUSED: the plan does not parse'
+
+# ROW 284 (jas STATUS-flask 1027 item 1): A PANEL_MENU STEP, delivered by the
+# person's route in the DOCK: the panel's tab, the group's menu button, then
+# the one item that dispatches the step's action. The engine's menu rows
+# (`jas_panel_menu`) carry each item's action and no params, and a click
+# dispatches the declared params by index, so an item is chosen by its action
+# alone: a step that names params, or an action two items dispatch, is refused
+# by name. The single pane has no group menu, so there it is refused by name.
+$pmStep = [ordered]@{ panel_menu = 'artboards_panel_content'; action = 'open_artboard_options' }
+Test-Case 'pm: a panel_menu step is carried, shown, and makes the script a DOCK script' {
+    $r = Read-SbInputScript (New-SbFormScript @($pmStep))
+    "$(Show-SbScript $r) mode=$($r.Mode) menus=$($r.PanelMenus)"
+} 'selection.drag svg=complex_document.svg tool=selection at=(36,36) by=(0,0) k=0 read=document expected=x.expected.json panels=panel_menu:artboards_panel_content/open_artboard_options mode=dock menus=1'
+Test-Case 'pm: a script with no panel_menu step stays a single-pane script' {
+    (Read-SbInputScript (New-SbFormScript @($fOpen))).Mode
+} 'single'
+Test-Case 'pm: a panel_menu step that names params is REFUSED by name (the engine reports none to compare)' {
+    $p = [ordered]@{ panel_menu = 'artboards_panel_content'; action = 'open_artboard_options'; params = @{ artboard_id = 'x' } }
+    Show-SbScript (Read-SbInputScript (New-SbFormScript @($p)))
+} "REFUSED: step 2 panel_menu step key 'params': this driver does not deliver it yet"
+Test-Case 'pm: a panel_menu step with no panel or no action is REFUSED by name' {
+    Show-SbScript (Read-SbInputScript (New-SbFormScript @([ordered]@{ panel_menu = 'artboards_panel_content' })))
+} 'REFUSED: step 2 panel_menu step names no panel or no action'
+Test-Case 'pm: a panel_menu step before the gesture ends is REFUSED by name' {
+    $j = New-SbFormScript @() | ConvertFrom-Json
+    $j.steps = @($sPress, $pmStep, $fRelease, $sRead)
+    Show-SbScript (Read-SbInputScript ($j | ConvertTo-Json -Depth 8))
+} 'REFUSED: step 1 panel_menu artboards_panel_content/open_artboard_options comes before the gesture ends: send_hand.ps1 delivers panel_menu steps only after the release'
+Test-Case 'pm: a row or at step in a DOCK script is REFUSED by name (its plan is the single pane''s)' {
+    Show-SbScript (Read-SbInputScript (New-SbFormScript @($pmStep, $eRow)))
+} 'REFUSED: step 3 panel layers_panel_content/lp_eye names a row or at in a script with a panel_menu step: this driver reads a row from the single pane''s plan, and a panel_menu step launches the dock'
+# The hand's two choices, pure: the tab (and so its group), then the item.
+function Show-SbPick($r) { if ($r.Refusal) { "REFUSED: $($r.Refusal)" } else { "group=$($r.Group)" } }
+Test-Case 'pm hand: the dock tab of the panel names its group' {
+    Show-SbPick (Select-SbDockTab -TabIds @('dock0_tab_color_panel_content', 'dock4_tab_artboards_panel_content', 'dock4_tab_layers_panel_content') -Panel 'artboards_panel_content')
+} 'group=dock4'
+Test-Case 'pm hand: NO dock tab for the panel (the single pane) is REFUSED by name' {
+    Show-SbPick (Select-SbDockTab -TabIds @() -Panel 'artboards_panel_content')
+} "REFUSED: no dock tab shows 'artboards_panel_content': a panel_menu step needs the dock, and the single pane has no group menu"
+Test-Case 'pm hand: a panel tabbed in two groups is REFUSED by name' {
+    Show-SbPick (Select-SbDockTab -TabIds @('dock1_tab_artboards_panel_content', 'dock4_tab_artboards_panel_content') -Panel 'artboards_panel_content')
+} "REFUSED: 'artboards_panel_content' is tabbed in 2 dock groups (dock1, dock4): this driver will not guess which menu a person meant"
+function Show-SbItem($r) { if ($r.Refusal) { "REFUSED: $($r.Refusal)" } else { "item=$($r.Index)" } }
+Test-Case 'pm hand: the one item that dispatches the action is picked' {
+    Show-SbItem (Select-SbMenuItemByAction -ItemIds @('rename_artboard', 'open_artboard_options', 'delete_artboards') -Action 'open_artboard_options' -Panel 'artboards_panel_content')
+} 'item=1'
+Test-Case 'pm hand: no item dispatching the action is REFUSED by name' {
+    Show-SbItem (Select-SbMenuItemByAction -ItemIds @('rename_artboard') -Action 'open_artboard_options' -Panel 'artboards_panel_content')
+} "REFUSED: no item of 'artboards_panel_content''s menu dispatches 'open_artboard_options' (1 item(s) shown)"
+Test-Case 'pm hand: an action two items dispatch is REFUSED by name (their params differ, and none are reported)' {
+    Show-SbItem (Select-SbMenuItemByAction -ItemIds @('set_mode', 'set_mode') -Action 'set_mode' -Panel 'color_panel_content')
+} "REFUSED: 2 items of 'color_panel_content''s menu dispatch 'set_mode': they differ only by params, which the engine does not report"
+# THE CLASS AUDIT (jas STATUS-flask 1024 item 1, after the web L2 red of #1137):
+# a reader is driven over the WHOLE shipped corpus of its producer's real
+# bytes, never only over a hand-built fixture, so a producer that drops or
+# adds a field reds here before a live run refuses it. Two such corpora are on
+# disk: the input scripts (the reader prove_e2e runs on them), and the 116 e2e
+# baselines' probes, each holding the live document the engine wrote
+# (`jas_document_json`) beside its `doc_sha`.
+$aRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+# A. Every shipped input script is ACCEPTED by Read-SbInputScript (the form
+# census above holds only the form refusals; a script refused for any other
+# reason would stop gating and reach no arm until the nightly said NOT RUN).
+Test-Case 'audit A: every shipped input script is ACCEPTED by the reader prove_e2e runs (the whole corpus)' {
+    $files = @(Get-ChildItem (Join-Path $aRoot 'test_fixtures\input_scripts') -Filter '*.json' | Where-Object { $_.Name -notlike '*.expected.json' })
+    $refused = @($files | Where-Object {
+        $null -ne (Read-SbInputScript ([System.IO.File]::ReadAllText($_.FullName, [System.Text.Encoding]::UTF8))).Refusal
+    } | ForEach-Object { $_.BaseName })
+    "read=$(if ($files.Count -ge 100) { 'corpus' } else { $files.Count }) refused=$($refused.Count)$(if ($refused.Count) { ' ' + (($refused | Select-Object -First 5) -join ',') })"
+} 'read=corpus refused=0'
+# C. Compare-SbReadBack (the run's read-back comparator) over every baseline's
+# LIVE document, the engine's raw bytes sliced from the probe body and proved
+# byte-exact by the probe's own doc_sha, against its script's golden. The
+# comparator's laws (the open's artboard set aside, minted ids) meet the
+# producer's real bytes 116 times, not only the hand-built strings above.
+function Get-SbProbeDoc([string]$Body) {
+    $a = $Body.IndexOf('"doc":'); $b = $Body.LastIndexOf(',"plan":')
+    if ($a -lt 0 -or $b -lt $a) { return $null }
+    $got = $Body.Substring($a + 6, $b - $a - 6)
+    $sha = [BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash([System.Text.Encoding]::UTF8.GetBytes($got))).Replace('-', '').ToLowerInvariant().Substring(0, 16)
+    $rec = [regex]::Match($Body, '"doc_sha":"([0-9a-f]+)"').Groups[1].Value
+    if ($sha -cne $rec) { return $null }
+    $got
+}
+Test-Case 'audit C: every baseline''s live document passes the read-back comparator against its golden (the whole baseline corpus)' {
+    $dirs = @(Get-ChildItem (Join-Path $aRoot 'prototypes\sb_winui\e2e_baselines') -Directory)
+    $bad = New-Object System.Collections.Generic.List[string]; $n = 0
+    foreach ($d in $dirs) {
+        $sc = Join-Path $aRoot "test_fixtures\input_scripts\$($d.Name).json"
+        $pf = Join-Path $d.FullName 'probe.json'
+        if (-not (Test-Path $sc) -or -not (Test-Path $pf)) { $bad.Add("$($d.Name):missing"); continue }
+        $s = [System.IO.File]::ReadAllText($sc, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+        $got = Get-SbProbeDoc ([System.IO.File]::ReadAllText($pf, [System.Text.Encoding]::UTF8))
+        if ($null -eq $got) { $bad.Add("$($d.Name):no doc slice matching doc_sha"); continue }
+        $want = [System.IO.File]::ReadAllText((Join-Path $aRoot "test_fixtures\input_scripts\$($s.expected_json)"), [System.Text.Encoding]::UTF8)
+        $n++
+        $v = Compare-SbReadBack -Got $got -Want $want
+        if ($v -notlike 'PASS*') { $bad.Add("$($d.Name):$v") }
+    }
+    "compared=$(if ($n -ge 100) { 'corpus' } else { $n }) failed=$($bad.Count)$(if ($bad.Count) { ' ' + (($bad | Select-Object -First 3) -join ' | ') })"
+} 'compared=corpus failed=0'
+
+# E. jas STATUS-flask 1047 item 3 (row 293's twin): the input scripts and the
+# e2e baselines are ONE population. Audit C fails a baseline with no script;
+# nothing failed a shipped script with no baseline until the nightly read
+# `NOT RUN -- no frozen baseline` (#1156's two admitted scripts). Both
+# directories are globbed and pinned EQUAL here, and the control proves the
+# pairing names an extra script and an orphan baseline.
+function Get-SbCorpusPairing([string]$Scripts, [string]$Baselines) {
+    $s = @(Get-ChildItem $Scripts -Filter '*.json' | Where-Object { $_.Name -notlike '*.expected.json' } | ForEach-Object { $_.BaseName } | Sort-Object)
+    $b = @(Get-ChildItem $Baselines -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'baseline.json') } | ForEach-Object { $_.Name } | Sort-Object)
+    $noBase = @($s | Where-Object { $b -cnotcontains $_ })
+    $noScript = @($b | Where-Object { $s -cnotcontains $_ })
+    $show = { param($xs) if ($xs.Count) { $xs -join ',' } else { '-' } }
+    "scripts=$(if ($s.Count -ge 100) { 'corpus' } else { $s.Count }) no-baseline=$(& $show $noBase) no-script=$(& $show $noScript)"
+}
+Test-Case 'audit E: every shipped input script has a frozen e2e baseline, and every baseline a script' {
+    Get-SbCorpusPairing (Join-Path $aRoot 'test_fixtures\input_scripts') (Join-Path $aRoot 'prototypes\sb_winui\e2e_baselines')
+} 'scripts=corpus no-baseline=- no-script=-'
+Test-Case 'audit E: CONTROL -- a script added with no baseline, and a baseline with no script, are named' {
+    $t = Join-Path ([System.IO.Path]::GetTempPath()) ('sb-pairing-' + [guid]::NewGuid().ToString('N'))
+    try {
+        $ts = Join-Path $t 'scripts'; $tb = Join-Path $t 'baselines'
+        New-Item -ItemType Directory -Force -Path $ts, $tb | Out-Null
+        foreach ($n in @('a.one', 'b.two', 'zz.extra')) { Set-Content -Path (Join-Path $ts "$n.json") -Value '{}' -Encoding ascii }
+        Set-Content -Path (Join-Path $ts 'a.one.expected.json') -Value '{}' -Encoding ascii
+        foreach ($n in @('a.one', 'b.two', 'zz.orphan')) {
+            New-Item -ItemType Directory -Force -Path (Join-Path $tb $n) | Out-Null
+            Set-Content -Path (Join-Path (Join-Path $tb $n) 'baseline.json') -Value '{}' -Encoding ascii
+        }
+        New-Item -ItemType Directory -Force -Path (Join-Path $tb 'not.a.baseline') | Out-Null
+        Set-Content -Path (Join-Path $tb 'shell_gaps.json') -Value '{}' -Encoding ascii
+        Get-SbCorpusPairing $ts $tb
+    } finally { Remove-Item -Recurse -Force $t -ErrorAction SilentlyContinue }
+} 'scripts=3 no-baseline=zz.extra no-script=zz.orphan'
+
+# ROW 284 (jas STATUS-flask 1027 item 2, ruled in 1029): THE NO-GESTURE FORM
+# and THE APP_STATE SEED. A script with NO pointer step sends no gesture: its
+# late steps start at probe 0, and the drive reads no POINTER row. It must
+# still read something and act at all. Its app_state is read in the ruled form
+# only (`panels.<content id>.<key>`, what Rust's replay and the Mac apply) and
+# crosses to the shell whole, as SB_PANEL_SEED; any other form is refused by name.
+function New-SbNoGestureScript([object[]]$Steps, [hashtable]$Top = @{}) {
+    $o = [ordered]@{ item = 'ng'; setup_svg = 'paragraph_justified.svg'; tool = 'selection'; app_state = @{}; steps = $Steps; expected_json = 'ng.expected.json' }
+    foreach ($k in $Top.Keys) { $o[$k] = $Top[$k] }
+    $o | ConvertTo-Json -Depth 8
+}
+function Show-SbNg($r) {
+    if ($null -ne $r.Refusal) { return "REFUSED: $($r.Refusal)" }
+    "nogesture=$($r.NoGesture) mode=$($r.Mode) panels=$($r.PanelShow) reads-after=$(@($r.DialogReads) -join ',') seed=$($r.AppState)"
+}
+Test-Case 'ng: a script with no pointer step is a NO-GESTURE script; its late steps run from probe 0' {
+    Show-SbNg (Read-SbInputScript (New-SbNoGestureScript @($pmStep, $fReadDialog, $sRead) @{ expected_dialog = 'artboard_options' }))
+} 'nogesture=True mode=dock panels=panel_menu:artboards_panel_content/open_artboard_options reads-after=1 seed='
+Test-Case 'ng: a script WITH a gesture is not a no-gesture script' {
+    (Read-SbInputScript (New-SbFormScript @($fOpen))).NoGesture
+} 'False'
+Test-Case 'ng: a no-gesture script that acts on nothing is REFUSED by name' {
+    Show-SbNg (Read-SbInputScript (New-SbNoGestureScript @($sRead)))
+} 'REFUSED: the script has no pointer step and no act: it would read the setup only'
+Test-Case 'ng: a no-gesture script with no read is still REFUSED by name' {
+    Show-SbNg (Read-SbInputScript (New-SbNoGestureScript @($pmStep)))
+} 'REFUSED: no read step: a script that reads nothing proves nothing'
+Test-Case 'seed: the ruled app_state crosses whole, compact' {
+    Show-SbNg (Read-SbInputScript (New-SbNoGestureScript @($pmStep, $sRead) @{ app_state = [ordered]@{ panels = [ordered]@{ artboards_panel_content = [ordered]@{ artboards_panel_selection = @('zs8ap4x3') } } } }))
+} 'nogesture=True mode=dock panels=panel_menu:artboards_panel_content/open_artboard_options reads-after= seed={"panels":{"artboards_panel_content":{"artboards_panel_selection":["zs8ap4x3"]}}}'
+Test-Case 'seed: an app_state key that is not the ruled form is REFUSED by name' {
+    Show-SbNg (Read-SbInputScript (New-SbNoGestureScript @($pmStep, $sRead) @{ app_state = @{ fill_color = '#fff' } }))
+} "REFUSED: app_state.fill_color is not a ruled form: seed a panel's declared state as app_state.panels.<content id>.<key>"
+Test-Case 'seed: a panels entry that is not an object is REFUSED by name' {
+    Show-SbNg (Read-SbInputScript (New-SbNoGestureScript @($pmStep, $sRead) @{ app_state = @{ panels = @{ artboards_panel_content = 3 } } }))
+} 'REFUSED: app_state.panels.artboards_panel_content is not an object'
 
 Test-Case 'is: the first script maps onto one drag, k=1' {
     Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $sRead)))
 } 'selection.drag svg=complex_document.svg tool=selection at=(36,36) by=(36,24) k=1 read=document expected=selection.drag.expected.json'
+# G11 STEP 3 (jas sections 756, 758): a `double_click` step is delivered in ONE
+# form only, the browser's order at one point -- press, release, press,
+# release, double_click -- optionally followed by ONE click there (the form that
+# makes the double observable in a document read: the click after it selects
+# the isolated child). send_hand.ps1 sends two real clicks inside the system
+# double-click time, so the shell's DoubleTapped fires. Any other placement is
+# refused by name, never delivered as something it is not.
+$dPress = [ordered]@{ kind = 'press'; x = 36; y = 36 }
+$dRelease = [ordered]@{ kind = 'release'; x = 36; y = 36 }
+$dDouble = [ordered]@{ kind = 'double_click'; x = 36; y = 36 }
+Test-Case 'is: G11 double then a click maps onto a click-pair double and one click after' {
+    Show-SbScript (Read-SbInputScript (New-SbScript @($dPress, $dRelease, $dPress, $dRelease, $dDouble, $dPress, $dRelease, $sRead)))
+} 'selection.drag svg=complex_document.svg tool=selection at=(36,36) by=(0,0) k=0 read=document expected=selection.drag.expected.json double=then-click'
+Test-Case 'is: G11 double with no click after maps onto the double alone' {
+    Show-SbScript (Read-SbInputScript (New-SbScript @($dPress, $dRelease, $dPress, $dRelease, $dDouble, $sRead)))
+} 'selection.drag svg=complex_document.svg tool=selection at=(36,36) by=(0,0) k=0 read=document expected=selection.drag.expected.json double=double'
+Test-Case 'is: a double_click away from its two clicks is REFUSED by name' {
+    $far = [ordered]@{ kind = 'double_click'; x = 40; y = 36 }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($dPress, $dRelease, $dPress, $dRelease, $far, $sRead)))
+} 'REFUSED: the double_click at (40,36) is not where its two clicks were (36,36): send_hand.ps1 delivers a double-click at one point'
+Test-Case 'is: a double_click with no two clicks before it is REFUSED by name' {
+    Show-SbScript (Read-SbInputScript (New-SbScript @($dPress, $dRelease, $dDouble, $sRead)))
+} 'REFUSED: a double_click is delivered only as press, release, press, release, double_click at one point, optionally followed by one click there'
+Test-Case 'is: a drag after a double_click is REFUSED by name' {
+    $dMove = [ordered]@{ kind = 'move'; x = 60; y = 52; dragging = $true }
+    $dRel2 = [ordered]@{ kind = 'release'; x = 60; y = 52 }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($dPress, $dRelease, $dPress, $dRelease, $dDouble, $dPress, $dMove, $dRel2, $sRead)))
+} 'REFUSED: a double_click is delivered only as press, release, press, release, double_click at one point, optionally followed by one click there'
 Test-Case 'is: moves evenly spaced on the line map onto k=3' {
     $m1 = [ordered]@{ kind = 'move'; x = 48; y = 44; dragging = $true }
     $m2 = [ordered]@{ kind = 'move'; x = 60; y = 52; dragging = $true }
@@ -2106,7 +2800,7 @@ Test-Case 'is: a script with no read step is refused (section 6)' {
 } 'REFUSED: no read step: a script that reads nothing proves nothing'
 Test-Case 'is: a read this driver cannot take is refused by name' {
     Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, [ordered]@{ read = 'pixels' })))
-} "REFUSED: read 'pixels': this driver compares only read=document"
+} "REFUSED: read 'pixels': this driver compares only read=document and read=dialog"
 Test-Case 'is: a release away from the last move is refused' {
     $r2 = [ordered]@{ kind = 'release'; x = 80; y = 60 }
     Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $r2, $sRead)))
@@ -2115,10 +2809,428 @@ Test-Case 'is: a modifier is refused, never dropped' {
     $p2 = [ordered]@{ kind = 'press'; x = 36; y = 36; mods = @('shift') }
     Show-SbScript (Read-SbInputScript (New-SbScript @($p2, $sMove, $sRelease, $sRead)))
 } 'REFUSED: step 0 carries modifiers (shift): send_hand.ps1 injects none'
+# §331 node 1: the script form carries modifiers as NAMED booleans on the step
+# (`"shift": true`, TESTING.md section 6, every gesture corpus), never as `mods`.
+# A named modifier the driver cannot inject is refused by name, never dropped.
+Test-Case 'is: shift on the press ALONE is refused by name: it is not held to the release' {
+    $p2 = [ordered]@{ kind = 'press'; x = 36; y = 36; shift = $true }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($p2, $sMove, $sRelease, $sRead)))
+} 'REFUSED: shift on step(s) 0 is not held to the release: send_hand.ps1 holds shift from the press or from the first move, through the release'
+Test-Case 'is: alt on the press ALONE is refused by name: it is not held to the release' {
+    $p2 = [ordered]@{ kind = 'press'; x = 36; y = 36; alt = $true }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($p2, $sMove, $sRelease, $sRead)))
+} 'REFUSED: alt on step(s) 0 is not held to the release: send_hand.ps1 holds alt from the press or from the first move, through the release'
+Test-Case 'is: a named ctrl = true on a press is refused, never dropped' {
+    $p2 = [ordered]@{ kind = 'press'; x = 36; y = 36; ctrl = $true }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($p2, $sMove, $sRelease, $sRead)))
+} 'REFUSED: step 0 carries modifiers (ctrl): send_hand.ps1 injects none'
+Test-Case 'is: a named meta = true on a press is refused, never dropped' {
+    $p2 = [ordered]@{ kind = 'press'; x = 36; y = 36; meta = $true }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($p2, $sMove, $sRelease, $sRead)))
+} 'REFUSED: step 0 carries modifiers (meta): send_hand.ps1 injects none'
+Test-Case 'is: shift on a move but not the release is refused by name' {
+    $m2 = [ordered]@{ kind = 'move'; x = 72; y = 60; dragging = $true; shift = $true }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $m2, $sRelease, $sRead)))
+} 'REFUSED: shift on step(s) 1 is not held to the release: send_hand.ps1 holds shift from the press or from the first move, through the release'
+Test-Case 'is: shift with ctrl names ctrl, the one this driver cannot inject' {
+    $p2 = [ordered]@{ kind = 'press'; x = 36; y = 36; shift = $true; ctrl = $true }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($p2, $sMove, $sRelease, $sRead)))
+} 'REFUSED: step 0 carries modifiers (ctrl): send_hand.ps1 injects none'
+Test-Case 'is: a named modifier that is not a boolean is refused, never read as false' {
+    $p2 = [ordered]@{ kind = 'press'; x = 36; y = 36; shift = 1 }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($p2, $sMove, $sRelease, $sRead)))
+} 'REFUSED: step 0 shift is not a boolean'
+# §331 node 5: shift is DELIVERED, held from the press or from the first move
+# through the release; draw_rect_shift.json presses without it.
+Test-Case 'is: shift held from the first move through the release is delivered, the corpus form (draw_rect_shift.json)' {
+    $m2 = [ordered]@{ kind = 'move'; x = 72; y = 60; dragging = $true; shift = $true }
+    $r2 = [ordered]@{ kind = 'release'; x = 72; y = 60; shift = $true }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $m2, $r2, $sRead)))
+} 'selection.drag svg=complex_document.svg tool=selection at=(36,36) by=(36,24) k=1 read=document expected=selection.drag.expected.json shift=move'
+Test-Case 'is: shift on every step is delivered from the press' {
+    $p2 = [ordered]@{ kind = 'press'; x = 36; y = 36; shift = $true }
+    $m2 = [ordered]@{ kind = 'move'; x = 72; y = 60; dragging = $true; shift = $true }
+    $r2 = [ordered]@{ kind = 'release'; x = 72; y = 60; shift = $true }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($p2, $m2, $r2, $sRead)))
+} 'selection.drag svg=complex_document.svg tool=selection at=(36,36) by=(36,24) k=1 read=document expected=selection.drag.expected.json shift=press'
+Test-Case 'is: shift with a gap is refused by name, never delivered as held' {
+    $p2 = [ordered]@{ kind = 'press'; x = 36; y = 36; shift = $true }
+    $r2 = [ordered]@{ kind = 'release'; x = 72; y = 60; shift = $true }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($p2, $sMove, $r2, $sRead)))
+} 'REFUSED: shift on step(s) 0,2 is not held to the release: send_hand.ps1 holds shift from the press or from the first move, through the release'
+Test-Case 'is: alt held from the first move through the release is delivered (§338 node 11)' {
+    $m2 = [ordered]@{ kind = 'move'; x = 72; y = 60; dragging = $true; alt = $true }
+    $r2 = [ordered]@{ kind = 'release'; x = 72; y = 60; alt = $true }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $m2, $r2, $sRead)))
+} 'selection.drag svg=complex_document.svg tool=selection at=(36,36) by=(36,24) k=1 read=document expected=selection.drag.expected.json alt=move'
+Test-Case 'is: alt on every step is delivered from the press, the drag-to-copy form' {
+    $p2 = [ordered]@{ kind = 'press'; x = 36; y = 36; alt = $true }
+    $m2 = [ordered]@{ kind = 'move'; x = 72; y = 60; dragging = $true; alt = $true }
+    $r2 = [ordered]@{ kind = 'release'; x = 72; y = 60; alt = $true }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($p2, $m2, $r2, $sRead)))
+} 'selection.drag svg=complex_document.svg tool=selection at=(36,36) by=(36,24) k=1 read=document expected=selection.drag.expected.json alt=press'
+Test-Case 'is: shift and alt held together are both delivered' {
+    $p2 = [ordered]@{ kind = 'press'; x = 36; y = 36; alt = $true; shift = $true }
+    $m2 = [ordered]@{ kind = 'move'; x = 72; y = 60; dragging = $true; alt = $true; shift = $true }
+    $r2 = [ordered]@{ kind = 'release'; x = 72; y = 60; alt = $true; shift = $true }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($p2, $m2, $r2, $sRead)))
+} 'selection.drag svg=complex_document.svg tool=selection at=(36,36) by=(36,24) k=1 read=document expected=selection.drag.expected.json shift=press alt=press'
+Test-Case 'is: ctrl held on every pointer step is still refused: only shift and alt are delivered' {
+    $m2 = [ordered]@{ kind = 'move'; x = 72; y = 60; dragging = $true; ctrl = $true }
+    $r2 = [ordered]@{ kind = 'release'; x = 72; y = 60; ctrl = $true }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $m2, $r2, $sRead)))
+} 'REFUSED: step 1 carries modifiers (ctrl): send_hand.ps1 injects none'
+# flask section 348 node 8: a CLICK is press + release at one point with no move (k=0),
+# the gesture the user makes; SendInput delivers no motion for a zero-length move.
+# A DRAG sent without moves must refuse: a click form must never certify a drag.
+Test-Case 'is: a click, press and release at one point with no move, is k=0' {
+    $r2 = [ordered]@{ kind = 'release'; x = 36; y = 36 }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $r2, $sRead)))
+} 'selection.drag svg=complex_document.svg tool=selection at=(36,36) by=(0,0) k=0 read=document expected=selection.drag.expected.json'
+Test-Case 'is: a DRAG sent as a click (released elsewhere, no move) is refused by name' {
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sRelease, $sRead)))
+} 'REFUSED: a press at (36,36) and a release at (72,60) with no move is a drag, not a click: a drag needs at least one move'
+Test-Case 'is: CONTROL -- a named modifier set false is no modifier and passes' {
+    $p2 = [ordered]@{ kind = 'press'; x = 36; y = 36; shift = $false; alt = $false; ctrl = $false; meta = $false }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($p2, $sMove, $sRelease, $sRead)))
+} 'selection.drag svg=complex_document.svg tool=selection at=(36,36) by=(36,24) k=1 read=document expected=selection.drag.expected.json'
 Test-Case 'is: a key or panel step is refused by name' {
     $k = [ordered]@{ kind = 'key'; chord = 'Ctrl+Z' }
     Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $k, $sRead)))
-} "REFUSED: step 3 kind 'key': this driver delivers only press, move, release"
+} "REFUSED: step 3 kind 'key': this driver delivers only press, move, release, double_click"
+# §333 node 6: KEY steps, the key corpus's chord form ({"key": "Z", "ctrl": true}),
+# delivered AFTER the gesture by send_hand.ps1's key injector.
+Test-Case 'is: a key step after the gesture is accepted and carried' {
+    $k = [ordered]@{ key = 'Delete' }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $k, $sRead)))
+} 'selection.drag svg=complex_document.svg tool=selection at=(36,36) by=(36,24) k=1 read=document expected=selection.drag.expected.json keys=Delete'
+Test-Case 'is: a chord carries its modifiers in order, and two keys are both carried' {
+    $k1 = [ordered]@{ key = 'Delete' }
+    $k2 = [ordered]@{ key = 'Z'; ctrl = $true; shift = $true }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $k1, $k2, $sRead)))
+} 'selection.drag svg=complex_document.svg tool=selection at=(36,36) by=(36,24) k=1 read=document expected=selection.drag.expected.json keys=Delete;ctrl+shift+Z'
+Test-Case 'is: a key with meta is refused, as level 1 refuses it' {
+    $k = [ordered]@{ key = 'Z'; meta = $true }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $k, $sRead)))
+} 'REFUSED: step 3 key Z carries meta: level 1 refuses meta, and so does this driver'
+Test-Case 'is: a key step BEFORE the gesture ends is refused by name: the driver cannot interleave' {
+    $k = [ordered]@{ key = 'Delete' }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $k, $sMove, $sRelease, $sRead)))
+} 'REFUSED: step 1 key Delete comes before the gesture ends: send_hand.ps1 delivers keys only after the release'
+Test-Case 'is: a key the injector has no virtual key for is refused by name' {
+    $k = [ordered]@{ key = 'F13' }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $k, $sRead)))
+} 'REFUSED: step 3 key F13: the key injector has no virtual key for it'
+Test-Case 'is: an arrow key step (the nudge, jas #627) is accepted and carried with its modifier' {
+    $k1 = [ordered]@{ key = 'ArrowRight' }
+    $k2 = [ordered]@{ key = 'ArrowDown'; shift = $true }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $k1, $k2, $sRead)))
+} 'selection.drag svg=complex_document.svg tool=selection at=(36,36) by=(36,24) k=1 read=document expected=selection.drag.expected.json keys=ArrowRight;shift+ArrowDown'
+Test-Case 'is: an arrow name is case-exact, as every other key name is' {
+    $k = [ordered]@{ key = 'arrowright' }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $k, $sRead)))
+} 'REFUSED: step 3 key arrowright: the key injector has no virtual key for it'
+# The ONE table the reader admits by and send_hand.ps1 injects by: a name the
+# reader admits must be a name the injector can send, so both read it here.
+Test-Case 'vk: the four arrows are VK_LEFT..VK_DOWN and EXTENDED (else Shift+arrow is the keypad)' {
+    (@('ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown') | ForEach-Object { $v = Get-SbKeyVk $_; '{0}=0x{1:X2}/{2}' -f $_, $v.Vk, $v.Extended }) -join ' '
+} 'ArrowLeft=0x25/True ArrowUp=0x26/True ArrowRight=0x27/True ArrowDown=0x28/True'
+Test-Case 'vk: the keys that were already sent keep their codes, not extended' {
+    (@('Delete', 'Backspace', 'Enter', 'Escape', 'Tab', 'z', '7') | ForEach-Object { $v = Get-SbKeyVk $_; '{0}=0x{1:X2}/{2}' -f $_, $v.Vk, $v.Extended }) -join ' '
+} 'Delete=0x2E/False Backspace=0x08/False Enter=0x0D/False Escape=0x1B/False Tab=0x09/False z=0x5A/False 7=0x37/False'
+Test-Case 'vk: a name with no virtual key answers null, never a guess' {
+    (@('F13', 'arrowright', 'Space', '') | ForEach-Object { if ($null -eq (Get-SbKeyVk $_)) { "$_=null" } else { "$_=MAPPED" } }) -join ' '
+} 'F13=null arrowright=null Space=null =null'
+Test-Case 'is: a key modifier that is not a boolean is refused' {
+    $k = [ordered]@{ key = 'Z'; ctrl = 'yes' }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $k, $sRead)))
+} 'REFUSED: step 3 key Z ctrl is not a boolean'
+# jas section 373 (node 7): PANEL steps, {"panel", "widget", "event", "value"},
+# delivered LAST by send_hand.ps1 through UI Automation (docs/TESTING.md
+# section 6 orders pointer, key, panel).
+$pAlign = [ordered]@{ panel = 'align_panel_content'; widget = 'align_left_button'; event = 'click' }
+$pCommit = [ordered]@{ panel = 'magic_wand_panel_content'; widget = 'fill_tolerance'; event = 'commit'; value = '40' }
+Test-Case 'is: a panel step after the gesture is accepted and carried' {
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $pAlign, $sRead)))
+} 'selection.drag svg=complex_document.svg tool=selection at=(36,36) by=(36,24) k=1 read=document expected=selection.drag.expected.json panels=align_panel_content/align_left_button:click'
+Test-Case 'is: a key then two panel steps on one panel are all carried, in order' {
+    $k = [ordered]@{ key = 'Delete' }
+    $pSpacing = [ordered]@{ panel = 'align_panel_content'; widget = 'distribute_spacing_value'; event = 'commit'; value = '40' }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $k, $pAlign, $pSpacing, $sRead)))
+} 'selection.drag svg=complex_document.svg tool=selection at=(36,36) by=(36,24) k=1 read=document expected=selection.drag.expected.json keys=Delete panels=align_panel_content/align_left_button:click;align_panel_content/distribute_spacing_value:commit=40'
+# The window shows ONE panel, and the certificate opens it at launch
+# (SB_PANEL, jas section 378): the script's panel is carried, and a script
+# whose panel steps name two panels is refused by name.
+Test-Case 'is: the panel the steps name is carried' {
+    $s = Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $pCommit, $sRead))
+    "[$($s.Panel)]"
+} '[magic_wand_panel_content]'
+Test-Case 'is: a script with no panel step names no panel, and the shell keeps its default' {
+    "[$((Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $sRead))).Panel)]"
+} '[]'
+Test-Case 'is: panel steps on two panels are refused by name: the hand opens one panel' {
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $pAlign, $pCommit, $sRead)))
+} 'REFUSED: step 4 panel magic_wand_panel_content/fill_tolerance names a second panel (step 3 named align_panel_content): the hand opens one panel, through the pane''s selector'
+Test-Case 'is: the panel steps cross -File as one base64 string that decodes to the steps' {
+    $pSpacing = [ordered]@{ panel = 'align_panel_content'; widget = 'distribute_spacing_value'; event = 'commit'; value = '40' }
+    $s = Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $pAlign, $pSpacing, $sRead))
+    $back = ConvertFrom-SbPanelText $s.PanelText
+    "$($s.Panels) $(@($back).Count) $(@($back | ForEach-Object { "$($_.panel)|$($_.widget)|$($_.event)|$($_.value)" }) -join ';')"
+} '2 2 align_panel_content|align_left_button|click|;align_panel_content|distribute_spacing_value|commit|40'
+Test-Case 'is: a commit value with a quote and a semicolon survives the crossing' {
+    $v = [ordered]@{ panel = 'p'; widget = 'w'; event = 'commit'; value = 'a"b;c' }
+    (ConvertFrom-SbPanelText (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $v, $sRead))).PanelText).value
+} 'a"b;c'
+Test-Case 'is: a panel step BEFORE the gesture ends is refused by name' {
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $pAlign, $sMove, $sRelease, $sRead)))
+} 'REFUSED: step 1 panel align_panel_content/align_left_button comes before the gesture ends: send_hand.ps1 delivers panel steps only after the release'
+Test-Case 'is: a key AFTER a panel step is refused by name: panel steps are delivered last' {
+    $k = [ordered]@{ key = 'Delete' }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $pAlign, $k, $sRead)))
+} 'REFUSED: step 4 key Delete comes after a panel or menu step: send_hand.ps1 delivers keys, then panel and menu steps'
+Test-Case 'is: a late press with no release is refused by name' {
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $pAlign, $sPress, $sRead)))
+} 'REFUSED: step 4 is a pointer step after a panel or menu step that is not a click: send_hand.ps1 delivers only a click there (a press and a release at one point, no move, no modifier)'
+# NODE 29 (flask section 443): a CLICK after a panel or menu step, the shape the
+# key-object scripts need (marquee, `align to key object`, click the key, Align).
+# It rides the late list in script order and the hand delivers it there.
+$cPress = [ordered]@{ kind = 'press'; x = 50; y = 34 }
+$cRelease = [ordered]@{ kind = 'release'; x = 50; y = 34 }
+$pKey = [ordered]@{ panel = 'align_panel_content'; widget = 'align_to_key_object_button'; event = 'click' }
+Test-Case 'is: a late CLICK rides the late list in script order' {
+    $s = Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $pKey, $cPress, $cRelease, $pAlign, $sRead))
+    "$(Show-SbScript $s) clicks=$($s.Clicks) panels=$($s.Panels)"
+} 'selection.drag svg=complex_document.svg tool=selection at=(36,36) by=(36,24) k=1 read=document expected=selection.drag.expected.json panels=align_panel_content/align_to_key_object_button:click;click@(50,34);align_panel_content/align_left_button:click clicks=1 panels=2'
+Test-Case 'is: a late click crosses -File with its point' {
+    $s = Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $pKey, $cPress, $cRelease, $pAlign, $sRead))
+    @(ConvertFrom-SbPanelText $s.PanelText | ForEach-Object { if ($_.click) { "click($($_.x),$($_.y))" } else { $_.widget } }) -join ';'
+} 'align_to_key_object_button;click(50,34);align_left_button'
+Test-Case 'is: a late DRAG is refused by name: only a click is delivered after a panel step' {
+    $m = [ordered]@{ kind = 'move'; x = 60; y = 40; dragging = $true }
+    $r = [ordered]@{ kind = 'release'; x = 60; y = 40 }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $pKey, $cPress, $m, $r, $sRead)))
+} 'REFUSED: step 4 is a pointer step after a panel or menu step that is not a click: send_hand.ps1 delivers only a click there (a press and a release at one point, no move, no modifier)'
+Test-Case 'is: a late press and release at different points is refused by name' {
+    $r = [ordered]@{ kind = 'release'; x = 51; y = 34 }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $pKey, $cPress, $r, $sRead)))
+} 'REFUSED: step 4 is a pointer step after a panel or menu step that is not a click: send_hand.ps1 delivers only a click there (a press and a release at one point, no move, no modifier)'
+Test-Case 'is: a late click carrying shift is refused by name' {
+    $p = [ordered]@{ kind = 'press'; x = 50; y = 34; shift = $true }
+    $r = [ordered]@{ kind = 'release'; x = 50; y = 34; shift = $true }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $pKey, $p, $r, $sRead)))
+} 'REFUSED: step 4 is a pointer step after a panel or menu step that is not a click: send_hand.ps1 delivers only a click there (a press and a release at one point, no move, no modifier)'
+Test-Case 'is: a key after a late click is still refused by name' {
+    $k = [ordered]@{ key = 'Delete' }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $pKey, $cPress, $cRelease, $k, $sRead)))
+} 'REFUSED: step 6 key Delete comes after a panel or menu step: send_hand.ps1 delivers keys, then panel and menu steps'
+Test-Case 'is: the two key-object corpus scripts read, one late click each' {
+    $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+    @('align.left_to_key_object', 'distribute.horizontal_spacing_key_object' | ForEach-Object {
+        $s = Read-SbInputScript ([System.IO.File]::ReadAllText((Join-Path $root "test_fixtures\input_scripts\$_.json"), [System.Text.Encoding]::UTF8))
+        if ($null -ne $s.Refusal) { "$_ REFUSED: $($s.Refusal)" } else { "$_ clicks=$($s.Clicks) late=$($s.PanelShow)" }
+    }) -join ' | '
+} 'align.left_to_key_object clicks=1 late=align_panel_content/align_to_key_object_button:click;click@(50,34);align_panel_content/align_left_button:click | distribute.horizontal_spacing_key_object clicks=1 late=align_panel_content/align_to_key_object_button:click;click@(50,34);align_panel_content/distribute_spacing_value:commit=10;align_panel_content/distribute_horizontal_spacing_button:click'
+Test-Case 'is: a panel step with an event other than click or commit is refused' {
+    $p = [ordered]@{ panel = 'align_panel_content'; widget = 'align_left_button'; event = 'toggle' }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $p, $sRead)))
+} "REFUSED: step 3 panel align_panel_content/align_left_button event 'toggle': this driver delivers click and commit"
+Test-Case 'is: a commit with no value is refused, never committed empty' {
+    $p = [ordered]@{ panel = 'magic_wand_panel_content'; widget = 'fill_tolerance'; event = 'commit' }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $p, $sRead)))
+} 'REFUSED: step 3 panel magic_wand_panel_content/fill_tolerance commit carries no string value'
+Test-Case 'is: a click that carries a value is refused, never dropped' {
+    $p = [ordered]@{ panel = 'align_panel_content'; widget = 'align_left_button'; event = 'click'; value = '1' }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $p, $sRead)))
+} 'REFUSED: step 3 panel align_panel_content/align_left_button click carries a value: only a commit has one'
+Test-Case 'is: a panel step that names no widget is refused' {
+    $p = [ordered]@{ panel = 'align_panel_content'; widget = ''; event = 'click' }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $p, $sRead)))
+} 'REFUSED: step 3 panel step names no panel or no widget'
+# jas sections 389/392 (node 13): MENU steps, {"menu": "<node id>"}, after the
+# pointer and key steps and in script order with any panel steps
+# (docs/TESTING.md section 6). The hand runs each through the WinUI menubar by
+# UI Automation.
+$mGroup = [ordered]@{ menu = 'menu_group' }
+Test-Case 'is: a menu step after the gesture is accepted and carried' {
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $mGroup, $sRead)))
+} 'selection.drag svg=complex_document.svg tool=selection at=(36,36) by=(36,24) k=1 read=document expected=selection.drag.expected.json panels=menu:menu_group'
+Test-Case 'is: menu and panel steps keep their script order, and each kind is counted' {
+    $s = Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $mGroup, $pAlign, $sRead))
+    "$($s.Menus) $($s.Panels) $($s.PanelShow) [$($s.Panel)]"
+} '1 1 menu:menu_group;align_panel_content/align_left_button:click [align_panel_content]'
+Test-Case 'is: a menu step crosses -File in the same string as the panel steps' {
+    $s = Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $pAlign, $mGroup, $sRead))
+    @(ConvertFrom-SbPanelText $s.PanelText | ForEach-Object { if ($_.menu) { "menu=$($_.menu)" } else { "panel=$($_.panel)" } }) -join ';'
+} 'panel=align_panel_content;menu=menu_group'
+Test-Case 'is: a menu step BEFORE the gesture ends is refused by name' {
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $mGroup, $sMove, $sRelease, $sRead)))
+} 'REFUSED: step 1 menu menu_group comes before the gesture ends: send_hand.ps1 delivers menu steps only after the release'
+Test-Case 'is: a key AFTER a menu step is refused by name' {
+    $k = [ordered]@{ key = 'Delete' }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $mGroup, $k, $sRead)))
+} 'REFUSED: step 4 key Delete comes after a panel or menu step: send_hand.ps1 delivers keys, then panel and menu steps'
+Test-Case 'is: a pointer step after a menu step is refused by name' {
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $mGroup, $sPress, $sRead)))
+} 'REFUSED: step 4 is a pointer step after a panel or menu step that is not a click: send_hand.ps1 delivers only a click there (a press and a release at one point, no move, no modifier)'
+Test-Case 'is: a menu step that names no item is refused' {
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, [ordered]@{ menu = '' }, $sRead)))
+} 'REFUSED: step 3 menu step names no item'
+
+# What the hand does with what UI Automation found for one menu step, after
+# opening each top menu in turn. The fixture rows are the shapes measured on
+# the box: a top item is a MenuBarItem exposing [Invoke, ExpandCollapse,
+# ScrollItem]; a flyout item a MenuFlyoutItem exposing Invoke.
+function Show-SbMenu($a) { if ($null -ne $a.Refusal) { "REFUSED: $($a.Refusal)" } else { $a.Action } }
+Test-Case 'mi: an enabled item found once is Invoked' {
+    Show-SbMenu (Select-SbMenuItem -Item 'menu_group' -Found 1 -Enabled $true -Patterns @('InvokePatternIdentifiers.Pattern'))
+} 'Invoke'
+Test-Case 'mi: an item no menu holds is refused by name' {
+    Show-SbMenu (Select-SbMenuItem -Item 'menu_grup' -Found 0 -Enabled $false -Patterns @())
+} "REFUSED: menu item 'menu_grup' is not found in any menu of the menubar: no item has that AutomationId"
+Test-Case 'mi: an item found twice is refused, never guessed between' {
+    Show-SbMenu (Select-SbMenuItem -Item 'menu_group' -Found 2 -Enabled $true -Patterns @('InvokePatternIdentifiers.Pattern'))
+} "REFUSED: menu item 'menu_group' is found 2 times: this driver will not guess which one a person meant"
+Test-Case 'mi: a disabled item is refused: a person cannot choose it either' {
+    Show-SbMenu (Select-SbMenuItem -Item 'menu_group' -Found 1 -Enabled $false -Patterns @('InvokePatternIdentifiers.Pattern'))
+} "REFUSED: menu item 'menu_group' is disabled: a person cannot choose it"
+Test-Case 'mi: an item with no Invoke pattern is refused' {
+    Show-SbMenu (Select-SbMenuItem -Item 'menu_group' -Found 1 -Enabled $true -Patterns @('ScrollItemPatternIdentifiers.Pattern'))
+} "REFUSED: menu item 'menu_group' has no Invoke pattern: it has [ScrollItem]"
+
+# What send_hand.ps1 does with the elements UI Automation found. Each fixture's
+# pattern list is a ROW MEASURED ON THE BOX (2026-10-17, the align panel with
+# nothing selected): align_left_button is a Button exposing
+# [InvokePatternIdentifiers.Pattern, ScrollItemPatternIdentifiers.Pattern],
+# disabled; distribute_spacing_value a TextBox exposing
+# [ValuePatternIdentifiers.Pattern, TextPatternIdentifiers.Pattern,
+# ScrollItemPatternIdentifiers.Pattern]; and (2026-10-17, the stroke panel)
+# stk_dashed a CheckBox exposing [TogglePatternIdentifiers.Pattern,
+# ScrollItemPatternIdentifiers.Pattern]. A SelectionItem control was not
+# measured; its row uses the same programmatic-name form.
+$uiaButton = @('InvokePatternIdentifiers.Pattern', 'ScrollItemPatternIdentifiers.Pattern')
+$uiaTextBox = @('ValuePatternIdentifiers.Pattern', 'TextPatternIdentifiers.Pattern', 'ScrollItemPatternIdentifiers.Pattern')
+$uiaCheckBox = @('TogglePatternIdentifiers.Pattern', 'ScrollItemPatternIdentifiers.Pattern')
+function Show-SbPanelAction($a) { if ($null -ne $a.Refusal) { "REFUSED: $($a.Refusal)" } else { $a.Action } }
+Test-Case 'pa: an enabled button is clicked through Invoke' {
+    Show-SbPanelAction (Select-SbPanelAction -Panel 'align_panel_content' -Widget 'align_left_button' -Event 'click' -PanelCount 1 -WidgetCount 1 -Enabled $true -ControlType 'ControlType.Button' -Patterns $uiaButton)
+} 'Invoke'
+Test-Case 'pa: a text box is committed through Value' {
+    Show-SbPanelAction (Select-SbPanelAction -Panel 'align_panel_content' -Widget 'distribute_spacing_value' -Event 'commit' -PanelCount 1 -WidgetCount 1 -Enabled $true -ControlType 'ControlType.Edit' -Patterns $uiaTextBox)
+} 'Value'
+# NODE 31 (flask section 445): an EDITABLE combo (grad_angle_combo, measured on
+# the Windows box: Selection, Value, ExpandCollapse, ScrollItem, ItemContainer) was taken
+# through Value, and SetValue on a text that names an item selects nothing, so
+# the shell's SelectionChanged never ran. Its items are plain text (PaneView
+# keeps text items for an editable box), so it is chosen by NAME.
+$uiaEditCombo = @('SelectionPatternIdentifiers.Pattern', 'ValuePatternIdentifiers.Pattern', 'ExpandCollapsePatternIdentifiers.Pattern', 'ScrollItemPatternIdentifiers.Pattern', 'ItemContainerPatternIdentifiers.Pattern')
+Test-Case 'pa: an editable combo is committed by choosing its item by name' {
+    Show-SbPanelAction (Select-SbPanelAction -Panel 'gradient_panel_content' -Widget 'grad_angle_combo' -Event 'commit' -PanelCount 1 -WidgetCount 1 -Enabled $true -ControlType 'ControlType.ComboBox' -Patterns $uiaEditCombo)
+} 'ChooseByName'
+Test-Case 'pa: CONTROL -- an edit box that also exposes Selection is still committed through Value' {
+    Show-SbPanelAction (Select-SbPanelAction -Panel 'p' -Widget 'w' -Event 'commit' -PanelCount 1 -WidgetCount 1 -Enabled $true -ControlType 'ControlType.Edit' -Patterns $uiaEditCombo)
+} 'Value'
+Test-Case 'pa: a toggle is clicked through Toggle, a selection item through Select' {
+    $t = Select-SbPanelAction -Panel 'stroke_panel_content' -Widget 'stk_dashed' -Event 'click' -PanelCount 1 -WidgetCount 1 -Enabled $true -ControlType 'ControlType.CheckBox' -Patterns $uiaCheckBox
+    $r = Select-SbPanelAction -Panel 'p' -Widget 'r' -Event 'click' -PanelCount 1 -WidgetCount 1 -Enabled $true -ControlType 'ControlType.RadioButton' -Patterns @('SelectionItemPatternIdentifiers.Pattern')
+    "$(Show-SbPanelAction $t) $(Show-SbPanelAction $r)"
+} 'Toggle SelectionItem'
+Test-Case 'pa: a misspelt widget id is refused as not found' {
+    Show-SbPanelAction (Select-SbPanelAction -Panel 'align_panel_content' -Widget 'align_lefft_button' -Event 'click' -PanelCount 1 -WidgetCount 0 -Enabled $false -ControlType '' -Patterns @())
+} "REFUSED: widget 'align_lefft_button' is not found in panel 'align_panel_content': no element there has that AutomationId"
+Test-Case 'pa: a widget id found twice is refused, never guessed between' {
+    Show-SbPanelAction (Select-SbPanelAction -Panel 'align_panel_content' -Widget 'align_left_button' -Event 'click' -PanelCount 1 -WidgetCount 2 -Enabled $true -ControlType 'ControlType.Button' -Patterns $uiaButton)
+} "REFUSED: widget 'align_left_button' is found 2 times in panel 'align_panel_content': this driver will not guess which one a person meant"
+Test-Case 'pa: a panel that is not shown is refused as not found' {
+    Show-SbPanelAction (Select-SbPanelAction -Panel 'magic_wand_panel_content' -Widget 'fill_tolerance' -Event 'commit' -PanelCount 0 -WidgetCount 0 -Enabled $false -ControlType '' -Patterns @())
+} "REFUSED: panel 'magic_wand_panel_content' is not found: no element has that AutomationId (is it the panel the window shows?)"
+Test-Case 'pa: a panel id found twice is refused' {
+    Show-SbPanelAction (Select-SbPanelAction -Panel 'align_panel_content' -Widget 'align_left_button' -Event 'click' -PanelCount 2 -WidgetCount 1 -Enabled $true -ControlType 'ControlType.Button' -Patterns $uiaButton)
+} "REFUSED: panel 'align_panel_content' is found 2 times: this driver will not guess which one a person meant"
+Test-Case 'pa: a disabled control is refused: a person cannot click it either' {
+    Show-SbPanelAction (Select-SbPanelAction -Panel 'align_panel_content' -Widget 'align_left_button' -Event 'click' -PanelCount 1 -WidgetCount 1 -Enabled $false -ControlType 'ControlType.Button' -Patterns $uiaButton)
+} "REFUSED: widget 'align_left_button' (ControlType.Button) is disabled: a person cannot click it"
+Test-Case 'pa: a click on a text box is refused: it has no pattern for a click' {
+    Show-SbPanelAction (Select-SbPanelAction -Panel 'align_panel_content' -Widget 'distribute_spacing_value' -Event 'click' -PanelCount 1 -WidgetCount 1 -Enabled $true -ControlType 'ControlType.Edit' -Patterns $uiaTextBox)
+} "REFUSED: widget 'distribute_spacing_value' (ControlType.Edit) has no Invoke, Toggle or SelectionItem pattern for a click: it has [Value, Text, ScrollItem]"
+Test-Case 'pa: a commit on a button is refused: it has no Value pattern' {
+    Show-SbPanelAction (Select-SbPanelAction -Panel 'align_panel_content' -Widget 'align_left_button' -Event 'commit' -PanelCount 1 -WidgetCount 1 -Enabled $true -ControlType 'ControlType.Button' -Patterns $uiaButton)
+} "REFUSED: widget 'align_left_button' (ControlType.Button) has no Value pattern for a commit: it has [Invoke, ScrollItem]"
+# jas section 381 (node 10): a SELECT commit. A WinUI ComboBox has no Value
+# pattern: measured on the box (2026-10-17, the stroke panel), stk_profile
+# and both arrowhead selects are each a ComboBox exposing
+# [SelectionPatternIdentifiers.Pattern, ExpandCollapsePatternIdentifiers.Pattern,
+# ScrollItemPatternIdentifiers.Pattern, ItemContainerPatternIdentifiers.Pattern].
+# A commit on one is a CHOOSE: expand it, select the item whose AutomationId
+# is the OPTION'S VALUE (the shell sets it), never its label.
+$uiaComboBox = @('SelectionPatternIdentifiers.Pattern', 'ExpandCollapsePatternIdentifiers.Pattern', 'ScrollItemPatternIdentifiers.Pattern', 'ItemContainerPatternIdentifiers.Pattern')
+Test-Case 'pa: a commit on a select (ComboBox) is a Choose, by the option value' {
+    Show-SbPanelAction (Select-SbPanelAction -Panel 'opacity_panel_content' -Widget 'op_mode' -Event 'commit' -PanelCount 1 -WidgetCount 1 -Enabled $true -ControlType 'ControlType.ComboBox' -Patterns $uiaComboBox)
+} 'Choose'
+Test-Case 'pa: a click on a select is refused: a person picks from it with a commit' {
+    Show-SbPanelAction (Select-SbPanelAction -Panel 'opacity_panel_content' -Widget 'op_mode' -Event 'click' -PanelCount 1 -WidgetCount 1 -Enabled $true -ControlType 'ControlType.ComboBox' -Patterns $uiaComboBox)
+} "REFUSED: widget 'op_mode' (ControlType.ComboBox) has no Invoke, Toggle or SelectionItem pattern for a click: it has [Selection, ExpandCollapse, ScrollItem, ItemContainer]"
+function Show-SbChoice($a) { if ($null -ne $a.Refusal) { "REFUSED: $($a.Refusal)" } else { $a.Action } }
+# The item row MEASURED on the box (2026-10-17, op_mode's `multiply` once the
+# list was open): [SelectionItemPatternIdentifiers.Pattern,
+# ScrollItemPatternIdentifiers.Pattern, VirtualizedItemPatternIdentifiers.Pattern].
+$uiaComboItem = @('SelectionItemPatternIdentifiers.Pattern', 'ScrollItemPatternIdentifiers.Pattern', 'VirtualizedItemPatternIdentifiers.Pattern')
+# NODE 32 (flask section 451): a value no item names is TYPED into the combo's
+# own text box (its template's EditableText) and committed by Enter, which is
+# the combo's TextSubmitted, the path a person's typing takes. Measured: the
+# combo's own Value reads '' while EditableText holds the shown text, so a
+# SetValue on the combo reaches nothing.
+Test-Case 'ci: an editable combo value that no item names is typed' {
+    Show-SbChoice (Select-SbChoiceItem -Widget 'grad_stop_location_combo' -Value '30' -ItemCount 0 -Patterns @() -By 'name')
+} 'Type'
+Test-Case 'ci: CONTROL -- a select (by id) value no item carries is still refused by name' {
+    Show-SbChoice (Select-SbChoiceItem -Widget 'op_mode' -Value 'mulitply' -ItemCount 0 -Patterns @())
+} "REFUSED: value 'mulitply' is not an option of widget 'op_mode': no item in its list has that AutomationId"
+Test-Case 'ci: an item chosen by name, found once, is selected' {
+    Show-SbChoice (Select-SbChoiceItem -Widget 'grad_angle_combo' -Value '45' -ItemCount 1 -Patterns @('SelectionItemPatternIdentifiers.Pattern') -By 'name')
+} 'Select'
+Test-Case 'ch: the one item whose AutomationId is the value is selected' {
+    Show-SbChoice (Select-SbChoiceItem -Widget 'op_mode' -Value 'multiply' -ItemCount 1 -Patterns $uiaComboItem)
+} 'Select'
+Test-Case 'ch: a value the list does not hold is refused by name' {
+    Show-SbChoice (Select-SbChoiceItem -Widget 'op_mode' -Value 'mulitply' -ItemCount 0 -Patterns @())
+} "REFUSED: value 'mulitply' is not an option of widget 'op_mode': no item in its list has that AutomationId"
+Test-Case 'ch: a LABEL is refused as not an option: the value is the option''s value, never its label' {
+    Show-SbChoice (Select-SbChoiceItem -Widget 'op_mode' -Value 'Multiply' -ItemCount 0 -Patterns @())
+} "REFUSED: value 'Multiply' is not an option of widget 'op_mode': no item in its list has that AutomationId"
+Test-Case 'ch: a value two items carry is refused, never guessed between' {
+    Show-SbChoice (Select-SbChoiceItem -Widget 'op_mode' -Value 'multiply' -ItemCount 2 -Patterns @('SelectionItemPatternIdentifiers.Pattern'))
+} "REFUSED: value 'multiply' is carried by 2 items of widget 'op_mode': this driver will not guess which one a person meant"
+Test-Case 'ch: an item with no SelectionItem pattern is refused' {
+    Show-SbChoice (Select-SbChoiceItem -Widget 'op_mode' -Value 'multiply' -ItemCount 1 -Patterns @('ScrollItemPatternIdentifiers.Pattern'))
+} "REFUSED: the item 'multiply' of widget 'op_mode' has no SelectionItem pattern: it has [ScrollItem]"
+# jas section 383 (node 11): the hand OPENS the script's panel the way a person
+# does, by choosing it in the pane's selector, instead of SB_PANEL at launch.
+# Measured on the box (2026-10-17): PanePicker is a ComboBox exposing
+# [Selection, ExpandCollapse, ScrollItem, ItemContainer]; open, its 16 items
+# each expose [SelectionItem, ScrollItem, VirtualizedItem], and the shell now
+# gives each the panel CONTENT id as its AutomationId.
+function Show-SbPanelOpen($a) { if ($null -ne $a.Refusal) { "REFUSED: $($a.Refusal)" } else { $a.Action } }
+Test-Case 'po: a panel already shown is not opened again' {
+    Show-SbPanelOpen (Select-SbPanelOpen -Panel 'align_panel_content' -PanelCount 1 -PickerCount 1 -PickerPatterns $uiaComboBox)
+} 'Shown'
+Test-Case 'po: a panel not shown is chosen in the pane selector' {
+    Show-SbPanelOpen (Select-SbPanelOpen -Panel 'stroke_panel_content' -PanelCount 0 -PickerCount 1 -PickerPatterns $uiaComboBox)
+} 'Choose'
+Test-Case 'po: a panel not shown with no selector to open it is refused by name' {
+    Show-SbPanelOpen (Select-SbPanelOpen -Panel 'stroke_panel_content' -PanelCount 0 -PickerCount 0 -PickerPatterns @())
+} "REFUSED: panel 'stroke_panel_content' is not shown, and no PanePicker is found to open it"
+Test-Case 'po: two selectors are refused, never guessed between' {
+    Show-SbPanelOpen (Select-SbPanelOpen -Panel 'stroke_panel_content' -PanelCount 0 -PickerCount 2 -PickerPatterns $uiaComboBox)
+} "REFUSED: panel 'stroke_panel_content' is not shown, and PanePicker is found 2 times: this driver will not guess which one a person meant"
+Test-Case 'po: a selector a person cannot open and choose from is refused' {
+    Show-SbPanelOpen (Select-SbPanelOpen -Panel 'stroke_panel_content' -PanelCount 0 -PickerCount 1 -PickerPatterns @('ScrollItemPatternIdentifiers.Pattern'))
+} "REFUSED: panel 'stroke_panel_content' is not shown, and PanePicker has no ExpandCollapse and Selection patterns to choose it: it has [ScrollItem]"
+Test-Case 'po: a panel shown twice is refused, never guessed between' {
+    Show-SbPanelOpen (Select-SbPanelOpen -Panel 'align_panel_content' -PanelCount 2 -PickerCount 1 -PickerPatterns $uiaComboBox)
+} "REFUSED: panel 'align_panel_content' is found 2 times: this driver will not guess which one a person meant"
+Test-Case 'po: a panel the selector does not list is refused by name' {
+    Show-SbChoice (Select-SbChoiceItem -Widget 'PanePicker' -Value 'strok_panel_content' -ItemCount 0 -Patterns @())
+} "REFUSED: value 'strok_panel_content' is not an option of widget 'PanePicker': no item in its list has that AutomationId"
 Test-Case 'is: a named tool passes through, for the shell to resolve against the core (SB_TOOL by name)' {
     Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $sRead) -Tool 'rect'))
 } 'selection.drag svg=complex_document.svg tool=rect at=(36,36) by=(36,24) k=1 read=document expected=selection.drag.expected.json'
@@ -2127,7 +3239,7 @@ Test-Case 'is: a script that names no tool is refused, never defaulted to select
 } "REFUSED: the script names no tool"
 Test-Case 'is: a non-empty app_state is refused, never ignored' {
     Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $sRead) -AppState @{ fill_color = '#ff0000' }))
-} 'REFUSED: app_state sets fill_color: this driver cannot seed state'
+} "REFUSED: app_state.fill_color is not a ruled form: seed a panel's declared state as app_state.panels.<content id>.<key>"
 Test-Case 'is: a script that does not parse is refused' {
     Show-SbScript (Read-SbInputScript '{not json')
 } 'REFUSED: the script does not parse'
@@ -2144,6 +3256,65 @@ Test-Case 'rb: an empty read-back is NOT RUN, never a FAIL or a PASS' {
 Test-Case 'rb: a longer read-back FAILS where the expected ends' {
     Compare-SbReadBack -Got '{"a":1.0}x' -Want '{"a":1.0}'
 } 'FAIL(at byte 9 of got=10 want=9: got "x" want "")'
+
+# THE OPEN'S ARTBOARD (flask STATUS 319). Every reference runner builds a
+# script's setup with the codec (`svg_to_document`), which adds no artboard, so
+# no `*.expected.json` names one. The shell opens the setup as a person does
+# (`jas_load_svg` -> `try_open_svg_document`, #461), which adds the
+# at-least-one artboard with a FRESH id (ARTBOARDS.md), random per run. The
+# read-back sets aside exactly that artboard, only when the expected names
+# none, and refuses by name anything else in its place.
+function New-SbRbArtboard([string]$Id, [string]$Name = 'Artboard 1') {
+    '{"fill":"transparent","height":792.0,"id":"' + $Id + '","name":"' + $Name +
+        '","show_center_mark":false,"show_cross_hairs":false,"show_video_safe_areas":false,"video_ruler_pixel_aspect_ratio":1.0,"width":612.0,"x":0.0,"y":0.0}'
+}
+function New-SbRbGot([string[]]$Artboards, [string]$Rest = '"layers":[]}') {
+    '{"artboards":[' + ($Artboards -join ',') + '],' + $Rest
+}
+Test-Case 'rb: the open''s one artboard is set aside when the expected names none, and the receipt says so' {
+    Compare-SbReadBack -Got (New-SbRbGot @(New-SbRbArtboard '8mlh5odx')) -Want '{"layers":[]}'
+} 'PASS(bytes=13; the open''s artboard set aside)'
+Test-Case 'rb: two runs whose open minted different ids read the same verdict' {
+    $a = Compare-SbReadBack -Got (New-SbRbGot @(New-SbRbArtboard '8mlh5odx')) -Want '{"layers":[]}'
+    $b = Compare-SbReadBack -Got (New-SbRbGot @(New-SbRbArtboard 'mnjytnxx')) -Want '{"layers":[]}'
+    "same=$($a -ceq $b)"
+} 'same=True'
+Test-Case 'rb: an expected that names artboards is compared byte for byte, the id included' {
+    Compare-SbReadBack -Got (New-SbRbGot @(New-SbRbArtboard '8mlh5odx')) -Want (New-SbRbGot @(New-SbRbArtboard 'mnjytnxx'))
+} 'FAIL(at byte 57 of got=248 want=248: got "8mlh5odx","name":"Artboa" want "mnjytnxx","name":"Artboa")'
+Test-Case 'rb: two artboards where the expected names none is a FAIL by name, never a set-aside' {
+    Compare-SbReadBack -Got (New-SbRbGot @((New-SbRbArtboard '8mlh5odx'), (New-SbRbArtboard 'mnjytnxx' 'Artboard 2'))) -Want '{"layers":[]}'
+} 'FAIL(the read-back carries 2 artboards where the expected names none; the open adds exactly one)'
+Test-Case 'rb: an artboard not named as the open names it is a FAIL by name' {
+    Compare-SbReadBack -Got (New-SbRbGot @(New-SbRbArtboard '8mlh5odx' 'Artboard 2')) -Want '{"layers":[]}'
+} 'FAIL(an artboard the expected does not name, and not the one the open adds: id "8mlh5odx" name "Artboard 2")'
+Test-Case 'rb: an artboard whose id is not a minted one is a FAIL by name' {
+    Compare-SbReadBack -Got (New-SbRbGot @(New-SbRbArtboard 'AB12')) -Want '{"layers":[]}'
+} 'FAIL(an artboard the expected does not name, and not the one the open adds: id "AB12" name "Artboard 1")'
+Test-Case 'rb: what follows the set-aside artboard is still compared byte for byte' {
+    Compare-SbReadBack -Got (New-SbRbGot @(New-SbRbArtboard '8mlh5odx')) -Want '{"layers":[1]}'
+} 'FAIL(at byte 11 of got=13 want=14: got "]}" want "1]}"; the open''s artboard set aside)'
+Test-Case 'rb: an artboards member this reader cannot delimit is a FAIL by name' {
+    Compare-SbReadBack -Got '{"artboards":[{"name":"a]b"}],"layers":[]}' -Want '{"layers":[]}'
+} 'FAIL(the read-back opens with an artboards member this reader cannot delimit)'
+Test-Case 'rb: a fresh minted id at each token is accepted, and the receipt says so' {
+    Compare-SbReadBack -Got '{"layers":[{"id":"l006y7om"},{"id":"7xkxpudp"}]}' -Want '{"layers":[{"id":"<minted>"},{"id":"<minted>"}]}'
+} 'PASS(bytes=48; minted ids accepted)'
+Test-Case 'rb: one minted id carried twice is a FAIL by name: a mint is fresh' {
+    Compare-SbReadBack -Got '{"layers":[{"id":"l006y7om"},{"id":"l006y7om"}]}' -Want '{"layers":[{"id":"<minted>"},{"id":"<minted>"}]}'
+} 'FAIL(the minted id "l006y7om" is carried twice; a mint is fresh)'
+Test-Case 'rb: a minted id that is not 8-character base36 is a FAIL by name' {
+    Compare-SbReadBack -Got '{"layers":[{"id":"L006Y7OM"},{"id":"7xkxpudp"}]}' -Want '{"layers":[{"id":"<minted>"},{"id":"<minted>"}]}'
+} 'FAIL(a minted id is not an 8-character base-36 id: "L006Y7OM")'
+Test-Case 'rb: a read-back missing an id the expected names is a FAIL by name' {
+    Compare-SbReadBack -Got '{"layers":[{"id":"l006y7om"},{}]}' -Want '{"layers":[{"id":"<minted>"},{"id":"<minted>"}]}'
+} 'FAIL(the read-back carries 1 ids where the expected names 2)'
+Test-Case 'rb: a literal id beside a token is still compared byte for byte' {
+    Compare-SbReadBack -Got '{"layers":[{"id":"changed1"},{"id":"7xkxpudp"}]}' -Want '{"layers":[{"id":"keepthis"},{"id":"<minted>"}]}'
+} 'FAIL(at byte 18 of got=48 want=48: got "changed1"},{"id":"<minte" want "keepthis"},{"id":"<minte"; minted ids accepted)'
+Test-Case 'rb: with no token, ids are compared byte for byte' {
+    Compare-SbReadBack -Got '{"layers":[{"id":"l006y7om"},{"id":"7xkxpudp"}]}' -Want '{"layers":[{"id":"aaaaaaaa"},{"id":"bbbbbbbb"}]}'
+} 'FAIL(at byte 18 of got=48 want=48: got "l006y7om"},{"id":"7xkxpu" want "aaaaaaaa"},{"id":"bbbbbb")'
 
 # ---------------------------------------------------------------------------
 # Q6.D -- THE DOCK OPENED AND DREW EVERY TAB GROUP (jas's #316 review, item 1)
@@ -2225,6 +3396,100 @@ Test-Case 'Q6.D: CONTROL -- a refused DOCK itself still FAILS beside it' {
 } 'FAIL'
 Test-Case 'Q6.DC: CONTROL -- a HAND chevron row is not the replay' { (Get-SbDc @(($dcDown -replace 'synth', 'hand'), ($dcUp -replace 'synth', 'hand'))).Verdict } 'FAIL'
 Test-Case 'Q6.D: SB_DOCK set on a scene that opens no pane FAILS -- the shell ignores the knob there' { (Get-SbDk @() 'retained').Verdict } 'FAIL'
+
+# ---- Q6.FL: TWO GROUPS FLOAT, ONE MOVES AND IS RAISED, BOTH REDOCK (FP-6's
+# scene, the floating-panels freeze 10-21 section 2). `SB_DOCK_FLOAT_TOUR=<a>,<b>`
+# detaches two anchored groups (the higher index first, so the lower key stays
+# valid), moves the FIRST float to (300, 260), raises it over the second, then
+# redocks the first and the second, each step through the gesture's own method
+# and each issued only once the previous answer is PLACED. Every READ row is the
+# engine's floating state after that step, as the shell drew it.
+$flSteps = @(
+    'FLOAT TOUR STEP n=1 op=detach_group group=dock3 x=300 y=40 via=synth',
+    'FLOAT TOUR READ n=1 docks=1 at=[1@300,40z0]',
+    'FLOAT TOUR STEP n=2 op=detach_group group=dock1 x=520 y=40 via=synth',
+    'FLOAT TOUR READ n=2 docks=2 at=[1@300,40z0;2@520,40z1]',
+    'FLOAT TOUR STEP n=3 op=set_floating_position dock=1 x=300 y=260 via=synth',
+    'FLOAT TOUR READ n=3 docks=2 at=[1@300,260z0;2@520,40z1]',
+    'FLOAT TOUR STEP n=4 op=bring_to_front dock=1 via=synth',
+    'FLOAT TOUR READ n=4 docks=2 at=[1@300,260z2;2@520,40z1]',
+    'FLOAT TOUR STEP n=5 op=redock dock=1 via=synth',
+    'FLOAT TOUR READ n=5 docks=1 at=[2@520,40z1]',
+    'FLOAT TOUR STEP n=6 op=redock dock=2 via=synth',
+    'FLOAT TOUR READ n=6 docks=0 at=[]',
+    'FLOAT TOUR DONE steps=6 groups=5 tabs=11')
+function Get-SbFl([string[]]$Extra, [string]$Tour = 'dock1,dock3', [string]$Dock = 'Default', [string]$Scene = 'app') {
+    return (Get-SbDockFloatTourVerdict (New-SbDockRows ($dkHealthy + $Extra)) $Scene $Dock $Tour)
+}
+function Set-SbFlRow([int]$Index, [string]$Row) { $s = @($flSteps); $s[$Index] = $Row; return $s }
+Test-Case 'Q6.FL: the whole tour, every step read off the engine, PASSES' { (Get-SbFl $flSteps).Verdict } 'PASS'
+Test-Case 'Q6.FL: ...and the detail names both docks and the raise' {
+    $d = (Get-SbFl $flSteps).Detail
+    if ($d -match 'dock 1' -and $d -match 'dock 2' -and $d -match 'z2 over z1') { 'named' } else { $d }
+} 'named'
+Test-Case 'Q6.FL: SB_DOCK_FLOAT_TOUR unset is NOT RUN, by name' { (Get-SbFl @() '').Verdict } 'NOT RUN'
+Test-Case 'Q6.FL: the knob with no dock FAILS -- there is nothing to float' { (Get-SbFl $flSteps 'dock1,dock3' '').Verdict } 'FAIL'
+Test-Case 'Q6.FL: the knob off app FAILS' { (Get-SbFl $flSteps 'dock1,dock3' 'Default' 'document').Verdict } 'FAIL'
+Test-Case 'Q6.FL: no tour row at all FAILS -- the tour was never driven' { (Get-SbFl @()).Verdict } 'FAIL'
+Test-Case 'Q6.FL: a tour that stopped after step 4 FAILS and names step 5' {
+    $v = Get-SbFl $flSteps[0..7]
+    "$($v.Verdict) $($v.Detail -match 'step 5')"
+} 'FAIL True'
+Test-Case 'Q6.FL: a detach that floated nothing FAILS' { (Get-SbFl (Set-SbFlRow 1 'FLOAT TOUR READ n=1 docks=0 at=[]')).Verdict } 'FAIL'
+Test-Case 'Q6.FL: a move the engine did not take FAILS -- the dock stayed at (300, 40)' {
+    (Get-SbFl (Set-SbFlRow 5 'FLOAT TOUR READ n=3 docks=2 at=[1@300,40z0;2@520,40z1]')).Verdict
+} 'FAIL'
+Test-Case 'Q6.FL: a move that moved the OTHER dock FAILS' {
+    (Get-SbFl (Set-SbFlRow 5 'FLOAT TOUR READ n=3 docks=2 at=[1@300,40z0;2@300,260z1]')).Verdict
+} 'FAIL'
+Test-Case 'Q6.FL: a raise that left the dock UNDER the other FAILS' {
+    (Get-SbFl (Set-SbFlRow 7 'FLOAT TOUR READ n=4 docks=2 at=[1@300,260z0;2@520,40z1]')).Verdict
+} 'FAIL'
+Test-Case 'Q6.FL: a redock that removed the WRONG dock FAILS' {
+    (Get-SbFl (Set-SbFlRow 9 'FLOAT TOUR READ n=5 docks=1 at=[1@300,260z2]')).Verdict
+} 'FAIL'
+Test-Case 'Q6.FL: a dock still floating at the end FAILS' {
+    (Get-SbFl (Set-SbFlRow 11 'FLOAT TOUR READ n=6 docks=1 at=[2@520,40z1]')).Verdict
+} 'FAIL'
+Test-Case 'Q6.FL: a redocked dock short of a group FAILS -- a group the tour lost' {
+    (Get-SbFl (Set-SbFlRow 12 'FLOAT TOUR DONE steps=6 groups=4 tabs=9')).Verdict
+} 'FAIL'
+Test-Case 'Q6.FL: a redocked dock short of a TAB FAILS' {
+    (Get-SbFl (Set-SbFlRow 12 'FLOAT TOUR DONE steps=6 groups=5 tabs=10')).Verdict
+} 'FAIL'
+Test-Case 'Q6.FL: an engine refusal of a step FAILS and is quoted' {
+    $v = Get-SbFl ($flSteps[0..5] + 'RUSTFAIL DOCK OP REFUSED group=float1 via=synth channel={"layout_op":"BadLayoutOp"}')
+    "$($v.Verdict) $($v.Row -match 'BadLayoutOp')"
+} 'FAIL True'
+Test-Case 'Q6.FL: the shell''s refusal of the knob FAILS and is quoted' {
+    $v = Get-SbFl @('RUSTFAIL FLOAT TOUR REFUSED value=dock9,dock1 -- want two distinct keys of the 5 anchored group(s)') 'dock9,dock1'
+    "$($v.Verdict) $($v.Row -match 'dock9')"
+} 'FAIL True'
+Test-Case 'Q6.FL: CONTROL -- a HAND drag of the same dock is not the tour' {
+    (Get-SbFl ($flSteps[0..3] + 'FLOAT DOCK DRAG id=1 x=300 y=260 via=hand')).Verdict
+} 'FAIL'
+Test-Case 'Q6.FL: an unreadable at= list FAILS, never reads as no docks' {
+    (Get-SbFl (Set-SbFlRow 3 'FLOAT TOUR READ n=2 docks=2 at=[garbage]')).Verdict
+} 'FAIL'
+Test-Case 'Q6.FL: docks= disagreeing with the at= list FAILS' {
+    (Get-SbFl (Set-SbFlRow 3 'FLOAT TOUR READ n=2 docks=2 at=[1@300,40z0]')).Verdict
+} 'FAIL'
+# jas STATUS-flask 750: a move and a raise keep every key's panels, so they are
+# drawn IN PLACE; a whole-dock republish between their STEP and READ is the
+# zip-in-list-order defect, measured live (the mutant's run wrote DOCK LAYOUT at step 4).
+$flRepublish = 'DOCK LAYOUT name=Default groups=3 floating=2 floating-groups=2 cause=op ' + $q6Tids
+function Add-SbFlRowAfter([int]$Index, [string]$Row) { $s = @($flSteps); return @($s[0..$Index]) + $Row + @($s[($Index + 1)..($s.Count - 1)]) }
+Test-Case 'Q6.FL: a RAISE that republished the whole dock FAILS -- the zip-in-list-order mutant, live 11-09' {
+    $v = Get-SbFl (Add-SbFlRowAfter 6 $flRepublish)
+    "$($v.Verdict) $($v.Detail -match 'step 4')"
+} 'FAIL True'
+Test-Case 'Q6.FL: a MOVE that republished the whole dock FAILS' { (Get-SbFl (Add-SbFlRowAfter 4 $flRepublish)).Verdict } 'FAIL'
+Test-Case 'Q6.FL: CONTROL -- a detach''s republish is its own, and still PASSES' {
+    (Get-SbFl (Add-SbFlRowAfter 0 ($flRepublish -replace 'floating=2', 'floating=1'))).Verdict
+} 'PASS'
+Test-Case 'Q6.D: a refused FLOAT TOUR knob is Q6.FL''s, not a broken dock -- Q6.D still PASSES' {
+    (Get-SbDk ($dkHealthy + 'RUSTFAIL FLOAT TOUR REFUSED value=dock9,dock1 -- x')).Verdict
+} 'PASS'
 # ---------------------------------------------------------------------------
 # Q6.PM -- A DOCK GROUP'S PANEL MENU, READ AND RUN IN THE ENGINE (2026-10-12)
 # ---------------------------------------------------------------------------
@@ -2329,6 +3594,594 @@ Test-Case 'lane: CONTROL -- the census literal matches the old spelled-out line'
 $SbLogProbe = Join-Path ([IO.Path]::GetTempPath()) ('sb-lane-' + [guid]::NewGuid().ToString('N'))
 Test-Case 'lane: the build log names a file in a directory that now exists (fresh clone)' { $l = New-SbBuildLog $SbLogProbe 'b.txt'; "$((Split-Path $l -Leaf)) $(Test-Path (Split-Path $l -Parent))" } 'b.txt True'
 Remove-Item $SbLogProbe -Recurse -Force -ErrorAction SilentlyContinue
+
+# ---------------------------------------------------------------------------
+# The paint arm: a run that the shell REFUSED to paint is not a run that drew
+# its frame. Measured 10-20: a stacked superscript + underline logged
+# doc-changed=true on every click while ffi_paint refused the whole frame
+# (`RUSTFAIL REPAINT-FAILED ... failure=DOCUMENT INCOMPLETE`), so the screen
+# kept the PREVIOUS frame and a frame hash frozen from it froze the wrong picture.
+# Rows below are the real shapes from that sitting's sb-runs.log.
+# ---------------------------------------------------------------------------
+$SbPaintOk   = 'SB_MODE=(default:offscreen)	RUSTOK REPAINT events_total=1 distinct_sizes=1 arrivals=0 frames=1 cause=pointer surface=2379x1333 paint=1.94ms present=3.46ms'
+$SbPaintFail = 'SB_MODE=(default:offscreen)	RUSTFAIL REPAINT-FAILED events_total=72 frames=1 cause=panel surface=1908x675 paint=0.70ms present=0.00ms render-has-dispatcher=false failure=DOCUMENT INCOMPLETE -- the document holds an element the native walk cannot draw'
+$SbPaintClick = 'SB_MODE=(default:offscreen)	PANEL CLICK panel=character_panel_content widget=ch_underline via=hand event=click value=- outcome=changed changed-rows=1 doc-changed=true'
+Test-Case 'paint: every repaint drew -> PASS with the count' { Get-SbPaintVerdict @($SbPaintOk, $SbPaintClick, $SbPaintOk) } 'PASS(ok=2)'
+Test-Case 'paint: ONE refused repaint among drawn ones -> FAIL naming the reason' { Get-SbPaintVerdict @($SbPaintOk, $SbPaintClick, $SbPaintFail, $SbPaintOk) } 'FAIL(repaint-failed=1 ok=2 failure=DOCUMENT INCOMPLETE)'
+Test-Case 'paint: refused only -> FAIL, not a pass on zero drawn' { Get-SbPaintVerdict @($SbPaintFail, $SbPaintFail) } 'FAIL(repaint-failed=2 ok=0 failure=DOCUMENT INCOMPLETE)'
+Test-Case 'paint: no repaint row at all -> FAIL, a run that drew nothing certifies nothing' { Get-SbPaintVerdict @($SbPaintClick) } 'FAIL(no RUSTOK REPAINT row after the mark)'
+Test-Case 'paint: no rows -> FAIL' { Get-SbPaintVerdict @() } 'FAIL(no RUSTOK REPAINT row after the mark)'
+Test-Case 'paint: CONTROL -- a REPAINT-FAILED row is not counted as a drawn repaint' { @(Select-SbRows @($SbPaintFail) 'RUSTOK REPAINT ').Count } 0
+Test-Case 'paint: CONTROL -- the failure pattern matches the real row' { @(Select-SbRows @($SbPaintFail) 'RUSTFAIL REPAINT-FAILED ').Count } 1
+Test-Case 'paint: a failure with no reason field still FAILS' { Get-SbPaintVerdict @($SbPaintOk, 'RUSTFAIL REPAINT-FAILED events_total=1 frames=1') } 'FAIL(repaint-failed=1 ok=1 failure=UNNAMED)'
+
+# ---------------------------------------------------------------------------
+# O97 RUNG A (council 2026-10-31): THE SHELL'S OWN GAP COUNTS, ASSERTED.
+# The 10-30 sitting's findings 2, 4, 5 and 13 were each PRINTED by the shell on
+# the sitting build (MENU shortcuts-unparsed, PANEL ICONS text=, PANEL BUILT
+# unmaterialized=) and asserted by nothing, so 116/116 certified while he found
+# them. Fixtures are built from the Report format strings in MainWindow.xaml.cs
+# and PaneView.cs, field for field.
+# ---------------------------------------------------------------------------
+$SbGapMenu0  = 'SB_MODE=(default:offscreen)	MENU rebuilds=1 items=44 enabled=40 disabled=4 seq=1 state-age=0 missed=0 delivered=1 coalesced=0 shortcuts-unparsed=0'
+$SbGapMenu2  = 'SB_MODE=(default:offscreen)	MENU rebuilds=3 items=44 enabled=40 disabled=4 seq=3 state-age=0 missed=0 delivered=3 coalesced=0 shortcuts-unparsed=2'
+$SbGapBuiltL = 'SB_MODE=(default:offscreen)	PANEL BUILT panel=layers_panel_content build=1 leaves=20 texts=3 text-clicks=0 buttons=4 inputs=2 toggles=1 glyphs=0 swatches=0 spacers=0 separators=0 previews=0 preview-empty=0 gradients=0 unmaterialized=16 boxes=0 boxes-active=0 unaddressable=0 icon-loads=0 icon-text=0 options-refused=0 menus=0 items-refused=0 surfaces=0 clipped=0 clip-walked=40'
+$SbGapBuiltL0 = 'SB_MODE=(default:offscreen)	PANEL BUILT panel=layers_panel_content build=2 leaves=20 texts=3 text-clicks=0 buttons=4 inputs=2 toggles=1 glyphs=0 swatches=0 spacers=0 separators=0 previews=0 preview-empty=0 gradients=0 unmaterialized=0 boxes=0 boxes-active=0 unaddressable=0 icon-loads=0 icon-text=0 options-refused=0 menus=0 items-refused=0 surfaces=0 clipped=0 clip-walked=40'
+$SbGapBuiltA = 'SB_MODE=(default:offscreen)	PANEL BUILT panel=align_panel_content build=1 leaves=20 texts=3 text-clicks=0 buttons=4 inputs=2 toggles=1 glyphs=0 swatches=0 spacers=0 separators=0 previews=0 preview-empty=0 gradients=0 unmaterialized=0 boxes=0 boxes-active=0 unaddressable=0 icon-loads=0 icon-text=0 options-refused=0 menus=0 items-refused=0 surfaces=0 clipped=0 clip-walked=40'
+$SbGapBuiltC = 'SB_MODE=(default:offscreen)	PANEL BUILT panel=color_picker build=1 leaves=20 texts=3 text-clicks=0 buttons=4 inputs=2 toggles=1 glyphs=0 swatches=0 spacers=0 separators=0 previews=0 preview-empty=0 gradients=0 unmaterialized=2 boxes=0 boxes-active=0 unaddressable=0 icon-loads=0 icon-text=0 options-refused=0 menus=0 items-refused=0 surfaces=0 clipped=0 clip-walked=40'
+$SbGapIconsL = 'SB_MODE=(default:offscreen)	PANEL ICONS panel=layers_panel_content build=1 svg=2 text=36 failed=0 icon=TEXT preview-svg=0 preview-failed=0'
+$SbGapIconsL0 = 'SB_MODE=(default:offscreen)	PANEL ICONS panel=layers_panel_content build=2 svg=28 text=0 failed=0 icon=SVG preview-svg=0 preview-failed=0'
+$SbGapIconsA = 'SB_MODE=(default:offscreen)	PANEL ICONS panel=align_panel_content build=1 svg=9 text=0 failed=0 icon=SVG preview-svg=0 preview-failed=0'
+# O97 rung B: the four PANEL BUILT fixtures above are the sitting's rows plus
+# `clipped=0 clip-walked=40`, the two fields the clip walk adds (c31178b9 had no
+# walk); the swatch_options rows are finding 15 as the walk would write it.
+$SbGapBuiltS = 'SB_MODE=(default:offscreen)	PANEL BUILT panel=swatch_options build=3 leaves=12 texts=4 text-clicks=0 buttons=2 inputs=3 toggles=0 glyphs=0 swatches=1 spacers=0 separators=0 previews=0 preview-empty=0 gradients=0 unmaterialized=0 boxes=0 boxes-active=0 unaddressable=0 icon-loads=0 icon-text=0 options-refused=0 menus=0 items-refused=0 surfaces=0 clipped=2 clip-walked=55'
+$SbGapBuiltS0 = $SbGapBuiltS -replace 'build=3', 'build=4' -replace 'clipped=2', 'clipped=0'
+# O97 rung C: every built panel's draw writes a PANEL STACKED row (the
+# structural read). These are the CLEAN rows the rung A and B arms carry, one
+# per PANEL BUILT fixture, so those arms judge what they judged before.
+$SbStackL = 'SB_MODE=(default:offscreen)	PANEL STACKED panel=layers_panel_content seq=1 build=1 z-planned=0 z-read=0 z-probes=0 z-unresolved=0 borders-judged=0 misdrawn=0'
+$SbStackL0 = 'SB_MODE=(default:offscreen)	PANEL STACKED panel=layers_panel_content seq=2 build=2 z-planned=0 z-read=0 z-probes=0 z-unresolved=0 borders-judged=0 misdrawn=0'
+$SbStackA = 'SB_MODE=(default:offscreen)	PANEL STACKED panel=align_panel_content seq=1 build=1 z-planned=0 z-read=0 z-probes=0 z-unresolved=0 borders-judged=0 misdrawn=0'
+$SbStackC = 'SB_MODE=(default:offscreen)	PANEL STACKED panel=color_picker seq=1 build=1 z-planned=0 z-read=0 z-probes=0 z-unresolved=0 borders-judged=0 misdrawn=0'
+$SbStackS = 'SB_MODE=(default:offscreen)	PANEL STACKED panel=swatch_options seq=3 build=3 z-planned=0 z-read=0 z-probes=0 z-unresolved=0 borders-judged=0 misdrawn=0'
+$SbStackS0 = 'SB_MODE=(default:offscreen)	PANEL STACKED panel=swatch_options seq=4 build=4 z-planned=0 z-read=0 z-probes=0 z-unresolved=0 borders-judged=0 misdrawn=0'
+$SbGapClipR = 'SB_MODE=(default:offscreen)	PANEL CLIPPED panel=swatch_options build=3 id=so_r_ws plan=119x12 over=0,10,0,10'
+$SbGapClipG = 'SB_MODE=(default:offscreen)	PANEL CLIPPED panel=swatch_options build=3 id=so_g_ws plan=119x12 over=0,10,0,10'
+$SbGapLedgerSitting = [pscustomobject]@{ unparsed = $true; unmaterialized = @('color_picker', 'layers_panel_content'); icon_text = @('layers_panel_content') }
+$SbGapLedgerNone = [pscustomobject]@{ unparsed = $false; unmaterialized = @(); icon_text = @() }
+Test-Case 'gaps: CONTROL -- the PANEL BUILT fixture carries the field the reader reads' { Get-SbField $SbGapBuiltL 'unmaterialized' } '16'
+Test-Case 'gaps: CONTROL -- the MENU fixture carries the field the reader reads' { Get-SbField $SbGapMenu2 'shortcuts-unparsed' } '2'
+Test-Case 'gaps: the sitting build read with NO ledger -> the reading, never a pass' { Get-SbShellGapVerdict @($SbGapMenu2, $SbGapBuiltL, $SbStackL, $SbGapBuiltA, $SbStackA, $SbGapBuiltC, $SbStackC, $SbGapIconsL, $SbGapIconsA) $null } 'NOT RUN(no ledger; reading: unparsed=2 unmaterialized=color_picker:2,layers_panel_content:16 icon-text=layers_panel_content:36)'
+Test-Case 'gaps: the sitting build against a ledger naming its gaps -> PASS listing them' { Get-SbShellGapVerdict @($SbGapMenu2, $SbGapBuiltL, $SbStackL, $SbGapBuiltA, $SbStackA, $SbGapBuiltC, $SbStackC, $SbGapIconsL, $SbGapIconsA) $SbGapLedgerSitting } 'PASS(known: unparsed unmaterialized=color_picker,layers_panel_content icon-text=layers_panel_content; panels=3)'
+Test-Case 'gaps: the sitting build against an EMPTY ledger -> FAIL naming each new gap (findings 2, 4, 5, 13)' { Get-SbShellGapVerdict @($SbGapMenu2, $SbGapBuiltL, $SbStackL, $SbGapBuiltA, $SbStackA, $SbGapBuiltC, $SbStackC, $SbGapIconsL, $SbGapIconsA) $SbGapLedgerNone } 'FAIL(new: unparsed=2 unmaterialized=color_picker:2,layers_panel_content:16 icon-text=layers_panel_content:36)'
+Test-Case 'gaps: a clean build against an empty ledger -> PASS' { Get-SbShellGapVerdict @($SbGapMenu0, $SbGapBuiltA, $SbStackA, $SbGapIconsA) $SbGapLedgerNone } 'PASS(known: none; panels=1)'
+Test-Case 'gaps: a ledgered gap that is GONE -> FAIL, so the ledger shrinks (a ratchet both ways)' { Get-SbShellGapVerdict @($SbGapMenu0, $SbGapBuiltL0, $SbStackL0, $SbGapIconsL0) $SbGapLedgerSitting } 'FAIL(fixed, strike from the ledger: unparsed unmaterialized=layers_panel_content icon-text=layers_panel_content)'
+Test-Case 'gaps: a panel REBUILT clean is judged by its LAST build' { Get-SbShellGapVerdict @($SbGapMenu0, $SbGapBuiltL, $SbStackL, $SbGapBuiltL0, $SbStackL0, $SbGapIconsL, $SbGapIconsL0) $SbGapLedgerNone } 'PASS(known: none; panels=1)'
+Test-Case 'gaps: a ledgered panel NOT BUILT this run is not judged' { Get-SbShellGapVerdict @($SbGapMenu2, $SbGapBuiltA, $SbStackA, $SbGapIconsA) $SbGapLedgerSitting } 'PASS(known: unparsed; panels=1)'
+Test-Case 'gaps: no MENU row -> NOT RUN, the unparsed count was never read' { Get-SbShellGapVerdict @($SbGapBuiltA, $SbStackA, $SbGapIconsA) $SbGapLedgerNone } 'NOT RUN(no MENU row with shortcuts-unparsed=)'
+Test-Case 'gaps: no PANEL BUILT row -> NOT RUN, nothing was built to count' { Get-SbShellGapVerdict @($SbGapMenu0) $SbGapLedgerNone } 'NOT RUN(no PANEL BUILT row)'
+Test-Case 'gaps: a PANEL BUILT row without unmaterialized= -> NOT RUN naming the panel, never a zero' { Get-SbShellGapVerdict @($SbGapMenu0, ($SbGapBuiltA -replace ' unmaterialized=0', '')) $SbGapLedgerNone } 'NOT RUN(PANEL BUILT panel=align_panel_content carries no readable unmaterialized=)'
+Test-Case 'gaps: icon failures count with icon text (an icon that failed to load drew as text)' { Get-SbShellGapVerdict @($SbGapMenu0, $SbGapBuiltA, $SbStackA, ($SbGapIconsA -replace ' failed=0', ' failed=1')) $SbGapLedgerNone } 'FAIL(new: icon-text=align_panel_content:1)'
+Test-Case 'gaps: a RUSTOK-prefixed row reads the same (the verdict prefix is optional)' { Get-SbShellGapVerdict @(($SbGapMenu2 -replace "`tMENU ", "`tRUSTOK MENU "), $SbGapBuiltA, $SbStackA, $SbGapIconsA) $SbGapLedgerNone } 'FAIL(new: unparsed=2)'
+Test-Case 'gaps: a frozen ledger is the old ledger plus this run, never minus a panel it did not build' { $l = New-SbShellGapLedger (Get-SbShellGaps @($SbGapMenu0, $SbGapBuiltL, $SbStackL, $SbGapBuiltA, $SbStackA, $SbGapIconsL)) ([pscustomobject]@{ unparsed = $true; unmaterialized = @('color_picker'); icon_text = @() }); "$($l.unparsed) $($l.unmaterialized -join ',') $($l.icon_text -join ',')" } 'True color_picker,layers_panel_content layers_panel_content'
+Test-Case 'gaps: a ledger frozen from the sitting build then judges that build PASS (seed, then ratchet)' { $rows = @($SbGapMenu2, $SbGapBuiltL, $SbStackL, $SbGapBuiltA, $SbStackA, $SbGapBuiltC, $SbStackC, $SbGapIconsL, $SbGapIconsA); Get-SbShellGapVerdict $rows (New-SbShellGapLedger (Get-SbShellGaps $rows) $null) } 'PASS(known: unparsed unmaterialized=color_picker,layers_panel_content icon-text=layers_panel_content; panels=3)'
+Test-Case 'gaps: a ledger read from JSON with EMPTY lists judges a clean build PASS' { Get-SbShellGapVerdict @($SbGapMenu0, $SbGapBuiltA, $SbStackA, $SbGapIconsA) ('{"unparsed": false, "unmaterialized": [], "icon_text": []}' | ConvertFrom-Json) } 'PASS(known: none; panels=1)'
+$SbClipRows = @($SbGapMenu0, $SbGapBuiltS, $SbStackS, $SbGapClipR, $SbGapClipG)
+$SbClipLedgerBoth = [pscustomobject]@{ unparsed = $false; unmaterialized = @(); icon_text = @(); clipped = @('swatch_options/so_g_ws', 'swatch_options/so_r_ws') }
+Test-Case 'clip: CONTROL -- the PANEL BUILT fixture carries the fields the reader reads' { "$(Get-SbField $SbGapBuiltS 'clipped') $(Get-SbField $SbGapBuiltS 'clip-walked') $(Get-SbField $SbGapClipR 'id')" } '2 55 so_r_ws'
+Test-Case 'clip: finding 15 read with NO ledger -> the reading, keyed panel/id, never a pass' { Get-SbShellGapVerdict $SbClipRows $null } 'NOT RUN(no ledger; reading: clipped=swatch_options/so_g_ws,swatch_options/so_r_ws)'
+Test-Case 'clip: finding 15 against an EMPTY ledger -> FAIL naming each clipped leaf' { Get-SbShellGapVerdict $SbClipRows $SbGapLedgerNone } 'FAIL(new: clipped=swatch_options/so_g_ws,swatch_options/so_r_ws)'
+Test-Case 'clip: a ledgered clip does not hide a SECOND clip in the same panel (keyed by leaf, not panel)' { Get-SbShellGapVerdict $SbClipRows ([pscustomobject]@{ unparsed = $false; unmaterialized = @(); icon_text = @(); clipped = @('swatch_options/so_r_ws') }) } 'FAIL(new: clipped=swatch_options/so_g_ws)'
+Test-Case 'clip: both clips ledgered -> PASS listing them' { Get-SbShellGapVerdict $SbClipRows $SbClipLedgerBoth } 'PASS(known: clipped=swatch_options/so_g_ws,swatch_options/so_r_ws; panels=1)'
+Test-Case 'clip: a ledgered clip that is GONE when its panel rebuilt -> FAIL as fixed (red backwards: #770 restores this)' { Get-SbShellGapVerdict @($SbGapMenu0, $SbGapBuiltS, $SbStackS, $SbGapClipR, $SbGapClipG, $SbGapBuiltS0, $SbStackS0) $SbClipLedgerBoth } 'FAIL(fixed, strike from the ledger: clipped=swatch_options/so_g_ws,swatch_options/so_r_ws)'
+Test-Case 'clip: a ledgered clip whose panel was NOT BUILT this run is not judged' { Get-SbShellGapVerdict @($SbGapMenu0, $SbGapBuiltA, $SbStackA, $SbGapIconsA) $SbClipLedgerBoth } 'PASS(known: none; panels=1)'
+Test-Case 'clip: a clip row from an EARLIER build of the panel is not counted' { Get-SbShellGapVerdict @($SbGapMenu0, $SbGapBuiltS, $SbStackS, $SbGapClipR, $SbGapClipG, $SbGapBuiltS0, $SbStackS0) $SbGapLedgerNone } 'PASS(known: none; panels=1)'
+Test-Case 'clip: a PANEL BUILT row without clipped= -> NOT RUN naming the panel, never a zero' { Get-SbShellGapVerdict @($SbGapMenu0, ($SbGapBuiltA -replace ' clipped=0', '')) $SbGapLedgerNone } 'NOT RUN(PANEL BUILT panel=align_panel_content carries no readable clipped= and clip-walked=)'
+Test-Case 'clip: a walk that examined NOTHING on a panel with leaves -> NOT RUN, never "nothing clipped"' { Get-SbShellGapVerdict @($SbGapMenu0, ($SbGapBuiltA -replace 'clip-walked=40', 'clip-walked=0')) $SbGapLedgerNone } 'NOT RUN(PANEL BUILT panel=align_panel_content build=1 walked no descendant for its clip check (clip-walked=0, leaves=20))'
+Test-Case 'clip: a count that disagrees with its rows -> NOT RUN (the producer''s two witnesses disagree)' { Get-SbShellGapVerdict @($SbGapMenu0, $SbGapBuiltS, $SbStackS, $SbGapClipR) $SbGapLedgerNone } 'NOT RUN(PANEL BUILT panel=swatch_options says clipped=2 but 1 PANEL CLIPPED row(s) carry its build)'
+Test-Case 'clip: a JSON ledger with NO clipped key judges a clip NEW (a missing list is not an off switch)' { Get-SbShellGapVerdict $SbClipRows ('{"unparsed": false, "unmaterialized": [], "icon_text": []}' | ConvertFrom-Json) } 'FAIL(new: clipped=swatch_options/so_g_ws,swatch_options/so_r_ws)'
+Test-Case 'clip: a frozen ledger keeps the old clips and adds this run''s' { $l = New-SbShellGapLedger (Get-SbShellGaps $SbClipRows) ([pscustomobject]@{ unparsed = $false; unmaterialized = @(); icon_text = @(); clipped = @('color_panel_content/cp_h') }); $l.clipped -join ',' } 'color_panel_content/cp_h,swatch_options/so_g_ws,swatch_options/so_r_ws'
+Test-Case 'clip: a ledger frozen from finding 15 then judges that build PASS (seed, then ratchet)' { Get-SbShellGapVerdict $SbClipRows (New-SbShellGapLedger (Get-SbShellGaps $SbClipRows) $null) } 'PASS(known: clipped=swatch_options/so_g_ws,swatch_options/so_r_ws; panels=1)'
+# O97 RUNG C (design 2026-10-31 §3): THE STRUCTURAL READ. Fixtures are the
+# PaneView.ReportStacking format strings, field for field: finding 12 is the
+# Color panel's fill/stroke widget with fill_on_top on (the plan puts fill_swatch
+# over stroke_swatch at the overlap's centre, 27.2x27.2) and the compositor met
+# stroke_swatch first; finding 6 is two Layers rows whose select squares drew no
+# border. Seq 8 is the same panel drawn clean (red backwards: #768 restores it).
+$SbGapBuiltK = $SbGapBuiltA -replace 'align_panel_content', 'color_panel_content'
+$SbStackK7 = 'SB_MODE=(default:offscreen)	PANEL STACKED panel=color_panel_content seq=7 build=1 z-planned=2 z-read=2 z-probes=1 z-unresolved=0 borders-judged=0 misdrawn=1'
+$SbStackK8 = 'SB_MODE=(default:offscreen)	PANEL STACKED panel=color_panel_content seq=8 build=1 z-planned=2 z-read=2 z-probes=1 z-unresolved=0 borders-judged=0 misdrawn=0'
+$SbMisZ7 = 'SB_MODE=(default:offscreen)	PANEL MISDRAWN panel=color_panel_content seq=7 kind=zorder id=fill_swatch under=stroke_swatch drawn=stroke_swatch at=27.2x27.2'
+$SbStackLB = 'SB_MODE=(default:offscreen)	PANEL STACKED panel=layers_panel_content seq=2 build=2 z-planned=0 z-read=0 z-probes=0 z-unresolved=0 borders-judged=2 misdrawn=2'
+$SbMisB1 = 'SB_MODE=(default:offscreen)	PANEL MISDRAWN panel=layers_panel_content seq=2 kind=border id=lp_select path=0.0.2 why=none'
+$SbMisB2 = 'SB_MODE=(default:offscreen)	PANEL MISDRAWN panel=layers_panel_content seq=2 kind=border id=lp_select path=0.1.2 why=none'
+$SbZRows = @($SbGapMenu0, $SbGapBuiltK, $SbStackK7, $SbMisZ7)
+$SbZLedger = [pscustomobject]@{ unparsed = $false; unmaterialized = @(); icon_text = @(); misdrawn = @('color_panel_content/zorder/fill_swatch') }
+Test-Case 'stack: CONTROL -- the fixtures carry the fields the reader reads' { "$(Get-SbField $SbStackK7 'seq') $(Get-SbField $SbStackK7 'z-read') $(Get-SbField $SbStackK7 'misdrawn') $(Get-SbField $SbMisZ7 'kind') $(Get-SbField $SbMisZ7 'id')" } '7 2 1 zorder fill_swatch'
+Test-Case 'stack: finding 12 read with NO ledger -> the reading, keyed panel/kind/id, never a pass' { Get-SbShellGapVerdict $SbZRows $null } 'NOT RUN(no ledger; reading: misdrawn=color_panel_content/zorder/fill_swatch)'
+Test-Case 'stack: finding 12 against an EMPTY ledger -> FAIL naming the misdrawn leaf' { Get-SbShellGapVerdict $SbZRows $SbGapLedgerNone } 'FAIL(new: misdrawn=color_panel_content/zorder/fill_swatch)'
+Test-Case 'stack: finding 6, two rows whose select squares drew no border -> FAIL, one key for the repeated id' { Get-SbShellGapVerdict @($SbGapMenu0, $SbGapBuiltL0, $SbStackLB, $SbMisB1, $SbMisB2) $SbGapLedgerNone } 'FAIL(new: misdrawn=layers_panel_content/border/lp_select)'
+Test-Case 'stack: a ledgered misdraw GONE at the panel''s last draw -> FAIL as fixed (red backwards)' { Get-SbShellGapVerdict @($SbZRows + $SbStackK8) $SbZLedger } 'FAIL(fixed, strike from the ledger: misdrawn=color_panel_content/zorder/fill_swatch)'
+Test-Case 'stack: a misdrawn row from an EARLIER draw of the panel is not counted' { Get-SbShellGapVerdict @($SbZRows + $SbStackK8) $SbGapLedgerNone } 'PASS(known: none; panels=1)'
+Test-Case 'stack: a ledgered misdraw whose panel did not draw this run is not judged' { Get-SbShellGapVerdict @($SbGapMenu0, $SbGapBuiltA, $SbStackA) $SbZLedger } 'PASS(known: none; panels=1)'
+Test-Case 'stack: a built panel with NO STACKED row -> NOT RUN, never "nothing misdrawn"' { Get-SbShellGapVerdict @($SbGapMenu0, $SbGapBuiltA) $SbGapLedgerNone } 'NOT RUN(PANEL BUILT panel=align_panel_content has no PANEL STACKED row (the structural read did not run))'
+Test-Case 'stack: a probe the compositor could not resolve -> NOT RUN naming the draw' { Get-SbShellGapVerdict @($SbGapMenu0, $SbGapBuiltK, ($SbStackK8 -replace 'z-unresolved=0', 'z-unresolved=1')) $SbGapLedgerNone } 'NOT RUN(PANEL STACKED panel=color_panel_content seq=8 has z-unresolved=1: a draw-order probe met neither leaf)'
+Test-Case 'stack: a planned z the shell could not read -> NOT RUN (a reader that read none is no pass)' { Get-SbShellGapVerdict @($SbGapMenu0, $SbGapBuiltK, ($SbStackK8 -replace 'z-read=2', 'z-read=0')) $SbGapLedgerNone } 'NOT RUN(PANEL STACKED panel=color_panel_content seq=8 read 0 of 2 planned z_index value(s))'
+Test-Case 'stack: a count that disagrees with its rows -> NOT RUN (the producer''s two witnesses disagree)' { Get-SbShellGapVerdict @($SbGapMenu0, $SbGapBuiltK, $SbStackK7) $SbGapLedgerNone } 'NOT RUN(PANEL STACKED panel=color_panel_content says misdrawn=1 but 0 PANEL MISDRAWN row(s) carry its seq)'
+Test-Case 'stack: an unknown kind -> NOT RUN, never a silent class' { Get-SbShellGapVerdict @($SbGapMenu0, $SbGapBuiltK, $SbStackK7, ($SbMisZ7 -replace 'kind=zorder', 'kind=pixel')) $SbGapLedgerNone } "NOT RUN(PANEL MISDRAWN panel=color_panel_content carries no known kind= (read 'pixel'))"
+Test-Case 'stack: a STACKED row missing a count -> NOT RUN naming the field, never a zero' { Get-SbShellGapVerdict @($SbGapMenu0, $SbGapBuiltK, ($SbStackK7 -replace ' z-probes=1', ''), $SbMisZ7) $SbGapLedgerNone } 'NOT RUN(PANEL STACKED panel=color_panel_content carries no readable z-probes=)'
+Test-Case 'stack: a JSON ledger with NO misdrawn key judges a misdraw NEW (a missing list is not an off switch)' { Get-SbShellGapVerdict $SbZRows ('{"unparsed": false, "unmaterialized": [], "icon_text": [], "clipped": []}' | ConvertFrom-Json) } 'FAIL(new: misdrawn=color_panel_content/zorder/fill_swatch)'
+Test-Case 'stack: a frozen ledger keeps the old misdraws and adds this run''s' { $l = New-SbShellGapLedger (Get-SbShellGaps $SbZRows) ([pscustomobject]@{ unparsed = $false; unmaterialized = @(); icon_text = @(); misdrawn = @('layers_panel_content/border/lp_select') }); $l.misdrawn -join ',' } 'color_panel_content/zorder/fill_swatch,layers_panel_content/border/lp_select'
+Test-Case 'stack: a ledger frozen from finding 12 then judges that build PASS (seed, then ratchet)' { Get-SbShellGapVerdict $SbZRows (New-SbShellGapLedger (Get-SbShellGaps $SbZRows) $null) } 'PASS(known: misdrawn=color_panel_content/zorder/fill_swatch; panels=1)'
+
+# O97 read=tree, step 1: the CENSUS of what each plan kind renders as. The plan
+# leaf carries `type` (the widget kind) and the UIA row carries `type` (the
+# ControlType), joined by id. No expected map is typed here: the map is MEASURED
+# on the box over every panel first, then frozen from that measurement. A
+# placeholder (an unbuilt kind) renders as a Text, so `element_preview->Text`
+# in the census is finding 5 read off the tree.
+# ---------------------------------------------------------------------------
+function New-SbKindLeaf([string]$Id, [string]$Type) { [ordered]@{ path = @(0); type = $Type; id = $Id; values = @{} } }
+function New-SbKindRow([string]$Id, [string]$Type) { [ordered]@{ id = $Id; type = $Type; enabled = $true; offscreen = $false; name = '' } }
+$kPlan = [ordered]@{ leaves = @((New-SbKindLeaf 'b1' 'button'), (New-SbKindLeaf 'b2' 'button'), (New-SbKindLeaf 'p1' 'element_preview'), (New-SbKindLeaf 't1' 'toggle'), (New-SbKindLeaf '' 'text')) } | ConvertTo-Json -Depth 6
+$kUia = [ordered]@{ pid = 1; session = 1; error = $null; count = 3; rows = @((New-SbKindRow 'b1' 'Button'), (New-SbKindRow 'b2' 'Button'), (New-SbKindRow 'p1' 'Text')) } | ConvertTo-Json -Depth 4
+Test-Case 'kinds: the census joins plan kind to UIA type by id, counted, sorted' { Get-SbRenderedKinds -Plan $kPlan -Uia $kUia } 'button->Button:2 element_preview->Text:1 toggle->ABSENT:1'
+Test-Case 'kinds: an id-less leaf is not in the census (it cannot be joined)' { (Get-SbRenderedKinds -Plan $kPlan -Uia $kUia) -match 'text->' } 'False'
+Test-Case 'kinds: a uia error is a REFUSAL, never an empty census' { Get-SbRenderedKinds -Plan $kPlan -Uia ([ordered]@{ pid = 1; error = 'no top-level UIA element'; rows = @() } | ConvertTo-Json) } 'REFUSED: uia error: no top-level UIA element'
+Test-Case 'kinds: a plan with no addressable leaf is a REFUSAL' { Get-SbRenderedKinds -Plan ([ordered]@{ leaves = @((New-SbKindLeaf '' 'text')) } | ConvertTo-Json -Depth 6) -Uia $kUia } 'REFUSED: the plan has no addressable leaf'
+Test-Case 'kinds: a repeated id counts every rendered copy against its kind' { Get-SbRenderedKinds -Plan ([ordered]@{ leaves = @((New-SbKindLeaf 'r' 'icon_button'), (New-SbKindLeaf 'r' 'icon_button')) } | ConvertTo-Json -Depth 6) -Uia ([ordered]@{ pid = 1; error = $null; rows = @((New-SbKindRow 'r' 'Button'), (New-SbKindRow 'r' 'Text')) } | ConvertTo-Json -Depth 4) } 'icon_button->Button:1 icon_button->Text:1'
+
+# O97 read=tree, step 2: the census judged against the MEASURED map
+# (e2e_baselines/uia_kinds.json, derived from flask STATUS 728's 16 KINDS
+# lines). A pair the map allows passes; a ledgered known-bad pair passes NAMED;
+# any other pair FAILS as new. One-way: a known pair absent from ONE panel's
+# census is not evidence it is fixed, so nothing is struck by this verdict.
+$kMap = '{"allowed": {"icon_button": ["Button"], "checkbox": ["Button", "CheckBox"], "text": ["Text"]}, "known": ["element_preview->Text"]}' | ConvertFrom-Json
+Test-Case 'kinds verdict: allowed pairs only -> PASS with the pair count' { Test-SbRenderedKinds 'checkbox->Button:12 checkbox->CheckBox:1 icon_button->Button:3' $kMap } 'PASS(pairs=3; known: none)'
+Test-Case 'kinds verdict: a ledgered known pair passes, NAMED' { Test-SbRenderedKinds 'element_preview->Text:1 icon_button->Button:3' $kMap } 'PASS(pairs=2; known: element_preview->Text)'
+Test-Case 'kinds verdict: a placeholder of a kind the map allows elsewhere FAILS as new' { Test-SbRenderedKinds 'icon_button->Text:1 icon_button->Button:2' $kMap } 'FAIL(new: icon_button->Text:1)'
+Test-Case 'kinds verdict: a kind the map has never seen FAILS as new' { Test-SbRenderedKinds 'tree_view->Custom:1' $kMap } 'FAIL(new: tree_view->Custom:1)'
+Test-Case 'kinds verdict: a visible leaf that did not render FAILS as new' { Test-SbRenderedKinds 'text->ABSENT:1' $kMap } 'FAIL(new: text->ABSENT:1)'
+Test-Case 'kinds verdict: a refused census is NOT RUN, never a pass' { Test-SbRenderedKinds 'REFUSED: the plan does not parse' $kMap } 'NOT RUN(REFUSED: the plan does not parse)'
+Test-Case 'kinds verdict: an empty census is NOT RUN, never a pass' { Test-SbRenderedKinds '' $kMap } 'NOT RUN(empty census)'
+Test-Case 'kinds verdict: no map is NOT RUN carrying the census' { Test-SbRenderedKinds 'icon_button->Button:3' $null } 'NOT RUN(no map; census: icon_button->Button:3)'
+# separator-peer (flask STATUS 732): the separator renders as Separator, so the map allows it and no longer lists separator->ABSENT as known: 17 kinds, 2 known.
+# The engine-opened dialogs (flask STATUS 795, jas 796): four kinds the 16 panels
+# never carried, measured on the box: radio -> RadioButton (built so on purpose,
+# PaneView.cs), and reference_point_widget, color_gradient and color_hue_bar ->
+# Custom (custom-drawn, as color_bar is). radio_group and icon_button_group read
+# ABSENT there: their rows (RadioGroupRow, IconGroupRow) were StackPanels with no
+# automation peer, so the leaf's id reached no reader. Each now has a Group peer,
+# measured through -EngineOpen (color_picker, artboard_options): 23 kinds, 2 known.
+Test-Case 'kinds verdict: CONTROL -- the shipped map parses and names every kind flask measured' { $m = Get-Content -Raw (Join-Path $PSScriptRoot 'e2e_baselines\uia_kinds.json') | ConvertFrom-Json; "$(@($m.allowed.PSObject.Properties).Count) $(@($m.known).Count)" } '26 0'
+# jas STATUS-flask 967: a placeholder is a PlaceholderTile since #1008, whose peer
+# reports Custom (the O97 nightly 11-20 read placeholder->Custom:2 under
+# opacity_panel_content, and flask re-read it at c6986144). No shell path still
+# draws a placeholder as Text, so placeholder->Text is struck from known: 26 kinds, 0 known.
+Test-Case 'kinds verdict: the shipped map passes the Opacity panel census flask read on the box (STATUS-flask 967)' { $m = Get-Content -Raw (Join-Path $PSScriptRoot 'e2e_baselines\uia_kinds.json') | ConvertFrom-Json; Test-SbRenderedKinds 'button->Button:1 checkbox->CheckBox:2 icon_button->Button:2 number_input->Edit:1 placeholder->Custom:2 select->ComboBox:1' $m } 'PASS(pairs=6; known: none)'
+Test-Case 'kinds verdict: a placeholder drawn as Text again FAILS as new (the struck known pair)' { $m = Get-Content -Raw (Join-Path $PSScriptRoot 'e2e_baselines\uia_kinds.json') | ConvertFrom-Json; Test-SbRenderedKinds 'placeholder->Text:1' $m } 'FAIL(new: placeholder->Text:1)'
+
+Test-Case 'ledger text: CRLF becomes LF, with exactly one trailing LF (flask STATUS 730)' { $t = ConvertTo-SbLfText ("{`r`n  `"a`": 1`r`n}`r`n`r`n"); "$($t.Contains("`r")) $($t.EndsWith("}`n")) $($t.Length)" } 'False True 13'
+Test-Case 'ledger text: an LF-only text without a trailing LF gains one' { (ConvertTo-SbLfText "x`ny").Length } '4'
+
+# O97 nightly, the box preflight (flask STATUS 739; the helm's ruling on it):
+# a box that cannot take a run reads NOT RUN, never red, so a modal or a
+# pending reboot can never be tallied as failures. The snapshot is what
+# Read-SbBoxSnapshot gathers: session 0's half (console session, explorer's
+# sessions, LogonUI, the reboot keys) and the rows box_windows.ps1 writes from
+# session 1, the only session that can see the desktop.
+function New-SbBoxSnap {
+    param([int]$Console = 1, [int[]]$Explorer = @(1), [bool]$LogonUI = $false, [int[]]$LogonUISessions = $null,
+          [int[]]$Consent = @(),
+          [string[]]$Reboot = @(), $Rows = @('BOX WINDOWS session=1 screen=0,0,2560,1440 topmost=1',
+                                           'TOPMOST process=explorer rect=0,1392,2560,1440 class=Shell_TrayWnd'))
+    # -LogonUI $true is shorthand for a LogonUI in the console session.
+    $lui = if ($null -ne $LogonUISessions) { $LogonUISessions } elseif ($LogonUI) { @($Console) } else { @() }
+    return @{ ConsoleSession = $Console; ExplorerSessions = $Explorer; LogonUISessions = $lui;
+              ConsentSessions = $Consent; RebootPending = $Reboot; WindowRows = $Rows }
+}
+$boxHead = 'BOX WINDOWS session=1 screen=0,0,2560,1440 topmost=2'
+$boxTray = 'TOPMOST process=explorer rect=0,1392,2560,1440 class=Shell_TrayWnd'
+Test-Case 'box: an unlocked desktop with only the taskbar topmost is READY' { Get-SbBoxReadiness (New-SbBoxSnap) } 'READY'
+Test-Case 'box: LogonUI running is NOT RUN (locked), never red' { Get-SbBoxReadiness (New-SbBoxSnap -LogonUI $true) } 'NOT RUN(box: locked: LogonUI is running)'
+Test-Case 'box: a pending reboot is NOT RUN naming its source' { Get-SbBoxReadiness (New-SbBoxSnap -Reboot @('WU RebootRequired')) } 'NOT RUN(box: reboot pending: WU RebootRequired)'
+Test-Case 'box: two reboot sources are both named' { Get-SbBoxReadiness (New-SbBoxSnap -Reboot @('WU RebootRequired', 'CBS RebootPending')) } 'NOT RUN(box: reboot pending: WU RebootRequired, CBS RebootPending)'
+Test-Case 'box: a full-screen topmost modal (the 10-13 post-update dim) is NOT RUN naming it' {
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=PickerHost rect=0,0,2560,1440 class=Shell_SystemDim')) } 'NOT RUN(box: a topmost window is up: class=Shell_SystemDim process=PickerHost)'
+Test-Case 'box: a class name with a space is read whole (class is the last field)' {
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=setup rect=100,100,600,400 class=Some Dialog Class')) } 'NOT RUN(box: a topmost window is up: class=Some Dialog Class process=setup)'
+Test-Case 'box: a topmost window entirely off the screen (minimized) is not an intruder' {
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=tool rect=-32000,-32000,-31840,-31972 class=ToolWnd')) } 'READY'
+Test-Case 'box: a topmost window touching the screen by its edge only is not an intruder' {
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=tool rect=2560,0,2800,200 class=ToolWnd')) } 'READY'
+# Row 199 (flask STATUS-flask 978): every app stop leaves the taskbar's hover
+# popup up until the next input -- explorer, Xaml_WindowedPopupClass, owned by
+# Shell_TrayWnd, 54x42 at 1032,1347 on the box -- and the gate read it as an
+# intruder, so a night that re-reads the box after a red item went NOT RUN.
+# Only THAT shape is excused: the taskbar's owner, and no larger than 96x96.
+$boxPop = 'TOPMOST process=explorer rect=1032,1347,1086,1389 owner=Shell_TrayWnd class=Xaml_WindowedPopupClass'
+Test-Case 'box: the taskbar hover popup (owner Shell_TrayWnd, 54x42) is not an intruder' {
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, $boxPop)) } 'READY'
+Test-Case 'box: the same popup with no owner field (an older read) is still an intruder' {
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=explorer rect=1032,1347,1086,1389 class=Xaml_WindowedPopupClass')) } 'NOT RUN(box: a topmost window is up: class=Xaml_WindowedPopupClass process=explorer)'
+Test-Case 'box: a taskbar-owned popup larger than 96x96 is an intruder' {
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=explorer rect=800,600,1400,1000 owner=Shell_TrayWnd class=Xaml_WindowedPopupClass')) } 'NOT RUN(box: a topmost window is up: class=Xaml_WindowedPopupClass process=explorer)'
+Test-Case 'box: a small popup owned by anything else is an intruder' {
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=explorer rect=1032,1347,1086,1389 owner=none class=Xaml_WindowedPopupClass')) } 'NOT RUN(box: a topmost window is up: class=Xaml_WindowedPopupClass process=explorer)'
+# jas STATUS-flask 980: the excuse names the PROCESS and the CLASS too, each
+# pinned by its own arm. The rect is in the window read's own unit: box_windows
+# runs DPI-unaware (screen=2560x1440 on a 3840x2160 panel), so a 54x42 popup
+# reads 54x42 at any display scale; a DPI-AWARE reader would read it larger.
+Test-Case 'box: a small taskbar-owned popup from another process is an intruder' {
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=setup rect=1032,1347,1086,1389 owner=Shell_TrayWnd class=Xaml_WindowedPopupClass')) } 'NOT RUN(box: a topmost window is up: class=Xaml_WindowedPopupClass process=setup)'
+Test-Case 'box: a small taskbar-owned explorer window of another class is an intruder' {
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=explorer rect=1032,1347,1086,1389 owner=Shell_TrayWnd class=PickerHost')) } 'NOT RUN(box: a topmost window is up: class=PickerHost process=explorer)'
+Test-Case 'box: an owner field before a class with spaces still reads the whole class' {
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=setup rect=100,100,600,400 owner=none class=Some Dialog Class')) } 'NOT RUN(box: a topmost window is up: class=Some Dialog Class process=setup)'
+Test-Case 'box: no window rows at all is NOT RUN, never READY (the read did not run)' { Get-SbBoxReadiness (New-SbBoxSnap -Rows $null) } 'NOT RUN(box: the session-1 window read wrote no BOX WINDOWS row)'
+Test-Case 'box: TOPMOST rows without the header are NOT RUN, never READY' { Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxTray)) } 'NOT RUN(box: the session-1 window read wrote no BOX WINDOWS row)'
+Test-Case 'box: a window read from another session is NOT RUN (it saw another desktop)' {
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @('BOX WINDOWS session=0 screen=0,0,1024,768 topmost=0')) } 'NOT RUN(box: the window read ran in session 0, not console session 1)'
+Test-Case 'box: a torn read (fewer TOPMOST rows than its header counts) is NOT RUN' {
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray)) } 'NOT RUN(box: the window read is torn: topmost=2 but 1 TOPMOST row(s))'
+Test-Case 'box: an unreadable TOPMOST row is NOT RUN naming it, never skipped' {
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=x rect=a,b,c,d class=Y')) } "NOT RUN(box: unreadable window row: 'TOPMOST process=x rect=a,b,c,d class=Y')"
+Test-Case 'box: no explorer in the console session is NOT RUN (no interactive user)' { Get-SbBoxReadiness (New-SbBoxSnap -Explorer @(2)) } 'NOT RUN(box: no interactive user: explorer is not running in console session 1)'
+Test-Case 'box: every reason is named, in a fixed order' {
+    Get-SbBoxReadiness (New-SbBoxSnap -LogonUI $true -Reboot @('CBS RebootPending') -Rows @($boxHead, $boxTray, 'TOPMOST process=PickerHost rect=0,0,2560,1440 class=Shell_SystemDim')) } 'NOT RUN(box: locked: LogonUI is running; reboot pending: CBS RebootPending; a topmost window is up: class=Shell_SystemDim process=PickerHost)'
+# jas's two LOWs on #825. LOW 1: LogonUI is judged by SESSION, so a login
+# screen in another session (RDP) is not the console's lock. LOW 2: a UAC
+# prompt is drawn on the secure desktop, which a session-1 window read cannot
+# see, but consent.exe runs in the session it prompts, so it is read there.
+Test-Case 'box: a LogonUI in another session (an RDP login screen) is not the console''s lock' { Get-SbBoxReadiness (New-SbBoxSnap -LogonUISessions @(2)) } 'READY'
+Test-Case 'box: a LogonUI in the console session is locked' { Get-SbBoxReadiness (New-SbBoxSnap -LogonUISessions @(2, 1)) } 'NOT RUN(box: locked: LogonUI is running)'
+Test-Case 'box: a UAC prompt (consent.exe) in the console session is NOT RUN' { Get-SbBoxReadiness (New-SbBoxSnap -Consent @(1)) } 'NOT RUN(box: a UAC prompt is up: consent.exe)'
+Test-Case 'box: consent.exe in another session is not this console''s prompt' { Get-SbBoxReadiness (New-SbBoxSnap -Consent @(2)) } 'READY'
+
+# jas's LOW on #826: the shell launches TOPMOST, so if it outlives a failed
+# item, the stop re-read would see its own window and end the night NOT RUN,
+# though an app that will not quit is an app defect (RED). The re-read names
+# the shell to ignore; the start's read ignores nothing and stays strict.
+$boxShell = 'TOPMOST process=SbWinUi rect=0,0,1600,1000 class=WinUIDesktopWin32WindowClass'
+Test-Case 'box: the stop re-read ignores the shell''s own topmost window (an app that outlived its item stays RED)' {
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, $boxShell)) -IgnoreProcess @('SbWinUi') } 'READY'
+Test-Case 'box: with nothing ignored, the shell''s own topmost window is an intruder (the start stays strict)' {
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, $boxShell)) } 'NOT RUN(box: a topmost window is up: class=WinUIDesktopWin32WindowClass process=SbWinUi)'
+Test-Case 'box: ignoring the shell hides no other process''s window' {
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @('BOX WINDOWS session=1 screen=0,0,2560,1440 topmost=3', $boxTray, $boxShell, 'TOPMOST process=PickerHost rect=0,0,2560,1440 class=Shell_SystemDim')) -IgnoreProcess @('SbWinUi') } 'NOT RUN(box: a topmost window is up: class=Shell_SystemDim process=PickerHost)'
+
+# The nightly's quiet gate: the run drives the console's real mouse, so a box
+# someone used in the last -MinIdleSeconds is NOT RUN (in use), never driven.
+# box_windows.ps1 reads the console session's last input as a BOX IDLE row.
+# The gate is opt-in: 0 (the default, an on-demand run) never asks.
+$boxIdle = @('BOX WINDOWS session=1 screen=0,0,2560,1440 topmost=1', $boxTray, 'BOX IDLE seconds=1800')
+Test-Case 'box quiet: idle past the floor is READY' { Get-SbBoxReadiness (New-SbBoxSnap -Rows $boxIdle) -MinIdleSeconds 600 } 'READY'
+Test-Case 'box quiet: input inside the floor is NOT RUN (in use), never driven' {
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxIdle[0], $boxTray, 'BOX IDLE seconds=42')) -MinIdleSeconds 600 } 'NOT RUN(box: in use: the last input was 42 s ago, under 600)'
+Test-Case 'box quiet: a floor with no BOX IDLE row is NOT RUN, never READY' {
+    Get-SbBoxReadiness (New-SbBoxSnap) -MinIdleSeconds 600 } 'NOT RUN(box: the window read wrote no BOX IDLE row)'
+Test-Case 'box quiet: an unreadable BOX IDLE row is NOT RUN naming it' {
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxIdle[0], $boxTray, 'BOX IDLE seconds=soon')) -MinIdleSeconds 600 } "NOT RUN(box: unreadable window row: 'BOX IDLE seconds=soon')"
+Test-Case 'box quiet: no floor (0) never asks, so a read without the row is READY' { Get-SbBoxReadiness (New-SbBoxSnap) -MinIdleSeconds 0 } 'READY'
+Test-Case 'box quiet: in use is named after the window findings' {
+    Get-SbBoxReadiness (New-SbBoxSnap -Reboot @('WU RebootRequired') -Rows @($boxIdle[0], $boxTray, 'BOX IDLE seconds=5')) -MinIdleSeconds 600 } 'NOT RUN(box: reboot pending: WU RebootRequired; in use: the last input was 5 s ago, under 600)'
+
+# The nightly's verdict over one run: GREEN, RED, or NOT RUN, kept apart. NOT
+# RUN when the box was not ready at the start, or went not ready mid-run (the
+# runner re-reads the box after any failure and stops), or the run is torn.
+# RED names the counts and the first failure; a red goes to jas's queue.
+$cOk = 'E2E-CERT v1 item=a.drag verdict=CERTIFIED gaps=PASS screenshot=x date=2026-11-01'
+$cOk2 = 'E2E-CERT v1 item=b.drag verdict=CERTIFIED gaps=PASS screenshot=x date=2026-11-01'
+$cNo = 'E2E-CERT v1 item=c.drag verdict=REFUSED: the selection moved 0 px date=2026-11-01'
+$pOk = @{ Panel = 'align_panel_content'; Exit = 0 }
+$pBad = @{ Panel = 'color_panel_content'; Exit = 1 }
+# GREEN is the bare word, then a space, then the counts: the dashboard's reader
+# (seat 096a73fa6) takes `verdict=GREEN` followed by a space or the end, and a
+# parenthesis only after RED or NOT RUN.
+Test-Case 'nightly: every item certified and every panel exit 0 is GREEN, a space, then the counts' {
+    Get-SbNightlyVerdict -Box 'READY' -Items @($cOk, $cOk2) -ItemsWanted 2 -Panels @($pOk) -PanelsWanted 1 } 'GREEN items=2/2 panels=1/1'
+Test-Case 'nightly: a box not ready at the start is its NOT RUN, whatever else is passed' {
+    Get-SbNightlyVerdict -Box 'NOT RUN(box: locked: LogonUI is running)' -Items @() -ItemsWanted 2 -Panels @() -PanelsWanted 1 } 'NOT RUN(box: locked: LogonUI is running)'
+Test-Case 'nightly: a mid-run stop is NOT RUN, never red, though items failed' {
+    Get-SbNightlyVerdict -Box 'READY' -Stop 'NOT RUN(box went not ready after item c.drag: reboot pending: WU RebootRequired)' -Items @($cOk, $cNo) -ItemsWanted 2 -Panels @() -PanelsWanted 1 } 'NOT RUN(box went not ready after item c.drag: reboot pending: WU RebootRequired)'
+Test-Case 'nightly: a refused item is RED naming the first failure' {
+    Get-SbNightlyVerdict -Box 'READY' -Items @($cOk, $cNo) -ItemsWanted 2 -Panels @($pOk) -PanelsWanted 1 } 'RED(items=1/2 panels=1/1; first: item c.drag REFUSED: the selection moved 0 px)'
+Test-Case 'nightly: a panel exit 1 is RED naming the panel' {
+    Get-SbNightlyVerdict -Box 'READY' -Items @($cOk) -ItemsWanted 1 -Panels @($pOk, $pBad) -PanelsWanted 2 } 'RED(items=1/1 panels=1/2; first: panel color_panel_content exit=1)'
+Test-Case 'nightly: an item with no cert line is RED, never skipped' {
+    Get-SbNightlyVerdict -Box 'READY' -Items @($cOk, 'E2E-CERT (none) item=d.drag verdict=NO CERT LINE') -ItemsWanted 2 -Panels @($pOk) -PanelsWanted 1 } 'RED(items=1/2 panels=1/1; first: item d.drag NO CERT LINE)'
+Test-Case 'nightly: fewer items than the corpus holds is NOT RUN (torn), never green' {
+    Get-SbNightlyVerdict -Box 'READY' -Items @($cOk) -ItemsWanted 2 -Panels @($pOk) -PanelsWanted 1 } 'NOT RUN(torn: 1 of 2 items and 1 of 1 panels ran)'
+Test-Case 'nightly: an empty corpus is NOT RUN, never a vacuous green' {
+    Get-SbNightlyVerdict -Box 'READY' -Items @() -ItemsWanted 0 -Panels @() -PanelsWanted 0 } 'NOT RUN(empty: the corpus has 0 items and 0 panels)'
+# The dashboard's reader takes RED( and NOT RUN( only with a BALANCED
+# parenthesis, so text from outside the verdict (an item's own verdict, a
+# window's class or process) has its parentheses turned to brackets.
+Test-Case 'nightly: an item''s unbalanced parenthesis is bracketed, so RED(...) stays balanced' {
+    Get-SbNightlyVerdict -Box 'READY' -Items @('E2E-CERT v1 item=e.drag verdict=NOT RUN -- no PROBE row (did the hand press? keys=') -ItemsWanted 1 -Panels @($pOk) -PanelsWanted 1 } 'RED(items=0/1 panels=1/1; first: item e.drag NOT RUN -- no PROBE row [did the hand press? keys=)'
+Test-Case 'box: a window class with a parenthesis is bracketed, so NOT RUN(...) stays balanced' {
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=odd) rect=0,0,10,10 class=Odd(Class')) } 'NOT RUN(box: a topmost window is up: class=Odd[Class process=odd])'
+# Dialogs at level 2 (flask STATUS 749): each covered dialog's rendered tree,
+# opened by its derived menubar opener. The field appears only when dialogs are
+# wanted, so a run without them writes today's receipt byte for byte; systems'
+# reader takes the extra field unchanged (measured 11-09 on its own code).
+$dOk = @{ Panel = 'document_setup'; Exit = 0 }
+$dBad = @{ Panel = 'print'; Exit = 1 }
+Test-Case 'nightly: with dialogs wanted, GREEN carries dialogs=k/m after panels' {
+    Get-SbNightlyVerdict -Box 'READY' -Items @($cOk) -ItemsWanted 1 -Panels @($pOk) -PanelsWanted 1 -Dialogs @($dOk) -DialogsWanted 1 } 'GREEN items=1/1 panels=1/1 dialogs=1/1'
+Test-Case 'nightly: CONTROL -- with no dialogs wanted the receipt is today''s, byte for byte' {
+    Get-SbNightlyVerdict -Box 'READY' -Items @($cOk) -ItemsWanted 1 -Panels @($pOk) -PanelsWanted 1 } 'GREEN items=1/1 panels=1/1'
+Test-Case 'nightly: a dialog exit 1 is RED naming the dialog' {
+    Get-SbNightlyVerdict -Box 'READY' -Items @($cOk) -ItemsWanted 1 -Panels @($pOk) -PanelsWanted 1 -Dialogs @($dOk, $dBad) -DialogsWanted 2 } 'RED(items=1/1 panels=1/1 dialogs=1/2; first: dialog print exit=1)'
+Test-Case 'nightly: an item failure is still named first, before a dialog''s' {
+    Get-SbNightlyVerdict -Box 'READY' -Items @($cNo) -ItemsWanted 1 -Panels @($pOk) -PanelsWanted 1 -Dialogs @($dBad) -DialogsWanted 1 } 'RED(items=0/1 panels=1/1 dialogs=0/1; first: item c.drag REFUSED: the selection moved 0 px)'
+Test-Case 'nightly: fewer dialogs than wanted is NOT RUN (torn), and the torn line names them' {
+    Get-SbNightlyVerdict -Box 'READY' -Items @($cOk) -ItemsWanted 1 -Panels @($pOk) -PanelsWanted 1 -Dialogs @() -DialogsWanted 2 } 'NOT RUN(torn: 1 of 1 items, 1 of 1 panels and 0 of 2 dialogs ran)'
+# Found live 11-09 by `nightly.ps1 -Only document_setup`: a run with only dialogs
+# read NOT RUN(empty), because the empty check counted items and panels alone.
+Test-Case 'nightly: a run with only dialogs wanted is not empty -- live 11-09' {
+    Get-SbNightlyVerdict -Box 'READY' -Items @() -ItemsWanted 0 -Panels @() -PanelsWanted 0 -Dialogs @($dOk) -DialogsWanted 1 } 'GREEN items=0/0 panels=0/0 dialogs=1/1'
+Test-Case 'nightly: a build that failed is RED before any item' {
+    Get-SbNightlyVerdict -Box 'READY' -Build 'cargo exit 101' -Items @() -ItemsWanted 2 -Panels @() -PanelsWanted 1 } 'RED(build: cargo exit 101)'
+
+# The ENGINE-OPENED dialogs (flask 795, jas 796 (a)): every dialog no menubar
+# item opens, opened by `rendered_tree.ps1 -EngineOpen` with {} params. ADVISORY
+# unless promoted (the PROMOTION cases below, jas 826): a promoted one gates.
+# The line prints all three states; a NOT RUN is never a FAIL and never leaves
+# the denominator; a PASS carries its compared= count, and one at compared=0
+# is refused (a NOT RUN that names why).
+function New-SbEngRun($d, $exit, [string[]]$out) { @{ Dialog = $d; Exit = $exit; Out = $out } }
+$ePass = New-SbEngRun 'boolean_options' 0 @('VERDICT: compared=5 mismatches=0', 'KINDS-VERDICT: PASS(pairs=2; known: none)')
+$ePass2 = New-SbEngRun 'layer_options' 0 @('VERDICT: compared=12 mismatches=0', 'KINDS-VERDICT: PASS(pairs=6; known: none)')
+$eFail = New-SbEngRun 'color_picker' 1 @('VERDICT: compared=22 mismatches=6', 'KINDS-VERDICT: FAIL(new: radio_group->ABSENT:6)')
+$eNotRun = New-SbEngRun 'pen_alternates' 2 @('VERDICT: REFUSED: the plan has no addressable leaf', 'KINDS-VERDICT: NOT RUN(REFUSED: the plan has no addressable leaf)')
+$eZero = New-SbEngRun 'swatch_library_save' 0 @('VERDICT: compared=0 mismatches=0', 'KINDS-VERDICT: PASS(pairs=0; known: none)')
+Test-Case 'engine dialogs: the line prints pass, fail and not-run, each named' {
+    Get-SbEngineDialogsLine -Runs @($ePass, $eFail, $eNotRun, $ePass2) -Wanted 4
+} 'ENGINE-DIALOGS engine-dialogs=2/4 fail=1 notrun=1 promoted=0 pass=boolean_options(5),layer_options(12) fail=color_picker(compared=22 mismatches=6; KINDS-VERDICT: FAIL[new: radio_group->ABSENT:6]) notrun=pen_alternates(REFUSED: the plan has no addressable leaf) witness=default-render(params {}) (report: line 1 gates only a promoted dialog)'
+Test-Case 'engine dialogs: a PASS at compared=0 is refused, a NOT RUN that says so' {
+    Get-SbEngineDialogsLine -Runs @($eZero) -Wanted 1
+} 'ENGINE-DIALOGS engine-dialogs=0/1 fail=0 notrun=1 promoted=0 pass=- fail=- notrun=swatch_library_save(a pass at compared=0 compares nothing) witness=default-render(params {}) (report: line 1 gates only a promoted dialog)'
+Test-Case 'engine dialogs: a run short of the wanted count is torn, never a smaller denominator' {
+    Get-SbEngineDialogsLine -Runs @($ePass) -Wanted 3
+} 'ENGINE-DIALOGS NOT RUN(torn: 1 of 3 engine dialogs ran) (report: line 1 gates only a promoted dialog)'
+# jas 799's notes 1 and 2: the shapes the first arms did not build. An engine
+# refusal names the engine's reason, not rendered_tree's `plan=False`; a run with
+# no VERDICT row is a NOT RUN that says so; a FAIL at mismatches=0 (exit 1 from
+# KINDS or GAPS alone) names the verdict that failed it.
+$eRefused = New-SbEngRun 'pen_alternates' 2 @("12:00:00`tRUSTFAIL DIALOG OPEN REFUSED dialog=pen_alternates status=4 params={} error={`"class`":`"MissingTarget`"} ui-tid=2", 'VERDICT: NOT RUN (plan=False uia=True)')
+$eNoRow = New-SbEngRun 'boolean_options' 2 @('start: pid=0 waited=30 refusal=the app did not come up')
+$eKinds = New-SbEngRun 'scale_options' 1 @('VERDICT: compared=10 mismatches=0', 'GAPS: PASS(known: none)', 'KINDS-VERDICT: FAIL(new: radio->RadioButton:2)')
+Test-Case 'engine dialogs: an engine refusal names the engine''s reason, not plan=False' {
+    Get-SbEngineDialogsLine -Runs @($eRefused) -Wanted 1
+} 'ENGINE-DIALOGS engine-dialogs=0/1 fail=0 notrun=1 promoted=0 pass=- fail=- notrun=pen_alternates(engine refused: status=4 error={"class":"MissingTarget"}) witness=default-render(params {}) (report: line 1 gates only a promoted dialog)'
+Test-Case 'engine dialogs: a run with no VERDICT row is a NOT RUN that says so' {
+    Get-SbEngineDialogsLine -Runs @($eNoRow) -Wanted 1
+} 'ENGINE-DIALOGS engine-dialogs=0/1 fail=0 notrun=1 promoted=0 pass=- fail=- notrun=boolean_options(no verdict row) witness=default-render(params {}) (report: line 1 gates only a promoted dialog)'
+Test-Case 'engine dialogs: a FAIL at mismatches=0 names the verdict that failed it' {
+    Get-SbEngineDialogsLine -Runs @($eKinds) -Wanted 1
+} 'ENGINE-DIALOGS engine-dialogs=0/1 fail=1 notrun=0 promoted=0 pass=- fail=scale_options(compared=10 mismatches=0; KINDS-VERDICT: FAIL[new: radio->RadioButton:2]) notrun=- witness=default-render(params {}) (report: line 1 gates only a promoted dialog)'
+# jas 802's notes: (A) the no-engine refusal carries no status= or error=, so its
+# reason is the text after `--`; (B) a real engine error's detail has spaces, and
+# the error is read whole up to the row's ui-tid=.
+$eNoEngine = New-SbEngRun 'layer_options' 2 @("12:00:00`tRUSTFAIL DIALOG OPEN REFUSED dialog=layer_options -- no engine ui-tid=2 render-tid=4", 'VERDICT: NOT RUN (plan=False uia=True)')
+$eSpaced = New-SbEngRun 'swatch_options' 2 @("12:00:00`tRUSTFAIL DIALOG OPEN REFUSED dialog=swatch_options status=4 params={} error={`"class`":`"MissingTarget`",`"detail`":`"no dialog named swatch_options in the workspace`"} ui-tid=2 render-tid=4", 'VERDICT: NOT RUN (plan=False uia=True)')
+# jas 804's note: a refusal with no status= is the SHELL's (no engine, or a
+# malformed knob), so it reads `shell refused:`; only one carrying status= is
+# the engine's.
+$eKnob = New-SbEngRun 'Bad Id' 2 @("12:00:00`tRUSTFAIL DIALOG OPEN REFUSED -- SB_DIALOG_OPEN='Bad Id' is not a dialog id ([a-z0-9_]+)", 'VERDICT: NOT RUN (plan=False uia=True)')
+Test-Case 'engine dialogs: the no-engine refusal is the shell''s, and names its reason' {
+    Get-SbEngineDialogsLine -Runs @($eNoEngine) -Wanted 1
+} 'ENGINE-DIALOGS engine-dialogs=0/1 fail=0 notrun=1 promoted=0 pass=- fail=- notrun=layer_options(shell refused: no engine) witness=default-render(params {}) (report: line 1 gates only a promoted dialog)'
+Test-Case 'engine dialogs: a malformed knob is the shell''s refusal, never the engine''s' {
+    Get-SbEngineDialogsLine -Runs @($eKnob) -Wanted 1
+} 'ENGINE-DIALOGS engine-dialogs=0/1 fail=0 notrun=1 promoted=0 pass=- fail=- notrun=Bad Id(shell refused: SB_DIALOG_OPEN=''Bad Id'' is not a dialog id [[a-z0-9_]+]) witness=default-render(params {}) (report: line 1 gates only a promoted dialog)'
+Test-Case 'engine dialogs: an engine error with a spaced detail is read whole' {
+    Get-SbEngineDialogsLine -Runs @($eSpaced) -Wanted 1
+} 'ENGINE-DIALOGS engine-dialogs=0/1 fail=0 notrun=1 promoted=0 pass=- fail=- notrun=swatch_options(engine refused: status=4 error={"class":"MissingTarget","detail":"no dialog named swatch_options in the workspace"}) witness=default-render(params {}) (report: line 1 gates only a promoted dialog)'
+Test-Case 'engine dialogs: none wanted prints nothing' {
+    "[$(Get-SbEngineDialogsLine -Runs @() -Wanted 0)]"
+} '[]'
+# PROMOTION (jas 796, 826): after the first clean nightly (11-10 22:15), each
+# promoted engine dialog GATES. One classifier (Get-SbEngineDialogState) serves
+# the line and the verdict, so the two cannot disagree about a dialog. A
+# promoted run joins the gating dialogs as exit 0 (PASS), 1 (FAIL) or 2 (NOT
+# RUN); a NOT RUN of a promoted dialog is a regression, so it reds.
+Test-Case 'engine dialogs: one classifier names each state' {
+    (@($ePass, $eFail, $eNotRun, $eZero) | ForEach-Object { $st = Get-SbEngineDialogState $_; "$($st.State):$($st.Text)" }) -join ' | '
+} 'PASS:boolean_options(5) | FAIL:color_picker(compared=22 mismatches=6; KINDS-VERDICT: FAIL[new: radio_group->ABSENT:6]) | NOTRUN:pen_alternates(REFUSED: the plan has no addressable leaf) | NOTRUN:swatch_library_save(a pass at compared=0 compares nothing)'
+Test-Case 'engine dialogs: a promoted run gates as exit 0, 1 or 2 by its state' {
+    (@($ePass, $eFail, $eNotRun) | ForEach-Object { $g = ConvertTo-SbGatingDialogRun $_; "$($g.Panel)=$($g.Exit)" }) -join ','
+} 'boolean_options=0,color_picker=1,pen_alternates=2'
+Test-Case 'nightly: promoted engine passes join dialogs=k/m and stay GREEN' {
+    Get-SbNightlyVerdict -Box 'READY' -Items @($cOk) -ItemsWanted 1 -Panels @($pOk) -PanelsWanted 1 `
+        -Dialogs @($dOk, (ConvertTo-SbGatingDialogRun $ePass), (ConvertTo-SbGatingDialogRun $ePass2)) -DialogsWanted 3
+} 'GREEN items=1/1 panels=1/1 dialogs=3/3'
+Test-Case 'nightly: a promoted engine dialog that regresses to FAIL reds the night' {
+    Get-SbNightlyVerdict -Box 'READY' -Items @($cOk) -ItemsWanted 1 -Panels @($pOk) -PanelsWanted 1 `
+        -Dialogs @($dOk, (ConvertTo-SbGatingDialogRun $eFail)) -DialogsWanted 2
+} 'RED(items=1/1 panels=1/1 dialogs=1/2; first: dialog color_picker exit=1)'
+Test-Case 'nightly: a promoted engine dialog that stops running reds the night' {
+    Get-SbNightlyVerdict -Box 'READY' -Items @($cOk) -ItemsWanted 1 -Panels @($pOk) -PanelsWanted 1 `
+        -Dialogs @($dOk, (ConvertTo-SbGatingDialogRun $eNotRun)) -DialogsWanted 2
+} 'RED(items=1/1 panels=1/1 dialogs=1/2; first: dialog pen_alternates exit=2)'
+Test-Case 'engine dialogs: the line counts the promoted among its runs' {
+    Get-SbEngineDialogsLine -Runs @($ePass, $eFail) -Wanted 2 -Promoted @('boolean_options', 'not_run_tonight')
+} 'ENGINE-DIALOGS engine-dialogs=1/2 fail=1 notrun=0 promoted=1 pass=boolean_options(5) fail=color_picker(compared=22 mismatches=6; KINDS-VERDICT: FAIL[new: radio_group->ABSENT:6]) notrun=- witness=default-render(params {}) (report: line 1 gates only a promoted dialog)'
+# jas STATUS-flask 1050 item 1 (row 301's twin): no tool reds on the nightly's
+# CORPUS or ENGINE-DIALOGS body lines (line 1 folds every gating line), so
+# each says in its own text that it is a report.
+Test-Case 'nightly CORPUS line: the counts, labelled a report' {
+    Get-SbNightlyCorpusLine -Items 118 -Panels 30 -Dialogs 5 -Uncovered 3 -Promoted 1
+} 'CORPUS items=118 panels=30 dialogs=5 dialogs-uncovered=3 promoted=1 (report: line 1 is checked against these counts)'
+Test-Case 'promotion list: read from its JSON, every id an engine dialog' {
+    (Get-SbPromotedEngineDialogs -Json '{"_source":"t","promoted":["a_options","b_options"]}' -Known @('a_options', 'b_options', 'c_options')) -join ','
+} 'a_options,b_options'
+Test-Case 'promotion list: an id that is not an engine dialog is refused by name, never dropped' {
+    Get-SbPromotedEngineDialogs -Json '{"_source":"t","promoted":["a_options","gone_options"]}' -Known @('a_options')
+} 'REFUSED: promoted engine dialog gone_options is not among the uncovered dialogs (moved to a menubar opener, or renamed?)'
+Test-Case 'promotion list: a duplicate or a list with no promoted array is refused' {
+    (Get-SbPromotedEngineDialogs -Json '{"promoted":["a_options","a_options"]}' -Known @('a_options')) + ' | ' + (Get-SbPromotedEngineDialogs -Json '{"_source":"t"}' -Known @('a_options'))
+} 'REFUSED: promoted engine dialog a_options is listed twice | REFUSED: the promotion list has no promoted array'
+
+# The nightly's panel list comes from the panel specs (workspace/panels/*.yaml,
+# the top-level id), not a list typed here, so a new panel joins the run.
+Test-Case 'nightly panels: each spec''s top-level id, in order' { (Get-SbPanelIdsFromSpecs @("id: a_panel_content`nsummary: x", "# c`nid: b_panel_content")) -join ',' } 'a_panel_content,b_panel_content'
+Test-Case 'nightly panels: a nested id is not the panel''s' { Get-SbPanelIdsFromSpecs @("content:`n  id: inner`nid: top_panel_content") } 'top_panel_content'
+Test-Case 'nightly panels: a spec with no top-level id is REFUSED, never dropped' { Get-SbPanelIdsFromSpecs @("id: a_panel_content", "summary: no id") } 'REFUSED: spec 2 of 2 has no top-level id'
+
+# R1-4b S6 (flask STATUS 829): the edge docks as a person's screen holds them.
+# UIA rects are physical pixels on a 150% box, the rows are DIPs; the cell's
+# screen origin is taken from the first frame (it sits at the cell's edge), and
+# the canvas strip, cut like the surface, must sit exactly beside the docks.
+$edgeLeftRects = 'EDGE RECTS cell=1586.67x912.67 left=0,0,220,912.67 bottom=- canvas=220,0,1366.67,912.67 cause=draw'
+$edgeLeftDrawn = 'EDGE DOCK DRAWN left=dock1:1@0,0,220,912.67 bottom=- cut=220,0,0,0 cause=draw'
+$edgeLeftUia = @{ edgeL1 = @{ X = 108; Y = 60; W = 330; H = 1369 }; CanvasStripScroll = @{ X = 438; Y = 60; W = 2050; H = 36 } }
+$edgeBotRects = 'EDGE RECTS cell=1586.67x912.67 left=- bottom=0,692.67,1586.67,220 canvas=0,0,1586.67,692.67 cause=draw'
+$edgeBotDrawn = 'EDGE DOCK DRAWN left=- bottom=dock1:2@0,692.67,1586.67,220 cut=0,0,0,220 cause=draw'
+$edgeBotUia = @{
+    edgeB1g0 = @{ X = 108; Y = 1099; W = 1190; H = 330 }; edgeB1g1 = @{ X = 1298; Y = 1099; W = 1190; H = 330 }
+    CanvasStripScroll = @{ X = 108; Y = 60; W = 2380; H = 36 }
+}
+Test-Case 'edge docks on screen: a left column at its rect, the canvas beside it' {
+    Test-SbEdgeDockUia -RectsRow $edgeLeftRects -DrawnRow $edgeLeftDrawn -Uia $edgeLeftUia -Scale 1.5
+} 'PASS(left=1 frame bottom=0 frames; canvas x/y/w beside them)'
+Test-Case 'edge docks on screen: a bottom row in equal shares, the canvas above it' {
+    Test-SbEdgeDockUia -RectsRow $edgeBotRects -DrawnRow $edgeBotDrawn -Uia $edgeBotUia -Scale 1.5
+} 'PASS(left=0 frame bottom=2 frames; canvas x/y/w beside them; canvas HEIGHT NOT READ)'
+# jas 842: the strip never takes the bottom cut, so an UNCUT canvas under a
+# Bottom row reads exactly as a cut one. The verdict must not claim the height.
+Test-Case 'edge docks on screen: a bottom PASS never claims the canvas height it cannot read' {
+    $v = Test-SbEdgeDockUia -RectsRow $edgeBotRects -DrawnRow $edgeBotDrawn -Uia $edgeBotUia -Scale 1.5
+    "$($v -like '*canvas HEIGHT NOT READ*') $($v -like '*the canvas beside them*')"
+} 'True False'
+# Q-flask-3 (jas 842): the canvas HEIGHT, read off the swap chain's own size
+# (the last `surface=WxH` the shell reported, physical px) less the canvas
+# strip: an uncut canvas under a Bottom row keeps the full height and FAILs.
+Test-Case 'edge docks on screen: the surface''s own size reads the canvas height under a bottom row' {
+    Test-SbEdgeDockUia -RectsRow $edgeBotRects -DrawnRow $edgeBotDrawn -Uia $edgeBotUia -Scale 1.5 -SurfacePx @{ W = 2379; H = 1003 } -StripH 24
+} 'PASS(left=0 frame bottom=2 frames; canvas x/y/w beside them; canvas h=668.67 from the surface)'
+Test-Case 'edge docks on screen: a canvas left uncut under the bottom row FAILs on the surface height' {
+    Test-SbEdgeDockUia -RectsRow $edgeBotRects -DrawnRow $edgeBotDrawn -Uia $edgeBotUia -Scale 1.5 -SurfacePx @{ W = 2379; H = 1333 } -StripH 24
+} 'FAIL(surface h=888.67 want 668.67)'
+Test-Case 'edge docks on screen: a left column''s surface is read too, its width beside the column' {
+    (Test-SbEdgeDockUia -RectsRow $edgeLeftRects -DrawnRow $edgeLeftDrawn -Uia $edgeLeftUia -Scale 1.5 -SurfacePx @{ W = 2049; H = 1333 } -StripH 24) + ' | ' +
+    (Test-SbEdgeDockUia -RectsRow $edgeLeftRects -DrawnRow $edgeLeftDrawn -Uia $edgeLeftUia -Scale 1.5 -SurfacePx @{ W = 2379; H = 1333 } -StripH 24)
+} 'PASS(left=1 frame bottom=0 frames; canvas x/y/w beside them; canvas h=888.67 from the surface) | FAIL(surface w=1586 want 1366.67)'
+# jas 851: the height is read off ONE named row kind -- the render thread's
+# `RUSTOK REPAINT ... cause=resize ... surface=WxH`, written after a drain that
+# APPLIED a resize -- and only one written after the last EDGE DOCK DRAWN.
+# Any other row carrying `surface=` (PROBE, POINTER, FIRST-PRESENT, ...) is not
+# it; no such row after the draw, or a malformed one, reads NOT READ.
+$surfRows = @(
+    "t`tm`tRUSTOK REPAINT events_total=1 frames=1 cause=resize resizes-in-drain=1 surface=2379x1333 paint=1ms",
+    "t`tm`tEDGE DOCK DRAWN left=- bottom=dock1:1@0,692.67,1586.67,220 cut=0,0,0,220 cause=draw",
+    "t`tm`tRUSTOK REPAINT events_total=2 frames=1 cause=resize resizes-in-drain=1 surface=2379x1003 paint=1ms",
+    "t`tm`tRUSTOK REPAINT events_total=2 frames=1 cause=pointer resizes-in-drain=0 surface=9x9 paint=1ms",
+    "t`tm`tPROBE surface=1x1 hash=abc"
+)
+function Show-SbSurf($s) { if ($null -eq $s) { 'none' } else { "$($s.W)x$($s.H)" } }
+Test-Case 'edge surface: the last resize REPAINT after the last draw, never a pointer repaint or a PROBE' {
+    Show-SbSurf (Get-SbEdgeSurfacePx $surfRows)
+} '2379x1003'
+Test-Case 'edge surface: a resize row only BEFORE the draw is no reading (NOT READ)' {
+    $only = @($surfRows[0], $surfRows[1], $surfRows[3], $surfRows[4])
+    (Show-SbSurf (Get-SbEdgeSurfacePx $only)) + ' | ' + (Test-SbEdgeDockUia -RectsRow $edgeBotRects -DrawnRow $edgeBotDrawn -Uia $edgeBotUia -Scale 1.5 -SurfacePx (Get-SbEdgeSurfacePx $only) -StripH 24)
+} 'none | PASS(left=0 frame bottom=2 frames; canvas x/y/w beside them; canvas HEIGHT NOT READ)'
+Test-Case 'edge surface: a malformed surface value, or no draw at all, is no reading' {
+    $bad = @($surfRows[1], "t`tm`tRUSTOK REPAINT cause=resize surface=2379xabc paint=1ms")
+    (Show-SbSurf (Get-SbEdgeSurfacePx $bad)) + ' | ' + (Show-SbSurf (Get-SbEdgeSurfacePx @($surfRows[0], $surfRows[2])))
+} 'none | none'
+Test-Case 'edge docks on screen: a frame UIA reports offscreen is a FAIL' {
+    $u = @{ edgeL1 = @{ X = 108; Y = 60; W = 330; H = 1369; Offscreen = $true }; CanvasStripScroll = $edgeLeftUia.CanvasStripScroll }
+    Test-SbEdgeDockUia -RectsRow $edgeLeftRects -DrawnRow $edgeLeftDrawn -Uia $u -Scale 1.5
+} 'FAIL(edgeL1 is offscreen)'
+Test-Case 'edge docks on screen: a frame drawn at the Right dock''s width is a FAIL' {
+    $u = @{ edgeL1 = @{ X = 108; Y = 60; W = 342; H = 1369 }; CanvasStripScroll = $edgeLeftUia.CanvasStripScroll }
+    Test-SbEdgeDockUia -RectsRow $edgeLeftRects -DrawnRow $edgeLeftDrawn -Uia $u -Scale 1.5
+} 'FAIL(edgeL1 w=228 want 220)'
+Test-Case 'edge docks on screen: a canvas left uncut under the column is a FAIL' {
+    $u = @{ edgeL1 = $edgeLeftUia.edgeL1; CanvasStripScroll = @{ X = 108; Y = 60; W = 2380; H = 36 } }
+    Test-SbEdgeDockUia -RectsRow $edgeLeftRects -DrawnRow $edgeLeftDrawn -Uia $u -Scale 1.5
+} 'FAIL(CanvasStripScroll x=0 want 220; CanvasStripScroll w=1586.67 want 1366.67)'
+Test-Case 'edge docks on screen: a share drawn at the wrong place, or missing, is a FAIL' {
+    $u1 = @{ edgeB1g0 = $edgeBotUia.edgeB1g0; edgeB1g1 = @{ X = 1190; Y = 1099; W = 1190; H = 330 }; CanvasStripScroll = $edgeBotUia.CanvasStripScroll }
+    $u2 = @{ edgeB1g0 = $edgeBotUia.edgeB1g0; CanvasStripScroll = $edgeBotUia.CanvasStripScroll }
+    (Test-SbEdgeDockUia -RectsRow $edgeBotRects -DrawnRow $edgeBotDrawn -Uia $u1 -Scale 1.5) + ' | ' +
+    (Test-SbEdgeDockUia -RectsRow $edgeBotRects -DrawnRow $edgeBotDrawn -Uia $u2 -Scale 1.5)
+} 'FAIL(edgeB1g1 x=721.33 want 793.34) | FAIL(edgeB1g1 is not in the UIA read)'
+Test-Case 'edge docks on screen: rows it cannot read, or no edge dock, are REFUSED, never a PASS' {
+    (Test-SbEdgeDockUia -RectsRow 'EDGE RECTS cell=? cause=draw' -DrawnRow $edgeLeftDrawn -Uia $edgeLeftUia -Scale 1.5) + ' | ' +
+    (Test-SbEdgeDockUia -RectsRow $edgeLeftRects -DrawnRow 'EDGE DOCK DRAWN left=- bottom=- cut=0,0,0,0 cause=draw' -Uia $edgeLeftUia -Scale 1.5)
+} 'REFUSED: the EDGE RECTS row has no cell and canvas | REFUSED: the EDGE DOCK DRAWN row names no edge dock'
+
+# jas STATUS-flask 932 item 1: a proving run reads NO saved library. prove_e2e
+# makes a fresh empty root, hands it to the shell as SB_LIBRARY_ROOT, requires the
+# launch row to read 0/0/0 at that root, and removes the root afterwards. Remove
+# refuses any directory New did not make, so a slip can never delete the real one.
+Test-Case 'library root: New makes a fresh, empty directory under the temp folder' {
+    $d = New-SbLibraryRoot
+    try { "$((Test-Path $d -PathType Container)) $(@(Get-ChildItem $d -Force).Count) $((Split-Path $d -Leaf) -match '^sb-libroot-[0-9a-f]{32}$') $((Split-Path $d -Parent).TrimEnd('\') -eq ([IO.Path]::GetTempPath()).TrimEnd('\'))" }
+    finally { Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue }
+} 'True 0 True True'
+Test-Case 'library root: two runs never share a root' {
+    $a = New-SbLibraryRoot; $b = New-SbLibraryRoot
+    try { $a -ne $b } finally { Remove-Item $a, $b -Recurse -Force -ErrorAction SilentlyContinue }
+} 'True'
+Test-Case 'library root: Remove deletes New''s root and what a run saved in it' {
+    $d = New-SbLibraryRoot
+    New-Item -ItemType Directory (Join-Path $d 'brushes\x') | Out-Null
+    Set-Content (Join-Path $d 'brushes\x\library.json') '{}'
+    $r = Remove-SbLibraryRoot $d
+    "$r $(Test-Path $d)"
+} 'removed False'
+Test-Case 'library root: Remove REFUSES a directory New did not make, and leaves it' {
+    $d = Join-Path ([IO.Path]::GetTempPath()) ('not-a-libroot-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory $d | Out-Null
+    try { "$(Remove-SbLibraryRoot $d) $(Test-Path $d)" } finally { Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue }
+} 'REFUSED(not a root New-SbLibraryRoot made) True'
+Test-Case 'library root: Remove REFUSES the real data root by name' {
+    Remove-SbLibraryRoot (Join-Path $env:LOCALAPPDATA 'Jas')
+} 'REFUSED(not a root New-SbLibraryRoot made)'
+Test-Case 'library row: 0/0/0 at the run''s root passes' {
+    Test-SbLibraryRow 'USER LIBRARIES brush=0 swatch=0 gradient=0 root=C:\T\sb-libroot-ab' 'C:\T\sb-libroot-ab'
+} 'PASS'
+Test-Case 'library row: a saved library read in a proving run is a FAIL by count' {
+    Test-SbLibraryRow 'USER LIBRARIES brush=1 swatch=0 gradient=2 root=C:\T\sb-libroot-ab' 'C:\T\sb-libroot-ab'
+} 'FAIL(brush=1 gradient=2; a proving run reads no saved library)'
+Test-Case 'library row: another root (the knob not forwarded) is a FAIL by name' {
+    Test-SbLibraryRow 'USER LIBRARIES brush=0 swatch=0 gradient=0 root=C:\Users\u\AppData\Local\Jas' 'C:\T\sb-libroot-ab'
+} 'FAIL(root=C:\Users\u\AppData\Local\Jas, want C:\T\sb-libroot-ab)'
+Test-Case 'library row: no row, or a refusal, is NOT RUN, never a PASS' {
+    (Test-SbLibraryRow $null 'C:\T\r') + ' | ' + (Test-SbLibraryRow 'RUSTFAIL USER LIBRARIES refused: not JSON: x' 'C:\T\r')
+} 'NOT RUN(no USER LIBRARIES row) | NOT RUN(RUSTFAIL USER LIBRARIES refused: not JSON: x)'
+
+Test-Case 'box: CONTROL -- the verdict is READY or NOT RUN only, so no box state can read as a FAIL' {
+    @((New-SbBoxSnap), (New-SbBoxSnap -LogonUI $true), (New-SbBoxSnap -Rows $null)) | ForEach-Object { (Get-SbBoxReadiness $_) -match '^(READY|NOT RUN\(box: .+\))$' } | Sort-Object -Unique } 'True'
+
+# ---------------------------------------------------------------------------
+# Row 199 (flask STATUS-flask 976): EVERY session-1 task runs under a HEADLESS
+# console. On the Windows box a scheduled task whose action is powershell.exe
+# shows a Windows Terminal window for its whole run, -WindowStyle Hidden or not
+# (the default terminal host ignores it), and a pointer act aimed under that
+# window is eaten: measured, 33 of 90 desktop frames showed it, and the
+# `conhost.exe --headless` form showed none (0 of 74 frames, args verbatim).
+# One builder, Get-SbSession1Command; the census refuses a script that registers
+# powershell.exe as a task action itself.
+# ---------------------------------------------------------------------------
+# jas STATUS-flask 980: the census reads EVERY prototype's scripts, not only
+# sb_winui's -- sc_panel's run_c1/run_c2 registered plain powershell.exe and a
+# sb_winui-scoped census could not see them. Names are relative to prototypes/.
+function Get-SbSession1Hardcoders {
+  $root = Split-Path -Parent $PSScriptRoot
+  @(Get-ChildItem -Path $root -Filter '*.ps1' -Recurse | Where-Object { $_.Name -ne 'harness_selftest.ps1' } |
+    Where-Object { (Get-Content $_.FullName -Raw) -match "New-ScheduledTaskAction\s+-Execute\s+['""]powershell\.exe['""]" } |
+    ForEach-Object { $_.FullName.Substring($root.Length + 1).Replace('\', '/') } | Sort-Object)
+}
+Test-Case 'session-1: the command is powershell under a headless conhost, the argument verbatim' { $c = Get-SbSession1Command '-NoProfile -File "a b.ps1" -K "x,y"'; "$($c.Execute) | $($c.Argument)" } 'conhost.exe | --headless powershell.exe -NoProfile -File "a b.ps1" -K "x,y"'
+Test-Case 'session-1: no script registers powershell.exe as a task action itself' { (Get-SbSession1Hardcoders) -join ',' } ''
+Test-Case 'session-1: CONTROL -- the census pattern matches the old action line' { "New-ScheduledTaskAction -Execute 'powershell.exe' -Argument `$arg" -match "New-ScheduledTaskAction\s+-Execute\s+['""]powershell\.exe['""]" } $true
 
 # ---------------------------------------------------------------------------
 Write-Host ""

@@ -9,7 +9,15 @@ color_picker:
     color channel the 2D gradient and colorbar visualize — e.g. selecting
     H maps hue to the colorbar and S/B to the gradient axes; selecting R
     maps red to the colorbar and G/B to the gradient axes.
+
+    The dialog is 510 px wide, measured to its outer edge with the border
+    included. That is the width the web draws when it sizes the dialog to
+    its content (509.06 px, rounded up to the least whole width that wraps
+    nothing). Declaring it gives every application the same width, so none
+    falls back to a default of its own that squeezes the left column.
   modal: true
+  # The OUTER width, border included; see the description's last paragraph.
+  width: 510
   params:
     # "fill", "stroke", or a field of the dialog the picker was opened over
     # ("dialog.color"); see the open_color_picker action.
@@ -149,8 +157,11 @@ color_picker:
                     description: >
                       Vertical bar showing a rainbow hue gradient. Click or
                       drag to select a hue value (0-360). Arrow indicator
-                      shows current position.
-                    style: { width: 32, flex: 1, min_height: 100 }
+                      shows current position. It is 32 px wide, never
+                      narrower, and as tall as the gradient beside it.
+                    # min_width keeps the strip 32 wide when the row is short of
+                    # room (a row never shrinks a leaf below its min_width).
+                    style: { width: 32, min_width: 32, flex: 1, min_height: 100 }
                     bind:
                       value: "dialog.h"
               # Web-safe checkbox (below both gradient and colorbar)
@@ -159,7 +170,8 @@ color_picker:
                 label: "Only Web Colors"
                 summary: "Web-safe color snap"
                 description: "Snap all color values to the web-safe palette (0, 51, 102, 153, 204, 255)"
-                bind: "dialog.web_only"
+                bind:
+                  checked: "dialog.web_only"
 
           # Fields + buttons column
           - type: container
@@ -210,6 +222,13 @@ color_picker:
                                   condition: 'param.target == "stroke"'
                                   then:
                                     - set: { stroke_color: "dialog.color" }
+                              # A gradient stop (GRADIENT.md: double-click a
+                              # stop; the stop-colour law writes the selected
+                              # stop of the selection's gradient).
+                              - if:
+                                  condition: 'param.target == "gradient_stop"'
+                                  then:
+                                    - set: { gradient_stop_color: "dialog.color" }
                               # A dialog-field target ("dialog.color") gets the
                               # color as the picker's RESULT, written into the
                               # dialog it was opened over (open_color_picker's
@@ -244,7 +263,7 @@ color_picker:
                         style: { gap: 4, alignment: center, margin: "4 0 0 0" }
                         children:
                           - { type: text, content: "#" }
-                          - { type: text_input, id: cp_hex, placeholder: "000000", style: { width: 60 }, bind: "dialog.hex" }
+                          - { type: text_input, id: cp_hex, placeholder: "000000", style: { width: 60 }, bind: { value: "dialog.hex" } }
                   # CMYK
                   - type: container
                     layout: column

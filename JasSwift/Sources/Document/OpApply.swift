@@ -131,7 +131,8 @@ private func idPathsInDocumentOrder(_ doc: Document) -> [(String, ElementPath)] 
 /// register. Mirrors Rust `is_selection_only_verb`.
 private func isSelectionOnlyVerb(_ name: String) -> Bool {
     switch name {
-    case "select_rect", "select_by_ids", "select_element", "select_all", "add_to_selection":
+    case "select_rect", "select_by_ids", "select_element", "select_path", "select_all",
+         "add_to_selection", "set_target_layer":
         return true
     default:
         return false
@@ -170,11 +171,19 @@ func applySelectByIds(_ model: Model, _ controller: Controller, _ ids: [String])
 }
 
 /// Read a bool field, defaulting to `def`. Distinguishes a JSON bool from a
-/// JSON number (JSONSerialization maps both to NSNumber) via `isBool`.
+/// JSON number (JSONSerialization maps both to NSNumber) via `isBool`: a
+/// number is NOT a bool and reads as `def`, as the reference's `bool_field`
+/// and Rust's `as_bool()` read it. (An `as? Bool` fallback here read a JSON
+/// `1` as `true`; row 233.)
 private func boolField(_ op: [String: Any], _ key: String, _ def: Bool) -> Bool {
     if let n = op[key] as? NSNumber, n.isBool { return n.boolValue }
-    if let b = op[key] as? Bool { return b }
     return def
+}
+
+/// A REQUIRED bool field, or nil when it is absent or not a JSON bool.
+private func requiredBool(_ op: [String: Any], _ key: String) -> Bool? {
+    guard let n = op[key] as? NSNumber, n.isBool else { return nil }
+    return n.boolValue
 }
 
 /// Convert a RESOLVED JSON value (the `value` op param, from
@@ -291,6 +300,8 @@ private func applyDocumentSetupField(
     case "highlight_substituted_glyphs": guard let b = bool() else { return nil }; return _withDocSetup(s, highlightSubstitutedGlyphs: b)
     case "simulate_colored_paper": guard let b = bool() else { return nil }; return _withDocSetup(s, simulateColoredPaper: b)
     case "discard_white_overprint": guard let b = bool() else { return nil }; return _withDocSetup(s, discardWhiteOverprint: b)
+    case "page_isolated_blending": guard let b = bool() else { return nil }; return _withDocSetup(s, pageIsolatedBlending: b)
+    case "page_knockout_group": guard let b = bool() else { return nil }; return _withDocSetup(s, pageKnockoutGroup: b)
     case "grid_size": guard let n = num() else { return nil }; return _withDocSetup(s, gridSize: n)
     case "grid_color": guard let g = str() else { return nil }; return _withDocSetup(s, gridColor: g)
     case "paper_color": guard let g = str() else { return nil }; return _withDocSetup(s, paperColor: g)
@@ -1434,8 +1445,79 @@ func composeMatrixOverPaths(
     return newDoc
 }
 
-/// Multiply an element's stroke-width by `factor` (no-op without a stroke).
-private func scaleElemStrokeWidth(_ elem: Element, _ factor: Double) -> Element {
+/// ROUTE 4 SLICE 5: apply a scale by WRAPPING each element at `paths` in a
+/// Transformed wrapper instead of composing a stored transform. Twin of Rust
+/// `op_apply::wrap_scale_over_paths`, rule for rule: a leaf or group becomes the
+/// untouched child (Scale Corners OFF divides its radii first; the wrapper has
+/// no id); an existing wrapper with the SAME flag and an own transform that is
+/// at most a translation ABSORBS the scale (matrix S·W·M, own transform
+/// cleared), any other wrapper is wrapped again; a layer path wraps its
+/// children; a wrapped path's selection entry becomes `.all`.
+func wrapScaleOverPaths(
+    _ doc: Document, _ paths: [ElementPath], _ matrix: Transform,
+    scaleStrokes: Bool, corners: (Double, Double)?
+) -> Document {
+    var targets: [ElementPath] = []
+    for path in paths {
+        if path.count == 1 {
+            let n = path[0] < doc.layers.count ? doc.layers[path[0]].children.count : 0
+            targets += (0..<n).map { [path[0], $0] }
+        } else {
+            targets.append(path)
+        }
+    }
+    var newDoc = doc
+    for path in targets {
+        guard let elem = newDoc.tryGetElement(path) else { continue }
+        let wrapped: Element
+        if case .live(.transformed(var t)) = elem, t.scaleStrokes == scaleStrokes,
+           t.transform.map({ $0.a == 1 && $0.b == 0 && $0.c == 0 && $0.d == 1 }) ?? true {
+            let w = t.transform ?? Transform()
+            t.transform = nil
+            t.matrix = matrix.multiply(w).multiply(t.matrix)
+            if let (sxAbs, syAbs) = corners { t.child = scaleElemCorners(t.child, sxAbs, syAbs) }
+            wrapped = .live(.transformed(t))
+        } else {
+            var child = elem
+            if let (sxAbs, syAbs) = corners { child = scaleElemCorners(child, sxAbs, syAbs) }
+            wrapped = .live(.transformed(TransformedElem(child: child, matrix: matrix, scaleStrokes: scaleStrokes)))
+        }
+        newDoc = newDoc.replaceElement(path, with: wrapped)
+    }
+    let selection = newDoc.selection.map { es in
+        targets.contains(es.path) ? ElementSelection.all(es.path) : es
+    }
+    return newDoc.replacing(selection: selection)
+}
+
+/// The factor the STORED stroke width is multiplied by, so the DRAWN width is
+/// what SCALE_TOOL.md § Apply behavior says. The scale is stored as a transform,
+/// which already scales the drawn stroke by √|sx·sy|: Scale Strokes ON leaves
+/// the width (nil), OFF divides it. Exact for a uniform scale; the non-uniform
+/// residue is a spec question (10-17 pack ask 4). Mirrors Rust
+/// `op_apply::stroke_compensation`.
+func cornerCompensation(sx: Double, sy: Double, scaleCorners: Bool) -> (Double, Double)? {
+    // Mirrors Rust `op_apply::corner_compensation`: under the stored transform
+    // the radii already draw ×|sx|, ×|sy|; ON leaves them, OFF divides.
+    // A degenerate (zero) factor collapses the shape: nothing to compensate.
+    scaleCorners || sx == 0 || sy == 0 ? nil : (1.0 / abs(sx), 1.0 / abs(sy))
+}
+
+func strokeCompensation(sx: Double, sy: Double, scaleStrokes: Bool) -> Double? {
+    let f = TransformApply.strokeWidthFactor(sx: sx, sy: sy)
+    // A degenerate (zero) factor collapses the shape: nothing to compensate.
+    return scaleStrokes || f == 0 ? nil : 1.0 / f
+}
+
+/// Multiply an element's stroke-width by `factor` (no-op without a stroke). A
+/// container has no stroke of its own: the factor reaches every leaf under it,
+/// since the container's transform scales them all. Mirrors Rust.
+func scaleElemStrokeWidth(_ elem: Element, _ factor: Double) -> Element {
+    switch elem {
+    case .group(let g): return .group(g.withChildren(g.children.map { scaleElemStrokeWidth($0, factor) }))
+    case .layer(let l): return .layer(l.withChildren(l.children.map { scaleElemStrokeWidth($0, factor) }))
+    default: break
+    }
     guard let stroke = elem.stroke else { return elem }
     let newStroke = Stroke(
         color: stroke.color, width: stroke.width * factor,
@@ -1450,14 +1532,19 @@ private func scaleElemStrokeWidth(_ elem: Element, _ factor: Double) -> Element 
 
 /// Scale a rounded-rect's rx/ry (no-op on other element types).
 private func scaleElemCorners(_ elem: Element, _ sxAbs: Double, _ syAbs: Double) -> Element {
-    if case .rect(let r) = elem {
-        return .rect(Rect(
-            x: r.x, y: r.y, width: r.width, height: r.height,
-            rx: r.rx * sxAbs, ry: r.ry * syAbs,
-            fill: r.fill, stroke: r.stroke, opacity: r.opacity,
-            transform: r.transform, locked: r.locked, visibility: r.visibility))
+    switch elem {
+    // A container's transform scales the rects under it. Mirrors Rust.
+    case .group(let g): return .group(g.withChildren(g.children.map { scaleElemCorners($0, sxAbs, syAbs) }))
+    case .layer(let l): return .layer(l.withChildren(l.children.map { scaleElemCorners($0, sxAbs, syAbs) }))
+    case .rect(let r):
+        // Clone, then mutate: the field-by-field rebuild this replaced dropped
+        // id, name, both gradients, mask and blend mode (2026-10-16).
+        var v = r
+        v.rx = r.rx * sxAbs
+        v.ry = r.ry * syAbs
+        return .rect(v)
+    default: return elem
     }
-    return elem
 }
 
 /// The resolved selection path list (in selection order).
@@ -1469,15 +1556,18 @@ private func selectionPaths(_ doc: Document) -> [ElementPath] {
 /// (changed, targets); false (no-op) for an IDENTITY scale. Mirrors Rust `apply_scale`.
 func applyScale(
     _ model: Model, sx: Double, sy: Double, rx: Double, ry: Double,
-    scaleStrokes: Bool, scaleCorners: Bool
+    scaleStrokes: Bool, scaleCorners: Bool, wrap: Bool = false
 ) -> (Bool, [String]) {
     if isScaleIdentity(sx, sy) { return (false, []) }
     let targets = selectionToIds(model.document)
     let matrix = TransformApply.scaleMatrix(sx: sx, sy: sy, rx: rx, ry: ry)
-    let strokeFactor = scaleStrokes ? TransformApply.strokeWidthFactor(sx: sx, sy: sy) : nil
-    let corners = scaleCorners ? (abs(sx), abs(sy)) : nil
+    let strokeFactor = strokeCompensation(sx: sx, sy: sy, scaleStrokes: scaleStrokes)
+    let corners = cornerCompensation(sx: sx, sy: sy, scaleCorners: scaleCorners)
     let paths = selectionPaths(model.document)
-    model.setDocument(composeMatrixOverPaths(model.document, paths, matrix, strokeFactor: strokeFactor, corners: corners))
+    // `wrap` (route 4 slice 5, opt-in on the op): a wrapper, no stroke compensation.
+    model.setDocument(wrap
+        ? wrapScaleOverPaths(model.document, paths, matrix, scaleStrokes: scaleStrokes, corners: corners)
+        : composeMatrixOverPaths(model.document, paths, matrix, strokeFactor: strokeFactor, corners: corners))
     return (true, targets)
 }
 
@@ -1673,14 +1763,29 @@ public func opApply(
         targets = applySelectByIds(model, controller, from)
         controller.copySelection(dx: numField(op, "dx"), dy: numField(op, "dy"))
     case "select_rect":
+        // `root` (G11): the innermost isolation entry, written by the marquee
+        // effect ONLY while isolated. A present root must be an array of
+        // non-negative integers, or the op is BadParamType and does not run
+        // unscoped. Twin of Rust op_apply's "select_rect".
+        var root: ElementPath? = nil
+        if let raw = op["root"] {
+            let arr = raw as? [Any] ?? []
+            let parsed = arr.compactMap { v -> Int? in
+                guard let n = v as? NSNumber, !n.isBool, n.intValue >= 0 else { return nil }
+                return n.intValue
+            }
+            guard raw is [Any], parsed.count == arr.count else {
+                return .badParamType(name: "root")
+            }
+            root = parsed
+        }
         controller.selectRect(
             x: numField(op, "x"),
             y: numField(op, "y"),
             width: numField(op, "width"),
             height: numField(op, "height"),
-            extend: (op["extend"] as? NSNumber)?.isBool == true
-                ? (op["extend"] as! NSNumber).boolValue
-                : (op["extend"] as? Bool ?? false))
+            extend: boolField(op, "extend", false),
+            root: root)
         // Keystone: the resolved selection is this op's targets, so
         // captureRecipe can seed its working set (empty targets ⇒ empty
         // recipe). Resolved AFTER the Controller call.
@@ -1704,6 +1809,27 @@ public func opApply(
         }
         controller.selectElement(path)
         targets = selectionToIds(model.document)
+    // The Layers select square's DIRECT selection (STATUS-jas item 38): the
+    // selection becomes exactly the element at `path`, never lifted to a
+    // grouped child's group (both native trees' squares do not lift). An
+    // absent or empty path is MissingTarget. Mirrors Rust's `select_path`.
+    case "select_path":
+        guard let path = parsePath(op["path"]) else { return reqErr(op, "path") }
+        guard !path.isEmpty, model.document.tryGetElement(path) != nil else {
+            return .missingTarget(id: String(describing: path))
+        }
+        controller.setSelection([ElementSelection.all(path)])
+        targets = selectionToIds(model.document)
+    // The document's TARGET layer, where a new element lands (STATUS-jas item
+    // 38 (iii)): the top-level index of `path`, the layer a Layers row belongs
+    // to. Selection-class: no undo step. An empty path or an absent layer is
+    // MissingTarget. Mirrors Rust's `set_target_layer`.
+    case "set_target_layer":
+        guard let path = parsePath(op["path"]) else { return reqErr(op, "path") }
+        guard let layer = path.first, layer < model.document.layers.count else {
+            return .missingTarget(id: String(describing: path))
+        }
+        model.setDocumentUnbracketed(model.document.replacing(selectedLayer: layer), intent: .activeLayer)
     // SELECT ALL — transcripts/LAYER_STRUCTURE.md §16 (RULED 2026-07-28): it
     // selects TOP-LEVEL objects, a group counting as ONE. Before this verb
     // nothing shared could reach `selectAll` in either port, which is how this
@@ -1796,6 +1922,19 @@ public func opApply(
         let transform = parseTransform(op["transform"])
         controller.promoteToConcept(
             path, conceptId: conceptId, params: params, transform: transform)
+    // The fill/stroke widget's Gradient button (GRADIENT.md §Fill-type
+    // coupling): every selected member whose active attribute holds no
+    // gradient takes its own solid colour's seed. Selection-relative: the seed
+    // is a function of the document the op applies to, so replay rebuilds it.
+    case "promote_to_gradient":
+        guard let fillOnTop = requiredBool(op, "fill_on_top") else { return reqErr(op, "fill_on_top") }
+        controller.promoteSelectionToGradient(fillOnTop: fillOnTop)
+    // The fill/stroke widget's Color button (GRADIENT.md §Demotion to solid):
+    // every selected member whose active attribute holds a gradient takes its
+    // first stop as the solid. Selection-relative, as promote_to_gradient.
+    case "demote_to_solid":
+        guard let fillOnTop = requiredBool(op, "fill_on_top") else { return reqErr(op, "fill_on_top") }
+        controller.demoteSelectionToSolid(fillOnTop: fillOnTop)
     case "detach":
         guard let path = parsePath(op["path"]) else { return reqErr(op, "path") }
         controller.detach(path)
@@ -1911,7 +2050,7 @@ public func opApply(
     // pasting one payload three times at offset 24 lands at 24, 48, 72.
     case "paste":
         let offset = numField(op, "offset")
-        let preserve = (op["preserve_layers"] as? Bool) ?? false
+        let preserve = boolField(op, "preserve_layers", false)
         // `text` = the RAW CLIPBOARD PAYLOAD, before any branch is chosen — the
         // D4/D5 dispatch (`paste_clipboard_text.json`). JSON null (NSNull) means
         // the clipboard read FAILED; the empty string means it succeeded and was
@@ -1959,14 +2098,75 @@ public func opApply(
             return .missingTarget(id: String(describing: path))
         }
         model.editDocument(model.document.togglingElementLock(at: path))
+    // The Layers row's eye and rename commit (STATUS-jas item 38), through the
+    // pure `Document.cyclingElementVisibility` / `namingElement`. Mirrors
+    // Rust's arm.
+    case "cycle_element_visibility", "set_element_name":
+        guard let path = parsePath(op["path"]) else { return reqErr(op, "path") }
+        guard !path.isEmpty, model.document.tryGetElement(path) != nil else {
+            return .missingTarget(id: String(describing: path))
+        }
+        if name == "cycle_element_visibility" {
+            model.editDocument(model.document.cyclingElementVisibility(at: path))
+        } else {
+            model.editDocument(model.document.namingElement(at: path, op["name"] as? String ?? ""))
+        }
+    // The Layers solo's write (STATUS-jas item 8): one element's own
+    // visibility, by name. Mirrors Rust's arm: a path naming no element is a
+    // missing target, an unknown name a missing required argument.
+    case "set_element_visibility":
+        guard let path = parsePath(op["path"]) else { return reqErr(op, "path") }
+        // A table, not a `switch`: `check_op_vocabulary` reads every string
+        // `case` in this function as an op name.
+        let byName: [String: Visibility] = ["preview": .preview, "outline": .outline, "invisible": .invisible]
+        guard let vis = (op["visibility"] as? String).flatMap({ byName[$0] }) else {
+            return reqErr(op, "visibility")
+        }
+        guard !path.isEmpty, model.document.tryGetElement(path) != nil else {
+            return .missingTarget(id: String(describing: path))
+        }
+        model.editDocument(model.document.settingElementVisibility(at: path, vis))
     case "lock_selection":
         controller.lockSelection()
     case "unlock_all":
         controller.unlockAll()
+    // Row 169: the opacity-mask verbs by name (`doc.op`), each the Controller
+    // law the Opacity panel's Make Mask / Release run; `clip` and `invert`
+    // default false. Rust `op_apply` the same.
+    case "make_mask":
+        controller.makeMaskOnSelection(clip: boolField(op, "clip", false), invert: boolField(op, "invert", false))
+    case "release_mask":
+        controller.releaseMaskOnSelection()
+    // Make Mask / Release as ONE verb: release when every selected element has
+    // a mask (`selectionHasMask`), else make. Rust `op_apply` the same.
+    // The Opacity menu's Disable / Unlink Opacity Mask (row 172). Rust the same.
+    // The Opacity panel's Clip and Invert Mask checkboxes (row 169 slice 2).
+    case "set_mask_clip":
+        controller.setMaskClipOnSelection(boolField(op, "clip", false))
+    case "set_mask_invert":
+        controller.setMaskInvertOnSelection(boolField(op, "invert", false))
+    case "toggle_mask_disabled":
+        controller.toggleMaskDisabledOnSelection()
+    case "toggle_mask_linked":
+        controller.toggleMaskLinkedOnSelection()
+    case "toggle_mask":
+        if selectionHasMask(model.document) {
+            controller.releaseMaskOnSelection()
+        } else {
+            controller.makeMaskOnSelection(clip: boolField(op, "clip", false), invert: boolField(op, "invert", false))
+        }
     case "hide_selection":
         controller.hideSelection()
     case "show_all":
         controller.showAll()
+    // The Object menu's composite verbs by name (`doc.op`), each the production
+    // Controller law; none mints an id. Rust `op_apply` the same.
+    case "group_selection":
+        controller.groupSelection()
+    case "ungroup_selection":
+        controller.ungroupSelection()
+    case "ungroup_all":
+        controller.ungroupAll()
     // Tspan character-attribute write (TSPAN.md). char_start/char_end default
     // to 0 (an empty range no-ops inside the helper); a missing/non-text
     // target is a benign no-op. Mirrors the Rust arm exactly.
@@ -2014,7 +2214,9 @@ public func opApply(
             model, sx: numField(op, "sx"), sy: numField(op, "sy"),
             rx: numField(op, "rx"), ry: numField(op, "ry"),
             scaleStrokes: boolField(op, "scale_strokes", true),
-            scaleCorners: boolField(op, "scale_corners", false))
+            scaleCorners: boolField(op, "scale_corners", false),
+            // Absent: the stored-transform scale every earlier op meant.
+            wrap: boolField(op, "wrap", false))
         if !changed {
             // Benign no-op: an identity transform succeeds by the S3 taxonomy.
             return nil
