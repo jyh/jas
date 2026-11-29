@@ -380,9 +380,22 @@ impl JasEngine {
     /// seed). `Err` names an undeclared key or a panel the workspace lacks.
     pub(crate) fn script_seed_panel(&self, panel_id: &str, key: &str, value: serde_json::Value) -> Result<(), SeedRefusal> {
         crate::interpreter::panel_seed::check_seed(panel_id, key)?;
+        // Row 319: of the colour panel's declared keys only `mode` is held in
+        // the store; the rest are channels the slice derives, so they are
+        // refused by name rather than acknowledged and masked.
+        if panel_id == crate::panel_scope::COLOUR_PANEL && key != "mode" {
+            return Err(crate::interpreter::panel_seed::SeedRefusal::SliceOwnedKey(panel_id.to_string(), key.to_string()));
+        }
         let ws = Workspace::load().ok_or(SeedRefusal::NoWorkspace)?;
         seed_panel(self, &ws, panel_id);
         self.store.borrow_mut().set_panel(panel_id, key, value);
+        // Row 319: a key the colour SLICE owns (`mode`) is adopted by the slice,
+        // as after an action. Without this the next plan's `sync_colour_state`
+        // wrote the slice's mode back over the seed, so a seed the door had
+        // acknowledged was never drawn (flask §1099).
+        if self.panel.borrow_mut().adopt_store_state(&self.store.borrow(), Some(&self.model.borrow())) {
+            crate::panel_scope::sync_colour_state(&mut self.store.borrow_mut(), &self.panel.borrow());
+        }
         Ok(())
     }
 
@@ -9789,6 +9802,34 @@ mod tests {
     fn script_seed(e: *mut JasEngine, json: &str) -> (JasStatus, String) {
         let s = unsafe { jas_script_seed_panel(e, json.as_ptr(), json.len()) };
         (s, last_error_of(e))
+    }
+
+    /// Row 319 (flask STATUS-flask 1099): a seed the door ACKNOWLEDGES is what
+    /// the panel PLANS. Measured on Windows: `mode = "rgb"` on the Colour panel
+    /// read `SEED … ok` and the panel still drew HSB. The control asserts the
+    /// default first, so a plan that drew nothing cannot pass.
+    #[test]
+    fn a_seeded_colour_mode_is_the_mode_the_panel_plans() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let plans = |e: *mut JasEngine, id: &str| plan_of(e, "color_panel_content", 228, 0).contains(&format!("\"{id}\""));
+        assert!(plans(e, "cp_h") && !plans(e, "cp_r"), "the control: the default mode plans HSB");
+        assert_eq!(script_seed(e, r#"{"panel":"color_panel_content","key":"mode","value":"rgb"}"#),
+                   (JasStatus::Ok, String::new()));
+        assert!(plans(e, "cp_r") && !plans(e, "cp_h"), "the seeded mode is the planned mode");
+        // The colour panel's other declared keys are CHANNELS the slice derives
+        // from the active colour. A store copy of one would mask the slice in
+        // every later plan, so the door REFUSES it by name and writes nothing.
+        let kind = |err: &str| serde_json::from_str::<serde_json::Value>(err).ok()
+            .and_then(|v| v["panel_event"].as_str().map(str::to_string)).unwrap_or_default();
+        let before = plan_of(e, "color_panel_content", 228, 0);
+        for key in ["h", "r", "hex", "k"] {
+            let (s, err) = script_seed(e, &format!(r#"{{"panel":"color_panel_content","key":"{key}","value":"1"}}"#));
+            assert_eq!(s, JasStatus::MissingTarget, "{key}");
+            assert_eq!(kind(&err), "SliceOwnedKey", "{key}: {err}");
+        }
+        assert_eq!(plan_of(e, "color_panel_content", 228, 0), before, "no refusal changed the plan");
+        unsafe { jas_engine_free(e) };
     }
 
     /// Row 284 (jas STATUS-flask 1027 item 2): THE SCRIPT SEED DOOR. A script's
