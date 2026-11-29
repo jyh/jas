@@ -1205,6 +1205,30 @@ private struct BundleToolbarPaneBody: View {
     }
 }
 
+/// Row 337: the summary the `fill_stroke_widget` TEMPLATE gives its node whose id
+/// ends with `suffix` (`"swap_btn"` → "Swap", `"reset_btn"` → "Default").
+/// `FillStrokeWidget` replaces that template on the Mac, so its buttons take
+/// their accessible names from here rather than from literals; before this
+/// they had none (the 16-panel AX census read 6 unnamed buttons, row 333).
+/// Nil when the template is absent, names no such node, or two nodes end with
+/// the suffix.
+func fillStrokeTemplateSummary(_ suffix: String, data: [String: Any]? = WorkspaceData.load()?.data) -> String? {
+    guard let template = (data?["templates"] as? [String: Any])?["fill_stroke_widget"] else { return nil }
+    var hits: [String] = []
+    func walk(_ node: Any) {
+        if let d = node as? [String: Any] {
+            if let id = d["id"] as? String, id.hasSuffix(suffix), let s = d["summary"] as? String, !s.isEmpty {
+                hits.append(s)
+            }
+            d.values.forEach(walk)
+        } else if let a = node as? [Any] {
+            a.forEach(walk)
+        }
+    }
+    walk(template)
+    return hits.count == 1 ? hits[0] : nil
+}
+
 /// Fill/Stroke overlapping squares widget for the toolbar.
 struct FillStrokeWidget: View {
     @ObservedObject var model: Model
@@ -1245,6 +1269,8 @@ struct FillStrokeWidget: View {
                 .frame(width: 16, height: 16)
             }
             .buttonStyle(.plain)
+            // Row 337: named as the template names it ("Swap").
+            .accessibilityLabel(SwiftUI.Text(fillStrokeTemplateSummary("swap_btn") ?? ""))
             .position(x: totalSize - 4, y: 4)
 
             // Default reset (bottom-left corner)
@@ -1259,6 +1285,8 @@ struct FillStrokeWidget: View {
                 .frame(width: 14, height: 14)
             }
             .buttonStyle(.plain)
+            // Row 337: named as the template names it ("Default").
+            .accessibilityLabel(SwiftUI.Text(fillStrokeTemplateSummary("reset_btn") ?? ""))
             .position(x: 4, y: totalSize - 4)
 
             // Fill always at upper-left, stroke always at lower-right.
