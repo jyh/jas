@@ -23,7 +23,7 @@ import AppKit
 // of 4, and a mutant that removes the lock hung again. So this arm guards a
 // PROPERTY (concurrent widths equal serial ones, and no deadlock) and does not
 // witness the defect. Its failure path is a STALL (no job finishing for 10 s;
-// row 262 replaced the 30 s wall bound), proved by the two arms on
+// row 262 replaced the 30 s wall bound), proved by the three arms on
 // `concurrently` below and by their mutants (the old wall bound reds the slow
 // arm; a stall check never taken reds the deadlock arm).
 
@@ -87,12 +87,33 @@ private func concurrently(_ js: [Job], threads: Int, stall: Double,
 /// bound but which keeps finishing jobs is NOT a deadlock (the CI shape that
 /// failed the 30 s wall bound), and a run in which nothing finishes for longer
 /// than the bound IS one, so the bound can still fail.
+///
+/// Row 342: the margin between a job's gap and the bound is the arm's whole
+/// robustness. It was 0.4 s (0.1 s jobs, a 0.5 s bound), and CI run
+/// 46313830792 (main `3121e0f9`) took 10.37 s for ~0.6 s of sleeps: a loaded
+/// runner woke each sleeping thread about 1.6 s late, so a gap passed the bound
+/// and the arm read a deadlock that was not one. The same tree passed on its
+/// PR. Now a job is 0.4 s against a 3 s bound (a 2.6 s margin), and the
+/// starved arm below injects 1.5 s of extra latency per job, the late wake that
+/// run measured, and must still read as progress.
 @Test func aSlowRunThatKeepsFinishingJobsIsNotADeadlock() {
-    let js = Array(jobs(seed: 3.0).prefix(12))
+    let js = Array(jobs(seed: 3.0).prefix(9))
     let start = Date()
-    let got = concurrently(js, threads: 2, stall: 0.5) { _ in Thread.sleep(forTimeInterval: 0.1); return 1 }
-    #expect(Date().timeIntervalSince(start) > 0.5, "the run's wall time must exceed the stall bound, or this arm proves nothing")
+    let got = concurrently(js, threads: 1, stall: 3.0) { _ in Thread.sleep(forTimeInterval: 0.4); return 1 }
+    #expect(Date().timeIntervalSince(start) > 3.0, "the run's wall time must exceed the stall bound, or this arm proves nothing")
     #expect(got?.count == js.count, "a slow but progressing run returned its results")
+}
+
+/// Row 342: a STARVED but progressing run is not a deadlock. Each job takes its
+/// 0.4 s plus 1.5 s of injected scheduler latency (the late wake CI run
+/// 46313830792 measured). Its gaps (1.9 s) stay under the 3 s bound, and its
+/// wall (3.8 s) passes it. The old 0.5 s bound reds this arm (the mutant).
+@Test func aStarvedRunThatKeepsFinishingJobsIsNotADeadlock() {
+    let js = Array(jobs(seed: 5.0).prefix(2))
+    let start = Date()
+    let got = concurrently(js, threads: 1, stall: 3.0) { _ in Thread.sleep(forTimeInterval: 0.4 + 1.5); return 1 }
+    #expect(Date().timeIntervalSince(start) > 3.0, "the run's wall time must exceed the stall bound, or this arm proves nothing")
+    #expect(got?.count == js.count, "a starved but progressing run returned its results")
 }
 
 @Test func aRunThatFinishesNothingForLongerThanTheBoundIsADeadlock() {
