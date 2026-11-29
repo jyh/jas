@@ -18,6 +18,9 @@ shell lays out rather than names.
 THE VERDICTS:
 * REFUSED (row 332): a row with no `decoration` bool, or a decoration kind that
   takes its summary. The run names the decoration kinds it read.
+* DEAD SUMMARY (row 338): a node of a decoration kind that still carries a
+  `summary`. No port reads it (the kind is hidden), so the words are dead and
+  a reader of the yaml would take the node for a named one.
 * MISSING: a leaf kind the bundle draws that has no fixture row (a new kind
   would reach a screen reader unclassified).
 * STALE: a fixture row for a kind the bundle never draws.
@@ -82,6 +85,40 @@ def drawn_kinds(bundle: dict) -> set[str]:
             if isinstance(owner, dict):
                 walk(owner.get("content"))
     return kinds
+
+
+def _content_nodes(bundle: dict):
+    """(owner, node) for every node of the content trees drawn_kinds reads."""
+    out: list[tuple[str, dict]] = []
+
+    def walk(n, owner):
+        if isinstance(n, list):
+            for v in n:
+                walk(v, owner)
+            return
+        if not isinstance(n, dict):
+            return
+        out.append((owner, n))
+        for k in ("children", "do", "content"):
+            if k in n:
+                walk(n[k], owner)
+        for page in n.get("tabs") or []:
+            if isinstance(page, dict):
+                walk(page.get("content"), owner)
+
+    for sec in SECTIONS:
+        for name, owner in (bundle.get(sec) or {}).items():
+            if isinstance(owner, dict):
+                walk(owner.get("content"), name)
+    return out
+
+
+def dead_summaries(bundle: dict, decoration: list[str]) -> list[str]:
+    """`<owner>/<id or kind>` for each content-tree node of a decoration kind
+    that carries a non-blank `summary` (row 338). The kind is hidden on every
+    port, so no port reads the summary."""
+    return sorted(f"{owner}/{n.get('id') or n['type']}" for owner, n in _content_nodes(bundle)
+                  if n.get("type") in decoration and not _blank(n.get("summary")))
 
 
 def fixture_rows(doc: dict) -> dict[str, bool]:
@@ -299,6 +336,20 @@ def self_test() -> int:
                       {"kind": "text", "takes_summary": False, "decoration": False, "why": "w"},
                       {"kind": "slider", "takes_summary": True, "decoration": False, "why": "w"}]})
                   == ["icon", "rule"]))
+    # Row 338: a decoration-kind node with words is refused by name; the same
+    # kind without them, a named non-decoration kind, a blank summary and a
+    # decoration kind's name outside the content tree (a state field) are not.
+    deco_bundle = {"panels": {"p": {"state": {"x": {"type": "icon", "summary": "Not drawn"}},
+                                    "content": {"type": "row", "children": [
+                                        {"type": "icon", "id": "i1", "summary": "Lock"},
+                                        {"type": "icon", "id": "i2"},
+                                        {"type": "separator", "summary": " "},
+                                        {"type": "slider", "id": "s", "summary": "Size"},
+                                        {"type": "tabs", "tabs": [{"content": {"type": "rule", "summary": "Edge"}}]}]}}}}
+    cases.append(("DEAD SUMMARY: each decoration-kind node in the content tree with a non-blank summary, by id or kind",
+                  dead_summaries(deco_bundle, ["icon", "rule", "separator"]) == ["p/i1", "p/rule"]))
+    cases.append(("control: with no decoration kinds, the same bundle has no dead summary",
+                  dead_summaries(deco_bundle, []) == []))
     bad = 0
     for name, ok in cases:
         print(f"  {'ok  ' if ok else 'FAIL'} {name}")
@@ -331,11 +382,14 @@ def main() -> int:
         print(f"  UNLABELLED {k}: no `label`, and no name of its own to fall back to")
     for k in by_summary:
         print(f"  named by summary {k}: its group's sole option, so the group's summary names it")
-    ok = not missing and not stale and not unlabelled
+    dead = dead_summaries(bundle, decoration)
+    for k in dead:
+        print(f"  DEAD SUMMARY {k}: a decoration kind is hidden on every port, so its summary is never read")
+    ok = not missing and not stale and not unlabelled and not dead
     print(f"check_leaf_name_kinds: {'OK' if ok else 'RED'} -- {len(drawn)} drawn leaf kind(s), "
           f"{len(rows)} fixture row(s), {len(missing)} missing, {len(stale)} stale, "
           f"{len(unlabelled)} unlabelled option(s), {len(by_summary)} named by summary, "
-          f"{len(by_value)} named by value "
+          f"{len(by_value)} named by value, {len(dead)} dead summary(ies) "
           f"(option kinds: {', '.join(sorted(OPTION_KINDS))}; "
           f"decoration: {', '.join(decoration) or 'NONE'})")
     return 0 if ok else 1
