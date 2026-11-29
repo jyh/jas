@@ -124,6 +124,7 @@ scale_options:
                 col: 5
                 children:
                   - id: so_uniform_pct
+                    summary: "Uniform Scale (%)"
                     type: number_input
                     min: -100000
                     max: 100000
@@ -158,6 +159,7 @@ scale_options:
                 col: 5
                 children:
                   - id: so_horizontal_pct
+                    summary: "Horizontal Scale (%)"
                     type: number_input
                     min: -100000
                     max: 100000
@@ -178,6 +180,7 @@ scale_options:
                 col: 5
                 children:
                   - id: so_vertical_pct
+                    summary: "Vertical Scale (%)"
                     type: number_input
                     min: -100000
                     max: 100000

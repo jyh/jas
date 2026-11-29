@@ -6291,11 +6291,17 @@ mod tests {
             serde_json::Value::Array(pages.iter().enumerate().map(|(i, p)| serde_json::json!({
                 "kind": "option", "value": p["id"], "label": p["label"], "selected": i == active})).collect())
         };
+        // Row 317b part ii: the strip is ONE select leaf on Windows, so it is
+        // named only by the summary it copies from the tabs node (the web and
+        // the Mac name each page button by its label instead).
+        let summary = tabs["summary"].as_str().filter(|s| !s.trim().is_empty())
+            .expect("the tabs node carries a summary (check_leaf_summaries.py)");
         let mut seen = vec![];
         for (to, from) in [(other, 0), (0, other)] {
             let leaves = plan(e);
             let strip = strip_of(&leaves);
             assert_eq!(strip["type"], "select", "{strip}");
+            assert_eq!(strip["static"]["summary"], summary, "the strip is named by the tabs node's summary: {strip}");
             assert_eq!(strip["options"], want(from), "the strip's options and its selection");
             let ids = planned(&leaves);
             assert!(page_ids[from].is_subset(&ids), "page {from} is planned: missing {:?}",

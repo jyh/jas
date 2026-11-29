@@ -178,6 +178,7 @@ paragraph_justification:
             col: 3
             children:
               - id: pj_word_spacing_min
+                summary: "Word Spacing Minimum"
                 type: number_input
                 min: 0
                 max: 1000
@@ -188,6 +189,7 @@ paragraph_justification:
             col: 3
             children:
               - id: pj_word_spacing_desired
+                summary: "Word Spacing Desired"
                 type: number_input
                 min: 0
                 max: 1000
@@ -198,6 +200,7 @@ paragraph_justification:
             col: 3
             children:
               - id: pj_word_spacing_max
+                summary: "Word Spacing Maximum"
                 type: number_input
                 min: 0
                 max: 1000
@@ -217,6 +220,7 @@ paragraph_justification:
             col: 3
             children:
               - id: pj_letter_spacing_min
+                summary: "Letter Spacing Minimum"
                 type: number_input
                 min: -100
                 max: 500
@@ -227,6 +231,7 @@ paragraph_justification:
             col: 3
             children:
               - id: pj_letter_spacing_desired
+                summary: "Letter Spacing Desired"
                 type: number_input
                 min: -100
                 max: 500
@@ -237,6 +242,7 @@ paragraph_justification:
             col: 3
             children:
               - id: pj_letter_spacing_max
+                summary: "Letter Spacing Maximum"
                 type: number_input
                 min: -100
                 max: 500
@@ -256,6 +262,7 @@ paragraph_justification:
             col: 3
             children:
               - id: pj_glyph_scaling_min
+                summary: "Glyph Scaling Minimum"
                 type: number_input
                 min: 50
                 max: 200
@@ -266,6 +273,7 @@ paragraph_justification:
             col: 3
             children:
               - id: pj_glyph_scaling_desired
+                summary: "Glyph Scaling Desired"
                 type: number_input
                 min: 50
                 max: 200
@@ -276,6 +284,7 @@ paragraph_justification:
             col: 3
             children:
               - id: pj_glyph_scaling_max
+                summary: "Glyph Scaling Maximum"
                 type: number_input
                 min: 50
                 max: 200
@@ -298,6 +307,7 @@ paragraph_justification:
             col: 3
             children:
               - id: pj_auto_leading
+                summary: "Auto Leading"
                 type: number_input
                 min: 0
                 max: 500
@@ -320,6 +330,7 @@ paragraph_justification:
             col: 4
             children:
               - id: pj_single_word_justify
+                summary: "Single Word Justification"
                 type: select
                 style: { width: "100%" }
                 options:

@@ -160,6 +160,7 @@ paragraph_hyphenation:
             col: 3
             children:
               - id: ph_min_word
+                summary: "Words Longer Than (letters)"
                 type: number_input
                 min: 2
                 max: 25
@@ -185,6 +186,7 @@ paragraph_hyphenation:
             col: 3
             children:
               - id: ph_min_before
+                summary: "After First (letters)"
                 type: number_input
                 min: 1
                 max: 10
@@ -210,6 +212,7 @@ paragraph_hyphenation:
             col: 3
             children:
               - id: ph_min_after
+                summary: "Before Last (letters)"
                 type: number_input
                 min: 1
                 max: 10
@@ -235,6 +238,7 @@ paragraph_hyphenation:
             col: 3
             children:
               - id: ph_limit
+                summary: "Hyphen Limit (hyphens)"
                 type: number_input
                 min: 0
                 max: 25
@@ -260,6 +264,7 @@ paragraph_hyphenation:
             col: 3
             children:
               - id: ph_zone
+                summary: "Hyphenation Zone"
                 type: number_input
                 min: 0
                 max: 1296
@@ -278,6 +283,7 @@ paragraph_hyphenation:
             col: 12
             children:
               - id: ph_bias
+                summary: "Better Spacing to Fewer Hyphens"
                 type: slider
                 min: 0
                 max: 6
