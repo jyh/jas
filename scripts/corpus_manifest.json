@@ -593,6 +593,19 @@
       },
       "notes": "The gradient_tile / gradient_slider widget-primitive exercise fixture. Until S4 its only consumer was the NON-GATING flask reference renderer (jas_flask/tests/test_renderer.py) — i.e. no blocking consumer at all; test_gradient_primitives.py now structurally validates every gradient/stop and evaluates what the reference evaluator covers. Widget RENDERING of gradient_tile/gradient_slider remains unvalidated by any blocking consumer (the reference interpreter has no renderer) — an honest, known limit."
     },
+    "workspace/tests/leaf_name_kinds.yaml": {
+      "kind": "source",
+      "required_consumers": [
+        "scripts"
+      ],
+      "port_symmetry": false,
+      "checker": null,
+      "checker_gap": "a shell's naming rule, which the bundle cannot know: the scripts consumer pins the kinds to the bundle's drawn leaves, and only a shell's own arm can pin takes_summary",
+      "claim_style": {
+        "scripts": "os.path.join segments (check_leaf_name_kinds.py)"
+      },
+      "notes": "Row 321: which leaf kinds take their spec summary as their accessible name, lifted from the Windows shell's PanelWire.LeafNameKinds. Its other consumer is the C# arm in prototypes/sb_winui_tests (equal both ways, takes_summary included), which is outside this gate's consumer set; row 318 adds the Mac and web shells."
+    },
     "workspace/tests/phase3": {
       "kind": "source",
       "required_consumers": [
