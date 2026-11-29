@@ -318,6 +318,11 @@ jobs:
       # a shape that happened to be satisfied.
       - run: python scripts/check_scene_tables.py --self-test
       - run: python scripts/check_scene_tables.py
+      # Row 317b: every pressable leaf the spec draws has a name (a summary or a
+      # visible label), which every shell gives a screen reader. RED on `main`
+      # when written (39 panel leaves); the dialogs ride a shrink-only ratchet.
+      - run: python scripts/check_leaf_summaries.py --self-test
+      - run: python scripts/check_leaf_summaries.py
       # ⭐ THE DECLARATION JOIN. Same receipt as the scene join above: RED on
       # `main` when written, naming THREE clauses that were emitted on one
       # scene and nowhere else -- O5.1, O3.4 and O3.C1. Two of them were found
