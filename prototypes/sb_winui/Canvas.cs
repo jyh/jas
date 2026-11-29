@@ -1907,7 +1907,17 @@ internal sealed unsafe class Canvas : IDisposable
                     batch.Add(more);
                 }
 
-                if (!ApplyBatch(batch))
+                // ONE PROBE PER ACT (flask STATUS-flask 1124): under SB_PROBE a
+                // batch may end early at an act that armed the probe, so its
+                // remainder is applied as the next batch, in order, until every
+                // command ran. Without SB_PROBE this is one pass.
+                var start = 0;
+                var quit = false;
+                while (start < batch.Count)
+                {
+                    if (!ApplyBatch(batch, start, out start)) { quit = true; break; }
+                }
+                if (quit)
                 {
                     break;
                 }
@@ -1938,9 +1948,15 @@ internal sealed unsafe class Canvas : IDisposable
         }
     }
 
-    /// <summary>Apply one drained batch. Returns false when a Quit was seen.</summary>
-    private bool ApplyBatch(List<Cmd> batch)
+    /// <summary>
+    /// Apply one drained batch from <paramref name="start"/>. Returns false when
+    /// a Quit was seen. <paramref name="next"/> is where the caller resumes:
+    /// the batch's end, or, under SB_PROBE, the command after one that armed
+    /// the probe (<see cref="ProbeWire.EndsBatch"/>).
+    /// </summary>
+    private bool ApplyBatch(List<Cmd> batch, int start, out int next)
     {
+        next = batch.Count;
         var dirty = false;
         var cause = "repaint";
         var resizes = 0;
@@ -1948,7 +1964,7 @@ internal sealed unsafe class Canvas : IDisposable
         // (A) W1b: did this drain hold a crossing that CAN edit the document?
         var editing = false;
 
-        for (var i = 0; i < batch.Count; i++)
+        for (var i = start; i < batch.Count; i++)
         {
             if (McpWire.ObserveAfter(batch[i].GetType().Name)) { editing = true; }
             switch (batch[i])
@@ -2218,6 +2234,14 @@ internal sealed unsafe class Canvas : IDisposable
                     // SB_PROBE (jas 1006 A): it commits as a person's click does.
                     if (ProbePath is not null) { _probePending = true; }
                     break;
+            }
+            // ONE PROBE PER ACT (flask STATUS-flask 1124): under SB_PROBE an act
+            // that armed the probe ends this batch, so its probe describes it
+            // alone; the drain runs the rest as the next batch.
+            if (ProbeWire.EndsBatch(ProbePath is not null, _probePending))
+            {
+                next = i + 1;
+                break;
             }
         }
 
