@@ -1018,12 +1018,12 @@ internal static class PanelWire
             ["text"] = (false, "its own text is its name"),
             ["button"] = (false, "its label is its name"),
             ["icon_button"] = (false, "its builder names it by its summary"),
-            ["toggle"] = (false, "its builder names it by its summary"),
-            ["checkbox"] = (false, "its builder names it by its summary"),
-            ["radio"] = (false, "its label is its name"),
-            ["radio_group"] = (false, "each option is named by its label"),
-            ["icon_button_group"] = (false, "each option is named by its label"),
-            ["reference_point_widget"] = (false, "each anchor cell is named by its label"),
+            ["toggle"] = (true, "row 317c: a toggle with no visible label takes its summary; a labelled one is named by its label"),
+            ["checkbox"] = (true, "row 317c: a checkbox with no visible label takes its summary; a labelled one is named by its label"),
+            ["radio"] = (true, "row 317c: a radio with no visible label takes its summary; a labelled one is named by its label"),
+            ["radio_group"] = (true, "row 317c: the group is named by its summary; each option by its label, or by the summary when its label is empty"),
+            ["icon_button_group"] = (true, "row 317c: the group is named by its summary; each option by its label, or by the summary when its label is empty"),
+            ["reference_point_widget"] = (true, "row 317c: the grid is named by its summary; each anchor cell by its label"),
             ["icon"] = (false, "decoration"),
             ["separator"] = (false, "decoration"),
             ["spacer"] = (false, "decoration"),
@@ -1034,7 +1034,13 @@ internal static class PanelWire
     /// null when its kind names itself, is decoration, or it has no summary.
     /// </summary>
     internal static string? LeafName(string kind, string? summary, string? label = null) =>
-        summary is { Length: > 0 } && LeafNameKinds.TryGetValue(kind, out var k) && k.TakesSummary ? summary : null;
+        summary is { Length: > 0 } && LeafNameKinds.TryGetValue(kind, out var k) && k.TakesSummary
+            && !(LabelledKinds.Contains(kind) && label is { Length: > 0 }) ? summary : null;
+
+    /// <summary>Row 317c: the kinds whose visible label, when they have one,
+    /// is their name (a summary names only a label-less one).</summary>
+    internal static readonly IReadOnlySet<string> LabelledKinds =
+        new HashSet<string>(StringComparer.Ordinal) { "toggle", "checkbox", "radio" };
 
     /// <summary>
     /// Row 317c (flask STATUS-flask 1110): the UI Automation Name of one option
@@ -1043,7 +1049,8 @@ internal static class PanelWire
     /// one-option radio (the colour picker's channel radios) IS its group's
     /// control, so its empty label left the only pressable element unnamed.
     /// </summary>
-    internal static string? OptionName(string? label, string? groupSummary) => label;
+    internal static string? OptionName(string? label, string? groupSummary) =>
+        label is { Length: > 0 } ? label : groupSummary is { Length: > 0 } ? groupSummary : null;
 
     /// <summary>
     /// jas §927 item 1: a plan entry's `selected`, the engine's resolution of
