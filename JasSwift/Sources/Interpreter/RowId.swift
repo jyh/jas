@@ -163,6 +163,19 @@ func treePreviewIsDecoration(_ treeSpec: [String: Any]) -> Bool {
     return decorationKinds.contains(kind)
 }
 
+/// Row 343: twin of Rust `tree_row_buttons_ax` (renderer.rs): the accessible
+/// names `[eye, lock, twirl]` of one row of the native Layers tree, from the
+/// SPEC's nodes (`lp_eye`, `lp_lock`, `lp_twirl`, each an `icon_button`) by
+/// the leaf rule (`leafAxLabel`), resolved against the engine's own row bound
+/// as `node`. A missing node, or no engine row, names nothing.
+func treeRowButtonLabels(_ treeSpec: [String: Any], row: [String: Any]?) -> [String?] {
+    guard let row, let doNode = treeSpec["do"] else { return [nil, nil, nil] }
+    let scope: [String: Any] = ["node": row, rowAsKey: "node"]
+    return ["lp_eye", "lp_lock", "lp_twirl"].map { id in
+        specNodeWithId(doNode, id).flatMap { leafAxLabel($0, scope) }
+    }
+}
+
 /// One foreach row's bindings in the Mac's own expansion: `varName` bound to
 /// `item` plus `_index`, and the row's own variable recorded (`rowAsKey`),
 /// as the engine's `row_scopes` records it. Twin of the web's

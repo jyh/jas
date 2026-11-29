@@ -155,6 +155,37 @@ private func scope(_ v: String, _ row: [String: Any]) -> [String: Any] {
     #expect(!treePreviewIsDecoration(none), "no lp_preview in the spec, nothing hidden")
 }
 
+/// Row 343: twin of Rust `a_native_layers_rows_eye_lock_and_twirl_are_named_by_the_spec`.
+/// The Mac's native tree draws each row's eye, lock and twirl as glyph `Text`s
+/// with a tap; the spec makes them `icon_button`s (`lp_eye`, `lp_lock`,
+/// `lp_twirl`), so each is named by its summary and carries the button trait
+/// (`treeRowButton`). A spec without the node, or no engine row, names nothing.
+@Test func aNativeLayersRowsEyeLockAndTwirlAreNamedByTheSpec() throws {
+    let layers = try #require(WorkspaceData.load()?.panel("layers_panel_content"), "the bundle loads")
+    let tree = try #require(specNodeWithId(layers, "lp_tree"), "lp_tree is in the bundle")
+    let want = ["lp_eye", "lp_lock", "lp_twirl"].map { specNodeWithId(tree, $0)?["summary"] as? String }
+    #expect(want.allSatisfy { ($0 ?? "").isEmpty == false }, "the spec names all three (\(want))")
+    let row: [String: Any] = ["name": "Layer 1", "type_label": "Layer", "name_or_type": "Layer 1",
+                              "visibility": "preview", "locked": false, "is_container": true]
+    #expect(treeRowButtonLabels(tree, row: row) == want, "each is named by its spec node's summary")
+    #expect(treeRowButtonLabels(tree, row: nil) == [nil, nil, nil], "no engine row, no names")
+    let bare: [String: Any] = ["type": "tree_view", "do": ["type": "container", "children": [[String: Any]]()]]
+    #expect(treeRowButtonLabels(bare, row: row) == [nil, nil, nil], "no spec node, no name")
+}
+
+/// Row 343: the three glyphs in `TreeViewContent.rowView` carry the spec's
+/// names by `treeRowButton`, each once (SwiftUI views are not built headlessly,
+/// so this reads the source; the live witness is the slot).
+@Test func theNativeTreeRowsButtonsAreNamedAtTheirSites() throws {
+    let tests = ((#filePath as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
+    let path = ((tests as NSString).deletingLastPathComponent as NSString)
+        .appendingPathComponent("Sources/Interpreter/YamlPanelBodyView.swift")
+    let src = try String(contentsOfFile: path, encoding: .utf8)
+    for i in 0..<3 {
+        #expect(src.components(separatedBy: ".treeRowButton(btn[\(i)])").count - 1 == 1, "button \(i): named at its site, once")
+    }
+}
+
 /// Row 316 (309d): twin of the Rust arm in
 /// `a_container_with_a_summary_is_a_named_group`: a SCROLLING container is not
 /// named. Measured on a slot 11-28: a label on `bp_brush_tiles` ("Brush

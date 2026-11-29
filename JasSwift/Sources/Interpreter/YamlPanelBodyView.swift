@@ -4185,6 +4185,19 @@ struct FlatRow: Identifiable {
     var ancestorOnly: Bool = false
 }
 
+/// Row 343: a native Layers row's eye, lock or twirl glyph named as a BUTTON
+/// by the spec (`treeRowButtonLabels`); with no name it stays as drawn.
+extension View {
+    @ViewBuilder
+    func treeRowButton(_ name: String?) -> some View {
+        if let name {
+            self.accessibilityLabel(name).accessibilityAddTraits(.isButton)
+        } else {
+            self
+        }
+    }
+}
+
 struct TreeViewContent: View {
     @ObservedObject var model: Model
     /// The dock's dialog callbacks, so a row menu item that opens a dialog
@@ -4373,8 +4386,13 @@ struct TreeViewContent: View {
         // Row 316 (309d): each row's and square's accessible names, from the
         // spec's templates over the engine's own row for that path.
         var axLabels: [ElementPath: (row: String?, square: String?)] = [:]
+        // Row 343: each row's eye, lock and twirl, named from the spec.
+        var btnLabels: [ElementPath: [String?]] = [:]
         for r in elementTree(doc) {
-            if let p = r["path"] as? [Int] { axLabels[p] = treeRowAxLabels(treeSpec, row: r) }
+            if let p = r["path"] as? [Int] {
+                axLabels[p] = treeRowAxLabels(treeSpec, row: r)
+                btnLabels[p] = treeRowButtonLabels(treeSpec, row: r)
+            }
         }
         let firstSelected = selectedPaths.sorted(by: { $0.lexicographicallyPrecedes($1) }).first
         return VStack(spacing: 0) {
@@ -4394,7 +4412,8 @@ struct TreeViewContent: View {
                     VStack(spacing: 0) {
                         ForEach(rows) { row in
                             rowView(row: row, selectedPaths: selectedPaths,
-                                    ax: axLabels[row.path] ?? (nil, nil))
+                                    ax: axLabels[row.path] ?? (nil, nil),
+                                    btn: btnLabels[row.path] ?? [nil, nil, nil])
                                 .id(row.id)
                         }
                     }
@@ -4516,7 +4535,8 @@ struct TreeViewContent: View {
 
     @ViewBuilder
     private func rowView(row: FlatRow, selectedPaths: Set<ElementPath>,
-                         ax: (row: String?, square: String?) = (nil, nil)) -> some View {
+                         ax: (row: String?, square: String?) = (nil, nil),
+                         btn: [String?] = [nil, nil, nil]) -> some View {
         let elem = row.elem
         let path = row.path
         // AT OR UNDER a selected path, not an exact match: selecting a group
@@ -4538,6 +4558,7 @@ struct TreeViewContent: View {
             SwiftUI.Text(visIcon(vis))
                 .frame(width: 16, height: 16)
                 .onTapGesture { handleEyeTap(path: path) }
+                .treeRowButton(btn[0])
                 .fifoTarget("layers_eye_" + path.map(String.init).joined(separator: "_"))
             // Lock
             SwiftUI.Text(locked ? "\u{1F512}" : "\u{1F513}")
@@ -4553,6 +4574,7 @@ struct TreeViewContent: View {
                     // Undoable lock toggle: editDocument self-brackets one step.
                     model.editDocument(model.document.togglingElementLock(at: path))
                 }
+                .treeRowButton(btn[1])
             // Twirl or gap
             if row.isContainer {
                 let isColl = collapsed.contains(path)
@@ -4562,6 +4584,7 @@ struct TreeViewContent: View {
                         if collapsed.contains(path) { collapsed.remove(path) }
                         else { collapsed.insert(path) }
                     }
+                    .treeRowButton(btn[2])
             } else {
                 Spacer().frame(width: 16)
             }

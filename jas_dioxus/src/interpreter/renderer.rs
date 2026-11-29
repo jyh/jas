@@ -8318,6 +8318,21 @@ fn tree_preview_hidden(tree_el: &serde_json::Value) -> Option<&'static str> {
     decoration_hidden(kind)
 }
 
+/// Row 343: the accessible names `[eye, lock, twirl]` of one row of the native
+/// Layers tree, from the SPEC's nodes (`lp_eye`, `lp_lock`, `lp_twirl`, each an
+/// `icon_button`) by the leaf rule ([`crate::interpreter::foreach::leaf_ax_label`]),
+/// resolved against the engine's own row bound as `node`, as [`tree_row_ax`]
+/// names the row and its square. A missing node, or a row the engine has no
+/// entry for, names nothing.
+fn tree_row_buttons_ax(tree_el: &serde_json::Value, row: Option<&serde_json::Value>) -> [Option<String>; 3] {
+    let Some(row) = row else { return Default::default() };
+    let scope = serde_json::json!({"node": row, crate::interpreter::foreach::ROW_AS: "node"});
+    let Some(do_node) = tree_el.get("do") else { return Default::default() };
+    ["lp_eye", "lp_lock", "lp_twirl"].map(|id| {
+        node_with_id(do_node, id).and_then(|n| crate::interpreter::foreach::leaf_ax_label(n, &scope))
+    })
+}
+
 fn tree_elem_display_name(elem: &GeoElement) -> (String, bool) {
     // Every element's name lives in common.name. The bracket-type
     // fallback shows when the name is unset.
@@ -8717,7 +8732,9 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
     // Build flat row list from the live document, and (row 316, 309d) each
     // row's accessible names from the spec's templates over the engine's own
     // row for that path (`tree_row_ax`).
-    let (mut rows, row_ax): (Vec<TreeRow>, std::collections::HashMap<Vec<usize>, [(Option<&'static str>, Option<String>); 2]>) = {
+    #[allow(clippy::type_complexity)]
+    let (mut rows, row_ax, row_btn_ax): (Vec<TreeRow>, std::collections::HashMap<Vec<usize>, [(Option<&'static str>, Option<String>); 2]>,
+                                         std::collections::HashMap<Vec<usize>, [Option<String>; 3]>) = {
         let st = rctx.app.borrow();
         if let Some(tab) = st.tab() {
             let doc = tab.model.document();
@@ -8732,9 +8749,16 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                     Some((path, tree_row_ax(el, Some(r))))
                 })
                 .collect();
-            (tree_flatten_layers(&doc.layers, &selected_paths, collapsed_paths, panel_selection, &renaming_path), row_ax)
+            // Row 343: each row's eye, lock and twirl, named from the spec.
+            let row_btn_ax = engine_rows.as_array().into_iter().flatten()
+                .filter_map(|r| {
+                    let path: Vec<usize> = serde_json::from_value(r.get("path")?.clone()).ok()?;
+                    Some((path, tree_row_buttons_ax(el, Some(r))))
+                })
+                .collect();
+            (tree_flatten_layers(&doc.layers, &selected_paths, collapsed_paths, panel_selection, &renaming_path), row_ax, row_btn_ax)
         } else {
-            (Vec::new(), Default::default())
+            (Vec::new(), Default::default(), Default::default())
         }
     };
 
@@ -9459,6 +9483,13 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                     // accessible names, from the spec (`tree_row_ax`).
                     let [(row_role, row_name), (sq_role, sq_name)] =
                         row_ax.get(&row.path).cloned().unwrap_or_default();
+                    // Row 343: a named eye, lock or twirl is a button whose
+                    // icon is hidden; an unnamed one stays as it was.
+                    let [eye_name, lock_name, twirl_name] =
+                        row_btn_ax.get(&row.path).cloned().unwrap_or_default();
+                    let eye_role = eye_name.as_ref().map(|_| "button");
+                    let lock_role = lock_name.as_ref().map(|_| "button");
+                    let twirl_role = twirl_name.as_ref().map(|_| "button");
                     // Row-level double-click: enter isolation mode for
                     // container rows (Layer / Group). Per LYR-182. The
                     // name span has its own dblclick handler that stops
@@ -9500,14 +9531,18 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                             // Eye button
                             div {
                                 style: "{btn_style}",
+                                role: eye_role,
+                                "aria-label": eye_name,
                                 onclick: on_eye_click,
-                                div { style: "width:100%;height:100%", dangerous_inner_html: "{eye_svg}" }
+                                div { "aria-hidden": eye_role.map(|_| "true"), style: "width:100%;height:100%", dangerous_inner_html: "{eye_svg}" }
                             }
                             // Lock button
                             div {
                                 style: "{btn_style}",
+                                role: lock_role,
+                                "aria-label": lock_name,
                                 onclick: on_lock_click,
-                                div { style: "width:100%;height:100%", dangerous_inner_html: "{lock_svg}" }
+                                div { "aria-hidden": lock_role.map(|_| "true"), style: "width:100%;height:100%", dangerous_inner_html: "{lock_svg}" }
                             }
                             // Twirl or gap
                             if row.is_container {
@@ -9518,6 +9553,8 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                                     rsx! {
                                         div {
                                             style: "{btn_style}",
+                                            role: twirl_role,
+                                            "aria-label": twirl_name.clone(),
                                             onclick: move |evt: Event<MouseData>| {
                                                 evt.stop_propagation();
                                                 let p = twirl_path.clone();
@@ -9532,7 +9569,7 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                                                     twirl_rev += 1;
                                                 });
                                             },
-                                            div { style: "width:100%;height:100%", dangerous_inner_html: "{twirl_svg}" }
+                                            div { "aria-hidden": twirl_role.map(|_| "true"), style: "width:100%;height:100%", dangerous_inner_html: "{twirl_svg}" }
                                         }
                                     }
                                 }
@@ -10446,6 +10483,42 @@ mod tests {
             .split(concat!("// Name", " — inline input")).next().expect("its end");
         assert!(block.contains(concat!("\"aria-hidden\"", ": preview_hidden")),
                 "the native thumbnail div carries the spec's answer");
+    }
+
+    /// Row 343: the web's NATIVE Layers tree names each row's eye, lock and
+    /// twirl from the SPEC's nodes (`lp_eye`, `lp_lock`, `lp_twirl`, each an
+    /// `icon_button`), by the leaf rule over the engine's row, as row 316 names
+    /// the row and its square. The census (row 334) read them as clickable divs
+    /// with no role and no name, their icons unnamed images. A tree whose spec
+    /// lacks a node names nothing, and a row the engine has no entry for is
+    /// unnamed. The markup: each of the three carries the role and the name the
+    /// spec gave, and hides its icon.
+    #[test]
+    fn a_native_layers_rows_eye_lock_and_twirl_are_named_by_the_spec() {
+        let ws = super::super::workspace::Workspace::load().expect("bundle loads");
+        let tree = node_with_id(ws.panels(), "lp_tree").expect("lp_tree is in the bundle");
+        let row = serde_json::json!({"name": "Layer 1", "type_label": "Layer", "name_or_type": "Layer 1",
+                                     "visibility": "preview", "locked": false, "is_container": true});
+        let want: Vec<Option<String>> = ["lp_eye", "lp_lock", "lp_twirl"].iter()
+            .map(|id| node_with_id(tree, id).and_then(|n| n.get("summary")).and_then(|v| v.as_str()).map(String::from))
+            .collect();
+        assert!(want.iter().all(|w| w.as_deref().is_some_and(|s| !s.is_empty())), "the spec names all three ({want:?})");
+        assert_eq!(tree_row_buttons_ax(tree, Some(&row)).to_vec(), want, "each is named by its spec node's summary");
+        assert_eq!(tree_row_buttons_ax(tree, None), [None, None, None], "no engine row, no names");
+        let bare = serde_json::json!({"type": "tree_view", "do": {"type": "container", "children": []}});
+        assert_eq!(tree_row_buttons_ax(&bare, Some(&row)), [None, None, None], "no spec node, no name");
+        // The markup, read from the row's own rsx (marker halves keep this
+        // test's text from being a second copy).
+        let src = include_str!("renderer.rs");
+        for (start, end, var) in [(concat!("// Eye", " button"), concat!("// Lock", " button"), "eye"),
+                                  (concat!("// Lock", " button"), concat!("// Twirl", " or gap"), "lock"),
+                                  (concat!("// Twirl", " or gap"), concat!("// Preview", " thumbnail"), "twirl")] {
+            assert_eq!(src.matches(start).count(), 1, "{var}: its block, once");
+            let block = src.split(start).nth(1).and_then(|b| b.split(end).next()).expect("the block");
+            for want in [format!("role: {var}_role"), format!("\"aria-label\": {var}_name"), format!("\"aria-hidden\": {var}_role.map(|_| \"true\")")] {
+                assert!(block.contains(&want), "{var}: the block carries `{want}`");
+            }
+        }
     }
 
     /// Row 189: a `spacer` that declares `style.width` is exactly that wide and
