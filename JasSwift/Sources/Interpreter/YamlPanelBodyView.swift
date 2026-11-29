@@ -4288,8 +4288,9 @@ struct TreeViewContent: View {
         // the arrows, F2, Enter, Escape and ⌘A resolve and dispatch through
         // `LayersPanel.treeKey`, writing the store this view draws from. Not
         // while the rename field holds the keyboard (the web's input guard).
-        // Delete/Backspace stay in the monitor below: its Delete confirms
-        // orphaning a reference first, which `delete_layer_selection` does not.
+        // Delete/Backspace stay in the monitor below (`keyboardDelete`, with the
+        // last-layer rule); the orphan confirm is `delete_layer_selection`'s own
+        // YAML since row 327, so either route asks.
         .modifier(LayersTreeKeys { chord in
             guard !renameFieldFocused else { return false }
             return LayersPanel.treeKey(chord, model: model)
@@ -4381,8 +4382,9 @@ struct TreeViewContent: View {
         LayersPanel.eyeClick(path: path, option: modifierFlags.contains(.option), model: model)
     }
 
-    /// Delete/Backspace in the tree: through the panel dispatch, where the
-    /// one orphan gate lives (``LayersPanel/keyboardDelete``, STATUS-jas row 141).
+    /// Delete/Backspace in the tree: through the panel dispatch
+    /// (``LayersPanel/keyboardDelete``, STATUS-jas row 141), which runs
+    /// `delete_layer_selection`, whose YAML holds the orphan gate (row 327).
     private func performDeleteSelection() {
         LayersPanel.keyboardDelete(model: model, onDialogOpened: { onStoreDialogOpened?(nil) })
     }

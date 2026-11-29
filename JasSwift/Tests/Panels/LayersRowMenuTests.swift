@@ -79,7 +79,7 @@ private func index(_ es: [WidgetEvent.ContextMenuEntry], _ label: String) -> Int
     #expect(model.document.layers.count == 2)
 }
 
-/// The orphan gate (part 2b) reaches the Mac menu: a pick of Delete Selection
+/// The orphan gate (part 2b; the action's own YAML since row 327) reaches the Mac menu: a pick of Delete Selection
 /// whose deletion would orphan a live instance opens the confirm and deletes
 /// nothing, as the old hand-built menu's own guard did.
 @Test func aRowMenuDeleteThatWouldOrphanAnInstanceOpensTheConfirm() throws {

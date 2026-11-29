@@ -272,6 +272,13 @@ private func runCase(_ tc: [String: Any], root: String) -> [String] {
             // A dialog an action opens (`open_boolean_options`) is compared
             // from the document as it opened, as the engine runner does.
             let before = documentToTestJson(m.document)
+            // `panel`, when the step names one: the action runs in that panel's
+            // scope, as its own widget runs it and as the engine runner sends
+            // it (`{"panel", "action"}`). Without it no panel was active here,
+            // so a bare `set_panel_state` (which writes the ACTIVE panel) was
+            // dropped: row 327's Layers delete left its selection uncleared on
+            // this route only.
+            if let pid = step["panel"] as? String { store.setActivePanel(pid) }
             LayersPanel.dispatchYamlAction(action, model: m, params: step["params"] as? [String: Any] ?? [:])
             if atOpen == nil, store.getDialogId() != nil { atOpen = before }
         } else {

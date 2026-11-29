@@ -76,3 +76,20 @@ private func referencedModel(select: [ElementPath]) -> Model {
     FifoActionRouting.dispatch("delete_selection", model: model)
     #expect(model.document == before, "headless: the delete waits on delete_orphan_confirm")
 }
+
+// Row 327: the Layers delete's question over the PANEL selection, which
+// `delete_layer_selection` asks in its YAML (runtime_contexts.yaml). Until
+// this row the ask was a native gate in `dispatchPanelAction`.
+@Test func activeDocumentViewPublishesTheLayersPanelSelectionOrphanCount() {
+    let model = referencedModel(select: [])
+    let read = { (m: Model?, sel: [[Int]]) in
+        buildActiveDocumentView(model: m, layersPanelSelection: sel)["layers_panel_selection_orphan_count"] as? Int
+    }
+    #expect(read(model, []) == 0, "nothing panel-selected")
+    #expect(read(model, [[0, 1]]) == 0, "an unreferenced rect")
+    #expect(read(model, [[0, 0]]) == 1, "the referenced rect")
+    #expect(read(model, [[0, 0], [0, 2]]) == 0, "the target and its reference")
+    #expect(read(nil, [[0, 0]]) == 0, "no document")
+    #expect(buildActiveDocumentView(model: model, layersPanelSelection: [[0, 0]])["selection_orphan_count"] as? Int == 0,
+            "control: the canvas selection is empty")
+}

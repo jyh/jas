@@ -179,6 +179,8 @@ public func buildActiveDocumentView(
             "selection_is_single_brushed_stroke": false,
             // Nothing is selected, so a delete strands nothing.
             "selection_orphan_count": 0,
+            // No document: a Layers delete strands nothing either (row 327).
+            "layers_panel_selection_orphan_count": 0,
             // No document: no masters to count.
             "symbol_usage": [String: Any](),
             "has_selection": false,
@@ -362,6 +364,11 @@ public func buildActiveDocumentView(
         // (`runtime_contexts.yaml`); `delete_selection` asks before one.
         "selection_orphan_count": m.document.selection.isEmpty ? 0
             : DependencyIndex.orphanedReferences(m.document, m.document.selection.map(\.path)).count,
+        // The same question over the Layers panel's selection (row 327):
+        // `delete_layer_selection` asks in its YAML before a delete that
+        // strands a live reference, on every route that runs it.
+        "layers_panel_selection_orphan_count": layersPanelSelection.isEmpty ? 0
+            : DependencyIndex.orphanedReferences(m.document, layersPanelSelection).count,
         // Every master's live instance count (`runtime_contexts.yaml`);
         // `delete_symbol_action` asks before it empties an instance.
         "symbol_usage": symbolUsage(m.document),

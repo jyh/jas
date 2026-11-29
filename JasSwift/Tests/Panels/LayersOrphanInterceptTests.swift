@@ -8,6 +8,9 @@ import Foundation
 // that gate in its action dispatch (`renderer.rs`, "delete_layer_selection"),
 // so every route that reaches the action meets it. Swift kept it only in the
 // native tree view, so the panel door's dispatch deleted unconditionally.
+// Since row 327 the gate is `delete_layer_selection`'s own YAML (through
+// `active_document.layers_panel_selection_orphan_count`), and both native
+// gates are retired; these arms now witness the YAML on the Mac's routes.
 
 private func model(selecting path: [Int]) -> Model {
     let a = Element.rect(Rect(x: 0, y: 0, width: 10, height: 10, id: "a"))

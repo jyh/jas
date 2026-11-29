@@ -24,5 +24,114 @@
    "id": "delete_symbol_orphan_confirm"
   },
   "expected_document": "unchanged"
+ },
+ {
+  "name": "delete_layer_selection_on_a_referenced_target_asks_first",
+  "setup_svg": "live_reference.svg",
+  "note": "Row 327: actions.yaml delete_layer_selection asks in its YAML, as delete_selection does on the canvas: the rect r1 at [0,0] is the target of the <use> at [0,1], so deleting it from the Layers panel would leave that live instance empty (active_document.layers_panel_selection_orphan_count is 1). Nothing is deleted, delete_layer_orphan_confirm opens, and the panel selection is kept for the confirm. Until row 327 this was a native gate on the web and the Mac, and the engine route (the Windows shell's) deleted without asking (STATUS-flask 1116).",
+  "panel_state": {
+   "layers_panel_content": {
+    "layers_panel_selection": [
+     {
+      "__path__": [
+       0,
+       0
+      ]
+     }
+    ]
+   }
+  },
+  "actions": [
+   {
+    "action": "delete_layer_selection",
+    "panel": "layers_panel_content"
+   }
+  ],
+  "expected_dialog": {
+   "id": "delete_layer_orphan_confirm"
+  },
+  "expected_document": "unchanged",
+  "expected_panel": {
+   "layers_panel_content": {
+    "layers_panel_selection": [
+     {
+      "__path__": [
+       0,
+       0
+      ]
+     }
+    ]
+   }
+  },
+  "expected_can_undo": false
+ },
+ {
+  "name": "delete_layer_orphan_confirm_delete_removes_the_target",
+  "setup_svg": "live_reference.svg",
+  "note": "Row 327: the confirm's Delete (delete_layer_orphan_confirm_ok) deletes the rows the panel delete asked about, as one undo step, clears the panel selection and closes the dialog. The <use> stays, now empty.",
+  "panel_state": {
+   "layers_panel_content": {
+    "layers_panel_selection": [
+     {
+      "__path__": [
+       0,
+       0
+      ]
+     }
+    ]
+   }
+  },
+  "actions": [
+   {
+    "action": "delete_layer_selection",
+    "panel": "layers_panel_content"
+   },
+   {
+    "dialog_event": {
+     "address": {
+      "action": "delete_layer_orphan_confirm_ok"
+     },
+     "event": "click"
+    }
+   }
+  ],
+  "expected_dialog": null,
+  "expected_document": "changed",
+  "expected_panel": {
+   "layers_panel_content": {
+    "layers_panel_selection": []
+   }
+  },
+  "expected_can_undo": true
+ },
+ {
+  "name": "delete_layer_selection_on_the_reference_alone_deletes_at_once",
+  "setup_svg": "live_reference.svg",
+  "note": "Row 327, the control: deleting the <use> at [0,1] strands nothing (it is a referrer, not a target), so the panel delete runs at once, as one undo step, with no dialog.",
+  "panel_state": {
+   "layers_panel_content": {
+    "layers_panel_selection": [
+     {
+      "__path__": [
+       0,
+       1
+      ]
+     }
+    ]
+   }
+  },
+  "actions": [
+   {
+    "action": "delete_layer_selection",
+    "panel": "layers_panel_content"
+   }
+  ],
+  "expected_dialog": null,
+  "expected_panel": {
+   "layers_panel_content": {
+    "layers_panel_selection": []
+   }
+  },
+  "expected_can_undo": true
  }
 ]
