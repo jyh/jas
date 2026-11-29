@@ -596,15 +596,19 @@
     "workspace/tests/leaf_name_kinds.yaml": {
       "kind": "source",
       "required_consumers": [
-        "scripts"
+        "scripts",
+        "rust",
+        "swift"
       ],
-      "port_symmetry": false,
+      "port_symmetry": true,
       "checker": null,
-      "checker_gap": "a shell's naming rule, which the bundle cannot know: the scripts consumer pins the kinds to the bundle's drawn leaves, and only a shell's own arm can pin takes_summary",
+      "checker_gap": "a shell's naming rule, which the bundle cannot know: the scripts consumer pins the kinds to the bundle's drawn leaves, and each shell's own arm pins its table (takes_summary included) to this file",
       "claim_style": {
-        "scripts": "os.path.join segments (check_leaf_name_kinds.py)"
+        "scripts": "os.path.join segments (check_leaf_name_kinds.py)",
+        "rust": "path literal (foreach.rs the_leaf_name_table_equals_the_spec_fixture)",
+        "swift": "path literal (RowIdTests.swift theLeafNameTableEqualsTheSpecFixture)"
       },
-      "notes": "Row 321: which leaf kinds take their spec summary as their accessible name, lifted from the Windows shell's PanelWire.LeafNameKinds. Its other consumer is the C# arm in prototypes/sb_winui_tests (equal both ways, takes_summary included), which is outside this gate's consumer set; row 318 adds the Mac and web shells."
+      "notes": "Row 321: which leaf kinds take their spec summary as their accessible name, lifted from the Windows shell's PanelWire.LeafNameKinds. Row 318 pins the Rust table (foreach::LEAF_NAME_KINDS, the web) and the Swift one (leafNameKinds, the Mac) to it, and flipped icon_button to takes_summary: true. The C# arm in prototypes/sb_winui_tests pins the Windows table (equal both ways), outside this gate's consumer set."
     },
     "workspace/tests/phase3": {
       "kind": "source",

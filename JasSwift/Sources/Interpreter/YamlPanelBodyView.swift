@@ -238,11 +238,36 @@ struct YamlElementView: View {
                 .accessibilityIdentifier(yamlAxIdentifier(element, context))
                 .modifier(YamlAxLabelModifier(label: axLabel))
                 .fifoTarget(yamlAxIdentifier(element, context))
+        } else if let groupLabel = Self.leafGroupAxLabel(element, context) {
+            // Row 318: a group leaf (radio_group, icon_button_group, the
+            // reference point) is a NAMED GROUP containing its options, as a
+            // container is, so each option keeps its own name; a bare label
+            // here would spread the group's summary onto every option.
+            bodyContent
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier(yamlAxIdentifier(element, context))
+                .modifier(YamlAxLabelModifier(label: groupLabel))
+                .fifoTarget(yamlAxIdentifier(element, context))
         } else {
+            // Row 318: any other leaf is named by its summary when its kind
+            // takes one (`leafAxLabel`, the fixture's table), the twin of the
+            // Windows `LeafName` and the web's `aria-label`; none leaves it as
+            // it was (a labelled checkbox reads its label).
             bodyContent
                 .accessibilityIdentifier(yamlAxIdentifier(element, context))
+                .modifier(YamlAxLabelModifier(label: leafAxLabel(element, context)))
                 .fifoTarget(yamlAxIdentifier(element, context))
         }
+    }
+
+    /// Row 318: the group leaf kinds, which contain their options.
+    static let leafGroupKinds: Set<String> = ["radio_group", "icon_button_group", "reference_point_widget"]
+
+    /// Row 318: a group leaf's label (`leafAxLabel`), or none for any other
+    /// element or a group whose summary gives none.
+    static func leafGroupAxLabel(_ el: [String: Any], _ context: [String: Any]) -> String? {
+        guard leafGroupKinds.contains(el["type"] as? String ?? "") else { return nil }
+        return leafAxLabel(el, context)
     }
 
     /// Row 316 (309d): the element types the web renders as a container
@@ -1711,6 +1736,9 @@ struct YamlElementView: View {
                     }
                 }
                 .buttonStyle(.plain)
+                // Row 318: the option's label, or the group's summary when it
+                // has none (the Color Picker's one-option channel radios).
+                .modifier(YamlAxLabelModifier(label: optionAxName(label, leafAxLabel(element, context))))
             }
         }
     }
@@ -2874,6 +2902,9 @@ struct YamlElementView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(isDisabled)
+                // Row 318: the option's label, or the group's summary when it has none.
+                .modifier(YamlAxLabelModifier(label: optionAxName((opt["label"] as? String) ?? "",
+                                                                  leafAxLabel(element, context))))
             }
         }
         .opacity(isDisabled ? 0.4 : 1.0)
@@ -3000,6 +3031,9 @@ struct YamlElementView: View {
                                 .frame(width: 10, height: 10)
                         }
                         .buttonStyle(.plain)
+                        // Row 318: a cell is named by its anchor (row 328 gives
+                        // the anchors human labels).
+                        .modifier(YamlAxLabelModifier(label: optionAxName(anchor, leafAxLabel(element, context))))
                     }
                 }
             }

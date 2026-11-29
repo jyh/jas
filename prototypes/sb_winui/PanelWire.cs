@@ -1017,7 +1017,7 @@ internal static class PanelWire
             ["gradient_tile"] = (true, "a gradient tile shows only its gradient"),
             ["text"] = (false, "its own text is its name"),
             ["button"] = (false, "its label is its name"),
-            ["icon_button"] = (false, "its builder names it by its summary"),
+            ["icon_button"] = (true, "row 318: its face is a picture, so it is named by its summary"),
             ["toggle"] = (true, "row 317c: a toggle with no visible label takes its summary; a labelled one is named by its label"),
             ["checkbox"] = (true, "row 317c: a checkbox with no visible label takes its summary; a labelled one is named by its label"),
             ["radio"] = (true, "row 317c: a radio with no visible label takes its summary; a labelled one is named by its label"),
