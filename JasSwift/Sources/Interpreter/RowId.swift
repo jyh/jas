@@ -85,7 +85,7 @@ func yamlAxLabel(_ element: [String: Any], _ context: [String: Any]) -> String? 
 let leafNameKinds: [String: Bool] = [
     "number_input": true, "length_input": true, "text_input": true, "select": true,
     "icon_select": true, "combo_box": true, "dropdown": true, "slider": true,
-    "color_swatch": true, "placeholder": true, "element_preview": true, "brush_preview": true,
+    "color_swatch": true, "placeholder": true, "element_preview": false, "brush_preview": true,
     "color_bar": true, "color_hue_bar": true, "color_gradient": true, "gradient_slider": true,
     "gradient_tile": true, "text": false, "button": false, "icon_button": true,
     "toggle": true, "checkbox": true, "radio": true, "radio_group": true,
@@ -97,7 +97,9 @@ let leafNameKinds: [String: Bool] = [
 /// for the eye, the shared fixture's `decoration` column, pinned to it by
 /// `theLeafNameTableEqualsTheSpecFixture`. `YamlElementView.bodyContent` hides
 /// every one from VoiceOver: the control beside it carries the name.
-let decorationKinds: Set<String> = ["icon", "separator", "spacer"]
+/// Row 338: `element_preview` is drawn only as the Layers row's thumbnail,
+/// beside the name text that names the row.
+let decorationKinds: Set<String> = ["element_preview", "icon", "separator", "spacer"]
 
 /// Row 318: the kinds whose visible `label`, when they have one, is their name.
 let labelledLeafKinds: Set<String> = ["toggle", "checkbox", "radio"]
@@ -147,6 +149,18 @@ func treeRowAxLabels(_ treeSpec: [String: Any], row: [String: Any]?) -> (row: St
     let doNode = treeSpec["do"] as? [String: Any] ?? [:]
     let select = specNodeWithId(doNode, "lp_select") ?? [:]
     return (yamlAxLabel(doNode, scope), yamlAxLabel(select, scope))
+}
+
+/// Row 338: twin of Rust `tree_preview_hidden` (renderer.rs): whether the
+/// native Layers tree hides each row's thumbnail, as the SPEC says. The
+/// thumbnail realises the tree's `lp_preview` node, so it is hidden exactly
+/// when that node's kind is a decoration kind (`decorationKinds`). Read from
+/// the spec, as `treeRowAxLabels` reads the row's words; a tree with no
+/// `lp_preview` hides nothing.
+func treePreviewIsDecoration(_ treeSpec: [String: Any]) -> Bool {
+    guard let doNode = treeSpec["do"],
+          let kind = specNodeWithId(doNode, "lp_preview")?["type"] as? String else { return false }
+    return decorationKinds.contains(kind)
 }
 
 /// One foreach row's bindings in the Mac's own expansion: `varName` bound to

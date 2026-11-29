@@ -138,6 +138,23 @@ private func scope(_ v: String, _ row: [String: Any]) -> [String: Any] {
     #expect(c.row == nil && c.square == nil, "no summary in the spec, no label")
 }
 
+/// Row 338: twin of Rust `a_native_layers_thumbnail_is_hidden_as_its_spec_node_says`
+/// (renderer.rs). The Mac's native tree hides each row's thumbnail as the SPEC
+/// says: `lp_preview` is an `element_preview`, a decoration kind, so
+/// `TreeViewContent.rowView` hides its `ElementThumbnail` from VoiceOver. A
+/// tree whose `lp_preview` takes a name, or has none, hides nothing. The site
+/// that asks is a named rule in `decorationKindsAreHiddenByOneRuleAtTheDispatch`.
+@Test func aNativeLayersThumbnailIsHiddenAsItsSpecNodeSays() throws {
+    let layers = try #require(WorkspaceData.load()?.panel("layers_panel_content"), "the bundle loads")
+    let tree = try #require(specNodeWithId(layers, "lp_tree"), "lp_tree is in the bundle")
+    #expect(treePreviewIsDecoration(tree), "lp_preview is an element_preview, a decoration kind")
+    let named: [String: Any] = ["type": "tree_view",
+        "do": ["type": "container", "children": [["id": "lp_preview", "type": "brush_preview"]]]]
+    #expect(!treePreviewIsDecoration(named), "a thumbnail of a kind that takes a name is not hidden")
+    let none: [String: Any] = ["type": "tree_view", "do": ["type": "container", "children": [[String: Any]]()]]
+    #expect(!treePreviewIsDecoration(none), "no lp_preview in the spec, nothing hidden")
+}
+
 /// Row 316 (309d): twin of the Rust arm in
 /// `a_container_with_a_summary_is_a_named_group`: a SCROLLING container is not
 /// named. Measured on a slot 11-28: a label on `bp_brush_tiles` ("Brush
@@ -198,7 +215,10 @@ private func scope(_ v: String, _ row: [String: Any]) -> [String: Any] {
 /// exactly once, and `.accessibilityHidden(true)` appears nowhere else in the
 /// file but at the rules named here (two guards on one predicate would let
 /// either be deleted unseen). Row 339 added the second rule, a different
-/// predicate (an unlabelled stripped chrome node); a third site still reds.
+/// predicate (an unlabelled stripped chrome node). Row 338 added the third,
+/// the native tree's thumbnail, whose argument is the SPEC's answer
+/// (`treePreviewIsDecoration`), so the count reads `.accessibilityHidden(`
+/// with ANY argument; a fourth site still reds.
 /// The live witness is the slot's AX read (modes `ax331`, `ax333`).
 @Test func decorationKindsAreHiddenByOneRuleAtTheDispatch() throws {
     let tests = ((#filePath as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
@@ -209,12 +229,13 @@ private func scope(_ v: String, _ row: [String: Any]) -> [String: Any] {
     let rules = [
         "if decorationKinds.contains(etype) {\n                renderLeaf(etype).accessibilityHidden(true)",
         "} else if Self.hidesStrippedChrome(element, context) {",
+        "ElementThumbnail(elem: elem, size: 24)\n                .accessibilityHidden(previewHidden)",
     ]
     for rule in rules {
         #expect(src.components(separatedBy: rule).count - 1 == 1, "the rule, once: \(rule.prefix(48))")
     }
-    #expect(src.components(separatedBy: ".accessibilityHidden(true)").count - 1 == rules.count,
-            "no `.accessibilityHidden(true)` in YamlPanelBodyView.swift but at the named rules")
+    #expect(src.components(separatedBy: ".accessibilityHidden(").count - 1 == rules.count,
+            "no `.accessibilityHidden(` in YamlPanelBodyView.swift but at the named rules")
 }
 
 /// Row 318: a leaf is named by its summary when its kind takes one; a

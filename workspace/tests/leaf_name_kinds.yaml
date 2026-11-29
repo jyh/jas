@@ -39,7 +39,7 @@ kinds:
   - { kind: slider, takes_summary: true, decoration: false, why: "a slider shows only its thumb" }
   - { kind: color_swatch, takes_summary: true, decoration: false, why: "a swatch shows only its colour" }
   - { kind: placeholder, takes_summary: true, decoration: false, why: "a preview tile shows only a picture" }
-  - { kind: element_preview, takes_summary: true, decoration: false, why: "a preview shows only a picture" }
+  - { kind: element_preview, takes_summary: false, decoration: true, why: "drawn only as the Layers row's thumbnail (lp_preview), beside the name text that names the row (row 338)" }
   - { kind: brush_preview, takes_summary: true, decoration: false, why: "a preview shows only a picture" }
   - { kind: color_bar, takes_summary: true, decoration: false, why: "a colour bar shows only colour" }
   - { kind: color_hue_bar, takes_summary: true, decoration: false, why: "a hue bar shows only colour" }

@@ -1008,7 +1008,7 @@ internal static class PanelWire
             ["slider"] = (true, "a slider shows only its thumb"),
             ["color_swatch"] = (true, "a swatch shows only its colour"),
             ["placeholder"] = (true, "a preview tile shows only a picture"),
-            ["element_preview"] = (true, "a preview shows only a picture"),
+            ["element_preview"] = (false, "drawn only as the Layers row's thumbnail (lp_preview), beside the name text that names the row (row 338)"),
             ["brush_preview"] = (true, "a preview shows only a picture"),
             ["color_bar"] = (true, "a colour bar shows only colour"),
             ["color_hue_bar"] = (true, "a hue bar shows only colour"),
@@ -1059,7 +1059,7 @@ internal static class PanelWire
     /// and Swift <c>decorationKinds</c> are by their own tests.
     /// </summary>
     internal static readonly IReadOnlySet<string> DecorationKinds =
-        new HashSet<string>(StringComparer.Ordinal) { "icon", "separator", "spacer" };
+        new HashSet<string>(StringComparer.Ordinal) { "element_preview", "icon", "separator", "spacer" };
 
     /// <summary>
     /// Row 331 (jas STATUS-flask 1131): whether a leaf kind is decoration, drawn

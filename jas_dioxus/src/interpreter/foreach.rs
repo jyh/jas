@@ -120,7 +120,7 @@ pub fn ax_label(node: &Value, ctx: &Value) -> Option<String> {
 pub const LEAF_NAME_KINDS: &[(&str, bool)] = &[
     ("number_input", true), ("length_input", true), ("text_input", true), ("select", true),
     ("icon_select", true), ("combo_box", true), ("dropdown", true), ("slider", true),
-    ("color_swatch", true), ("placeholder", true), ("element_preview", true), ("brush_preview", true),
+    ("color_swatch", true), ("placeholder", true), ("element_preview", false), ("brush_preview", true),
     ("color_bar", true), ("color_hue_bar", true), ("color_gradient", true), ("gradient_slider", true),
     ("gradient_tile", true), ("text", false), ("button", false), ("icon_button", true),
     ("toggle", true), ("checkbox", true), ("radio", true), ("radio_group", true),
@@ -133,7 +133,9 @@ pub const LEAF_NAME_KINDS: &[(&str, bool)] = &[
 /// by `the_leaf_name_table_equals_the_spec_fixture` (Swift `decorationKinds`,
 /// Windows `PanelWire.DecorationKinds`). A decoration kind takes no summary and
 /// is hidden from a screen reader: the control beside it carries the name.
-pub const DECORATION_KINDS: &[&str] = &["icon", "separator", "spacer"];
+/// Row 338: `element_preview` is drawn only as the Layers row's thumbnail,
+/// beside the name text that names the row.
+pub const DECORATION_KINDS: &[&str] = &["element_preview", "icon", "separator", "spacer"];
 
 /// Row 318: the kinds whose visible `label`, when they have one, is their
 /// name, so a summary names only a label-less one (Windows `LabelledKinds`).

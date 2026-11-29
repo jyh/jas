@@ -18321,8 +18321,7 @@
                 {
                   "id": "lp_preview",
                   "type": "element_preview",
-                  "summary": "Element preview",
-                  "description": "24px square rasterized thumbnail of the element, scaled to fit on a white background, the height of the 24-high row (both native trees draw 24). Outline/invisible elements are rendered as if in preview mode. Empty containers show blank. The thumbnail is of the element at the row's PATH (ids are optional; the tree is keyed by path), so every row has one.\n",
+                  "description": "24px square rasterized thumbnail of the element, scaled to fit on a white background, the height of the 24-high row (both native trees draw 24). Outline/invisible elements are rendered as if in preview mode. Empty containers show blank. The thumbnail is of the element at the row's PATH (ids are optional; the tree is keyed by path), so every row has one. It is decoration (row 338): element_preview is a decoration kind in workspace/tests/leaf_name_kinds.yaml, so it carries no summary and every port hides it from a screen reader. The row's name text beside it already names the row, and a picture of the element adds no words a listener needs.\n",
                   "style": {
                     "size": 24
                   },

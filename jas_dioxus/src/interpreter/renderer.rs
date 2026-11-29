@@ -8298,6 +8298,16 @@ fn tree_row_ax(tree_el: &serde_json::Value, row: Option<&serde_json::Value>)
     [container_ax(do_node, &scope), container_ax(select, &scope)]
 }
 
+/// Row 338: whether the native Layers tree hides each row's thumbnail, as
+/// the SPEC says: the thumbnail realises the tree's `lp_preview` node, so it
+/// is hidden exactly when that node's kind is a decoration kind
+/// ([`decoration_hidden`]). Read from the spec, as [`tree_row_ax`] reads the
+/// row's words; a tree with no `lp_preview` hides nothing.
+fn tree_preview_hidden(tree_el: &serde_json::Value) -> Option<&'static str> {
+    let kind = node_with_id(tree_el.get("do")?, "lp_preview")?.get("type")?.as_str()?;
+    decoration_hidden(kind)
+}
+
 fn tree_elem_display_name(elem: &GeoElement) -> (String, bool) {
     // Every element's name lives in common.name. The bracket-type
     // fallback shows when the name is unset.
@@ -8649,6 +8659,8 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
     let row_press_scope = std::rc::Rc::new(ctx.clone());
     let id = get_id(el);
     let style = build_style(el, ctx);
+    // Row 338: every row's thumbnail is hidden as the spec's `lp_preview` says.
+    let preview_hidden = tree_preview_hidden(el);
 
     // Read search query from AppState (populated by the search input handler)
     let search_query: String = rctx.app.borrow().layers_search_query.to_lowercase();
@@ -9518,10 +9530,12 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                                 div { style: "width:16px;flex-shrink:0" }
                             }
                             // Preview thumbnail — fitted SVG of the element.
+                            // Row 338: hidden as the spec's `lp_preview` says.
                             {
                                 let preview_svg = row.preview_svg.clone();
                                 rsx! {
                                     div {
+                                        "aria-hidden": preview_hidden,
                                         style: "width:24px;height:24px;background:#fff;border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);border-radius:1px;flex-shrink:0;overflow:hidden;",
                                         dangerous_inner_html: "{preview_svg}",
                                     }
@@ -9866,18 +9880,17 @@ fn render_brush_preview(el: &serde_json::Value, ctx: &serde_json::Value, _rctx: 
 }
 
 /// Render an element_preview widget as a placeholder thumbnail square.
+/// Row 338: `element_preview` is a decoration kind (the fixture's `decoration`
+/// column): the Layers row's thumbnail sits beside the name text that names
+/// the row, so the square is hidden from a screen reader and takes no name.
 fn render_element_preview(el: &serde_json::Value, ctx: &serde_json::Value, _rctx: &RenderCtx) -> Element {
-    // Row 318: the leaf's accessible name, on its root (a `div` needs a role,
-    // or ARIA drops the name).
-    let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     let id = get_id(el);
     let sz = el.get("style").and_then(|s| s.get("size")).and_then(|v| v.as_u64()).unwrap_or(32);
     let style = build_style(el, ctx);
     rsx! {
         div {
             id: "{id}",
-            role: "img",
-            "aria-label": ax_name.clone(),
+            "aria-hidden": decoration_hidden("element_preview"),
             style: "width:{sz}px;height:{sz}px;background:#fff;border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);border-radius:1px;flex-shrink:0;{style}",
         }
     }
@@ -10394,6 +10407,34 @@ mod tests {
         let bare = serde_json::json!({"type": "tree_view",
             "do": {"type": "container", "children": [{"id": "lp_select", "type": "container"}]}});
         assert_eq!(tree_row_ax(&bare, Some(&named)), [(None, None), (None, None)], "no summary in the spec, no label");
+    }
+
+    /// Row 338: the web's NATIVE Layers tree hides each row's thumbnail as
+    /// its SPEC node says. `lp_preview` is an `element_preview`, a decoration
+    /// kind (the fixture's `decoration` column), so the thumbnail div carries
+    /// `aria-hidden`: the row's name text beside it names the row. The answer
+    /// is read from the spec, as row 316 reads the row's words, never written
+    /// into the tree: a tree whose `lp_preview` is of a kind that takes a name,
+    /// or that has no `lp_preview`, hides nothing.
+    #[test]
+    fn a_native_layers_thumbnail_is_hidden_as_its_spec_node_says() {
+        let ws = super::super::workspace::Workspace::load().expect("bundle loads");
+        let tree = node_with_id(ws.panels(), "lp_tree").expect("lp_tree is in the bundle");
+        assert_eq!(tree_preview_hidden(tree), Some("true"), "lp_preview is an element_preview, a decoration kind");
+        let named = serde_json::json!({"type": "tree_view",
+            "do": {"type": "container", "children": [{"id": "lp_preview", "type": "brush_preview"}]}});
+        assert_eq!(tree_preview_hidden(&named), None, "a thumbnail of a kind that takes a name is not hidden");
+        let none = serde_json::json!({"type": "tree_view", "do": {"type": "container", "children": []}});
+        assert_eq!(tree_preview_hidden(&none), None, "no lp_preview in the spec, nothing hidden");
+        // The thumbnail div is the one that asks. The marker is built in two
+        // halves so this test's own text is not a second copy of it.
+        let src = include_str!("renderer.rs");
+        let marker = concat!("// Preview thumbnail", " — fitted SVG of the element.");
+        assert_eq!(src.matches(marker).count(), 1, "the thumbnail block, once");
+        let block = src.split(marker).nth(1).expect("the thumbnail block")
+            .split(concat!("// Name", " — inline input")).next().expect("its end");
+        assert!(block.contains(concat!("\"aria-hidden\"", ": preview_hidden")),
+                "the native thumbnail div carries the spec's answer");
     }
 
     /// Row 189: a `spacer` that declares `style.width` is exactly that wide and

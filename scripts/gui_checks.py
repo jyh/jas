@@ -41,6 +41,10 @@ EACH CHECK IS A DEFECT CLASS, NOT A WIDGET
   tree_rows_named          the native Layers rows and select squares must
                            reach a screen reader named in the SPEC's words
                            (row 316)
+  tree_thumbnails_hidden   each native Layers row's thumbnail is drawn and
+                           reaches a screen reader as nothing, element and
+                           picture, as the spec's `lp_preview` (a decoration
+                           kind) says (row 338)
   search_icon_decorative   the Layers search magnifier is drawn and reaches a
                            screen reader as nothing: no control role, no name
                            (row 323; it was a disabled "Search" button), and,
@@ -118,6 +122,10 @@ is a usage error (exit 2), never a fake red.
   unnamed_tree_row     tree_rows_named          strip `role` and `aria-label`
                                                 from every Layers row and its
                                                 select square
+  exposed_thumbnail    tree_thumbnails_hidden   take `aria-hidden` off every
+                                                Layers row's thumbnail, as
+                                                dropping row 338's wiring from
+                                                `render_tree_view` would
   announced_magnifier  search_icon_decorative   give the Layers search magnifier
                                                 a button role and the name
                                                 "Search", the disabled button it
@@ -449,6 +457,13 @@ FAULTS = {
     "unnamed_tree_row": Fault(lambda p: _fault_unnamed_tree_row(p),
                               "tree_rows_named",
                               "is a NAMED GROUP"),
+    # Row 338: owns tree_thumbnails_hidden. Takes away the `aria-hidden` that
+    # render_tree_view's row-338 wiring puts on every Layers row's thumbnail.
+    "exposed_thumbnail": Fault(lambda p: p.cdp.evaluate(
+                                   "(()=>{const t=[...document.querySelectorAll(" + json.dumps(TREE_THUMBS) + ")];"
+                                   "for(const e of t)e.removeAttribute('aria-hidden');return t.length>0;})()"),
+                               "tree_thumbnails_hidden",
+                               "hidden from a screen reader, element and picture"),
     # Row 323: owns search_icon_decorative. Gives the magnifier back the
     # disabled "Search" button's semantics it had before it became an `icon`.
     "announced_magnifier": Fault(lambda p: p.cdp.evaluate(
@@ -1459,6 +1474,11 @@ def leaf_summary_named(ctx: Ctx):
 
 TREE_ROWS = '[id^="lp_row_"]'
 TREE_SQUARES = '[id^="lp_row_"] > :last-child'
+# Row 338: each row's thumbnail, by the box render_tree_view draws it in (no id:
+# the anti-vacuity arm counts one per row, so a selector that misses reds).
+TREE_THUMBS = '[id^="lp_row_"] > div[style*="width:24px;height:24px"]'
+LEAF_NAME_KINDS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
+                               "workspace", "tests", "leaf_name_kinds.yaml")
 WORKSPACE_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
                               "workspace", "workspace.json")
 
@@ -1576,6 +1596,43 @@ def tree_rows_named(ctx: Ctx):
              f"each row is named by what it shows, without brackets ({want_rows!r})")
     ctx.want([s["name"] for s in squares] == want_squares,
              f"each square is named by the spec's lp_select template ({want_squares!r})")
+
+
+@check("tree_thumbnails_hidden",
+       "each native Layers row's thumbnail is drawn and reaches a screen reader "
+       "as nothing, as the spec's lp_preview says (row 338)")
+def tree_thumbnails_hidden(ctx: Ctx):
+    """The web's Layers tree is native, and each row draws a thumbnail of its
+    element beside the name text that names the row. The spec's `lp_preview`
+    is that thumbnail; its kind is a DECORATION kind in the leaf-name fixture
+    (read here, never pinned), so the box and the picture inside it are hidden
+    from a screen reader. A Line is drawn first, so the tree holds two rows."""
+    import yaml  # the .venv carries PyYAML; a host without it reds by name
+    p = ctx.p
+    with open(WORKSPACE_JSON, encoding="utf-8") as f:
+        prev = _spec_node(json.load(f), "lp_preview") or {}
+    with open(LEAF_NAME_KINDS, encoding="utf-8") as f:
+        deco = sorted(r["kind"] for r in yaml.safe_load(f)["kinds"] if r.get("decoration"))
+    ctx.want(prev.get("type") in deco and not prev.get("summary"),
+             f"the spec's lp_preview is of a decoration kind {deco!r} and carries no summary ({prev!r})")
+    p.click("btn_line")
+    p.drag([(LINE_X0, LINE_Y), (LINE_X1, LINE_Y), (LINE_X1, LINE_Y)])
+    p.click("btn_selection")
+    if not p.exists("css:" + TREE_ROWS):
+        p.click("layers_panel_content_tab")
+        time.sleep(0.5)
+    rows = p.cdp.evaluate("document.querySelectorAll(" + json.dumps(TREE_ROWS) + ").length")
+    ctx.inject("exposed_thumbnail")
+    boxes = _ax_of(p, TREE_THUMBS)
+    pics = _ax_of(p, TREE_THUMBS + " svg")
+    ctx.note(f"{rows} rows; thumbnails: {boxes!r}; their pictures: {pics!r}")
+    ctx.want(isinstance(rows, int) and rows >= 2 and len(boxes) == rows,
+             f"one thumbnail per Layers row ({len(boxes)} read, {rows} rows)")
+    ctx.want(len(pics) == rows, f"each thumbnail draws its picture ({len(pics)} svg, {rows} rows)")
+    shown = [n for n in boxes + pics if not n["ignored"]]
+    ctx.want(not shown,
+             f"every thumbnail is hidden from a screen reader, element and picture (row 338) "
+             f"({len(shown)} reach it: {shown[:3]!r})")
 
 
 # ---------------------------------------------------------------------------
