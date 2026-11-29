@@ -460,6 +460,7 @@ content:
             do:
               id: sp_swatch_tile
               type: color_swatch
+              summary: "{{swatch.name}}"
               size: "{{panel.thumbnail_size}}"
               bind:
                 color: "swatch.color"

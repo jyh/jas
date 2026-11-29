@@ -131,6 +131,7 @@ content:
                 style: { font_size: 11, min_width: 55 } }
             - id: mwp_fill_tolerance
               type: number_input
+              summary: "Fill color tolerance"
               # The planner's text metric is a stub (10 per character), so
               # "Tolerance:" plans 100 wide and an over-subscribed row would
               # squeeze this input below the 45 an input plans at. The floor
@@ -181,6 +182,7 @@ content:
                 style: { font_size: 11, min_width: 55 } }
             - id: mwp_stroke_tolerance
               type: number_input
+              summary: "Stroke color tolerance"
               style: { min_width: 45 }
               min: 0
               max: 255
@@ -230,6 +232,7 @@ content:
                 style: { font_size: 11, min_width: 55 } }
             - id: mwp_stroke_weight_tolerance
               type: number_input
+              summary: "Stroke weight tolerance"
               # This row's cell is the narrowest (101 at the dock's 228, after
               # the toggle's 105): 55 + the gap + 45 would not fit, and a row
               # whose floors do not fit drops them all. 42 is what the text's
@@ -286,6 +289,7 @@ content:
                 style: { font_size: 11, min_width: 55 } }
             - id: mwp_opacity_tolerance
               type: number_input
+              summary: "Opacity tolerance"
               style: { min_width: 45 }
               min: 0
               max: 100

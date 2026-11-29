@@ -238,6 +238,7 @@ content:
         as: g
       do:
         type: gradient_tile
+        summary: "{{g.name}}"
         bind: { gradient: "g" }
         size: "{{panel.thumbnail_size}}"
         behavior:
@@ -379,6 +380,7 @@ content:
                 - { type: text, content: "Method:", col: 3 }
                 - id: grad_method_dropdown
                   type: select
+                  summary: "Method"
                   col: 9
                   bind: { value: "panel.method" }
                   options:
@@ -426,6 +428,7 @@ content:
           icon: add_to_swatches
         - id: grad_slider
           type: gradient_slider
+          summary: "Gradient stops"
           col: 8
           bind:
             stops: "panel.stops"

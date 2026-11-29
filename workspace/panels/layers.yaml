@@ -516,6 +516,9 @@ content:
       children:
         - type: icon_button
           icon: search
+          # Row 317b: named for now; it has no action, and turning it into a
+          # plain icon moves every port's layout goldens, so that is its own row.
+          summary: "Search"
           style: { size: 14 }
           bind:
             disabled: "true"
@@ -786,6 +789,7 @@ content:
                 params: { path: "node.path" }
           - id: lp_name_edit
             type: text_input
+            summary: "Element name"
             style: { flex: 1, font_size: 11 }
             bind:
               visible: "panel.renaming_element == node.path"

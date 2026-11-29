@@ -1,6 +1,10 @@
 slider_row:
   description: "Labeled slider + number input row for color dialogs and panels"
   params:
+    # Row 317b: the row's accessible name, a full word ("Hue", not "H"): both
+    # the slider and its number input carry it as their summary, which every
+    # shell gives a screen reader. Required, so no row is left unnamed.
+    name: { type: string }
     label: { type: string }
     id_prefix: { type: string }
     min: { type: number, default: 0 }
@@ -20,6 +24,7 @@ slider_row:
       - { type: text, content: "${label}", style: { width: "${label_width}", font_size: 10 } }
       - id: "${id_prefix}"
         type: slider
+        summary: "${name}"
         min: "${min}"
         max: "${max}"
         step: "${step}"
@@ -27,6 +32,7 @@ slider_row:
         bind: { value: "${bind}", disabled: "${disabled}" }
       - id: "${id_prefix}_val"
         type: number_input
+        summary: "${name}"
         min: "${min}"
         max: "${max}"
         style: { width: "${input_width}" }

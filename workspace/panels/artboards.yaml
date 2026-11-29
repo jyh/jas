@@ -287,6 +287,7 @@ content:
           # being renamed
           - id: ap_name_edit
             type: text_input
+            summary: "Artboard name"
             style: { flex: 1, font_size: 11 }
             # The field takes keyboard focus when it appears, so a person can
             # type the new name straight after the double-click that opened it.
