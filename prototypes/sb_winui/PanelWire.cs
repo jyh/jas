@@ -3683,9 +3683,15 @@ internal sealed record LibraryWrite(string Kind, string Slug, string? Manifest)
 internal static class ProbeWire
 {
     /// <summary>
-    /// Whether the drain ends its batch after this command (flask STATUS-flask 1124).
+    /// Whether the drain ends its batch after this command (flask STATUS-flask
+    /// 1124): under SB_PROBE, once a command has armed the probe. One probe is
+    /// written per drain, after the plan re-read and the repaint, so two acts
+    /// in one drain shared one probe: the 11-28 nightly's two nudge keys did,
+    /// and `PROBE seq=3` never came. Ending the batch there gives each act its
+    /// own re-read, repaint and probe; the rest of the batch runs next. Without
+    /// SB_PROBE a batch is never split.
     /// </summary>
-    internal static bool EndsBatch(bool probing, bool armed) => false;
+    internal static bool EndsBatch(bool probing, bool armed) => probing && armed;
 
     /// <summary>
     /// Every command kind the drain switches on: <c>true</c> when the drain
