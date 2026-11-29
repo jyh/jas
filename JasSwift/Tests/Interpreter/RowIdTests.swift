@@ -137,3 +137,21 @@ private func scope(_ v: String, _ row: [String: Any]) -> [String: Any] {
     let c = treeRowAxLabels(bare, row: named)
     #expect(c.row == nil && c.square == nil, "no summary in the spec, no label")
 }
+
+/// Row 316 (309d): twin of the Rust arm in
+/// `a_container_with_a_summary_is_a_named_group`: a SCROLLING container is not
+/// named. Measured on a slot 11-28: a label on `bp_brush_tiles` ("Brush
+/// libraries", `overflow_y: auto`) made it an AXUnknown leaf with 0 children,
+/// so its library header and all 9 tiles left the accessibility tree.
+@Test func aScrollingContainerIsNotNamed() {
+    for key in ["overflow_y", "overflow", "overflow_x"] {
+        for v in ["auto", "scroll"] {
+            #expect(YamlElementView.containerScrolls(["type": "container", "style": [key: v]]), "\(key): \(v) scrolls")
+            #expect(YamlElementView.containerAxLabel(["type": "container", "summary": "Brush libraries", "style": [key: v]], [:]) == nil,
+                    "\(key): \(v): not named")
+        }
+    }
+    #expect(!YamlElementView.containerScrolls(["type": "container", "style": ["overflow": "hidden"]]), "clipped is not scrolling")
+    #expect(YamlElementView.containerAxLabel(["type": "container", "summary": "Brush libraries"], [:]) == "Brush libraries")
+    #expect(YamlElementView.containerAxLabel(["type": "text", "summary": "x"], [:]) == nil, "a leaf is not a container")
+}

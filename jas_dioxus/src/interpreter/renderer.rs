@@ -105,12 +105,27 @@ fn dom_id(el: &serde_json::Value, ctx: &serde_json::Value) -> (String, Option<St
 /// Windows hit surface's Group peer and its Name (row 309b). The role travels
 /// with the label because ARIA prohibits a name on a generic `div`, and Chrome
 /// drops one. A container with no label carries neither, so its DOM is
-/// unchanged.
+/// unchanged. A SCROLLING container ([`container_scrolls`]) is not named in
+/// any port: on the Mac a label on one hides its whole subtree from the
+/// accessibility tree (measured on a slot 11-28), and Windows names neither.
 fn container_ax(el: &serde_json::Value, ctx: &serde_json::Value) -> (Option<&'static str>, Option<String>) {
+    if container_scrolls(el) {
+        return (None, None);
+    }
     match crate::interpreter::foreach::ax_label(el, ctx) {
         Some(label) => (Some("group"), Some(label)),
         None => (None, None),
     }
+}
+
+/// Row 316 (309d): whether a container's content scrolls, by its declared
+/// `style` (`overflow`, `overflow_x` or `overflow_y` of `auto` or `scroll`).
+/// Twin of Swift `YamlElementView.containerScrolls`.
+fn container_scrolls(el: &serde_json::Value) -> bool {
+    let style = el.get("style");
+    ["overflow", "overflow_x", "overflow_y"].iter().any(|k| {
+        matches!(style.and_then(|s| s.get(*k)).and_then(|v| v.as_str()), Some("auto" | "scroll"))
+    })
 }
 
 /// Every element renders through here. A TEMPLATED id is settled once, before
@@ -10235,6 +10250,18 @@ mod tests {
         assert_eq!(container_ax(&outer, &brush), (None, None), "an outer loop's variable: no label, no role");
         let plain = serde_json::json!({"type": "container", "layout": "row"});
         assert_eq!(container_ax(&plain, &ab), (None, None), "no summary: the DOM is unchanged");
+        // A SCROLLING container is not named, in every port: on the Mac a label
+        // on one hides its whole subtree from the accessibility tree (measured
+        // on a slot 11-28: "Brush libraries" read as a leaf, its library header
+        // and its 9 tiles gone), and Windows names neither (no hit surface).
+        for key in ["overflow_y", "overflow", "overflow_x"] {
+            for v in ["auto", "scroll"] {
+                let s = serde_json::json!({"type": "container", "summary": "Brush libraries", "style": {key: v}});
+                assert_eq!(container_ax(&s, &ab), (None, None), "{key}: {v} scrolls, so it is not named");
+            }
+        }
+        let clip = serde_json::json!({"type": "container", "summary": "Brush libraries", "style": {"overflow": "hidden"}});
+        assert_eq!(container_ax(&clip, &ab).1.as_deref(), Some("Brush libraries"), "a clipped container does not scroll");
     }
 
     /// Row 316 (309d) step 3: the web's NATIVE Layers tree names each row and

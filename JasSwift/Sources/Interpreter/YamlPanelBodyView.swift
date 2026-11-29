@@ -210,7 +210,7 @@ struct YamlElementView: View {
         // Row 316 (309d): a container's label, decided by its TYPE as the
         // web's dispatch decides (`render_container`), never by whether it
         // has children: a Path B chrome entry is a container stripped of them.
-        let axLabel = Self.isContainerType(element) ? yamlAxLabel(element, context) : nil
+        let axLabel = Self.containerAxLabel(element, context)
         if element["children"] != nil {
             // A container is its own accessibility element CONTAINING its
             // children, so each child keeps its own identifier. Without this
@@ -250,6 +250,26 @@ struct YamlElementView: View {
     /// summary is their accessible label.
     static func isContainerType(_ el: [String: Any]) -> Bool {
         ["container", "row", "col"].contains(el["type"] as? String ?? "")
+    }
+
+    /// Row 316 (309d): whether a container's content scrolls, by its declared
+    /// `style` (`overflow`, `overflow_x` or `overflow_y` of `auto` or
+    /// `scroll`). Twin of Rust `container_scrolls` (renderer.rs).
+    static func containerScrolls(_ el: [String: Any]) -> Bool {
+        let style = el["style"] as? [String: Any] ?? [:]
+        return ["overflow", "overflow_x", "overflow_y"].contains {
+            ["auto", "scroll"].contains(style[$0] as? String ?? "")
+        }
+    }
+
+    /// Row 316 (309d): a container's accessible label, the twin of Rust
+    /// `container_ax`'s: `yamlAxLabel` for a container that does not scroll,
+    /// none for a leaf or a scrolling container. A label on a scrolling
+    /// container hides its whole subtree from the accessibility tree (measured
+    /// on a slot 11-28: `bp_brush_tiles` read as a leaf, its 9 tiles gone).
+    static func containerAxLabel(_ el: [String: Any], _ context: [String: Any]) -> String? {
+        guard isContainerType(el), !containerScrolls(el) else { return nil }
+        return yamlAxLabel(el, context)
     }
 
     /// Row 316 (309d): a container's accessible label when `yamlAxLabel` gives
