@@ -1408,11 +1408,11 @@ static class Program
         // through `jas_dispatch_action`; the engine resolves it, the shell holds
         // no binding. Every flag is written, true or false.
         Eq("key: Delete with no modifier", """{"key":"Delete","mods":{"shift":false,"alt":false,"ctrl":false}}""",
-            KeyWire.Request("Delete", shift: false, alt: false, ctrl: false));
+            KeyWire.Request("Delete", shift: false, alt: false, ctrl: false) ?? "(null)");
         Eq("key: Ctrl+Shift+z", """{"key":"z","mods":{"shift":true,"alt":false,"ctrl":true}}""",
-            KeyWire.Request("z", shift: true, alt: false, ctrl: true));
+            KeyWire.Request("z", shift: true, alt: false, ctrl: true) ?? "(null)");
         Eq("key: a quote is escaped as JSON", """{"key":"\"","mods":{"shift":false,"alt":true,"ctrl":false}}""",
-            KeyWire.Request("\"", shift: false, alt: true, ctrl: false));
+            KeyWire.Request("\"", shift: false, alt: true, ctrl: false) ?? "(null)");
         Eq("key: an empty name is no request", "(null)", KeyWire.Request("", false, false, false) ?? "(null)");
         // flask §556 finding H: a refused command chord names its menu action,
         // which the shell runs; nothing else is read as one.
@@ -1890,6 +1890,37 @@ static class Program
             "", uiReach.Invisible);
         Eq("UIA reach: the sites the census cannot type are the two read by hand (a menu row's item, a pane leaf's built element)",
             "MainWindow.xaml.cs item|PaneView.cs el", uiReach.Unread);
+        // Row 317a (jas STATUS-flask 1093, flask 1094): a leaf with no visible label
+        // of its own (an input, a select, a slider, a swatch, a preview, a bar) is
+        // named for a screen reader by its plan summary. Measured on the 16 panels
+        // at launch: 84 such leaves had a summary in the plan and an EMPTY UIA Name.
+        static string Ln(string? s) => s ?? "(null)";
+        Eq("317a: a leaf with no label of its own takes its summary as its UIA Name; one that names itself, or has none, takes none",
+            "Font size|Font family|Fill color|Mask preview|teeth|(null)|(null)|(null)|(null)|(null)",
+            string.Join("|", new[]
+            {
+                PanelWire.LeafName("number_input", "Font size"), PanelWire.LeafName("select", "Font family"),
+                PanelWire.LeafName("color_swatch", "Fill color"), PanelWire.LeafName("placeholder", "Mask preview"),
+                PanelWire.LeafName("number_input", "teeth"),
+                PanelWire.LeafName("button", "Add Tooth"), PanelWire.LeafName("toggle", "Bold"),
+                PanelWire.LeafName("separator", "Rule"), PanelWire.LeafName("number_input", null),
+                PanelWire.LeafName("number_input", ""),
+            }.Select(Ln)));
+        // Census over the real source: every kind the pane's leaf switch builds is
+        // classified in PanelWire.LeafNameKinds, and no stale kind is, so a new
+        // leaf kind cannot slip in unnamed and unclassified.
+        var lnSrc = cvDir is null ? "" : File.ReadAllText(Path.Combine(cvDir.FullName, "prototypes", "sb_winui", "PaneView.cs"));
+        var lnStart = lnSrc.IndexOf("switch (leaf.Type)", StringComparison.Ordinal);
+        var lnEnd = lnStart < 0 ? -1 : lnSrc.IndexOf("SetAutomationId(el, leaf.Id)", lnStart, StringComparison.Ordinal);
+        var lnKinds = lnStart < 0 || lnEnd < 0 ? new HashSet<string>(StringComparer.Ordinal)
+            : System.Text.RegularExpressions.Regex.Matches(lnSrc[lnStart..lnEnd], "case \"(\\w+)\"")
+                .Select(m => m.Groups[1].Value).ToHashSet(StringComparer.Ordinal);
+        Check("317a census: the leaf switch's kinds were read from PaneView.cs", lnKinds.Count >= 25, $"read {lnKinds.Count} kind(s)");
+        Eq("317a census: every kind the leaf switch builds is classified in LeafNameKinds, and no stale kind is",
+            "missing=|stale=",
+            "missing=" + string.Join(",", lnKinds.Where(k => !PanelWire.LeafNameKinds.ContainsKey(k)).OrderBy(k => k, StringComparer.Ordinal))
+            + "|stale=" + string.Join(",", PanelWire.LeafNameKinds.Keys.Where(k => !lnKinds.Contains(k)).OrderBy(k => k, StringComparer.Ordinal)));
+        Check("317a census: every leaf kind says why", PanelWire.LeafNameKinds.All(kv => kv.Value.Why.Length > 0), "a reason is empty");
         // Row 275 C2: the PROBE row's dialog= field, which prove_e2e reads for a
         // script's {"read": "dialog"}: the open dialog's id, `none` when none is
         // open (or none was ever read), and UNREADABLE for a plan that did not

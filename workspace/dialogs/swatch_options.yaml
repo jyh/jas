@@ -228,7 +228,7 @@ swatch_options:
                   visible: "dialog.color_mode == 'grayscale'"
                 children:
                   - template: slider_row
-                    params: { label: "K", id_prefix: so_k, max: 100, bind: "dialog.k" }
+                    params: { name: "Black", label: "K", id_prefix: so_k, max: 100, bind: "dialog.k" }
 
               # HSB: H, S, B sliders
               - id: so_sliders_hsb
@@ -239,11 +239,11 @@ swatch_options:
                   visible: "dialog.color_mode == 'hsb'"
                 children:
                   - template: slider_row
-                    params: { label: "H", id_prefix: so_h, max: 360, bind: "dialog.h" }
+                    params: { name: "Hue", label: "H", id_prefix: so_h, max: 360, bind: "dialog.h" }
                   - template: slider_row
-                    params: { label: "S", id_prefix: so_s, max: 100, bind: "dialog.s" }
+                    params: { name: "Saturation", label: "S", id_prefix: so_s, max: 100, bind: "dialog.s" }
                   - template: slider_row
-                    params: { label: "B", id_prefix: so_b, max: 100, bind: "dialog.b" }
+                    params: { name: "Brightness", label: "B", id_prefix: so_b, max: 100, bind: "dialog.b" }
 
               # RGB: R, G, B sliders
               - id: so_sliders_rgb
@@ -254,11 +254,11 @@ swatch_options:
                   visible: "dialog.color_mode == 'rgb'"
                 children:
                   - template: slider_row
-                    params: { label: "R", id_prefix: so_r, max: 255, bind: "dialog.r" }
+                    params: { name: "Red", label: "R", id_prefix: so_r, max: 255, bind: "dialog.r" }
                   - template: slider_row
-                    params: { label: "G", id_prefix: so_g, max: 255, bind: "dialog.g" }
+                    params: { name: "Green", label: "G", id_prefix: so_g, max: 255, bind: "dialog.g" }
                   - template: slider_row
-                    params: { label: "B", id_prefix: so_bl, max: 255, bind: "dialog.bl" }
+                    params: { name: "Blue", label: "B", id_prefix: so_bl, max: 255, bind: "dialog.bl" }
 
               # CMYK: C, M, Y, K sliders
               - id: so_sliders_cmyk
@@ -269,13 +269,13 @@ swatch_options:
                   visible: "dialog.color_mode == 'cmyk'"
                 children:
                   - template: slider_row
-                    params: { label: "C", id_prefix: so_c, max: 100, bind: "dialog.c" }
+                    params: { name: "Cyan", label: "C", id_prefix: so_c, max: 100, bind: "dialog.c" }
                   - template: slider_row
-                    params: { label: "M", id_prefix: so_m, max: 100, bind: "dialog.m" }
+                    params: { name: "Magenta", label: "M", id_prefix: so_m, max: 100, bind: "dialog.m" }
                   - template: slider_row
-                    params: { label: "Y", id_prefix: so_y, max: 100, bind: "dialog.y" }
+                    params: { name: "Yellow", label: "Y", id_prefix: so_y, max: 100, bind: "dialog.y" }
                   - template: slider_row
-                    params: { label: "K", id_prefix: so_k_cmyk, max: 100, bind: "dialog.k" }
+                    params: { name: "Black", label: "K", id_prefix: so_k_cmyk, max: 100, bind: "dialog.k" }
 
               # Web Safe RGB: R, G, B sliders (step=51)
               - id: so_sliders_web_safe
@@ -286,11 +286,11 @@ swatch_options:
                   visible: "dialog.color_mode == 'web_safe_rgb'"
                 children:
                   - template: slider_row
-                    params: { label: "R", id_prefix: so_r_ws, max: 255, step: 51, bind: "dialog.r" }
+                    params: { name: "Red", label: "R", id_prefix: so_r_ws, max: 255, step: 51, bind: "dialog.r" }
                   - template: slider_row
-                    params: { label: "G", id_prefix: so_g_ws, max: 255, step: 51, bind: "dialog.g" }
+                    params: { name: "Green", label: "G", id_prefix: so_g_ws, max: 255, step: 51, bind: "dialog.g" }
                   - template: slider_row
-                    params: { label: "B", id_prefix: so_bl_ws, max: 255, step: 51, bind: "dialog.bl" }
+                    params: { name: "Blue", label: "B", id_prefix: so_bl_ws, max: 255, step: 51, bind: "dialog.bl" }
 
       # Hex field
       - type: row

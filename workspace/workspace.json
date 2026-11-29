@@ -12626,6 +12626,7 @@
                 {
                   "id": "ap_name_edit",
                   "type": "text_input",
+                  "summary": "Artboard name",
                   "style": {
                     "flex": 1,
                     "font_size": 11
@@ -15555,6 +15556,7 @@
                           {
                             "id": "cp_k",
                             "type": "slider",
+                            "summary": "Black",
                             "min": 0,
                             "max": 100,
                             "step": 1,
@@ -15569,6 +15571,7 @@
                           {
                             "id": "cp_k_val",
                             "type": "number_input",
+                            "summary": "Black",
                             "min": 0,
                             "max": 100,
                             "style": {
@@ -15621,6 +15624,7 @@
                           {
                             "id": "cp_h",
                             "type": "slider",
+                            "summary": "Hue",
                             "min": 0,
                             "max": 359,
                             "step": 1,
@@ -15635,6 +15639,7 @@
                           {
                             "id": "cp_h_val",
                             "type": "number_input",
+                            "summary": "Hue",
                             "min": 0,
                             "max": 359,
                             "style": {
@@ -15674,6 +15679,7 @@
                           {
                             "id": "cp_s",
                             "type": "slider",
+                            "summary": "Saturation",
                             "min": 0,
                             "max": 100,
                             "step": 1,
@@ -15688,6 +15694,7 @@
                           {
                             "id": "cp_s_val",
                             "type": "number_input",
+                            "summary": "Saturation",
                             "min": 0,
                             "max": 100,
                             "style": {
@@ -15727,6 +15734,7 @@
                           {
                             "id": "cp_b",
                             "type": "slider",
+                            "summary": "Brightness",
                             "min": 0,
                             "max": 100,
                             "step": 1,
@@ -15741,6 +15749,7 @@
                           {
                             "id": "cp_b_val",
                             "type": "number_input",
+                            "summary": "Brightness",
                             "min": 0,
                             "max": 100,
                             "style": {
@@ -15793,6 +15802,7 @@
                           {
                             "id": "cp_r",
                             "type": "slider",
+                            "summary": "Red",
                             "min": 0,
                             "max": 255,
                             "step": 1,
@@ -15807,6 +15817,7 @@
                           {
                             "id": "cp_r_val",
                             "type": "number_input",
+                            "summary": "Red",
                             "min": 0,
                             "max": 255,
                             "style": {
@@ -15846,6 +15857,7 @@
                           {
                             "id": "cp_g",
                             "type": "slider",
+                            "summary": "Green",
                             "min": 0,
                             "max": 255,
                             "step": 1,
@@ -15860,6 +15872,7 @@
                           {
                             "id": "cp_g_val",
                             "type": "number_input",
+                            "summary": "Green",
                             "min": 0,
                             "max": 255,
                             "style": {
@@ -15899,6 +15912,7 @@
                           {
                             "id": "cp_bl",
                             "type": "slider",
+                            "summary": "Blue",
                             "min": 0,
                             "max": 255,
                             "step": 1,
@@ -15913,6 +15927,7 @@
                           {
                             "id": "cp_bl_val",
                             "type": "number_input",
+                            "summary": "Blue",
                             "min": 0,
                             "max": 255,
                             "style": {
@@ -15965,6 +15980,7 @@
                           {
                             "id": "cp_c",
                             "type": "slider",
+                            "summary": "Cyan",
                             "min": 0,
                             "max": 100,
                             "step": 1,
@@ -15979,6 +15995,7 @@
                           {
                             "id": "cp_c_val",
                             "type": "number_input",
+                            "summary": "Cyan",
                             "min": 0,
                             "max": 100,
                             "style": {
@@ -16018,6 +16035,7 @@
                           {
                             "id": "cp_m",
                             "type": "slider",
+                            "summary": "Magenta",
                             "min": 0,
                             "max": 100,
                             "step": 1,
@@ -16032,6 +16050,7 @@
                           {
                             "id": "cp_m_val",
                             "type": "number_input",
+                            "summary": "Magenta",
                             "min": 0,
                             "max": 100,
                             "style": {
@@ -16071,6 +16090,7 @@
                           {
                             "id": "cp_y",
                             "type": "slider",
+                            "summary": "Yellow",
                             "min": 0,
                             "max": 100,
                             "step": 1,
@@ -16085,6 +16105,7 @@
                           {
                             "id": "cp_y_val",
                             "type": "number_input",
+                            "summary": "Yellow",
                             "min": 0,
                             "max": 100,
                             "style": {
@@ -16124,6 +16145,7 @@
                           {
                             "id": "cp_k_cmyk",
                             "type": "slider",
+                            "summary": "Black",
                             "min": 0,
                             "max": 100,
                             "step": 1,
@@ -16138,6 +16160,7 @@
                           {
                             "id": "cp_k_cmyk_val",
                             "type": "number_input",
+                            "summary": "Black",
                             "min": 0,
                             "max": 100,
                             "style": {
@@ -16190,6 +16213,7 @@
                           {
                             "id": "cp_r_ws",
                             "type": "slider",
+                            "summary": "Red",
                             "min": 0,
                             "max": 255,
                             "step": 51,
@@ -16204,6 +16228,7 @@
                           {
                             "id": "cp_r_ws_val",
                             "type": "number_input",
+                            "summary": "Red",
                             "min": 0,
                             "max": 255,
                             "style": {
@@ -16243,6 +16268,7 @@
                           {
                             "id": "cp_g_ws",
                             "type": "slider",
+                            "summary": "Green",
                             "min": 0,
                             "max": 255,
                             "step": 51,
@@ -16257,6 +16283,7 @@
                           {
                             "id": "cp_g_ws_val",
                             "type": "number_input",
+                            "summary": "Green",
                             "min": 0,
                             "max": 255,
                             "style": {
@@ -16296,6 +16323,7 @@
                           {
                             "id": "cp_bl_ws",
                             "type": "slider",
+                            "summary": "Blue",
                             "min": 0,
                             "max": 255,
                             "step": 51,
@@ -16310,6 +16338,7 @@
                           {
                             "id": "cp_bl_ws_val",
                             "type": "number_input",
+                            "summary": "Blue",
                             "min": 0,
                             "max": 255,
                             "style": {
@@ -16940,6 +16969,7 @@
             },
             "do": {
               "type": "gradient_tile",
+              "summary": "{{g.name}}",
               "bind": {
                 "gradient": "g"
               },
@@ -17399,6 +17429,7 @@
                       {
                         "id": "grad_method_dropdown",
                         "type": "select",
+                        "summary": "Method",
                         "col": 9,
                         "bind": {
                           "value": "panel.method"
@@ -17493,6 +17524,7 @@
               {
                 "id": "grad_slider",
                 "type": "gradient_slider",
+                "summary": "Gradient stops",
                 "col": 8,
                 "bind": {
                   "stops": "panel.stops",
@@ -17922,6 +17954,7 @@
               {
                 "type": "icon_button",
                 "icon": "search",
+                "summary": "Search",
                 "style": {
                   "size": 14
                 },
@@ -18283,6 +18316,7 @@
                 {
                   "id": "lp_name_edit",
                   "type": "text_input",
+                  "summary": "Element name",
                   "style": {
                     "flex": 1,
                     "font_size": 11
@@ -18579,6 +18613,7 @@
                   {
                     "id": "mwp_fill_tolerance",
                     "type": "number_input",
+                    "summary": "Fill color tolerance",
                     "style": {
                       "min_width": 45
                     },
@@ -18672,6 +18707,7 @@
                   {
                     "id": "mwp_stroke_tolerance",
                     "type": "number_input",
+                    "summary": "Stroke color tolerance",
                     "style": {
                       "min_width": 45
                     },
@@ -18768,6 +18804,7 @@
                   {
                     "id": "mwp_stroke_weight_tolerance",
                     "type": "number_input",
+                    "summary": "Stroke weight tolerance",
                     "style": {
                       "min_width": 42
                     },
@@ -18868,6 +18905,7 @@
                   {
                     "id": "mwp_opacity_tolerance",
                     "type": "number_input",
+                    "summary": "Opacity tolerance",
                     "style": {
                       "min_width": 45
                     },
@@ -22701,6 +22739,7 @@
                   "do": {
                     "id": "sp_swatch_tile",
                     "type": "color_swatch",
+                    "summary": "{{swatch.name}}",
                     "size": "{{panel.thumbnail_size}}",
                     "bind": {
                       "color": "swatch.color",
@@ -38975,6 +39014,7 @@
                           {
                             "id": "so_k",
                             "type": "slider",
+                            "summary": "Black",
                             "min": 0,
                             "max": 100,
                             "step": 1,
@@ -38989,6 +39029,7 @@
                           {
                             "id": "so_k_val",
                             "type": "number_input",
+                            "summary": "Black",
                             "min": 0,
                             "max": 100,
                             "style": {
@@ -39041,6 +39082,7 @@
                           {
                             "id": "so_h",
                             "type": "slider",
+                            "summary": "Hue",
                             "min": 0,
                             "max": 360,
                             "step": 1,
@@ -39055,6 +39097,7 @@
                           {
                             "id": "so_h_val",
                             "type": "number_input",
+                            "summary": "Hue",
                             "min": 0,
                             "max": 360,
                             "style": {
@@ -39094,6 +39137,7 @@
                           {
                             "id": "so_s",
                             "type": "slider",
+                            "summary": "Saturation",
                             "min": 0,
                             "max": 100,
                             "step": 1,
@@ -39108,6 +39152,7 @@
                           {
                             "id": "so_s_val",
                             "type": "number_input",
+                            "summary": "Saturation",
                             "min": 0,
                             "max": 100,
                             "style": {
@@ -39147,6 +39192,7 @@
                           {
                             "id": "so_b",
                             "type": "slider",
+                            "summary": "Brightness",
                             "min": 0,
                             "max": 100,
                             "step": 1,
@@ -39161,6 +39207,7 @@
                           {
                             "id": "so_b_val",
                             "type": "number_input",
+                            "summary": "Brightness",
                             "min": 0,
                             "max": 100,
                             "style": {
@@ -39213,6 +39260,7 @@
                           {
                             "id": "so_r",
                             "type": "slider",
+                            "summary": "Red",
                             "min": 0,
                             "max": 255,
                             "step": 1,
@@ -39227,6 +39275,7 @@
                           {
                             "id": "so_r_val",
                             "type": "number_input",
+                            "summary": "Red",
                             "min": 0,
                             "max": 255,
                             "style": {
@@ -39266,6 +39315,7 @@
                           {
                             "id": "so_g",
                             "type": "slider",
+                            "summary": "Green",
                             "min": 0,
                             "max": 255,
                             "step": 1,
@@ -39280,6 +39330,7 @@
                           {
                             "id": "so_g_val",
                             "type": "number_input",
+                            "summary": "Green",
                             "min": 0,
                             "max": 255,
                             "style": {
@@ -39319,6 +39370,7 @@
                           {
                             "id": "so_bl",
                             "type": "slider",
+                            "summary": "Blue",
                             "min": 0,
                             "max": 255,
                             "step": 1,
@@ -39333,6 +39385,7 @@
                           {
                             "id": "so_bl_val",
                             "type": "number_input",
+                            "summary": "Blue",
                             "min": 0,
                             "max": 255,
                             "style": {
@@ -39385,6 +39438,7 @@
                           {
                             "id": "so_c",
                             "type": "slider",
+                            "summary": "Cyan",
                             "min": 0,
                             "max": 100,
                             "step": 1,
@@ -39399,6 +39453,7 @@
                           {
                             "id": "so_c_val",
                             "type": "number_input",
+                            "summary": "Cyan",
                             "min": 0,
                             "max": 100,
                             "style": {
@@ -39438,6 +39493,7 @@
                           {
                             "id": "so_m",
                             "type": "slider",
+                            "summary": "Magenta",
                             "min": 0,
                             "max": 100,
                             "step": 1,
@@ -39452,6 +39508,7 @@
                           {
                             "id": "so_m_val",
                             "type": "number_input",
+                            "summary": "Magenta",
                             "min": 0,
                             "max": 100,
                             "style": {
@@ -39491,6 +39548,7 @@
                           {
                             "id": "so_y",
                             "type": "slider",
+                            "summary": "Yellow",
                             "min": 0,
                             "max": 100,
                             "step": 1,
@@ -39505,6 +39563,7 @@
                           {
                             "id": "so_y_val",
                             "type": "number_input",
+                            "summary": "Yellow",
                             "min": 0,
                             "max": 100,
                             "style": {
@@ -39544,6 +39603,7 @@
                           {
                             "id": "so_k_cmyk",
                             "type": "slider",
+                            "summary": "Black",
                             "min": 0,
                             "max": 100,
                             "step": 1,
@@ -39558,6 +39618,7 @@
                           {
                             "id": "so_k_cmyk_val",
                             "type": "number_input",
+                            "summary": "Black",
                             "min": 0,
                             "max": 100,
                             "style": {
@@ -39610,6 +39671,7 @@
                           {
                             "id": "so_r_ws",
                             "type": "slider",
+                            "summary": "Red",
                             "min": 0,
                             "max": 255,
                             "step": 51,
@@ -39624,6 +39686,7 @@
                           {
                             "id": "so_r_ws_val",
                             "type": "number_input",
+                            "summary": "Red",
                             "min": 0,
                             "max": 255,
                             "style": {
@@ -39663,6 +39726,7 @@
                           {
                             "id": "so_g_ws",
                             "type": "slider",
+                            "summary": "Green",
                             "min": 0,
                             "max": 255,
                             "step": 51,
@@ -39677,6 +39741,7 @@
                           {
                             "id": "so_g_ws_val",
                             "type": "number_input",
+                            "summary": "Green",
                             "min": 0,
                             "max": 255,
                             "style": {
@@ -39716,6 +39781,7 @@
                           {
                             "id": "so_bl_ws",
                             "type": "slider",
+                            "summary": "Blue",
                             "min": 0,
                             "max": 255,
                             "step": 51,
@@ -39730,6 +39796,7 @@
                           {
                             "id": "so_bl_ws_val",
                             "type": "number_input",
+                            "summary": "Blue",
                             "min": 0,
                             "max": 255,
                             "style": {
@@ -41082,6 +41149,9 @@
     "slider_row": {
       "description": "Labeled slider + number input row for color dialogs and panels",
       "params": {
+        "name": {
+          "type": "string"
+        },
         "label": {
           "type": "string"
         },
@@ -41143,6 +41213,7 @@
           {
             "id": "${id_prefix}",
             "type": "slider",
+            "summary": "${name}",
             "min": "${min}",
             "max": "${max}",
             "step": "${step}",
@@ -41157,6 +41228,7 @@
           {
             "id": "${id_prefix}_val",
             "type": "number_input",
+            "summary": "${name}",
             "min": "${min}",
             "max": "${max}",
             "style": {

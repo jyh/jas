@@ -826,6 +826,12 @@ public sealed partial class MainWindow
                 {
                     Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(el, leaf.Id);
                 }
+                // Row 317a: a leaf with no visible label of its own is named for a
+                // screen reader by its plan summary (PanelWire.LeafNameKinds).
+                if (PanelWire.LeafName(leaf.Type, leaf.Literal("summary")) is { } leafName)
+                {
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(el, leafName);
+                }
                 el.Width = leaf.W;
                 el.Height = leaf.H;
                 Microsoft.UI.Xaml.Controls.Canvas.SetLeft(el, leaf.X);
