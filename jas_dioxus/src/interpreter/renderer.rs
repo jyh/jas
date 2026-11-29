@@ -4172,8 +4172,9 @@ fn render_text(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx
 
 /// Render a non-interactive icon display. The icon name is looked up
 /// in the icons map (ctx first, then the cached workspace), same as
-/// `render_icon_button`. Use this for labels and decorative icons
-/// (e.g. Character panel row markers).
+/// `render_icon_button`. Every plain icon is decoration (e.g. the Character
+/// panel's row markers, the Layers search magnifier): the control beside it
+/// carries the name, so the icon is hidden from a screen reader (row 331).
 fn render_icon(el: &serde_json::Value, ctx: &serde_json::Value) -> Element {
     let id = get_id(el);
     let style = build_style(el, ctx);
@@ -4192,9 +4193,14 @@ fn render_icon(el: &serde_json::Value, ctx: &serde_json::Value) -> Element {
     } else {
         String::new()
     };
+    // Row 331: a plain `icon` is DECORATION (`leaf_name_kinds.yaml`: it takes no
+    // summary), so it is hidden from a screen reader with its glyph. Without
+    // this the div read as an unnamed `generic` and the svg as an unnamed
+    // `image`, a stop with nothing to say (GUIEYES `search_icon_decorative`).
     rsx! {
         div {
             id: "{id}",
+            "aria-hidden": "true",
             style: "display:inline-flex;align-items:center;justify-content:center;{style}",
             dangerous_inner_html: "{icon_svg}",
         }
