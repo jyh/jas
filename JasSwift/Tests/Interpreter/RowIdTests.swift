@@ -196,18 +196,25 @@ private func scope(_ v: String, _ row: [String: Any]) -> [String: Any] {
 /// (`YamlElementView.bodyContent`), read from `decorationKinds`. SwiftUI views
 /// cannot be built headlessly, so this reads the source: the rule is there
 /// exactly once, and `.accessibilityHidden(true)` appears nowhere else in the
-/// file (two guards on one predicate would let either be deleted unseen). The
-/// live witness is the slot's AX read (mode `ax331`).
+/// file but at the rules named here (two guards on one predicate would let
+/// either be deleted unseen). Row 339 added the second rule, a different
+/// predicate (an unlabelled stripped chrome node); a third site still reds.
+/// The live witness is the slot's AX read (modes `ax331`, `ax333`).
 @Test func decorationKindsAreHiddenByOneRuleAtTheDispatch() throws {
     let tests = ((#filePath as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
     let path = ((tests as NSString).deletingLastPathComponent as NSString)
         .appendingPathComponent("Sources/Interpreter/YamlPanelBodyView.swift")
     let src = try String(contentsOfFile: path, encoding: .utf8)
     #expect(src.count > 10_000, "read \(src.count) characters of YamlPanelBodyView.swift")
-    let rule = "if decorationKinds.contains(etype) {\n                renderLeaf(etype).accessibilityHidden(true)"
-    #expect(src.components(separatedBy: rule).count - 1 == 1, "the central rule, once")
-    #expect(src.components(separatedBy: ".accessibilityHidden(true)").count - 1 == 1,
-            "no other `.accessibilityHidden(true)` in YamlPanelBodyView.swift")
+    let rules = [
+        "if decorationKinds.contains(etype) {\n                renderLeaf(etype).accessibilityHidden(true)",
+        "} else if Self.hidesStrippedChrome(element, context) {",
+    ]
+    for rule in rules {
+        #expect(src.components(separatedBy: rule).count - 1 == 1, "the rule, once: \(rule.prefix(48))")
+    }
+    #expect(src.components(separatedBy: ".accessibilityHidden(true)").count - 1 == rules.count,
+            "no `.accessibilityHidden(true)` in YamlPanelBodyView.swift but at the named rules")
 }
 
 /// Row 318: a leaf is named by its summary when its kind takes one; a
