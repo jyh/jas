@@ -114,15 +114,17 @@ public struct DependencyIndex: Equatable {
         // impossible) duplicate-id case.
         var targetable = Set<String>()
         var outEdges: [String: [String]] = [:]
-        for layer in doc.layers {
+        for (li, layer) in doc.layers.enumerated() {
             // Drive the recursive walk on the Layer wrapped as an Element, so a
             // top-level layer's own id is recorded just like Rust's
             // `walk(layer)` over an `Element::Layer`.
-            walk(.layer(layer), &targetable, &outEdges)
+            walk(.layer(layer), &targetable, &outEdges, [li], "")
         }
-        let sortedMasters = doc.symbols.sorted { ($0.id ?? "") < ($1.id ?? "") }
-        for master in sortedMasters {
-            walk(master, &targetable, &outEdges)
+        // A master's id-less referrers are keyed by its index in doc.symbols
+        // (its stored order), not its place in this id-sorted walk.
+        let sortedMasters = doc.symbols.enumerated().sorted { ($0.element.id ?? "") < ($1.element.id ?? "") }
+        for (mi, master) in sortedMasters {
+            walk(master, &targetable, &outEdges, [mi], "/symbols")
         }
 
         // Phase 2: build `deps` (sorted out-edges) and `rdeps` (reverse), and
@@ -186,16 +188,20 @@ extension DependencyIndex {
     /// into **Group/Layer children only** — the SAME walk discipline as
     /// ``walk(_:_:_:)``: a `CompoundShape`'s operands are opaque (the node walk
     /// never enters them), so an id that exists only inside an operand is not a
-    /// node and is not collected. The set de-dups inherently.
-    private static func collectIds(_ elem: Element, _ ids: inout Set<String>) {
+    /// node and is not collected. An id-less referrer is collected by its
+    /// ``dependencyPathKey(_:_:)`` (`path` is `elem`'s own path), so a referrer
+    /// deleted with its target is not orphaned. The set de-dups inherently.
+    private static func collectIds(_ elem: Element, _ ids: inout Set<String>, _ path: ElementPath) {
         if let id = elem.id {
             ids.insert(id)
+        } else if !elementDependencies(elem).isEmpty {
+            ids.insert(dependencyPathKey(path, ""))
         }
         switch elem {
         case .group(let g):
-            for child in g.children { collectIds(child, &ids) }
+            for (i, child) in g.children.enumerated() { collectIds(child, &ids, path + [i]) }
         case .layer(let l):
-            for child in l.children { collectIds(child, &ids) }
+            for (i, child) in l.children.enumerated() { collectIds(child, &ids, path + [i]) }
         default:
             break
         }
@@ -205,7 +211,8 @@ extension DependencyIndex {
     /// elsewhere would be orphaned — left pointing at a now-deleted target?".
     ///
     /// Returns the **sorted, de-duplicated** ids of references that point at an
-    /// id which is being deleted but are not themselves in the deletion set.
+    /// id which is being deleted but are not themselves in the deletion set. An
+    /// id-less reference is returned by its ``dependencyPathKey(_:_:)`` (row 325).
     ///
     /// Algorithm (REFERENCE_GRAPH.md, locked semantics):
     /// 1. `deletedIds` — the id-bearing ids within every deletion subtree.
@@ -229,7 +236,7 @@ extension DependencyIndex {
         var deletedIds = Set<String>()
         for path in deletionPaths {
             if let elem = doc.tryGetElement(path) {
-                collectIds(elem, &deletedIds)
+                collectIds(elem, &deletedIds, path)
             }
             // Invalid paths are skipped (no element resolves).
         }
@@ -287,7 +294,9 @@ private func elementDependencies(_ elem: Element) -> [ElementRef] {
 /// document).
 private func walk(_ elem: Element,
                   _ targetable: inout Set<String>,
-                  _ outEdges: inout [String: [String]]) {
+                  _ outEdges: inout [String: [String]],
+                  _ path: ElementPath,
+                  _ prefix: String) {
     if let id = elem.id {
         // Insert the node into the targetable set (first occurrence wins).
         let isFirst = targetable.insert(id).inserted
@@ -297,16 +306,34 @@ private func walk(_ elem: Element,
                 outEdges[id] = edges
             }
         }
+    } else {
+        // Row 325: an ID-LESS referrer records its edges under its path key,
+        // and is never targetable (nothing can name it).
+        let edges = elementDependencies(elem).map { $0.id }
+        if !edges.isEmpty {
+            outEdges[dependencyPathKey(path, prefix)] = edges
+        }
     }
     // Recurse into Group/Layer children ONLY — never a compound's operands.
     switch elem {
     case .group(let g):
-        for child in g.children { walk(child, &targetable, &outEdges) }
+        for (i, child) in g.children.enumerated() { walk(child, &targetable, &outEdges, path + [i], prefix) }
     case .layer(let l):
-        for child in l.children { walk(child, &targetable, &outEdges) }
+        for (i, child) in l.children.enumerated() { walk(child, &targetable, &outEdges, path + [i], prefix) }
     default:
         break
     }
+}
+
+/// Row 325: the key of an ID-LESS referrer, its path joined by `/` with a
+/// leading `/` (`/0/8`; `/symbols/<master>/...` inside a master, with
+/// `prefix = "/symbols"`). No minted id takes this form, so a key never
+/// collides with an id. An imported `<use href="#a"/>` with no id is a live
+/// reference; before this key it had no node and no edge, so deleting its
+/// target orphaned it with no confirm (flask STATUS 1109). Twin of Rust
+/// `path_key` and the reference's `path_key` (dependency_index.py).
+public func dependencyPathKey(_ path: ElementPath, _ prefix: String) -> String {
+    prefix + path.map { "/\($0)" }.joined()
 }
 
 // MARK: - Topological ordering (Phase 4a — LOCKED)

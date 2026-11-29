@@ -6263,7 +6263,7 @@
       ]
     },
     "brush_options_confirm": {
-      "description": "Confirm the Brush Options dialog. Per-mode dispatch:\ncreate \u2014 assemble a new brush dict from dialog state (name,\n  type, type-specific params), call brush.append on the\n  selected library, close the dialog. The slug is generated\n  from the brush_name (lowercased, non-alphanum stripped).\nlibrary_edit \u2014 assemble a patch dict from the dialog state\n  delta and open the Apply to Strokes confirm sub-dialog;\n  the sub-dialog's Apply button triggers the actual\n  brush.update + re-render.\ninstance_edit \u2014 write the dialog state delta as\n  stroke_brush_overrides JSON on the selected element via\n  doc.set_attr_on_selection.\n\nPhase 1 wires create + instance_edit; library_edit defers the brush.update + re-render to the Apply sub-dialog so the user retains the chance to cancel between dialog confirms.\n",
+      "description": "Confirm the Brush Options dialog. Per-mode dispatch:\ncreate \u2014 assemble a new brush dict from dialog state (name,\n  type, type-specific params), call brush.append on the\n  selected library, close the dialog. The slug is generated\n  from the brush_name (lowercased, non-alphanum stripped).\nlibrary_edit \u2014 change NOTHING yet: open the Apply to Strokes\n  confirm (apply_to_strokes_confirm) OVER Brush Options, which\n  stays open with the person's edits pending. The confirm's\n  Apply (apply_brush_changes_to_strokes) commits the edit to\n  the master brush, which every stroke using it then draws\n  with, and closes both dialogs; its Cancel closes only the\n  confirm, so the person is back in Brush Options with the\n  edits as they typed them and the library untouched.\ninstance_edit \u2014 write the dialog state delta as\n  stroke_brush_overrides JSON on the selected element via\n  doc.set_attr_on_selection.\n\nRow 324 (BRP-102): until 2026-11-28 library_edit committed at OK and the confirm was unreachable in every port.\n",
       "category": "brushes",
       "params": {
         "mode": {
@@ -6280,10 +6280,30 @@
       },
       "effects": [
         {
-          "brush.options_confirm": {}
-        },
-        {
-          "close_dialog": "None"
+          "if": {
+            "condition": "param.mode == 'library_edit'",
+            "then": [
+              {
+                "open_dialog": {
+                  "id": "apply_to_strokes_confirm",
+                  "nested": true,
+                  "params": {
+                    "brush_name": "dialog.brush_name",
+                    "library": "param.library",
+                    "brush_slug": "param.brush_slug"
+                  }
+                }
+              }
+            ],
+            "else": [
+              {
+                "brush.options_confirm": {}
+              },
+              {
+                "close_dialog": "None"
+              }
+            ]
+          }
         }
       ]
     },
@@ -6788,7 +6808,7 @@
       ]
     },
     "apply_brush_changes_to_strokes": {
-      "description": "Apply pending brush-edits to every element whose stroke_brush references the named library/slug. The brush_options_confirm action stashes the patch on dialog state before opening the Apply to Strokes confirm dialog; this action commits via brush.update and triggers a canvas re-render. Per BRUSH_OPTIONS_DIALOG.md \u00a7Apply to Strokes.\n",
+      "description": "The Apply to Strokes confirm's Apply. Close the confirm, which puts Brush Options (still holding the person's edits) on top again; commit those edits to the master brush named by library/slug through brush.options_confirm's library_edit branch, after which every element whose stroke_brush references it draws with the edited brush; then close Brush Options. Per BRUSH_OPTIONS_DIALOG.md \u00a7Apply to Strokes. Row 324 (BRP-102): until 2026-11-28 this was a log stub that no button could reach.\n",
       "category": "brushes",
       "params": {
         "library": {
@@ -6800,7 +6820,10 @@
       },
       "effects": [
         {
-          "log": "apply_brush_changes_to_strokes (library={{param.library}}, brush={{param.brush_slug}})"
+          "close_dialog": "None"
+        },
+        {
+          "brush.options_confirm": {}
         },
         {
           "close_dialog": "None"

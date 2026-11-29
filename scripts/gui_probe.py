@@ -269,6 +269,14 @@ class GuiProbe:
             "--no-first-run", "--no-default-browser-check",
             "--hide-scrollbars",          # scrollbars perturb element rects
             "--force-device-scale-factor=1",
+            # Row 326: Chrome on macOS copies its own app bundle into
+            # $TMPDIR/../X/com.google.Chrome.code_sign_clone at every launch
+            # and LEAVES it after a clean exit (measured 11-28: one headless
+            # launch, 0 -> 1 clone; with this flag, 1 -> 1). One per check,
+            # so a GUIEYES run left dozens. They share blocks with the
+            # installed app (removing one freed 0 MiB), so this is clutter,
+            # not space; Linux ignores an unknown feature name.
+            "--disable-features=MacAppCodeSignClone",
         ]
         if self.headless:
             args.append("--headless=new")
