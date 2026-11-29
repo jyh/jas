@@ -2458,7 +2458,7 @@ fn run_yaml_effects_named(
     // the whole action is one undo step. commit_txn is a no-op if nothing opened.
     let owns_txn = st.tabs.get(st.active_tab).map_or(false, |t| !t.model.in_txn());
     for eff in effects {
-        deferred.extend(run_yaml_effect(eff, &mut scope, st));
+        deferred.extend(run_yaml_effect(eff, &mut scope, st, action_name));
     }
     if owns_txn {
         if let Some(t) = st.tabs.get_mut(st.active_tab) {
@@ -2478,6 +2478,10 @@ fn run_yaml_effect(
     eff: &serde_json::Value,
     eval_ctx: &mut serde_json::Value,
     st: &mut crate::workspace::app_state::AppState,
+    // The enclosing action's verb, handed to a nested `foreach` or `if` body
+    // so a transaction that opens INSIDE it is named with the action when the
+    // body's batch commits it (row 327; `effects::run_one` the same).
+    action_name: Option<&str>,
 ) -> Vec<serde_json::Value> {
     let mut deferred = Vec::new();
 
@@ -2675,7 +2679,7 @@ fn run_yaml_effect(
                 m.insert(var_name.to_string(), item.clone());
                 m.insert("_index".to_string(), serde_json::json!(i));
             }
-            deferred.extend(run_yaml_effects(&body, &iter_ctx, st));
+            deferred.extend(run_yaml_effects_named(&body, &iter_ctx, st, action_name));
         }
         return deferred;
     }
@@ -2796,8 +2800,9 @@ fn run_yaml_effect(
         let result = super::expr::eval(condition, &*eval_ctx);
         let branch = if result.to_bool() { "then" } else { "else" };
         if let Some(serde_json::Value::Array(branch_effs)) = cond.get(branch) {
-            // Nested list: own scope, doesn't leak back
-            deferred.extend(run_yaml_effects(branch_effs, eval_ctx, st));
+            // Nested list: own scope, doesn't leak back. A transaction that
+            // opens in the branch is named with the action (row 327).
+            deferred.extend(run_yaml_effects_named(branch_effs, eval_ctx, st, action_name));
         }
         return deferred;
     }
@@ -12616,6 +12621,31 @@ mod tests {
         assert_eq!(layers.len(), 1);
         assert_eq!(tab_layer(&st, 0).name(), "B");
         assert_eq!(st.layers_panel_selection.len(), 0);
+    }
+
+    /// Row 327: a transaction opened INSIDE a branch is named with its action.
+    /// `delete_layer_selection` now holds its `snapshot` in an `if`'s `else`,
+    /// and the transaction opens lazily there, so the nested batch owns and
+    /// commits it. Until this row a nested batch was run with no action name,
+    /// so that commit was anonymous (`name=None`): Swift's
+    /// `productionRouteDeleteLayerSelectionJournalsDeleteAt` caught it, and this
+    /// is its Rust twin. (The canvas `delete_selection` has had the same shape
+    /// since 10-26; nothing pinned its name.)
+    #[test]
+    fn production_route_names_the_layers_delete_opened_inside_its_branch() {
+        let mut st = make_state_with_layers(vec![
+            ("A".into(), Visibility::Preview, false),
+            ("B".into(), Visibility::Preview, false),
+            ("C".into(), Visibility::Preview, false),
+        ]);
+        st.layers_panel_selection = vec![vec![0], vec![2]];
+        let before = st.tabs[st.active_tab].model.journal().len();
+        dispatch_action("delete_layer_selection", &serde_json::Map::new(), &mut st);
+        let model = &st.tabs[st.active_tab].model;
+        assert_eq!(model.journal().len(), before + 1, "one transaction for the whole delete");
+        let txn = model.journal().last().expect("a committed transaction");
+        assert_eq!(txn.name.as_deref(), Some("delete_layer_selection"));
+        assert_eq!(txn.ops.iter().map(|o| o.op.as_str()).collect::<Vec<_>>(), vec!["delete_at", "delete_at"]);
     }
 
     /// Row 327: a referenced rect, its live reference at [0,1], and the given

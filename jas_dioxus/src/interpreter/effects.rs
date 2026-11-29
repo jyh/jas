@@ -321,7 +321,7 @@ fn run_effects_into<'h>(
                     continue;
                 }
                 run_one(map, &ctx, store, model.as_deref_mut(), actions, dialogs,
-                        host.as_deref_mut(), report);
+                        action_name, host.as_deref_mut(), report);
                 if let Some((as_name, v)) = bound {
                     if let Some(m) = ctx.to_mut().as_object_mut() {
                         m.insert(as_name, v);
@@ -339,7 +339,7 @@ fn run_effects_into<'h>(
                 one.insert(s.clone(), serde_json::Value::Null);
                 let mut sub = EffectsReport::default();
                 run_one(&one, &ctx, store, model.as_deref_mut(), actions, dialogs,
-                        host.as_deref_mut(), &mut sub);
+                        action_name, host.as_deref_mut(), &mut sub);
                 if sub.unhandled == [Unhandled::UnknownEffect(s.clone())] {
                     report.unhandled.push(Unhandled::BareString(s.clone()));
                 } else {
@@ -366,7 +366,7 @@ fn run_effects_into<'h>(
             });
             if let serde_json::Value::Object(map) = &dispatch_effect {
                 run_one(map, &ctx, store, model.as_deref_mut(),
-                        actions, dialogs, host.as_deref_mut(), report);
+                        actions, dialogs, None, host.as_deref_mut(), report);
             }
             store.set_firing_on_change(false);
         }
@@ -621,6 +621,11 @@ fn run_one<'h>(
     mut model: Option<&mut Model>,
     actions: Option<&serde_json::Value>,
     dialogs: Option<&serde_json::Value>,
+    // The enclosing action's verb, handed to a nested branch (`let`/`in`,
+    // `foreach`, `if`) so a transaction that opens INSIDE the branch is named
+    // with it when the branch's batch commits it (row 327). A branch that
+    // runs under an already-open transaction does not own it and names nothing.
+    action_name: Option<&str>,
     mut host: Option<&mut (dyn EffectHost + 'h)>,
     report: &mut EffectsReport,
 ) {
@@ -792,8 +797,10 @@ fn run_one<'h>(
             }
         }
         if let Some(serde_json::Value::Array(in_effects)) = effect.get("in") {
-            // Nested run_effects (let/in) — `owns_txn` is false here, so the
-            // outer batch keeps ownership and naming; pass None (OP_LOG.md §9).
+            // Nested run_effects (let/in). Under the outer batch's open
+            // transaction `owns_txn` is false here and the outer names it; one
+            // that opens inside this branch is named with the action (row 327,
+            // OP_LOG.md §9).
             run_effects_into(
                 in_effects,
                 &extended_ctx,
@@ -801,7 +808,7 @@ fn run_one<'h>(
                 model.as_deref_mut(),
                 actions,
                 dialogs,
-                None,
+                action_name,
                 host.as_deref_mut(), report,
             );
         }
@@ -834,7 +841,7 @@ fn run_one<'h>(
                 }
                 run_effects_into(
                     body, &iter_ctx, store,
-                    model.as_deref_mut(), actions, dialogs, None, host.as_deref_mut(), report);
+                    model.as_deref_mut(), actions, dialogs, action_name, host.as_deref_mut(), report);
             }
         }
         return;
@@ -897,11 +904,11 @@ fn run_one<'h>(
         if result.to_bool() {
             run_effects_into(
                 &then_effects, ctx, store,
-                model.as_deref_mut(), actions, dialogs, None, host.as_deref_mut(), report);
+                model.as_deref_mut(), actions, dialogs, action_name, host.as_deref_mut(), report);
         } else {
             run_effects_into(
                 &else_effects, ctx, store,
-                model.as_deref_mut(), actions, dialogs, None, host.as_deref_mut(), report);
+                model.as_deref_mut(), actions, dialogs, action_name, host.as_deref_mut(), report);
         }
         return;
     }

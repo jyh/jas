@@ -4382,8 +4382,9 @@ struct TreeViewContent: View {
         LayersPanel.eyeClick(path: path, option: modifierFlags.contains(.option), model: model)
     }
 
-    /// Delete/Backspace in the tree: through the panel dispatch, where the
-    /// one orphan gate lives (``LayersPanel/keyboardDelete``, STATUS-jas row 141).
+    /// Delete/Backspace in the tree: through the panel dispatch
+    /// (``LayersPanel/keyboardDelete``, STATUS-jas row 141), which runs
+    /// `delete_layer_selection`, whose YAML holds the orphan gate (row 327).
     private func performDeleteSelection() {
         LayersPanel.keyboardDelete(model: model, onDialogOpened: { onStoreDialogOpened?(nil) })
     }

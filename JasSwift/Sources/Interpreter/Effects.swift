@@ -99,13 +99,14 @@ func runEffects(
                     bind(&extended, name, val)
                 }
                 // Nested runEffects (let/in): `model` rides along so an op
-                // applied here records into the owner's open transaction, but
-                // `actionName: nil` (and `ownsTxn == false` here) keeps naming
-                // + commit with the owning batch. OP_LOG.md §9.
+                // applied here records into the owner's open transaction
+                // (`ownsTxn == false` here, so the owner names + commits it). A
+                // transaction that opens INSIDE this branch is the branch's to
+                // commit, so it is named with the action (row 327). OP_LOG.md §9.
                 runEffects(inEffects, ctx: extended, store: store,
                            actions: actions, dialogs: dialogs,
                            platformEffects: platformEffects,
-                           schema: schema, model: model, actionName: nil,
+                           schema: schema, model: model, actionName: actionName,
                            diagnostics: &diagnostics)
                 continue
             }
@@ -126,11 +127,13 @@ func runEffects(
                 var iterCtx = threadedCtx
                 iterCtx[varName] = item.value
                 iterCtx["_index"] = i
-                // Nested runEffects (foreach body): owner keeps naming/commit.
+                // Nested runEffects (foreach body): under an open transaction
+                // the owner keeps naming/commit; one opened here is named with
+                // the action (row 327).
                 runEffects(body, ctx: iterCtx, store: store,
                            actions: actions, dialogs: dialogs,
                            platformEffects: platformEffects,
-                           schema: schema, model: model, actionName: nil,
+                           schema: schema, model: model, actionName: actionName,
                            diagnostics: &diagnostics)
             }
             continue
@@ -153,7 +156,8 @@ func runEffects(
         if handled { continue }
         runOne(effect, ctx: threadedCtx, store: store, actions: actions,
                dialogs: dialogs, platformEffects: platformEffects,
-               schema: schema, model: model, diagnostics: &diagnostics)
+               schema: schema, model: model, actionName: actionName,
+               diagnostics: &diagnostics)
     }
     // Dialog on_change post-batch hook. Fires the action declared on
     // the open dialog's on_change field whenever this batch mutated
@@ -342,6 +346,10 @@ private func runOne(
     platformEffects: [String: PlatformEffect] = [:],
     schema: Bool = false,
     model: Model? = nil,
+    // The enclosing action's verb, handed to a nested `if` branch so a
+    // transaction that opens INSIDE the branch is named with it when the
+    // branch's batch commits it (row 327; Rust's `run_one` the same).
+    actionName: String? = nil,
     diagnostics: inout [Diagnostic]
 ) {
     // STATUS-jas item 37: toggle `value` (an expression) in the LIST
@@ -589,19 +597,21 @@ private func runOne(
         let result = evaluate(condExpr, context: evalCtx)
         if result.toBool() {
             if !thenEffects.isEmpty {
-                // Nested branch: model rides along (ops join the owner's txn);
-                // actionName: nil so the owner names/commits. OP_LOG.md §9.
+                // Nested branch: model rides along (ops join the owner's txn,
+                // and the owner names/commits it). A transaction that opens
+                // INSIDE the branch (its `snapshot`) is the branch's to commit,
+                // so it carries the action's name (row 327). OP_LOG.md §9.
                 runEffects(thenEffects, ctx: ctx, store: store,
                            actions: actions, dialogs: dialogs,
                            platformEffects: platformEffects,
-                           schema: schema, model: model, actionName: nil,
+                           schema: schema, model: model, actionName: actionName,
                            diagnostics: &diagnostics)
             }
         } else if !elseEffects.isEmpty {
             runEffects(elseEffects, ctx: ctx, store: store,
                        actions: actions, dialogs: dialogs,
                        platformEffects: platformEffects,
-                       schema: schema, model: model, actionName: nil,
+                       schema: schema, model: model, actionName: actionName,
                        diagnostics: &diagnostics)
         }
         return
