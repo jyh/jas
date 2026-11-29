@@ -17997,14 +17997,11 @@
             },
             "children": [
               {
-                "type": "icon_button",
-                "icon": "search",
-                "summary": "Search",
+                "type": "icon",
+                "name": "search",
                 "style": {
-                  "size": 14
-                },
-                "bind": {
-                  "disabled": "true"
+                  "width": 14,
+                  "height": 14
                 }
               },
               {

@@ -514,14 +514,15 @@ content:
       layout: row
       style: { padding: "4 6", gap: 4, alignment: center }
       children:
-        - type: icon_button
-          icon: search
-          # Row 317b: named for now; it has no action, and turning it into a
-          # plain icon moves every port's layout goldens, so that is its own row.
-          summary: "Search"
-          style: { size: 14 }
-          bind:
-            disabled: "true"
+        # Row 323: the magnifier is DECORATION beside the search field, a
+        # plain icon like the Character panel's field icons. It has no
+        # action, so it is not a control and takes no summary: as a disabled
+        # `icon_button` named "Search" (row 317b's stopgap), every screen
+        # reader announced a button that did nothing. 14 x 14 is the box the
+        # button had, so the field beside it does not move.
+        - type: icon
+          name: search
+          style: { width: 14, height: 14 }
         - id: lp_search_input
           type: text_input
           summary: "Search layers"

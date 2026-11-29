@@ -41,6 +41,9 @@ EACH CHECK IS A DEFECT CLASS, NOT A WIDGET
   tree_rows_named          the native Layers rows and select squares must
                            reach a screen reader named in the SPEC's words
                            (row 316)
+  search_icon_decorative   the Layers search magnifier is drawn and reaches a
+                           screen reader as nothing: no control role, no name
+                           (row 323; it was a disabled "Search" button)
   leaf_summary_named       every drawn leaf the spec names by its summary
                            (an input, a select, a slider, a swatch, a toggle,
                            an icon button, a group) must reach a screen reader
@@ -113,6 +116,10 @@ is a usage error (exit 2), never a fake red.
   unnamed_tree_row     tree_rows_named          strip `role` and `aria-label`
                                                 from every Layers row and its
                                                 select square
+  announced_magnifier  search_icon_decorative   give the Layers search magnifier
+                                                a button role and the name
+                                                "Search", the disabled button it
+                                                was before row 323
 
 SCORING (`--regress`). The verdict is INVERTED, but not blindly — a red for
 the wrong reason proves nothing:
@@ -436,6 +443,15 @@ FAULTS = {
     "unnamed_tree_row": Fault(lambda p: _fault_unnamed_tree_row(p),
                               "tree_rows_named",
                               "is a NAMED GROUP"),
+    # Row 323: owns search_icon_decorative. Gives the magnifier back the
+    # disabled "Search" button's semantics it had before it became an `icon`.
+    "announced_magnifier": Fault(lambda p: p.cdp.evaluate(
+                                     "(()=>{const e=document.querySelector('#lp_search_bar > *');"
+                                     "if(!e)return false;e.setAttribute('role','button');"
+                                     "e.setAttribute('aria-label','Search');"
+                                     "e.setAttribute('aria-disabled','true');return true;})()"),
+                                 "search_icon_decorative",
+                                 "reaches a screen reader as nothing"),
 }
 
 
@@ -1452,6 +1468,44 @@ def _spec_node(node, want: str):
     if isinstance(node, list):
         return next((r for r in map(lambda v: _spec_node(v, want), node) if r), None)
     return None
+
+
+@check("search_icon_decorative",
+       "the Layers search magnifier is drawn, and reaches a screen reader as "
+       "nothing: no control, no name (row 323)")
+def search_icon_decorative(ctx: Ctx):
+    """`lp_search_bar`'s first child is the magnifier beside the search field.
+    It has no action, so it is a DECORATION (a plain `icon`, like the
+    Character panel's field icons), and a screen reader must not meet it: no
+    role that is a control, and no name. Before row 323 it was an
+    `icon_button` with `bind.disabled: "true"`, so every screen reader
+    announced a disabled "Search" button that did nothing. The glyph must
+    still be drawn: an SVG of at least 10 px a side inside the bar."""
+    p = ctx.p
+    with open(WORKSPACE_JSON, encoding="utf-8") as f:
+        bar = _spec_node(json.load(f), "lp_search_bar")
+    first = ((bar or {}).get("children") or [{}])[0]
+    ctx.note(f"spec: lp_search_bar's first child is {first.get('type')!r} {first.get('name') or first.get('icon')!r}")
+    if not p.exists("css:#lp_search_bar"):
+        p.click("layers_panel_content_tab")
+        time.sleep(0.5)
+    ctx.want(p.exists("css:#lp_search_bar > *"), "the Layers search bar is drawn")
+    ctx.shot("layers_search_bar", "css:#lp_search_bar")
+    glyph = p.cdp.evaluate(
+        "(()=>{const e=document.querySelector('#lp_search_bar > *');"
+        "const s=e&&e.querySelector('svg');if(!s)return null;"
+        "const r=s.getBoundingClientRect();return [r.width,r.height];})()")
+    ctx.note(f"magnifier svg: {glyph!r}")
+    ctx.want(bool(glyph) and min(glyph) >= 10,
+             f"the magnifier glyph is drawn, at least 10 px a side ({glyph!r})")
+    ctx.inject("announced_magnifier")
+    ax = _ax_of(p, "#lp_search_bar > :first-child")
+    ctx.note(f"magnifier AX: {ax!r}")
+    controls = {"button", "checkbox", "combobox", "link", "menuitem", "radio",
+                "slider", "spinbutton", "switch", "tab", "textbox"}
+    node = ax[0] if ax else {}
+    ctx.want(bool(ax) and (node.get("ignored") or (node.get("role") not in controls and not node.get("name"))),
+             f"the magnifier reaches a screen reader as nothing: no control role and no name ({node!r})")
 
 
 @check("tree_rows_named",
