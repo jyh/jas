@@ -485,6 +485,20 @@ pub fn selection_orphan_count(doc: &crate::document::document::Document) -> usiz
     crate::document::dependency_index::orphaned_references(doc, &paths).len()
 }
 
+/// `active_document.layers_panel_selection_orphan_count` (runtime_contexts.yaml,
+/// row 327): the same question over the Layers panel's selection. Since row
+/// 327, `delete_layer_selection` asks in its YAML before a delete that strands
+/// one, so the web and the engine (the Windows shell's route) ask alike.
+pub fn layers_panel_selection_orphan_count(
+    doc: &crate::document::document::Document,
+    layers_sel: &[Vec<usize>],
+) -> usize {
+    if layers_sel.is_empty() {
+        return 0;
+    }
+    crate::document::dependency_index::orphaned_references(doc, layers_sel).len()
+}
+
 /// The Layers tree's display label for an element (the renderer's tree and
 /// `element_tree` share it).
 pub fn tree_type_label(elem: &Element) -> &'static str {
@@ -868,6 +882,8 @@ pub fn active_document_view(
         m.insert("selection_has_brushed_stroke".to_string(), has_brushed_stroke.into());
         m.insert("selection_is_single_brushed_stroke".to_string(), single_brushed_stroke.into());
         m.insert("selection_orphan_count".to_string(), selection_orphan_count(doc).into());
+        m.insert("layers_panel_selection_orphan_count".to_string(),
+                 layers_panel_selection_orphan_count(doc, layers_sel).into());
         m.insert("symbol_usage".to_string(), symbol_usage(doc));
         m.insert("symbols".to_string(), symbols_json);
         // Concepts panel Slice 2: attached here too (macro recursion ceiling).

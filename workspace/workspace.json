@@ -2172,33 +2172,50 @@
       ]
     },
     "delete_layer_selection": {
-      "description": "Delete the panel-selected elements from the document. Iterates in reverse path order to keep indices valid across deletions. Deleted elements are placed on the undo stack. After deletion, the panel selection becomes empty.\n",
+      "description": "Delete the panel-selected elements from the document, as one undo step; the panel selection becomes empty. Iterates in reverse path order to keep indices valid across deletions. The delete is reference-aware (warn, then orphan), as delete_selection is on the canvas: when deleting the panel selection would leave one or more live instances pointing at a deleted target (active_document.layers_panel_selection_orphan_count > 0), nothing is deleted yet and the delete_layer_orphan_confirm dialog opens with that count. Its Delete button (delete_layer_orphan_confirm_ok) commits the same delete, and Cancel changes nothing. The panel selection is left as it is while the dialog is open, so the confirm deletes exactly these rows. A panel selection that holds a target and every reference to it strands nothing, so it deletes at once. Every route runs this: the Layers panel's context-menu Delete Selection item and its Delete and Backspace keys. Until 2026-11-28 the ask lived in native gates in the web and Mac dispatchers, and the Windows shell and the reference deleted without asking (STATUS-jas row 327).\n",
       "category": "layers",
       "tier": 3,
       "enabled_when": "active_document.layers_panel_selection_count > 0",
       "effects": [
-        "snapshot",
         {
-          "foreach": {
-            "source": "reverse(panel.layers_panel_selection)",
-            "as": "p"
-          },
-          "do": [
-            {
-              "doc.delete_at": "p"
-            }
-          ]
-        },
-        {
-          "set_panel_state": {
-            "key": "layers_panel_selection",
-            "value": "[]"
+          "if": {
+            "condition": "active_document.layers_panel_selection_orphan_count > 0",
+            "then": [
+              {
+                "open_dialog": {
+                  "id": "delete_layer_orphan_confirm",
+                  "params": {
+                    "count": "active_document.layers_panel_selection_orphan_count"
+                  }
+                }
+              }
+            ],
+            "else": [
+              "snapshot",
+              {
+                "foreach": {
+                  "source": "reverse(panel.layers_panel_selection)",
+                  "as": "p"
+                },
+                "do": [
+                  {
+                    "doc.delete_at": "p"
+                  }
+                ]
+              },
+              {
+                "set_panel_state": {
+                  "key": "layers_panel_selection",
+                  "value": "[]"
+                }
+              }
+            ]
           }
         }
       ]
     },
     "delete_layer_orphan_confirm_ok": {
-      "description": "Confirm the reference-aware Layers-panel delete (warn-then-orphan) from the delete_layer_orphan_confirm dialog. The panel delete entry points open this dialog only when deleting the panel selection would orphan one or more live instances; clicking Delete here commits that delete.\nThis is a DISTINCT action id from delete_layer_selection so the native orphan intercept (which gates delete_layer_selection) does NOT re-fire on this confirm action \u2014 no recursion. The effects are identical to delete_layer_selection (snapshot, then delete each panel-selected path in reverse order, then clear the panel selection) PLUS close the dialog. The panel selection is preserved across opening the dialog (opening it does not clear layers_panel_selection), so this operates on exactly the elements the user was about to delete. Cancel uses dismiss_dialog (no snapshot, no delete).\n",
+      "description": "Confirm the reference-aware Layers-panel delete (warn-then-orphan) from the delete_layer_orphan_confirm dialog. The panel delete entry points open this dialog only when deleting the panel selection would orphan one or more live instances; clicking Delete here commits that delete.\nThis is a DISTINCT action id from delete_layer_selection, whose own effects ask first, so confirming does not ask again (no recursion). The effects are delete_layer_selection's delete branch (snapshot, then delete each panel-selected path in reverse order, then clear the panel selection) PLUS close the dialog. The panel selection is preserved across opening the dialog (opening it does not clear layers_panel_selection), so this operates on exactly the elements the user was about to delete. Cancel uses dismiss_dialog (no snapshot, no delete).\n",
       "category": "dialog",
       "effects": [
         "snapshot",
@@ -10186,6 +10203,7 @@
         "selection_has_brushed_stroke": false,
         "selection_is_single_brushed_stroke": false,
         "selection_orphan_count": 0,
+        "layers_panel_selection_orphan_count": 0,
         "symbol_usage": {},
         "document_setup": {},
         "artboards_count": 0,
@@ -10284,6 +10302,10 @@
         "selection_orphan_count": {
           "type": "int",
           "description": "How many live references (instances) deleting the canvas selection would leave pointing at a deleted target: the references whose target is in the selection, or below a selected container, and which are not themselves deleted (REFERENCE_GRAPH.md). 0 when nothing is selected. delete_selection asks before a delete that strands one.\n"
+        },
+        "layers_panel_selection_orphan_count": {
+          "type": "int",
+          "description": "The same question over the Layers panel's selection (panel.layers_panel_selection) instead of the canvas selection: how many live references (instances) deleting the panel-selected elements would leave pointing at a deleted target, by the same orphan predicate (REFERENCE_GRAPH.md). It counts the same selection layers_panel_selection_count counts, and is 0 when that count is 0. delete_layer_selection asks before a delete that strands one.\n"
         },
         "symbol_usage": {
           "type": "object",
@@ -31849,7 +31871,7 @@
     },
     "delete_layer_orphan_confirm": {
       "summary": "Delete",
-      "description": "Reference-aware delete confirmation (warn-then-orphan) for the Layers panel delete. Deleting elements from the Layers panel can orphan live instances exactly like the primary delete, so the panel delete is gated by the same pure predicate orphaned_references(document, deletion_paths) \u2014 here deletion_paths is the panel selection (the panel-selected paths), NOT the canvas selection. Opened by the panel delete entry points (the panel context-menu \"Delete Selection\" item and the in-panel Delete / Backspace key) ONLY when deleting the panel selection would orphan one or more live instances. When the predicate is empty the panel delete proceeds inline with no dialog (unchanged behavior).\nThe count of would-be-orphaned referrers is passed in as the `count` param and surfaced verbatim in the body text: \"Deleting will leave N live instance(s) empty.\" \u2014 identical wording to the primary delete confirm \u2014 with proper singular (\"instance\") / plural (\"instances\") agreement via the expression-language ternary.\nDelete (the destructive, confirming button): snapshot the document then delete the panel selection (the same delete the inline path runs), then close. The panel selection is preserved across opening the dialog, so the OK action operates on exactly the elements the user was about to delete. Cancel (the safe default): dismiss the dialog and do nothing \u2014 no snapshot, no delete.\n",
+      "description": "Reference-aware delete confirmation (warn-then-orphan) for the Layers panel delete. Deleting elements from the Layers panel can orphan live instances exactly like the primary delete, so the panel delete is gated by the same pure predicate orphaned_references(document, deletion_paths) \u2014 here deletion_paths is the panel selection (the panel-selected paths), NOT the canvas selection. delete_layer_selection's own effects open it (actions.yaml, through active_document.layers_panel_selection_orphan_count), so every panel delete route meets it: the panel context-menu \"Delete Selection\" item and the in-panel Delete / Backspace key. It opens ONLY when deleting the panel selection would orphan one or more live instances. When the predicate is empty the panel delete proceeds inline with no dialog.\nThe count of would-be-orphaned referrers is passed in as the `count` param and surfaced verbatim in the body text: \"Deleting will leave N live instance(s) empty.\" \u2014 identical wording to the primary delete confirm \u2014 with proper singular (\"instance\") / plural (\"instances\") agreement via the expression-language ternary.\nDelete (the destructive, confirming button): snapshot the document then delete the panel selection (the same delete the inline path runs), then close. The panel selection is preserved across opening the dialog, so the OK action operates on exactly the elements the user was about to delete. Cancel (the safe default): dismiss the dialog and do nothing \u2014 no snapshot, no delete.\n",
       "modal": true,
       "params": {
         "count": {

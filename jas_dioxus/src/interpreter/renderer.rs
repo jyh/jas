@@ -677,44 +677,11 @@ fn dispatch_action_in_body(action: &str, params: &serde_json::Map<String, serde_
     }
 
     // Native intercept: reference-aware Layers-panel delete (warn-then-orphan).
-    // The panel delete (context-menu "Delete Selection" item AND the in-panel
-    // Delete/Backspace key) both dispatch the YAML action
-    // delete_layer_selection, which would delete unconditionally. Deleting
-    // panel-selected elements can orphan live instances exactly like the
-    // primary canvas delete, so gate it with the SAME pinned predicate
-    // orphaned_references(doc, deletion_paths) — here deletion_paths is the
-    // PANEL selection (st.layers_panel_selection), NOT doc.selection.
-    // Empty -> fall through and run the action's effects unchanged (no dialog,
-    // no regression). Non-empty -> open the delete_layer_orphan_confirm dialog
-    // with the orphan count and SKIP the normal effects (no mutation). The
-    // dialog's Delete button runs delete_layer_orphan_confirm_ok — a DISTINCT
-    // action id, so this intercept does not re-fire (no recursion). The panel
-    // selection is left intact (opening the dialog does not clear it), so the
-    // OK action deletes exactly the same elements.
-    if action == "delete_layer_selection" {
-        let orphan_count: usize = {
-            let paths: Vec<Vec<usize>> = st.layers_panel_selection.clone();
-            match st.tabs.get(st.active_tab) {
-                Some(tab) => crate::document::dependency_index::orphaned_references(
-                    tab.model.document(),
-                    &paths,
-                )
-                .len(),
-                None => 0,
-            }
-        };
-        if orphan_count > 0 {
-            let mut dlg_params = serde_json::Map::new();
-            dlg_params.insert("count".to_string(), serde_json::json!(orphan_count));
-            return vec![serde_json::json!({
-                "open_dialog": {
-                    "id": "delete_layer_orphan_confirm",
-                    "params": dlg_params,
-                }
-            })];
-        }
-        // orphan_count == 0: fall through to the YAML action (delete inline).
-    }
+    // `delete_layer_selection` asks in its own YAML since row 327 (through
+    // `active_document.layers_panel_selection_orphan_count`, which
+    // `document_views` builds from `st.layers_panel_selection`), so the
+    // native intercept that stood here is retired and the action runs like
+    // any other; the engine (the Windows shell's route) now asks too.
 
     // Native intercept: track the Concepts-panel selection (CONCEPTS.md §6).
     // `concepts_panel_select` is BOTH a generic `set_panel_state` (which drives
@@ -2067,6 +2034,8 @@ pub(crate) fn build_active_document_view(
             m.insert("selection_is_single_brushed_stroke".to_string(), serde_json::Value::Bool(false));
             // Nothing is selected, so a delete strands nothing.
             m.insert("selection_orphan_count".to_string(), serde_json::Value::from(0));
+            // No document: a Layers delete strands nothing either (row 327).
+            m.insert("layers_panel_selection_orphan_count".to_string(), serde_json::Value::from(0));
             // No document: no masters to count.
             m.insert("symbol_usage".to_string(), serde_json::json!({}));
             // No document: no recent colours (`active_document.recent_colors`).
@@ -12647,6 +12616,59 @@ mod tests {
         assert_eq!(layers.len(), 1);
         assert_eq!(tab_layer(&st, 0).name(), "B");
         assert_eq!(st.layers_panel_selection.len(), 0);
+    }
+
+    /// Row 327: a referenced rect, its live reference at [0,1], and the given
+    /// Layers panel selection, in a one-tab web state.
+    fn referenced_rect_state(panel_sel: Vec<Vec<usize>>) -> crate::workspace::app_state::AppState {
+        use crate::document::test_fixture::{model_with, rect};
+        let mut st = make_state_with_layers(vec![("A".into(), Visibility::Preview, false)]);
+        let mut m = model_with(vec![rect(0.0, 0.0, 10.0, 10.0)], &[0]);
+        crate::workspace::menu_native::make_instance(&mut m);
+        crate::document::controller::Controller::set_selection(&mut m, vec![]);
+        st.tabs[st.active_tab].model.set_document_for_test(m.document().clone());
+        st.layers_panel_selection = panel_sel;
+        st
+    }
+
+    /// Row 327: the Layers delete's question over the PANEL selection, which
+    /// `delete_layer_selection` asks in its YAML (runtime_contexts.yaml).
+    #[test]
+    fn active_document_view_publishes_the_layers_panel_selection_orphan_count() {
+        let read = |sel: Vec<Vec<usize>>| build_active_document_view(&referenced_rect_state(sel))
+            ["layers_panel_selection_orphan_count"].clone();
+        assert_eq!(read(vec![]), serde_json::json!(0), "nothing panel-selected");
+        assert_eq!(read(vec![vec![0, 1]]), serde_json::json!(0), "the reference alone");
+        assert_eq!(read(vec![vec![0, 0]]), serde_json::json!(1), "the referenced rect");
+        assert_eq!(read(vec![vec![0, 0], vec![0, 1]]), serde_json::json!(0), "the target and its reference");
+        let mut st = referenced_rect_state(vec![vec![0, 0]]);
+        st.tabs.clear();
+        assert_eq!(build_active_document_view(&st)["layers_panel_selection_orphan_count"], serde_json::json!(0),
+                   "no tab");
+    }
+
+    /// Row 327: the web's Layers delete asks through the YAML. Until this row
+    /// the ask was a native intercept in `dispatch_action_in_body`, and no
+    /// test drove it with a referenced target.
+    #[test]
+    fn delete_layer_selection_asks_through_its_yaml_before_stranding_a_reference() {
+        let mut st = referenced_rect_state(vec![vec![0, 0]]);
+        let doc_json = |st: &crate::workspace::app_state::AppState|
+            crate::geometry::test_json::document_to_test_json(st.tabs[st.active_tab].model.document());
+        let before = doc_json(&st);
+        let deferred = dispatch_action("delete_layer_selection", &serde_json::Map::new(), &mut st);
+        let opened: Vec<_> = deferred.iter().filter_map(|e| e.get("open_dialog")).collect();
+        assert_eq!(opened.len(), 1, "one dialog is asked for: {deferred:?}");
+        assert_eq!(opened[0]["id"], "delete_layer_orphan_confirm");
+        assert_eq!(opened[0]["params"]["count"], serde_json::json!(1), "it names the count");
+        assert_eq!(doc_json(&st), before, "nothing is deleted yet");
+        assert_eq!(st.layers_panel_selection, vec![vec![0, 0]], "the selection is kept for the confirm");
+
+        let mut st = referenced_rect_state(vec![vec![0, 1]]);
+        let deferred = dispatch_action("delete_layer_selection", &serde_json::Map::new(), &mut st);
+        assert!(deferred.iter().all(|e| e.get("open_dialog").is_none()), "no orphan: no dialog {deferred:?}");
+        assert_eq!(tab_layer(&st, 0).children.len(), 1, "the reference is deleted at once");
+        assert!(st.layers_panel_selection.is_empty());
     }
 
     #[test]
