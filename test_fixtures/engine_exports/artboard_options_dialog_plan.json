@@ -69,7 +69,8 @@
           "y": 16
         },
         "static": {
-          "placeholder": "Artboard Name"
+          "placeholder": "Artboard Name",
+          "summary": "Name"
         },
         "type": "text_input",
         "values": {
@@ -189,7 +190,9 @@
           "x": 2,
           "y": 46
         },
-        "static": {},
+        "static": {
+          "summary": "Preset"
+        },
         "type": "select",
         "values": {
           "bind.value": "custom"
@@ -245,7 +248,9 @@
           "x": 10,
           "y": 80
         },
-        "static": {},
+        "static": {
+          "summary": "Width"
+        },
         "type": "number_input",
         "values": {
           "bind.value": "612"
@@ -410,7 +415,9 @@
           "x": -5,
           "y": 80
         },
-        "static": {},
+        "static": {
+          "summary": "X"
+        },
         "type": "number_input",
         "values": {
           "bind.value": "306"
@@ -466,7 +473,9 @@
           "x": 8,
           "y": 114
         },
-        "static": {},
+        "static": {
+          "summary": "Height"
+        },
         "type": "number_input",
         "values": {
           "bind.value": "792"
@@ -518,7 +527,9 @@
           "x": -4,
           "y": 114
         },
-        "static": {},
+        "static": {
+          "summary": "Y"
+        },
         "type": "number_input",
         "values": {
           "bind.value": "396"
@@ -585,7 +596,9 @@
           "x": 5,
           "y": 145
         },
-        "static": {},
+        "static": {
+          "summary": "Orientation"
+        },
         "type": "icon_button_group",
         "values": {
           "bind.value": "portrait"
@@ -662,7 +675,9 @@
           "x": -4,
           "y": 145
         },
-        "static": {},
+        "static": {
+          "summary": "Fill"
+        },
         "type": "select",
         "values": {
           "bind.value": "transparent"
@@ -864,7 +879,9 @@
           "x": -9,
           "y": 307
         },
-        "static": {},
+        "static": {
+          "summary": "Video Ruler Pixel Aspect Ratio"
+        },
         "type": "number_input",
         "values": {
           "bind.value": "1"
