@@ -16,6 +16,11 @@ pub(crate) enum SeedRefusal {
     NoWorkspace,
     UnknownPanel(String),
     UndeclaredPanelKey(String, String),
+    /// Row 319: a declared key the engine's colour SLICE derives (a channel of
+    /// the active colour), which a store copy would mask in every later plan.
+    /// Built by the FFI seed door only, where the slice lives.
+    #[allow(dead_code)] // constructed under the `ffi` feature only (ffi.rs `script_seed_panel`)
+    SliceOwnedKey(String, String),
 }
 
 impl SeedRefusal {
@@ -26,6 +31,7 @@ impl SeedRefusal {
             SeedRefusal::NoWorkspace => "NoWorkspace",
             SeedRefusal::UnknownPanel(_) => "UnknownPanel",
             SeedRefusal::UndeclaredPanelKey(..) => "UndeclaredPanelKey",
+            SeedRefusal::SliceOwnedKey(..) => "SliceOwnedKey",
         }
     }
 }
@@ -36,6 +42,7 @@ impl std::fmt::Display for SeedRefusal {
             SeedRefusal::NoWorkspace => write!(f, "no workspace"),
             SeedRefusal::UnknownPanel(p) => write!(f, "UnknownPanel {p}"),
             SeedRefusal::UndeclaredPanelKey(p, k) => write!(f, "UndeclaredPanelKey {p}.{k}"),
+            SeedRefusal::SliceOwnedKey(p, k) => write!(f, "SliceOwnedKey {p}.{k} (the colour slice derives it; seed `mode` or the colour)"),
         }
     }
 }
