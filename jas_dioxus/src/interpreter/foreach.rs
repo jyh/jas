@@ -94,6 +94,22 @@ pub fn row_id(template: &str, ctx: &Value) -> Option<String> {
     Some(out)
 }
 
+/// Row 316 (309d): the accessible label a shell gives an element, from its
+/// `summary` (SCHEMA.md: "a shell's accessible name"). A literal summary is
+/// itself; a templated one resolves by [`row_id`], the plan's rule (only the
+/// row's own variable, a plain path, a non-empty value), or is withheld; an
+/// absent, empty or non-string summary is no label. Never a raw template.
+pub fn ax_label(node: &Value, ctx: &Value) -> Option<String> {
+    let summary = node.get("summary")?.as_str()?;
+    if summary.is_empty() {
+        return None;
+    }
+    if !summary.contains("{{") {
+        return Some(summary.to_string());
+    }
+    row_id(summary, ctx)
+}
+
 /// Ruling 1054 condition 3: given every id one plan carries, each paired with
 /// whether that carrier RESOLVED it, the ids to withhold from EVERY carrier:
 /// a non-empty id carried more than once when at least one carrier resolved
@@ -138,6 +154,23 @@ mod tests {
         assert_eq!(row_scopes(&node, &json!({"x": 3})), Some(vec![]));
         let rows = row_scopes(&node, &json!({"x": [1]})).unwrap();
         assert_eq!(rows[0]["item"]["_value"], 1, "the default name is `item`");
+    }
+
+    /// Row 316 (309d): the accessible label a shell gives an element is its
+    /// `summary`: a literal is itself, a templated one resolves by `row_id`
+    /// (the plan's rule) or is withheld, never a raw template; no summary, or
+    /// an empty one, is no label. The Swift twin is `RowIdTests.swift`.
+    #[test]
+    fn ax_label_is_the_summary_resolved_by_the_row_rule() {
+        let row = scope("node", json!({"name_or_type": "Rectangle", "name": ""}));
+        let label = |summary: Value| ax_label(&json!({"type": "container", "summary": summary}), &row);
+        assert_eq!(label(json!("Element hierarchy")).as_deref(), Some("Element hierarchy"), "a literal is itself");
+        assert_eq!(label(json!("Select {{node.name_or_type}}")).as_deref(), Some("Select Rectangle"), "the row's own");
+        assert_eq!(label(json!("{{g.k}}")), None, "an outer loop's variable is withheld");
+        assert_eq!(label(json!("{{node.name}}")), None, "an empty value is withheld");
+        assert_eq!(label(json!("")), None, "an empty summary is no label");
+        assert_eq!(label(json!(3)), None, "a non-string is no label");
+        assert_eq!(ax_label(&json!({"type": "container"}), &row), None, "no summary, no label");
     }
 
     /// Row 302 / ruling 1054: `row_id` is the ONE resolver of a foreach

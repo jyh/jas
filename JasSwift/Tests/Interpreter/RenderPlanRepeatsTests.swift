@@ -103,3 +103,33 @@ import Testing
         #expect(iterationChain(leafPath: [0], repeats: reps) == [])
     }
 }
+
+/// Row 316 (309d): the Path B layout pass records each foreach row's OWN
+/// variable (`rowAsKey`), as the engine's `row_scopes` and the web's plan do,
+/// so a row template resolves on Path B. Measured on a slot 11-28: the Mac
+/// labelled 0 of 9 brush tiles and 0 of 1 Artboards rows (both chrome entries
+/// with a `{{row.name}}` summary) while its native Layers rows read 4 of 4,
+/// because this pass bound the variable and never recorded it, so `rowId`
+/// withheld every row template. The inner loop's variable is the innermost.
+@Test func thePathBLayoutRecordsEachRowsOwnVariable() {
+    let row: [String: Any] = ["type": "container", "summary": "{{it.name}}",
+                              "style": ["height": 20, "border": "1px solid #555"],
+                              "children": [["type": "text", "id": "nm", "content": "{{it.name}}"]]]
+    let panel: [String: Any] = ["content": ["type": "col", "children": [
+        ["type": "col", "id": "list", "foreach": ["source": "items", "as": "it"], "do": row],
+        ["type": "col", "foreach": ["source": "groups", "as": "g"],
+         "do": ["type": "col", "foreach": ["source": "g.kids", "as": "k"],
+                "do": ["type": "text", "id": "kid", "content": "{{k.name}}"]]],
+    ] as [Any]] as [String: Any]]
+    let ctx: [String: Any] = ["items": [["name": "A"], ["name": "B"]],
+                              "groups": [["kids": [["name": "x"]]]]]
+    let plan = PanelLayout.renderPlan(panel, availW: 228, availH: 0, ctx: ctx)
+    let chrome = plan.chrome.filter { ($0.node["summary"] as? String) != nil }
+    #expect(chrome.count == 2, "the two bordered rows are chrome: \(chrome.count)")
+    #expect(chrome.map { $0.ctx[rowAsKey] as? String } == ["it", "it"], "each row records its own variable")
+    #expect(chrome.map { yamlAxLabel($0.node, $0.ctx) } == ["A", "B"], "so its summary resolves")
+    let names = plan.leaves.filter { $0.node["id"] as? String == "nm" }
+    #expect(names.map { $0.ctx[rowAsKey] as? String } == ["it", "it"], "a row's leaves are in its scope")
+    let kid = plan.leaves.filter { $0.node["id"] as? String == "kid" }
+    #expect(kid.map { $0.ctx[rowAsKey] as? String } == ["k"], "the inner loop's variable is the innermost")
+}

@@ -205,6 +205,7 @@ public enum PanelLayout {
                 data["_index"] = k
                 var childCtx = ctx
                 childCtx[varName] = data
+                childCtx[rowAsKey] = varName  // row 316: as `foreach` records it
                 repeatsOf(template, path: path + [k], ctx: childCtx, out: &out)
             }
             return
@@ -1149,6 +1150,10 @@ public enum PanelLayout {
             itemData["_index"] = i
             var childCtx = ctx
             childCtx[varName] = itemData
+            // Row 316 (309d): the row's OWN variable, recorded as the engine's
+            // `row_scopes` records it, so a row template (an id, a summary)
+            // resolves by `rowId` on Path B instead of being withheld.
+            childCtx[rowAsKey] = varName
             var (w, h, cit) = measure(template, path: path + [i], availW: avail,
                                       availH: 0, ctx: childCtx)
             if lay != "column" {
