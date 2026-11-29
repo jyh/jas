@@ -831,6 +831,13 @@ private func runOne(
            let rt = valueToAny(evalExpr(rtExpr, store: store, ctx: ctx)) as? String,
            rt.hasPrefix("dialog."), rt.count > "dialog.".count {
             store.pushDialog(resultTo: String(rt.dropFirst("dialog.".count)))
+        } else if let odDict = od as? [String: Any], odDict["nested"] as? Bool == true,
+                  store.getDialogId() != nil {
+            // Row 324: `nested: true` pushes the new dialog over the open one
+            // with NO result field, so Cancel and a close return to the parent
+            // unchanged (the Apply to Strokes confirm over Brush Options). The
+            // reference's `open_dialog` does the same.
+            store.pushDialog(resultTo: nil)
         }
         // Init dialog
         store.initDialog(dlgId, defaults: defaults,

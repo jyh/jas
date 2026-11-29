@@ -447,6 +447,10 @@ behavior:
 # "dialog.<field>" and a dialog is open, the new dialog is pushed over it
 - open_dialog: { id: <dialog_id>, params: { ... }, result_to: <expr> }
 
+# Open it OVER the open dialog (nested) with no result: a close or Cancel
+# returns to the parent unchanged
+- open_dialog: { id: <dialog_id>, params: { ... }, nested: true }
+
 # Close the current dialog (or a specific one)
 - close_dialog: <dialog_id>       # optional; omit to close topmost
 
@@ -1426,6 +1430,14 @@ dialog, is written to `<field>` of the parent; Cancel (`dismiss_dialog`,
 `close_dialog: null`) returns to it unchanged. The Color Picker opened from
 Layer Options' or Artboard Options' swatch is the shipped case
 (`open_color_picker`'s `target`).
+
+`open_dialog` with `nested: true` (and no `result_to`) while a dialog is open
+also pushes the new dialog over it, with no result field: every close returns
+to the parent as it was. The Apply to Strokes confirm over Brush Options is
+the shipped case (`brush_options_confirm` in library_edit, row 324): its
+Cancel returns to Brush Options with the person's edits pending, and its
+Apply closes the confirm, commits with Brush Options on top again, and closes
+that too. With no dialog open, `nested` changes nothing.
 
 ### Validation
 
