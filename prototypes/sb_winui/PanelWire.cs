@@ -987,6 +987,56 @@ internal static class PanelWire
     internal static string SurfaceHelpText(string path) => "surface " + path;
 
     /// <summary>
+    /// Row 317a (jas STATUS-flask 1093, flask 1094): every leaf kind the pane
+    /// builds, and whether it takes its plan summary as its UI Automation Name.
+    /// A kind with no visible label of its own (an input, a select, a slider, a
+    /// swatch, a preview, a bar) had an EMPTY Name, so a screen reader announced
+    /// an unnamed edit box or tile: measured, 84 such leaves on the 16 panels at
+    /// launch, each with a summary in its plan. A kind that names itself (its
+    /// text, its label, its options) or is decoration takes none here.
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<string, (bool TakesSummary, string Why)> LeafNameKinds =
+        new Dictionary<string, (bool, string)>(StringComparer.Ordinal)
+        {
+            ["number_input"] = (true, "a text box shows only its value"),
+            ["length_input"] = (true, "a text box shows only its value and unit"),
+            ["text_input"] = (true, "a text box shows only what is typed"),
+            ["select"] = (true, "a combo box shows only its current option"),
+            ["icon_select"] = (true, "a combo box shows only its current icon"),
+            ["combo_box"] = (true, "an editable combo box shows only its value"),
+            ["dropdown"] = (true, "a combo box shows only its current option"),
+            ["slider"] = (true, "a slider shows only its thumb"),
+            ["color_swatch"] = (true, "a swatch shows only its colour"),
+            ["placeholder"] = (true, "a preview tile shows only a picture"),
+            ["element_preview"] = (true, "a preview shows only a picture"),
+            ["brush_preview"] = (true, "a preview shows only a picture"),
+            ["color_bar"] = (true, "a colour bar shows only colour"),
+            ["color_hue_bar"] = (true, "a hue bar shows only colour"),
+            ["color_gradient"] = (true, "a gradient field shows only colour"),
+            ["gradient_slider"] = (true, "a gradient strip shows only colour and stops"),
+            ["gradient_tile"] = (true, "a gradient tile shows only its gradient"),
+            ["text"] = (false, "its own text is its name"),
+            ["button"] = (false, "its label is its name"),
+            ["icon_button"] = (false, "its builder names it by its summary"),
+            ["toggle"] = (false, "its builder names it by its summary"),
+            ["checkbox"] = (false, "its builder names it by its summary"),
+            ["radio"] = (false, "its label is its name"),
+            ["radio_group"] = (false, "each option is named by its label"),
+            ["icon_button_group"] = (false, "each option is named by its label"),
+            ["reference_point_widget"] = (false, "each anchor cell is named by its label"),
+            ["icon"] = (false, "decoration"),
+            ["separator"] = (false, "decoration"),
+            ["spacer"] = (false, "decoration"),
+        };
+
+    /// <summary>
+    /// Row 317a: the UI Automation Name a leaf takes from its plan summary, or
+    /// null when its kind names itself, is decoration, or it has no summary.
+    /// </summary>
+    internal static string? LeafName(string kind, string? summary) =>
+        summary is { Length: > 0 } && LeafNameKinds.TryGetValue(kind, out var k) && k.TakesSummary ? summary : null;
+
+    /// <summary>
     /// jas §927 item 1: a plan entry's `selected`, the engine's resolution of
     /// the node's `bind.selected_in` membership (by the web's own law, so the
     /// shell tests no list). True or false as sent; null when the entry has no
