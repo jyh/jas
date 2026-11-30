@@ -457,8 +457,11 @@ private func bbox(_ points: [(Double, Double)]) -> (Double, Double, Double, Doub
             #expect(ids == ["cs-1"],
                     "a 1 -> 1 expansion carries the compound's id, got \(ids)")
         } else {
-            #expect(ids.allSatisfy { $0 == nil },
-                    "a 1 -> N expansion leaves no ring wearing cs-1, got \(ids)")
+            // Row 346b: the controller mints one fresh id per fragment, as
+            // Rust's does. This arm read `nil` for every ring until then,
+            // pinning the port delta the 07-27 commit recorded.
+            #expect(ids.allSatisfy { $0 != nil && $0 != "cs-1" },
+                    "a 1 -> N expansion gives every ring a fresh id and none wears cs-1, got \(ids)")
         }
         // Uniqueness holds either way.
         var seen: Set<String> = []

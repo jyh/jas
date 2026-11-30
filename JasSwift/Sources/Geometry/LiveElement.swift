@@ -327,14 +327,12 @@ public struct CompoundShape: Equatable {
     ///                  reference to that id silently REBINDS to whichever the
     ///                  index walk reaches first (§3.7).
     ///
-    /// KNOWN PORT DELTA, stated rather than papered over: on the split arm
-    /// Rust's effect layer (`Controller::expand_compound_shape_minting`) mints
-    /// one FRESH id per fragment against an avoid-set, because a pure function
-    /// has no document and cannot mint. JasSwift's `Controller.expandCompoundShape`
-    /// does not mint, so its fragments are born id-LESS. That is the T3
-    /// documented default rather than a guess, and it is the pre-existing
-    /// Swift behaviour on every arm; closing the delta needs a mint loop in
-    /// the effect layer and is not this function's to make.
+    /// On the split arm this function leaves each fragment id-LESS, because a
+    /// pure function has no document and cannot mint. The effect layer mints
+    /// one FRESH id per fragment against an avoid-set, in both ports: Rust's
+    /// `Controller::expand_compound_shape_minting` and, since row 346b
+    /// (2026-11-30, which closed the port delta recorded here on 07-27),
+    /// JasSwift's `Controller.expandCompoundShape`.
     ///
     /// `fillGradient` / `strokeGradient` go to nil in both ports: a
     /// `CompoundShape` has no gradient slot to forward from (a target-only
