@@ -1197,6 +1197,29 @@ public func elementToPolygonSet(_ elem: Element, precision: Double) -> BoolPolyg
     return elementToPolygonSetWith(elem, precision: precision, resolver: NullResolver(), visiting: &visiting)
 }
 
+/// A container's region: the UNION of its members' regions (spec's S4 §1;
+/// BOOLEAN.md "Groups"; row 346). Mirrors Rust `union_of_members`. This used
+/// to CONCATENATE the members' rings, and a bare polygon set is read even-odd,
+/// so two overlapping members CANCELLED: a group {[0,100], [50,150]} read with
+/// [50,100] uncovered, and every boolean, compound shape, reference or
+/// transform over it inherited the hole. Folding `booleanUnion` reads each
+/// member even-odd (the bare-set convention) and returns canonical rings.
+///
+/// The fold starts from the FIRST member's own set, so an empty container is
+/// empty and a one-member container is exactly its member's rings, unchanged
+/// (the container-seeded relation wraps one leaf and compares results).
+private func unionOfMembers(
+    _ children: [Element], precision: Double, resolver: ElementResolver, visiting: inout VisitSet
+) -> BoolPolygonSet {
+    guard let first = children.first else { return [] }
+    var acc = elementToPolygonSetWith(first, precision: precision, resolver: resolver, visiting: &visiting)
+    for child in children.dropFirst() {
+        let s = elementToPolygonSetWith(child, precision: precision, resolver: resolver, visiting: &visiting)
+        acc = booleanUnion(acc, s)
+    }
+    return acc
+}
+
 /// Resolver-aware flattening. Identical to ``elementToPolygonSet`` except
 /// that by-id references resolve through `resolver`, with `visiting`
 /// breaking cycles. Mirrors Rust `element_to_polygon_set_with`.
@@ -1219,13 +1242,9 @@ public func elementToPolygonSetWith(
     case .ellipse(let e):
         return [ellipseToRing(cx: e.cx, cy: e.cy, rx: e.rx, ry: e.ry, precision: precision)]
     case .group(let g):
-        return g.children.flatMap {
-            elementToPolygonSetWith($0, precision: precision, resolver: resolver, visiting: &visiting)
-        }
+        return unionOfMembers(g.children, precision: precision, resolver: resolver, visiting: &visiting)
     case .layer(let l):
-        return l.children.flatMap {
-            elementToPolygonSetWith($0, precision: precision, resolver: resolver, visiting: &visiting)
-        }
+        return unionOfMembers(l.children, precision: precision, resolver: resolver, visiting: &visiting)
     case .live(let v):
         switch v {
         case .compoundShape(let cs):

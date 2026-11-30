@@ -109,7 +109,9 @@ private func booleanToolOrigin(_ e: Element) -> String? {
 /// Both halves of the rule were already settled and the implementation applied
 /// only one of them. BOOLEAN.md §Operand rules: *"operands can be paths,
 /// GROUPS, text, or nested LiveElements"* — a container is a legitimate
-/// operand, and `elementToPolygonSet` has always flattened one correctly.
+/// operand, and `elementToPolygonSet` flattens one to the UNION of its
+/// members' regions (row 346; it concatenated their rings until then, which
+/// cancelled any overlap between members).
 /// BOOLEAN.md §Operand and paint rules: the result is *"painted with the
 /// frontmost operand's fill, stroke, opacity, and blend mode"*. But
 /// `Element.fill` and `Element.stroke` answer `nil` for `.group`/`.layer` —
