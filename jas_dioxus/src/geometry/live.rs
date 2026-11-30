@@ -1310,7 +1310,8 @@ impl LiveElement for LiveVariant {
 ///
 /// - Rect / Polygon / Polyline / Circle / Ellipse → direct conversion.
 ///   Polyline is implicitly closed.
-/// - Group / Layer → recursively concatenate children's rings.
+/// - Group / Layer → the UNION of the children's regions, at every depth
+///   (row 346; see [`union_of_members`]).
 /// - Live → recursively evaluate.
 /// - Path / Text / TextPath / Line → empty for now. Path flattening
 ///   (Bézier → polyline) lands in a follow-up phase; Text glyph
@@ -1344,20 +1345,8 @@ pub(crate) fn element_to_polygon_set_with(
             if p.points.is_empty() { PolygonSet::new() } else { vec![p.points.clone()] }
         }
         Element::Ellipse(e) => vec![ellipse_to_ring(e.cx, e.cy, e.rx, e.ry, precision)],
-        Element::Group(g) => {
-            let mut out = PolygonSet::new();
-            for child in &g.children {
-                out.extend(element_to_polygon_set_with(child, precision, resolver, visiting));
-            }
-            out
-        }
-        Element::Layer(l) => {
-            let mut out = PolygonSet::new();
-            for child in &l.children {
-                out.extend(element_to_polygon_set_with(child, precision, resolver, visiting));
-            }
-            out
-        }
+        Element::Group(g) => union_of_members(&g.children, precision, resolver, visiting),
+        Element::Layer(l) => union_of_members(&l.children, precision, resolver, visiting),
         Element::Live(v) => match v {
             LiveVariant::CompoundShape(cs) => cs.evaluate_with(precision, resolver, visiting),
             LiveVariant::Reference(r) => r.evaluate_with(precision, resolver, visiting),
@@ -1395,6 +1384,30 @@ pub(crate) fn element_to_polygon_set_with(
         // we have a font-outline pipeline.
         Element::Line(_) | Element::Text(_) => PolygonSet::new(),
     }
+}
+
+/// A container's region: the UNION of its members' regions (spec's S4 §1;
+/// BOOLEAN.md "Groups"; row 346). This used to CONCATENATE the members'
+/// rings, and a bare polygon set is read even-odd, so two overlapping members
+/// CANCELLED: a group {[0,100], [50,150]} read with [50,100] uncovered, and
+/// every boolean, compound shape, reference or transform over it inherited
+/// the hole. Folding `boolean_union` reads each member even-odd (the bare-set
+/// convention) and returns canonical rings.
+///
+/// The fold starts from the FIRST member's own set, so an empty container is
+/// empty and a one-member container is exactly its member's rings, unchanged
+/// (the container-seeded relation wraps one leaf and compares results).
+fn union_of_members(
+    children: &[Rc<Element>],
+    precision: f64,
+    resolver: &dyn ElementResolver,
+    visiting: &mut VisitSet,
+) -> PolygonSet {
+    let mut sets = children
+        .iter()
+        .map(|child| element_to_polygon_set_with(child, precision, resolver, visiting));
+    let Some(first) = sets.next() else { return PolygonSet::new() };
+    sets.fold(first, |acc, s| boolean::boolean_union(&acc, &s))
 }
 
 /// Sample a circle at enough points that the max perpendicular

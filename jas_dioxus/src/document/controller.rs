@@ -70,8 +70,10 @@ fn fills_merge_equal(a: &Option<Fill>, b: &Option<Fill>) -> bool {
 /// an empty container.
 ///
 /// THE MATERIAL OF A CONTAINER OPERAND IS ITS MEMBERS, and the geometry has
-/// always known it: `element_to_polygon_set_with` concatenates a Group's or a
-/// Layer's children's rings and never reads the container itself. Everything
+/// always known it: `element_to_polygon_set_with` reads a Group or a Layer as
+/// the UNION of its children's regions (row 346; it concatenated their rings
+/// until then, which cancelled any overlap) and never reads the container
+/// itself. Everything
 /// the op then asks of "the operand" — its paint, its `name`, the values it
 /// votes on — has to be asked of the same elements the rings came from.
 /// BOARD-boolean-container-fill: reading the container's own `fill()` /

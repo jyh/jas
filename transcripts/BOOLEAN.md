@@ -221,7 +221,7 @@ Element-type handling for operands:
 
 - **Paths** (including ellipses, rectangles, and other parametric shapes): feed their geometry straight in. Open paths are implicitly closed with a straight segment.
 - **Text**: flatten to glyph outlines first, then treat as a path.
-- **Groups**: recursively flatten the group's contents into a single polygon set, treated as one operand.
+- **Groups** (and layers): the operand's region is the **union of its members' regions, at every depth**: each member is flattened (a nested group by this same rule), the results are unioned, and the union is treated as one operand. Overlapping members never cancel: a group of two overlapping rectangles is one solid region, not their even-odd reading. Because the group is ONE operand, grouping a run of operands leaves a UNION unchanged but legitimately changes an INTERSECTION or an EXCLUDE (`(a ∪ b) ∩ c` is not `a ∩ b ∩ c`). Until row 346 (2026-11-30) both active ports concatenated the members' rings, which a bare even-odd reading cancels wherever members overlap.
 - **Compound paths**: feed their rings in directly.
 - **Compound shapes**: evaluate the live tree to a polygon set and use that as the operand. Destructive operations on compound shapes discard their trees.
 - **Rasters, images, symbols, and other non-geometric elements**: skipped silently; a status-bar message reports how many elements were skipped.
