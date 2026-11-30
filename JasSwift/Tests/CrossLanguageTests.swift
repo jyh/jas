@@ -5192,7 +5192,10 @@ private func runScriptMenuStep(_ itemId: String, model: Model) -> Bool {
 /// runs it: the panel opened the way the dock opens it (its `state:` defaults,
 /// active), the scope the dock renders with (`panel`, `state`,
 /// `active_document`), then ``PanelWidgetEvents``. True when the act ran.
-private func runScriptPanelStep(_ st: [String: Any], model: Model) -> Bool {
+/// `modifiers` reach a click (row 345: the forms runner's id route passes the
+/// step's `shift`/`alt`/`ctrl`, as Rust's `replay_forms` sends them; it dropped
+/// them, and refused nothing, until 2026-11-30).
+private func runScriptPanelStep(_ st: [String: Any], model: Model, modifiers: [String: Any] = [:]) -> Bool {
     guard let panelId = st["panel"] as? String, let widgetId = st["widget"] as? String,
           let event = st["event"] as? String,
           let panel = WorkspaceData.load()?.panel(panelId),
@@ -5208,7 +5211,7 @@ private func runScriptPanelStep(_ st: [String: Any], model: Model) -> Bool {
     let result: WidgetEvent.Result
     switch event {
     case "click" where WidgetEvent.clickKinds.contains(widget["type"] as? String ?? ""):
-        result = route.click(widget)
+        result = route.click(widget, modifiers: modifiers)
     case "click": result = route.press(widget)
     case "commit": result = route.commit(widget, text: st["value"] as? String)
     default: return false
@@ -8485,7 +8488,7 @@ private func replayForms(_ script: [String: Any]) -> Result<[[String: Any]], For
             guard let rowPath = row ?? at.map({ _ in [] }) else {
                 // Addressed by id: the existing level-1 route, which refuses a
                 // repeated widget as the engine does.
-                if !runScriptPanelStep(st, model: model) { refuse("the panel act did not run (NotAddressable or refused)") }
+                if !runScriptPanelStep(st, model: model, modifiers: mods) { refuse("the panel act did not run (NotAddressable or refused)") }
                 focus = pid
                 return
             }
@@ -9164,6 +9167,38 @@ private func formsSecondaryPress(_ row: [Int]) -> [String: Any] {
     }
     #expect(selected(true) == [[0, 2, 0]], "isolated: the click selects the child")
     #expect(selected(false) == [[0, 2]], "no double: the click selects the group")
+}
+
+/// Row 345, Rust's `the_forms_replay_delivers_alt_on_a_panel_step_addressed_by_id`:
+/// the shipped union script's marquee over overlapping_rects.svg, then the
+/// Boolean panel's Union button addressed by id (no `row`), with or without
+/// `alt`. boolean.yaml branches the click on `event.alt`: Alt makes a live
+/// compound shape, a plain click the destructive union. The id route dropped
+/// the step's modifiers and refused nothing (desk AJC: the control's Alt-click
+/// scripts ran as plain clicks).
+@Test func formsReplayDeliversAltOnAPanelStepAddressedById() throws {
+    func kinds(_ alt: Bool) -> [[String?]]? {
+        var click: [String: Any] = ["panel": "boolean_panel_content", "widget": "boolean_union_button", "event": "click"]
+        if alt { click["alt"] = true }
+        let steps: [[String: Any]] = [["kind": "press", "x": 118, "y": 118],
+                                      ["kind": "move", "x": 2, "y": 2, "dragging": true],
+                                      ["kind": "release", "x": 2, "y": 2], click, ["read": "document"]]
+        switch replayForms(["item": "row345.alt_union", "setup_svg": "overlapping_rects.svg", "tool": "selection",
+                            "app_state": [String: Any](), "steps": steps]) {
+        case .failure(let r):
+            Issue.record("forms replay refused: \(r.why)"); return nil
+        case .success(let out):
+            if let why = formsRefusal(out) { Issue.record("forms replay refused: \(why)"); return nil }
+            guard let text = formsDocReads(out).last,
+                  let v = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+                  let layer = (v["layers"] as? [[String: Any]])?.first else {
+                Issue.record("no document read with a layer"); return nil
+            }
+            return ((layer["children"] as? [[String: Any]]) ?? []).map { [$0["type"] as? String, $0["operation"] as? String] }
+        }
+    }
+    #expect(kinds(true) == [["live", "union"]], "Alt makes a live union")
+    #expect(kinds(false) == [["polygon", nil]], "a plain click makes the destructive union")
 }
 
 // ── The dialog step (row 275, docs/TESTING.md section 6), Rust's arms' twins ──
