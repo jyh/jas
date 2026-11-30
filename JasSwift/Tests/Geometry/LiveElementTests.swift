@@ -693,6 +693,31 @@ private func recordedOp(_ op: String, _ params: [String: Any]) -> PrimitiveOp {
             "derived copy re-derived against the edited source")
 }
 
+/// ROW 349, row 346's sibling; twin of Rust's
+/// `a_recorded_elements_region_is_the_union_of_its_outputs`. A recorded
+/// element's region is the UNION of its derived outputs. Two copies of a
+/// 10-wide rect, the second shifted +5, overlap on [5,10]. Concatenating
+/// their rings under the bare even-odd reading cancels that band, so the live
+/// element would render a hole that its two expanded elements do not have.
+/// x = 7.5 is the overlap; x = 2.5 and x = 12.5 are the cells one copy covers
+/// alone; x = 17.5 is outside both.
+@Test func aRecordedElementsRegionIsTheUnionOfItsOutputs() {
+    let recipe = [
+        recordedOp("copy", ["from": ["eye"], "dx": 0.0, "dy": 0.0]),
+        recordedOp("copy", ["from": ["eye"], "dx": 5.0, "dy": 0.0]),
+    ]
+    let recorded = RecordedElem(ops: recipe, inputs: [ElementRef("eye")], name: nil)
+    let resolver = MapResolver(map: ["eye": rectAt(0, 0)])
+    var visiting = VisitSet()
+    let ps = recorded.evaluateWith(
+        precision: DEFAULT_PRECISION, resolver: resolver, visiting: &visiting)
+    for x in [2.5, 7.5, 12.5] {
+        #expect(pointInPolygonSet(ps, (x, 5)),
+                "x = \(x) is inside a derived copy and must be covered; rings = \(ps)")
+    }
+    #expect(!pointInPolygonSet(ps, (17.5, 5)), "x = 17.5 is outside both copies")
+}
+
 @Test func recordedDanglingInputEvaluatesEmpty() {
     let recipe = [recordedOp("copy", ["from": ["x"], "dx": 0.0, "dy": 0.0])]
     let recorded = RecordedElem(ops: recipe, inputs: [ElementRef("x")], name: nil)

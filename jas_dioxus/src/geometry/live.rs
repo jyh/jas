@@ -2415,6 +2415,32 @@ mod tests {
             "derived copy re-derived against the edited source");
     }
 
+    /// ROW 349, row 346's sibling: a recorded element's region is the UNION
+    /// of its derived outputs. Two copies of a 10-wide rect, the second
+    /// shifted +5, overlap on [5,10]. Concatenating their rings under the
+    /// bare even-odd reading cancels that band, so the live element would
+    /// render a hole that its two expanded elements do not have. x = 7.5 is
+    /// the overlap; x = 2.5 and x = 12.5 are the cells one copy covers alone;
+    /// x = 17.5 is outside both.
+    #[test]
+    fn a_recorded_elements_region_is_the_union_of_its_outputs() {
+        use crate::algorithms::polygon_metrics::point_in_polygon_set;
+        let recipe = vec![
+            recorded_op("copy", serde_json::json!({"from": ["eye"], "dx": 0.0, "dy": 0.0})),
+            recorded_op("copy", serde_json::json!({"from": ["eye"], "dx": 5.0, "dy": 0.0})),
+        ];
+        let recorded = RecordedElem::new(recipe, vec![ElementRef("eye".into())], CommonProps::default());
+        let mut map = std::collections::HashMap::new();
+        map.insert("eye".to_string(), rc_rect(0.0, 0.0, 10.0, 10.0));
+        let mut visiting = VisitSet::new();
+        let ps = recorded.evaluate_with(DEFAULT_PRECISION, &MapResolver(map), &mut visiting);
+        for x in [2.5, 7.5, 12.5] {
+            assert!(point_in_polygon_set(&ps, (x, 5.0)),
+                    "x = {x} is inside a derived copy and must be covered; rings = {ps:?}");
+        }
+        assert!(!point_in_polygon_set(&ps, (17.5, 5.0)), "x = 17.5 is outside both copies");
+    }
+
     #[test]
     fn recorded_dangling_input_evaluates_empty() {
         let recipe = vec![recorded_op("copy", serde_json::json!({"from": ["x"], "dx": 0.0, "dy": 0.0}))];
