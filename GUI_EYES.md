@@ -30,7 +30,11 @@ of what is drawn*, and nothing about feel.
 
 `gui_drive.sh` starts a wasm dev server on **:8097** if nothing is serving there
 (a private port, so a running `./dxserve.sh` on :8080 is never disturbed), runs
-the checks, and exits nonzero if any failed. Needs Chrome, `dx`, and
+the checks, stops the server it started (unless `KEEP_SERVE=1`), and exits
+nonzero if any check failed. A server already on the port is reused only if
+it serves THIS tree (its working directory is this tree's `jas_dioxus`); one
+from any other tree, or one whose directory cannot be read, is refused (exit
+2), because its build is not this tree's code (row 351). Needs Chrome, `dx`, and
 `websocket-client` (already in `.venv`; the driver preflights all three and
 picks the right Python even from a `git worktree`). **No macOS permission is
 required** for the Rust lane — everything goes through the DevTools protocol —

@@ -23,6 +23,8 @@
 #   JAS_CHROME=... Chrome/Chromium binary (default: /Applications/Google
 #                  Chrome.app/...); preflighted, exit 2 if not executable
 #   KEEP_SERVE=1   leave the dev server running after the run
+#   A server already on PORT is reused only if its cwd is THIS tree's
+#   jas_dioxus; from any other tree it is REFUSED, exit 2 (row 351).
 #
 # REQUIREMENTS: Google Chrome, `dx`, and websocket-client. NO macOS
 # Screen-Recording or Accessibility grant is needed — everything goes through
@@ -91,14 +93,48 @@ if [ ! -x "$CHROME_BIN" ]; then
   exit 2
 fi
 
-if ! curl -s -o /dev/null "$URL"; then
+# THE SERVER THIS RUN STARTS, THIS RUN STOPS, BY ITS PID (row 351). The trap is
+# installed BEFORE the start, so a server that never comes up is stopped too.
+# Until 2026-11-30 the checks ran by `exec`, which replaces this shell, so the
+# EXIT trap never ran and EVERY started server outlived its run. The next run
+# on the port then found it answering and reused it, whatever tree it had been
+# built from: a check run from one checkout read another checkout's code.
+SERVE_PIDFILE="${TMPDIR:-/tmp}/guieyes-dx-$PORT.pid"
+cleanup() {
+  if [ "$STARTED_SERVE" = 1 ] && [ -z "$KEEP_SERVE" ] && [ -s "${SERVE_PIDFILE:?}" ]; then
+    kill "$(cat "${SERVE_PIDFILE:?}")" 2>/dev/null || true
+    rm -f "${SERVE_PIDFILE:?}"
+  fi
+}
+trap cleanup EXIT INT TERM
+
+# A SERVER THIS RUN DID NOT START IS REUSED ONLY IF IT SERVES THIS TREE: its
+# working directory must be this tree's jas_dioxus. One that answers from any
+# other directory, or whose directory cannot be read, is REFUSED: its build is
+# not this tree's code, so every verdict would be about another tree.
+THIS_TREE="$(cd "$ROOT/jas_dioxus" && pwd -P)"
+if curl -s -o /dev/null "$URL"; then
+  LISTENER="$(lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t 2>/dev/null | head -1)"
+  LCWD=""
+  [ -n "$LISTENER" ] && LCWD="$(lsof -a -p "$LISTENER" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
+  if [ -z "$LCWD" ] || [ "$LCWD" != "$THIS_TREE" ]; then
+    echo "gui_drive: REFUSED: something already serves $URL (pid ${LISTENER:-unknown}, cwd '${LCWD:-unreadable}')," >&2
+    echo "  and it is not this tree's jas_dioxus ($THIS_TREE). Its build is not this tree's code." >&2
+    echo "  Stop it (kill ${LISTENER:-<pid>}) or pick another PORT." >&2
+    exit 2
+  fi
+  echo "gui_drive: reusing the server already on :$PORT (pid $LISTENER; it serves this tree)"
+else
   command -v dx >/dev/null 2>&1 || {
     echo "gui_drive: 'dx' not on PATH and nothing serving $URL" >&2; exit 2; }
   echo "gui_drive: starting dx serve (web) on :$PORT ..."
-  ( cd "$ROOT/jas_dioxus" \
-    && nohup dx serve --platform web --port "$PORT" \
-       >"/tmp/guieyes-dx-$PORT.log" 2>&1 & )
   STARTED_SERVE=1
+  # `$!` must be dx's own pid: `cd X && nohup dx … &` backgrounds the whole
+  # `&&` list as a subshell, whose pid is gone by the time the trap reads it.
+  ( cd "$ROOT/jas_dioxus" || exit 2
+    nohup dx serve --platform web --port "$PORT" \
+       >"/tmp/guieyes-dx-$PORT.log" 2>&1 &
+    echo $! >"${SERVE_PIDFILE:?}" )
   printf "gui_drive: waiting for %s " "$URL"
   i=0
   while [ "$i" -lt 300 ]; do
@@ -111,13 +147,10 @@ if ! curl -s -o /dev/null "$URL"; then
     exit 2; }
 fi
 
-cleanup() {
-  if [ "$STARTED_SERVE" = 1 ] && [ -z "$KEEP_SERVE" ]; then
-    pkill -f "dx serve --platform web --port $PORT" 2>/dev/null || true
-  fi
-}
-trap cleanup EXIT INT TERM
 
 echo "gui_drive: $("$PYTHON" -V 2>&1) driving $URL via CDP :$CDP_PORT"
-exec "$PYTHON" "$ROOT/scripts/gui_checks.py" \
-  --serve-port "$PORT" --cdp-port "$CDP_PORT" "$@"
+# NOT `exec`: the EXIT trap above must run when the checks end (row 351).
+rc=0
+"$PYTHON" "$ROOT/scripts/gui_checks.py" \
+  --serve-port "$PORT" --cdp-port "$CDP_PORT" "$@" || rc=$?
+exit "$rc"
