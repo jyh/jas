@@ -6082,7 +6082,10 @@ fn render_icon_select(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Re
             // so clicks reach the select underneath. Two layouts:
             //   - SVG icon present: 14x14 svg + tiny chevron
             //   - Glyph fallback: text glyph + tiny chevron
+            // Row 344: the face is decoration. The select carries the name,
+            // so a screen reader must not stop on the face's picture.
             div {
+                "aria-hidden": "true",
                 style: "position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:3px;color:var(--jas-text,#ccc);pointer-events:none;line-height:1;",
                 if !icon_svg.is_empty() {
                     div {
@@ -9947,8 +9950,8 @@ fn render_element_preview(el: &serde_json::Value, ctx: &serde_json::Value, _rctx
 /// Render the layers panel's type filter dropdown. For other dropdowns
 /// (none exist yet), falls through to placeholder.
 fn render_layers_filter_dropdown(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
-    // Row 318: the leaf's accessible name, on its root (a `div` needs a role,
-    // or ARIA drops the name).
+    // Row 318: the leaf's accessible name; row 344 puts it on the opener (a
+    // `div` needs a role, or ARIA drops the name).
     let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     let id = get_id(el);
     if id != "lp_filter_button" {
@@ -10012,16 +10015,23 @@ fn render_layers_filter_dropdown(el: &serde_json::Value, ctx: &serde_json::Value
     // Read, never written: each row copies it into its own `mut` counter.
     let close_rev = rctx.revision;
 
+    // Row 344: the element that OPENS the menu is the control, so it carries
+    // the button role, the name and the popup state; its funnel is hidden.
+    // The root takes no role: a named `group` around it said the name twice
+    // and left the opener an unnamed stop.
+    let expanded = if is_open { "true" } else { "false" };
     rsx! {
         div {
             id: "{id}",
-            role: "group",
-            "aria-label": ax_name.clone(),
             style: "position:relative;display:inline-flex;{style}",
             div {
+                role: "button",
+                "aria-label": ax_name.clone(),
+                "aria-haspopup": "true",
+                "aria-expanded": expanded,
                 style: "width:20px;height:20px;display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--jas-text,#ccc);",
                 onclick: on_toggle_open,
-                div { style: "width:14px;height:14px;", dangerous_inner_html: "{icon_svg}" }
+                div { "aria-hidden": "true", style: "width:14px;height:14px;", dangerous_inner_html: "{icon_svg}" }
             }
             if is_open {
                 {
