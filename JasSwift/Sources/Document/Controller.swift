@@ -2081,7 +2081,8 @@ public class Controller {
 
     /// Expand every selected compound shape into static Polygon
     /// elements derived from its evaluated geometry. Expanded
-    /// polygons become the new selection.
+    /// polygons become the new selection; a split's fragments each wear a
+    /// fresh id, a one-ring expansion keeps the compound's.
     public func expandCompoundShape() {
         let doc = model.document
         guard !doc.selection.isEmpty else { return }
@@ -2095,12 +2096,32 @@ public class Controller {
         csPaths.sort { $0.lexicographicallyPrecedes($1) }
         var expandedCounts: [Int] = []
         var newDoc = doc
+        // Built ONCE from the pre-edit document, so fragments of two
+        // different compounds in one selection cannot collide either. It
+        // still holds the compounds' and operands' ids, which are about to
+        // vanish: avoiding them is merely conservative (Rust's
+        // `expand_compound_shape_minting`, row 346b).
+        var existingIds = doc.elementIds
         for csPath in csPaths.reversed() {
             guard case .live(.compoundShape(let cs)) = newDoc.getElement(csPath) else {
                 expandedCounts.append(0)
                 continue
             }
-            let expanded = cs.expand(precision: DEFAULT_PRECISION)
+            var expanded = cs.expand(precision: DEFAULT_PRECISION)
+            // The cardinality law: `expand` is pure, so it can only clear the
+            // identity of a compound it SPLIT; the fresh ids the law owes
+            // those fragments are minted here, unconditionally. A one-ring
+            // expansion is 1 -> 1 and keeps its own id.
+            if expanded.count > 1 {
+                guard let ids = mintUniqueIds(expanded.count, existing: &existingIds,
+                                              mint: { generateElementId() })
+                else {
+                    // A failed mint aborts the whole edit, never a
+                    // half-identified split.
+                    return
+                }
+                expanded = zip(expanded, ids).map { $0.withId($1) }
+            }
             expandedCounts.append(expanded.count)
             newDoc = newDoc.deleteElement(csPath)
             let layerIdx = csPath[0]
