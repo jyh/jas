@@ -810,14 +810,18 @@ impl RecordedElem {
                 _ => {} // outside the replay-safe subset: skip
             }
         }
-        // Output = the derived elements' geometry, in derivation order.
-        let mut out = PolygonSet::new();
-        for id in &output_ids {
-            if let Some(el) = working.get(id) {
-                out.extend(element_to_polygon_set(el, precision));
-            }
-        }
-        out
+        // Output = the UNION of the derived elements' regions (row 349, row
+        // 346's sibling). Concatenating their rings, as this did, cancelled
+        // any overlap between two outputs under the bare even-odd reading, so
+        // the live element drew a hole its expanded elements do not have.
+        // The fold starts from the first output's own set, so one output is
+        // exactly its rings, as before.
+        let mut sets = output_ids
+            .iter()
+            .filter_map(|id| working.get(id))
+            .map(|el| element_to_polygon_set(el, precision));
+        let Some(first) = sets.next() else { return PolygonSet::new() };
+        sets.fold(first, |acc, s| boolean::boolean_union(&acc, &s))
     }
 }
 
@@ -1310,7 +1314,8 @@ impl LiveElement for LiveVariant {
 ///
 /// - Rect / Polygon / Polyline / Circle / Ellipse → direct conversion.
 ///   Polyline is implicitly closed.
-/// - Group / Layer → recursively concatenate children's rings.
+/// - Group / Layer → the UNION of the children's regions, at every depth
+///   (row 346; see [`union_of_members`]).
 /// - Live → recursively evaluate.
 /// - Path / Text / TextPath / Line → empty for now. Path flattening
 ///   (Bézier → polyline) lands in a follow-up phase; Text glyph
@@ -1344,20 +1349,8 @@ pub(crate) fn element_to_polygon_set_with(
             if p.points.is_empty() { PolygonSet::new() } else { vec![p.points.clone()] }
         }
         Element::Ellipse(e) => vec![ellipse_to_ring(e.cx, e.cy, e.rx, e.ry, precision)],
-        Element::Group(g) => {
-            let mut out = PolygonSet::new();
-            for child in &g.children {
-                out.extend(element_to_polygon_set_with(child, precision, resolver, visiting));
-            }
-            out
-        }
-        Element::Layer(l) => {
-            let mut out = PolygonSet::new();
-            for child in &l.children {
-                out.extend(element_to_polygon_set_with(child, precision, resolver, visiting));
-            }
-            out
-        }
+        Element::Group(g) => union_of_members(&g.children, precision, resolver, visiting),
+        Element::Layer(l) => union_of_members(&l.children, precision, resolver, visiting),
         Element::Live(v) => match v {
             LiveVariant::CompoundShape(cs) => cs.evaluate_with(precision, resolver, visiting),
             LiveVariant::Reference(r) => r.evaluate_with(precision, resolver, visiting),
@@ -1395,6 +1388,30 @@ pub(crate) fn element_to_polygon_set_with(
         // we have a font-outline pipeline.
         Element::Line(_) | Element::Text(_) => PolygonSet::new(),
     }
+}
+
+/// A container's region: the UNION of its members' regions (spec's S4 §1;
+/// BOOLEAN.md "Groups"; row 346). This used to CONCATENATE the members'
+/// rings, and a bare polygon set is read even-odd, so two overlapping members
+/// CANCELLED: a group {[0,100], [50,150]} read with [50,100] uncovered, and
+/// every boolean, compound shape, reference or transform over it inherited
+/// the hole. Folding `boolean_union` reads each member even-odd (the bare-set
+/// convention) and returns canonical rings.
+///
+/// The fold starts from the FIRST member's own set, so an empty container is
+/// empty and a one-member container is exactly its member's rings, unchanged
+/// (the container-seeded relation wraps one leaf and compares results).
+fn union_of_members(
+    children: &[Rc<Element>],
+    precision: f64,
+    resolver: &dyn ElementResolver,
+    visiting: &mut VisitSet,
+) -> PolygonSet {
+    let mut sets = children
+        .iter()
+        .map(|child| element_to_polygon_set_with(child, precision, resolver, visiting));
+    let Some(first) = sets.next() else { return PolygonSet::new() };
+    sets.fold(first, |acc, s| boolean::boolean_union(&acc, &s))
 }
 
 /// Sample a circle at enough points that the max perpendicular
@@ -2277,6 +2294,45 @@ mod tests {
         assert_eq!(ps.len(), 2, "two disjoint subpaths → 2 rings");
     }
 
+    /// ROW 346 (spec's S4 §1): A CONTAINER'S REGION IS THE UNION OF ITS
+    /// MEMBERS' REGIONS, AT EVERY DEPTH. A bare polygon set is read even-odd,
+    /// so concatenating two overlapping members' rings CANCELS their overlap:
+    /// a group {[0,100], [50,150]} read that way leaves [50,100] uncovered, and
+    /// every boolean over it inherits the hole (S4's C2). The probe x = 75 sits
+    /// in exactly that overlap; x = 25 and x = 125 are the control cells each
+    /// covered by one member only, and x = 175 lies outside both.
+    #[test]
+    fn a_containers_region_is_the_union_of_its_members_at_every_depth() {
+        use crate::algorithms::polygon_metrics::point_in_polygon_set;
+        use crate::geometry::element::{GroupElem, LayerElem};
+        let pair = || vec![rc_rect(0.0, 0.0, 100.0, 100.0), rc_rect(50.0, 0.0, 100.0, 100.0)];
+        let group = Element::Group(GroupElem { children: pair(), ..Default::default() });
+        let layer = Element::Layer(LayerElem { children: pair(), ..Default::default() });
+        // Depth two: the overlapping pair one level down, plus a sibling.
+        let nested = Element::Group(GroupElem {
+            children: vec![
+                Rc::new(Element::Group(GroupElem { children: pair(), ..Default::default() })),
+                rc_rect(150.0, 0.0, 100.0, 100.0),
+            ],
+            ..Default::default()
+        });
+        for (label, elem, covered, uncovered) in [
+            ("group", &group, &[25.0, 75.0, 125.0][..], &[175.0, -5.0][..]),
+            ("layer", &layer, &[25.0, 75.0, 125.0][..], &[175.0, -5.0][..]),
+            ("nested group", &nested, &[25.0, 75.0, 125.0, 200.0][..], &[255.0, -5.0][..]),
+        ] {
+            let ps = element_to_polygon_set(elem, DEFAULT_PRECISION);
+            for &x in covered {
+                assert!(point_in_polygon_set(&ps, (x, 50.0)),
+                        "{label}: x = {x} is inside a member and must be covered; rings = {ps:?}");
+            }
+            for &x in uncovered {
+                assert!(!point_in_polygon_set(&ps, (x, 50.0)),
+                        "{label}: x = {x} is outside every member; rings = {ps:?}");
+            }
+        }
+    }
+
     #[test]
     fn element_to_polygon_set_recurses_into_live() {
         let inner = Rc::new(Element::Live(LiveVariant::CompoundShape(CompoundShape {
@@ -2361,6 +2417,32 @@ mod tests {
         let (min_x2, _, max_x2, _) = bbox_of_ring(&ps2[0]);
         assert!((min_x2 - 150.0).abs() < 1e-6 && (max_x2 - 160.0).abs() < 1e-6,
             "derived copy re-derived against the edited source");
+    }
+
+    /// ROW 349, row 346's sibling: a recorded element's region is the UNION
+    /// of its derived outputs. Two copies of a 10-wide rect, the second
+    /// shifted +5, overlap on [5,10]. Concatenating their rings under the
+    /// bare even-odd reading cancels that band, so the live element would
+    /// render a hole that its two expanded elements do not have. x = 7.5 is
+    /// the overlap; x = 2.5 and x = 12.5 are the cells one copy covers alone;
+    /// x = 17.5 is outside both.
+    #[test]
+    fn a_recorded_elements_region_is_the_union_of_its_outputs() {
+        use crate::algorithms::polygon_metrics::point_in_polygon_set;
+        let recipe = vec![
+            recorded_op("copy", serde_json::json!({"from": ["eye"], "dx": 0.0, "dy": 0.0})),
+            recorded_op("copy", serde_json::json!({"from": ["eye"], "dx": 5.0, "dy": 0.0})),
+        ];
+        let recorded = RecordedElem::new(recipe, vec![ElementRef("eye".into())], CommonProps::default());
+        let mut map = std::collections::HashMap::new();
+        map.insert("eye".to_string(), rc_rect(0.0, 0.0, 10.0, 10.0));
+        let mut visiting = VisitSet::new();
+        let ps = recorded.evaluate_with(DEFAULT_PRECISION, &MapResolver(map), &mut visiting);
+        for x in [2.5, 7.5, 12.5] {
+            assert!(point_in_polygon_set(&ps, (x, 5.0)),
+                    "x = {x} is inside a derived copy and must be covered; rings = {ps:?}");
+        }
+        assert!(!point_in_polygon_set(&ps, (17.5, 5.0)), "x = 17.5 is outside both copies");
     }
 
     #[test]

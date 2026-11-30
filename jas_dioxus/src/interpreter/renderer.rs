@@ -9493,6 +9493,13 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                     let eye_role = eye_name.as_ref().map(|_| "button");
                     let lock_role = lock_name.as_ref().map(|_| "button");
                     let twirl_role = twirl_name.as_ref().map(|_| "button");
+                    // Row 347: each named one is a keyboard control too, by
+                    // its own id (never `lp_row_`-prefixed: that prefix is
+                    // the row's, and readers count rows by it).
+                    let btn_key = row.path.iter().map(|i| i.to_string()).collect::<Vec<_>>().join("_");
+                    let eye_dom_id = format!("lp_tree_eye_{btn_key}");
+                    let lock_dom_id = format!("lp_tree_lock_{btn_key}");
+                    let twirl_dom_id = format!("lp_tree_twirl_{btn_key}");
                     // Row-level double-click: enter isolation mode for
                     // container rows (Layer / Group). Per LYR-182. The
                     // name span has its own dblclick handler that stops
@@ -9533,18 +9540,26 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                             span { style: "{indent_style}" }
                             // Eye button
                             div {
+                                id: "{eye_dom_id}",
+                                class: eye_role.map(|_| "jas-focusable"),
+                                tabindex: eye_role.map(|_| "0"),
                                 style: "{btn_style}",
                                 role: eye_role,
                                 "aria-label": eye_name,
                                 onclick: on_eye_click,
+                                onkeydown: activate_on_enter_or_space(eye_dom_id.clone()),
                                 div { "aria-hidden": eye_role.map(|_| "true"), style: "width:100%;height:100%", dangerous_inner_html: "{eye_svg}" }
                             }
                             // Lock button
                             div {
+                                id: "{lock_dom_id}",
+                                class: lock_role.map(|_| "jas-focusable"),
+                                tabindex: lock_role.map(|_| "0"),
                                 style: "{btn_style}",
                                 role: lock_role,
                                 "aria-label": lock_name,
                                 onclick: on_lock_click,
+                                onkeydown: activate_on_enter_or_space(lock_dom_id.clone()),
                                 div { "aria-hidden": lock_role.map(|_| "true"), style: "width:100%;height:100%", dangerous_inner_html: "{lock_svg}" }
                             }
                             // Twirl or gap
@@ -9555,9 +9570,13 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                                     let mut twirl_rev = revision;
                                     rsx! {
                                         div {
+                                            id: "{twirl_dom_id}",
+                                            class: twirl_role.map(|_| "jas-focusable"),
+                                            tabindex: twirl_role.map(|_| "0"),
                                             style: "{btn_style}",
                                             role: twirl_role,
                                             "aria-label": twirl_name.clone(),
+                                            onkeydown: activate_on_enter_or_space(twirl_dom_id.clone()),
                                             onclick: move |evt: Event<MouseData>| {
                                                 evt.stop_propagation();
                                                 let p = twirl_path.clone();
@@ -9949,6 +9968,38 @@ fn render_element_preview(el: &serde_json::Value, ctx: &serde_json::Value, _rctx
 
 /// Render the layers panel's type filter dropdown. For other dropdowns
 /// (none exist yet), falls through to placeholder.
+/// Row 347: a `role=button` div is a keyboard control as well as a named one.
+/// It sits in the Tab order (`tabindex=0`, set beside the role), and Enter or
+/// Space clicks it by its id, as the toolbar's icon buttons do. The key is the
+/// button's own: its default is prevented (a focusable div that consumes no
+/// key makes Chrome re-queue it; GUIEYES `gui_probe.KEY_TEXT`), and it does not
+/// bubble on to the app's keydown, whose Space arm is the Hand tool's spacebar
+/// pass-through. GUIEYES `tree_buttons_keyboard` drives all four users.
+fn activate_on_enter_or_space(dom_id: String) -> impl FnMut(Event<KeyboardData>) {
+    move |evt: Event<KeyboardData>| {
+        let key = evt.data().key();
+        let is_space = matches!(&key, dioxus::prelude::Key::Character(c) if c == " ");
+        if key != dioxus::prelude::Key::Enter && !is_space {
+            return;
+        }
+        evt.prevent_default();
+        evt.stop_propagation();
+        #[cfg(target_arch = "wasm32")]
+        {
+            use wasm_bindgen::JsCast;
+            if let Some(node) = web_sys::window()
+                .and_then(|w| w.document())
+                .and_then(|d| d.get_element_by_id(&dom_id))
+                .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok())
+            {
+                node.click();
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = &dom_id;
+    }
+}
+
 fn render_layers_filter_dropdown(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
     // Row 318: the leaf's accessible name; row 344 puts it on the opener (a
     // `div` needs a role, or ARIA drops the name).
@@ -10020,15 +10071,21 @@ fn render_layers_filter_dropdown(el: &serde_json::Value, ctx: &serde_json::Value
     // The root takes no role: a named `group` around it said the name twice
     // and left the opener an unnamed stop.
     let expanded = if is_open { "true" } else { "false" };
+    // Row 347: the opener is a keyboard control too, by its own id.
+    let opener_dom_id = format!("{id}_opener");
     rsx! {
         div {
             id: "{id}",
             style: "position:relative;display:inline-flex;{style}",
             div {
+                id: "{opener_dom_id}",
+                class: "jas-focusable",
+                tabindex: "0",
                 role: "button",
                 "aria-label": ax_name.clone(),
                 "aria-haspopup": "true",
                 "aria-expanded": expanded,
+                onkeydown: activate_on_enter_or_space(opener_dom_id.clone()),
                 style: "width:20px;height:20px;display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--jas-text,#ccc);",
                 onclick: on_toggle_open,
                 div { "aria-hidden": "true", style: "width:14px;height:14px;", dangerous_inner_html: "{icon_svg}" }

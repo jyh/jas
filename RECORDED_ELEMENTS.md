@@ -51,6 +51,11 @@ machinery handles it unchanged. It stores:
 empty result, never a panic — `REFERENCE_GRAPH.md` §3), replays `ops` against them into
 a scratch document, and returns the produced geometry/elements. Output is value-equal
 across apps (equivalence pinned on OUTPUT, `LIVE_ELEMENTS.md` §2 / `VISION.md` §3).
+The live element's REGION is the **union** of its produced elements' regions, as a
+group's is (`transcripts/BOOLEAN.md`, "Groups"): two outputs that overlap never cancel,
+so the live element covers exactly what its expanded elements cover. Until row 349
+(2026-11-30) both active ports concatenated the outputs' rings, which a bare even-odd
+reading cancels wherever two outputs overlap.
 
 ---
 

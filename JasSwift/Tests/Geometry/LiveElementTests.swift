@@ -30,6 +30,40 @@ private func bboxOfRing(_ ring: BoolRing) -> (Double, Double, Double, Double) {
     #expect(ps.count == 1)
 }
 
+/// ROW 346 (spec's S4 §1), twin of Rust's
+/// `a_containers_region_is_the_union_of_its_members_at_every_depth`.
+/// A CONTAINER'S REGION IS THE UNION OF ITS MEMBERS' REGIONS, AT EVERY DEPTH.
+/// A bare polygon set is read even-odd, so concatenating two overlapping
+/// members' rings CANCELS their overlap: a group {[0,100], [50,150]} read
+/// that way leaves [50,100] uncovered, and every boolean over it inherits the
+/// hole (S4's C2). The probe x = 75 sits in exactly that overlap; x = 25 and
+/// x = 125 are the control cells each covered by one member only, and x = 175
+/// lies outside both.
+@Test func aContainersRegionIsTheUnionOfItsMembersAtEveryDepth() {
+    func box(_ x: Double) -> Element { .rect(Rect(x: x, y: 0, width: 100, height: 100)) }
+    let pair = [box(0), box(50)]
+    let group = Element.group(Group(children: pair))
+    let layer = Element.layer(Layer(name: "L", children: pair))
+    // Depth two: the overlapping pair one level down, plus a sibling.
+    let nested = Element.group(Group(children: [.group(Group(children: pair)), box(150)]))
+    let cases: [(String, Element, [Double], [Double])] = [
+        ("group", group, [25, 75, 125], [175, -5]),
+        ("layer", layer, [25, 75, 125], [175, -5]),
+        ("nested group", nested, [25, 75, 125, 200], [255, -5]),
+    ]
+    for (label, elem, covered, uncovered) in cases {
+        let ps = elementToPolygonSet(elem, precision: DEFAULT_PRECISION)
+        for x in covered {
+            #expect(pointInPolygonSet(ps, (x, 50)),
+                    "\(label): x = \(x) is inside a member and must be covered; rings = \(ps)")
+        }
+        for x in uncovered {
+            #expect(!pointInPolygonSet(ps, (x, 50)),
+                    "\(label): x = \(x) is outside every member; rings = \(ps)")
+        }
+    }
+}
+
 @Test func compoundShapeUnionOfTwoRects() {
     let cs = CompoundShape(
         operation: .union,
@@ -657,6 +691,31 @@ private func recordedOp(_ op: String, _ params: [String: Any]) -> PrimitiveOp {
     let (minX2, _, maxX2, _) = bboxOfRing(ps2[0])
     #expect(abs(minX2 - 150.0) < 1e-6 && abs(maxX2 - 160.0) < 1e-6,
             "derived copy re-derived against the edited source")
+}
+
+/// ROW 349, row 346's sibling; twin of Rust's
+/// `a_recorded_elements_region_is_the_union_of_its_outputs`. A recorded
+/// element's region is the UNION of its derived outputs. Two copies of a
+/// 10-wide rect, the second shifted +5, overlap on [5,10]. Concatenating
+/// their rings under the bare even-odd reading cancels that band, so the live
+/// element would render a hole that its two expanded elements do not have.
+/// x = 7.5 is the overlap; x = 2.5 and x = 12.5 are the cells one copy covers
+/// alone; x = 17.5 is outside both.
+@Test func aRecordedElementsRegionIsTheUnionOfItsOutputs() {
+    let recipe = [
+        recordedOp("copy", ["from": ["eye"], "dx": 0.0, "dy": 0.0]),
+        recordedOp("copy", ["from": ["eye"], "dx": 5.0, "dy": 0.0]),
+    ]
+    let recorded = RecordedElem(ops: recipe, inputs: [ElementRef("eye")], name: nil)
+    let resolver = MapResolver(map: ["eye": rectAt(0, 0)])
+    var visiting = VisitSet()
+    let ps = recorded.evaluateWith(
+        precision: DEFAULT_PRECISION, resolver: resolver, visiting: &visiting)
+    for x in [2.5, 7.5, 12.5] {
+        #expect(pointInPolygonSet(ps, (x, 5)),
+                "x = \(x) is inside a derived copy and must be covered; rings = \(ps)")
+    }
+    #expect(!pointInPolygonSet(ps, (17.5, 5)), "x = 17.5 is outside both copies")
 }
 
 @Test func recordedDanglingInputEvaluatesEmpty() {
