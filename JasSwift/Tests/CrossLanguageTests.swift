@@ -9166,6 +9166,38 @@ private func formsSecondaryPress(_ row: [Int]) -> [String: Any] {
     #expect(selected(false) == [[0, 2]], "no double: the click selects the group")
 }
 
+/// Row 345, Rust's `the_forms_replay_delivers_alt_on_a_panel_step_addressed_by_id`:
+/// the shipped union script's marquee over overlapping_rects.svg, then the
+/// Boolean panel's Union button addressed by id (no `row`), with or without
+/// `alt`. boolean.yaml branches the click on `event.alt`: Alt makes a live
+/// compound shape, a plain click the destructive union. The id route dropped
+/// the step's modifiers and refused nothing (desk AJC: the control's Alt-click
+/// scripts ran as plain clicks).
+@Test func formsReplayDeliversAltOnAPanelStepAddressedById() throws {
+    func kinds(_ alt: Bool) -> [[String?]]? {
+        var click: [String: Any] = ["panel": "boolean_panel_content", "widget": "boolean_union_button", "event": "click"]
+        if alt { click["alt"] = true }
+        let steps: [[String: Any]] = [["kind": "press", "x": 118, "y": 118],
+                                      ["kind": "move", "x": 2, "y": 2, "dragging": true],
+                                      ["kind": "release", "x": 2, "y": 2], click, ["read": "document"]]
+        switch replayForms(["item": "row345.alt_union", "setup_svg": "overlapping_rects.svg", "tool": "selection",
+                            "app_state": [String: Any](), "steps": steps]) {
+        case .failure(let r):
+            Issue.record("forms replay refused: \(r.why)"); return nil
+        case .success(let out):
+            if let why = formsRefusal(out) { Issue.record("forms replay refused: \(why)"); return nil }
+            guard let text = formsDocReads(out).last,
+                  let v = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+                  let layer = (v["layers"] as? [[String: Any]])?.first else {
+                Issue.record("no document read with a layer"); return nil
+            }
+            return ((layer["children"] as? [[String: Any]]) ?? []).map { [$0["type"] as? String, $0["operation"] as? String] }
+        }
+    }
+    #expect(kinds(true) == [["live", "union"]], "Alt makes a live union")
+    #expect(kinds(false) == [["polygon", nil]], "a plain click makes the destructive union")
+}
+
 // ── The dialog step (row 275, docs/TESTING.md section 6), Rust's arms' twins ──
 
 private let formsArtboards = "artboards_panel_content"

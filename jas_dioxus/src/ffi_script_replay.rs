@@ -2135,6 +2135,48 @@ fn the_forms_replay_delivers_a_double_click_step() {
     assert_eq!(selected_paths_of(&text), vec![serde_json::json!([0, 2, 0])], "isolated: the click selects the child");
 }
 
+/// Row 345: the shipped union script's marquee over overlapping_rects.svg, then
+/// the Boolean panel's Union button addressed by id (no `row`), with or without
+/// `alt`. boolean.yaml branches the click on `event.alt`: Alt makes a live
+/// compound shape, a plain click the destructive union.
+fn alt_union_script(alt: bool) -> Value {
+    use serde_json::json;
+    let mut click = json!({"panel": "boolean_panel_content", "widget": "boolean_union_button", "event": "click"});
+    if alt {
+        click["alt"] = json!(true);
+    }
+    json!({"item": "row345.alt_union", "setup_svg": "overlapping_rects.svg", "tool": "selection",
+           "app_state": {}, "steps": [
+               {"kind": "press", "x": 118, "y": 118}, {"kind": "move", "x": 2, "y": 2, "dragging": true},
+               {"kind": "release", "x": 2, "y": 2}, click, {"read": "document"}]})
+}
+
+/// The `type` (and `operation`, when there is one) of each element in the first
+/// layer of a document read.
+fn first_layer_kinds(doc: &Value) -> Vec<(String, Option<String>)> {
+    let text = doc.as_str().map(str::to_string).unwrap_or_else(|| doc.to_string());
+    let v: Value = serde_json::from_str(&text).expect("a document read is JSON");
+    v["layers"][0]["children"].as_array().into_iter().flatten()
+        .map(|e| (e["type"].as_str().unwrap_or("").to_string(), e["operation"].as_str().map(str::to_string)))
+        .collect()
+}
+
+/// Row 345: a panel step addressed by id carries its `alt` to the click. Swift's
+/// id route dropped it (desk AJC: the control's Alt-click scripts ran as plain
+/// clicks), while this runner sends it; Swift's twin is
+/// `formsReplayDeliversAltOnAPanelStepAddressedById`.
+#[test]
+fn the_forms_replay_delivers_alt_on_a_panel_step_addressed_by_id() {
+    let _counters = crate::ffi_instr::test_lock::lock();
+    let read = |alt: bool| {
+        let out = replay_forms(&alt_union_script(alt)).unwrap();
+        assert_eq!(refusal(&out), None, "{out:?}");
+        first_layer_kinds(doc_reads(&out).last().expect("one document read"))
+    };
+    assert_eq!(read(true), vec![("live".to_string(), Some("union".to_string()))], "Alt makes a live union");
+    assert_eq!(read(false), vec![("polygon".to_string(), None)], "a plain click makes the destructive union");
+}
+
 // ── The dialog step (row 275, docs/TESTING.md section 6) ─────────────────────
 
 const ARTBOARDS: &str = "artboards_panel_content";
