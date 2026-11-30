@@ -72,6 +72,54 @@ private func topChildrenCount(_ model: Model) -> Int {
     }
 }
 
+// MARK: - Expand's identity (row 346b), twins of Rust's
+// `expand_compound_shape_fragments_wear_fresh_distinct_ids`,
+// `expand_compound_shape_leaves_no_duplicate_id_in_the_document` and
+// `expand_compound_shape_single_ring_keeps_its_identity`.
+
+/// Two overlapping identified rects made into a compound of `op`, the
+/// compound itself identified `cs-1`, and selected.
+private func identifiedCompound(_ op: CompoundOperation) -> Model {
+    let model = modelWithRects([rectAt(0, 0).withId("op-back"), rectAt(5, 0).withId("op-front")],
+                               selected: [[0, 0], [0, 1]])
+    Controller(model: model).makeCompoundShape(operation: op)
+    let doc = model.document
+    model.editDocument(doc.replaceElement([0, 0], with: doc.layers[0].children[0].withId("cs-1")))
+    return model
+}
+
+/// The cardinality law: a 1 -> N expansion kills the compound's identity and
+/// every fragment wears a FRESH id, not in the pre-edit id set (which holds
+/// the operands' ids too) and distinct from its siblings'. Swift gave the
+/// fragments no id at all, as the control does, while Rust minted them.
+@Test func expandCompoundShapeSplitFragmentsWearFreshDistinctIds() {
+    let model = identifiedCompound(.exclude)
+    let before = model.document.elementIds
+    #expect(before.isSuperset(of: ["cs-1", "op-back", "op-front"]),
+            "the avoid-set must see the compound AND its operands: \(before)")
+    Controller(model: model).expandCompoundShape()
+    let kids = model.document.layers[0].children
+    #expect(kids.count == 2, "XOR of two overlapping rects -> 2 rings")
+    let ids = kids.map { $0.id }
+    #expect(ids.allSatisfy { $0 != nil }, "every fragment of a split is identified: \(ids)")
+    #expect(Set(ids.compactMap { $0 }).count == 2, "two fragments may not share an id: \(ids)")
+    #expect(ids.compactMap { $0 }.allSatisfy { !before.contains($0) },
+            "a fragment wore an id already in the document before the expansion: \(ids)")
+    let all = model.document.elementIds
+    #expect(all.count == ids.compactMap { $0 }.count,
+            "no duplicate or stray id after the expansion: \(all)")
+}
+
+/// The guard against over-reach: a compound that evaluates to ONE ring is
+/// 1 -> 1, so it keeps the identity it can keep.
+@Test func expandCompoundShapeSingleRingKeepsItsIdentity() {
+    let model = identifiedCompound(.union)
+    Controller(model: model).expandCompoundShape()
+    let kids = model.document.layers[0].children
+    #expect(kids.count == 1, "the union of two overlapping rects is one ring")
+    #expect(kids.first?.id == "cs-1", "a 1 -> 1 expansion keeps its identity")
+}
+
 // MARK: - Destructive boolean ops
 
 private func twoOverlapping() -> Model {
