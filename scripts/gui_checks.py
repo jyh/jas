@@ -48,6 +48,10 @@ EACH CHECK IS A DEFECT CLASS, NOT A WIDGET
                            reaches a screen reader as nothing, element and
                            picture, as the spec's `lp_preview` (a decoration
                            kind) says (row 338)
+  tree_buttons_keyboard    each native Layers row's eye, lock and twirl, and
+                           the Layers filter's opener, is reached by Tab and
+                           activates on Enter and on Space, which stays the
+                           button's, not the Hand tool's (row 347)
   search_icon_decorative   the Layers search magnifier is drawn and reaches a
                            screen reader as nothing: no control role, no name
                            (row 323; it was a disabled "Search" button), and,
@@ -144,6 +148,10 @@ is a usage error (exit 2), never a fake red.
   unnamed_row_buttons  tree_row_buttons_named   strip `role` and `aria-label`
                                                 from every row's eye, lock and
                                                 twirl, the divs main drew
+  untabbable_buttons   tree_buttons_keyboard    take the `tabindex` off the
+                                                eye, lock, twirl and filter
+                                                opener: the named divs main
+                                                drew before row 347
   exposed_thumbnail    tree_thumbnails_hidden   take `aria-hidden` off every
                                                 Layers row's thumbnail, as
                                                 dropping row 338's wiring from
@@ -513,6 +521,14 @@ FAULTS = {
                                      "return t.length>0;})()"),
                                  "tree_row_buttons_named",
                                  "is a named button"),
+    # Row 347: owns tree_buttons_keyboard. Takes the `tabindex` row 347's
+    # wiring puts on the eye, lock, twirl and filter opener, leaving the divs
+    # main drew: named, and unreachable by keyboard.
+    "untabbable_buttons": Fault(lambda p: p.cdp.evaluate(
+                                    "(()=>{const t=[...document.querySelectorAll('[data-kb347]')];"
+                                    "for(const e of t)e.removeAttribute('tabindex');return t.length>0;})()"),
+                                "tree_buttons_keyboard",
+                                "takes keyboard focus"),
     # Row 338: owns tree_thumbnails_hidden. Takes away the `aria-hidden` that
     # render_tree_view's row-338 wiring puts on every Layers row's thumbnail.
     "exposed_thumbnail": Fault(lambda p: p.cdp.evaluate(
@@ -1904,6 +1920,92 @@ def tree_thumbnails_hidden(ctx: Ctx):
     ctx.want(not shown,
              f"every thumbnail is hidden from a screen reader, element and picture (row 338) "
              f"({len(shown)} reach it: {shown[:3]!r})")
+
+
+# The web's `role=button` divs that are not native buttons (row 347), each
+# found by POSITION, never by the attributes under test: the layer row's first
+# three divs (eye, lock, twirl, as `tree_row_buttons_named` reads them) and the
+# Layers filter's first child (its opener, row 344).
+_KB347_FIND = (
+    "const kb347=k=>{if(k==='opener')return document.querySelector('#lp_filter_button > div');"
+    "const r=document.querySelector(" + json.dumps(TREE_ROWS) + ");if(!r)return null;"
+    "const d=[...r.children].filter(e=>e.tagName==='DIV');"
+    "return {eye:d[0],lock:d[1],twirl:d[2]}[k]||null;};")
+
+
+@check("tree_buttons_keyboard",
+       "each native Layers row's eye, lock and twirl, and the Layers filter's "
+       "opener, takes keyboard focus by Tab and activates on Enter and on "
+       "Space, which stays the button's (row 347)")
+def tree_buttons_keyboard(ctx: Ctx):
+    """Rows 343 and 344 made four divs named buttons to a screen reader; a
+    keyboard user must be able to reach and press them too.
+
+    For each, on the layer row (a container, so it has a twirl):
+      * FOCUS: `el.focus()` must land, and Shift+Tab then Tab must come back
+        to it, which only holds for an element in the sequential Tab order (a
+        `tabindex=-1` element takes `focus()` and is skipped by Tab);
+      * ENTER, then SPACE, each a trusted key: each must change the button's
+        own markup (the eye cycles three states and the twirl or the opener
+        flips, so a press is read as a CHANGE, never a round trip), and each
+        must arrive exactly ONCE (a focusable div nobody consumes makes Chrome
+        re-queue the key thousands of times; see gui_probe.KEY_TEXT);
+      * SPACE STAYS THE BUTTON'S: the active tool is still Selection after it.
+        The app's own Space arm (the Hand tool's spacebar pass-through) must
+        not also take a Space the button handled.
+
+    Focus is re-placed with `el.focus()` before Space, because a press may
+    re-render the row; what Tab reaches is pinned separately, before any press.
+    """
+    p = ctx.p
+    p.click("btn_line")
+    p.drag([(LINE_X0, LINE_Y), (LINE_X1, LINE_Y), (LINE_X1, LINE_Y)])
+    p.click("btn_selection")
+    if not p.exists("css:" + TREE_ROWS):
+        p.click("layers_panel_content_tab")
+        time.sleep(0.5)
+    kinds = ("eye", "lock", "twirl", "opener")
+    found = p.cdp.evaluate(
+        "(()=>{" + _KB347_FIND + "const out={};for(const k of " + json.dumps(list(kinds)) + "){"
+        "const e=kb347(k);out[k]=!!e;if(e)e.setAttribute('data-kb347',k);}"
+        "out.twirl_svg=!!(kb347('twirl')&&kb347('twirl').querySelector('svg'));return out;})()") or {}
+    ctx.note(f"found by position: {found!r}")
+    ctx.want(all(found.get(k) for k in kinds) and found.get("twirl_svg"),
+             f"the layer row draws an eye, a lock and a twirl, and the filter an opener ({found!r})")
+    ctx.inject("untabbable_buttons")
+    p.cdp.evaluate(
+        "(()=>{window.__kb347={};document.addEventListener('keydown',e=>{"
+        "window.__kb347[e.key]=(window.__kb347[e.key]||0)+1;},true);return true;})()")
+    sig = "(()=>{" + _KB347_FIND + "const e=kb347(%s);return e?e.outerHTML:null;})()"
+    focus = ("(()=>{" + _KB347_FIND + "const e=kb347(%s);if(!e)return null;e.focus();"
+             "return [document.activeElement===e,e.tabIndex];})()")
+    is_focused = "(()=>{" + _KB347_FIND + "return document.activeElement===kb347(%s);})()"
+    for kind in kinds:
+        k = json.dumps(kind)
+        got = p.cdp.evaluate(focus % k) or [False, None]
+        ctx.want(got[0], f"the {kind} takes keyboard focus (tabIndex={got[1]})")
+        p.key("Tab", mods=SHIFT)
+        p.key("Tab")
+        ctx.want(p.cdp.evaluate(is_focused % k) is True,
+                 f"the {kind} is reached by Tab from the element before it (tabIndex={got[1]})")
+        for key, code, text in (("Enter", "Enter", None), (" ", "Space", " ")):
+            p.cdp.evaluate(focus % k)
+            before = p.cdp.evaluate(sig % k)
+            p.cdp.evaluate("(()=>{window.__kb347={};return true;})()")
+            p.key(key, code, text=text)
+            time.sleep(0.4)
+            after = p.cdp.evaluate(sig % k)
+            seen = (p.cdp.evaluate("window.__kb347") or {}).get(key)
+            name = "Space" if key == " " else key
+            ctx.note(f"{kind} {name}: {seen} keydown(s); markup {'changed' if after != before else 'UNCHANGED'}")
+            ctx.want(seen == 1, f"one {name} reached the page on the {kind} ({seen} keydowns)")
+            ctx.want(after is not None and after != before,
+                     f"{name} on the focused {kind} activates it (its markup changed)")
+            tool = p.cdp.evaluate("(()=>{const b=document.getElementById('btn_selection');"
+                                  "return b?b.getAttribute('data-checked'):null;})()")
+            ctx.want(tool == "true",
+                     f"{name} on the focused {kind} stays the button's: Selection is still the tool ({tool!r})")
+    ctx.shot("tree_buttons_keyboard")
 
 
 # ---------------------------------------------------------------------------
