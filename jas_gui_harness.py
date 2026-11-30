@@ -40,6 +40,8 @@ Verbs:
   dock             (the dock check: three tab drags, one DOCK line; needs JAS_APP)
   dock --groups    (sheet 2's three drops inside the right dock, one DOCKGROUPS line; row 255)
   layers           (row 208 through the Layers tree: R1 R4 R5-R7, one LAYERS line; rows 256, 264)
+  keyboard         (row 353: Tab reaches and Space presses the Layers tree's eye, lock and
+                   twirl, keyboard navigation on for the run only; one KEYBOARD line)
   geom | activate | clearmods | shot PATH | click FX FY | key CHAR [MODS]
   drag FX1 FY1 FX2 FY2 [MODS] | dragbegin FX1 FY1 FX2 FY2 | dragend FX FY
   dragpath FX1 FY1 FX2 FY2 ...        (continuous drag through N waypoints)
@@ -1499,8 +1501,166 @@ def do_layers():
     print(line)
     return 0 if line.startswith("LAYERS ") and not line.startswith(("LAYERS RED", "LAYERS NOT")) else 1
 
+# ── `keyboard`: row 353, the Layers tree's eye, lock and twirl by keyboard, one
+# KEYBOARD line. The Mac puts a control in the Tab order only while keyboard
+# navigation is on (a global default, AppleKeyboardUIMode); the test box has it
+# unset. So the run writes 2 BEFORE the app launches and puts the prior back
+# after, by mac_l2_plan.keyboard_restore_argv. The prior sits in a state file
+# while the run is out, so a run killed in between is repaired by the next run
+# before it reads a prior of its own. TAB walks the focus with real Tab events
+# and reads the app's focused element after each; SPACE presses the first eye
+# Tab reaches and reads the document, twice. The verdicts are mac_l2_plan's.
+KBD_MAX_TABS = 200
+
+
+def _kbd_state_file():
+    return os.environ["JAS_FIFO"] + ".kbd-prior"
+
+
+def _kbd_read():
+    r = subprocess.run(["defaults", "read", "-g", _plan.KBD_DEFAULT], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def _kbd_restore(prior):
+    subprocess.run(_plan.keyboard_restore_argv(prior), capture_output=True)
+    return _kbd_read() == prior
+
+
+def _in_tree(el, tree_id="lp_tree", depth=40):
+    """Whether `el` sits inside the element carrying `tree_id`, by ancestry."""
+    for _ in range(depth):
+        if el is None:
+            return False
+        if _attr(el, "AXIdentifier") == tree_id:
+            return True
+        el = _attr(el, "AXParent")
+    return False
+
+
+def _focus_entry():
+    el = _attr(_app_element(), "AXFocusedUIElement")
+    if el is None:
+        return None
+    try:
+        fr = tuple(round(v) for v in _frame(el))
+    except _plan.Refused:
+        fr = None
+    return (str(_attr(el, "AXRole")), str(_attr(el, "AXIdentifier") or ""),
+            str(_attr(el, "AXDescription") or ""), fr, _in_tree(el))
+
+
+def _tab():
+    _person_gate()
+    keyev(KEYCODE["tab"], True); keyev(KEYCODE["tab"], False)
+    time.sleep(0.15)
+    return _focus_entry()
+
+
+def _keyboard_cases(controls, names):
+    app, _before = _layers_open()
+    trees = _by_id(app, "lp_tree")
+    if len(trees) != 1:
+        raise _plan.Refused(f"{len(trees)} elements carry 'lp_tree'")
+    shown = {str(_attr(e, "AXDescription") or "") for e in _find_all(trees[0], lambda e: _attr(e, "AXRole") == "AXButton")}
+    walk = []
+    for _ in range(KBD_MAX_TABS):
+        walk.append(_tab())
+        if _plan.keyboard_walk_closed(walk):
+            break
+    print(f"WALK {len(walk)} tabs, {len(set(walk))} distinct, closed={_plan.keyboard_walk_closed(walk)}")
+    tab = _plan.keyboard_tab_verdict(walk, controls, names, shown)
+    eye = names[0]
+    if not any(e and e[0] == "AXButton" and e[4] and e[2] == eye for e in walk):
+        return [("TAB",) + tab, ("SPACE", "NOT RUN", f"Tab reaches no {eye} button in the tree")]
+    for _ in range(KBD_MAX_TABS):
+        e = _tab()
+        if e and e[0] == "AXButton" and e[4] and e[2] == eye:
+            break
+    else:
+        return [("TAB",) + tab, ("SPACE", "REFUSED", f"the walk reached a {eye} button once and not again")]
+    before = _fifo_json("read {out}", "kbd-before")
+    _person_gate(); keyev(KEYCODE["space"], True); keyev(KEYCODE["space"], False); time.sleep(0.8)
+    after = _fifo_json("read {out}", "kbd-after")
+    _person_gate(); keyev(KEYCODE["space"], True); keyev(KEYCODE["space"], False); time.sleep(0.8)
+    again = _fifo_json("read {out}", "kbd-again")
+    return [("TAB",) + tab, ("SPACE",) + _plan.keyboard_space_verdict(before, after, again)]
+
+
+def do_keyboard():
+    """One KEYBOARD line. Refuses, as `layers` does, on a claim, a locked or a busy console."""
+    global _plan
+    import mac_l2_plan as _plan
+    problem = _plan.launch_env_problem(os.environ)
+    if problem or not os.environ.get("JAS_APP"):
+        print("REFUSED: " + (problem or "the keyboard cases need JAS_APP: the app launches after keyboard navigation is on"))
+        print("KEYBOARD NOT RUN"); return 3
+    _claim_banner()
+    why = _claimed()
+    if why:
+        print("REFUSED: " + why); print("KEYBOARD NOT RUN"); return 3
+    if _screen_locked():
+        print("REFUSED: the screen is locked"); print("KEYBOARD NOT RUN"); return 3
+    busy, idle = _console_in_use()
+    if busy:
+        print(f"REFUSED: the console saw input {idle:.0f} s ago (floor {IDLE_FLOOR_S} s)"); print("KEYBOARD NOT RUN")
+        return 3
+    try:
+        controls, names = _plan.keyboard_targets(_plan.load_bundle())
+    except _plan.Refused as e:
+        print(f"REFUSED: {e}"); print("KEYBOARD NOT RUN"); return 3
+    state = _kbd_state_file()
+    if os.path.exists(state):
+        left = _plan.keyboard_prior_parse(open(state, encoding="utf-8").read())
+        ok = _kbd_restore(left)
+        print(f"KBD a previous run left keyboard navigation on: restored to {left!r}, {'read back' if ok else 'NOT READ BACK'}")
+        if not ok:
+            print("KEYBOARD NOT RUN"); return 3
+        os.remove(state)
+    prior = _kbd_read()
+    with open(state, "w", encoding="utf-8", newline="") as f:
+        f.write(_plan.keyboard_prior_text(prior))
+    subprocess.run(["defaults", "write", "-g", _plan.KBD_DEFAULT, "-int", _plan.KBD_ON], capture_output=True)
+    print(f"KBD prior {prior!r}, on for the run: {_kbd_read()!r}")
+    proc = None
+    try:
+        if _kbd_read() != _plan.KBD_ON:
+            raise _plan.Refused(f"{_plan.KBD_DEFAULT} did not read back {_plan.KBD_ON}")
+        _claim_gate()
+        clear_mods()
+        proc = _launch()
+        cases = _keyboard_cases(controls, names)
+    except _plan.Refused as e:
+        cases = [("TAB", "REFUSED", str(e))]
+    except Exception as e:
+        cases = [("TAB", "REFUSED", f"driver error: {type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}")]
+    finally:
+        if proc is not None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            time.sleep(0.3)
+        restored = _kbd_restore(prior)
+        print(f"KBD restored to {prior!r}: {'read back' if restored else 'NOT READ BACK'}")
+        if restored:
+            os.remove(state)
+    for c, st, d in cases:
+        print(f"{st} {c}" + (f" -- {d}" if d else ""))
+    clear_mods()
+    with open(_lastpost_file(), "w", encoding="utf-8", newline="") as f:
+        f.write(str(time.time()))
+    line = _plan.keyboard_line(cases)
+    print(line)
+    if not restored:
+        return 1
+    return 0 if line.startswith("KEYBOARD ") and not line.startswith(("KEYBOARD RED", "KEYBOARD NOT")) else 1
+
 if __name__=="__main__":
     v=sys.argv[1]
+    if v=="keyboard":
+        sys.exit(do_keyboard())
     if v=="dock" and sys.argv[2:3]==["--groups"]:
         sys.exit(do_dock_groups())
     if v=="dock":

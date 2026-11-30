@@ -1331,6 +1331,122 @@ def layers_line(cases):
     return f"LAYERS RED {ok}/{len(cases)} ({bad})"
 
 
+# ── `keyboard` (row 353): can the keyboard reach and press the Layers tree's
+# eye, lock and twirl? The Mac takes a control into the Tab order only while
+# keyboard navigation (System Settings > Keyboard) is on, the global default
+# below; it reads UNSET on the test box, so the driver turns it on for the run
+# and puts the prior back. The CONTROL is the spec's icon_buttons: the generic
+# renderer draws each as a SwiftUI Button, so a walk that reaches none of them
+# says keyboard navigation is off and reads nothing about the subject.
+KBD_DEFAULT = "AppleKeyboardUIMode"
+KBD_ON = "2"
+KEYBOARD_SUBJECTS = ("lp_eye", "lp_lock", "lp_twirl")
+KEYBOARD_CASES = ("TAB", "SPACE")
+
+
+def load_bundle():
+    """The compiled workspace bundle (workspace/workspace.json), the file the app reads."""
+    with open(os.path.join(REPO, "workspace", "workspace.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def keyboard_targets(spec):
+    """(control ids, subject names) from a workspace bundle: every icon_button
+    id, and lp_eye / lp_lock / lp_twirl's summaries in that order (the names
+    the tree gives its row buttons, row 343). Refuses a missing subject."""
+    found = []
+
+    def walk(n):
+        if isinstance(n, dict):
+            if "id" in n and "type" in n:
+                found.append(n)
+            for v in n.values():
+                walk(v)
+        elif isinstance(n, list):
+            for v in n:
+                walk(v)
+    walk(spec)
+    controls = {n["id"] for n in found if n.get("type") == "icon_button"}
+    if not controls:
+        raise Refused("the spec has no icon_button, so no control can be read")
+    names = []
+    for sid in KEYBOARD_SUBJECTS:
+        hit = [n for n in found if n.get("id") == sid]
+        if len(hit) != 1 or not str(hit[0].get("summary") or "").strip():
+            raise Refused(f"the spec has {len(hit)} {sid} node(s) with a summary")
+        names.append(str(hit[0]["summary"]))
+    return controls, names
+
+
+def keyboard_walk_closed(walk):
+    """walk: [(role, id, description, frame, in_tree)] focus after each Tab.
+    Closed when it is back at its first element after at least two others."""
+    return len(walk) >= 4 and walk[-1] == walk[0]
+
+
+def keyboard_tab_verdict(walk, controls, names, shown):
+    """(status, detail) for TAB. `shown` is the subject names the tree shows.
+    A subject is an AXButton INSIDE the tree (by ancestry, `in_tree`) whose
+    description is one of `names`."""
+    distinct = list(dict.fromkeys(e for e in walk if e is not None))
+    if len(distinct) < 2:
+        return "REFUSED", f"the walk never moved focus ({len(distinct)} element)"
+    ctl = [e for e in distinct if e[1] in controls]
+    if not ctl:
+        return "REFUSED", "Tab reached no control button: keyboard navigation is off, so the tree reads nothing"
+    absent = [n for n in names if n not in shown]
+    if absent:
+        return "REFUSED", "the fixture's tree shows no " + ", ".join(absent)
+    reached = {e[2] for e in distinct if e[0] == "AXButton" and e[4] and e[2] in names}
+    missing = [n for n in names if n not in reached]
+    if missing:
+        return "FAIL", f"Tab never reaches the tree's {', '.join(missing)} ({len(ctl)} control buttons reached)"
+    return "PASS", ""
+
+
+def keyboard_space_verdict(before, after, again):
+    """(status, detail) for SPACE on the focused eye: the document changes, and
+    a second Space puts it back."""
+    if before is None or after is None or again is None:
+        return "REFUSED", "a document read is missing"
+    if after == before:
+        return "FAIL", "Space on the focused eye changed nothing"
+    if again != before:
+        return "FAIL", "a second Space did not restore the document"
+    return "PASS", ""
+
+
+def keyboard_line(cases):
+    """cases: [(case, status, detail)] -> one KEYBOARD line, the layers line's form."""
+    if not cases:
+        return "KEYBOARD NOT RUN"
+    ok = sum(1 for c in cases if c[1] == "PASS")
+    if ok == len(cases):
+        return f"KEYBOARD {ok}/{len(cases)}"
+    bad = "; ".join(f"{st} {c}: {d}" for c, st, d in cases if st != "PASS")
+    return f"KEYBOARD RED {ok}/{len(cases)} ({bad})"
+
+
+def keyboard_restore_argv(prior):
+    """The `defaults` command that puts keyboard navigation back: delete the
+    key when it was unset, else write back the integer it held."""
+    if prior is None:
+        return ["defaults", "delete", "-g", KBD_DEFAULT]
+    if not re.fullmatch(r"-?[0-9]+", prior):
+        raise Refused(f"the prior {KBD_DEFAULT} {prior!r} is not an integer")
+    return ["defaults", "write", "-g", KBD_DEFAULT, "-int", prior]
+
+
+def keyboard_prior_text(prior):
+    """The prior as the state file holds it while a run is out ('unset' or the integer)."""
+    return "unset" if prior is None else prior
+
+
+def keyboard_prior_parse(text):
+    t = text.strip()
+    return None if t == "unset" else t
+
+
 TITLE_BAR_MAX = 64.0  # points; a Mac title bar (with or without a toolbar strip) is under this
 
 
@@ -2278,6 +2394,86 @@ def self_test():
     lr = receipt_line({"a.json": "PASS", "b.json": "PASS"}, corpus, H, D, suite=LOCKED_SUITE)
     check("locked receipt: a GREEN over the members reads scope=partial, never full",
           lr == "UI-NIGHTLY v1 suite=mac.locked verdict=GREEN items=2/2 panels=- head=0123abcd scope=partial date=" + D)
+
+    # `keyboard` (row 353): the Layers tree's eye, lock and twirl reached by
+    # Tab and pressed by Space, with keyboard navigation on for the run only.
+    kspec = {"panels": [{"id": "p", "type": "panel", "content": [
+        {"id": "lp_eye", "type": "icon_button", "summary": "Visibility"},
+        {"id": "lp_lock", "type": "icon_button", "summary": "Lock"},
+        {"id": "lp_twirl", "type": "icon_button", "summary": "Expand/Collapse"},
+        {"id": "ap_new", "type": "icon_button", "summary": "New"},
+        {"id": "lp_name", "type": "text"}]}]}
+    kc, ks = keyboard_targets(kspec)
+    check("keyboard: the controls are the spec's icon_button ids, the subjects' own included",
+          kc == {"lp_eye", "lp_lock", "lp_twirl", "ap_new"})
+    check("keyboard: the subjects are lp_eye, lp_lock and lp_twirl's own summaries, in that order",
+          ks == ["Visibility", "Lock", "Expand/Collapse"])
+    no_twirl = {"panels": [dict(kspec["panels"][0], content=kspec["panels"][0]["content"][:2] + kspec["panels"][0]["content"][3:])]}
+    check("keyboard: a spec without lp_twirl is refused by name", refused(lambda: keyboard_targets(no_twirl), "lp_twirl"))
+    check("keyboard: a spec with no icon_button is refused",
+          refused(lambda: keyboard_targets({"panels": []}), "icon_button"))
+    sc, ss = keyboard_targets(load_bundle())
+    check("keyboard: the shipped spec gives controls and three distinct named subjects",
+          len(sc) > 0 and len(set(ss)) == 3 and all(ss))
+
+    def kw(*entries):
+        return [(r, i, d, (n, 0, 10, 10), t) for n, (r, i, d, t) in enumerate(entries)]
+    ctl_a = ("AXButton", "ap_new", "New", False)
+    ctl_b = ("AXButton", "btn_selection", "Selection (V)", False)
+    eye = ("AXButton", "", "Visibility", True)
+    lock = ("AXButton", "", "Lock", True)
+    twirl = ("AXButton", "", "Expand/Collapse", True)
+    tree = ("AXScrollArea", "lp_tree", "", False)
+    shown = {"Visibility", "Lock", "Expand/Collapse"}
+    kcon = {"ap_new", "btn_selection"}
+    check("keyboard TAB: every subject reached, with a control, PASSES",
+          keyboard_tab_verdict(kw(ctl_a, tree, eye, lock, twirl, ctl_b), kcon, ks, shown) == ("PASS", ""))
+    st, why = keyboard_tab_verdict(kw(ctl_a, ctl_b, tree), kcon, ks, shown)
+    check("keyboard TAB: main's reading (controls reached, the tree itself, no row button) FAILS naming all three",
+          st == "FAIL" and all(n in why for n in shown) and "2 control" in why)
+    st, why = keyboard_tab_verdict(kw(ctl_a, tree, eye), kcon, ks, shown)
+    check("keyboard TAB: the eye alone FAILS naming the lock and the twirl, not the eye",
+          st == "FAIL" and "Lock" in why and "Expand/Collapse" in why and "Visibility" not in why)
+    check("keyboard TAB: no control reached is REFUSED (keyboard navigation off), never a FAIL",
+          keyboard_tab_verdict(kw(tree, ("AXTextField", "lp_search_input", "Search", False)), kcon, ks, shown)[0] == "REFUSED")
+    check("keyboard TAB: a walk that never moved focus is REFUSED, even on a control",
+          keyboard_tab_verdict(kw(ctl_a), kcon, ks, shown)[0] == "REFUSED"
+          and keyboard_tab_verdict(kw(ctl_a, ctl_a)[:1] * 3, kcon, ks, shown)[0] == "REFUSED")
+    st, why = keyboard_tab_verdict(kw(ctl_a, tree, eye, lock), kcon, ks, {"Visibility", "Lock"})
+    check("keyboard TAB: a subject the fixture never shows is REFUSED by name, never counted reached",
+          st == "REFUSED" and "Expand/Collapse" in why)
+    outside = ("AXButton", "", "Visibility", False)
+    check("keyboard TAB: a same-named button OUTSIDE the tree is not the subject",
+          keyboard_tab_verdict(kw(ctl_a, outside, lock, twirl), kcon, ks, shown)[0] == "FAIL")
+    check("keyboard TAB: a same-named element that is not a button is not the subject",
+          keyboard_tab_verdict(kw(ctl_a, ("AXStaticText", "", "Visibility", True), lock, twirl), kcon, ks, shown)[0] == "FAIL")
+    check("keyboard: a walk closes when it returns to its first element, after two others",
+          keyboard_walk_closed(kw(ctl_a, ctl_b, tree) + kw(ctl_a)) and not keyboard_walk_closed(kw(ctl_a) * 2)
+          and not keyboard_walk_closed(kw(ctl_a, ctl_b, tree)))
+    d_on, d_off = {"layers": [{"visibility": "preview"}]}, {"layers": [{"visibility": "invisible"}]}
+    check("keyboard SPACE: changed, then restored by a second Space, PASSES",
+          keyboard_space_verdict(d_on, d_off, d_on) == ("PASS", ""))
+    check("keyboard SPACE: a Space that changed nothing FAILS",
+          keyboard_space_verdict(d_on, d_on, d_on)[0] == "FAIL")
+    check("keyboard SPACE: a second Space that does not restore FAILS",
+          keyboard_space_verdict(d_on, d_off, d_off)[0] == "FAIL")
+    check("keyboard SPACE: an unread document is REFUSED, never a pass",
+          keyboard_space_verdict(None, d_off, d_on)[0] == "REFUSED")
+    check("keyboard: the line counts PASSes", keyboard_line([("TAB", "PASS", ""), ("SPACE", "PASS", "")]) == "KEYBOARD 2/2")
+    check("keyboard: a FAIL reddens the line and names the case",
+          keyboard_line([("TAB", "FAIL", "x"), ("SPACE", "NOT RUN", "y")]) == "KEYBOARD RED 0/2 (FAIL TAB: x; NOT RUN SPACE: y)")
+    check("keyboard: no cases is NOT RUN, never a pass", keyboard_line([]) == "KEYBOARD NOT RUN")
+    check("keyboard: the cases are TAB then SPACE", KEYBOARD_CASES == ("TAB", "SPACE"))
+    check("keyboard: an unset prior is restored by DELETING the key",
+          keyboard_restore_argv(None) == ["defaults", "delete", "-g", "AppleKeyboardUIMode"])
+    check("keyboard: a set prior is written back as the integer it was",
+          keyboard_restore_argv("0") == ["defaults", "write", "-g", "AppleKeyboardUIMode", "-int", "0"]
+          and keyboard_restore_argv("2") == ["defaults", "write", "-g", "AppleKeyboardUIMode", "-int", "2"])
+    check("keyboard: a prior that is not an integer is refused, never written",
+          refused(lambda: keyboard_restore_argv("2; rm"), "integer"))
+    check("keyboard: the prior's state text round-trips, unset included",
+          keyboard_prior_parse(keyboard_prior_text(None)) is None and keyboard_prior_parse(keyboard_prior_text("3")) == "3"
+          and keyboard_prior_text(None) != keyboard_prior_text("0"))
 
     # The shipped corpus: which scripts the locked route drives whole (no
     # panel act left for the accessibility walk). Counted and printed, not pinned.
