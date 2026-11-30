@@ -59,7 +59,10 @@ EACH CHECK IS A DEFECT CLASS, NOT A WIDGET
   leaf_summary_named       every drawn leaf the spec names by its summary
                            (an input, a select, a slider, a swatch, a toggle,
                            an icon button, a group) must reach a screen reader
-                           with that name: Chrome's COMPUTED name (row 318)
+                           with that name: Chrome's COMPUTED name (row 318),
+                           in EVERY panel, each opened by its Window item; a
+                           popup leaf as a popup control, and no leaf holding
+                           an unnamed image (row 344)
 
 FAULT INJECTION (`--regress MODE`)
 ----------------------------------
@@ -120,6 +123,12 @@ is a usage error (exit 2), never a fake red.
                                                 summary-named leaf's control,
                                                 which is what dropping row 318's
                                                 wiring from the renderers renders
+  popup_as_group       leaf_summary_named       give every popup leaf's control
+                                                the role `group`, the shape the
+                                                Layers filter had before row 344
+  exposed_leaf_glyph   leaf_summary_named       take away every `aria-hidden`
+                                                inside a popup leaf, as dropping
+                                                row 344's wiring would
   unnamed_container    container_summary_named  strip `role` and `aria-label`
                                                 from every brush tile and
                                                 Artboards row, which is what
@@ -465,6 +474,23 @@ FAULTS = {
                               "e.removeAttribute('aria-label');return true;})()"),
                           "leaf_summary_named",
                           "named by its summary"),
+    # Row 344: owns leaf_summary_named's popup arm. Every popup leaf's control
+    # computes as a `group`, which is what render_layers_filter_dropdown drew
+    # on its root before row 344.
+    "popup_as_group": Fault(lambda p: p.cdp.evaluate(
+                                "(()=>{const t=[...document.querySelectorAll('[data-popup344]')];"
+                                "for(const e of t)e.setAttribute('role','group');return t.length>0;})()"),
+                            "leaf_summary_named",
+                            "as a popup control"),
+    # Row 344: owns leaf_summary_named's image arm. Takes away every
+    # `aria-hidden` inside a popup leaf, as dropping row 344's wiring from
+    # render_icon_select's glyph and the filter's funnel would.
+    "exposed_leaf_glyph": Fault(lambda p: p.cdp.evaluate(
+                                    "(()=>{let n=0;for(const r of document.querySelectorAll('[data-leafroot344]'))"
+                                    "for(const e of r.querySelectorAll('[aria-hidden]')){e.removeAttribute('aria-hidden');n++;}"
+                                    "return n>0;})()"),
+                                "leaf_summary_named",
+                                "no leaf holds an unnamed image"),
     # Row 335: owns decoration_kinds_hidden. A separator that draws content and
     # was never given `aria-hidden`, marked as the renderers mark one.
     "planted_separator": Fault(lambda p: p.cdp.evaluate(
@@ -1498,46 +1524,182 @@ def decoration_kinds_hidden(ctx: Ctx):
              f"({len(nodes)} read of {len(marks)} drawn; {len(shown)} reach it)")
 
 
+def _window_panel_items(ws: dict) -> list[tuple[str, str]]:
+    """`(panel, item id)` for every Window-menu item whose action is
+    `toggle_panel`, in menu order, from the spec's own menubar."""
+    out: list[tuple[str, str]] = []
+
+    def walk(n):
+        if isinstance(n, dict):
+            panel = (n.get("params") or {}).get("panel") if n.get("action") == "toggle_panel" else None
+            if isinstance(panel, str) and isinstance(n.get("id"), str):
+                out.append((panel, n["id"]))
+            for v in n.values():
+                walk(v)
+        elif isinstance(n, list):
+            for v in n:
+                walk(v)
+
+    walk(ws.get("menubar") or {})
+    return out
+
+
+# Row 344: the leaf kinds whose control opens a popup. Each is "a combo box" in
+# leaf_name_kinds.yaml's own words, so a screen reader must meet it as a popup
+# CONTROL: a native `<select>` (Chrome 158 computes `combobox`) or a
+# `role=button` with `aria-haspopup` (Chrome 158 computes `button`). The
+# web census (row 334) found the Layers filter drawn as a named `group` whose
+# opener had no role and no name.
+POPUP_KINDS = ("select", "icon_select", "combo_box", "dropdown")
+POPUP_ROLES = {"combobox", "button"}
+# The census's rule for an image that is NOT a stop: it sits inside a node that
+# is named and is a control or an image. Any other drawn, unignored, unnamed
+# `svg` or `img` inside a leaf is a stop with nothing to say.
+NAMING_ROLES = {"button", "checkbox", "combobox", "link", "menuitem",
+                "menuitemcheckbox", "radio", "slider", "spinbutton", "switch", "tab",
+                "textbox", "image", "img"}
+LEAF_MARKS = ("data-leaf318", "data-popup344", "data-leafroot344", "data-ax344")
+
+
 @check("leaf_summary_named",
-       "every drawn leaf the spec names by its summary reaches a screen reader "
-       "with that name (row 318)")
+       "every leaf the spec names by its summary, in every panel the Window menu "
+       "opens, reaches a screen reader with that name; a popup leaf as a popup "
+       "control; and no leaf holds an unnamed image (rows 318, 344)")
 def leaf_summary_named(ctx: Ctx):
-    """The population is DERIVED: every element drawn at launch whose id is a
-    summary-named leaf in the bundle (`_summary_named_leaves`). For each, the
-    control a screen reader names is the element itself when it is an input, a
-    select or has a role, else its first such descendant. Its COMPUTED name
-    must be the spec's summary, and it must not be ignored. A drawn leaf with
-    no such control is a failure by name, never skipped."""
+    """The population is DERIVED: every element whose id is a summary-named
+    leaf in the bundle (`_summary_named_leaves`), drawn inside a panel's root
+    `<panel>_panel_content`, with EVERY panel opened by its own Window item
+    (`_window_panel_items`) when it is not already drawn. Before row 344 the
+    population was what was drawn at launch, so Paragraph's leaves were never
+    read; that launch population is kept as a floor the walk must cover.
+
+    For each leaf, the control a screen reader names is the element itself
+    when it is an input, a select or has a role, else its first such
+    descendant. Its COMPUTED name must be the spec's summary and it must not be
+    ignored; a drawn leaf with no such control fails by name, never skipped.
+    Row 344 adds two arms: a leaf of a popup kind (`POPUP_KINDS`) computes a
+    popup role (`POPUP_ROLES`), and no `svg` or `img` drawn inside any leaf is
+    unignored and unnamed outside a named control or image (`NAMING_ROLES`),
+    the web census's "free unnamed image"."""
     p = ctx.p
     with open(WORKSPACE_JSON, encoding="utf-8") as f:
-        spec = _summary_named_leaves(json.load(f))
+        ws = json.load(f)
+    spec = _summary_named_leaves(ws)
     ctx.want(len(spec) > 0, f"the bundle names {len(spec)} leaves by their summary")
+    items = _window_panel_items(ws)
+    suffix = "_panel_content"
+    declared = sorted(k[:-len(suffix)] for k in (ws.get("panels") or {}) if k.endswith(suffix))
+    ctx.note(f"Window panel items: {len(items)}; panels the bundle declares: {len(declared)}")
+    ctx.want(sorted(pn for pn, _ in items) == declared and len(declared) > 0,
+             f"the Window menu opens every panel the bundle declares "
+             f"(menu {sorted(pn for pn, _ in items)!r}, bundle {declared!r})")
+
+    def drawn_ids(scope: str) -> list:
+        return p.cdp.evaluate(
+            "(()=>{const r=" + scope + ";if(!r)return [];return [...new Set([...r.querySelectorAll('[id]')]"
+            ".filter(e=>e.getClientRects().length>0).map(e=>e.id))];})()") or []
+
+    def root_drawn(root: str) -> bool:
+        return bool(p.cdp.evaluate(
+            f"(()=>{{const e=document.getElementById({json.dumps(root)});"
+            "return !!e && e.getClientRects().length>0;})()"))
+
     # DRAWN means rendered: an element with no client rect (another Color
     # mode's channel input, a collapsed page) computes no name for anyone and
     # is not this check's subject. The hidden ones are counted, never dropped
     # silently (the first run read 15 of them as unnamed).
-    drawn = p.cdp.evaluate("[...new Set([...document.querySelectorAll('[id]')]"
-                           ".filter(e=>e.getClientRects().length>0).map(e=>e.id))]") or []
-    hidden = p.cdp.evaluate("[...new Set([...document.querySelectorAll('[id]')]"
-                            ".filter(e=>e.getClientRects().length===0).map(e=>e.id))]") or []
-    pop = [i for i in drawn if i in spec]
-    ctx.note(f"drawn summary-named leaves: {len(pop)} ({sorted({spec[i][0] for i in pop})}); "
-             f"hidden, not checked: {len([i for i in hidden if i in spec])}")
-    ctx.want(len(pop) >= 5, f"at least 5 summary-named leaves are drawn at launch ({len(pop)})")
-    no_control = p.cdp.evaluate(
-        "(()=>{const miss=[];for(const id of " + json.dumps(pop) + "){"
-        "const e=document.getElementById(id);"
-        "const t=e.matches('input,select,[role]')?e:e.querySelector('input,select,[role]');"
-        "if(t)t.setAttribute('data-leaf318',id);else miss.push(id);}return miss;})()") or []
+    launch = [i for i in drawn_ids("document") if i in spec]
+    ctx.note(f"drawn at launch: {len(launch)} summary-named leaves")
+    ctx.want(len(launch) >= 5, f"at least 5 summary-named leaves are drawn at launch ({len(launch)})")
+
+    checked: dict = {}   # leaf id -> panel
+    unreached, no_control, miscount, unnamed, not_popup, free = [], [], [], [], [], []
+    roles_seen: dict = {}
+    images = 0
+    for panel, item in items:
+        root = f"{panel}{suffix}"
+        if not root_drawn(root):
+            _click_by_text(p, "css:.jas-menu-title", "Window")
+            time.sleep(0.3)
+            if p.exists(item):
+                p.click(item)
+                time.sleep(0.6)
+        if not root_drawn(root):
+            unreached.append(panel)
+            ctx.note(f"{panel}: NOT DRAWN after its Window item {item!r}")
+            continue
+        p.cdp.evaluate("(()=>{for(const a of " + json.dumps(LEAF_MARKS) + ")"
+                       "for(const e of document.querySelectorAll('['+a+']'))e.removeAttribute(a);return true;})()")
+        ids = [i for i in drawn_ids(f"document.getElementById({json.dumps(root)})")
+               if i in spec and i not in checked]
+        popup = [i for i in ids if spec[i][0] in POPUP_KINDS]
+        miss = p.cdp.evaluate(
+            "(()=>{const miss=[];const pop=new Set(" + json.dumps(popup) + ");"
+            "for(const id of " + json.dumps(ids) + "){"
+            "const e=document.getElementById(id);"
+            "const t=e.matches('input,select,[role]')?e:e.querySelector('input,select,[role]');"
+            "if(!t){miss.push(id);continue;}"
+            "t.setAttribute('data-leaf318',id);"
+            "if(pop.has(id)){t.setAttribute('data-popup344',id);e.setAttribute('data-leafroot344',id);}}"
+            "return miss;})()") or []
+        no_control += miss
+        ctx.inject("unnamed_leaf")
+        ctx.inject("popup_as_group")
+        ctx.inject("exposed_leaf_glyph")
+        order = p.cdp.evaluate("[...document.querySelectorAll('[data-leaf318]')]"
+                               ".map(e=>e.getAttribute('data-leaf318'))") or []
+        ax = _ax_of(p, "[data-leaf318]")
+        if not (len(ax) == len(order) == len(ids) - len(miss)):
+            miscount.append((panel, len(ax), len(order), len(ids) - len(miss)))
+        for i, n in zip(order, ax):
+            checked[i] = panel
+            if n["name"] != spec[i][1] or n["ignored"]:
+                unnamed.append((i, spec[i][0], spec[i][1], n["name"]))
+            if spec[i][0] in POPUP_KINDS:
+                roles_seen[i] = n["role"]
+                if n["role"] not in POPUP_ROLES or n["ignored"]:
+                    not_popup.append((i, spec[i][0], n["role"]))
+        # The free-image arm: every drawn svg/img inside a leaf, with its
+        # ancestors up to the leaf, each read once through Chrome's AX.
+        chains = p.cdp.evaluate(
+            "(()=>{let n=0;const out=[];for(const id of " + json.dumps(ids) + "){"
+            "const r=document.getElementById(id);"
+            "for(const img of r.querySelectorAll('svg,img')){"
+            "if(img.parentElement&&img.parentElement.closest('svg'))continue;"
+            "if(img.getClientRects().length===0)continue;"
+            "const chain=[];let e=img;"
+            "while(e){if(!e.hasAttribute('data-ax344'))e.setAttribute('data-ax344',String(n++));"
+            "chain.push(e.getAttribute('data-ax344'));if(e===r)break;e=e.parentElement;}"
+            "out.push([id,chain]);}}return out;})()") or []
+        images += len(chains)
+        if chains:
+            keys = p.cdp.evaluate("[...document.querySelectorAll('[data-ax344]')]"
+                                  ".map(e=>e.getAttribute('data-ax344'))") or []
+            byk = dict(zip(keys, _ax_of(p, "[data-ax344]")))
+            for leaf, chain in chains:
+                img = byk.get(chain[0], {})
+                held = any(byk.get(a, {}).get("name") and byk.get(a, {}).get("role") in NAMING_ROLES
+                           and not byk.get(a, {}).get("ignored") for a in chain[1:])
+                if not img.get("ignored") and not img.get("name") and not held:
+                    free.append((leaf, img.get("role")))
+        ctx.note(f"{panel}: {len(ids)} leaf(s) checked "
+                 f"({sorted({spec[i][0] for i in ids})}), {len(chains)} image(s) read")
+
+    ctx.note(f"checked {len(checked)} leaves over {len(items) - len(unreached)} panel(s); "
+             f"popup roles {roles_seen!r}; images read {images}; free unnamed images {free!r}")
+    ctx.want(not unreached, f"every panel is drawn after its Window item; not reached: {unreached!r}")
+    lost = [i for i in launch if i not in checked]
+    ctx.want(not lost, f"the walk checks every leaf drawn at launch; it missed {lost!r}")
     ctx.want(not no_control, f"every drawn leaf has a control to name; none for {no_control!r}")
-    ctx.inject("unnamed_leaf")
-    order = p.cdp.evaluate("[...document.querySelectorAll('[data-leaf318]')].map(e=>e.getAttribute('data-leaf318'))") or []
-    ax = _ax_of(p, "[data-leaf318]")
-    ctx.want(len(ax) == len(order) == len(pop) - len(no_control),
-             f"one computed node per marked control ({len(ax)} / {len(order)} / {len(pop) - len(no_control)})")
-    bad = [(i, spec[i][0], spec[i][1], n["name"]) for i, n in zip(order, ax)
-           if n["name"] != spec[i][1] or n["ignored"]]
-    ctx.want(not bad, f"every drawn leaf is named by its summary; {len(bad)} of {len(order)} are not: {bad[:4]!r}")
+    ctx.want(not miscount, f"one computed node per marked control, in every panel: {miscount!r}")
+    ctx.want(not unnamed, f"every drawn leaf is named by its summary; {len(unnamed)} of "
+                          f"{len(checked)} are not: {unnamed[:4]!r}")
+    ctx.want(len(roles_seen) > 0, f"the walk checks at least one popup leaf ({len(roles_seen)})")
+    ctx.want(not not_popup, f"every popup leaf reaches a screen reader as a popup control "
+                            f"({sorted(POPUP_ROLES)}); {len(not_popup)} do not: {not_popup!r}")
+    ctx.want(images > 0, f"the walk reads at least one image inside a leaf ({images})")
+    ctx.want(not free, f"no leaf holds an unnamed image a screen reader stops on; "
+                       f"{len(free)} do: {free!r}")
 
 
 TREE_ROWS = '[id^="lp_row_"]'
