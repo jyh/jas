@@ -810,14 +810,18 @@ impl RecordedElem {
                 _ => {} // outside the replay-safe subset: skip
             }
         }
-        // Output = the derived elements' geometry, in derivation order.
-        let mut out = PolygonSet::new();
-        for id in &output_ids {
-            if let Some(el) = working.get(id) {
-                out.extend(element_to_polygon_set(el, precision));
-            }
-        }
-        out
+        // Output = the UNION of the derived elements' regions (row 349, row
+        // 346's sibling). Concatenating their rings, as this did, cancelled
+        // any overlap between two outputs under the bare even-odd reading, so
+        // the live element drew a hole its expanded elements do not have.
+        // The fold starts from the first output's own set, so one output is
+        // exactly its rings, as before.
+        let mut sets = output_ids
+            .iter()
+            .filter_map(|id| working.get(id))
+            .map(|el| element_to_polygon_set(el, precision));
+        let Some(first) = sets.next() else { return PolygonSet::new() };
+        sets.fold(first, |acc, s| boolean::boolean_union(&acc, &s))
     }
 }
 
