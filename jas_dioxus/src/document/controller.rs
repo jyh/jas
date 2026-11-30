@@ -9292,6 +9292,129 @@ mod preservation_law_tests {
             assert_eq!(gc.id.is_none(), uc.id.is_none(),
                        "{op}: grouping moved whether an identity was at stake");
         }
+
+        // THE GEOMETRY PAIRING this module's header makes mandatory, which this
+        // relation lacked until row 346; its three rects OVERLAP, so it could
+        // have seen the defect all along. The relation holds for the REGION
+        // only under UNION. A group is ONE operand whose region is the union of
+        // its members (spec's S4 §1, BOOLEAN.md "Groups"), not its members
+        // spliced into the operand list, so grouping the back run
+        // legitimately CHANGES an intersection or an exclusion: (a ∪ b) ∩ c is
+        // not a ∩ b ∩ c. Both readings are pinned below, so neither the
+        // ring-concatenating mutant (union reds: the a/b overlap cancels) nor
+        // a member-splicing one (intersection reds) survives.
+        //
+        // a = [0,10], b = [2,12], c = [4,14], all y ∈ [0,10]. Probes sit at
+        // the odd x in [1,15], one per width-2 cell, so none lies on an edge.
+        use crate::algorithms::polygon_metrics::point_in_polygon_set;
+        use crate::geometry::live::{element_to_polygon_set, DEFAULT_PRECISION};
+        let xs: Vec<f64> = (0..8).map(|k| 1.0 + 2.0 * k as f64).collect();
+        let region = |grouped: bool, op: &str| -> Vec<f64> {
+            let mut m = build(grouped);
+            Controller::apply_destructive_boolean(&mut m, op, &BooleanOptions::default());
+            let ps = element_to_polygon_set(&only_child(&m), DEFAULT_PRECISION);
+            xs.iter().copied().filter(|&x| point_in_polygon_set(&ps, (x, 5.0))).collect()
+        };
+        let union_cells = vec![1.0, 3.0, 5.0, 7.0, 9.0, 11.0, 13.0];
+        assert_eq!(region(false, "union"), union_cells, "ungrouped union is [0,14]");
+        assert_eq!(region(true, "union"), union_cells,
+                   "grouping the back run must not change UNION's region");
+        assert_eq!(region(false, "intersection"), vec![5.0, 7.0, 9.0],
+                   "a ∩ b ∩ c is [4,10]");
+        assert_eq!(region(true, "intersection"), vec![5.0, 7.0, 9.0, 11.0],
+                   "(a ∪ b) ∩ c is [4,12]: the group is ONE operand");
+        assert_eq!(region(false, "exclude"), vec![1.0, 5.0, 7.0, 9.0, 13.0],
+                   "a ⊕ b ⊕ c is [0,2] ∪ [4,10] ∪ [12,14]");
+        assert_eq!(region(true, "exclude"), vec![1.0, 3.0, 13.0],
+                   "(a ∪ b) ⊕ c is [0,4] ∪ [12,14]: the group is ONE operand");
+    }
+
+    /// ROW 346: spec's S4, "a group as an operand" (the spec seat's S4
+    /// export, events C1, C2, C7 and C8), as a
+    /// unit arm. The group is {a = [0,100], b = [50,150]} and c = [100,200],
+    /// all y ∈ [0,100]. Its region is the UNION of its members (S4 §1), so
+    /// every product below is a run of whole x-cells. Under the old
+    /// ring-concatenating flattening a and b's overlap cancelled: C2's union
+    /// came back with [50,100] uncovered, C1's with a diagonal edge drawn
+    /// from axis-aligned input, and C7's divide inherited the hole. C8
+    /// agreed by accident (c misses the cancelled band), and it stays here as
+    /// the control.
+    ///
+    /// Probes: x = 12.5 + 25k for k in 0..10, one per width-25 cell, at
+    /// three heights so a product that is right on one scanline only (C1's
+    /// triangle) still reds.
+    #[test]
+    fn s4_a_group_operands_region_is_the_union_of_its_members() {
+        use crate::algorithms::polygon_metrics::point_in_polygon_set;
+        use crate::geometry::live::{element_to_polygon_set, DEFAULT_PRECISION};
+        fn rect(x0: f64, x1: f64) -> Rc<Element> {
+            Rc::new(Element::Rect(RectElem {
+                x: x0, y: 0.0, width: x1 - x0, height: 100.0, rx: 0.0, ry: 0.0,
+                fill: Some(Fill::new(Color::BLACK)), stroke: None,
+                common: CommonProps::default(),
+                fill_gradient: None, stroke_gradient: None,
+            }))
+        }
+        fn group() -> Rc<Element> {
+            Rc::new(Element::Group(GroupElem {
+                children: vec![rect(0.0, 100.0), rect(50.0, 150.0)],
+                common: CommonProps::default(),
+                isolated_blending: false,
+                knockout_group: false,
+            }))
+        }
+        fn build(c_first: bool) -> Model {
+            let children = if c_first {
+                vec![rect(100.0, 200.0), group()]
+            } else {
+                vec![group(), rect(100.0, 200.0)]
+            };
+            let selection = (0..children.len())
+                .map(|i| ElementSelection::all(vec![0, i]))
+                .collect();
+            let layer = Element::Layer(LayerElem {
+                children,
+                isolated_blending: false,
+                knockout_group: false,
+                common: CommonProps { name: Some("L0".into()), ..Default::default() },
+                color: None,
+            });
+            Model::new(Document {
+                layers: vec![layer], selected_layer: 0, selection,
+                ..Document::default()
+            }, None)
+        }
+        let xs: Vec<f64> = (0..10).map(|k| 12.5 + 25.0 * k as f64).collect();
+        // (event, c behind the group?, op, each product's x-extent, left to right): S4 §9.
+        let events: [(&str, bool, &str, &[(f64, f64)]); 4] = [
+            ("C1", false, "union", &[(0.0, 200.0)]),
+            ("C2", true, "union", &[(0.0, 200.0)]),
+            ("C7", true, "divide", &[(0.0, 100.0), (100.0, 150.0), (150.0, 200.0)]),
+            ("C8", true, "intersection", &[(100.0, 150.0)]),
+        ];
+        for (eid, c_first, op, extents) in events {
+            let mut model = build(c_first);
+            Controller::apply_destructive_boolean(&mut model, op, &BooleanOptions::default());
+            let products: Vec<Rc<Element>> =
+                model.document().layers[0].children().unwrap().to_vec();
+            let want: Vec<Vec<f64>> = extents.iter()
+                .map(|&(x0, x1)| xs.iter().copied().filter(|&x| x0 < x && x < x1).collect())
+                .collect();
+            for y in [10.0, 50.0, 90.0] {
+                let mut got: Vec<Vec<f64>> = products.iter()
+                    .map(|p| {
+                        let ps = element_to_polygon_set(p, DEFAULT_PRECISION);
+                        xs.iter().copied().filter(|&x| point_in_polygon_set(&ps, (x, y))).collect()
+                    })
+                    .collect();
+                got.sort_by(|a: &Vec<f64>, b: &Vec<f64>| {
+                    a.first().unwrap_or(&f64::NEG_INFINITY)
+                        .total_cmp(b.first().unwrap_or(&f64::NEG_INFINITY))
+                });
+                assert_eq!(got, want,
+                           "{eid} ({op}) at y = {y}: each product's covered cells, left to right");
+            }
+        }
     }
 
     /// §3.3: sources DISAGREE on `visibility`, so the fresh element's

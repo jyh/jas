@@ -30,6 +30,40 @@ private func bboxOfRing(_ ring: BoolRing) -> (Double, Double, Double, Double) {
     #expect(ps.count == 1)
 }
 
+/// ROW 346 (spec's S4 §1), twin of Rust's
+/// `a_containers_region_is_the_union_of_its_members_at_every_depth`.
+/// A CONTAINER'S REGION IS THE UNION OF ITS MEMBERS' REGIONS, AT EVERY DEPTH.
+/// A bare polygon set is read even-odd, so concatenating two overlapping
+/// members' rings CANCELS their overlap: a group {[0,100], [50,150]} read
+/// that way leaves [50,100] uncovered, and every boolean over it inherits the
+/// hole (S4's C2). The probe x = 75 sits in exactly that overlap; x = 25 and
+/// x = 125 are the control cells each covered by one member only, and x = 175
+/// lies outside both.
+@Test func aContainersRegionIsTheUnionOfItsMembersAtEveryDepth() {
+    func box(_ x: Double) -> Element { .rect(Rect(x: x, y: 0, width: 100, height: 100)) }
+    let pair = [box(0), box(50)]
+    let group = Element.group(Group(children: pair))
+    let layer = Element.layer(Layer(name: "L", children: pair))
+    // Depth two: the overlapping pair one level down, plus a sibling.
+    let nested = Element.group(Group(children: [.group(Group(children: pair)), box(150)]))
+    let cases: [(String, Element, [Double], [Double])] = [
+        ("group", group, [25, 75, 125], [175, -5]),
+        ("layer", layer, [25, 75, 125], [175, -5]),
+        ("nested group", nested, [25, 75, 125, 200], [255, -5]),
+    ]
+    for (label, elem, covered, uncovered) in cases {
+        let ps = elementToPolygonSet(elem, precision: DEFAULT_PRECISION)
+        for x in covered {
+            #expect(pointInPolygonSet(ps, (x, 50)),
+                    "\(label): x = \(x) is inside a member and must be covered; rings = \(ps)")
+        }
+        for x in uncovered {
+            #expect(!pointInPolygonSet(ps, (x, 50)),
+                    "\(label): x = \(x) is outside every member; rings = \(ps)")
+        }
+    }
+}
+
 @Test func compoundShapeUnionOfTwoRects() {
     let cs = CompoundShape(
         operation: .union,

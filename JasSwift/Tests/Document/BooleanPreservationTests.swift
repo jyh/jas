@@ -491,4 +491,88 @@ private func twoMemberModel(aName: String?, bName: String?,
         #expect((go.id == nil) == (uo.id == nil),
                 "\(op): grouping moved whether an identity was at stake")
     }
+
+    // THE GEOMETRY PAIRING this battery's header makes mandatory, which this
+    // relation lacked until row 346; its three rects OVERLAP, so it could have
+    // seen the defect all along. The relation holds for the REGION only under
+    // UNION. A group is ONE operand whose region is the union of its members
+    // (spec's S4 §1, BOOLEAN.md "Groups"), not its members spliced into the
+    // operand list, so grouping the back run legitimately CHANGES an
+    // intersection or an exclusion: (a ∪ b) ∩ c is not a ∩ b ∩ c. Both
+    // readings are pinned below, so neither the ring-concatenating mutant
+    // (union reds: the a/b overlap cancels) nor a member-splicing one
+    // (intersection reds) survives. Twin of Rust's clause, same numbers.
+    //
+    // a = [0,10], b = [2,12], c = [4,14], all y ∈ [0,10]. Probes sit at the
+    // odd x in [1,15], one per width-2 cell, so none lies on an edge.
+    let xs: [Double] = (0..<8).map { 1.0 + 2.0 * Double($0) }
+    func region(grouped: Bool, _ op: String) -> [Double] {
+        let m = build(grouped: grouped)
+        Controller(model: m).applyDestructiveBoolean(op)
+        let ps = elementToPolygonSet(onlyChild(m), precision: DEFAULT_PRECISION)
+        return xs.filter { pointInPolygonSet(ps, ($0, 5)) }
+    }
+    let unionCells: [Double] = [1, 3, 5, 7, 9, 11, 13]
+    #expect(region(grouped: false, "union") == unionCells, "ungrouped union is [0,14]")
+    #expect(region(grouped: true, "union") == unionCells,
+            "grouping the back run must not change UNION's region")
+    #expect(region(grouped: false, "intersection") == [5, 7, 9], "a ∩ b ∩ c is [4,10]")
+    #expect(region(grouped: true, "intersection") == [5, 7, 9, 11],
+            "(a ∪ b) ∩ c is [4,12]: the group is ONE operand")
+    #expect(region(grouped: false, "exclude") == [1, 5, 7, 9, 13],
+            "a ⊕ b ⊕ c is [0,2] ∪ [4,10] ∪ [12,14]")
+    #expect(region(grouped: true, "exclude") == [1, 3, 13],
+            "(a ∪ b) ⊕ c is [0,4] ∪ [12,14]: the group is ONE operand")
+}
+
+/// ROW 346: spec's S4, "a group as an operand" (the spec seat's S4 export,
+/// events C1, C2, C7 and C8), as a unit
+/// arm; twin of Rust's `s4_a_group_operands_region_is_the_union_of_its_members`.
+/// The group is {a = [0,100], b = [50,150]} and c = [100,200], all
+/// y ∈ [0,100]. Its region is the UNION of its members (S4 §1), so every
+/// product below is a run of whole x-cells. Under the old ring-concatenating
+/// flattening a and b's overlap cancelled: C2's union came back with [50,100]
+/// uncovered, C1's with a diagonal edge drawn from axis-aligned input, and
+/// C7's divide inherited the hole. C8 agreed by accident (c misses the
+/// cancelled band), and it stays here as the control.
+///
+/// Probes: x = 12.5 + 25k for k in 0..<10, one per width-25 cell, at three
+/// heights so a product that is right on one scanline only (C1's triangle)
+/// still reds.
+@Test func s4AGroupOperandsRegionIsTheUnionOfItsMembers() {
+    func box(_ x0: Double, _ x1: Double) -> Element {
+        .rect(Rect(x: x0, y: 0, width: x1 - x0, height: 100,
+                   fill: Fill(color: Color(r: 0, g: 0, b: 0))))
+    }
+    func build(cFirst: Bool) -> Model {
+        let group = Element.group(Group(children: [box(0, 100), box(50, 150)]))
+        let children: [Element] = cFirst ? [box(100, 200), group] : [group, box(100, 200)]
+        let sel = (0..<children.count).map { ElementSelection.all([0, $0]) }
+        return Model(document: Document(layers: [Layer(name: "L0", children: children)],
+                                        selectedLayer: 0, selection: sel))
+    }
+    let xs: [Double] = (0..<10).map { 12.5 + 25.0 * Double($0) }
+    // (event, c behind the group?, op, each product's x-extent, left to right): S4 §9.
+    let events: [(String, Bool, String, [(Double, Double)])] = [
+        ("C1", false, "union", [(0, 200)]),
+        ("C2", true, "union", [(0, 200)]),
+        ("C7", true, "divide", [(0, 100), (100, 150), (150, 200)]),
+        ("C8", true, "intersection", [(100, 150)]),
+    ]
+    for (eid, cFirst, op, extents) in events {
+        let model = build(cFirst: cFirst)
+        Controller(model: model).applyDestructiveBoolean(op)
+        let products = model.document.layers[0].children
+        let want: [[Double]] = extents.map { e in xs.filter { e.0 < $0 && $0 < e.1 } }
+        for y in [10.0, 50.0, 90.0] {
+            let got: [[Double]] = products
+                .map { p in
+                    let ps = elementToPolygonSet(p, precision: DEFAULT_PRECISION)
+                    return xs.filter { pointInPolygonSet(ps, ($0, y)) }
+                }
+                .sorted { ($0.first ?? -.infinity) < ($1.first ?? -.infinity) }
+            #expect(got == want,
+                    "\(eid) (\(op)) at y = \(y): each product's covered cells, left to right")
+        }
+    }
 }

@@ -2277,6 +2277,45 @@ mod tests {
         assert_eq!(ps.len(), 2, "two disjoint subpaths → 2 rings");
     }
 
+    /// ROW 346 (spec's S4 §1): A CONTAINER'S REGION IS THE UNION OF ITS
+    /// MEMBERS' REGIONS, AT EVERY DEPTH. A bare polygon set is read even-odd,
+    /// so concatenating two overlapping members' rings CANCELS their overlap:
+    /// a group {[0,100], [50,150]} read that way leaves [50,100] uncovered, and
+    /// every boolean over it inherits the hole (S4's C2). The probe x = 75 sits
+    /// in exactly that overlap; x = 25 and x = 125 are the control cells each
+    /// covered by one member only, and x = 175 lies outside both.
+    #[test]
+    fn a_containers_region_is_the_union_of_its_members_at_every_depth() {
+        use crate::algorithms::polygon_metrics::point_in_polygon_set;
+        use crate::geometry::element::{GroupElem, LayerElem};
+        let pair = || vec![rc_rect(0.0, 0.0, 100.0, 100.0), rc_rect(50.0, 0.0, 100.0, 100.0)];
+        let group = Element::Group(GroupElem { children: pair(), ..Default::default() });
+        let layer = Element::Layer(LayerElem { children: pair(), ..Default::default() });
+        // Depth two: the overlapping pair one level down, plus a sibling.
+        let nested = Element::Group(GroupElem {
+            children: vec![
+                Rc::new(Element::Group(GroupElem { children: pair(), ..Default::default() })),
+                rc_rect(150.0, 0.0, 100.0, 100.0),
+            ],
+            ..Default::default()
+        });
+        for (label, elem, covered, uncovered) in [
+            ("group", &group, &[25.0, 75.0, 125.0][..], &[175.0, -5.0][..]),
+            ("layer", &layer, &[25.0, 75.0, 125.0][..], &[175.0, -5.0][..]),
+            ("nested group", &nested, &[25.0, 75.0, 125.0, 200.0][..], &[255.0, -5.0][..]),
+        ] {
+            let ps = element_to_polygon_set(elem, DEFAULT_PRECISION);
+            for &x in covered {
+                assert!(point_in_polygon_set(&ps, (x, 50.0)),
+                        "{label}: x = {x} is inside a member and must be covered; rings = {ps:?}");
+            }
+            for &x in uncovered {
+                assert!(!point_in_polygon_set(&ps, (x, 50.0)),
+                        "{label}: x = {x} is outside every member; rings = {ps:?}");
+            }
+        }
+    }
+
     #[test]
     fn element_to_polygon_set_recurses_into_live() {
         let inner = Rc::new(Element::Live(LiveVariant::CompoundShape(CompoundShape {
