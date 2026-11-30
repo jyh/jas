@@ -618,14 +618,16 @@ public struct RecordedElem: Equatable {
                 break  // outside the replay-safe subset: skip
             }
         }
-        // Output = the derived elements' geometry, in derivation order.
-        var out: BoolPolygonSet = []
-        for elemId in outputIds {
-            if let el = working[elemId] {
-                out.append(contentsOf: elementToPolygonSet(el, precision: precision))
-            }
-        }
-        return out
+        // Output = the UNION of the derived elements' regions (row 349, row
+        // 346's sibling; mirrors Rust). Concatenating their rings, as this
+        // did, cancelled any overlap between two outputs under the bare
+        // even-odd reading, so the live element drew a hole its expanded
+        // elements do not have. The fold starts from the first output's own
+        // set, so one output is exactly its rings, as before.
+        let sets = outputIds.compactMap { working[$0] }
+            .map { elementToPolygonSet($0, precision: precision) }
+        guard let first = sets.first else { return [] }
+        return sets.dropFirst().reduce(first) { acc, s in booleanUnion(acc, s) }
     }
 }
 
