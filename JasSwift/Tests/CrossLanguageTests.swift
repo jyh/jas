@@ -5192,7 +5192,10 @@ private func runScriptMenuStep(_ itemId: String, model: Model) -> Bool {
 /// runs it: the panel opened the way the dock opens it (its `state:` defaults,
 /// active), the scope the dock renders with (`panel`, `state`,
 /// `active_document`), then ``PanelWidgetEvents``. True when the act ran.
-private func runScriptPanelStep(_ st: [String: Any], model: Model) -> Bool {
+/// `modifiers` reach a click (row 345: the forms runner's id route passes the
+/// step's `shift`/`alt`/`ctrl`, as Rust's `replay_forms` sends them; it dropped
+/// them, and refused nothing, until 2026-11-30).
+private func runScriptPanelStep(_ st: [String: Any], model: Model, modifiers: [String: Any] = [:]) -> Bool {
     guard let panelId = st["panel"] as? String, let widgetId = st["widget"] as? String,
           let event = st["event"] as? String,
           let panel = WorkspaceData.load()?.panel(panelId),
@@ -5208,7 +5211,7 @@ private func runScriptPanelStep(_ st: [String: Any], model: Model) -> Bool {
     let result: WidgetEvent.Result
     switch event {
     case "click" where WidgetEvent.clickKinds.contains(widget["type"] as? String ?? ""):
-        result = route.click(widget)
+        result = route.click(widget, modifiers: modifiers)
     case "click": result = route.press(widget)
     case "commit": result = route.commit(widget, text: st["value"] as? String)
     default: return false
@@ -8485,7 +8488,7 @@ private func replayForms(_ script: [String: Any]) -> Result<[[String: Any]], For
             guard let rowPath = row ?? at.map({ _ in [] }) else {
                 // Addressed by id: the existing level-1 route, which refuses a
                 // repeated widget as the engine does.
-                if !runScriptPanelStep(st, model: model) { refuse("the panel act did not run (NotAddressable or refused)") }
+                if !runScriptPanelStep(st, model: model, modifiers: mods) { refuse("the panel act did not run (NotAddressable or refused)") }
                 focus = pid
                 return
             }
