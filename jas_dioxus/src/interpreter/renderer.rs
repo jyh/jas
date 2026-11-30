@@ -4713,6 +4713,13 @@ fn render_icon_button(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Re
                 let is_space = matches!(&key, dioxus::prelude::Key::Character(c) if c == " ");
                 if key == dioxus::prelude::Key::Enter || is_space {
                     evt.prevent_default();
+                    // Row 352: the key is the button's. Bubbling on, Space
+                    // reached the app's Space arm (the Hand tool's spacebar
+                    // pass-through), which saved the old tool as `prior` and
+                    // restored it on keyup, so Space selected nothing; Enter
+                    // reached the active tool's own Enter. As the tree buttons'
+                    // `activate_on_enter_or_space` does (row 347).
+                    evt.stop_propagation();
                     #[cfg(target_arch = "wasm32")]
                     {
                         use wasm_bindgen::JsCast;
