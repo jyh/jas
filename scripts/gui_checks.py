@@ -52,6 +52,9 @@ EACH CHECK IS A DEFECT CLASS, NOT A WIDGET
                            the Layers filter's opener, is reached by Tab and
                            activates on Enter and on Space, which stays the
                            button's, not the Hand tool's (row 347)
+  toolbar_buttons_keyboard each toolbar tool button, focused, selects its
+                           tool on Enter AND on Space; Space is the button's,
+                           not the Hand tool's spacebar pass-through (row 352)
   search_icon_decorative   the Layers search magnifier is drawn and reaches a
                            screen reader as nothing: no control role, no name
                            (row 323; it was a disabled "Search" button), and,
@@ -152,6 +155,11 @@ is a usage error (exit 2), never a fake red.
                                                 eye, lock, twirl and filter
                                                 opener: the named divs main
                                                 drew before row 347
+  space_swallowed      toolbar_buttons_keyboard swallow Space before any
+                                                toolbar button sees it (a window
+                                                capturing listener): the
+                                                observable main had, Space
+                                                selecting no tool
   exposed_thumbnail    tree_thumbnails_hidden   take `aria-hidden` off every
                                                 Layers row's thumbnail, as
                                                 dropping row 338's wiring from
@@ -529,6 +537,15 @@ FAULTS = {
                                     "for(const e of t)e.removeAttribute('tabindex');return t.length>0;})()"),
                                 "tree_buttons_keyboard",
                                 "takes keyboard focus"),
+    # Row 352: owns toolbar_buttons_keyboard. Injects the OBSERVABLE main had
+    # (Space on a focused tool button selects nothing), not its cause: a window
+    # capturing listener runs before every document listener and stops Space.
+    "space_swallowed": Fault(lambda p: p.cdp.evaluate(
+                                 "(()=>{window.addEventListener('keydown',e=>{"
+                                 "if(e.key===' '&&e.target&&e.target.closest&&e.target.closest('.jas-icon-button'))"
+                                 "{e.preventDefault();e.stopImmediatePropagation();}},true);return true;})()"),
+                             "toolbar_buttons_keyboard",
+                             "selects its tool"),
     # Row 338: owns tree_thumbnails_hidden. Takes away the `aria-hidden` that
     # render_tree_view's row-338 wiring puts on every Layers row's thumbnail.
     "exposed_thumbnail": Fault(lambda p: p.cdp.evaluate(
@@ -2006,6 +2023,57 @@ def tree_buttons_keyboard(ctx: Ctx):
             ctx.want(tool == "true",
                      f"{name} on the focused {kind} stays the button's: Selection is still the tool ({tool!r})")
     ctx.shot("tree_buttons_keyboard")
+
+
+@check("toolbar_buttons_keyboard",
+       "each toolbar tool button, focused, selects its tool on Enter and on "
+       "Space; Space stays the button's (row 352)")
+def toolbar_buttons_keyboard(ctx: Ctx):
+    """A focused toolbar tool button is pressed by Enter AND by Space, the two
+    keys a button takes. Measured on main 89c442fa/c01e41a9: Enter selected the
+    tool and Space did not. The button clicked itself, and the same Space bubbled
+    on to the app's keydown, whose Space arm (the Hand tool's spacebar
+    pass-through) saved the old tool as `prior` and restored it on keyup.
+
+    Every `btn_` icon button but Selection, each from Selection active: focus it,
+    press the key once (trusted), and read which `btn_` button is checked. Exactly
+    one keydown must arrive per press.
+    """
+    p = ctx.p
+    tools = p.cdp.evaluate("(()=>[...document.querySelectorAll('.jas-icon-button')]"
+                           ".map(b=>b.id).filter(i=>i.startsWith('btn_')))()") or []
+    ctx.note(f"toolbar tool buttons: {tools!r}")
+    picks = [t for t in tools if t != "btn_selection" and t != "btn_hand_slot"]
+    ctx.want(len(picks) >= 5, f"the toolbar draws its tool buttons ({len(picks)} besides Selection and Hand)")
+
+    def active():
+        return [i for i in (p.cdp.evaluate(
+            "(()=>[...document.querySelectorAll('.jas-icon-button')]"
+            ".filter(b=>b.getAttribute('data-checked')==='true').map(b=>b.id))()") or []) if i.startswith("btn_")]
+
+    p.cdp.evaluate("(()=>{window.__tb352={};document.addEventListener('keydown',e=>{"
+                   "window.__tb352[e.key]=(window.__tb352[e.key]||0)+1;},true);return true;})()")
+    ctx.inject("space_swallowed")
+    for target in picks:
+        for key, code, text in (("Enter", "Enter", None), (" ", "Space", " ")):
+            name = "Space" if key == " " else key
+            p.click("btn_selection")
+            time.sleep(0.3)
+            ctx.want(active() == ["btn_selection"], f"Selection is active before {name} on {target} ({active()!r})")
+            focused = p.cdp.evaluate("(()=>{const b=document.getElementById(%s);if(!b)return false;b.focus();"
+                                     "return document.activeElement===b;})()" % json.dumps(target))
+            ctx.want(focused, f"{target} takes focus")
+            p.cdp.evaluate("(()=>{window.__tb352={};return true;})()")
+            p.key(key, code, text=text)
+            time.sleep(0.6)
+            seen = (p.cdp.evaluate("window.__tb352") or {}).get(key)
+            after = active()
+            ctx.note(f"{target} {name}: {seen} keydown(s); active {after!r}")
+            # The user-visible fact first, so a red names the behaviour; the
+            # count is evidence (it bounds the KEY_TEXT re-queue storm).
+            ctx.want(after == [target],
+                     f"{name} on the focused {target} selects its tool (active {after!r})")
+            ctx.want(seen == 1, f"one {name} reached the page on {target} ({seen})")
 
 
 # ---------------------------------------------------------------------------
