@@ -1509,7 +1509,8 @@ def do_layers():
 # while the run is out, so a run killed in between is repaired by the next run
 # before it reads a prior of its own. TAB walks the focus with real Tab events
 # and reads the app's focused element after each; SPACE presses the first eye
-# Tab reaches and reads the document, twice. The verdicts are mac_l2_plan's.
+# Tab reaches and reads the document after each press, until it is back where
+# it started (the eye cycles three states). The verdicts are mac_l2_plan's.
 KBD_MAX_TABS = 200
 
 
@@ -1579,12 +1580,14 @@ def _keyboard_cases(controls, names):
             break
     else:
         return [("TAB",) + tab, ("SPACE", "REFUSED", f"the walk reached a {eye} button once and not again")]
-    before = _fifo_json("read {out}", "kbd-before")
-    _person_gate(); keyev(KEYCODE["space"], True); keyev(KEYCODE["space"], False); time.sleep(0.8)
-    after = _fifo_json("read {out}", "kbd-after")
-    _person_gate(); keyev(KEYCODE["space"], True); keyev(KEYCODE["space"], False); time.sleep(0.8)
-    again = _fifo_json("read {out}", "kbd-again")
-    return [("TAB",) + tab, ("SPACE",) + _plan.keyboard_space_verdict(before, after, again)]
+    reads = [_fifo_json("read {out}", "kbd-0")]
+    for i in range(1, _plan.KBD_SPACE_MAX + 1):
+        _person_gate(); keyev(KEYCODE["space"], True); keyev(KEYCODE["space"], False); time.sleep(0.8)
+        reads.append(_fifo_json("read {out}", f"kbd-{i}"))
+        if reads[-1] == reads[0]:
+            break
+    print(f"SPACE {len(reads) - 1} presses, back at the start: {reads[-1] == reads[0]}")
+    return [("TAB",) + tab, ("SPACE",) + _plan.keyboard_space_verdict(reads)]
 
 
 def do_keyboard():

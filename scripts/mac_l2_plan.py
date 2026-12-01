@@ -1404,16 +1404,24 @@ def keyboard_tab_verdict(walk, controls, names, shown):
     return "PASS", ""
 
 
-def keyboard_space_verdict(before, after, again):
-    """(status, detail) for SPACE on the focused eye: the document changes, and
-    a second Space puts it back."""
-    if before is None or after is None or again is None:
+KBD_SPACE_MAX = 4  # presses; the eye's cycle (cycle_element_visibility) is three states
+
+
+def keyboard_space_verdict(reads):
+    """(status, detail) for SPACE on the focused eye. `reads` is the document
+    before the first press and after each press. The eye CYCLES, so every press
+    must change the document and the presses must bring it back to the start;
+    a press that changes nothing means the focus left the eye."""
+    if len(reads) < 2 or any(r is None for r in reads):
         return "REFUSED", "a document read is missing"
-    if after == before:
-        return "FAIL", "Space on the focused eye changed nothing"
-    if again != before:
-        return "FAIL", "a second Space did not restore the document"
-    return "PASS", ""
+    for i in range(1, len(reads)):
+        if reads[i] == reads[i - 1]:
+            if i == 1:
+                return "FAIL", "Space on the focused eye changed nothing"
+            return "FAIL", f"press {i} changed nothing (the focus left the eye)"
+        if reads[i] == reads[0]:
+            return "PASS", ""
+    return "FAIL", f"{len(reads) - 1} presses did not cycle back to the start"
 
 
 def keyboard_line(cases):
@@ -2450,15 +2458,24 @@ def self_test():
     check("keyboard: a walk closes when it returns to its first element, after two others",
           keyboard_walk_closed(kw(ctl_a, ctl_b, tree) + kw(ctl_a)) and not keyboard_walk_closed(kw(ctl_a) * 2)
           and not keyboard_walk_closed(kw(ctl_a, ctl_b, tree)))
-    d_on, d_off = {"layers": [{"visibility": "preview"}]}, {"layers": [{"visibility": "invisible"}]}
-    check("keyboard SPACE: changed, then restored by a second Space, PASSES",
-          keyboard_space_verdict(d_on, d_off, d_on) == ("PASS", ""))
-    check("keyboard SPACE: a Space that changed nothing FAILS",
-          keyboard_space_verdict(d_on, d_on, d_on)[0] == "FAIL")
-    check("keyboard SPACE: a second Space that does not restore FAILS",
-          keyboard_space_verdict(d_on, d_off, d_off)[0] == "FAIL")
+    # The eye CYCLES preview -> outline -> invisible (cycle_element_visibility),
+    # so SPACE presses until the document is back where it started.
+    d_p, d_o, d_i = ({"layers": [{"visibility": v}]} for v in ("preview", "outline", "invisible"))
+    check("keyboard SPACE: three presses through the eye's cycle and back PASS",
+          keyboard_space_verdict([d_p, d_o, d_i, d_p]) == ("PASS", ""))
+    check("keyboard SPACE: a two-state toggle back at the second press also PASSES",
+          keyboard_space_verdict([d_p, d_i, d_p]) == ("PASS", ""))
+    check("keyboard SPACE: a first Space that changed nothing FAILS",
+          keyboard_space_verdict([d_p, d_p])[0] == "FAIL")
+    st, why = keyboard_space_verdict([d_p, d_o, d_o])
+    check("keyboard SPACE: a later press that changed nothing (focus lost) FAILS and names the press",
+          st == "FAIL" and "press 2" in why)
+    st, why = keyboard_space_verdict([d_p, d_o, d_i, d_o, d_i])
+    check("keyboard SPACE: presses that never come back to the start FAIL and say how many",
+          st == "FAIL" and "4 presses" in why)
     check("keyboard SPACE: an unread document is REFUSED, never a pass",
-          keyboard_space_verdict(None, d_off, d_on)[0] == "REFUSED")
+          keyboard_space_verdict([None, d_o, d_p])[0] == "REFUSED" and keyboard_space_verdict([d_p, None])[0] == "REFUSED")
+    check("keyboard SPACE: fewer than two reads is REFUSED", keyboard_space_verdict([d_p])[0] == "REFUSED")
     check("keyboard: the line counts PASSes", keyboard_line([("TAB", "PASS", ""), ("SPACE", "PASS", "")]) == "KEYBOARD 2/2")
     check("keyboard: a FAIL reddens the line and names the case",
           keyboard_line([("TAB", "FAIL", "x"), ("SPACE", "NOT RUN", "y")]) == "KEYBOARD RED 0/2 (FAIL TAB: x; NOT RUN SPACE: y)")
