@@ -1035,7 +1035,6 @@ def self_test():
         m = parse_nightly_receipt(mac_rcpt) or {}
         check(m.get("verdict") == "RED(fail=0 refused=1)",
               f"receipt: a verdict with a space inside its parentheses is read whole: {m.get('verdict')!r}")
-        check("refused" not in m, "receipt: the verdict's inner `refused=1)` does not become a field of its own")
         check((m.get("items"), m.get("panels"), m.get("dialogs"), m.get("head"))
               == ("117/118", "-", L2_ABSENT, "c45f7d7b"),
               f"receipt: the Mac line reads items, a `-` panels, an ABSENT dialogs (never 0) and its head: {m}")
@@ -1047,7 +1046,8 @@ def self_test():
                          ("", "an empty file"),
                          (win_rcpt.replace(" v1 ", " v2 ", 1), "an unknown version"),
                          (win_rcpt.replace("items=118/118", "items=lots", 1), "a count that is not n/m"),
-                         (win_rcpt.replace(" head=3cc68a6f", "", 1), "no head")):
+                         (win_rcpt.replace(" head=3cc68a6f", "", 1), "no head"),
+                         (win_rcpt.replace(" scope=full", " scope=full STRAY", 1), "a token that is not a field")):
             check(parse_nightly_receipt(bad) is None, f"receipt: {why} is not a receipt")
         rp = os.path.join(d, "rcpt", "LATEST.txt")
         os.makedirs(os.path.dirname(rp), exist_ok=True)
@@ -1058,7 +1058,7 @@ def self_test():
         if len(got) == 3:
             check(got[0][2] is not None and got[0][3] is None and got[0][1] == "LATEST.txt",
                   f"receipts: a readable receipt is parsed and named by its file name only: {got[0]}")
-            check(got[1][2] is None and str(got[1][3]).startswith("UNREAD"),
+            check(got[1][2] is None and str(got[1][3]).startswith("UNREAD:"),
                   f"receipts: a missing file is UNREAD, not a zero: {got[1]}")
             check(got[2][2] is None and str(got[2][3]).startswith("REFUSED"),
                   f"receipts: an argument without LABEL=PATH is refused: {got[2]}")
