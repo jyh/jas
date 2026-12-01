@@ -983,6 +983,14 @@ internal sealed unsafe class Canvas : IDisposable
     internal Action<string>? MenuKeyChord { get; set; }
 
     /// <summary>
+    /// flask §1146 (spec #1241): the engine left a canvas Tab unhandled (no tool
+    /// captures the keyboard), so it goes on as the platform's focus traversal;
+    /// true for Shift+Tab (backward). Posted to the UI thread
+    /// (`MainWindow.OnTabLeftCanvas`).
+    /// </summary>
+    internal Action<bool>? TabLeftCanvas { get; set; }
+
+    /// <summary>
     /// A new <see cref="Menu"/> has been published. Raised on the UI thread.
     ///
     /// ⚖️ THIS REPLACES §3.2's `Opening`-PULL, AND THE CHANGE IMPROVES THE
@@ -1255,6 +1263,14 @@ internal sealed unsafe class Canvas : IDisposable
                 _report(channel.Length == 0
                     ? $"RUSTFAIL KEY SILENT {head} -- an empty reply and an empty error channel {Tids()}"
                     : $"KEY REFUSED {head} channel={channel} {Tids()}");
+            }
+            else if (KeyWire.TabTraversal(name, (k.Mods & JasCore.ModShift) != 0, (k.Mods & JasCore.ModAlt) != 0,
+                                          (k.Mods & JasCore.ModCmd) != 0, channel) is string tabDir)
+            {
+                // flask §1146 (spec #1241): no tool took the canvas's Tab, so it
+                // goes on as the platform's focus traversal, on the UI thread.
+                var previous = tabDir == "previous";
+                PostToUi(() => TabLeftCanvas?.Invoke(previous));
             }
             else if (KeyWire.MenuAction(channel) is string menuAction)
             {
