@@ -2905,6 +2905,13 @@ def self_test():
     check("a key post stamps the driver's last-post file", st["key"])
     check("a mouse post stamps the driver's last-post file", st["mouse"])
     check("the posts went to the Quartz stub, two of them, and none to the console", st["stub_posts"] == 2)
+    with open(os.path.join(REPO, "jas_gui_harness.py"), encoding="utf-8") as f:
+        hsrc = f.read()
+    posts_at = [m.start() for m in re.finditer(r"Quartz\.CGEventPost\(", hsrc)]
+    post_def = hsrc.find("\ndef _post(")
+    post_end = hsrc.find("\ndef ", post_def + 1)
+    check(f"the harness posts through ONE call, inside _post, so every post is stamped (calls at {posts_at})",
+          len(posts_at) == 1 and post_def >= 0 and post_def < posts_at[0] < post_end)
 
     # Row 367: a slot kit holds every run-time input, derived from this module's
     # own reads, and a kit that lacks one is named.

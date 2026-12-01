@@ -159,17 +159,22 @@ def _stamp_mine():
         with open(fifo + ".lastpost", "w", encoding="utf-8", newline="") as f:
             f.write(str(now))
 
-def mouse(etype, x, y, f=0):
+def _post(e):
+    """Row 366: the ONE place this driver posts an event, so every post (a key,
+    a click, a wheel step, a double-click) is stamped as the driver's own. The
+    self-test holds this file to exactly one CGEventPost call, here."""
     _stamp_mine()
+    Quartz.CGEventPost(Quartz.kCGHIDEventTap, e)
+
+def mouse(etype, x, y, f=0):
     e=Quartz.CGEventCreateMouseEvent(None, etype, (x,y), Quartz.kCGMouseButtonLeft)
     if f: Quartz.CGEventSetFlags(e, f)
-    Quartz.CGEventPost(Quartz.kCGHIDEventTap, e); time.sleep(0.02)
+    _post(e); time.sleep(0.02)
 
 def keyev(code, down, f=0):
-    _stamp_mine()
     e=Quartz.CGEventCreateKeyboardEvent(None, code, down)
     if f: Quartz.CGEventSetFlags(e, f)
-    Quartz.CGEventPost(Quartz.kCGHIDEventTap, e); time.sleep(0.02)
+    _post(e); time.sleep(0.02)
 
 MODKEY = {'cmd':55, 'shift':56, 'alt':58, 'ctrl':59}  # left-modifier virtual keycodes
 
@@ -1322,8 +1327,7 @@ def _row_right_click(f):
     x, y = _row_point(f)
     _hover(x, y)
     for t in (Quartz.kCGEventRightMouseDown, Quartz.kCGEventRightMouseUp):
-        _LAST_MINE[0] = time.time()
-        Quartz.CGEventPost(Quartz.kCGHIDEventTap, Quartz.CGEventCreateMouseEvent(None, t, (x, y), Quartz.kCGMouseButtonRight))
+        _post(Quartz.CGEventCreateMouseEvent(None, t, (x, y), Quartz.kCGMouseButtonRight))
         time.sleep(0.05)
     time.sleep(0.8)
 
@@ -1339,9 +1343,7 @@ def _wheel_until(sx, sy, measure, done, tries=14):
             break
         _person_gate()
         _hover(sx, sy)
-        _LAST_MINE[0] = time.time()
-        Quartz.CGEventPost(Quartz.kCGHIDEventTap,
-                           Quartz.CGEventCreateScrollWheelEvent(None, Quartz.kCGScrollEventUnitLine, 1, step))
+        _post(Quartz.CGEventCreateScrollWheelEvent(None, Quartz.kCGScrollEventUnitLine, 1, step))
         time.sleep(0.5)
         nv = measure()
         if nv is not None and v is not None and nv >= v:
@@ -1460,8 +1462,7 @@ def _layers_r7():
         for t in (Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp):
             ev = Quartz.CGEventCreateMouseEvent(None, t, (x, y), Quartz.kCGMouseButtonLeft)
             Quartz.CGEventSetIntegerValueField(ev, Quartz.kCGMouseEventClickState, n)
-            _LAST_MINE[0] = time.time()
-            Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev); time.sleep(0.04)
+            _post(ev); time.sleep(0.04)
     time.sleep(0.8)
     dbl = _renaming("r7-dbl")
     _type_key(R7_TYPED)
