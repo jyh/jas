@@ -551,6 +551,23 @@ def read_l2_certs(root, spec, rows):
     return out, refused
 
 
+# --- Level 2 in a live app, per port: the newest receipt of each nightly (row 372) ---
+# STUBS (red first): replaced by the implementation in the next commit.
+L2_ABSENT = "absent"
+
+
+def parse_nightly_receipt(text):
+    return None
+
+
+def read_l2_receipts(specs):
+    return []
+
+
+def render_l2_live(receipts):
+    return []
+
+
 def undeclared_classes(spec):
     known = set(CENSUSED) | set(NOT_CENSUSED) | set(METADATA)
     return sorted(k for k in spec if k not in known)
@@ -570,7 +587,7 @@ def _count(v):
     return len(v) if isinstance(v, (list, dict)) else 1
 
 
-def render(spec, rows, provenance, ev=None, l2=None):
+def render(spec, rows, provenance, ev=None, l2=None, live=None):
     by = summarize(rows)
     total = len(rows)
     cov = sum(1 for r in rows if r["status"] == COVERED)
@@ -937,6 +954,58 @@ def self_test():
                       l2=({("windows", ("tools", "pen", "state")): (L2_STALE, "x")}, [("y", "why")]))
         check("LEVEL-2" in text and "STALE 1" in text and "REFUSED 1" in text,
               "the report prints the level-2 block with its counts")
+        # Row 372: the live nightlies' receipts. Each fixture is line 1 of a real
+        # receipt, byte for byte (the Mac nightly of 11-30 13:14 and the Windows
+        # O97 nightly of 11-30 22:16), never a line written to suit the parser.
+        mac_rcpt = ("UI-NIGHTLY v1 suite=mac.live verdict=RED(fail=0 refused=1) items=117/118 "
+                    "panels=- head=c45f7d7b scope=full date=2026-11-30T13:14:09-08:00\n"
+                    "DOCKGROUPS 3/3\nLAYERS 5/5\n")
+        win_rcpt = ("O97-NIGHTLY v1 verdict=GREEN items=118/118 panels=16/16 dialogs=33/33 "
+                    "head=3cc68a6f scope=full date=2026-11-30T22:16:50-08:00 minutes=28 apps-left=0\n"
+                    "BOX READY\n")
+        m = parse_nightly_receipt(mac_rcpt) or {}
+        check(m.get("verdict") == "RED(fail=0 refused=1)",
+              f"receipt: a verdict with a space inside its parentheses is read whole: {m.get('verdict')!r}")
+        check("refused" not in m, "receipt: the verdict's inner `refused=1)` does not become a field of its own")
+        check((m.get("items"), m.get("panels"), m.get("dialogs"), m.get("head"))
+              == ("117/118", "-", L2_ABSENT, "c45f7d7b"),
+              f"receipt: the Mac line reads items, a `-` panels, an ABSENT dialogs (never 0) and its head: {m}")
+        w = parse_nightly_receipt(win_rcpt) or {}
+        check((w.get("kind"), w.get("verdict"), w.get("items"), w.get("panels"), w.get("dialogs"))
+              == ("O97-NIGHTLY", "GREEN", "118/118", "16/16", "33/33"),
+              f"receipt: the Windows O97 line reads all three counts: {w}")
+        for bad, why in (("BOX READY\n", "a body line"),
+                         ("", "an empty file"),
+                         (win_rcpt.replace(" v1 ", " v2 ", 1), "an unknown version"),
+                         (win_rcpt.replace("items=118/118", "items=lots", 1), "a count that is not n/m"),
+                         (win_rcpt.replace(" head=3cc68a6f", "", 1), "no head")):
+            check(parse_nightly_receipt(bad) is None, f"receipt: {why} is not a receipt")
+        rp = os.path.join(d, "rcpt", "LATEST.txt")
+        os.makedirs(os.path.dirname(rp), exist_ok=True)
+        with open(rp, "w", encoding="utf-8", newline="") as f:
+            f.write(mac_rcpt)
+        got = read_l2_receipts([f"mac={rp}", f"win={os.path.join(d, 'rcpt', 'nope.txt')}", "nolabel"])
+        check(len(got) == 3, f"receipts: one result per argument: {got}")
+        if len(got) == 3:
+            check(got[0][2] is not None and got[0][3] is None and got[0][1] == "LATEST.txt",
+                  f"receipts: a readable receipt is parsed and named by its file name only: {got[0]}")
+            check(got[1][2] is None and str(got[1][3]).startswith("UNREAD"),
+                  f"receipts: a missing file is UNREAD, not a zero: {got[1]}")
+            check(got[2][2] is None and str(got[2][3]).startswith("REFUSED"),
+                  f"receipts: an argument without LABEL=PATH is refused: {got[2]}")
+        live = "\n".join(render_l2_live(read_l2_receipts([f"mac={rp}"])))
+        check("LEVEL-2 LIVE (mac" in live and "dialogs=absent" in live and "panels=-" in live
+              and "items=117/118" in live,
+              f"render: the live line prints each count as read, ABSENT as absent: {live!r}")
+        none = "\n".join(render_l2_live([]))
+        check("UNREAD" in none and "not 0" in none,
+              f"render: with no receipt given the line says UNREAD, not 0: {none!r}")
+        miss = "\n".join(render_l2_live(read_l2_receipts([f"win={os.path.join(d, 'nope.txt')}"])))
+        check("UNREAD" in miss and not re.search(r"\d+/\d+", miss),
+              f"render: a missing receipt prints no count at all: {miss!r}")
+        text = render(spec, rows, {"spec_sha256_16": "0", "build": "0", "platform": "t"},
+                      live=read_l2_receipts([f"mac={rp}"]))
+        check("LEVEL-2 LIVE (mac" in text, "render: the report carries the live block when receipts are given")
     for f in failures:
         print("FAIL:", f)
     print(f"yaml_coverage_census --self-test: {arms} arm(s), {len(failures)} failure(s)")
