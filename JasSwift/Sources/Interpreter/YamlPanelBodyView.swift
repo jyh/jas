@@ -4554,37 +4554,50 @@ struct TreeViewContent: View {
             if row.depth > 0 {
                 Spacer().frame(width: CGFloat(row.depth * 16))
             }
-            // Eye — supports Option-click for solo/unsolo
-            SwiftUI.Text(visIcon(vis))
-                .frame(width: 16, height: 16)
-                .onTapGesture { handleEyeTap(path: path) }
-                .treeRowButton(btn[0])
-                .fifoTarget("layers_eye_" + path.map(String.init).joined(separator: "_"))
+            // Row 353: the eye, lock and twirl are plain Buttons, so keyboard
+            // navigation reaches them by Tab and Space presses them; a view
+            // with `.onTapGesture` takes no focus (read live: Tab reached 34
+            // icon buttons and none of these). The harness's `keyboard` verb
+            // is their arm.
+            // Eye — supports Option-click for solo/unsolo. The flags are the
+            // tree's event monitor's, recorded at the press, so a Button's
+            // action reads them as the tap gesture did.
+            Button(action: { handleEyeTap(path: path) }) {
+                SwiftUI.Text(visIcon(vis))
+                    .frame(width: 16, height: 16)
+            }
+            .buttonStyle(.plain)
+            .treeRowButton(btn[0])
+            .fifoTarget("layers_eye_" + path.map(String.init).joined(separator: "_"))
             // Lock
-            SwiftUI.Text(locked ? "\u{1F512}" : "\u{1F513}")
-                .frame(width: 16, height: 16)
-                .onTapGesture {
-                    // The save/restore dance that used to stand here went with
-                    // materialization (transcripts/LAYER_STRUCTURE.md §13): a
-                    // lock now writes ONE flag and reaches the contents by
-                    // inheritance, so there is nothing to remember — and the
-                    // `@State` table it lived in was VIEW-lived, so a later
-                    // unlock after the panel had been torn down silently failed
-                    // to restore anything anyway (D5b).
-                    // Undoable lock toggle: editDocument self-brackets one step.
-                    model.editDocument(model.document.togglingElementLock(at: path))
-                }
-                .treeRowButton(btn[1])
+            Button(action: {
+                // The save/restore dance that used to stand here went with
+                // materialization (transcripts/LAYER_STRUCTURE.md §13): a
+                // lock now writes ONE flag and reaches the contents by
+                // inheritance, so there is nothing to remember — and the
+                // `@State` table it lived in was VIEW-lived, so a later
+                // unlock after the panel had been torn down silently failed
+                // to restore anything anyway (D5b).
+                // Undoable lock toggle: editDocument self-brackets one step.
+                model.editDocument(model.document.togglingElementLock(at: path))
+            }) {
+                SwiftUI.Text(locked ? "\u{1F512}" : "\u{1F513}")
+                    .frame(width: 16, height: 16)
+            }
+            .buttonStyle(.plain)
+            .treeRowButton(btn[1])
             // Twirl or gap
             if row.isContainer {
                 let isColl = collapsed.contains(path)
-                SwiftUI.Text(isColl ? "\u{25B6}" : "\u{25BC}")
-                    .frame(width: 16, height: 16)
-                    .onTapGesture {
-                        if collapsed.contains(path) { collapsed.remove(path) }
-                        else { collapsed.insert(path) }
-                    }
-                    .treeRowButton(btn[2])
+                Button(action: {
+                    if collapsed.contains(path) { collapsed.remove(path) }
+                    else { collapsed.insert(path) }
+                }) {
+                    SwiftUI.Text(isColl ? "\u{25B6}" : "\u{25BC}")
+                        .frame(width: 16, height: 16)
+                }
+                .buttonStyle(.plain)
+                .treeRowButton(btn[2])
             } else {
                 Spacer().frame(width: 16)
             }
