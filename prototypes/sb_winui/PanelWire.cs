@@ -3650,6 +3650,13 @@ internal static class PanelKeys
     };
 
     /// <summary>
+    /// jas §644: whether an element's AutomationId names the panel a focused
+    /// element sits in, i.e. its `PanelHost` (`*_panel_content`).
+    /// </summary>
+    internal static bool IsPanelHost(string automationId) =>
+        automationId.EndsWith("_panel_content", StringComparison.Ordinal);
+
+    /// <summary>
     /// flask §656: the keys routed from a pane's focus BEFORE they bubble: the
     /// arrows, Home and End. A dock column that overflows is a ScrollViewer,
     /// which takes exactly these on their way up to scroll itself, so a row
