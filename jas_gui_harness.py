@@ -1240,14 +1240,16 @@ def _layers_state(tag):
                                _fifo_json("state {out} panel.layers.layers_panel_selection", tag + "-psel"))
 
 def _layers_rows(app):
-    """Every AX element under the Layers panel that carries text, with its
-    frame, top to bottom (the panel lists the TOP layer first)."""
+    """Every row NAME text under the Layers panel, with its frame, top to
+    bottom (the panel lists the TOP layer first). A press at a row goes to
+    its name, as a person's does."""
     roots = _by_id(app, "layers_panel_content")
     if len(roots) != 1:
         raise _plan.Refused(f"{len(roots)} elements carry 'layers_panel_content'")
     out = []
     for el in _find_all(roots[0], lambda e: True, limit=5000):
-        txt = " ".join(str(_attr(el, a)) for a in ("AXTitle", "AXValue", "AXDescription") if _attr(el, a) is not None)
+        # A row is its NAME text only (mac_l2_plan.layers_row_text, row 354).
+        txt = _plan.layers_row_text(_attr(el, "AXRole"), _attr(el, "AXTitle"), _attr(el, "AXValue"), _attr(el, "AXDescription"))
         if not txt:
             continue
         try:
@@ -1519,7 +1521,7 @@ def _kbd_state_file():
 
 
 def _kbd_read():
-    r = subprocess.run(["defaults", "read", "-g", _plan.KBD_DEFAULT], capture_output=True, text=True)
+    r = subprocess.run(["defaults", "read", "-g", _plan.KBD_DEFAULT], capture_output=True, text=True, encoding="utf-8")
     return r.stdout.strip() if r.returncode == 0 else None
 
 

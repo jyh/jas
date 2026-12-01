@@ -1320,6 +1320,23 @@ def layers_r7_verdict(before, typed, dbl, dbl_esc, dbl_names, enter, enter_ret, 
     return "PASS", ""
 
 
+LAYERS_ROW_ROLE = "AXStaticText"
+
+
+def layers_row_text(role, title, value, description):
+    """The text a Layers tree row is found and pressed by, or None. Only a
+    row's NAME (an AXStaticText) is one. Since row 316 the row's own group
+    carries the layer's name as its label and sits 5 pt above the name, so a
+    reader of every text-bearing element took the group and pressed 40 pt
+    into the row, off the name the rename double-click is bound to (row 354:
+    R7 read "the double-click opened no rename" on main 5cb7c1ae). The select
+    square ("Select <name>") and the row buttons are not rows either."""
+    if role != LAYERS_ROW_ROLE:
+        return None
+    txt = " ".join(str(v) for v in (title, value, description) if v is not None and str(v) != "")
+    return txt or None
+
+
 def layers_line(cases):
     """cases: [(case, status, detail)] -> one line, the dock line's form."""
     if not cases:
@@ -1651,6 +1668,18 @@ def self_test():
     check("layers: a REFUSED is not a pass", layers_line([("R1", "PASS", ""), ("R4", "REFUSED", "y")]).startswith("LAYERS RED 1/2"))
     check("layers: no cases is NOT RUN, never a pass", layers_line([]) == "LAYERS NOT RUN")
     check("layers: the cases are R1, R4, then the keys after a click", LAYERS_CASES == ("R1", "R4", "R5", "R6", "R7"))
+    # Row 354: a row is found by its NAME text, never by its own group (named
+    # since row 316, it sorts above the name and R7 pressed off the name).
+    check("layers rows: the row's own group, named for the layer, is not a press target",
+          layers_row_text("AXGroup", None, None, "Foreground") is None)
+    check("layers rows: the select square and the row buttons are not press targets",
+          layers_row_text("AXUnknown", None, None, "Select Foreground") is None
+          and layers_row_text("AXButton", None, None, "Visibility") is None)
+    check("layers rows: the name text is, by its value or its title",
+          layers_row_text("AXStaticText", None, "Foreground", None) == "Foreground"
+          and layers_row_text("AXStaticText", "<Circle>", None, None) == "<Circle>")
+    check("layers rows: a name text that carries no text is not a row",
+          layers_row_text("AXStaticText", None, "", None) is None)
     # R5-R7 (row 264): the keys #1108/#1109 fixed, each read in the 11-24 slot
     # (slot-1124g/v4b: arrows.1.log is the PRE-fix reading, keys.log and
     # rename4.log the fixed ones). The visible rows are derived from the
