@@ -1784,7 +1784,8 @@ jobs:
       # "618 jwt:expired" (11-30 Pages, 12-01 Tests on main), each a hand re-run.
       # ONE retry absorbs a transient fault; the retry has no continue-on-error,
       # so an installer that stays broken still reds the job.
-      - uses: cargo-bins/cargo-binstall@main
+      - name: MUTANT (reverted before merge) the installer fails, so the retry must run
+        run: exit 1
         id: binstall
         continue-on-error: true
       - name: Retry cargo-binstall once (a transient download fault)
