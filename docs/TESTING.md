@@ -78,6 +78,12 @@ The bins come from rules in the tool, never from a hand list.
 Spec classes not yet censused are declared with their counts, and a spec class in neither list refuses the run. CI
 runs the census's self-test and a full run in the `workspace-json-fresh` job.
 
+**Level 2 in a live app, per port.** `--l2-receipt LABEL=PATH`, given once per port, reads line 1 of each nightly's
+newest receipt and prints a `LEVEL-2 LIVE` line with the verdict, the items, panels and dialogs counts as read, the
+head and the date. A phase the nightly did not run reads `-`, and a field the receipt does not carry reads `absent`;
+neither is ever printed as 0. A receipt that was given and cannot be read prints UNREAD and exits 1. With no receipt
+given, the line says UNREAD. The receipts are kept outside this repository, so CI's run prints UNREAD.
+
 **The reading on 2026-10-10** (spec sha256/16 `93c08c304810d2a0`, build `24fd5ca2`, with the counting rules of #321): **184 of 753 censused
 item-observables are covered.**
 

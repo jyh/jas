@@ -34,6 +34,8 @@ denominator is never silently narrower than the spec.
 Usage:
     python3 scripts/yaml_coverage_census.py            # summary
     python3 scripts/yaml_coverage_census.py --json OUT # + the certificate
+    python3 scripts/yaml_coverage_census.py --l2-receipt mac=PATH --l2-receipt windows=PATH
+                                                       # + a LEVEL-2 LIVE line per nightly receipt
     python3 scripts/yaml_coverage_census.py --self-test
 """
 from __future__ import annotations
