@@ -552,20 +552,87 @@ def read_l2_certs(root, spec, rows):
 
 
 # --- Level 2 in a live app, per port: the newest receipt of each nightly (row 372) ---
-# STUBS (red first): replaced by the implementation in the next commit.
+# The certificates above are one row each. The nightlies drive a live app over a
+# whole corpus, and each writes a receipt whose LINE 1 is its own summary (the
+# nightly's report checks the body against it). Those receipts are kept OUTSIDE
+# this repository, so their paths are given at run time (`--l2-receipt LABEL=PATH`)
+# and none is written here. Only line 1 is read.
+#
+# A count is printed AS READ. `-` means the nightly did not run that phase, and a
+# field the line does not carry is ABSENT. Neither is ever printed as 0, and a
+# receipt that was asked for and cannot be read is UNREAD, never an empty count.
 L2_ABSENT = "absent"
+NIGHTLY_KINDS = ("UI-NIGHTLY", "O97-NIGHTLY")
+NIGHTLY_COUNTS = ("items", "panels", "dialogs")
+# A value runs to the next space, except that a parenthesised part is taken whole:
+# the Mac verdict is `RED(fail=0 refused=1)`, with a space inside.
+_RECEIPT_FIELD = re.compile(r"([A-Za-z][\w-]*)=([^\s(]*\([^)]*\)\S*|\S+)")
 
 
 def parse_nightly_receipt(text):
-    return None
+    """Line 1 of a nightly receipt as a dict, or None when it is not one.
+    Every token after `<KIND> v1` must be a `key=value` field; the line must
+    carry `verdict`, `items` and `head`; each count present must read `n/m`
+    or `-`."""
+    first = text.split("\n", 1)[0].strip()
+    kind, _, rest = first.partition(" ")
+    version, _, rest = rest.partition(" ")
+    if kind not in NIGHTLY_KINDS or version != "v1":
+        return None
+    fields, pos = {}, 0
+    for m in _RECEIPT_FIELD.finditer(rest):
+        if rest[pos:m.start()].strip():
+            return None
+        fields[m.group(1)] = m.group(2)
+        pos = m.end()
+    if rest[pos:].strip() or not all(k in fields for k in ("verdict", "items", "head")):
+        return None
+    out = {"kind": kind, "verdict": fields["verdict"], "head": fields["head"],
+           "date": fields.get("date", L2_ABSENT)}
+    for c in NIGHTLY_COUNTS:
+        v = fields.get(c, L2_ABSENT)
+        if v not in (L2_ABSENT, "-") and not re.fullmatch(r"\d+/\d+", v):
+            return None
+        out[c] = v
+    return out
 
 
 def read_l2_receipts(specs):
-    return []
+    """One (label, file name, parsed or None, refusal or None) per `LABEL=PATH`.
+    Only the file NAME is kept, so a printed report names no private path."""
+    out = []
+    for arg in specs:
+        label, sep, path = arg.partition("=")
+        if not sep or not label or not path:
+            out.append((arg or "?", "", None, "REFUSED: give the receipt as LABEL=PATH"))
+            continue
+        name = os.path.basename(path)
+        try:
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+        except (OSError, UnicodeDecodeError) as e:
+            out.append((label, name, None, f"UNREAD: no readable receipt at the path given ({type(e).__name__})"))
+            continue
+        got = parse_nightly_receipt(text)
+        if got is None:
+            out.append((label, name, None, "UNREADABLE: line 1 is not a nightly receipt"))
+            continue
+        out.append((label, name, got, None))
+    return out
 
 
 def render_l2_live(receipts):
-    return []
+    if not receipts:
+        return ["LEVEL-2 LIVE: no nightly receipt given (--l2-receipt LABEL=PATH): UNREAD, not 0"]
+    lines = []
+    for label, name, got, why in receipts:
+        if why:
+            lines.append(f"LEVEL-2 LIVE ({label}, {name or '-'}): {why}")
+            continue
+        counts = " ".join(f"{c}={got[c]}" for c in NIGHTLY_COUNTS)
+        lines.append(f"LEVEL-2 LIVE ({label}, {got['kind']} receipt {name}): verdict={got['verdict']} "
+                     f"{counts} head={got['head']} date={got['date']}")
+    return lines
 
 
 def undeclared_classes(spec):
@@ -624,6 +691,8 @@ def render(spec, rows, provenance, ev=None, l2=None, live=None):
                 lines.append(f"  STALE {plat} {key[0]}/{key[1]}.{key[2]}: the item's spec moved since {rel}")
         for rel, why in refused:
             lines.append(f"  REFUSED {rel}: {why}")
+    if live is not None:
+        lines.extend(render_l2_live(live))
     lines.append("NOT CENSUSED (declared, counted): " + ", ".join(
         f"{k}={_count(spec[k])}" for k in NOT_CENSUSED if k in spec))
     lines.append("LIMITS: covered = a committed corpus/golden names the item and an "
@@ -1017,6 +1086,8 @@ def main(argv=None):
     ap.add_argument("--root", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     ap.add_argument("--json", help="write the certificate (every row) to this path")
     ap.add_argument("--self-test", action="store_true")
+    ap.add_argument("--l2-receipt", action="append", default=[], metavar="LABEL=PATH",
+                    help="a live nightly's receipt (line 1 is read); repeat once per port")
     args = ap.parse_args(argv)
     if args.self_test:
         return self_test()
@@ -1031,14 +1102,17 @@ def main(argv=None):
     rows = census(spec, ev)
     prov = provenance_of(args.root, spec_path)
     l2 = read_l2_certs(args.root, spec, rows)
-    print(render(spec, rows, prov, ev, l2))
+    live = read_l2_receipts(args.l2_receipt)
+    print(render(spec, rows, prov, ev, l2, live))
     for (plat, key), (st, _rel) in l2[0].items():
         for r in rows:
             if (r["class"], r["id"], r["observable"]) == key:
                 r.setdefault("l2", {})[plat] = st
     if args.json:
         with open(args.json, "w", encoding="utf-8", newline="") as f:
-            json.dump({"provenance": prov, "summary": summarize(rows), "rows": rows},
+            json.dump({"provenance": prov, "summary": summarize(rows), "rows": rows,
+                       "l2_live": [{"label": lb, "receipt": nm, "line1": got, "refused": why}
+                                   for lb, nm, got, why in live]},
                       f, indent=1, sort_keys=True)
             f.write("\n")
     if any(r["status"] == UNCLASSIFIED for r in rows):
@@ -1046,6 +1120,9 @@ def main(argv=None):
         return 1
     if l2[1]:
         print(f"yaml_coverage_census: {len(l2[1])} level-2 certificate(s) REFUSED")
+        return 1
+    if any(why for _lb, _nm, _got, why in live):
+        print("yaml_coverage_census: a receipt given by --l2-receipt was not read")
         return 1
     return 0
 
