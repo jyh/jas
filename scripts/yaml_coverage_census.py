@@ -809,6 +809,10 @@ def self_test():
                 "later": {"effects": [{"log": "later (deferred)"}]},
                 "undo": {"effects": [{"log": "undo"}]},
                 "empty": {"effects": []},
+                # Row 374: an effect may be a bare string (`snapshot`, `doc.delete_selection`);
+                # 72 shipped actions mix the two forms and 3 use strings alone.
+                "str_only": {"effects": ["doc.delete_selection"]},
+                "str_and_log": {"effects": ["snapshot", {"log": "x"}]},
                 "dlg_setup": {"effects": [{"set": {"a": 1}}]},
                 "dlg_pressed": {"effects": [{"set": {"a": 1}}]},
                 "dlg_committed": {"effects": [{"set": {"a": 1}}]},
@@ -878,6 +882,8 @@ def self_test():
         expect(("actions", "pref_act"), COVERED)  # a preference_actions case dispatches it
         expect(("actions", "decoy"), NOT_YET_BUILT)  # an _expected file is not a dispatch
         expect(("actions", "open_file"), NOT_INSTRUMENTABLE)
+        expect(("actions", "str_only"), NOT_YET_BUILT)  # string effects are effects, never "no effects"
+        expect(("actions", "str_and_log"), NOT_YET_BUILT)  # a string effect beside a log is not log-only
         expect(("actions", "later"), NOT_YET_BUILT)
         expect(("actions", "undo"), UNDERSPECIFIED)
         expect(("actions", "empty"), UNDERSPECIFIED)
