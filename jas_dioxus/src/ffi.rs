@@ -2016,6 +2016,14 @@ unsafe fn dispatch_key(e: *mut JasEngine, engine: &JasEngine, ws: &Workspace, na
                 "panel_event": "KeyUnhandled", "detail": name,
                 "menu_action": cmd.action, "params": cmd.params,
             }).to_string()),
+            // flask §1146 (spec #1241): a key the active tool DECLINED while it
+            // captures the keyboard (a text session's Tab) is still the tool's,
+            // so the shell must not apply its own default; the refusal says so.
+            None if engine.tool_slot().as_ref().is_some_and(|(_, t)| t.captures_keyboard()) => {
+                *engine.last_error.borrow_mut() = Some(serde_json::json!({
+                    "panel_event": "KeyUnhandled", "detail": name, "captured": true,
+                }).to_string());
+            }
             None => set_panel_event_error(engine, "KeyUnhandled", name),
         }
         return JasBytes::empty();
@@ -2045,7 +2053,10 @@ unsafe fn dispatch_key(e: *mut JasEngine, engine: &JasEngine, ws: &Workspace, na
 /// Delete or Backspace is the action `delete_selection`) and replies as for an
 /// action. `<name>` is `Delete`, `Backspace`, `Enter`, `Escape` or one
 /// character; anything else is refused `BadKey`. A key nothing handled replies
-/// EMPTY with `KeyUnhandled`, so the shell may apply its own default.
+/// EMPTY with `KeyUnhandled`, so the shell may apply its own default. When the
+/// active tool captures the keyboard (a text session) and declined the key, the
+/// refusal also carries `"captured": true`: the key is still the tool's, and
+/// the shell applies no default (a text session's Tab never leaves the canvas).
 ///
 /// `{"panel": <content id>, "key": <name>, "mods": {...}}` is a key on a focused
 /// PANEL: it resolves against that panel's `keyboard:` rows in the panel's scope
@@ -7946,6 +7957,38 @@ mod tests {
         }
         let (_, err) = dispatch(e, r#"{"key":"a","mods":{"ctrl":true}}"#);
         assert!(!err.contains("KeyUnhandled") && named(&err).is_none(), "a text session takes Ctrl+A: {err}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// flask §1146 (spec #1241): Tab on the canvas is the tool's only while it
+    /// captures the keyboard. A text session's Type tool DECLINES Tab (it moves
+    /// nothing), so the refusal is `KeyUnhandled` either way, and a shell could
+    /// not tell it from a Tab no tool captured: measured on the Windows box, a
+    /// session's Tab left the canvas. So the refusal says it: `"captured":
+    /// true` while the active tool captures the keyboard, absent otherwise.
+    #[test]
+    fn a_declined_key_says_whether_a_capturing_tool_declined_it() {
+        use crate::ffi_pointer::{jas_pointer_event, jas_set_tool, KIND_PRESS, KIND_RELEASE, TOOL_IDS};
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("rect_with_stroke.svg");
+        let captured = |err: &str| serde_json::from_str::<serde_json::Value>(err).ok()
+            .and_then(|v| v["captured"].as_bool());
+        let (reply, err) = dispatch(e, r#"{"key":"Tab"}"#);
+        assert!(reply.is_empty() && err.contains("KeyUnhandled"), "no session: nothing took Tab: {reply} {err}");
+        assert_eq!(captured(&err), None, "no tool captures the keyboard: {err}");
+        let (_, err) = dispatch(e, r#"{"key":"Tab","mods":{"shift":true}}"#);
+        assert_eq!(captured(&err), None, "nor for Shift+Tab: {err}");
+        let ty = TOOL_IDS.iter().position(|t| *t == "type").expect("the Type tool");
+        unsafe {
+            assert_eq!(jas_set_tool(e, ty), JasStatus::Ok);
+            jas_pointer_event(e, KIND_PRESS, 500.0, 500.0, 0);
+            jas_pointer_event(e, KIND_RELEASE, 500.0, 500.0, 0);
+        }
+        let (reply, err) = dispatch(e, r#"{"key":"Tab"}"#);
+        assert!(reply.is_empty() && err.contains("KeyUnhandled"), "the session declines Tab: {reply} {err}");
+        assert_eq!(captured(&err), Some(true), "...but the tool captured it: {err}");
+        let (_, err) = dispatch(e, r#"{"key":"Tab","mods":{"shift":true}}"#);
+        assert_eq!(captured(&err), Some(true), "...and Shift+Tab: {err}");
         unsafe { jas_engine_free(e) };
     }
 
