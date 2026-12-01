@@ -1675,6 +1675,101 @@ def viewport_origin(win, vw, vh, slack=2.0):
     return (win["x"], win["y"] + bar)
 
 
+# Row 367: the files a slot kit's copy of this repo (its `drv/`) must hold for
+# the verbs to run: every path, relative to the repo, that the harness and this
+# plan READ at run time (the self-test's own reads are not a kit's). A kit that
+# lacks one fails inside a verb as a driver error on every case (12-01: `drv/`
+# had no workspace.rs, so all three `dock` cases read REFUSED). `kit_missing`
+# names what a kit lacks; `--check-kit <dir>` runs it before a kick.
+KIT_INPUTS = (
+    "jas_gui_harness.py",
+    os.path.join("scripts", "mac_l2_plan.py"),
+    "workspace",
+    os.path.join("test_fixtures", "input_scripts"),
+    LAYERS_FIXTURE,
+    os.path.relpath(WORKSPACE_RS, REPO),
+)
+
+
+def kit_missing(root):
+    """The KIT_INPUTS absent under `root`, in order; empty when the kit is whole."""
+    return [p for p in KIT_INPUTS if not os.path.exists(os.path.join(root, p))]
+
+
+def kit_uncovered_reads(source):
+    """Row 367's derivation: every REPO join with string-literal parts that this
+    module makes OUTSIDE its self-test, as the literal path up to its first glob
+    or non-literal part, that no KIT_INPUTS entry covers (the entry itself or a
+    directory above it). Empty when the list covers every run-time read."""
+    import re
+    body = source.split("\ndef self_test():\n", 1)[0]
+    out = []
+    for m in re.finditer(r"os\.path\.join\(REPO((?:\s*,\s*\"[^\"]*\")+)", body):
+        parts = []
+        for lit in re.findall(r"\"([^\"]*)\"", m.group(1)):
+            if any(c in lit for c in "*?["):
+                break
+            parts.append(lit)
+        rel = os.path.join(*parts) if parts else ""
+        if rel and not any(rel == k or rel.startswith(k + os.sep) for k in KIT_INPUTS):
+            out.append(rel)
+    return out
+
+
+def harness_posts_stamp():
+    """Row 366's arm: import jas_gui_harness with a call-logging Quartz STUB
+    (never the real module, so nothing reaches the console in any environment),
+    point JAS_FIFO into a temp dir, post one key and one mouse event, and report
+    whether each wrote the driver's last-post file."""
+    import importlib.util, tempfile, types
+    posts = []
+    stub = types.ModuleType("Quartz")
+    stub.kCGHIDEventTap = 0
+    stub.kCGMouseButtonLeft = 0
+    stub.CGEventCreateKeyboardEvent = lambda *a: ("key",) + a
+    stub.CGEventCreateMouseEvent = lambda *a: ("mouse",) + a
+    stub.CGEventSetFlags = lambda *a: None
+    stub.CGEventPost = lambda tap, e: posts.append(e)
+    # The harness finds its window at import (`WIN = find_window()`, a read):
+    # the stub shows none, so WIN is None and nothing is searched further.
+    stub.CGWindowListCopyWindowInfo = lambda *a: []
+
+    def _unknown(name):
+        # The harness reads Quartz constants at import (flag masks, keycodes):
+        # any kCG* constant reads 0. Any FUNCTION this stub does not define
+        # refuses, so no unstubbed call can reach the console.
+        if name.startswith("k"):
+            return 0
+        raise AttributeError(f"Quartz stub: {name} is not stubbed (row 366's arm refuses it)")
+    stub.__getattr__ = _unknown
+    saved, env = sys.modules.get("Quartz"), os.environ.get("JAS_FIFO")
+    sys.modules["Quartz"] = stub
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            os.environ["JAS_FIFO"] = os.path.join(d, "fifo")
+            spec = importlib.util.spec_from_file_location(
+                "_jas_gui_harness_stubbed", os.path.join(REPO, "jas_gui_harness.py"))
+            h = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(h)
+            stamp = os.environ["JAS_FIFO"] + ".lastpost"
+            h.keyev(49, True)
+            key = os.path.exists(stamp)
+            if key:
+                os.remove(stamp)
+            h.mouse(1, 10, 10)
+            mouse = os.path.exists(stamp)
+            return {"key": key, "mouse": mouse, "stub_posts": len(posts)}
+    finally:
+        if saved is None:
+            sys.modules.pop("Quartz", None)
+        else:
+            sys.modules["Quartz"] = saved
+        if env is None:
+            os.environ.pop("JAS_FIFO", None)
+        else:
+            os.environ["JAS_FIFO"] = env
+
+
 def self_test():
     fails = []
     ran = [0]
@@ -2802,6 +2897,48 @@ def self_test():
           keyboard_prior_parse(keyboard_prior_text(None)) is None and keyboard_prior_parse(keyboard_prior_text("3")) == "3"
           and keyboard_prior_text(None) != keyboard_prior_text("0"))
 
+    # Row 366: every synthetic post stamps the driver's last-post FILE, not only
+    # the in-memory _LAST_MINE, so the next verb's console floor reads a probe's
+    # own input as the driver's (12-01: a probe's Space presses refused the next
+    # `dock` run, "the console saw input 6 s ago (floor 120 s)").
+    st = harness_posts_stamp()
+    check("a key post stamps the driver's last-post file", st["key"])
+    check("a mouse post stamps the driver's last-post file", st["mouse"])
+    check("the posts went to the Quartz stub, two of them, and none to the console", st["stub_posts"] == 2)
+    with open(os.path.join(REPO, "jas_gui_harness.py"), encoding="utf-8") as f:
+        hsrc = f.read()
+    posts_at = [m.start() for m in re.finditer(r"Quartz\.CGEventPost\(", hsrc)]
+    post_def = hsrc.find("\ndef _post(")
+    post_end = hsrc.find("\ndef ", post_def + 1)
+    check(f"the harness posts through ONE call, inside _post, so every post is stamped (calls at {posts_at})",
+          len(posts_at) == 1 and post_def >= 0 and post_def < posts_at[0] < post_end)
+
+    # Row 367: a slot kit holds every run-time input, derived from this module's
+    # own reads, and a kit that lacks one is named.
+    with open(os.path.abspath(__file__), encoding="utf-8") as f:
+        uncovered = kit_uncovered_reads(f.read())
+    check(f"KIT_INPUTS covers every run-time os.path.join(REPO, ...) read (uncovered: {uncovered})", uncovered == [])
+    check("the derivation NAMES an uncovered run-time read (and stops at a glob)",
+          kit_uncovered_reads('x = os.path.join(REPO, "nowhere", "a", "*.y")\ndef self_test():\n')
+          == [os.path.join("nowhere", "a")])
+    check("the derivation passes a covered read and ignores one inside the self-test",
+          kit_uncovered_reads('x = os.path.join(REPO, "workspace", "menubar.yaml")\n'
+                              'def self_test():\n    y = os.path.join(REPO, "nowhere")\n') == [])
+    check("this repo is a whole kit", kit_missing(REPO) == [])
+    import tempfile as _tf
+    with _tf.TemporaryDirectory() as kd:
+        for rel in KIT_INPUTS:
+            if rel == os.path.relpath(WORKSPACE_RS, REPO):
+                continue
+            dst = os.path.join(kd, rel)
+            os.makedirs(os.path.dirname(dst) or kd, exist_ok=True)
+            if os.path.isdir(os.path.join(REPO, rel)):
+                os.makedirs(dst, exist_ok=True)
+            else:
+                open(dst, "w", encoding="utf-8", newline="").close()
+        check("a kit without workspace.rs is named as missing exactly that",
+              kit_missing(kd) == [os.path.relpath(WORKSPACE_RS, REPO)])
+
     # The shipped corpus: which scripts the locked route drives whole (no
     # panel act left for the accessibility walk). Counted and printed, not pinned.
     shipped = {}
@@ -2825,6 +2962,13 @@ def self_test():
 def main(argv):
     if argv[1:] == ["--self-test"]:
         return self_test()
+    if len(argv) == 3 and argv[1] == "--check-kit":
+        missing = kit_missing(argv[2])
+        if missing:
+            print(f"KIT MISSING {len(missing)} of {len(KIT_INPUTS)} inputs under {argv[2]}: {', '.join(missing)}")
+            return 1
+        print(f"KIT OK: all {len(KIT_INPUTS)} inputs present under {argv[2]}")
+        return 0
     if len(argv) == 3 and argv[1] == "--plan":
         with open(argv[2], encoding="utf-8") as f:
             sc = json.load(f)

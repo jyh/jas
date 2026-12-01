@@ -1259,6 +1259,17 @@ func toolbarModeClick(_ summarySuffix: String, model: Model) {
     }
 }
 
+/// Row 364: a click on a `FillStrokeWidget` square is the template's
+/// `fill_swatch` / `stroke_swatch` click, `set: { fill_on_top: ... }`: a STORE
+/// write (which the `apply_fill_on_top` hook mirrors into the model). A widget
+/// click reads `state.*` from the store, as the reference does, so a square
+/// that moved only `model.fillOnTop` left every later click on the old side
+/// (the Color panel's None cleared the fill with the stroke on top).
+func fillStrokeSquareClick(isFill: Bool, model: Model) {
+    model.stateStore.set("fill_on_top", isFill)
+    model.fillOnTop = isFill
+}
+
 /// Fill/Stroke overlapping squares widget for the toolbar.
 struct FillStrokeWidget: View {
     @ObservedObject var model: Model
@@ -1404,7 +1415,7 @@ struct FillStrokeWidget: View {
         }
         .onTapGesture(count: 1) {
             // Single click brings this square to front
-            model.fillOnTop = isFill
+            fillStrokeSquareClick(isFill: isFill, model: model)
         }
     }
 
