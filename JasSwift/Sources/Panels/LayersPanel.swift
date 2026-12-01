@@ -75,6 +75,15 @@ public enum LayersPanel {
         // holds it.
         let removed = doc.deletionTarget(src)
         guard let tgt = pathAfterRemoving(target, removed) else { return nil }
+        // Row 359: the moved element lands at the target's level, and only a
+        // layer lives at the root (layers.yaml, Drag-and-Drop: "elements
+        // cannot be dragged to the root level unless they are layers"). A
+        // shape dropped on a top-level layer row trapped in
+        // `insertElementAfter`; the drop is refused. Where it should land is
+        // the landing rule (row 310).
+        if tgt.count == 1 {
+            guard case .layer = moved else { return nil }
+        }
         var out = doc.deleteElement(src)
         // Where the moved element lands: the target's slot, which pushes the
         // target one up; at index 0, the slot after it.

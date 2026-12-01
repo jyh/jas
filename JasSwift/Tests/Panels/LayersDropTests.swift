@@ -74,6 +74,24 @@ private func selectedXs(_ doc: Document) -> [Double?] {
     #expect(selectedXs(out) == [200], "Door B stays selected")
 }
 
+/// Row 359: a shape dropped on a top-level LAYER row would land at the root,
+/// where only layers live (layers.yaml, Drag-and-Drop: "elements cannot be
+/// dragged to the root level unless they are layers"). The app trapped there,
+/// read live on main 5cb7c1ae: `insertElementAfter` "Inserting at layer level
+/// requires a .layer element", under `performDrop`. The drop is refused
+/// instead. Where such a drop SHOULD land (the web drops it into the layer)
+/// is the landing rule, row 310's.
+@Test func aShapeDroppedOnALayerRowIsRefusedNotLandedAtTheRoot() {
+    let before = Document(layers: [Layer(children: [r(1)]), Layer(children: [r(2)])],
+                          selection: [ElementSelection.all([1, 0])])
+    #expect(LayersPanel.dropped(before, src: [1, 0], onto: [0]) == nil,
+            "a shape on another layer's row would land at the root")
+    #expect(LayersPanel.dropped(before, src: [1, 0], onto: [1]) == nil,
+            "a shape on its own layer's row would land at the root")
+    // The control: a LAYER dropped on a layer row still moves, since layers live at the root.
+    #expect(LayersPanel.dropped(before, src: [1], onto: [0]) != nil)
+}
+
 @Test func aRefusedDropChangesNothing() {
     let before = blockB(selecting: [[0, 0, 1, 0]])
     #expect(LayersPanel.dropped(before, src: [0, 0, 1], onto: [0, 0, 1, 0]) == nil,

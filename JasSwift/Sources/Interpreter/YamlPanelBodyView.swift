@@ -4196,6 +4196,21 @@ extension View {
             self
         }
     }
+
+    /// Row 353: a native Layers row's eye, lock or twirl in the keyboard focus
+    /// order, pressed by Space, as a Mac button is, where `onKeyPress` exists
+    /// (macOS 14; on 13 the view is as it was). `.activate` focus is the
+    /// button kind: Tab reaches it only while keyboard navigation is on.
+    /// Return is not bound: it is the tree's rename key (layers.yaml).
+    @ViewBuilder
+    func treeRowKeyPress(_ action: @escaping () -> Void) -> some View {
+        if #available(macOS 14, *) {
+            self.focusable(interactions: .activate)
+                .onKeyPress(.space) { action(); return .handled }
+        } else {
+            self
+        }
+    }
 }
 
 struct TreeViewContent: View {
@@ -4554,37 +4569,49 @@ struct TreeViewContent: View {
             if row.depth > 0 {
                 Spacer().frame(width: CGFloat(row.depth * 16))
             }
+            // Row 353: the eye, lock and twirl take keyboard focus and Space
+            // (`treeRowKeyPress`), and stay Texts with a tap gesture. A
+            // SwiftUI Button takes the mouse-down, so a row drag that starts
+            // on one never begins (read live: main moves a row dragged by its
+            // eye, a Button build did not); the dock tab is a Text for the
+            // same reason (DockPanelView.tabButton). The harness's `keyboard`
+            // verb is their arm.
             // Eye — supports Option-click for solo/unsolo
+            let toggleLock = {
+                // The save/restore dance that used to stand here went with
+                // materialization (transcripts/LAYER_STRUCTURE.md §13): a
+                // lock now writes ONE flag and reaches the contents by
+                // inheritance, so there is nothing to remember — and the
+                // `@State` table it lived in was VIEW-lived, so a later
+                // unlock after the panel had been torn down silently failed
+                // to restore anything anyway (D5b).
+                // Undoable lock toggle: editDocument self-brackets one step.
+                model.editDocument(model.document.togglingElementLock(at: path))
+            }
             SwiftUI.Text(visIcon(vis))
                 .frame(width: 16, height: 16)
                 .onTapGesture { handleEyeTap(path: path) }
                 .treeRowButton(btn[0])
+                .treeRowKeyPress { handleEyeTap(path: path) }
                 .fifoTarget("layers_eye_" + path.map(String.init).joined(separator: "_"))
             // Lock
             SwiftUI.Text(locked ? "\u{1F512}" : "\u{1F513}")
                 .frame(width: 16, height: 16)
-                .onTapGesture {
-                    // The save/restore dance that used to stand here went with
-                    // materialization (transcripts/LAYER_STRUCTURE.md §13): a
-                    // lock now writes ONE flag and reaches the contents by
-                    // inheritance, so there is nothing to remember — and the
-                    // `@State` table it lived in was VIEW-lived, so a later
-                    // unlock after the panel had been torn down silently failed
-                    // to restore anything anyway (D5b).
-                    // Undoable lock toggle: editDocument self-brackets one step.
-                    model.editDocument(model.document.togglingElementLock(at: path))
-                }
+                .onTapGesture { toggleLock() }
                 .treeRowButton(btn[1])
+                .treeRowKeyPress { toggleLock() }
             // Twirl or gap
             if row.isContainer {
                 let isColl = collapsed.contains(path)
+                let twirl = {
+                    if collapsed.contains(path) { collapsed.remove(path) }
+                    else { collapsed.insert(path) }
+                }
                 SwiftUI.Text(isColl ? "\u{25B6}" : "\u{25BC}")
                     .frame(width: 16, height: 16)
-                    .onTapGesture {
-                        if collapsed.contains(path) { collapsed.remove(path) }
-                        else { collapsed.insert(path) }
-                    }
+                    .onTapGesture { twirl() }
                     .treeRowButton(btn[2])
+                    .treeRowKeyPress { twirl() }
             } else {
                 Spacer().frame(width: 16)
             }

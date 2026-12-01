@@ -1469,6 +1469,10 @@ def self_test():
         if not cond:
             fails.append(what)
 
+    # The web runs every SHARED layers case, and only those (row 359: R8 and R9
+    # once joined the shared list and the web lane read KeyError 'R8' in CI).
+    check(set(WEB_LAYERS_RUN) == set(_plan.LAYERS_CASES),
+          f"the web's layers cases {sorted(WEB_LAYERS_RUN)} are the shared list {sorted(_plan.LAYERS_CASES)}")
     # The layers check (row 266): the web's open row menu, reduced to the Mac
     # FIFO `menu` reply's form, which mac_l2_plan.layers_r1_verdict reads.
     check(menu_reply([("Options for Layer...", "false"), ("Duplicate", "true")]) ==

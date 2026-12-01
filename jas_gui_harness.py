@@ -39,7 +39,9 @@ Verbs:
                    refused by name and left out; the line is scope=partial; row 252)
   dock             (the dock check: three tab drags, one DOCK line; needs JAS_APP)
   dock --groups    (sheet 2's three drops inside the right dock, one DOCKGROUPS line; row 255)
-  layers           (row 208 through the Layers tree: R1 R4 R5-R7, one LAYERS line; rows 256, 264)
+  layers           (row 208 through the Layers tree: R1 R4 R5-R7, and R8 R9 row drags; one LAYERS line; rows 256, 264, 353, 359)
+  keyboard         (row 353: Tab reaches and Space presses the Layers tree's eye, lock and
+                   twirl, keyboard navigation on for the run only; one KEYBOARD line)
   geom | activate | clearmods | shot PATH | click FX FY | key CHAR [MODS]
   drag FX1 FY1 FX2 FY2 [MODS] | dragbegin FX1 FY1 FX2 FY2 | dragend FX FY
   dragpath FX1 FY1 FX2 FY2 ...        (continuous drag through N waypoints)
@@ -428,8 +430,17 @@ def _drive_widget(app, container, where, widget, event, value, label, wtype):
     if len(ws) != 1:
         raise _plan.Refused(f"{len(ws)} widgets carry AXIdentifier {widget!r} in {where!r}")
     w = ws[0]
-    if _attr(w, "AXEnabled") is False:
-        raise _plan.Refused(f"widget {widget!r} is disabled")
+    # Row 356: a panel's enabled state follows the selection one render later,
+    # so it is re-read for a short bound before the step is refused, and the
+    # refusal says what the selection held (mac_l2_plan.settle_enabled).
+    enabled, waited = _plan.settle_enabled(lambda: _attr(w, "AXEnabled"), time.sleep)
+    if not enabled:
+        try:
+            doc = _fifo_json("read {out}", "disabled")
+            selection = doc.get("selection") if isinstance(doc, dict) else None
+        except _plan.Refused:
+            selection = None
+        raise _plan.Refused(_plan.disabled_refusal(widget, waited, selection))
     if event == "click":
         _press(w)
     elif wtype == "icon_select":
@@ -1238,14 +1249,16 @@ def _layers_state(tag):
                                _fifo_json("state {out} panel.layers.layers_panel_selection", tag + "-psel"))
 
 def _layers_rows(app):
-    """Every AX element under the Layers panel that carries text, with its
-    frame, top to bottom (the panel lists the TOP layer first)."""
+    """Every row NAME text under the Layers panel, with its frame, top to
+    bottom (the panel lists the TOP layer first). A press at a row goes to
+    its name, as a person's does."""
     roots = _by_id(app, "layers_panel_content")
     if len(roots) != 1:
         raise _plan.Refused(f"{len(roots)} elements carry 'layers_panel_content'")
     out = []
     for el in _find_all(roots[0], lambda e: True, limit=5000):
-        txt = " ".join(str(_attr(el, a)) for a in ("AXTitle", "AXValue", "AXDescription") if _attr(el, a) is not None)
+        # A row is its NAME text only (mac_l2_plan.layers_row_text, row 354).
+        txt = _plan.layers_row_text(_attr(el, "AXRole"), _attr(el, "AXTitle"), _attr(el, "AXValue"), _attr(el, "AXDescription"))
         if not txt:
             continue
         try:
@@ -1449,6 +1462,80 @@ def _layers_r7():
     enter_names = [n for n, _ in _layers_state("r7-enter-names")["layers"]]
     return _plan.layers_r7_verdict(before, R7_TYPED, dbl, dbl_esc, dbl_names, enter, enter_ret, enter_names)
 
+# R8 / R9: real row drags (rows 353, 359). The drag is the M9 sitting's: hover,
+# press, 15 dragged steps, a hold, release, then a settle (an AppKit drag
+# session needs the hold before the drop target reads it).
+_CASE_PROC = [None]  # the case's app, so R9 can read whether the drop trapped it
+
+
+def _row_drag(sx, sy, tx, ty):
+    _person_gate()
+    _hover(sx, sy)
+    mouse(Quartz.kCGEventLeftMouseDown, sx, sy); time.sleep(0.2)
+    for i in range(1, 16):
+        mouse(Quartz.kCGEventLeftMouseDragged, sx + (tx - sx) * i / 15, sy + (ty - sy) * i / 15); time.sleep(0.07)
+    time.sleep(0.7)
+    mouse(Quartz.kCGEventLeftMouseUp, tx, ty); time.sleep(2.5)
+
+
+def _drag_rows(app, before, onto_layer):
+    """(the dragged shape's row, its eye's centre, the target row) for R8/R9."""
+    src, kind, dst = _plan.layers_drag_subject(before)
+    rows = _layers_rows(app)
+    shape = _shape_row(rows, src, kind)
+    target = _layer_row(rows, dst) if onto_layer else _shape_row(rows, dst, _first_child(before, dst))
+    trees = _by_id(app, "lp_tree")
+    if len(trees) != 1:
+        raise _plan.Refused(f"{len(trees)} elements carry 'lp_tree'")
+    _c, names = _plan.keyboard_targets(_plan.load_bundle())
+    sy = _row_point(shape)[1]
+    eyes = [e for e in _find_all(trees[0], lambda e: _attr(e, "AXRole") == "AXButton")
+            if str(_attr(e, "AXDescription") or "") == names[0]]
+    if not eyes:
+        raise _plan.Refused(f"no {names[0]!r} button in the tree")
+    eye = min(eyes, key=lambda e: abs(_frame(e)[1] + _frame(e)[3] / 2 - sy))
+    ex, ey, ew, eh = _frame(eye)
+    return shape, (ex + ew / 2, ey + eh / 2), target
+
+
+def _first_child(before, layer):
+    kids = dict(before["layers"])[layer]
+    if not kids:
+        raise _plan.Refused(f"the target layer {layer!r} has no child row to drop onto")
+    return kids[0]
+
+
+def _layers_r8():
+    app, before = _layers_open()
+    shape, (ex, ey), target = _drag_rows(app, before, onto_layer=False)
+    tx, ty = _row_point(target)
+    _row_drag(ex, ey, tx, ty)
+    eye_after = _layers_state("r8-eye")
+    name_after = None
+    if eye_after["layers"] == before["layers"]:
+        # The control: the same drag from the row's name, in the same app.
+        app = _app_element()
+        shape, _eye, target = _drag_rows(app, before, onto_layer=False)
+        nx, ny = _row_point(shape)
+        tx, ty = _row_point(target)
+        _row_drag(nx, ny, tx, ty)
+        name_after = _layers_state("r8-name")
+    return _plan.layers_r8_verdict(before, eye_after, name_after)
+
+
+def _layers_r9():
+    app, before = _layers_open()
+    shape, _eye, target = _drag_rows(app, before, onto_layer=True)
+    nx, ny = _row_point(shape)
+    tx, ty = _row_point(target)
+    _row_drag(nx, ny, tx, ty)
+    proc = _CASE_PROC[0]
+    alive = proc is None or proc.poll() is None
+    # A dead app has no FIFO reader, and a write to it would block: read only a live one.
+    after = _layers_state("r9-after") if alive else None
+    return _plan.layers_r9_verdict(before, alive, after)
+
+
 def do_layers():
     """One LAYERS line. Refuses, as `dock` does, on a claim, a locked or a busy console."""
     global _plan
@@ -1467,14 +1554,16 @@ def do_layers():
     if busy:
         print(f"REFUSED: the console saw input {idle:.0f} s ago (floor {IDLE_FLOOR_S} s)"); print("LAYERS NOT RUN")
         return 3
-    run = {"R1": _layers_r1, "R4": _layers_r4, "R5": _layers_r5, "R6": _layers_r6, "R7": _layers_r7}
+    run = {"R1": _layers_r1, "R4": _layers_r4, "R5": _layers_r5, "R6": _layers_r6, "R7": _layers_r7,
+           "R8": _layers_r8, "R9": _layers_r9}
     cases = []
-    for case in _plan.LAYERS_CASES:
+    for case in _plan.LAYERS_CASES + _plan.LAYERS_DRAG_CASES:
         proc = None
         try:
             _claim_gate()
             clear_mods()
             proc = _launch()
+            _CASE_PROC[0] = proc
             status, detail = run[case]()
         except _plan.Refused as e:
             status, detail = "REFUSED", str(e)
@@ -1499,8 +1588,169 @@ def do_layers():
     print(line)
     return 0 if line.startswith("LAYERS ") and not line.startswith(("LAYERS RED", "LAYERS NOT")) else 1
 
+# ── `keyboard`: row 353, the Layers tree's eye, lock and twirl by keyboard, one
+# KEYBOARD line. The Mac puts a control in the Tab order only while keyboard
+# navigation is on (a global default, AppleKeyboardUIMode); the test box has it
+# unset. So the run writes 2 BEFORE the app launches and puts the prior back
+# after, by mac_l2_plan.keyboard_restore_argv. The prior sits in a state file
+# while the run is out, so a run killed in between is repaired by the next run
+# before it reads a prior of its own. TAB walks the focus with real Tab events
+# and reads the app's focused element after each; SPACE presses the first eye
+# Tab reaches and reads the document after each press, until it is back where
+# it started (the eye cycles three states). The verdicts are mac_l2_plan's.
+KBD_MAX_TABS = 200
+
+
+def _kbd_state_file():
+    return os.environ["JAS_FIFO"] + ".kbd-prior"
+
+
+def _kbd_read():
+    r = subprocess.run(["defaults", "read", "-g", _plan.KBD_DEFAULT], capture_output=True, text=True, encoding="utf-8")
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def _kbd_restore(prior):
+    subprocess.run(_plan.keyboard_restore_argv(prior), capture_output=True)
+    return _kbd_read() == prior
+
+
+def _in_tree(el, tree_id="lp_tree", depth=40):
+    """Whether `el` sits inside the element carrying `tree_id`, by ancestry."""
+    for _ in range(depth):
+        if el is None:
+            return False
+        if _attr(el, "AXIdentifier") == tree_id:
+            return True
+        el = _attr(el, "AXParent")
+    return False
+
+
+def _focus_entry():
+    el = _attr(_app_element(), "AXFocusedUIElement")
+    if el is None:
+        return None
+    try:
+        fr = tuple(round(v) for v in _frame(el))
+    except _plan.Refused:
+        fr = None
+    return (str(_attr(el, "AXRole")), str(_attr(el, "AXIdentifier") or ""),
+            str(_attr(el, "AXDescription") or ""), fr, _in_tree(el))
+
+
+def _tab():
+    _person_gate()
+    keyev(KEYCODE["tab"], True); keyev(KEYCODE["tab"], False)
+    time.sleep(0.15)
+    return _focus_entry()
+
+
+def _keyboard_cases(controls, names):
+    app, _before = _layers_open()
+    trees = _by_id(app, "lp_tree")
+    if len(trees) != 1:
+        raise _plan.Refused(f"{len(trees)} elements carry 'lp_tree'")
+    shown = {str(_attr(e, "AXDescription") or "") for e in _find_all(trees[0], lambda e: _attr(e, "AXRole") == "AXButton")}
+    walk = []
+    for _ in range(KBD_MAX_TABS):
+        walk.append(_tab())
+        if _plan.keyboard_walk_closed(walk):
+            break
+    print(f"WALK {len(walk)} tabs, {len(set(walk))} distinct, closed={_plan.keyboard_walk_closed(walk)}")
+    tab = _plan.keyboard_tab_verdict(walk, controls, names, shown)
+    eye = names[0]
+    if not any(e and e[0] == "AXButton" and e[4] and e[2] == eye for e in walk):
+        return [("TAB",) + tab, ("SPACE", "NOT RUN", f"Tab reaches no {eye} button in the tree")]
+    for _ in range(KBD_MAX_TABS):
+        e = _tab()
+        if e and e[0] == "AXButton" and e[4] and e[2] == eye:
+            break
+    else:
+        return [("TAB",) + tab, ("SPACE", "REFUSED", f"the walk reached a {eye} button once and not again")]
+    reads = [_fifo_json("read {out}", "kbd-0")]
+    for i in range(1, _plan.KBD_SPACE_MAX + 1):
+        _person_gate(); keyev(KEYCODE["space"], True); keyev(KEYCODE["space"], False); time.sleep(0.8)
+        reads.append(_fifo_json("read {out}", f"kbd-{i}"))
+        if reads[-1] == reads[0]:
+            break
+    print(f"SPACE {len(reads) - 1} presses, back at the start: {reads[-1] == reads[0]}")
+    return [("TAB",) + tab, ("SPACE",) + _plan.keyboard_space_verdict(reads)]
+
+
+def do_keyboard():
+    """One KEYBOARD line. Refuses, as `layers` does, on a claim, a locked or a busy console."""
+    global _plan
+    import mac_l2_plan as _plan
+    problem = _plan.launch_env_problem(os.environ)
+    if problem or not os.environ.get("JAS_APP"):
+        print("REFUSED: " + (problem or "the keyboard cases need JAS_APP: the app launches after keyboard navigation is on"))
+        print("KEYBOARD NOT RUN"); return 3
+    _claim_banner()
+    why = _claimed()
+    if why:
+        print("REFUSED: " + why); print("KEYBOARD NOT RUN"); return 3
+    if _screen_locked():
+        print("REFUSED: the screen is locked"); print("KEYBOARD NOT RUN"); return 3
+    busy, idle = _console_in_use()
+    if busy:
+        print(f"REFUSED: the console saw input {idle:.0f} s ago (floor {IDLE_FLOOR_S} s)"); print("KEYBOARD NOT RUN")
+        return 3
+    try:
+        controls, names = _plan.keyboard_targets(_plan.load_bundle())
+    except _plan.Refused as e:
+        print(f"REFUSED: {e}"); print("KEYBOARD NOT RUN"); return 3
+    state = _kbd_state_file()
+    if os.path.exists(state):
+        left = _plan.keyboard_prior_parse(open(state, encoding="utf-8").read())
+        ok = _kbd_restore(left)
+        print(f"KBD a previous run left keyboard navigation on: restored to {left!r}, {'read back' if ok else 'NOT READ BACK'}")
+        if not ok:
+            print("KEYBOARD NOT RUN"); return 3
+        os.remove(state)
+    prior = _kbd_read()
+    with open(state, "w", encoding="utf-8", newline="") as f:
+        f.write(_plan.keyboard_prior_text(prior))
+    subprocess.run(["defaults", "write", "-g", _plan.KBD_DEFAULT, "-int", _plan.KBD_ON], capture_output=True)
+    print(f"KBD prior {prior!r}, on for the run: {_kbd_read()!r}")
+    proc = None
+    try:
+        if _kbd_read() != _plan.KBD_ON:
+            raise _plan.Refused(f"{_plan.KBD_DEFAULT} did not read back {_plan.KBD_ON}")
+        _claim_gate()
+        clear_mods()
+        proc = _launch()
+        cases = _keyboard_cases(controls, names)
+    except _plan.Refused as e:
+        cases = [("TAB", "REFUSED", str(e))]
+    except Exception as e:
+        cases = [("TAB", "REFUSED", f"driver error: {type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}")]
+    finally:
+        if proc is not None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            time.sleep(0.3)
+        restored = _kbd_restore(prior)
+        print(f"KBD restored to {prior!r}: {'read back' if restored else 'NOT READ BACK'}")
+        if restored:
+            os.remove(state)
+    for c, st, d in cases:
+        print(f"{st} {c}" + (f" -- {d}" if d else ""))
+    clear_mods()
+    with open(_lastpost_file(), "w", encoding="utf-8", newline="") as f:
+        f.write(str(time.time()))
+    line = _plan.keyboard_line(cases)
+    print(line)
+    if not restored:
+        return 1
+    return 0 if line.startswith("KEYBOARD ") and not line.startswith(("KEYBOARD RED", "KEYBOARD NOT")) else 1
+
 if __name__=="__main__":
     v=sys.argv[1]
+    if v=="keyboard":
+        sys.exit(do_keyboard())
     if v=="dock" and sys.argv[2:3]==["--groups"]:
         sys.exit(do_dock_groups())
     if v=="dock":
