@@ -4192,30 +4192,52 @@ struct FlatRow: Identifiable {
 
 /// Row 343: a native Layers row's eye, lock or twirl glyph named as a BUTTON
 /// by the spec (`treeRowButtonLabels`); with no name it stays as drawn.
+/// Row 360: a button an assistive client can PRESS, too: AXPress performs
+/// `action`, the glyph's tap, as the dock tab's `accessibilityAction` does.
+/// The harness's `keyboard` verb (AXPRESS) is its arm.
 extension View {
     @ViewBuilder
-    func treeRowButton(_ name: String?) -> some View {
+    func treeRowButton(_ name: String?, action: @escaping () -> Void) -> some View {
         if let name {
             self.accessibilityLabel(name).accessibilityAddTraits(.isButton)
+                .accessibilityAction { action() }
         } else {
             self
         }
     }
 
-    /// Row 353: a native Layers row's eye, lock or twirl in the keyboard focus
-    /// order, pressed by Space, as a Mac button is, where `onKeyPress` exists
-    /// (macOS 14; on 13 the view is as it was). `.activate` focus is the
-    /// button kind: Tab reaches it only while keyboard navigation is on.
-    /// Return is not bound: it is the tree's rename key (layers.yaml).
+    /// A view drawn as a Text with a tap gesture, put in the keyboard focus
+    /// order and pressed by Space, as a Mac button is, where `onKeyPress`
+    /// exists (macOS 14; on 13 the view is as it was). `.activate` focus is
+    /// the button kind: Tab reaches it only while keyboard navigation is on.
+    /// Its users are Texts ON PURPOSE (a SwiftUI Button takes the mouse-down,
+    /// so a drag that starts on it never begins): row 353's Layers row eye,
+    /// lock and twirl, and row 358's dock tab (DockPanelView.tabButton).
+    /// Return is not bound: it is the tree's rename key (layers.yaml), and a
+    /// Mac button's key is Space.
     @ViewBuilder
-    func treeRowKeyPress(_ action: @escaping () -> Void) -> some View {
+    func buttonKeyPress(_ action: @escaping () -> Void) -> some View {
         if #available(macOS 14, *) {
             self.focusable(interactions: .activate)
-                .onKeyPress(.space) { action(); return .handled }
+                .onKeyPress(.space) { buttonKeyPressHandle(action); return .handled }
         } else {
             self
         }
     }
+}
+
+/// Row 358: what Space on a focused ``View/buttonKeyPress(_:)`` view does:
+/// it schedules `action` (one main-queue turn by default) and never runs it
+/// inside the key handler. Read live on the Mac test box (12-01): a dock
+/// tab's `selectTab` writes the layout through a `@Binding`, and that write
+/// made INSIDE `onKeyPress` did not take (read back unchanged in the same
+/// call), while the same call from the tab's accessibility action did, and
+/// the same write deferred one turn did. The Layers row buttons write the
+/// Model, a reference, so they worked either way; every user defers, so a new
+/// one cannot meet the binding case. Arms: `ButtonKeyPressTests`.
+func buttonKeyPressHandle(_ action: @escaping () -> Void,
+                          schedule: (@escaping () -> Void) -> Void = { DispatchQueue.main.async(execute: $0) }) {
+    schedule(action)
 }
 
 struct TreeViewContent: View {
@@ -4575,7 +4597,7 @@ struct TreeViewContent: View {
                 Spacer().frame(width: CGFloat(row.depth * 16))
             }
             // Row 353: the eye, lock and twirl take keyboard focus and Space
-            // (`treeRowKeyPress`), and stay Texts with a tap gesture. A
+            // (`buttonKeyPress`), and stay Texts with a tap gesture. A
             // SwiftUI Button takes the mouse-down, so a row drag that starts
             // on one never begins (read live: main moves a row dragged by its
             // eye, a Button build did not); the dock tab is a Text for the
@@ -4596,15 +4618,15 @@ struct TreeViewContent: View {
             SwiftUI.Text(visIcon(vis))
                 .frame(width: 16, height: 16)
                 .onTapGesture { handleEyeTap(path: path) }
-                .treeRowButton(btn[0])
-                .treeRowKeyPress { handleEyeTap(path: path) }
+                .treeRowButton(btn[0]) { handleEyeTap(path: path) }
+                .buttonKeyPress { handleEyeTap(path: path) }
                 .fifoTarget("layers_eye_" + path.map(String.init).joined(separator: "_"))
             // Lock
             SwiftUI.Text(locked ? "\u{1F512}" : "\u{1F513}")
                 .frame(width: 16, height: 16)
                 .onTapGesture { toggleLock() }
-                .treeRowButton(btn[1])
-                .treeRowKeyPress { toggleLock() }
+                .treeRowButton(btn[1]) { toggleLock() }
+                .buttonKeyPress { toggleLock() }
             // Twirl or gap
             if row.isContainer {
                 let isColl = collapsed.contains(path)
@@ -4615,8 +4637,8 @@ struct TreeViewContent: View {
                 SwiftUI.Text(isColl ? "\u{25B6}" : "\u{25BC}")
                     .frame(width: 16, height: 16)
                     .onTapGesture { twirl() }
-                    .treeRowButton(btn[2])
-                    .treeRowKeyPress { twirl() }
+                    .treeRowButton(btn[2]) { twirl() }
+                    .buttonKeyPress { twirl() }
             } else {
                 Spacer().frame(width: 16)
             }

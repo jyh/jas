@@ -1443,10 +1443,20 @@ def layers_line(cases):
 # and puts the prior back. The CONTROL is the spec's icon_buttons: the generic
 # renderer draws each as a SwiftUI Button, so a walk that reaches none of them
 # says keyboard navigation is off and reads nothing about the subject.
+#
+# Row 358 adds the dock's panel tabs (layout.yaml's dock_view: each tab is a
+# button to the keyboard): DOCKTAB reads, from the same Tab walk, that every
+# dock tab the app shows is reached, and DOCKSPACE presses Space on a focused
+# tab whose panel is hidden and reads that its panel body is drawn.
 KBD_DEFAULT = "AppleKeyboardUIMode"
 KBD_ON = "2"
 KEYBOARD_SUBJECTS = ("lp_eye", "lp_lock", "lp_twirl")
-KEYBOARD_CASES = ("TAB", "SPACE")
+#
+# Row 360 adds AXPRESS: an assistive client presses the tree's eye, lock and
+# twirl by AXPress (what VoiceOver's "press" sends), and each must do what its
+# tap does. It runs before DOCKSPACE, whose press can hide the Layers panel.
+KEYBOARD_CASES = ("TAB", "SPACE", "AXPRESS", "DOCKTAB", "DOCKSPACE")
+DOCK_TAB_SUFFIX = "_panel_content" + TAB_SUFFIX
 
 
 def load_bundle():
@@ -1527,6 +1537,74 @@ def keyboard_space_verdict(reads):
         if reads[i] == reads[0]:
             return "PASS", ""
     return "FAIL", f"{len(reads) - 1} presses did not cycle back to the start"
+
+
+def keyboard_axpress_verdict(presses):
+    """(status, detail) for AXPRESS. `presses` is one row per subject, in
+    KEYBOARD_SUBJECTS order: (name, offers, rc, before, after). `offers` is
+    whether AXPress is among the element's actions, `rc` what performing it
+    returned, and before/after the subject's reading around it (the document
+    for the eye and the lock, the tree's rows for the twirl). Every subject
+    must offer the action, accept it (rc 0) and change its reading."""
+    if not presses:
+        return "REFUSED", "no subject was found to press"
+    bad = []
+    for name, offers, rc, before, after in presses:
+        if before is None or after is None:
+            return "REFUSED", f"the {name} reading is missing"
+        if not offers:
+            bad.append(f"{name} offers no AXPress")
+        elif rc != 0:
+            bad.append(f"AXPress on {name} returned {rc}")
+        elif before == after:
+            bad.append(f"AXPress on {name} changed nothing")
+    if bad:
+        return "FAIL", "; ".join(bad)
+    return "PASS", ""
+
+
+def dock_tab_body(tab_id):
+    """The identifier of the panel body a dock tab shows: its id without `_tab`
+    (`layers_panel_content_tab` -> `layers_panel_content`). Refuses an id that
+    is not a dock tab's."""
+    if not tab_id.endswith(DOCK_TAB_SUFFIX) or tab_id == DOCK_TAB_SUFFIX:
+        raise Refused(f"{tab_id!r} is not a dock tab id (*{DOCK_TAB_SUFFIX})")
+    return tab_id[: -len(TAB_SUFFIX)]
+
+
+def keyboard_docktab_verdict(walk, controls, tabs):
+    """(status, detail) for DOCKTAB. `tabs` is the dock tab ids the app shows
+    (every identifier ending `_panel_content_tab`); each must be focused by
+    some Tab of the walk. Refuses, as TAB does, a walk that reached no control
+    (keyboard navigation off), and an app that shows no tab."""
+    distinct = list(dict.fromkeys(e for e in walk if e is not None))
+    if len(distinct) < 2:
+        return "REFUSED", f"the walk never moved focus ({len(distinct)} element)"
+    if not any(e[1] in controls for e in distinct):
+        return "REFUSED", "Tab reached no control button: keyboard navigation is off, so the dock reads nothing"
+    if not tabs:
+        return "REFUSED", "the app shows no dock tab"
+    reached = {e[1] for e in distinct}
+    missing = sorted(t for t in tabs if t not in reached)
+    if missing:
+        return "FAIL", (f"Tab never reaches {len(missing)} of {len(tabs)} dock tabs: "
+                        + ", ".join(missing[:4]) + (" ..." if len(missing) > 4 else ""))
+    return "PASS", ""
+
+
+def keyboard_dockspace_verdict(tab, before, after):
+    """(status, detail) for DOCKSPACE: Space on the focused dock tab `tab`,
+    whose panel body was drawn `before` times and `after` times (counts of the
+    body's identifier). The body must go from hidden to drawn once."""
+    if before is None or after is None:
+        return "REFUSED", f"the {tab} panel body was not counted"
+    if before != 0:
+        return "REFUSED", f"{tab}'s panel was already shown ({before}), so Space cannot be read"
+    if after == 0:
+        return "FAIL", f"Space on the focused dock tab {tab} did not show its panel"
+    if after != 1:
+        return "FAIL", f"Space on {tab} drew its panel body {after} times"
+    return "PASS", ""
 
 
 def keyboard_line(cases):
@@ -2655,7 +2733,64 @@ def self_test():
     check("keyboard: a FAIL reddens the line and names the case",
           keyboard_line([("TAB", "FAIL", "x"), ("SPACE", "NOT RUN", "y")]) == "KEYBOARD RED 0/2 (FAIL TAB: x; NOT RUN SPACE: y)")
     check("keyboard: no cases is NOT RUN, never a pass", keyboard_line([]) == "KEYBOARD NOT RUN")
-    check("keyboard: the cases are TAB then SPACE", KEYBOARD_CASES == ("TAB", "SPACE"))
+    check("keyboard: the cases are TAB, SPACE, AXPRESS, DOCKTAB then DOCKSPACE (AXPRESS before the dock press)",
+          KEYBOARD_CASES == ("TAB", "SPACE", "AXPRESS", "DOCKTAB", "DOCKSPACE"))
+    # Row 360: AXPress on the tree's three buttons.
+    ok3 = [("Visibility", True, 0, d_p, d_o), ("Lock", True, 0, {"l": 0}, {"l": 1}), ("Expand/Collapse", True, 0, 5, 3)]
+    check("keyboard AXPRESS: all three offered, accepted and effective PASSES", keyboard_axpress_verdict(ok3) == ("PASS", ""))
+    main3 = [("Visibility", False, -25206, d_p, d_p), ("Lock", False, -25206, {"l": 0}, {"l": 0}),
+             ("Expand/Collapse", False, -25206, 5, 5)]
+    st, why = keyboard_axpress_verdict(main3)
+    check("keyboard AXPRESS: main's reading (no action offered) FAILS naming all three",
+          st == "FAIL" and why.count("offers no AXPress") == 3 and "Expand/Collapse" in why)
+    st, why = keyboard_axpress_verdict([ok3[0], ("Lock", True, 0, {"l": 0}, {"l": 0}), ok3[2]])
+    check("keyboard AXPRESS: an offered action that changed nothing FAILS naming only it",
+          st == "FAIL" and why == "AXPress on Lock changed nothing")
+    st, why = keyboard_axpress_verdict([ok3[0], ok3[1], ("Expand/Collapse", True, -25205, 5, 5)])
+    check("keyboard AXPRESS: a refused perform FAILS with its rc", st == "FAIL" and "-25205" in why)
+    check("keyboard AXPRESS: a missing reading is REFUSED, never a pass or a fail",
+          keyboard_axpress_verdict([ok3[0], ("Lock", True, 0, None, {"l": 1})])[0] == "REFUSED")
+    check("keyboard AXPRESS: no subject found is REFUSED", keyboard_axpress_verdict([])[0] == "REFUSED")
+    # Row 358: the dock's panel tabs.
+    t_lay = ("AXButton", "layers_panel_content_tab", "Layers", False)
+    t_art = ("AXButton", "artboards_panel_content_tab", "Artboards", False)
+    tabs2 = {"layers_panel_content_tab", "artboards_panel_content_tab"}
+    check("keyboard DOCKTAB: every shown tab reached, with a control, PASSES",
+          keyboard_docktab_verdict(kw(ctl_a, t_art, tree, t_lay, ctl_b), kcon, tabs2) == ("PASS", ""))
+    st, why = keyboard_docktab_verdict(kw(ctl_a, ctl_b, tree, eye), kcon, tabs2)
+    check("keyboard DOCKTAB: main's reading (controls reached, no tab) FAILS counting both and naming them",
+          st == "FAIL" and "2 of 2" in why and "artboards_panel_content_tab" in why and "layers_panel_content_tab" in why)
+    st, why = keyboard_docktab_verdict(kw(ctl_a, t_lay, ctl_b), kcon, tabs2)
+    check("keyboard DOCKTAB: one tab of two FAILS naming only the other",
+          st == "FAIL" and "1 of 2" in why and "artboards" in why and "layers_" not in why)
+    check("keyboard DOCKTAB: no control reached is REFUSED (keyboard navigation off), never a FAIL",
+          keyboard_docktab_verdict(kw(tree, ("AXTextField", "lp_search_input", "Search", False)), kcon, tabs2)[0] == "REFUSED")
+    check("keyboard DOCKTAB: an app that shows no tab is REFUSED, never a vacuous PASS",
+          keyboard_docktab_verdict(kw(ctl_a, ctl_b, tree), kcon, set())[0] == "REFUSED")
+    check("keyboard DOCKTAB: a walk that never moved focus is REFUSED",
+          keyboard_docktab_verdict(kw(ctl_a) * 3, kcon, tabs2)[0] == "REFUSED")
+    check("keyboard DOCKTAB: a tab named like the subject but under another id is not it",
+          keyboard_docktab_verdict(kw(ctl_a, ("AXButton", "x_tab", "Layers", False), t_art), kcon, tabs2)[0] == "FAIL")
+    check("keyboard: a dock tab's body is its id without _tab",
+          dock_tab_body("layers_panel_content_tab") == "layers_panel_content")
+    check("keyboard: a non-tab id has no body, refused by name",
+          refused(lambda: dock_tab_body("layers_panel_content"), "not a dock tab")
+          and refused(lambda: dock_tab_body("btn_selection_tab"), "not a dock tab")
+          and refused(lambda: dock_tab_body(DOCK_TAB_SUFFIX), "not a dock tab"))
+    check("keyboard DOCKSPACE: hidden then drawn once PASSES",
+          keyboard_dockspace_verdict("artboards_panel_content_tab", 0, 1) == ("PASS", ""))
+    st, why = keyboard_dockspace_verdict("artboards_panel_content_tab", 0, 0)
+    check("keyboard DOCKSPACE: still hidden FAILS naming the tab",
+          st == "FAIL" and "artboards_panel_content_tab" in why and "did not show" in why)
+    check("keyboard DOCKSPACE: a body drawn twice FAILS",
+          keyboard_dockspace_verdict("a_panel_content_tab", 0, 2)[0] == "FAIL")
+    check("keyboard DOCKSPACE: a tab already showing is REFUSED, never a pass",
+          keyboard_dockspace_verdict("a_panel_content_tab", 1, 1)[0] == "REFUSED")
+    check("keyboard DOCKSPACE: an uncounted body is REFUSED",
+          keyboard_dockspace_verdict("a_panel_content_tab", None, 1)[0] == "REFUSED"
+          and keyboard_dockspace_verdict("a_panel_content_tab", 0, None)[0] == "REFUSED")
+    check("keyboard: five cases count to n/5",
+          keyboard_line([(c, "PASS", "") for c in KEYBOARD_CASES]) == "KEYBOARD 5/5")
     check("keyboard: an unset prior is restored by DELETING the key",
           keyboard_restore_argv(None) == ["defaults", "delete", "-g", "AppleKeyboardUIMode"])
     check("keyboard: a set prior is written back as the integer it was",

@@ -1039,27 +1039,13 @@ private struct BundleToolbarPaneBody: View {
 
             HStack(spacing: 2) {
                 toolbarModeButton(label: "C", summarySuffix: "solid_btn", iconName: "fill_solid") {
-                    if capturedModel.fillOnTop {
-                        if capturedModel.defaultFill == nil {
-                            capturedModel.defaultFill = Fill(color: .white)
-                        }
-                    } else {
-                        if capturedModel.defaultStroke == nil {
-                            capturedModel.defaultStroke = Stroke(color: .black)
-                        }
-                    }
+                    toolbarModeClick("solid_btn", model: capturedModel)
                 }
                 toolbarModeButton(label: "G", summarySuffix: "gradient_btn", iconName: "fill_gradient") {
-                    // Gradient mode -- not yet implemented
+                    toolbarModeClick("gradient_btn", model: capturedModel)
                 }
-                .disabled(true)
-                .opacity(0.4)
                 toolbarModeButton(label: "/", summarySuffix: "none_btn", iconName: "color_none") {
-                    if capturedModel.fillOnTop {
-                        capturedModel.defaultFill = nil
-                    } else {
-                        capturedModel.defaultStroke = nil
-                    }
+                    toolbarModeClick("none_btn", model: capturedModel)
                 }
             }
             .padding(.top, 4)
@@ -1234,6 +1220,43 @@ func fillStrokeTemplateSummary(_ suffix: String, data: [String: Any]? = Workspac
     }
     walk(template)
     return hits.count == 1 ? hits[0] : nil
+}
+
+/// Row 337 / 363: the `fill_stroke_widget` template's one node whose id ends
+/// with `suffix`; nil when the template is absent or no node, or two, end so.
+func fillStrokeTemplateNode(_ suffix: String, data: [String: Any]? = WorkspaceData.load()?.data) -> [String: Any]? {
+    guard let template = (data?["templates"] as? [String: Any])?["fill_stroke_widget"] else { return nil }
+    var hits: [[String: Any]] = []
+    func walk(_ node: Any) {
+        if let d = node as? [String: Any] {
+            if let id = d["id"] as? String, id.hasSuffix(suffix) { hits.append(d) }
+            d.values.forEach(walk)
+        } else if let a = node as? [Any] {
+            a.forEach(walk)
+        }
+    }
+    walk(template)
+    return hits.count == 1 ? hits[0] : nil
+}
+
+/// Row 363: a toolbar mode button does what the template's node does: each
+/// of its `click` behaviours whose `condition` holds in the LIVE `state` scope
+/// (``buildLiveStateMap``: the selection's paint, and `fill_on_top` as the
+/// widget shows it) runs its action through the action dispatcher, whose scope
+/// is that same selection-aware map (COLORTIERS). So Color runs
+/// `set_fill_type_solid`, Gradient `set_fill_type_gradient`, and None
+/// `set_fill_none` or `set_stroke_none` by `fill_on_top`, on the SELECTION, as
+/// the web toolbar (which renders the template) does. Main's native buttons
+/// wrote only the app defaults, and Gradient was disabled.
+func toolbarModeClick(_ summarySuffix: String, model: Model) {
+    guard let ws = WorkspaceData.load(), let node = fillStrokeTemplateNode(summarySuffix, data: ws.data),
+          let behaviors = node["behavior"] as? [[String: Any]] else { return }
+    let scope: [String: Any] = ["state": buildLiveStateMap(ws: ws, model: model)]
+    for b in behaviors where (b["event"] as? String) == "click" {
+        if let condition = b["condition"] as? String, !evaluate(condition, context: scope).toBool() { continue }
+        guard let action = b["action"] as? String else { continue }
+        LayersPanel.dispatchYamlAction(action, model: model, params: b["params"] as? [String: Any] ?? [:])
+    }
 }
 
 /// Fill/Stroke overlapping squares widget for the toolbar.
