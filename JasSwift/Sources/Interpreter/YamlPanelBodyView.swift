@@ -4219,11 +4219,25 @@ extension View {
     func buttonKeyPress(_ action: @escaping () -> Void) -> some View {
         if #available(macOS 14, *) {
             self.focusable(interactions: .activate)
-                .onKeyPress(.space) { action(); return .handled }
+                .onKeyPress(.space) { buttonKeyPressHandle(action); return .handled }
         } else {
             self
         }
     }
+}
+
+/// Row 358: what Space on a focused ``View/buttonKeyPress(_:)`` view does:
+/// it schedules `action` (one main-queue turn by default) and never runs it
+/// inside the key handler. Read live on the Mac test box (12-01): a dock
+/// tab's `selectTab` writes the layout through a `@Binding`, and that write
+/// made INSIDE `onKeyPress` did not take (read back unchanged in the same
+/// call), while the same call from the tab's accessibility action did, and
+/// the same write deferred one turn did. The Layers row buttons write the
+/// Model, a reference, so they worked either way; every user defers, so a new
+/// one cannot meet the binding case. Arms: `ButtonKeyPressTests`.
+func buttonKeyPressHandle(_ action: @escaping () -> Void,
+                          schedule: (@escaping () -> Void) -> Void = { DispatchQueue.main.async(execute: $0) }) {
+    schedule(action)
 }
 
 struct TreeViewContent: View {
