@@ -16,8 +16,7 @@ abstract: >-
   language-agnostic YAML workspace specifications with a shared conformance
   corpus, and implemented against that specification in Rust and Swift (with
   frozen Python, OCaml and reference ports). It is the artifact for the paper
-  "Five Implementations, One Spec: AI-Paired Engineering as a Revival of
-  N-Version Programming".
+  "Jas: AI-Paired Engineering as a Revival of N-Version Programming".
 authors:
   - family-names: Hickey
     given-names: Jason
@@ -34,7 +33,7 @@ keywords:
   - AI-paired engineering
 references:
   - type: article
-    title: "Five Implementations, One Spec: AI-Paired Engineering as a Revival of N-Version Programming"
+    title: "Jas: AI-Paired Engineering as a Revival of N-Version Programming"
     authors:
       - family-names: Hickey
         given-names: Jason
