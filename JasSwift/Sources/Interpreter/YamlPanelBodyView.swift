@@ -3466,6 +3466,11 @@ struct YamlElementView: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
+                // Row 357: a Tab stop titled only by its glyph. It takes the
+                // combo's name, the field's: the web's presets are part of
+                // its named input (a datalist), so the one spec name covers
+                // both and no string is invented.
+                .modifier(YamlAxLabelModifier(label: leafAxLabel(element, context)))
             }
         }
             .padding(.horizontal, 4)

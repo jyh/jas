@@ -849,7 +849,15 @@ layout:
           from the left: the grip handle, then the panel tabs; the collapse
           chevron and then the hamburger menu sit at the header's TRAILING
           edge (right-justified), however many tabs the group has, and the
-          hamburger is hidden while the group is collapsed. Panel tabs can be
+          hamburger is hidden while the group is collapsed. Each panel tab
+          is a button to the keyboard as well as to the pointer: it sits in
+          the keyboard focus order (on the Mac, while the system's keyboard
+          navigation setting is on, as for every button there), Tab reaches
+          it, and Space shows its panel exactly as a click does (the web
+          also takes Enter, its buttons' other key). The key is the tab's
+          own: it never reaches the canvas, whose Space is the Hand tool's
+          spacebar pass-through. A screen reader reads the tab as a button
+          named by its panel's label. Panel tabs can be
           dragged to reorder within a group, move to another group's
           tab bar, or dropped on an empty area of a dock to create a
           new panel group at that position. Dragging a tab or group to
