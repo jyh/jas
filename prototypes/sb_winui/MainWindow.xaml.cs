@@ -1516,6 +1516,7 @@ public sealed partial class MainWindow : Window
         _canvas.MenuChanged = OnMenuChanged;
         _canvas.DocumentDirtyChanged = OnDocumentDirtyChanged;
         _canvas.MenuKeyChord = InvokeByKey;
+        _canvas.TabLeftCanvas = OnTabLeftCanvas;
         _canvas.HashTaken = OnHashTaken;
         _canvas.PanelChanged = OnPanelChanged;
         _canvas.PaneChanged = OnPaneChanged;
@@ -2224,6 +2225,26 @@ public sealed partial class MainWindow : Window
         }
         if (code == JasCore.KeyF2) { return; }
         if (code != 0) { _canvas.Key(code, mods); }
+    }
+
+    /// <summary>
+    /// flask §1146 (spec #1241): the engine left a canvas Tab unhandled (no tool
+    /// captures the keyboard), so it goes on as WinUI's own focus traversal from
+    /// the canvas: the next control in the window's focus order, or with Shift
+    /// the previous one. `OnKeyDown` had to keep the key from XAML while the
+    /// engine decided, so the move happens here, on its answer. Only while the
+    /// canvas still holds focus: a click that moved focus meanwhile stands.
+    /// The row is the witness: only a Tab that reached here writes it.
+    /// </summary>
+    private void OnTabLeftCanvas(bool previous)
+    {
+        if (Content?.XamlRoot is not { } root) { return; }
+        var onCanvas = ReferenceEquals(FocusManager.GetFocusedElement(root), CanvasFocus);
+        var moved = onCanvas && FocusManager.TryMoveFocus(
+            previous ? FocusNavigationDirection.Previous : FocusNavigationDirection.Next,
+            new FindNextElementOptions { SearchRoot = root.Content });
+        Report($"FOCUS LEFT CANVAS key=Tab dir={(previous ? "previous" : "next")} "
+             + $"on-canvas={(onCanvas ? "true" : "false")} moved={(moved ? "true" : "false")}");
     }
 
     /// <summary>

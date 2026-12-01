@@ -2261,8 +2261,15 @@ internal static class KeyWire
     internal static bool TakesTab(bool fromCanvas) => fromCanvas;
 
     /// <summary>flask §1146 (spec #1241): the direction an unhandled canvas Tab
-    /// goes on in as the platform's focus traversal.</summary>
-    internal static string? TabTraversal(string keyName, bool shift, bool alt, bool ctrl, string channel) => null;
+    /// goes on in as the platform's focus traversal: "next", or "previous" for
+    /// Shift+Tab. Null when a tool took the key (a text session's Tab: no
+    /// refusal), for any other refusal class, for Ctrl+Tab or Alt+Tab, and for
+    /// any other key. The engine stays the one place that decides who owns Tab
+    /// (`route_key`), as on the web and the Mac.</summary>
+    internal static string? TabTraversal(string keyName, bool shift, bool alt, bool ctrl, string channel) =>
+        keyName == "Tab" && !alt && !ctrl && channel.Contains("\"KeyUnhandled\"", StringComparison.Ordinal)
+            ? (shift ? "previous" : "next")
+            : null;
 
     /// <summary>flask §556 finding H: the menu action a refused COMMAND chord
     /// names (`{"panel_event":"KeyUnhandled",...,"menu_action":<action>}`), or
