@@ -1197,7 +1197,7 @@ def group_line(cases):
 #       a clicked row opens its rename and typing then Return names it (#1109).
 #       Read by the store, `panel.layers.renaming_element`, which must hold the
 #       plain list (row 265), never by counting AX text fields.
-LAYERS_CASES = ("R1", "R4", "R5", "R6", "R7")
+LAYERS_CASES = ("R1", "R4", "R5", "R6", "R7", "R8", "R9")
 LAYERS_FIXTURE = os.path.join("test_fixtures", "svg", "multi_layer.svg")
 
 
@@ -1318,6 +1318,60 @@ def layers_r7_verdict(before, typed, dbl, dbl_esc, dbl_names, enter, enter_ret, 
     if enter_names != want:
         return "FAIL", f"Return did not commit the typed name: want {want}, read {enter_names}"
     return "PASS", ""
+
+
+def layers_drag_subject(before):
+    """(source layer, the shape type dragged, target layer) for R8 and R9: the
+    top layer's first child is dragged toward the bottom layer. Read from the
+    document, never typed; a fixture without the shape refuses by name."""
+    layers = before["layers"]
+    if len(layers) < 2:
+        raise Refused(f"the drag cases need two layers or more ({len(layers)})")
+    (src, kids), (dst, _) = layers[-1], layers[0]
+    if not kids:
+        raise Refused(f"the top layer {src!r} has no child to drag")
+    return src, kids[0], dst
+
+
+def _moved_into(before, after, src, kind, dst):
+    """Whether `after` is `before` with one `kind` moved from layer `src` into `dst`."""
+    b, a = dict(before["layers"]), dict(after["layers"])
+    if set(b) != set(a):
+        return False
+    bs, as_ = list(b[src]), list(a[src])
+    if kind not in bs:
+        return False
+    bs.remove(kind)
+    return as_ == bs and sorted(a[dst]) == sorted(b[dst] + [kind]) and all(
+        a[n] == b[n] for n in b if n not in (src, dst))
+
+
+def layers_r8_verdict(before, eye_after, name_after):
+    """R8 (row 353): a row dragged by its EYE moves, as one dragged by its name
+    does (a Button eye takes the mouse-down and the drag never began). The name
+    drag runs only when the eye drag moved nothing, as the control."""
+    src, kind, dst = layers_drag_subject(before)
+    if _moved_into(before, eye_after, src, kind, dst):
+        return "PASS", ""
+    if eye_after["layers"] != before["layers"]:
+        return "FAIL", f"the eye drag changed the layers some other way: {eye_after['layers']}"
+    if name_after is not None and _moved_into(before, name_after, src, kind, dst):
+        return "FAIL", "a drag that starts on the eye moved nothing; the same drag from the name moved the row"
+    return "REFUSED", "neither drag moved the row: the drag did not take, so the eye is unread"
+
+
+def layers_r9_verdict(before, alive, after):
+    """R9 (row 359): a shape dropped on another LAYER's row leaves the app alive,
+    and is refused or lands inside that layer (the web's rule, row 310). The
+    Mac trapped here: it placed the shape at the root, where only layers live."""
+    src, kind, dst = layers_drag_subject(before)
+    if not alive:
+        return "FAIL", "the app exited: a shape dropped on a layer row trapped"
+    if after is None:
+        return "REFUSED", "the document after the drop was not read"
+    if after["layers"] == before["layers"] or _moved_into(before, after, src, kind, dst):
+        return "PASS", ""
+    return "FAIL", f"the drop changed the layers to {after['layers']}"
 
 
 ENABLE_SETTLE_S = 1.5  # how long a disabled widget is re-read before the step is refused
@@ -1697,7 +1751,34 @@ def self_test():
           layers_line([("R1", "PASS", ""), ("R4", "FAIL", "x")]) == "LAYERS RED 1/2 (FAIL R4: x)")
     check("layers: a REFUSED is not a pass", layers_line([("R1", "PASS", ""), ("R4", "REFUSED", "y")]).startswith("LAYERS RED 1/2"))
     check("layers: no cases is NOT RUN, never a pass", layers_line([]) == "LAYERS NOT RUN")
-    check("layers: the cases are R1, R4, then the keys after a click", LAYERS_CASES == ("R1", "R4", "R5", "R6", "R7"))
+    check("layers: the cases are R1, R4, the keys after a click, then the two drags",
+          LAYERS_CASES == ("R1", "R4", "R5", "R6", "R7", "R8", "R9"))
+    # R8 (row 353) and R9 (row 359): real row drags. The fixture's two layers,
+    # each with one shape; the top layer's shape is the one dragged.
+    two = doc([("Background", ["rect"]), ("Foreground", ["circle"])])
+    moved = doc([("Background", ["rect", "circle"]), ("Foreground", [])])
+    check("layers drag: the case reads its source and target from the document",
+          layers_drag_subject(two) == ("Foreground", "circle", "Background"))
+    check("layers drag: a document with one layer has no drag to make",
+          refused(lambda: layers_drag_subject(doc([("Only", ["rect"])])), "two layers"))
+    check("layers drag: a top layer with no child has no shape to drag",
+          refused(lambda: layers_drag_subject(doc([("B", ["rect"]), ("F", [])])), "no child"))
+    check("layers R8: a row dragged by its eye that moves PASSES", layers_r8_verdict(two, moved, None) == ("PASS", ""))
+    st, why = layers_r8_verdict(two, two, moved)
+    check("layers R8: the eye drag moved nothing while the name drag did: FAIL, naming the eye",
+          st == "FAIL" and "eye" in why)
+    check("layers R8: neither drag moved the row: REFUSED (the drag did not take), never a pass",
+          layers_r8_verdict(two, two, two)[0] == "REFUSED")
+    check("layers R8: an eye drag that changed the layers some other way FAILS",
+          layers_r8_verdict(two, doc([("Background", []), ("Foreground", ["circle", "rect"])]), None)[0] == "FAIL")
+    check("layers R9: refused with the app alive PASSES", layers_r9_verdict(two, True, two) == ("PASS", ""))
+    check("layers R9: landed inside the target layer (the web's rule, row 310) also PASSES",
+          layers_r9_verdict(two, True, moved) == ("PASS", ""))
+    st, why = layers_r9_verdict(two, False, None)
+    check("layers R9: the app exited: FAIL, named a trap", st == "FAIL" and "trap" in why)
+    check("layers R9: alive but unread is REFUSED", layers_r9_verdict(two, True, None)[0] == "REFUSED")
+    check("layers R9: any other change FAILS",
+          layers_r9_verdict(two, True, doc([("Background", ["rect"]), ("Foreground", ["circle", "circle"])]))[0] == "FAIL")
     # Row 354: a row is found by its NAME text, never by its own group (named
     # since row 316, it sorts above the name and R7 pressed off the name).
     check("layers rows: the row's own group, named for the layer, is not a press target",

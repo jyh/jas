@@ -39,7 +39,7 @@ Verbs:
                    refused by name and left out; the line is scope=partial; row 252)
   dock             (the dock check: three tab drags, one DOCK line; needs JAS_APP)
   dock --groups    (sheet 2's three drops inside the right dock, one DOCKGROUPS line; row 255)
-  layers           (row 208 through the Layers tree: R1 R4 R5-R7, one LAYERS line; rows 256, 264)
+  layers           (row 208 through the Layers tree: R1 R4 R5-R7, and R8 R9 row drags; one LAYERS line; rows 256, 264, 353, 359)
   keyboard         (row 353: Tab reaches and Space presses the Layers tree's eye, lock and
                    twirl, keyboard navigation on for the run only; one KEYBOARD line)
   geom | activate | clearmods | shot PATH | click FX FY | key CHAR [MODS]
@@ -1462,6 +1462,80 @@ def _layers_r7():
     enter_names = [n for n, _ in _layers_state("r7-enter-names")["layers"]]
     return _plan.layers_r7_verdict(before, R7_TYPED, dbl, dbl_esc, dbl_names, enter, enter_ret, enter_names)
 
+# R8 / R9: real row drags (rows 353, 359). The drag is the M9 sitting's: hover,
+# press, 15 dragged steps, a hold, release, then a settle (an AppKit drag
+# session needs the hold before the drop target reads it).
+_CASE_PROC = [None]  # the case's app, so R9 can read whether the drop trapped it
+
+
+def _row_drag(sx, sy, tx, ty):
+    _person_gate()
+    _hover(sx, sy)
+    mouse(Quartz.kCGEventLeftMouseDown, sx, sy); time.sleep(0.2)
+    for i in range(1, 16):
+        mouse(Quartz.kCGEventLeftMouseDragged, sx + (tx - sx) * i / 15, sy + (ty - sy) * i / 15); time.sleep(0.07)
+    time.sleep(0.7)
+    mouse(Quartz.kCGEventLeftMouseUp, tx, ty); time.sleep(2.5)
+
+
+def _drag_rows(app, before, onto_layer):
+    """(the dragged shape's row, its eye's centre, the target row) for R8/R9."""
+    src, kind, dst = _plan.layers_drag_subject(before)
+    rows = _layers_rows(app)
+    shape = _shape_row(rows, src, kind)
+    target = _layer_row(rows, dst) if onto_layer else _shape_row(rows, dst, _first_child(before, dst))
+    trees = _by_id(app, "lp_tree")
+    if len(trees) != 1:
+        raise _plan.Refused(f"{len(trees)} elements carry 'lp_tree'")
+    _c, names = _plan.keyboard_targets(_plan.load_bundle())
+    sy = _row_point(shape)[1]
+    eyes = [e for e in _find_all(trees[0], lambda e: _attr(e, "AXRole") == "AXButton")
+            if str(_attr(e, "AXDescription") or "") == names[0]]
+    if not eyes:
+        raise _plan.Refused(f"no {names[0]!r} button in the tree")
+    eye = min(eyes, key=lambda e: abs(_frame(e)[1] + _frame(e)[3] / 2 - sy))
+    ex, ey, ew, eh = _frame(eye)
+    return shape, (ex + ew / 2, ey + eh / 2), target
+
+
+def _first_child(before, layer):
+    kids = dict(before["layers"])[layer]
+    if not kids:
+        raise _plan.Refused(f"the target layer {layer!r} has no child row to drop onto")
+    return kids[0]
+
+
+def _layers_r8():
+    app, before = _layers_open()
+    shape, (ex, ey), target = _drag_rows(app, before, onto_layer=False)
+    tx, ty = _row_point(target)
+    _row_drag(ex, ey, tx, ty)
+    eye_after = _layers_state("r8-eye")
+    name_after = None
+    if eye_after["layers"] == before["layers"]:
+        # The control: the same drag from the row's name, in the same app.
+        app = _app_element()
+        shape, _eye, target = _drag_rows(app, before, onto_layer=False)
+        nx, ny = _row_point(shape)
+        tx, ty = _row_point(target)
+        _row_drag(nx, ny, tx, ty)
+        name_after = _layers_state("r8-name")
+    return _plan.layers_r8_verdict(before, eye_after, name_after)
+
+
+def _layers_r9():
+    app, before = _layers_open()
+    shape, _eye, target = _drag_rows(app, before, onto_layer=True)
+    nx, ny = _row_point(shape)
+    tx, ty = _row_point(target)
+    _row_drag(nx, ny, tx, ty)
+    proc = _CASE_PROC[0]
+    alive = proc is None or proc.poll() is None
+    # A dead app has no FIFO reader, and a write to it would block: read only a live one.
+    after = _layers_state("r9-after") if alive else None
+    return _plan.layers_r9_verdict(before, alive, after)
+
+
 def do_layers():
     """One LAYERS line. Refuses, as `dock` does, on a claim, a locked or a busy console."""
     global _plan
@@ -1480,7 +1554,8 @@ def do_layers():
     if busy:
         print(f"REFUSED: the console saw input {idle:.0f} s ago (floor {IDLE_FLOOR_S} s)"); print("LAYERS NOT RUN")
         return 3
-    run = {"R1": _layers_r1, "R4": _layers_r4, "R5": _layers_r5, "R6": _layers_r6, "R7": _layers_r7}
+    run = {"R1": _layers_r1, "R4": _layers_r4, "R5": _layers_r5, "R6": _layers_r6, "R7": _layers_r7,
+           "R8": _layers_r8, "R9": _layers_r9}
     cases = []
     for case in _plan.LAYERS_CASES:
         proc = None
@@ -1488,6 +1563,7 @@ def do_layers():
             _claim_gate()
             clear_mods()
             proc = _launch()
+            _CASE_PROC[0] = proc
             status, detail = run[case]()
         except _plan.Refused as e:
             status, detail = "REFUSED", str(e)
