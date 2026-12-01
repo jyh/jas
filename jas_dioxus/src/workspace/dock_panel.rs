@@ -1068,10 +1068,21 @@ pub(crate) fn build_dock_groups(
             let tab_id = crate::workspace::test_hook::tab_dom_id(panel_kind_to_content_id(kind));
             #[cfg_attr(not(target_arch = "wasm32"), allow(unused_variables))]
             let tab_id_drop = tab_id.clone(); // the dragover's rect lookup (row 131)
+            // Row 358 (layout.yaml dock_view): the tab is a button to the
+            // keyboard too. It sits in the Tab order, Enter or Space clicks it
+            // by its id (the key stays the tab's, never the canvas's Space),
+            // and a screen reader reads a button named by the panel's label,
+            // not the label plus the close mark. GUIEYES `dock_tabs_keyboard`.
+            let tab_keys = crate::interpreter::renderer::activate_on_enter_or_space(tab_id.clone());
             nodes.push(rsx! {
                 div {
                     key: "dock-tab-{gi}-{pi}",
                     id: "{tab_id}",
+                    class: "jas-focusable",
+                    tabindex: "0",
+                    role: "button",
+                    "aria-label": "{label}",
+                    onkeydown: tab_keys,
                     style: "{tab_style(font_weight, bg, &border_bottom, outline)}",
                     draggable: "true",
                     ondragstart: move |evt: Event<DragData>| {

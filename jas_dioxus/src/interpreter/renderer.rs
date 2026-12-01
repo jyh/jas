@@ -9973,16 +9973,15 @@ fn render_element_preview(el: &serde_json::Value, ctx: &serde_json::Value, _rctx
     }
 }
 
-/// Render the layers panel's type filter dropdown. For other dropdowns
-/// (none exist yet), falls through to placeholder.
 /// Row 347: a `role=button` div is a keyboard control as well as a named one.
 /// It sits in the Tab order (`tabindex=0`, set beside the role), and Enter or
 /// Space clicks it by its id, as the toolbar's icon buttons do. The key is the
 /// button's own: its default is prevented (a focusable div that consumes no
 /// key makes Chrome re-queue it; GUIEYES `gui_probe.KEY_TEXT`), and it does not
 /// bubble on to the app's keydown, whose Space arm is the Hand tool's spacebar
-/// pass-through. GUIEYES `tree_buttons_keyboard` drives all four users.
-fn activate_on_enter_or_space(dom_id: String) -> impl FnMut(Event<KeyboardData>) {
+/// pass-through. GUIEYES `tree_buttons_keyboard` drives the Layers tree's four
+/// users, and `dock_tabs_keyboard` the dock's panel tabs (row 358).
+pub(crate) fn activate_on_enter_or_space(dom_id: String) -> impl FnMut(Event<KeyboardData>) {
     move |evt: Event<KeyboardData>| {
         let key = evt.data().key();
         let is_space = matches!(&key, dioxus::prelude::Key::Character(c) if c == " ");
@@ -10007,6 +10006,8 @@ fn activate_on_enter_or_space(dom_id: String) -> impl FnMut(Event<KeyboardData>)
     }
 }
 
+/// Render the layers panel's type filter dropdown. For other dropdowns
+/// (none exist yet), falls through to placeholder.
 fn render_layers_filter_dropdown(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
     // Row 318: the leaf's accessible name; row 344 puts it on the opener (a
     // `div` needs a role, or ARIA drops the name).
