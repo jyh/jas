@@ -2235,7 +2235,7 @@ public sealed partial class MainWindow : Window
         for (var node = from; node is not null; node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
         {
             var id = Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(node);
-            if (id.EndsWith("_panel_content", StringComparison.Ordinal)) { return id; }
+            if (PanelKeys.IsPanelHost(id)) { return id; }
         }
         return null;
     }
