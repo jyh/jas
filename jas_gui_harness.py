@@ -145,14 +145,28 @@ def _window_rect():
     w = find_window()
     return (w["x"], w["y"], w["w"], w["h"]) if w else None
 
+def _stamp_mine():
+    """Row 366: a synthetic post is the driver's own, in memory (_LAST_MINE, the
+    person gate's) AND in the last-post file the NEXT run's console floor reads
+    (`_console_in_use`). Every post stamps the file, so a probe that exits
+    without reaching a verb's end leaves no input that reads as a person's
+    (12-01: a probe's Space presses refused the next `dock` run). No JAS_FIFO,
+    no file: nothing reads one then."""
+    now = time.time()
+    _LAST_MINE[0] = now
+    fifo = os.environ.get("JAS_FIFO")
+    if fifo:
+        with open(fifo + ".lastpost", "w", encoding="utf-8", newline="") as f:
+            f.write(str(now))
+
 def mouse(etype, x, y, f=0):
-    _LAST_MINE[0] = time.time()
+    _stamp_mine()
     e=Quartz.CGEventCreateMouseEvent(None, etype, (x,y), Quartz.kCGMouseButtonLeft)
     if f: Quartz.CGEventSetFlags(e, f)
     Quartz.CGEventPost(Quartz.kCGHIDEventTap, e); time.sleep(0.02)
 
 def keyev(code, down, f=0):
-    _LAST_MINE[0] = time.time()
+    _stamp_mine()
     e=Quartz.CGEventCreateKeyboardEvent(None, code, down)
     if f: Quartz.CGEventSetFlags(e, f)
     Quartz.CGEventPost(Quartz.kCGHIDEventTap, e); time.sleep(0.02)
