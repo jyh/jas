@@ -1634,6 +1634,15 @@ static class Program
         // focused). Measured before: with everything selected, an arrow on a
         // focused toolbar button nudged it, and on #1242 one on a dock tab did.
         var carets = new uint[] { 0xF700, 0xF701, 0xF702, 0xF703, 0xF729, 0xF72B };
+        // jas's nit on #1245: three places type the six caret codes by hand. One
+        // arm joins them: IsCaret and PanelKeys.BeforeScroller agree on every
+        // 16-bit code, and this array is exactly that set.
+        var caretMismatch = Enumerable.Range(0, 0x10000).Select(c => (uint)c)
+            .Where(c => KeyWire.IsCaret(c) != PanelKeys.BeforeScroller(c)).Take(3).ToList();
+        Check("caret: KeyWire.IsCaret is PanelKeys.BeforeScroller's set, code for code",
+            caretMismatch.Count == 0, string.Join(",", caretMismatch.Select(c => $"0x{c:X}")));
+        Eq("caret: ...and the six codes this test reads are that set", string.Join(",", carets.Select(c => $"{c:X}")),
+            string.Join(",", Enumerable.Range(0, 0x10000).Select(c => (uint)c).Where(KeyWire.IsCaret).Select(c => $"{c:X}")));
         Check("caret: every caret key goes on from the canvas's focus",
             carets.All(c => KeyWire.CaretToDocument(c, fromCanvas: true, fromRoot: false)), "");
         Check("caret: ...and from the window's root (nothing focused)",
