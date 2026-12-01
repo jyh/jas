@@ -350,9 +350,14 @@ def census(spec, ev):
     rows = []
 
     for name, a in spec.get("actions", {}).items():
-        effs = _effects_flat(a.get("effects"))
+        # An effect is a dict (`{set: ...}`, `{log: ...}`) OR a bare string
+        # (`snapshot`, `doc.delete_selection`), so emptiness and "log-only" are
+        # judged on the RAW list: the dict view alone read 3 string-only actions
+        # as "no effects" (row 374).
+        raw = a.get("effects") or []
+        effs = _effects_flat(raw)
         logs = [e["log"] for e in effs if list(e) == ["log"]]
-        log_only = bool(effs) and len(logs) == len(effs)
+        log_only = bool(raw) and len(logs) == len(raw)
         text = " ".join(logs).lower()
         if name in ev["actions_dispatched"]:
             rows.append(_row("actions", name, STATE, COVERED, "test_fixtures/actions"))
@@ -366,7 +371,7 @@ def census(spec, ev):
             rows.append(_row("actions", name, STATE, UNDERSPECIFIED,
                              "log-only: the behaviour exists only as prose, so a "
                              "check could take its expectation only from a port"))
-        elif not effs:
+        elif not raw:
             rows.append(_row("actions", name, STATE, UNDERSPECIFIED, "no effects"))
         else:
             rows.append(_row("actions", name, STATE, NOT_YET_BUILT,
