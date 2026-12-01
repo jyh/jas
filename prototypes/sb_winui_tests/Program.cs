@@ -1579,8 +1579,17 @@ static class Program
             KeyWire.TabTraversal("Tab", false, false, false, tabUnhandled) ?? "(null)");
         Eq("tab: ...and an unhandled Shift+Tab backward", "previous",
             KeyWire.TabTraversal("Tab", true, false, false, tabUnhandled) ?? "(null)");
-        Eq("tab: a Tab the tool took (a text session's: no refusal) moves no focus", "(null)",
+        Eq("tab: a Tab the tool took (no refusal) moves no focus", "(null)",
             KeyWire.TabTraversal("Tab", false, false, false, "") ?? "(null)");
+        // The box showed the case the line above cannot: the Type tool DECLINES
+        // Tab in a text session, so its refusal is KeyUnhandled too, and a
+        // session's Tab left the canvas. The engine now says `captured: true`
+        // (serde's field order, read as JSON, not as a substring).
+        Eq("tab: a Tab a capturing tool declined (a text session) stays on the canvas", "(null)|(null)",
+            (KeyWire.TabTraversal("Tab", false, false, false, """{"captured":true,"detail":"Tab","panel_event":"KeyUnhandled"}""") ?? "(null)") + "|"
+            + (KeyWire.TabTraversal("Tab", true, false, false, """{"panel_event":"KeyUnhandled","detail":"Tab","captured":true}""") ?? "(null)"));
+        Eq("tab: ...and `captured: false` is no capture", "next",
+            KeyWire.TabTraversal("Tab", false, false, false, """{"captured":false,"detail":"Tab","panel_event":"KeyUnhandled"}""") ?? "(null)");
         Eq("tab: another refusal class moves no focus", "(null)",
             KeyWire.TabTraversal("Tab", false, false, false, """{"panel_event":"BadKey","detail":"Tab"}""") ?? "(null)");
         Eq("tab: Ctrl+Tab and Alt+Tab are not the traversal", "(null)|(null)",

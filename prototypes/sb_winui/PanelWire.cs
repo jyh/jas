@@ -2262,14 +2262,27 @@ internal static class KeyWire
 
     /// <summary>flask §1146 (spec #1241): the direction an unhandled canvas Tab
     /// goes on in as the platform's focus traversal: "next", or "previous" for
-    /// Shift+Tab. Null when a tool took the key (a text session's Tab: no
-    /// refusal), for any other refusal class, for Ctrl+Tab or Alt+Tab, and for
-    /// any other key. The engine stays the one place that decides who owns Tab
-    /// (`route_key`), as on the web and the Mac.</summary>
-    internal static string? TabTraversal(string keyName, bool shift, bool alt, bool ctrl, string channel) =>
-        keyName == "Tab" && !alt && !ctrl && channel.Contains("\"KeyUnhandled\"", StringComparison.Ordinal)
-            ? (shift ? "previous" : "next")
-            : null;
+    /// Shift+Tab. Null when a tool took the key (no refusal), when a tool that
+    /// captures the keyboard declined it (`"captured": true`: a text session's
+    /// Tab, which the Type tool declines and which is still the tool's), for any
+    /// other refusal class, for Ctrl+Tab or Alt+Tab, and for any other key. The
+    /// engine stays the one place that decides who owns Tab (`route_key`), as on
+    /// the web and the Mac.</summary>
+    internal static string? TabTraversal(string keyName, bool shift, bool alt, bool ctrl, string channel)
+    {
+        if (keyName != "Tab" || alt || ctrl || channel.Length == 0) { return null; }
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(channel);
+            var root = doc.RootElement;
+            if (root.ValueKind != System.Text.Json.JsonValueKind.Object
+                || !root.TryGetProperty("panel_event", out var ev) || ev.ValueKind != System.Text.Json.JsonValueKind.String
+                || ev.GetString() != "KeyUnhandled") { return null; }
+            if (root.TryGetProperty("captured", out var cap) && cap.ValueKind == System.Text.Json.JsonValueKind.True) { return null; }
+            return shift ? "previous" : "next";
+        }
+        catch (System.Text.Json.JsonException) { return null; }
+    }
 
     /// <summary>flask §556 finding H: the menu action a refused COMMAND chord
     /// names (`{"panel_event":"KeyUnhandled",...,"menu_action":<action>}`), or
