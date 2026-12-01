@@ -1557,7 +1557,7 @@ def do_layers():
     run = {"R1": _layers_r1, "R4": _layers_r4, "R5": _layers_r5, "R6": _layers_r6, "R7": _layers_r7,
            "R8": _layers_r8, "R9": _layers_r9}
     cases = []
-    for case in _plan.LAYERS_CASES:
+    for case in _plan.LAYERS_CASES + _plan.LAYERS_DRAG_CASES:
         proc = None
         try:
             _claim_gate()

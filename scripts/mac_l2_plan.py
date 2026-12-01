@@ -1197,7 +1197,11 @@ def group_line(cases):
 #       a clicked row opens its rename and typing then Return names it (#1109).
 #       Read by the store, `panel.layers.renaming_element`, which must hold the
 #       plain list (row 265), never by counting AX text fields.
-LAYERS_CASES = ("R1", "R4", "R5", "R6", "R7", "R8", "R9")
+LAYERS_CASES = ("R1", "R4", "R5", "R6", "R7")
+# R8 (row 353) and R9 (row 359) are real AppKit row drags, run by the Mac's
+# `layers` after the shared cases. The web channel (web_l2_driver) drives no
+# HTML5 drag, so it runs only LAYERS_CASES: a declared gap, not a hidden one.
+LAYERS_DRAG_CASES = ("R8", "R9")
 LAYERS_FIXTURE = os.path.join("test_fixtures", "svg", "multi_layer.svg")
 
 
@@ -1751,8 +1755,9 @@ def self_test():
           layers_line([("R1", "PASS", ""), ("R4", "FAIL", "x")]) == "LAYERS RED 1/2 (FAIL R4: x)")
     check("layers: a REFUSED is not a pass", layers_line([("R1", "PASS", ""), ("R4", "REFUSED", "y")]).startswith("LAYERS RED 1/2"))
     check("layers: no cases is NOT RUN, never a pass", layers_line([]) == "LAYERS NOT RUN")
-    check("layers: the cases are R1, R4, the keys after a click, then the two drags",
-          LAYERS_CASES == ("R1", "R4", "R5", "R6", "R7", "R8", "R9"))
+    check("layers: the shared cases are R1, R4, then the keys after a click", LAYERS_CASES == ("R1", "R4", "R5", "R6", "R7"))
+    check("layers: the Mac's two drags are their own list, outside the shared one",
+          LAYERS_DRAG_CASES == ("R8", "R9") and not set(LAYERS_DRAG_CASES) & set(LAYERS_CASES))
     # R8 (row 353) and R9 (row 359): real row drags. The fixture's two layers,
     # each with one shape; the top layer's shape is the one dragged.
     two = doc([("Background", ["rect"]), ("Foreground", ["circle"])])
