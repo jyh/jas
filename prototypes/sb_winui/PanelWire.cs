@@ -2261,8 +2261,18 @@ internal static class KeyWire
     internal static bool TakesTab(bool fromCanvas) => fromCanvas;
 
     /// <summary>flask §1150 (jas §1147): whether a key goes on to the document's
-    /// key door from where it was pressed.</summary>
-    internal static bool CaretToDocument(uint code, bool fromCanvas, bool fromRoot) => true;
+    /// key door from where it was pressed. A CARET key (an arrow, Home, End)
+    /// goes only from the app's own surface: the canvas's focus, or the
+    /// window's root with nothing focused, as on the web
+    /// (`arrows_reach_the_canvas`). A focused control (a toolbar button, a dock
+    /// tab) keeps its caret keys: measured before this, an arrow there nudged
+    /// the selection. A panel host's forward (<see cref="PanelKeys"/>) is
+    /// decided before this and is unchanged. Every other key goes on as before.</summary>
+    internal static bool CaretToDocument(uint code, bool fromCanvas, bool fromRoot) =>
+        !IsCaret(code) || fromCanvas || fromRoot;
+
+    /// <summary>The caret keys' codes (`JasCore.Key*`): the four arrows, Home, End.</summary>
+    internal static bool IsCaret(uint code) => code is 0xF700 or 0xF701 or 0xF702 or 0xF703 or 0xF729 or 0xF72B;
 
     /// <summary>flask §1146 (spec #1241): the direction an unhandled canvas Tab
     /// goes on in as the platform's focus traversal: "next", or "previous" for

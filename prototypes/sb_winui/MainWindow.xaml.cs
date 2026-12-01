@@ -2224,6 +2224,11 @@ public sealed partial class MainWindow : Window
             return;
         }
         if (code == JasCore.KeyF2) { return; }
+        // flask §1150 (jas §1147): a caret key is the document's only from the
+        // app's own surface (the canvas's focus, or the root with nothing
+        // focused); a focused control keeps it, unhandled, as on the web.
+        if (!KeyWire.CaretToDocument(code, ReferenceEquals(e.OriginalSource, CanvasFocus),
+                                     ReferenceEquals(e.OriginalSource, sender))) { return; }
         if (code != 0) { _canvas.Key(code, mods); }
     }
 
