@@ -151,6 +151,7 @@ struct PanelWidgetEvents {
         let store = model.stateStore
         let ws = WorkspaceData.load()
         let panel = panelId.flatMap { ws?.panel($0) }
+        Self.publishLivePaint(model: model, store: store, defaults: ws?.stateDefaults() ?? [:])
         if let pid = panelId {
             // `panel.` targets and `set_panel_state` write the active panel.
             store.setActivePanel(pid)
@@ -184,6 +185,25 @@ struct PanelWidgetEvents {
             onDialogClosed?()
         }
         return result
+    }
+
+    /// Row 364 (b): before an event, the store's three paint facts are made the
+    /// live ones the panel rendered with (``liveAppStateOverrides``). A
+    /// behaviour's `condition`, params and its action's guards read `state.*`
+    /// from the STORE (as the reference's `_run_behaviors` does), and nothing
+    /// else told the store the selection: `YamlTool.syncAppState` writes the
+    /// tool's own store. So `set_fill_type_solid`'s `state.fill_color == null`
+    /// ("THAT SHAPE's fill", actions.yaml) read a stale colour and the Color
+    /// panel's Color button painted nothing on a stroke-only shape. A MIXED
+    /// selection publishes nothing, and the declared default stands, as the
+    /// spec says ("the guard sees the default standing in scope").
+    static func publishLivePaint(model: Model, store: StateStore, defaults: [String: Any]) {
+        let live = liveAppStateOverrides(model: model)
+        for key in ["fill_on_top", "fill_color", "stroke_color"] {
+            // An explicit null (a shape with no fill) is stored as NSNull, so
+            // it stays a null and is never read as "unset".
+            if let v = live[key] ?? defaults[key] { store.set(key, v) }
+        }
     }
 
     /// Value equality for store values (JSON-shaped `Any?`).

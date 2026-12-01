@@ -41,7 +41,8 @@ Verbs:
   dock --groups    (sheet 2's three drops inside the right dock, one DOCKGROUPS line; row 255)
   layers           (row 208 through the Layers tree: R1 R4 R5-R7, and R8 R9 row drags; one LAYERS line; rows 256, 264, 353, 359)
   keyboard         (row 353: Tab reaches and Space presses the Layers tree's eye, lock and
-                   twirl, keyboard navigation on for the run only; one KEYBOARD line)
+                   twirl; row 358: Tab reaches every dock tab and Space shows a hidden
+                   tab's panel; keyboard navigation on for the run only; one KEYBOARD line)
   geom | activate | clearmods | shot PATH | click FX FY | key CHAR [MODS]
   drag FX1 FY1 FX2 FY2 [MODS] | dragbegin FX1 FY1 FX2 FY2 | dragend FX FY
   dragpath FX1 FY1 FX2 FY2 ...        (continuous drag through N waypoints)
@@ -144,17 +145,36 @@ def _window_rect():
     w = find_window()
     return (w["x"], w["y"], w["w"], w["h"]) if w else None
 
+def _stamp_mine():
+    """Row 366: a synthetic post is the driver's own, in memory (_LAST_MINE, the
+    person gate's) AND in the last-post file the NEXT run's console floor reads
+    (`_console_in_use`). Every post stamps the file, so a probe that exits
+    without reaching a verb's end leaves no input that reads as a person's
+    (12-01: a probe's Space presses refused the next `dock` run). No JAS_FIFO,
+    no file: nothing reads one then."""
+    now = time.time()
+    _LAST_MINE[0] = now
+    fifo = os.environ.get("JAS_FIFO")
+    if fifo:
+        with open(fifo + ".lastpost", "w", encoding="utf-8", newline="") as f:
+            f.write(str(now))
+
+def _post(e):
+    """Row 366: the ONE place this driver posts an event, so every post (a key,
+    a click, a wheel step, a double-click) is stamped as the driver's own. The
+    self-test holds this file to exactly one CGEventPost call, here."""
+    _stamp_mine()
+    Quartz.CGEventPost(Quartz.kCGHIDEventTap, e)
+
 def mouse(etype, x, y, f=0):
-    _LAST_MINE[0] = time.time()
     e=Quartz.CGEventCreateMouseEvent(None, etype, (x,y), Quartz.kCGMouseButtonLeft)
     if f: Quartz.CGEventSetFlags(e, f)
-    Quartz.CGEventPost(Quartz.kCGHIDEventTap, e); time.sleep(0.02)
+    _post(e); time.sleep(0.02)
 
 def keyev(code, down, f=0):
-    _LAST_MINE[0] = time.time()
     e=Quartz.CGEventCreateKeyboardEvent(None, code, down)
     if f: Quartz.CGEventSetFlags(e, f)
-    Quartz.CGEventPost(Quartz.kCGHIDEventTap, e); time.sleep(0.02)
+    _post(e); time.sleep(0.02)
 
 MODKEY = {'cmd':55, 'shift':56, 'alt':58, 'ctrl':59}  # left-modifier virtual keycodes
 
@@ -1307,8 +1327,7 @@ def _row_right_click(f):
     x, y = _row_point(f)
     _hover(x, y)
     for t in (Quartz.kCGEventRightMouseDown, Quartz.kCGEventRightMouseUp):
-        _LAST_MINE[0] = time.time()
-        Quartz.CGEventPost(Quartz.kCGHIDEventTap, Quartz.CGEventCreateMouseEvent(None, t, (x, y), Quartz.kCGMouseButtonRight))
+        _post(Quartz.CGEventCreateMouseEvent(None, t, (x, y), Quartz.kCGMouseButtonRight))
         time.sleep(0.05)
     time.sleep(0.8)
 
@@ -1324,9 +1343,7 @@ def _wheel_until(sx, sy, measure, done, tries=14):
             break
         _person_gate()
         _hover(sx, sy)
-        _LAST_MINE[0] = time.time()
-        Quartz.CGEventPost(Quartz.kCGHIDEventTap,
-                           Quartz.CGEventCreateScrollWheelEvent(None, Quartz.kCGScrollEventUnitLine, 1, step))
+        _post(Quartz.CGEventCreateScrollWheelEvent(None, Quartz.kCGScrollEventUnitLine, 1, step))
         time.sleep(0.5)
         nv = measure()
         if nv is not None and v is not None and nv >= v:
@@ -1445,8 +1462,7 @@ def _layers_r7():
         for t in (Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp):
             ev = Quartz.CGEventCreateMouseEvent(None, t, (x, y), Quartz.kCGMouseButtonLeft)
             Quartz.CGEventSetIntegerValueField(ev, Quartz.kCGMouseEventClickState, n)
-            _LAST_MINE[0] = time.time()
-            Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev); time.sleep(0.04)
+            _post(ev); time.sleep(0.04)
     time.sleep(0.8)
     dbl = _renaming("r7-dbl")
     _type_key(R7_TYPED)
@@ -1597,7 +1613,10 @@ def do_layers():
 # before it reads a prior of its own. TAB walks the focus with real Tab events
 # and reads the app's focused element after each; SPACE presses the first eye
 # Tab reaches and reads the document after each press, until it is back where
-# it started (the eye cycles three states). The verdicts are mac_l2_plan's.
+# it started (the eye cycles three states). Row 358: DOCKTAB reads, from the
+# same walk, that every dock tab the app shows was focused, and DOCKSPACE
+# presses Space on a focused tab whose panel is hidden and counts its panel
+# body. The verdicts are mac_l2_plan's.
 KBD_MAX_TABS = 200
 
 
@@ -1658,15 +1677,64 @@ def _keyboard_cases(controls, names):
             break
     print(f"WALK {len(walk)} tabs, {len(set(walk))} distinct, closed={_plan.keyboard_walk_closed(walk)}")
     tab = _plan.keyboard_tab_verdict(walk, controls, names, shown)
-    eye = names[0]
-    if not any(e and e[0] == "AXButton" and e[4] and e[2] == eye for e in walk):
-        return [("TAB",) + tab, ("SPACE", "NOT RUN", f"Tab reaches no {eye} button in the tree")]
+    # Row 358: the dock tabs the app shows, by identifier, read beside the walk.
+    dock_tabs = {str(_attr(e, "AXIdentifier")) for e in _find_all(
+        app, lambda e: str(_attr(e, "AXIdentifier") or "").endswith(_plan.DOCK_TAB_SUFFIX))}
+    print(f"DOCK {len(dock_tabs)} tabs shown: {sorted(dock_tabs)}")
+    docktab = _plan.keyboard_docktab_verdict(walk, controls, dock_tabs)
+    return [("TAB",) + tab, ("SPACE",) + _keyboard_space(walk, names[0]),
+            ("AXPRESS",) + _keyboard_axpress(app, names),
+            ("DOCKTAB",) + docktab, ("DOCKSPACE",) + _keyboard_dockspace(app, walk, dock_tabs)]
+
+
+def _actions(el):
+    err, names = _ax().AXUIElementCopyActionNames(el, None)
+    return list(names or []) if err == 0 else []
+
+
+def _keyboard_axpress(app, names):
+    """AXPRESS (row 360): the topmost eye, lock and twirl in the tree, each
+    pressed once by AXPress, as an assistive client presses a button. The eye
+    and the lock are read by the document, the twirl by the tree's row count."""
+    trees = _by_id(app, "lp_tree")
+    if len(trees) != 1:
+        return "REFUSED", f"{len(trees)} elements carry 'lp_tree'"
+    presses = []
+    for name in names:
+        hits = [e for e in _find_all(trees[0], lambda e: _attr(e, "AXRole") == "AXButton")
+                if str(_attr(e, "AXDescription") or "") == name]
+        if not hits:
+            return "REFUSED", f"the tree shows no {name} button"
+        el = min(hits, key=lambda e: _frame(e)[1])
+        twirl = name == names[2]
+        read = (lambda: len(_layers_rows(_app_element()))) if twirl else (lambda: _fifo_json("read {out}", "ax360"))
+        before = read()
+        offers = "AXPress" in _actions(el)
+        _person_gate()
+        rc = _ax().AXUIElementPerformAction(el, "AXPress")
+        time.sleep(0.8)
+        after = read()
+        print(f"AXPRESS {name}: offers={offers} rc={rc} changed={before != after}")
+        presses.append((name, offers, rc, before, after))
+    return _plan.keyboard_axpress_verdict(presses)
+
+
+def _tab_until(pred):
+    """Tab until the focused element satisfies `pred`; that entry, or None."""
     for _ in range(KBD_MAX_TABS):
         e = _tab()
-        if e and e[0] == "AXButton" and e[4] and e[2] == eye:
-            break
-    else:
-        return [("TAB",) + tab, ("SPACE", "REFUSED", f"the walk reached a {eye} button once and not again")]
+        if e and pred(e):
+            return e
+    return None
+
+
+def _keyboard_space(walk, eye):
+    """SPACE: press the first eye Tab reaches until the document is back where it started."""
+    is_eye = lambda e: e[0] == "AXButton" and e[4] and e[2] == eye
+    if not any(e and is_eye(e) for e in walk):
+        return "NOT RUN", f"Tab reaches no {eye} button in the tree"
+    if _tab_until(is_eye) is None:
+        return "REFUSED", f"the walk reached a {eye} button once and not again"
     reads = [_fifo_json("read {out}", "kbd-0")]
     for i in range(1, _plan.KBD_SPACE_MAX + 1):
         _person_gate(); keyev(KEYCODE["space"], True); keyev(KEYCODE["space"], False); time.sleep(0.8)
@@ -1674,7 +1742,28 @@ def _keyboard_cases(controls, names):
         if reads[-1] == reads[0]:
             break
     print(f"SPACE {len(reads) - 1} presses, back at the start: {reads[-1] == reads[0]}")
-    return [("TAB",) + tab, ("SPACE",) + _plan.keyboard_space_verdict(reads)]
+    return _plan.keyboard_space_verdict(reads)
+
+
+def _keyboard_dockspace(app, walk, dock_tabs):
+    """DOCKSPACE (row 358): Tab to the first dock tab, by id, whose panel body
+    is not drawn, press Space once, and count its body (the element whose
+    identifier is the tab's id without `_tab`) before and after."""
+    reached = {e[1] for e in walk if e}
+    hidden = sorted(t for t in dock_tabs if not _by_id(app, _plan.dock_tab_body(t)))
+    if not hidden:
+        return "REFUSED", "every dock tab's panel is already shown, so no Space can be read"
+    target = next((t for t in hidden if t in reached), None)
+    if target is None:
+        return "NOT RUN", f"Tab reaches none of the {len(hidden)} tabs whose panel is hidden"
+    body = _plan.dock_tab_body(target)
+    if _tab_until(lambda e: e[1] == target) is None:
+        return "REFUSED", f"the walk reached {target} once and not again"
+    before = len(_by_id(app, body))
+    _person_gate(); keyev(KEYCODE["space"], True); keyev(KEYCODE["space"], False); time.sleep(0.8)
+    after = len(_by_id(_app_element(), body))
+    print(f"DOCKSPACE {target}: body {body} {before} -> {after}")
+    return _plan.keyboard_dockspace_verdict(target, before, after)
 
 
 def do_keyboard():

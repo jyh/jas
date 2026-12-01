@@ -1226,7 +1226,16 @@ jobs:
       # `cargo binstall -y` can exit 0 in ~0s while the tool is absent. Trust only
       # a real binary check. The `cargo install` fallback keeps the lane alive if
       # no prebuilt artifact matches this platform.
+      # The installer downloads a release from a CDN that has twice answered
+      # "618 jwt:expired" (11-30 Pages, 12-01 Tests on main), each a hand re-run.
+      # ONE retry absorbs a transient fault; the retry has no continue-on-error,
+      # so an installer that stays broken still reds the job.
       - uses: cargo-bins/cargo-binstall@main
+        id: binstall
+        continue-on-error: true
+      - name: Retry cargo-binstall once (a transient download fault)
+        if: steps.binstall.outcome == 'failure'
+        uses: cargo-bins/cargo-binstall@main
       - name: Install cbindgen 0.29.4
         id: cbindgen
         run: |
@@ -1771,7 +1780,16 @@ jobs:
       # `cargo binstall -y` can exit 0 in ~0s while the tool is absent. Trust only
       # a real binary check. The `cargo install` fallback keeps the lane alive if
       # no prebuilt artifact matches this platform.
+      # The installer downloads a release from a CDN that has twice answered
+      # "618 jwt:expired" (11-30 Pages, 12-01 Tests on main), each a hand re-run.
+      # ONE retry absorbs a transient fault; the retry has no continue-on-error,
+      # so an installer that stays broken still reds the job.
       - uses: cargo-bins/cargo-binstall@main
+        id: binstall
+        continue-on-error: true
+      - name: Retry cargo-binstall once (a transient download fault)
+        if: steps.binstall.outcome == 'failure'
+        uses: cargo-bins/cargo-binstall@main
       - name: Install cbindgen 0.29.4
         run: |
           if cbindgen --version 2>/dev/null | grep -q '^cbindgen 0\.29\.4$'; then

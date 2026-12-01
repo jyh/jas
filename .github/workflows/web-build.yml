@@ -31,7 +31,16 @@ jobs:
         with:
           workspaces: jas_dioxus
 
+      # The installer downloads a release from a CDN that has twice answered
+      # "618 jwt:expired" (11-30 Pages, 12-01 Tests on main), each a hand re-run.
+      # ONE retry absorbs a transient fault; the retry has no continue-on-error,
+      # so an installer that stays broken still reds the job.
       - name: Install cargo-binstall
+        uses: cargo-bins/cargo-binstall@main
+        id: binstall
+        continue-on-error: true
+      - name: Retry cargo-binstall once (a transient download fault)
+        if: steps.binstall.outcome == 'failure'
         uses: cargo-bins/cargo-binstall@main
 
       # Pin dioxus-cli to the version the bundle was verified against. Prefer
