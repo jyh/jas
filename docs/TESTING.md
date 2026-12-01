@@ -21,6 +21,10 @@ A naming note, as everywhere: this is a **vector illustration application**.
 * **"~100% yaml test coverage."** Every item of the YAML spec has a check, or a stated reason why it has none (§4).
 * **A level-3 test "must be level 3, there are no other options."** A thing goes to a human only when no level-2
   observable can decide it.
+* **A person's hand is for FEEL, not correctness (2026-11-21).** A reading that an instrument can take is never a
+  level-3 test. That includes an agent reading a screenshot against the spec, a probe, an application's side channel and
+  the accessibility tree. A correctness entry stays at level 3 only while the instrument it needs is missing, and it
+  names that instrument.
 
 **The level-3 tests are listed, sorted by priority, in `docs/LEVEL3_TESTS.md`**, each with the reason no machine can
 decide it and the level-2 asset its verdict becomes.
