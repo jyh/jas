@@ -1305,6 +1305,36 @@ static class Program
             new uint[] { 0xF700, 0xF701, 0xF702, 0xF703, 0xF729, 0xF72B }.All(PanelKeys.BeforeScroller), "");
         Check("panel key: F2, Enter, Escape, Delete, Backspace, Tab and a letter do not",
             !new uint[] { 0xF705, 0x0D, 0x1B, 0x7F, 0x08, 0x09, 'a', 0 }.Any(PanelKeys.BeforeScroller), "");
+        // flask §1145, gap 2: a key's panel is the focused element's nearest
+        // `*_panel_content` ancestor. A dock tab's OWN id ends the same way
+        // (`{group}_tab_{panel}`, row 284), so a key on a focused tab went to the
+        // door as a panel named after the tab and was refused: measured on the
+        // box, Escape on the Swatches tab gave `KEY REFUSED key=Escape ...
+        // panel=dock0_tab_swatches_panel_content ... "UnknownPanel"`.
+        Check("panel key: a panel's content host names its panel", PanelKeys.IsPanelHost("color_panel_content"), "");
+        var phTab = DockWire.TabAutomationId("dock0", "swatches_panel_content");
+        Check("panel key: a docked tab's own id is not a panel (§1145: Escape on it was refused as UnknownPanel)",
+            !PanelKeys.IsPanelHost(phTab), phTab);
+        var phFloat = DockWire.TabAutomationId(LayoutWire.FloatKey(3, 1), "boolean_panel_content");
+        Check("panel key: ...nor a floating group's tab", !PanelKeys.IsPanelHost(phFloat), phFloat);
+        Check("panel key: a widget and a nameless element are not panels",
+            !PanelKeys.IsPanelHost("sp_swap_btn") && !PanelKeys.IsPanelHost(""), "");
+        // The tab test reads the `_tab_` infix, so it holds only while no panel
+        // id carries one: every panel the bundle declares is still a host.
+        var phDir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (phDir is not null && !File.Exists(Path.Combine(phDir.FullName, "workspace", "workspace.json"))) { phDir = phDir.Parent; }
+        var phIds = phDir is null ? new List<string>() : System.Text.RegularExpressions.Regex
+            .Matches(File.ReadAllText(Path.Combine(phDir.FullName, "workspace", "workspace.json")), "\"id\"\\s*:\\s*\"(\\w+_panel_content)\"")
+            .Select(m => m.Groups[1].Value).Distinct(StringComparer.Ordinal).ToList();
+        Check("panel key: every panel id in workspace.json is a host (none carries `_tab_`)",
+            phIds.Count >= 10 && phIds.All(PanelKeys.IsPanelHost), $"{phIds.Count} ids; not hosts: [{string.Join(",", phIds.Where(i => !PanelKeys.IsPanelHost(i)))}]");
+        // ...and the shell's walk asks this predicate rather than a suffix of its own.
+        var phSrc = phDir is null ? "" : File.ReadAllText(Path.Combine(phDir.FullName, "prototypes", "sb_winui", "MainWindow.xaml.cs"));
+        var phAt = phSrc.IndexOf("private static string? PanelKeyTarget(", StringComparison.Ordinal);
+        var phBody = phAt < 0 ? "" : phSrc[phAt..Math.Min(phSrc.Length, phAt + 700)];
+        Check("panel key: MainWindow's PanelKeyTarget names its panel by PanelKeys.IsPanelHost",
+            phBody.Contains("PanelKeys.IsPanelHost(id)", StringComparison.Ordinal)
+            && !phBody.Contains("EndsWith(\"_panel_content\"", StringComparison.Ordinal), phAt < 0 ? "PanelKeyTarget not found" : "");
         Check("panel key: an UnboundPanelKey refusal is read",
             KeyWire.UnboundPanelKey("""{"panel_event":"UnboundPanelKey","detail":"Delete"}"""), "");
         Check("panel key: any other refusal is not",
