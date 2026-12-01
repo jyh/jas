@@ -2254,10 +2254,15 @@ internal static class KeyWire
     };
 
     /// <summary>Whether the shell sends Tab to the engine and keeps it from
-    /// the platform's focus traversal: only from the canvas's own focus, as on
-    /// the web, where Tab on a widget walks the widgets (`keyboard.rs`). From
-    /// the canvas the engine's tool takes it, so a text session keeps focus.</summary>
+    /// the platform's focus traversal: only from the canvas's own focus. The
+    /// engine decides (a tool capturing the keyboard takes it, so a text
+    /// session keeps focus); a Tab it leaves unhandled goes on as the
+    /// platform's traversal (<see cref="TabTraversal"/>, flask §1146).</summary>
     internal static bool TakesTab(bool fromCanvas) => fromCanvas;
+
+    /// <summary>flask §1146 (spec #1241): the direction an unhandled canvas Tab
+    /// goes on in as the platform's focus traversal.</summary>
+    internal static string? TabTraversal(string keyName, bool shift, bool alt, bool ctrl, string channel) => null;
 
     /// <summary>flask §556 finding H: the menu action a refused COMMAND chord
     /// names (`{"panel_event":"KeyUnhandled",...,"menu_action":<action>}`), or

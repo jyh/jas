@@ -1565,10 +1565,49 @@ static class Program
             (KeyWire.CharName(0x09) ?? "(null)") + "|" + (KeyWire.Name(0x09) ?? "(null)"));
         Eq("key name: any other code is the character it produced, or none", "O|(null)",
             (KeyWire.Name('O') ?? "(null)") + "|" + (KeyWire.Name(0x07) ?? "(null)"));
-        // Tab goes to the engine only from the CANVAS's focus, as on the web
-        // (`keyboard.rs`: Tab on a widget is the platform's focus traversal).
+        // Tab goes to the engine only from the CANVAS's focus; on a widget it is
+        // the platform's focus traversal.
         Eq("tab: sent and kept from the canvas, left to the platform elsewhere", "True|False",
             KeyWire.TakesTab(fromCanvas: true) + "|" + KeyWire.TakesTab(fromCanvas: false));
+        // flask §1146 (spec #1241): Tab on the canvas is the tool's only while it
+        // captures the keyboard. The engine still decides; a Tab it leaves
+        // UNHANDLED goes on as the platform's focus traversal. Measured before:
+        // a forward Tab from launch reached 0 of 12 dock tabs (flask STATUS
+        // §1145), because the canvas kept every Tab.
+        const string tabUnhandled = """{"panel_event":"KeyUnhandled","detail":"Tab"}""";
+        Eq("tab: an unhandled Tab leaves the canvas forward", "next",
+            KeyWire.TabTraversal("Tab", false, false, false, tabUnhandled) ?? "(null)");
+        Eq("tab: ...and an unhandled Shift+Tab backward", "previous",
+            KeyWire.TabTraversal("Tab", true, false, false, tabUnhandled) ?? "(null)");
+        Eq("tab: a Tab the tool took (a text session's: no refusal) moves no focus", "(null)",
+            KeyWire.TabTraversal("Tab", false, false, false, "") ?? "(null)");
+        Eq("tab: another refusal class moves no focus", "(null)",
+            KeyWire.TabTraversal("Tab", false, false, false, """{"panel_event":"BadKey","detail":"Tab"}""") ?? "(null)");
+        Eq("tab: Ctrl+Tab and Alt+Tab are not the traversal", "(null)|(null)",
+            (KeyWire.TabTraversal("Tab", false, false, true, tabUnhandled) ?? "(null)") + "|"
+            + (KeyWire.TabTraversal("Tab", false, true, false, tabUnhandled) ?? "(null)"));
+        Eq("tab: any other unhandled key moves no focus", "(null)|(null)",
+            (KeyWire.TabTraversal("a", false, false, false, """{"panel_event":"KeyUnhandled","detail":"a"}""") ?? "(null)") + "|"
+            + (KeyWire.TabTraversal("Escape", false, false, false, """{"panel_event":"KeyUnhandled","detail":"Escape"}""") ?? "(null)"));
+        // ...and the shell acts on it: the key door posts the traversal, and the
+        // window moves focus from the canvas with WinUI's own search.
+        {
+            var tlDir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (tlDir is not null && !File.Exists(Path.Combine(tlDir.FullName, "prototypes", "sb_winui", "Canvas.cs"))) { tlDir = tlDir.Parent; }
+            string Src(string f) => tlDir is null ? "" : File.ReadAllText(Path.Combine(tlDir.FullName, "prototypes", "sb_winui", f));
+            var tlCanvas = Src("Canvas.cs");
+            var tlAt = tlCanvas.IndexOf("private bool ApplyKey(", StringComparison.Ordinal);
+            var tlEnd = tlAt < 0 ? -1 : tlCanvas.IndexOf("bool docChanged;", tlAt, StringComparison.Ordinal);
+            var tlBody = tlAt < 0 || tlEnd < 0 ? "" : tlCanvas[tlAt..tlEnd];
+            Check("tab: the key door's unhandled branch posts the traversal (KeyWire.TabTraversal -> TabLeftCanvas)",
+                tlBody.Contains("KeyWire.TabTraversal(", StringComparison.Ordinal) && tlBody.Contains("TabLeftCanvas?.Invoke(", StringComparison.Ordinal),
+                tlAt < 0 ? "ApplyKey not found" : "");
+            var tlMain = Src("MainWindow.xaml.cs");
+            Check("tab: the window wires it and moves focus with FocusManager.TryMoveFocus from the canvas",
+                tlMain.Contains("_canvas.TabLeftCanvas = OnTabLeftCanvas;", StringComparison.Ordinal)
+                && tlMain.Contains("FocusManager.TryMoveFocus(", StringComparison.Ordinal)
+                && tlMain.Contains("FOCUS LEFT CANVAS", StringComparison.Ordinal), "");
+        }
         // jas row 111 (spec #912): Window ▸ <panel> brings the panel's group into
         // the dock's view. Which group an act SHOWED, and how far to scroll.
         {
