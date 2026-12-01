@@ -55,6 +55,9 @@ EACH CHECK IS A DEFECT CLASS, NOT A WIDGET
   toolbar_buttons_keyboard each toolbar tool button, focused, selects its
                            tool on Enter AND on Space; Space is the button's,
                            not the Hand tool's spacebar pass-through (row 352)
+  dock_tabs_keyboard       every dock panel tab is reached by Tab, is a button
+                           named by its panel's label, and shows its panel on
+                           Enter AND on Space, which stays the tab's (row 358)
   search_icon_decorative   the Layers search magnifier is drawn and reaches a
                            screen reader as nothing: no control role, no name
                            (row 323; it was a disabled "Search" button), and,
@@ -155,6 +158,9 @@ is a usage error (exit 2), never a fake red.
                                                 eye, lock, twirl and filter
                                                 opener: the named divs main
                                                 drew before row 347
+  untabbable_dock_tabs dock_tabs_keyboard       take the `tabindex` off every
+                                                dock tab: the draggable divs
+                                                main drew before row 358
   space_swallowed      toolbar_buttons_keyboard swallow Space before any
                                                 toolbar button sees it (a window
                                                 capturing listener): the
@@ -537,6 +543,13 @@ FAULTS = {
                                     "for(const e of t)e.removeAttribute('tabindex');return t.length>0;})()"),
                                 "tree_buttons_keyboard",
                                 "takes keyboard focus"),
+    # Row 358: owns dock_tabs_keyboard. Takes the `tabindex` row 358 puts on
+    # every dock tab, leaving the draggable divs main drew.
+    "untabbable_dock_tabs": Fault(lambda p: p.cdp.evaluate(
+                                      "(()=>{const t=[...document.querySelectorAll('[data-kb358]')];"
+                                      "for(const e of t)e.removeAttribute('tabindex');return t.length>0;})()"),
+                                  "dock_tabs_keyboard",
+                                  "takes keyboard focus"),
     # Row 352: owns toolbar_buttons_keyboard. Injects the OBSERVABLE main had
     # (Space on a focused tool button selects nothing), not its cause: a window
     # capturing listener runs before every document listener and stops Space.
@@ -2074,6 +2087,111 @@ def toolbar_buttons_keyboard(ctx: Ctx):
             ctx.want(after == [target],
                      f"{name} on the focused {target} selects its tool (active {after!r})")
             ctx.want(seen == 1, f"one {name} reached the page on {target} ({seen})")
+
+
+DOCK_TAB_SUFFIX = "_panel_content_tab"
+
+
+def _spec_dock_tabs(ws: dict) -> list[str]:
+    """The dock tab ids the spec's main dock (`dock_main`) gives, one per panel
+    of each group: `<panel>_panel_content_tab`, the id both apps derive."""
+    node = _spec_node(ws, "dock_main") or {}
+    return [f"{p}{DOCK_TAB_SUFFIX}" for g in node.get("groups") or [] for p in g.get("panels") or []]
+
+
+@check("dock_tabs_keyboard",
+       "every dock panel tab takes keyboard focus by Tab, is a button named by "
+       "its panel's label, and shows its panel on Enter and on Space, which "
+       "stays the tab's (row 358)")
+def dock_tabs_keyboard(ctx: Ctx):
+    """layout.yaml's dock_view: each panel tab is a button to the keyboard as
+    well as to the pointer. Measured on main 0b97cdf8 by code read: the tab is
+    a draggable div with an onclick and no tabindex and no role.
+
+    The population is the page's own (every id ending `_panel_content_tab`),
+    and the spec's main dock must be inside it, so a page that drew no tabs, or
+    other tabs, cannot pass. For each tab:
+      * FOCUS: `el.focus()` lands, and Shift+Tab then Tab comes back to it (a
+        `tabindex=-1` element takes `focus()` and is skipped by Tab);
+      * NAME: Chrome's computed role is `button` and its name is the label the
+        tab draws (its first span), without the close mark.
+    Then for each group, each tab X other than the one active at the start (O),
+    four trusted presses: Enter on X, Space on O, Space on X, Enter on O. Each
+    must show the pressed tab's panel (its body, the element whose id is the
+    content id, is drawn) and hide the other's, arrive exactly once, and leave
+    Selection the tool (Space is the tab's, not the Hand tool's).
+    """
+    p = ctx.p
+    with open(WORKSPACE_JSON, encoding="utf-8") as f:
+        spec_tabs = _spec_dock_tabs(json.load(f))
+    ctx.want(len(spec_tabs) >= 2, f"the spec's main dock gives tabs ({spec_tabs!r})")
+    p.click("btn_selection")
+    time.sleep(0.3)
+    groups = p.cdp.evaluate(
+        "(()=>{const sfx=" + json.dumps(DOCK_TAB_SUFFIX) + ";const bars=new Map();"
+        "for(const e of document.querySelectorAll('[id$=\"'+sfx+'\"]')){"
+        "e.setAttribute('data-kb358','1');const b=e.parentElement;"
+        "if(!bars.has(b))bars.set(b,[]);bars.get(b).push(e.id);}"
+        "return [...bars.values()];})()") or []
+    page_tabs = [t for g in groups for t in g]
+    ctx.note(f"dock tabs by tab bar: {groups!r}")
+    missing = [t for t in spec_tabs if t not in page_tabs]
+    ctx.want(not missing and len(set(page_tabs)) == len(page_tabs),
+             f"the page draws each of the spec's {len(spec_tabs)} main-dock tabs once ({missing!r} missing)")
+    ctx.inject("untabbable_dock_tabs")
+    p.cdp.evaluate("(()=>{window.__kb358={};document.addEventListener('keydown',e=>{"
+                   "window.__kb358[e.key]=(window.__kb358[e.key]||0)+1;},true);return true;})()")
+    focus = ("(()=>{const e=document.getElementById(%s);if(!e)return null;e.focus();"
+             "return [document.activeElement===e,e.tabIndex];})()")
+    is_focused = "(()=>document.activeElement===document.getElementById(%s))()"
+    for tab in page_tabs:
+        t = json.dumps(tab)
+        got = p.cdp.evaluate(focus % t) or [False, None]
+        ctx.want(got[0], f"the dock tab {tab} takes keyboard focus (tabIndex={got[1]})")
+        p.key("Tab", mods=SHIFT)
+        p.key("Tab")
+        ctx.want(p.cdp.evaluate(is_focused % t) is True,
+                 f"the dock tab {tab} is reached by Tab from the element before it")
+        label = p.cdp.evaluate("(()=>{const s=document.querySelector('#'+CSS.escape(%s)+' > span');"
+                               "return s?s.textContent:null;})()" % t)
+        ax = _ax_of(p, "#" + tab)
+        ctx.note(f"{tab}: label {label!r}, computed {ax!r}")
+        ctx.want(bool(label) and len(ax) == 1 and ax[0]["role"] == "button" and not ax[0]["ignored"]
+                 and ax[0]["name"] == label,
+                 f"the dock tab {tab} is a button named {label!r} ({ax!r})")
+
+    def shown(tab):
+        body = tab[: -len("_tab")]
+        return p.cdp.evaluate("(()=>!!document.getElementById(%s))()" % json.dumps(body))
+
+    def press(tab, key, code, text, other):
+        name = "Space" if key == " " else key
+        p.cdp.evaluate(focus % json.dumps(tab))
+        p.cdp.evaluate("(()=>{window.__kb358={};return true;})()")
+        p.key(key, code, text=text)
+        time.sleep(0.5)
+        seen = (p.cdp.evaluate("window.__kb358") or {}).get(key)
+        now, was = shown(tab), shown(other)
+        ctx.note(f"{tab} {name}: {seen} keydown(s); its panel {'shown' if now else 'NOT shown'}, {other} {'shown' if was else 'hidden'}")
+        ctx.want(now and not was, f"{name} on the focused dock tab {tab} shows its panel and hides {other}'s")
+        ctx.want(seen == 1, f"one {name} reached the page on the dock tab {tab} ({seen} keydowns)")
+        tool = p.cdp.evaluate("(()=>{const b=document.getElementById('btn_selection');"
+                              "return b?b.getAttribute('data-checked'):null;})()")
+        ctx.want(tool == "true", f"{name} on the dock tab {tab} stays the tab's: Selection is still the tool ({tool!r})")
+
+    pressed = 0
+    for group in groups:
+        start = [t for t in group if shown(t)]
+        ctx.want(len(start) == 1, f"one panel of the group {group!r} is shown at the start ({start!r})")
+        orig = start[0]
+        for x in (t for t in group if t != orig):
+            press(x, "Enter", "Enter", None, orig)
+            press(orig, " ", "Space", " ", x)
+            press(x, " ", "Space", " ", orig)
+            press(orig, "Enter", "Enter", None, x)
+            pressed += 4
+    ctx.want(pressed >= 4, f"at least one group has two tabs to press between ({pressed} presses)")
+    ctx.shot("dock_tabs_keyboard")
 
 
 # ---------------------------------------------------------------------------

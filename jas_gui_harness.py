@@ -41,7 +41,8 @@ Verbs:
   dock --groups    (sheet 2's three drops inside the right dock, one DOCKGROUPS line; row 255)
   layers           (row 208 through the Layers tree: R1 R4 R5-R7, and R8 R9 row drags; one LAYERS line; rows 256, 264, 353, 359)
   keyboard         (row 353: Tab reaches and Space presses the Layers tree's eye, lock and
-                   twirl, keyboard navigation on for the run only; one KEYBOARD line)
+                   twirl; row 358: Tab reaches every dock tab and Space shows a hidden
+                   tab's panel; keyboard navigation on for the run only; one KEYBOARD line)
   geom | activate | clearmods | shot PATH | click FX FY | key CHAR [MODS]
   drag FX1 FY1 FX2 FY2 [MODS] | dragbegin FX1 FY1 FX2 FY2 | dragend FX FY
   dragpath FX1 FY1 FX2 FY2 ...        (continuous drag through N waypoints)
@@ -1597,7 +1598,10 @@ def do_layers():
 # before it reads a prior of its own. TAB walks the focus with real Tab events
 # and reads the app's focused element after each; SPACE presses the first eye
 # Tab reaches and reads the document after each press, until it is back where
-# it started (the eye cycles three states). The verdicts are mac_l2_plan's.
+# it started (the eye cycles three states). Row 358: DOCKTAB reads, from the
+# same walk, that every dock tab the app shows was focused, and DOCKSPACE
+# presses Space on a focused tab whose panel is hidden and counts its panel
+# body. The verdicts are mac_l2_plan's.
 KBD_MAX_TABS = 200
 
 
@@ -1658,15 +1662,64 @@ def _keyboard_cases(controls, names):
             break
     print(f"WALK {len(walk)} tabs, {len(set(walk))} distinct, closed={_plan.keyboard_walk_closed(walk)}")
     tab = _plan.keyboard_tab_verdict(walk, controls, names, shown)
-    eye = names[0]
-    if not any(e and e[0] == "AXButton" and e[4] and e[2] == eye for e in walk):
-        return [("TAB",) + tab, ("SPACE", "NOT RUN", f"Tab reaches no {eye} button in the tree")]
+    # Row 358: the dock tabs the app shows, by identifier, read beside the walk.
+    dock_tabs = {str(_attr(e, "AXIdentifier")) for e in _find_all(
+        app, lambda e: str(_attr(e, "AXIdentifier") or "").endswith(_plan.DOCK_TAB_SUFFIX))}
+    print(f"DOCK {len(dock_tabs)} tabs shown: {sorted(dock_tabs)}")
+    docktab = _plan.keyboard_docktab_verdict(walk, controls, dock_tabs)
+    return [("TAB",) + tab, ("SPACE",) + _keyboard_space(walk, names[0]),
+            ("AXPRESS",) + _keyboard_axpress(app, names),
+            ("DOCKTAB",) + docktab, ("DOCKSPACE",) + _keyboard_dockspace(app, walk, dock_tabs)]
+
+
+def _actions(el):
+    err, names = _ax().AXUIElementCopyActionNames(el, None)
+    return list(names or []) if err == 0 else []
+
+
+def _keyboard_axpress(app, names):
+    """AXPRESS (row 360): the topmost eye, lock and twirl in the tree, each
+    pressed once by AXPress, as an assistive client presses a button. The eye
+    and the lock are read by the document, the twirl by the tree's row count."""
+    trees = _by_id(app, "lp_tree")
+    if len(trees) != 1:
+        return "REFUSED", f"{len(trees)} elements carry 'lp_tree'"
+    presses = []
+    for name in names:
+        hits = [e for e in _find_all(trees[0], lambda e: _attr(e, "AXRole") == "AXButton")
+                if str(_attr(e, "AXDescription") or "") == name]
+        if not hits:
+            return "REFUSED", f"the tree shows no {name} button"
+        el = min(hits, key=lambda e: _frame(e)[1])
+        twirl = name == names[2]
+        read = (lambda: len(_layers_rows(_app_element()))) if twirl else (lambda: _fifo_json("read {out}", "ax360"))
+        before = read()
+        offers = "AXPress" in _actions(el)
+        _person_gate()
+        rc = _ax().AXUIElementPerformAction(el, "AXPress")
+        time.sleep(0.8)
+        after = read()
+        print(f"AXPRESS {name}: offers={offers} rc={rc} changed={before != after}")
+        presses.append((name, offers, rc, before, after))
+    return _plan.keyboard_axpress_verdict(presses)
+
+
+def _tab_until(pred):
+    """Tab until the focused element satisfies `pred`; that entry, or None."""
     for _ in range(KBD_MAX_TABS):
         e = _tab()
-        if e and e[0] == "AXButton" and e[4] and e[2] == eye:
-            break
-    else:
-        return [("TAB",) + tab, ("SPACE", "REFUSED", f"the walk reached a {eye} button once and not again")]
+        if e and pred(e):
+            return e
+    return None
+
+
+def _keyboard_space(walk, eye):
+    """SPACE: press the first eye Tab reaches until the document is back where it started."""
+    is_eye = lambda e: e[0] == "AXButton" and e[4] and e[2] == eye
+    if not any(e and is_eye(e) for e in walk):
+        return "NOT RUN", f"Tab reaches no {eye} button in the tree"
+    if _tab_until(is_eye) is None:
+        return "REFUSED", f"the walk reached a {eye} button once and not again"
     reads = [_fifo_json("read {out}", "kbd-0")]
     for i in range(1, _plan.KBD_SPACE_MAX + 1):
         _person_gate(); keyev(KEYCODE["space"], True); keyev(KEYCODE["space"], False); time.sleep(0.8)
@@ -1674,7 +1727,28 @@ def _keyboard_cases(controls, names):
         if reads[-1] == reads[0]:
             break
     print(f"SPACE {len(reads) - 1} presses, back at the start: {reads[-1] == reads[0]}")
-    return [("TAB",) + tab, ("SPACE",) + _plan.keyboard_space_verdict(reads)]
+    return _plan.keyboard_space_verdict(reads)
+
+
+def _keyboard_dockspace(app, walk, dock_tabs):
+    """DOCKSPACE (row 358): Tab to the first dock tab, by id, whose panel body
+    is not drawn, press Space once, and count its body (the element whose
+    identifier is the tab's id without `_tab`) before and after."""
+    reached = {e[1] for e in walk if e}
+    hidden = sorted(t for t in dock_tabs if not _by_id(app, _plan.dock_tab_body(t)))
+    if not hidden:
+        return "REFUSED", "every dock tab's panel is already shown, so no Space can be read"
+    target = next((t for t in hidden if t in reached), None)
+    if target is None:
+        return "NOT RUN", f"Tab reaches none of the {len(hidden)} tabs whose panel is hidden"
+    body = _plan.dock_tab_body(target)
+    if _tab_until(lambda e: e[1] == target) is None:
+        return "REFUSED", f"the walk reached {target} once and not again"
+    before = len(_by_id(app, body))
+    _person_gate(); keyev(KEYCODE["space"], True); keyev(KEYCODE["space"], False); time.sleep(0.8)
+    after = len(_by_id(_app_element(), body))
+    print(f"DOCKSPACE {target}: body {body} {before} -> {after}")
+    return _plan.keyboard_dockspace_verdict(target, before, after)
 
 
 def do_keyboard():

@@ -503,6 +503,11 @@ public struct PanelGroupView: View {
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier(panelKindToContentId(kind) + "_tab")
             .accessibilityAction { selectTab(pi) }
+            // Row 358 (layout.yaml dock_view): the tab is a button to the
+            // keyboard too, reached by Tab while keyboard navigation is on
+            // and pressed by Space. It stays a Text for the drag (above).
+            // The harness's `keyboard` verb (DOCKTAB, DOCKSPACE) is its arm.
+            .buttonKeyPress { selectTab(pi) }
     }
 
     private func selectTab(_ pi: Int) {

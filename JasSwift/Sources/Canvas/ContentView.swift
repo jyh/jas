@@ -1038,7 +1038,7 @@ private struct BundleToolbarPaneBody: View {
             .frame(width: toolbarWidth)
 
             HStack(spacing: 2) {
-                toolbarModeButton(label: "C", tooltip: "Color", iconName: "fill_solid") {
+                toolbarModeButton(label: "C", summarySuffix: "solid_btn", iconName: "fill_solid") {
                     if capturedModel.fillOnTop {
                         if capturedModel.defaultFill == nil {
                             capturedModel.defaultFill = Fill(color: .white)
@@ -1049,12 +1049,12 @@ private struct BundleToolbarPaneBody: View {
                         }
                     }
                 }
-                toolbarModeButton(label: "G", tooltip: "Gradient", iconName: "fill_gradient") {
+                toolbarModeButton(label: "G", summarySuffix: "gradient_btn", iconName: "fill_gradient") {
                     // Gradient mode -- not yet implemented
                 }
                 .disabled(true)
                 .opacity(0.4)
-                toolbarModeButton(label: "/", tooltip: "None", iconName: "color_none") {
+                toolbarModeButton(label: "/", summarySuffix: "none_btn", iconName: "color_none") {
                     if capturedModel.fillOnTop {
                         capturedModel.defaultFill = nil
                     } else {
@@ -1183,10 +1183,16 @@ private struct BundleToolbarPaneBody: View {
 
     /// Fill/stroke mode button (Color / Gradient / None), preserving the
     /// prior ToolbarPanel.fillModeButton appearance.
+    /// Row 357: a mode button's name is the `fill_stroke_widget` template's
+    /// summary for the node ending `summarySuffix` (as the widget's swap and
+    /// reset buttons take theirs, row 337): the button's label, which VoiceOver
+    /// reads at its Tab stop, and its tooltip. `label` is the glyph drawn only
+    /// when the icon is missing.
     private func toolbarModeButton(
-        label: String, tooltip: String, iconName: String, action: @escaping () -> Void
+        label: String, summarySuffix: String, iconName: String, action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        let name = fillStrokeTemplateSummary(summarySuffix)
+        return Button(action: action) {
             ZStack {
                 SwiftUI.Color(nsColor: theme.buttonChecked)
                 if WorkspaceIconCache.shared.lookup(iconName) != nil {
@@ -1201,7 +1207,8 @@ private struct BundleToolbarPaneBody: View {
             .cornerRadius(2)
         }
         .buttonStyle(.plain)
-        .help(tooltip)
+        .accessibilityLabel(SwiftUI.Text(name ?? ""))
+        .help(name ?? "")
     }
 }
 
