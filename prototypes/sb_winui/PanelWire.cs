@@ -3651,10 +3651,16 @@ internal static class PanelKeys
 
     /// <summary>
     /// jas §644: whether an element's AutomationId names the panel a focused
-    /// element sits in, i.e. its `PanelHost` (`*_panel_content`).
+    /// element sits in, i.e. its `PanelHost` (`*_panel_content`). A dock tab's
+    /// own id ends the same way (`{group}_tab_{panel}`, row 284, see
+    /// <see cref="DockWire.TabAutomationId"/>) but the tab is not inside its
+    /// panel, so it is not a host: a key on a focused tab goes to the document,
+    /// as the web's does (flask §1145: Escape there was refused as UnknownPanel).
+    /// No panel id carries `_tab_`; a test holds the bundle to that.
     /// </summary>
     internal static bool IsPanelHost(string automationId) =>
-        automationId.EndsWith("_panel_content", StringComparison.Ordinal);
+        automationId.EndsWith("_panel_content", StringComparison.Ordinal)
+        && !automationId.Contains("_tab_", StringComparison.Ordinal);
 
     /// <summary>
     /// flask §656: the keys routed from a pane's focus BEFORE they bubble: the
