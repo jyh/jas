@@ -2260,6 +2260,10 @@ internal static class KeyWire
     /// platform's traversal (<see cref="TabTraversal"/>, flask §1146).</summary>
     internal static bool TakesTab(bool fromCanvas) => fromCanvas;
 
+    /// <summary>flask §1150 (jas §1147): whether a key goes on to the document's
+    /// key door from where it was pressed.</summary>
+    internal static bool CaretToDocument(uint code, bool fromCanvas, bool fromRoot) => true;
+
     /// <summary>flask §1146 (spec #1241): the direction an unhandled canvas Tab
     /// goes on in as the platform's focus traversal: "next", or "previous" for
     /// Shift+Tab. Null when a tool took the key (no refusal), when a tool that

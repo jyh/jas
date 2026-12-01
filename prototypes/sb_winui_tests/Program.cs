@@ -1598,6 +1598,32 @@ static class Program
         Eq("tab: any other unhandled key moves no focus", "(null)|(null)",
             (KeyWire.TabTraversal("a", false, false, false, """{"panel_event":"KeyUnhandled","detail":"a"}""") ?? "(null)") + "|"
             + (KeyWire.TabTraversal("Escape", false, false, false, """{"panel_event":"KeyUnhandled","detail":"Escape"}""") ?? "(null)"));
+        // flask §1150 (jas §1147): a caret key (an arrow, Home, End) is the
+        // document's only from the app's own surface, as on the web
+        // (`arrows_reach_the_canvas`: the canvas, the app root, or nothing
+        // focused). Measured before: with everything selected, an arrow on a
+        // focused toolbar button nudged it, and on #1242 one on a dock tab did.
+        var carets = new uint[] { 0xF700, 0xF701, 0xF702, 0xF703, 0xF729, 0xF72B };
+        Check("caret: every caret key goes on from the canvas's focus",
+            carets.All(c => KeyWire.CaretToDocument(c, fromCanvas: true, fromRoot: false)), "");
+        Check("caret: ...and from the window's root (nothing focused)",
+            carets.All(c => KeyWire.CaretToDocument(c, fromCanvas: false, fromRoot: true)), "");
+        Check("caret: a focused control (a toolbar button, a dock tab) keeps its caret keys",
+            !carets.Any(c => KeyWire.CaretToDocument(c, fromCanvas: false, fromRoot: false)), "");
+        Check("caret: every other key goes on from anywhere (Escape, Delete, Enter, F2, a letter)",
+            new uint[] { 0x1B, 0x7F, 0x08, 0x0D, 0xF705, 'a', 0x09 }.All(c => KeyWire.CaretToDocument(c, fromCanvas: false, fromRoot: false)), "");
+        {
+            var cdDir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (cdDir is not null && !File.Exists(Path.Combine(cdDir.FullName, "prototypes", "sb_winui", "MainWindow.xaml.cs"))) { cdDir = cdDir.Parent; }
+            var cdSrc = cdDir is null ? "" : File.ReadAllText(Path.Combine(cdDir.FullName, "prototypes", "sb_winui", "MainWindow.xaml.cs"));
+            var cdAt = cdSrc.IndexOf("private void OnKeyDown(", StringComparison.Ordinal);
+            var cdEnd = cdAt < 0 ? -1 : cdSrc.IndexOf("_canvas.Key(code, mods); }", cdAt, StringComparison.Ordinal);
+            var cdBody = cdAt < 0 || cdEnd < 0 ? "" : cdSrc[cdAt..cdEnd];
+            var cdGate = cdBody.IndexOf("KeyWire.CaretToDocument(", StringComparison.Ordinal);
+            var cdPanel = cdBody.IndexOf("PanelKeyTarget(", StringComparison.Ordinal);
+            Check("caret: OnKeyDown gates the document's key door on CaretToDocument, after a panel host's forward",
+                cdGate > 0 && cdPanel > 0 && cdGate > cdPanel, $"gate@{cdGate} panel@{cdPanel}");
+        }
         // ...and the shell acts on it: the key door posts the traversal, and the
         // window moves focus from the canvas with WinUI's own search.
         {
