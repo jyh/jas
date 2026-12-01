@@ -1320,6 +1320,36 @@ def layers_r7_verdict(before, typed, dbl, dbl_esc, dbl_names, enter, enter_ret, 
     return "PASS", ""
 
 
+ENABLE_SETTLE_S = 1.5  # how long a disabled widget is re-read before the step is refused
+ENABLE_STEP_S = 0.1
+
+
+def settle_enabled(read, sleep, bound_s=ENABLE_SETTLE_S, step_s=ENABLE_STEP_S):
+    """(enabled, waited_s): re-read `read()` (a widget's AXEnabled: True, False
+    or None) until it is not False or `bound_s` has passed. A panel's enabled
+    state follows the selection one render later, and a panel step can come
+    50 ms after a marquee's release (row 356: the 11-30 nightly refused
+    boolean.union on a disabled Union, and the same app passed the day
+    before). None (no AXEnabled) counts as enabled, as it always has."""
+    waited = 0.0
+    while True:
+        if read() is not False:
+            return True, round(waited, 2)
+        if waited >= bound_s - 1e-9:
+            return False, round(waited, 2)
+        sleep(step_s)
+        waited += step_s
+
+
+def disabled_refusal(widget, waited, selection):
+    """The refusal for a widget still disabled after the settle, naming what the
+    document's selection held, so the next one says whether the selecting step
+    missed (an empty or short selection) or the widget did not follow it."""
+    held = ("the selection was not read" if selection is None
+            else f"the document's selection holds {len(selection)} element(s)")
+    return f"widget {widget!r} is disabled (re-read for {waited} s; {held})"
+
+
 LAYERS_ROW_ROLE = "AXStaticText"
 
 
@@ -2431,6 +2461,33 @@ def self_test():
     lr = receipt_line({"a.json": "PASS", "b.json": "PASS"}, corpus, H, D, suite=LOCKED_SUITE)
     check("locked receipt: a GREEN over the members reads scope=partial, never full",
           lr == "UI-NIGHTLY v1 suite=mac.locked verdict=GREEN items=2/2 panels=- head=0123abcd scope=partial date=" + D)
+
+    # Row 356: a widget's enabled state settles before a disabled one is refused.
+    def fake(seq):
+        it, slept = iter(seq), []
+        last = [None]
+
+        def read():
+            last[0] = next(it, last[0])
+            return last[0]
+        return read, slept.append, slept
+    rd, sl, slept = fake([True])
+    check("settle: an enabled widget is pressed at once", settle_enabled(rd, sl) == (True, 0.0) and slept == [])
+    rd, sl, slept = fake([None])
+    check("settle: a widget with no AXEnabled counts as enabled, as before", settle_enabled(rd, sl) == (True, 0.0))
+    rd, sl, slept = fake([False, False, True])
+    check("settle: a widget enabled one render late is pressed, and the wait is reported",
+          settle_enabled(rd, sl) == (True, 0.2) and len(slept) == 2)
+    rd, sl, slept = fake([False])
+    ok, waited = settle_enabled(rd, sl)
+    check("settle: a widget that stays disabled is refused after the bound, never waited on forever",
+          not ok and waited == ENABLE_SETTLE_S and len(slept) == round(ENABLE_SETTLE_S / ENABLE_STEP_S))
+    check("settle: the bound is a short one (a person's pause, not a timeout)", 0.5 <= ENABLE_SETTLE_S <= 3.0)
+    msg = disabled_refusal("boolean_union_button", 1.5, [{"kind": "all", "path": [0, 0]}])
+    check("settle: the refusal names the widget, the wait and what the selection held",
+          "boolean_union_button" in msg and "1.5 s" in msg and "1 element" in msg)
+    check("settle: an unread selection is said, never counted as empty",
+          "not read" in disabled_refusal("w", 1.5, None) and "0 element" not in disabled_refusal("w", 1.5, None))
 
     # `keyboard` (row 353): the Layers tree's eye, lock and twirl reached by
     # Tab and pressed by Space, with keyboard navigation on for the run only.

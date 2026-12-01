@@ -430,8 +430,17 @@ def _drive_widget(app, container, where, widget, event, value, label, wtype):
     if len(ws) != 1:
         raise _plan.Refused(f"{len(ws)} widgets carry AXIdentifier {widget!r} in {where!r}")
     w = ws[0]
-    if _attr(w, "AXEnabled") is False:
-        raise _plan.Refused(f"widget {widget!r} is disabled")
+    # Row 356: a panel's enabled state follows the selection one render later,
+    # so it is re-read for a short bound before the step is refused, and the
+    # refusal says what the selection held (mac_l2_plan.settle_enabled).
+    enabled, waited = _plan.settle_enabled(lambda: _attr(w, "AXEnabled"), time.sleep)
+    if not enabled:
+        try:
+            doc = _fifo_json("read {out}", "disabled")
+            selection = doc.get("selection") if isinstance(doc, dict) else None
+        except _plan.Refused:
+            selection = None
+        raise _plan.Refused(_plan.disabled_refusal(widget, waited, selection))
     if event == "click":
         _press(w)
     elif wtype == "icon_select":
