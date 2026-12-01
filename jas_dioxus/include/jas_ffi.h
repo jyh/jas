@@ -873,7 +873,10 @@ struct JasBytes jas_panel_behavior(struct JasEngine *e,
  * Delete or Backspace is the action `delete_selection`) and replies as for an
  * action. `<name>` is `Delete`, `Backspace`, `Enter`, `Escape` or one
  * character; anything else is refused `BadKey`. A key nothing handled replies
- * EMPTY with `KeyUnhandled`, so the shell may apply its own default.
+ * EMPTY with `KeyUnhandled`, so the shell may apply its own default. When the
+ * active tool captures the keyboard (a text session) and declined the key, the
+ * refusal also carries `"captured": true`: the key is still the tool's, and
+ * the shell applies no default (a text session's Tab never leaves the canvas).
  *
  * `{"panel": <content id>, "key": <name>, "mods": {...}}` is a key on a focused
  * PANEL: it resolves against that panel's `keyboard:` rows in the panel's scope
