@@ -1771,6 +1771,9 @@ def self_test():
           layers_r8_verdict(two, two, two)[0] == "REFUSED")
     check("layers R8: an eye drag that changed the layers some other way FAILS",
           layers_r8_verdict(two, doc([("Background", []), ("Foreground", ["circle", "rect"])]), None)[0] == "FAIL")
+    copied = doc([("Background", ["rect", "circle"]), ("Foreground", ["circle"])])
+    check("layers drag: a COPY (the target gains the shape, the source keeps it) is not a move",
+          layers_r8_verdict(two, copied, None)[0] == "FAIL" and layers_r9_verdict(two, True, copied)[0] == "FAIL")
     check("layers R9: refused with the app alive PASSES", layers_r9_verdict(two, True, two) == ("PASS", ""))
     check("layers R9: landed inside the target layer (the web's rule, row 310) also PASSES",
           layers_r9_verdict(two, True, moved) == ("PASS", ""))
