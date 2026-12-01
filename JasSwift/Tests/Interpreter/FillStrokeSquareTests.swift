@@ -47,3 +47,37 @@ private func selectedRect(fill: Fill?, stroke: Stroke?) -> Model {
     #expect(el.stroke == nil, "None with the stroke on top clears the stroke (got \(String(describing: el.stroke)))")
     #expect(el.fill == white, "and leaves the fill (got \(String(describing: el.fill)))")
 }
+
+// Row 364 (b): the same store, the other two facts. `set_fill_type_solid`'s
+// guard is `state.fill_color == null` ("with a shape selected this asks about
+// THAT SHAPE's fill"; actions.yaml), but the store's `fill_color` was never
+// told the selection: `YamlTool.syncAppState` writes the TOOL's own store. So
+// the Color panel's own Color button painted nothing on a stroke-only shape.
+
+private func clickColorPanel(_ id: String, _ model: Model) throws {
+    let ws = try #require(WorkspaceData.load(), "the workspace bundle loads")
+    let panelId = "color_panel_content"
+    let panel = try #require(ws.panel(panelId), "the Color panel")
+    let widget = try #require(WidgetEvent.findWidget(in: panel["content"], id: id), "\(id)")
+    let route = PanelWidgetEvents(model: model, panelId: panelId, scope: buildPanelBodyContext(
+        ws: ws, model: model, contentId: panelId, opacityPanel: OpacityPanelState()))
+    _ = route.click(widget)
+}
+
+@Test func thePanelsColorOnAStrokeOnlySelectionPaintsItsFillBlack() throws {
+    let model = selectedRect(fill: nil, stroke: blackStroke)
+    try clickColorPanel("cp_solid_btn", model)
+    let el = try #require(model.document.layers.first?.children.first, "the rect")
+    #expect(el.fill?.color == Color(r: 0, g: 0, b: 0), "the guard read THIS shape's null fill (got \(String(describing: el.fill)))")
+    #expect(el.stroke == blackStroke, "the stroke is untouched")
+}
+
+/// Control: a shape that HAS a fill is left as it is (the guard is false, so
+/// the click is a no-op), so the arm above is the guard reading the shape, not
+/// the click painting black unconditionally.
+@Test func thePanelsColorOnAFilledSelectionLeavesItsFill() throws {
+    let model = selectedRect(fill: white, stroke: blackStroke)
+    try clickColorPanel("cp_solid_btn", model)
+    let el = try #require(model.document.layers.first?.children.first, "the rect")
+    #expect(el.fill == white, "a solid fill is already solid (got \(String(describing: el.fill)))")
+}
