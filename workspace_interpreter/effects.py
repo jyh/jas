@@ -1712,6 +1712,15 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
                 handler(effect[key], ctx, store)
                 return
 
+    # No arm above ran this effect (STATUS-jas row 380): NAME it, never fall
+    # through in silence. Until row 380 this returned None with no word, which
+    # is how `doc.delete_selection` had no arm here while both orphan confirms'
+    # OK ran it (row 378 found it). `as:` rides beside a verb and is not one.
+    if diagnostics is not None:
+        verbs = [k for k in effect if k != "as"]
+        if verbs:
+            diagnostics.append({"level": "warning", "key": verbs[0], "reason": "unknown_effect"})
+
 
 def _stroke_to_attrs(stroke) -> dict:
     """A geometry ``Stroke`` as the law's flat attribute map
