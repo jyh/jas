@@ -207,3 +207,43 @@ private func pixel(_ path: String, x: Double, yFromTop: Double, viewWidth: Doubl
     #expect(!FifoDialogDrive.open("boolean_options"))
     #expect(!FifoDialogDrive.act("boolean_options_confirm", params: [:]))
 }
+
+// ── Row 386: the Window toggles run their actions' YAML ──
+// `WindowLayoutRoute` runs `toggle_pane` / `toggle_panel` through the Layers
+// table's `layout` arm, which evaluates the YAML's `kind: param.X` and hands the
+// op to the caller's sink. The menu holds no document when no window has focus,
+// and these toggles work without one, so every row here passes model nil.
+
+@Test func theWindowTogglesRunTheirActionsYaml() {
+    let rows: [(String, [String: Any], String, String)] = [
+        ("toggle_panel", ["panel": "layers"], "toggle_panel", "layers"),
+        ("toggle_panel", ["panel": "magic_wand"], "toggle_panel", "magic_wand"),
+        ("toggle_pane", ["pane": "dock"], "toggle_pane", "dock"),
+        ("toggle_pane", ["pane": "toolbar"], "toggle_pane", "toolbar"),
+    ]
+    for (action, params, op, kind) in rows {
+        var got: [[String: Any]] = []
+        let taken = WindowLayoutRoute.dispatch(action, params: params, model: nil) { got.append($0) }
+        #expect(taken, "\(action) \(params) is the route's")
+        #expect(got.count == 1, "\(action) \(params): one op reached the sink, got \(got.count)")
+        #expect(got.first?["op"] as? String == op && got.first?["kind"] as? String == kind
+                    && got.first?.count == 2,
+                "\(action) \(params): the YAML's op, got \(got)")
+    }
+}
+
+@Test func aWindowToggleOutsideItsDeclaredValuesIsNotTheRoutes() {
+    // A layout parser reads an unknown panel as Layers and an unknown pane as
+    // the canvas, so the route checks the action's own declared enum first.
+    // Tile's YAML holds no `layout` effect (`tile`), so it stays WindowLayoutVerb's.
+    let rows: [(String, [String: Any])] = [
+        ("toggle_panel", ["panel": "no_such_panel"]), ("toggle_panel", [:]),
+        ("toggle_pane", ["pane": "no_such_pane"]), ("select_all", [:]), ("tile_panes", [:]),
+    ]
+    for (action, params) in rows {
+        var got: [[String: Any]] = []
+        let taken = WindowLayoutRoute.dispatch(action, params: params, model: nil) { got.append($0) }
+        #expect(!taken, "\(action) \(params) is not the route's")
+        #expect(got.isEmpty, "\(action) \(params) applied \(got)")
+    }
+}

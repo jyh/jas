@@ -625,6 +625,22 @@ let menuPanelIds: [String] = [
 
 /// Map a bundle pane id (`"toolbar"`, `"dock"`) to ``PaneKind``. Free function
 /// shared by the menu dispatch and the menu-ctx builder.
+/// The Window menu's Toolbar, Panels and panel rows run their ACTIONS' YAML
+/// (row 386): `toggle_pane` and `toggle_panel` each hold one
+/// `layout: {op: ..., kind: param.X}` effect, which the Layers table's `layout`
+/// arm evaluates and hands to `apply`, so the op comes from the YAML's own
+/// expression, as on the engine. The menu and the test FIFO both call this.
+/// `false` means "not mine": the action has no `layout` effect, or a param is
+/// outside the action's declared enum (a layout parser reads an unknown panel
+/// as Layers, so an unchecked typo would toggle the wrong panel).
+public enum WindowLayoutRoute {
+    public static func dispatch(_ action: String, params: [String: Any], model: Model?,
+                                apply: @escaping ([String: Any]) -> Void) -> Bool {
+        // RED FIRST (row 386): not yet wired.
+        return false
+    }
+}
+
 /// The Window menu's layout verbs: the ONE mapping from a Window menu action to
 /// its shared layout op. The menu applies the op (and saves the layout); the
 /// test FIFO applies the same op, so a harness drives the menu's own path.
