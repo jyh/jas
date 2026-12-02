@@ -1,8 +1,9 @@
 {
-  "law": "THE SHIPPED-VERB CENSUS (STATUS-jas rows 380 and 381). Every runner NAMES an effect it does not run: the reference appends {level: warning, key: <verb>, reason: unknown_effect} to the batch's diagnostics, Swift's runEffects the same Diagnostic, and the web's run_yaml_effect reports the same triple (console warning; a test reads it). Each runner drives every verb below, one batch {verb: arg} each, and requires the set it names unknown to EQUAL its row in not_run, both ways: a shipped verb it does not run and does not declare reds, and so does a declaration it now runs.",
+  "law": "THE SHIPPED-VERB CENSUS (STATUS-jas rows 380 and 381). Every runner NAMES an effect it does not run: the reference appends {level: warning, key: <verb>, reason: unknown_effect} to the batch's diagnostics, Swift's runEffects the same Diagnostic, the web's run_yaml_effect reports the same triple (console warning; a test reads it), and the engine's run_batch refuses the batch naming it (UnknownEffect / UnknownDocEffect). Each runner drives every verb below, one batch {verb: arg} each, and requires the set it names unknown to EQUAL its row in not_run, both ways: a shipped verb it does not run and does not declare reds, and so does a declaration it now runs.",
   "population_rule": "verbs: each one-key verb (`as:` aside) an effect list in workspace/workspace.json uses, with its FIRST shipped argument in file order, sorted by verb. It is pinned here because the walk's order is the reference's (a Rust serde map is sorted, a Swift dictionary has none). The reference's freshness test reds when the workspace moves; regenerate with `python -m workspace_interpreter.tests.test_unknown_effect --write` (it rewrites verbs only).",
   "ports": [
     "reference",
+    "engine",
     "web",
     "swift"
   ],
@@ -20,7 +21,9 @@
     "swift_platform_table": "the interpreter leaves these to the platform table its route hands it (the Layers registry, which overlays Align's and the tool table's, and the layers stack's); the Swift census checks that a production table holds each key, read from the tables, never run",
     "swift_layout_native": "the Mac's interpreter and its tables hold no pane or dock layout. The Mac does a panel menu's close_panel natively, by command name (each panel's dispatch, through layoutApply); the Layers table registers `layout` only for a caller that hands it onLayoutOp, and no production caller does (git grep, row 381); named layouts, the window verbs (tile, maximize, restore), show_panel as an effect and the canvas children have no Swift implementation (git grep of each quoted verb in JasSwift/Sources, row 381)",
     "swift_appearance_unbuilt": "the Mac has no appearance (theme) store: git grep finds neither quoted verb in JasSwift/Sources (row 381)",
-    "swift_paragraph_native": "the Paragraph panel's menu commands run natively, by command name (ParagraphPanel.dispatch: reset_paragraph_panel, toggle_hanging_punctuation), so the actions' effects are not reached; neither the interpreter nor a table has an arm"
+    "swift_paragraph_native": "the Paragraph panel's menu commands run natively, by command name (ParagraphPanel.dispatch: reset_paragraph_panel, toggle_hanging_punctuation), so the actions' effects are not reached; neither the interpreter nor a table has an arm",
+    "engine_layout_door": "the engine runs the `layout: {op: ...}` verbs on the layout its door lends (layout_apply), and close_panel only for a panel menu's item, on the panel that door names (EngineHost::for_panel_menu, row 205); the census drives the action door with no panel, where close_panel has no target and is refused by name. Named layouts (save, load, delete, revert, reset_layout), the window verbs (tile, maximize, restore), show_panel as an effect and the canvas children (create_child, remove_child) have no engine arm: the shell holds them (row 385)",
+    "engine_appearance_unbuilt": "the engine holds no appearance (theme): no arm in panel_behavior or the shared runner (row 385)"
   },
   "not_run": {
     "reference": {
@@ -86,6 +89,22 @@
       "switch_appearance": "host_appearance",
       "tile": "host_layout",
       "toggle_paragraph_field": "paragraph_law_ported"
+    },
+    "engine": {
+      "close_panel": "engine_layout_door",
+      "create_child": "engine_layout_door",
+      "delete_layout": "engine_layout_door",
+      "load_layout": "engine_layout_door",
+      "maximize": "engine_layout_door",
+      "remove_child": "engine_layout_door",
+      "reset_layout": "engine_layout_door",
+      "restore": "engine_layout_door",
+      "revert_layout": "engine_layout_door",
+      "save_appearance": "engine_appearance_unbuilt",
+      "save_layout": "engine_layout_door",
+      "show_panel": "engine_layout_door",
+      "switch_appearance": "engine_appearance_unbuilt",
+      "tile": "engine_layout_door"
     },
     "web": {
       "brush.options_confirm": "web_brush_confirm_no_dialog",

@@ -456,6 +456,13 @@ impl EffectHost for EngineHost {
             crate::document::controller::Controller::release_compound_shape(model);
             return true;
         }
+        // Object > Transform > Release Transform, the same class (row 385): the
+        // web ran `Controller::release_transform` and the engine refused the
+        // verb `UnknownEffect` until the shipped-verb census read it.
+        if key == "release_transform" {
+            crate::document::controller::Controller::release_transform(model);
+            return true;
+        }
         // Repeat Boolean Operation: the operation `state.last_boolean_op`
         // names (`union`, `union_compound`, ...), as its `boolean_<op>` key; a
         // null is a no-op. Expand is not repeatable, so `from_key` refuses it
@@ -2856,5 +2863,130 @@ mod bare_verb_law_tests {
     #[test]
     fn a_bare_verb_does_what_its_one_key_form_does_on_the_engine() {
         corpus::assert_all(PORT, &corpus::checked_cases(), outcomes);
+    }
+}
+
+/// THE SHIPPED-VERB CENSUS on the ENGINE's route (STATUS-jas row 385): the
+/// engine names an effect it does not run (`run_batch` refuses the batch,
+/// `UnknownEffect` / `UnknownDocEffect`, the reference's `unknown_effect`),
+/// and every shipped verb, `test_fixtures/unknown_effect/shipped_verbs.json`,
+/// is driven through the same `run_batch` and production [`EngineHost`] the
+/// action door builds (the engine's layout lent, as `jas_layout_load` seeds
+/// it). The set it names unknown must equal the fixture's `engine` row, both
+/// ways. The reference, the web and Swift read the same file (row 381).
+#[cfg(test)]
+mod unknown_effect_census_tests {
+    use super::*;
+    use serde_json::json;
+
+    const PORT: &str = "engine";
+
+    /// `test_fixtures/<rel>`, parsed. The corpus-completeness gate reads a
+    /// `read_fixture("<family>/<file>")` call as this runner's claim on the file.
+    fn read_fixture(rel: &str) -> Value {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../test_fixtures").join(rel);
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("parse {}: {e}", path.display()))
+    }
+
+    /// The keys one batch is refused as unknown for, on a fresh engine holding
+    /// an empty document and the shipped Default layout (1200 x 900 panes, the
+    /// engine's nominal viewport).
+    fn unknown(effects: &[Value]) -> Vec<String> {
+        let ws = crate::interpreter::workspace::Workspace::load().expect("workspace");
+        let mut layout = crate::layout_seed::from_default_layout(ws.data(), "Default").expect("the Default layout");
+        layout.ensure_pane_layout(1200.0, 900.0);
+        let mut host = EngineHost::with_layout(Some(layout));
+        let mut store = StateStore::new();
+        let mut model = Model::default();
+        let ran = run_batch(None, effects, json!({}), &json!({}), &mut store, &mut model,
+                            ws.actions(), &ws.data()["dialogs"], &mut host);
+        match ran {
+            Err(r) if r.class == "PlatformEffect" => r.detail.strip_prefix("UnknownEffect:")
+                .or_else(|| r.detail.strip_prefix("UnknownDocEffect:"))
+                .map(|k| vec![k.to_string()]).unwrap_or_default(),
+            _ => vec![],
+        }
+    }
+
+    #[test]
+    fn an_effect_the_engine_does_not_run_is_named() {
+        assert_eq!(unknown(&[json!({"planted_verb": null})]), vec!["planted_verb"]);
+        assert_eq!(unknown(&[json!({"doc.planted_verb": null})]), vec!["doc.planted_verb"]);
+    }
+
+    #[test]
+    fn an_effect_the_engine_runs_is_not_named() {
+        // CONTROLS: a runner arm, a host claim (row 378's clipboard), and the
+        // lent layout's `layout:` (refused unknown with no layout lent). Every
+        // `layout` field but `op` is an expression, so the pane is quoted.
+        assert_eq!(unknown(&[json!({"set": {"a_planted_key": "1"}})]), Vec::<String>::new());
+        assert_eq!(unknown(&[json!({"doc.copy_selection_to_clipboard": null})]), Vec::<String>::new());
+        assert_eq!(unknown(&[json!({"layout": {"op": "toggle_pane", "kind": "'toolbar'"}})]), Vec::<String>::new());
+    }
+
+    /// The census found the engine had no `release_transform` (Object >
+    /// Transform > Release Transform, the Scale dialog's wrapper undone): the
+    /// web ran `Controller::release_transform` and the engine refused the verb
+    /// `UnknownEffect`, row 205's class (Make / Release Compound Shape). The
+    /// engine now runs the same law: the selected wrapper is released in place.
+    #[test]
+    fn the_engine_releases_a_selected_transform_as_the_controller_law_does() {
+        use crate::geometry::live::{LiveVariant, TransformedElem};
+        use crate::geometry::element::{CommonProps, Element, LayerElem, RectElem, Transform};
+        use crate::document::document::{Document, ElementSelection};
+        let rect = Element::Rect(RectElem {
+            x: 2.0, y: 2.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0, fill: None, stroke: None,
+            common: CommonProps { id: Some("child".into()), ..CommonProps::default() },
+            fill_gradient: None, stroke_gradient: None,
+        });
+        let w = TransformedElem::new(std::rc::Rc::new(rect), Transform::scale(2.0, 3.0), false);
+        let layer = Element::Layer(LayerElem {
+            children: vec![std::rc::Rc::new(Element::Live(LiveVariant::Transformed(w)))],
+            isolated_blending: false, knockout_group: false, common: CommonProps::default(), color: None,
+        });
+        let mut doc = Document { layers: vec![layer], ..Document::default() };
+        doc.selection = vec![ElementSelection::all(vec![0, 0])];
+        let mut law = Model::new(doc.clone(), None);
+        crate::document::controller::Controller::release_transform(&mut law);
+        assert_ne!(law.document().layers, doc.layers, "CONTROL: the law releases this wrapper");
+
+        let ws = crate::interpreter::workspace::Workspace::load().expect("workspace");
+        let mut model = Model::new(doc, None);
+        let mut store = StateStore::new();
+        let mut host = EngineHost::default();
+        let ran = run_batch(None, &[json!("snapshot"), json!({"release_transform": true})], json!({}), &json!({}),
+                            &mut store, &mut model, ws.actions(), &ws.data()["dialogs"], &mut host);
+        assert!(ran.is_ok(), "the engine runs release_transform: {ran:?}");
+        assert_eq!(model.document().layers, law.document().layers, "the engine's release is the law's");
+    }
+
+    #[test]
+    fn every_shipped_verb_the_engine_does_not_run_is_declared_and_no_declaration_is_stale() {
+        let fx = read_fixture("unknown_effect/shipped_verbs.json");
+        let verbs = fx["verbs"].as_object().expect("verbs");
+        assert!(verbs.len() >= 120, "CONTROL: the population is the shipped one: {}", verbs.len());
+        let declared: std::collections::BTreeSet<String> = fx["not_run"][PORT].as_object()
+            .unwrap_or_else(|| panic!("the fixture has an {PORT} row"))
+            .keys().cloned().collect();
+        let mut unrun = std::collections::BTreeSet::new();
+        // A verb whose run panics is named, never read as run or not run.
+        let mut panicked = Vec::new();
+        for (verb, arg) in verbs {
+            let mut one = Map::new();
+            one.insert(verb.clone(), arg.clone());
+            let batch = [Value::Object(one)];
+            match std::panic::catch_unwind(|| unknown(&batch)) {
+                Ok(named) if named.contains(verb) => { unrun.insert(verb.clone()); }
+                Ok(_) => {}
+                Err(_) => panicked.push(verb.clone()),
+            }
+        }
+        assert!(panicked.is_empty(), "the census cannot read these verbs (each panicked): {panicked:?}");
+        let silent: Vec<&String> = unrun.difference(&declared).collect();
+        let stale: Vec<&String> = declared.difference(&unrun).collect();
+        assert!(silent.is_empty(), "shipped verbs the engine does not run, undeclared: {silent:?}");
+        assert!(stale.is_empty(), "declared not-run, but the engine runs them now: drop the rows: {stale:?}");
     }
 }

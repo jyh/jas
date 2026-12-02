@@ -11,9 +11,9 @@ one-key verb the shipped workspace uses and requires the set the reference
 does not run to equal its declaration, both ways: a new silent verb reds, and
 so does a declared one the reference now runs.
 
-Row 381 gave the census to the two active ports. The population and every
-runner's declaration live in ONE shared fixture,
-`test_fixtures/unknown_effect/shipped_verbs.json`, so the three not-run sets
+Row 381 gave the census to the two active ports, and row 385 to the engine.
+The population and every runner's declaration live in ONE shared fixture,
+`test_fixtures/unknown_effect/shipped_verbs.json`, so the four not-run sets
 read side by side. The population is pinned there because "the first shipped
 argument" is an ORDER: Python reads the workspace in file order, a Rust
 `serde_json` map is sorted and a Swift dictionary has none, so three walks
