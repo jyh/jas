@@ -58,8 +58,11 @@ _HOST_APPEARANCE = "the app's appearance (its theme) is the host's"
 _HOST_FILE = "the file save is the host's (Rust's engine names it for its shell; Swift's PdfExport seam)"
 _ALGORITHM = ("geometry with no live Python implementation (transcripts/REFERENCE_CENSUS.md: align, "
               "boolean and the transforms are frozen_only); a caller supplies it through platform_effects")
-_UNCLASSIFIED = ("UNCLASSIFIED, row 383: document or panel state with no reference arm and no ruling "
-                 "that it is not the reference's (doc.delete_selection was this shape until row 378)")
+_PARAGRAPH = ("the paragraph-apply law has no live Python implementation: the ports' paragraph_host "
+              "runs it, and test_fixtures/paragraph_apply is read by Rust and Swift only (row 383)")
+_BRUSH_CONFIRM = ("the brush-options confirm (a per-mode dispatch over the brush library) has no live "
+                  "Python implementation; the only Python is the frozen app's platform effect, "
+                  "jas/tools/yaml_tool_effects.py (row 383)")
 
 NOT_RUN = {
     **{v: _HOST_LAYOUT for v in (
@@ -82,12 +85,9 @@ NOT_RUN = {
         "release_compound_shape", "expand_compound_shape", "repeat_boolean_operation",
         "doc.rotate.apply", "doc.scale.apply", "doc.shear.apply", "doc.preview.clear",
         "doc.preview.restore", "doc.translate_selection", "release_transform")},
-    **{v: _UNCLASSIFIED for v in (
-        "doc.snapshot", "doc.set_advanced_field", "doc.set_color_management_field",
-        "doc.set_document_setup_field", "doc.set_graphics_field", "doc.set_marks_and_bleed_field",
-        "doc.set_output_field", "doc.set_output_ink_field", "doc.set_print_preferences_field",
-        "toggle_paragraph_field", "reset_paragraph_panel", "reset_boolean_panel",
-        "brush.options_confirm")},
+    "toggle_paragraph_field": _PARAGRAPH,
+    "reset_paragraph_panel": _PARAGRAPH,
+    "brush.options_confirm": _BRUSH_CONFIRM,
 }
 
 
@@ -145,3 +145,15 @@ def test_every_shipped_verb_the_reference_does_not_run_is_declared_and_no_declar
 
 def _unknown_of(verb, arg) -> list[str]:
     return _unknown([{verb: arg}])
+
+
+def test_reset_boolean_panel_forgets_the_last_operation():
+    """Row 383: the Boolean panel's Reset Panel clears what Repeat replays
+    (`state.last_boolean_op`), as Rust's engine does. Until row 383 the
+    reference had no arm; the shipped action's own `set` after it hid that."""
+    store = StateStore()
+    store.set("last_boolean_op", "union")
+    d: list = []
+    run_effects([{"reset_boolean_panel": True}], {}, store, diagnostics=d)
+    assert store.get("last_boolean_op") is None
+    assert [x for x in d if x.get("reason") == "unknown_effect"] == []
