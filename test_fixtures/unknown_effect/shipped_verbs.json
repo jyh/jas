@@ -1,0 +1,621 @@
+{
+  "law": "THE SHIPPED-VERB CENSUS (STATUS-jas rows 380 and 381). Every runner NAMES an effect it does not run: the reference appends {level: warning, key: <verb>, reason: unknown_effect} to the batch's diagnostics, Swift's runEffects the same Diagnostic, and the web's run_yaml_effect reports the same triple (console warning; a test reads it). Each runner drives every verb below, one batch {verb: arg} each, and requires the set it names unknown to EQUAL its row in not_run, both ways: a shipped verb it does not run and does not declare reds, and so does a declaration it now runs.",
+  "population_rule": "verbs: each one-key verb (`as:` aside) an effect list in workspace/workspace.json uses, with its FIRST shipped argument in file order, sorted by verb. It is pinned here because the walk's order is the reference's (a Rust serde map is sorted, a Swift dictionary has none). The reference's freshness test reds when the workspace moves; regenerate with `python -m workspace_interpreter.tests.test_unknown_effect --write` (it rewrites verbs only).",
+  "ports": [
+    "reference",
+    "web",
+    "swift"
+  ],
+  "families": {
+    "host_layout": "the pane and dock layout is the host's (each port's layout runtime); the interpreter holds none",
+    "host_view": "the viewport (zoom, fit) is the host's; the interpreter holds none",
+    "host_appearance": "the app's appearance (its theme) is the host's",
+    "host_file": "the file save is the host's (Rust's engine names it for its shell; Swift's PdfExport seam)",
+    "algorithm_frozen": "geometry with no live Python implementation (transcripts/REFERENCE_CENSUS.md: align, boolean and the transforms are frozen_only); a caller supplies it through platform_effects",
+    "paragraph_law_ported": "the paragraph-apply law has no live Python implementation: the ports' paragraph_host runs it, and test_fixtures/paragraph_apply is read by Rust and Swift only (row 383)",
+    "brush_confirm_ported": "the brush-options confirm (a per-mode dispatch over the brush library) has no live Python implementation; the only Python is the frozen app's platform effect, jas/tools/yaml_tool_effects.py (row 383)",
+    "web_layout_native": "the web's effect runner has no arm for the dock, pane and layout verbs: it runs the `layout: {op: ...}` verbs (workspace/layout_apply.rs) and no other. Where the web does one it does it natively, before any effect runs (the panel menu's close_panel command, panels/panel_menu.rs); named layouts (save, load, delete, revert, reset_layout), the window verbs (tile, maximize, restore) and the canvas children (create_child, remove_child) have no web implementation (git grep of each quoted verb in jas_dioxus/src, row 381)",
+    "web_appearance_unbuilt": "the web has no appearance (theme) store: git grep finds neither quoted verb in jas_dioxus/src (row 381)",
+    "web_brush_confirm_no_dialog": "the Brush Options confirm reads the OPEN DIALOG's fields (the shared runner's run_brush_effect, from its store's dialog scope); the web's dialog is a signal outside AppState and its runner hands the shared runner only the brush library keys, with no dialog scope (run_in_brushes_store), so the verb reaches no arm",
+    "swift_platform_table": "the interpreter leaves these to the platform table its route hands it (the Layers registry, which overlays Align's and the tool table's, and the layers stack's); the Swift census checks that a production table holds each key, read from the tables, never run",
+    "swift_layout_native": "the Mac's interpreter and its tables hold no pane or dock layout. The Mac does a panel menu's close_panel natively, by command name (each panel's dispatch, through layoutApply); the Layers table registers `layout` only for a caller that hands it onLayoutOp, and no production caller does (git grep, row 381); named layouts, the window verbs (tile, maximize, restore), show_panel as an effect and the canvas children have no Swift implementation (git grep of each quoted verb in JasSwift/Sources, row 381)",
+    "swift_appearance_unbuilt": "the Mac has no appearance (theme) store: git grep finds neither quoted verb in JasSwift/Sources (row 381)",
+    "swift_paragraph_native": "the Paragraph panel's menu commands run natively, by command name (ParagraphPanel.dispatch: reset_paragraph_panel, toggle_hanging_punctuation), so the actions' effects are not reached; neither the interpreter nor a table has an arm"
+  },
+  "not_run": {
+    "reference": {
+      "align_bottom": "algorithm_frozen",
+      "align_horizontal_center": "algorithm_frozen",
+      "align_left": "algorithm_frozen",
+      "align_right": "algorithm_frozen",
+      "align_top": "algorithm_frozen",
+      "align_vertical_center": "algorithm_frozen",
+      "boolean_crop": "algorithm_frozen",
+      "boolean_divide": "algorithm_frozen",
+      "boolean_exclude": "algorithm_frozen",
+      "boolean_exclude_compound": "algorithm_frozen",
+      "boolean_intersection": "algorithm_frozen",
+      "boolean_intersection_compound": "algorithm_frozen",
+      "boolean_merge": "algorithm_frozen",
+      "boolean_subtract_back": "algorithm_frozen",
+      "boolean_subtract_front": "algorithm_frozen",
+      "boolean_subtract_front_compound": "algorithm_frozen",
+      "boolean_trim": "algorithm_frozen",
+      "boolean_union": "algorithm_frozen",
+      "boolean_union_compound": "algorithm_frozen",
+      "brush.options_confirm": "brush_confirm_ported",
+      "close_panel": "host_layout",
+      "create_child": "host_layout",
+      "delete_layout": "host_layout",
+      "distribute_bottom": "algorithm_frozen",
+      "distribute_horizontal_center": "algorithm_frozen",
+      "distribute_horizontal_spacing": "algorithm_frozen",
+      "distribute_left": "algorithm_frozen",
+      "distribute_right": "algorithm_frozen",
+      "distribute_top": "algorithm_frozen",
+      "distribute_vertical_center": "algorithm_frozen",
+      "distribute_vertical_spacing": "algorithm_frozen",
+      "doc.preview.clear": "algorithm_frozen",
+      "doc.preview.restore": "algorithm_frozen",
+      "doc.rotate.apply": "algorithm_frozen",
+      "doc.scale.apply": "algorithm_frozen",
+      "doc.shear.apply": "algorithm_frozen",
+      "doc.translate_selection": "algorithm_frozen",
+      "doc.zoom.apply": "host_view",
+      "doc.zoom.fit_all_artboards": "host_view",
+      "doc.zoom.fit_elements": "host_view",
+      "doc.zoom.fit_rect": "host_view",
+      "doc.zoom.set": "host_view",
+      "expand_compound_shape": "algorithm_frozen",
+      "geometry.export_pdf": "host_file",
+      "layout": "host_layout",
+      "load_layout": "host_layout",
+      "make_compound_shape": "algorithm_frozen",
+      "maximize": "host_layout",
+      "release_compound_shape": "algorithm_frozen",
+      "release_transform": "algorithm_frozen",
+      "remove_child": "host_layout",
+      "repeat_boolean_operation": "algorithm_frozen",
+      "reset_layout": "host_layout",
+      "reset_paragraph_panel": "paragraph_law_ported",
+      "restore": "host_layout",
+      "revert_layout": "host_layout",
+      "save_appearance": "host_appearance",
+      "save_layout": "host_layout",
+      "show_panel": "host_layout",
+      "switch_appearance": "host_appearance",
+      "tile": "host_layout",
+      "toggle_paragraph_field": "paragraph_law_ported"
+    },
+    "web": {
+      "brush.options_confirm": "web_brush_confirm_no_dialog",
+      "close_panel": "web_layout_native",
+      "create_child": "web_layout_native",
+      "delete_layout": "web_layout_native",
+      "load_layout": "web_layout_native",
+      "maximize": "web_layout_native",
+      "remove_child": "web_layout_native",
+      "reset_layout": "web_layout_native",
+      "restore": "web_layout_native",
+      "revert_layout": "web_layout_native",
+      "save_appearance": "web_appearance_unbuilt",
+      "save_layout": "web_layout_native",
+      "show_panel": "web_layout_native",
+      "switch_appearance": "web_appearance_unbuilt",
+      "tile": "web_layout_native"
+    },
+    "swift": {
+      "align_bottom": "swift_platform_table",
+      "align_horizontal_center": "swift_platform_table",
+      "align_left": "swift_platform_table",
+      "align_right": "swift_platform_table",
+      "align_top": "swift_platform_table",
+      "align_vertical_center": "swift_platform_table",
+      "boolean_crop": "swift_platform_table",
+      "boolean_divide": "swift_platform_table",
+      "boolean_exclude": "swift_platform_table",
+      "boolean_exclude_compound": "swift_platform_table",
+      "boolean_intersection": "swift_platform_table",
+      "boolean_intersection_compound": "swift_platform_table",
+      "boolean_merge": "swift_platform_table",
+      "boolean_subtract_back": "swift_platform_table",
+      "boolean_subtract_front": "swift_platform_table",
+      "boolean_subtract_front_compound": "swift_platform_table",
+      "boolean_trim": "swift_platform_table",
+      "boolean_union": "swift_platform_table",
+      "boolean_union_compound": "swift_platform_table",
+      "brush.delete_selected": "swift_platform_table",
+      "brush.duplicate_selected": "swift_platform_table",
+      "brush.options_confirm": "swift_platform_table",
+      "brush.save_library": "swift_platform_table",
+      "brush.select_unused": "swift_platform_table",
+      "brush.sort_by_name": "swift_platform_table",
+      "close_panel": "swift_layout_native",
+      "create_child": "swift_layout_native",
+      "delete_layout": "swift_layout_native",
+      "distribute_bottom": "swift_platform_table",
+      "distribute_horizontal_center": "swift_platform_table",
+      "distribute_horizontal_spacing": "swift_platform_table",
+      "distribute_left": "swift_platform_table",
+      "distribute_right": "swift_platform_table",
+      "distribute_top": "swift_platform_table",
+      "distribute_vertical_center": "swift_platform_table",
+      "distribute_vertical_spacing": "swift_platform_table",
+      "doc.apply_concept_operation": "swift_platform_table",
+      "doc.clone_at": "swift_platform_table",
+      "doc.create_artboard": "swift_platform_table",
+      "doc.create_layer": "swift_platform_table",
+      "doc.delete_artboard_by_id": "swift_platform_table",
+      "doc.delete_at": "swift_platform_table",
+      "doc.delete_symbol": "swift_platform_table",
+      "doc.demote_to_solid": "swift_platform_table",
+      "doc.duplicate_artboard": "swift_platform_table",
+      "doc.insert_after": "swift_platform_table",
+      "doc.insert_at": "swift_platform_table",
+      "doc.make_instance": "swift_platform_table",
+      "doc.move_artboards_down": "swift_platform_table",
+      "doc.move_artboards_up": "swift_platform_table",
+      "doc.new_symbol": "swift_platform_table",
+      "doc.op": "swift_platform_table",
+      "doc.paste": "swift_platform_table",
+      "doc.place_concept_instance": "swift_platform_table",
+      "doc.place_instance": "swift_platform_table",
+      "doc.preview.clear": "swift_platform_table",
+      "doc.preview.restore": "swift_platform_table",
+      "doc.promote_to_concept": "swift_platform_table",
+      "doc.promote_to_gradient": "swift_platform_table",
+      "doc.rotate.apply": "swift_platform_table",
+      "doc.scale.apply": "swift_platform_table",
+      "doc.set": "swift_platform_table",
+      "doc.set_advanced_field": "swift_platform_table",
+      "doc.set_artboard_field": "swift_platform_table",
+      "doc.set_artboard_options_field": "swift_platform_table",
+      "doc.set_attr_on_selection": "swift_platform_table",
+      "doc.set_color_management_field": "swift_platform_table",
+      "doc.set_concept_param": "swift_platform_table",
+      "doc.set_document_setup_field": "swift_platform_table",
+      "doc.set_graphics_field": "swift_platform_table",
+      "doc.set_marks_and_bleed_field": "swift_platform_table",
+      "doc.set_output_field": "swift_platform_table",
+      "doc.set_output_ink_field": "swift_platform_table",
+      "doc.set_print_preferences_field": "swift_platform_table",
+      "doc.shear.apply": "swift_platform_table",
+      "doc.snapshot": "swift_platform_table",
+      "doc.translate_selection": "swift_platform_table",
+      "doc.unpack_group_at": "swift_platform_table",
+      "doc.wrap_in_group": "swift_platform_table",
+      "doc.wrap_in_layer": "swift_platform_table",
+      "doc.zoom.apply": "swift_platform_table",
+      "doc.zoom.fit_all_artboards": "swift_platform_table",
+      "doc.zoom.fit_elements": "swift_platform_table",
+      "doc.zoom.fit_rect": "swift_platform_table",
+      "doc.zoom.set": "swift_platform_table",
+      "expand_compound_shape": "swift_platform_table",
+      "geometry.export_pdf": "swift_platform_table",
+      "gradient.save_library": "swift_platform_table",
+      "layout": "swift_layout_native",
+      "list_push": "swift_platform_table",
+      "load_layout": "swift_layout_native",
+      "make_compound_shape": "swift_platform_table",
+      "maximize": "swift_layout_native",
+      "release_compound_shape": "swift_platform_table",
+      "release_transform": "swift_platform_table",
+      "remove_child": "swift_layout_native",
+      "repeat_boolean_operation": "swift_platform_table",
+      "reset_boolean_panel": "swift_platform_table",
+      "reset_layout": "swift_layout_native",
+      "reset_paragraph_panel": "swift_paragraph_native",
+      "restore": "swift_layout_native",
+      "revert_layout": "swift_layout_native",
+      "save_appearance": "swift_appearance_unbuilt",
+      "save_layout": "swift_layout_native",
+      "show_panel": "swift_layout_native",
+      "swatch.add_used_colors": "swift_platform_table",
+      "swatch.delete_selected": "swift_platform_table",
+      "swatch.duplicate_selected": "swift_platform_table",
+      "swatch.save_library": "swift_platform_table",
+      "swatch.select_unused": "swift_platform_table",
+      "swatch.sort_by_name": "swift_platform_table",
+      "swatch.store": "swift_platform_table",
+      "switch_appearance": "swift_appearance_unbuilt",
+      "tile": "swift_layout_native",
+      "toggle_paragraph_field": "swift_paragraph_native"
+    }
+  },
+  "verbs": {
+    "align_bottom": true,
+    "align_horizontal_center": true,
+    "align_left": true,
+    "align_right": true,
+    "align_top": true,
+    "align_vertical_center": true,
+    "boolean_crop": true,
+    "boolean_divide": true,
+    "boolean_exclude": true,
+    "boolean_exclude_compound": true,
+    "boolean_intersection": true,
+    "boolean_intersection_compound": true,
+    "boolean_merge": true,
+    "boolean_subtract_back": true,
+    "boolean_subtract_front": true,
+    "boolean_subtract_front_compound": true,
+    "boolean_trim": true,
+    "boolean_union": true,
+    "boolean_union_compound": true,
+    "brush.delete_selected": {
+      "library": "panel.selected_library",
+      "slugs": "panel.selected_brushes"
+    },
+    "brush.duplicate_selected": {
+      "library": "panel.selected_library",
+      "slugs": "panel.selected_brushes"
+    },
+    "brush.options_confirm": {},
+    "brush.save_library": {
+      "library": "param.library",
+      "name": "param.name"
+    },
+    "brush.select_unused": {
+      "library": "panel.selected_library"
+    },
+    "brush.sort_by_name": {
+      "library": "panel.selected_library"
+    },
+    "clear_dialog_snapshot": null,
+    "close_dialog": null,
+    "close_panel": {
+      "panel": "param.panel"
+    },
+    "create_child": {
+      "parent": "drawing_surface",
+      "props": {
+        "index": "state.tab_count"
+      },
+      "element": {
+        "id": "canvas_surface_{{prop.index}}",
+        "type": "canvas",
+        "summary": "Drawing surface",
+        "tier": 3,
+        "style": {
+          "flex": 1,
+          "background": "{{theme.colors.window_bg}}"
+        },
+        "bind": {
+          "visible": "state.active_tab == {{prop.index}}"
+        }
+      }
+    },
+    "decrement": {
+      "key": "tab_count",
+      "by": 1
+    },
+    "delete_layout": {
+      "name": "param.name"
+    },
+    "dispatch": "save_as",
+    "distribute_bottom": true,
+    "distribute_horizontal_center": true,
+    "distribute_horizontal_spacing": true,
+    "distribute_left": true,
+    "distribute_right": true,
+    "distribute_top": true,
+    "distribute_vertical_center": true,
+    "distribute_vertical_spacing": true,
+    "doc.apply_concept_operation": {
+      "op_id": "param.op_id"
+    },
+    "doc.clone_at": "p",
+    "doc.create_artboard": {
+      "width": "active_document.current_artboard.width",
+      "height": "active_document.current_artboard.height",
+      "x": "active_document.current_artboard.x + 20",
+      "y": "active_document.current_artboard.y + 20"
+    },
+    "doc.create_layer": {
+      "name": "active_document.next_layer_name"
+    },
+    "doc.delete_artboard_by_id": "ab_id",
+    "doc.delete_at": "p",
+    "doc.delete_symbol": {
+      "master": "panel.selected_symbol"
+    },
+    "doc.demote_to_solid": {
+      "fill_on_top": "state.fill_on_top"
+    },
+    "doc.duplicate_artboard": "ab_id",
+    "doc.insert_after": {
+      "path": "p",
+      "element": "clone"
+    },
+    "doc.insert_at": {
+      "parent_path": "path()",
+      "index": "active_document.new_layer_insert_index",
+      "element": "new_layer"
+    },
+    "doc.make_instance": {
+      "offset": 24
+    },
+    "doc.move_artboards_down": "active_document.artboards_panel_selection_ids",
+    "doc.move_artboards_up": "active_document.artboards_panel_selection_ids",
+    "doc.new_symbol": {},
+    "doc.op": {
+      "op": "undo"
+    },
+    "doc.paste": {
+      "text": "param.clipboard",
+      "offset": 24,
+      "preserve_layers": false
+    },
+    "doc.place_concept_instance": {
+      "concept": "panel.selected_concept"
+    },
+    "doc.place_instance": {
+      "master": "panel.selected_symbol"
+    },
+    "doc.preview.clear": {},
+    "doc.preview.restore": {},
+    "doc.promote_to_concept": {},
+    "doc.promote_to_gradient": {
+      "fill_on_top": "state.fill_on_top"
+    },
+    "doc.rotate.apply": {
+      "angle": "param.angle",
+      "copy": "param.copy",
+      "journal": true
+    },
+    "doc.scale.apply": {
+      "sx": "if param.uniform then param.uniform_pct / 100.0 else param.horizontal_pct / 100.0",
+      "sy": "if param.uniform then param.uniform_pct / 100.0 else param.vertical_pct / 100.0",
+      "copy": "param.copy",
+      "scale_strokes": "param.scale_strokes",
+      "scale_corners": "param.scale_corners",
+      "wrap": "true",
+      "journal": true
+    },
+    "doc.set": {
+      "path": "p",
+      "fields": {
+        "common.visibility": "target"
+      }
+    },
+    "doc.set_advanced_field": {
+      "field": "print_as_bitmap",
+      "value": "param.adv_print_as_bitmap"
+    },
+    "doc.set_artboard_field": {
+      "id": "param.artboard_id",
+      "field": "name",
+      "value": "param.new_name"
+    },
+    "doc.set_artboard_options_field": {
+      "field": "fade_region_outside_artboard",
+      "value": "param.fade_region_outside_artboard"
+    },
+    "doc.set_attr_on_selection": {
+      "attr": "stroke_brush",
+      "value": "param.library + \"/\" + param.brush_slug"
+    },
+    "doc.set_color_management_field": {
+      "field": "document_profile",
+      "value": "param.cm_document_profile"
+    },
+    "doc.set_concept_param": {
+      "name": "param.name",
+      "value": "param.value"
+    },
+    "doc.set_document_setup_field": {
+      "field": "page_isolated_blending",
+      "value": "not active_document.document_setup.page_isolated_blending"
+    },
+    "doc.set_graphics_field": {
+      "field": "flatness",
+      "value": "param.gfx_flatness"
+    },
+    "doc.set_marks_and_bleed_field": {
+      "field": "all_printer_marks",
+      "value": "param.mab_all_printer_marks"
+    },
+    "doc.set_output_field": {
+      "field": "mode",
+      "value": "param.out_mode"
+    },
+    "doc.set_output_ink_field": {
+      "index": 0,
+      "field": "print",
+      "value": "param.out_ink0_print"
+    },
+    "doc.set_print_preferences_field": {
+      "field": "preset_name",
+      "value": "param.preset_name"
+    },
+    "doc.shear.apply": {
+      "angle": "param.angle",
+      "axis": "param.axis",
+      "axis_angle": "param.axis_angle",
+      "copy": "param.copy",
+      "journal": true
+    },
+    "doc.snapshot": {},
+    "doc.translate_selection": {
+      "dx": "param.dx",
+      "dy": "param.dy"
+    },
+    "doc.unpack_group_at": "p",
+    "doc.wrap_in_group": {
+      "paths": "panel.layers_panel_selection"
+    },
+    "doc.wrap_in_layer": {
+      "paths": "panel.layers_panel_selection",
+      "name": "active_document.next_layer_name"
+    },
+    "doc.zoom.apply": {
+      "factor": "preferences.viewport.zoom_step",
+      "anchor_x": "param.anchor_x",
+      "anchor_y": "param.anchor_y"
+    },
+    "doc.zoom.fit_all_artboards": {
+      "padding": "preferences.viewport.fit_padding_px"
+    },
+    "doc.zoom.fit_elements": {
+      "padding": "preferences.viewport.fit_padding_px"
+    },
+    "doc.zoom.fit_rect": {
+      "rect_x": "active_document.current_artboard.x",
+      "rect_y": "active_document.current_artboard.y",
+      "rect_w": "active_document.current_artboard.width",
+      "rect_h": "active_document.current_artboard.height",
+      "padding": "preferences.viewport.fit_padding_px"
+    },
+    "doc.zoom.set": {
+      "level": 1.0
+    },
+    "expand_compound_shape": true,
+    "geometry.export_pdf": {},
+    "gradient.save_library": {
+      "library": "param.library",
+      "name": "param.name"
+    },
+    "if": {
+      "condition": "not active_document.has_filename",
+      "then": [
+        {
+          "dispatch": "save_as"
+        }
+      ],
+      "else": [
+        {
+          "log": "save: write to {{active_document.filename}}"
+        }
+      ]
+    },
+    "increment": {
+      "key": "tab_count",
+      "by": 1
+    },
+    "layout": {
+      "op": "toggle_pane",
+      "kind": "param.pane"
+    },
+    "let": {
+      "target": "if any(active_document.top_level_layers,\n       fun l -> l.common.visibility != 'invisible')\n  then 'invisible'\n  else 'preview'\n"
+    },
+    "list_push": {
+      "target": "active_document.recent_colors",
+      "value": "param.color",
+      "unique": true,
+      "max_length": 10
+    },
+    "list_toggle": {
+      "target": "panel.open_libraries",
+      "panel": "swatches",
+      "value": "param.library",
+      "key": "id",
+      "insert": {
+        "collapsed": false
+      }
+    },
+    "load_layout": {
+      "container": "main",
+      "name": "param.name"
+    },
+    "log": "open_file: show native file dialog",
+    "make_compound_shape": true,
+    "maximize": {
+      "target": "canvas_pane",
+      "hide_title": true
+    },
+    "open_dialog": {
+      "id": "save_changes_window"
+    },
+    "open_menu": {
+      "id": "bp_menu_open_library"
+    },
+    "pop": "panel.isolation_stack",
+    "preferences.toggle_member": {
+      "key": "brushes.persistent_libraries",
+      "value": "panel.selected_library"
+    },
+    "release_compound_shape": true,
+    "release_transform": true,
+    "remove_child": "canvas_surface_{{param.index}}",
+    "repeat_boolean_operation": true,
+    "reset_boolean_panel": true,
+    "reset_layout": {
+      "container": "main"
+    },
+    "reset_paragraph_panel": true,
+    "restore": {
+      "target": "canvas_pane"
+    },
+    "revert_layout": {
+      "container": "main"
+    },
+    "save_appearance": {
+      "name_input": "appearance_name_input"
+    },
+    "save_layout": {
+      "container": "main",
+      "name_input": "ws_name_input"
+    },
+    "set": {
+      "active_tab": "state.tab_count"
+    },
+    "set_panel_state": {
+      "panel": "color",
+      "key": "mode",
+      "value": "param.mode"
+    },
+    "show_panel": {
+      "panel": "param.panel",
+      "target": "dock_main"
+    },
+    "swap": [
+      "fill_color",
+      "stroke_color"
+    ],
+    "swap_panel_state": {
+      "panel": "stroke",
+      "keys": [
+        "start_arrowhead",
+        "end_arrowhead"
+      ]
+    },
+    "swatch.add_used_colors": {
+      "library": "panel.selected_library"
+    },
+    "swatch.delete_selected": {
+      "library": "panel.selected_library",
+      "indices": "panel.selected_swatches"
+    },
+    "swatch.duplicate_selected": {
+      "library": "panel.selected_library",
+      "indices": "panel.selected_swatches"
+    },
+    "swatch.save_library": {
+      "library": "param.library",
+      "name": "param.name"
+    },
+    "swatch.select_unused": {
+      "library": "panel.selected_library"
+    },
+    "swatch.sort_by_name": {
+      "library": "panel.selected_library"
+    },
+    "swatch.store": {
+      "mode": "param.mode",
+      "library": "param.library",
+      "index": "param.index",
+      "name": "param.swatch_name",
+      "color": "param.color",
+      "color_mode": "param.color_mode"
+    },
+    "switch_appearance": {
+      "name": "param.name"
+    },
+    "tile": {
+      "container": "main"
+    },
+    "toggle": "fill_on_top",
+    "toggle_paragraph_field": "hanging_punctuation"
+  }
+}
