@@ -416,26 +416,9 @@ impl JasEngine {
         true
     }
 
-    /// File > Revert, the web's `apply_revert`: re-open the saved bytes and
-    /// install them as ONE undoable transaction (so Undo takes a revert back),
-    /// then mark the document clean. Runs only when the document is modified
-    /// and there are bytes to return to; otherwise it changes nothing. Never
-    /// the shell's own open, which would not be one undo step.
-    fn revert(&self) -> crate::panel_behavior::Ran {
-        let baseline = self.saved_svg.borrow().clone();
-        let mut model = self.model.borrow_mut();
-        let Some(svg) = baseline.filter(|_| model.is_modified()) else {
-            return crate::panel_behavior::Ran { doc_changed: false, state_changed: false };
-        };
-        let doc = crate::geometry::svg::open_svg_document(&svg);
-        model.with_txn(|m| m.set_document(doc));
-        model.mark_saved();
-        crate::panel_behavior::Ran { doc_changed: true, state_changed: false }
-    }
-
     /// File > New on the one-document engine (flask STATUS 1030, jas 1031):
     /// the engine is the Windows shell's document host, so `new_document`'s
-    /// `create_child` (a new canvas tab) is the engine's to run, as `revert` is.
+    /// `create_child` (a new canvas tab) is the engine's to run.
     /// With no document open (the last tab closed) it opens a fresh, untitled,
     /// unmodified document, whose tab the canvas bar draws from the engine. With
     /// one open it is refused by name, `OneDocument`: this engine holds one.
@@ -1509,7 +1492,8 @@ pub unsafe extern "C" fn jas_panel_behavior(
         let mut model = engine.model.borrow_mut();
         // The panel door lends the engine's layout (jas §869 item 5: a tool's
         // PANEL options run `layout: show_panel`, as the Window menu does).
-        let mut host = crate::panel_behavior::EngineHost::with_layout(engine.layout.borrow().clone()).and_timers();
+        let mut host = crate::panel_behavior::EngineHost::with_layout(engine.layout.borrow().clone()).and_timers()
+            .with_saved_svg(engine.saved_svg.borrow().clone());
         let ran = match (&parsed, &stored) {
             (Some(ev), _) => crate::panel_behavior::run_widget_behavior(
                 id, spec, ev, &scope, &mut store, &mut model, ws.actions(), ws.dialogs(), &mut host),
@@ -2289,10 +2273,9 @@ unsafe fn jas_dispatch_action_inner(
             engine_scope_of(engine, "")
         }
     };
-    // File > Revert (finding 12 of the 10-20 sitting): a `log` stub in
-    // `actions.yaml`, and its bytes are the engine's, so the engine runs it.
-    let revert = (panel.is_none() && action == "revert").then(|| engine.revert());
-    // File > New (flask STATUS 1030): the one-document engine runs it, as Revert.
+    // File > Revert runs its YAML (`doc.revert`, row 374): the host below is
+    // lent the engine's saved bytes and claims the effect by its key.
+    // File > New (flask STATUS 1030): the one-document engine runs it.
     let new_doc = (panel.is_none() && action == "new_document").then(|| engine.new_document());
     // A paste's clipboard read is its action's VALUE param (`null`:
     // unreadable): the YAML's `doc.paste` hands it to the paste law.
@@ -2312,8 +2295,6 @@ unsafe fn jas_dispatch_action_inner(
     } else if let Some(verb) = clip_verb.filter(|v| *v == crate::workspace::menu_native::ClipVerb::Cut) {
         let (ran, named) = run_clipboard_verb(engine, verb, req.get("clipboard"));
         (Ok(ran), named)
-    } else if let Some(ran) = revert {
-        (Ok(ran), Named::default())
     } else if let Some(ran) = new_doc {
         (ran, Named::default())
     } else {
@@ -2333,7 +2314,8 @@ unsafe fn jas_dispatch_action_inner(
             None => crate::layout_seed::kind_of_content_id(pid),
         });
         let mut host = crate::panel_behavior::EngineHost::with_layout(engine.layout.borrow().clone())
-            .for_panel_menu(close_target);
+            .for_panel_menu(close_target)
+            .with_saved_svg(engine.saved_svg.borrow().clone());
         let ran = crate::panel_behavior::run_action(
             panel, action, params, params_are_values, &scope, &mut store, &mut model, ws.actions(),
             ws.dialogs(),
@@ -2737,7 +2719,8 @@ pub unsafe extern "C" fn jas_dialog_event(e: *mut JasEngine, event_json: *const 
     let (ran, named) = {
         let mut store = engine.store.borrow_mut();
         let mut model = engine.model.borrow_mut();
-        let mut host = crate::panel_behavior::EngineHost::default();
+        let mut host = crate::panel_behavior::EngineHost::default()
+            .with_saved_svg(engine.saved_svg.borrow().clone());
         let ran = crate::panel_behavior::run_dialog_widget_behavior(
             spec, &ev, &scope, &mut store, &mut model, ws.actions(), ws.dialogs(), &mut host);
         (ran, Named::of(host))
@@ -5813,6 +5796,7 @@ mod tests {
         "dialog_actions/symbol_actions.json",
         "dialog_actions/layer_options.json",
         "dialog_actions/save_changes.json",
+        "dialog_actions/revert.json",
     ];
 
     /// THE ACTION CORPUS, INSIDE AN OPEN DIALOG (design
@@ -5828,8 +5812,11 @@ mod tests {
     /// none; `state` is a subset), `expected_state` a subset of the globals,
     /// `expected_document` `"unchanged"` / `"changed"` against the document
     /// as the dialog opened, `expected_data` dotted paths into `data`,
-    /// `expected_panel` a subset of a panel's own state, and `expected_json` the
-    /// pinned golden, which Swift must match.
+    /// `expected_panel` a subset of a panel's own state, `expected_is_modified`
+    /// the document's modified flag, and `expected_json` the pinned golden,
+    /// which Swift must match. `host_saved_svg` names the file the engine holds
+    /// as what File > Revert returns to (its `saved_svg`, as an open or a save
+    /// leaves it); absent, the document was never opened or saved.
     #[test]
     fn dialog_action_corpus_runs_on_the_engine_route() {
         use crate::geometry::test_json::document_to_test_json;
@@ -5849,6 +5836,10 @@ mod tests {
         for tc in &cases {
             let name = tc["name"].as_str().unwrap();
             let e = engine_on(tc["setup_svg"].as_str().unwrap());
+            if let Some(file) = tc.get("host_saved_svg").and_then(|v| v.as_str()) {
+                *engine_of(e).saved_svg.borrow_mut() = Some(
+                    std::fs::read_to_string(format!("{fixtures}/svg/{file}")).unwrap());
+            }
             // `panel_state`: a panel's own state as the artist left it (a
             // selection made by clicking tiles, which no verb sets), written
             // over the panel's declared defaults. Swift seeds it the same way.
@@ -6117,6 +6108,20 @@ mod tests {
                         let got = en.model.borrow().can_undo();
                         if got != want {
                             failures.push(format!("{name}: can_undo is {got} but the corpus pins {want}"));
+                        }
+                    }
+                }
+            }
+            // `expected_is_modified`: the document's modified flag after the
+            // last step (row 374: a revert reads clean, its undo modified).
+            // Swift's runner reads its model's the same.
+            if let Some(want) = tc.get("expected_is_modified") {
+                match want.as_bool() {
+                    None => failures.push(format!("{name}: expected_is_modified is not a bool: {want}")),
+                    Some(want) => {
+                        let got = en.model.borrow().is_modified();
+                        if got != want {
+                            failures.push(format!("{name}: is_modified is {got} but the corpus pins {want}"));
                         }
                     }
                 }
@@ -8470,8 +8475,10 @@ mod tests {
             // `NeedsClipboard` (`clipboard_items_are_not_platform_effects`).
             // Files: the Windows shell runs open_file, save and save_as itself
             // (`MainWindow.Invoke`). `revert` left this list on 2026-10-20: it
-            // re-opens the bytes the engine kept at the open or save
-            // (`JasEngine::revert`). `quit` left this list
+            // re-opens the bytes the engine kept at the open or save (by its
+            // YAML's `doc.revert` since row 374, which the menu door's host
+            // claims with those bytes lent; `JasEngine::revert` by name
+            // before). `quit` left this list
             // on 2026-10-15: with nothing edited it names `close_window` in the
             // reply, and with an edit it opens Save Changes.
             "open_file -> Logged:open_file: show native file dialog",

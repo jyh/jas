@@ -215,6 +215,11 @@ pub fn parse_event(v: &Value) -> Result<UserEvent, Refusal> {
 ///   [`EngineHost::save_all_then_close`] and the reply carries
 ///   `"save_all_then_close": true` (jas STATUS # 303). It never sets
 ///   `closed_window`: the shell closes only after its saves succeed.
+/// * the effect `doc.revert` (the `revert` action's YAML, File > Revert) is
+///   claimed by a door that lends the engine's saved bytes
+///   ([`EngineHost::with_saved_svg`]) and runs the effects' one law
+///   (`effects::revert_document`); by effect key since jas row 374, by action
+///   name (`JasEngine::revert`) before. Unlent, it is refused by name.
 ///
 /// * `paragraph_justification_confirm` and `paragraph_hyphenation_confirm`
 ///   are INTERCEPTED, never claimed: the host writes the dialog's values to
@@ -269,6 +274,13 @@ pub struct EngineHost {
     /// params name, else the menu's own, as each panel's `dispatch` closes
     /// its own address on the web and the Mac (row 205).
     pub menu_panel: Option<crate::workspace::workspace::PanelKind>,
+    /// What File > Revert returns to, lent by a door that holds it
+    /// ([`EngineHost::with_saved_svg`]): `Some(Some(bytes))` the bytes the
+    /// document was last opened from or saved as, `Some(None)` a document
+    /// never opened or saved. `None`: this door lends no saved version, so
+    /// `doc.revert` is refused by name rather than read as "nothing to
+    /// revert to" (row 374).
+    saved_svg: Option<Option<String>>,
 }
 
 /// One timer act a behavior asked for (`start_timer` / `cancel_timer`). The
@@ -305,6 +317,14 @@ impl EngineHost {
     /// AND passes timers on (jas §869 item 5).
     pub fn and_timers(mut self) -> EngineHost {
         self.accepts_timers = true;
+        self
+    }
+
+    /// This host claims `doc.revert`, reverting to `saved` (the engine's
+    /// `saved_svg`; `None` for a document never opened or saved, which
+    /// reverts to nothing).
+    pub fn with_saved_svg(mut self, saved: Option<String>) -> EngineHost {
+        self.saved_svg = Some(saved);
         self
     }
 }
@@ -386,6 +406,13 @@ impl EffectHost for EngineHost {
             return true;
         }
         let Some(model) = model else { return false };
+        // File > Revert (row 374): the effects' one law over the bytes this
+        // door lent. A door that lent none leaves it unclaimed, refused by name.
+        if key == "doc.revert" {
+            let Some(saved) = &self.saved_svg else { return false };
+            crate::interpreter::effects::revert_document(model, saved.as_deref());
+            return true;
+        }
         if key == "snapshot" {
             model.begin_txn();
             return true;
