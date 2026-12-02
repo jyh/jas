@@ -1558,6 +1558,13 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
         store.pending_save_all_then_close = True
         return
 
+    # doc.revert -- File > Revert (STATUS-jas row 374): back to the version the
+    # host holds (`StateStore.hold_saved_document`), as ONE undoable step, only
+    # when the document is modified; otherwise nothing. The operand is ignored.
+    if "doc.revert" in effect:
+        store.revert_document()
+        return
+
     if "open_dialog" in effect:
         od = effect["open_dialog"]
         dlg_id = od.get("id", "") if isinstance(od, dict) else str(od)

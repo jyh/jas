@@ -78,3 +78,35 @@ private func artwork(_ doc: Document) -> String {
     #expect(model.isModified, "a refused revert leaves the changes intact")
     #expect(artwork(model.document) == before)
 }
+
+/// THE ORDER of the one law (row 374, `MenuActions.revertDocument`; Rust
+/// `effects::revert_document`, the reference's `StateStore.revert_document`):
+/// an edit whose transaction is still OPEN is committed first, as its own
+/// step. Joined, the document reads unmodified (the cursor moves at a commit),
+/// so nothing would run; or one undo would take back the edit and the revert
+/// together. The saved version is read only once the document is modified.
+@Test func revertDocumentCommitsAnOpenEditAsItsOwnStep() {
+    let model = Model(document: documentForOpen(saved), filename: "/tmp/hull.svg")
+    model.markSaved()
+    let opened = artwork(model.document)
+    model.beginTxn()
+    model.setDocument(Document(layers: [Layer(name: "L0", children: [])]))
+    let edited = artwork(model.document)
+    #expect(model.isInTransaction && !model.isModified,
+            "control: the edit's transaction is open, so the cursor has not moved")
+    #expect(MenuActions.revertDocument(model, saved: { saved }))
+    #expect(!model.isInTransaction)
+    #expect(!model.isModified, "reverted: clean")
+    #expect(artwork(model.document) == opened)
+    model.undo()
+    #expect(artwork(model.document) == edited, "the first undo takes back the revert only")
+    model.undo()
+    #expect(artwork(model.document) == opened, "the second, the edit")
+
+    // Unmodified: the saved version is never read.
+    var read = 0
+    let clean = Model(document: documentForOpen(saved), filename: "/tmp/hull.svg")
+    clean.markSaved()
+    #expect(!MenuActions.revertDocument(clean, saved: { read += 1; return saved }))
+    #expect(read == 0, "an unmodified revert never reads the saved version (on the Mac, the disk)")
+}

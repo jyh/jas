@@ -2501,6 +2501,12 @@ fn run_yaml_effect(
         } else if name == "close_dialog" {
             // Dialog effects are applied outside the AppState borrow.
             deferred.push(serde_json::json!({"close_dialog": null}));
+        } else if name == "doc.revert" {
+            // File > Revert's YAML is the bare verb (row 374): the same arm as
+            // its one-key form below. ⚠️ Every bare verb NOT named in this
+            // branch returns here having done nothing; `doc.revert` reached
+            // only the map arm until its pipeline test caught it.
+            crate::workspace::clipboard::apply_revert(st);
         }
         return deferred;
     }
@@ -2797,6 +2803,15 @@ fn run_yaml_effect(
     // (actions.yaml, `close_window` and `save_all_then_close`); the arm is
     // explicit so the silence is the spec's, not an unknown key's.
     if eff.get("app.close_window").is_some() || eff.get("app.save_all_then_close").is_some() {
+        return deferred;
+    }
+
+    // doc.revert (row 374): File > Revert, the effects' one law
+    // (`effects::revert_document`) over the bytes the tab was last opened from
+    // or saved as (`TabState::saved_svg`). The browser's confirm is the menu's,
+    // before it dispatches the action; the action itself never asks.
+    if eff.get("doc.revert").is_some() {
+        crate::workspace::clipboard::apply_revert(st);
         return deferred;
     }
 

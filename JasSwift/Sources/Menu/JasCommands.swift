@@ -534,21 +534,10 @@ public struct JasCommands: Commands {
         alert.addButton(withTitle: "Revert")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        do {
-            let attrs = try FileManager.default.attributesOfItem(atPath: model.filename)
-            if let size = attrs[.size] as? Int, size > 100 * 1024 * 1024 {
-                let alert = NSAlert()
-                alert.messageText = "File too large (over 100 MB)."
-                alert.alertStyle = .critical
-                alert.runModal()
-                return
-            }
-            let svg = try String(contentsOfFile: model.filename, encoding: .utf8)
-            MenuActions.applyRevert(model, svg: svg)
-        } catch {
-            let errAlert = NSAlert(error: error)
-            errAlert.runModal()
-        }
+        // The Mac's confirm is its native chrome, BEFORE the action; the
+        // action runs its YAML (`doc.revert`, row 374), and the file read
+        // (with its size check and error alert) is the `HostDocument` seam's.
+        LayersPanel.dispatchYamlAction("revert", model: model)
     }
 
     /// The reference-aware delete every Swift Delete route runs (the canvas's

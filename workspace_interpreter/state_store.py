@@ -372,6 +372,12 @@ class StateStore:
         # never sets the bare close, so a host cannot close before saving.
         self.pending_close_window: bool = False
         self.pending_save_all_then_close: bool = False
+        # What File > Revert returns to (`doc.revert`, STATUS-jas row 374): the
+        # document OPENING the host's saved version gives, in test JSON. The
+        # HOST holds the bytes and opens them (`hold_saved_document`, at an
+        # open and at a save); the interpreter reads no file. None: the
+        # document was never opened from or saved to a file.
+        self.saved_document: dict | None = None
         # The writable per-document lists (`active_document.<key>`), keyed by
         # the names in DOCUMENT_LISTS. Not part of the document tree: the
         # apps keep them on their Model beside the document, as this does.
@@ -452,19 +458,7 @@ class StateStore:
         # ensure_artboards_invariant expects a zero-arg callable, so wrap.
         self._artboard_id_rng = artboard_id_generator
         if self._document is not None:
-            id_fn = lambda: _generate_artboard_id(self._artboard_id_rng)
-            repaired = ensure_artboards_invariant(
-                self._document, id_generator=id_fn,
-            )
-            if repaired:
-                logging.getLogger("workspace_interpreter").info(
-                    "Document had no artboards; inserted default."
-                )
-            # The Document's own top-level fields, so the dict always decodes
-            # into the held Model (item 34): a store built from a partial dict
-            # (artboards only, say) takes the empty Document's values.
-            for key, empty in (("layers", []), ("selected_layer", 0), ("selection", [])):
-                self._document.setdefault(key, empty)
+            self._store_shape(self._document)
         self._snapshots: list[dict] = []
 
     # ── Global state ─────────────────────────────────────────
@@ -1265,6 +1259,74 @@ class StateStore:
                                               paste_run=self._model.document.paste_run))
         self._model_view = view
         return self._model
+
+    def _store_shape(self, document: dict) -> None:
+        """Put a document dict in the shape the store holds, in place: the
+        artboard invariant (at least one artboard, the ``artboard_options``
+        defaults) and the Document's own top-level fields, so the dict always
+        decodes into the held Model (item 34): a store built from a partial dict
+        (artboards only, say) takes the empty Document's values."""
+        id_fn = lambda: _generate_artboard_id(self._artboard_id_rng)
+        repaired = ensure_artboards_invariant(document, id_generator=id_fn)
+        if repaired:
+            logging.getLogger("workspace_interpreter").info(
+                "Document had no artboards; inserted default."
+            )
+        for key, empty in (("layers", []), ("selected_layer", 0), ("selection", [])):
+            document.setdefault(key, empty)
+
+    def hold_saved_document(self, document: dict) -> None:
+        """The host's report that the active document was opened from, or saved
+        as, a version that OPENS to ``document`` (test JSON): File > Revert
+        returns to it, and the current document is clean from here. A copy is
+        held, in the shape the store holds (``_store_shape``), so a caller's
+        later write does not reach it and a revert leaves the store's own
+        invariants in place. The host opens the bytes (Rust
+        ``open_svg_document``, Swift ``documentForOpen``): the interpreter
+        reads no file."""
+        import copy
+        held = copy.deepcopy(document)
+        self._store_shape(held)
+        self.saved_document = held
+        if self._document is not None:
+            model = self._held_model()
+            if model.in_txn:
+                model.commit_txn()
+            model.mark_saved()
+
+    def revert_document(self) -> bool:
+        """File > Revert (``doc.revert``, actions.yaml ``revert``): when the
+        document is modified AND the host holds a saved version, the document
+        becomes exactly that version, as ONE undoable step, and reads clean.
+        Otherwise nothing changes. Returns whether it ran.
+
+        THE ORDER, the same in every port (Rust ``effects::revert_document``,
+        Swift ``MenuActions.revertDocument``): the open transaction, then the
+        modified flag, then the saved version. The layer keeps a transaction
+        OPEN between ops (``apply_op``), so the edit before a revert is not yet
+        journaled when it runs: it is committed first, as its own step. Joined,
+        the document would read unmodified (the cursor moves at a commit) and
+        nothing would run, or one undo would take back the edit and the revert
+        together. Keys the op bridge does not produce are the saved version's,
+        never the edited document's."""
+        if self._document is None:
+            return False
+        import json
+        model = self._held_model()
+        if model.in_txn:
+            model.commit_txn()
+        if not model.is_modified or self.saved_document is None:
+            return False
+        from geometry.test_json import document_to_test_json, test_json_to_document
+        model.edit_document(test_json_to_document(json.dumps(self.saved_document)))
+        model.mark_saved()
+        new = json.loads(document_to_test_json(model.document))
+        for k, v in self.saved_document.items():
+            if k not in new:
+                new[k] = v
+        self._document = new
+        self._model_view = json.dumps(new, sort_keys=True)
+        return True
 
     def copy_selection_to_clipboard(self) -> None:
         """Edit > Copy (and Cut's orphan OK): record WHAT is copied, the

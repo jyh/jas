@@ -375,6 +375,18 @@ private func runCase(_ tc: [String: Any], root: String) -> [String] {
             failures.append("\(name): expected_can_undo is not a bool: \(raw)")
         }
     }
+    // `expected_is_modified`: the document's modified flag after the last step
+    // (row 374: a revert reads clean, its undo modified). The engine runner
+    // reads its model's the same.
+    if let raw = tc["expected_is_modified"] {
+        if let want = corpusBool(raw) {
+            if m.isModified != want {
+                failures.append("\(name): isModified is \(m.isModified) but the corpus pins \(want)")
+            }
+        } else {
+            failures.append("\(name): expected_is_modified is not a bool: \(raw)")
+        }
+    }
     if let file = tc["expected_json"] as? String {
         let want = readText("\(root)/dialog_actions/\(file)")?.trimmingCharacters(in: .whitespacesAndNewlines)
         if want != after {
@@ -400,6 +412,7 @@ private let dialogActionFixtures = [
     "dialog_actions/symbol_actions.json",
     "dialog_actions/layer_options.json",
     "dialog_actions/save_changes.json",
+    "dialog_actions/revert.json",
 ]
 
 @Test func dialogActionCorpusRunsOnTheStoreRoute() throws {
@@ -423,6 +436,11 @@ private let dialogActionFixtures = [
     final class Asked { var close = false; var saveAll = false }
     let (savedClose, savedSaveAll) = (HostWindow.closeWindow, HostWindow.saveAllThenClose)
     defer { HostWindow.closeWindow = savedClose; HostWindow.saveAllThenClose = savedSaveAll }
+    // What File > Revert returns to is the host's too (`HostDocument`, row
+    // 374): the case's `host_saved_svg`, else none (never saved). The engine
+    // runner sets its `saved_svg` from the same field.
+    let savedRead = HostDocument.savedText
+    defer { HostDocument.savedText = savedRead }
     for tc in cases {
         let name = tc["name"] as? String ?? "?"
         let exported = Exported()
@@ -430,6 +448,8 @@ private let dialogActionFixtures = [
         let asked = Asked()
         HostWindow.closeWindow = { asked.close = true }
         HostWindow.saveAllThenClose = { asked.saveAll = true }
+        let hostSaved = (tc["host_saved_svg"] as? String).map { readText("\(root)/svg/\($0)") ?? "" }
+        HostDocument.savedText = { _ in hostSaved }
         var found = runCase(tc, root: root)
         // `expected_pdf_export`: a PDF save was asked for, with PDF bytes, and
         // no case asks for one unasked. Rust reads its reply's `export_pdf`.

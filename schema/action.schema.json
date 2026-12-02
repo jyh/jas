@@ -117,6 +117,7 @@
             "close_dialog",
             "doc.copy_selection_to_clipboard",
             "doc.delete_selection",
+            "doc.revert",
             "snapshot"
           ]
         },

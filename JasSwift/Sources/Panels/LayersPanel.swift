@@ -898,6 +898,13 @@ public enum LayersPanel {
         // ONE payload body (``EditClipboard/copySelection(_:pasteboard:)``),
         // not a second copy of it. The pasteboard is the system one unless the
         // caller names another (``EditClipboard/copy(model:pasteboard:)``).
+        // File > Revert (row 374): the one law over the version the host
+        // holds (`HostDocument`, the file on disk in the app).
+        let docRevertHandler: PlatformEffect = { _, _, _ in
+            MenuActions.revertDocument(model, saved: { HostDocument.savedText(model) })
+            return nil
+        }
+
         let docCopySelectionToClipboardHandler: PlatformEffect = { _, callCtx, _ in
             let name = (callCtx["param"] as? [String: Any])?["pasteboard"] as? String
             let pasteboard = name.map { NSPasteboard(name: NSPasteboard.Name(rawValue: $0)) } ?? .general
@@ -1160,6 +1167,7 @@ public enum LayersPanel {
             "doc.apply_concept_operation": docApplyConceptOperationHandler,
             "doc.delete_symbol": docDeleteSymbolHandler,
             "doc.copy_selection_to_clipboard": docCopySelectionToClipboardHandler,
+            "doc.revert": docRevertHandler,
             "make_compound_shape": makeCompoundShapeHandler,
             "geometry.export_pdf": geometryExportPdfHandler,
             "list_push": listPushHandler,

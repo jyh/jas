@@ -977,8 +977,12 @@ pub(crate) fn can_revert(st: &AppState) -> bool {
     }
 }
 
-/// Apply a confirmed Revert: re-parse the saved SVG and install it as ONE
-/// undoable transaction, then mark the document clean.
+/// Apply a confirmed Revert, the `doc.revert` effect's web arm: the effects'
+/// one law (`effects::revert_document`) over the active tab's saved bytes.
+/// Re-open the saved SVG (the document Open gives: the root's sheet, the
+/// artboard invariant, not the bare codec read) and install it as ONE undoable
+/// transaction, then mark the document clean; nothing when the document is
+/// unmodified or the tab holds no saved bytes.
 ///
 /// Returns whether anything changed.
 ///
@@ -990,17 +994,9 @@ pub(crate) fn can_revert(st: &AppState) -> bool {
 /// identically, lossiness included.
 #[cfg(feature = "web")]
 pub(crate) fn apply_revert(st: &mut AppState) -> bool {
-    if !can_revert(st) {
-        return false;
-    }
-    let Some(svg) = st.tab().and_then(|t| t.saved_svg.clone()) else { return false };
-    // The document Open gives (the root's sheet, the artboard invariant), not
-    // the bare codec read, which leaves a page-less file with no artboard.
-    let doc = crate::geometry::svg::open_svg_document(&svg);
     let Some(tab) = st.tab_mut() else { return false };
-    tab.model.with_txn(|m| m.set_document(doc));
-    tab.model.mark_saved();
-    true
+    let saved = tab.saved_svg.clone();
+    crate::interpreter::effects::revert_document(&mut tab.model, saved.as_deref())
 }
 
 #[cfg(test)]
@@ -1128,5 +1124,30 @@ mod revert_tests {
         assert_eq!(st.tab().unwrap().model.journal_head(), head);
         assert!(st.tab().unwrap().model.is_modified(),
                 "a refused revert must leave the changes intact");
+    }
+
+    /// Row 374: File > Revert is the YAML action `revert`, whose effect
+    /// `doc.revert` reaches `apply_revert` through the generic pipeline the
+    /// menu dispatches into. Until then the action only logged, and the menu
+    /// called `apply_revert` by name.
+    #[test]
+    fn the_revert_action_runs_doc_revert_through_the_pipeline() {
+        let mut st = tab_with_saved(Some(SAVED));
+        dirty(&mut st);
+        let head = st.tab().unwrap().model.journal_head();
+        let _ = crate::interpreter::renderer::dispatch_action("revert", &serde_json::Map::new(), &mut st);
+        let tab = st.tab().unwrap();
+        assert!(!tab.model.is_modified(), "the action reverted: clean");
+        assert_eq!(tab.model.journal_head(), head + 1, "as ONE undo step");
+        assert_eq!(document_to_svg(&without_artboard_ids(tab.model.document())),
+                   document_to_svg(&without_artboard_ids(
+                       &crate::geometry::svg::open_svg_document(SAVED))));
+        // And with nothing to return to, the action changes nothing.
+        let mut st = tab_with_saved(None);
+        dirty(&mut st);
+        let head = st.tab().unwrap().model.journal_head();
+        let _ = crate::interpreter::renderer::dispatch_action("revert", &serde_json::Map::new(), &mut st);
+        assert_eq!(st.tab().unwrap().model.journal_head(), head, "no saved bytes: nothing ran");
+        assert!(st.tab().unwrap().model.is_modified());
     }
 }

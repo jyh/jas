@@ -1,0 +1,85 @@
+[
+  {
+    "name": "revert_returns_to_the_saved_file_as_one_undoable_step",
+    "note": "File > Revert is a declared effect, doc.revert (row 374): if the document is modified AND the host holds a saved version, it becomes what OPENING that version gives, as ONE undoable step, and reads clean; otherwise nothing changes. host_saved_svg names the file the host holds as that version (as an Open or a Save of it leaves it); absent, the document was never saved. The reference is told what it opens to (StateStore.hold_saved_document), Rust's engine holds the bytes (saved_svg), Swift's HostDocument seam returns them. The setup file declares its own page, so its decode IS its open.",
+    "setup_svg": "preservation_artboard_attrs.svg",
+    "host_saved_svg": "preservation_artboard_attrs.svg",
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "action": "hide_selection"
+      },
+      {
+        "action": "revert"
+      }
+    ],
+    "expected_dialog": null,
+    "expected_json": "revert_opened_expected.json",
+    "expected_can_undo": true,
+    "expected_is_modified": false
+  },
+  {
+    "name": "undo_takes_a_revert_back_to_the_unsaved_edit",
+    "note": "File > Revert is a declared effect, doc.revert (row 374): if the document is modified AND the host holds a saved version, it becomes what OPENING that version gives, as ONE undoable step, and reads clean; otherwise nothing changes. host_saved_svg names the file the host holds as that version (as an Open or a Save of it leaves it); absent, the document was never saved. The reference is told what it opens to (StateStore.hold_saved_document), Rust's engine holds the bytes (saved_svg), Swift's HostDocument seam returns them. The setup file declares its own page, so its decode IS its open.",
+    "setup_svg": "preservation_artboard_attrs.svg",
+    "host_saved_svg": "preservation_artboard_attrs.svg",
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "action": "hide_selection"
+      },
+      {
+        "action": "revert"
+      },
+      {
+        "action": "undo"
+      }
+    ],
+    "expected_dialog": null,
+    "expected_json": "revert_hidden_expected.json",
+    "expected_can_undo": true,
+    "expected_is_modified": true
+  },
+  {
+    "name": "revert_on_an_unmodified_document_changes_nothing_not_even_the_selection",
+    "note": "File > Revert is a declared effect, doc.revert (row 374): if the document is modified AND the host holds a saved version, it becomes what OPENING that version gives, as ONE undoable step, and reads clean; otherwise nothing changes. host_saved_svg names the file the host holds as that version (as an Open or a Save of it leaves it); absent, the document was never saved. The reference is told what it opens to (StateStore.hold_saved_document), Rust's engine holds the bytes (saved_svg), Swift's HostDocument seam returns them. The setup file declares its own page, so its decode IS its open. THIS CASE: Select All is not an edit (the document stays unmodified), and a revert RE-OPENS, which selects nothing: so the selection kept here is what shows the revert did not run. Without it, re-opening an identical document is a no-op transaction, and a revert that skipped the modified check would pass.",
+    "setup_svg": "preservation_artboard_attrs.svg",
+    "host_saved_svg": "preservation_artboard_attrs.svg",
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "action": "revert"
+      }
+    ],
+    "expected_dialog": null,
+    "expected_json": "revert_unmodified_selected_expected.json",
+    "expected_can_undo": false,
+    "expected_is_modified": false
+  },
+  {
+    "name": "revert_on_a_document_never_saved_changes_nothing",
+    "note": "File > Revert is a declared effect, doc.revert (row 374): if the document is modified AND the host holds a saved version, it becomes what OPENING that version gives, as ONE undoable step, and reads clean; otherwise nothing changes. host_saved_svg names the file the host holds as that version (as an Open or a Save of it leaves it); absent, the document was never saved. The reference is told what it opens to (StateStore.hold_saved_document), Rust's engine holds the bytes (saved_svg), Swift's HostDocument seam returns them. The setup file declares its own page, so its decode IS its open.",
+    "setup_svg": "preservation_artboard_attrs.svg",
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "action": "hide_selection"
+      },
+      {
+        "action": "revert"
+      }
+    ],
+    "expected_dialog": null,
+    "expected_json": "revert_hidden_expected.json",
+    "expected_can_undo": true,
+    "expected_is_modified": true
+  }
+]
