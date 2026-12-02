@@ -16191,11 +16191,14 @@ mod tests {
         assert_eq!(report_of_real_action("save_and_close"),
                    vec![Unhandled::Logged("save_as: show native save dialog".into()),
                         Unhandled::Logged("save_and_close".into())]);
-        // A DISPATCHED log is reported by the name of the action that logs it:
-        // Save All's work is the host's `save_all_then_close` (jas STATUS # 303),
-        // which no host here claims.
+        // Save All's work is the host's: its YAML runs the bare verb
+        // `app.save_all_then_close` (jas STATUS # 303, a declared effect since
+        // row 374, a log before). No host here claims it, so it is REFUSED by
+        // name as a bare string this runner does not run, never reported as a
+        // log: an unclaimed host request is a failure the runner names, not a
+        // successful no-op.
         assert_eq!(report_of_real_action("save_all_and_close"),
-                   vec![Unhandled::Logged("save_all_then_close".into())]);
+                   vec![Unhandled::BareString("app.save_all_then_close".into())]);
         // No real action is a declared placeholder any more:
         // `set_fill_type_gradient`, the last, became
         // `doc.promote_to_gradient` on 2026-10-26. The EMPTY-LIST path is

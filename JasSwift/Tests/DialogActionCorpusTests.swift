@@ -399,6 +399,7 @@ private let dialogActionFixtures = [
     "dialog_actions/model_verbs.json",
     "dialog_actions/symbol_actions.json",
     "dialog_actions/layer_options.json",
+    "dialog_actions/save_changes.json",
 ]
 
 @Test func dialogActionCorpusRunsOnTheStoreRoute() throws {
@@ -417,10 +418,18 @@ private let dialogActionFixtures = [
     final class Exported { var hint: String?; var bytes = Data() }
     let saved = PdfExport.save
     defer { PdfExport.save = saved }
+    // The window requests are the host's too (`HostWindow`, row 374): a close
+    // would terminate the test process. Record them, and restore the app's.
+    final class Asked { var close = false; var saveAll = false }
+    let (savedClose, savedSaveAll) = (HostWindow.closeWindow, HostWindow.saveAllThenClose)
+    defer { HostWindow.closeWindow = savedClose; HostWindow.saveAllThenClose = savedSaveAll }
     for tc in cases {
         let name = tc["name"] as? String ?? "?"
         let exported = Exported()
         PdfExport.save = { bytes, hint in exported.hint = hint; exported.bytes = bytes }
+        let asked = Asked()
+        HostWindow.closeWindow = { asked.close = true }
+        HostWindow.saveAllThenClose = { asked.saveAll = true }
         var found = runCase(tc, root: root)
         // `expected_pdf_export`: a PDF save was asked for, with PDF bytes, and
         // no case asks for one unasked. Rust reads its reply's `export_pdf`.
@@ -429,6 +438,15 @@ private let dialogActionFixtures = [
             found.append("\(name): a PDF export was asked for \(exported.hint ?? "nil"), the corpus wants \(wantPdf)")
         } else if wantPdf && !exported.bytes.starts(with: Array("%PDF".utf8)) {
             found.append("\(name): the exported bytes are not a PDF")
+        }
+        // `expected_close_window` / `expected_save_all_then_close`: which window
+        // request was asked for, and no case asks for one unasked. Rust reads
+        // its reply's `close_window` / `save_all_then_close`.
+        for (key, got) in [("close_window", asked.close), ("save_all_then_close", asked.saveAll)] {
+            let want = tc["expected_\(key)"] as? Bool ?? false
+            if want != got {
+                found.append("\(name): the host was asked \(key) = \(got), the corpus wants \(want)")
+            }
         }
         if swiftDialogGaps[name] != nil {
             if !found.isEmpty { gapsHeld.insert(name) }

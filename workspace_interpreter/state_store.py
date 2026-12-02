@@ -366,6 +366,12 @@ class StateStore:
         # The menu an effect asked the HOST to pop up (`open_menu`), by its
         # declared menu item id; the latest request wins.
         self.pending_menu: str | None = None
+        # The window requests an effect asked the HOST to carry out
+        # (`app.close_window`, `app.save_all_then_close`): the interpreter owns
+        # no window and saves no file. Distinct on purpose: a save-all-then-close
+        # never sets the bare close, so a host cannot close before saving.
+        self.pending_close_window: bool = False
+        self.pending_save_all_then_close: bool = False
         # The writable per-document lists (`active_document.<key>`), keyed by
         # the names in DOCUMENT_LISTS. Not part of the document tree: the
         # apps keep them on their Model beside the document, as this does.

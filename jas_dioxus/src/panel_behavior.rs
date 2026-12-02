@@ -205,11 +205,13 @@ pub fn parse_event(v: &Value) -> Result<UserEvent, Refusal> {
 ///   shell does), so the host records the index in [`EngineHost::removed_tab`]
 ///   and the FFI reply carries it for the shell to act on (design 2026-10-14
 ///   §10). Its YAML (`remove_child`, the tab count) is the shell's to do.
-/// * `close_window` is claimed and NAMED the same way: the engine owns no
-///   window, so the host records it in [`EngineHost::closed_window`] and the
-///   reply carries `"close_window": true` (flask STATUS # 298, jas # 299).
-/// * `save_all_then_close` is claimed and NAMED the same way: the engine can
-///   neither save nor close, so the host records it in
+/// * the effect `app.close_window` (the `close_window` action's YAML) is
+///   claimed and NAMED the same way: the engine owns no window, so the host
+///   records it in [`EngineHost::closed_window`] and the reply carries
+///   `"close_window": true` (flask STATUS # 298, jas # 299; by effect key
+///   since jas row 374, by action name before).
+/// * the effect `app.save_all_then_close` is claimed and NAMED the same way:
+///   the engine can neither save nor close, so the host records it in
 ///   [`EngineHost::save_all_then_close`] and the reply carries
 ///   `"save_all_then_close": true` (jas STATUS # 303). It never sets
 ///   `closed_window`: the shell closes only after its saves succeed.
@@ -369,6 +371,20 @@ impl EffectHost for EngineHost {
             let Some(addr) = find_panel(layout, kind) else { return true };
             return matches!(self.layout_op(&op_close_panel(addr)), Some(None));
         }
+        // The two window requests (row 374): the engine owns no window and
+        // saves no file, so each is NAMED for the shell, as the reference
+        // records it on its store. The YAML says which: `close_window` runs
+        // `app.close_window`, Save All runs `app.save_all_then_close`, and the
+        // second never sets the first. Until row 374 both were matched by
+        // ACTION name here, over a YAML that only logged.
+        if key == "app.close_window" {
+            self.closed_window = true;
+            return true;
+        }
+        if key == "app.save_all_then_close" {
+            self.save_all_then_close = true;
+            return true;
+        }
         let Some(model) = model else { return false };
         if key == "snapshot" {
             model.begin_txn();
@@ -445,12 +461,6 @@ impl EffectHost for EngineHost {
         store: &mut StateStore,
         model: Option<&mut Model>,
     ) -> Option<Option<Unhandled>> {
-        // An index that is not an integer is declined, so the YAML runs and
-        // its `remove_child` refuses by name rather than removing a guess.
-        if action == "close_window" {
-            self.closed_window = true;
-            return Some(None);
-        }
         // The paragraph dialogs' OK (PARAGRAPH.md §Justification Dialog,
         // §Hyphenation Dialog): the values are written to the document HERE,
         // through `paragraph_host`, the law the web app calls too, and then
@@ -471,10 +481,8 @@ impl EffectHost for EngineHost {
             }
             return None;
         }
-        if action == "save_all_then_close" {
-            self.save_all_then_close = true;
-            return Some(None);
-        }
+        // An index that is not an integer is declined, so the YAML runs and
+        // its `remove_child` refuses by name rather than removing a guess.
         if action == "remove_tab" {
             if let Some(i) = params.get("index").and_then(Value::as_i64) {
                 self.removed_tab = Some(i);

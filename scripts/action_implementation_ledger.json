@@ -23,7 +23,5 @@
   ],
   "known_divergences": {},
   "bypassed": {
-      "close_window": "TRACED 2026-10-26 (jas, item 8 class H): no port's dispatch table names it because each shell closes its own window. Windows: the engine names it in its reply (`close_window: true`) and prototypes/sb_winui/Canvas.cs closes on it. Mac: quit is native (JasCommands' NSApplication.shared.terminate, JasApp.applicationShouldTerminate). Web: no window of its own, a no-op the action's description states.",
-      "save_all_then_close": "TRACED 2026-10-26 (jas, item 8 class H): the save-then-close is the shell's. Windows: the engine names it in its reply (`save_all_then_close: true`) and prototypes/sb_winui/Canvas.cs saves, then closes. Mac: quit is native (JasApp.applicationShouldTerminate). Web: no window of its own, a no-op the action's description states."
   }
 }

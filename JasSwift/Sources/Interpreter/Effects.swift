@@ -978,6 +978,18 @@ private func runOne(
         return
     }
 
+    // app.close_window / app.save_all_then_close: the two window requests the
+    // HOST carries out (row 374), through the `HostWindow` seam. The operand
+    // is ignored, and the second never runs the first.
+    if effect.keys.contains("app.close_window") {
+        HostWindow.closeWindow()
+        return
+    }
+    if effect.keys.contains("app.save_all_then_close") {
+        HostWindow.saveAllThenClose()
+        return
+    }
+
     // log: message (no-op)
     if effect.keys.contains("log") {
         return

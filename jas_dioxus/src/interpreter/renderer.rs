@@ -2791,6 +2791,15 @@ fn run_yaml_effect(
         return deferred;
     }
 
+    // app.close_window / app.save_all_then_close (row 374): the window
+    // requests a native host carries out. The browser app has no window of its
+    // own to close and saves no file, so here each does NOTHING, on purpose
+    // (actions.yaml, `close_window` and `save_all_then_close`); the arm is
+    // explicit so the silence is the spec's, not an unknown key's.
+    if eff.get("app.close_window").is_some() || eff.get("app.save_all_then_close").is_some() {
+        return deferred;
+    }
+
     // doc.delete_selection is the shared runner's (`effects::run_doc_effect`),
     // reached through the `doc.*` fallback below, so the engine runs it too.
 
