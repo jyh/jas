@@ -169,14 +169,21 @@ extension JasAppDelegate {
                 workspace?.addCanvas(Model(document: Document.newEmptyDocument()))
                 return
             }
-            // The Window menu's layout verbs (Tile, Toolbar, Panels, every
-            // panel item) apply the menu's own shared op (WindowLayoutVerb);
-            // the generic dispatcher does not apply a layout op. A harness
-            // launch never saves the layout (TestHarness.isolatesSession), so
-            // the op is applied without the menu's save.
-            if let ws = workspace, let op = WindowLayoutVerb.op(name, params: params) {
-                layoutApply(&ws.workspaceLayout, op)
-                return
+            // The Window menu's paths, as the menu takes them: Toolbar, Panels
+            // and every panel item run their action's YAML (WindowLayoutRoute,
+            // row 386), Tile its shared op (WindowLayoutVerb); the generic
+            // dispatcher hands a layout op to no one. A harness launch never
+            // saves the layout (TestHarness.isolatesSession), so the op is
+            // applied without the menu's save.
+            if let ws = workspace {
+                let apply: ([String: Any]) -> Void = { op in layoutApply(&ws.workspaceLayout, op) }
+                if WindowLayoutRoute.dispatch(name, params: params, model: ws.activeModel, apply: apply) {
+                    return
+                }
+                if let op = WindowLayoutVerb.op(name, params: params) {
+                    apply(op)
+                    return
+                }
             }
             // Window > Workspace > Reset to Default, the menu's own call.
             if name == "reset_workspace" {

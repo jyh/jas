@@ -19,7 +19,7 @@
     "web_appearance_unbuilt": "the web has no appearance (theme) store: git grep finds neither quoted verb in jas_dioxus/src (row 381)",
     "web_brush_confirm_no_dialog": "the Brush Options confirm reads the OPEN DIALOG's fields (the shared runner's run_brush_effect, from its store's dialog scope); the web's dialog is a signal outside AppState and its runner hands the shared runner only the brush library keys, with no dialog scope (run_in_brushes_store), so the verb reaches no arm",
     "swift_platform_table": "the interpreter leaves these to the platform table its route hands it (the Layers registry, which overlays Align's and the tool table's, and the layers stack's); the Swift census checks that a production table holds each key, read from the tables, never run",
-    "swift_layout_native": "the Mac's interpreter and its tables hold no pane or dock layout. The Mac does a panel menu's close_panel natively, by command name (each panel's dispatch, through layoutApply); the Layers table registers `layout` only for a caller that hands it onLayoutOp, and no production caller does (git grep, row 381); named layouts, the window verbs (tile, maximize, restore), show_panel as an effect and the canvas children have no Swift implementation (git grep of each quoted verb in JasSwift/Sources, row 381)",
+    "swift_layout_native": "the Mac's interpreter and its tables hold no pane or dock layout. The Mac does a panel menu's close_panel natively, by command name (each panel's dispatch, through layoutApply); named layouts, the window verbs (tile, maximize, restore), show_panel as an effect and the canvas children have no Swift implementation (git grep of each quoted verb in JasSwift/Sources, row 381)",
     "swift_appearance_unbuilt": "the Mac has no appearance (theme) store: git grep finds neither quoted verb in JasSwift/Sources (row 381)",
     "engine_layout_door": "the engine runs the `layout: {op: ...}` verbs on the layout its door lends (layout_apply), and close_panel only for a panel menu's item, on the panel that door names (EngineHost::for_panel_menu, row 205); the census drives the action door with no panel, where close_panel has no target and is refused by name. Named layouts (save, load, delete, revert, reset_layout), the window verbs (tile, maximize, restore), show_panel as an effect and the canvas children (create_child, remove_child) have no engine arm: the shell holds them (row 385)",
     "engine_appearance_unbuilt": "the engine holds no appearance (theme): no arm in panel_behavior or the shared runner (row 385)"
@@ -211,7 +211,7 @@
       "expand_compound_shape": "swift_platform_table",
       "geometry.export_pdf": "swift_platform_table",
       "gradient.save_library": "swift_platform_table",
-      "layout": "swift_layout_native",
+      "layout": "swift_platform_table",
       "list_push": "swift_platform_table",
       "load_layout": "swift_layout_native",
       "make_compound_shape": "swift_platform_table",

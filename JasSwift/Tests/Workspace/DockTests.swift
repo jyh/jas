@@ -594,11 +594,11 @@ private func testLayout() -> WorkspaceLayout {
 }
 
 @Test func toggleGradientAndConceptsShowThenHide() {
-    // The op the JasCommands toggle_panel arm calls (`opTogglePanel`, the
-    // action's YAML `layout:` effect), for the panels that were unreachable:
-    // the first toggle SHOWS (appended to the last group), the second HIDES
-    // (the emptied group, if any, auto-removed). The arm itself is a private
-    // SwiftUI Commands method with no harness; its one line is this op.
+    // The op the action's YAML `layout:` effect evaluates to (built here with
+    // `opTogglePanel`), for the panels that were unreachable: the first toggle
+    // SHOWS (appended to the last group), the second HIDES (the emptied group,
+    // if any, auto-removed). The menu's route runs the YAML (row 386) and is
+    // tested in FifoShotTests.
     for kind: PanelKind in [.gradient, .concepts] {
         var l = testLayout()
         #expect(!l.isPanelVisible(kind))
@@ -1241,7 +1241,8 @@ private func testLayout() -> WorkspaceLayout {
 
 // MARK: - toggle_pane op (the Window menu's Toolbar / Panels item)
 
-/// The Window menu dispatches `opTogglePane`: once hides the visible toolbar,
+/// The Window menu's Toolbar op (`opTogglePane` builds it; the menu runs the
+/// action's YAML, row 386): once hides the visible toolbar,
 /// twice shows it again. Pins the builder's spelling against `layoutApply`,
 /// which skips an unknown verb silently. Mirror of Rust's
 /// `op_toggle_pane_hides_then_shows`.

@@ -166,6 +166,8 @@ public func opShowPanel(_ kind: PanelKind) -> [String: Any] {
 }
 
 /// `{op:"toggle_panel", kind}`: close the panel if on screen, else reveal it.
+/// The Window menu takes this op from its action's YAML (row 386); the tests
+/// build it here.
 public func opTogglePanel(_ kind: PanelKind) -> [String: Any] {
     ["op": "toggle_panel", "kind": layoutPanelKindStr(kind)]
 }
@@ -214,6 +216,8 @@ public func opShowPane(_ kind: PaneKind) -> [String: Any] {
 }
 
 /// `{op:"toggle_pane", kind}`: hide the pane if visible, else show it.
+/// The Window menu takes this op from its action's YAML (row 386); the tests
+/// build it here.
 public func opTogglePane(_ kind: PaneKind) -> [String: Any] {
     ["op": "toggle_pane", "kind": layoutPaneKindStr(kind)]
 }
