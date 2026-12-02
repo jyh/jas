@@ -13,6 +13,19 @@ from workspace_interpreter.expr import evaluate
 from workspace_interpreter.state_store import StateStore, _native_view
 from workspace_interpreter.stroke_law import DASH_DEFAULT
 
+# The eight Document Setup / Print field effects and the op-layer op each
+# writes (STATUS-jas row 383), as Rust's `effects::PRINT_FIELD_EFFECTS`.
+_PRINT_FIELD_EFFECTS = {
+    "doc.set_print_preferences_field": "set_print_preferences_field",
+    "doc.set_marks_and_bleed_field": "set_marks_and_bleed_field",
+    "doc.set_output_field": "set_output_field",
+    "doc.set_output_ink_field": "set_output_ink_field",
+    "doc.set_graphics_field": "set_graphics_field",
+    "doc.set_color_management_field": "set_color_management_field",
+    "doc.set_document_setup_field": "set_document_setup_field",
+    "doc.set_advanced_field": "set_advanced_field",
+}
+
 
 def _set_by_scoped_target(store: StateStore, raw_target: str, value) -> None:
     """Route a scope-qualified ``set:`` target to the right section
@@ -458,6 +471,14 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
         store.snapshot()
         return None
 
+    # doc.snapshot -- the same checkpoint (STATUS-jas row 383): 27 shipped
+    # effect lists open theirs this way (nudge, the transform applies), and
+    # Rust's engine runs it as it runs `snapshot` (`begin_txn`). Until row 383
+    # the reference had no arm, so each ran one checkpoint short, silently.
+    if "doc.snapshot" in effect:
+        store.snapshot()
+        return None
+
     # doc.create_layer: { name } — PHASE3 sub-tollgate 2
     # Factory returning a Layer element dict with sane defaults. Bind
     # via `as:` and then insert with doc.insert_at / doc.insert_after.
@@ -654,6 +675,34 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
     if "doc.delete_selection" in effect:
         store.apply_op({"op": "delete_selection"})
         return None
+
+    # reset_boolean_panel -- the Boolean panel's Reset Panel (STATUS-jas row
+    # 383): its transient state is the last operation, which Repeat replays,
+    # so it is forgotten, as Rust's engine does. The operand is ignored.
+    if "reset_boolean_panel" in effect:
+        store.set("last_boolean_op", None)
+        return None
+
+    # doc.set_<section>_field: { field, value[, index] } -- Document Setup and
+    # Print write their fields this way (STATUS-jas row 383; 149 shipped uses).
+    # One op-layer op each, as Rust's engine builds it (`print_field_op`): the
+    # key's op verb, the `field`, the `value` EVALUATED to a literal (a string
+    # is an expression in the action's scope), and `index` for an ink. Until
+    # row 383 the reference had no arm, so all eight ran as nothing.
+    for key, verb in _PRINT_FIELD_EFFECTS.items():
+        if key in effect:
+            spec = effect[key]
+            if isinstance(spec, dict) and isinstance(spec.get("field"), str) and "value" in spec:
+                raw = spec["value"]
+                value = (evaluate(raw, store.eval_context(ctx)).value
+                         if isinstance(raw, str) else raw)
+                op = {"op": verb, "field": spec["field"], "value": value}
+                if verb == "set_output_ink_field":
+                    if not isinstance(spec.get("index"), int):
+                        return None
+                    op["index"] = spec["index"]
+                store.apply_op(op)
+            return None
 
     # doc.paste: { text: <expr>, offset: <number>, preserve_layers: <bool> } —
     # the paste actions: the clipboard text the expression names (the shell's
@@ -1711,6 +1760,15 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
             if handler:
                 handler(effect[key], ctx, store)
                 return
+
+    # No arm above ran this effect (STATUS-jas row 380): NAME it, never fall
+    # through in silence. Until row 380 this returned None with no word, which
+    # is how `doc.delete_selection` had no arm here while both orphan confirms'
+    # OK ran it (row 378 found it). `as:` rides beside a verb and is not one.
+    if diagnostics is not None:
+        verbs = [k for k in effect if k != "as"]
+        if verbs:
+            diagnostics.append({"level": "warning", "key": verbs[0], "reason": "unknown_effect"})
 
 
 def _stroke_to_attrs(stroke) -> dict:
