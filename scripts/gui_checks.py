@@ -73,6 +73,9 @@ EACH CHECK IS A DEFECT CLASS, NOT A WIDGET
                            in EVERY panel, each opened by its Window item; a
                            popup leaf as a popup control, and no leaf holding
                            an unnamed image (row 344)
+  cold_start_tab           a Tab pressed at a cold start (focus on the page
+                           body) is never kept with nothing done: its default
+                           runs and focus walks into the app (row 370)
 
 FAULT INJECTION (`--regress MODE`)
 ----------------------------------
@@ -178,6 +181,14 @@ is a usage error (exit 2), never a fake red.
                                                 `aria-hidden` away, as dropping
                                                 it from `render_icon` would
                                                 (row 331)
+  cold_tab_swallowed   cold_start_tab           keep a Tab (prevent its default)
+                                                while focus is on the page
+                                                body: what keyboard.rs's Tab
+                                                arm would do if a body-focused
+                                                press reached it (row 370)
+  root_tab_swallowed   cold_start_tab           keep a Tab while the app root
+                                                holds focus, as it does when the
+                                                page loads (row 370)
 
 SCORING (`--regress`). The verdict is INVERTED, but not blindly — a red for
 the wrong reason proves nothing:
@@ -582,6 +593,23 @@ FAULTS = {
                                     "if(!e)return false;e.removeAttribute('aria-hidden');return true;})()"),
                                 "search_icon_decorative",
                                 "hidden from a screen reader"),
+    # Row 370: owns cold_start_tab. Plants the observable keyboard.rs's Tab arm
+    # would give if a BODY-focused press reached it: the Tab kept (default
+    # prevented) while focus stays on the page body.
+    "cold_tab_swallowed": Fault(lambda p: p.cdp.evaluate(
+                                    "(()=>{window.addEventListener('keydown',e=>{if(e.key==='Tab'"
+                                    "&&['BODY','HTML'].includes(document.activeElement&&document.activeElement.tagName))"
+                                    "e.preventDefault();},true);return true;})()"),
+                                "cold_start_tab",
+                                "is never kept with nothing done"),
+    # Row 370: owns cold_start_tab's first arm, the page AS LOADED (the app
+    # root holds focus). Keeps a Tab while the root is focused.
+    "root_tab_swallowed": Fault(lambda p: p.cdp.evaluate(
+                                    "(()=>{window.addEventListener('keydown',e=>{if(e.key==='Tab'"
+                                    "&&document.activeElement&&document.activeElement.id==='jas-app-root')"
+                                    "e.preventDefault();},true);return true;})()"),
+                                "cold_start_tab",
+                                "a Tab as loaded walks focus on"),
 }
 
 
@@ -2324,6 +2352,70 @@ def button_enter_activates(ctx: Ctx):
              "with the app's own surface focused the app DOES claim Enter's "
              "default (nothing else owns it there) — the suppression is gated, "
              "not removed")
+
+
+@check("cold_start_tab",
+       "a Tab pressed at a cold start (focus on the page body) is never kept "
+       "with nothing done: its default runs and focus walks into the app "
+       "(row 370)")
+def cold_start_tab(ctx: Ctx):
+    """Row 370 (from flask §1146). keyboard.rs's `Key::Tab` arm prevents the
+    browser's Tab and runs `focus_next_panel` only while focus is on BODY or
+    HTML, and that sets `focused_panel`, which no view draws. #1241's contract
+    is that the app never keeps a Tab it does nothing with. This reads what a
+    cold-start Tab does in the live app.
+
+    MEASURED ON MAIN cb49c84f (12-01): green. As loaded, the app root
+    (`jas-app-root`) holds focus; a Tab walks to `btn_selection`. With focus
+    taken to BODY, a Tab is not prevented and walks to `btn_selection` too. The
+    arm never fired: the key handler is on the app root, which a BODY-focused
+    keydown never passes through, and with the root focused
+    `focus_on_widget()` reads the DIV as a widget. So the arm went (row 370's
+    fork: "the browser walks").
+
+    TWO COLD STARTS. First the page AS LOADED: one Tab must walk focus on.
+    Then focus taken away (`document.activeElement.blur()`), so it is on BODY;
+    the control asserts it. A WINDOW BUBBLE listener, which runs after every handler on the
+    event's path, records each Tab keydown's `defaultPrevented`. One trusted
+    Tab (`Input.dispatchKeyEvent`). Then the keydown arrived exactly once (else
+    nothing was measured), its default was NOT prevented, and focus left BODY
+    for an element of the page: the browser walked.
+
+    The fault `cold_tab_swallowed` plants the observable the arm would give if
+    a BODY-focused press reached it: a capturing listener that prevents Tab
+    while focus is on BODY or HTML.
+    """
+    p = ctx.p
+    where = "(()=>{const a=document.activeElement;return a?[a.tagName,a.id||'',a.tabIndex]:null;})()"
+    loaded = p.cdp.evaluate(where)
+    ctx.note(f"as loaded, focus is on {loaded!r}")
+    # THE COLD START AS LOADED (measured 12-01: the app root holds focus, not
+    # the body). One Tab from there must walk too: its default runs and focus
+    # moves to another element.
+    p.cdp.evaluate("(()=>{window.__t370=[];window.addEventListener('keydown',e=>{if(e.key==='Tab')"
+                   "window.__t370.push(e.defaultPrevented);},false);return true;})()")
+    ctx.inject("root_tab_swallowed")
+    p.key("Tab")
+    time.sleep(0.5)
+    seen0 = p.cdp.evaluate("window.__t370") or []
+    after0 = p.cdp.evaluate(where) or [None, "", None]
+    ctx.note(f"one Tab as loaded: keydown(s) {seen0!r}; focus now on {after0!r}")
+    ctx.want(seen0 == [False] and after0[:2] != loaded[:2] and after0[0] not in ("BODY", "HTML", None),
+             f"a Tab as loaded walks focus on ({loaded!r} -> {after0!r}, prevented {seen0!r})")
+    cold = p.cdp.evaluate(
+        "(()=>{if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();"
+        "window.__t370=[];return document.activeElement?document.activeElement.tagName:null;})()")
+    ctx.want(cold in ("BODY", "HTML"), f"CONTROL: the cold start has focus on the page body ({cold!r})")
+    ctx.inject("cold_tab_swallowed")
+    p.key("Tab")
+    time.sleep(0.5)
+    seen = p.cdp.evaluate("window.__t370") or []
+    after = p.cdp.evaluate(where) or [None, "", None]
+    ctx.note(f"one Tab at a cold start: keydown(s) {seen!r} (defaultPrevented each); focus now on {after!r}")
+    ctx.want(len(seen) == 1, f"the Tab keydown arrived exactly once ({seen!r}): otherwise nothing was measured")
+    ctx.want(seen == [False] and after[0] not in ("BODY", "HTML", None),
+             f"a cold-start Tab is never kept with nothing done: its default ran and focus walked "
+             f"into the app (prevented {seen!r}, focus on {after!r})")
 
 
 # ---------------------------------------------------------------------------
