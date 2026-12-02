@@ -70,3 +70,8 @@ pub mod timer;
 
 #[cfg(test)]
 mod tests;
+
+// THE BARE-VERB LAW's shared corpus reader (STATUS-jas row 378), read by the
+// engine's arm (`panel_behavior`) and the web's (`renderer`). Test only.
+#[cfg(test)]
+pub(crate) mod bare_verb_corpus;

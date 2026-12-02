@@ -416,6 +416,12 @@ private let dialogActionFixtures = [
 ]
 
 @Test func dialogActionCorpusRunsOnTheStoreRoute() throws {
+    // The host seams it stubs are process globals: hold the lock while they
+    // are installed (`HostSeamLock.swift`, row 378).
+    try withHostSeamsLocked { try dialogActionCorpusOnTheStoreRoute() }
+}
+
+private func dialogActionCorpusOnTheStoreRoute() throws {
     let root = dialogFixtures()
     var cases: [[String: Any]] = []
     for f in dialogActionFixtures {

@@ -18146,3 +18146,75 @@ mod length_input_fits_tests {
         assert!(s.ends_with("flex:1;"), "the declared style still comes last: {s}");
     }
 }
+
+/// THE BARE-VERB LAW on the WEB's route (STATUS-jas row 378): every bare verb
+/// the schema declares does what its one-key form does, through the same
+/// `run_yaml_effects_named` every web action runs (`dispatch_action_in_body`).
+/// Row 376's defect was HERE: the bare branch of `run_yaml_effect` returned
+/// having done nothing for every verb it did not name, while the one-key arms
+/// below it worked. The cases are `test_fixtures/bare_verbs/bare_verbs.json`
+/// (`interpreter::bare_verb_corpus`), the verbs the schema's.
+#[cfg(test)]
+mod bare_verb_law_tests {
+    use super::*;
+    use crate::document::model::Model;
+    use crate::interpreter::bare_verb_corpus as corpus;
+    use crate::workspace::app_state::{AppState, TabState};
+    use crate::workspace::clipboard::LAST_CLIPBOARD_WRITE;
+    use serde_json::{json, Value};
+
+    const PORT: &str = "web";
+
+    /// Everything a bare verb can touch on the web: the active tab's document
+    /// (its selection included) and journal, the tab list, what the batch
+    /// handed back for the caller to apply (a dialog's open or close: the web's
+    /// dialog is a signal outside `AppState`), the clipboard write, and the
+    /// queued host writes.
+    fn fingerprint(st: &AppState, deferred: &[Value], clipboard: Option<String>) -> Value {
+        let tab = st.tab().expect("the case's tab");
+        json!({
+            "document": corpus::document_json(tab.model.document()),
+            "journal_head": tab.model.journal_head(),
+            "can_undo": tab.model.can_undo(),
+            "is_modified": tab.model.is_modified(),
+            "in_txn": tab.model.in_txn(),
+            "tabs": st.tabs.len(),
+            "active_tab": st.active_tab,
+            "deferred": deferred,
+            "clipboard_write": clipboard,
+            "pending_writes": st.pending_writes.len(),
+        })
+    }
+
+    fn run(st: &mut AppState, effects: &[Value]) -> Vec<Value> {
+        let ctx = build_appstate_ctx(&serde_json::Map::new(), st);
+        run_yaml_effects_named(effects, &ctx, st, None)
+    }
+
+    /// (nothing, one-key, bare) for one case: three fresh apps holding one tab
+    /// on ONE decode of the setup file (the host's saved version beside it),
+    /// the setup run as its own batch, then the subject batch.
+    fn outcomes(case: &Value) -> [Value; 3] {
+        let doc = crate::geometry::svg::open_svg_document(&corpus::svg(case["setup_svg"].as_str().unwrap()));
+        let saved = case.get("host_saved_svg").and_then(Value::as_str).map(corpus::svg);
+        corpus::subjects(case).map(|subject| {
+            let mut st = AppState::new();
+            st.tabs.clear();
+            st.tabs.push(TabState::with_model_and_saved(Model::new(doc.clone(), None), saved.clone()));
+            st.active_tab = 0;
+            let setup = corpus::setup(case);
+            if !setup.is_empty() {
+                let _ = run(&mut st, &setup);
+            }
+            let _ = LAST_CLIPBOARD_WRITE.with(|l| l.borrow_mut().take());
+            let deferred = run(&mut st, &subject);
+            let clipboard = LAST_CLIPBOARD_WRITE.with(|l| l.borrow_mut().take());
+            fingerprint(&st, &deferred, clipboard)
+        })
+    }
+
+    #[test]
+    fn a_bare_verb_does_what_its_one_key_form_does_on_the_web() {
+        corpus::assert_all(PORT, &corpus::checked_cases(), outcomes);
+    }
+}
