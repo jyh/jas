@@ -86,9 +86,13 @@ private func unknownKeys(_ effects: [Any]) -> [String] {
 
     // A verb declared as a host table's must be a key of one: the tables the
     // Mac's YAML routes hand `runEffects` (the Layers registry overlays
-    // Align's and the tool table's; the layers stack's beside it).
+    // Align's and the tool table's; the layers stack's beside it). The Layers
+    // registry holds `layout` only for a route that hands it a layout sink;
+    // the Window menu's does (WindowLayoutRoute, row 386, whose own test reds
+    // if it stops), so the registry is read here with one.
     let model = Model()
-    let tableKeys = Set(LayersPanel.layersPanelPlatformEffects(model: model, onCloseDialog: nil).keys)
+    let tableKeys = Set(LayersPanel.layersPanelPlatformEffects(model: model, onCloseDialog: nil,
+                                                               onLayoutOp: { _ in }).keys)
         .union(alignPlatformEffects(model: model).keys)
         .union(buildYamlToolEffects(model: model).keys)
         .union(layersStackEffects(model: model).keys)

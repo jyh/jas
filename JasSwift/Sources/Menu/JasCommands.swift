@@ -333,16 +333,19 @@ public struct JasCommands: Commands {
              "fit_active_artboard", "fit_all_artboards", "fit_in_window":
             guard let model = model else { return }
             ViewActions.dispatch(action, model: model)
-        // Window
-        case _ where WindowLayoutVerb.op(action, params: params) != nil:
-            // Window: Tile, Toolbar, Panels and every panel item apply their
-            // shared layout op (WindowLayoutVerb, also the FIFO's path).
-            guard let ws = workspace,
-                  let op = WindowLayoutVerb.op(action, params: params) else { return }
-            layoutApply(&ws.workspaceLayout, op)
-            ws.workspaceLayout.saveIfNeeded()
+        // Window: Toolbar, Panels and every panel item run their action's YAML
+        // (WindowLayoutRoute, row 386); Tile applies its shared op
+        // (WindowLayoutVerb). The FIFO takes the same two paths.
         default:
-            break
+            guard let ws = workspace else { return }
+            let applyAndSave: ([String: Any]) -> Void = { op in
+                layoutApply(&ws.workspaceLayout, op)
+                ws.workspaceLayout.saveIfNeeded()
+            }
+            if WindowLayoutRoute.dispatch(action, params: params, model: model, apply: applyAndSave) {
+                return
+            }
+            if let op = WindowLayoutVerb.op(action, params: params) { applyAndSave(op) }
         }
     }
 
@@ -623,13 +626,48 @@ let menuPanelIds: [String] = [
     "symbols", "brushes", "gradient", "concepts",
 ]
 
-/// Map a bundle pane id (`"toolbar"`, `"dock"`) to ``PaneKind``. Free function
-/// shared by the menu dispatch and the menu-ctx builder.
-/// The Window menu's layout verbs: the ONE mapping from a Window menu action to
-/// its shared layout op. The menu applies the op (and saves the layout); the
-/// test FIFO applies the same op, so a harness drives the menu's own path.
-/// nil means the action is not a Window layout verb, or names no known pane or
-/// panel (a graceful no-op, as the menu always was).
+/// The Window menu's Toolbar, Panels and panel rows run their ACTIONS' YAML
+/// (row 386): `toggle_pane` and `toggle_panel` each hold one
+/// `layout: {op: ..., kind: param.X}` effect, which the Layers table's `layout`
+/// arm evaluates and hands to `apply`, so the op comes from the YAML's own
+/// expression, as on the engine. The menu and the test FIFO both call this.
+/// `false` means "not mine": the action has no `layout` effect, or a param is
+/// outside the action's declared enum (a layout parser reads an unknown panel
+/// as Layers, so an unchecked typo would toggle the wrong panel).
+public enum WindowLayoutRoute {
+    public static func dispatch(_ action: String, params: [String: Any], model: Model?,
+                                apply: @escaping ([String: Any]) -> Void) -> Bool {
+        guard let ws = WorkspaceData.load(),
+              let actions = ws.data["actions"] as? [String: Any],
+              let def = actions[action] as? [String: Any],
+              let effects = def["effects"] as? [Any],
+              effects.contains(where: { ($0 as? [String: Any])?["layout"] != nil }),
+              paramsHoldDeclaredValues(params, def: def)
+        else { return false }
+        // The three Window actions' effects read only `param`, so a menu with
+        // no document runs them on a blank model.
+        LayersPanel.dispatchYamlAction(action, model: model ?? Model(), params: params,
+                                       onLayoutOp: apply)
+        return true
+    }
+
+    /// Every param the action declares as an enum holds one of its values.
+    static func paramsHoldDeclaredValues(_ params: [String: Any], def: [String: Any]) -> Bool {
+        for (name, specAny) in def["params"] as? [String: Any] ?? [:] {
+            guard let spec = specAny as? [String: Any], spec["type"] as? String == "enum",
+                  let values = spec["values"] as? [Any] else { continue }
+            guard let v = params[name] as? String,
+                  values.contains(where: { ($0 as? String) == v }) else { return false }
+        }
+        return true
+    }
+}
+
+/// The Window menu's Tile: its shared layout op. The menu applies the op (and
+/// saves the layout); the test FIFO applies the same op, so a harness drives the
+/// menu's own path. Tile's YAML is the host verb `tile`, which no interpreter
+/// runs. The Toolbar, Panels and panel rows run their YAML instead
+/// (``WindowLayoutRoute``, row 386). nil means the action is not Tile.
 public enum WindowLayoutVerb {
     public static func op(_ action: String, params: [String: Any]) -> [String: Any]? {
         switch action {
@@ -638,21 +676,14 @@ public enum WindowLayoutVerb {
             // a collapsed-dock override, so both params are omitted (OP_LOG
             // 3d-2: byte-identical to the bare corpus `tile_panes` path).
             return opTilePanes(setCanvasMaximized: nil, overridePane: nil)
-        case "toggle_pane":
-            // Hide vs show is decided by the op from the live pane layout.
-            guard let id = params["pane"] as? String, let kind = paneKindForId(id) else { return nil }
-            return opTogglePane(kind)
-        case "toggle_panel":
-            // The action's YAML `layout:` effect: hide a panel that is on
-            // screen, else reveal it.
-            guard let id = params["panel"] as? String, let kind = panelKindForMenuId(id) else { return nil }
-            return opTogglePanel(kind)
         default:
             return nil
         }
     }
 }
 
+/// Map a bundle pane id (`"toolbar"`, `"dock"`) to ``PaneKind``. Free function
+/// used by the menu-ctx builder.
 func paneKindForId(_ id: String) -> PaneKind? {
     switch id {
     case "toolbar": return .toolbar
@@ -664,8 +695,7 @@ func paneKindForId(_ id: String) -> PaneKind? {
 
 /// Map a bundle Window-menu panel id to ``PanelKind``. Complete over all 16
 /// dock panels (gradient / concepts included); returns nil only for an
-/// unknown id. Free function shared by the menu dispatch and the menu-ctx
-/// builder.
+/// unknown id. Free function used by the menu-ctx builder.
 func panelKindForMenuId(_ id: String) -> PanelKind? {
     switch id {
     case "layers": return .layers

@@ -111,45 +111,42 @@ private func pixel(_ path: String, x: Double, yFromTop: Double, viewWidth: Doubl
     #expect(!FileManager.default.fileExists(atPath: path))
 }
 
-// ── The Window menu's layout verbs, shared by the menu and the FIFO ──
-// The FIFO's `action` verb runs the generic YAML dispatcher, which does not
-// apply a Window verb's layout op, so `action toggle_panel {"panel":"layers"}`
-// did nothing to the dock. `WindowLayoutVerb.op` is the ONE mapping from a
-// Window menu action to its shared layout op; the menu and the FIFO both
-// apply what it returns, so a harness drives the menu's own path.
+// ── The Window menu's layout paths, shared by the menu and the FIFO ──
+// The FIFO's `action` verb runs the generic YAML dispatcher, which hands a
+// layout op to no one, so `action toggle_panel {"panel":"layers"}` once did
+// nothing to the dock. The menu and the FIFO take the same two paths: the
+// toggles run their YAML through `WindowLayoutRoute` (row 386, tests at the end
+// of this file), and Tile applies `WindowLayoutVerb.op`, its one mapping.
 
-@Test func theWindowVerbsMapToTheirSharedLayoutOps() {
-    let panel = WindowLayoutVerb.op("toggle_panel", params: ["panel": "layers"])
-    #expect(panel?["op"] as? String == "toggle_panel")
-    #expect(panel?["kind"] as? String == (opTogglePanel(.layers)["kind"] as? String))
-    let pane = WindowLayoutVerb.op("toggle_pane", params: ["pane": "dock"])
-    #expect(pane?["op"] as? String == "toggle_pane")
+@Test func theWindowVerbMapsTileAloneToItsSharedLayoutOp() {
     #expect(WindowLayoutVerb.op("tile_panes", params: [:])?["op"] as? String == "tile_panes")
-}
-
-@Test func aWindowVerbWithAnUnknownSubjectOrANonWindowActionIsNotAVerb() {
-    // nil means "not mine": the caller falls through (the FIFO to the generic
-    // dispatcher), never applies an empty op.
-    #expect(WindowLayoutVerb.op("toggle_panel", params: ["panel": "no_such_panel"]) == nil)
-    #expect(WindowLayoutVerb.op("toggle_panel", params: [:]) == nil)
-    #expect(WindowLayoutVerb.op("toggle_pane", params: ["pane": "no_such_pane"]) == nil)
+    // The toggles are the route's (row 386): a second Swift mapping beside the
+    // YAML's would be the copy that route removed.
+    #expect(WindowLayoutVerb.op("toggle_panel", params: ["panel": "layers"]) == nil)
+    #expect(WindowLayoutVerb.op("toggle_pane", params: ["pane": "dock"]) == nil)
     #expect(WindowLayoutVerb.op("select_all", params: [:]) == nil)
 }
 
-@Test func applyingTheLayersVerbRevealsTheLayersPanel() {
-    // The op the verb returns, applied to a dock without Layers, is what the
-    // menu does: the first toggle shows the panel, the second hides it.
+@Test func applyingTheLayersToggleRevealsTheLayersPanel() {
+    // The route's op, applied to a dock without Layers, is what the menu does:
+    // the first toggle shows the panel, the second hides it.
     var l = WorkspaceLayout.fromParts(
         version: layoutVersion, name: "Test",
         anchored: [(.right, Dock(id: DockId(0), groups: [PanelGroup(panels: [.color])],
                                  width: defaultDockWidth))],
         floating: [], hiddenPanels: [], zOrder: [], focusedPanel: nil,
         appearance: "dark_gray", paneLayout: nil, nextId: 1)
-    let verb = WindowLayoutVerb.op("toggle_panel", params: ["panel": "layers"])!
+    var ops: [[String: Any]] = []
+    let toggle = { _ = WindowLayoutRoute.dispatch("toggle_panel", params: ["panel": "layers"],
+                                                  model: nil) { ops.append($0) } }
     #expect(!l.isPanelVisible(.layers))
-    layoutApply(&l, verb)
+    toggle()
+    #expect(ops.count == 1, "one op reached the sink, got \(ops.count)")
+    for op in ops { layoutApply(&l, op) }
     #expect(l.panelOnScreen(.layers), "shown by the first toggle")
-    layoutApply(&l, verb)
+    ops.removeAll()
+    toggle()
+    for op in ops { layoutApply(&l, op) }
     #expect(!l.isPanelVisible(.layers), "hidden by the second")
 }
 
@@ -206,4 +203,44 @@ private func pixel(_ path: String, x: Double, yFromTop: Double, viewWidth: Doubl
     FifoLive.dialogAction = nil
     #expect(!FifoDialogDrive.open("boolean_options"))
     #expect(!FifoDialogDrive.act("boolean_options_confirm", params: [:]))
+}
+
+// ── Row 386: the Window toggles run their actions' YAML ──
+// `WindowLayoutRoute` runs `toggle_pane` / `toggle_panel` through the Layers
+// table's `layout` arm, which evaluates the YAML's `kind: param.X` and hands the
+// op to the caller's sink. The menu holds no document when no window has focus,
+// and these toggles work without one, so every row here passes model nil.
+
+@Test func theWindowTogglesRunTheirActionsYaml() {
+    let rows: [(String, [String: Any], String, String)] = [
+        ("toggle_panel", ["panel": "layers"], "toggle_panel", "layers"),
+        ("toggle_panel", ["panel": "magic_wand"], "toggle_panel", "magic_wand"),
+        ("toggle_pane", ["pane": "dock"], "toggle_pane", "dock"),
+        ("toggle_pane", ["pane": "toolbar"], "toggle_pane", "toolbar"),
+    ]
+    for (action, params, op, kind) in rows {
+        var got: [[String: Any]] = []
+        let taken = WindowLayoutRoute.dispatch(action, params: params, model: nil) { got.append($0) }
+        #expect(taken, "\(action) \(params) is the route's")
+        #expect(got.count == 1, "\(action) \(params): one op reached the sink, got \(got.count)")
+        #expect(got.first?["op"] as? String == op && got.first?["kind"] as? String == kind
+                    && got.first?.count == 2,
+                "\(action) \(params): the YAML's op, got \(got)")
+    }
+}
+
+@Test func aWindowToggleOutsideItsDeclaredValuesIsNotTheRoutes() {
+    // A layout parser reads an unknown panel as Layers and an unknown pane as
+    // the canvas, so the route checks the action's own declared enum first.
+    // Tile's YAML holds no `layout` effect (`tile`), so it stays WindowLayoutVerb's.
+    let rows: [(String, [String: Any])] = [
+        ("toggle_panel", ["panel": "no_such_panel"]), ("toggle_panel", [:]),
+        ("toggle_pane", ["pane": "no_such_pane"]), ("select_all", [:]), ("tile_panes", [:]),
+    ]
+    for (action, params) in rows {
+        var got: [[String: Any]] = []
+        let taken = WindowLayoutRoute.dispatch(action, params: params, model: nil) { got.append($0) }
+        #expect(!taken, "\(action) \(params) is not the route's")
+        #expect(got.isEmpty, "\(action) \(params) applied \(got)")
+    }
 }
