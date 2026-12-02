@@ -174,8 +174,12 @@ private func outcomes(_ c: [String: Any]) throws -> [[String: String]] {
         HostWindow.saveAllThenClose = { asked.saveAll = true }
         HostDocument.savedText = { _ in hostSaved }
         let pbName = "jas.bare-verb-law.\(UUID().uuidString)"
+        // Never `releaseGlobally()`: no other test in the suite releases its private
+        // pasteboard, and from #1252 (which released all 24 of these) main's Swift lane
+        // HUNG in 3 of 5 CI runs, against 10 of 10 passing before it. The release was
+        // the one pasteboard call #1252 added that no prior test made; it is the
+        // differential suspect, NOT a proven cause (the hang never reproduced locally).
         let pasteboard = NSPasteboard(name: NSPasteboard.Name(rawValue: pbName))
-        defer { pasteboard.releaseGlobally() }
         let m = Model(document: doc)
         if !setup.isEmpty {
             LayersPanel.runEffectsForTest(actionName: "bare_verb_setup", effects: setup, model: m,

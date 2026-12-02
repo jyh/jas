@@ -17,12 +17,17 @@ import AppKit
 /// reaches this seam with edits still unsaved is asked about again rather than
 /// closing over them. Neither default can lose an edit.
 ///
-/// A SEAM, as `PdfExport.save` is: `swift test` has no application to
-/// terminate, so a test replaces both to record the request, and restores
-/// them.
+/// A SEAM, as `PdfExport.save` is. The LIBRARY's default REFUSES: it records
+/// the request by name (``HostRequests/refused``) and does nothing else; the
+/// app installs ``terminateTheApplication`` at launch
+/// (``HostRequests/installProduction()``). Until row 377 the default WAS the
+/// terminate, and in a test process that returns and then ends the whole run
+/// with exit 0 and no summary, so a test that forgot its stub skipped every
+/// test after it and read green. A test that wants the request replaces both
+/// to record it, holding `hostSeamLock`, and restores them.
 public enum HostWindow {
-    nonisolated(unsafe) public static var closeWindow: () -> Void = terminateTheApplication
-    nonisolated(unsafe) public static var saveAllThenClose: () -> Void = terminateTheApplication
+    nonisolated(unsafe) public static var closeWindow: () -> Void = { HostRequests.refuse("app.close_window") }
+    nonisolated(unsafe) public static var saveAllThenClose: () -> Void = { HostRequests.refuse("app.save_all_then_close") }
 
     /// The production request: quit through the app's own terminate path.
     public static func terminateTheApplication() {

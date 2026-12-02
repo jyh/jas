@@ -12,11 +12,18 @@ import AppKit
 /// (``MenuActions/revertDocument(_:saved:)``), so an unmodified revert never
 /// touches the disk.
 ///
-/// A SEAM, as ``HostWindow`` and `PdfExport.save` are: `swift test` holds no
-/// file for a corpus case, so a test replaces it with the case's
-/// `host_saved_svg` and restores it.
+/// A SEAM, as ``HostWindow`` and `PdfExport.save` are. The LIBRARY's default
+/// REFUSES: it records `doc.revert` by name (``HostRequests/refused``) and
+/// returns no version, so the document reverts to nothing; the app installs
+/// ``readTheSavedFile`` at launch (``HostRequests/installProduction()``, row
+/// 377), whose error path raises an alert no test can answer. A corpus case
+/// replaces it with its `host_saved_svg`, holding `hostSeamLock`, and restores
+/// it.
 public enum HostDocument {
-    nonisolated(unsafe) public static var savedText: (Model) -> String? = readTheSavedFile
+    nonisolated(unsafe) public static var savedText: (Model) -> String? = { _ in
+        HostRequests.refuse("doc.revert")
+        return nil
+    }
 
     /// The production read: `model.filename` from disk. A document never saved
     /// (`Untitled-`) has no file and reverts to nothing. A file over 100 MB, or
