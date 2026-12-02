@@ -114,10 +114,12 @@ actions:
       names it in its reply (`"close_window": true`) for the shell to act on,
       as `remove_tab` names a tab removal. Reached from `quit` when no
       document is modified, and from Save Changes' Don't Save. The browser
-      app has no window of its own to close, so there it does nothing.
+      app has no window of its own to close, so there it does nothing. The
+      effect `app.close_window` is that request: the interpreter records it
+      for the host and does nothing else.
     category: file
     effects:
-      - log: "close_window"
+      - app.close_window
   save_all_then_close:
     description: >
       Save every modified document, then close the application window. The
@@ -128,10 +130,12 @@ actions:
       `close_window` names a bare close. It is never `close_window`, because a
       shell that closed on that before saving would lose the edits. Reached
       from Save Changes' Save All. The browser app has no window of its own
-      to close, so there it does nothing.
+      to close, so there it does nothing. The effect
+      `app.save_all_then_close` is that request: the interpreter records it
+      for the host, never as a bare close, and does nothing else.
     category: file
     effects:
-      - log: "save_all_then_close"
+      - app.save_all_then_close
 
   # ── Edit ──────────────────────────────────────────────────
   undo:

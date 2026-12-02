@@ -1545,6 +1545,19 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
             store.pending_menu = menu_id
         return
 
+    # app.close_window / app.save_all_then_close -- the two window requests the
+    # HOST carries out (STATUS-jas row 374): close the application window, or
+    # save every modified document and close only after every save succeeded.
+    # Each is recorded on the store (`pending_close_window`,
+    # `pending_save_all_then_close`); the operand is ignored. The second never
+    # sets the first.
+    if "app.close_window" in effect:
+        store.pending_close_window = True
+        return
+    if "app.save_all_then_close" in effect:
+        store.pending_save_all_then_close = True
+        return
+
     if "open_dialog" in effect:
         od = effect["open_dialog"]
         dlg_id = od.get("id", "") if isinstance(od, dict) else str(od)

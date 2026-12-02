@@ -5812,6 +5812,7 @@ mod tests {
         "dialog_actions/model_verbs.json",
         "dialog_actions/symbol_actions.json",
         "dialog_actions/layer_options.json",
+        "dialog_actions/save_changes.json",
     ];
 
     /// THE ACTION CORPUS, INSIDE AN OPEN DIALOG (design
@@ -5876,6 +5877,16 @@ mod tests {
             let mut at_open: Option<String> = None;
             let mut step_failed = false;
             let mut pdf_export: Option<String> = None;
+            // The window requests a step's reply NAMED (row 374), from an
+            // action's reply and a dialog event's alike: `close_window` and
+            // `save_all_then_close`, each a bool the shell acts on.
+            let (mut close_window, mut save_all_then_close) = (false, false);
+            let mut note_window = |reply: &str| {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(reply) {
+                    close_window |= v["close_window"].as_bool() == Some(true);
+                    save_all_then_close |= v["save_all_then_close"].as_bool() == Some(true);
+                }
+            };
             for step in tc["actions"].as_array().unwrap() {
                 if let Some(od) = step.get("open_dialog") {
                     let id = od["id"].as_str().unwrap();
@@ -5953,6 +5964,7 @@ mod tests {
                     if let Some(pid) = step.get("panel") { msg["panel"] = pid.clone(); }
                     let msg = msg.to_string();
                     let (reply, err) = dispatch(e, &msg);
+                    note_window(&reply);
                     if reply.is_empty() {
                         failures.push(format!("{name}: the action {action} was refused: {err}"));
                         step_failed = true;
@@ -5980,6 +5992,7 @@ mod tests {
                     if let Some(v) = ev.get("value") { msg["value"] = v.clone(); }
                     let msg = msg.to_string();
                     let reply = take(unsafe { jas_dialog_event(e, msg.as_ptr(), msg.len()) });
+                    note_window(&reply);
                     if let Some(f) = serde_json::from_str::<serde_json::Value>(&reply).ok()
                         .and_then(|v| v["export_pdf"].as_str().map(str::to_string)) {
                         pdf_export = Some(f);
@@ -6005,6 +6018,14 @@ mod tests {
             let want_pdf = tc.get("expected_pdf_export").and_then(|v| v.as_bool()).unwrap_or(false);
             if want_pdf != pdf_export.is_some() {
                 failures.push(format!("{name}: a PDF export was named {pdf_export:?}, the corpus wants {want_pdf}"));
+            }
+            // `expected_close_window` / `expected_save_all_then_close`: which
+            // window request a reply named, and no case names one unasked.
+            for (key, got) in [("close_window", close_window), ("save_all_then_close", save_all_then_close)] {
+                let want = tc.get(&format!("expected_{key}")).and_then(|v| v.as_bool()).unwrap_or(false);
+                if want != got {
+                    failures.push(format!("{name}: a reply named {key} = {got}, the corpus wants {want}"));
+                }
             }
             let en = engine_of(e);
             let store = en.store.borrow();

@@ -215,7 +215,13 @@ RUST_CMD_PREFIX = ("toggle_pane", "toggle_panel")
 # draw until the trigger lands (row 78 step 2).
 # 7 on 2026-11-17: `save_brush_library` opens its dialog and
 # `open_brush_libraries_menu` runs `open_menu` (STATUS-jas row 8's wiring).
-MIN_LOG_ONLY = 7
+# 5 on 2026-12-01 (STATUS-jas row 374): `close_window` and
+# `save_all_then_close` LEFT together. Each runs a declared effect now
+# (`app.close_window`, `app.save_all_then_close`) that the reference records
+# on its store, the engine names in its reply and Swift's `HostWindow` seam
+# carries out, all three driven by the dialog-action corpus's
+# `save_changes.json`. Two leaving at once is why the delta is 2.
+MIN_LOG_ONLY = 5
 # Of those, the ones that DECLARE `native: <reason>` (host acts: an OS dialog,
 # the dock), each verified native in both ports. EXACT, as MIN_LOG_ONLY is.
 # 4 on 2026-10-26: open_file, save_as, revert, toggle_panel (item 8 class H;
