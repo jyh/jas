@@ -2492,22 +2492,36 @@ fn run_yaml_effect(
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
 
-    // Bare-string effects: `- snapshot` → {snapshot: null}
+    // Bare-string effects: `- snapshot` → {snapshot: null}. Every bare verb
+    // other than these two IS its one-key form (`- doc.revert` is
+    // `{doc.revert: null}`), so it runs through the arms below, the ones
+    // written for it (row 376). Until then this branch returned having done
+    // NOTHING for every other bare verb: web Edit > Copy wrote no clipboard,
+    // and the orphan confirms' Delete and Cut deleted nothing. The schema
+    // closes the set of bare verbs (`schema/action.schema.json`).
     if let Some(name) = eff.as_str() {
         if name == "snapshot" {
             if let Some(tab) = st.tabs.get_mut(st.active_tab) {
                 tab.model.begin_txn();
             }
-        } else if name == "close_dialog" {
+            return deferred;
+        }
+        if name == "close_dialog" {
             // Dialog effects are applied outside the AppState borrow.
             deferred.push(serde_json::json!({"close_dialog": null}));
-        } else if name == "doc.revert" {
-            // File > Revert's YAML is the bare verb (row 374): the same arm as
-            // its one-key form below. ⚠️ Every bare verb NOT named in this
-            // branch returns here having done nothing; `doc.revert` reached
-            // only the map arm until its pipeline test caught it.
-            crate::workspace::clipboard::apply_revert(st);
+            return deferred;
         }
+        let mut one = serde_json::Map::new();
+        one.insert(name.to_string(), serde_json::Value::Null);
+        return run_yaml_effect(&serde_json::Value::Object(one), eval_ctx, st, action_name);
+    }
+
+    // clear_dialog_snapshot (an OK action's, before its close_dialog): the
+    // web's dialog is a signal (`dialog_view`) whose close never restores a
+    // snapshot, so there is nothing to clear here and this does NOTHING, on
+    // purpose. The arm is explicit so the silence is the web's, not an
+    // unknown key's (row 376; the shared runner clears the store's).
+    if eff.get("clear_dialog_snapshot").is_some() {
         return deferred;
     }
 
