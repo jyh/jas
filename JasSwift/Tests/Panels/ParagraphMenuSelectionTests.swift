@@ -67,3 +67,28 @@ private func wrapper(_ model: Model, _ i: Int) -> [String] {
                 "\(cmd)'s transaction is named by its action, got \(model.journal.last?.name ?? "nil")")
     }
 }
+
+// Row 389: the interpreter's `toggle_paragraph_field` takes the two flags the
+// panel has, as the engine's arm does (`hanging_punctuation`, which the shipped
+// menu uses, and `hyphenate`), and names any other field unknown under the
+// engine's key rather than writing nothing in silence.
+@Test func toggleParagraphFieldFlipsHyphenateAndNamesAnUnknownField() {
+    let model = Model()
+    model.setDocumentForTest(svgToDocument(twoParagraphs))
+    select(model, 0)
+    func hyphenate() -> String {
+        guard case .text(let t) = model.document.getElement([0, 0]),
+              let w = t.tspans.first(where: { $0.jasRole == "paragraph" }) else { return "no wrapper" }
+        return w.jasHyphenate.map { "\($0)" } ?? "nil"
+    }
+    #expect(hyphenate() == "nil", "CONTROL: the first paragraph does not hyphenate")
+    var diags: [Diagnostic] = []
+    runEffects([["toggle_paragraph_field": "hyphenate"]], ctx: [:], store: model.stateStore,
+               platformEffects: [:], model: model, diagnostics: &diags)
+    #expect(hyphenate() == "true", "the flag flipped on the selected paragraph")
+    #expect(diags.isEmpty, "a known field is not named: \(diags.map(\.key))")
+    runEffects([["toggle_paragraph_field": "no_such_field"]], ctx: [:], store: model.stateStore,
+               platformEffects: [:], model: model, diagnostics: &diags)
+    #expect(diags.map { "\($0.key) \($0.reason)" } == ["toggle_paragraph_field:no_such_field unknown_effect"])
+    #expect(hyphenate() == "true", "an unknown field writes nothing")
+}

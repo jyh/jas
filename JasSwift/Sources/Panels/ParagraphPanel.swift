@@ -4,7 +4,8 @@
 /// `jas:hanging-punctuation` on every paragraph wrapper tspan in the
 /// selection (omitted when toggled off, identity rule). Reset Panel
 /// restores every Paragraph control to its default and removes the
-/// corresponding paragraph attributes from the selection.
+/// corresponding paragraph attributes from the selection. Both run their
+/// actions' YAML through the interpreter (row 389).
 
 public enum ParagraphPanel {
     /// Source of truth is workspace/panels/paragraph.yaml's `menu:`
@@ -20,32 +21,14 @@ public enum ParagraphPanel {
         switch cmd {
         case "close_panel":
             layoutApply(&layout, opClosePanel(addr))
-        case "toggle_hanging_punctuation":
+        // Hanging Punctuation and Reset Panel run their actions' YAML
+        // (`toggle_paragraph_field: hanging_punctuation`,
+        // `reset_paragraph_panel`; row 389), whose interpreter arms
+        // sync the panel from the selection and apply it, as the engine does.
+        // The batch names the undo step with the action.
+        case "toggle_hanging_punctuation", "reset_paragraph_panel":
             guard let model = model else { return }
-            // Sync from selection so untouched fields keep current
-            // values, then flip hanging_punctuation in panel state and
-            // re-apply (the apply commits the flag onto the wrapper).
-            let pid = "paragraph_panel_content"
-            let store = model.stateStore
-            if !store.hasPanel(pid),
-               let ws = WorkspaceData.load() {
-                store.initPanel(pid, defaults: ws.panelStateDefaults(pid))
-            }
-            let overrides = paragraphPanelLiveOverrides(model: model)
-            for (k, v) in overrides { store.setPanel(pid, k, v) }
-            let cur = (store.getPanel(pid, "hanging_punctuation") as? Bool) ?? false
-            store.setPanel(pid, "hanging_punctuation", !cur)
-            applyParagraphPanelToSelection(
-                store: store, controller: Controller(model: model))
-        case "reset_paragraph_panel":
-            guard let model = model else { return }
-            let pid = "paragraph_panel_content"
-            let store = model.stateStore
-            if !store.hasPanel(pid),
-               let ws = WorkspaceData.load() {
-                store.initPanel(pid, defaults: ws.panelStateDefaults(pid))
-            }
-            resetParagraphPanel(store: store, controller: Controller(model: model))
+            LayersPanel.dispatchYamlAction(cmd, model: model)
         case "open_paragraph_justification":
             // Open the Justification dialog. The DockPanelView dispatch
             // wrapper compares store.getDialogId() before/after and
