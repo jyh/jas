@@ -2788,3 +2788,73 @@ mod tests {
         assert!(seen >= 9, "the fixture's written vectors reached the arm ({seen})");
     }
 }
+
+/// THE BARE-VERB LAW on the ENGINE's route (STATUS-jas row 378): every bare
+/// verb the schema declares does what its one-key form does, through the same
+/// `run_batch` (pre-flight, then the real run) and production [`EngineHost`]
+/// every engine door uses. The cases are `test_fixtures/bare_verbs/bare_verbs.json`
+/// (`interpreter::bare_verb_corpus`), the verbs the schema's.
+#[cfg(test)]
+mod bare_verb_law_tests {
+    use super::*;
+    use crate::interpreter::bare_verb_corpus as corpus;
+    use serde_json::json;
+
+    const PORT: &str = "engine";
+
+    /// Everything a bare verb can touch on the engine: the document (its
+    /// selection included), the journal, the dialog and its preview snapshot,
+    /// the store's state, every request the host names for the shell, and the
+    /// run's own verdict (a refusal names what it refused).
+    fn fingerprint(store: &StateStore, model: &Model, host: &EngineHost,
+                   ran: &Result<Ran, Refusal>) -> Value {
+        json!({
+            "document": corpus::document_json(model.document()),
+            "journal_head": model.journal_head(),
+            "can_undo": model.can_undo(),
+            "is_modified": model.is_modified(),
+            "in_txn": model.in_txn(),
+            "dialog_id": store.dialog_id(),
+            "dialog_snapshot": store.has_dialog_snapshot(),
+            "state": store.eval_context(),
+            "closed_window": host.closed_window,
+            "save_all_then_close": host.save_all_then_close,
+            "clipboard_write": host.clipboard_write,
+            "export_pdf": host.export_pdf,
+            "removed_tab": host.removed_tab,
+            "timers": host.timers.len(),
+            "ran": format!("{ran:?}"),
+        })
+    }
+
+    /// (nothing, one-key, bare) for one case: three fresh engines on ONE
+    /// decode of the setup file, the setup run as its own batch, then the
+    /// subject batch.
+    fn outcomes(case: &Value) -> [Value; 3] {
+        let ws = crate::interpreter::workspace::Workspace::load().unwrap();
+        let actions = ws.actions().clone();
+        let dialogs = ws.data()["dialogs"].clone();
+        let doc = crate::geometry::svg::open_svg_document(&corpus::svg(case["setup_svg"].as_str().unwrap()));
+        let saved = case.get("host_saved_svg").and_then(Value::as_str).map(corpus::svg);
+        corpus::subjects(case).map(|subject| {
+            let mut store = StateStore::new();
+            let mut model = Model::new(doc.clone(), None);
+            let setup = corpus::setup(case);
+            if !setup.is_empty() {
+                let mut host = EngineHost::default().with_saved_svg(saved.clone());
+                let r = run_batch(None, &setup, json!({}), &json!({}), &mut store, &mut model,
+                                  &actions, &dialogs, &mut host);
+                assert!(r.is_ok(), "{}: the setup ran on the engine: {r:?}", case["verb"]);
+            }
+            let mut host = EngineHost::default().with_saved_svg(saved.clone());
+            let ran = run_batch(None, &subject, json!({}), &json!({}), &mut store, &mut model,
+                                &actions, &dialogs, &mut host);
+            fingerprint(&store, &model, &host, &ran)
+        })
+    }
+
+    #[test]
+    fn a_bare_verb_does_what_its_one_key_form_does_on_the_engine() {
+        corpus::assert_all(PORT, &corpus::checked_cases(), outcomes);
+    }
+}

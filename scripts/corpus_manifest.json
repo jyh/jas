@@ -216,6 +216,24 @@
       },
       "notes": "conformance.json compiled from workspace/tests/expressions.yaml. The reference gates the SOURCE yaml directly (test_expr.py), not this compiled artifact — so 'reference' is intentionally not required here but IS required on the workspace/tests/expressions.yaml row."
     },
+    "test_fixtures/bare_verbs": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "reference",
+        "rust",
+        "swift"
+      ],
+      "port_symmetry": true,
+      "runner_symmetry": true,
+      "checker": null,
+      "checker_gap": "None needed: the law is internal to each runner (a bare verb leaves the state its one-key form leaves, and the one-key form acts on the case's setup), so each runner compares its own three runs and there is no golden.",
+      "claim_style": {
+        "reference": "pathlib / chain (workspace_interpreter/tests/test_bare_verbs.py) + data references",
+        "rust": "path reference (test_fixtures/bare_verbs/bare_verbs.json in src/interpreter/bare_verb_corpus.rs, read by the engine's arm in panel_behavior.rs and the web's in renderer.rs) + data references",
+        "swift": "path reference (test_fixtures/bare_verbs/bare_verbs.json in Tests/BareVerbLawTests.swift) + data references"
+      },
+      "notes": "THE BARE-VERB LAW (STATUS-jas row 378): one case per bare verb the schema declares ($defs.effect's string enum; every runner derives the list from the schema and refuses a verb with no case). Four runners read it: the reference, the engine (run_batch with the production EngineHost), the web runner (run_yaml_effects_named) and the Mac's action route (LayersPanel.runEffectsForTest). Row 376's defect, the web dropping every bare verb its bare branch did not name, is the mutant it exists for."
+    },
     "test_fixtures/clipboard": {
       "kind": "fixtures",
       "required_consumers": [

@@ -1,0 +1,71 @@
+{
+  "law": "THE BARE-VERB LAW (STATUS-jas row 378). The schema closes the set of bare-string effects (schema/action.schema.json, $defs.effect, the string enum). In EVERY runner, a bare verb V does exactly what its one-key form {V: null} does: run on the same setup, the two leave the same state. And the one-key form must DO something on that setup (its state differs from running nothing), unless the runner declares the verb a no-op for itself, with a reason, in no_op; a declared no-op must then change nothing. Each runner derives the verb list from the schema, not from this file, and refuses a verb with no case here, a case for a verb the schema does not declare, and a duplicate. Row 376 is the defect this exists for: the web runner's bare branch returned having done nothing for every bare verb it did not name, while the one-key arms below it worked.",
+  "setup_rule": "setup and then are lists of ONE-KEY effects (objects), never a bare string and never a dispatch, so the setup cannot depend on the branch under test. setup runs as its own batch before the subject; then (if present) runs in the subject's batch, after it. host_saved_svg names the file the host holds as the document's saved version (for doc.revert).",
+  "ports": ["reference", "engine", "web", "swift"],
+  "cases": [
+    {
+      "verb": "app.close_window",
+      "setup_svg": "two_rects.svg",
+      "setup": [],
+      "observable": "the host is asked to close the window",
+      "no_op": {
+        "web": "the web app runs in a browser tab it does not own, so its two window requests are a declared nothing (STATUS-jas row 374)"
+      }
+    },
+    {
+      "verb": "app.save_all_then_close",
+      "setup_svg": "two_rects.svg",
+      "setup": [],
+      "observable": "the host is asked to save every modified document and then close",
+      "no_op": {
+        "web": "the web app runs in a browser tab it does not own, so its two window requests are a declared nothing (STATUS-jas row 374)"
+      }
+    },
+    {
+      "verb": "clear_dialog_snapshot",
+      "setup_svg": "two_rects.svg",
+      "setup": [{"open_dialog": {"id": "paragraph_hyphenation"}}],
+      "observable": "the open dialog's preview snapshot is gone, so a close no longer restores it",
+      "no_op": {
+        "web": "the web's dialog is a signal whose close never restores a snapshot, so there is nothing to clear (row 376)"
+      }
+    },
+    {
+      "verb": "close_dialog",
+      "setup_svg": "two_rects.svg",
+      "setup": [{"open_dialog": {"id": "paragraph_hyphenation"}}],
+      "observable": "the dialog is closed",
+      "no_op": {}
+    },
+    {
+      "verb": "doc.copy_selection_to_clipboard",
+      "setup_svg": "two_rects.svg",
+      "setup": [{"doc.op": {"op": "select_all"}}],
+      "observable": "the selection is copied (the clipboard is written); the document is unchanged",
+      "no_op": {}
+    },
+    {
+      "verb": "doc.delete_selection",
+      "setup_svg": "two_rects.svg",
+      "setup": [{"doc.op": {"op": "select_all"}}],
+      "observable": "the selected elements are deleted",
+      "no_op": {}
+    },
+    {
+      "verb": "doc.revert",
+      "setup_svg": "preservation_artboard_attrs.svg",
+      "host_saved_svg": "preservation_artboard_attrs.svg",
+      "setup": [{"doc.op": {"op": "select_all"}}, {"doc.op": {"op": "hide_selection"}}],
+      "observable": "the modified document becomes the saved version again",
+      "no_op": {}
+    },
+    {
+      "verb": "snapshot",
+      "setup_svg": "two_rects.svg",
+      "setup": [],
+      "then": [{"doc.op": {"op": "select_all"}}],
+      "observable": "an undo checkpoint is opened on the active document, so the selection change after it is journaled with it; alone in a batch that already owns its transaction, a snapshot changes nothing a batch can see, which is why the case has a then",
+      "no_op": {}
+    }
+  ]
+}

@@ -644,6 +644,17 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
         store.copy_selection_to_clipboard()
         return None
 
+    # doc.delete_selection — the reference-aware delete's OK path
+    # (`delete_orphan_confirm_ok`, `cut_orphan_confirm_ok`): delete every
+    # selected element through the op layer's `delete_selection` op, as the
+    # engine does (`effects.rs`). The selection survives the confirm dialog, so
+    # this deletes exactly what the person was about to delete. The operand is
+    # ignored. Until row 378 the reference had no arm here, so the confirm's OK
+    # closed the dialog having deleted nothing.
+    if "doc.delete_selection" in effect:
+        store.apply_op({"op": "delete_selection"})
+        return None
+
     # doc.paste: { text: <expr>, offset: <number>, preserve_layers: <bool> } —
     # the paste actions: the clipboard text the expression names (the shell's
     # read, `param.clipboard`; null when the read failed) through the op
