@@ -7,19 +7,39 @@ key it has no arm for. Only Rust's engine reported one (`UnknownEffect`).
 
 Now the fall-through appends `{"level": "warning", "key": <verb>, "reason":
 "unknown_effect"}` to the batch's diagnostics. The census below drives every
-one-key verb the schema declares and requires the set the reference does not
-run to equal NOT_RUN, a declaration with a reason per verb, both ways: a new
-silent verb reds, and so does a declared one the reference now runs.
+one-key verb the shipped workspace uses and requires the set the reference
+does not run to equal its declaration, both ways: a new silent verb reds, and
+so does a declared one the reference now runs.
+
+Row 381 gave the census to the two active ports. The population and every
+runner's declaration live in ONE shared fixture,
+`test_fixtures/unknown_effect/shipped_verbs.json`, so the three not-run sets
+read side by side. The population is pinned there because "the first shipped
+argument" is an ORDER: Python reads the workspace in file order, a Rust
+`serde_json` map is sorted and a Swift dictionary has none, so three walks
+would drive three different arguments. This file owns the population: its
+freshness test reds when the shipped workspace moves, and
+
+    python -m workspace_interpreter.tests.test_unknown_effect --write
+
+rewrites `verbs` (and nothing else) from the walk below.
 """
 
 import json
 import pathlib
+import sys
 
 from workspace_interpreter.effects import run_effects
 from workspace_interpreter.state_store import StateStore
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 WORKSPACE = json.loads((ROOT / "workspace" / "workspace.json").read_text(encoding="utf-8"))
+FIXTURE_PATH = ROOT / "test_fixtures" / "unknown_effect" / "shipped_verbs.json"
+PORT = "reference"
+
+
+def _fixture() -> dict:
+    return json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
 
 
 def _unknown(effects: list) -> list[str]:
@@ -43,53 +63,13 @@ def test_the_as_binding_is_not_the_verb():
     assert _unknown([{"doc.planted_verb": None, "as": "x"}]) == ["doc.planted_verb"]
 
 
-# ── the census: every verb the SHIPPED workspace uses ─────────────────────
+# ── the population: every verb the SHIPPED workspace uses ─────────────────
 #
-# The population is the shipped one: each one-key verb an effect list in
-# `workspace/workspace.json` uses, driven with its FIRST shipped argument (a
-# null argument reads an arm guarded on its argument's shape, `foreach` or
-# `layout`, as unknown). What the reference does not run is declared below by
-# family, each with its reason. LIMIT: one argument per verb; a verb whose arm
-# runs some arguments and not others is read by its first.
-
-_HOST_LAYOUT = "the pane and dock layout is the host's (each port's layout runtime); the interpreter holds none"
-_HOST_VIEW = "the viewport (zoom, fit) is the host's; the interpreter holds none"
-_HOST_APPEARANCE = "the app's appearance (its theme) is the host's"
-_HOST_FILE = "the file save is the host's (Rust's engine names it for its shell; Swift's PdfExport seam)"
-_ALGORITHM = ("geometry with no live Python implementation (transcripts/REFERENCE_CENSUS.md: align, "
-              "boolean and the transforms are frozen_only); a caller supplies it through platform_effects")
-_PARAGRAPH = ("the paragraph-apply law has no live Python implementation: the ports' paragraph_host "
-              "runs it, and test_fixtures/paragraph_apply is read by Rust and Swift only (row 383)")
-_BRUSH_CONFIRM = ("the brush-options confirm (a per-mode dispatch over the brush library) has no live "
-                  "Python implementation; the only Python is the frozen app's platform effect, "
-                  "jas/tools/yaml_tool_effects.py (row 383)")
-
-NOT_RUN = {
-    **{v: _HOST_LAYOUT for v in (
-        "layout", "load_layout", "save_layout", "delete_layout", "revert_layout", "reset_layout",
-        "tile", "maximize", "restore", "close_panel", "show_panel", "create_child", "remove_child")},
-    **{v: _HOST_VIEW for v in (
-        "doc.zoom.apply", "doc.zoom.fit_all_artboards", "doc.zoom.fit_elements", "doc.zoom.fit_rect",
-        "doc.zoom.set")},
-    **{v: _HOST_APPEARANCE for v in ("save_appearance", "switch_appearance")},
-    "geometry.export_pdf": _HOST_FILE,
-    **{v: _ALGORITHM for v in (
-        "align_bottom", "align_horizontal_center", "align_left", "align_right", "align_top",
-        "align_vertical_center", "distribute_bottom", "distribute_horizontal_center",
-        "distribute_horizontal_spacing", "distribute_left", "distribute_right", "distribute_top",
-        "distribute_vertical_center", "distribute_vertical_spacing",
-        "boolean_crop", "boolean_divide", "boolean_exclude", "boolean_exclude_compound",
-        "boolean_intersection", "boolean_intersection_compound", "boolean_merge",
-        "boolean_subtract_back", "boolean_subtract_front", "boolean_subtract_front_compound",
-        "boolean_trim", "boolean_union", "boolean_union_compound", "make_compound_shape",
-        "release_compound_shape", "expand_compound_shape", "repeat_boolean_operation",
-        "doc.rotate.apply", "doc.scale.apply", "doc.shear.apply", "doc.preview.clear",
-        "doc.preview.restore", "doc.translate_selection", "release_transform")},
-    "toggle_paragraph_field": _PARAGRAPH,
-    "reset_paragraph_panel": _PARAGRAPH,
-    "brush.options_confirm": _BRUSH_CONFIRM,
-}
-
+# Each one-key verb an effect list in `workspace/workspace.json` uses, with its
+# FIRST shipped argument (a null argument reads an arm guarded on its
+# argument's shape, `foreach` or `layout`, as unknown). LIMIT: one argument per
+# verb; a verb whose arm runs some arguments and not others is read by its
+# first.
 
 def _schema_one_key_verbs() -> set[str]:
     schema = json.loads((ROOT / "schema" / "action.schema.json").read_text(encoding="utf-8"))
@@ -117,7 +97,7 @@ def _shipped_first_args() -> dict:
                 walk(v, True)
 
     walk(WORKSPACE, False)
-    return first
+    return dict(sorted(first.items()))
 
 
 def test_the_census_reads_the_shipped_population():
@@ -130,21 +110,44 @@ def test_the_census_reads_the_shipped_population():
     assert {"doc.op", "open_dialog", "set", "dispatch"} <= set(first)
 
 
+def test_the_shared_population_is_the_shipped_one():
+    """The fixture's `verbs` is this walk's, argument for argument, so Rust and
+    Swift drive what the reference drives. Stale after a workspace change:
+    run this module with `--write`."""
+    pinned = _fixture()["verbs"]
+    walked = _shipped_first_args()
+    added = sorted(set(walked) - set(pinned))
+    gone = sorted(set(pinned) - set(walked))
+    moved = sorted(v for v in set(walked) & set(pinned) if walked[v] != pinned[v])
+    assert not (added or gone or moved), (
+        f"shipped_verbs.json is stale (added {added}, gone {gone}, argument moved {moved}): "
+        "python -m workspace_interpreter.tests.test_unknown_effect --write")
+
+
+def test_every_declaration_names_a_family_with_a_reason():
+    fx = _fixture()
+    families = fx["families"]
+    assert all(isinstance(r, str) and r.strip() for r in families.values()), families
+    assert set(fx["not_run"]) == set(fx["ports"]), (fx["ports"], sorted(fx["not_run"]))
+    for port, declared in fx["not_run"].items():
+        unknown_verb = sorted(set(declared) - set(fx["verbs"]))
+        unknown_family = sorted({f for f in declared.values() if f not in families})
+        assert not unknown_verb, f"{port} declares verbs outside the population: {unknown_verb}"
+        assert not unknown_family, f"{port} names families the fixture does not hold: {unknown_family}"
+    used = {f for declared in fx["not_run"].values() for f in declared.values()}
+    assert not sorted(set(families) - used), f"families no port uses: {sorted(set(families) - used)}"
+
+
 def test_every_shipped_verb_the_reference_does_not_run_is_declared_and_no_declaration_is_stale():
     from workspace_interpreter.state_store import _op_layer_on_path
     _op_layer_on_path()
-    unrun = set()
-    for verb, arg in sorted(_shipped_first_args().items()):
-        if verb in _unknown_of(verb, arg):
-            unrun.add(verb)
-    silent = sorted(unrun - set(NOT_RUN))
-    stale = sorted(set(NOT_RUN) - unrun)
+    fx = _fixture()
+    unrun = {verb for verb, arg in fx["verbs"].items() if verb in _unknown([{verb: arg}])}
+    declared = set(fx["not_run"][PORT])
+    silent = sorted(unrun - declared)
+    stale = sorted(declared - unrun)
     assert not silent, f"shipped verbs the reference does not run, undeclared: {silent}"
     assert not stale, f"declared not-run, but the reference runs them now: drop the rows: {stale}"
-
-
-def _unknown_of(verb, arg) -> list[str]:
-    return _unknown([{verb: arg}])
 
 
 def test_reset_boolean_panel_forgets_the_last_operation():
@@ -157,3 +160,16 @@ def test_reset_boolean_panel_forgets_the_last_operation():
     run_effects([{"reset_boolean_panel": True}], {}, store, diagnostics=d)
     assert store.get("last_boolean_op") is None
     assert [x for x in d if x.get("reason") == "unknown_effect"] == []
+
+
+def _write_population() -> None:
+    fx = _fixture()
+    fx["verbs"] = _shipped_first_args()
+    FIXTURE_PATH.write_text(json.dumps(fx, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="")
+    print(f"wrote {len(fx['verbs'])} verbs to {FIXTURE_PATH.relative_to(ROOT)}")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] != ["--write"]:
+        sys.exit("usage: python -m workspace_interpreter.tests.test_unknown_effect --write")
+    _write_population()

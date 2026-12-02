@@ -998,8 +998,9 @@ private func runOne(
     // No branch above took it, and no platform handler did: say so, by name,
     // instead of skipping it without a word (STATUS-jas row 288; the class of
     // #1143, where a click's nested `doc.*` effect met a table with no handler).
+    // The reason is the reference's, `unknown_effect` (row 381; the web's too).
     for key in effect.keys.sorted() where key != "as" {
-        diagnostics.append(Diagnostic(level: "warning", key: key, reason: "unhandled effect"))
+        diagnostics.append(Diagnostic(level: "warning", key: key, reason: "unknown_effect"))
     }
 }
 

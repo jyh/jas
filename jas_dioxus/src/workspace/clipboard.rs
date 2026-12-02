@@ -778,8 +778,30 @@ pub(crate) fn download_file(filename: &str, content: &str) {
     let _ = web_sys::Url::revoke_object_url(&url);
 }
 
+#[cfg(test)]
+thread_local! {
+    /// TEST ONLY: what the last [`download_bytes`] handed the browser to save
+    /// (file name, MIME type, bytes). A test has no browser, so without this a
+    /// download that was made and one that was dropped read the same.
+    pub(crate) static LAST_DOWNLOAD: std::cell::RefCell<Option<(String, String, Vec<u8>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// Download a binary blob (e.g. PDF) as a file in the browser.
+///
+/// The browser exists only on wasm. Off it `web_sys::window()` does not return
+/// `None`: it PANICS ("cannot access imported statics on non-wasm targets"), so
+/// the download is compiled for wasm alone and a native build saves nothing
+/// (STATUS-jas row 381; row 376's [`clipboard_write`] is the same class).
 pub(crate) fn download_bytes(filename: &str, content: &[u8], mime_type: &str) {
+    #[cfg(test)]
+    LAST_DOWNLOAD.with(|l| *l.borrow_mut() = Some((filename.to_string(), mime_type.to_string(), content.to_vec())));
+    #[cfg(target_arch = "wasm32")]
+    download_bytes_in_browser(filename, content, mime_type);
+}
+
+#[cfg(target_arch = "wasm32")]
+fn download_bytes_in_browser(filename: &str, content: &[u8], mime_type: &str) {
     let window = match web_sys::window() {
         Some(w) => w,
         None => return,

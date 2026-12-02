@@ -234,6 +234,24 @@
       },
       "notes": "THE BARE-VERB LAW (STATUS-jas row 378): one case per bare verb the schema declares ($defs.effect's string enum; every runner derives the list from the schema and refuses a verb with no case). Four runners read it: the reference, the engine (run_batch with the production EngineHost), the web runner (run_yaml_effects_named) and the Mac's action route (LayersPanel.runEffectsForTest). Row 376's defect, the web dropping every bare verb its bare branch did not name, is the mutant it exists for."
     },
+    "test_fixtures/unknown_effect": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "reference",
+        "rust",
+        "swift"
+      ],
+      "port_symmetry": true,
+      "runner_symmetry": true,
+      "checker": null,
+      "checker_gap": "None needed: there is no golden. Each runner compares what IT names unknown with its own row in not_run, both ways; the reference owns the population (verbs) and reds when the shipped workspace moves.",
+      "claim_style": {
+        "reference": "pathlib / chain (workspace_interpreter/tests/test_unknown_effect.py)",
+        "rust": "read call (read_fixture(\"unknown_effect/shipped_verbs.json\") in src/interpreter/renderer.rs, the web runner's census)",
+        "swift": "read call (readFixture(\"unknown_effect/shipped_verbs.json\") in Tests/Interpreter/UnknownEffectCensusTests.swift)"
+      },
+      "notes": "THE SHIPPED-VERB CENSUS (STATUS-jas rows 380 and 381): every one-key verb the shipped workspace uses, with its first shipped argument (pinned, because the walk's order is the reference's), and each runner's declared not-run set with a reason per family. Three runners read it: the reference (run_effects), the web (run_yaml_effects_named) and the Mac's interpreter (runEffects with no table; a verb it leaves to a host table is declared swift_platform_table and must be a key of one). The engine names unknown effects in its EffectsReport and is not a reader yet."
+    },
     "test_fixtures/clipboard": {
       "kind": "fixtures",
       "required_consumers": [
