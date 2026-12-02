@@ -1162,78 +1162,12 @@ impl WorkspaceLayout {
     }
 
     // -----------------------------------------------------------------------
-    // Focus & keyboard navigation
+    // Focus: `focused_panel` is serialized layout state and nothing else
+    // (row 379). Its setter, getter and the Tab panel-cycle methods had no
+    // production caller once the web's dead Tab arm went (row 370, #1250), and
+    // no view drew it, so they went too. The field stays: the shared layout
+    // fixtures pin it, and removing it is a format change for its own row.
     // -----------------------------------------------------------------------
-
-    /// Set the focused panel.
-    pub fn set_focused_panel(&mut self, addr: Option<PanelAddr>) {
-        self.focused_panel = addr;
-    }
-
-    /// Return the focused panel.
-    pub fn focused_panel(&self) -> Option<PanelAddr> {
-        self.focused_panel
-    }
-
-    /// Collect all valid PanelAddrs in a stable order (anchored docks
-    /// then floating, by group then panel index).
-    fn all_panel_addrs(&self) -> Vec<PanelAddr> {
-        let mut addrs = Vec::new();
-        for (_, dock) in &self.anchored {
-            for (gi, group) in dock.groups.iter().enumerate() {
-                for pi in 0..group.panels.len() {
-                    addrs.push(PanelAddr {
-                        group: GroupAddr { dock_id: dock.id, group_idx: gi },
-                        panel_idx: pi,
-                    });
-                }
-            }
-        }
-        for fd in &self.floating {
-            for (gi, group) in fd.dock.groups.iter().enumerate() {
-                for pi in 0..group.panels.len() {
-                    addrs.push(PanelAddr {
-                        group: GroupAddr { dock_id: fd.dock.id, group_idx: gi },
-                        panel_idx: pi,
-                    });
-                }
-            }
-        }
-        addrs
-    }
-
-    /// Move focus to the next panel (wraps around).
-    pub fn focus_next_panel(&mut self) {
-        let addrs = self.all_panel_addrs();
-        if addrs.is_empty() {
-            self.focused_panel = None;
-            return;
-        }
-        let cur_idx = self.focused_panel
-            .and_then(|fp| addrs.iter().position(|a| *a == fp));
-        let next = match cur_idx {
-            Some(i) => (i + 1) % addrs.len(),
-            None => 0,
-        };
-        self.focused_panel = Some(addrs[next]);
-    }
-
-    /// Move focus to the previous panel (wraps around).
-    pub fn focus_prev_panel(&mut self) {
-        let addrs = self.all_panel_addrs();
-        if addrs.is_empty() {
-            self.focused_panel = None;
-            return;
-        }
-        let cur_idx = self.focused_panel
-            .and_then(|fp| addrs.iter().position(|a| *a == fp));
-        let prev = match cur_idx {
-            Some(0) => addrs.len() - 1,
-            Some(i) => i - 1,
-            None => addrs.len() - 1,
-        };
-        self.focused_panel = Some(addrs[prev]);
-    }
 
     // -----------------------------------------------------------------------
     // Context-sensitive panels
@@ -2588,55 +2522,6 @@ mod tests {
         assert!(l.floating.is_empty());
         assert!(l.hidden_panels.is_empty());
         assert_eq!(l.anchored_dock(DockEdge::Right).unwrap().groups.len(), default_len);
-    }
-
-    // -----------------------------------------------------------------------
-    // Phase 5: Focus & keyboard navigation
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn set_focused_panel() {
-        let mut l = WorkspaceLayout::default_layout();
-        let id = right_dock_id(&l);
-        let addr = pa(id.0, 1, 2);
-        l.set_focused_panel(Some(addr));
-        assert_eq!(l.focused_panel(), Some(addr));
-        l.set_focused_panel(None);
-        assert_eq!(l.focused_panel(), None);
-    }
-
-    #[test]
-    fn focus_next_wraps() {
-        // After advancing past every panel, focus_next should wrap
-        // back to the first. Doesn't hardcode positions — just counts
-        // how many panels exist and verifies wrap-around.
-        let mut l = WorkspaceLayout::default_layout();
-        let id = right_dock_id(&l);
-        let total_panels: usize = l.dock(id).unwrap().groups.iter()
-            .map(|g| g.panels.len()).sum();
-        l.set_focused_panel(None);
-        l.focus_next_panel();
-        let first = l.focused_panel();
-        // Advance through the rest and wrap back.
-        for _ in 0..total_panels {
-            l.focus_next_panel();
-        }
-        assert_eq!(l.focused_panel(), first);
-    }
-
-    #[test]
-    fn focus_prev_wraps() {
-        let mut l = WorkspaceLayout::default_layout();
-        let id = right_dock_id(&l);
-        let total_panels: usize = l.dock(id).unwrap().groups.iter()
-            .map(|g| g.panels.len()).sum();
-        l.set_focused_panel(None);
-        l.focus_prev_panel();
-        let last = l.focused_panel();
-        for _ in 0..total_panels {
-            l.focus_prev_panel();
-        }
-        assert_eq!(l.focused_panel(), last);
     }
 
     // -----------------------------------------------------------------------

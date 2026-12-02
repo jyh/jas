@@ -1010,45 +1010,11 @@ public struct WorkspaceLayout: Codable {
     }
 
     // MARK: - Focus
-
-    public mutating func setFocusedPanel(_ addr: PanelAddr?) {
-        focusedPanel = addr
-    }
-
-    private func allPanelAddrs() -> [PanelAddr] {
-        var addrs: [PanelAddr] = []
-        for (_, dock) in anchored {
-            for (gi, group) in dock.groups.enumerated() {
-                for pi in 0..<group.panels.count {
-                    addrs.append(PanelAddr(group: GroupAddr(dockId: dock.id, groupIdx: gi), panelIdx: pi))
-                }
-            }
-        }
-        for fd in floating {
-            for (gi, group) in fd.dock.groups.enumerated() {
-                for pi in 0..<group.panels.count {
-                    addrs.append(PanelAddr(group: GroupAddr(dockId: fd.dock.id, groupIdx: gi), panelIdx: pi))
-                }
-            }
-        }
-        return addrs
-    }
-
-    public mutating func focusNextPanel() {
-        let addrs = allPanelAddrs()
-        guard !addrs.isEmpty else { focusedPanel = nil; return }
-        let curIdx = focusedPanel.flatMap { fp in addrs.firstIndex(of: fp) }
-        let next = curIdx.map { ($0 + 1) % addrs.count } ?? 0
-        focusedPanel = addrs[next]
-    }
-
-    public mutating func focusPrevPanel() {
-        let addrs = allPanelAddrs()
-        guard !addrs.isEmpty else { focusedPanel = nil; return }
-        let curIdx = focusedPanel.flatMap { fp in addrs.firstIndex(of: fp) }
-        let prev = curIdx.map { $0 == 0 ? addrs.count - 1 : $0 - 1 } ?? (addrs.count - 1)
-        focusedPanel = addrs[prev]
-    }
+    // `focusedPanel` is serialized layout state and nothing else (row 379):
+    // its setter and the Tab panel-cycle methods had no caller outside tests,
+    // and no view draws it, so they went, as on the web. The field stays: the
+    // shared layout fixtures pin it, and removing it is a format change for
+    // its own row.
 
     // MARK: - Pane Layout Integration
 

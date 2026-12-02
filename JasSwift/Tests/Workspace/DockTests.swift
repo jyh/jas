@@ -936,53 +936,6 @@ private func testLayout() -> WorkspaceLayout {
     // test here.
 }
 
-// MARK: - Focus
-
-@Test func setFocusedPanelTest() {
-    var l = testLayout()
-    let id = rightDockId(l)
-    let addr = pa(id.value, 1, 2)
-    l.setFocusedPanel(addr)
-    #expect(l.focusedPanel == addr)
-    l.setFocusedPanel(nil)
-    #expect(l.focusedPanel == nil)
-}
-
-@Test func focusNextWraps() {
-    var l = testLayout()
-    let id = rightDockId(l)
-    // 3 groups: [Color, Swatches], [Stroke, Properties], [Layers] = 5 panels
-    l.setFocusedPanel(nil)
-    l.focusNextPanel()
-    // Should focus the first panel (Color)
-    #expect(l.focusedPanel == pa(id.value, 0, 0))
-    l.focusNextPanel() // Swatches
-    l.focusNextPanel() // Stroke
-    l.focusNextPanel() // Properties
-    l.focusNextPanel() // Layers
-    #expect(l.focusedPanel == pa(id.value, 2, 0))
-    // Next should wrap to Color
-    l.focusNextPanel()
-    #expect(l.focusedPanel == pa(id.value, 0, 0))
-}
-
-@Test func focusPrevWraps() {
-    var l = testLayout()
-    let id = rightDockId(l)
-    l.setFocusedPanel(nil)
-    l.focusPrevPanel()
-    // Should focus the last panel (Layers)
-    #expect(l.focusedPanel == pa(id.value, 2, 0))
-    l.focusPrevPanel() // Properties
-    l.focusPrevPanel() // Stroke
-    l.focusPrevPanel() // Swatches
-    l.focusPrevPanel() // Color
-    #expect(l.focusedPanel == pa(id.value, 0, 0))
-    // Prev should wrap to Layers
-    l.focusPrevPanel()
-    #expect(l.focusedPanel == pa(id.value, 2, 0))
-}
-
 // MARK: - Safety
 
 @Test func clampFloatingWithinViewport() {
