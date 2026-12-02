@@ -18,11 +18,17 @@ import AppKit
 /// Where Print > Print's PDF goes (`geometry.export_pdf`, PRINT.md §1B). The
 /// default asks the user for a destination with an `NSSavePanel` and writes
 /// the bytes there. It is a SEAM because a save panel throws under `swift test`,
-/// which has no running application: a test replaces `save` to record the
-/// request, and restores it. Rust's engine NAMES the same save for its shell
-/// (`export_pdf` in the reply, bytes from `jas_document_pdf`).
+/// which has no running application. The LIBRARY's default REFUSES: it records
+/// `geometry.export_pdf` by name (``HostRequests/refused``) and saves nothing;
+/// the app installs ``presentSavePanel`` at launch
+/// (``HostRequests/installProduction()``, row 377). A test that wants the
+/// request replaces `save` to record it, holding `hostSeamLock`, and restores
+/// it. Rust's engine NAMES the same save for its shell (`export_pdf` in the
+/// reply, bytes from `jas_document_pdf`).
 public enum PdfExport {
-    nonisolated(unsafe) public static var save: (Data, String) -> Void = presentSavePanel
+    nonisolated(unsafe) public static var save: (Data, String) -> Void = { _, _ in
+        HostRequests.refuse("geometry.export_pdf")
+    }
 
     /// The production save: an `NSSavePanel` with the file name filled in.
     public static func presentSavePanel(_ bytes: Data, _ hint: String) {
