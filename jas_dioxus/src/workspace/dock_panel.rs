@@ -1013,7 +1013,6 @@ pub(crate) fn build_dock_groups(
     mut drop_target_sig: Signal<Option<DropTarget>>,
     mut was_dropped: Signal<bool>,
     mut last_drag_pos: Signal<(f64, f64)>,
-    focused: Option<PanelAddr>,
     mut panel_menu_open: Signal<Option<PanelMenuOpen>>,
     mut menu_bar_open: Signal<Option<String>>,
     live_panel_overrides: &serde_json::Map<String, serde_json::Value>,
@@ -1056,10 +1055,6 @@ pub(crate) fn build_dock_groups(
             let bg = if is_active { THEME_BG_TAB } else { THEME_BG_TAB_INACTIVE };
             let border_bottom = if is_active { format!("2px solid {THEME_BG_TAB}") } else { format!("2px solid {THEME_BORDER}") };
             let font_weight = if is_active { "bold" } else { "normal" };
-            let is_focused = focused == Some(PanelAddr {
-                group: GroupAddr { dock_id: did, group_idx: gi },
-                panel_idx: pi,
-            });
             let outline = "";
 
             let mut nodes: Vec<Result<VNode, RenderError>> = Vec::new();
@@ -1426,17 +1421,16 @@ pub(crate) fn DockGroupsView(edge: DockEdge) -> Element {
 
     // Extract everything we need from AppState, then drop the borrow
     // so child components (e.g. FillStrokeWidgetView) can borrow it.
-    let (focused_panel, right_dock_snapshot, live_panel_overrides, panel_state_table,
+    let (right_dock_snapshot, live_panel_overrides, panel_state_table,
          live_state_map, selection_preds, active_doc_view) = {
         let st = app.borrow();
-        let focused = st.workspace_layout.focused_panel();
         let dock = st.workspace_layout.anchored_dock(edge).cloned();
         let panel_ov = build_live_panel_overrides(&st);
         let panel_table = live_panel_state_table(&st);
         let state_map = build_live_state_map(&st);
         let preds = build_selection_predicates(&st);
         let active_doc = crate::interpreter::renderer::build_active_document_view(&st);
-        (focused, dock, panel_ov, panel_table, state_map, preds, active_doc)
+        (dock, panel_ov, panel_table, state_map, preds, active_doc)
     };
 
     let nodes: Vec<Result<VNode, RenderError>> = match right_dock_snapshot.as_ref() {
@@ -1482,7 +1476,6 @@ pub(crate) fn DockGroupsView(edge: DockEdge) -> Element {
                 ds.drop_target,
                 ds.was_dropped,
                 ds.last_drag_pos,
-                focused_panel,
                 pms.open,
                 mbs.open_menu,
                 &live_panel_overrides,
@@ -1827,10 +1820,9 @@ pub(crate) fn FloatingDocksView() -> Element {
     let _ = (ds.layout_revision)();
     let mut title_drag = ds.title_drag;
 
-    let (focused_panel, floating_snapshot, live_panel_overrides, panel_state_table,
+    let (floating_snapshot, live_panel_overrides, panel_state_table,
          live_state_map, selection_preds, z_order, active_doc_view) = {
         let st = app.borrow();
-        let focused = st.workspace_layout.focused_panel();
         let floating = st.workspace_layout.floating.clone();
         let panel_ov = build_live_panel_overrides(&st);
         let panel_table = live_panel_state_table(&st);
@@ -1838,7 +1830,7 @@ pub(crate) fn FloatingDocksView() -> Element {
         let preds = build_selection_predicates(&st);
         let z = st.workspace_layout.z_order.clone();
         let active_doc = crate::interpreter::renderer::build_active_document_view(&st);
-        (focused, floating, panel_ov, panel_table, state_map, preds, z, active_doc)
+        (floating, panel_ov, panel_table, state_map, preds, z, active_doc)
     };
 
     let floating_nodes: Vec<Result<VNode, RenderError>> = floating_snapshot.iter().map(|fd| {
@@ -1856,7 +1848,6 @@ pub(crate) fn FloatingDocksView() -> Element {
             ds.drop_target,
             ds.was_dropped,
             ds.last_drag_pos,
-            focused_panel,
             pms.open,
             mbs.open_menu,
             &live_panel_overrides,
