@@ -190,7 +190,15 @@ extension JasAppDelegate {
                 workspace?.resetToDefault()
                 return
             }
-            guard let model = workspace?.activeModel else { return }
+            // Row 394: with no document open there is no model to run the
+            // action on. Say so, in the level-2 reader's own vocabulary
+            // (`mac_l2_plan.fifo_log_verdict` reads `<verb> REFUSED` as a
+            // refusal): a silent drop reads as a pass to a probe that expects
+            // no effect, and the request never reached a host.
+            guard let model = workspace?.activeModel else {
+                NSLog("test-fifo: action REFUSED %@: no active document", name)
+                return
+            }
             if let refusal = FifoActionRouting.dispatch(name, model: model, params: params) {
                 NSLog("test-fifo: %@", refusal)
             }

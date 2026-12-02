@@ -1834,6 +1834,14 @@ def self_test():
           (fifo_log_verdict("seed", "t test-fifo: seed REFUSED app_state.x") or "").startswith("seed REFUSED"))
     check("the command echo alone is not yet a seed verdict",
           fifo_log_verdict("seed", "t test-fifo: seed {\"panels\":{}}") is None)
+    # Row 394: an `action` the FIFO drops for want of a document says so in
+    # this reader's vocabulary. The two lines are the app's own, from a
+    # no-document launch sent `action close_window` (the echo, then the drop).
+    _no_doc = 't test-fifo: action close_window' + "\n" + 't test-fifo: action REFUSED close_window: no active document'
+    check("an action dropped for want of a document reads as a refusal, by name",
+          fifo_log_verdict("action", _no_doc) == "action REFUSED close_window: no active document")
+    check("the action echo alone is not an action verdict",
+          fifo_log_verdict("action", _no_doc.splitlines()[0]) is None)
     check("an empty app_state plans as none",
           plan(dict(base, app_state={}, steps=[read]), mb) == plan(dict(base, steps=[read]), mb))
 
