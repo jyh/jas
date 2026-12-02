@@ -68,7 +68,8 @@ live app.
 For every item of the classes it censuses, the census reports the deciding observable and the check that decides it.
 An uncovered item goes into exactly one of three bins:
 
-* **NOT_INSTRUMENTABLE:** a level-3 candidate, with the reason stated.
+* **NOT_INSTRUMENTABLE:** a level-3 candidate, with the reason stated. Or an action that no control can run: its effects
+  are empty on purpose and its `enabled_when` is the literal `false` (`noop`). The census evaluates no expression.
 * **NOT_YET_BUILT:** the check is work that has not been done.
 * **UNDERSPECIFIED:** the spec does not state the behaviour in a form a check could take its expectation from. For
   example, an action whose only effect is `log`. The statement must change before a check can exist.
