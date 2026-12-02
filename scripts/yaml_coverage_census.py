@@ -371,6 +371,14 @@ def census(spec, ev):
             rows.append(_row("actions", name, STATE, UNDERSPECIFIED,
                              "log-only: the behaviour exists only as prose, so a "
                              "check could take its expectation only from a port"))
+        elif not raw and str(a.get("enabled_when", "")).strip() == "false":
+            # Row 374 (`noop`): empty ON PURPOSE and declared never enabled. The
+            # spec states the whole behaviour (nothing), but no control can run
+            # it, so no observable exists. Only the LITERAL `false` is read: the
+            # census evaluates no expression.
+            rows.append(_row("actions", name, STATE, NOT_INSTRUMENTABLE,
+                             "declared never enabled (`enabled_when: false`) and empty "
+                             "on purpose: no control can run it"))
         elif not raw:
             rows.append(_row("actions", name, STATE, UNDERSPECIFIED, "no effects"))
         else:
@@ -814,6 +822,14 @@ def self_test():
                 "later": {"effects": [{"log": "later (deferred)"}]},
                 "undo": {"effects": [{"log": "undo"}]},
                 "empty": {"effects": []},
+                # Row 374: `noop` is empty ON PURPOSE and declared never enabled
+                # (`enabled_when: "false"`), so no control can run it and no
+                # observable exists. An empty action that CAN be enabled stays
+                # UNDERSPECIFIED, and so does a never-enabled one that has effects.
+                "never_empty": {"effects": [], "enabled_when": "false"},
+                "never_empty_spaced": {"effects": [], "enabled_when": " false "},
+                "maybe_empty": {"effects": [], "enabled_when": "state.x"},
+                "never_falsy_expr": {"effects": [], "enabled_when": "1 == 2"},
                 # Row 374: an effect may be a bare string (`snapshot`, `doc.delete_selection`);
                 # 72 shipped actions mix the two forms and 3 use strings alone.
                 "str_only": {"effects": ["doc.delete_selection"]},
@@ -892,6 +908,11 @@ def self_test():
         expect(("actions", "later"), NOT_YET_BUILT)
         expect(("actions", "undo"), UNDERSPECIFIED)
         expect(("actions", "empty"), UNDERSPECIFIED)
+        expect(("actions", "never_empty"), NOT_INSTRUMENTABLE)
+        expect(("actions", "never_empty_spaced"), NOT_INSTRUMENTABLE)
+        expect(("actions", "maybe_empty"), UNDERSPECIFIED)
+        # Only the LITERAL `false` is read: the census evaluates no expression.
+        expect(("actions", "never_falsy_expr"), UNDERSPECIFIED)
         expect(("actions", "dlg_setup"), COVERED)  # a dialog case's plain action step
         expect(("actions", "dlg_pressed"), COVERED)  # the action a clicked widget names
         expect(("actions", "dlg_committed"), NOT_YET_BUILT)  # a commit is not a press
