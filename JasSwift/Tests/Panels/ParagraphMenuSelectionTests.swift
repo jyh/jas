@@ -42,3 +42,28 @@ private func wrapper(_ model: Model, _ i: Int) -> [String] {
     panelDispatch(.paragraph, cmd: "toggle_hanging_punctuation", addr: addr, layout: &layout, model: model)
     #expect(wrapper(model, 0) == ["true", "nil"], "the first paragraph gains the flag and NOT the second's indent")
 }
+
+// Row 389: the menu's Hanging Punctuation and Reset Panel run their ACTIONS'
+// YAML (`toggle_paragraph_field: hanging_punctuation`, `reset_paragraph_panel`),
+// as the engine runs them, instead of a native copy keyed by command name. The
+// witness is the journal: an action's batch names the transaction it opens with
+// the action (OP_LOG.md §9, `Model.editDocument`), and the native copy left it
+// unnamed. The wrapper reads pin that the law did not change on the way.
+@Test func theParagraphMenuCommandsRunTheirActionsYaml() {
+    let expectedWrapper = ["toggle_hanging_punctuation": ["nil", "12.0"],
+                           "reset_paragraph_panel": ["nil", "nil"]]
+    for cmd in ["toggle_hanging_punctuation", "reset_paragraph_panel"] {
+        let model = Model()
+        model.setDocumentForTest(svgToDocument(twoParagraphs))
+        var layout = WorkspaceLayout.defaultLayout()
+        let addr = PanelAddr(group: GroupAddr(dockId: DockId(0), groupIdx: 0), panelIdx: 0)
+        select(model, 1)
+        #expect(wrapper(model, 1) == ["true", "12.0"], "CONTROL: the flagged, indented paragraph")
+        let before = model.journal.count
+        panelDispatch(.paragraph, cmd: cmd, addr: addr, layout: &layout, model: model)
+        #expect(wrapper(model, 1) == expectedWrapper[cmd], "\(cmd) wrote the paragraph: \(wrapper(model, 1))")
+        #expect(model.journal.count == before + 1, "\(cmd) is one undo step, got \(model.journal.count - before)")
+        #expect(model.journal.last?.name == cmd,
+                "\(cmd)'s transaction is named by its action, got \(model.journal.last?.name ?? "nil")")
+    }
+}
