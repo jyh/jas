@@ -483,8 +483,8 @@ public class Model: ObservableObject {
     /// not touch this (the tab tier wins), but a writer that CLEARS the tab tier
     /// must clear this too, or the paint the user just cleared reads back as the
     /// seed. The two YAML colour routes do exactly that
-    /// (``applyActiveColorWrite`` and the `set_active_color_none` intercept in
-    /// ``YamlPanelBodyView``), matching the Rust `fill_color` / `stroke_color`
+    /// (``applyActiveColorWrite``, which `set_active_color_none`'s YAML reaches
+    /// too since row 403 retired its native arm), matching the Rust `fill_color` / `stroke_color`
     /// arms of `set_app_state_field`; so does
     /// ``ColorPanel/setActiveColor(_:model:)``, which writes this tier on every
     /// terminal commit exactly as Rust's `set_active_color` does — while the

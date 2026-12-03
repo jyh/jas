@@ -431,8 +431,9 @@ func effectsNeedDocRegistry(_ effects: Any?, table: [String: PlatformEffect]) ->
 }
 
 /// Dispatch a YAML action by looking it up in the actions catalog
-/// and running its effects, plus any native side-effects (e.g.
-/// set_active_color updates ColorPanel state). Mirrors
+/// and running its effects. Actions whose effects need the Layers platform
+/// table (the `doc.*` handlers, `apply_active_color`, `list_push`) go to
+/// ``LayersPanel/dispatchYamlAction`` by name. Mirrors
 /// run_yaml_effects in the Rust port. `onDialogOpened` bridges a dialog the
 /// action opened to the SwiftUI overlay.
 func dispatchPanelAction(
@@ -440,48 +441,15 @@ func dispatchPanelAction(
     actions: [String: Any]?, ctx: [String: Any],
     store: StateStore, model: Model, onDialogOpened: (() -> Void)?
 ) {
-    // Native fast-path for color-panel actions — these need
-    // model-level state changes (ColorPanel.setActiveColor pushes
-    // to the recent strip and updates default fill / stroke)
-    // that the generic effects pipeline doesn't know about.
     switch name {
-    case "set_active_color":
-        if let hexAny = params["color"],
-           let hex = hexAny as? String,
-           let color = ColorPanel.colorFromHex(hex)
-        {
-            ColorPanel.setActiveColor(color, model: model)
-            return
-        }
-    case "set_active_color_none":
-        // Mirror ColorPanel.setActiveColor: update both the
-        // tab-level default and the active selection so clicking
-        // the None swatch with a shape selected drops that shape's
-        // fill (or stroke). Without the selection write, the swatch
-        // appeared inert when the user expected the rectangle's
-        // fill to clear.
-        //
-        // The APP tier goes too, as it does in `applyActiveColorWrite` and
-        // in Rust's `fill_color` / `stroke_color` arms: it is what a
-        // no-selection read falls back to, so clearing only the document
-        // tier would answer this click with the seeded white whenever
-        // nothing is selected (see `Model.appDefaultFill`).
-        let ctrl = Controller(model: model)
-        if model.fillOnTop {
-            model.appDefaultFill = nil
-            model.defaultFill = nil
-            if !model.document.selection.isEmpty {
-                // One undo step: withTxn opens the bracket, setSelectionFill
-                // (editDocument) joins it.
-                model.withTxn { ctrl.setSelectionFill(nil) }
-            }
-        } else {
-            model.appDefaultStroke = nil
-            model.defaultStroke = nil
-            if !model.document.selection.isEmpty {
-                model.withTxn { ctrl.setSelectionStroke(nil) }
-            }
-        }
+    // The Color panel's two colour actions run their YAML (row 403), through
+    // the dispatcher whose platform table holds `apply_active_color` (both
+    // default tiers and the selection, a colour or None) and `list_push` (the
+    // recent strip). The native copies that stood here predated both, and a
+    // parity test showed them equivalent before they went. They must not fall
+    // through to the generic catalog below: its table has no `list_push`.
+    case "set_active_color", "set_active_color_none":
+        LayersPanel.dispatchYamlAction(name, model: model, params: params)
         return
     case "place_instance", "new_symbol":
         // Their YAML says what they do (`doc.place_instance`,

@@ -13,8 +13,8 @@
 /// and reads / writes it through ``Model/appDefaultFill`` /
 /// ``Model/appDefaultStroke``, so the tier is reachable from the places that
 /// only ever get a model: the panel-render reader ``liveFillStrokeValues`` and
-/// the colour writers (``applyActiveColorWrite``, the `set_active_color_none`
-/// intercept). ``WorkspaceState`` installs ITS instance into every canvas it
+/// the colour writer (``applyActiveColorWrite``, which every YAML colour route
+/// reaches, `set_active_color_none` included since row 403). ``WorkspaceState`` installs ITS instance into every canvas it
 /// adopts, which is what makes the tier shared rather than per-canvas.
 ///
 /// A bare ``Model`` gets its OWN instance, seeded white / black exactly as a
