@@ -763,7 +763,16 @@ layout:
               tools operate; canvas_bootstrap.mjs binds a Model (with
               undo/redo) to each new canvas-stack as it appears in the
               DOM and the engine renders the matching document into its
-              5-layer SVG stack.
+              5-layer SVG stack. Tab on the drawing surface belongs to the
+              active tool only while that tool captures the keyboard (a
+              text-editing session, where the tool decides what Tab does).
+              Otherwise Tab and Shift+Tab are the platform's own focus
+              traversal: focus leaves the canvas for the next control in
+              the window's keyboard focus order (Shift+Tab, the previous
+              one), so the canvas is one stop in that order and never a
+              dead end, and Tab from it walks on to the dock's panel tabs
+              (dock_view). The canvas does not keep a Tab it does nothing
+              with.
             layout: column
             style:
               flex: 1

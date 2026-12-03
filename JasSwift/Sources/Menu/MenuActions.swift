@@ -25,19 +25,36 @@ enum MenuActions {
         model.isModified && !model.filename.hasPrefix("Untitled-")
     }
 
-    /// Apply a confirmed Revert to the saved file's text: install the document
-    /// Open gives (the root's sheet, the artboard invariant), not the bare
-    /// codec read, as ONE undoable step, then mark the document clean. Returns
-    /// whether anything changed. Mirrors Rust `apply_revert`. The menu's
-    /// `revert()` keeps the confirmation alert and the file read, which cannot
-    /// be driven from a test; this half is what the tests drive.
+    /// File > Revert's one law, the effect `doc.revert` (STATUS-jas row 374):
+    /// when the document is modified AND the host holds a saved version
+    /// (`saved`, the text of the file it was last opened from or saved as;
+    /// ``HostDocument/savedText`` in the app), install the document Open gives
+    /// (the root's sheet, the artboard invariant, nothing selected), not the
+    /// bare codec read, as ONE undoable step, then mark the document clean.
+    /// Otherwise nothing changes. Returns whether it ran.
+    ///
+    /// THE ORDER, the same in every port (Rust `effects::revert_document`, the
+    /// reference's `StateStore.revert_document`): a transaction still open
+    /// holds an earlier edit and is committed first as its own step; then the
+    /// modified flag; then the saved version, last, because here reading it is
+    /// a disk read.
     @discardableResult
-    static func applyRevert(_ model: Model, svg: String) -> Bool {
-        guard canRevert(model) else { return false }
+    static func revertDocument(_ model: Model, saved: () -> String?) -> Bool {
+        if model.isInTransaction { model.commitTxn() }
+        guard model.isModified, let svg = saved() else { return false }
         // editDocument self-brackets one undo step.
         model.editDocument(documentForOpen(svg))
         model.markSaved()
         return true
+    }
+
+    /// A confirmed Revert to `svg`, under the menu's own guard
+    /// (``canRevert(_:)``): ``revertDocument(_:saved:)`` with the text in hand.
+    /// Mirrors Rust `apply_revert`.
+    @discardableResult
+    static func applyRevert(_ model: Model, svg: String) -> Bool {
+        guard canRevert(model) else { return false }
+        return revertDocument(model, saved: { svg })
     }
 
     /// Object > Make Instance's two value-in-op ops, or nil (a no-op) unless

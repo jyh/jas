@@ -10,7 +10,7 @@ import Testing
 // depth and through named actions, picks the table the route hands each action
 // (as `dispatchPanelAction` decides), and asks the INTERPRETER whether each
 // effect is one it runs: a key the table holds, or one `runEffects` takes
-// itself (an effect nothing takes reports `unhandled effect`).
+// itself (an effect nothing takes reports `unknown_effect`).
 
 /// The table `dispatchPanelAction` hands a named action: the Layers registry
 /// when its category is `layers` or any `doc.*` effect needs it, else Align's.
@@ -40,7 +40,7 @@ private func interpreterRuns(_ key: String, _ value: Any) -> Bool {
     var diags: [Diagnostic] = []
     let model = Model()
     runEffects([[key: value]], ctx: [:], store: StateStore(), platformEffects: [:], model: model, diagnostics: &diags)
-    return !diags.contains { $0.reason == "unhandled effect" && $0.key == key }
+    return !diags.contains { $0.reason == "unknown_effect" && $0.key == key }
 }
 
 private struct Miss: CustomStringConvertible {

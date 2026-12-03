@@ -21,6 +21,10 @@ A naming note, as everywhere: this is a **vector illustration application**.
 * **"~100% yaml test coverage."** Every item of the YAML spec has a check, or a stated reason why it has none (§4).
 * **A level-3 test "must be level 3, there are no other options."** A thing goes to a human only when no level-2
   observable can decide it.
+* **A person's hand is for FEEL, not correctness (2026-11-21).** A reading that an instrument can take is never a
+  level-3 test. That includes an agent reading a screenshot against the spec, a probe, an application's side channel and
+  the accessibility tree. A correctness entry stays at level 3 only while the instrument it needs is missing, and it
+  names that instrument.
 
 **The level-3 tests are listed, sorted by priority, in `docs/LEVEL3_TESTS.md`**, each with the reason no machine can
 decide it and the level-2 asset its verdict becomes.
@@ -64,7 +68,8 @@ live app.
 For every item of the classes it censuses, the census reports the deciding observable and the check that decides it.
 An uncovered item goes into exactly one of three bins:
 
-* **NOT_INSTRUMENTABLE:** a level-3 candidate, with the reason stated.
+* **NOT_INSTRUMENTABLE:** a level-3 candidate, with the reason stated. Or an action that no control can run: its effects
+  are empty on purpose and its `enabled_when` is the literal `false` (`noop`). The census evaluates no expression.
 * **NOT_YET_BUILT:** the check is work that has not been done.
 * **UNDERSPECIFIED:** the spec does not state the behaviour in a form a check could take its expectation from. For
   example, an action whose only effect is `log`. The statement must change before a check can exist.
@@ -73,6 +78,12 @@ The bins come from rules in the tool, never from a hand list.
 
 Spec classes not yet censused are declared with their counts, and a spec class in neither list refuses the run. CI
 runs the census's self-test and a full run in the `workspace-json-fresh` job.
+
+**Level 2 in a live app, per port.** `--l2-receipt LABEL=PATH`, given once per port, reads line 1 of each nightly's
+newest receipt and prints a `LEVEL-2 LIVE` line with the verdict, the items, panels and dialogs counts as read, the
+head and the date. A phase the nightly did not run reads `-`, and a field the receipt does not carry reads `absent`;
+neither is ever printed as 0. A receipt that was given and cannot be read prints UNREAD and exits 1. With no receipt
+given, the line says UNREAD. The receipts are kept outside this repository, so CI's run prints UNREAD.
 
 **The reading on 2026-10-10** (spec sha256/16 `93c08c304810d2a0`, build `24fd5ca2`, with the counting rules of #321): **184 of 753 censused
 item-observables are covered.**

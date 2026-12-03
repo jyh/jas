@@ -85,14 +85,11 @@
       ]
     },
     "revert": {
-      "description": "Reload the active document from its file on disk, discarding all unsaved changes since the last save. The document becomes exactly what opening that file gives, including the page its root states when the file declares none. The reload is ONE undoable step, so an artist can take a revert back, and the modified flag is reset. Only enabled when the document has a filename and has been modified.\n",
+      "description": "Reload the active document from its file on disk, discarding all unsaved changes since the last save. The document becomes exactly what opening that file gives, including the page its root states when the file declares none, and nothing is selected, as after any open. The reload is ONE undoable step, so an artist can take a revert back, and the modified flag is reset. Only enabled when the document has a filename and has been modified. The effect `doc.revert` is that reload: the HOST holds the version to return to (the bytes the tab was last opened from or saved as) and opens it; the interpreter reads no file. When the document is not modified, or the host holds no saved version, it changes nothing. A host may ask the artist to confirm before it dispatches the action (the Mac and the browser do); the action itself never asks.\n",
       "category": "file",
-      "native": "the shell re-reads the bytes the tab was opened from or last saved as",
       "enabled_when": "active_document.is_modified and active_document.has_filename",
       "effects": [
-        {
-          "log": "revert: reload {{active_document.filename}}"
-        }
+        "doc.revert"
       ]
     },
     "quit": {
@@ -119,21 +116,17 @@
       ]
     },
     "close_window": {
-      "description": "Close the application window without prompting. The host does it: a native app closes its window, and the engine, which owns no window, names it in its reply (`\"close_window\": true`) for the shell to act on, as `remove_tab` names a tab removal. Reached from `quit` when no document is modified, and from Save Changes' Don't Save. The browser app has no window of its own to close, so there it does nothing.\n",
+      "description": "Close the application window without prompting. The host does it: a native app closes its window, and the engine, which owns no window, names it in its reply (`\"close_window\": true`) for the shell to act on, as `remove_tab` names a tab removal. Reached from `quit` when no document is modified, and from Save Changes' Don't Save. The browser app has no window of its own to close, so there it does nothing. The effect `app.close_window` is that request: the interpreter records it for the host and does nothing else.\n",
       "category": "file",
       "effects": [
-        {
-          "log": "close_window"
-        }
+        "app.close_window"
       ]
     },
     "save_all_then_close": {
-      "description": "Save every modified document, then close the application window. The host does it, in that order, and closes only after every save succeeded: a native app saves each tab and quits, and the engine, which can neither save nor close, names it in its reply (`\"save_all_then_close\": true`) for the shell to act on, as `close_window` names a bare close. It is never `close_window`, because a shell that closed on that before saving would lose the edits. Reached from Save Changes' Save All. The browser app has no window of its own to close, so there it does nothing.\n",
+      "description": "Save every modified document, then close the application window. The host does it, in that order, and closes only after every save succeeded: a native app saves each tab and quits, and the engine, which can neither save nor close, names it in its reply (`\"save_all_then_close\": true`) for the shell to act on, as `close_window` names a bare close. It is never `close_window`, because a shell that closed on that before saving would lose the edits. Reached from Save Changes' Save All. The browser app has no window of its own to close, so there it does nothing. The effect `app.save_all_then_close` is that request: the interpreter records it for the host, never as a bare close, and does nothing else.\n",
       "category": "file",
       "effects": [
-        {
-          "log": "save_all_then_close"
-        }
+        "app.save_all_then_close"
       ]
     },
     "undo": {
@@ -757,50 +750,93 @@
       ]
     },
     "invert_active_color": {
-      "description": "Invert the active color (fill or stroke, per fill_on_top) by computing (255 \u2212 R, 255 \u2212 G, 255 \u2212 B) in RGB. The result is committed via set_active_color, which adds it to recent colors. The current color mode is unchanged. Disabled when the active attribute is none. Enabled only when the active color is non-null.\n",
+      "description": "Invert the active color (fill or stroke, per fill_on_top) by computing (255 \u2212 R, 255 \u2212 G, 255 \u2212 B) in RGB. The result is committed the way set_active_color commits a color: it becomes the active attribute's color (and the selection's, when there is one) and moves to the front of the document's recent colors. The color inverted is the one the Color panel shows: the selection's when there is one, otherwise the default paint. The current color mode is unchanged. Disabled when the active attribute is none. Enabled only when the active color is non-null.\n",
       "category": "fill_stroke",
       "enabled_when": "if state.fill_on_top then state.fill_color != null else state.stroke_color != null",
       "effects": [
+        {
+          "let": {
+            "old_color": "if state.fill_on_top then state.fill_color else state.stroke_color"
+          }
+        },
+        {
+          "let": {
+            "new_color": "invert(old_color)"
+          }
+        },
         {
           "if": {
             "condition": "state.fill_on_top",
             "then": [
               {
                 "set": {
-                  "fill_color": "invert(state.fill_color)"
+                  "fill_color": "new_color"
                 }
               }
             ],
             "else": [
               {
                 "set": {
-                  "stroke_color": "invert(state.stroke_color)"
+                  "stroke_color": "new_color"
                 }
               }
             ]
+          }
+        },
+        {
+          "list_push": {
+            "target": "active_document.recent_colors",
+            "value": "new_color",
+            "unique": true,
+            "max_length": 10
           }
         }
       ]
     },
     "complement_active_color": {
-      "description": "Compute the complementary color of the active color (fill or stroke, per fill_on_top) by rotating the hue by 180\u00b0 in HSB: result is ((H + 180) mod 360, S, B). The result is committed via set_active_color, which adds it to recent colors. The current color mode is unchanged. When saturation is 0 (achromatic gray), hue is undefined and the operation is a silent no-op \u2014 the color is unchanged. Disabled when the active attribute is none.\n",
+      "description": "Compute the complementary color of the active color (fill or stroke, per fill_on_top) by rotating the hue by 180\u00b0 in HSB: result is ((H + 180) mod 360, S, B). The result is committed the way set_active_color commits a color: it becomes the active attribute's color (and the selection's, when there is one) and moves to the front of the document's recent colors. The color complemented is the one the Color panel shows: the selection's when there is one, otherwise the default paint. The current color mode is unchanged. When saturation is 0 (achromatic gray), hue is undefined and the operation is a silent no-op: the color is unchanged and nothing is added to recent colors. Disabled when the active attribute is none.\n",
       "category": "fill_stroke",
       "enabled_when": "if state.fill_on_top then state.fill_color != null else state.stroke_color != null",
       "effects": [
         {
+          "let": {
+            "old_color": "if state.fill_on_top then state.fill_color else state.stroke_color"
+          }
+        },
+        {
+          "let": {
+            "new_color": "complement(old_color)"
+          }
+        },
+        {
           "if": {
-            "condition": "state.fill_on_top",
+            "condition": "new_color != old_color",
             "then": [
               {
-                "set": {
-                  "fill_color": "complement(state.fill_color)"
+                "if": {
+                  "condition": "state.fill_on_top",
+                  "then": [
+                    {
+                      "set": {
+                        "fill_color": "new_color"
+                      }
+                    }
+                  ],
+                  "else": [
+                    {
+                      "set": {
+                        "stroke_color": "new_color"
+                      }
+                    }
+                  ]
                 }
-              }
-            ],
-            "else": [
+              },
               {
-                "set": {
-                  "stroke_color": "complement(state.stroke_color)"
+                "list_push": {
+                  "target": "active_document.recent_colors",
+                  "value": "new_color",
+                  "unique": true,
+                  "max_length": 10
                 }
               }
             ]
@@ -9542,7 +9578,7 @@
               "id": "drawing_surface",
               "type": "container",
               "summary": "Drawing surface",
-              "description": "Container for document canvases, filling the space below the tab bar. Each open document gets a canvas element here via create_child (see actions.yaml::new_document, ::open_file). Only the canvas matching active_tab is visible; the rest are hidden. Starts empty \u2014 the brand logo below acts as the visual placeholder until the first document is opened. The visible canvas is the interactive drawing surface where tools operate; canvas_bootstrap.mjs binds a Model (with undo/redo) to each new canvas-stack as it appears in the DOM and the engine renders the matching document into its 5-layer SVG stack.\n",
+              "description": "Container for document canvases, filling the space below the tab bar. Each open document gets a canvas element here via create_child (see actions.yaml::new_document, ::open_file). Only the canvas matching active_tab is visible; the rest are hidden. Starts empty \u2014 the brand logo below acts as the visual placeholder until the first document is opened. The visible canvas is the interactive drawing surface where tools operate; canvas_bootstrap.mjs binds a Model (with undo/redo) to each new canvas-stack as it appears in the DOM and the engine renders the matching document into its 5-layer SVG stack. Tab on the drawing surface belongs to the active tool only while that tool captures the keyboard (a text-editing session, where the tool decides what Tab does). Otherwise Tab and Shift+Tab are the platform's own focus traversal: focus leaves the canvas for the next control in the window's keyboard focus order (Shift+Tab, the previous one), so the canvas is one stop in that order and never a dead end, and Tab from it walks on to the dock's panel tabs (dock_view). The canvas does not keep a Tab it does nothing with.\n",
               "layout": "column",
               "style": {
                 "flex": 1,

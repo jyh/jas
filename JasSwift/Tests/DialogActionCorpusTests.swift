@@ -375,6 +375,18 @@ private func runCase(_ tc: [String: Any], root: String) -> [String] {
             failures.append("\(name): expected_can_undo is not a bool: \(raw)")
         }
     }
+    // `expected_is_modified`: the document's modified flag after the last step
+    // (row 374: a revert reads clean, its undo modified). The engine runner
+    // reads its model's the same.
+    if let raw = tc["expected_is_modified"] {
+        if let want = corpusBool(raw) {
+            if m.isModified != want {
+                failures.append("\(name): isModified is \(m.isModified) but the corpus pins \(want)")
+            }
+        } else {
+            failures.append("\(name): expected_is_modified is not a bool: \(raw)")
+        }
+    }
     if let file = tc["expected_json"] as? String {
         let want = readText("\(root)/dialog_actions/\(file)")?.trimmingCharacters(in: .whitespacesAndNewlines)
         if want != after {
@@ -399,9 +411,17 @@ private let dialogActionFixtures = [
     "dialog_actions/model_verbs.json",
     "dialog_actions/symbol_actions.json",
     "dialog_actions/layer_options.json",
+    "dialog_actions/save_changes.json",
+    "dialog_actions/revert.json",
 ]
 
 @Test func dialogActionCorpusRunsOnTheStoreRoute() throws {
+    // The host seams it stubs are process globals: hold the lock while they
+    // are installed (`HostSeamLock.swift`, row 378).
+    try withHostSeamsLocked { try dialogActionCorpusOnTheStoreRoute() }
+}
+
+private func dialogActionCorpusOnTheStoreRoute() throws {
     let root = dialogFixtures()
     var cases: [[String: Any]] = []
     for f in dialogActionFixtures {
@@ -417,10 +437,25 @@ private let dialogActionFixtures = [
     final class Exported { var hint: String?; var bytes = Data() }
     let saved = PdfExport.save
     defer { PdfExport.save = saved }
+    // The window requests are the host's too (`HostWindow`, row 374): a close
+    // would terminate the test process. Record them, and restore the app's.
+    final class Asked { var close = false; var saveAll = false }
+    let (savedClose, savedSaveAll) = (HostWindow.closeWindow, HostWindow.saveAllThenClose)
+    defer { HostWindow.closeWindow = savedClose; HostWindow.saveAllThenClose = savedSaveAll }
+    // What File > Revert returns to is the host's too (`HostDocument`, row
+    // 374): the case's `host_saved_svg`, else none (never saved). The engine
+    // runner sets its `saved_svg` from the same field.
+    let savedRead = HostDocument.savedText
+    defer { HostDocument.savedText = savedRead }
     for tc in cases {
         let name = tc["name"] as? String ?? "?"
         let exported = Exported()
         PdfExport.save = { bytes, hint in exported.hint = hint; exported.bytes = bytes }
+        let asked = Asked()
+        HostWindow.closeWindow = { asked.close = true }
+        HostWindow.saveAllThenClose = { asked.saveAll = true }
+        let hostSaved = (tc["host_saved_svg"] as? String).map { readText("\(root)/svg/\($0)") ?? "" }
+        HostDocument.savedText = { _ in hostSaved }
         var found = runCase(tc, root: root)
         // `expected_pdf_export`: a PDF save was asked for, with PDF bytes, and
         // no case asks for one unasked. Rust reads its reply's `export_pdf`.
@@ -429,6 +464,15 @@ private let dialogActionFixtures = [
             found.append("\(name): a PDF export was asked for \(exported.hint ?? "nil"), the corpus wants \(wantPdf)")
         } else if wantPdf && !exported.bytes.starts(with: Array("%PDF".utf8)) {
             found.append("\(name): the exported bytes are not a PDF")
+        }
+        // `expected_close_window` / `expected_save_all_then_close`: which window
+        // request was asked for, and no case asks for one unasked. Rust reads
+        // its reply's `close_window` / `save_all_then_close`.
+        for (key, got) in [("close_window", asked.close), ("save_all_then_close", asked.saveAll)] {
+            let want = tc["expected_\(key)"] as? Bool ?? false
+            if want != got {
+                found.append("\(name): the host was asked \(key) = \(got), the corpus wants \(want)")
+            }
         }
         if swiftDialogGaps[name] != nil {
             if !found.isEmpty { gapsHeld.insert(name) }

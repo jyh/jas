@@ -176,6 +176,11 @@ struct JasApp: App {
     /// any canvas read state: `brushes_open_libraries` is initialised from
     /// them. Here and not in `WorkspaceState`, which tests construct.
     init() {
+        // The host seams' production acts (quit, read the saved file, the PDF
+        // save panel): the library's defaults REFUSE by name, so this is the
+        // one place the app's own acts are installed, before any action can
+        // run (STATUS-jas row 377).
+        HostRequests.installProduction()
         Preferences.importOverrides(UserDefaults.standard.string(forKey: Preferences.storageKey))
         Preferences.onChange = { UserDefaults.standard.set($0, forKey: Preferences.storageKey) }
         // Saved brush libraries (Save Brush Library), read and written beside

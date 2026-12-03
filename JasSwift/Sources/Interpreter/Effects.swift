@@ -978,6 +978,53 @@ private func runOne(
         return
     }
 
+    // toggle_paragraph_field: <field> and reset_paragraph_panel: the Paragraph
+    // panel menu's Hanging Punctuation and Reset Panel, run from the actions'
+    // YAML (row 389) as the engine's shared runner runs them (Rust
+    // `effects.rs`). Until row 389 the Mac ran both natively, keyed by command
+    // name in `ParagraphPanel.dispatch`, and neither verb had an arm here. The
+    // panel is synced from the SELECTION before the one field flips, so the
+    // fields the menu does not touch keep the selected paragraph's values; the
+    // panel store is written as well as the document, because the menu's check
+    // mark reads `panel.hanging_punctuation`. A field the panel has no flag for
+    // is named unknown under Rust's key, `toggle_paragraph_field:<field>`.
+    // Without a model there is no selection to write, and both do nothing.
+    if let field = effect["toggle_paragraph_field"] as? String {
+        guard let m = model else { return }
+        guard field == "hanging_punctuation" || field == "hyphenate" else {
+            diagnostics.append(Diagnostic(level: "warning", key: "toggle_paragraph_field:\(field)",
+                                          reason: "unknown_effect"))
+            return
+        }
+        let pstore = m.stateStore
+        seedParagraphPanelScope(pstore)
+        for (k, v) in paragraphPanelLiveOverrides(model: m) {
+            pstore.setPanel(paragraphPanelScopeId, k, v)
+        }
+        let cur = (pstore.getPanel(paragraphPanelScopeId, field) as? Bool) ?? false
+        pstore.setPanel(paragraphPanelScopeId, field, !cur)
+        applyParagraphPanelToSelection(store: pstore, controller: Controller(model: m))
+        return
+    }
+    if effect.keys.contains("reset_paragraph_panel") {
+        guard let m = model else { return }
+        seedParagraphPanelScope(m.stateStore)
+        resetParagraphPanel(store: m.stateStore, controller: Controller(model: m))
+        return
+    }
+
+    // app.close_window / app.save_all_then_close: the two window requests the
+    // HOST carries out (row 374), through the `HostWindow` seam. The operand
+    // is ignored, and the second never runs the first.
+    if effect.keys.contains("app.close_window") {
+        HostWindow.closeWindow()
+        return
+    }
+    if effect.keys.contains("app.save_all_then_close") {
+        HostWindow.saveAllThenClose()
+        return
+    }
+
     // log: message (no-op)
     if effect.keys.contains("log") {
         return
@@ -986,8 +1033,9 @@ private func runOne(
     // No branch above took it, and no platform handler did: say so, by name,
     // instead of skipping it without a word (STATUS-jas row 288; the class of
     // #1143, where a click's nested `doc.*` effect met a table with no handler).
+    // The reason is the reference's, `unknown_effect` (row 381; the web's too).
     for key in effect.keys.sorted() where key != "as" {
-        diagnostics.append(Diagnostic(level: "warning", key: key, reason: "unhandled effect"))
+        diagnostics.append(Diagnostic(level: "warning", key: key, reason: "unknown_effect"))
     }
 }
 
@@ -2437,6 +2485,17 @@ public func applyParagraphPanelToSelection(store: StateStore, controller: Contro
         }
     }
     controller.setDocument(newDoc)
+}
+
+/// The Paragraph panel's store scope.
+let paragraphPanelScopeId = "paragraph_panel_content"
+
+/// Give the Paragraph panel's scope its YAML defaults if it has none yet, so a
+/// first menu command on a fresh model reads defaults, not absences.
+func seedParagraphPanelScope(_ store: StateStore) {
+    if !store.hasPanel(paragraphPanelScopeId), let ws = WorkspaceData.load() {
+        store.initPanel(paragraphPanelScopeId, defaults: ws.panelStateDefaults(paragraphPanelScopeId))
+    }
 }
 
 /// Reset every Paragraph panel control to its default per

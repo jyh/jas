@@ -2474,6 +2474,35 @@ fn run_yaml_effects_named(
     deferred
 }
 
+#[cfg(test)]
+thread_local! {
+    /// TEST ONLY: the keys [`report_unknown_effect`] named since the last
+    /// [`take_unknown_effects`]. The app's word is a console warning, which a
+    /// test cannot read.
+    static UNKNOWN_EFFECTS: std::cell::RefCell<Vec<String>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// TEST ONLY: drain what this thread's runner has named unknown.
+#[cfg(test)]
+pub(crate) fn take_unknown_effects() -> Vec<String> {
+    UNKNOWN_EFFECTS.with(|u| std::mem::take(&mut *u.borrow_mut()))
+}
+
+/// Name an effect key the web runner does not run (STATUS-jas row 381): the
+/// reference's `{level: warning, key, reason: unknown_effect}`, as the `set:`
+/// diagnostics are reported (a console warning on wasm, stderr off it).
+fn report_unknown_effect(key: &str) {
+    let d = super::schema::Diagnostic::warning(key, "unknown_effect");
+    let msg = format!("[effect] {} key={:?} reason={}", d.level, d.key, d.reason);
+    #[cfg(target_arch = "wasm32")]
+    web_sys::console::warn_1(&msg.into());
+    #[cfg(not(target_arch = "wasm32"))]
+    eprintln!("{msg}");
+    #[cfg(test)]
+    UNKNOWN_EFFECTS.with(|u| u.borrow_mut().push(d.key));
+}
+
 fn run_yaml_effect(
     eff: &serde_json::Value,
     eval_ctx: &mut serde_json::Value,
@@ -2492,15 +2521,68 @@ fn run_yaml_effect(
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
 
-    // Bare-string effects: `- snapshot` → {snapshot: null}
+    // Bare-string effects: `- snapshot` → {snapshot: null}. Every bare verb
+    // other than these two IS its one-key form (`- doc.revert` is
+    // `{doc.revert: null}`), so it runs through the arms below, the ones
+    // written for it (row 376). Until then this branch returned having done
+    // NOTHING for every other bare verb: web Edit > Copy wrote no clipboard,
+    // and the orphan confirms' Delete and Cut deleted nothing. The schema
+    // closes the set of bare verbs (`schema/action.schema.json`).
     if let Some(name) = eff.as_str() {
         if name == "snapshot" {
             if let Some(tab) = st.tabs.get_mut(st.active_tab) {
                 tab.model.begin_txn();
             }
-        } else if name == "close_dialog" {
+            return deferred;
+        }
+        if name == "close_dialog" {
             // Dialog effects are applied outside the AppState borrow.
             deferred.push(serde_json::json!({"close_dialog": null}));
+            return deferred;
+        }
+        let mut one = serde_json::Map::new();
+        one.insert(name.to_string(), serde_json::Value::Null);
+        return run_yaml_effect(&serde_json::Value::Object(one), eval_ctx, st, action_name);
+    }
+
+    // clear_dialog_snapshot (an OK action's, before its close_dialog): the
+    // web's dialog is a signal (`dialog_view`) whose close never restores a
+    // snapshot, so there is nothing to clear here and this does NOTHING, on
+    // purpose. The arm is explicit so the silence is the web's, not an
+    // unknown key's (row 376; the shared runner clears the store's).
+    if eff.get("clear_dialog_snapshot").is_some() {
+        return deferred;
+    }
+
+    // log: a message, and a no-op, as in the reference and Swift. Explicit so
+    // the silence is the web's, not an unknown key's (row 381).
+    if eff.get("log").is_some() {
+        return deferred;
+    }
+
+    // increment / decrement of `tab_count`: the web DERIVES `tab_count` from
+    // its tab list (`build_appstate_ctx`), so there is nothing to write. The
+    // silence is for that key alone (row 381): any other key is named below.
+    if ["increment", "decrement"].iter().any(|v| {
+        eff.get(*v).and_then(|a| a.get("key")).and_then(|k| k.as_str()) == Some("tab_count")
+    }) {
+        return deferred;
+    }
+
+    // preferences.toggle_member: { key, value } — toggle `value` (an
+    // expression) in the LIST preference at `key` (a literal dotted path), as a
+    // user override: the shared runner's arm, which this runner never reached
+    // (it hands the shared runner `doc.*` keys only), so the Brushes panel's
+    // persistent-library toggle did nothing on the web until row 381.
+    if let Some(args) = eff.get("preferences.toggle_member").and_then(|v| v.as_object()) {
+        let key = args.get("key").and_then(|v| v.as_str()).unwrap_or("");
+        let value = match args.get("value") {
+            Some(serde_json::Value::String(e)) => super::effects::value_to_json(&super::expr::eval(e, &*eval_ctx)),
+            Some(other) => other.clone(),
+            None => serde_json::Value::Null,
+        };
+        if !key.is_empty() && !value.is_null() {
+            super::preferences::toggle_member(key, &value);
         }
         return deferred;
     }
@@ -2791,6 +2873,24 @@ fn run_yaml_effect(
         return deferred;
     }
 
+    // app.close_window / app.save_all_then_close (row 374): the window
+    // requests a native host carries out. The browser app has no window of its
+    // own to close and saves no file, so here each does NOTHING, on purpose
+    // (actions.yaml, `close_window` and `save_all_then_close`); the arm is
+    // explicit so the silence is the spec's, not an unknown key's.
+    if eff.get("app.close_window").is_some() || eff.get("app.save_all_then_close").is_some() {
+        return deferred;
+    }
+
+    // doc.revert (row 374): File > Revert, the effects' one law
+    // (`effects::revert_document`) over the bytes the tab was last opened from
+    // or saved as (`TabState::saved_svg`). The browser's confirm is the menu's,
+    // before it dispatches the action; the action itself never asks.
+    if eff.get("doc.revert").is_some() {
+        crate::workspace::clipboard::apply_revert(st);
+        return deferred;
+    }
+
     // doc.delete_selection is the shared runner's (`effects::run_doc_effect`),
     // reached through the `doc.*` fallback below, so the engine runs it too.
 
@@ -2992,8 +3092,20 @@ fn run_yaml_effect(
         return deferred;
     }
 
+    // swap_panel_state: { panel: stroke, keys: [a, b] } — a no-op HERE, on
+    // purpose. The web's Stroke panel IS the typed slot the global `stroke_*`
+    // keys write, and `swap_arrowheads` swaps those too, in the same batch:
+    // running this form as well swapped the slot back, and the button did
+    // nothing (2026-10-25; `the_stroke_swap_button_trades_start_and_end_once_
+    // on_the_typed_slot`). Explicit so the silence is the web's, not an unknown
+    // key's (row 381); another panel's is named below.
+    if eff.get("swap_panel_state").and_then(|s| s.get("panel")).and_then(|p| p.as_str()) == Some("stroke") {
+        return deferred;
+    }
+
     // open_dialog / close_dialog — defer for handling outside AppState borrow
-    if eff.get("open_dialog").is_some() || eff.get("close_dialog").is_some() {
+    let hands_back_a_dialog = eff.get("open_dialog").is_some() || eff.get("close_dialog").is_some();
+    if hands_back_a_dialog {
         let mut resolved = eff.clone();
         if let Some(od) = eff.get("open_dialog").and_then(|o| o.as_object()) {
             if let Some(eff_params) = od.get("params").and_then(|p| p.as_object()) {
@@ -3067,7 +3179,7 @@ fn run_yaml_effect(
     if has_unhandled_doc_effect {
         if let Some(tab) = st.tabs.get_mut(st.active_tab) {
             let mut store = super::state_store::StateStore::new();
-            super::effects::run_effects(
+            let report = super::effects::run_effects(
                 std::slice::from_ref(eff),
                 &*eval_ctx,
                 &mut store,
@@ -3081,9 +3193,29 @@ fn run_yaml_effect(
                 // yaml_tool dispatch site instead.
                 None,
             );
+            // The shared runner's word on a key it has no arm for is the
+            // web's word (row 381): until then this report was dropped.
+            use super::effects::Unhandled;
+            for u in &report.unhandled {
+                if let Unhandled::UnknownEffect(key) | Unhandled::UnknownDocEffect(key) = u {
+                    report_unknown_effect(key);
+                }
+            }
         }
+        return deferred;
     }
 
+    // No arm above ran this effect (STATUS-jas row 381): NAME it, as the
+    // reference and Swift do, instead of returning having done nothing. A
+    // dialog request is not unknown: it is handed back for the caller to run.
+    // `as:` rides beside a verb and is not one.
+    if !hands_back_a_dialog {
+        if let Some(m) = eff.as_object() {
+            for key in m.keys().filter(|k| k.as_str() != "as") {
+                report_unknown_effect(key);
+            }
+        }
+    }
     deferred
 }
 
@@ -18106,5 +18238,227 @@ mod length_input_fits_tests {
         let has = |k: &str, v: &str| s.split(';').filter_map(|d| d.split_once(':')).any(|(a, b)| a.trim() == k && b.trim() == v);
         assert!(has("max-width", "100%") && has("box-sizing", "border-box"), "{s}");
         assert!(s.ends_with("flex:1;"), "the declared style still comes last: {s}");
+    }
+}
+
+/// THE BARE-VERB LAW on the WEB's route (STATUS-jas row 378): every bare verb
+/// the schema declares does what its one-key form does, through the same
+/// `run_yaml_effects_named` every web action runs (`dispatch_action_in_body`).
+/// Row 376's defect was HERE: the bare branch of `run_yaml_effect` returned
+/// having done nothing for every verb it did not name, while the one-key arms
+/// below it worked. The cases are `test_fixtures/bare_verbs/bare_verbs.json`
+/// (`interpreter::bare_verb_corpus`), the verbs the schema's.
+#[cfg(test)]
+mod bare_verb_law_tests {
+    use super::*;
+    use crate::document::model::Model;
+    use crate::interpreter::bare_verb_corpus as corpus;
+    use crate::workspace::app_state::{AppState, TabState};
+    use crate::workspace::clipboard::LAST_CLIPBOARD_WRITE;
+    use serde_json::{json, Value};
+
+    const PORT: &str = "web";
+
+    /// Everything a bare verb can touch on the web: the active tab's document
+    /// (its selection included) and journal, the tab list, what the batch
+    /// handed back for the caller to apply (a dialog's open or close: the web's
+    /// dialog is a signal outside `AppState`), the clipboard write, and the
+    /// queued host writes.
+    fn fingerprint(st: &AppState, deferred: &[Value], clipboard: Option<String>) -> Value {
+        let tab = st.tab().expect("the case's tab");
+        json!({
+            "document": corpus::document_json(tab.model.document()),
+            "journal_head": tab.model.journal_head(),
+            "can_undo": tab.model.can_undo(),
+            "is_modified": tab.model.is_modified(),
+            "in_txn": tab.model.in_txn(),
+            "tabs": st.tabs.len(),
+            "active_tab": st.active_tab,
+            "deferred": deferred,
+            "clipboard_write": clipboard,
+            "pending_writes": st.pending_writes.len(),
+        })
+    }
+
+    fn run(st: &mut AppState, effects: &[Value]) -> Vec<Value> {
+        let ctx = build_appstate_ctx(&serde_json::Map::new(), st);
+        run_yaml_effects_named(effects, &ctx, st, None)
+    }
+
+    /// (nothing, one-key, bare) for one case: three fresh apps holding one tab
+    /// on ONE decode of the setup file (the host's saved version beside it),
+    /// the setup run as its own batch, then the subject batch.
+    fn outcomes(case: &Value) -> [Value; 3] {
+        let doc = crate::geometry::svg::open_svg_document(&corpus::svg(case["setup_svg"].as_str().unwrap()));
+        let saved = case.get("host_saved_svg").and_then(Value::as_str).map(corpus::svg);
+        corpus::subjects(case).map(|subject| {
+            let mut st = AppState::new();
+            st.tabs.clear();
+            st.tabs.push(TabState::with_model_and_saved(Model::new(doc.clone(), None), saved.clone()));
+            st.active_tab = 0;
+            let setup = corpus::setup(case);
+            if !setup.is_empty() {
+                let _ = run(&mut st, &setup);
+            }
+            let _ = LAST_CLIPBOARD_WRITE.with(|l| l.borrow_mut().take());
+            let deferred = run(&mut st, &subject);
+            let clipboard = LAST_CLIPBOARD_WRITE.with(|l| l.borrow_mut().take());
+            fingerprint(&st, &deferred, clipboard)
+        })
+    }
+
+    #[test]
+    fn a_bare_verb_does_what_its_one_key_form_does_on_the_web() {
+        corpus::assert_all(PORT, &corpus::checked_cases(), outcomes);
+    }
+}
+
+/// THE WEB NAMES AN EFFECT IT DOES NOT RUN (STATUS-jas row 381). Until row 381
+/// `run_yaml_effect` fell off its last arm and returned having done nothing,
+/// with no word, for any key it had no arm for, and the `doc.*` hand-off to the
+/// shared runner dropped that runner's report. Now both name the key: the
+/// reference's `{level: warning, key, reason: unknown_effect}` (a console
+/// warning in the app; [`take_unknown_effects`] here). The census drives the
+/// shipped population, `test_fixtures/unknown_effect/shipped_verbs.json`, and
+/// requires what the web names unknown to equal the fixture's `web` row.
+#[cfg(test)]
+mod unknown_effect_tests {
+    use super::*;
+    use crate::workspace::app_state::{AppState, TabState};
+    use serde_json::{json, Value};
+
+    const PORT: &str = "web";
+
+    /// `test_fixtures/<rel>`, parsed. The corpus-completeness gate reads a
+    /// `read_fixture("<family>/<file>")` call as this runner's claim on the file.
+    fn read_fixture(rel: &str) -> Value {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../test_fixtures").join(rel);
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("parse {}: {e}", path.display()))
+    }
+
+    fn fixture() -> Value {
+        read_fixture("unknown_effect/shipped_verbs.json")
+    }
+
+    /// The keys one batch names unknown, on a fresh app holding one empty tab.
+    fn unknown(effects: &[Value]) -> Vec<String> {
+        let mut st = AppState::new();
+        st.tabs.clear();
+        st.tabs.push(TabState::new());
+        st.active_tab = 0;
+        let _ = take_unknown_effects();
+        let ctx = build_appstate_ctx(&serde_json::Map::new(), &st);
+        let _ = run_yaml_effects_named(effects, &ctx, &mut st, None);
+        take_unknown_effects()
+    }
+
+    #[test]
+    fn an_effect_the_web_does_not_run_is_named() {
+        assert_eq!(unknown(&[json!({"planted_verb": null})]), vec!["planted_verb"]);
+    }
+
+    /// A `doc.*` key no arm here takes goes to the shared runner; ITS report
+    /// is the web's word for it.
+    #[test]
+    fn a_doc_effect_the_shared_runner_does_not_run_is_named() {
+        assert_eq!(unknown(&[json!({"doc.planted_verb": null})]), vec!["doc.planted_verb"]);
+    }
+
+    #[test]
+    fn an_effect_the_web_runs_is_not_named() {
+        // CONTROLS: an arm here (row 378's), the dialog hand-back (no arm
+        // returns, the caller opens it), and one the shared runner takes.
+        assert_eq!(unknown(&[json!({"doc.copy_selection_to_clipboard": null})]), Vec::<String>::new());
+        assert_eq!(unknown(&[json!({"open_dialog": {"id": "scale"}})]), Vec::<String>::new());
+        assert_eq!(unknown(&[json!({"doc.zoom.set": {"level": 2.0}})]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_as_binding_is_not_the_verb() {
+        assert_eq!(unknown(&[json!({"planted_verb": null, "as": "x"})]), vec!["planted_verb"]);
+    }
+
+    /// The census found the web had no `preferences.toggle_member` (Brushes'
+    /// persistent-library toggle): the shared runner's arm, which the web
+    /// never reaches (it hands the shared runner `doc.*` keys only).
+    #[test]
+    fn the_web_toggles_a_list_preference() {
+        use crate::interpreter::preferences::current;
+        let lib = json!("a_web_library");
+        let held = || current()["brushes"]["persistent_libraries"].as_array()
+            .expect("a list preference").iter().any(|e| e == &lib || e.get("id") == Some(&lib));
+        assert!(!held(), "CONTROL: the bundle does not hold it");
+        let toggle = json!({"preferences.toggle_member":
+            {"key": "brushes.persistent_libraries", "value": "'a_web_library'"}});
+        assert_eq!(unknown(&[toggle.clone()]), Vec::<String>::new());
+        assert!(held(), "the toggle adds the member");
+        assert_eq!(unknown(&[toggle]), Vec::<String>::new());
+        assert!(!held(), "a second toggle removes it");
+    }
+
+    /// The web's deliberate silences are NARROW: each names only the shipped
+    /// argument it is silent for, and any other is still named.
+    #[test]
+    fn a_deliberate_no_op_on_the_web_is_narrow() {
+        for silent in [
+            json!({"increment": {"key": "tab_count", "by": 1}}),
+            json!({"decrement": {"key": "tab_count", "by": 1}}),
+            json!({"swap_panel_state": {"panel": "stroke", "keys": ["start_arrowhead", "end_arrowhead"]}}),
+            json!({"log": "a message"}),
+        ] {
+            assert_eq!(unknown(&[silent.clone()]), Vec::<String>::new(), "{silent}");
+        }
+        for (named, key) in [
+            (json!({"increment": {"key": "a_planted_count", "by": 1}}), "increment"),
+            (json!({"decrement": {"key": "a_planted_count", "by": 1}}), "decrement"),
+            (json!({"swap_panel_state": {"panel": "a_planted_panel", "keys": ["a", "b"]}}), "swap_panel_state"),
+        ] {
+            assert_eq!(unknown(&[named.clone()]), vec![key], "{named}");
+        }
+    }
+
+    /// The census's first run could not read `geometry.export_pdf`: its arm
+    /// reached `web_sys::window()`, which PANICS off wasm (row 376's
+    /// `clipboard_write`, the same class). The download is now compiled for
+    /// wasm alone and a test reads what the browser was handed.
+    #[test]
+    fn the_web_exports_a_pdf_as_a_browser_download() {
+        use crate::workspace::clipboard::LAST_DOWNLOAD;
+        let _ = LAST_DOWNLOAD.with(|l| l.borrow_mut().take());
+        assert_eq!(unknown(&[json!({"geometry.export_pdf": {"filename_hint": "art.pdf"}})]), Vec::<String>::new());
+        let (name, mime, bytes) = LAST_DOWNLOAD.with(|l| l.borrow_mut().take()).expect("a download");
+        assert_eq!((name.as_str(), mime.as_str()), ("art.pdf", "application/pdf"));
+        assert!(bytes.starts_with(b"%PDF-"), "a PDF: {:?}", &bytes[..bytes.len().min(8)]);
+    }
+
+    #[test]
+    fn every_shipped_verb_the_web_does_not_run_is_declared_and_no_declaration_is_stale() {
+        let fx = fixture();
+        let verbs = fx["verbs"].as_object().expect("verbs");
+        assert!(verbs.len() >= 120, "CONTROL: the population is the shipped one: {}", verbs.len());
+        let declared: std::collections::BTreeSet<String> = fx["not_run"][PORT].as_object()
+            .unwrap_or_else(|| panic!("the fixture has a {PORT} row"))
+            .keys().cloned().collect();
+        let mut unrun = std::collections::BTreeSet::new();
+        // A verb whose arm panics off wasm (a browser API) is named, never
+        // read as run or not run.
+        let mut panicked = Vec::new();
+        for (verb, arg) in verbs {
+            let mut one = serde_json::Map::new();
+            one.insert(verb.clone(), arg.clone());
+            let batch = [Value::Object(one)];
+            match std::panic::catch_unwind(|| unknown(&batch)) {
+                Ok(named) if named.contains(verb) => { unrun.insert(verb.clone()); }
+                Ok(_) => {}
+                Err(_) => panicked.push(verb.clone()),
+            }
+        }
+        assert!(panicked.is_empty(), "the census cannot read these verbs (each panicked): {panicked:?}");
+        let silent: Vec<&String> = unrun.difference(&declared).collect();
+        let stale: Vec<&String> = declared.difference(&unrun).collect();
+        assert!(silent.is_empty(), "shipped verbs the web does not run, undeclared: {silent:?}");
+        assert!(stale.is_empty(), "declared not-run, but the web runs them now: drop the rows: {stale:?}");
     }
 }

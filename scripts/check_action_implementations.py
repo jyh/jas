@@ -215,14 +215,28 @@ RUST_CMD_PREFIX = ("toggle_pane", "toggle_panel")
 # draw until the trigger lands (row 78 step 2).
 # 7 on 2026-11-17: `save_brush_library` opens its dialog and
 # `open_brush_libraries_menu` runs `open_menu` (STATUS-jas row 8's wiring).
-MIN_LOG_ONLY = 7
+# 5 on 2026-12-01 (STATUS-jas row 374): `close_window` and
+# `save_all_then_close` LEFT together. Each runs a declared effect now
+# (`app.close_window`, `app.save_all_then_close`) that the reference records
+# on its store, the engine names in its reply and Swift's `HostWindow` seam
+# carries out, all three driven by the dialog-action corpus's
+# `save_changes.json`. Two leaving at once is why the delta is 2.
+# 4 on 2026-12-01 (STATUS-jas row 374): `revert` LEFT. It runs `doc.revert`,
+# File > Revert's one law: the reference over the saved document its host
+# holds (`StateStore.hold_saved_document`), Rust through
+# `effects::revert_document` (the engine's host lends its `saved_svg`, the web
+# its tab's), Swift through the `HostDocument` seam; the dialog-action
+# corpus's `revert.json` drives all three.
+MIN_LOG_ONLY = 4
 # Of those, the ones that DECLARE `native: <reason>` (host acts: an OS dialog,
 # the dock), each verified native in both ports. EXACT, as MIN_LOG_ONLY is.
 # 4 on 2026-10-26: open_file, save_as, revert, toggle_panel (item 8 class H;
 # close_window and save_all_then_close have no arm in either port, so they
 # cannot declare it, and the clipboard four are engine law plus a host write).
 # 3 on 2026-10-28: toggle_panel left (it declares a `layout:` effect now).
-NATIVE_DECLARED = 3
+# 2 on 2026-12-01: revert left (row 374: `doc.revert`, its YAML does the work,
+# so its `native:` declaration would be false and was removed with the log).
+NATIVE_DECLARED = 2
 MIN_RUST_ARMS = 60
 MIN_SWIFT_ARMS = 60
 
@@ -622,12 +636,14 @@ def self_test() -> int:
         # revert followed save_as out of the divergence list once JYH ruled
         # how a browser should name "the saved version": the tab retains the
         # bytes it was opened from or last saved as, and revert re-parses them.
-        "revert": "native_both",
+        # It anchored native_both until 2026-12-01 (row 374), when it became
+        # the `doc.revert` effect and LEFT the log-only set. Dropped rather
+        # than moved: open_file and save_as still hold the native_both class.
         # sort_swatches_by_name was anchored here as native_both from council
         # O1.3 (2026-07-30) until 2026-10-25, when it and the other four swatch
         # verbs became `swatch.*` effects in actions.yaml and LEFT the log-only
-        # set this table classifies. Dropped rather than moved: open_file, save_as
-        # and revert still hold the native_both class.
+        # set this table classifies. Dropped rather than moved: open_file and
+        # save_as still hold the native_both class.
         # place_instance, new_symbol and then delete_symbol_action anchored the
         # `symbols_host::ACTIONS` scan until 2026-10-26, when each became a
         # `doc.*` effect and left the set. symbols_host no longer declares

@@ -1226,7 +1226,16 @@ jobs:
       # `cargo binstall -y` can exit 0 in ~0s while the tool is absent. Trust only
       # a real binary check. The `cargo install` fallback keeps the lane alive if
       # no prebuilt artifact matches this platform.
+      # The installer downloads a release from a CDN that has twice answered
+      # "618 jwt:expired" (11-30 Pages, 12-01 Tests on main), each a hand re-run.
+      # ONE retry absorbs a transient fault; the retry has no continue-on-error,
+      # so an installer that stays broken still reds the job.
       - uses: cargo-bins/cargo-binstall@main
+        id: binstall
+        continue-on-error: true
+      - name: Retry cargo-binstall once (a transient download fault)
+        if: steps.binstall.outcome == 'failure'
+        uses: cargo-bins/cargo-binstall@main
       - name: Install cbindgen 0.29.4
         id: cbindgen
         run: |
@@ -1771,7 +1780,16 @@ jobs:
       # `cargo binstall -y` can exit 0 in ~0s while the tool is absent. Trust only
       # a real binary check. The `cargo install` fallback keeps the lane alive if
       # no prebuilt artifact matches this platform.
+      # The installer downloads a release from a CDN that has twice answered
+      # "618 jwt:expired" (11-30 Pages, 12-01 Tests on main), each a hand re-run.
+      # ONE retry absorbs a transient fault; the retry has no continue-on-error,
+      # so an installer that stays broken still reds the job.
       - uses: cargo-bins/cargo-binstall@main
+        id: binstall
+        continue-on-error: true
+      - name: Retry cargo-binstall once (a transient download fault)
+        if: steps.binstall.outcome == 'failure'
+        uses: cargo-bins/cargo-binstall@main
       - name: Install cbindgen 0.29.4
         run: |
           if cbindgen --version 2>/dev/null | grep -q '^cbindgen 0\.29\.4$'; then
@@ -1955,9 +1973,16 @@ jobs:
       # run, when three live files opened a block comment inside a line comment
       # (`test_fixtures/operations/*`) and the census refused the whole tree.
       - name: The Swift suite, and every case it declares read back by name
+        id: swift_suite
         shell: bash
+        # A HANG must RED, and name its test (12-02: three runs sat in this step
+        # 1-2 h with nothing in the log, because the console is printed only
+        # after `swift test` returns; a passing run takes ~11 min, the build ~10
+        # of it). The step below prints what the console holds when this fails.
+        timeout-minutes: 30
         run: |
           python3 scripts/check_swift_suite_ran.py --self-test
+          python3 scripts/swift_unfinished_tests.py --self-test
           record="$PWD/swift-xunit.xml"
           rc=0
           (cd JasSwift && swift test --xunit-output "$record") > swift-test.log 2>&1 || rc=$?
@@ -1965,6 +1990,16 @@ jobs:
           if [ "$rc" -ne 0 ]; then echo "swift test exited $rc"; exit "$rc"; fi
           # SwiftPM derives the swift-testing record's name from the one given.
           python3 scripts/check_swift_suite_ran.py --log swift-test.log --xunit swift-xunit-swift-testing.xml
+
+      # When the suite step did not finish (its timeout, a crash): the tests the
+      # console says STARTED and never finished, then the console's tail. A hang
+      # names itself here instead of holding a runner silently for 6 h.
+      - name: The Swift tests that started and never finished, when the suite did not pass
+        if: ${{ failure() && steps.swift_suite.outcome == 'failure' }}
+        shell: bash
+        run: |
+          python3 scripts/swift_unfinished_tests.py swift-test.log
+          if [ -f swift-test.log ]; then echo "--- the console's last 60 lines ---"; tail -n 60 swift-test.log; fi
 
   # Flask is a non-gating reference renderer (TESTING_STRATEGY.md §6), so this
   # job does not block the merge (continue-on-error) — but it keeps the flask

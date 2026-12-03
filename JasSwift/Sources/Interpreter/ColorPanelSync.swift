@@ -183,36 +183,3 @@ public func colorPanelWriteColor(
         colorPanelWriteScope(store: store, model: model, edited: edited))
 }
 
-/// The colour the Color panel MENU's Invert / Complement operate on, and the
-/// one their enabled state tests: the per-document default, else the app
-/// default.
-///
-/// Mirror of Rust `AppState::active_color()`. It differs from
-/// ``resolveActivePaintColor`` in one deliberate way: the SELECTION is not
-/// consulted. Neither port consults it here — both invert the DEFAULT paint
-/// even with a shape selected — so this stays as narrow as Rust's, and the
-/// question of whether it SHOULD read the selection is banked in COLOR_TESTS.md
-/// rather than answered here.
-///
-/// Both ports greyed the two menu items out after File > New — the fresh
-/// per-document tier is empty and the colour lives above the canvases — for
-/// slightly different reasons: Rust's `active_color()` reached the app tier only
-/// in the no-document branch, and this port did not reach it at all. Fixed
-/// together, COLORTIERS repair 2.
-///
-/// A none reaches `nil` through the YAML None route, which clears BOTH tiers
-/// (pinned by `colorPanelInvertStaysDisabledForAnExplicitNone`). The NATIVE
-/// None buttons clear only the document tier, in both ports, so after one of
-/// those this answers the app tier — the same answer the panel's own swatch and
-/// sliders already give for that state, since with nothing selected they fall
-/// through to that same tier. That half-none is banked in COLOR_TESTS.md; it is
-/// not introduced here.
-public func activeDefaultPaintColor(model: Model) -> Color? {
-    let fromDocument: Color? = model.fillOnTop
-        ? model.defaultFill?.color
-        : model.defaultStroke?.color
-    let fromAppTier: Color? = model.fillOnTop
-        ? model.appDefaultFill?.color
-        : model.appDefaultStroke?.color
-    return fromDocument ?? fromAppTier
-}

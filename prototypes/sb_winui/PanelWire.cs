@@ -2254,10 +2254,49 @@ internal static class KeyWire
     };
 
     /// <summary>Whether the shell sends Tab to the engine and keeps it from
-    /// the platform's focus traversal: only from the canvas's own focus, as on
-    /// the web, where Tab on a widget walks the widgets (`keyboard.rs`). From
-    /// the canvas the engine's tool takes it, so a text session keeps focus.</summary>
+    /// the platform's focus traversal: only from the canvas's own focus. The
+    /// engine decides (a tool capturing the keyboard takes it, so a text
+    /// session keeps focus); a Tab it leaves unhandled goes on as the
+    /// platform's traversal (<see cref="TabTraversal"/>, flask §1146).</summary>
     internal static bool TakesTab(bool fromCanvas) => fromCanvas;
+
+    /// <summary>flask §1150 (jas §1147): whether a key goes on to the document's
+    /// key door from where it was pressed. A CARET key (an arrow, Home, End)
+    /// goes only from the app's own surface: the canvas's focus, or the
+    /// window's root with nothing focused, as on the web
+    /// (`arrows_reach_the_canvas`). A focused control (a toolbar button, a dock
+    /// tab) keeps its caret keys: measured before this, an arrow there nudged
+    /// the selection. A panel host's forward (<see cref="PanelKeys"/>) is
+    /// decided before this and is unchanged. Every other key goes on as before.</summary>
+    internal static bool CaretToDocument(uint code, bool fromCanvas, bool fromRoot) =>
+        !IsCaret(code) || fromCanvas || fromRoot;
+
+    /// <summary>The caret keys' codes (`JasCore.Key*`): the four arrows, Home, End.</summary>
+    internal static bool IsCaret(uint code) => code is 0xF700 or 0xF701 or 0xF702 or 0xF703 or 0xF729 or 0xF72B;
+
+    /// <summary>flask §1146 (spec #1241): the direction an unhandled canvas Tab
+    /// goes on in as the platform's focus traversal: "next", or "previous" for
+    /// Shift+Tab. Null when a tool took the key (no refusal), when a tool that
+    /// captures the keyboard declined it (`"captured": true`: a text session's
+    /// Tab, which the Type tool declines and which is still the tool's), for any
+    /// other refusal class, for Ctrl+Tab or Alt+Tab, and for any other key. The
+    /// engine stays the one place that decides who owns Tab (`route_key`), as on
+    /// the web and the Mac.</summary>
+    internal static string? TabTraversal(string keyName, bool shift, bool alt, bool ctrl, string channel)
+    {
+        if (keyName != "Tab" || alt || ctrl || channel.Length == 0) { return null; }
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(channel);
+            var root = doc.RootElement;
+            if (root.ValueKind != System.Text.Json.JsonValueKind.Object
+                || !root.TryGetProperty("panel_event", out var ev) || ev.ValueKind != System.Text.Json.JsonValueKind.String
+                || ev.GetString() != "KeyUnhandled") { return null; }
+            if (root.TryGetProperty("captured", out var cap) && cap.ValueKind == System.Text.Json.JsonValueKind.True) { return null; }
+            return shift ? "previous" : "next";
+        }
+        catch (System.Text.Json.JsonException) { return null; }
+    }
 
     /// <summary>flask §556 finding H: the menu action a refused COMMAND chord
     /// names (`{"panel_event":"KeyUnhandled",...,"menu_action":<action>}`), or
@@ -3648,6 +3687,19 @@ internal static class PanelKeys
         0x0D or 0x1B or 0x7F or 0x08 => true,
         _ => ctrl,
     };
+
+    /// <summary>
+    /// jas §644: whether an element's AutomationId names the panel a focused
+    /// element sits in, i.e. its `PanelHost` (`*_panel_content`). A dock tab's
+    /// own id ends the same way (`{group}_tab_{panel}`, row 284, see
+    /// <see cref="DockWire.TabAutomationId"/>) but the tab is not inside its
+    /// panel, so it is not a host: a key on a focused tab goes to the document,
+    /// as the web's does (flask §1145: Escape there was refused as UnknownPanel).
+    /// No panel id carries `_tab_`; a test holds the bundle to that.
+    /// </summary>
+    internal static bool IsPanelHost(string automationId) =>
+        automationId.EndsWith("_panel_content", StringComparison.Ordinal)
+        && !automationId.Contains("_tab_", StringComparison.Ordinal);
 
     /// <summary>
     /// flask §656: the keys routed from a pane's focus BEFORE they bubble: the

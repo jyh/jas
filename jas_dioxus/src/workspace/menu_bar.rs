@@ -328,8 +328,11 @@ pub(crate) fn MenuBarView(
                                 .ok()
                             })
                             .unwrap_or(false);
+                        // The action runs its YAML (`doc.revert`, row 374),
+                        // through the same pipeline as every bundle action.
                         if ok {
-                            crate::workspace::clipboard::apply_revert(st);
+                            let _ = crate::interpreter::renderer::dispatch_action(
+                                "revert", &serde_json::Map::new(), st);
                         }
                     }));
                 }

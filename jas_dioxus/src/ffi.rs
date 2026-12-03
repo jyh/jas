@@ -416,26 +416,9 @@ impl JasEngine {
         true
     }
 
-    /// File > Revert, the web's `apply_revert`: re-open the saved bytes and
-    /// install them as ONE undoable transaction (so Undo takes a revert back),
-    /// then mark the document clean. Runs only when the document is modified
-    /// and there are bytes to return to; otherwise it changes nothing. Never
-    /// the shell's own open, which would not be one undo step.
-    fn revert(&self) -> crate::panel_behavior::Ran {
-        let baseline = self.saved_svg.borrow().clone();
-        let mut model = self.model.borrow_mut();
-        let Some(svg) = baseline.filter(|_| model.is_modified()) else {
-            return crate::panel_behavior::Ran { doc_changed: false, state_changed: false };
-        };
-        let doc = crate::geometry::svg::open_svg_document(&svg);
-        model.with_txn(|m| m.set_document(doc));
-        model.mark_saved();
-        crate::panel_behavior::Ran { doc_changed: true, state_changed: false }
-    }
-
     /// File > New on the one-document engine (flask STATUS 1030, jas 1031):
     /// the engine is the Windows shell's document host, so `new_document`'s
-    /// `create_child` (a new canvas tab) is the engine's to run, as `revert` is.
+    /// `create_child` (a new canvas tab) is the engine's to run.
     /// With no document open (the last tab closed) it opens a fresh, untitled,
     /// unmodified document, whose tab the canvas bar draws from the engine. With
     /// one open it is refused by name, `OneDocument`: this engine holds one.
@@ -1509,7 +1492,8 @@ pub unsafe extern "C" fn jas_panel_behavior(
         let mut model = engine.model.borrow_mut();
         // The panel door lends the engine's layout (jas §869 item 5: a tool's
         // PANEL options run `layout: show_panel`, as the Window menu does).
-        let mut host = crate::panel_behavior::EngineHost::with_layout(engine.layout.borrow().clone()).and_timers();
+        let mut host = crate::panel_behavior::EngineHost::with_layout(engine.layout.borrow().clone()).and_timers()
+            .with_saved_svg(engine.saved_svg.borrow().clone());
         let ran = match (&parsed, &stored) {
             (Some(ev), _) => crate::panel_behavior::run_widget_behavior(
                 id, spec, ev, &scope, &mut store, &mut model, ws.actions(), ws.dialogs(), &mut host),
@@ -2016,6 +2000,14 @@ unsafe fn dispatch_key(e: *mut JasEngine, engine: &JasEngine, ws: &Workspace, na
                 "panel_event": "KeyUnhandled", "detail": name,
                 "menu_action": cmd.action, "params": cmd.params,
             }).to_string()),
+            // flask §1146 (spec #1241): a key the active tool DECLINED while it
+            // captures the keyboard (a text session's Tab) is still the tool's,
+            // so the shell must not apply its own default; the refusal says so.
+            None if engine.tool_slot().as_ref().is_some_and(|(_, t)| t.captures_keyboard()) => {
+                *engine.last_error.borrow_mut() = Some(serde_json::json!({
+                    "panel_event": "KeyUnhandled", "detail": name, "captured": true,
+                }).to_string());
+            }
             None => set_panel_event_error(engine, "KeyUnhandled", name),
         }
         return JasBytes::empty();
@@ -2045,7 +2037,10 @@ unsafe fn dispatch_key(e: *mut JasEngine, engine: &JasEngine, ws: &Workspace, na
 /// Delete or Backspace is the action `delete_selection`) and replies as for an
 /// action. `<name>` is `Delete`, `Backspace`, `Enter`, `Escape` or one
 /// character; anything else is refused `BadKey`. A key nothing handled replies
-/// EMPTY with `KeyUnhandled`, so the shell may apply its own default.
+/// EMPTY with `KeyUnhandled`, so the shell may apply its own default. When the
+/// active tool captures the keyboard (a text session) and declined the key, the
+/// refusal also carries `"captured": true`: the key is still the tool's, and
+/// the shell applies no default (a text session's Tab never leaves the canvas).
 ///
 /// `{"panel": <content id>, "key": <name>, "mods": {...}}` is a key on a focused
 /// PANEL: it resolves against that panel's `keyboard:` rows in the panel's scope
@@ -2278,10 +2273,9 @@ unsafe fn jas_dispatch_action_inner(
             engine_scope_of(engine, "")
         }
     };
-    // File > Revert (finding 12 of the 10-20 sitting): a `log` stub in
-    // `actions.yaml`, and its bytes are the engine's, so the engine runs it.
-    let revert = (panel.is_none() && action == "revert").then(|| engine.revert());
-    // File > New (flask STATUS 1030): the one-document engine runs it, as Revert.
+    // File > Revert runs its YAML (`doc.revert`, row 374): the host below is
+    // lent the engine's saved bytes and claims the effect by its key.
+    // File > New (flask STATUS 1030): the one-document engine runs it.
     let new_doc = (panel.is_none() && action == "new_document").then(|| engine.new_document());
     // A paste's clipboard read is its action's VALUE param (`null`:
     // unreadable): the YAML's `doc.paste` hands it to the paste law.
@@ -2301,8 +2295,6 @@ unsafe fn jas_dispatch_action_inner(
     } else if let Some(verb) = clip_verb.filter(|v| *v == crate::workspace::menu_native::ClipVerb::Cut) {
         let (ran, named) = run_clipboard_verb(engine, verb, req.get("clipboard"));
         (Ok(ran), named)
-    } else if let Some(ran) = revert {
-        (Ok(ran), Named::default())
     } else if let Some(ran) = new_doc {
         (ran, Named::default())
     } else {
@@ -2322,7 +2314,8 @@ unsafe fn jas_dispatch_action_inner(
             None => crate::layout_seed::kind_of_content_id(pid),
         });
         let mut host = crate::panel_behavior::EngineHost::with_layout(engine.layout.borrow().clone())
-            .for_panel_menu(close_target);
+            .for_panel_menu(close_target)
+            .with_saved_svg(engine.saved_svg.borrow().clone());
         let ran = crate::panel_behavior::run_action(
             panel, action, params, params_are_values, &scope, &mut store, &mut model, ws.actions(),
             ws.dialogs(),
@@ -2726,7 +2719,8 @@ pub unsafe extern "C" fn jas_dialog_event(e: *mut JasEngine, event_json: *const 
     let (ran, named) = {
         let mut store = engine.store.borrow_mut();
         let mut model = engine.model.borrow_mut();
-        let mut host = crate::panel_behavior::EngineHost::default();
+        let mut host = crate::panel_behavior::EngineHost::default()
+            .with_saved_svg(engine.saved_svg.borrow().clone());
         let ran = crate::panel_behavior::run_dialog_widget_behavior(
             spec, &ev, &scope, &mut store, &mut model, ws.actions(), ws.dialogs(), &mut host);
         (ran, Named::of(host))
@@ -5801,6 +5795,8 @@ mod tests {
         "dialog_actions/model_verbs.json",
         "dialog_actions/symbol_actions.json",
         "dialog_actions/layer_options.json",
+        "dialog_actions/save_changes.json",
+        "dialog_actions/revert.json",
     ];
 
     /// THE ACTION CORPUS, INSIDE AN OPEN DIALOG (design
@@ -5816,8 +5812,11 @@ mod tests {
     /// none; `state` is a subset), `expected_state` a subset of the globals,
     /// `expected_document` `"unchanged"` / `"changed"` against the document
     /// as the dialog opened, `expected_data` dotted paths into `data`,
-    /// `expected_panel` a subset of a panel's own state, and `expected_json` the
-    /// pinned golden, which Swift must match.
+    /// `expected_panel` a subset of a panel's own state, `expected_is_modified`
+    /// the document's modified flag, and `expected_json` the pinned golden,
+    /// which Swift must match. `host_saved_svg` names the file the engine holds
+    /// as what File > Revert returns to (its `saved_svg`, as an open or a save
+    /// leaves it); absent, the document was never opened or saved.
     #[test]
     fn dialog_action_corpus_runs_on_the_engine_route() {
         use crate::geometry::test_json::document_to_test_json;
@@ -5837,6 +5836,10 @@ mod tests {
         for tc in &cases {
             let name = tc["name"].as_str().unwrap();
             let e = engine_on(tc["setup_svg"].as_str().unwrap());
+            if let Some(file) = tc.get("host_saved_svg").and_then(|v| v.as_str()) {
+                *engine_of(e).saved_svg.borrow_mut() = Some(
+                    std::fs::read_to_string(format!("{fixtures}/svg/{file}")).unwrap());
+            }
             // `panel_state`: a panel's own state as the artist left it (a
             // selection made by clicking tiles, which no verb sets), written
             // over the panel's declared defaults. Swift seeds it the same way.
@@ -5865,6 +5868,16 @@ mod tests {
             let mut at_open: Option<String> = None;
             let mut step_failed = false;
             let mut pdf_export: Option<String> = None;
+            // The window requests a step's reply NAMED (row 374), from an
+            // action's reply and a dialog event's alike: `close_window` and
+            // `save_all_then_close`, each a bool the shell acts on.
+            let (mut close_window, mut save_all_then_close) = (false, false);
+            let mut note_window = |reply: &str| {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(reply) {
+                    close_window |= v["close_window"].as_bool() == Some(true);
+                    save_all_then_close |= v["save_all_then_close"].as_bool() == Some(true);
+                }
+            };
             for step in tc["actions"].as_array().unwrap() {
                 if let Some(od) = step.get("open_dialog") {
                     let id = od["id"].as_str().unwrap();
@@ -5942,6 +5955,7 @@ mod tests {
                     if let Some(pid) = step.get("panel") { msg["panel"] = pid.clone(); }
                     let msg = msg.to_string();
                     let (reply, err) = dispatch(e, &msg);
+                    note_window(&reply);
                     if reply.is_empty() {
                         failures.push(format!("{name}: the action {action} was refused: {err}"));
                         step_failed = true;
@@ -5969,6 +5983,7 @@ mod tests {
                     if let Some(v) = ev.get("value") { msg["value"] = v.clone(); }
                     let msg = msg.to_string();
                     let reply = take(unsafe { jas_dialog_event(e, msg.as_ptr(), msg.len()) });
+                    note_window(&reply);
                     if let Some(f) = serde_json::from_str::<serde_json::Value>(&reply).ok()
                         .and_then(|v| v["export_pdf"].as_str().map(str::to_string)) {
                         pdf_export = Some(f);
@@ -5994,6 +6009,14 @@ mod tests {
             let want_pdf = tc.get("expected_pdf_export").and_then(|v| v.as_bool()).unwrap_or(false);
             if want_pdf != pdf_export.is_some() {
                 failures.push(format!("{name}: a PDF export was named {pdf_export:?}, the corpus wants {want_pdf}"));
+            }
+            // `expected_close_window` / `expected_save_all_then_close`: which
+            // window request a reply named, and no case names one unasked.
+            for (key, got) in [("close_window", close_window), ("save_all_then_close", save_all_then_close)] {
+                let want = tc.get(&format!("expected_{key}")).and_then(|v| v.as_bool()).unwrap_or(false);
+                if want != got {
+                    failures.push(format!("{name}: a reply named {key} = {got}, the corpus wants {want}"));
+                }
             }
             let en = engine_of(e);
             let store = en.store.borrow();
@@ -6085,6 +6108,20 @@ mod tests {
                         let got = en.model.borrow().can_undo();
                         if got != want {
                             failures.push(format!("{name}: can_undo is {got} but the corpus pins {want}"));
+                        }
+                    }
+                }
+            }
+            // `expected_is_modified`: the document's modified flag after the
+            // last step (row 374: a revert reads clean, its undo modified).
+            // Swift's runner reads its model's the same.
+            if let Some(want) = tc.get("expected_is_modified") {
+                match want.as_bool() {
+                    None => failures.push(format!("{name}: expected_is_modified is not a bool: {want}")),
+                    Some(want) => {
+                        let got = en.model.borrow().is_modified();
+                        if got != want {
+                            failures.push(format!("{name}: is_modified is {got} but the corpus pins {want}"));
                         }
                     }
                 }
@@ -7949,6 +7986,38 @@ mod tests {
         unsafe { jas_engine_free(e) };
     }
 
+    /// flask §1146 (spec #1241): Tab on the canvas is the tool's only while it
+    /// captures the keyboard. A text session's Type tool DECLINES Tab (it moves
+    /// nothing), so the refusal is `KeyUnhandled` either way, and a shell could
+    /// not tell it from a Tab no tool captured: measured on the Windows box, a
+    /// session's Tab left the canvas. So the refusal says it: `"captured":
+    /// true` while the active tool captures the keyboard, absent otherwise.
+    #[test]
+    fn a_declined_key_says_whether_a_capturing_tool_declined_it() {
+        use crate::ffi_pointer::{jas_pointer_event, jas_set_tool, KIND_PRESS, KIND_RELEASE, TOOL_IDS};
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("rect_with_stroke.svg");
+        let captured = |err: &str| serde_json::from_str::<serde_json::Value>(err).ok()
+            .and_then(|v| v["captured"].as_bool());
+        let (reply, err) = dispatch(e, r#"{"key":"Tab"}"#);
+        assert!(reply.is_empty() && err.contains("KeyUnhandled"), "no session: nothing took Tab: {reply} {err}");
+        assert_eq!(captured(&err), None, "no tool captures the keyboard: {err}");
+        let (_, err) = dispatch(e, r#"{"key":"Tab","mods":{"shift":true}}"#);
+        assert_eq!(captured(&err), None, "nor for Shift+Tab: {err}");
+        let ty = TOOL_IDS.iter().position(|t| *t == "type").expect("the Type tool");
+        unsafe {
+            assert_eq!(jas_set_tool(e, ty), JasStatus::Ok);
+            jas_pointer_event(e, KIND_PRESS, 500.0, 500.0, 0);
+            jas_pointer_event(e, KIND_RELEASE, 500.0, 500.0, 0);
+        }
+        let (reply, err) = dispatch(e, r#"{"key":"Tab"}"#);
+        assert!(reply.is_empty() && err.contains("KeyUnhandled"), "the session declines Tab: {reply} {err}");
+        assert_eq!(captured(&err), Some(true), "...but the tool captured it: {err}");
+        let (_, err) = dispatch(e, r#"{"key":"Tab","mods":{"shift":true}}"#);
+        assert_eq!(captured(&err), Some(true), "...and Shift+Tab: {err}");
+        unsafe { jas_engine_free(e) };
+    }
+
     #[test]
     fn a_text_session_takes_the_caret_keys_and_a_paste_of_text() {
         use crate::ffi_pointer::{jas_pointer_event, jas_set_tool, KIND_PRESS, KIND_RELEASE, TOOL_IDS};
@@ -8406,8 +8475,10 @@ mod tests {
             // `NeedsClipboard` (`clipboard_items_are_not_platform_effects`).
             // Files: the Windows shell runs open_file, save and save_as itself
             // (`MainWindow.Invoke`). `revert` left this list on 2026-10-20: it
-            // re-opens the bytes the engine kept at the open or save
-            // (`JasEngine::revert`). `quit` left this list
+            // re-opens the bytes the engine kept at the open or save (by its
+            // YAML's `doc.revert` since row 374, which the menu door's host
+            // claims with those bytes lent; `JasEngine::revert` by name
+            // before). `quit` left this list
             // on 2026-10-15: with nothing edited it names `close_window` in the
             // reply, and with an edit it opens Save Changes.
             "open_file -> Logged:open_file: show native file dialog",

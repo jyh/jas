@@ -614,6 +614,34 @@ pub fn close_dialog_in(store: &mut StateStore, model: Option<&mut Model>) {
     store.close_dialog();
 }
 
+/// File > Revert's one law, the effect `doc.revert` (actions.yaml `revert`,
+/// STATUS-jas row 374), shared by the engine's host and the web's runner: when
+/// the document is modified AND the host holds a saved version (`saved_svg`,
+/// the bytes the document was last opened from or saved as), the document
+/// becomes what OPENING those bytes gives (the root's sheet, the artboard
+/// invariant, nothing selected), as ONE undoable step, and reads clean.
+/// Otherwise nothing changes. Returns whether it ran.
+///
+/// THE ORDER, the same in every port: a transaction still open when it runs
+/// holds an earlier edit, which is committed first as its own step (joined,
+/// one undo would take back the edit and the revert together); then the
+/// modified flag; then the saved version, last, because on the Mac reading it
+/// is a disk read (`HostDocument`). The reference interpreter's
+/// `StateStore.revert_document` is the same law over its own op layer, and
+/// Swift's `MenuActions.revertDocument` over its model.
+pub fn revert_document(model: &mut Model, saved_svg: Option<&str>) -> bool {
+    if model.in_txn() {
+        model.commit_txn();
+    }
+    if !model.is_modified() {
+        return false;
+    }
+    let Some(svg) = saved_svg else { return false };
+    model.edit_document(crate::geometry::svg::open_svg_document(svg));
+    model.mark_saved();
+    true
+}
+
 fn run_one<'h>(
     effect: &serde_json::Map<String, serde_json::Value>,
     ctx: &serde_json::Value,
@@ -16191,11 +16219,14 @@ mod tests {
         assert_eq!(report_of_real_action("save_and_close"),
                    vec![Unhandled::Logged("save_as: show native save dialog".into()),
                         Unhandled::Logged("save_and_close".into())]);
-        // A DISPATCHED log is reported by the name of the action that logs it:
-        // Save All's work is the host's `save_all_then_close` (jas STATUS # 303),
-        // which no host here claims.
+        // Save All's work is the host's: its YAML runs the bare verb
+        // `app.save_all_then_close` (jas STATUS # 303, a declared effect since
+        // row 374, a log before). No host here claims it, so it is REFUSED by
+        // name as a bare string this runner does not run, never reported as a
+        // log: an unclaimed host request is a failure the runner names, not a
+        // successful no-op.
         assert_eq!(report_of_real_action("save_all_and_close"),
-                   vec![Unhandled::Logged("save_all_then_close".into())]);
+                   vec![Unhandled::BareString("app.save_all_then_close".into())]);
         // No real action is a declared placeholder any more:
         // `set_fill_type_gradient`, the last, became
         // `doc.promote_to_gradient` on 2026-10-26. The EMPTY-LIST path is
@@ -16436,5 +16467,61 @@ mod set_bare_literal_tests {
             let same = match (got.as_f64(), v.as_f64()) { (Some(a), Some(b)) => a == b, _ => got == v };
             assert!(same, "{k}: dialog holds {got}, the bundle sets {v}");
         }
+    }
+}
+
+#[cfg(test)]
+mod revert_document_tests {
+    use super::revert_document;
+    use crate::document::model::Model;
+    use crate::geometry::test_json::document_to_test_json;
+
+    /// A file that declares its own page (with an id), so a re-open is
+    /// byte-identical in test JSON: no id is minted.
+    fn saved() -> String {
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"),
+            "/../test_fixtures/svg/preservation_artboard_attrs.svg")).unwrap()
+    }
+
+    /// THE ORDER of the one law (row 374; Swift `MenuActions.revertDocument`,
+    /// the reference's `StateStore.revert_document`): an edit whose transaction
+    /// is still OPEN is committed first, as its own step. Joined, the document
+    /// reads unmodified (the cursor moves at a commit), so nothing would run; or
+    /// one undo would take back the edit and the revert together. The engine's
+    /// and the web's runners commit each action's batch, so no corpus case can
+    /// reach this; the arm drives the law directly.
+    #[test]
+    fn an_open_edit_is_committed_as_its_own_step_before_the_revert() {
+        let svg = saved();
+        let mut m = Model::new(crate::geometry::svg::open_svg_document(&svg), None);
+        let opened = document_to_test_json(m.document());
+        m.begin_txn();
+        m.set_document(crate::document::document::Document::default());
+        let edited = document_to_test_json(m.document());
+        assert_ne!(edited, opened, "CONTROL: the write is an edit");
+        assert!(m.in_txn() && !m.is_modified(), "CONTROL: the edit's transaction is open, the cursor unmoved");
+        assert!(revert_document(&mut m, Some(&svg)));
+        assert!(!m.in_txn());
+        assert!(!m.is_modified(), "reverted: clean");
+        assert_eq!(document_to_test_json(m.document()), opened);
+        m.undo();
+        assert_eq!(document_to_test_json(m.document()), edited, "the first undo takes back the revert only");
+        m.undo();
+        assert_eq!(document_to_test_json(m.document()), opened, "the second, the edit");
+    }
+
+    /// Nothing to return to, or nothing to discard: each changes nothing.
+    #[test]
+    fn no_saved_version_or_no_edit_reverts_to_nothing() {
+        let svg = saved();
+        let mut m = Model::new(crate::geometry::svg::open_svg_document(&svg), None);
+        assert!(!revert_document(&mut m, Some(&svg)), "unmodified");
+        assert!(!m.can_undo());
+        m.edit_document(crate::document::document::Document::default());
+        let edited = document_to_test_json(m.document());
+        assert!(m.is_modified(), "CONTROL: modified");
+        assert!(!revert_document(&mut m, None), "no saved version");
+        assert_eq!(document_to_test_json(m.document()), edited);
+        assert!(m.is_modified());
     }
 }

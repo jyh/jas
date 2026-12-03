@@ -1516,6 +1516,7 @@ public sealed partial class MainWindow : Window
         _canvas.MenuChanged = OnMenuChanged;
         _canvas.DocumentDirtyChanged = OnDocumentDirtyChanged;
         _canvas.MenuKeyChord = InvokeByKey;
+        _canvas.TabLeftCanvas = OnTabLeftCanvas;
         _canvas.HashTaken = OnHashTaken;
         _canvas.PanelChanged = OnPanelChanged;
         _canvas.PaneChanged = OnPaneChanged;
@@ -2223,7 +2224,32 @@ public sealed partial class MainWindow : Window
             return;
         }
         if (code == JasCore.KeyF2) { return; }
+        // flask §1150 (jas §1147): a caret key is the document's only from the
+        // app's own surface (the canvas's focus, or the root with nothing
+        // focused); a focused control keeps it, unhandled, as on the web.
+        if (!KeyWire.CaretToDocument(code, ReferenceEquals(e.OriginalSource, CanvasFocus),
+                                     ReferenceEquals(e.OriginalSource, sender))) { return; }
         if (code != 0) { _canvas.Key(code, mods); }
+    }
+
+    /// <summary>
+    /// flask §1146 (spec #1241): the engine left a canvas Tab unhandled (no tool
+    /// captures the keyboard), so it goes on as WinUI's own focus traversal from
+    /// the canvas: the next control in the window's focus order, or with Shift
+    /// the previous one. `OnKeyDown` had to keep the key from XAML while the
+    /// engine decided, so the move happens here, on its answer. Only while the
+    /// canvas still holds focus: a click that moved focus meanwhile stands.
+    /// The row is the witness: only a Tab that reached here writes it.
+    /// </summary>
+    private void OnTabLeftCanvas(bool previous)
+    {
+        if (Content?.XamlRoot is not { } root) { return; }
+        var onCanvas = ReferenceEquals(FocusManager.GetFocusedElement(root), CanvasFocus);
+        var moved = onCanvas && FocusManager.TryMoveFocus(
+            previous ? FocusNavigationDirection.Previous : FocusNavigationDirection.Next,
+            new FindNextElementOptions { SearchRoot = root.Content });
+        Report($"FOCUS LEFT CANVAS key=Tab dir={(previous ? "previous" : "next")} "
+             + $"on-canvas={(onCanvas ? "true" : "false")} moved={(moved ? "true" : "false")}");
     }
 
     /// <summary>
@@ -2235,7 +2261,7 @@ public sealed partial class MainWindow : Window
         for (var node = from; node is not null; node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
         {
             var id = Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(node);
-            if (id.EndsWith("_panel_content", StringComparison.Ordinal)) { return id; }
+            if (PanelKeys.IsPanelHost(id)) { return id; }
         }
         return null;
     }

@@ -205,14 +205,21 @@ pub fn parse_event(v: &Value) -> Result<UserEvent, Refusal> {
 ///   shell does), so the host records the index in [`EngineHost::removed_tab`]
 ///   and the FFI reply carries it for the shell to act on (design 2026-10-14
 ///   §10). Its YAML (`remove_child`, the tab count) is the shell's to do.
-/// * `close_window` is claimed and NAMED the same way: the engine owns no
-///   window, so the host records it in [`EngineHost::closed_window`] and the
-///   reply carries `"close_window": true` (flask STATUS # 298, jas # 299).
-/// * `save_all_then_close` is claimed and NAMED the same way: the engine can
-///   neither save nor close, so the host records it in
+/// * the effect `app.close_window` (the `close_window` action's YAML) is
+///   claimed and NAMED the same way: the engine owns no window, so the host
+///   records it in [`EngineHost::closed_window`] and the reply carries
+///   `"close_window": true` (flask STATUS # 298, jas # 299; by effect key
+///   since jas row 374, by action name before).
+/// * the effect `app.save_all_then_close` is claimed and NAMED the same way:
+///   the engine can neither save nor close, so the host records it in
 ///   [`EngineHost::save_all_then_close`] and the reply carries
 ///   `"save_all_then_close": true` (jas STATUS # 303). It never sets
 ///   `closed_window`: the shell closes only after its saves succeed.
+/// * the effect `doc.revert` (the `revert` action's YAML, File > Revert) is
+///   claimed by a door that lends the engine's saved bytes
+///   ([`EngineHost::with_saved_svg`]) and runs the effects' one law
+///   (`effects::revert_document`); by effect key since jas row 374, by action
+///   name (`JasEngine::revert`) before. Unlent, it is refused by name.
 ///
 /// * `paragraph_justification_confirm` and `paragraph_hyphenation_confirm`
 ///   are INTERCEPTED, never claimed: the host writes the dialog's values to
@@ -267,6 +274,13 @@ pub struct EngineHost {
     /// params name, else the menu's own, as each panel's `dispatch` closes
     /// its own address on the web and the Mac (row 205).
     pub menu_panel: Option<crate::workspace::workspace::PanelKind>,
+    /// What File > Revert returns to, lent by a door that holds it
+    /// ([`EngineHost::with_saved_svg`]): `Some(Some(bytes))` the bytes the
+    /// document was last opened from or saved as, `Some(None)` a document
+    /// never opened or saved. `None`: this door lends no saved version, so
+    /// `doc.revert` is refused by name rather than read as "nothing to
+    /// revert to" (row 374).
+    saved_svg: Option<Option<String>>,
 }
 
 /// One timer act a behavior asked for (`start_timer` / `cancel_timer`). The
@@ -303,6 +317,14 @@ impl EngineHost {
     /// AND passes timers on (jas §869 item 5).
     pub fn and_timers(mut self) -> EngineHost {
         self.accepts_timers = true;
+        self
+    }
+
+    /// This host claims `doc.revert`, reverting to `saved` (the engine's
+    /// `saved_svg`; `None` for a document never opened or saved, which
+    /// reverts to nothing).
+    pub fn with_saved_svg(mut self, saved: Option<String>) -> EngineHost {
+        self.saved_svg = Some(saved);
         self
     }
 }
@@ -369,7 +391,28 @@ impl EffectHost for EngineHost {
             let Some(addr) = find_panel(layout, kind) else { return true };
             return matches!(self.layout_op(&op_close_panel(addr)), Some(None));
         }
+        // The two window requests (row 374): the engine owns no window and
+        // saves no file, so each is NAMED for the shell, as the reference
+        // records it on its store. The YAML says which: `close_window` runs
+        // `app.close_window`, Save All runs `app.save_all_then_close`, and the
+        // second never sets the first. Until row 374 both were matched by
+        // ACTION name here, over a YAML that only logged.
+        if key == "app.close_window" {
+            self.closed_window = true;
+            return true;
+        }
+        if key == "app.save_all_then_close" {
+            self.save_all_then_close = true;
+            return true;
+        }
         let Some(model) = model else { return false };
+        // File > Revert (row 374): the effects' one law over the bytes this
+        // door lent. A door that lent none leaves it unclaimed, refused by name.
+        if key == "doc.revert" {
+            let Some(saved) = &self.saved_svg else { return false };
+            crate::interpreter::effects::revert_document(model, saved.as_deref());
+            return true;
+        }
         if key == "snapshot" {
             model.begin_txn();
             return true;
@@ -413,6 +456,13 @@ impl EffectHost for EngineHost {
             crate::document::controller::Controller::release_compound_shape(model);
             return true;
         }
+        // Object > Transform > Release Transform, the same class (row 385): the
+        // web ran `Controller::release_transform` and the engine refused the
+        // verb `UnknownEffect` until the shipped-verb census read it.
+        if key == "release_transform" {
+            crate::document::controller::Controller::release_transform(model);
+            return true;
+        }
         // Repeat Boolean Operation: the operation `state.last_boolean_op`
         // names (`union`, `union_compound`, ...), as its `boolean_<op>` key; a
         // null is a no-op. Expand is not repeatable, so `from_key` refuses it
@@ -445,12 +495,6 @@ impl EffectHost for EngineHost {
         store: &mut StateStore,
         model: Option<&mut Model>,
     ) -> Option<Option<Unhandled>> {
-        // An index that is not an integer is declined, so the YAML runs and
-        // its `remove_child` refuses by name rather than removing a guess.
-        if action == "close_window" {
-            self.closed_window = true;
-            return Some(None);
-        }
         // The paragraph dialogs' OK (PARAGRAPH.md §Justification Dialog,
         // §Hyphenation Dialog): the values are written to the document HERE,
         // through `paragraph_host`, the law the web app calls too, and then
@@ -471,10 +515,8 @@ impl EffectHost for EngineHost {
             }
             return None;
         }
-        if action == "save_all_then_close" {
-            self.save_all_then_close = true;
-            return Some(None);
-        }
+        // An index that is not an integer is declined, so the YAML runs and
+        // its `remove_child` refuses by name rather than removing a guess.
         if action == "remove_tab" {
             if let Some(i) = params.get("index").and_then(Value::as_i64) {
                 self.removed_tab = Some(i);
@@ -2751,5 +2793,200 @@ mod tests {
             seen += 1;
         }
         assert!(seen >= 9, "the fixture's written vectors reached the arm ({seen})");
+    }
+}
+
+/// THE BARE-VERB LAW on the ENGINE's route (STATUS-jas row 378): every bare
+/// verb the schema declares does what its one-key form does, through the same
+/// `run_batch` (pre-flight, then the real run) and production [`EngineHost`]
+/// every engine door uses. The cases are `test_fixtures/bare_verbs/bare_verbs.json`
+/// (`interpreter::bare_verb_corpus`), the verbs the schema's.
+#[cfg(test)]
+mod bare_verb_law_tests {
+    use super::*;
+    use crate::interpreter::bare_verb_corpus as corpus;
+    use serde_json::json;
+
+    const PORT: &str = "engine";
+
+    /// Everything a bare verb can touch on the engine: the document (its
+    /// selection included), the journal, the dialog and its preview snapshot,
+    /// the store's state, every request the host names for the shell, and the
+    /// run's own verdict (a refusal names what it refused).
+    fn fingerprint(store: &StateStore, model: &Model, host: &EngineHost,
+                   ran: &Result<Ran, Refusal>) -> Value {
+        json!({
+            "document": corpus::document_json(model.document()),
+            "journal_head": model.journal_head(),
+            "can_undo": model.can_undo(),
+            "is_modified": model.is_modified(),
+            "in_txn": model.in_txn(),
+            "dialog_id": store.dialog_id(),
+            "dialog_snapshot": store.has_dialog_snapshot(),
+            "state": store.eval_context(),
+            "closed_window": host.closed_window,
+            "save_all_then_close": host.save_all_then_close,
+            "clipboard_write": host.clipboard_write,
+            "export_pdf": host.export_pdf,
+            "removed_tab": host.removed_tab,
+            "timers": host.timers.len(),
+            "ran": format!("{ran:?}"),
+        })
+    }
+
+    /// (nothing, one-key, bare) for one case: three fresh engines on ONE
+    /// decode of the setup file, the setup run as its own batch, then the
+    /// subject batch.
+    fn outcomes(case: &Value) -> [Value; 3] {
+        let ws = crate::interpreter::workspace::Workspace::load().unwrap();
+        let actions = ws.actions().clone();
+        let dialogs = ws.data()["dialogs"].clone();
+        let doc = crate::geometry::svg::open_svg_document(&corpus::svg(case["setup_svg"].as_str().unwrap()));
+        let saved = case.get("host_saved_svg").and_then(Value::as_str).map(corpus::svg);
+        corpus::subjects(case).map(|subject| {
+            let mut store = StateStore::new();
+            let mut model = Model::new(doc.clone(), None);
+            let setup = corpus::setup(case);
+            if !setup.is_empty() {
+                let mut host = EngineHost::default().with_saved_svg(saved.clone());
+                let r = run_batch(None, &setup, json!({}), &json!({}), &mut store, &mut model,
+                                  &actions, &dialogs, &mut host);
+                assert!(r.is_ok(), "{}: the setup ran on the engine: {r:?}", case["verb"]);
+            }
+            let mut host = EngineHost::default().with_saved_svg(saved.clone());
+            let ran = run_batch(None, &subject, json!({}), &json!({}), &mut store, &mut model,
+                                &actions, &dialogs, &mut host);
+            fingerprint(&store, &model, &host, &ran)
+        })
+    }
+
+    #[test]
+    fn a_bare_verb_does_what_its_one_key_form_does_on_the_engine() {
+        corpus::assert_all(PORT, &corpus::checked_cases(), outcomes);
+    }
+}
+
+/// THE SHIPPED-VERB CENSUS on the ENGINE's route (STATUS-jas row 385): the
+/// engine names an effect it does not run (`run_batch` refuses the batch,
+/// `UnknownEffect` / `UnknownDocEffect`, the reference's `unknown_effect`),
+/// and every shipped verb, `test_fixtures/unknown_effect/shipped_verbs.json`,
+/// is driven through the same `run_batch` and production [`EngineHost`] the
+/// action door builds (the engine's layout lent, as `jas_layout_load` seeds
+/// it). The set it names unknown must equal the fixture's `engine` row, both
+/// ways. The reference, the web and Swift read the same file (row 381).
+#[cfg(test)]
+mod unknown_effect_census_tests {
+    use super::*;
+    use serde_json::json;
+
+    const PORT: &str = "engine";
+
+    /// `test_fixtures/<rel>`, parsed. The corpus-completeness gate reads a
+    /// `read_fixture("<family>/<file>")` call as this runner's claim on the file.
+    fn read_fixture(rel: &str) -> Value {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../test_fixtures").join(rel);
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("parse {}: {e}", path.display()))
+    }
+
+    /// The keys one batch is refused as unknown for, on a fresh engine holding
+    /// an empty document and the shipped Default layout (1200 x 900 panes, the
+    /// engine's nominal viewport).
+    fn unknown(effects: &[Value]) -> Vec<String> {
+        let ws = crate::interpreter::workspace::Workspace::load().expect("workspace");
+        let mut layout = crate::layout_seed::from_default_layout(ws.data(), "Default").expect("the Default layout");
+        layout.ensure_pane_layout(1200.0, 900.0);
+        let mut host = EngineHost::with_layout(Some(layout));
+        let mut store = StateStore::new();
+        let mut model = Model::default();
+        let ran = run_batch(None, effects, json!({}), &json!({}), &mut store, &mut model,
+                            ws.actions(), &ws.data()["dialogs"], &mut host);
+        match ran {
+            Err(r) if r.class == "PlatformEffect" => r.detail.strip_prefix("UnknownEffect:")
+                .or_else(|| r.detail.strip_prefix("UnknownDocEffect:"))
+                .map(|k| vec![k.to_string()]).unwrap_or_default(),
+            _ => vec![],
+        }
+    }
+
+    #[test]
+    fn an_effect_the_engine_does_not_run_is_named() {
+        assert_eq!(unknown(&[json!({"planted_verb": null})]), vec!["planted_verb"]);
+        assert_eq!(unknown(&[json!({"doc.planted_verb": null})]), vec!["doc.planted_verb"]);
+    }
+
+    #[test]
+    fn an_effect_the_engine_runs_is_not_named() {
+        // CONTROLS: a runner arm, a host claim (row 378's clipboard), and the
+        // lent layout's `layout:` (refused unknown with no layout lent). Every
+        // `layout` field but `op` is an expression, so the pane is quoted.
+        assert_eq!(unknown(&[json!({"set": {"a_planted_key": "1"}})]), Vec::<String>::new());
+        assert_eq!(unknown(&[json!({"doc.copy_selection_to_clipboard": null})]), Vec::<String>::new());
+        assert_eq!(unknown(&[json!({"layout": {"op": "toggle_pane", "kind": "'toolbar'"}})]), Vec::<String>::new());
+    }
+
+    /// The census found the engine had no `release_transform` (Object >
+    /// Transform > Release Transform, the Scale dialog's wrapper undone): the
+    /// web ran `Controller::release_transform` and the engine refused the verb
+    /// `UnknownEffect`, row 205's class (Make / Release Compound Shape). The
+    /// engine now runs the same law: the selected wrapper is released in place.
+    #[test]
+    fn the_engine_releases_a_selected_transform_as_the_controller_law_does() {
+        use crate::geometry::live::{LiveVariant, TransformedElem};
+        use crate::geometry::element::{CommonProps, Element, LayerElem, RectElem, Transform};
+        use crate::document::document::{Document, ElementSelection};
+        let rect = Element::Rect(RectElem {
+            x: 2.0, y: 2.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0, fill: None, stroke: None,
+            common: CommonProps { id: Some("child".into()), ..CommonProps::default() },
+            fill_gradient: None, stroke_gradient: None,
+        });
+        let w = TransformedElem::new(std::rc::Rc::new(rect), Transform::scale(2.0, 3.0), false);
+        let layer = Element::Layer(LayerElem {
+            children: vec![std::rc::Rc::new(Element::Live(LiveVariant::Transformed(w)))],
+            isolated_blending: false, knockout_group: false, common: CommonProps::default(), color: None,
+        });
+        let mut doc = Document { layers: vec![layer], ..Document::default() };
+        doc.selection = vec![ElementSelection::all(vec![0, 0])];
+        let mut law = Model::new(doc.clone(), None);
+        crate::document::controller::Controller::release_transform(&mut law);
+        assert_ne!(law.document().layers, doc.layers, "CONTROL: the law releases this wrapper");
+
+        let ws = crate::interpreter::workspace::Workspace::load().expect("workspace");
+        let mut model = Model::new(doc, None);
+        let mut store = StateStore::new();
+        let mut host = EngineHost::default();
+        let ran = run_batch(None, &[json!("snapshot"), json!({"release_transform": true})], json!({}), &json!({}),
+                            &mut store, &mut model, ws.actions(), &ws.data()["dialogs"], &mut host);
+        assert!(ran.is_ok(), "the engine runs release_transform: {ran:?}");
+        assert_eq!(model.document().layers, law.document().layers, "the engine's release is the law's");
+    }
+
+    #[test]
+    fn every_shipped_verb_the_engine_does_not_run_is_declared_and_no_declaration_is_stale() {
+        let fx = read_fixture("unknown_effect/shipped_verbs.json");
+        let verbs = fx["verbs"].as_object().expect("verbs");
+        assert!(verbs.len() >= 120, "CONTROL: the population is the shipped one: {}", verbs.len());
+        let declared: std::collections::BTreeSet<String> = fx["not_run"][PORT].as_object()
+            .unwrap_or_else(|| panic!("the fixture has an {PORT} row"))
+            .keys().cloned().collect();
+        let mut unrun = std::collections::BTreeSet::new();
+        // A verb whose run panics is named, never read as run or not run.
+        let mut panicked = Vec::new();
+        for (verb, arg) in verbs {
+            let mut one = Map::new();
+            one.insert(verb.clone(), arg.clone());
+            let batch = [Value::Object(one)];
+            match std::panic::catch_unwind(|| unknown(&batch)) {
+                Ok(named) if named.contains(verb) => { unrun.insert(verb.clone()); }
+                Ok(_) => {}
+                Err(_) => panicked.push(verb.clone()),
+            }
+        }
+        assert!(panicked.is_empty(), "the census cannot read these verbs (each panicked): {panicked:?}");
+        let silent: Vec<&String> = unrun.difference(&declared).collect();
+        let stale: Vec<&String> = declared.difference(&unrun).collect();
+        assert!(silent.is_empty(), "shipped verbs the engine does not run, undeclared: {silent:?}");
+        assert!(stale.is_empty(), "declared not-run, but the engine runs them now: drop the rows: {stale:?}");
     }
 }

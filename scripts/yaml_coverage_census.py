@@ -34,6 +34,8 @@ denominator is never silently narrower than the spec.
 Usage:
     python3 scripts/yaml_coverage_census.py            # summary
     python3 scripts/yaml_coverage_census.py --json OUT # + the certificate
+    python3 scripts/yaml_coverage_census.py --l2-receipt mac=PATH --l2-receipt windows=PATH
+                                                       # + a LEVEL-2 LIVE line per nightly receipt
     python3 scripts/yaml_coverage_census.py --self-test
 """
 from __future__ import annotations
@@ -348,9 +350,14 @@ def census(spec, ev):
     rows = []
 
     for name, a in spec.get("actions", {}).items():
-        effs = _effects_flat(a.get("effects"))
+        # An effect is a dict (`{set: ...}`, `{log: ...}`) OR a bare string
+        # (`snapshot`, `doc.delete_selection`), so emptiness and "log-only" are
+        # judged on the RAW list: the dict view alone read 3 string-only actions
+        # as "no effects" (row 374).
+        raw = a.get("effects") or []
+        effs = _effects_flat(raw)
         logs = [e["log"] for e in effs if list(e) == ["log"]]
-        log_only = bool(effs) and len(logs) == len(effs)
+        log_only = bool(raw) and len(logs) == len(raw)
         text = " ".join(logs).lower()
         if name in ev["actions_dispatched"]:
             rows.append(_row("actions", name, STATE, COVERED, "test_fixtures/actions"))
@@ -364,7 +371,15 @@ def census(spec, ev):
             rows.append(_row("actions", name, STATE, UNDERSPECIFIED,
                              "log-only: the behaviour exists only as prose, so a "
                              "check could take its expectation only from a port"))
-        elif not effs:
+        elif not raw and str(a.get("enabled_when", "")).strip() == "false":
+            # Row 374 (`noop`): empty ON PURPOSE and declared never enabled. The
+            # spec states the whole behaviour (nothing), but no control can run
+            # it, so no observable exists. Only the LITERAL `false` is read: the
+            # census evaluates no expression.
+            rows.append(_row("actions", name, STATE, NOT_INSTRUMENTABLE,
+                             "declared never enabled (`enabled_when: false`) and empty "
+                             "on purpose: no control can run it"))
+        elif not raw:
             rows.append(_row("actions", name, STATE, UNDERSPECIFIED, "no effects"))
         else:
             rows.append(_row("actions", name, STATE, NOT_YET_BUILT,
@@ -551,6 +566,90 @@ def read_l2_certs(root, spec, rows):
     return out, refused
 
 
+# --- Level 2 in a live app, per port: the newest receipt of each nightly (row 372) ---
+# The certificates above are one row each. The nightlies drive a live app over a
+# whole corpus, and each writes a receipt whose LINE 1 is its own summary (the
+# nightly's report checks the body against it). Those receipts are kept OUTSIDE
+# this repository, so their paths are given at run time (`--l2-receipt LABEL=PATH`)
+# and none is written here. Only line 1 is read.
+#
+# A count is printed AS READ. `-` means the nightly did not run that phase, and a
+# field the line does not carry is ABSENT. Neither is ever printed as 0, and a
+# receipt that was asked for and cannot be read is UNREAD, never an empty count.
+L2_ABSENT = "absent"
+NIGHTLY_KINDS = ("UI-NIGHTLY", "O97-NIGHTLY")
+NIGHTLY_COUNTS = ("items", "panels", "dialogs")
+# A value runs to the next space, except that a parenthesised part is taken whole:
+# the Mac verdict is `RED(fail=0 refused=1)`, with a space inside.
+_RECEIPT_FIELD = re.compile(r"([A-Za-z][\w-]*)=([^\s(]*\([^)]*\)\S*|\S+)")
+
+
+def parse_nightly_receipt(text):
+    """Line 1 of a nightly receipt as a dict, or None when it is not one.
+    Every token after `<KIND> v1` must be a `key=value` field; the line must
+    carry `verdict`, `items` and `head`; each count present must read `n/m`
+    or `-`."""
+    first = text.split("\n", 1)[0].strip()
+    kind, _, rest = first.partition(" ")
+    version, _, rest = rest.partition(" ")
+    if kind not in NIGHTLY_KINDS or version != "v1":
+        return None
+    fields, pos = {}, 0
+    for m in _RECEIPT_FIELD.finditer(rest):
+        if rest[pos:m.start()].strip():
+            return None
+        fields[m.group(1)] = m.group(2)
+        pos = m.end()
+    if rest[pos:].strip() or not all(k in fields for k in ("verdict", "items", "head")):
+        return None
+    out = {"kind": kind, "verdict": fields["verdict"], "head": fields["head"],
+           "date": fields.get("date", L2_ABSENT)}
+    for c in NIGHTLY_COUNTS:
+        v = fields.get(c, L2_ABSENT)
+        if v not in (L2_ABSENT, "-") and not re.fullmatch(r"\d+/\d+", v):
+            return None
+        out[c] = v
+    return out
+
+
+def read_l2_receipts(specs):
+    """One (label, file name, parsed or None, refusal or None) per `LABEL=PATH`.
+    Only the file NAME is kept, so a printed report names no private path."""
+    out = []
+    for arg in specs:
+        label, sep, path = arg.partition("=")
+        if not sep or not label or not path:
+            out.append((arg or "?", "", None, "REFUSED: give the receipt as LABEL=PATH"))
+            continue
+        name = os.path.basename(path)
+        try:
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+        except (OSError, UnicodeDecodeError) as e:
+            out.append((label, name, None, f"UNREAD: no readable receipt at the path given ({type(e).__name__})"))
+            continue
+        got = parse_nightly_receipt(text)
+        if got is None:
+            out.append((label, name, None, "UNREADABLE: line 1 is not a nightly receipt"))
+            continue
+        out.append((label, name, got, None))
+    return out
+
+
+def render_l2_live(receipts):
+    if not receipts:
+        return ["LEVEL-2 LIVE: no nightly receipt given (--l2-receipt LABEL=PATH): UNREAD, not 0"]
+    lines = []
+    for label, name, got, why in receipts:
+        if why:
+            lines.append(f"LEVEL-2 LIVE ({label}, {name or '-'}): {why}")
+            continue
+        counts = " ".join(f"{c}={got[c]}" for c in NIGHTLY_COUNTS)
+        lines.append(f"LEVEL-2 LIVE ({label}, {got['kind']} receipt {name}): verdict={got['verdict']} "
+                     f"{counts} head={got['head']} date={got['date']}")
+    return lines
+
+
 def undeclared_classes(spec):
     known = set(CENSUSED) | set(NOT_CENSUSED) | set(METADATA)
     return sorted(k for k in spec if k not in known)
@@ -570,7 +669,7 @@ def _count(v):
     return len(v) if isinstance(v, (list, dict)) else 1
 
 
-def render(spec, rows, provenance, ev=None, l2=None):
+def render(spec, rows, provenance, ev=None, l2=None, live=None):
     by = summarize(rows)
     total = len(rows)
     cov = sum(1 for r in rows if r["status"] == COVERED)
@@ -607,6 +706,8 @@ def render(spec, rows, provenance, ev=None, l2=None):
                 lines.append(f"  STALE {plat} {key[0]}/{key[1]}.{key[2]}: the item's spec moved since {rel}")
         for rel, why in refused:
             lines.append(f"  REFUSED {rel}: {why}")
+    if live is not None:
+        lines.extend(render_l2_live(live))
     lines.append("NOT CENSUSED (declared, counted): " + ", ".join(
         f"{k}={_count(spec[k])}" for k in NOT_CENSUSED if k in spec))
     lines.append("LIMITS: covered = a committed corpus/golden names the item and an "
@@ -721,6 +822,18 @@ def self_test():
                 "later": {"effects": [{"log": "later (deferred)"}]},
                 "undo": {"effects": [{"log": "undo"}]},
                 "empty": {"effects": []},
+                # Row 374: `noop` is empty ON PURPOSE and declared never enabled
+                # (`enabled_when: "false"`), so no control can run it and no
+                # observable exists. An empty action that CAN be enabled stays
+                # UNDERSPECIFIED, and so does a never-enabled one that has effects.
+                "never_empty": {"effects": [], "enabled_when": "false"},
+                "never_empty_spaced": {"effects": [], "enabled_when": " false "},
+                "maybe_empty": {"effects": [], "enabled_when": "state.x"},
+                "never_falsy_expr": {"effects": [], "enabled_when": "1 == 2"},
+                # Row 374: an effect may be a bare string (`snapshot`, `doc.delete_selection`);
+                # 72 shipped actions mix the two forms and 3 use strings alone.
+                "str_only": {"effects": ["doc.delete_selection"]},
+                "str_and_log": {"effects": ["snapshot", {"log": "x"}]},
                 "dlg_setup": {"effects": [{"set": {"a": 1}}]},
                 "dlg_pressed": {"effects": [{"set": {"a": 1}}]},
                 "dlg_committed": {"effects": [{"set": {"a": 1}}]},
@@ -790,9 +903,16 @@ def self_test():
         expect(("actions", "pref_act"), COVERED)  # a preference_actions case dispatches it
         expect(("actions", "decoy"), NOT_YET_BUILT)  # an _expected file is not a dispatch
         expect(("actions", "open_file"), NOT_INSTRUMENTABLE)
+        expect(("actions", "str_only"), NOT_YET_BUILT)  # string effects are effects, never "no effects"
+        expect(("actions", "str_and_log"), NOT_YET_BUILT)  # a string effect beside a log is not log-only
         expect(("actions", "later"), NOT_YET_BUILT)
         expect(("actions", "undo"), UNDERSPECIFIED)
         expect(("actions", "empty"), UNDERSPECIFIED)
+        expect(("actions", "never_empty"), NOT_INSTRUMENTABLE)
+        expect(("actions", "never_empty_spaced"), NOT_INSTRUMENTABLE)
+        expect(("actions", "maybe_empty"), UNDERSPECIFIED)
+        # Only the LITERAL `false` is read: the census evaluates no expression.
+        expect(("actions", "never_falsy_expr"), UNDERSPECIFIED)
         expect(("actions", "dlg_setup"), COVERED)  # a dialog case's plain action step
         expect(("actions", "dlg_pressed"), COVERED)  # the action a clicked widget names
         expect(("actions", "dlg_committed"), NOT_YET_BUILT)  # a commit is not a press
@@ -937,6 +1057,58 @@ def self_test():
                       l2=({("windows", ("tools", "pen", "state")): (L2_STALE, "x")}, [("y", "why")]))
         check("LEVEL-2" in text and "STALE 1" in text and "REFUSED 1" in text,
               "the report prints the level-2 block with its counts")
+        # Row 372: the live nightlies' receipts. Each fixture is line 1 of a real
+        # receipt, byte for byte (the Mac nightly of 11-30 13:14 and the Windows
+        # O97 nightly of 11-30 22:16), never a line written to suit the parser.
+        mac_rcpt = ("UI-NIGHTLY v1 suite=mac.live verdict=RED(fail=0 refused=1) items=117/118 "
+                    "panels=- head=c45f7d7b scope=full date=2026-11-30T13:14:09-08:00\n"
+                    "DOCKGROUPS 3/3\nLAYERS 5/5\n")
+        win_rcpt = ("O97-NIGHTLY v1 verdict=GREEN items=118/118 panels=16/16 dialogs=33/33 "
+                    "head=3cc68a6f scope=full date=2026-11-30T22:16:50-08:00 minutes=28 apps-left=0\n"
+                    "BOX READY\n")
+        m = parse_nightly_receipt(mac_rcpt) or {}
+        check(m.get("verdict") == "RED(fail=0 refused=1)",
+              f"receipt: a verdict with a space inside its parentheses is read whole: {m.get('verdict')!r}")
+        check((m.get("items"), m.get("panels"), m.get("dialogs"), m.get("head"))
+              == ("117/118", "-", L2_ABSENT, "c45f7d7b"),
+              f"receipt: the Mac line reads items, a `-` panels, an ABSENT dialogs (never 0) and its head: {m}")
+        w = parse_nightly_receipt(win_rcpt) or {}
+        check((w.get("kind"), w.get("verdict"), w.get("items"), w.get("panels"), w.get("dialogs"))
+              == ("O97-NIGHTLY", "GREEN", "118/118", "16/16", "33/33"),
+              f"receipt: the Windows O97 line reads all three counts: {w}")
+        for bad, why in (("BOX READY\n", "a body line"),
+                         ("", "an empty file"),
+                         (win_rcpt.replace(" v1 ", " v2 ", 1), "an unknown version"),
+                         (win_rcpt.replace("items=118/118", "items=lots", 1), "a count that is not n/m"),
+                         (win_rcpt.replace(" head=3cc68a6f", "", 1), "no head"),
+                         (win_rcpt.replace(" scope=full", " scope=full STRAY", 1), "a token that is not a field")):
+            check(parse_nightly_receipt(bad) is None, f"receipt: {why} is not a receipt")
+        rp = os.path.join(d, "rcpt", "LATEST.txt")
+        os.makedirs(os.path.dirname(rp), exist_ok=True)
+        with open(rp, "w", encoding="utf-8", newline="") as f:
+            f.write(mac_rcpt)
+        got = read_l2_receipts([f"mac={rp}", f"win={os.path.join(d, 'rcpt', 'nope.txt')}", "nolabel"])
+        check(len(got) == 3, f"receipts: one result per argument: {got}")
+        if len(got) == 3:
+            check(got[0][2] is not None and got[0][3] is None and got[0][1] == "LATEST.txt",
+                  f"receipts: a readable receipt is parsed and named by its file name only: {got[0]}")
+            check(got[1][2] is None and str(got[1][3]).startswith("UNREAD:"),
+                  f"receipts: a missing file is UNREAD, not a zero: {got[1]}")
+            check(got[2][2] is None and str(got[2][3]).startswith("REFUSED"),
+                  f"receipts: an argument without LABEL=PATH is refused: {got[2]}")
+        live = "\n".join(render_l2_live(read_l2_receipts([f"mac={rp}"])))
+        check("LEVEL-2 LIVE (mac" in live and "dialogs=absent" in live and "panels=-" in live
+              and "items=117/118" in live,
+              f"render: the live line prints each count as read, ABSENT as absent: {live!r}")
+        none = "\n".join(render_l2_live([]))
+        check("UNREAD" in none and "not 0" in none,
+              f"render: with no receipt given the line says UNREAD, not 0: {none!r}")
+        miss = "\n".join(render_l2_live(read_l2_receipts([f"win={os.path.join(d, 'nope.txt')}"])))
+        check("UNREAD" in miss and not re.search(r"\d+/\d+", miss),
+              f"render: a missing receipt prints no count at all: {miss!r}")
+        text = render(spec, rows, {"spec_sha256_16": "0", "build": "0", "platform": "t"},
+                      live=read_l2_receipts([f"mac={rp}"]))
+        check("LEVEL-2 LIVE (mac" in text, "render: the report carries the live block when receipts are given")
     for f in failures:
         print("FAIL:", f)
     print(f"yaml_coverage_census --self-test: {arms} arm(s), {len(failures)} failure(s)")
@@ -948,6 +1120,8 @@ def main(argv=None):
     ap.add_argument("--root", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     ap.add_argument("--json", help="write the certificate (every row) to this path")
     ap.add_argument("--self-test", action="store_true")
+    ap.add_argument("--l2-receipt", action="append", default=[], metavar="LABEL=PATH",
+                    help="a live nightly's receipt (line 1 is read); repeat once per port")
     args = ap.parse_args(argv)
     if args.self_test:
         return self_test()
@@ -962,14 +1136,17 @@ def main(argv=None):
     rows = census(spec, ev)
     prov = provenance_of(args.root, spec_path)
     l2 = read_l2_certs(args.root, spec, rows)
-    print(render(spec, rows, prov, ev, l2))
+    live = read_l2_receipts(args.l2_receipt)
+    print(render(spec, rows, prov, ev, l2, live))
     for (plat, key), (st, _rel) in l2[0].items():
         for r in rows:
             if (r["class"], r["id"], r["observable"]) == key:
                 r.setdefault("l2", {})[plat] = st
     if args.json:
         with open(args.json, "w", encoding="utf-8", newline="") as f:
-            json.dump({"provenance": prov, "summary": summarize(rows), "rows": rows},
+            json.dump({"provenance": prov, "summary": summarize(rows), "rows": rows,
+                       "l2_live": [{"label": lb, "receipt": nm, "line1": got, "refused": why}
+                                   for lb, nm, got, why in live]},
                       f, indent=1, sort_keys=True)
             f.write("\n")
     if any(r["status"] == UNCLASSIFIED for r in rows):
@@ -977,6 +1154,9 @@ def main(argv=None):
         return 1
     if l2[1]:
         print(f"yaml_coverage_census: {len(l2[1])} level-2 certificate(s) REFUSED")
+        return 1
+    if any(why for _lb, _nm, _got, why in live):
+        print("yaml_coverage_census: a receipt given by --l2-receipt was not read")
         return 1
     return 0
 

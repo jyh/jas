@@ -594,11 +594,11 @@ private func testLayout() -> WorkspaceLayout {
 }
 
 @Test func toggleGradientAndConceptsShowThenHide() {
-    // The op the JasCommands toggle_panel arm calls (`opTogglePanel`, the
-    // action's YAML `layout:` effect), for the panels that were unreachable:
-    // the first toggle SHOWS (appended to the last group), the second HIDES
-    // (the emptied group, if any, auto-removed). The arm itself is a private
-    // SwiftUI Commands method with no harness; its one line is this op.
+    // The op the action's YAML `layout:` effect evaluates to (built here with
+    // `opTogglePanel`), for the panels that were unreachable: the first toggle
+    // SHOWS (appended to the last group), the second HIDES (the emptied group,
+    // if any, auto-removed). The menu's route runs the YAML (row 386) and is
+    // tested in FifoShotTests.
     for kind: PanelKind in [.gradient, .concepts] {
         var l = testLayout()
         #expect(!l.isPanelVisible(kind))
@@ -936,53 +936,6 @@ private func testLayout() -> WorkspaceLayout {
     // test here.
 }
 
-// MARK: - Focus
-
-@Test func setFocusedPanelTest() {
-    var l = testLayout()
-    let id = rightDockId(l)
-    let addr = pa(id.value, 1, 2)
-    l.setFocusedPanel(addr)
-    #expect(l.focusedPanel == addr)
-    l.setFocusedPanel(nil)
-    #expect(l.focusedPanel == nil)
-}
-
-@Test func focusNextWraps() {
-    var l = testLayout()
-    let id = rightDockId(l)
-    // 3 groups: [Color, Swatches], [Stroke, Properties], [Layers] = 5 panels
-    l.setFocusedPanel(nil)
-    l.focusNextPanel()
-    // Should focus the first panel (Color)
-    #expect(l.focusedPanel == pa(id.value, 0, 0))
-    l.focusNextPanel() // Swatches
-    l.focusNextPanel() // Stroke
-    l.focusNextPanel() // Properties
-    l.focusNextPanel() // Layers
-    #expect(l.focusedPanel == pa(id.value, 2, 0))
-    // Next should wrap to Color
-    l.focusNextPanel()
-    #expect(l.focusedPanel == pa(id.value, 0, 0))
-}
-
-@Test func focusPrevWraps() {
-    var l = testLayout()
-    let id = rightDockId(l)
-    l.setFocusedPanel(nil)
-    l.focusPrevPanel()
-    // Should focus the last panel (Layers)
-    #expect(l.focusedPanel == pa(id.value, 2, 0))
-    l.focusPrevPanel() // Properties
-    l.focusPrevPanel() // Stroke
-    l.focusPrevPanel() // Swatches
-    l.focusPrevPanel() // Color
-    #expect(l.focusedPanel == pa(id.value, 0, 0))
-    // Prev should wrap to Layers
-    l.focusPrevPanel()
-    #expect(l.focusedPanel == pa(id.value, 2, 0))
-}
-
 // MARK: - Safety
 
 @Test func clampFloatingWithinViewport() {
@@ -1288,7 +1241,8 @@ private func testLayout() -> WorkspaceLayout {
 
 // MARK: - toggle_pane op (the Window menu's Toolbar / Panels item)
 
-/// The Window menu dispatches `opTogglePane`: once hides the visible toolbar,
+/// The Window menu's Toolbar op (`opTogglePane` builds it; the menu runs the
+/// action's YAML, row 386): once hides the visible toolbar,
 /// twice shows it again. Pins the builder's spelling against `layoutApply`,
 /// which skips an unknown verb silently. Mirror of Rust's
 /// `op_toggle_pane_hides_then_shows`.

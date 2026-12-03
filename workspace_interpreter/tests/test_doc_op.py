@@ -319,6 +319,22 @@ def test_delete_selection_from_actions_yaml_asks_before_stranding_a_reference():
     assert (store.get_dialog_params() or {}).get("count") == 1
 
 
+def test_the_orphan_confirm_ok_deletes_what_the_person_asked_to_delete():
+    """Row 378: the confirm's OK (`delete_orphan_confirm_ok`: `- snapshot`,
+    `- doc.delete_selection`, `- close_dialog`) deletes the selection, the
+    referenced rect whose reference it strands. Until row 378 the reference
+    had NO `doc.delete_selection` arm, so the OK closed the dialog having
+    deleted nothing; the engine and Swift ran the op."""
+    store = _referenced_rect_store(((0, 0),))
+    _run_yaml_action_with_dialogs(store, "delete_selection")
+    assert store.get_dialog_id() == "delete_orphan_confirm", "CONTROL: the delete asked"
+    _run_yaml_action_with_dialogs(store, "delete_orphan_confirm_ok")
+    after = _doc_of(store)
+    assert [type(c).__name__ for c in after.layers[0].children] == ["Rect", "ReferenceElem"]
+    assert after.selection == frozenset()
+    assert store.get_dialog_id() is None
+
+
 def _referenced_rect_panel_store(panel_select: tuple) -> StateStore:
     """As `_referenced_rect_store` with nothing canvas-selected, and `panel_select`
     as the Layers panel's selection, that panel active (its delete runs there)."""

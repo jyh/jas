@@ -298,7 +298,21 @@ wrong answer:
   `colorPanelInvertStaysDisabledForAnExplicitNone` /
   `colortiers_invert_is_still_disabled_for_an_explicit_none`.
 
-### Banked, NOT fixed: Invert / Complement do not read the selection
+### ANSWERED (row 399, 2026-12-03): Invert / Complement read the selection
+
+The action corpus answered this on 2026-10-11: `color_actions.json` selects
+the muted rectangle and expects ITS fill (or stroke) inverted or
+complemented, through the actions' YAML, which reads `state.fill_color` /
+`state.stroke_color` (the selection's colour first). The corpus runs every
+action by its YAML, so it never saw the menus' native copies, which kept
+operating on the default paint. Row 399 moved the Mac menu to the YAML
+(`ColorMenuSelectionTests`, red first: with a shape selected the menu
+recoloured it from the default paint) and made the YAML push the result to
+the recent strip, as its description always said. The web menu
+(`color_panel.rs`) is still the native copy; its row is open. The text
+below is the banked record as it stood.
+
+#### (as banked 2026-07-26) Invert / Complement do not read the selection
 
 `activeDefaultPaintColor` and Rust's `active_color()` resolve the document
 default then the app default and stop — the SELECTION is not consulted. So
@@ -462,7 +476,8 @@ answer decides whether `color_convert.json` can ever be run with
 Round 4's brief listed `AppState::active_color()` as reaching the app tier
 only when there is no tab, with Invert / Complement greying out after
 File > New in both ports. That is stale. `active_color()` carries
-`.or_else(app_default_*)`, `ColorPanel.activeDefaultPaintColor` mirrors it,
+`.or_else(app_default_*)`, `ColorPanel.activeDefaultPaintColor` mirrors it
+(deleted in row 399, when the Mac menu moved to the actions' YAML),
 and both are green under
 `colortiers_invert_stays_available_after_a_new_document` and
 `colorPanelInvertStaysAvailableAfterFileNew`. Nothing to rule on; recorded

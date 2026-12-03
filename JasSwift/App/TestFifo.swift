@@ -169,21 +169,36 @@ extension JasAppDelegate {
                 workspace?.addCanvas(Model(document: Document.newEmptyDocument()))
                 return
             }
-            // The Window menu's layout verbs (Tile, Toolbar, Panels, every
-            // panel item) apply the menu's own shared op (WindowLayoutVerb);
-            // the generic dispatcher does not apply a layout op. A harness
-            // launch never saves the layout (TestHarness.isolatesSession), so
-            // the op is applied without the menu's save.
-            if let ws = workspace, let op = WindowLayoutVerb.op(name, params: params) {
-                layoutApply(&ws.workspaceLayout, op)
-                return
+            // The Window menu's paths, as the menu takes them: Toolbar, Panels
+            // and every panel item run their action's YAML (WindowLayoutRoute,
+            // row 386), Tile its shared op (WindowLayoutVerb); the generic
+            // dispatcher hands a layout op to no one. A harness launch never
+            // saves the layout (TestHarness.isolatesSession), so the op is
+            // applied without the menu's save.
+            if let ws = workspace {
+                let apply: ([String: Any]) -> Void = { op in layoutApply(&ws.workspaceLayout, op) }
+                if WindowLayoutRoute.dispatch(name, params: params, model: ws.activeModel, apply: apply) {
+                    return
+                }
+                if let op = WindowLayoutVerb.op(name, params: params) {
+                    apply(op)
+                    return
+                }
             }
             // Window > Workspace > Reset to Default, the menu's own call.
             if name == "reset_workspace" {
                 workspace?.resetToDefault()
                 return
             }
-            guard let model = workspace?.activeModel else { return }
+            // Row 394: with no document open there is no model to run the
+            // action on. Say so, in the level-2 reader's own vocabulary
+            // (`mac_l2_plan.fifo_log_verdict` reads `<verb> REFUSED` as a
+            // refusal): a silent drop reads as a pass to a probe that expects
+            // no effect, and the request never reached a host.
+            guard let model = workspace?.activeModel else {
+                NSLog("test-fifo: action REFUSED %@: no active document", name)
+                return
+            }
             if let refusal = FifoActionRouting.dispatch(name, model: model, params: params) {
                 NSLog("test-fifo: %@", refusal)
             }

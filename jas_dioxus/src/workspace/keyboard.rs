@@ -96,33 +96,6 @@ fn arrows_reach_the_canvas() -> bool {
     cfg!(not(target_arch = "wasm32")) || focus_on_app_surface()
 }
 
-/// Check if any specific element currently holds focus (i.e. not just
-/// the document body fallback). The app-wide Tab handler uses this to
-/// decide whether to call preventDefault — if a real element has
-/// focus, let the browser walk Tab to the next focusable widget; only
-/// run our panel-cycling code when no widget is focused. The wrapper
-/// div in App::render carries tabindex=0 so it counts here too — Tab
-/// from the wrapper advances into the first dock widget naturally
-/// instead of getting trapped by the panel-cycling intercept.
-fn focus_on_widget() -> bool {
-    #[cfg(target_arch = "wasm32")]
-    {
-        if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
-            if let Some(el) = doc.active_element() {
-                let tag = el.tag_name().to_uppercase();
-                // Body / HTML is the default focus when nothing else
-                // has it — treat that as "no widget focused" so the
-                // panel cycle fires from a cold start. Everything else
-                // (inputs, buttons, .jas-focusable divs, the app
-                // wrapper with tabindex=0) is a focusable widget the
-                // browser should walk Tab through.
-                return !matches!(tag.as_str(), "BODY" | "HTML");
-            }
-        }
-    }
-    false
-}
-
 /// Build the `onkeydown` closure for the main application.
 pub(crate) fn make_keydown_handler(
     act: Rc<RefCell<dyn FnMut(Box<dyn FnOnce(&mut AppState)>)>>,
@@ -150,8 +123,9 @@ pub(crate) fn make_keydown_handler(
         // Enter and Escape are keys this app acts on: below, both commit or
         // cancel the active tool's session, and Escape steps out of mask
         // isolation / mask editing. The other keys this handler claims also
-        // suppress the browser's default action — the Cmd chords, Tab
-        // panel-cycling, every key the text-session path just below consumes —
+        // suppress the browser's default action — the Cmd chords, every key
+        // the text-session path just below consumes (Tab is the browser's,
+        // row 370) —
         // while these two did not. Suppress it here too, so a key the app
         // handles is consistently a key the browser does not also act on.
         //
@@ -291,23 +265,12 @@ pub(crate) fn make_keydown_handler(
                         }
                 }));
             }
-            // --- Panel focus navigation ---
-            // Tab on a widget (input, button, .jas-focusable div) is
-            // for browser-native focus traversal — let it through. Only
-            // intercept Tab for panel-cycling when focus is on the
-            // canvas / body, where there's no widget to walk to.
-            Key::Tab if !tool_captures && !focus_on_widget() => {
-                evt.prevent_default();
-                if mods.shift() {
-                    (act.borrow_mut())(Box::new(|st: &mut AppState| {
-                        st.workspace_layout.focus_prev_panel();
-                    }));
-                } else {
-                    (act.borrow_mut())(Box::new(|st: &mut AppState| {
-                        st.workspace_layout.focus_next_panel();
-                    }));
-                }
-            }
+            // Tab is the browser's: it walks focus (row 370). An arm here
+            // used to keep a Tab and cycle `focused_panel` while focus was on
+            // BODY or HTML, but this handler is on the app root, which a
+            // body-focused keydown never passes through, so it never fired;
+            // and `focused_panel` is drawn by no view. GUIEYES
+            // `cold_start_tab` reads both cold starts walking.
             // --- Modifier shortcuts ---
             Key::Character(ref c) if (c == "z" || c == "Z") && cmd => {
                 evt.prevent_default();

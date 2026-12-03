@@ -1305,6 +1305,36 @@ static class Program
             new uint[] { 0xF700, 0xF701, 0xF702, 0xF703, 0xF729, 0xF72B }.All(PanelKeys.BeforeScroller), "");
         Check("panel key: F2, Enter, Escape, Delete, Backspace, Tab and a letter do not",
             !new uint[] { 0xF705, 0x0D, 0x1B, 0x7F, 0x08, 0x09, 'a', 0 }.Any(PanelKeys.BeforeScroller), "");
+        // flask §1145, gap 2: a key's panel is the focused element's nearest
+        // `*_panel_content` ancestor. A dock tab's OWN id ends the same way
+        // (`{group}_tab_{panel}`, row 284), so a key on a focused tab went to the
+        // door as a panel named after the tab and was refused: measured on the
+        // box, Escape on the Swatches tab gave `KEY REFUSED key=Escape ...
+        // panel=dock0_tab_swatches_panel_content ... "UnknownPanel"`.
+        Check("panel key: a panel's content host names its panel", PanelKeys.IsPanelHost("color_panel_content"), "");
+        var phTab = DockWire.TabAutomationId("dock0", "swatches_panel_content");
+        Check("panel key: a docked tab's own id is not a panel (§1145: Escape on it was refused as UnknownPanel)",
+            !PanelKeys.IsPanelHost(phTab), phTab);
+        var phFloat = DockWire.TabAutomationId(LayoutWire.FloatKey(3, 1), "boolean_panel_content");
+        Check("panel key: ...nor a floating group's tab", !PanelKeys.IsPanelHost(phFloat), phFloat);
+        Check("panel key: a widget and a nameless element are not panels",
+            !PanelKeys.IsPanelHost("sp_swap_btn") && !PanelKeys.IsPanelHost(""), "");
+        // The tab test reads the `_tab_` infix, so it holds only while no panel
+        // id carries one: every panel the bundle declares is still a host.
+        var phDir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (phDir is not null && !File.Exists(Path.Combine(phDir.FullName, "workspace", "workspace.json"))) { phDir = phDir.Parent; }
+        var phIds = phDir is null ? new List<string>() : System.Text.RegularExpressions.Regex
+            .Matches(File.ReadAllText(Path.Combine(phDir.FullName, "workspace", "workspace.json")), "\"id\"\\s*:\\s*\"(\\w+_panel_content)\"")
+            .Select(m => m.Groups[1].Value).Distinct(StringComparer.Ordinal).ToList();
+        Check("panel key: every panel id in workspace.json is a host (none carries `_tab_`)",
+            phIds.Count >= 10 && phIds.All(PanelKeys.IsPanelHost), $"{phIds.Count} ids; not hosts: [{string.Join(",", phIds.Where(i => !PanelKeys.IsPanelHost(i)))}]");
+        // ...and the shell's walk asks this predicate rather than a suffix of its own.
+        var phSrc = phDir is null ? "" : File.ReadAllText(Path.Combine(phDir.FullName, "prototypes", "sb_winui", "MainWindow.xaml.cs"));
+        var phAt = phSrc.IndexOf("private static string? PanelKeyTarget(", StringComparison.Ordinal);
+        var phBody = phAt < 0 ? "" : phSrc[phAt..Math.Min(phSrc.Length, phAt + 700)];
+        Check("panel key: MainWindow's PanelKeyTarget names its panel by PanelKeys.IsPanelHost",
+            phBody.Contains("PanelKeys.IsPanelHost(id)", StringComparison.Ordinal)
+            && !phBody.Contains("EndsWith(\"_panel_content\"", StringComparison.Ordinal), phAt < 0 ? "PanelKeyTarget not found" : "");
         Check("panel key: an UnboundPanelKey refusal is read",
             KeyWire.UnboundPanelKey("""{"panel_event":"UnboundPanelKey","detail":"Delete"}"""), "");
         Check("panel key: any other refusal is not",
@@ -1565,10 +1595,93 @@ static class Program
             (KeyWire.CharName(0x09) ?? "(null)") + "|" + (KeyWire.Name(0x09) ?? "(null)"));
         Eq("key name: any other code is the character it produced, or none", "O|(null)",
             (KeyWire.Name('O') ?? "(null)") + "|" + (KeyWire.Name(0x07) ?? "(null)"));
-        // Tab goes to the engine only from the CANVAS's focus, as on the web
-        // (`keyboard.rs`: Tab on a widget is the platform's focus traversal).
+        // Tab goes to the engine only from the CANVAS's focus; on a widget it is
+        // the platform's focus traversal.
         Eq("tab: sent and kept from the canvas, left to the platform elsewhere", "True|False",
             KeyWire.TakesTab(fromCanvas: true) + "|" + KeyWire.TakesTab(fromCanvas: false));
+        // flask §1146 (spec #1241): Tab on the canvas is the tool's only while it
+        // captures the keyboard. The engine still decides; a Tab it leaves
+        // UNHANDLED goes on as the platform's focus traversal. Measured before:
+        // a forward Tab from launch reached 0 of 12 dock tabs (flask STATUS
+        // §1145), because the canvas kept every Tab.
+        const string tabUnhandled = """{"panel_event":"KeyUnhandled","detail":"Tab"}""";
+        Eq("tab: an unhandled Tab leaves the canvas forward", "next",
+            KeyWire.TabTraversal("Tab", false, false, false, tabUnhandled) ?? "(null)");
+        Eq("tab: ...and an unhandled Shift+Tab backward", "previous",
+            KeyWire.TabTraversal("Tab", true, false, false, tabUnhandled) ?? "(null)");
+        Eq("tab: a Tab the tool took (no refusal) moves no focus", "(null)",
+            KeyWire.TabTraversal("Tab", false, false, false, "") ?? "(null)");
+        // The box showed the case the line above cannot: the Type tool DECLINES
+        // Tab in a text session, so its refusal is KeyUnhandled too, and a
+        // session's Tab left the canvas. The engine now says `captured: true`
+        // (serde's field order, read as JSON, not as a substring).
+        Eq("tab: a Tab a capturing tool declined (a text session) stays on the canvas", "(null)|(null)",
+            (KeyWire.TabTraversal("Tab", false, false, false, """{"captured":true,"detail":"Tab","panel_event":"KeyUnhandled"}""") ?? "(null)") + "|"
+            + (KeyWire.TabTraversal("Tab", true, false, false, """{"panel_event":"KeyUnhandled","detail":"Tab","captured":true}""") ?? "(null)"));
+        Eq("tab: ...and `captured: false` is no capture", "next",
+            KeyWire.TabTraversal("Tab", false, false, false, """{"captured":false,"detail":"Tab","panel_event":"KeyUnhandled"}""") ?? "(null)");
+        Eq("tab: another refusal class moves no focus", "(null)",
+            KeyWire.TabTraversal("Tab", false, false, false, """{"panel_event":"BadKey","detail":"Tab"}""") ?? "(null)");
+        Eq("tab: Ctrl+Tab and Alt+Tab are not the traversal", "(null)|(null)",
+            (KeyWire.TabTraversal("Tab", false, false, true, tabUnhandled) ?? "(null)") + "|"
+            + (KeyWire.TabTraversal("Tab", false, true, false, tabUnhandled) ?? "(null)"));
+        Eq("tab: any other unhandled key moves no focus", "(null)|(null)",
+            (KeyWire.TabTraversal("a", false, false, false, """{"panel_event":"KeyUnhandled","detail":"a"}""") ?? "(null)") + "|"
+            + (KeyWire.TabTraversal("Escape", false, false, false, """{"panel_event":"KeyUnhandled","detail":"Escape"}""") ?? "(null)"));
+        // flask §1150 (jas §1147): a caret key (an arrow, Home, End) is the
+        // document's only from the app's own surface, as on the web
+        // (`arrows_reach_the_canvas`: the canvas, the app root, or nothing
+        // focused). Measured before: with everything selected, an arrow on a
+        // focused toolbar button nudged it, and on #1242 one on a dock tab did.
+        var carets = new uint[] { 0xF700, 0xF701, 0xF702, 0xF703, 0xF729, 0xF72B };
+        // jas's nit on #1245: three places type the six caret codes by hand. One
+        // arm joins them: IsCaret and PanelKeys.BeforeScroller agree on every
+        // 16-bit code, and this array is exactly that set.
+        var caretMismatch = Enumerable.Range(0, 0x10000).Select(c => (uint)c)
+            .Where(c => KeyWire.IsCaret(c) != PanelKeys.BeforeScroller(c)).Take(3).ToList();
+        Check("caret: KeyWire.IsCaret is PanelKeys.BeforeScroller's set, code for code",
+            caretMismatch.Count == 0, string.Join(",", caretMismatch.Select(c => $"0x{c:X}")));
+        Eq("caret: ...and the six codes this test reads are that set", string.Join(",", carets.Select(c => $"{c:X}")),
+            string.Join(",", Enumerable.Range(0, 0x10000).Select(c => (uint)c).Where(KeyWire.IsCaret).Select(c => $"{c:X}")));
+        Check("caret: every caret key goes on from the canvas's focus",
+            carets.All(c => KeyWire.CaretToDocument(c, fromCanvas: true, fromRoot: false)), "");
+        Check("caret: ...and from the window's root (nothing focused)",
+            carets.All(c => KeyWire.CaretToDocument(c, fromCanvas: false, fromRoot: true)), "");
+        Check("caret: a focused control (a toolbar button, a dock tab) keeps its caret keys",
+            !carets.Any(c => KeyWire.CaretToDocument(c, fromCanvas: false, fromRoot: false)), "");
+        Check("caret: every other key goes on from anywhere (Escape, Delete, Enter, F2, a letter)",
+            new uint[] { 0x1B, 0x7F, 0x08, 0x0D, 0xF705, 'a', 0x09 }.All(c => KeyWire.CaretToDocument(c, fromCanvas: false, fromRoot: false)), "");
+        {
+            var cdDir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (cdDir is not null && !File.Exists(Path.Combine(cdDir.FullName, "prototypes", "sb_winui", "MainWindow.xaml.cs"))) { cdDir = cdDir.Parent; }
+            var cdSrc = cdDir is null ? "" : File.ReadAllText(Path.Combine(cdDir.FullName, "prototypes", "sb_winui", "MainWindow.xaml.cs"));
+            var cdAt = cdSrc.IndexOf("private void OnKeyDown(", StringComparison.Ordinal);
+            var cdEnd = cdAt < 0 ? -1 : cdSrc.IndexOf("_canvas.Key(code, mods); }", cdAt, StringComparison.Ordinal);
+            var cdBody = cdAt < 0 || cdEnd < 0 ? "" : cdSrc[cdAt..cdEnd];
+            var cdGate = cdBody.IndexOf("KeyWire.CaretToDocument(", StringComparison.Ordinal);
+            var cdPanel = cdBody.IndexOf("PanelKeyTarget(", StringComparison.Ordinal);
+            Check("caret: OnKeyDown gates the document's key door on CaretToDocument, after a panel host's forward",
+                cdGate > 0 && cdPanel > 0 && cdGate > cdPanel, $"gate@{cdGate} panel@{cdPanel}");
+        }
+        // ...and the shell acts on it: the key door posts the traversal, and the
+        // window moves focus from the canvas with WinUI's own search.
+        {
+            var tlDir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (tlDir is not null && !File.Exists(Path.Combine(tlDir.FullName, "prototypes", "sb_winui", "Canvas.cs"))) { tlDir = tlDir.Parent; }
+            string Src(string f) => tlDir is null ? "" : File.ReadAllText(Path.Combine(tlDir.FullName, "prototypes", "sb_winui", f));
+            var tlCanvas = Src("Canvas.cs");
+            var tlAt = tlCanvas.IndexOf("private bool ApplyKey(", StringComparison.Ordinal);
+            var tlEnd = tlAt < 0 ? -1 : tlCanvas.IndexOf("bool docChanged;", tlAt, StringComparison.Ordinal);
+            var tlBody = tlAt < 0 || tlEnd < 0 ? "" : tlCanvas[tlAt..tlEnd];
+            Check("tab: the key door's unhandled branch posts the traversal (KeyWire.TabTraversal -> TabLeftCanvas)",
+                tlBody.Contains("KeyWire.TabTraversal(", StringComparison.Ordinal) && tlBody.Contains("TabLeftCanvas?.Invoke(", StringComparison.Ordinal),
+                tlAt < 0 ? "ApplyKey not found" : "");
+            var tlMain = Src("MainWindow.xaml.cs");
+            Check("tab: the window wires it and moves focus with FocusManager.TryMoveFocus from the canvas",
+                tlMain.Contains("_canvas.TabLeftCanvas = OnTabLeftCanvas;", StringComparison.Ordinal)
+                && tlMain.Contains("FocusManager.TryMoveFocus(", StringComparison.Ordinal)
+                && tlMain.Contains("FOCUS LEFT CANVAS", StringComparison.Ordinal), "");
+        }
         // jas row 111 (spec #912): Window ▸ <panel> brings the panel's group into
         // the dock's view. Which group an act SHOWED, and how far to scroll.
         {

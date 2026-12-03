@@ -1,0 +1,99 @@
+[
+  {
+    "name": "close_window_asks_the_host_to_close_the_window",
+    "note": "A window request is the HOST's (row 374): the reference records it on its store, Rust's engine NAMES it in its reply (close_window, save_all_then_close), Swift's HostWindow seam records it in the test. expected_close_window and expected_save_all_then_close say which was asked for; a case asks for neither unless it says so.",
+    "setup_svg": "rect_with_stroke.svg",
+    "actions": [
+      {
+        "action": "close_window"
+      }
+    ],
+    "expected_dialog": null,
+    "expected_close_window": true,
+    "expected_can_undo": false
+  },
+  {
+    "name": "save_all_then_close_asks_for_the_saves_and_never_the_bare_close",
+    "note": "A window request is the HOST's (row 374): the reference records it on its store, Rust's engine NAMES it in its reply (close_window, save_all_then_close), Swift's HostWindow seam records it in the test. expected_close_window and expected_save_all_then_close say which was asked for; a case asks for neither unless it says so.",
+    "setup_svg": "rect_with_stroke.svg",
+    "actions": [
+      {
+        "action": "save_all_then_close"
+      }
+    ],
+    "expected_dialog": null,
+    "expected_save_all_then_close": true,
+    "expected_can_undo": false
+  },
+  {
+    "name": "save_changes_dont_save_closes_the_window_without_saving",
+    "note": "A window request is the HOST's (row 374): the reference records it on its store, Rust's engine NAMES it in its reply (close_window, save_all_then_close), Swift's HostWindow seam records it in the test. expected_close_window and expected_save_all_then_close say which was asked for; a case asks for neither unless it says so.",
+    "setup_svg": "rect_with_stroke.svg",
+    "actions": [
+      {
+        "open_dialog": {
+          "id": "save_changes_window"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "scw_dont_save_btn"
+          },
+          "event": "click"
+        }
+      }
+    ],
+    "expected_dialog": null,
+    "expected_document": "unchanged",
+    "expected_close_window": true,
+    "expected_can_undo": false
+  },
+  {
+    "name": "save_changes_save_all_asks_for_the_saves_then_the_close",
+    "note": "A window request is the HOST's (row 374): the reference records it on its store, Rust's engine NAMES it in its reply (close_window, save_all_then_close), Swift's HostWindow seam records it in the test. expected_close_window and expected_save_all_then_close say which was asked for; a case asks for neither unless it says so.",
+    "setup_svg": "rect_with_stroke.svg",
+    "actions": [
+      {
+        "open_dialog": {
+          "id": "save_changes_window"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "scw_save_all_btn"
+          },
+          "event": "click"
+        }
+      }
+    ],
+    "expected_dialog": null,
+    "expected_document": "unchanged",
+    "expected_save_all_then_close": true,
+    "expected_can_undo": false
+  },
+  {
+    "name": "save_changes_cancel_asks_the_host_for_nothing",
+    "note": "A window request is the HOST's (row 374): the reference records it on its store, Rust's engine NAMES it in its reply (close_window, save_all_then_close), Swift's HostWindow seam records it in the test. expected_close_window and expected_save_all_then_close say which was asked for; a case asks for neither unless it says so.",
+    "setup_svg": "rect_with_stroke.svg",
+    "actions": [
+      {
+        "open_dialog": {
+          "id": "save_changes_window"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "scw_cancel_btn"
+          },
+          "event": "click"
+        }
+      }
+    ],
+    "expected_dialog": null,
+    "expected_document": "unchanged",
+    "expected_can_undo": false
+  }
+]

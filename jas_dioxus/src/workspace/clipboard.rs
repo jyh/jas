@@ -419,8 +419,26 @@ mod copy_payload_tests {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// TEST ONLY: what the last [`clipboard_write`] asked the browser to hold.
+    /// A test has no browser (`web_sys::window()` is `None`), so without this a
+    /// write that was made and one that was dropped read the same (row 376:
+    /// web Edit > Copy's bare `doc.copy_selection_to_clipboard` was dropped).
+    pub(crate) static LAST_CLIPBOARD_WRITE: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// Write text to the system clipboard (fire-and-forget async).
+///
+/// The browser's clipboard exists only on wasm. Off it (`cargo test`, a
+/// native build) `web_sys::window()` does not return `None`: it PANICS
+/// ("cannot access imported statics on non-wasm targets"), so the call is
+/// compiled for wasm alone and a native build writes nothing (row 376).
 pub(crate) fn clipboard_write(text: String) {
+    #[cfg(test)]
+    LAST_CLIPBOARD_WRITE.with(|l| *l.borrow_mut() = Some(text.clone()));
+    #[cfg(target_arch = "wasm32")]
     if let Some(_window) = web_sys::window() {
         // Fire and forget — spawn to avoid blocking
         wasm_bindgen_futures::spawn_local(async move {
@@ -431,6 +449,8 @@ pub(crate) fn clipboard_write(text: String) {
             }
         });
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    drop(text);
 }
 
 /// Read text from the system clipboard and paste it into the active tab.
@@ -758,8 +778,30 @@ pub(crate) fn download_file(filename: &str, content: &str) {
     let _ = web_sys::Url::revoke_object_url(&url);
 }
 
+#[cfg(test)]
+thread_local! {
+    /// TEST ONLY: what the last [`download_bytes`] handed the browser to save
+    /// (file name, MIME type, bytes). A test has no browser, so without this a
+    /// download that was made and one that was dropped read the same.
+    pub(crate) static LAST_DOWNLOAD: std::cell::RefCell<Option<(String, String, Vec<u8>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// Download a binary blob (e.g. PDF) as a file in the browser.
+///
+/// The browser exists only on wasm. Off it `web_sys::window()` does not return
+/// `None`: it PANICS ("cannot access imported statics on non-wasm targets"), so
+/// the download is compiled for wasm alone and a native build saves nothing
+/// (STATUS-jas row 381; row 376's [`clipboard_write`] is the same class).
 pub(crate) fn download_bytes(filename: &str, content: &[u8], mime_type: &str) {
+    #[cfg(test)]
+    LAST_DOWNLOAD.with(|l| *l.borrow_mut() = Some((filename.to_string(), mime_type.to_string(), content.to_vec())));
+    #[cfg(target_arch = "wasm32")]
+    download_bytes_in_browser(filename, content, mime_type);
+}
+
+#[cfg(target_arch = "wasm32")]
+fn download_bytes_in_browser(filename: &str, content: &[u8], mime_type: &str) {
     let window = match web_sys::window() {
         Some(w) => w,
         None => return,
@@ -977,8 +1019,12 @@ pub(crate) fn can_revert(st: &AppState) -> bool {
     }
 }
 
-/// Apply a confirmed Revert: re-parse the saved SVG and install it as ONE
-/// undoable transaction, then mark the document clean.
+/// Apply a confirmed Revert, the `doc.revert` effect's web arm: the effects'
+/// one law (`effects::revert_document`) over the active tab's saved bytes.
+/// Re-open the saved SVG (the document Open gives: the root's sheet, the
+/// artboard invariant, not the bare codec read) and install it as ONE undoable
+/// transaction, then mark the document clean; nothing when the document is
+/// unmodified or the tab holds no saved bytes.
 ///
 /// Returns whether anything changed.
 ///
@@ -990,17 +1036,9 @@ pub(crate) fn can_revert(st: &AppState) -> bool {
 /// identically, lossiness included.
 #[cfg(feature = "web")]
 pub(crate) fn apply_revert(st: &mut AppState) -> bool {
-    if !can_revert(st) {
-        return false;
-    }
-    let Some(svg) = st.tab().and_then(|t| t.saved_svg.clone()) else { return false };
-    // The document Open gives (the root's sheet, the artboard invariant), not
-    // the bare codec read, which leaves a page-less file with no artboard.
-    let doc = crate::geometry::svg::open_svg_document(&svg);
     let Some(tab) = st.tab_mut() else { return false };
-    tab.model.with_txn(|m| m.set_document(doc));
-    tab.model.mark_saved();
-    true
+    let saved = tab.saved_svg.clone();
+    crate::interpreter::effects::revert_document(&mut tab.model, saved.as_deref())
 }
 
 #[cfg(test)]
@@ -1128,5 +1166,114 @@ mod revert_tests {
         assert_eq!(st.tab().unwrap().model.journal_head(), head);
         assert!(st.tab().unwrap().model.is_modified(),
                 "a refused revert must leave the changes intact");
+    }
+
+    /// Row 374: File > Revert is the YAML action `revert`, whose effect
+    /// `doc.revert` reaches `apply_revert` through the generic pipeline the
+    /// menu dispatches into. Until then the action only logged, and the menu
+    /// called `apply_revert` by name.
+    #[test]
+    fn the_revert_action_runs_doc_revert_through_the_pipeline() {
+        let mut st = tab_with_saved(Some(SAVED));
+        dirty(&mut st);
+        let head = st.tab().unwrap().model.journal_head();
+        let _ = crate::interpreter::renderer::dispatch_action("revert", &serde_json::Map::new(), &mut st);
+        let tab = st.tab().unwrap();
+        assert!(!tab.model.is_modified(), "the action reverted: clean");
+        assert_eq!(tab.model.journal_head(), head + 1, "as ONE undo step");
+        assert_eq!(document_to_svg(&without_artboard_ids(tab.model.document())),
+                   document_to_svg(&without_artboard_ids(
+                       &crate::geometry::svg::open_svg_document(SAVED))));
+        // And with nothing to return to, the action changes nothing.
+        let mut st = tab_with_saved(None);
+        dirty(&mut st);
+        let head = st.tab().unwrap().model.journal_head();
+        let _ = crate::interpreter::renderer::dispatch_action("revert", &serde_json::Map::new(), &mut st);
+        assert_eq!(st.tab().unwrap().model.journal_head(), head, "no saved bytes: nothing ran");
+        assert!(st.tab().unwrap().model.is_modified());
+    }
+}
+
+/// Row 376: THE WEB RUNNER'S BARE VERBS. The schema declares a closed set of
+/// bare-string effects (`schema/action.schema.json`); the web's
+/// `run_yaml_effect` named only `snapshot` and `close_dialog` and returned
+/// having done NOTHING for every other one, so a map arm written for the verb
+/// never saw it. Each arm here drives a shipped action whose YAML holds a bare
+/// verb, through the same `dispatch_action` the web's menus and dialogs call.
+#[cfg(test)]
+mod bare_verb_tests {
+    use super::*;
+
+    const RECT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg"><rect x="1" y="2" width="3" height="4"/></svg>"#;
+
+    /// One tab holding one rect, selected by Select All (whose YAML is a map
+    /// form, `doc.op`, so the setup does not depend on the branch under test).
+    fn a_selected_rect() -> AppState {
+        let mut st = AppState::new();
+        st.tabs.clear();
+        st.tabs.push(TabState::with_model_and_saved(
+            Model::new(crate::geometry::svg::open_svg_document(RECT), None), None));
+        st.active_tab = 0;
+        let _ = crate::interpreter::renderer::dispatch_action("select_all", &serde_json::Map::new(), &mut st);
+        assert_eq!(st.tab().unwrap().model.document().selection.len(), 1, "CONTROL: the rect is selected");
+        st
+    }
+
+    fn elements(st: &AppState) -> usize {
+        st.tab().unwrap().model.document().layers.iter()
+            .map(|l| l.children().map_or(0, |c| c.len())).sum()
+    }
+
+    fn take_clipboard() -> Option<String> {
+        LAST_CLIPBOARD_WRITE.with(|l| l.borrow_mut().take())
+    }
+
+    /// Edit > Copy (`copy`: `- doc.copy_selection_to_clipboard`).
+    #[test]
+    fn copy_writes_the_selection_to_the_clipboard() {
+        let mut st = a_selected_rect();
+        let _ = take_clipboard();
+        let _ = crate::interpreter::renderer::dispatch_action("copy", &serde_json::Map::new(), &mut st);
+        let written = take_clipboard().expect("Copy wrote the clipboard");
+        assert!(written.contains("<rect"), "the payload is the selected rect: {written}");
+        assert_eq!(elements(&st), 1, "a copy edits nothing");
+    }
+
+    /// Delete's orphan confirm, OK (`delete_orphan_confirm_ok`:
+    /// `- snapshot`, `- doc.delete_selection`, `- close_dialog`).
+    #[test]
+    fn the_orphan_delete_ok_deletes_the_selection_as_one_step() {
+        let mut st = a_selected_rect();
+        let head = st.tab().unwrap().model.journal_head();
+        let _ = crate::interpreter::renderer::dispatch_action("delete_orphan_confirm_ok", &serde_json::Map::new(), &mut st);
+        assert_eq!(elements(&st), 0, "the OK deleted the selected rect");
+        assert_eq!(st.tab().unwrap().model.journal_head(), head + 1, "as one undo step");
+    }
+
+    /// Cut's orphan confirm, OK (`cut_orphan_confirm_ok`: `- snapshot`,
+    /// `- doc.copy_selection_to_clipboard`, `- doc.delete_selection`,
+    /// `- close_dialog`): copied, THEN deleted.
+    #[test]
+    fn the_orphan_cut_ok_copies_then_deletes() {
+        let mut st = a_selected_rect();
+        let _ = take_clipboard();
+        let _ = crate::interpreter::renderer::dispatch_action("cut_orphan_confirm_ok", &serde_json::Map::new(), &mut st);
+        let written = take_clipboard().expect("the cut copied first");
+        assert!(written.contains("<rect"), "the payload is the rect it then deleted: {written}");
+        assert_eq!(elements(&st), 0, "and deleted it");
+    }
+
+    /// The web's two window requests stay its declared nothing (row 374), and
+    /// reaching their arm changes nothing.
+    #[test]
+    fn the_window_requests_do_nothing_on_the_web() {
+        let mut st = a_selected_rect();
+        let head = st.tab().unwrap().model.journal_head();
+        for a in ["close_window", "save_all_then_close"] {
+            let _ = crate::interpreter::renderer::dispatch_action(a, &serde_json::Map::new(), &mut st);
+        }
+        assert_eq!(elements(&st), 1);
+        assert_eq!(st.tab().unwrap().model.journal_head(), head);
+        assert_eq!(st.tabs.len(), 1);
     }
 }

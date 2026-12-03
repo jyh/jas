@@ -86,14 +86,20 @@ actions:
       Reload the active document from its file on disk, discarding all
       unsaved changes since the last save. The document becomes exactly
       what opening that file gives, including the page its root states
-      when the file declares none. The reload is ONE undoable step, so an
-      artist can take a revert back, and the modified flag is reset. Only
-      enabled when the document has a filename and has been modified.
+      when the file declares none, and nothing is selected, as after any
+      open. The reload is ONE undoable step, so an artist can take a revert
+      back, and the modified flag is reset. Only enabled when the document
+      has a filename and has been modified. The effect `doc.revert` is that
+      reload: the HOST holds the version to return to (the bytes the tab
+      was last opened from or saved as) and opens it; the interpreter reads
+      no file. When the document is not modified, or the host holds no
+      saved version, it changes nothing. A host may ask the artist to
+      confirm before it dispatches the action (the Mac and the browser do);
+      the action itself never asks.
     category: file
-    native: "the shell re-reads the bytes the tab was opened from or last saved as"
     enabled_when: "active_document.is_modified and active_document.has_filename"
     effects:
-      - log: "revert: reload {{active_document.filename}}"
+      - doc.revert
   quit:
     description: >
       Close the application. If any open documents have unsaved changes,
@@ -114,10 +120,12 @@ actions:
       names it in its reply (`"close_window": true`) for the shell to act on,
       as `remove_tab` names a tab removal. Reached from `quit` when no
       document is modified, and from Save Changes' Don't Save. The browser
-      app has no window of its own to close, so there it does nothing.
+      app has no window of its own to close, so there it does nothing. The
+      effect `app.close_window` is that request: the interpreter records it
+      for the host and does nothing else.
     category: file
     effects:
-      - log: "close_window"
+      - app.close_window
   save_all_then_close:
     description: >
       Save every modified document, then close the application window. The
@@ -128,10 +136,12 @@ actions:
       `close_window` names a bare close. It is never `close_window`, because a
       shell that closed on that before saving would lose the edits. Reached
       from Save Changes' Save All. The browser app has no window of its own
-      to close, so there it does nothing.
+      to close, so there it does nothing. The effect
+      `app.save_all_then_close` is that request: the interpreter records it
+      for the host, never as a bare close, and does nothing else.
     category: file
     effects:
-      - log: "save_all_then_close"
+      - app.save_all_then_close
 
   # ── Edit ──────────────────────────────────────────────────
   undo:
@@ -945,38 +955,59 @@ actions:
   invert_active_color:
     description: >
       Invert the active color (fill or stroke, per fill_on_top) by computing
-      (255 − R, 255 − G, 255 − B) in RGB. The result is committed via
-      set_active_color, which adds it to recent colors. The current color
-      mode is unchanged. Disabled when the active attribute is none.
-      Enabled only when the active color is non-null.
+      (255 − R, 255 − G, 255 − B) in RGB. The result is committed the way
+      set_active_color commits a color: it becomes the active attribute's
+      color (and the selection's, when there is one) and moves to the front
+      of the document's recent colors. The color inverted is the one the
+      Color panel shows: the selection's when there is one, otherwise the
+      default paint. The current color mode is unchanged. Disabled when the
+      active attribute is none. Enabled only when the active color is
+      non-null.
     category: fill_stroke
     enabled_when: "if state.fill_on_top then state.fill_color != null else state.stroke_color != null"
     effects:
+      - let:
+          old_color: "if state.fill_on_top then state.fill_color else state.stroke_color"
+      - let:
+          new_color: "invert(old_color)"
       - if:
           condition: "state.fill_on_top"
           then:
-            - set: { fill_color: "invert(state.fill_color)" }
+            - set: { fill_color: "new_color" }
           else:
-            - set: { stroke_color: "invert(state.stroke_color)" }
+            - set: { stroke_color: "new_color" }
+      - list_push: { target: "active_document.recent_colors", value: "new_color", unique: true, max_length: 10 }
 
   complement_active_color:
     description: >
       Compute the complementary color of the active color (fill or stroke,
       per fill_on_top) by rotating the hue by 180° in HSB: result is
-      ((H + 180) mod 360, S, B). The result is committed via
-      set_active_color, which adds it to recent colors. The current color
-      mode is unchanged. When saturation is 0 (achromatic gray), hue is
-      undefined and the operation is a silent no-op — the color is
-      unchanged. Disabled when the active attribute is none.
+      ((H + 180) mod 360, S, B). The result is committed the way
+      set_active_color commits a color: it becomes the active attribute's
+      color (and the selection's, when there is one) and moves to the front
+      of the document's recent colors. The color complemented is the one the
+      Color panel shows: the selection's when there is one, otherwise the
+      default paint. The current color mode is unchanged. When saturation is
+      0 (achromatic gray), hue is undefined and the operation is a silent
+      no-op: the color is unchanged and nothing is added to recent colors.
+      Disabled when the active attribute is none.
     category: fill_stroke
     enabled_when: "if state.fill_on_top then state.fill_color != null else state.stroke_color != null"
     effects:
+      - let:
+          old_color: "if state.fill_on_top then state.fill_color else state.stroke_color"
+      - let:
+          new_color: "complement(old_color)"
       - if:
-          condition: "state.fill_on_top"
+          condition: "new_color != old_color"
           then:
-            - set: { fill_color: "complement(state.fill_color)" }
-          else:
-            - set: { stroke_color: "complement(state.stroke_color)" }
+            - if:
+                condition: "state.fill_on_top"
+                then:
+                  - set: { fill_color: "new_color" }
+                else:
+                  - set: { stroke_color: "new_color" }
+            - list_push: { target: "active_document.recent_colors", value: "new_color", unique: true, max_length: 10 }
 
   set_color_panel_mode:
     description: >
