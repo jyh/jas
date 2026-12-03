@@ -83,6 +83,21 @@
       },
       "notes": "Reference-only BY DESIGN: the default-seeded artboard scenario drives interpreter panel/effect state that the ports cannot seed headlessly today; port-side panel-seeding is a named future decision. The ports gate artboard DOCUMENT semantics via the operations corpus (artboard_*.json) instead."
     },
+    "test_fixtures/brush_confirm": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "rust",
+        "reference"
+      ],
+      "port_symmetry": false,
+      "checker": null,
+      "checker_gap": "the law is a per-mode table over the dialog's fields; a checker would restate it",
+      "claim_style": {
+        "rust": "path literal (read_fixture in src/interpreter/effects.rs brush_options_confirm_corpus)",
+        "reference": "os.path.join segments (workspace_interpreter/tests/test_brush_confirm.py)"
+      },
+      "notes": "Pins the Brush Options confirm (`brush.options_confirm`) per-mode dispatch law (create, library_edit, instance_edit, defaults, slug rules, type checks, no-library and no-document no-ops) across Rust and the Python reference interpreter; Swift does not read it yet."
+    },
     "test_fixtures/character_apply": {
       "kind": "fixtures",
       "required_consumers": [

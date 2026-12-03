@@ -8,12 +8,12 @@ closes it. Until 2026-11-28 the OK committed at once and the confirm was
 unreachable in every port (BRUSHES_TESTS BRP-102; flask's dialog census found
 no opener).
 
-The reference has no `brush.options_confirm` handler (it is a per-app effect;
-the commit itself is pinned by the dialog-action corpus, which the Rust and
-Swift runners drive), so these arms pin the DIALOG FLOW the spec states:
-which dialog is open, what the parent still holds, and that the library is
-untouched until Apply. The actions and dialogs are read from the shipped
-`workspace.json`.
+These arms pin the DIALOG FLOW the spec states (using a document-less store,
+where `brush.options_confirm` is a no-op; the commit law itself is pinned by
+`test_fixtures/brush_confirm/cases.json` in `test_brush_confirm.py` and in
+Rust's `effects.rs`, and by the dialog-action corpus): which dialog is open,
+what the parent still holds, and that the library is untouched until Apply.
+The actions and dialogs are read from the shipped `workspace.json`.
 """
 from __future__ import annotations
 
