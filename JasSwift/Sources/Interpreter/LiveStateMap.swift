@@ -8,8 +8,8 @@
 ///
 /// This is the reader half of the fill/stroke contract. The writer half is
 /// spread across the action dispatchers (`set: { fill_color: … }` through
-/// `applyActiveColorWrite`, and the `set_active_color_none` native arm in
-/// ``YamlPanelBodyView``), and all of them land the fact on the MODEL:
+/// `applyActiveColorWrite`, which `set_active_color_none`'s YAML reaches too
+/// since row 403 retired its native arm), and all of them land the fact on the MODEL:
 /// `model.defaultFill` / `model.defaultStroke`, plus the selection itself.
 /// So the reader resolves from the model, never from the store mirror.
 ///
