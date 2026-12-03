@@ -1322,9 +1322,11 @@ impl AppState {
     /// same tiers. JasSwift's `ColorPanel.dispatch` / `isEnabled` had the same
     /// gap and are fixed with it (COLORTIERS repair 2).
     ///
-    /// The SELECTION is deliberately not consulted — these two menu items
-    /// invert the DEFAULT paint even with a shape selected, in both ports. That
-    /// question is banked in COLOR_TESTS.md, not answered here.
+    /// The SELECTION is not consulted, so this port's two menu items invert
+    /// the DEFAULT paint even with a shape selected. The action corpus
+    /// (`color_actions.json`) answers the question the other way: the actions'
+    /// YAML reads the selection's colour first. The Mac menu runs that YAML
+    /// since row 399; this port's menu is still the native copy.
     ///
     /// A None still reaches here through the YAML None route, which clears BOTH
     /// tiers (`set_app_state_field`'s `fill_color` null arm), so an explicit

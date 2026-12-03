@@ -1,0 +1,140 @@
+import Foundation
+import Testing
+@testable import JasLib
+
+// Row 399: the Color panel menu's Invert and Complement act on the colour the
+// panel SHOWS, which is the selection's. The action corpus
+// (`test_fixtures/actions/color_actions.json`, 2026-10-11) pins that: each case
+// selects the muted rectangle and expects ITS fill (or stroke) inverted or
+// complemented. The corpus runs every action by its YAML, so it cannot see the
+// menu's own route. The menu ran a native copy that read only the default paint
+// tiers (`activeDefaultPaintColor`), so with a shape selected it changed the
+// shape to a colour computed from something the panel was not showing.
+//
+// Each case below is the corpus's own case, read from the corpus file: the same
+// setup and the same document golden. The last action goes through the panel
+// menu's dispatcher instead of the YAML. Nothing expected is typed here.
+
+private let fixturesDir: String = {
+    let testsDir = (#filePath as NSString).deletingLastPathComponent
+    let jasSwift = ((testsDir as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
+    return ((jasSwift as NSString).appendingPathComponent("../test_fixtures") as NSString).standardizingPath
+}()
+
+private func fixture(_ rel: String) throws -> String {
+    let path = (fixturesDir as NSString).appendingPathComponent(rel)
+    let data = try #require(FileManager.default.contents(atPath: path), "read \(path)")
+    return try #require(String(data: data, encoding: .utf8))
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+/// The corpus cases whose LAST action is one of the two menu items.
+private func menuCases() throws -> [[String: Any]] {
+    let raw = try fixture("actions/color_actions.json")
+    let all = try #require(try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [[String: Any]])
+    return all.filter {
+        let last = ($0["actions"] as? [[String: Any]])?.last?["action"] as? String
+        return last == "invert_active_color" || last == "complement_active_color"
+    }
+}
+
+/// A default paint no corpus case's selection carries. Without it the stroke
+/// case passed by coincidence: the rectangle's stroke and the default stroke
+/// are both black, so inverting the wrong one gave the right answer.
+private let decoy = Color.fromHex("123456")!
+
+/// The corpus runner's setup (`runActionCase`): the parsed SVG, every panel's
+/// scope from its YAML defaults, then every action but the last by its YAML.
+/// Then the DOCUMENT default tier (per model, never the shared app tier) is set
+/// to `decoy`, so an arm reading the default paint cannot meet the golden.
+private func setUp(_ tc: [String: Any]) throws -> (Model, String) {
+    let model = Model(document: svgToDocument(try fixture("svg/\(tc["setup_svg"] as! String)")))
+    if let ws = WorkspaceData.load(), let panels = ws.panels() {
+        for pid in panels.keys.sorted() {
+            model.stateStore.initPanel(pid, defaults: ws.panelStateDefaults(pid))
+        }
+    }
+    let steps = tc["actions"] as! [[String: Any]]
+    for step in steps.dropLast() {
+        LayersPanel.dispatchYamlAction(step["action"] as! String, model: model,
+                                       params: (step["params"] as? [String: Any]) ?? [:])
+    }
+    model.defaultFill = Fill(color: decoy)
+    model.defaultStroke = Stroke(color: decoy, width: 1.0)
+    return (model, steps.last!["action"] as! String)
+}
+
+private func bare(_ hex: String?) -> String? {
+    hex.map { ($0.hasPrefix("#") ? String($0.dropFirst()) : $0).lowercased() }
+}
+
+@Test func theColorMenusInvertAndComplementActOnTheSelectedColour() throws {
+    let cases = try menuCases()
+    // Anti-vacuity: the corpus holds two Invert cases and one Complement case.
+    try #require(cases.count >= 3, "the corpus's menu cases: \(cases.count)")
+    let addr = PanelAddr(group: GroupAddr(dockId: DockId(0), groupIdx: 0), panelIdx: 0)
+    for tc in cases {
+        let name = tc["name"] as! String
+        let golden = try fixture("actions/\(tc["expected_json"] as! String)")
+        let steps = (tc["actions"] as! [[String: Any]]).map { $0["action"] as! String }
+        let key = steps.contains("toggle_fill_on_top") ? "stroke_color" : "fill_color"
+        let want = try #require((tc["expected_panel_state"] as? [String: Any])?[key] as? String,
+                                "\(name): expected_panel_state.\(key)")
+
+        // CONTROL: this setup, finished by the YAML as the corpus runs it,
+        // reaches the golden, so a red below is the menu's and not the harness's.
+        let (yamlModel, last) = try setUp(tc)
+        let before = documentToTestJson(yamlModel.document)
+        try #require(before != golden, "CONTROL \(name): the setup alone is already the golden")
+        LayersPanel.dispatchYamlAction(last, model: yamlModel)
+        try #require(documentToTestJson(yamlModel.document) == golden,
+                     "CONTROL \(name): the YAML route does not reach the golden in this harness")
+
+        // THE MENU: the same setup, finished by the Color panel menu.
+        let (model, _) = try setUp(tc)
+        try #require(!model.recentColors.map({ bare($0) }).contains(bare(want)),
+                     "CONTROL \(name): \(want) is already a recent colour")
+        var layout = WorkspaceLayout.defaultLayout()
+        panelDispatch(.color, cmd: last, addr: addr, layout: &layout, model: model)
+        #expect(documentToTestJson(model.document) == golden,
+                "\(name): the menu's \(last) left a document that is not \(tc["expected_json"] as! String)")
+        // The menu commits the result as set_active_color does: it leads the
+        // recent strip (actions.yaml: "committed via set_active_color, which
+        // adds it to recent colors").
+        #expect(bare(model.recentColors.first) == bare(want),
+                "\(name): the recent strip leads with \(String(describing: model.recentColors.first)), not \(want)")
+    }
+}
+
+// Complement of an achromatic colour is "a silent no-op" (actions.yaml): no
+// change, nothing added to recent colors, no undo step. The YAML guards its
+// write and its push on the colour changing; without that guard it would push
+// the gray to the recent strip. The setup is the corpus's muted rectangle with
+// only its fill made gray, and the decoy default tier is chromatic, so an arm
+// that complemented the default paint would change the shape.
+@Test func theColorMenusComplementOfAGraySelectionIsASilentNoOp() throws {
+    let muted = try fixture("svg/rect_muted_fill.svg")
+    try #require(muted.components(separatedBy: "fill=\"rgb(200,100,50)\"").count == 2,
+                 "the corpus SVG carries its muted fill exactly once")
+    let gray = muted.replacingOccurrences(of: "fill=\"rgb(200,100,50)\"", with: "fill=\"rgb(128,128,128)\"")
+    let model = Model(document: svgToDocument(gray))
+    if let ws = WorkspaceData.load(), let panels = ws.panels() {
+        for pid in panels.keys.sorted() {
+            model.stateStore.initPanel(pid, defaults: ws.panelStateDefaults(pid))
+        }
+    }
+    LayersPanel.dispatchYamlAction("select_all", model: model)
+    model.defaultFill = Fill(color: decoy)
+    model.defaultStroke = Stroke(color: decoy, width: 1.0)
+    let before = documentToTestJson(model.document)
+    try #require(before.contains("\"r\":0.501961"), "CONTROL: the rectangle's fill is the gray")
+    let recentBefore = model.recentColors
+    let undoBefore = model.canUndo
+    var layout = WorkspaceLayout.defaultLayout()
+    let addr = PanelAddr(group: GroupAddr(dockId: DockId(0), groupIdx: 0), panelIdx: 0)
+    panelDispatch(.color, cmd: "complement_active_color", addr: addr, layout: &layout, model: model)
+    #expect(documentToTestJson(model.document) == before, "complementing a gray changed the document")
+    #expect(model.recentColors == recentBefore,
+            "complementing a gray changed the recent strip to \(model.recentColors)")
+    #expect(model.canUndo == undoBefore, "complementing a gray left an undo step")
+}

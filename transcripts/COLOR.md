@@ -278,10 +278,13 @@ panel's mode-switch SEED. Every one after the first two was caught
 answering the question its own way; the record of which, and of what each
 answered instead, is in COLOR_TESTS.md.
 
-**Stop at the two DEFAULT tiers on purpose, identically in both ports:**
-the panel menu's **Invert** and **Complement**, and their enabled state,
-operate on the default paint and do not consult the selection. Whether
-they SHOULD is an open question, banked in COLOR_TESTS.md.
+**The panel menu's Invert and Complement** read the selection first. That is
+the actions' YAML (`state.fill_color` / `state.stroke_color`, the action-dispatch
+scope above), and the action corpus (`color_actions.json`) pins it. The Mac
+menu runs that YAML since row 399 (2026-12-03). The web menu still runs a
+native copy that stops at the two DEFAULT tiers (`AppState::active_color()`),
+so with a shape selected it recolours the shape from the default paint; that
+row is open. The record is in COLOR_TESTS.md ("ANSWERED (row 399)").
 
 Resolving the same tiers is only half of "one fact, one answer": the
 readers have to DERIVE the same numbers from the colour they resolve, and
