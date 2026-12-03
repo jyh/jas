@@ -562,12 +562,12 @@ pub(crate) fn svg_filename_for(current: &str) -> String {
 /// Returns whether anything changed.
 ///
 /// A CANCELLED SAVE MUST CHANGE NOTHING, and that is the whole reason this is a
-/// separate function with its own tests. `save_file_via_picker` was
-/// fire-and-forget: it could not tell success from cancellation, so the naive
-/// wiring — call the picker, then `mark_saved()` — would mark a document saved
-/// that was never written. That silently disarms the unsaved-changes guard, and
-/// the artist loses work at the next close. JasSwift has always had this right,
-/// because `NSSavePanel.runModal()` returns and it checks the result.
+/// separate function with its own tests. A fire-and-forget picker cannot tell
+/// success from cancellation, so the naive wiring — call the picker, then
+/// `mark_saved()` — would mark a document saved that was never written. That
+/// silently disarms the unsaved-changes guard, and the artist loses work at the
+/// next close. JasSwift has always had this right, because
+/// `NSSavePanel.runModal()` returns and it checks the result.
 ///
 /// On success both fields move, matching JasSwift's `saveModelAs`: the document
 /// is clean AND it is now called what the artist called it.
@@ -588,8 +588,8 @@ pub(crate) fn apply_save_as_outcome(st: &mut AppState, chosen: Option<&str>) -> 
 /// NOTHING: `menu_bar.rs` routed it through the pass-through arm into
 /// `dispatch_action`, whose declared effect is a bare `- log:`. JasSwift
 /// implemented it fully the whole time, so it was a one-port, artist-visible
-/// divergence — and `save_file_via_picker` below had been sitting complete and
-/// called from nowhere.
+/// divergence (an earlier fire-and-forget picker helper sat unused and has
+/// since been removed).
 ///
 /// TWO PATHS, ONE SEMANTICS. Chromium has `showSaveFilePicker`, so the artist
 /// gets a real OS dialog and the file is written where they choose. Firefox and
@@ -702,48 +702,6 @@ async fn pick_save_target(suggested: &str, content: &str) -> Option<String> {
         .and_then(|v| v.as_string())
         .unwrap_or_else(|| suggested.to_string());
     Some(name)
-}
-
-pub(crate) fn save_file_via_picker(filename: &str, content: &str, mime_type: &str) {
-    let fname_json = serde_json::to_string(filename).unwrap_or_else(|_| "\"download\"".into());
-    let data_json = serde_json::to_string(content).unwrap_or_else(|_| "\"\"".into());
-    let mime_json = serde_json::to_string(mime_type).unwrap_or_else(|_| "\"application/octet-stream\"".into());
-    let script = format!(r#"
-        (async () => {{
-            const fname = {fname_json};
-            const data = {data_json};
-            const mime = {mime_json};
-            if (!window.showSaveFilePicker) {{
-                // Fallback: trigger a normal download.
-                const blob = new Blob([data], {{type: mime}});
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = fname;
-                a.click();
-                URL.revokeObjectURL(url);
-                return;
-            }}
-            try {{
-                const dot = fname.lastIndexOf('.');
-                const ext = dot >= 0 ? fname.slice(dot) : '';
-                const handle = await window.showSaveFilePicker({{
-                    suggestedName: fname,
-                    types: ext ? [{{
-                        description: ext.slice(1).toUpperCase() + ' file',
-                        accept: {{[mime]: [ext]}}
-                    }}] : []
-                }});
-                const writable = await handle.createWritable();
-                await writable.write(data);
-                await writable.close();
-            }} catch (e) {{
-                // User cancelled or a permission error — leave silently.
-                console.log('save cancelled or failed:', e);
-            }}
-        }})();
-    "#);
-    let _ = js_sys::eval(&script);
 }
 
 /// Download a string as a file in the browser.
@@ -915,12 +873,13 @@ mod save_as_tests {
     /// SAVE AS IS THE ONE FILE OPERATION THAT CAN LOSE WORK BY SUCCEEDING TOO
     /// EAGERLY.
     ///
-    /// `save_file_via_picker` shipped complete and called from nowhere, so File
-    /// > Save As did nothing at all in this port while JasSwift implemented it
-    /// fully (council O1.1, 2026-07-30). The tempting wiring is one line — call
-    /// the picker, then `mark_saved()`. It is wrong: the picker is asynchronous
-    /// and the artist may cancel it, and a document marked saved that was never
-    /// written will close without warning and take the work with it.
+    /// Until council O1.1 (2026-07-30), File > Save As did nothing at all in
+    /// this port (an earlier fire-and-forget picker helper sat unused and has
+    /// since been removed) while JasSwift implemented it fully. The tempting
+    /// wiring is one line — call the picker, then `mark_saved()`. It is wrong:
+    /// the picker is asynchronous and the artist may cancel it, and a document
+    /// marked saved that was never written will close without warning and take
+    /// the work with it.
     ///
     /// So the outcome is applied from a function that is told whether a name
     /// was actually chosen, and these tests pin both answers. The browser
