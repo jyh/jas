@@ -1240,6 +1240,30 @@ class StateStore:
         self._document = new
         self._model_view = json.dumps(new, sort_keys=True)
 
+    def apply_paragraph_panel(self, pp) -> bool:
+        """Apply a :class:`~workspace_interpreter.paragraph_law.ParagraphPanelState`
+        to every selected Text / TextPath in the store's document through the
+        held Model (one undoable step) and re-render ``self._document``.
+        Returns whether any element changed.
+        """
+        if self._document is None:
+            return False
+        import json
+        model = self._held_model()
+        from geometry.test_json import document_to_test_json
+        from workspace_interpreter.paragraph_law import apply_to_document
+        new_doc, changed = apply_to_document(model.document, pp)
+        if not changed:
+            return False
+        model.edit_document(new_doc)
+        new = json.loads(document_to_test_json(model.document))
+        for k, v in self._document.items():
+            if k not in new:
+                new[k] = v
+        self._document = new
+        self._model_view = json.dumps(new, sort_keys=True)
+        return True
+
     def _held_model(self):
         """The store's one op-layer Model, its document synced to the dict: built
         from the dict at the first op; afterwards, if the dict changed since it

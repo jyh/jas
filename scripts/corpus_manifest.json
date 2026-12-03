@@ -398,7 +398,8 @@
       "kind": "fixtures",
       "required_consumers": [
         "rust",
-        "swift"
+        "swift",
+        "reference"
       ],
       "port_symmetry": true,
       "runner_symmetry": true,
@@ -406,9 +407,10 @@
       "checker_gap": "the anchor is a three-row table (centre, right, everything else); a checker would restate it",
       "claim_style": {
         "rust": "path literal (read_fixture in src/cross_language_test.rs paragraph_apply_text_anchor_corpus)",
-        "swift": "path literal (Tests/Panels/ParagraphAnchorCorpusTests.swift paragraphAnchorCorpus)"
+        "swift": "path literal (Tests/Panels/ParagraphAnchorCorpusTests.swift paragraphAnchorCorpus)",
+        "reference": "os.path.join segments (workspace_interpreter/tests/test_paragraph_apply.py)"
       },
-      "notes": "The Paragraph panel writes the POINT-TEXT anchor (council 2026-10-01, O25; transcripts/PARAGRAPH.md \u00a7Storage). One setup document with point, area, on-a-path and unselected text, and five vectors over the alignment radio. Rust and Swift only, because the reference has no Paragraph-panel apply to consume it: measured 2026-10-01, no file in workspace_interpreter/ mentions paragraph or text_anchor. Both runners refuse the setup by name if it does not load as point, point, area, path, point."
+      "notes": "The Paragraph panel writes the POINT-TEXT anchor (council 2026-10-01, O25; transcripts/PARAGRAPH.md \u00a7Storage). One setup document with point, area, on-a-path and unselected text, and five vectors over the alignment radio. Gates Rust, Swift, and the Python reference interpreter (workspace_interpreter/paragraph_law.py). All three runners refuse the setup by name if it does not load as point, point, area, path, point."
     },
     "test_fixtures/preservation": {
       "kind": "fixtures",

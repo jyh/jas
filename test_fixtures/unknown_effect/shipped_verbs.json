@@ -13,7 +13,6 @@
     "host_appearance": "the app's appearance (its theme) is the host's",
     "host_file": "the file save is the host's (Rust's engine names it for its shell; Swift's PdfExport seam)",
     "algorithm_frozen": "geometry with no live Python implementation (transcripts/REFERENCE_CENSUS.md: align, boolean and the transforms are frozen_only); a caller supplies it through platform_effects",
-    "paragraph_law_ported": "the paragraph-apply law has no live Python implementation: the ports' paragraph_host runs it, and test_fixtures/paragraph_apply is read by Rust and Swift only (row 383)",
     "brush_confirm_ported": "the brush-options confirm (a per-mode dispatch over the brush library) has no live Python implementation; the only Python is the frozen app's platform effect, jas/tools/yaml_tool_effects.py (row 383)",
     "web_layout_native": "the web's effect runner has no arm for the dock, pane and layout verbs: it runs the `layout: {op: ...}` verbs (workspace/layout_apply.rs) and no other. Where the web does one it does it natively, before any effect runs (the panel menu's close_panel command, panels/panel_menu.rs); named layouts (save, load, delete, revert, reset_layout), the window verbs (tile, maximize, restore) and the canvas children (create_child, remove_child) have no web implementation (git grep of each quoted verb in jas_dioxus/src, row 381)",
     "web_appearance_unbuilt": "the web has no appearance (theme) store: git grep finds neither quoted verb in jas_dioxus/src (row 381)",
@@ -78,15 +77,13 @@
       "remove_child": "host_layout",
       "repeat_boolean_operation": "algorithm_frozen",
       "reset_layout": "host_layout",
-      "reset_paragraph_panel": "paragraph_law_ported",
       "restore": "host_layout",
       "revert_layout": "host_layout",
       "save_appearance": "host_appearance",
       "save_layout": "host_layout",
       "show_panel": "host_layout",
       "switch_appearance": "host_appearance",
-      "tile": "host_layout",
-      "toggle_paragraph_field": "paragraph_law_ported"
+      "tile": "host_layout"
     },
     "engine": {
       "close_panel": "engine_layout_door",
