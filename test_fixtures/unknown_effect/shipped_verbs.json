@@ -17,7 +17,6 @@
     "brush_confirm_ported": "the brush-options confirm (a per-mode dispatch over the brush library) has no live Python implementation; the only Python is the frozen app's platform effect, jas/tools/yaml_tool_effects.py (row 383)",
     "web_layout_native": "the web's effect runner has no arm for the dock, pane and layout verbs: it runs the `layout: {op: ...}` verbs (workspace/layout_apply.rs) and no other. Where the web does one it does it natively, before any effect runs (the panel menu's close_panel command, panels/panel_menu.rs); named layouts (save, load, delete, revert, reset_layout), the window verbs (tile, maximize, restore) and the canvas children (create_child, remove_child) have no web implementation (git grep of each quoted verb in jas_dioxus/src, row 381)",
     "web_appearance_unbuilt": "the web has no appearance (theme) store: git grep finds neither quoted verb in jas_dioxus/src (row 381)",
-    "web_brush_confirm_no_dialog": "the Brush Options confirm reads the OPEN DIALOG's fields (the shared runner's run_brush_effect, from its store's dialog scope); the web's dialog is a signal outside AppState and its runner hands the shared runner only the brush library keys, with no dialog scope (run_in_brushes_store), so the verb reaches no arm",
     "swift_platform_table": "the interpreter leaves these to the platform table its route hands it (the Layers registry, which overlays Align's and the tool table's, and the layers stack's); the Swift census checks that a production table holds each key, read from the tables, never run",
     "swift_layout_native": "the Mac's interpreter and its tables hold no pane or dock layout. The Mac does a panel menu's close_panel natively, by command name (each panel's dispatch, through layoutApply); named layouts, the window verbs (tile, maximize, restore), show_panel as an effect and the canvas children have no Swift implementation (git grep of each quoted verb in JasSwift/Sources, row 381)",
     "swift_appearance_unbuilt": "the Mac has no appearance (theme) store: git grep finds neither quoted verb in JasSwift/Sources (row 381)",
@@ -106,7 +105,6 @@
       "tile": "engine_layout_door"
     },
     "web": {
-      "brush.options_confirm": "web_brush_confirm_no_dialog",
       "close_panel": "web_layout_native",
       "create_child": "web_layout_native",
       "delete_layout": "web_layout_native",

@@ -115,9 +115,25 @@ pub fn close_dialog_with_result(
 /// (`dialog.<key>`): `open` becomes the child's parent and `<key>` its result
 /// field. Anything else leaves the child standalone, replacing `open`.
 pub(crate) fn nest_over(child: &mut DialogState, open: DialogState, result_to: Option<&str>) {
+    nest_over_if(child, open, result_to, false);
+}
+
+/// As [`nest_over`], and when `nested` is true (`open_dialog: { nested: true }`)
+/// also pushes `child` over `open` with no result field so closing `child`
+/// returns to `open` unchanged (e.g. `apply_to_strokes_confirm` over
+/// `brush_options`).
+pub(crate) fn nest_over_if(
+    child: &mut DialogState,
+    open: DialogState,
+    result_to: Option<&str>,
+    nested: bool,
+) {
     if let Some(key) = result_to.and_then(|r| r.strip_prefix("dialog.")).filter(|k| !k.is_empty()) {
         child.parent = Some(Box::new(open));
         child.result_to = Some(key.to_string());
+    } else if nested {
+        child.parent = Some(Box::new(open));
+        child.result_to = None;
     }
 }
 
