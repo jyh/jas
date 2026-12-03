@@ -685,12 +685,15 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
 
     # toggle_paragraph_field: <field> and reset_paragraph_panel -- the
     # Paragraph panel menu's Hanging Punctuation and Reset Panel, mirroring
-    # Rust `effects.rs` and Swift `Effects.swift`. The panel base is derived
-    # from the selection (`panel_from_document`), the field is flipped (or the
-    # panel reset to defaults), and the whole panel is applied to the selected
-    # paragraphs. An unknown toggle field is named unknown under Rust/Swift's
-    # key (`toggle_paragraph_field:<field>`).
+    # Rust `effects.rs` and Swift `Effects.swift`. Without a document there is
+    # no selection to write, and both do nothing. Otherwise the panel base is
+    # derived from the selection (`panel_from_document`), the field is flipped
+    # (or the panel reset to defaults), and the whole panel is applied to the
+    # selected paragraphs. An unknown toggle field is named unknown under
+    # Rust/Swift's key (`toggle_paragraph_field:<field>`).
     if "toggle_paragraph_field" in effect:
+        if store._document is None:
+            return None
         field = effect["toggle_paragraph_field"]
         if not isinstance(field, str) or field not in ("hyphenate", "hanging_punctuation"):
             if diagnostics is not None:
@@ -703,16 +706,17 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
         from workspace_interpreter.paragraph_law import (
             PARAGRAPH_PANEL, panel_from_document,
         )
-        if store._document is not None:
-            model = store._held_model()
-            pp = panel_from_document(model.document)
-            new_val = not getattr(pp, field)
-            pp.set_field(field, new_val)
-            store.set_panel(PARAGRAPH_PANEL, field, new_val)
-            store.apply_paragraph_panel(pp)
+        model = store._held_model()
+        pp = panel_from_document(model.document)
+        new_val = not getattr(pp, field)
+        pp.set_field(field, new_val)
+        store.set_panel(PARAGRAPH_PANEL, field, new_val)
+        store.apply_paragraph_panel(pp)
         return None
 
     if "reset_paragraph_panel" in effect:
+        if store._document is None:
+            return None
         from workspace_interpreter.paragraph_law import (
             PARAGRAPH_PANEL, PARAGRAPH_PANEL_FIELDS, ParagraphPanelState,
         )

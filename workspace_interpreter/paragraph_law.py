@@ -334,9 +334,8 @@ def apply_to_document(doc, pp: ParagraphPanelState) -> tuple[Any, bool]:
 
     paths = []
     for es in doc.selection:
-        try:
-            elem = doc.get_element(es.path)
-        except Exception:
+        elem = doc.get_element_opt(es.path)
+        if elem is None:
             continue
         if isinstance(elem, (Text, TextPath)):
             paths.append(es.path)
@@ -370,9 +369,8 @@ def selected_wrappers(doc) -> list:
 
     out = []
     for es in doc.selection:
-        try:
-            elem = doc.get_element(es.path)
-        except Exception:
+        elem = doc.get_element_opt(es.path)
+        if elem is None:
             continue
         if isinstance(elem, (Text, TextPath)):
             out.extend(ts for ts in elem.tspans if ts.jas_role == "paragraph")
@@ -447,9 +445,8 @@ def _text_selection_facts(doc) -> tuple[bool, bool]:
     any_text = False
     all_area = True
     for es in doc.selection:
-        try:
-            elem = doc.get_element(es.path)
-        except Exception:
+        elem = doc.get_element_opt(es.path)
+        if elem is None:
             continue
         if isinstance(elem, Text):
             any_text = True
