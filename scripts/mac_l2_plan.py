@@ -1662,6 +1662,22 @@ def outside_window(win, *points):
     return None
 
 
+def visible_bottom(win, display_h, margin=8):
+    """Row 365: the lowest screen y a press can use, the window's bottom or the
+    display's, whichever is higher on screen, less `margin` (the limit
+    `_layers_open` scrolls the Layers rows above)."""
+    return min(display_h, win["y"] + win["h"]) - margin
+
+
+def press_needs_scroll(frame, limit):
+    """Row 365: whether a press at the centre of `frame` (x, y, w, h) needs the
+    dock scrolled first, because its bottom lies below `limit` (AX reports a
+    frame the window clips). On the default layout on the Mac test box the
+    Layers tab sits at y 1210 in a window ending at 1005, so the `dock` verb's
+    layers->bottom case refused on every build (12-01)."""
+    return frame[1] + frame[3] > limit
+
+
 def viewport_origin(win, vw, vh, slack=2.0):
     """The Mac viewport's top-left in screen points. The pane container
     fills the window below its title bar, so it shares the window's left and
@@ -2904,6 +2920,15 @@ def self_test():
     check("keyboard: the prior's state text round-trips, unset included",
           keyboard_prior_parse(keyboard_prior_text(None)) is None and keyboard_prior_parse(keyboard_prior_text("3")) == "3"
           and keyboard_prior_text(None) != keyboard_prior_text("0"))
+
+    # Row 365: the dock verb scrolls a clipped tab into the window before its press.
+    W = {"x": 319, "y": 105, "w": 1200, "h": 900}
+    check("visible_bottom is the window's bottom less 8 when the display is taller", visible_bottom(W, 1440) == 997)
+    check("visible_bottom is the display's bottom less 8 when the window runs past it", visible_bottom(W, 960) == 952)
+    check("the 12-01 Layers tab (y 1210) needs the dock scrolled", press_needs_scroll((1350, 1210, 56, 20), 997))
+    check("a tab inside the window needs no scroll (the two cases that passed stay untouched)",
+          not press_needs_scroll((1350, 393, 59, 20), 997))
+    check("a tab whose bottom is exactly the limit needs no scroll", not press_needs_scroll((0, 977, 10, 20), 997))
 
     # Row 366: every synthetic post stamps the driver's last-post FILE, not only
     # the in-memory _LAST_MINE, so the next verb's console floor reads a probe's
