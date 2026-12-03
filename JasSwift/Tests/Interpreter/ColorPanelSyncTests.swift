@@ -271,8 +271,9 @@ private func panelNum(_ model: Model, _ key: String) -> Double? {
 /// mirrored by Rust's
 /// `colortiers_invert_stays_available_after_a_new_document`.
 ///
-/// Neither port consults the SELECTION here — both invert the DEFAULT paint —
-/// and that stays true; it is banked in COLOR_TESTS.md, not changed here.
+/// With nothing selected, Invert operates on the default paint. With a shape
+/// selected it operates on the shape's colour: on the Mac since row 399, when
+/// the menu moved to the actions' YAML (pinned by ColorMenuSelectionTests).
 @Test func colorPanelInvertStaysAvailableAfterFileNew() {
     let workspace = WorkspaceState()
     let first = fileNewModel()

@@ -513,7 +513,7 @@
       "kind": "param.pane"
     },
     "let": {
-      "target": "if any(active_document.top_level_layers,\n       fun l -> l.common.visibility != 'invisible')\n  then 'invisible'\n  else 'preview'\n"
+      "old_color": "if state.fill_on_top then state.fill_color else state.stroke_color"
     },
     "list_push": {
       "target": "active_document.recent_colors",

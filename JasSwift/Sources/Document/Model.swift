@@ -466,12 +466,13 @@ public class Model: ObservableObject {
     /// hex field and colour bar DISABLED and Invert / Complement greyed, while
     /// Rust opened them live (CPTRIAGE).
     ///
-    /// Two more functions read it directly, each added when the reader it serves
+    /// One more function reads it directly, added when the reader it serves
     /// was caught answering the tier question its own way (COLORTIERS):
     /// ``resolveActivePaintColor`` (the Color panel's slider display, its
-    /// channel-write path and its mode-switch seed) and
-    /// ``activeDefaultPaintColor`` (the panel menu's Invert / Complement and
-    /// their enabled state). The dialog seeds reach it indirectly, through
+    /// channel-write path and its mode-switch seed). A second,
+    /// `activeDefaultPaintColor`, served the panel menu's Invert / Complement
+    /// until row 399 moved them to their actions' YAML, which reads the
+    /// selection first; it was deleted then. The dialog seeds reach it indirectly, through
     /// ``colorPickerSeedContext`` → ``dialogStateScope``.
     ///
     /// Every reader consults it only after the DOCUMENT-owned tiers have yielded

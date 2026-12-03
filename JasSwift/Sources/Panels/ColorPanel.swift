@@ -53,22 +53,15 @@ public enum ColorPanel {
         switch cmd {
         case "close_panel":
             layoutApply(&layout, opClosePanel(addr))
-        case "invert_active_color":
+        // Invert and Complement run their actions' YAML (row 399), which reads
+        // `state.fill_color` / `state.stroke_color`: the colour the panel
+        // SHOWS, the selection's when there is one. The native copy read only
+        // the default paint tiers, so with a shape selected it recoloured the
+        // shape from a colour the panel was not showing. The action corpus
+        // (color_actions.json) pins the YAML's answer.
+        case "invert_active_color", "complement_active_color":
             guard let model = model else { return }
-            if let color = activeDefaultPaintColor(model: model) {
-                let (r, g, b, _) = color.toRgba()
-                let inverted = Color.rgb(r: 1.0 - r, g: 1.0 - g, b: 1.0 - b, a: 1.0)
-                setActiveColor(inverted, model: model)
-            }
-        case "complement_active_color":
-            guard let model = model else { return }
-            if let color = activeDefaultPaintColor(model: model) {
-                let (h, s, br, _) = color.toHsba()
-                guard s > 0.001 else { return }
-                let newH = (h + 180.0).truncatingRemainder(dividingBy: 360.0)
-                let complemented = Color.hsb(h: newH, s: s, b: br, a: 1.0)
-                setActiveColor(complemented, model: model)
-            }
+            LayersPanel.dispatchYamlAction(cmd, model: model)
         default:
             break
         }

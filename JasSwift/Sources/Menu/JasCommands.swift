@@ -338,10 +338,7 @@ public struct JasCommands: Commands {
         // (WindowLayoutVerb). The FIFO takes the same two paths.
         default:
             guard let ws = workspace else { return }
-            let applyAndSave: ([String: Any]) -> Void = { op in
-                layoutApply(&ws.workspaceLayout, op)
-                ws.workspaceLayout.saveIfNeeded()
-            }
+            let applyAndSave = WindowLayoutRoute.applyAndSave(ws)
             if WindowLayoutRoute.dispatch(action, params: params, model: model, apply: applyAndSave) {
                 return
             }
@@ -635,6 +632,18 @@ let menuPanelIds: [String] = [
 /// outside the action's declared enum (a layout parser reads an unknown panel
 /// as Layers, so an unchecked typo would toggle the wrong panel).
 public enum WindowLayoutRoute {
+    /// Apply a layout op to the workspace's layout and save the layout at once.
+    /// The Window menu, the pane title bar (row 396), the dock and the pane
+    /// drags all save after a layout change; nothing saves the layout at quit,
+    /// so a site that applied without saving was kept only if a later change
+    /// happened to save it.
+    public static func applyAndSave(_ ws: WorkspaceState) -> ([String: Any]) -> Void {
+        { op in
+            layoutApply(&ws.workspaceLayout, op)
+            ws.workspaceLayout.saveIfNeeded()
+        }
+    }
+
     public static func dispatch(_ action: String, params: [String: Any], model: Model?,
                                 apply: @escaping ([String: Any]) -> Void) -> Bool {
         guard let ws = WorkspaceData.load(),
@@ -660,6 +669,16 @@ public enum WindowLayoutRoute {
                   values.contains(where: { ($0 as? String) == v }) else { return false }
         }
         return true
+    }
+}
+
+/// The pane title bar's canvas double-click (row 396): it runs
+/// `toggle_canvas_maximize`'s YAML, as the Window menu does, through the
+/// caller's `apply`, which in the app is ``WindowLayoutRoute/applyAndSave(_:)``.
+/// The YAML's one effect reads only `param`, so no document is needed.
+public enum PaneTitleBarRoute {
+    public static func toggleMaximize(apply: @escaping ([String: Any]) -> Void) {
+        _ = WindowLayoutRoute.dispatch("toggle_canvas_maximize", params: [:], model: nil, apply: apply)
     }
 }
 

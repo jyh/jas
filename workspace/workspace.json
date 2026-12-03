@@ -750,50 +750,93 @@
       ]
     },
     "invert_active_color": {
-      "description": "Invert the active color (fill or stroke, per fill_on_top) by computing (255 \u2212 R, 255 \u2212 G, 255 \u2212 B) in RGB. The result is committed via set_active_color, which adds it to recent colors. The current color mode is unchanged. Disabled when the active attribute is none. Enabled only when the active color is non-null.\n",
+      "description": "Invert the active color (fill or stroke, per fill_on_top) by computing (255 \u2212 R, 255 \u2212 G, 255 \u2212 B) in RGB. The result is committed the way set_active_color commits a color: it becomes the active attribute's color (and the selection's, when there is one) and moves to the front of the document's recent colors. The color inverted is the one the Color panel shows: the selection's when there is one, otherwise the default paint. The current color mode is unchanged. Disabled when the active attribute is none. Enabled only when the active color is non-null.\n",
       "category": "fill_stroke",
       "enabled_when": "if state.fill_on_top then state.fill_color != null else state.stroke_color != null",
       "effects": [
+        {
+          "let": {
+            "old_color": "if state.fill_on_top then state.fill_color else state.stroke_color"
+          }
+        },
+        {
+          "let": {
+            "new_color": "invert(old_color)"
+          }
+        },
         {
           "if": {
             "condition": "state.fill_on_top",
             "then": [
               {
                 "set": {
-                  "fill_color": "invert(state.fill_color)"
+                  "fill_color": "new_color"
                 }
               }
             ],
             "else": [
               {
                 "set": {
-                  "stroke_color": "invert(state.stroke_color)"
+                  "stroke_color": "new_color"
                 }
               }
             ]
+          }
+        },
+        {
+          "list_push": {
+            "target": "active_document.recent_colors",
+            "value": "new_color",
+            "unique": true,
+            "max_length": 10
           }
         }
       ]
     },
     "complement_active_color": {
-      "description": "Compute the complementary color of the active color (fill or stroke, per fill_on_top) by rotating the hue by 180\u00b0 in HSB: result is ((H + 180) mod 360, S, B). The result is committed via set_active_color, which adds it to recent colors. The current color mode is unchanged. When saturation is 0 (achromatic gray), hue is undefined and the operation is a silent no-op \u2014 the color is unchanged. Disabled when the active attribute is none.\n",
+      "description": "Compute the complementary color of the active color (fill or stroke, per fill_on_top) by rotating the hue by 180\u00b0 in HSB: result is ((H + 180) mod 360, S, B). The result is committed the way set_active_color commits a color: it becomes the active attribute's color (and the selection's, when there is one) and moves to the front of the document's recent colors. The color complemented is the one the Color panel shows: the selection's when there is one, otherwise the default paint. The current color mode is unchanged. When saturation is 0 (achromatic gray), hue is undefined and the operation is a silent no-op: the color is unchanged and nothing is added to recent colors. Disabled when the active attribute is none.\n",
       "category": "fill_stroke",
       "enabled_when": "if state.fill_on_top then state.fill_color != null else state.stroke_color != null",
       "effects": [
         {
+          "let": {
+            "old_color": "if state.fill_on_top then state.fill_color else state.stroke_color"
+          }
+        },
+        {
+          "let": {
+            "new_color": "complement(old_color)"
+          }
+        },
+        {
           "if": {
-            "condition": "state.fill_on_top",
+            "condition": "new_color != old_color",
             "then": [
               {
-                "set": {
-                  "fill_color": "complement(state.fill_color)"
+                "if": {
+                  "condition": "state.fill_on_top",
+                  "then": [
+                    {
+                      "set": {
+                        "fill_color": "new_color"
+                      }
+                    }
+                  ],
+                  "else": [
+                    {
+                      "set": {
+                        "stroke_color": "new_color"
+                      }
+                    }
+                  ]
                 }
-              }
-            ],
-            "else": [
+              },
               {
-                "set": {
-                  "stroke_color": "complement(state.stroke_color)"
+                "list_push": {
+                  "target": "active_document.recent_colors",
+                  "value": "new_color",
+                  "unique": true,
+                  "max_length": 10
                 }
               }
             ]
