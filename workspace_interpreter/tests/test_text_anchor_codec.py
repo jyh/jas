@@ -10,8 +10,10 @@ a path carries no anchor field.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import os
 import sys
+import types
 
 _JAS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "jas"))
 if _JAS_DIR not in sys.path:
@@ -127,3 +129,106 @@ def test_text_on_a_path_carries_no_anchor_field():
     assert isinstance(tp, TextPath)
     assert not hasattr(tp, "text_anchor")
     assert "text_anchor" not in document_to_test_json(doc)
+
+
+@contextmanager
+def _fake_pyside6(app_kind: str):
+    """Temporarily install a fake ``PySide6.QtGui`` in ``sys.modules``.
+
+    ``QFontMetricsF`` raises ``AssertionError`` (not ``RuntimeError``, matching
+    Qt's C++ ``qFatal`` abort that ``except RuntimeError`` cannot catch) if
+    constructed without a running ``QGuiApplication``.
+    """
+    class FakeQCoreApplication:
+        pass
+
+    class FakeQGuiApplication(FakeQCoreApplication):
+        _instance: object | None = None
+
+        @staticmethod
+        def instance():
+            return FakeQGuiApplication._instance
+
+    class FakeQApplication(FakeQGuiApplication):
+        pass
+
+    if app_kind == "none":
+        FakeQGuiApplication._instance = None
+    elif app_kind == "core":
+        FakeQGuiApplication._instance = FakeQCoreApplication()
+    elif app_kind == "qapp":
+        FakeQGuiApplication._instance = FakeQApplication()
+    else:
+        raise ValueError(app_kind)
+
+    class FakeQFont:
+        def __init__(self, family: str, size: int):
+            self.family = family
+            self.size = size
+            self.bold = False
+            self.italic = False
+
+        def setBold(self, val: bool):
+            self.bold = val
+
+        def setItalic(self, val: bool):
+            self.italic = val
+
+    class FakeQFontMetricsF:
+        def __init__(self, font: FakeQFont):
+            if not isinstance(FakeQGuiApplication.instance(), FakeQGuiApplication):
+                raise AssertionError(
+                    "QFontDatabase: Must construct a QGuiApplication before "
+                    "accessing QFontDatabase"
+                )
+            self._font = font
+
+        def horizontalAdvance(self, text: str) -> float:
+            return len(text) * 10.0
+
+    fake_qtgui = types.ModuleType("PySide6.QtGui")
+    fake_qtgui.QFont = FakeQFont
+    fake_qtgui.QFontMetricsF = FakeQFontMetricsF
+    fake_qtgui.QGuiApplication = FakeQGuiApplication
+
+    fake_pyside6 = types.ModuleType("PySide6")
+    fake_pyside6.QtGui = fake_qtgui
+
+    missing = object()
+    saved = {
+        name: sys.modules.get(name, missing)
+        for name in ("PySide6", "PySide6.QtGui")
+    }
+    sys.modules["PySide6"] = fake_pyside6
+    sys.modules["PySide6.QtGui"] = fake_qtgui
+    try:
+        yield
+    finally:
+        for name, orig in saved.items():
+            if orig is missing:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = orig
+
+
+def test_bounds_falls_back_without_qguiapplication_when_pyside6_is_installed():
+    from document.document import Document
+
+    t = Text(x=100.0, y=50.0, font_size=10.0, content="ABCD", text_anchor="middle")
+    doc = Document(layers=(Layer(children=(t,)),))
+
+    # No QGuiApplication -> must not construct QFontMetricsF; uses stub width
+    # (4 * 10.0 * 0.6 = 24.0, middle shift = -12.0).
+    with _fake_pyside6("none"):
+        assert t.bounds() == (88.0, 50.0, 24.0, 10.0)
+        svg = document_to_svg(doc)
+        assert 'text-anchor="middle"' in svg
+
+    # Plain QCoreApplication (not a QGuiApplication) -> must also fall back.
+    with _fake_pyside6("core"):
+        assert t.bounds() == (88.0, 50.0, 24.0, 10.0)
+
+    # Running QApplication (subclass of QGuiApplication) -> uses QFontMetricsF
+    # (4 * 10.0 = 40.0, middle shift = -20.0).
+    with _fake_pyside6("qapp"):
+        assert t.bounds() == (80.0, 50.0, 40.0, 10.0)

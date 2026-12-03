@@ -1282,18 +1282,24 @@ class Text(Element):
         # is the widest "\n"-separated line measured with the real font
         # (Qt's QFontMetricsF) so the selection bbox hugs the rendered
         # glyphs instead of a 0.6 * font_size stub. Falls back to the
-        # stub if QtGui is unavailable (no DOM / headless test env).
+        # stub if QtGui is unavailable or no QGuiApplication is running
+        # (constructing QFontMetricsF without one aborts the process
+        # inside QFontDatabase rather than raising RuntimeError).
         lines = self.content.split('\n') if self.content else [""]
+        widths: list[float] | None = None
         try:
-            from PySide6.QtGui import QFont, QFontMetricsF
-            font = QFont(self.font_family, int(self.font_size))
-            if self.font_weight == "bold":
-                font.setBold(True)
-            if self.font_style == "italic":
-                font.setItalic(True)
-            fm = QFontMetricsF(font)
-            widths = [fm.horizontalAdvance(l) for l in lines]
+            from PySide6.QtGui import QFont, QFontMetricsF, QGuiApplication
+            if isinstance(QGuiApplication.instance(), QGuiApplication):
+                font = QFont(self.font_family, int(self.font_size))
+                if self.font_weight == "bold":
+                    font.setBold(True)
+                if self.font_style == "italic":
+                    font.setItalic(True)
+                fm = QFontMetricsF(font)
+                widths = [fm.horizontalAdvance(l) for l in lines]
         except (ImportError, RuntimeError):
+            widths = None
+        if widths is None:
             widths = [len(l) * self.font_size * APPROX_CHAR_WIDTH_FACTOR
                       for l in lines]
         starts = [self.x + self.anchor_shift(w) for w in widths]
