@@ -4934,6 +4934,7 @@ fn render_icon_button_group(el: &serde_json::Value, ctx: &serde_json::Value, rct
         }
     };
     let dlg_field = dialog_field(bind_expr);
+    let el_for_parse = if !dlg_field.is_empty() { el.clone() } else { serde_json::Value::Null };
     let mut dialog_signal = rctx.dialog_ctx.0;
     let app = rctx.app.clone();
     let mut revision = rctx.revision;
@@ -4974,7 +4975,10 @@ fn render_icon_button_group(el: &serde_json::Value, ctx: &serde_json::Value, rct
         let bg = if active { "background:#505050;" } else { "background:transparent;" };
         let key = format!("{id}-{i}");
         let dlg_field = dlg_field.clone();
-        let value_for_dlg = value.clone();
+        let el_for_parse = el_for_parse.clone();
+        let value_for_dlg = opt.get("value")
+            .and_then(super::widget_commit::option_text)
+            .unwrap_or_else(|| value.clone());
         let value_for_log = value.clone();
         let app_for_click = app.clone();
         let behaviors = change_behaviors.clone();
@@ -4990,8 +4994,9 @@ fn render_icon_button_group(el: &serde_json::Value, ctx: &serde_json::Value, rct
                     // Dialog binding: write the chosen value into the dialog state.
                     if !dlg_field.is_empty() {
                         if let Some(mut ds) = dialog_signal() {
-                            ds.set_value(&dlg_field, serde_json::json!(value_for_dlg));
-                            dialog_signal.set(Some(ds));
+                            if commit_dialog_input(&el_for_parse, &dlg_field, &value_for_dlg, &mut ds).is_some() {
+                                dialog_signal.set(Some(ds));
+                            }
                         }
                     }
                     // Behavior dispatch: inject event.value into ctx, then
@@ -5159,6 +5164,7 @@ fn render_slider(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderC
         bind_expr.strip_prefix("{{panel.").and_then(|s| s.strip_suffix("}}"))
     }).unwrap_or("").to_string();
     let dlg_field = dialog_field(bind_expr);
+    let el_for_parse = if !dlg_field.is_empty() { el.clone() } else { serde_json::Value::Null };
 
     // Get initial value from bind
     let value = if !bind_expr.is_empty() {
@@ -5213,16 +5219,19 @@ fn render_slider(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderC
                 let panel = panel.clone();
                 let panel_field = panel_field.clone();
                 let dlg_field = dlg_field.clone();
+                let el_for_parse = el_for_parse.clone();
                 move |evt: Event<FormData>| {
-                    let new_val: f64 = evt.value().parse().unwrap_or(0.0);
+                    let raw_val = evt.value();
                     if !dlg_field.is_empty() {
                         if let Some(mut ds) = dialog_signal() {
-                            ds.set_value(&dlg_field, serde_json::json!(new_val));
-                            dialog_signal.set(Some(ds));
+                            if commit_dialog_input(&el_for_parse, &dlg_field, &raw_val, &mut ds).is_some() {
+                                dialog_signal.set(Some(ds));
+                            }
                         }
                         revision += 1;
                         return;
                     }
+                    let new_val: f64 = raw_val.parse().unwrap_or(0.0);
                     if panel_field.is_empty() { return; }
                     let color = compute_color_from_panel(&panel_field, new_val, &panel);
                     if let Some(color) = color {
@@ -6037,6 +6046,7 @@ fn render_select(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderC
     // method select reaches the selection only through its `change`.
     let ctx_snapshot = ctx.clone();
     let el_for_commit = if declares_commit_behavior(el) { el.clone() } else { serde_json::Value::Null };
+    let el_for_parse = if matches!(bind_target, BindTarget::Dialog(_)) { el.clone() } else { serde_json::Value::Null };
 
     rsx! {
         select {
@@ -6050,10 +6060,11 @@ fn render_select(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderC
                 match &bind_target {
                     BindTarget::Dialog(field) => {
                         if let Some(mut ds) = dialog_signal() {
-                            ds.set_value(field, serde_json::json!(new_val));
-                            // Row 270: then the declared `change` behavior.
-                            apply_dialog_behavior(&el_for_commit, &serde_json::json!(new_val), &mut ds, &app);
-                            dialog_signal.set(Some(ds));
+                            if let Some(committed) = commit_dialog_input(&el_for_parse, field, &new_val, &mut ds) {
+                                // Row 270: then the declared `change` behavior.
+                                apply_dialog_behavior(&el_for_commit, &committed, &mut ds, &app);
+                                dialog_signal.set(Some(ds));
+                            }
                         }
                     }
                     BindTarget::Panel(field) => {
@@ -6191,6 +6202,7 @@ fn render_icon_select(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Re
     // Row 276: the one computed-bind door's captures (computed_bind_door).
     let ctx_snapshot = ctx.clone();
     let el_for_commit = if declares_commit_behavior(el) { el.clone() } else { serde_json::Value::Null };
+    let el_for_parse = if matches!(bind_target, BindTarget::Dialog(_)) { el.clone() } else { serde_json::Value::Null };
     let cv = current_value.clone();
     let panel_kind = rctx.panel_kind;
 
@@ -6219,8 +6231,9 @@ fn render_icon_select(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Re
                     match &bind_target {
                         BindTarget::Dialog(field) => {
                             if let Some(mut ds) = dialog_signal() {
-                                ds.set_value(field, serde_json::json!(new_val));
-                                dialog_signal.set(Some(ds));
+                                if commit_dialog_input(&el_for_parse, field, &new_val, &mut ds).is_some() {
+                                    dialog_signal.set(Some(ds));
+                                }
                             }
                         }
                         BindTarget::Panel(field) => {
@@ -6304,6 +6317,7 @@ fn render_combo_box(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
     // commit behavior.
     let ctx_snapshot = ctx.clone();
     let el_for_commit = if declares_commit_behavior(el) { el.clone() } else { serde_json::Value::Null };
+    let el_for_parse = if matches!(bind_target, BindTarget::Dialog(_)) { el.clone() } else { serde_json::Value::Null };
 
     rsx! {
         span {
@@ -6329,8 +6343,9 @@ fn render_combo_box(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                     match &bind_target {
                         BindTarget::Dialog(field) => {
                             if let Some(mut ds) = dialog_signal() {
-                                ds.set_value(field, serde_json::json!(new_val));
-                                dialog_signal.set(Some(ds));
+                                if commit_dialog_input(&el_for_parse, field, &new_val, &mut ds).is_some() {
+                                    dialog_signal.set(Some(ds));
+                                }
                             }
                             revision += 1;
                         }
@@ -6783,6 +6798,21 @@ fn apply_dialog_behavior(
             }
         }
     }
+}
+
+/// Commit a web dialog input's raw text into `ds` under `field`, parsed and
+/// clamped by `widget_commit::parse_commit` (the shared contract across ports).
+/// Returns `Some(committed)` when accepted and written, or `None` when refused
+/// (leaving `ds` unchanged).
+pub(crate) fn commit_dialog_input(
+    el: &serde_json::Value,
+    field: &str,
+    text: &str,
+    ds: &mut super::dialog_state::DialogState,
+) -> Option<serde_json::Value> {
+    let committed = super::widget_commit::parse_commit(el, text)?;
+    ds.set_value(field, committed.clone());
+    Some(committed)
 }
 
 /// Partition a radio's `on_check` effects into live-dialog writes and
@@ -18691,5 +18721,176 @@ mod brush_options_confirm_web_tests {
         assert_eq!(overrides["angle"], 30.0);
         assert_eq!(overrides["roundness"], 75.0);
         assert_eq!(overrides["size"], 11.0);
+    }
+
+    fn find_widget_by_id<'a>(node: &'a Value, target_id: &str) -> Option<&'a Value> {
+        if let Some(obj) = node.as_object() {
+            if obj.get("id").and_then(|v| v.as_str()) == Some(target_id) {
+                return Some(node);
+            }
+            for v in obj.values() {
+                if let Some(found) = find_widget_by_id(v, target_id) {
+                    return Some(found);
+                }
+            }
+        } else if let Some(arr) = node.as_array() {
+            for item in arr {
+                if let Some(found) = find_widget_by_id(item, target_id) {
+                    return Some(found);
+                }
+            }
+        }
+        None
+    }
+
+    fn dialog_widget(dialog_id: &str, widget_id: &str) -> Value {
+        let ws = super::super::workspace::Workspace::load().expect("workspace loads");
+        let dlg = ws.dialog(dialog_id).expect("dialog exists");
+        find_widget_by_id(&dlg["content"], widget_id)
+            .unwrap_or_else(|| panic!("widget {widget_id} not found in dialog {dialog_id}"))
+            .clone()
+    }
+
+    #[test]
+    fn web_brush_options_create_ok_typed_string_size_commits_number() {
+        let mut st = fresh_app();
+        let before_len = st.brush_libraries["default_brushes"]["brushes"]
+            .as_array()
+            .expect("default_brushes")
+            .len();
+
+        let size_widget = dialog_widget("brush_options", "bo_cal_size_base");
+        let angle_widget = dialog_widget("brush_options", "bo_cal_angle_base");
+        let roundness_widget = dialog_widget("brush_options", "bo_cal_roundness_base");
+
+        let mut dialog = open_brush_options(
+            &mut st,
+            json!({ "mode": "create", "library": "default_brushes" }),
+        );
+        {
+            let ds = dialog.as_mut().expect("brush_options opened");
+            assert_eq!(ds.id, "brush_options");
+            ds.set_value("brush_name", json!("Typed Size Brush"));
+            commit_dialog_input(&angle_widget, "angle", "45", ds);
+            commit_dialog_input(&roundness_widget, "roundness", "60", ds);
+            commit_dialog_input(&size_widget, "size", "20", ds);
+        }
+
+        let _ = take_unknown_effects();
+        click_dialog_action_button("brush_options_confirm", &ok_button_params(), &mut st, &mut dialog);
+        let unknown = take_unknown_effects();
+
+        assert!(unknown.is_empty(), "brush.options_confirm must run, not be reported unknown: {unknown:?}");
+        assert!(dialog.is_none(), "Brush Options should close after create OK");
+        let brushes = st.brush_libraries["default_brushes"]["brushes"]
+            .as_array()
+            .expect("brushes array");
+        assert_eq!(brushes.len(), before_len + 1, "create OK must append the new brush");
+        let added = brushes.last().expect("appended brush");
+        assert_eq!(added["size"], 20.0);
+        assert_eq!(added["angle"], 45.0);
+        assert_eq!(added["roundness"], 60.0);
+        assert_eq!(added["name"], "Typed Size Brush");
+    }
+
+    #[test]
+    fn web_blob_brush_options_combo_box_commits_clamped_numbers() {
+        let st = fresh_app();
+        let live_state = crate::workspace::dock_panel::build_live_state_map(&st);
+        let outer = build_dialog_outer_scope(&st);
+        let mut dialog = super::super::dialog_state::build_dialog_state(
+            "blob_brush_tool_options",
+            &Map::new(),
+            &live_state,
+            &outer,
+        );
+
+        let size_widget = dialog_widget("blob_brush_tool_options", "bbo_size_base");
+        let angle_widget = dialog_widget("blob_brush_tool_options", "bbo_angle_base");
+        let roundness_widget = dialog_widget("blob_brush_tool_options", "bbo_roundness_base");
+
+        let ds = dialog.as_mut().expect("blob_brush_tool_options opened");
+        assert_eq!(ds.id, "blob_brush_tool_options");
+
+        // Typed numeric text parses as JSON number and clamps to declared bounds.
+        assert_eq!(commit_dialog_input(&size_widget, "size", "20", ds), Some(json!(20.0)));
+        assert_eq!(ds.get_value("size"), json!(20.0));
+        // Empty/whitespace text is refused and leaves prior value intact.
+        assert_eq!(commit_dialog_input(&size_widget, "size", "   ", ds), None);
+        assert_eq!(ds.get_value("size"), json!(20.0));
+        // Below min (0.5) clamps to 0.5; above max (500) clamps to 500.
+        assert_eq!(commit_dialog_input(&size_widget, "size", "0", ds), Some(json!(0.5)));
+        assert_eq!(commit_dialog_input(&size_widget, "size", "9999", ds), Some(json!(500.0)));
+        assert_eq!(commit_dialog_input(&angle_widget, "angle", "-999", ds), Some(json!(-180.0)));
+        assert_eq!(commit_dialog_input(&roundness_widget, "roundness", "150", ds), Some(json!(100.0)));
+        assert_eq!(ds.get_value("size"), json!(500.0));
+        assert_eq!(ds.get_value("angle"), json!(-180.0));
+        assert_eq!(ds.get_value("roundness"), json!(100.0));
+    }
+
+    #[test]
+    fn web_dialog_input_siblings_commit_via_parse_commit() {
+        let mut st = fresh_app();
+        let mut dialog = open_brush_options(
+            &mut st,
+            json!({ "mode": "create", "library": "default_brushes" }),
+        );
+        let ds = dialog.as_mut().expect("brush_options opened");
+
+        // combo_box preserves non-numeric text (e.g. "Auto") and clamps numbers.
+        let combo = json!({ "type": "combo_box", "min": 0, "max": 100 });
+        assert_eq!(commit_dialog_input(&combo, "size", "Auto", ds), Some(json!("Auto")));
+        assert_eq!(ds.get_value("size"), json!("Auto"));
+        assert_eq!(commit_dialog_input(&combo, "size", "250", ds), Some(json!(100.0)));
+        assert_eq!(ds.get_value("size"), json!(100.0));
+
+        // select, icon_select, and icon_button_group return the matching option's declared value.
+        for kind in ["select", "icon_select", "icon_button_group"] {
+            let widget = json!({
+                "type": kind,
+                "options": [
+                    { "label": "Small", "value": 12 },
+                    "separator",
+                    { "label": "Large", "value": 24 },
+                ]
+            });
+            assert_eq!(commit_dialog_input(&widget, "size", "24", ds), Some(json!(24)), "{kind}");
+            assert_eq!(ds.get_value("size"), json!(24), "{kind}");
+            // Unknown or divider value is refused, leaving state untouched.
+            assert_eq!(commit_dialog_input(&widget, "size", "separator", ds), None, "{kind}");
+            assert_eq!(ds.get_value("size"), json!(24), "{kind}");
+        }
+
+        // slider parses, snaps to step, clamps, and refuses non-numeric input.
+        let slider = json!({ "type": "slider", "min": 1, "max": 5, "step": 1 });
+        assert_eq!(commit_dialog_input(&slider, "size", "3.6", ds), Some(json!(4.0)));
+        assert_eq!(ds.get_value("size"), json!(4.0));
+        assert_eq!(commit_dialog_input(&slider, "size", "not-a-number", ds), None);
+        assert_eq!(ds.get_value("size"), json!(4.0));
+    }
+
+    #[test]
+    fn dialog_input_renderers_commit_through_one_host() {
+        let src = include_str!("renderer.rs");
+        let body = |name: &str| -> &str {
+            let head = format!("\nfn {name}(");
+            assert_eq!(src.matches(&head).count(), 1, "fn {name} in renderer.rs");
+            let start = src.find(&head).unwrap() + 1;
+            let len = src[start..].find("\n}\n").expect("a closing brace in column 0");
+            &src[start..start + len]
+        };
+        for name in [
+            "render_combo_box",
+            "render_select",
+            "render_icon_select",
+            "render_icon_button_group",
+            "render_slider",
+        ] {
+            assert_eq!(
+                body(name).matches("commit_dialog_input(").count(),
+                1,
+                "{name} must commit dialog values through commit_dialog_input"
+            );
+        }
     }
 }
