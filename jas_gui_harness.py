@@ -1089,6 +1089,25 @@ def _dock_case(kind, edge, via):
     if len(tabs) != 1:
         return "REFUSED", f"{len(tabs)} elements carry AXIdentifier {tab_id!r}"
     tx, ty, tw, th = _frame(tabs[0])
+    # Row 365: a tab the window clips (AX still reports its frame) is scrolled
+    # into the window first, by real wheel steps over the dock's top group, as
+    # `_layers_open` brings the Layers rows up; a tab already inside is not
+    # touched. Still clipped after scrolling: refused by name below.
+    limit = _plan.visible_bottom(WIN, Quartz.CGDisplayBounds(Quartz.CGMainDisplayID()).size.height)
+    if _plan.press_needs_scroll((tx, ty, tw, th), limit):
+        anchor = _by_id(app, "align_panel_content_tab")
+        if len(anchor) != 1:
+            return "REFUSED", f"{len(anchor)} elements carry 'align_panel_content_tab' (the scroll point)"
+        ax, ay, _, _ = _frame(anchor[0])
+
+        def tab_bottom():
+            t = _by_id(_app_element(), tab_id)
+            return (lambda f: f[1] + f[3])(_frame(t[0])) if len(t) == 1 else None
+        _wheel_until(ax + 40, min(ay + 200, limit / 2), tab_bottom, lambda v: v <= limit)
+        tabs = _by_id(_app_element(), tab_id)
+        if len(tabs) != 1:
+            return "REFUSED", f"{len(tabs)} elements carry AXIdentifier {tab_id!r} after scrolling the dock"
+        tx, ty, tw, th = _frame(tabs[0])
     band = _plan.snap_distance()
     legs = [_plan.dock_point(via, vw, vh, band)] if via else []
     legs.append(_plan.dock_point(edge, vw, vh, band) if edge else (vw / 2, vh / 2))
