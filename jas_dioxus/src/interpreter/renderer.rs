@@ -371,123 +371,8 @@ fn apply_dialog_confirm(
         }
         // brush_options_confirm is handled by the
         // brush.options_confirm effect handler in effects.rs (the
-        // Phase 7.6 unification). The Phase 7.3 stop-gap that
-        // operated on AppState.brush_libraries was removed in
-        // favour of the StateStore.data source-of-truth used by
-        // the brush.* effect family.
-        _ => {}
-    }
-}
-
-fn apply_brush_options_confirm(
-    dialog: &serde_json::Map<String, serde_json::Value>,
-    st: &mut crate::workspace::app_state::AppState,
-) {
-    let mode = dialog.get("_param_mode").and_then(|v| v.as_str()).unwrap_or("create");
-    let library = dialog.get("_param_library").and_then(|v| v.as_str()).unwrap_or("");
-    let brush_slug = dialog.get("_param_brush_slug").and_then(|v| v.as_str()).unwrap_or("");
-    let name = dialog.get("brush_name").and_then(|v| v.as_str()).unwrap_or("Brush").to_string();
-    let brush_type = dialog.get("brush_type").and_then(|v| v.as_str()).unwrap_or("calligraphic");
-
-    // Calligraphic params
-    let angle = dialog.get("angle").and_then(|v| v.as_f64()).unwrap_or(0.0);
-    let roundness = dialog.get("roundness").and_then(|v| v.as_f64()).unwrap_or(100.0);
-    let size = dialog.get("size").and_then(|v| v.as_f64()).unwrap_or(5.0);
-    let angle_var = dialog.get("angle_variation").cloned()
-        .unwrap_or_else(|| serde_json::json!({ "mode": "fixed" }));
-    let roundness_var = dialog.get("roundness_variation").cloned()
-        .unwrap_or_else(|| serde_json::json!({ "mode": "fixed" }));
-    let size_var = dialog.get("size_variation").cloned()
-        .unwrap_or_else(|| serde_json::json!({ "mode": "fixed" }));
-
-    let lib_key = if !library.is_empty() {
-        library.to_string()
-    } else {
-        st.brush_libraries.as_object()
-            .and_then(|m| m.keys().next().cloned())
-            .unwrap_or_default()
-    };
-    if lib_key.is_empty() { return; }
-
-    match mode {
-        "create" => {
-            // Slug from name: lowercase, replace non-alphanum with _
-            let raw_slug: String = name.chars()
-                .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' })
-                .collect();
-            let lib = match st.brush_libraries.get_mut(&lib_key)
-                .and_then(|l| l.get_mut("brushes"))
-                .and_then(|b| b.as_array_mut()) {
-                Some(b) => b,
-                None => return,
-            };
-            // Make slug unique within the library.
-            let mut slug = raw_slug.clone();
-            let mut n = 2;
-            let existing: std::collections::HashSet<String> = lib.iter()
-                .filter_map(|b| b.get("slug").and_then(|s| s.as_str()).map(String::from))
-                .collect();
-            while existing.contains(&slug) {
-                slug = format!("{raw_slug}_{n}");
-                n += 1;
-            }
-            let mut brush = serde_json::Map::new();
-            brush.insert("name".to_string(), serde_json::Value::String(name));
-            brush.insert("slug".to_string(), serde_json::Value::String(slug));
-            brush.insert("type".to_string(), serde_json::Value::String(brush_type.to_string()));
-            if brush_type == "calligraphic" {
-                brush.insert("angle".to_string(), serde_json::json!(angle));
-                brush.insert("roundness".to_string(), serde_json::json!(roundness));
-                brush.insert("size".to_string(), serde_json::json!(size));
-                brush.insert("angle_variation".to_string(), angle_var);
-                brush.insert("roundness_variation".to_string(), roundness_var);
-                brush.insert("size_variation".to_string(), size_var);
-            }
-            lib.push(serde_json::Value::Object(brush));
-        }
-        "library_edit" => {
-            if brush_slug.is_empty() { return; }
-            let lib = match st.brush_libraries.get_mut(&lib_key)
-                .and_then(|l| l.get_mut("brushes"))
-                .and_then(|b| b.as_array_mut()) {
-                Some(b) => b,
-                None => return,
-            };
-            for b in lib.iter_mut() {
-                if b.get("slug").and_then(|s| s.as_str()) != Some(brush_slug) { continue; }
-                if let Some(map) = b.as_object_mut() {
-                    map.insert("name".to_string(), serde_json::Value::String(name.clone()));
-                    if brush_type == "calligraphic" {
-                        map.insert("angle".to_string(), serde_json::json!(angle));
-                        map.insert("roundness".to_string(), serde_json::json!(roundness));
-                        map.insert("size".to_string(), serde_json::json!(size));
-                        map.insert("angle_variation".to_string(), angle_var.clone());
-                        map.insert("roundness_variation".to_string(), roundness_var.clone());
-                        map.insert("size_variation".to_string(), size_var.clone());
-                    }
-                }
-                break;
-            }
-        }
-        "instance_edit" => {
-            // Build a partial overrides JSON object from the
-            // dialog's Calligraphic fields. The actual write to
-            // the canvas selection happens via the existing
-            // doc.set_attr_on_selection effect chain rather than
-            // through here (apply_dialog_confirm is purely
-            // AppState-scoped, no model handle). The dialog's OK
-            // action chain should fire doc.set_attr_on_selection
-            // with the assembled JSON immediately before
-            // close_dialog. Phase 1 leaves this branch as a stub
-            // that records the intended overrides on AppState for
-            // a follow-up effect to consume.
-            let overrides = serde_json::json!({
-                "angle": angle,
-                "roundness": roundness,
-                "size": size,
-            });
-            let _ = serde_json::to_string(&overrides);
-        }
+        // Phase 7.6 unification), with the open DialogState seeded
+        // into the brushes store by run_in_brushes_store.
         _ => {}
     }
 }
@@ -528,6 +413,42 @@ pub(crate) fn request_close_tab(st: &mut crate::workspace::app_state::AppState, 
     dispatch_action("close_tab", &params, st)
 }
 
+/// Headless counterpart to [`apply_deferred_dialog_effects`], mutating a plain
+/// `Option<DialogState>` without a Dioxus `Signal`.
+pub(crate) fn apply_deferred_dialog_effects_to(
+    effects: &[serde_json::Value],
+    st: &crate::workspace::app_state::AppState,
+    dialog: &mut Option<super::dialog_state::DialogState>,
+) -> bool {
+    let mut changed = false;
+    for eff in effects {
+        if let Some(cd) = eff.get("close_dialog") {
+            *dialog = dialog.take().and_then(|ds| {
+                super::dialog_view::return_to_parent(ds, cd.get("result").cloned())
+            });
+            changed = true;
+        }
+        if let Some(od) = eff.get("open_dialog") {
+            let dlg_id = od.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let raw_params = od.get("params").and_then(|p| p.as_object()).cloned().unwrap_or_default();
+            let live_state = crate::workspace::dock_panel::build_live_state_map(st);
+            let outer_scope = build_dialog_outer_scope(st);
+            let result_to = od.get("result_to").and_then(|r| r.as_str());
+            let nested = od.get("nested").and_then(|n| n.as_bool()).unwrap_or(false);
+            if let Some(mut ds) = super::dialog_state::build_dialog_state(
+                dlg_id, &raw_params, &live_state, &outer_scope,
+            ) {
+                if let Some(open) = dialog.take() {
+                    super::dialog_view::nest_over_if(&mut ds, open, result_to, nested);
+                }
+                *dialog = Some(ds);
+            }
+            changed = true;
+        }
+    }
+    changed
+}
+
 /// Apply the dialog effects a dispatch deferred (`close_dialog`, `open_dialog`
 /// with its `result_to`), in order, once the `AppState` borrow is released:
 /// opening a dialog reads the app's live state. A click and a tab close both
@@ -537,24 +458,16 @@ pub(crate) fn apply_deferred_dialog_effects(
     app: &crate::workspace::app_state::AppHandle,
     dialog_signal: &mut Signal<Option<super::dialog_view::DialogState>>,
 ) {
-    for eff in effects {
-        if let Some(cd) = eff.get("close_dialog") {
-            super::dialog_view::close_dialog_with_result(dialog_signal, cd.get("result").cloned());
-        }
-        if let Some(od) = eff.get("open_dialog") {
-            let dlg_id = od.get("id").and_then(|v| v.as_str()).unwrap_or("");
-            let raw_params = od.get("params").and_then(|p| p.as_object()).cloned().unwrap_or_default();
-            let (live_state, outer_scope) = {
-                let st = app.borrow();
-                (
-                    crate::workspace::dock_panel::build_live_state_map(&st),
-                    build_dialog_outer_scope(&st),
-                )
-            };
-            super::dialog_view::open_dialog_over(
-                dialog_signal, dlg_id, &raw_params, &live_state, &outer_scope,
-                od.get("result_to").and_then(|r| r.as_str()));
-        }
+    if effects.is_empty() {
+        return;
+    }
+    let mut current = dialog_signal();
+    let changed = {
+        let st = app.borrow();
+        apply_deferred_dialog_effects_to(effects, &st, &mut current)
+    };
+    if changed {
+        dialog_signal.set(current);
     }
 }
 
@@ -591,7 +504,21 @@ pub(crate) fn dispatch_action(action: &str, params: &serde_json::Map<String, ser
 /// Until 2026-09-26 every action evaluated in the app scope alone, so a
 /// panel's own keys (`panel.selected_library` for Brushes) read as null.
 pub(crate) fn dispatch_action_in(action: &str, params: &serde_json::Map<String, serde_json::Value>, panel_scope: Option<&serde_json::Value>, st: &mut crate::workspace::app_state::AppState) -> Vec<serde_json::Value> {
-    let deferred = dispatch_action_in_body(action, params, panel_scope, st);
+    dispatch_action_in_dialog(action, params, panel_scope, None, st)
+}
+
+/// As [`dispatch_action_in`], also threading the open dialog stack so actions
+/// fired from a dialog can read `dialog.*`, pop/push dialogs mid-batch (e.g.
+/// `apply_brush_changes_to_strokes`), and seed `brush.options_confirm` with
+/// the active dialog.
+fn dispatch_action_in_dialog(
+    action: &str,
+    params: &serde_json::Map<String, serde_json::Value>,
+    panel_scope: Option<&serde_json::Value>,
+    active_dialog: Option<&mut Option<super::dialog_state::DialogState>>,
+    st: &mut crate::workspace::app_state::AppState,
+) -> Vec<serde_json::Value> {
+    let deferred = dispatch_action_in_body(action, params, panel_scope, active_dialog, st);
     // The host half of Save Brush Library on the web: every queued library
     // write leaves as a browser download, once, after the action that queued
     // it (the brush-library design, B.3). Off wasm the queue stays on
@@ -623,7 +550,13 @@ pub(crate) fn drain_pending_writes(
     }
 }
 
-fn dispatch_action_in_body(action: &str, params: &serde_json::Map<String, serde_json::Value>, panel_scope: Option<&serde_json::Value>, st: &mut crate::workspace::app_state::AppState) -> Vec<serde_json::Value> {
+fn dispatch_action_in_body(
+    action: &str,
+    params: &serde_json::Map<String, serde_json::Value>,
+    panel_scope: Option<&serde_json::Value>,
+    active_dialog: Option<&mut Option<super::dialog_state::DialogState>>,
+    st: &mut crate::workspace::app_state::AppState,
+) -> Vec<serde_json::Value> {
     // Recorder seam hook (Arc 1 S2, dormant unless armed): records
     // depth-0 dispatches on the action seam / segments an open gesture
     // case. RAII so every early return below unwinds the depth.
@@ -735,11 +668,16 @@ fn dispatch_action_in_body(action: &str, params: &serde_json::Map<String, serde_
                 if let Some(scope) = panel_scope {
                     merge_panel_scope(&mut eval_ctx, scope);
                 }
+                if let Some(Some(ds)) = active_dialog.as_deref() {
+                    sync_dialog_into_ctx(&mut eval_ctx, Some(ds), st);
+                }
                 // OP_LOG.md §9: name the transaction with the dispatched action
                 // verb so every menu/keyboard/panel-driven undoable txn is
                 // legible (closes the name=None hole on the primary action
                 // surface). `action` is already in scope here.
-                return run_yaml_effects_named(effects, &eval_ctx, st, Some(action));
+                return run_yaml_effects_named_in_dialog(
+                    effects, &eval_ctx, st, Some(action), active_dialog,
+                );
             }
         }
     }
@@ -1768,7 +1706,32 @@ pub(crate) fn build_dialog_outer_scope(
     serde_json::json!({
         "panel": panel,
         "active_document": build_active_document_view(st),
+        "data": {
+            "swatch_libraries": st.swatch_libraries.clone(),
+            "brush_libraries": st.brush_libraries.clone(),
+            "gradient_libraries": st.gradient_libraries.clone(),
+        },
     })
+}
+
+/// Mirror the currently open dialog's evaluated fields into `eval_ctx["dialog"]`
+/// (or remove it when no dialog is open) so action effects such as
+/// `open_dialog.params: { brush_name: "dialog.brush_name" }` read the active
+/// dialog's live fields, including after a mid-batch `close_dialog` pops back
+/// to a parent dialog.
+fn sync_dialog_into_ctx(
+    eval_ctx: &mut serde_json::Value,
+    dialog: Option<&super::dialog_state::DialogState>,
+    st: &crate::workspace::app_state::AppState,
+) {
+    let Some(root) = eval_ctx.as_object_mut() else { return };
+    if let Some(ds) = dialog {
+        let outer = build_dialog_outer_scope(st);
+        let dialog_map = ds.eval_context_with_outer(Some(&outer));
+        root.insert("dialog".to_string(), serde_json::Value::Object(dialog_map));
+    } else {
+        root.remove("dialog");
+    }
 }
 
 fn build_appstate_ctx(
@@ -2448,6 +2411,16 @@ fn run_yaml_effects_named(
     st: &mut crate::workspace::app_state::AppState,
     action_name: Option<&str>,
 ) -> Vec<serde_json::Value> {
+    run_yaml_effects_named_in_dialog(effects, ctx_in, st, action_name, None)
+}
+
+fn run_yaml_effects_named_in_dialog(
+    effects: &[serde_json::Value],
+    ctx_in: &serde_json::Value,
+    st: &mut crate::workspace::app_state::AppState,
+    action_name: Option<&str>,
+    mut active_dialog: Option<&mut Option<super::dialog_state::DialogState>>,
+) -> Vec<serde_json::Value> {
     let mut scope = ctx_in.clone();
     let mut deferred = Vec::new();
     // OP_LOG.md Increment 1, sub-step 6: a YAML action opens its undo
@@ -2458,7 +2431,13 @@ fn run_yaml_effects_named(
     // the whole action is one undo step. commit_txn is a no-op if nothing opened.
     let owns_txn = st.tabs.get(st.active_tab).map_or(false, |t| !t.model.in_txn());
     for eff in effects {
-        deferred.extend(run_yaml_effect(eff, &mut scope, st, action_name));
+        deferred.extend(run_yaml_effect(
+            eff,
+            &mut scope,
+            st,
+            action_name,
+            active_dialog.as_deref_mut(),
+        ));
     }
     if owns_txn {
         if let Some(t) = st.tabs.get_mut(st.active_tab) {
@@ -2511,6 +2490,7 @@ fn run_yaml_effect(
     // so a transaction that opens INSIDE it is named with the action when the
     // body's batch commits it (row 327; `effects::run_one` the same).
     action_name: Option<&str>,
+    mut active_dialog: Option<&mut Option<super::dialog_state::DialogState>>,
 ) -> Vec<serde_json::Value> {
     let mut deferred = Vec::new();
 
@@ -2522,12 +2502,13 @@ fn run_yaml_effect(
         .map(|s| s.to_string());
 
     // Bare-string effects: `- snapshot` → {snapshot: null}. Every bare verb
-    // other than these two IS its one-key form (`- doc.revert` is
-    // `{doc.revert: null}`), so it runs through the arms below, the ones
-    // written for it (row 376). Until then this branch returned having done
-    // NOTHING for every other bare verb: web Edit > Copy wrote no clipboard,
-    // and the orphan confirms' Delete and Cut deleted nothing. The schema
-    // closes the set of bare verbs (`schema/action.schema.json`).
+    // other than snapshot IS its one-key form (`- doc.revert` is
+    // `{doc.revert: null}`, `- close_dialog` is `{close_dialog: null}`), so it
+    // runs through the arms below, the ones written for it (row 376). Until
+    // then this branch returned having done NOTHING for every other bare verb:
+    // web Edit > Copy wrote no clipboard, and the orphan confirms' Delete and
+    // Cut deleted nothing. The schema closes the set of bare verbs
+    // (`schema/action.schema.json`).
     if let Some(name) = eff.as_str() {
         if name == "snapshot" {
             if let Some(tab) = st.tabs.get_mut(st.active_tab) {
@@ -2535,14 +2516,15 @@ fn run_yaml_effect(
             }
             return deferred;
         }
-        if name == "close_dialog" {
-            // Dialog effects are applied outside the AppState borrow.
-            deferred.push(serde_json::json!({"close_dialog": null}));
-            return deferred;
-        }
         let mut one = serde_json::Map::new();
         one.insert(name.to_string(), serde_json::Value::Null);
-        return run_yaml_effect(&serde_json::Value::Object(one), eval_ctx, st, action_name);
+        return run_yaml_effect(
+            &serde_json::Value::Object(one),
+            eval_ctx,
+            st,
+            action_name,
+            active_dialog,
+        );
     }
 
     // clear_dialog_snapshot (an OK action's, before its close_dialog): the
@@ -2761,7 +2743,9 @@ fn run_yaml_effect(
                 m.insert(var_name.to_string(), item.clone());
                 m.insert("_index".to_string(), serde_json::json!(i));
             }
-            deferred.extend(run_yaml_effects_named(&body, &iter_ctx, st, action_name));
+            deferred.extend(run_yaml_effects_named_in_dialog(
+                &body, &iter_ctx, st, action_name, active_dialog.as_deref_mut(),
+            ));
         }
         return deferred;
     }
@@ -2902,7 +2886,12 @@ fn run_yaml_effect(
         if let Some(serde_json::Value::Array(branch_effs)) = cond.get(branch) {
             // Nested list: own scope, doesn't leak back. A transaction that
             // opens in the branch is named with the action (row 327).
-            deferred.extend(run_yaml_effects_named(branch_effs, eval_ctx, st, action_name));
+            deferred.extend(run_yaml_effects_named_in_dialog(
+                branch_effs, eval_ctx, st, action_name, active_dialog.as_deref_mut(),
+            ));
+            if let Some(dlg_slot) = active_dialog.as_deref() {
+                sync_dialog_into_ctx(eval_ctx, dlg_slot.as_ref(), st);
+            }
         }
         return deferred;
     }
@@ -2925,7 +2914,12 @@ fn run_yaml_effect(
             _ => return deferred,
         };
         if !action_name.is_empty() {
-            deferred.extend(dispatch_action(&action_name, &params, st));
+            deferred.extend(dispatch_action_in_dialog(
+                &action_name, &params, None, active_dialog.as_deref_mut(), st,
+            ));
+            if let Some(dlg_slot) = active_dialog.as_deref() {
+                sync_dialog_into_ctx(eval_ctx, dlg_slot.as_ref(), st);
+            }
         }
         return deferred;
     }
@@ -2956,7 +2950,7 @@ fn run_yaml_effect(
         // A Brushes tile selects in the Brushes panel's generic state, by the
         // shared runner's `select` (which the engine also hosts).
         if spec.get("list").and_then(|v| v.as_str()) == Some("selected_brushes") {
-            run_in_brushes_store(eff, eval_ctx, st);
+            run_in_brushes_store(eff, eval_ctx, st, active_dialog.as_deref().and_then(|d| d.as_ref()));
         } else {
             apply_select_effect(spec, eval_ctx, st);
         }
@@ -3103,7 +3097,10 @@ fn run_yaml_effect(
         return deferred;
     }
 
-    // open_dialog / close_dialog — defer for handling outside AppState borrow
+    // open_dialog / close_dialog — apply live when a dialog stack is threaded
+    // in (so a mid-batch close_dialog pops back to the parent dialog before a
+    // following brush.options_confirm reads it), else defer for handling
+    // outside the AppState borrow.
     let hands_back_a_dialog = eff.get("open_dialog").is_some() || eff.get("close_dialog").is_some();
     if hands_back_a_dialog {
         let mut resolved = eff.clone();
@@ -3133,18 +3130,25 @@ fn run_yaml_effect(
             resolved = serde_json::json!({"close_dialog": {
                 "result": super::effects::value_to_json(&super::expr::eval(r, eval_ctx))}});
         }
-        deferred.push(resolved);
+        if let Some(dlg_slot) = active_dialog.as_deref_mut() {
+            apply_deferred_dialog_effects_to(std::slice::from_ref(&resolved), st, dlg_slot);
+            sync_dialog_into_ctx(eval_ctx, dlg_slot.as_ref(), st);
+        } else {
+            deferred.push(resolved);
+        }
+        return deferred;
     }
 
-    // Brush-library edits (BRUSH_LIBRARY_UNDO.md) run in the shared runner.
-    // `open_menu` records a HOST request (`pending_menu`), carried out of the
-    // shared runner the same way.
-    const BRUSH_LIBRARY_KEYS: [&str; 6] = [
+    // Brush-library edits (BRUSH_LIBRARY_UNDO.md) and Brush Options OK
+    // (`brush.options_confirm`, carrying the open dialog scope) run in the
+    // shared runner. `open_menu` records a HOST request (`pending_menu`),
+    // carried out of the shared runner the same way.
+    const BRUSH_LIBRARY_KEYS: [&str; 7] = [
         "brush.delete_selected", "brush.duplicate_selected", "brush.sort_by_name", "brush.select_unused",
-        "brush.save_library", "open_menu",
+        "brush.save_library", "brush.options_confirm", "open_menu",
     ];
     if eff.as_object().is_some_and(|m| m.keys().any(|k| BRUSH_LIBRARY_KEYS.contains(&k.as_str()))) {
-        run_in_brushes_store(eff, eval_ctx, st);
+        run_in_brushes_store(eff, eval_ctx, st, active_dialog.as_deref().and_then(|d| d.as_ref()));
         return deferred;
     }
 
@@ -3220,15 +3224,19 @@ fn run_yaml_effect(
 }
 
 /// Run one effect in the shared runner on a `StateStore` that holds this app's
-/// brush libraries and the Brushes panel's generic `panel_state`, then carry
-/// both back. This app keeps the libraries in `st.brush_libraries` and the
-/// panel in `panel_state`, so both are carried in and out around the run.
-/// Until 2026-09-26 the `brush.*` library edits and the Brushes tile
-/// `select` were dropped in this app (BRUSH_LIBRARY_UNDO.md).
+/// brush libraries, the Brushes panel's generic `panel_state`, and (when a
+/// dialog is open) the active dialog's state/params, then carry the libraries
+/// and panel state back. This app keeps the libraries in `st.brush_libraries`,
+/// the panel in `panel_state`, and the open dialog outside `AppState`, so all
+/// three are carried in around the run. Until 2026-09-26 the `brush.*` library
+/// edits and the Brushes tile `select` were dropped in this app
+/// (BRUSH_LIBRARY_UNDO.md); `brush.options_confirm` was wired here once the
+/// dialog scope was carried in.
 fn run_in_brushes_store(
     eff: &serde_json::Value,
     eval_ctx: &serde_json::Value,
     st: &mut crate::workspace::app_state::AppState,
+    dialog: Option<&super::dialog_state::DialogState>,
 ) {
     const BRUSHES: &str = "brushes_panel_content";
     let mut store = super::state_store::StateStore::new();
@@ -3239,6 +3247,14 @@ fn run_in_brushes_store(
     store.init_panel(BRUSHES, scope);
     // The shared `select` writes the ACTIVE panel.
     store.set_active_panel(Some(BRUSHES));
+    if let Some(ds) = dialog {
+        store.init_dialog_with_props(
+            &ds.id,
+            ds.state.clone(),
+            Some(ds.params.clone()),
+            ds.props.clone(),
+        );
+    }
     let model = st.tabs.get_mut(st.active_tab).map(|t| &mut t.model);
     super::effects::run_effects(std::slice::from_ref(eff), eval_ctx, &mut store, model, None, None, None);
     st.brush_libraries = store.get_data_path("brush_libraries");
@@ -4341,6 +4357,77 @@ fn render_icon(el: &serde_json::Value, ctx: &serde_json::Value) -> Element {
     }
 }
 
+/// Run a button's shorthand `action` (used by dialog OK / Cancel / Apply
+/// buttons) against `st` and the open dialog stack `dialog`.
+pub(crate) fn click_dialog_action_button(
+    action: &str,
+    params: &serde_json::Map<String, serde_json::Value>,
+    st: &mut crate::workspace::app_state::AppState,
+    dialog: &mut Option<super::dialog_state::DialogState>,
+) {
+    if action == "dismiss_dialog" {
+        *dialog = dialog.take().and_then(|ds| super::dialog_view::return_to_parent(ds, None));
+    } else {
+        // Snapshot dialog state before dispatching (for confirm actions)
+        let dialog_snapshot = dialog.as_ref().map(|ds| {
+            let mut snap = serde_json::Map::new();
+            // Include computed values via eval_context
+            for (k, v) in ds.eval_context() {
+                snap.insert(k, v);
+            }
+            // Include dialog params (mode, library, index, etc.)
+            for (k, v) in &ds.params {
+                snap.insert(format!("_param_{k}"), v.clone());
+            }
+            snap
+        });
+        // Evaluate string-valued params against the dialog
+        // state + the DIALOG's own params (not the button's
+        // own params) so `params: { show: "dialog.show",
+        // layer_id: "param.layer_id" }` resolves the strings
+        // to the values the user actually selected. Without
+        // this the action sees param.show = "dialog.show"
+        // (a non-empty string), always truthy — show=false
+        // never propagated.
+        let evaluated_params: serde_json::Map<String, serde_json::Value>
+            = if let Some(ref snap) = dialog_snapshot {
+                let mut dialog_obj = serde_json::Map::new();
+                let mut dialog_params_obj = serde_json::Map::new();
+                for (k, v) in snap {
+                    if let Some(stripped) = k.strip_prefix("_param_") {
+                        dialog_params_obj.insert(stripped.to_string(), v.clone());
+                    } else {
+                        dialog_obj.insert(k.clone(), v.clone());
+                    }
+                }
+                let eval_ctx = serde_json::json!({
+                    "dialog": dialog_obj,
+                    "param": dialog_params_obj,
+                });
+                let mut out = serde_json::Map::new();
+                for (k, v) in params {
+                    let resolved = if let Some(s) = v.as_str() {
+                        super::effects::value_to_json(
+                            &super::expr::eval(s, &eval_ctx)
+                        )
+                    } else {
+                        v.clone()
+                    };
+                    out.insert(k.clone(), resolved);
+                }
+                out
+            } else {
+                params.clone()
+            };
+        // For confirm actions, apply dialog state to app state
+        if let Some(ref snap) = dialog_snapshot {
+            apply_dialog_confirm(action, snap, st);
+        }
+        let deferred = dispatch_action_in_dialog(action, &evaluated_params, None, Some(dialog), st);
+        apply_deferred_dialog_effects_to(&deferred, st, dialog);
+    }
+}
+
 fn render_button(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderCtx) -> Element {
     let id = get_id(el);
     let static_label = el.get("label").and_then(|l| l.as_str()).unwrap_or("");
@@ -4386,75 +4473,14 @@ fn render_button(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderC
             let action = action.clone();
             let params = params.clone();
             spawn(async move {
-                if action == "dismiss_dialog" {
-                    super::dialog_view::close_dialog_with_result(&mut dialog_signal, None);
-                } else {
-                    // Snapshot dialog state before dispatching (for confirm actions)
-                    let dialog_snapshot = dialog_signal().map(|ds| {
-                        let mut snap = serde_json::Map::new();
-                        // Include computed values via eval_context
-                        for (k, v) in ds.eval_context() {
-                            snap.insert(k, v);
-                        }
-                        // Include dialog params (mode, library, index, etc.)
-                        for (k, v) in &ds.params {
-                            snap.insert(format!("_param_{k}"), v.clone());
-                        }
-                        snap
-                    });
-                    // Evaluate string-valued params against the dialog
-                    // state + the DIALOG's own params (not the button's
-                    // own params) so `params: { show: "dialog.show",
-                    // layer_id: "param.layer_id" }` resolves the strings
-                    // to the values the user actually selected. Without
-                    // this the action sees param.show = "dialog.show"
-                    // (a non-empty string), always truthy — show=false
-                    // never propagated.
-                    let evaluated_params: serde_json::Map<String, serde_json::Value>
-                        = if let Some(ref snap) = dialog_snapshot {
-                            let mut dialog_obj = serde_json::Map::new();
-                            let mut dialog_params_obj = serde_json::Map::new();
-                            for (k, v) in snap {
-                                if let Some(stripped) = k.strip_prefix("_param_") {
-                                    dialog_params_obj.insert(stripped.to_string(), v.clone());
-                                } else {
-                                    dialog_obj.insert(k.clone(), v.clone());
-                                }
-                            }
-                            let eval_ctx = serde_json::json!({
-                                "dialog": dialog_obj,
-                                "param": dialog_params_obj,
-                            });
-                            let mut out = serde_json::Map::new();
-                            for (k, v) in &params {
-                                let resolved = if let Some(s) = v.as_str() {
-                                    super::effects::value_to_json(
-                                        &super::expr::eval(s, &eval_ctx)
-                                    )
-                                } else {
-                                    v.clone()
-                                };
-                                out.insert(k.clone(), resolved);
-                            }
-                            out
-                        } else {
-                            params.clone()
-                        };
-                    let mut deferred;
-                    {
-                        let mut st = app.borrow_mut();
-                        // For confirm actions, apply dialog state to app state
-                        if let Some(ref snap) = dialog_snapshot {
-                            apply_dialog_confirm(&action, snap, &mut st);
-                        }
-                        deferred = dispatch_action(&action, &evaluated_params, &mut st);
-                    }
-                    for eff in &deferred {
-                        if let Some(cd) = eff.get("close_dialog") {
-                            super::dialog_view::close_dialog_with_result(
-                                &mut dialog_signal, cd.get("result").cloned());
-                        }
-                    }
+                let mut dialog = dialog_signal();
+                let had_dialog = dialog.is_some();
+                {
+                    let mut st = app.borrow_mut();
+                    click_dialog_action_button(&action, &params, &mut st, &mut dialog);
+                }
+                if had_dialog || dialog.is_some() {
+                    dialog_signal.set(dialog);
                 }
                 revision += 1;
             });
@@ -4908,6 +4934,7 @@ fn render_icon_button_group(el: &serde_json::Value, ctx: &serde_json::Value, rct
         }
     };
     let dlg_field = dialog_field(bind_expr);
+    let el_for_parse = if !dlg_field.is_empty() { el.clone() } else { serde_json::Value::Null };
     let mut dialog_signal = rctx.dialog_ctx.0;
     let app = rctx.app.clone();
     let mut revision = rctx.revision;
@@ -4948,7 +4975,10 @@ fn render_icon_button_group(el: &serde_json::Value, ctx: &serde_json::Value, rct
         let bg = if active { "background:#505050;" } else { "background:transparent;" };
         let key = format!("{id}-{i}");
         let dlg_field = dlg_field.clone();
-        let value_for_dlg = value.clone();
+        let el_for_parse = el_for_parse.clone();
+        let value_for_dlg = opt.get("value")
+            .and_then(super::widget_commit::option_text)
+            .unwrap_or_else(|| value.clone());
         let value_for_log = value.clone();
         let app_for_click = app.clone();
         let behaviors = change_behaviors.clone();
@@ -4964,8 +4994,9 @@ fn render_icon_button_group(el: &serde_json::Value, ctx: &serde_json::Value, rct
                     // Dialog binding: write the chosen value into the dialog state.
                     if !dlg_field.is_empty() {
                         if let Some(mut ds) = dialog_signal() {
-                            ds.set_value(&dlg_field, serde_json::json!(value_for_dlg));
-                            dialog_signal.set(Some(ds));
+                            if commit_dialog_input(&el_for_parse, &dlg_field, &value_for_dlg, &mut ds).is_some() {
+                                dialog_signal.set(Some(ds));
+                            }
                         }
                     }
                     // Behavior dispatch: inject event.value into ctx, then
@@ -5133,6 +5164,7 @@ fn render_slider(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderC
         bind_expr.strip_prefix("{{panel.").and_then(|s| s.strip_suffix("}}"))
     }).unwrap_or("").to_string();
     let dlg_field = dialog_field(bind_expr);
+    let el_for_parse = if !dlg_field.is_empty() { el.clone() } else { serde_json::Value::Null };
 
     // Get initial value from bind
     let value = if !bind_expr.is_empty() {
@@ -5187,16 +5219,19 @@ fn render_slider(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderC
                 let panel = panel.clone();
                 let panel_field = panel_field.clone();
                 let dlg_field = dlg_field.clone();
+                let el_for_parse = el_for_parse.clone();
                 move |evt: Event<FormData>| {
-                    let new_val: f64 = evt.value().parse().unwrap_or(0.0);
+                    let raw_val = evt.value();
                     if !dlg_field.is_empty() {
                         if let Some(mut ds) = dialog_signal() {
-                            ds.set_value(&dlg_field, serde_json::json!(new_val));
-                            dialog_signal.set(Some(ds));
+                            if commit_dialog_input(&el_for_parse, &dlg_field, &raw_val, &mut ds).is_some() {
+                                dialog_signal.set(Some(ds));
+                            }
                         }
                         revision += 1;
                         return;
                     }
+                    let new_val: f64 = raw_val.parse().unwrap_or(0.0);
                     if panel_field.is_empty() { return; }
                     let color = compute_color_from_panel(&panel_field, new_val, &panel);
                     if let Some(color) = color {
@@ -6011,6 +6046,7 @@ fn render_select(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderC
     // method select reaches the selection only through its `change`.
     let ctx_snapshot = ctx.clone();
     let el_for_commit = if declares_commit_behavior(el) { el.clone() } else { serde_json::Value::Null };
+    let el_for_parse = if matches!(bind_target, BindTarget::Dialog(_)) { el.clone() } else { serde_json::Value::Null };
 
     rsx! {
         select {
@@ -6024,10 +6060,11 @@ fn render_select(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &RenderC
                 match &bind_target {
                     BindTarget::Dialog(field) => {
                         if let Some(mut ds) = dialog_signal() {
-                            ds.set_value(field, serde_json::json!(new_val));
-                            // Row 270: then the declared `change` behavior.
-                            apply_dialog_behavior(&el_for_commit, &serde_json::json!(new_val), &mut ds, &app);
-                            dialog_signal.set(Some(ds));
+                            if let Some(committed) = commit_dialog_input(&el_for_parse, field, &new_val, &mut ds) {
+                                // Row 270: then the declared `change` behavior.
+                                apply_dialog_behavior(&el_for_commit, &committed, &mut ds, &app);
+                                dialog_signal.set(Some(ds));
+                            }
                         }
                     }
                     BindTarget::Panel(field) => {
@@ -6165,6 +6202,7 @@ fn render_icon_select(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Re
     // Row 276: the one computed-bind door's captures (computed_bind_door).
     let ctx_snapshot = ctx.clone();
     let el_for_commit = if declares_commit_behavior(el) { el.clone() } else { serde_json::Value::Null };
+    let el_for_parse = if matches!(bind_target, BindTarget::Dialog(_)) { el.clone() } else { serde_json::Value::Null };
     let cv = current_value.clone();
     let panel_kind = rctx.panel_kind;
 
@@ -6193,8 +6231,9 @@ fn render_icon_select(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Re
                     match &bind_target {
                         BindTarget::Dialog(field) => {
                             if let Some(mut ds) = dialog_signal() {
-                                ds.set_value(field, serde_json::json!(new_val));
-                                dialog_signal.set(Some(ds));
+                                if commit_dialog_input(&el_for_parse, field, &new_val, &mut ds).is_some() {
+                                    dialog_signal.set(Some(ds));
+                                }
                             }
                         }
                         BindTarget::Panel(field) => {
@@ -6278,6 +6317,7 @@ fn render_combo_box(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
     // commit behavior.
     let ctx_snapshot = ctx.clone();
     let el_for_commit = if declares_commit_behavior(el) { el.clone() } else { serde_json::Value::Null };
+    let el_for_parse = if matches!(bind_target, BindTarget::Dialog(_)) { el.clone() } else { serde_json::Value::Null };
 
     rsx! {
         span {
@@ -6303,8 +6343,9 @@ fn render_combo_box(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                     match &bind_target {
                         BindTarget::Dialog(field) => {
                             if let Some(mut ds) = dialog_signal() {
-                                ds.set_value(field, serde_json::json!(new_val));
-                                dialog_signal.set(Some(ds));
+                                if commit_dialog_input(&el_for_parse, field, &new_val, &mut ds).is_some() {
+                                    dialog_signal.set(Some(ds));
+                                }
                             }
                             revision += 1;
                         }
@@ -6757,6 +6798,21 @@ fn apply_dialog_behavior(
             }
         }
     }
+}
+
+/// Commit a web dialog input's raw text into `ds` under `field`, parsed and
+/// clamped by `widget_commit::parse_commit` (the shared contract across ports).
+/// Returns `Some(committed)` when accepted and written, or `None` when refused
+/// (leaving `ds` unchanged).
+pub(crate) fn commit_dialog_input(
+    el: &serde_json::Value,
+    field: &str,
+    text: &str,
+    ds: &mut super::dialog_state::DialogState,
+) -> Option<serde_json::Value> {
+    let committed = super::widget_commit::parse_commit(el, text)?;
+    ds.set_value(field, committed.clone());
+    Some(committed)
 }
 
 /// Partition a radio's `on_check` effects into live-dialog writes and
@@ -18460,5 +18516,381 @@ mod unknown_effect_tests {
         let stale: Vec<&String> = declared.difference(&unrun).collect();
         assert!(silent.is_empty(), "shipped verbs the web does not run, undeclared: {silent:?}");
         assert!(stale.is_empty(), "declared not-run, but the web runs them now: drop the rows: {stale:?}");
+    }
+}
+
+#[cfg(test)]
+mod brush_options_confirm_web_tests {
+    use super::*;
+    use crate::workspace::app_state::{AppState, TabState};
+    use serde_json::{json, Map, Value};
+
+    fn fresh_app() -> AppState {
+        let mut st = AppState::new();
+        st.tabs.clear();
+        st.tabs.push(TabState::new());
+        st.active_tab = 0;
+        st
+    }
+
+    fn json_map(v: Value) -> Map<String, Value> {
+        v.as_object().cloned().unwrap_or_default()
+    }
+
+    fn open_brush_options(
+        st: &mut AppState,
+        params: Value,
+    ) -> Option<super::super::dialog_state::DialogState> {
+        let mut dialog = None;
+        let deferred = dispatch_action("open_brush_options", &json_map(params), st);
+        apply_deferred_dialog_effects_to(&deferred, st, &mut dialog);
+        dialog
+    }
+
+    fn ok_button_params() -> Map<String, Value> {
+        json_map(json!({
+            "mode": "param.mode",
+            "library": "param.library",
+            "brush_slug": "param.brush_slug",
+        }))
+    }
+
+    fn apply_button_params() -> Map<String, Value> {
+        json_map(json!({
+            "library": "param.library",
+            "brush_slug": "param.brush_slug",
+        }))
+    }
+
+    #[test]
+    fn web_brush_options_create_ok_appends_brush_to_library() {
+        let mut st = fresh_app();
+        let before_len = st.brush_libraries["default_brushes"]["brushes"]
+            .as_array()
+            .expect("default_brushes")
+            .len();
+
+        let mut dialog = open_brush_options(
+            &mut st,
+            json!({ "mode": "create", "library": "default_brushes" }),
+        );
+        {
+            let ds = dialog.as_mut().expect("brush_options opened");
+            assert_eq!(ds.id, "brush_options");
+            ds.set_value("brush_name", json!("Wide Nib"));
+            ds.set_value("angle", json!(45.0));
+            ds.set_value("roundness", json!(60.0));
+            ds.set_value("size", json!(12.0));
+        }
+
+        let _ = take_unknown_effects();
+        click_dialog_action_button("brush_options_confirm", &ok_button_params(), &mut st, &mut dialog);
+        let unknown = take_unknown_effects();
+
+        assert!(unknown.is_empty(), "brush.options_confirm must run, not be reported unknown: {unknown:?}");
+        assert!(dialog.is_none(), "Brush Options should close after create OK");
+        let brushes = st.brush_libraries["default_brushes"]["brushes"]
+            .as_array()
+            .expect("brushes array");
+        assert_eq!(brushes.len(), before_len + 1, "create OK must append the new brush");
+        let added = brushes.last().expect("appended brush");
+        assert_eq!(added["name"], "Wide Nib");
+        assert_eq!(added["slug"], "wide_nib");
+        assert_eq!(added["type"], "calligraphic");
+        assert_eq!(added["angle"], 45.0);
+        assert_eq!(added["roundness"], 60.0);
+        assert_eq!(added["size"], 12.0);
+    }
+
+    #[test]
+    fn web_brush_options_library_edit_ok_opens_confirm_and_apply_updates_brush() {
+        let mut st = fresh_app();
+        let before_len = st.brush_libraries["default_brushes"]["brushes"]
+            .as_array()
+            .expect("default_brushes")
+            .len();
+
+        let mut dialog = open_brush_options(
+            &mut st,
+            json!({
+                "mode": "library_edit",
+                "library": "default_brushes",
+                "brush_slug": "round_3pt",
+            }),
+        );
+        {
+            let ds = dialog.as_mut().expect("brush_options opened");
+            assert_eq!(ds.id, "brush_options");
+            assert_eq!(ds.get_value("brush_name"), json!("3 pt. Round"), "library_edit init loads master name");
+            ds.set_value("brush_name", json!("Round Three"));
+            ds.set_value("size", json!(9.0));
+        }
+
+        // First OK opens apply_to_strokes_confirm nested over Brush Options; library untouched.
+        click_dialog_action_button("brush_options_confirm", &ok_button_params(), &mut st, &mut dialog);
+        {
+            let confirm = dialog.as_ref().expect("apply_to_strokes_confirm opened");
+            assert_eq!(confirm.id, "apply_to_strokes_confirm");
+            assert_eq!(confirm.params.get("brush_name"), Some(&json!("Round Three")));
+            assert_eq!(confirm.params.get("library"), Some(&json!("default_brushes")));
+            assert_eq!(confirm.params.get("brush_slug"), Some(&json!("round_3pt")));
+            assert_eq!(confirm.parent.as_deref().map(|p| p.id.as_str()), Some("brush_options"));
+        }
+        assert_eq!(
+            st.brush_libraries["default_brushes"]["brushes"][1]["name"],
+            json!("3 pt. Round"),
+            "library_edit OK must not mutate master brush before Apply"
+        );
+
+        // Cancel on the confirm returns to Brush Options with the edit still pending.
+        click_dialog_action_button("dismiss_dialog", &Map::new(), &mut st, &mut dialog);
+        {
+            let back = dialog.as_ref().expect("returned to brush_options");
+            assert_eq!(back.id, "brush_options");
+            assert_eq!(back.get_value("brush_name"), json!("Round Three"));
+            assert_eq!(back.get_value("size"), json!(9.0));
+        }
+        assert_eq!(st.brush_libraries["default_brushes"]["brushes"][1]["name"], json!("3 pt. Round"));
+
+        // OK again, then Apply commits the edit to the master brush and closes both dialogs.
+        click_dialog_action_button("brush_options_confirm", &ok_button_params(), &mut st, &mut dialog);
+        assert_eq!(dialog.as_ref().map(|d| d.id.as_str()), Some("apply_to_strokes_confirm"));
+
+        let _ = take_unknown_effects();
+        click_dialog_action_button(
+            "apply_brush_changes_to_strokes",
+            &apply_button_params(),
+            &mut st,
+            &mut dialog,
+        );
+        let unknown = take_unknown_effects();
+
+        assert!(unknown.is_empty(), "Apply must run brush.options_confirm without unknown effects: {unknown:?}");
+        assert!(dialog.is_none(), "Apply must close both confirm and Brush Options");
+        let brushes = st.brush_libraries["default_brushes"]["brushes"]
+            .as_array()
+            .expect("brushes array");
+        assert_eq!(brushes.len(), before_len, "library_edit updates in place");
+        assert_eq!(brushes[1]["slug"], "round_3pt");
+        assert_eq!(brushes[1]["name"], "Round Three");
+        assert_eq!(brushes[1]["size"], 9.0);
+    }
+
+    #[test]
+    fn web_brush_options_instance_edit_ok_writes_selection_overrides() {
+        let mut st = fresh_app();
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 100 100" width="100" height="100"><g inkscape:groupmode="layer" inkscape:label="Layer 1"><path d="M 10 10 L 90 10" fill="none" stroke="rgb(0,0,0)" stroke-width="2"/></g></svg>"#;
+        let mut doc = crate::geometry::svg::svg_to_document(svg);
+        doc.selection = vec![crate::document::document::ElementSelection::all(vec![0, 0])];
+        st.tabs[0].model.set_document_for_test(doc);
+
+        let mut dialog = open_brush_options(
+            &mut st,
+            json!({
+                "mode": "instance_edit",
+                "library": "default_brushes",
+                "brush_slug": "round_3pt",
+            }),
+        );
+        {
+            let ds = dialog.as_mut().expect("brush_options opened");
+            assert_eq!(ds.id, "brush_options");
+            ds.set_value("angle", json!(30.0));
+            ds.set_value("roundness", json!(75.0));
+            ds.set_value("size", json!(11.0));
+        }
+
+        let _ = take_unknown_effects();
+        click_dialog_action_button("brush_options_confirm", &ok_button_params(), &mut st, &mut dialog);
+        let unknown = take_unknown_effects();
+
+        assert!(unknown.is_empty(), "instance_edit OK must run brush.options_confirm: {unknown:?}");
+        assert!(dialog.is_none(), "Brush Options should close after instance_edit OK");
+        assert_eq!(
+            st.brush_libraries["default_brushes"]["brushes"][1]["name"],
+            json!("3 pt. Round"),
+            "instance_edit must leave master brush untouched"
+        );
+        let elem = st.tabs[0].model.document().get_element(&vec![0, 0]).expect("selected element");
+        let overrides_str = match elem {
+            crate::geometry::element::Element::Path(p) => p.stroke_brush_overrides.as_deref(),
+            _ => None,
+        }
+        .expect("instance_edit OK must write stroke_brush_overrides on the selection");
+        let overrides: Value = serde_json::from_str(overrides_str).expect("valid overrides JSON");
+        assert_eq!(overrides["angle"], 30.0);
+        assert_eq!(overrides["roundness"], 75.0);
+        assert_eq!(overrides["size"], 11.0);
+    }
+
+    fn find_widget_by_id<'a>(node: &'a Value, target_id: &str) -> Option<&'a Value> {
+        if let Some(obj) = node.as_object() {
+            if obj.get("id").and_then(|v| v.as_str()) == Some(target_id) {
+                return Some(node);
+            }
+            for v in obj.values() {
+                if let Some(found) = find_widget_by_id(v, target_id) {
+                    return Some(found);
+                }
+            }
+        } else if let Some(arr) = node.as_array() {
+            for item in arr {
+                if let Some(found) = find_widget_by_id(item, target_id) {
+                    return Some(found);
+                }
+            }
+        }
+        None
+    }
+
+    fn dialog_widget(dialog_id: &str, widget_id: &str) -> Value {
+        let ws = super::super::workspace::Workspace::load().expect("workspace loads");
+        let dlg = ws.dialog(dialog_id).expect("dialog exists");
+        find_widget_by_id(&dlg["content"], widget_id)
+            .unwrap_or_else(|| panic!("widget {widget_id} not found in dialog {dialog_id}"))
+            .clone()
+    }
+
+    #[test]
+    fn web_brush_options_create_ok_typed_string_size_commits_number() {
+        let mut st = fresh_app();
+        let before_len = st.brush_libraries["default_brushes"]["brushes"]
+            .as_array()
+            .expect("default_brushes")
+            .len();
+
+        let size_widget = dialog_widget("brush_options", "bo_cal_size_base");
+        let angle_widget = dialog_widget("brush_options", "bo_cal_angle_base");
+        let roundness_widget = dialog_widget("brush_options", "bo_cal_roundness_base");
+
+        let mut dialog = open_brush_options(
+            &mut st,
+            json!({ "mode": "create", "library": "default_brushes" }),
+        );
+        {
+            let ds = dialog.as_mut().expect("brush_options opened");
+            assert_eq!(ds.id, "brush_options");
+            ds.set_value("brush_name", json!("Typed Size Brush"));
+            commit_dialog_input(&angle_widget, "angle", "45", ds);
+            commit_dialog_input(&roundness_widget, "roundness", "60", ds);
+            commit_dialog_input(&size_widget, "size", "20", ds);
+        }
+
+        let _ = take_unknown_effects();
+        click_dialog_action_button("brush_options_confirm", &ok_button_params(), &mut st, &mut dialog);
+        let unknown = take_unknown_effects();
+
+        assert!(unknown.is_empty(), "brush.options_confirm must run, not be reported unknown: {unknown:?}");
+        assert!(dialog.is_none(), "Brush Options should close after create OK");
+        let brushes = st.brush_libraries["default_brushes"]["brushes"]
+            .as_array()
+            .expect("brushes array");
+        assert_eq!(brushes.len(), before_len + 1, "create OK must append the new brush");
+        let added = brushes.last().expect("appended brush");
+        assert_eq!(added["size"], 20.0);
+        assert_eq!(added["angle"], 45.0);
+        assert_eq!(added["roundness"], 60.0);
+        assert_eq!(added["name"], "Typed Size Brush");
+    }
+
+    #[test]
+    fn web_blob_brush_options_combo_box_commits_clamped_numbers() {
+        let st = fresh_app();
+        let live_state = crate::workspace::dock_panel::build_live_state_map(&st);
+        let outer = build_dialog_outer_scope(&st);
+        let mut dialog = super::super::dialog_state::build_dialog_state(
+            "blob_brush_tool_options",
+            &Map::new(),
+            &live_state,
+            &outer,
+        );
+
+        let size_widget = dialog_widget("blob_brush_tool_options", "bbo_size_base");
+        let angle_widget = dialog_widget("blob_brush_tool_options", "bbo_angle_base");
+        let roundness_widget = dialog_widget("blob_brush_tool_options", "bbo_roundness_base");
+
+        let ds = dialog.as_mut().expect("blob_brush_tool_options opened");
+        assert_eq!(ds.id, "blob_brush_tool_options");
+
+        // Typed numeric text parses as JSON number and clamps to declared bounds.
+        assert_eq!(commit_dialog_input(&size_widget, "size", "20", ds), Some(json!(20.0)));
+        assert_eq!(ds.get_value("size"), json!(20.0));
+        // Empty/whitespace text is refused and leaves prior value intact.
+        assert_eq!(commit_dialog_input(&size_widget, "size", "   ", ds), None);
+        assert_eq!(ds.get_value("size"), json!(20.0));
+        // Below min (0.5) clamps to 0.5; above max (500) clamps to 500.
+        assert_eq!(commit_dialog_input(&size_widget, "size", "0", ds), Some(json!(0.5)));
+        assert_eq!(commit_dialog_input(&size_widget, "size", "9999", ds), Some(json!(500.0)));
+        assert_eq!(commit_dialog_input(&angle_widget, "angle", "-999", ds), Some(json!(-180.0)));
+        assert_eq!(commit_dialog_input(&roundness_widget, "roundness", "150", ds), Some(json!(100.0)));
+        assert_eq!(ds.get_value("size"), json!(500.0));
+        assert_eq!(ds.get_value("angle"), json!(-180.0));
+        assert_eq!(ds.get_value("roundness"), json!(100.0));
+    }
+
+    #[test]
+    fn web_dialog_input_siblings_commit_via_parse_commit() {
+        let mut st = fresh_app();
+        let mut dialog = open_brush_options(
+            &mut st,
+            json!({ "mode": "create", "library": "default_brushes" }),
+        );
+        let ds = dialog.as_mut().expect("brush_options opened");
+
+        // combo_box preserves non-numeric text (e.g. "Auto") and clamps numbers.
+        let combo = json!({ "type": "combo_box", "min": 0, "max": 100 });
+        assert_eq!(commit_dialog_input(&combo, "size", "Auto", ds), Some(json!("Auto")));
+        assert_eq!(ds.get_value("size"), json!("Auto"));
+        assert_eq!(commit_dialog_input(&combo, "size", "250", ds), Some(json!(100.0)));
+        assert_eq!(ds.get_value("size"), json!(100.0));
+
+        // select, icon_select, and icon_button_group return the matching option's declared value.
+        for kind in ["select", "icon_select", "icon_button_group"] {
+            let widget = json!({
+                "type": kind,
+                "options": [
+                    { "label": "Small", "value": 12 },
+                    "separator",
+                    { "label": "Large", "value": 24 },
+                ]
+            });
+            assert_eq!(commit_dialog_input(&widget, "size", "24", ds), Some(json!(24)), "{kind}");
+            assert_eq!(ds.get_value("size"), json!(24), "{kind}");
+            // Unknown or divider value is refused, leaving state untouched.
+            assert_eq!(commit_dialog_input(&widget, "size", "separator", ds), None, "{kind}");
+            assert_eq!(ds.get_value("size"), json!(24), "{kind}");
+        }
+
+        // slider parses, snaps to step, clamps, and refuses non-numeric input.
+        let slider = json!({ "type": "slider", "min": 1, "max": 5, "step": 1 });
+        assert_eq!(commit_dialog_input(&slider, "size", "3.6", ds), Some(json!(4.0)));
+        assert_eq!(ds.get_value("size"), json!(4.0));
+        assert_eq!(commit_dialog_input(&slider, "size", "not-a-number", ds), None);
+        assert_eq!(ds.get_value("size"), json!(4.0));
+    }
+
+    #[test]
+    fn dialog_input_renderers_commit_through_one_host() {
+        let src = include_str!("renderer.rs");
+        let body = |name: &str| -> &str {
+            let head = format!("\nfn {name}(");
+            assert_eq!(src.matches(&head).count(), 1, "fn {name} in renderer.rs");
+            let start = src.find(&head).unwrap() + 1;
+            let len = src[start..].find("\n}\n").expect("a closing brace in column 0");
+            &src[start..start + len]
+        };
+        for name in [
+            "render_combo_box",
+            "render_select",
+            "render_icon_select",
+            "render_icon_button_group",
+            "render_slider",
+        ] {
+            assert_eq!(
+                body(name).matches("commit_dialog_input(").count(),
+                1,
+                "{name} must commit dialog values through commit_dialog_input"
+            );
+        }
     }
 }
