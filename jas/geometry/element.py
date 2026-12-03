@@ -1202,6 +1202,11 @@ class Text(Element):
     horizontal_scale: str = ""
     vertical_scale: str = ""
     kerning: str = ""
+    # SVG `text-anchor` for POINT text: which point of each line sits at `x`.
+    # Empty = `start` (the default); `"middle"` or `"end"` otherwise. Area text
+    # aligns inside its box through the paragraph `text-align` and ignores this.
+    # Mirrors Rust `TextElem::text_anchor` (PARAGRAPH.md §Storage).
+    text_anchor: str = ""
     width: float = 0.0
     height: float = 0.0
     fill: Fill | None = None
@@ -1228,6 +1233,19 @@ class Text(Element):
     @property
     def is_area_text(self) -> bool:
         return self.width > 0 and self.height > 0
+
+    def anchor_shift(self, line_width: float) -> float:
+        """How far a line ``line_width`` wide starts LEFT of ``x`` under this
+        element's anchor: ``0`` for start, ``-w/2`` for middle, ``-w`` for end.
+        Always ``0`` for area text. Mirrors Rust ``TextElem::anchor_shift``.
+        """
+        if self.is_area_text:
+            return 0.0
+        if self.text_anchor == "middle":
+            return -line_width / 2.0
+        if self.text_anchor == "end":
+            return -line_width
+        return 0.0
 
     def render_is_flat(self) -> bool:
         """Returns ``True`` when every tspan can be rendered by the
@@ -1264,22 +1282,32 @@ class Text(Element):
         # is the widest "\n"-separated line measured with the real font
         # (Qt's QFontMetricsF) so the selection bbox hugs the rendered
         # glyphs instead of a 0.6 * font_size stub. Falls back to the
-        # stub if QtGui is unavailable (no DOM / headless test env).
+        # stub if QtGui is unavailable or no QGuiApplication is running
+        # (constructing QFontMetricsF without one aborts the process
+        # inside QFontDatabase rather than raising RuntimeError).
         lines = self.content.split('\n') if self.content else [""]
+        widths: list[float] | None = None
         try:
-            from PySide6.QtGui import QFont, QFontMetricsF
-            font = QFont(self.font_family, int(self.font_size))
-            if self.font_weight == "bold":
-                font.setBold(True)
-            if self.font_style == "italic":
-                font.setItalic(True)
-            fm = QFontMetricsF(font)
-            max_width = max((fm.horizontalAdvance(l) for l in lines), default=0.0)
+            from PySide6.QtGui import QFont, QFontMetricsF, QGuiApplication
+            if isinstance(QGuiApplication.instance(), QGuiApplication):
+                font = QFont(self.font_family, int(self.font_size))
+                if self.font_weight == "bold":
+                    font.setBold(True)
+                if self.font_style == "italic":
+                    font.setItalic(True)
+                fm = QFontMetricsF(font)
+                widths = [fm.horizontalAdvance(l) for l in lines]
         except (ImportError, RuntimeError):
-            max_chars = max((len(l) for l in lines), default=0)
-            max_width = max_chars * self.font_size * APPROX_CHAR_WIDTH_FACTOR
+            widths = None
+        if widths is None:
+            widths = [len(l) * self.font_size * APPROX_CHAR_WIDTH_FACTOR
+                      for l in lines]
+        starts = [self.x + self.anchor_shift(w) for w in widths]
+        ends = [s + w for s, w in zip(starts, widths)]
+        left = min(starts)
+        right = max(ends)
         height = len(lines) * self.font_size
-        return (self.x, self.y, max_width, height)
+        return (left, self.y, right - left, height)
 
 
 @dataclass(frozen=True)

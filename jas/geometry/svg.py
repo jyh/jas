@@ -473,6 +473,10 @@ def _element_svg(elem: Element, indent: str) -> str:
             td_attr = (f' text-decoration="{elem_t.text_decoration}"'
                        if elem_t.text_decoration not in ("none", "") else "")
             extra = _text_extra_attrs(elem_t)
+            anchor_attr = (
+                f' text-anchor="{escape(elem_t.text_anchor)}"'
+                if elem_t.text_anchor else ""
+            )
             # SVG `y` is the baseline of the first line; internally `y`
             # is the *top* of the layout box, so add the ascent (0.8 *
             # font_size, the same value `text_layout` uses).
@@ -487,7 +491,7 @@ def _element_svg(elem: Element, indent: str) -> str:
             return (f'{indent}<text x="{_fmt(_px(elem_t.x))}" y="{_fmt(_px(svg_y))}"'
                     f' font-family="{escape(elem_t.font_family)}"'
                     f' font-size="{_fmt(_px(elem_t.font_size))}"'
-                    f'{fw_attr}{fst_attr}{td_attr}{extra}'
+                    f'{fw_attr}{fst_attr}{td_attr}{extra}{anchor_attr}'
                     f'{area_attrs}'
                     f'{_fill_attrs(elem_t.fill)}{_stroke_attrs(elem_t.stroke)}'
                     f'{_opacity_attr(elem_t.opacity)}{_transform_attr(elem_t.transform)}'
@@ -1291,6 +1295,20 @@ def _strip_ns(tag: str) -> str:
     return tag
 
 
+def _text_anchor_from_attr(v: str | None) -> str:
+    """The model's spelling of an SVG ``text-anchor``: ``middle`` and ``end``
+    are kept, and ``start``, an absent attribute or anything unknown is the
+    empty default, so a file that says ``start`` reads exactly like one that
+    says nothing. Mirrors Rust ``text_anchor_from_attr``.
+    """
+    if not v:
+        return ""
+    stripped = v.strip()
+    if stripped in ("middle", "end"):
+        return stripped
+    return ""
+
+
 def _parse_element(node: ET.Element) -> Element | None:
     """Parse an SVG XML element into a document Element."""
     tag = _strip_ns(node.tag)
@@ -1473,6 +1491,7 @@ def _parse_element(node: ET.Element) -> Element | None:
             line_height=lh, letter_spacing=ls, xml_lang=lang,
             aa_mode=aa, rotate=rotate, horizontal_scale=hs,
             vertical_scale=vs, kerning=kern,
+            text_anchor=_text_anchor_from_attr(node.get("text-anchor")),
             width=tw, height=th,
             fill=fill, stroke=stroke, opacity=opacity, transform=transform,
             id=eid, locked=locked)

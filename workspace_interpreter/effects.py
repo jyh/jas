@@ -683,6 +683,48 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
         store.set("last_boolean_op", None)
         return None
 
+    # toggle_paragraph_field: <field> and reset_paragraph_panel -- the
+    # Paragraph panel menu's Hanging Punctuation and Reset Panel, mirroring
+    # Rust `effects.rs` and Swift `Effects.swift`. Without a document there is
+    # no selection to write, and both do nothing. Otherwise the panel base is
+    # derived from the selection (`panel_from_document`), the field is flipped
+    # (or the panel reset to defaults), and the whole panel is applied to the
+    # selected paragraphs. An unknown toggle field is named unknown under
+    # Rust/Swift's key (`toggle_paragraph_field:<field>`).
+    if "toggle_paragraph_field" in effect:
+        if store._document is None:
+            return None
+        field = effect["toggle_paragraph_field"]
+        if not isinstance(field, str) or field not in ("hyphenate", "hanging_punctuation"):
+            if diagnostics is not None:
+                diagnostics.append({
+                    "level": "warning",
+                    "key": f"toggle_paragraph_field:{field}",
+                    "reason": "unknown_effect",
+                })
+            return None
+        from workspace_interpreter.paragraph_law import (
+            PARAGRAPH_PANEL, panel_from_document,
+        )
+        model = store._held_model()
+        pp = panel_from_document(model.document)
+        new_val = not getattr(pp, field)
+        pp.set_field(field, new_val)
+        store.set_panel(PARAGRAPH_PANEL, field, new_val)
+        store.apply_paragraph_panel(pp)
+        return None
+
+    if "reset_paragraph_panel" in effect:
+        if store._document is None:
+            return None
+        from workspace_interpreter.paragraph_law import (
+            PARAGRAPH_PANEL, PARAGRAPH_PANEL_FIELDS, ParagraphPanelState,
+        )
+        for field, default in PARAGRAPH_PANEL_FIELDS.items():
+            store.set_panel(PARAGRAPH_PANEL, field, default)
+        store.apply_paragraph_panel(ParagraphPanelState())
+        return None
+
     # doc.set_<section>_field: { field, value[, index] } -- Document Setup and
     # Print write their fields this way (STATUS-jas row 383; 149 shipped uses).
     # One op-layer op each, as Rust's engine builds it (`print_field_op`): the
@@ -1977,6 +2019,52 @@ def apply_character_panel_to_selection(
             es.path, dataclasses.replace(elem, **attrs))
     if new_doc is not doc:
         model.edit_document(new_doc)
+
+
+def paragraph_panel_state(store: StateStore):
+    """The Paragraph panel's fields as a
+    :class:`~workspace_interpreter.paragraph_law.ParagraphPanelState`.
+
+    PANEL scope only (``paragraph_panel_content``), mirroring Rust
+    ``ParagraphPanelState::from_store``.
+    """
+    from workspace_interpreter.paragraph_law import ParagraphPanelState
+    return ParagraphPanelState.from_store(store)
+
+
+def apply_paragraph_panel_to_selection(store: StateStore, controller) -> bool:
+    """Apply the Paragraph panel state in ``store`` to every selected
+    ``Text`` / ``TextPath`` in ``controller.model.document`` as ONE undo step.
+    Returns whether any element changed.
+    """
+    from workspace_interpreter.paragraph_law import apply_to_document
+    pp = paragraph_panel_state(store)
+    model = controller.model
+    new_doc, changed = apply_to_document(model.document, pp)
+    if changed:
+        model.edit_document(new_doc)
+    return changed
+
+
+def apply_paragraph_field(store: StateStore, controller, key: str) -> bool:
+    """Apply a write to one Paragraph-panel ``key``, deriving untouched fields
+    from the selection first (mirrors Rust ``paragraph_host::apply_field``).
+    Derived predicates (``text_selected``, ``area_text_selected``) are refused.
+    """
+    from workspace_interpreter.paragraph_law import (
+        PARAGRAPH_PANEL, apply_to_document, is_field_key, panel_from_document,
+    )
+    if not is_field_key(key):
+        return False
+    model = controller.model
+    pp = panel_from_document(model.document)
+    val = store.get_panel(PARAGRAPH_PANEL, key)
+    if val is not None:
+        pp.set_field(key, val)
+    new_doc, changed = apply_to_document(model.document, pp)
+    if changed:
+        model.edit_document(new_doc)
+    return changed
 
 
 def apply_stroke_panel_to_selection(
