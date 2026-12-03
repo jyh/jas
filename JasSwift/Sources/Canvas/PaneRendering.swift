@@ -236,8 +236,9 @@ struct PaneFrameView<Content: View>: View {
         .overlay { edgeHandles }
         .simultaneousGesture(
             TapGesture().onEnded {
-                // OP_LOG 3d-2: route through the shared layout-op runtime.
-                layoutApply(&workspace.workspaceLayout, opBringPaneToFront(geo.id))
+                // OP_LOG 3d-2: route through the shared layout-op runtime,
+                // saving the layout at once (row 396).
+                WindowLayoutRoute.applyAndSave(workspace)(opBringPaneToFront(geo.id))
             }
         )
     }
@@ -259,9 +260,9 @@ struct PaneFrameView<Content: View>: View {
                         let collapsed = workspace.workspaceLayout.anchoredDock(.right)?.collapsed ?? false
                         let dockPaneId = geo.id
                         let cw = geo.config.collapsedWidth ?? 36
-                        layoutApply(&workspace.workspaceLayout,
-                                    opTilePanes(setCanvasMaximized: nil,
-                                                overridePane: collapsed ? (dockPaneId, cw) : nil))
+                        WindowLayoutRoute.applyAndSave(workspace)(
+                            opTilePanes(setCanvasMaximized: nil,
+                                        overridePane: collapsed ? (dockPaneId, cw) : nil))
                     }
                 }) {
                     // Same right-edge convention as the per-group
@@ -277,8 +278,9 @@ struct PaneFrameView<Content: View>: View {
             }
 
             Button(action: {
-                // OP_LOG 3d-2: route through the shared layout-op runtime.
-                layoutApply(&workspace.workspaceLayout, opHidePane(geo.kind))
+                // OP_LOG 3d-2: route through the shared layout-op runtime,
+                // saving the layout at once (row 396).
+                WindowLayoutRoute.applyAndSave(workspace)(opHidePane(geo.kind))
             }) {
                 SwiftUI.Text("\u{00D7}")
                     .font(.system(size: 12))
@@ -293,8 +295,9 @@ struct PaneFrameView<Content: View>: View {
         .gesture(paneDragGesture)
         .if(geo.config.doubleClickAction == .maximize) { view in
             view.onTapGesture(count: 2) {
-                // OP_LOG 3d-2: route through the shared layout-op runtime.
-                layoutApply(&workspace.workspaceLayout, opToggleCanvasMaximized())
+                // The action's YAML, as the Window menu runs it, saving the
+                // layout at once (row 396).
+                PaneTitleBarRoute.toggleMaximize(apply: WindowLayoutRoute.applyAndSave(workspace))
             }
         }
     }
