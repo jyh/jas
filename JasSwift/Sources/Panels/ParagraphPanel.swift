@@ -29,19 +29,16 @@ public enum ParagraphPanel {
         case "toggle_hanging_punctuation", "reset_paragraph_panel":
             guard let model = model else { return }
             LayersPanel.dispatchYamlAction(cmd, model: model)
-        case "open_paragraph_justification":
-            // Open the Justification dialog. The DockPanelView dispatch
-            // wrapper compares store.getDialogId() before/after and
-            // bridges the change to the SwiftUI overlay binding.
-            guard let model = model, let ws = WorkspaceData.load() else { return }
-            let store = model.stateStore
-            store.initDialog("paragraph_justification",
-                              defaults: ws.dialogStateDefaults("paragraph_justification"))
-        case "open_paragraph_hyphenation":
-            guard let model = model, let ws = WorkspaceData.load() else { return }
-            let store = model.stateStore
-            store.initDialog("paragraph_hyphenation",
-                              defaults: ws.dialogStateDefaults("paragraph_hyphenation"))
+        // Justification… and Hyphenation… run their actions' YAML
+        // (`open_dialog`, row 398), whose `init` reads the SELECTED
+        // paragraph's values; seeding only the state defaults showed the
+        // default where the paragraph held its own value, and OK then wrote
+        // it over. The DockPanelView dispatch wrapper compares
+        // store.getDialogId() before/after and bridges the change to the
+        // SwiftUI overlay binding.
+        case "open_paragraph_justification", "open_paragraph_hyphenation":
+            guard let model = model else { return }
+            LayersPanel.dispatchYamlAction(cmd, model: model)
         default:
             break
         }

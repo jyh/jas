@@ -92,3 +92,46 @@ private func wrapper(_ model: Model, _ i: Int) -> [String] {
     #expect(diags.map { "\($0.key) \($0.reason)" } == ["toggle_paragraph_field:no_such_field unknown_effect"])
     #expect(hyphenate() == "true", "an unknown field writes nothing")
 }
+
+// Row 398: the Paragraph menu's Justification… and Hyphenation… open their
+// dialogs through the actions' YAML (`open_dialog`), whose `init` reads the
+// SELECTED paragraph's values (`active_document.paragraph_wrappers.*`). A native
+// opener that seeds only the dialog's state defaults shows the default where the
+// paragraph holds its own value, and OK without an edit then writes the default
+// over it. The expected value is read from the parsed fixture, never typed.
+private func fixtureModel(_ name: String) throws -> Model {
+    let testsDir = (#filePath as NSString).deletingLastPathComponent
+    let jasSwift = ((testsDir as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
+    let path = ((jasSwift as NSString).appendingPathComponent("../test_fixtures/svg/\(name)") as NSString).standardizingPath
+    let data = try #require(FileManager.default.contents(atPath: path), "read \(path)")
+    let m = Model()
+    m.setDocumentForTest(svgToDocument(try #require(String(data: data, encoding: .utf8))))
+    return m
+}
+
+@Test func theParagraphDialogsOpenOnTheSelectedParagraphsValues() throws {
+    let cases: [(cmd: String, svg: String, key: String, read: (Tspan) -> Double?)] = [
+        ("open_paragraph_justification", "paragraph_justified.svg", "word_spacing_min", { $0.jasWordSpacingMin }),
+        ("open_paragraph_hyphenation", "paragraph_hyphenated_mixed.svg", "hyphenate_min_word", { $0.jasHyphenateMinWord }),
+    ]
+    for c in cases {
+        let model = try fixtureModel(c.svg)
+        select(model, 0)
+        guard case .text(let t) = model.document.getElement([0, 0]),
+              let w = t.tspans.first(where: { $0.jasRole == "paragraph" }) else {
+            Issue.record("\(c.svg): no paragraph wrapper on text [0, 0]"); continue
+        }
+        let held = try #require(c.read(w), "\(c.svg): the wrapper holds \(c.key)")
+        let dialogId = String(c.cmd.dropFirst("open_".count))
+        let ws = try #require(WorkspaceData.load())
+        let dflt = (ws.dialogStateDefaults(dialogId)[c.key] as? NSNumber)?.doubleValue
+        try #require(dflt != nil && dflt != held,
+                     "CONTROL: \(c.key)'s default (\(String(describing: dflt))) differs from the paragraph's \(held)")
+        var layout = WorkspaceLayout.defaultLayout()
+        let addr = PanelAddr(group: GroupAddr(dockId: DockId(0), groupIdx: 0), panelIdx: 0)
+        panelDispatch(.paragraph, cmd: c.cmd, addr: addr, layout: &layout, model: model)
+        #expect(model.stateStore.getDialogId() == dialogId, "\(c.cmd) opened \(String(describing: model.stateStore.getDialogId()))")
+        let shown = (model.stateStore.getDialog(c.key) as? NSNumber)?.doubleValue
+        #expect(shown == held, "\(c.cmd): the dialog shows \(c.key) = \(String(describing: shown)), the paragraph holds \(held)")
+    }
+}
