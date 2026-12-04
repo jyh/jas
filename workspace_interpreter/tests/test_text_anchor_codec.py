@@ -11,6 +11,7 @@ a path carries no anchor field.
 from __future__ import annotations
 
 from contextlib import contextmanager
+import json
 import os
 import sys
 import types
@@ -232,3 +233,66 @@ def test_bounds_falls_back_without_qguiapplication_when_pyside6_is_installed():
     # (4 * 10.0 = 40.0, middle shift = -20.0).
     with _fake_pyside6("qapp"):
         assert t.bounds() == (80.0, 50.0, 40.0, 10.0)
+
+
+def test_point_text_bounds_width_is_the_widest_line_bit_for_bit():
+    """Shared row-414 fixture: point-text bounds are
+    ``(x + anchor_shift(wmax), y, wmax, font_size * lines)`` EXACTLY under
+    this port's own measurer, never ``right - left``.
+    """
+    fixture_path = os.path.join(
+        os.path.dirname(__file__),
+        "..",
+        "..",
+        "test_fixtures",
+        "text_bounds",
+        "point_text_widths.json",
+    )
+    with open(fixture_path, encoding="utf-8") as f:
+        fx = json.load(f)
+    contents = fx["contents"]
+    xs = fx["x"]
+    sizes = fx["font_size"]
+    anchors = fx["text_anchor"]
+    y = float(fx["y"])
+    combinations = fx["combinations"]
+    loaded = 0
+    cases = 0
+    for c in contents:
+        lines = c.split("\n") if c else [""]
+        for x in xs:
+            x_f = float(x)
+            for size in sizes:
+                size_f = float(size)
+                for anchor in anchors:
+                    t = Text(
+                        x=x_f,
+                        y=y,
+                        content=c,
+                        font_size=size_f,
+                        text_anchor=anchor,
+                    )
+                    wmax = max(t.measure_line_widths(lines))
+                    bx, by, bw, bh = t.bounds()
+                    cases += 1
+                    if (x_f + wmax) - x_f != wmax:
+                        loaded += 1
+                    assert bw == wmax, (
+                        f"{c!r} x {x_f} size {size_f} anchor {anchor!r}: "
+                        f"width {bw!r}, widest line {wmax!r}"
+                    )
+                    assert bx == x_f + t.anchor_shift(wmax), (
+                        f"{c!r} x {x_f} anchor {anchor!r}: "
+                        f"left {bx!r}, expected {x_f + t.anchor_shift(wmax)!r}"
+                    )
+                    assert by == y and bh == len(lines) * size_f, (
+                        f"{c!r} x {x_f} size {size_f} anchor {anchor!r}: "
+                        f"y/h {(by, bh)!r}, expected {(y, len(lines) * size_f)!r}"
+                    )
+    assert cases == combinations, (
+        f"ran {cases} of the fixture's {combinations} combinations"
+    )
+    assert loaded > 0, (
+        "no case in the grid separates (x + w) - x from w: "
+        "the subject is not loaded"
+    )
