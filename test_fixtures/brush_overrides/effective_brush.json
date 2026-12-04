@@ -1,6 +1,6 @@
 {
   "_doc": "The effective brush a canvas draws a brushed path with (row 410). state.yaml stroke_brush_overrides: per-instance overrides are a 'partial dict layered over the master library brush at render time'. THE LAW: parse the element's overrides string as JSON; when it is an OBJECT, the effective brush is the master with each of the object's keys set to the object's value (SHALLOW: a key whose value is an object replaces the master's value whole; a key the master lacks is added); when the overrides are absent, empty, unparseable or any JSON value other than an object, the effective brush is the master unchanged. The master is never modified. Compare `expected` with the result as JSON values, NUMBERS BY VALUE (30 equals 30.0: a JSON writer may emit either). Every reader asserts the case count equals `count` and that at least one case's expected differs from its master (the corpus is loaded).",
-  "count": 13,
+  "count": 15,
   "cases": [
     {
       "name": "no_overrides",
@@ -546,6 +546,84 @@
         "spacing": 40,
         "flip_across": false,
         "flip_along": false
+      }
+    },
+    {
+      "name": "nested_partial_object_replaces_whole",
+      "_comment": "SHALLOW, separated from a deep merge: the override's object LACKS the master's `mode`, so replacing whole drops it ({min: 2}) where a deep merge would keep it ({mode: fixed, min: 2})",
+      "master": {
+        "name": "5 pt. Oval",
+        "slug": "oval_5pt",
+        "type": "calligraphic",
+        "angle": 45,
+        "roundness": 40,
+        "size": 5,
+        "angle_variation": {
+          "mode": "fixed"
+        },
+        "roundness_variation": {
+          "mode": "fixed"
+        },
+        "size_variation": {
+          "mode": "fixed"
+        }
+      },
+      "overrides": "{\"size_variation\":{\"min\":2}}",
+      "expected": {
+        "name": "5 pt. Oval",
+        "slug": "oval_5pt",
+        "type": "calligraphic",
+        "angle": 45,
+        "roundness": 40,
+        "size": 5,
+        "angle_variation": {
+          "mode": "fixed"
+        },
+        "roundness_variation": {
+          "mode": "fixed"
+        },
+        "size_variation": {
+          "min": 2
+        }
+      }
+    },
+    {
+      "name": "null_value_sets_the_key",
+      "_comment": "a null value SETS the key to null (the key stays, its value null); it does not remove the master's key",
+      "master": {
+        "name": "5 pt. Oval",
+        "slug": "oval_5pt",
+        "type": "calligraphic",
+        "angle": 45,
+        "roundness": 40,
+        "size": 5,
+        "angle_variation": {
+          "mode": "fixed"
+        },
+        "roundness_variation": {
+          "mode": "fixed"
+        },
+        "size_variation": {
+          "mode": "fixed"
+        }
+      },
+      "overrides": "{\"size\":null}",
+      "expected": {
+        "name": "5 pt. Oval",
+        "slug": "oval_5pt",
+        "type": "calligraphic",
+        "angle": 45,
+        "roundness": 40,
+        "size": null,
+        "angle_variation": {
+          "mode": "fixed"
+        },
+        "roundness_variation": {
+          "mode": "fixed"
+        },
+        "size_variation": {
+          "mode": "fixed"
+        }
       }
     }
   ]
