@@ -323,8 +323,26 @@ private func cgColor(_ c: Color) -> CGColor {
 // three choke points: the colour (`cgColor`, gradient stops, bristles), the
 // element alpha (`setElementAlpha`) and the element blend
 // (`setElementBlend`); `drawElement` drops an active mask while it is set.
-// One paint at a time on the main thread, restored by the caller.
-internal var _knockoutShapeOpaque = false
+//
+// Row 419: the mode is TASK-LOCAL, bound only for the paint that entered it.
+// It was one process-global `var` on the premise "one paint at a time on the
+// main thread", and Swift Testing paints on several threads at once: a paint
+// inside another thread's knockout window came out opaque (jyh/jas #1270's
+// Swift lane, alpha 255 for 32). A task-local bound from synchronous code is
+// bound for the current thread, so the canvas's own single-threaded walk is
+// unchanged.
+private enum KnockoutShapeMode {
+    @TaskLocal static var opaque = false
+}
+
+/// True while the current paint draws a knockout child as its SHAPE.
+internal var _knockoutShapeOpaque: Bool { KnockoutShapeMode.opaque }
+
+/// Run `body` in knockout SHAPE mode, the prior mode back after: the walk's
+/// one way into shape mode, visible only to the paint that runs `body`.
+internal func withKnockoutShapeOpaque<T>(_ body: () throws -> T) rethrows -> T {
+    try KnockoutShapeMode.$opaque.withValue(true, operation: body)
+}
 
 /// `ctx.setAlpha` for an element's own opacity product; 1 in shape mode.
 private func setElementAlpha(_ ctx: CGContext, _ a: CGFloat) {
@@ -2776,10 +2794,7 @@ internal func drawKnockoutLayers(_ ctx: CGContext, _ layers: [Layer],
         ctx.beginTransparencyLayer(auxiliaryInfo: nil)
         ctx.setBlendMode(.normal)
         ctx.setAlpha(1.0)
-        let prior = _knockoutShapeOpaque
-        _knockoutShapeOpaque = true
-        drawElement(ctx, .layer(layer))
-        _knockoutShapeOpaque = prior
+        withKnockoutShapeOpaque { drawElement(ctx, .layer(layer)) }
         ctx.endTransparencyLayer()
     }
     #if DEBUG
