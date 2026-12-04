@@ -4408,7 +4408,10 @@ actions:
       create — assemble a new brush dict from dialog state (name,
         type, type-specific params), call brush.append on the
         selected library, close the dialog. The slug is generated
-        from the brush_name (lowercased, non-alphanum stripped).
+        from the brush_name: lowercased, and each character that is
+        not alphanumeric REPLACED by `_`, one for one ("Wide  Nib!"
+        is `wide__nib_`); a slug the library already holds takes the
+        first free suffix `_2`, `_3`, ...
       library_edit — change NOTHING yet: open the Apply to Strokes
         confirm (apply_to_strokes_confirm) OVER Brush Options, which
         stays open with the person's edits pending. The confirm's
