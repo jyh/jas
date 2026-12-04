@@ -1772,7 +1772,7 @@ return `color`:
 | Function     | Description                                            |
 |--------------|--------------------------------------------------------|
 | `invert`     | RGB inversion: `rgb(255 - r, 255 - g, 255 - b)`.      |
-| `complement` | HSB hue rotation by 180°: `hsb((h + 180) % 360, s, b)`. Returns the input unchanged when saturation is 0 (achromatic). |
+| `complement` | HSB hue rotation by 180°: `hsb((h + 180) % 360, s, b)`, computed exactly: each channel becomes `max + min - c`, which keeps max and min and so S and B (`complement(#c86432)` is `#3296c8`). Returns the input unchanged when max equals min (a gray, saturation exactly 0); a near-gray such as `#fffefe` complements (`#feffff`). |
 
 These functions exist so that color transformations can be expressed
 as pure expressions inside `set` effects, keeping the effects
