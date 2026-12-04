@@ -15361,6 +15361,133 @@ mod tests {
                    vec![Unhandled::NoModel("brush.options_confirm".into())]);
     }
 
+    /// `test_fixtures/<rel>`, parsed. The corpus-completeness gate reads a
+    /// `read_fixture("<family>/<file>")` call as this runner's claim on the file.
+    fn read_fixture(rel: &str) -> serde_json::Value {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../test_fixtures")
+            .join(rel);
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        serde_json::from_str(&text)
+            .unwrap_or_else(|e| panic!("parse {}: {e}", path.display()))
+    }
+
+    #[test]
+    fn brush_options_confirm_corpus() {
+        let corpus = read_fixture("brush_confirm/cases.json");
+        let setup_svg = corpus["setup_svg"].as_str().expect("setup_svg");
+        let shared_libs = &corpus["libraries"];
+        let cases = corpus["cases"].as_array().expect("cases");
+        assert!(cases.len() >= 18, "expected at least 18 cases, got {}", cases.len());
+
+        // Precondition: setup_svg holds one layer with [path, line, rect].
+        let check_doc = crate::geometry::svg::svg_to_document(setup_svg);
+        let check_json: serde_json::Value = serde_json::from_str(
+            &crate::geometry::test_json::document_to_test_json(&check_doc),
+        ).expect("parse setup test json");
+        let check_types: Vec<&str> = check_json["layers"][0]["children"]
+            .as_array()
+            .expect("layer 0 children")
+            .iter()
+            .map(|c| c["type"].as_str().expect("child type"))
+            .collect();
+        assert_eq!(check_types, vec!["path", "line", "rect"]);
+
+        for tc in cases {
+            let name = tc["name"].as_str().expect("case name");
+            let libs = tc.get("libraries").unwrap_or(shared_libs);
+            let mut store = StateStore::new();
+            store.set_data(serde_json::json!({"brush_libraries": libs}));
+
+            let state: std::collections::HashMap<String, serde_json::Value> = tc["state"]
+                .as_object()
+                .unwrap_or_else(|| panic!("case {name}: state must be an object"))
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            let params: std::collections::HashMap<String, serde_json::Value> = tc["params"]
+                .as_object()
+                .unwrap_or_else(|| panic!("case {name}: params must be an object"))
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            store.init_dialog("brush_options", state, Some(params));
+
+            let has_doc = tc.get("document").and_then(|v| v.as_bool()).unwrap_or(true);
+            let batch = [serde_json::json!({"brush.options_confirm": {}})];
+            if has_doc {
+                let mut doc = crate::geometry::svg::svg_to_document(setup_svg);
+                if let Some(select) = tc.get("select").and_then(|v| v.as_array()) {
+                    doc.selection = select
+                        .iter()
+                        .map(|idx| {
+                            crate::document::document::ElementSelection::all(vec![
+                                0,
+                                idx.as_u64().expect("select index") as usize,
+                            ])
+                        })
+                        .collect();
+                }
+                let mut model = Model::new(doc, None);
+                let report = run_effects(
+                    &batch,
+                    &serde_json::json!({}),
+                    &mut store,
+                    Some(&mut model),
+                    None,
+                    None,
+                    None,
+                );
+                assert_eq!(report.unhandled, vec![], "case {name}: unexpected unhandled");
+
+                let out_json: serde_json::Value = serde_json::from_str(
+                    &crate::geometry::test_json::document_to_test_json(model.document()),
+                ).expect("parse output test json");
+                let actual_children: serde_json::Value = serde_json::Value::Array(
+                    out_json["layers"][0]["children"]
+                        .as_array()
+                        .expect("layer 0 children")
+                        .iter()
+                        .map(|c| {
+                            serde_json::json!({
+                                "type": c["type"],
+                                "stroke_brush_overrides": c.get("stroke_brush_overrides")
+                                    .cloned()
+                                    .unwrap_or(serde_json::Value::Null),
+                            })
+                        })
+                        .collect(),
+                );
+                assert_eq!(
+                    actual_children, tc["expected_children"],
+                    "case {name}: children mismatch",
+                );
+            } else {
+                let report = run_effects(
+                    &batch,
+                    &serde_json::json!({}),
+                    &mut store,
+                    None,
+                    None,
+                    None,
+                    None,
+                );
+                assert_eq!(
+                    report.unhandled,
+                    vec![Unhandled::NoModel("brush.options_confirm".into())],
+                    "case {name}: expected NoModel",
+                );
+            }
+
+            assert_eq!(
+                store.get_data_path("brush_libraries"),
+                tc["expected_libraries"],
+                "case {name}: libraries mismatch",
+            );
+        }
+    }
+
     /// The Brushes menu's Sort by Name and Select All Unused, row for row with
     /// the reference's `TestSortBrushesByName` / `TestSelectAllUnusedBrushes`.
     /// Both were log-only stubs in every port.

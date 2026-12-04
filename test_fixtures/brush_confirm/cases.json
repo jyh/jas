@@ -1,0 +1,1653 @@
+{
+  "_doc": [
+    "Brush Options confirm (`brush.options_confirm`) cross-language corpus.",
+    "The law is Rust's `brush_options_confirm_dispatch` (`jas_dioxus/src/interpreter/effects.rs`)",
+    "and `Controller::set_selection_stroke_brush_overrides` (`jas_dioxus/src/document/controller.rs`).",
+    "",
+    "Run by Rust (`jas_dioxus/src/interpreter/effects.rs`, `brush_options_confirm_corpus`) and",
+    "the Python reference interpreter (`workspace_interpreter/tests/test_brush_confirm.py`).",
+    "Each case seeds `brush_libraries` (using the case's `libraries` if present, else the shared",
+    "`libraries`, where `lib_b` is listed before `lib_a` to test sorted-key fallback), opens",
+    "`brush_options` with `state` and `params`, loads `setup_svg` with `select` children of",
+    "layer 0 selected (unless `document` is false), runs `[{\"brush.options_confirm\": {}}]`,",
+    "and compares `brush_libraries` and every child of layer 0 (`type`, `stroke_brush_overrides`).",
+    "Numbers the law writes (`angle`, `roundness`, `size`) are floats (with `.0`); numbers kept",
+    "untouched retain their input representation."
+  ],
+  "setup_svg": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"200\" viewBox=\"0 0 200 200\"><g inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><path id=\"path-1\" d=\"M0,0 L40,0 L40,40\" fill=\"none\" stroke=\"rgb(0,0,0)\" stroke-width=\"1\"/><line id=\"line-1\" x1=\"0\" y1=\"60\" x2=\"80\" y2=\"60\" stroke=\"rgb(0,0,0)\" stroke-width=\"1\"/><rect id=\"rect-1\" x=\"10\" y=\"90\" width=\"40\" height=\"30\" fill=\"none\" stroke=\"rgb(0,0,0)\" stroke-width=\"1\"/></g></svg>",
+  "libraries": {
+    "lib_b": {
+      "name": "Library B",
+      "brushes": [
+        {
+          "name": "Beta",
+          "slug": "beta",
+          "type": "calligraphic",
+          "angle": 15.0,
+          "roundness": 80.0,
+          "size": 8.0,
+          "angle_variation": {"mode": "fixed"},
+          "roundness_variation": {"mode": "fixed"},
+          "size_variation": {"mode": "fixed"}
+        }
+      ]
+    },
+    "lib_a": {
+      "name": "Library A",
+      "brushes": [
+        {
+          "name": "Alpha",
+          "slug": "alpha",
+          "type": "calligraphic",
+          "angle": 10.0,
+          "roundness": 90.0,
+          "size": 6.0,
+          "custom_tag": "keep-me"
+        },
+        {
+          "name": "Alpha 2",
+          "slug": "alpha_2",
+          "type": "calligraphic",
+          "angle": 20.0,
+          "roundness": 75.0,
+          "size": 4.0
+        }
+      ]
+    }
+  },
+  "cases": [
+    {
+      "name": "create_int_angle_and_defaults",
+      "pins": "create converts integer angle 30 to float 30.0 and fills default roundness 100.0, size 5.0, and fixed variations",
+      "params": {"mode": "create", "library": "lib_a"},
+      "state": {"brush_name": "Flat Nib", "brush_type": "calligraphic", "angle": 30},
+      "expected_libraries": {
+        "lib_b": {
+          "name": "Library B",
+          "brushes": [
+            {
+              "name": "Beta",
+              "slug": "beta",
+              "type": "calligraphic",
+              "angle": 15.0,
+              "roundness": 80.0,
+              "size": 8.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        },
+        "lib_a": {
+          "name": "Library A",
+          "brushes": [
+            {
+              "name": "Alpha",
+              "slug": "alpha",
+              "type": "calligraphic",
+              "angle": 10.0,
+              "roundness": 90.0,
+              "size": 6.0,
+              "custom_tag": "keep-me"
+            },
+            {
+              "name": "Alpha 2",
+              "slug": "alpha_2",
+              "type": "calligraphic",
+              "angle": 20.0,
+              "roundness": 75.0,
+              "size": 4.0
+            },
+            {
+              "name": "Flat Nib",
+              "slug": "flat_nib",
+              "type": "calligraphic",
+              "angle": 30.0,
+              "roundness": 100.0,
+              "size": 5.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        }
+      },
+      "expected_children": [
+        {"type": "path", "stroke_brush_overrides": null},
+        {"type": "line", "stroke_brush_overrides": null},
+        {"type": "rect", "stroke_brush_overrides": null}
+      ]
+    },
+    {
+      "name": "create_zero_roundness_and_size",
+      "pins": "create keeps present 0 for roundness and size as 0.0 instead of falling back to defaults",
+      "params": {"mode": "create", "library": "lib_a"},
+      "state": {"brush_name": "Hairline", "roundness": 0, "size": 0},
+      "expected_libraries": {
+        "lib_b": {
+          "name": "Library B",
+          "brushes": [
+            {
+              "name": "Beta",
+              "slug": "beta",
+              "type": "calligraphic",
+              "angle": 15.0,
+              "roundness": 80.0,
+              "size": 8.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        },
+        "lib_a": {
+          "name": "Library A",
+          "brushes": [
+            {
+              "name": "Alpha",
+              "slug": "alpha",
+              "type": "calligraphic",
+              "angle": 10.0,
+              "roundness": 90.0,
+              "size": 6.0,
+              "custom_tag": "keep-me"
+            },
+            {
+              "name": "Alpha 2",
+              "slug": "alpha_2",
+              "type": "calligraphic",
+              "angle": 20.0,
+              "roundness": 75.0,
+              "size": 4.0
+            },
+            {
+              "name": "Hairline",
+              "slug": "hairline",
+              "type": "calligraphic",
+              "angle": 0.0,
+              "roundness": 0.0,
+              "size": 0.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        }
+      },
+      "expected_children": [
+        {"type": "path", "stroke_brush_overrides": null},
+        {"type": "line", "stroke_brush_overrides": null},
+        {"type": "rect", "stroke_brush_overrides": null}
+      ]
+    },
+    {
+      "name": "create_slug_collision_skips_to_3",
+      "pins": "create on duplicate name Alpha skips existing alpha and alpha_2 to mint slug alpha_3",
+      "params": {"mode": "create", "library": "lib_a"},
+      "state": {"brush_name": "Alpha"},
+      "expected_libraries": {
+        "lib_b": {
+          "name": "Library B",
+          "brushes": [
+            {
+              "name": "Beta",
+              "slug": "beta",
+              "type": "calligraphic",
+              "angle": 15.0,
+              "roundness": 80.0,
+              "size": 8.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        },
+        "lib_a": {
+          "name": "Library A",
+          "brushes": [
+            {
+              "name": "Alpha",
+              "slug": "alpha",
+              "type": "calligraphic",
+              "angle": 10.0,
+              "roundness": 90.0,
+              "size": 6.0,
+              "custom_tag": "keep-me"
+            },
+            {
+              "name": "Alpha 2",
+              "slug": "alpha_2",
+              "type": "calligraphic",
+              "angle": 20.0,
+              "roundness": 75.0,
+              "size": 4.0
+            },
+            {
+              "name": "Alpha",
+              "slug": "alpha_3",
+              "type": "calligraphic",
+              "angle": 0.0,
+              "roundness": 100.0,
+              "size": 5.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        }
+      },
+      "expected_children": [
+        {"type": "path", "stroke_brush_overrides": null},
+        {"type": "line", "stroke_brush_overrides": null},
+        {"type": "rect", "stroke_brush_overrides": null}
+      ]
+    },
+    {
+      "name": "create_slug_replaces_each_non_alnum_one_for_one",
+      "pins": "create slug lowercases ASCII alphanumerics and replaces every other char one-for-one with underscore",
+      "params": {"mode": "create", "library": "lib_a"},
+      "state": {"brush_name": "Wide  Nib!"},
+      "expected_libraries": {
+        "lib_b": {
+          "name": "Library B",
+          "brushes": [
+            {
+              "name": "Beta",
+              "slug": "beta",
+              "type": "calligraphic",
+              "angle": 15.0,
+              "roundness": 80.0,
+              "size": 8.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        },
+        "lib_a": {
+          "name": "Library A",
+          "brushes": [
+            {
+              "name": "Alpha",
+              "slug": "alpha",
+              "type": "calligraphic",
+              "angle": 10.0,
+              "roundness": 90.0,
+              "size": 6.0,
+              "custom_tag": "keep-me"
+            },
+            {
+              "name": "Alpha 2",
+              "slug": "alpha_2",
+              "type": "calligraphic",
+              "angle": 20.0,
+              "roundness": 75.0,
+              "size": 4.0
+            },
+            {
+              "name": "Wide  Nib!",
+              "slug": "wide__nib_",
+              "type": "calligraphic",
+              "angle": 0.0,
+              "roundness": 100.0,
+              "size": 5.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        }
+      },
+      "expected_children": [
+        {"type": "path", "stroke_brush_overrides": null},
+        {"type": "line", "stroke_brush_overrides": null},
+        {"type": "rect", "stroke_brush_overrides": null}
+      ]
+    },
+    {
+      "name": "create_art_brush_omits_calligraphic_fields",
+      "pins": "create with brush_type art writes only name, slug, and type",
+      "params": {"mode": "create", "library": "lib_a"},
+      "state": {"brush_name": "Charcoal", "brush_type": "art", "angle": 45, "roundness": 50, "size": 12},
+      "expected_libraries": {
+        "lib_b": {
+          "name": "Library B",
+          "brushes": [
+            {
+              "name": "Beta",
+              "slug": "beta",
+              "type": "calligraphic",
+              "angle": 15.0,
+              "roundness": 80.0,
+              "size": 8.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        },
+        "lib_a": {
+          "name": "Library A",
+          "brushes": [
+            {
+              "name": "Alpha",
+              "slug": "alpha",
+              "type": "calligraphic",
+              "angle": 10.0,
+              "roundness": 90.0,
+              "size": 6.0,
+              "custom_tag": "keep-me"
+            },
+            {
+              "name": "Alpha 2",
+              "slug": "alpha_2",
+              "type": "calligraphic",
+              "angle": 20.0,
+              "roundness": 75.0,
+              "size": 4.0
+            },
+            {
+              "name": "Charcoal",
+              "slug": "charcoal",
+              "type": "art"
+            }
+          ]
+        }
+      },
+      "expected_children": [
+        {"type": "path", "stroke_brush_overrides": null},
+        {"type": "line", "stroke_brush_overrides": null},
+        {"type": "rect", "stroke_brush_overrides": null}
+      ]
+    },
+    {
+      "name": "create_without_library_picks_first_sorted_library",
+      "pins": "create with no library param targets the first brush_libraries key in sorted order (lib_a, not insertion-first lib_b)",
+      "params": {"mode": "create"},
+      "state": {"brush_name": "Sorted Pick"},
+      "expected_libraries": {
+        "lib_b": {
+          "name": "Library B",
+          "brushes": [
+            {
+              "name": "Beta",
+              "slug": "beta",
+              "type": "calligraphic",
+              "angle": 15.0,
+              "roundness": 80.0,
+              "size": 8.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        },
+        "lib_a": {
+          "name": "Library A",
+          "brushes": [
+            {
+              "name": "Alpha",
+              "slug": "alpha",
+              "type": "calligraphic",
+              "angle": 10.0,
+              "roundness": 90.0,
+              "size": 6.0,
+              "custom_tag": "keep-me"
+            },
+            {
+              "name": "Alpha 2",
+              "slug": "alpha_2",
+              "type": "calligraphic",
+              "angle": 20.0,
+              "roundness": 75.0,
+              "size": 4.0
+            },
+            {
+              "name": "Sorted Pick",
+              "slug": "sorted_pick",
+              "type": "calligraphic",
+              "angle": 0.0,
+              "roundness": 100.0,
+              "size": 5.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        }
+      },
+      "expected_children": [
+        {"type": "path", "stroke_brush_overrides": null},
+        {"type": "line", "stroke_brush_overrides": null},
+        {"type": "rect", "stroke_brush_overrides": null}
+      ]
+    },
+    {
+      "name": "create_missing_brush_name_defaults_to_brush",
+      "pins": "create with absent brush_name defaults to name Brush and slug brush",
+      "params": {"mode": "create", "library": "lib_a"},
+      "state": {},
+      "expected_libraries": {
+        "lib_b": {
+          "name": "Library B",
+          "brushes": [
+            {
+              "name": "Beta",
+              "slug": "beta",
+              "type": "calligraphic",
+              "angle": 15.0,
+              "roundness": 80.0,
+              "size": 8.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        },
+        "lib_a": {
+          "name": "Library A",
+          "brushes": [
+            {
+              "name": "Alpha",
+              "slug": "alpha",
+              "type": "calligraphic",
+              "angle": 10.0,
+              "roundness": 90.0,
+              "size": 6.0,
+              "custom_tag": "keep-me"
+            },
+            {
+              "name": "Alpha 2",
+              "slug": "alpha_2",
+              "type": "calligraphic",
+              "angle": 20.0,
+              "roundness": 75.0,
+              "size": 4.0
+            },
+            {
+              "name": "Brush",
+              "slug": "brush",
+              "type": "calligraphic",
+              "angle": 0.0,
+              "roundness": 100.0,
+              "size": 5.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        }
+      },
+      "expected_children": [
+        {"type": "path", "stroke_brush_overrides": null},
+        {"type": "line", "stroke_brush_overrides": null},
+        {"type": "rect", "stroke_brush_overrides": null}
+      ]
+    },
+    {
+      "name": "create_missing_mode_defaults_to_create",
+      "pins": "absent mode param defaults to create",
+      "params": {"library": "lib_a"},
+      "state": {"brush_name": "Default Mode"},
+      "expected_libraries": {
+        "lib_b": {
+          "name": "Library B",
+          "brushes": [
+            {
+              "name": "Beta",
+              "slug": "beta",
+              "type": "calligraphic",
+              "angle": 15.0,
+              "roundness": 80.0,
+              "size": 8.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        },
+        "lib_a": {
+          "name": "Library A",
+          "brushes": [
+            {
+              "name": "Alpha",
+              "slug": "alpha",
+              "type": "calligraphic",
+              "angle": 10.0,
+              "roundness": 90.0,
+              "size": 6.0,
+              "custom_tag": "keep-me"
+            },
+            {
+              "name": "Alpha 2",
+              "slug": "alpha_2",
+              "type": "calligraphic",
+              "angle": 20.0,
+              "roundness": 75.0,
+              "size": 4.0
+            },
+            {
+              "name": "Default Mode",
+              "slug": "default_mode",
+              "type": "calligraphic",
+              "angle": 0.0,
+              "roundness": 100.0,
+              "size": 5.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        }
+      },
+      "expected_children": [
+        {"type": "path", "stroke_brush_overrides": null},
+        {"type": "line", "stroke_brush_overrides": null},
+        {"type": "rect", "stroke_brush_overrides": null}
+      ]
+    },
+    {
+      "name": "create_preserves_given_size_variation",
+      "pins": "create keeps a non-null size_variation verbatim and defaults absent or null variations to fixed",
+      "params": {"mode": "create", "library": "lib_a"},
+      "state": {
+        "brush_name": "Pressure Pen",
+        "angle_variation": null,
+        "size_variation": {"mode": "pressure", "variation": 4}
+      },
+      "expected_libraries": {
+        "lib_b": {
+          "name": "Library B",
+          "brushes": [
+            {
+              "name": "Beta",
+              "slug": "beta",
+              "type": "calligraphic",
+              "angle": 15.0,
+              "roundness": 80.0,
+              "size": 8.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        },
+        "lib_a": {
+          "name": "Library A",
+          "brushes": [
+            {
+              "name": "Alpha",
+              "slug": "alpha",
+              "type": "calligraphic",
+              "angle": 10.0,
+              "roundness": 90.0,
+              "size": 6.0,
+              "custom_tag": "keep-me"
+            },
+            {
+              "name": "Alpha 2",
+              "slug": "alpha_2",
+              "type": "calligraphic",
+              "angle": 20.0,
+              "roundness": 75.0,
+              "size": 4.0
+            },
+            {
+              "name": "Pressure Pen",
+              "slug": "pressure_pen",
+              "type": "calligraphic",
+              "angle": 0.0,
+              "roundness": 100.0,
+              "size": 5.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "pressure", "variation": 4}
+            }
+          ]
+        }
+      },
+      "expected_children": [
+        {"type": "path", "stroke_brush_overrides": null},
+        {"type": "line", "stroke_brush_overrides": null},
+        {"type": "rect", "stroke_brush_overrides": null}
+      ]
+    },
+    {
+      "name": "library_edit_calligraphic_patches_in_place_keeping_extra_keys",
+      "pins": "library_edit with calligraphic type patches alpha in place with angle 45.0, default roundness/size/variations, preserving index, slug, and extra keys",
+      "params": {"mode": "library_edit", "library": "lib_a", "brush_slug": "alpha"},
+      "state": {"brush_name": "Alpha Edited", "brush_type": "calligraphic", "angle": 45},
+      "expected_libraries": {
+        "lib_b": {
+          "name": "Library B",
+          "brushes": [
+            {
+              "name": "Beta",
+              "slug": "beta",
+              "type": "calligraphic",
+              "angle": 15.0,
+              "roundness": 80.0,
+              "size": 8.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        },
+        "lib_a": {
+          "name": "Library A",
+          "brushes": [
+            {
+              "name": "Alpha Edited",
+              "slug": "alpha",
+              "type": "calligraphic",
+              "angle": 45.0,
+              "roundness": 100.0,
+              "size": 5.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"},
+              "custom_tag": "keep-me"
+            },
+            {
+              "name": "Alpha 2",
+              "slug": "alpha_2",
+              "type": "calligraphic",
+              "angle": 20.0,
+              "roundness": 75.0,
+              "size": 4.0
+            }
+          ]
+        }
+      },
+      "expected_children": [
+        {"type": "path", "stroke_brush_overrides": null},
+        {"type": "line", "stroke_brush_overrides": null},
+        {"type": "rect", "stroke_brush_overrides": null}
+      ]
+    },
+    {
+      "name": "library_edit_art_patches_only_name",
+      "pins": "library_edit with state brush_type art updates only name and leaves existing calligraphic fields and extra keys intact",
+      "params": {"mode": "library_edit", "library": "lib_a", "brush_slug": "alpha"},
+      "state": {"brush_name": "Alpha Renamed", "brush_type": "art", "angle": 77, "size": 99},
+      "expected_libraries": {
+        "lib_b": {
+          "name": "Library B",
+          "brushes": [
+            {
+              "name": "Beta",
+              "slug": "beta",
+              "type": "calligraphic",
+              "angle": 15.0,
+              "roundness": 80.0,
+              "size": 8.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        },
+        "lib_a": {
+          "name": "Library A",
+          "brushes": [
+            {
+              "name": "Alpha Renamed",
+              "slug": "alpha",
+              "type": "calligraphic",
+              "angle": 10.0,
+              "roundness": 90.0,
+              "size": 6.0,
+              "custom_tag": "keep-me"
+            },
+            {
+              "name": "Alpha 2",
+              "slug": "alpha_2",
+              "type": "calligraphic",
+              "angle": 20.0,
+              "roundness": 75.0,
+              "size": 4.0
+            }
+          ]
+        }
+      },
+      "expected_children": [
+        {"type": "path", "stroke_brush_overrides": null},
+        {"type": "line", "stroke_brush_overrides": null},
+        {"type": "rect", "stroke_brush_overrides": null}
+      ]
+    },
+    {
+      "name": "library_edit_empty_slug_is_noop",
+      "pins": "library_edit with empty brush_slug leaves libraries unchanged",
+      "params": {"mode": "library_edit", "library": "lib_a", "brush_slug": ""},
+      "state": {"brush_name": "Ignored"},
+      "expected_libraries": {
+        "lib_b": {
+          "name": "Library B",
+          "brushes": [
+            {
+              "name": "Beta",
+              "slug": "beta",
+              "type": "calligraphic",
+              "angle": 15.0,
+              "roundness": 80.0,
+              "size": 8.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        },
+        "lib_a": {
+          "name": "Library A",
+          "brushes": [
+            {
+              "name": "Alpha",
+              "slug": "alpha",
+              "type": "calligraphic",
+              "angle": 10.0,
+              "roundness": 90.0,
+              "size": 6.0,
+              "custom_tag": "keep-me"
+            },
+            {
+              "name": "Alpha 2",
+              "slug": "alpha_2",
+              "type": "calligraphic",
+              "angle": 20.0,
+              "roundness": 75.0,
+              "size": 4.0
+            }
+          ]
+        }
+      },
+      "expected_children": [
+        {"type": "path", "stroke_brush_overrides": null},
+        {"type": "line", "stroke_brush_overrides": null},
+        {"type": "rect", "stroke_brush_overrides": null}
+      ]
+    },
+    {
+      "name": "library_edit_unknown_slug_is_noop",
+      "pins": "library_edit with unknown brush_slug leaves libraries unchanged",
+      "params": {"mode": "library_edit", "library": "lib_a", "brush_slug": "no_such_slug"},
+      "state": {"brush_name": "Ignored"},
+      "expected_libraries": {
+        "lib_b": {
+          "name": "Library B",
+          "brushes": [
+            {
+              "name": "Beta",
+              "slug": "beta",
+              "type": "calligraphic",
+              "angle": 15.0,
+              "roundness": 80.0,
+              "size": 8.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        },
+        "lib_a": {
+          "name": "Library A",
+          "brushes": [
+            {
+              "name": "Alpha",
+              "slug": "alpha",
+              "type": "calligraphic",
+              "angle": 10.0,
+              "roundness": 90.0,
+              "size": 6.0,
+              "custom_tag": "keep-me"
+            },
+            {
+              "name": "Alpha 2",
+              "slug": "alpha_2",
+              "type": "calligraphic",
+              "angle": 20.0,
+              "roundness": 75.0,
+              "size": 4.0
+            }
+          ]
+        }
+      },
+      "expected_children": [
+        {"type": "path", "stroke_brush_overrides": null},
+        {"type": "line", "stroke_brush_overrides": null},
+        {"type": "rect", "stroke_brush_overrides": null}
+      ]
+    },
+    {
+      "name": "instance_edit_sets_overrides_on_path_and_promotes_line",
+      "pins": "instance_edit writes compact float JSON overrides to selected Path and promoted Line, leaving Rect and libraries unchanged",
+      "params": {"mode": "instance_edit", "library": "lib_a", "brush_slug": "alpha"},
+      "state": {"brush_name": "Alpha", "brush_type": "calligraphic", "angle": 30, "roundness": 60, "size": 40},
+      "select": [0, 1, 2],
+      "expected_libraries": {
+        "lib_b": {
+          "name": "Library B",
+          "brushes": [
+            {
+              "name": "Beta",
+              "slug": "beta",
+              "type": "calligraphic",
+              "angle": 15.0,
+              "roundness": 80.0,
+              "size": 8.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        },
+        "lib_a": {
+          "name": "Library A",
+          "brushes": [
+            {
+              "name": "Alpha",
+              "slug": "alpha",
+              "type": "calligraphic",
+              "angle": 10.0,
+              "roundness": 90.0,
+              "size": 6.0,
+              "custom_tag": "keep-me"
+            },
+            {
+              "name": "Alpha 2",
+              "slug": "alpha_2",
+              "type": "calligraphic",
+              "angle": 20.0,
+              "roundness": 75.0,
+              "size": 4.0
+            }
+          ]
+        }
+      },
+      "expected_children": [
+        {"type": "path", "stroke_brush_overrides": "{\"angle\":30.0,\"roundness\":60.0,\"size\":40.0}"},
+        {"type": "path", "stroke_brush_overrides": "{\"angle\":30.0,\"roundness\":60.0,\"size\":40.0}"},
+        {"type": "rect", "stroke_brush_overrides": null}
+      ]
+    },
+    {
+      "name": "instance_edit_with_no_libraries_is_noop",
+      "pins": "instance_edit returns before mode dispatch when brush_libraries is empty, leaving selected children unchanged",
+      "libraries": {},
+      "params": {"mode": "instance_edit"},
+      "state": {"angle": 30, "roundness": 60, "size": 40},
+      "select": [0, 1, 2],
+      "expected_libraries": {},
+      "expected_children": [
+        {"type": "path", "stroke_brush_overrides": null},
+        {"type": "line", "stroke_brush_overrides": null},
+        {"type": "rect", "stroke_brush_overrides": null}
+      ]
+    },
+    {
+      "name": "unknown_mode_is_noop",
+      "pins": "an unknown mode leaves libraries and document unchanged",
+      "params": {"mode": "mystery", "library": "lib_a"},
+      "state": {"brush_name": "Should Not Appear"},
+      "select": [0, 1, 2],
+      "expected_libraries": {
+        "lib_b": {
+          "name": "Library B",
+          "brushes": [
+            {
+              "name": "Beta",
+              "slug": "beta",
+              "type": "calligraphic",
+              "angle": 15.0,
+              "roundness": 80.0,
+              "size": 8.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        },
+        "lib_a": {
+          "name": "Library A",
+          "brushes": [
+            {
+              "name": "Alpha",
+              "slug": "alpha",
+              "type": "calligraphic",
+              "angle": 10.0,
+              "roundness": 90.0,
+              "size": 6.0,
+              "custom_tag": "keep-me"
+            },
+            {
+              "name": "Alpha 2",
+              "slug": "alpha_2",
+              "type": "calligraphic",
+              "angle": 20.0,
+              "roundness": 75.0,
+              "size": 4.0
+            }
+          ]
+        }
+      },
+      "expected_children": [
+        {"type": "path", "stroke_brush_overrides": null},
+        {"type": "line", "stroke_brush_overrides": null},
+        {"type": "rect", "stroke_brush_overrides": null}
+      ]
+    },
+    {
+      "name": "no_document_create_is_noop",
+      "pins": "with no document, create leaves libraries unchanged and Rust reports NoModel",
+      "document": false,
+      "params": {"mode": "create", "library": "lib_a"},
+      "state": {"brush_name": "No Doc"},
+      "expected_libraries": {
+        "lib_b": {
+          "name": "Library B",
+          "brushes": [
+            {
+              "name": "Beta",
+              "slug": "beta",
+              "type": "calligraphic",
+              "angle": 15.0,
+              "roundness": 80.0,
+              "size": 8.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        },
+        "lib_a": {
+          "name": "Library A",
+          "brushes": [
+            {
+              "name": "Alpha",
+              "slug": "alpha",
+              "type": "calligraphic",
+              "angle": 10.0,
+              "roundness": 90.0,
+              "size": 6.0,
+              "custom_tag": "keep-me"
+            },
+            {
+              "name": "Alpha 2",
+              "slug": "alpha_2",
+              "type": "calligraphic",
+              "angle": 20.0,
+              "roundness": 75.0,
+              "size": 4.0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "create_string_size_falls_back_to_default",
+      "pins": "create treats wrong-type string size '20' as absent and writes default 5.0",
+      "params": {"mode": "create", "library": "lib_a"},
+      "state": {"brush_name": "Bad Size", "size": "20"},
+      "expected_libraries": {
+        "lib_b": {
+          "name": "Library B",
+          "brushes": [
+            {
+              "name": "Beta",
+              "slug": "beta",
+              "type": "calligraphic",
+              "angle": 15.0,
+              "roundness": 80.0,
+              "size": 8.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        },
+        "lib_a": {
+          "name": "Library A",
+          "brushes": [
+            {
+              "name": "Alpha",
+              "slug": "alpha",
+              "type": "calligraphic",
+              "angle": 10.0,
+              "roundness": 90.0,
+              "size": 6.0,
+              "custom_tag": "keep-me"
+            },
+            {
+              "name": "Alpha 2",
+              "slug": "alpha_2",
+              "type": "calligraphic",
+              "angle": 20.0,
+              "roundness": 75.0,
+              "size": 4.0
+            },
+            {
+              "name": "Bad Size",
+              "slug": "bad_size",
+              "type": "calligraphic",
+              "angle": 0.0,
+              "roundness": 100.0,
+              "size": 5.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        }
+      },
+      "expected_children": [
+        {"type": "path", "stroke_brush_overrides": null},
+        {"type": "line", "stroke_brush_overrides": null},
+        {"type": "rect", "stroke_brush_overrides": null}
+      ]
+    },
+    {
+      "name": "empty_mode_is_noop",
+      "pins": "present empty-string mode '' is kept and runs nothing rather than defaulting to create",
+      "params": {"mode": "", "library": "lib_a"},
+      "state": {"brush_name": "Empty Mode"},
+      "expected_libraries": {
+        "lib_b": {
+          "name": "Library B",
+          "brushes": [
+            {
+              "name": "Beta",
+              "slug": "beta",
+              "type": "calligraphic",
+              "angle": 15.0,
+              "roundness": 80.0,
+              "size": 8.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        },
+        "lib_a": {
+          "name": "Library A",
+          "brushes": [
+            {
+              "name": "Alpha",
+              "slug": "alpha",
+              "type": "calligraphic",
+              "angle": 10.0,
+              "roundness": 90.0,
+              "size": 6.0,
+              "custom_tag": "keep-me"
+            },
+            {
+              "name": "Alpha 2",
+              "slug": "alpha_2",
+              "type": "calligraphic",
+              "angle": 20.0,
+              "roundness": 75.0,
+              "size": 4.0
+            }
+          ]
+        }
+      },
+      "expected_children": [
+        {"type": "path", "stroke_brush_overrides": null},
+        {"type": "line", "stroke_brush_overrides": null},
+        {"type": "rect", "stroke_brush_overrides": null}
+      ]
+    },
+    {
+      "name": "create_bool_numbers_and_non_string_name_use_defaults",
+      "pins": "wrong-type bools for angle/roundness/size and non-string brush_name/brush_type fall back to defaults",
+      "params": {"mode": "create", "library": "lib_a"},
+      "state": {"brush_name": 123, "brush_type": 99, "angle": true, "roundness": false, "size": true},
+      "expected_libraries": {
+        "lib_b": {
+          "name": "Library B",
+          "brushes": [
+            {
+              "name": "Beta",
+              "slug": "beta",
+              "type": "calligraphic",
+              "angle": 15.0,
+              "roundness": 80.0,
+              "size": 8.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        },
+        "lib_a": {
+          "name": "Library A",
+          "brushes": [
+            {
+              "name": "Alpha",
+              "slug": "alpha",
+              "type": "calligraphic",
+              "angle": 10.0,
+              "roundness": 90.0,
+              "size": 6.0,
+              "custom_tag": "keep-me"
+            },
+            {
+              "name": "Alpha 2",
+              "slug": "alpha_2",
+              "type": "calligraphic",
+              "angle": 20.0,
+              "roundness": 75.0,
+              "size": 4.0
+            },
+            {
+              "name": "Brush",
+              "slug": "brush",
+              "type": "calligraphic",
+              "angle": 0.0,
+              "roundness": 100.0,
+              "size": 5.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        }
+      },
+      "expected_children": [
+        {"type": "path", "stroke_brush_overrides": null},
+        {"type": "line", "stroke_brush_overrides": null},
+        {"type": "rect", "stroke_brush_overrides": null}
+      ]
+    },
+    {
+      "name": "create_starts_brushes_list_when_absent",
+      "pins": "create starts a new brushes list on a library object that lacks one",
+      "libraries": {
+        "lib_bare": {"name": "Bare"}
+      },
+      "params": {"mode": "create", "library": "lib_bare"},
+      "state": {"brush_name": "First"},
+      "expected_libraries": {
+        "lib_bare": {
+          "name": "Bare",
+          "brushes": [
+            {
+              "name": "First",
+              "slug": "first",
+              "type": "calligraphic",
+              "angle": 0.0,
+              "roundness": 100.0,
+              "size": 5.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        }
+      },
+      "expected_children": [
+        {"type": "path", "stroke_brush_overrides": null},
+        {"type": "line", "stroke_brush_overrides": null},
+        {"type": "rect", "stroke_brush_overrides": null}
+      ]
+    },
+    {
+      "name": "library_edit_patches_only_first_matching_slug",
+      "pins": "library_edit updates only the first brush with a duplicate slug",
+      "libraries": {
+        "lib_a": {
+          "name": "Library A",
+          "brushes": [
+            {"name": "First", "slug": "dup", "type": "calligraphic", "angle": 1.0},
+            {"name": "Second", "slug": "dup", "type": "calligraphic", "angle": 2.0}
+          ]
+        }
+      },
+      "params": {"mode": "library_edit", "library": "lib_a", "brush_slug": "dup"},
+      "state": {"brush_name": "Patched", "brush_type": "art"},
+      "expected_libraries": {
+        "lib_a": {
+          "name": "Library A",
+          "brushes": [
+            {"name": "Patched", "slug": "dup", "type": "calligraphic", "angle": 1.0},
+            {"name": "Second", "slug": "dup", "type": "calligraphic", "angle": 2.0}
+          ]
+        }
+      },
+      "expected_children": [
+        {"type": "path", "stroke_brush_overrides": null},
+        {"type": "line", "stroke_brush_overrides": null},
+        {"type": "rect", "stroke_brush_overrides": null}
+      ]
+    },
+    {
+      "name": "instance_edit_art_type_writes_overrides_to_selected_only",
+      "pins": "instance_edit writes overrides regardless of brush_type and leaves unselected Line unpromoted",
+      "params": {"mode": "instance_edit", "library": "lib_a"},
+      "state": {"brush_type": "art", "angle": 15, "roundness": 80, "size": 12},
+      "select": [0],
+      "expected_libraries": {
+        "lib_b": {
+          "name": "Library B",
+          "brushes": [
+            {
+              "name": "Beta",
+              "slug": "beta",
+              "type": "calligraphic",
+              "angle": 15.0,
+              "roundness": 80.0,
+              "size": 8.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        },
+        "lib_a": {
+          "name": "Library A",
+          "brushes": [
+            {
+              "name": "Alpha",
+              "slug": "alpha",
+              "type": "calligraphic",
+              "angle": 10.0,
+              "roundness": 90.0,
+              "size": 6.0,
+              "custom_tag": "keep-me"
+            },
+            {
+              "name": "Alpha 2",
+              "slug": "alpha_2",
+              "type": "calligraphic",
+              "angle": 20.0,
+              "roundness": 75.0,
+              "size": 4.0
+            }
+          ]
+        }
+      },
+      "expected_children": [
+        {"type": "path", "stroke_brush_overrides": "{\"angle\":15.0,\"roundness\":80.0,\"size\":12.0}"},
+        {"type": "line", "stroke_brush_overrides": null},
+        {"type": "rect", "stroke_brush_overrides": null}
+      ]
+    },
+    {
+      "name": "create_empty_params_uses_defaults_and_first_sorted_library",
+      "pins": "empty params object {} defaults mode to create and picks first sorted library lib_a",
+      "params": {},
+      "state": {"brush_name": "From Empty Params"},
+      "expected_libraries": {
+        "lib_b": {
+          "name": "Library B",
+          "brushes": [
+            {
+              "name": "Beta",
+              "slug": "beta",
+              "type": "calligraphic",
+              "angle": 15.0,
+              "roundness": 80.0,
+              "size": 8.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        },
+        "lib_a": {
+          "name": "Library A",
+          "brushes": [
+            {
+              "name": "Alpha",
+              "slug": "alpha",
+              "type": "calligraphic",
+              "angle": 10.0,
+              "roundness": 90.0,
+              "size": 6.0,
+              "custom_tag": "keep-me"
+            },
+            {
+              "name": "Alpha 2",
+              "slug": "alpha_2",
+              "type": "calligraphic",
+              "angle": 20.0,
+              "roundness": 75.0,
+              "size": 4.0
+            },
+            {
+              "name": "From Empty Params",
+              "slug": "from_empty_params",
+              "type": "calligraphic",
+              "angle": 0.0,
+              "roundness": 100.0,
+              "size": 5.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        }
+      },
+      "expected_children": [
+        {"type": "path", "stroke_brush_overrides": null},
+        {"type": "line", "stroke_brush_overrides": null},
+        {"type": "rect", "stroke_brush_overrides": null}
+      ]
+    },
+    {
+      "name": "create_falsy_non_null_variation_kept",
+      "pins": "only null variation becomes fixed; non-null falsy variations (empty object, false) are kept verbatim",
+      "params": {"mode": "create", "library": "lib_a"},
+      "state": {"brush_name": "Falsy Var", "angle_variation": {}, "roundness_variation": false},
+      "expected_libraries": {
+        "lib_b": {
+          "name": "Library B",
+          "brushes": [
+            {
+              "name": "Beta",
+              "slug": "beta",
+              "type": "calligraphic",
+              "angle": 15.0,
+              "roundness": 80.0,
+              "size": 8.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        },
+        "lib_a": {
+          "name": "Library A",
+          "brushes": [
+            {
+              "name": "Alpha",
+              "slug": "alpha",
+              "type": "calligraphic",
+              "angle": 10.0,
+              "roundness": 90.0,
+              "size": 6.0,
+              "custom_tag": "keep-me"
+            },
+            {
+              "name": "Alpha 2",
+              "slug": "alpha_2",
+              "type": "calligraphic",
+              "angle": 20.0,
+              "roundness": 75.0,
+              "size": 4.0
+            },
+            {
+              "name": "Falsy Var",
+              "slug": "falsy_var",
+              "type": "calligraphic",
+              "angle": 0.0,
+              "roundness": 100.0,
+              "size": 5.0,
+              "angle_variation": {},
+              "roundness_variation": false,
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        }
+      },
+      "expected_children": [
+        {"type": "path", "stroke_brush_overrides": null},
+        {"type": "line", "stroke_brush_overrides": null},
+        {"type": "rect", "stroke_brush_overrides": null}
+      ]
+    },
+    {
+      "name": "create_library_param_beats_first_sorted",
+      "pins": "create with an explicit library lib_b writes into lib_b, not into the first sorted library lib_a",
+      "params": {
+        "mode": "create",
+        "library": "lib_b"
+      },
+      "state": {
+        "brush_name": "To B"
+      },
+      "expected_libraries": {
+        "lib_b": {
+          "name": "Library B",
+          "brushes": [
+            {
+              "name": "Beta",
+              "slug": "beta",
+              "type": "calligraphic",
+              "angle": 15.0,
+              "roundness": 80.0,
+              "size": 8.0,
+              "angle_variation": {
+                "mode": "fixed"
+              },
+              "roundness_variation": {
+                "mode": "fixed"
+              },
+              "size_variation": {
+                "mode": "fixed"
+              }
+            },
+            {
+              "name": "To B",
+              "slug": "to_b",
+              "type": "calligraphic",
+              "angle": 0.0,
+              "roundness": 100.0,
+              "size": 5.0,
+              "angle_variation": {
+                "mode": "fixed"
+              },
+              "roundness_variation": {
+                "mode": "fixed"
+              },
+              "size_variation": {
+                "mode": "fixed"
+              }
+            }
+          ]
+        },
+        "lib_a": {
+          "name": "Library A",
+          "brushes": [
+            {
+              "name": "Alpha",
+              "slug": "alpha",
+              "type": "calligraphic",
+              "angle": 10.0,
+              "roundness": 90.0,
+              "size": 6.0,
+              "custom_tag": "keep-me"
+            },
+            {
+              "name": "Alpha 2",
+              "slug": "alpha_2",
+              "type": "calligraphic",
+              "angle": 20.0,
+              "roundness": 75.0,
+              "size": 4.0
+            }
+          ]
+        }
+      },
+      "expected_children": [
+        {
+          "type": "path",
+          "stroke_brush_overrides": null
+        },
+        {
+          "type": "line",
+          "stroke_brush_overrides": null
+        },
+        {
+          "type": "rect",
+          "stroke_brush_overrides": null
+        }
+      ]
+    },
+    {
+      "name": "library_edit_empty_slug_leaves_a_blank_slug_brush_alone",
+      "pins": "library_edit with an empty brush_slug changes nothing even when a brush with an empty slug is in the library",
+      "params": {
+        "mode": "library_edit",
+        "library": "lib_a",
+        "brush_slug": ""
+      },
+      "state": {
+        "brush_name": "Renamed Blank",
+        "brush_type": "art"
+      },
+      "libraries": {
+        "lib_b": {
+          "name": "Library B",
+          "brushes": [
+            {
+              "name": "Beta",
+              "slug": "beta",
+              "type": "calligraphic",
+              "angle": 15.0,
+              "roundness": 80.0,
+              "size": 8.0,
+              "angle_variation": {
+                "mode": "fixed"
+              },
+              "roundness_variation": {
+                "mode": "fixed"
+              },
+              "size_variation": {
+                "mode": "fixed"
+              }
+            }
+          ]
+        },
+        "lib_a": {
+          "name": "Library A",
+          "brushes": [
+            {
+              "name": "Alpha",
+              "slug": "alpha",
+              "type": "calligraphic",
+              "angle": 10.0,
+              "roundness": 90.0,
+              "size": 6.0,
+              "custom_tag": "keep-me"
+            },
+            {
+              "name": "Alpha 2",
+              "slug": "alpha_2",
+              "type": "calligraphic",
+              "angle": 20.0,
+              "roundness": 75.0,
+              "size": 4.0
+            },
+            {
+              "name": "Blank",
+              "slug": "",
+              "type": "art"
+            }
+          ]
+        }
+      },
+      "expected_libraries": {
+        "lib_b": {
+          "name": "Library B",
+          "brushes": [
+            {
+              "name": "Beta",
+              "slug": "beta",
+              "type": "calligraphic",
+              "angle": 15.0,
+              "roundness": 80.0,
+              "size": 8.0,
+              "angle_variation": {
+                "mode": "fixed"
+              },
+              "roundness_variation": {
+                "mode": "fixed"
+              },
+              "size_variation": {
+                "mode": "fixed"
+              }
+            }
+          ]
+        },
+        "lib_a": {
+          "name": "Library A",
+          "brushes": [
+            {
+              "name": "Alpha",
+              "slug": "alpha",
+              "type": "calligraphic",
+              "angle": 10.0,
+              "roundness": 90.0,
+              "size": 6.0,
+              "custom_tag": "keep-me"
+            },
+            {
+              "name": "Alpha 2",
+              "slug": "alpha_2",
+              "type": "calligraphic",
+              "angle": 20.0,
+              "roundness": 75.0,
+              "size": 4.0
+            },
+            {
+              "name": "Blank",
+              "slug": "",
+              "type": "art"
+            }
+          ]
+        }
+      },
+      "expected_children": [
+        {
+          "type": "path",
+          "stroke_brush_overrides": null
+        },
+        {
+          "type": "line",
+          "stroke_brush_overrides": null
+        },
+        {
+          "type": "rect",
+          "stroke_brush_overrides": null
+        }
+      ]
+    },
+    {
+      "name": "library_edit_on_a_library_without_brushes_is_noop",
+      "pins": "library_edit on a library that lacks a brushes list changes nothing and does not create one",
+      "params": {
+        "mode": "library_edit",
+        "library": "lib_x",
+        "brush_slug": "any"
+      },
+      "state": {
+        "brush_name": "Z"
+      },
+      "libraries": {
+        "lib_x": {
+          "name": "X"
+        }
+      },
+      "expected_libraries": {
+        "lib_x": {
+          "name": "X"
+        }
+      },
+      "expected_children": [
+        {
+          "type": "path",
+          "stroke_brush_overrides": null
+        },
+        {
+          "type": "line",
+          "stroke_brush_overrides": null
+        },
+        {
+          "type": "rect",
+          "stroke_brush_overrides": null
+        }
+      ]
+    }
+  ]
+}

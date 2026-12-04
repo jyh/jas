@@ -300,6 +300,125 @@ def _used_stroke_brushes(document: dict | None) -> set[str]:
     return used
 
 
+def _brush_options_confirm(store) -> None:
+    """Brush Options confirm (`brush.options_confirm`): per-mode dispatch
+    mirroring Rust's `brush_options_confirm_dispatch` (`effects.rs`).
+
+    Reads `mode`, `library`, and `brush_slug` from the dialog's params and
+    `brush_name`, `brush_type`, `angle`, `roundness`, `size`, and the three
+    `*_variation` fields from the dialog's state. No-op when there is no
+    document or no brush library.
+    """
+    if store._document is None:
+        return
+    import copy
+    import json
+
+    raw_params = store.get_dialog_params()
+    params = raw_params if isinstance(raw_params, dict) else {}
+    state = store.get_dialog_state()
+
+    def _str_field(mapping: dict, key: str, default: str) -> str:
+        val = mapping.get(key)
+        return val if isinstance(val, str) else default
+
+    def _f64_field(mapping: dict, key: str, default: float) -> float:
+        val = mapping.get(key)
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            return float(val)
+        return default
+
+    def _variation_field(mapping: dict, key: str):
+        val = mapping.get(key)
+        if val is None:
+            return {"mode": "fixed"}
+        return copy.deepcopy(val)
+
+    mode = _str_field(params, "mode", "create")
+    library = _str_field(params, "library", "")
+    brush_slug = _str_field(params, "brush_slug", "")
+
+    name = _str_field(state, "brush_name", "Brush")
+    brush_type = _str_field(state, "brush_type", "calligraphic")
+    angle = _f64_field(state, "angle", 0.0)
+    roundness = _f64_field(state, "roundness", 100.0)
+    size = _f64_field(state, "size", 5.0)
+    angle_var = _variation_field(state, "angle_variation")
+    roundness_var = _variation_field(state, "roundness_variation")
+    size_var = _variation_field(state, "size_variation")
+
+    if library:
+        lib_key = library
+    else:
+        libs = store.get_data_path("brush_libraries")
+        if isinstance(libs, dict) and libs:
+            lib_key = sorted(libs.keys())[0]
+        else:
+            lib_key = ""
+    if not lib_key:
+        return
+
+    if mode == "create":
+        raw = "".join(
+            c.lower() if ("a" <= c <= "z" or "A" <= c <= "Z" or "0" <= c <= "9") else "_"
+            for c in name
+        )
+        path = f"brush_libraries.{lib_key}.brushes"
+        cur = store.get_data_path(path)
+        existing = {
+            b["slug"]
+            for b in (cur if isinstance(cur, list) else [])
+            if isinstance(b, dict) and isinstance(b.get("slug"), str)
+        }
+        slug = raw
+        n = 2
+        while slug in existing:
+            slug = f"{raw}_{n}"
+            n += 1
+        brush: dict = {"name": name, "slug": slug, "type": brush_type}
+        if brush_type == "calligraphic":
+            brush["angle"] = angle
+            brush["roundness"] = roundness
+            brush["size"] = size
+            brush["angle_variation"] = angle_var
+            brush["roundness_variation"] = roundness_var
+            brush["size_variation"] = size_var
+        brushes = list(cur) if isinstance(cur, list) else []
+        brushes.append(brush)
+        store.set_data_path(path, brushes)
+
+    elif mode == "library_edit" and brush_slug:
+        path = f"brush_libraries.{lib_key}.brushes"
+        cur = store.get_data_path(path)
+        if not isinstance(cur, list):
+            return
+        patch: dict = {"name": name}
+        if brush_type == "calligraphic":
+            patch["angle"] = angle
+            patch["roundness"] = roundness
+            patch["size"] = size
+            patch["angle_variation"] = angle_var
+            patch["roundness_variation"] = roundness_var
+            patch["size_variation"] = size_var
+        brushes = list(cur)
+        for i, b in enumerate(brushes):
+            if isinstance(b, dict) and b.get("slug") == brush_slug:
+                updated = dict(b)
+                updated.update(patch)
+                brushes[i] = updated
+                break
+        store.set_data_path(path, brushes)
+
+    elif mode == "instance_edit":
+        overrides = {"angle": angle, "roundness": roundness, "size": size}
+        s = json.dumps(overrides, separators=(",", ":"))
+        store.apply_op({
+            "op": "set_attr_on_selection",
+            "attr": "stroke_brush_overrides",
+            "value": s,
+        })
+
+
 def _colour_hex(colour) -> str | None:
     """A colour as lower-case 6-digit hex without the ``#``, as the ports'
     ``Color::to_hex`` gives it: a hex string as written, or a structured colour
@@ -1126,6 +1245,10 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
             if resolved is not None:
                 store.promote_element_for_brush(path)
             store.set_element_field(path, attr, resolved)
+        return None
+
+    if "brush.options_confirm" in effect:
+        _brush_options_confirm(store)
         return None
 
     # brush.delete_selected / brush.duplicate_selected: { library, slugs } —
