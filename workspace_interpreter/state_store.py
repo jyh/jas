@@ -1746,9 +1746,10 @@ class StateStore:
                 "layers_panel_selection_count": sel_count,
                 # No document: nothing can be stranded (row 327).
                 "layers_panel_selection_orphan_count": 0,
-                # No document: no item is a container and none is a group.
+                # No document: no item is a container, none is a group, and none is groupable.
                 "layers_panel_selection_is_container": False,
                 "layers_panel_selection_has_group": False,
+                "layers_panel_selection_groupable": False,
                 **_layer_facts([]),
                 "has_selection": has_selection,
                 "selection_count": selection_count,
@@ -1832,6 +1833,15 @@ class StateStore:
         layers_panel_selection_has_group = any(
             _kind(p) == "Group" for p in sel_paths
         )
+        # `new_group`'s rollup (row 402, runtime_contexts.yaml): non-empty, no
+        # path of length 1 (top level holds layers only), and every path shares
+        # one immediate parent (the path without its last index). Mirrors
+        # build_active_document_view in jas_dioxus and buildActiveDocumentView
+        # in JasSwift.
+        layers_panel_selection_groupable = (
+            bool(sel_paths)
+            and all(len(p) > 1 and p[:-1] == sel_paths[0][:-1] for p in sel_paths)
+        )
         return {
             "top_level_layers": top_level_layers,
             "top_level_layer_paths": top_level_layer_paths,
@@ -1840,6 +1850,7 @@ class StateStore:
             "layers_panel_selection_count": sel_count,
             "layers_panel_selection_is_container": layers_panel_selection_is_container,
             "layers_panel_selection_has_group": layers_panel_selection_has_group,
+            "layers_panel_selection_groupable": layers_panel_selection_groupable,
             # Row 327: the Layers delete's question over the PANEL selection, by
             # the predicate selection_orphan_count uses over the canvas one;
             # delete_layer_selection asks in its YAML when it is > 0.
