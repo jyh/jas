@@ -269,5 +269,89 @@
     },
     "expected_document": "unchanged",
     "expected_can_undo": true
+  },
+  {
+    "name": "brush_options_create_ok_writes_the_variation_row",
+    "setup_svg": "rect_with_stroke.svg",
+    "note": "Row 412 (G23): the variation row's select and its Random min/max are written through each port's event layer and the confirm stores them. The template's binds must name FLAT dialog keys (dialog.size_variation_mode, _min, _max): a nested target (dialog.size_variation.mode) is refused by the reference and Swift writable_target and stored as one flat key no reader sees on the web, so until the YAML is flat this case is red by design (the size_variation stays fixed). The confirm writes min and max as numbers; the comparison is by value.",
+    "actions": [
+      {
+        "action": "open_brush_options",
+        "params": {
+          "mode": "create",
+          "library": "default_brushes"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "bo_name_input"
+          },
+          "event": "commit",
+          "value": "Varied Nib"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "bo_cal_size_mode"
+          },
+          "event": "commit",
+          "value": "random"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "bo_cal_size_min"
+          },
+          "event": "commit",
+          "value": "50"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "bo_cal_size_max"
+          },
+          "event": "commit",
+          "value": "150"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "action": "brush_options_confirm",
+            "label": "OK"
+          },
+          "event": "click"
+        }
+      }
+    ],
+    "expected_dialog": null,
+    "expected_document": "unchanged",
+    "expected_data": {
+      "brush_libraries.default_brushes.brushes.9.slug": "varied_nib",
+      "brush_libraries.default_brushes.brushes.-1": {
+        "name": "Varied Nib",
+        "slug": "varied_nib",
+        "type": "calligraphic",
+        "angle": 0,
+        "roundness": 100,
+        "size": 5,
+        "angle_variation": {
+          "mode": "fixed"
+        },
+        "roundness_variation": {
+          "mode": "fixed"
+        },
+        "size_variation": {
+          "mode": "random",
+          "min": 50,
+          "max": 150
+        }
+      }
+    },
+    "expected_can_undo": false
   }
 ]
