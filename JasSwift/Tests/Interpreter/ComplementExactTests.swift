@@ -29,7 +29,8 @@ private func channels(_ v: Value) -> (Int, Int, Int)? {
 
 @Test func complementOfANearGrayTurnsIt() {
     // Its saturation rounded to 0 under the old form, so it came back unchanged.
-    #expect(evaluate("complement(#fffefe)", context: [:]) == .color("#fefffe"))
+    // (255, 254, 254): max + min = 509, so (254, 255, 255) = #feffff.
+    #expect(evaluate("complement(#fffefe)", context: [:]) == .color("#feffff"))
 }
 
 @Test func complementKeepsMaxAndMinAndIsItsOwnInverseOnAGrid() {
