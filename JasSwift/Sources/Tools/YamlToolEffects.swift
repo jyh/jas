@@ -219,10 +219,13 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
 
         switch mode {
         case "create":
-            // Slug from name: lowercased, non-alphanum -> '_'.
+            // Slug from name: ASCII letters and digits lowercased, every other
+            // character -> '_', one for one ("Café²" is `caf__`), as the
+            // reference and Rust do (row 417(a)). `isLetter` / `isNumber` alone
+            // are Unicode and kept both of those characters.
             var raw = ""
             for ch in name {
-                if ch.isLetter || ch.isNumber {
+                if ch.isASCII && (ch.isLetter || ch.isNumber) {
                     raw += String(ch).lowercased()
                 } else {
                     raw += "_"

@@ -647,7 +647,8 @@ If any P0 here fails, stop and flag.
       Do: Click OK.
       Expect: Dialog closes; new tile appears at end of
               `panel.selected_library`; slug generated from name
-              (lowercased, non-alphanum → `_`); selection updates.
+              (lowercased; each character that is not an ASCII letter or
+              digit → `_`, so "Café²" is `caf__`); selection updates.
       — last: —
 
 - [ ] **BRP-187** [wired] Cancel discards.
