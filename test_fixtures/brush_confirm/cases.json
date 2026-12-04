@@ -12,7 +12,11 @@
     "layer 0 selected (unless `document` is false), runs `[{\"brush.options_confirm\": {}}]`,",
     "and compares `brush_libraries` and every child of layer 0 (`type`, `stroke_brush_overrides`).",
     "Numbers the law writes (`angle`, `roundness`, `size`) are floats (with `.0`); numbers kept",
-    "untouched retain their input representation."
+    "untouched retain their input representation.",
+    "Variations (row 412): the dialog holds each as three FLAT keys, `<p>_variation_mode`, `<p>_variation_min` and",
+    "`<p>_variation_max` (p = angle, roundness, size). The law assembles `{mode}` (an absent or null mode is `fixed`;",
+    "any other value is kept verbatim) and adds `min` and `max` only when each is a number (a Bool or a string is not),",
+    "written as a float. The stored variation is the same object as before; only the dialog's keys are flat."
   ],
   "setup_svg": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"200\" viewBox=\"0 0 200 200\"><g inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><path id=\"path-1\" d=\"M0,0 L40,0 L40,40\" fill=\"none\" stroke=\"rgb(0,0,0)\" stroke-width=\"1\"/><line id=\"line-1\" x1=\"0\" y1=\"60\" x2=\"80\" y2=\"60\" stroke=\"rgb(0,0,0)\" stroke-width=\"1\"/><rect id=\"rect-1\" x=\"10\" y=\"90\" width=\"40\" height=\"30\" fill=\"none\" stroke=\"rgb(0,0,0)\" stroke-width=\"1\"/></g></svg>",
   "libraries": {
@@ -548,12 +552,14 @@
     },
     {
       "name": "create_preserves_given_size_variation",
-      "pins": "create keeps a non-null size_variation verbatim and defaults absent or null variations to fixed",
+      "pins": "create assembles size_variation from the flat dialog keys (mode, then min and max as floats) and defaults an absent or null mode to fixed",
       "params": {"mode": "create", "library": "lib_a"},
       "state": {
         "brush_name": "Pressure Pen",
-        "angle_variation": null,
-        "size_variation": {"mode": "pressure", "variation": 4}
+        "angle_variation_mode": null,
+        "size_variation_mode": "random",
+        "size_variation_min": 50,
+        "size_variation_max": 150
       },
       "expected_libraries": {
         "lib_b": {
@@ -601,7 +607,7 @@
               "size": 5.0,
               "angle_variation": {"mode": "fixed"},
               "roundness_variation": {"mode": "fixed"},
-              "size_variation": {"mode": "pressure", "variation": 4}
+              "size_variation": {"mode": "random", "min": 50.0, "max": 150.0}
             }
           ]
         }
@@ -1336,9 +1342,9 @@
     },
     {
       "name": "create_falsy_non_null_variation_kept",
-      "pins": "only null variation becomes fixed; non-null falsy variations (empty object, false) are kept verbatim",
+      "pins": "only an absent or null mode becomes fixed; a non-null falsy mode (an empty string, false) is kept verbatim",
       "params": {"mode": "create", "library": "lib_a"},
-      "state": {"brush_name": "Falsy Var", "angle_variation": {}, "roundness_variation": false},
+      "state": {"brush_name": "Falsy Var", "angle_variation_mode": "", "roundness_variation_mode": false},
       "expected_libraries": {
         "lib_b": {
           "name": "Library B",
@@ -1383,9 +1389,71 @@
               "angle": 0.0,
               "roundness": 100.0,
               "size": 5.0,
-              "angle_variation": {},
-              "roundness_variation": false,
+              "angle_variation": {"mode": ""},
+              "roundness_variation": {"mode": false},
               "size_variation": {"mode": "fixed"}
+            }
+          ]
+        }
+      },
+      "expected_children": [
+        {"type": "path", "stroke_brush_overrides": null},
+        {"type": "line", "stroke_brush_overrides": null},
+        {"type": "rect", "stroke_brush_overrides": null}
+      ]
+    },
+    {
+      "name": "create_variation_bounds_only_when_numbers",
+      "pins": "min and max are written only when each is a number, as a float: a Bool or a numeric string is not a number, and zero is",
+      "params": {"mode": "create", "library": "lib_a"},
+      "state": {"brush_name": "Bounds", "size_variation_mode": "random", "size_variation_min": true, "size_variation_max": "150", "angle_variation_mode": "random", "angle_variation_min": 0, "angle_variation_max": 30},
+      "expected_libraries": {
+        "lib_b": {
+          "name": "Library B",
+          "brushes": [
+            {
+              "name": "Beta",
+              "slug": "beta",
+              "type": "calligraphic",
+              "angle": 15.0,
+              "roundness": 80.0,
+              "size": 8.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        },
+        "lib_a": {
+          "name": "Library A",
+          "brushes": [
+            {
+              "name": "Alpha",
+              "slug": "alpha",
+              "type": "calligraphic",
+              "angle": 10.0,
+              "roundness": 90.0,
+              "size": 6.0,
+              "custom_tag": "keep-me"
+            },
+            {
+              "name": "Alpha 2",
+              "slug": "alpha_2",
+              "type": "calligraphic",
+              "angle": 20.0,
+              "roundness": 75.0,
+              "size": 4.0
+            },
+            {
+              "name": "Bounds",
+              "slug": "bounds",
+              "type": "calligraphic",
+              "angle": 0.0,
+              "roundness": 100.0,
+              "size": 5.0,
+              "angle_variation": {"mode": "random", "min": 0.0, "max": 30.0},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "random"}
             }
           ]
         }
