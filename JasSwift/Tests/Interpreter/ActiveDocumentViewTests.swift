@@ -256,3 +256,40 @@ import Foundation
     let r = buildActiveDocumentView(model: model, layersPanelSelection: [[0, 1]])
     #expect(r["layers_panel_selection_is_container"] as? Bool == false, "control: a rect")
 }
+
+/// `layers_panel_selection_groupable` (row 402, `new_group`'s `enabled_when`):
+/// true when the Layers-panel selection is non-empty, no path in it has
+/// length 1 (top level holds layers only), and every path has the same parent
+/// (the path without its last index). Each false row below is false for ONE
+/// of those three reasons, so dropping any one clause turns its own rows
+/// true; `[[0, 0], [1, 0]]` has equal depths and different parents, so a
+/// depth comparison standing in for the parent one is caught too. Twin of the
+/// reference's and Rust's builders.
+@Test func layersPanelSelectionGroupableIsOneParentBelowTopLevel() {
+    let inner = Element.rect(Rect(x: 20, y: 0, width: 10, height: 10))
+    let model = Model(document: Document(
+        layers: [
+            Layer(name: "L0", children: [.rect(Rect(x: 0, y: 0, width: 10, height: 10)),
+                                         .group(Group(children: [inner]))]),
+            Layer(name: "L1", children: [.rect(Rect(x: 40, y: 0, width: 10, height: 10))]),
+        ],
+        selectedLayer: 0, selection: []))
+    let rows: [([[Int]], Bool, String)] = [
+        ([[0, 0], [0, 1]], true, "two siblings in one layer"),
+        ([[0, 1, 0]], true, "one element inside a group"),
+        ([[0, 0]], true, "one element in a layer"),
+        ([], false, "nothing selected"),
+        ([[0]], false, "a top-level layer"),
+        ([[0], [1]], false, "two top-level layers: one parent, but top level"),
+        ([[0, 0], [0, 1, 0]], false, "different parents, different depths"),
+        ([[0, 0], [1, 0]], false, "different parents, the same depth"),
+    ]
+    for (selection, want, why) in rows {
+        let v = buildActiveDocumentView(model: model, layersPanelSelection: selection)
+        #expect(v["layers_panel_selection_groupable"] as? Bool == want, "\(why): \(selection)")
+    }
+    // No document: present and false, never absent (a declared field no
+    // port builds reads as null).
+    let none = buildActiveDocumentView(model: nil, layersPanelSelection: [[0, 0], [0, 1]])
+    #expect(none["layers_panel_selection_groupable"] as? Bool == false, "no document")
+}
