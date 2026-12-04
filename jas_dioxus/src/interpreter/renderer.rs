@@ -17230,10 +17230,11 @@ mod tests {
                     white it would be mid grey");
     }
 
-    // Invert / Complement and their enabled state read `active_color()`, which
-    // reached the app tier only when there was NO tab — so after File > New
-    // (fresh tab, empty per-document tier, colour held above the tabs) both
-    // greyed out while the panel beside them displayed the colour. Symmetric
+    // `active_color()` (read by the native `color_panel_view`, and historically
+    // by the native Invert / Complement menu before those moved to YAML) used
+    // to reach the app tier only when there was NO tab — so after File > New
+    // (fresh tab, empty per-document tier, colour held above the tabs) it
+    // answered None while the panel beside it displayed the colour. Symmetric
     // with JasSwift before COLORTIERS repair 2; fixed in both ports together.
     #[test]
     fn colortiers_invert_stays_available_after_a_new_document() {
@@ -17251,8 +17252,8 @@ mod tests {
                 "the fresh tab's own tier is empty");
         assert_eq!(st.active_color().map(|c| c.to_hex()),
                    Some("ff0000".to_string()),
-                   "the same tiers the panel displays, so Invert operates on \
-                    the colour the user can SEE");
+                   "falls back to the app tier, matching the default tiers the \
+                    panel displays");
     }
 
     // The independent witness for the shared `element_tree` fixture: the web
@@ -17344,8 +17345,9 @@ mod tests {
     }
 
     // …and the tier is a seed, not a floor: the YAML None route clears BOTH
-    // tiers, so `active_color()` still answers None there and color.yaml's
-    // menu keeps Invert / Complement disabled (COLOR.md, None state).
+    // tiers, so `active_color()` still answers None there (as does
+    // `build_live_state_map`, which color.yaml's `enabled_when` reads to keep
+    // Invert / Complement disabled; COLOR.md, None state).
     #[test]
     fn colortiers_invert_is_still_disabled_for_an_explicit_none() {
         use crate::workspace::app_state::TabState;
@@ -17357,7 +17359,7 @@ mod tests {
         dispatch_action("set_fill_none", &serde_json::Map::new(), &mut st);
         assert!(st.app_default_fill.is_none(), "the None route clears both tiers");
         assert!(st.active_color().is_none(),
-                "no tier resolves, so Invert / Complement stay greyed");
+                "no default tier resolves after explicit None");
     }
 
     // A null colour has TWO meanings and the value alone cannot tell them

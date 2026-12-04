@@ -78,7 +78,7 @@ pub(crate) fn panel_dispatch(
 ) -> Vec<serde_json::Value> {
     match kind {
         PanelKind::Layers => layers_panel::dispatch(cmd, addr, state),
-        PanelKind::Color => { color_panel::dispatch(cmd, addr, state); Vec::new() }
+        PanelKind::Color => color_panel::dispatch(cmd, addr, state),
         PanelKind::Swatches => swatches_panel::dispatch(cmd, addr, state),
         PanelKind::Brushes => brushes_panel::dispatch(cmd, addr, state),
         PanelKind::Stroke => { stroke_panel::dispatch(cmd, addr, state); Vec::new() }
@@ -831,10 +831,10 @@ mod tests {
         assert!(!panel_is_enabled(PanelKind::Layers, "new_group", &sel));
     }
 
-    /// The two panels whose enabled state ALREADY worked natively must keep
-    /// working once their hooks are gone — the generic evaluator has to read
-    /// the same live values the hooks read (`active_color()`'s tiers for
-    /// Color, the typed swatches selection for Swatches), not the bundle
+    /// The two panels whose enabled state previously used native hooks must
+    /// keep working once those hooks are gone — the generic evaluator reads
+    /// live state (`build_live_state_map`'s selection-then-default-tier colour
+    /// for Color, the typed swatches selection for Swatches), not the bundle
     /// defaults.
     #[test]
     fn panel_is_enabled_still_follows_live_state_for_the_native_panels() {
