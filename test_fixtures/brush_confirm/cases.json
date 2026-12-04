@@ -306,9 +306,9 @@
     },
     {
       "name": "create_slug_replaces_each_non_ascii_character_one_for_one",
-      "pins": "create slug keeps ASCII letters and digits only: a non-ASCII letter (e acute) and a non-ASCII digit (superscript two) are each replaced by one underscore, so Café² is caf__ in every port",
+      "pins": "create slug keeps ASCII letters and digits only: a non-ASCII letter (e acute) and a non-ASCII digit (superscript two) are each replaced by one underscore, as is the space, and the ASCII digit 9 is kept, so Café² 9 is caf___9 in every port",
       "params": {"mode": "create", "library": "lib_a"},
-      "state": {"brush_name": "Café²"},
+      "state": {"brush_name": "Café² 9"},
       "expected_libraries": {
         "lib_b": {
           "name": "Library B",
@@ -347,8 +347,8 @@
               "size": 4.0
             },
             {
-              "name": "Café²",
-              "slug": "caf__",
+              "name": "Café² 9",
+              "slug": "caf___9",
               "type": "calligraphic",
               "angle": 0.0,
               "roundness": 100.0,
