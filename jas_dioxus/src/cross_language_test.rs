@@ -3541,6 +3541,43 @@ pub(crate) mod tests {
         }
     }
 
+    /// OP_LOG.md §9: every production transaction is named. A transaction OPENED
+    /// inside an action's batch takes the action's name by ANY bracket
+    /// (`edit_document`, `with_txn`, a direct `begin_txn`), so no case of the
+    /// action corpus journals an anonymous transaction. Mirrors Swift's
+    /// `everyActionCorpusTransactionIsNamed` (row 415).
+    #[cfg(feature = "web")]
+    #[test]
+    fn every_action_corpus_transaction_is_named() {
+        let mut cases = 0usize;
+        let mut txns = 0usize;
+        let mut unnamed: Vec<String> = Vec::new();
+        for fixture in ACTION_FIXTURES {
+            let json_str = read_fixture(&format!("actions/{}", fixture));
+            let tests: serde_json::Value = serde_json::from_str(&json_str)
+                .unwrap_or_else(|e| panic!("action fixture {} is not valid JSON: {}", fixture, e));
+            for tc in tests.as_array().unwrap() {
+                cases += 1;
+                let name = tc["name"].as_str().unwrap_or("?");
+                let (st, _) = run_action_model_deferred(tc);
+                for t in st.tabs[st.active_tab].model.journal() {
+                    txns += 1;
+                    if t.name.as_deref().unwrap_or("").is_empty() {
+                        unnamed.push(format!("{fixture}/{name}"));
+                    }
+                }
+            }
+        }
+        assert!(cases >= 233, "the action corpus ran {cases} cases");
+        assert!(txns >= 161, "the action corpus journaled {txns} transactions");
+        assert!(
+            unnamed.is_empty(),
+            "{} anonymous transactions: {:?}",
+            unnamed.len(),
+            unnamed
+        );
+    }
+
     #[cfg(feature = "web")]
     /// Bootstrap helper: generate expected JSON for action tests.
     /// Run with: cargo test generate_action_expected -- --ignored --nocapture

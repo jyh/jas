@@ -360,20 +360,18 @@ public class Model: ObservableObject {
         let opened = !isInTxn
         if opened { beginTxn() }
         document = doc
-        if opened {
-            // A transaction opened HERE inside an action's batch takes the
-            // action's name (row 155): a panel host's key write (the Gradient
-            // menu's `gradient_stops`) reaches the document through this, so
-            // without it the journal held `{name: nil, ops: []}` where the
-            // engine holds `{name: gradient_reverse, ops: []}`.
-            if let name = batchActionName { nameTxn(name) }
-            commitTxn()
-        }
+        // A transaction opened HERE inside an action's batch takes the action's
+        // name at ``beginTxn()`` (row 155): a panel host's key write (the
+        // Gradient menu's `gradient_stops`) reaches the document through this,
+        // so without it the journal held `{name: nil, ops: []}` where the
+        // engine holds `{name: gradient_reverse, ops: []}`.
+        if opened { commitTxn() }
     }
 
     /// The action whose effect batch is running, set by the batch's journal
     /// owner (`runEffects`, OP_LOG.md §9) for its duration and read only by
-    /// ``editDocument(_:)``. `nil` outside an action.
+    /// ``beginTxn()``, so every bracket that opens a transaction inside the
+    /// batch names it (rows 155, 415). `nil` outside an action.
     public var batchActionName: String? = nil
 
     /// Committing write for sanctioned NON-undoable mutations — selection-only
@@ -1081,6 +1079,13 @@ public class Model: ObservableObject {
         // populated by the op-apply path; `genAtBegin` lets `commitTxn` detect
         // a zero-write no-op without serializing.
         pendingTxn = PendingTxn(genAtBegin: generation)
+        // A transaction OPENED inside an action's batch takes the action's
+        // name, by any bracket (rows 155, 415): ``editDocument(_:)``,
+        // ``withTxn(_:)`` and a direct `beginTxn` all open here. Without it a
+        // panel host's write through `withTxn` (the stroke setters) journaled
+        // `name: nil`. Named at the open, so a body that names its transaction
+        // itself (``nameTxn(_:)``) still wins.
+        if let name = batchActionName { pendingTxn?.name = name }
     }
 
     /// Finalize the open transaction. No-op rule (OP_LOG.md §5/§9): a

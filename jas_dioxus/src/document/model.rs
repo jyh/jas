@@ -313,6 +313,12 @@ pub struct Model {
     /// through this one bracket; `set_document` debug-asserts it so no undoable
     /// edit bypasses the bracket.
     in_txn: bool,
+    /// The action whose effect batch is running, set by the batch's journal
+    /// owner (`run_effects_into`, `run_yaml_effects_named_in_dialog`, OP_LOG.md §9)
+    /// for its duration and read by [`Model::begin_txn`], so every bracket
+    /// (`edit_document`, `with_txn`, or direct `begin_txn`) that opens a
+    /// transaction inside the batch names it (row 415). `None` outside an action.
+    pub batch_action_name: Option<String>,
     // --- OP_LOG.md Increment 2: the typed Transaction journal -------------
     /// The ordered Transaction journal, layered on top of the snapshot stacks
     /// (which remain the O(1) undo/redo mechanism — OP_LOG.md §4). The journal
@@ -411,6 +417,7 @@ impl Default for Model {
             paste_run: None,
             generation: 0,
             in_txn: false,
+            batch_action_name: None,
             op_journal: Vec::new(),
             journal_head: 0,
             saved_journal_head: 0,
@@ -469,6 +476,7 @@ impl Model {
             paste_run: None,
             generation: 0,
             in_txn: false,
+            batch_action_name: None,
             op_journal: Vec::new(),
             journal_head: 0,
             saved_journal_head: 0,
@@ -1100,8 +1108,12 @@ impl Model {
         // Start accumulating the transaction (OP_LOG.md Increment 2). `ops` is
         // populated by the `op_apply` path (sub-step 2.2); `gen_at_open` lets
         // `commit_txn` detect a zero-write no-op without serializing.
+        // A transaction OPENED inside an action's batch takes the action's
+        // name, by any bracket (`edit_document`, `with_txn`, or a direct
+        // `begin_txn`, row 415). Named at the open so a later explicit
+        // `name_txn` still wins.
         self.pending_txn = Some(PendingTxn {
-            name: None,
+            name: self.batch_action_name.clone(),
             actor: None,
             ops: Vec::new(),
             gen_at_open: self.generation,

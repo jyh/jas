@@ -167,6 +167,11 @@
       "reason": "THE ACTION CONFORMANCE CORPUS.",
       "blocked_by": "crate::workspace::app_state, via run_action_case. Predicted before the recorder split that this one would not come home with it, and confirmed after: the recorder split landed 2026-07-31 and this still needs the app shell."
     },
+    "jas_dioxus/src/cross_language_test.rs::every_action_corpus_transaction_is_named": {
+      "kind": "debt",
+      "reason": "OP_LOG.md §9 naming law over the action conformance corpus (row 415).",
+      "blocked_by": "crate::workspace::app_state, via run_action_model_deferred -> run_action_case_deferred (same app-shell blocker as action_corpus)."
+    },
     "jas_dioxus/src/cross_language_test.rs::generate_action_expected": {
       "kind": "debt",
       "reason": "The #[ignore]d bootstrap generator for the action goldens.",
