@@ -1,0 +1,552 @@
+{
+  "_doc": "The effective brush a canvas draws a brushed path with (row 410). state.yaml stroke_brush_overrides: per-instance overrides are a 'partial dict layered over the master library brush at render time'. THE LAW: parse the element's overrides string as JSON; when it is an OBJECT, the effective brush is the master with each of the object's keys set to the object's value (SHALLOW: a key whose value is an object replaces the master's value whole; a key the master lacks is added); when the overrides are absent, empty, unparseable or any JSON value other than an object, the effective brush is the master unchanged. The master is never modified. Compare `expected` with the result as JSON values, NUMBERS BY VALUE (30 equals 30.0: a JSON writer may emit either). Every reader asserts the case count equals `count` and that at least one case's expected differs from its master (the corpus is loaded).",
+  "count": 13,
+  "cases": [
+    {
+      "name": "no_overrides",
+      "_comment": "the element carries no overrides: the master, unchanged",
+      "master": {
+        "name": "5 pt. Oval",
+        "slug": "oval_5pt",
+        "type": "calligraphic",
+        "angle": 45,
+        "roundness": 40,
+        "size": 5,
+        "angle_variation": {
+          "mode": "fixed"
+        },
+        "roundness_variation": {
+          "mode": "fixed"
+        },
+        "size_variation": {
+          "mode": "fixed"
+        }
+      },
+      "overrides": null,
+      "expected": {
+        "name": "5 pt. Oval",
+        "slug": "oval_5pt",
+        "type": "calligraphic",
+        "angle": 45,
+        "roundness": 40,
+        "size": 5,
+        "angle_variation": {
+          "mode": "fixed"
+        },
+        "roundness_variation": {
+          "mode": "fixed"
+        },
+        "size_variation": {
+          "mode": "fixed"
+        }
+      }
+    },
+    {
+      "name": "empty_string",
+      "_comment": "an empty string is no overrides",
+      "master": {
+        "name": "5 pt. Oval",
+        "slug": "oval_5pt",
+        "type": "calligraphic",
+        "angle": 45,
+        "roundness": 40,
+        "size": 5,
+        "angle_variation": {
+          "mode": "fixed"
+        },
+        "roundness_variation": {
+          "mode": "fixed"
+        },
+        "size_variation": {
+          "mode": "fixed"
+        }
+      },
+      "overrides": "",
+      "expected": {
+        "name": "5 pt. Oval",
+        "slug": "oval_5pt",
+        "type": "calligraphic",
+        "angle": 45,
+        "roundness": 40,
+        "size": 5,
+        "angle_variation": {
+          "mode": "fixed"
+        },
+        "roundness_variation": {
+          "mode": "fixed"
+        },
+        "size_variation": {
+          "mode": "fixed"
+        }
+      }
+    },
+    {
+      "name": "empty_object",
+      "_comment": "an empty object lays nothing over",
+      "master": {
+        "name": "5 pt. Oval",
+        "slug": "oval_5pt",
+        "type": "calligraphic",
+        "angle": 45,
+        "roundness": 40,
+        "size": 5,
+        "angle_variation": {
+          "mode": "fixed"
+        },
+        "roundness_variation": {
+          "mode": "fixed"
+        },
+        "size_variation": {
+          "mode": "fixed"
+        }
+      },
+      "overrides": "{}",
+      "expected": {
+        "name": "5 pt. Oval",
+        "slug": "oval_5pt",
+        "type": "calligraphic",
+        "angle": 45,
+        "roundness": 40,
+        "size": 5,
+        "angle_variation": {
+          "mode": "fixed"
+        },
+        "roundness_variation": {
+          "mode": "fixed"
+        },
+        "size_variation": {
+          "mode": "fixed"
+        }
+      }
+    },
+    {
+      "name": "size_only",
+      "_comment": "one key replaced, every other key the master's",
+      "master": {
+        "name": "5 pt. Oval",
+        "slug": "oval_5pt",
+        "type": "calligraphic",
+        "angle": 45,
+        "roundness": 40,
+        "size": 5,
+        "angle_variation": {
+          "mode": "fixed"
+        },
+        "roundness_variation": {
+          "mode": "fixed"
+        },
+        "size_variation": {
+          "mode": "fixed"
+        }
+      },
+      "overrides": "{\"size\":12.0}",
+      "expected": {
+        "name": "5 pt. Oval",
+        "slug": "oval_5pt",
+        "type": "calligraphic",
+        "angle": 45,
+        "roundness": 40,
+        "size": 12.0,
+        "angle_variation": {
+          "mode": "fixed"
+        },
+        "roundness_variation": {
+          "mode": "fixed"
+        },
+        "size_variation": {
+          "mode": "fixed"
+        }
+      }
+    },
+    {
+      "name": "instance_edit_shape",
+      "_comment": "the three keys the Brush Options instance_edit confirm writes, in the integer form a JSON writer may emit",
+      "master": {
+        "name": "5 pt. Oval",
+        "slug": "oval_5pt",
+        "type": "calligraphic",
+        "angle": 45,
+        "roundness": 40,
+        "size": 5,
+        "angle_variation": {
+          "mode": "fixed"
+        },
+        "roundness_variation": {
+          "mode": "fixed"
+        },
+        "size_variation": {
+          "mode": "fixed"
+        }
+      },
+      "overrides": "{\"angle\":30,\"roundness\":60,\"size\":9}",
+      "expected": {
+        "name": "5 pt. Oval",
+        "slug": "oval_5pt",
+        "type": "calligraphic",
+        "angle": 30,
+        "roundness": 60,
+        "size": 9,
+        "angle_variation": {
+          "mode": "fixed"
+        },
+        "roundness_variation": {
+          "mode": "fixed"
+        },
+        "size_variation": {
+          "mode": "fixed"
+        }
+      }
+    },
+    {
+      "name": "float_over_integer",
+      "_comment": "a fractional override over an integer master value",
+      "master": {
+        "name": "5 pt. Oval",
+        "slug": "oval_5pt",
+        "type": "calligraphic",
+        "angle": 45,
+        "roundness": 40,
+        "size": 5,
+        "angle_variation": {
+          "mode": "fixed"
+        },
+        "roundness_variation": {
+          "mode": "fixed"
+        },
+        "size_variation": {
+          "mode": "fixed"
+        }
+      },
+      "overrides": "{\"size\":5.5}",
+      "expected": {
+        "name": "5 pt. Oval",
+        "slug": "oval_5pt",
+        "type": "calligraphic",
+        "angle": 45,
+        "roundness": 40,
+        "size": 5.5,
+        "angle_variation": {
+          "mode": "fixed"
+        },
+        "roundness_variation": {
+          "mode": "fixed"
+        },
+        "size_variation": {
+          "mode": "fixed"
+        }
+      }
+    },
+    {
+      "name": "unknown_key",
+      "_comment": "a key the master lacks is laid over too (it is added)",
+      "master": {
+        "name": "5 pt. Oval",
+        "slug": "oval_5pt",
+        "type": "calligraphic",
+        "angle": 45,
+        "roundness": 40,
+        "size": 5,
+        "angle_variation": {
+          "mode": "fixed"
+        },
+        "roundness_variation": {
+          "mode": "fixed"
+        },
+        "size_variation": {
+          "mode": "fixed"
+        }
+      },
+      "overrides": "{\"wobble\":3}",
+      "expected": {
+        "name": "5 pt. Oval",
+        "slug": "oval_5pt",
+        "type": "calligraphic",
+        "angle": 45,
+        "roundness": 40,
+        "size": 5,
+        "angle_variation": {
+          "mode": "fixed"
+        },
+        "roundness_variation": {
+          "mode": "fixed"
+        },
+        "size_variation": {
+          "mode": "fixed"
+        },
+        "wobble": 3
+      }
+    },
+    {
+      "name": "nested_is_replaced_whole",
+      "_comment": "SHALLOW: an object-valued key replaces the master's object whole; it is not merged into it",
+      "master": {
+        "name": "5 pt. Oval",
+        "slug": "oval_5pt",
+        "type": "calligraphic",
+        "angle": 45,
+        "roundness": 40,
+        "size": 5,
+        "angle_variation": {
+          "mode": "fixed"
+        },
+        "roundness_variation": {
+          "mode": "fixed"
+        },
+        "size_variation": {
+          "mode": "fixed"
+        }
+      },
+      "overrides": "{\"size_variation\":{\"mode\":\"random\",\"min\":2,\"max\":8}}",
+      "expected": {
+        "name": "5 pt. Oval",
+        "slug": "oval_5pt",
+        "type": "calligraphic",
+        "angle": 45,
+        "roundness": 40,
+        "size": 5,
+        "angle_variation": {
+          "mode": "fixed"
+        },
+        "roundness_variation": {
+          "mode": "fixed"
+        },
+        "size_variation": {
+          "mode": "random",
+          "min": 2,
+          "max": 8
+        }
+      }
+    },
+    {
+      "name": "malformed_json",
+      "_comment": "unparseable overrides: the master",
+      "master": {
+        "name": "5 pt. Oval",
+        "slug": "oval_5pt",
+        "type": "calligraphic",
+        "angle": 45,
+        "roundness": 40,
+        "size": 5,
+        "angle_variation": {
+          "mode": "fixed"
+        },
+        "roundness_variation": {
+          "mode": "fixed"
+        },
+        "size_variation": {
+          "mode": "fixed"
+        }
+      },
+      "overrides": "{\"size\":",
+      "expected": {
+        "name": "5 pt. Oval",
+        "slug": "oval_5pt",
+        "type": "calligraphic",
+        "angle": 45,
+        "roundness": 40,
+        "size": 5,
+        "angle_variation": {
+          "mode": "fixed"
+        },
+        "roundness_variation": {
+          "mode": "fixed"
+        },
+        "size_variation": {
+          "mode": "fixed"
+        }
+      }
+    },
+    {
+      "name": "non_object_array",
+      "_comment": "a JSON array is not an overrides object: the master",
+      "master": {
+        "name": "5 pt. Oval",
+        "slug": "oval_5pt",
+        "type": "calligraphic",
+        "angle": 45,
+        "roundness": 40,
+        "size": 5,
+        "angle_variation": {
+          "mode": "fixed"
+        },
+        "roundness_variation": {
+          "mode": "fixed"
+        },
+        "size_variation": {
+          "mode": "fixed"
+        }
+      },
+      "overrides": "[1,2]",
+      "expected": {
+        "name": "5 pt. Oval",
+        "slug": "oval_5pt",
+        "type": "calligraphic",
+        "angle": 45,
+        "roundness": 40,
+        "size": 5,
+        "angle_variation": {
+          "mode": "fixed"
+        },
+        "roundness_variation": {
+          "mode": "fixed"
+        },
+        "size_variation": {
+          "mode": "fixed"
+        }
+      }
+    },
+    {
+      "name": "non_object_number",
+      "_comment": "a JSON number is not an overrides object: the master",
+      "master": {
+        "name": "5 pt. Oval",
+        "slug": "oval_5pt",
+        "type": "calligraphic",
+        "angle": 45,
+        "roundness": 40,
+        "size": 5,
+        "angle_variation": {
+          "mode": "fixed"
+        },
+        "roundness_variation": {
+          "mode": "fixed"
+        },
+        "size_variation": {
+          "mode": "fixed"
+        }
+      },
+      "overrides": "12",
+      "expected": {
+        "name": "5 pt. Oval",
+        "slug": "oval_5pt",
+        "type": "calligraphic",
+        "angle": 45,
+        "roundness": 40,
+        "size": 5,
+        "angle_variation": {
+          "mode": "fixed"
+        },
+        "roundness_variation": {
+          "mode": "fixed"
+        },
+        "size_variation": {
+          "mode": "fixed"
+        }
+      }
+    },
+    {
+      "name": "json_null",
+      "_comment": "a JSON null is not an overrides object: the master",
+      "master": {
+        "name": "5 pt. Oval",
+        "slug": "oval_5pt",
+        "type": "calligraphic",
+        "angle": 45,
+        "roundness": 40,
+        "size": 5,
+        "angle_variation": {
+          "mode": "fixed"
+        },
+        "roundness_variation": {
+          "mode": "fixed"
+        },
+        "size_variation": {
+          "mode": "fixed"
+        }
+      },
+      "overrides": "null",
+      "expected": {
+        "name": "5 pt. Oval",
+        "slug": "oval_5pt",
+        "type": "calligraphic",
+        "angle": 45,
+        "roundness": 40,
+        "size": 5,
+        "angle_variation": {
+          "mode": "fixed"
+        },
+        "roundness_variation": {
+          "mode": "fixed"
+        },
+        "size_variation": {
+          "mode": "fixed"
+        }
+      }
+    },
+    {
+      "name": "pattern_scale",
+      "_comment": "the law is the same for every brush type (polymorphic by type)",
+      "master": {
+        "name": "Diamonds",
+        "slug": "pattern_diamonds",
+        "type": "pattern",
+        "tiles": {
+          "side": {
+            "width": 20,
+            "height": 20,
+            "polygons": [
+              [
+                [
+                  0,
+                  10
+                ],
+                [
+                  10,
+                  0
+                ],
+                [
+                  20,
+                  10
+                ],
+                [
+                  10,
+                  20
+                ]
+              ]
+            ]
+          }
+        },
+        "scale": 100,
+        "spacing": 40,
+        "flip_across": false,
+        "flip_along": false
+      },
+      "overrides": "{\"scale\":50}",
+      "expected": {
+        "name": "Diamonds",
+        "slug": "pattern_diamonds",
+        "type": "pattern",
+        "tiles": {
+          "side": {
+            "width": 20,
+            "height": 20,
+            "polygons": [
+              [
+                [
+                  0,
+                  10
+                ],
+                [
+                  10,
+                  0
+                ],
+                [
+                  20,
+                  10
+                ],
+                [
+                  10,
+                  20
+                ]
+              ]
+            ]
+          }
+        },
+        "scale": 50,
+        "spacing": 40,
+        "flip_across": false,
+        "flip_along": false
+      }
+    }
+  ]
+}

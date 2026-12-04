@@ -98,6 +98,22 @@
       },
       "notes": "Pins the Brush Options confirm (`brush.options_confirm`) per-mode dispatch law (create, library_edit, instance_edit, defaults, slug rules, type checks, no-library and no-document no-ops) across Rust and the Python reference interpreter; Swift does not read it yet."
     },
+    "test_fixtures/brush_overrides": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "rust",
+        "swift"
+      ],
+      "port_symmetry": true,
+      "runner_symmetry": true,
+      "checker": null,
+      "checker_gap": "the law is a shallow key overlay with a master fallback; a checker would restate it",
+      "claim_style": {
+        "rust": "path literal (read_fixture in src/cross_language_test.rs, the effective-brush corpus test)",
+        "swift": "path literal (Tests/Canvas/EffectiveBrushTests.swift effectiveBrushCorpus)"
+      },
+      "notes": "The effective brush a canvas draws a brushed path with (row 410): the master library brush with the element's stroke_brush_overrides object laid over it, key by key and shallow; absent, empty, unparseable or non-object overrides give the master. Both ACTIVE canvases (the web's draw_brushed_path, the Mac's drawBrushedPath) call the one function the corpus pins. The reference has no canvas, so it is not a consumer."
+    },
     "test_fixtures/character_apply": {
       "kind": "fixtures",
       "required_consumers": [
