@@ -2430,6 +2430,22 @@ fn run_yaml_effects_named_in_dialog(
     // which has the same ownership rule). The owner commits once at the end so
     // the whole action is one undo step. commit_txn is a no-op if nothing opened.
     let owns_txn = st.tabs.get(st.active_tab).map_or(false, |t| !t.model.in_txn());
+    // A transaction opened inside this batch by any bracket (`edit_document`,
+    // `with_txn`, or a direct `begin_txn`) takes the action's name at
+    // `begin_txn` (row 415). Track the tab's stable id so restoration always
+    // targets the exact model we set it on even if an effect switches or
+    // removes tabs.
+    let batch_name_restore = if owns_txn {
+        match (action_name, st.tabs.get_mut(st.active_tab)) {
+            (Some(action), Some(t)) => {
+                let prior = t.model.batch_action_name.replace(action.to_string());
+                Some((t.id, prior))
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
     for eff in effects {
         deferred.extend(run_yaml_effect(
             eff,
@@ -2448,6 +2464,11 @@ fn run_yaml_effects_named_in_dialog(
                 t.model.name_txn(action);
             }
             t.model.commit_txn();
+        }
+    }
+    if let Some((tab_id, prior)) = batch_name_restore {
+        if let Some(t) = st.tabs.iter_mut().find(|t| t.id == tab_id) {
+            t.model.batch_action_name = prior;
         }
     }
     deferred
@@ -18892,5 +18913,41 @@ mod brush_options_confirm_web_tests {
                 "{name} must commit dialog values through commit_dialog_input"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod batch_action_name_web_tests {
+    use super::run_yaml_effects_named;
+    use serde_json::json;
+
+    #[test]
+    fn batch_action_name_restores_on_original_tab_when_batch_switches_or_removes_tabs() {
+        let mut st = crate::workspace::app_state::AppState::new();
+        while st.tabs.len() < 2 {
+            st.tabs.push(crate::workspace::app_state::TabState::new());
+        }
+        st.active_tab = 1;
+        // An action batch running on tab 1 dispatches `remove_tab` on tab 0,
+        // shifting the original tab 1 to index 0. Its `batch_action_name` must
+        // still be restored on that original tab's model.
+        let effects = [json!({
+            "dispatch": {
+                "action": "remove_tab",
+                "params": { "index": "0" }
+            }
+        })];
+        let _ = run_yaml_effects_named(&effects, &json!({}), &mut st, Some("close_other_tab"));
+        assert_eq!(st.tabs.len(), 1);
+        assert_eq!(
+            st.tabs[0].model.batch_action_name, None,
+            "batch_action_name must be restored on the original tab even when indices shift"
+        );
+        // Standalone edit afterwards remains anonymous.
+        st.tabs[0].model.edit_document(crate::document::document::Document::default());
+        assert!(
+            st.tabs[0].model.journal().iter().all(|t| t.name.is_none()),
+            "no leaked action name after tab-shifting batch"
+        );
     }
 }

@@ -138,49 +138,60 @@ def run_effects(effects: list, ctx: dict, store: StateStore,
     # mutating verbs) and ``commit_txn`` are no-ops when nothing opened one, so a
     # no-edit gesture stays anonymous and commits nothing.
     owns_txn = model is not None and not model.in_txn
-    if not effects:
-        # An empty batch with a model still respects ownership semantics (the
-        # bracket below is a clean no-op), so fall through to the owner commit.
-        effects = []
-    # Thread ctx through the list: each `let:` produces a new ctx visible
-    # to subsequent effects in this list only. Inner lists (then/else/do)
-    # get their own threading in recursive calls.
-    for effect in effects:
-        # Bare-string effects (e.g. `- snapshot` in YAML) normalize to
-        # a single-key mapping with null value.
-        if isinstance(effect, str):
-            effect = {effect: None}
-        if isinstance(effect, dict):
-            # Extract optional `as: <name>` return-binding (PHASE3 §5.5)
-            as_name = effect.get("as") if isinstance(effect.get("as"), str) else None
-            result = _run_one(effect, ctx, store, actions, platform_effects, dialogs,
-                              schema, diagnostics)
-            # _run_one may return a new_ctx (from let:) OR a (new_ctx, return_value)
-            # tuple. Normalize.
-            new_ctx = None
-            return_value = None
-            if isinstance(result, tuple):
-                new_ctx, return_value = result
-            else:
-                new_ctx = result
-            if new_ctx is not None:
-                ctx = new_ctx
-            if as_name is not None and return_value is not None:
-                ctx = {**ctx, as_name: return_value}
+    # A transaction opened inside this batch by any bracket (``edit_document``,
+    # ``with_txn``, or direct ``begin_txn``) takes the action's name at
+    # ``begin_txn`` (row 415).
+    set_batch_name = owns_txn and action_name is not None
+    prior_batch_name = model.batch_action_name if set_batch_name else None
+    if set_batch_name:
+        model.batch_action_name = action_name
+    try:
+        if not effects:
+            # An empty batch with a model still respects ownership semantics (the
+            # bracket below is a clean no-op), so fall through to the owner commit.
+            effects = []
+        # Thread ctx through the list: each `let:` produces a new ctx visible
+        # to subsequent effects in this list only. Inner lists (then/else/do)
+        # get their own threading in recursive calls.
+        for effect in effects:
+            # Bare-string effects (e.g. `- snapshot` in YAML) normalize to
+            # a single-key mapping with null value.
+            if isinstance(effect, str):
+                effect = {effect: None}
+            if isinstance(effect, dict):
+                # Extract optional `as: <name>` return-binding (PHASE3 §5.5)
+                as_name = effect.get("as") if isinstance(effect.get("as"), str) else None
+                result = _run_one(effect, ctx, store, actions, platform_effects, dialogs,
+                                  schema, diagnostics)
+                # _run_one may return a new_ctx (from let:) OR a (new_ctx, return_value)
+                # tuple. Normalize.
+                new_ctx = None
+                return_value = None
+                if isinstance(result, tuple):
+                    new_ctx, return_value = result
+                else:
+                    new_ctx = result
+                if new_ctx is not None:
+                    ctx = new_ctx
+                if as_name is not None and return_value is not None:
+                    ctx = {**ctx, as_name: return_value}
 
-    run_dialog_on_change(ctx, store, actions, platform_effects, dialogs,
-                         schema, diagnostics)
+        run_dialog_on_change(ctx, store, actions, platform_effects, dialogs,
+                             schema, diagnostics)
 
-    # OP_LOG.md §9, Increment 3b-B: commit the transaction this batch opened (if
-    # any), making the whole action one undo step. Name it with the action/event
-    # verb so the journal's name-legibility hole is closed. name_txn/commit_txn
-    # are no-ops when nothing opened one or when this call is nested (owns_txn is
-    # False). Set the name just before commit, once this batch's lazily-opened
-    # transaction (if any) is live.
-    if owns_txn and model is not None:
-        if action_name is not None:
-            model.name_txn(action_name)
-        model.commit_txn()
+        # OP_LOG.md §9, Increment 3b-B: commit the transaction this batch opened (if
+        # any), making the whole action one undo step. Name it with the action/event
+        # verb so the journal's name-legibility hole is closed. name_txn/commit_txn
+        # are no-ops when nothing opened one or when this call is nested (owns_txn is
+        # False). Set the name just before commit, once this batch's lazily-opened
+        # transaction (if any) is live.
+        if owns_txn and model is not None:
+            if action_name is not None:
+                model.name_txn(action_name)
+            model.commit_txn()
+    finally:
+        if set_batch_name:
+            model.batch_action_name = prior_batch_name
 
 
 def _eval(expr, store: StateStore, ctx: dict):
