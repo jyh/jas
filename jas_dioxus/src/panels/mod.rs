@@ -78,7 +78,7 @@ pub(crate) fn panel_dispatch(
 ) -> Vec<serde_json::Value> {
     match kind {
         PanelKind::Layers => layers_panel::dispatch(cmd, addr, state),
-        PanelKind::Color => { color_panel::dispatch(cmd, addr, state); Vec::new() }
+        PanelKind::Color => color_panel::dispatch(cmd, addr, state),
         PanelKind::Swatches => swatches_panel::dispatch(cmd, addr, state),
         PanelKind::Brushes => brushes_panel::dispatch(cmd, addr, state),
         PanelKind::Stroke => { stroke_panel::dispatch(cmd, addr, state); Vec::new() }
@@ -800,10 +800,22 @@ mod tests {
 
         // layers.yaml's rollups over the LAYERS-PANEL selection on that
         // document (runtime_contexts.yaml: is_container = the sole selected
-        // item is a group or layer; has_group = any selected item is a group).
-        // `[0]` is the layer, `[0, 0]` the rect, `[0, 1]` the group.
+        // item is a group or layer; has_group = any selected item is a group;
+        // groupable = non-empty, nothing top level, one parent: row 402).
+        // `[0]` is the layer, `[0, 0]` the rect, `[0, 1]` the group,
+        // `[0, 1, 0]` the rect inside it.
+        let ws = crate::interpreter::workspace::Workspace::load().expect("bundle");
+        let new_group_action_cond = ws.data()["actions"]["new_group"]["enabled_when"]
+            .as_str()
+            .expect("new_group enabled_when");
+        let action_enabled = |st: &AppState| -> bool {
+            let ctx = panel_menu::panel_menu_ctx("layers_panel_content", st);
+            crate::interpreter::menu_state::eval_bool(new_group_action_cond, &ctx)
+        };
         sel.layers_panel_selection = vec![vec![0]];
-        assert!(panel_is_enabled(PanelKind::Layers, "new_group", &sel));
+        assert!(!panel_is_enabled(PanelKind::Layers, "new_group", &sel),
+                "(c) a top-level layer: top level holds layers only, so New Group is off");
+        assert!(!action_enabled(&sel), "(c) action enabled_when: top-level layer is off");
         assert!(panel_is_enabled(PanelKind::Layers, "enter_isolation_mode", &sel),
                 "a layer is a container");
         assert!(!panel_is_enabled(PanelKind::Layers, "flatten_artwork", &sel),
@@ -827,14 +839,22 @@ mod tests {
                 "two items: not the SOLE selected item");
         assert!(panel_is_enabled(PanelKind::Layers, "flatten_artwork", &sel),
                 "at least one of them is a group");
+        assert!(panel_is_enabled(PanelKind::Layers, "new_group", &sel),
+                "(a) two siblings in one layer: New Group is on");
+        assert!(action_enabled(&sel), "(a) action enabled_when: two siblings is on");
+        sel.layers_panel_selection = vec![vec![0, 0], vec![0, 1, 0]];
+        assert!(!panel_is_enabled(PanelKind::Layers, "new_group", &sel),
+                "(b) two elements with different parents: New Group is off");
+        assert!(!action_enabled(&sel), "(b) action enabled_when: different parents is off");
         sel.layers_panel_selection.clear();
         assert!(!panel_is_enabled(PanelKind::Layers, "new_group", &sel));
+        assert!(!action_enabled(&sel));
     }
 
-    /// The two panels whose enabled state ALREADY worked natively must keep
-    /// working once their hooks are gone — the generic evaluator has to read
-    /// the same live values the hooks read (`active_color()`'s tiers for
-    /// Color, the typed swatches selection for Swatches), not the bundle
+    /// The two panels whose enabled state previously used native hooks must
+    /// keep working once those hooks are gone — the generic evaluator reads
+    /// live state (`build_live_state_map`'s selection-then-default-tier colour
+    /// for Color, the typed swatches selection for Swatches), not the bundle
     /// defaults.
     #[test]
     fn panel_is_enabled_still_follows_live_state_for_the_native_panels() {

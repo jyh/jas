@@ -1984,10 +1984,11 @@ pub(crate) fn build_active_document_view(
         // recursion limit (the no-tab object is already at the ceiling).
         if let serde_json::Value::Object(m) = &mut empty {
             m.insert("symbols".to_string(), serde_json::json!([]));
-            // The two layers-panel rollups (see the tab branch): no document,
-            // so no item is a container and none is a group.
+            // The layers-panel rollups (see the tab branch): no document,
+            // so no item is a container, none is a group, and none is groupable.
             m.insert("layers_panel_selection_is_container".to_string(), serde_json::Value::Bool(false));
             m.insert("layers_panel_selection_has_group".to_string(), serde_json::Value::Bool(false));
+            m.insert("layers_panel_selection_groupable".to_string(), serde_json::Value::Bool(false));
             // The Layers menu's toggle-all facts: no layers, all false.
             for (k, v) in super::document_views::layer_facts(&[]) {
                 m.insert(k.to_string(), serde_json::Value::Bool(v));
@@ -13422,8 +13423,10 @@ mod tests {
 
     #[test]
     fn new_group_action_wraps_top_level_layers() {
-        // The YAML migration now allows wrapping top-level layers into
-        // a Group (which the pre-Phase-3 Rust arm disallowed).
+        // `dispatch_action` evaluates no `enabled_when` guard, so invoking
+        // `new_group` directly still drives `doc.wrap_in_group` on top-level
+        // layers (the Layers menu disables `new_group` for top-level
+        // selections via `active_document.layers_panel_selection_groupable`).
         use crate::geometry::element::{Element, GroupElem};
         let mut st = make_state_with_layers(vec![
             ("A".into(), Visibility::Preview, false),
@@ -14942,10 +14945,12 @@ mod tests {
         let mut st = AppState::new();
         st.tabs.clear();
         st.active_tab = 0;
+        st.layers_panel_selection = vec![vec![0, 0], vec![0, 1]];
         let view = build_active_document_view(&st);
         assert_eq!(view["has_selection"], serde_json::json!(false));
         assert_eq!(view["selection_count"], serde_json::json!(0));
         assert_eq!(view["element_selection"], serde_json::json!([]));
+        assert_eq!(view["layers_panel_selection_groupable"], serde_json::json!(false));
     }
 
     /// The per-document recent colours are `active_document.recent_colors`
@@ -17230,10 +17235,11 @@ mod tests {
                     white it would be mid grey");
     }
 
-    // Invert / Complement and their enabled state read `active_color()`, which
-    // reached the app tier only when there was NO tab — so after File > New
-    // (fresh tab, empty per-document tier, colour held above the tabs) both
-    // greyed out while the panel beside them displayed the colour. Symmetric
+    // `active_color()` (read by the native `color_panel_view`, and historically
+    // by the native Invert / Complement menu before those moved to YAML) used
+    // to reach the app tier only when there was NO tab — so after File > New
+    // (fresh tab, empty per-document tier, colour held above the tabs) it
+    // answered None while the panel beside it displayed the colour. Symmetric
     // with JasSwift before COLORTIERS repair 2; fixed in both ports together.
     #[test]
     fn colortiers_invert_stays_available_after_a_new_document() {
@@ -17251,8 +17257,8 @@ mod tests {
                 "the fresh tab's own tier is empty");
         assert_eq!(st.active_color().map(|c| c.to_hex()),
                    Some("ff0000".to_string()),
-                   "the same tiers the panel displays, so Invert operates on \
-                    the colour the user can SEE");
+                   "falls back to the app tier, matching the default tiers the \
+                    panel displays");
     }
 
     // The independent witness for the shared `element_tree` fixture: the web
@@ -17344,8 +17350,9 @@ mod tests {
     }
 
     // …and the tier is a seed, not a floor: the YAML None route clears BOTH
-    // tiers, so `active_color()` still answers None there and color.yaml's
-    // menu keeps Invert / Complement disabled (COLOR.md, None state).
+    // tiers, so `active_color()` still answers None there (as does
+    // `build_live_state_map`, which color.yaml's `enabled_when` reads to keep
+    // Invert / Complement disabled; COLOR.md, None state).
     #[test]
     fn colortiers_invert_is_still_disabled_for_an_explicit_none() {
         use crate::workspace::app_state::TabState;
@@ -17357,7 +17364,7 @@ mod tests {
         dispatch_action("set_fill_none", &serde_json::Map::new(), &mut st);
         assert!(st.app_default_fill.is_none(), "the None route clears both tiers");
         assert!(st.active_color().is_none(),
-                "no tier resolves, so Invert / Complement stay greyed");
+                "no default tier resolves after explicit None");
     }
 
     // A null colour has TWO meanings and the value alone cannot tell them

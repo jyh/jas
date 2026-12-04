@@ -172,6 +172,29 @@ import Testing
     #expect(model.journal[0].txnId == "txn-0")
 }
 
+// Row 421: `withTxn` reached while a transaction is ALREADY open (an action's
+// `snapshot`, an outer bracket) joins it and leaves it open, as `editDocument`
+// does (`let opened = !isInTxn`). It used to commit unconditionally, closing
+// its CALLER's transaction, so the caller's next write opened a SECOND one:
+// two journal entries and two undo steps for one outer bracket. No corpus can
+// see this (`withTxn` is not an action), so each port pins it with this case.
+@Test func modelWithTxnInsideAnOpenTransactionJoinsItAndLeavesItOpen() {
+    let model = Model()
+    let start = model.document
+    let a = Document(layers: [Layer(name: "A", children: [])])
+    let ab = Document(layers: [Layer(name: "A", children: []), Layer(name: "B", children: [])])
+    model.beginTxn()
+    model.withTxn { model.setDocument(a) }
+    #expect(model.isInTxn, "the inner withTxn must leave its caller's transaction open")
+    model.editDocument(ab)  // joins the open transaction; never asserts
+    model.commitTxn()
+    #expect(model.journal.count == 1, "one outer bracket = one journal entry")
+    #expect(model.document == ab)
+    model.undo()
+    #expect(model.document == start, "one undo returns to before the outer bracket")
+    #expect(!model.canUndo, "one outer bracket = one undo step")
+}
+
 @Test func modelNoOpTransactionIsNotJournaled() {
     let model = Model()
     model.beginTxn()

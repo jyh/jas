@@ -309,6 +309,68 @@
       ]
     },
     {
+      "name": "create_slug_replaces_each_non_ascii_character_one_for_one",
+      "pins": "create slug keeps ASCII letters and digits only: a non-ASCII letter (e acute) and a non-ASCII digit (superscript two) are each replaced by one underscore, as is the space, and the ASCII digit 9 is kept, so Café² 9 is caf___9 in every port",
+      "params": {"mode": "create", "library": "lib_a"},
+      "state": {"brush_name": "Café² 9"},
+      "expected_libraries": {
+        "lib_b": {
+          "name": "Library B",
+          "brushes": [
+            {
+              "name": "Beta",
+              "slug": "beta",
+              "type": "calligraphic",
+              "angle": 15.0,
+              "roundness": 80.0,
+              "size": 8.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        },
+        "lib_a": {
+          "name": "Library A",
+          "brushes": [
+            {
+              "name": "Alpha",
+              "slug": "alpha",
+              "type": "calligraphic",
+              "angle": 10.0,
+              "roundness": 90.0,
+              "size": 6.0,
+              "custom_tag": "keep-me"
+            },
+            {
+              "name": "Alpha 2",
+              "slug": "alpha_2",
+              "type": "calligraphic",
+              "angle": 20.0,
+              "roundness": 75.0,
+              "size": 4.0
+            },
+            {
+              "name": "Café² 9",
+              "slug": "caf___9",
+              "type": "calligraphic",
+              "angle": 0.0,
+              "roundness": 100.0,
+              "size": 5.0,
+              "angle_variation": {"mode": "fixed"},
+              "roundness_variation": {"mode": "fixed"},
+              "size_variation": {"mode": "fixed"}
+            }
+          ]
+        }
+      },
+      "expected_children": [
+        {"type": "path", "stroke_brush_overrides": null},
+        {"type": "line", "stroke_brush_overrides": null},
+        {"type": "rect", "stroke_brush_overrides": null}
+      ]
+    },
+    {
       "name": "create_art_brush_omits_calligraphic_fields",
       "pins": "create with brush_type art writes only name, slug, and type",
       "params": {"mode": "create", "library": "lib_a"},

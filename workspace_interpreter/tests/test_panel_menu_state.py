@@ -346,19 +346,20 @@ def _doc_with_a_rect_and_a_group():
     )))
 
 
-@pytest.mark.parametrize("selection,is_container,has_group", [
-    ([[0]], True, False),          # the layer: a container, not a group
-    ([[0, 0]], False, False),      # the rect: neither
-    ([[0, 1]], True, True),        # the group: both
-    ([[0, 0], [0, 1]], False, True),  # two items: not the SOLE one; one is a group
-    ([], False, False),
+@pytest.mark.parametrize("selection,is_container,has_group,groupable", [
+    ([[0]], True, False, False),          # (c) the layer: container, top level so not groupable
+    ([[0, 0]], False, False, True),       # the rect: neither, groupable
+    ([[0, 1]], True, True, True),         # the group: both, groupable
+    ([[0, 0], [0, 1]], False, True, True),  # (a) two siblings in one layer: groupable
+    ([[0, 0], [0, 1, 0]], False, False, False),  # (b) different parents: not groupable
+    ([], False, False, False),
 ])
-def test_reference_view_publishes_the_layers_rollups(ws, selection, is_container, has_group):
-    """``runtime_contexts.yaml`` declared ``layers_panel_selection_is_container``
-    and ``_has_group`` and NO port built them — layers.yaml's Enter Isolation
-    Mode and Flatten Artwork rows read null wherever anything evaluated them.
-    The reference builds them from the layers-panel selection now, and the
-    layers menu evaluated against the LIVE context follows."""
+def test_reference_view_publishes_the_layers_rollups(ws, selection, is_container, has_group, groupable):
+    """``runtime_contexts.yaml`` declares ``layers_panel_selection_is_container``,
+    ``_has_group`` and ``_groupable`` (row 402). The reference builds them from
+    the layers-panel selection, and the layers menu and ``new_group`` action
+    evaluated against the LIVE context follow."""
+    from workspace_interpreter.expr import evaluate
     from workspace_interpreter.state_store import StateStore
     store = StateStore(document=_doc_with_a_rect_and_a_group())
     store.init_panel("layers", {
@@ -371,13 +372,60 @@ def test_reference_view_publishes_the_layers_rollups(ws, selection, is_container
     assert ad["layers_panel_selection_count"] == len(selection)
     assert ad["layers_panel_selection_is_container"] is is_container
     assert ad["layers_panel_selection_has_group"] is has_group
+    assert ad["layers_panel_selection_groupable"] is groupable
     rows = {r["action"]: r["enabled"]
             for r in menu_state([{"items": ws["panels"]["layers_panel_content"]["menu"]}], ctx)}
     assert rows["enter_isolation_mode"] is (len(selection) == 1 and is_container)
     assert rows["flatten_artwork"] is has_group
-    assert rows["new_group"] is (len(selection) > 0)
+    assert rows["new_group"] is groupable
+    assert evaluate(ws["actions"]["new_group"]["enabled_when"], ctx).to_bool() is groupable
     assert rows["collect_in_new_layer"] is (len(selection) > 0)
     assert rows["exit_isolation_mode"] is False
+
+
+def test_layers_panel_selection_groupable_is_one_parent_below_top_level():
+    """Twin of Swift's ``layersPanelSelectionGroupableIsOneParentBelowTopLevel``
+    and Rust's ``layers_panel_selection_groupable_is_one_parent_below_top_level``:
+    eight selections (each false row false for ONE clause: non-empty, no
+    top-level path, one parent) plus the no-document view."""
+    from workspace_interpreter.state_store import StateStore
+    from workspace_interpreter.tests.store_docs import Group, Layer, Rect, store_doc
+    doc = store_doc(
+        Layer(name="L0", children=(
+            Rect(x=0, y=0, width=10, height=10),
+            Group(children=(Rect(x=20, y=0, width=10, height=10),)),
+        )),
+        Layer(name="L1", children=(
+            Rect(x=40, y=0, width=10, height=10),
+        )),
+    )
+    cases = [
+        ([[0, 0], [0, 1]], True, "two siblings in one layer"),
+        ([[0, 1, 0]], True, "one element inside a group"),
+        ([[0, 0]], True, "one element in a layer"),
+        ([], False, "nothing selected"),
+        ([[0]], False, "a top-level layer"),
+        ([[0], [1]], False, "two top-level layers: one parent, but top level"),
+        ([[0, 0], [0, 1, 0]], False, "different parents, different depths"),
+        ([[0, 0], [1, 0]], False, "different parents, the same depth"),
+    ]
+    for selection, want, why in cases:
+        store = StateStore(document=doc)
+        store.init_panel("layers", {
+            "layers_panel_selection": [{"__path__": p} for p in selection],
+            "isolation_stack": [],
+        })
+        store.set_active_panel("layers")
+        ad = store.eval_context()["active_document"]
+        assert ad["layers_panel_selection_groupable"] is want, f"{why}: {selection}"
+    # No document: present and False, never absent.
+    none_store = StateStore(document=None)
+    none_store.init_panel("layers", {
+        "layers_panel_selection": [{"__path__": [0, 0]}, {"__path__": [0, 1]}],
+        "isolation_stack": [],
+    })
+    none_store.set_active_panel("layers")
+    assert none_store.eval_context()["active_document"]["layers_panel_selection_groupable"] is False
 
 
 

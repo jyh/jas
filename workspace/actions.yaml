@@ -988,8 +988,9 @@ actions:
       of the document's recent colors. The color complemented is the one the
       Color panel shows: the selection's when there is one, otherwise the
       default paint. The current color mode is unchanged. When saturation is
-      0 (achromatic gray), hue is undefined and the operation is a silent
-      no-op: the color is unchanged and nothing is added to recent colors.
+      exactly 0 (max equals min: a gray), hue is undefined and the operation
+      is a silent no-op: the color is unchanged and nothing is added to
+      recent colors. A near-gray (#fffefe) is not a gray: it complements.
       Disabled when the active attribute is none.
     category: fill_stroke
     enabled_when: "if state.fill_on_top then state.fill_color != null else state.stroke_color != null"
@@ -1988,7 +1989,7 @@ actions:
       new group.
     category: layers
     tier: 3
-    enabled_when: "active_document.layers_panel_selection_count > 0"
+    enabled_when: "active_document.layers_panel_selection_groupable"
     effects:
       - snapshot
       - doc.wrap_in_group:
@@ -4412,9 +4413,10 @@ actions:
         type, type-specific params), call brush.append on the
         selected library, close the dialog. The slug is generated
         from the brush_name: lowercased, and each character that is
-        not alphanumeric REPLACED by `_`, one for one ("Wide  Nib!"
-        is `wide__nib_`); a slug the library already holds takes the
-        first free suffix `_2`, `_3`, ...
+        not an ASCII letter or digit REPLACED by `_`, one for one
+        ("Wide  Nib!" is `wide__nib_`, and "Café²" is `caf__`); a slug
+        the library already holds takes the first free suffix `_2`,
+        `_3`, ...
       library_edit — change NOTHING yet: open the Apply to Strokes
         confirm (apply_to_strokes_confirm) OVER Brush Options, which
         stays open with the person's edits pending. The confirm's

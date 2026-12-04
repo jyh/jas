@@ -384,12 +384,14 @@ private func writePanel(_ model: Model, _ contentId: String, _ key: String, _ va
 
     // layers.yaml's rollups over the LAYERS-PANEL selection on that document
     // (runtime_contexts.yaml: is_container = the sole selected item is a group
-    // or layer; has_group = any selected item is a group). `[0]` is the layer,
-    // `[0, 0]` the rect, `[0, 1]` the group. The selection is read from the
-    // store key the tree view mirrors into.
+    // or layer; has_group = any selected item is a group; groupable = non-empty,
+    // nothing top level, one parent: row 402). `[0]` is the layer, `[0, 0]` the
+    // rect, `[0, 1]` the group, `[0, 1, 0]` the rect inside it. The selection
+    // is read from the store key the tree view mirrors into.
     sel = modelWithOneSelectedRectAndAGroup()
     writePanel(sel, "layers_panel_content", "layers_panel_selection", [[0]])
-    #expect(panelIsEnabled(.layers, cmd: "new_group", layout: layout, model: sel))
+    #expect(!panelIsEnabled(.layers, cmd: "new_group", layout: layout, model: sel),
+            "(c) a top-level layer: top level holds layers only, so New Group is off")
     #expect(panelIsEnabled(.layers, cmd: "enter_isolation_mode", layout: layout, model: sel),
             "a layer is a container")
     #expect(!panelIsEnabled(.layers, cmd: "flatten_artwork", layout: layout, model: sel),
@@ -413,6 +415,11 @@ private func writePanel(_ model: Model, _ contentId: String, _ key: String, _ va
             "two items: not the SOLE selected item")
     #expect(panelIsEnabled(.layers, cmd: "flatten_artwork", layout: layout, model: sel),
             "at least one of them is a group")
+    #expect(panelIsEnabled(.layers, cmd: "new_group", layout: layout, model: sel),
+            "(a) two siblings in one layer: New Group is on")
+    writePanel(sel, "layers_panel_content", "layers_panel_selection", [[0, 0], [0, 1, 0]])
+    #expect(!panelIsEnabled(.layers, cmd: "new_group", layout: layout, model: sel),
+            "(b) two elements with different parents: New Group is off")
     writePanel(sel, "layers_panel_content", "layers_panel_selection", [] as [[Int]])
     #expect(!panelIsEnabled(.layers, cmd: "new_group", layout: layout, model: sel))
 }

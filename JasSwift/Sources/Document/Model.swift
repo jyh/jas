@@ -1464,10 +1464,18 @@ public class Model: ObservableObject {
     /// Run `body` inside a transaction: ``beginTxn()``, then `body()`, then
     /// ``commitTxn()``. The scoped one-shot form of the bracket. Mirrors Rust's
     /// `with_txn`.
+    ///
+    /// It commits only a transaction it OPENED, the ``editDocument(_:)`` shape
+    /// (row 421). Reached while one is already open (an action's `snapshot`,
+    /// an outer bracket), it joins it and leaves it open for its caller to
+    /// commit. An unconditional commit here closed the caller's transaction, so
+    /// the caller's next write journaled a second one: two undo steps for one
+    /// bracket. `beginTxn` alone is idempotent; the commit is what must not be.
     public func withTxn(_ body: () -> Void) {
-        beginTxn()
+        let opened = !inTxn
+        if opened { beginTxn() }
         body()
-        commitTxn()
+        if opened { commitTxn() }
     }
 
     /// Append a primitive op to the open transaction's record (OP_LOG.md §5):

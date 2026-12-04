@@ -25,7 +25,8 @@
       "kind": "fixtures",
       "required_consumers": [
         "rust",
-        "swift"
+        "swift",
+        "reference"
       ],
       "port_symmetry": true,
       "runner_symmetry": true,
@@ -33,7 +34,8 @@
       "checker_gap": "action dispatch produces a whole document; the law available here is the Preservation Law, which needs a document differ (PHASE 2)",
       "claim_style": {
         "rust": "name-list (ACTION_FIXTURES in src/cross_language_test.rs) + data references",
-        "swift": "name-list (actionFixtures in CrossLanguageTests.swift) + data references"
+        "swift": "name-list (actionFixtures in CrossLanguageTests.swift) + data references",
+        "reference": "name-list (ACTION_FIXTURES in workspace_interpreter/tests/test_action_corpus.py)"
       },
       "notes": "The ACTION-seam corpus (dispatch_action / dispatchYamlAction). Goldens (*_expected.json) and setup SVGs are claimed transitively via expected_json/setup_svg data references. Second branches of the toggle_all_layers_* actions (all-invisible->preview, all-outline->preview, all-locked->unlock) were reference-only pins (workspace/tests/phase3/) until S4 added the *_all_* port-side fixtures; the remaining phase3 panel-state-driven scenarios stay reference-only pending a port-side panel-seeding mechanism (a named future decision)."
     },

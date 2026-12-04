@@ -584,3 +584,48 @@ class TestKeys:
     def test_keys_compose_with_any(self):
         r = evaluate('any(keys(data.libs), fun k -> k == "a")', {"data": {"libs": {"a": 1}}})
         assert r.value is True
+
+
+class TestComplementExact:
+    """Row 401 (G8): `complement` keeps S and B exactly via `max + min - c` per
+    channel, mirroring `JasSwift/Tests/Interpreter/ComplementExactTests.swift`.
+    """
+
+    def test_complement_keeps_the_brightest_channel_exactly(self):
+        r = evaluate("complement(#c86432)", {})
+        assert r == Value.color("#3296c8")
+
+    def test_complement_of_a_gray_is_the_gray(self):
+        r = evaluate("complement(#808080)", {})
+        assert r == Value.color("#808080")
+
+    def test_complement_of_a_near_gray_turns_it(self):
+        # Its saturation rounded to 0 under the old form, so it came back unchanged.
+        # (255, 254, 254): max + min = 509, so (254, 255, 255) = #feffff.
+        r = evaluate("complement(#fffefe)", {})
+        assert r == Value.color("#feffff")
+
+    def test_complement_keeps_max_and_min_and_is_its_own_inverse_on_a_grid(self):
+        from workspace_interpreter import color_util
+
+        checked = 0
+        bad = []
+        for r in range(0, 256, 15):
+            for g in range(0, 256, 15):
+                for b in range(0, 256, 15):
+                    c = f"#{r:02x}{g:02x}{b:02x}"
+                    got = evaluate(f"complement({c})", {})
+                    if got.type != ValueType.COLOR:
+                        bad.append(f"{c}: not a colour")
+                        continue
+                    cr, cg, cb = color_util.parse_hex(got.value)
+                    back = evaluate(f"complement({got.value})", {})
+                    mx = max(r, g, b)
+                    mn = min(r, g, b)
+                    keeps = max(cr, cg, cb) == mx and min(cr, cg, cb) == mn
+                    s = (cr + r == mx + mn) and (cg + g == mx + mn) and (cb + b == mx + mn)
+                    if not (keeps and s and back == Value.color(c)):
+                        bad.append(c)
+                    checked += 1
+        assert checked == 5832, "the grid is 18^3 colours"
+        assert not bad, f"{len(bad)} of {checked} colours break max + min - c; first: {bad[:5]}"
