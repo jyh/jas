@@ -130,3 +130,45 @@ private func inkLeft(_ t: Text) -> Int? {
         #expect(abs(Double(l0 - l) - k * w) <= 1.5, "\(attrs): ink moved \(l0 - l) px, want \(k * w)")
     }
 }
+
+// MARK: - The width is the widest line, bit for bit (row 414)
+
+/// A point text's bounds are `(x + anchorShift(wmax), y, wmax, h)`, `wmax` the
+/// widest line's measured width, EXACTLY, under every anchor. The box the
+/// union of the per-line boxes describes is the same box, but computing its
+/// width as `right - left` gives `(x + w) - x`, which is not `w` at the last
+/// bit for many `x` (kent's grid on the reference: 'a' at x 10, size 10.5,
+/// read 6.3 before and 6.300000000000001 after). Rust and the reference take
+/// the same cure, so the three ports agree at the last bit.
+///
+/// The subject is LOADED: the grid must contain cases where `(x + w) - x != w`
+/// with this machine's real font widths, or the test fails rather than pass
+/// on inputs that cannot tell the two formulas apart.
+@Test func pointTextBoundsWidthIsTheWidestLineBitForBit() {
+    let contents = ["a", "Hello", "ab\nlonger line", "x\ny\nzz", "Wide\n\nW"]
+    let xs: [Double] = [10, 0.1, 0.3, 3.7, 42, 100.3, 1234.567, -7.25]
+    let sizes: [Double] = [10.5, 12, 7.3, 13.1, 16]
+    var loaded = 0, cases = 0
+    for c in contents {
+        for x in xs {
+            for size in sizes {
+                for anchor in ["", "middle", "end"] {
+                    let t = Text(x: x, y: 5, content: c, fontSize: size, textAnchor: anchor)
+                    let wmax = c.split(separator: "\n", omittingEmptySubsequences: false)
+                        .map { renderedTextWidth(String($0), family: t.fontFamily, weight: t.fontWeight,
+                                                 style: t.fontStyle, size: size) }
+                        .max() ?? 0
+                    let (bx, by, bw, bh) = t.bounds
+                    cases += 1
+                    if (x + wmax) - x != wmax { loaded += 1 }
+                    #expect(bw == wmax, "\(c.debugDescription) x \(x) size \(size) anchor '\(anchor)': width \(bw), widest line \(wmax)")
+                    #expect(bx == x + t.anchorShift(wmax), "\(c.debugDescription) x \(x) anchor '\(anchor)': left \(bx)")
+                    #expect(by == 5 && bh == Double(c.split(separator: "\n", omittingEmptySubsequences: false).count) * size)
+                }
+            }
+        }
+    }
+    #expect(cases == 5 * 8 * 5 * 3)
+    #expect(loaded > 0, "no case in the grid separates (x + w) - x from w: the subject is not loaded")
+    print("ROW414-GRID cases=\(cases) loaded=\(loaded)")
+}
