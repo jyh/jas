@@ -219,9 +219,12 @@ private func bristleFromJson(_ brush: [String: Any], _ strokeWeight: Double) -> 
 }
 
 private func drawBrushedPath(_ ctx: CGContext, _ v: Path) -> Bool {
-    guard let slug = v.strokeBrush, let brush = lookupBrush(slug) else {
+    guard let slug = v.strokeBrush, let master = lookupBrush(slug) else {
         return false
     }
+    // Row 410: the element's per-instance overrides are laid over the master
+    // at render time (state.yaml stroke_brush_overrides), by the shared law.
+    let brush = effectiveBrush(master: master, overrides: v.strokeBrushOverrides)
     let color = v.stroke.map { cgColor($0.color) }
         ?? CGColor(red: 0, green: 0, blue: 0, alpha: 1)
     let strokeWeight = v.stroke?.width ?? 1.0
