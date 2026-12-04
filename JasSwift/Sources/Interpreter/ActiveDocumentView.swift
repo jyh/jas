@@ -177,6 +177,8 @@ public func buildActiveDocumentView(
             "any_layer_unlocked": false,
             "selection_has_brushed_stroke": false,
             "selection_is_single_brushed_stroke": false,
+            "selection_brush_library": NSNull(),
+            "selection_brush_slug": NSNull(),
             // Nothing is selected, so a delete strands nothing.
             "selection_orphan_count": 0,
             // No document: a Layers delete strands nothing either (row 327).
@@ -345,6 +347,17 @@ public func buildActiveDocumentView(
            let brush = p.strokeBrush, !brush.isEmpty { return true }
         return false
     }.count
+    // Brush Options for Selection's seed: the one selected brushed stroke's
+    // brush id split at its FIRST `/` into library and slug (the expression
+    // language has no split), both null unless exactly one brushed stroke is
+    // selected, or for an id with no `/`. Mirrors the reference and Rust.
+    var brushLibrary: Any = NSNull(), brushSlug: Any = NSNull()
+    if m.document.selection.count == 1, brushedCount == 1, let sel = m.document.selection.first,
+       case .path(let p) = m.document.tryGetElement(sel.path),
+       let id = p.strokeBrush, let cut = id.firstIndex(of: "/") {
+        brushLibrary = String(id[..<cut])
+        brushSlug = String(id[id.index(after: cut)...])
+    }
     return [
         "top_level_layers": topLevelLayers,
         "element_tree": elementTree(m.document),
@@ -394,6 +407,8 @@ public func buildActiveDocumentView(
         // Rust's `document_views::brushed_stroke_facts`.
         "selection_has_brushed_stroke": brushedCount > 0,
         "selection_is_single_brushed_stroke": m.document.selection.count == 1 && brushedCount == 1,
+        "selection_brush_library": brushLibrary,
+        "selection_brush_slug": brushSlug,
         "artboards": artboardsView,
         "artboard_options": [
             "fade_region_outside_artboard": m.document.artboardOptions.fadeRegionOutsideArtboard,
