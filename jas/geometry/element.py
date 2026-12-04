@@ -1274,19 +1274,14 @@ class Text(Element):
                     return False
         return True
 
-    def bounds(self) -> tuple[float, float, float, float]:
-        if self.is_area_text:
-            return (self.x, self.y, self.width, self.height)
-        # Treat self.y as the top of the run (matching the in-place
-        # editor's rendering of (e.x, e.y) at the layout origin). Width
-        # is the widest "\n"-separated line measured with the real font
-        # (Qt's QFontMetricsF) so the selection bbox hugs the rendered
-        # glyphs instead of a 0.6 * font_size stub. Falls back to the
-        # stub if QtGui is unavailable or no QGuiApplication is running
-        # (constructing QFontMetricsF without one aborts the process
-        # inside QFontDatabase rather than raising RuntimeError).
-        lines = self.content.split('\n') if self.content else [""]
-        widths: list[float] | None = None
+    def measure_line_widths(self, lines: list[str]) -> list[float]:
+        """Measure each line with Qt's ``QFontMetricsF`` when a
+        ``QGuiApplication`` is running, else the ``APPROX_CHAR_WIDTH_FACTOR``
+        stub (constructing ``QFontMetricsF`` without a ``QGuiApplication``
+        aborts the process inside ``QFontDatabase`` rather than raising
+        ``RuntimeError``). Shared by ``bounds`` and the point-text bounds
+        conformance test so both always read the same measurer.
+        """
         try:
             from PySide6.QtGui import QFont, QFontMetricsF, QGuiApplication
             if isinstance(QGuiApplication.instance(), QGuiApplication):
@@ -1296,18 +1291,27 @@ class Text(Element):
                 if self.font_style == "italic":
                     font.setItalic(True)
                 fm = QFontMetricsF(font)
-                widths = [fm.horizontalAdvance(l) for l in lines]
+                return [fm.horizontalAdvance(l) for l in lines]
         except (ImportError, RuntimeError):
-            widths = None
-        if widths is None:
-            widths = [len(l) * self.font_size * APPROX_CHAR_WIDTH_FACTOR
-                      for l in lines]
-        starts = [self.x + self.anchor_shift(w) for w in widths]
-        ends = [s + w for s, w in zip(starts, widths)]
-        left = min(starts)
-        right = max(ends)
+            pass
+        return [len(l) * self.font_size * APPROX_CHAR_WIDTH_FACTOR
+                for l in lines]
+
+    def bounds(self) -> tuple[float, float, float, float]:
+        if self.is_area_text:
+            return (self.x, self.y, self.width, self.height)
+        # Treat self.y as the top of the run (matching the in-place
+        # editor's rendering of (e.x, e.y) at the layout origin). Each line
+        # sits at `x + anchor_shift(its width)`. One anchor governs every
+        # line, so the union of the line boxes is the widest line's box:
+        # `(x + anchor_shift(wmax), wmax)`. The width is `wmax` itself,
+        # never `right - left`: `(x + w) - x` is not `w` at the last bit
+        # (row 414), and under the default anchor this is exactly the old
+        # `(x, widest line)` box. Same formula as Rust and Swift.
+        lines = self.content.split('\n') if self.content else [""]
+        wmax = max(self.measure_line_widths(lines))
         height = len(lines) * self.font_size
-        return (left, self.y, right - left, height)
+        return (self.x + self.anchor_shift(wmax), self.y, wmax, height)
 
 
 @dataclass(frozen=True)
