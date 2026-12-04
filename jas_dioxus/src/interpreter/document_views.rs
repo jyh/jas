@@ -23,6 +23,27 @@ pub fn brushed_stroke_facts(doc: &Document) -> (bool, bool) {
     (brushed > 0, doc.selection.len() == 1 && brushed == 1)
 }
 
+/// The sole selected brushed stroke's brush id split at its first `/` into
+/// `(selection_brush_library, selection_brush_slug)` (`runtime_contexts.yaml`),
+/// both `None` unless `selection_is_single_brushed_stroke` is true and the id
+/// contains `/`. Read by `open_brush_options` in `instance_edit` mode because
+/// the expression language has no string split.
+pub fn selection_brush_ref(doc: &Document) -> (Option<&str>, Option<&str>) {
+    if doc.selection.len() != 1 {
+        return (None, None);
+    }
+    match doc.get_element(&doc.selection[0].path) {
+        Some(Element::Path(p)) => match p.stroke_brush.as_deref() {
+            Some(id) if !id.is_empty() => match id.split_once('/') {
+                Some((lib, slug)) => (Some(lib), Some(slug)),
+                None => (None, None),
+            },
+            _ => (None, None),
+        },
+        _ => (None, None),
+    }
+}
+
 /// Symbols view (SYMBOLS.md §8). One row per master in the off-canvas
 /// store. `name` is the master's common.name, falling back to a
 /// positional "Symbol N" label so every row shows something readable.
@@ -441,6 +462,34 @@ mod tests {
             assert_eq!(brushed_stroke_facts(m.document()), (has, single), "{name}");
         }
     }
+
+    /// G14 (row 409): `selection_brush_library` and `selection_brush_slug` split
+    /// the sole selected brushed stroke's brush id at its FIRST `/`, both null
+    /// unless `selection_is_single_brushed_stroke` is true and for an id with
+    /// no `/`. Mirrors the reference's and Swift's table.
+    #[test]
+    fn selection_brush_library_and_slug_match_the_reference_table() {
+        let cases: Vec<(&str, Vec<Element>, Vec<usize>, Option<&str>, Option<&str>)> = vec![
+            ("one brushed path", vec![path(0.0, B)], vec![0], Some("default_brushes"), Some("flat_10")),
+            ("a slug with a slash keeps it", vec![path(0.0, Some("lib/a/b"))], vec![0], Some("lib"), Some("a/b")),
+            ("brushed selected, plain not", vec![path(0.0, B), path(60.0, None)], vec![0], Some("default_brushes"), Some("flat_10")),
+            ("one plain path", vec![path(0.0, None)], vec![0], None, None),
+            ("two brushed selected", vec![path(0.0, B), path(60.0, B)], vec![0, 1], None, None),
+            ("brushed + plain selected", vec![path(0.0, B), path(60.0, None)], vec![0, 1], None, None),
+            ("an id with no slash", vec![path(0.0, Some("flat_10"))], vec![0], None, None),
+            ("empty brush id", vec![path(0.0, Some(""))], vec![0], None, None),
+            ("nothing selected", vec![path(0.0, B)], vec![], None, None),
+            ("a rect", vec![rect(0.0, 0.0, 10.0, 10.0)], vec![0], None, None),
+            ("a stale selection path", vec![path(0.0, B)], vec![7], None, None),
+        ];
+        for (name, children, sel, lib, slug) in cases {
+            let m = model_with(children, &sel);
+            assert_eq!(selection_brush_ref(m.document()), (lib, slug), "{name}: helper");
+            let v = active_document_view(&m, &[], &[], None);
+            assert_eq!(v["selection_brush_library"], serde_json::json!(lib), "{name}: library");
+            assert_eq!(v["selection_brush_slug"], serde_json::json!(slug), "{name}: slug");
+        }
+    }
 }
 
 /// The `active_document` namespace (Phase 3 §7.2) for one open document: the
@@ -746,10 +795,12 @@ pub fn active_document_view(
     // lives in `boolean_host`, which the engine's scope also calls.
     let selection_has_compound_shape =
         crate::interpreter::boolean_host::selection_has_compound_shape(model.document());
-    // The Brushes panel's two gates (W2b-18), from the one definition the
-    // engine's scope also calls.
+    // The Brushes panel's two gates (W2b-18) and the selected stroke's brush
+    // id split (G14), from the one definition the engine's scope also calls.
     let (has_brushed_stroke, single_brushed_stroke) =
         crate::interpreter::document_views::brushed_stroke_facts(model.document());
+    let (brush_lib, brush_slug) =
+        crate::interpreter::document_views::selection_brush_ref(model.document());
     // Concepts panel (Slice 2): when exactly one generated concept instance is
     // selected, expose its concept id + param schema merged with current values
     // so the panel switches to PARAMS mode; null otherwise.
@@ -881,6 +932,8 @@ pub fn active_document_view(
     if let serde_json::Value::Object(m) = &mut view {
         m.insert("selection_has_brushed_stroke".to_string(), has_brushed_stroke.into());
         m.insert("selection_is_single_brushed_stroke".to_string(), single_brushed_stroke.into());
+        m.insert("selection_brush_library".to_string(), brush_lib.into());
+        m.insert("selection_brush_slug".to_string(), brush_slug.into());
         m.insert("selection_orphan_count".to_string(), selection_orphan_count(doc).into());
         m.insert("layers_panel_selection_orphan_count".to_string(),
                  layers_panel_selection_orphan_count(doc, layers_sel).into());

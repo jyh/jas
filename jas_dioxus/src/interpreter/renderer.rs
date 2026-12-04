@@ -1995,6 +1995,8 @@ pub(crate) fn build_active_document_view(
             // The Brushes panel's two gates (W2b-18): nothing is selected.
             m.insert("selection_has_brushed_stroke".to_string(), serde_json::Value::Bool(false));
             m.insert("selection_is_single_brushed_stroke".to_string(), serde_json::Value::Bool(false));
+            m.insert("selection_brush_library".to_string(), serde_json::Value::Null);
+            m.insert("selection_brush_slug".to_string(), serde_json::Value::Null);
             // Nothing is selected, so a delete strands nothing.
             m.insert("selection_orphan_count".to_string(), serde_json::Value::from(0));
             // No document: a Layers delete strands nothing either (row 327).
@@ -15056,6 +15058,10 @@ mod tests {
         let empty = build_active_document_view(&st);
         assert_eq!(empty["selection_has_brushed_stroke"], serde_json::json!(false));
         assert_eq!(empty["selection_is_single_brushed_stroke"], serde_json::json!(false));
+        assert!(empty.as_object().unwrap().contains_key("selection_brush_library"));
+        assert!(empty.as_object().unwrap().contains_key("selection_brush_slug"));
+        assert_eq!(empty["selection_brush_library"], serde_json::Value::Null);
+        assert_eq!(empty["selection_brush_slug"], serde_json::Value::Null);
     }
 
     /// The reference-aware delete's question (`delete_selection` in

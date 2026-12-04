@@ -236,5 +236,38 @@
       "brush_libraries.default_brushes.brushes.-1.slug": "bristle_round"
     },
     "expected_can_undo": false
+  },
+  {
+    "name": "brush_options_instance_edit_seeds_from_the_selected_stroke",
+    "setup_svg": "corner_path.svg",
+    "note": "G14 (row 409): Brushes panel's Brush Options for Selection runs open_brush_options with {mode: instance_edit} only, so open_brush_options resolves library and brush_slug from active_document.selection_brush_library and active_document.selection_brush_slug and seeds the dialog with round_3pt's values from workspace/brushes/default_brushes/library.json. expected_document compares against the document as the dialog opened; expected_can_undo is true because apply_brush_to_selection mutated the path in setup.",
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "action": "apply_brush_to_selection",
+        "params": {
+          "library": "default_brushes",
+          "brush_slug": "round_3pt"
+        }
+      },
+      {
+        "action": "open_brush_options",
+        "params": {
+          "mode": "instance_edit"
+        }
+      }
+    ],
+    "expected_dialog": {
+      "id": "brush_options",
+      "state": {
+        "brush_name": "3 pt. Round",
+        "brush_type": "calligraphic",
+        "size": 3
+      }
+    },
+    "expected_document": "unchanged",
+    "expected_can_undo": true
   }
 ]

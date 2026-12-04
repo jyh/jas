@@ -17,17 +17,19 @@ import os
 
 from workspace_interpreter.effects import run_effects
 from workspace_interpreter.state_store import StateStore
+from workspace_interpreter.tests.store_docs import (
+    Color, Layer, LineTo, MoveTo, Path, Stroke, store_doc)
 
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..", "workspace")
 KEYS = ("brush_name", "brush_type", "angle", "roundness", "size")
 
 
-def _open(params: dict) -> StateStore:
+def _open(params: dict, *, document: dict | None = None) -> StateStore:
     with open(os.path.join(ROOT, "workspace.json"), encoding="utf-8") as f:
         b = json.load(f)
     with open(os.path.join(ROOT, "brushes", "default_brushes", "library.json"), encoding="utf-8") as f:
         lib = json.load(f)
-    store = StateStore()
+    store = StateStore(document=document)
     store.set_data({"brush_libraries": {"default_brushes": lib}})
     run_effects(b["actions"]["open_brush_options"]["effects"], {"param": params},
                 store, actions=b["actions"], dialogs=b["dialogs"])
@@ -39,6 +41,17 @@ def test_library_edit_loads_the_brush_it_edits():
     got = {k: store.get_dialog(k) for k in KEYS}
     assert got == {"brush_name": "7 pt. Round", "brush_type": "calligraphic",
                    "angle": 0, "roundness": 100, "size": 7}
+
+
+def test_instance_edit_loads_the_selected_strokes_brush():
+    path = Path(d=(MoveTo(0.0, 0.0), LineTo(50.0, 40.0)),
+                stroke=Stroke(color=Color.from_hex("#000000"), width=2.0),
+                stroke_brush="default_brushes/round_3pt")
+    doc = store_doc(Layer(name="L", children=(path,)), selected=[[0, 0]])
+    store = _open({"mode": "instance_edit"}, document=doc)
+    got = {k: store.get_dialog(k) for k in KEYS}
+    assert got == {"brush_name": "3 pt. Round", "brush_type": "calligraphic",
+                   "angle": 0, "roundness": 100, "size": 3}
 
 
 def test_create_keeps_the_declared_defaults():

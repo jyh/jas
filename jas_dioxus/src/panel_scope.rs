@@ -369,6 +369,10 @@ pub fn document_facts(model: &Model) -> Map<String, Value> {
         crate::interpreter::document_views::brushed_stroke_facts(model.document());
     m.insert("selection_has_brushed_stroke".into(), has_brushed.into());
     m.insert("selection_is_single_brushed_stroke".into(), single_brushed.into());
+    let (brush_lib, brush_slug) =
+        crate::interpreter::document_views::selection_brush_ref(model.document());
+    m.insert("selection_brush_library".into(), brush_lib.into());
+    m.insert("selection_brush_slug".into(), brush_slug.into());
     m.insert("selection_orphan_count".into(),
              crate::interpreter::document_views::selection_orphan_count(model.document()).into());
     m.insert("symbol_usage".into(), crate::interpreter::document_views::symbol_usage(model.document()));
@@ -1053,6 +1057,27 @@ mod tests {
                    (Value::Bool(true), Value::Bool(false)));
         assert_eq!(read(&model_with(vec![brushed_path(0.0, None)], &[0])),
                    (Value::Bool(false), Value::Bool(false)));
+    }
+
+    /// G14 (row 409): `document_facts` (the engine's scope) carries the sole
+    /// selected brushed stroke's library and slug from `document_views::selection_brush_ref`.
+    #[test]
+    fn the_engine_scope_answers_the_selection_brush_library_and_slug() {
+        use crate::document::test_fixture::{brushed_path, model_with};
+        let read = |m: &Model| {
+            let s = engine_scope(&PanelState::default(), &StateStore::new(), m, "brushes_panel_content");
+            (s["active_document"]["selection_brush_library"].clone(),
+             s["active_document"]["selection_brush_slug"].clone())
+        };
+        let b = Some("default_brushes/flat_10");
+        assert_eq!(read(&model_with(vec![brushed_path(0.0, b)], &[0])),
+                   (Value::String("default_brushes".into()), Value::String("flat_10".into())));
+        assert_eq!(read(&model_with(vec![brushed_path(0.0, b), brushed_path(60.0, b)], &[0, 1])),
+                   (Value::Null, Value::Null));
+        assert_eq!(read(&model_with(vec![brushed_path(0.0, None)], &[0])),
+                   (Value::Null, Value::Null));
+        assert_eq!(read(&model_with(vec![brushed_path(0.0, Some("flat_10"))], &[0])),
+                   (Value::Null, Value::Null));
     }
 
     // -- the scope --------------------------------------------------------
