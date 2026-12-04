@@ -397,6 +397,8 @@ NAME_LIST_RULES = [
       ("test_fixtures/expected", "{}.json")]),
     ("scripts", "scripts/cross_language_workspace.py", "for fixture_name in [",
      [("test_fixtures/expected", "{}.json")]),
+    ("reference", "workspace_interpreter/tests/test_action_corpus.py", "ACTION_FIXTURES = [",
+     [("test_fixtures/actions", "{}")]),
 ]
 
 # (consumer, file-or-None(=any of the consumer's files), regex,
