@@ -96,7 +96,7 @@ case "$LAB" in
 esac
 mkdir -p "$LAB/scripts"
 cd "$LAB" || exit 1
-git init -q . 2>/dev/null
+git init -q -b lab . 2>/dev/null
 git config user.email "test@example.com"
 git config user.name "Test"
 git config commit.gpgsign false
