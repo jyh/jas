@@ -171,6 +171,7 @@ public func buildActiveDocumentView(
             "layers_panel_selection_count": layersPanelSelection.count,
             "layers_panel_selection_is_container": false,
             "layers_panel_selection_has_group": false,
+            "layers_panel_selection_groupable": false,
             // The Layers menu's toggle-all facts: no layers, all false.
             "any_layer_visible": false,
             "any_layer_preview": false,
@@ -266,6 +267,17 @@ public func buildActiveDocumentView(
         if case .group = m.document.tryGetElement(path) { return true }
         return false
     }
+    // `new_group`'s rollup (row 402, runtime_contexts.yaml): the selection is
+    // non-empty, no path in it has length 1 (top level holds layers only, so
+    // no Group can go there), and every path has the same parent, the path
+    // without its last index: the action's description, "must share the same
+    // immediate parent container". Read by layers.yaml's New Group row and
+    // the action's own `enabled_when`. It reads the paths' shape only, as the
+    // reference and Rust do.
+    let layersPanelSelectionGroupable: Bool = {
+        guard let parent = layersPanelSelection.first?.dropLast() else { return false }
+        return layersPanelSelection.allSatisfy { $0.count != 1 && $0.dropLast() == parent }
+    }()
     let topLevelSelected = layersPanelSelection
         .filter { $0.count == 1 }
         .map { $0[0] }
@@ -367,6 +379,7 @@ public func buildActiveDocumentView(
         "layers_panel_selection_count": layersPanelSelection.count,
         "layers_panel_selection_is_container": layersPanelSelectionIsContainer,
         "layers_panel_selection_has_group": layersPanelSelectionHasGroup,
+        "layers_panel_selection_groupable": layersPanelSelectionGroupable,
         // The Layers menu's toggle-all labels read these (`layers.yaml`).
         "any_layer_visible": layerFacts(m.document.layers).visible,
         "any_layer_preview": layerFacts(m.document.layers).preview,

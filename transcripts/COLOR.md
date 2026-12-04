@@ -281,10 +281,13 @@ answered instead, is in COLOR_TESTS.md.
 **The panel menu's Invert and Complement** read the selection first. That is
 the actions' YAML (`state.fill_color` / `state.stroke_color`, the action-dispatch
 scope above), and the action corpus (`color_actions.json`) pins it. The Mac
-menu runs that YAML since row 399 (2026-12-03). The web menu still runs a
-native copy that stops at the two DEFAULT tiers (`AppState::active_color()`),
-so with a shape selected it recolours the shape from the default paint; that
-row is open. The record is in COLOR_TESTS.md ("ANSWERED (row 399)").
+menu runs that YAML since row 399 (2026-12-03), and the web menu since row 400
+(2026-12-04): `color_panel.rs` routes both items through `dispatch_yaml_menu`.
+Before that the web menu ran a native copy that stopped at the two DEFAULT tiers
+(`AppState::active_color()`), so with a shape selected it recoloured the shape
+from the default paint: a browser drive on the pre-fix build painted a selected
+#c86432 rectangle with the inverse of a #123456 default. The record is in
+COLOR_TESTS.md ("ANSWERED (row 399)").
 
 Resolving the same tiers is only half of "one fact, one answer": the
 readers have to DERIVE the same numbers from the colour they resolve, and

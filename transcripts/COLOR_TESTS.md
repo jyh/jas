@@ -308,9 +308,10 @@ action by its YAML, so it never saw the menus' native copies, which kept
 operating on the default paint. Row 399 moved the Mac menu to the YAML
 (`ColorMenuSelectionTests`, red first: with a shape selected the menu
 recoloured it from the default paint) and made the YAML push the result to
-the recent strip, as its description always said. The web menu
-(`color_panel.rs`) is still the native copy; its row is open. The text
-below is the banked record as it stood.
+the recent strip, as its description always said. Row 400 (2026-12-04)
+moved the web menu (`color_panel.rs`) to the YAML the same way, its two tests
+in that file red first on a chromatic default decoy. The text below is the
+banked record as it stood.
 
 #### (as banked 2026-07-26) Invert / Complement do not read the selection
 

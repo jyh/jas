@@ -1314,33 +1314,30 @@ impl AppState {
         gp.preview_state = seeded;
     }
 
-    /// Get the active color (fill or stroke, per fill_on_top): the
-    /// per-document default, else the app default.
+    /// Get the active default paint color (fill or stroke, per fill_on_top):
+    /// the per-document default, else the app default.
     ///
-    /// Read by the Color panel menu's Invert / Complement and by their
-    /// `is_enabled` (panels/color_panel.rs), and by the native
-    /// `color_panel_view`. It used to reach the app tier only in the `else` of
-    /// `if let Some(tab)` — i.e. only with NO document open — so after
-    /// File > New, whose fresh tab starts with an empty per-document tier, both
-    /// menu items greyed out while the panel beside them displayed the colour
-    /// held above the tabs. `.or_else` is the same chain the display reader
-    /// (`build_live_state_map`) and the slider reader
-    /// (`build_live_panel_overrides`) already use, so all three now answer the
-    /// same tiers. JasSwift's `ColorPanel.dispatch` / `isEnabled` had the same
-    /// gap and are fixed with it (COLORTIERS repair 2).
+    /// Read by the native `color_panel_view`. It used to reach the app tier
+    /// only in the `else` of `if let Some(tab)` — i.e. only with NO document
+    /// open — so after File > New, whose fresh tab starts with an empty
+    /// per-document tier, callers fell back to None while the panel beside them
+    /// displayed the colour held above the tabs. `.or_else` is the same chain
+    /// the display reader (`build_live_state_map`) and the slider reader
+    /// (`build_live_panel_overrides`) already use, so all three answer the same
+    /// default tiers (COLORTIERS repair 2).
     ///
-    /// The SELECTION is not consulted, so this port's two menu items invert
-    /// the DEFAULT paint even with a shape selected. The action corpus
-    /// (`color_actions.json`) answers the question the other way: the actions'
-    /// YAML reads the selection's colour first. The Mac menu runs that YAML
-    /// since row 399; this port's menu is still the native copy.
+    /// The SELECTION is not consulted here. The Color panel menu's Invert and
+    /// Complement (and their `enabled_when` predicates in `color.yaml`) no
+    /// longer read `active_color()`: both run through the YAML (`actions.yaml`
+    /// via `dispatch_yaml_menu`, `color.yaml` via `panel_is_enabled`), which
+    /// reads the selection's colour first and falls back to these same two
+    /// default tiers, matching JasSwift (row 399) and `color_actions.json`.
     ///
     /// A None still reaches here through the YAML None route, which clears BOTH
     /// tiers (`set_app_state_field`'s `fill_color` null arm), so an explicit
-    /// none resolves to None and the two menu items stay disabled. The NATIVE
-    /// None buttons (`fill_stroke_widget`, `color_panel_view`) call
-    /// `set_active_to_none`, which clears only the tab tier, so after one of
-    /// those this answers the app tier — the same answer
+    /// none resolves to None. The NATIVE None buttons (`fill_stroke_widget`,
+    /// `color_panel_view`) call `set_active_to_none`, which clears only the tab
+    /// tier, so after one of those this answers the app tier — the same answer
     /// `build_live_state_map` has always given for that state. Those buttons'
     /// half-none is banked in COLOR_TESTS.md.
     pub(crate) fn active_color(&self) -> Option<Color> {

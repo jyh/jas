@@ -1182,13 +1182,13 @@ private func evalFunc(_ name: String, _ args: [Expr], _ ctx: [String: Any]) -> V
         let arg = evalNode(args[0], ctx)
         let c = colorArg(arg)
         let (r, g, b) = parseHex(c)
-        let (h, s, bv) = rgbToHsb(r, g, b)
-        if s == 0 {
-            return Value.colorValue(rgbToHex(r, g, b))
-        }
-        let newH = (h + 180) % 360
-        let (nr, ng, nb) = hsbToRgb(Double(newH), Double(s), Double(bv))
-        return Value.colorValue(rgbToHex(nr, ng, nb))
+        // The exact form (row 401): each channel becomes max + min - c, which keeps
+        // max and min (so S and B, as the spec promises) and turns the hue by 180
+        // degrees; a gray (max == min) comes back unchanged. Rounding H, S and B to
+        // whole numbers first lost a step (#c86432 gave #3295c7, not #3296c8).
+        // max + min <= 510 and each result lies in [min, max], so UInt16 never wraps.
+        let sum = UInt16(max(r, g, b)) + UInt16(min(r, g, b))
+        return Value.colorValue(rgbToHex(UInt8(sum - UInt16(r)), UInt8(sum - UInt16(g)), UInt8(sum - UInt16(b))))
 
     // Higher-order functions (Phase 3 §6.1)
     case "any", "all", "map", "filter":
