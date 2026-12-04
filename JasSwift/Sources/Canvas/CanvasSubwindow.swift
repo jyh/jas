@@ -326,6 +326,15 @@ private func cgColor(_ c: Color) -> CGColor {
 // One paint at a time on the main thread, restored by the caller.
 internal var _knockoutShapeOpaque = false
 
+/// Run `body` in knockout SHAPE mode (`_knockoutShapeOpaque` true), restoring
+/// the prior mode after: the walk's one way into shape mode.
+internal func withKnockoutShapeOpaque<T>(_ body: () throws -> T) rethrows -> T {
+    let prior = _knockoutShapeOpaque
+    _knockoutShapeOpaque = true
+    defer { _knockoutShapeOpaque = prior }
+    return try body()
+}
+
 /// `ctx.setAlpha` for an element's own opacity product; 1 in shape mode.
 private func setElementAlpha(_ ctx: CGContext, _ a: CGFloat) {
     ctx.setAlpha(_knockoutShapeOpaque ? 1 : a)
@@ -2776,10 +2785,7 @@ internal func drawKnockoutLayers(_ ctx: CGContext, _ layers: [Layer],
         ctx.beginTransparencyLayer(auxiliaryInfo: nil)
         ctx.setBlendMode(.normal)
         ctx.setAlpha(1.0)
-        let prior = _knockoutShapeOpaque
-        _knockoutShapeOpaque = true
-        drawElement(ctx, .layer(layer))
-        _knockoutShapeOpaque = prior
+        withKnockoutShapeOpaque { drawElement(ctx, .layer(layer)) }
         ctx.endTransparencyLayer()
     }
     #if DEBUG
