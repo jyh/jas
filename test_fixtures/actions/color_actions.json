@@ -108,7 +108,7 @@
     ],
     "expected_json": "complement_active_color_fill_expected.json",
     "expected_panel_state": {
-      "fill_color": "#3295c7",
+      "fill_color": "#3296c8",
       "stroke_color": "#000000"
     },
     "expected_can_undo": true,

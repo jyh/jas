@@ -415,12 +415,12 @@ def _eval_func(node: FuncCall, ctx: dict) -> Value:
         arg = eval_node(node.args[0], ctx)
         c = _color_arg(arg)
         r, g, b = color_util.parse_hex(c)
-        h, s, bv = color_util.rgb_to_hsb(r, g, b)
-        if s == 0:
-            return Value.color(color_util.rgb_to_hex(r, g, b))
-        new_h = (h + 180) % 360
-        nr, ng, nb = color_util.hsb_to_rgb(new_h, s, bv)
-        return Value.color(color_util.rgb_to_hex(nr, ng, nb))
+        # Exact form (row 401): each channel becomes max + min - c, which keeps
+        # max and min (so S and B, as the spec promises) and turns the hue by 180
+        # degrees; a gray (max == min) comes back unchanged. Rounding H, S and B
+        # to whole numbers first lost a step (#c86432 gave #3295c7, not #3296c8).
+        s = max(r, g, b) + min(r, g, b)
+        return Value.color(color_util.rgb_to_hex(s - r, s - g, s - b))
 
     # ── Higher-order functions (Phase 3 §6.1) ─────────────
     if name in ("any", "all", "map", "filter"):
