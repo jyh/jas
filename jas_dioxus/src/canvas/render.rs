@@ -13,7 +13,9 @@ use crate::algorithms::calligraphic_outline::{calligraphic_outline, Calligraphic
 use crate::algorithms::art_along_path::art_along_path;
 use crate::algorithms::pattern_along_path::pattern_along_path;
 use crate::algorithms::bristle_stroke::bristle_stroke;
-use crate::algorithms::brush_json::{art_from_json, bristle_from_json, pattern_from_json};
+use crate::algorithms::brush_json::{
+    art_from_json, bristle_from_json, effective_brush, pattern_from_json,
+};
 use crate::document::artboard::{Artboard, ArtboardFill};
 use crate::document::document::Document;
 use crate::geometry::element::Visibility;
@@ -176,10 +178,13 @@ fn draw_brushed_path(
         Some(s) => s,
         None => return false,
     };
-    let brush = match lookup_brush(slug) {
+    let master = match lookup_brush(slug) {
         Some(b) => b,
         None => return false, // null-on-missing fallback
     };
+    // Row 410: the element's per-instance overrides are laid over the master
+    // at render time (state.yaml stroke_brush_overrides), by the shared law.
+    let brush = effective_brush(&master, elem.stroke_brush_overrides.as_deref());
     let color = match elem.stroke.as_ref() {
         Some(s) => css_color(&s.color),
         None => "#000000".to_string(),

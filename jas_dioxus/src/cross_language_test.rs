@@ -10361,4 +10361,75 @@ pub(crate) mod tests {
             "no case in the grid separates (x + w) - x from w: the subject is not loaded"
         );
     }
+
+    // Runs test_fixtures/brush_overrides/effective_brush.json — the effective
+    // brush a canvas draws a brushed path with (row 410): master brush with
+    // the element's `stroke_brush_overrides` object layered over it, shallow.
+    // Mirrored by JasSwift `effectiveBrushCorpus`.
+    #[test]
+    fn effective_brush_corpus() {
+        use crate::algorithms::brush_json::effective_brush;
+        // Numbers compare BY VALUE (`30` == `30.0`), as the fixture's `_doc` requires.
+        fn same(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+            match (a, b) {
+                (serde_json::Value::Number(x), serde_json::Value::Number(y)) => {
+                    x.as_f64() == y.as_f64()
+                }
+                (serde_json::Value::Array(x), serde_json::Value::Array(y)) => {
+                    x.len() == y.len() && x.iter().zip(y).all(|(p, q)| same(p, q))
+                }
+                (serde_json::Value::Object(x), serde_json::Value::Object(y)) => {
+                    x.len() == y.len()
+                        && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| same(v, w)))
+                }
+                _ => a == b,
+            }
+        }
+        let raw = read_fixture("brush_overrides/effective_brush.json");
+        let fx: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let cases = fx["cases"].as_array().expect("corpus has cases array");
+        let count = fx["count"].as_u64().expect("corpus has count") as usize;
+        assert_eq!(
+            cases.len(),
+            count,
+            "the corpus holds {} cases, its count says {}",
+            cases.len(),
+            count
+        );
+        let mut loaded = 0usize;
+        let mut failures = Vec::new();
+        for c in cases {
+            let name = c["name"].as_str().expect("case has name");
+            let master = &c["master"];
+            assert!(master.is_object(), "{name}: master must be an object");
+            let expected = &c["expected"];
+            assert!(expected.is_object(), "{name}: expected must be an object");
+            let overrides_val = &c["overrides"];
+            assert!(
+                overrides_val.is_null() || overrides_val.is_string(),
+                "{name}: overrides must be null or string"
+            );
+            let overrides = overrides_val.as_str();
+            if !same(master, expected) {
+                loaded += 1;
+            }
+            let got = effective_brush(master, overrides);
+            if !same(&got, expected) {
+                failures.push(format!(
+                    "{name}: overrides {overrides:?} gave {got}, expected {expected}"
+                ));
+            }
+        }
+        assert!(
+            loaded > 0,
+            "no case's expected differs from its master: the corpus cannot tell a function that ignores its overrides"
+        );
+        assert!(
+            failures.is_empty(),
+            "{} of {} effective_brush cases failed:\n{}",
+            failures.len(),
+            cases.len(),
+            failures.join("\n")
+        );
+    }
 }
