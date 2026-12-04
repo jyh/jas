@@ -589,6 +589,16 @@
     "type": "color"
   },
   {
+    "expr": "complement(#c86432)",
+    "expected": "#3296c8",
+    "type": "color"
+  },
+  {
+    "expr": "complement(#fffefe)",
+    "expected": "#feffff",
+    "type": "color"
+  },
+  {
     "expr": "invert(if state.flag then state.a else state.b)",
     "state": {
       "flag": true,

@@ -477,6 +477,16 @@ tests:
     type: color
     note: "achromatic (s=0) — unchanged"
 
+  - expr: "complement(#c86432)"
+    expected: "#3296c8"
+    type: color
+    note: "keeps S and B exactly via max + min - c (brightest channel stays 200, not 199)"
+
+  - expr: "complement(#fffefe)"
+    expected: "#feffff"
+    type: color
+    note: "near-gray whose rounded HSB saturation was 0 now complements via max + min - c"
+
   # Invert/complement with ternary (the real-world pattern)
   - expr: "invert(if state.flag then state.a else state.b)"
     state: { flag: true, a: "#ff0000", b: "#00ff00" }
