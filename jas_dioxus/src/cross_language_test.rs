@@ -10241,4 +10241,87 @@ pub(crate) mod tests {
         }
         assert!(ran >= 5, "paragraph_apply corpus ran only {} vectors", ran);
     }
+
+    // Runs test_fixtures/text_bounds/point_text_widths.json — point-text bounds
+    // width is the widest line's measured width, bit for bit (row 414).
+    // Mirrored by JasSwift `pointTextBoundsWidthIsTheWidestLineBitForBit` and
+    // the reference's `test_point_text_bounds_width_is_the_widest_line_bit_for_bit`.
+    #[test]
+    fn point_text_bounds_width_is_the_widest_line_bit_for_bit() {
+        use crate::geometry::element::{CommonProps, Element, TextElem};
+        let raw = read_fixture("text_bounds/point_text_widths.json");
+        let fx: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let contents: Vec<&str> = fx["contents"].as_array().unwrap()
+            .iter().map(|v| v.as_str().unwrap()).collect();
+        let xs: Vec<f64> = fx["x"].as_array().unwrap()
+            .iter().map(|v| v.as_f64().unwrap()).collect();
+        let sizes: Vec<f64> = fx["font_size"].as_array().unwrap()
+            .iter().map(|v| v.as_f64().unwrap()).collect();
+        let anchors: Vec<&str> = fx["text_anchor"].as_array().unwrap()
+            .iter().map(|v| v.as_str().unwrap()).collect();
+        let y = fx["y"].as_f64().unwrap();
+        let combinations = fx["combinations"].as_u64().unwrap() as usize;
+        let mut loaded = 0usize;
+        let mut cases = 0usize;
+        for &c in &contents {
+            let lines: Vec<&str> = if c.is_empty() {
+                vec![""]
+            } else {
+                c.split('\n').collect()
+            };
+            for &x in &xs {
+                for &size in &sizes {
+                    for &anchor in &anchors {
+                        let mut te = TextElem::from_string(
+                            x,
+                            y,
+                            c,
+                            "sans-serif",
+                            size,
+                            "normal",
+                            "normal",
+                            "none",
+                            0.0,
+                            0.0,
+                            None,
+                            None,
+                            CommonProps::default(),
+                        );
+                        te.text_anchor = anchor.to_string();
+                        let font = crate::text_measure::font_string(
+                            &te.font_style, &te.font_weight, te.font_size, &te.font_family);
+                        let measure = crate::text_measure::make_measurer(&font, te.font_size);
+                        let wmax = lines.iter().map(|l| measure(l)).fold(0.0_f64, f64::max);
+                        let expected_left = x + te.anchor_shift(wmax);
+                        let (bx, by, bw, bh) = Element::Text(te).bounds();
+                        cases += 1;
+                        if (x + wmax) - x != wmax {
+                            loaded += 1;
+                        }
+                        assert!(
+                            bw == wmax,
+                            "{c:?} x {x} size {size} anchor '{anchor}': width {bw}, widest line {wmax}"
+                        );
+                        assert!(
+                            bx == expected_left,
+                            "{c:?} x {x} anchor '{anchor}': left {bx}, expected {expected_left}"
+                        );
+                        assert!(
+                            by == y && bh == lines.len() as f64 * size,
+                            "{c:?} x {x} size {size} anchor '{anchor}': y/h ({by}, {bh}), expected ({y}, {})",
+                            lines.len() as f64 * size
+                        );
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            cases, combinations,
+            "ran {cases} of the fixture's {combinations} combinations"
+        );
+        assert!(
+            loaded > 0,
+            "no case in the grid separates (x + w) - x from w: the subject is not loaded"
+        );
+    }
 }

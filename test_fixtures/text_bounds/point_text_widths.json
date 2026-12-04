@@ -1,0 +1,17 @@
+{
+  "_doc": [
+    "Point-text bounds, bit for bit (row 414). Every combination of contents x x x font_size x text_anchor is one",
+    "point text at (x, y) in the default font. Its bounds must be (x + anchor_shift(wmax), y, wmax, font_size * lines)",
+    "EXACTLY, where wmax is the port's own measured width of the widest newline-separated line and anchor_shift is",
+    "0 for start, -w/2 for middle, -w for end. The width is wmax itself, never right - left: (x + w) - x is not w at",
+    "the last bit for many x. Each port measures with its own measurer, so the fixture pins the law, not the widths.",
+    "Each reader also asserts the grid is LOADED: at least one combination where (x + wmax) - x != wmax under its",
+    "measurer, or the test fails rather than pass on inputs that cannot tell the two formulas apart."
+  ],
+  "y": 5,
+  "contents": ["a", "Hello", "ab\nlonger line", "x\ny\nzz", "Wide\n\nW"],
+  "x": [10, 0.1, 0.3, 3.7, 42, 100.3, 1234.567, -7.25],
+  "font_size": [10.5, 12, 7.3, 13.1, 16],
+  "text_anchor": ["", "middle", "end"],
+  "combinations": 600
+}

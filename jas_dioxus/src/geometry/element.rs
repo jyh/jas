@@ -1694,22 +1694,22 @@ impl Element {
                     // the whole native test target failed to build until today.
                     // The divergence survived because the only platform that
                     // could see it could not compile the test that watches it.
-                    // Each line sits at `x + anchor_shift(its width)`, so the
-                    // box spans the leftmost line start to the rightmost end.
-                    // Under the default anchor every start is `x` and this is
-                    // exactly the old `(x, widest line)` box.
-                    let (left, right) = {
+                    // Each line sits at `x + anchor_shift(its width)`. One
+                    // anchor governs every line, so the union of the line
+                    // boxes is the widest line's box:
+                    // `(x + anchor_shift(wmax), wmax)`. The width is `wmax`
+                    // itself, never `right - left`: `(x + w) - x` is not `w`
+                    // at the last bit (row 414), and under the default anchor
+                    // this is exactly the old `(x, widest line)` box. Same
+                    // formula as Swift and the reference.
+                    let wmax = {
                         let font = crate::text_measure::font_string(
                             &e.font_style, &e.font_weight, e.font_size, &e.font_family);
                         let measure = crate::text_measure::make_measurer(&font, e.font_size);
-                        lines.iter().map(|l| {
-                            let w = measure(l);
-                            let start = e.x + e.anchor_shift(w);
-                            (start, start + w)
-                        }).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), (a, b)| (lo.min(a), hi.max(b)))
+                        lines.iter().map(|l| measure(l)).fold(0.0_f64, f64::max)
                     };
                     let height = lines.len() as f64 * e.font_size;
-                    (left, e.y, right - left, height)
+                    (e.x + e.anchor_shift(wmax), e.y, wmax, height)
                 }
             }
             Element::TextPath(e) => inflate_bounds(path_bounds(&e.d), e.stroke.as_ref()),
