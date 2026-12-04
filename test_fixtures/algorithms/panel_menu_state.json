@@ -2005,6 +2005,7 @@
           "layers_panel_selection_count": 1,
           "layers_panel_selection_is_container": true,
           "layers_panel_selection_has_group": true,
+          "layers_panel_selection_groupable": true,
           "any_layer_visible": true,
           "any_layer_preview": true,
           "any_layer_unlocked": true
@@ -2127,6 +2128,7 @@
           "layers_panel_selection_count": 1,
           "layers_panel_selection_is_container": true,
           "layers_panel_selection_has_group": true,
+          "layers_panel_selection_groupable": true,
           "any_layer_visible": false,
           "any_layer_preview": false,
           "any_layer_unlocked": false
@@ -2255,6 +2257,7 @@
           "layers_panel_selection_count": 2,
           "layers_panel_selection_is_container": false,
           "layers_panel_selection_has_group": false,
+          "layers_panel_selection_groupable": true,
           "any_layer_visible": true,
           "any_layer_preview": true,
           "any_layer_unlocked": true

@@ -1989,7 +1989,7 @@ actions:
       new group.
     category: layers
     tier: 3
-    enabled_when: "active_document.layers_panel_selection_count > 0"
+    enabled_when: "active_document.layers_panel_selection_groupable"
     effects:
       - snapshot
       - doc.wrap_in_group:

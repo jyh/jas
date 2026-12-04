@@ -442,6 +442,60 @@ mod tests {
         assert_eq!(v["layers_panel_selection_is_container"], serde_json::json!(false), "control: a rect");
     }
 
+    /// `layers_panel_selection_groupable` (row 402, `new_group`'s `enabled_when`):
+    /// true when the Layers-panel selection is non-empty, no path in it has
+    /// length 1 (top level holds layers only), and every path has the same
+    /// parent (the path without its last index). Twin of the reference's and
+    /// Swift's `layersPanelSelectionGroupableIsOneParentBelowTopLevel`.
+    #[test]
+    fn layers_panel_selection_groupable_is_one_parent_below_top_level() {
+        use crate::document::document::Document;
+        use crate::document::model::Model;
+        use crate::geometry::element::{CommonProps, GroupElem, LayerElem};
+        use std::rc::Rc;
+
+        let inner = rect(20.0, 0.0, 10.0, 10.0);
+        let group = Element::Group(GroupElem {
+            children: vec![Rc::new(inner)],
+            common: CommonProps::default(),
+            isolated_blending: false,
+            knockout_group: false,
+        });
+        let l0 = Element::Layer(LayerElem {
+            children: vec![Rc::new(rect(0.0, 0.0, 10.0, 10.0)), Rc::new(group)],
+            common: CommonProps { name: Some("L0".into()), ..Default::default() },
+            isolated_blending: false,
+            knockout_group: false,
+            color: None,
+        });
+        let l1 = Element::Layer(LayerElem {
+            children: vec![Rc::new(rect(40.0, 0.0, 10.0, 10.0))],
+            common: CommonProps { name: Some("L1".into()), ..Default::default() },
+            isolated_blending: false,
+            knockout_group: false,
+            color: None,
+        });
+        let m = Model::new(Document { layers: vec![l0, l1], selected_layer: 0, ..Document::default() }, None);
+        let rows: Vec<(Vec<Vec<usize>>, bool, &str)> = vec![
+            (vec![vec![0, 0], vec![0, 1]], true, "two siblings in one layer"),
+            (vec![vec![0, 1, 0]], true, "one element inside a group"),
+            (vec![vec![0, 0]], true, "one element in a layer"),
+            (vec![], false, "nothing selected"),
+            (vec![vec![0]], false, "a top-level layer"),
+            (vec![vec![0], vec![1]], false, "two top-level layers: one parent, but top level"),
+            (vec![vec![0, 0], vec![0, 1, 0]], false, "different parents, different depths"),
+            (vec![vec![0, 0], vec![1, 0]], false, "different parents, the same depth"),
+        ];
+        for (selection, want, why) in rows {
+            let v = active_document_view(&m, &selection, &[], None);
+            assert_eq!(
+                v["layers_panel_selection_groupable"],
+                serde_json::json!(want),
+                "{why}: {selection:?}"
+            );
+        }
+    }
+
     /// W2b-18: the reference's table (`test_brush_panel_spec.py::CASES`), row
     /// for row: (name, children, selected, has, single).
     #[test]
@@ -781,6 +835,19 @@ pub fn active_document_view(
     let layers_panel_selection_has_group = layers_sel.iter().any(|p| {
         matches!(model.document().get_element(p), Some(Element::Group(_)))
     });
+    // `new_group`'s rollup (row 402, runtime_contexts.yaml): non-empty, no
+    // path of length 1 (top level holds layers only), and every path shares
+    // one immediate parent (the path without its last index). Mirrors the
+    // reference's `StateStore` and Swift's `buildActiveDocumentView`.
+    let layers_panel_selection_groupable = match layers_sel.first() {
+        Some(first) if first.len() > 1 => {
+            let parent = &first[..first.len() - 1];
+            layers_sel
+                .iter()
+                .all(|p| p.len() > 1 && &p[..p.len() - 1] == parent)
+        }
+        _ => false,
+    };
     // Canvas selection rollup (Phase 0a, Align panel): scalar/boolean
     // plus path markers for downstream predicates and list operations.
     let canvas_selection = &model.document().selection;
@@ -922,6 +989,8 @@ pub fn active_document_view(
                  serde_json::Value::Bool(layers_panel_selection_is_container));
         m.insert("layers_panel_selection_has_group".to_string(),
                  serde_json::Value::Bool(layers_panel_selection_has_group));
+        m.insert("layers_panel_selection_groupable".to_string(),
+                 serde_json::Value::Bool(layers_panel_selection_groupable));
         for (k, v) in layer_facts(&doc.layers) {
             m.insert(k.to_string(), serde_json::Value::Bool(v));
         }

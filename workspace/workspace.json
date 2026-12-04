@@ -2197,7 +2197,7 @@
       "description": "Wrap the panel-selected elements in a new group at the position of the topmost panel-selected element. All panel-selected elements must share the same immediate parent container; the action is disabled otherwise. The new group is unnamed and inherits the parent container's properties. The panel selection changes to the new group.\n",
       "category": "layers",
       "tier": 3,
-      "enabled_when": "active_document.layers_panel_selection_count > 0",
+      "enabled_when": "active_document.layers_panel_selection_groupable",
       "effects": [
         "snapshot",
         {
@@ -10233,6 +10233,7 @@
         "layers_panel_selection_count": 0,
         "layers_panel_selection_is_container": false,
         "layers_panel_selection_has_group": false,
+        "layers_panel_selection_groupable": false,
         "any_layer_visible": false,
         "any_layer_preview": false,
         "any_layer_unlocked": false,
@@ -10316,6 +10317,10 @@
         "layers_panel_selection_has_group": {
           "type": "bool",
           "description": "True when at least one selected layer item is a group"
+        },
+        "layers_panel_selection_groupable": {
+          "type": "bool",
+          "description": "True when the layers panel selection is non-empty, no selected path has length 1 (top level holds layers only), and every selected path shares the same immediate parent container"
         },
         "any_layer_visible": {
           "type": "bool",
@@ -17829,7 +17834,7 @@
           "type": "list",
           "item_type": "path",
           "default": [],
-          "description": "The layers panel's TREE selection: the paths of the rows the artist has selected in the panel (path markers, not element ids), independent of the canvas selection. Read by the Group B actions (delete/duplicate_layer_selection, collect_in_new_layer) as panel.layers_panel_selection, rolled up into active_document.layers_panel_selection_count / _is_container / _has_group, and written back to [] by the actions that consume it. This is the ONE name for it: runtime_contexts.yaml declares it, the actions read and write it, and every interpreter's dispatch context publishes it \u2014 until 2026-09-05 this file alone spelled it `panel_selection`, so the panel's own bind and keyboard rows read a key nothing wrote. (The line this replaced called the entries \"element IDs\"; they are paths.)\n"
+          "description": "The layers panel's TREE selection: the paths of the rows the artist has selected in the panel (path markers, not element ids), independent of the canvas selection. Read by the Group B actions (delete/duplicate_layer_selection, collect_in_new_layer) as panel.layers_panel_selection, rolled up into active_document.layers_panel_selection_count / _is_container / _has_group / _groupable, and written back to [] by the actions that consume it. This is the ONE name for it: runtime_contexts.yaml declares it, the actions read and write it, and every interpreter's dispatch context publishes it \u2014 until 2026-09-05 this file alone spelled it `panel_selection`, so the panel's own bind and keyboard rows read a key nothing wrote. (The line this replaced called the entries \"element IDs\"; they are paths.)\n"
         },
         "isolation_stack": {
           "type": "list",
@@ -17889,7 +17894,7 @@
         {
           "label": "New Group",
           "action": "new_group",
-          "enabled_when": "active_document.layers_panel_selection_count > 0",
+          "enabled_when": "active_document.layers_panel_selection_groupable",
           "description": "Wrap the panel-selected elements in a new group"
         },
         "separator",

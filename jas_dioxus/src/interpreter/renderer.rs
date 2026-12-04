@@ -1984,10 +1984,11 @@ pub(crate) fn build_active_document_view(
         // recursion limit (the no-tab object is already at the ceiling).
         if let serde_json::Value::Object(m) = &mut empty {
             m.insert("symbols".to_string(), serde_json::json!([]));
-            // The two layers-panel rollups (see the tab branch): no document,
-            // so no item is a container and none is a group.
+            // The layers-panel rollups (see the tab branch): no document,
+            // so no item is a container, none is a group, and none is groupable.
             m.insert("layers_panel_selection_is_container".to_string(), serde_json::Value::Bool(false));
             m.insert("layers_panel_selection_has_group".to_string(), serde_json::Value::Bool(false));
+            m.insert("layers_panel_selection_groupable".to_string(), serde_json::Value::Bool(false));
             // The Layers menu's toggle-all facts: no layers, all false.
             for (k, v) in super::document_views::layer_facts(&[]) {
                 m.insert(k.to_string(), serde_json::Value::Bool(v));
@@ -13422,8 +13423,10 @@ mod tests {
 
     #[test]
     fn new_group_action_wraps_top_level_layers() {
-        // The YAML migration now allows wrapping top-level layers into
-        // a Group (which the pre-Phase-3 Rust arm disallowed).
+        // `dispatch_action` evaluates no `enabled_when` guard, so invoking
+        // `new_group` directly still drives `doc.wrap_in_group` on top-level
+        // layers (the Layers menu disables `new_group` for top-level
+        // selections via `active_document.layers_panel_selection_groupable`).
         use crate::geometry::element::{Element, GroupElem};
         let mut st = make_state_with_layers(vec![
             ("A".into(), Visibility::Preview, false),
@@ -14942,10 +14945,12 @@ mod tests {
         let mut st = AppState::new();
         st.tabs.clear();
         st.active_tab = 0;
+        st.layers_panel_selection = vec![vec![0, 0], vec![0, 1]];
         let view = build_active_document_view(&st);
         assert_eq!(view["has_selection"], serde_json::json!(false));
         assert_eq!(view["selection_count"], serde_json::json!(0));
         assert_eq!(view["element_selection"], serde_json::json!([]));
+        assert_eq!(view["layers_panel_selection_groupable"], serde_json::json!(false));
     }
 
     /// The per-document recent colours are `active_document.recent_colors`
