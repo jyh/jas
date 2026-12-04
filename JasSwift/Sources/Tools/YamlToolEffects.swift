@@ -201,12 +201,12 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         let angle = brushDialogNumber(dialog["angle"]) ?? 0.0
         let roundness = brushDialogNumber(dialog["roundness"]) ?? 100.0
         let size = brushDialogNumber(dialog["size"]) ?? 5.0
-        // Only an absent or null variation becomes fixed; any other value,
-        // `{}` and `false` included, is kept verbatim (the corpus's
-        // create_falsy_non_null_variation_kept).
-        let angleVar = brushDialogVariation(dialog["angle_variation"])
-        let roundnessVar = brushDialogVariation(dialog["roundness_variation"])
-        let sizeVar = brushDialogVariation(dialog["size_variation"])
+        // Each variation is assembled from three FLAT dialog keys (row 412):
+        // the variation widget's nested binds (`dialog.size_variation.mode`)
+        // were targets no port's event layer writes.
+        let angleVar = brushDialogVariation(dialog, "angle")
+        let roundnessVar = brushDialogVariation(dialog, "roundness")
+        let sizeVar = brushDialogVariation(dialog, "size")
 
         var libKey = library
         if libKey.isEmpty {
@@ -2942,10 +2942,18 @@ func brushDialogNumber(_ v: Any?) -> Double? {
     return n.doubleValue
 }
 
-/// A Brush Options variation: absent or null becomes `{ mode: fixed }`; any
-/// other value is kept verbatim.
-func brushDialogVariation(_ v: Any?) -> Any {
-    guard let v = v, !(v is NSNull) else { return ["mode": "fixed"] }
+/// A Brush Options variation, assembled from the dialog's flat keys
+/// `<p>_variation_mode`, `<p>_variation_min` and `<p>_variation_max` (row 412;
+/// the brush_confirm corpus's `_doc`). An absent or null mode becomes `fixed`;
+/// any other value is kept verbatim (`""` and `false` included: the corpus's
+/// create_falsy_non_null_variation_kept). `min` and `max` are added only when
+/// each is a number by ``brushDialogNumber(_:)`` (a Bool or a string is not;
+/// zero is), stored as a Double. The stored object's shape is unchanged.
+func brushDialogVariation(_ dialog: [String: Any], _ p: String) -> [String: Any] {
+    let mode = dialog["\(p)_variation_mode"]
+    var v: [String: Any] = ["mode": (mode == nil || mode is NSNull) ? "fixed" : mode!]
+    if let lo = brushDialogNumber(dialog["\(p)_variation_min"]) { v["min"] = lo }
+    if let hi = brushDialogNumber(dialog["\(p)_variation_max"]) { v["max"] = hi }
     return v
 }
 
