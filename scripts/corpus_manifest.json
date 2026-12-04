@@ -87,16 +87,19 @@
       "kind": "fixtures",
       "required_consumers": [
         "rust",
+        "swift",
         "reference"
       ],
-      "port_symmetry": false,
+      "port_symmetry": true,
+      "runner_symmetry": true,
       "checker": null,
       "checker_gap": "the law is a per-mode table over the dialog's fields; a checker would restate it",
       "claim_style": {
         "rust": "path literal (read_fixture in src/interpreter/effects.rs brush_options_confirm_corpus)",
+        "swift": "path literal (Tests/Tools/BrushConfirmCorpusTests.swift brushConfirmCorpus)",
         "reference": "os.path.join segments (workspace_interpreter/tests/test_brush_confirm.py)"
       },
-      "notes": "Pins the Brush Options confirm (`brush.options_confirm`) per-mode dispatch law (create, library_edit, instance_edit, defaults, slug rules, type checks, no-library and no-document no-ops) across Rust and the Python reference interpreter; Swift does not read it yet."
+      "notes": "Pins the Brush Options confirm (`brush.options_confirm`) per-mode dispatch law (create, library_edit, instance_edit, defaults, slug rules, type checks, no-library and no-document no-ops) across Rust, Swift and the Python reference interpreter. Swift skips the one no-document case by name (its effects are built over a Model, so it has no model-less dispatch to drive)."
     },
     "test_fixtures/character_apply": {
       "kind": "fixtures",

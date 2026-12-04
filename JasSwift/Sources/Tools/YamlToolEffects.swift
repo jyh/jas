@@ -196,12 +196,17 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         let brushType = (dialog["brush_type"] as? String) ?? "calligraphic"
         // Through NSNumber: a dialog commit stores a whole number as a Swift
         // Int, which `as? Double` does not read (the artboard resize, #470).
-        let angle = (dialog["angle"] as? NSNumber)?.doubleValue ?? 0.0
-        let roundness = (dialog["roundness"] as? NSNumber)?.doubleValue ?? 100.0
-        let size = (dialog["size"] as? NSNumber)?.doubleValue ?? 5.0
-        let angleVar = (dialog["angle_variation"] as? [String: Any]) ?? ["mode": "fixed"]
-        let roundnessVar = (dialog["roundness_variation"] as? [String: Any]) ?? ["mode": "fixed"]
-        let sizeVar = (dialog["size_variation"] as? [String: Any]) ?? ["mode": "fixed"]
+        // A JSON true/false is an NSNumber too, and is NOT a number here
+        // (Rust's `as_f64`; the brush_confirm corpus, row 417(b)).
+        let angle = brushDialogNumber(dialog["angle"]) ?? 0.0
+        let roundness = brushDialogNumber(dialog["roundness"]) ?? 100.0
+        let size = brushDialogNumber(dialog["size"]) ?? 5.0
+        // Only an absent or null variation becomes fixed; any other value,
+        // `{}` and `false` included, is kept verbatim (the corpus's
+        // create_falsy_non_null_variation_kept).
+        let angleVar = brushDialogVariation(dialog["angle_variation"])
+        let roundnessVar = brushDialogVariation(dialog["roundness_variation"])
+        let sizeVar = brushDialogVariation(dialog["size_variation"])
 
         var libKey = library
         if libKey.isEmpty {
@@ -263,11 +268,15 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
             syncCanvasBrushes(store: store)
 
         case "instance_edit":
-            let overrides: [String: Any] = [
-                "angle": angle, "roundness": roundness, "size": size,
-            ]
-            if let data = try? JSONSerialization.data(withJSONObject: overrides),
-               let s = String(data: data, encoding: .utf8) {
+            // The string is saved verbatim as `jas:stroke-brush-overrides`, so
+            // it is written in Rust's and the reference's bytes (sorted keys,
+            // a float as a float): the brush_confirm corpus pins them, and
+            // JSONSerialization wrote `{"roundness":60,"size":40,"angle":30}`.
+            // A Double's description is `30.0` / `12.5`, as serde_json and
+            // `json.dumps` spell them. LIMIT: below 1e-4 and from 1e16 the
+            // three spell exponents differently; the dialog never gets there.
+            do {
+                let s = "{\"angle\":\(angle),\"roundness\":\(roundness),\"size\":\(size)}"
                 // OP_LOG.md §9 Phase P6 — route the brush-overrides write on the
                 // selection through the SHARED `opApply` dispatcher
                 // (`set_attr_on_selection`, the SAME setSelectionStrokeBrushOverrides
@@ -2921,6 +2930,23 @@ private func evalNumberWithDefault(
     guard arg != nil else { return defVal }
     let v = evalNumber(arg, store: store, ctx: ctx)
     return v == 0 ? defVal : v
+}
+
+// MARK: - Brush Options confirm helpers (row 417(b))
+
+/// A Brush Options dialog number as Rust's `as_f64` reads it: any JSON
+/// number (a Swift Int or Double included), never a Bool, which bridges to
+/// an NSNumber too.
+func brushDialogNumber(_ v: Any?) -> Double? {
+    guard let n = v as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
+    return n.doubleValue
+}
+
+/// A Brush Options variation: absent or null becomes `{ mode: fixed }`; any
+/// other value is kept verbatim.
+func brushDialogVariation(_ v: Any?) -> Any {
+    guard let v = v, !(v is NSNull) else { return ["mode": "fixed"] }
+    return v
 }
 
 // MARK: - Blob Brush commit helpers + effects
