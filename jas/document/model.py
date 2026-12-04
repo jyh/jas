@@ -710,10 +710,18 @@ class Model:
             self._notify()
 
     def with_txn(self, body: Callable[[], None]) -> None:
-        """Scoped bracket: begin_txn, run body, commit_txn."""
-        self.begin_txn()
+        """Scoped bracket: ``begin_txn``, run ``body``, ``commit_txn``.
+
+        Commits only a transaction it opened, matching ``edit_document`` (row
+        421): reached while a transaction is already open (an action's
+        ``snapshot``, an outer bracket), it joins that open transaction and
+        leaves it open for its caller to commit."""
+        opened = not self._in_txn
+        if opened:
+            self.begin_txn()
         body()
-        self.commit_txn()
+        if opened:
+            self.commit_txn()
 
     def record_op(self, op: PrimitiveOp) -> None:
         """Append a primitive op to the open transaction (no-op when none open)."""

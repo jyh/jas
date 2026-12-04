@@ -150,6 +150,36 @@ class ModelTest(absltest.TestCase):
         self.assertEqual(model.journal_head, 1)
         self.assertEqual(model.journal[0].txn_id, "txn-0")
 
+    def test_with_txn_inside_open_txn_joins_it_and_leaves_it_open(self):
+        # Row 421: `with_txn` reached while a transaction is ALREADY open (an
+        # action's `snapshot`, an outer bracket) joins it and leaves it open,
+        # as `edit_document` does (`opened = not self._in_txn`). Mirrors
+        # Swift's `modelWithTxnInsideAnOpenTransactionJoinsItAndLeavesItOpen`
+        # and Rust's `with_txn_inside_open_txn_joins_it_and_leaves_it_open`.
+        model = Model()
+        start = model.document
+        a = Document(layers=(Layer(children=(), name="A"),))
+        ab = Document(
+            layers=(Layer(children=(), name="A"), Layer(children=(), name="B"))
+        )
+        model.begin_txn()
+        model.with_txn(lambda: model.set_document(a))
+        self.assertTrue(
+            model.in_txn,
+            "the inner with_txn must leave its caller's transaction open",
+        )
+        model.edit_document(ab)
+        model.commit_txn()
+        self.assertEqual(
+            len(model.journal), 1, "one outer bracket = one journal entry"
+        )
+        self.assertEqual(model.document, ab)
+        model.undo()
+        self.assertEqual(
+            model.document, start, "one undo returns to before the outer bracket"
+        )
+        self.assertFalse(model.can_undo, "one outer bracket = one undo step")
+
     def test_no_op_transaction_is_not_journaled(self):
         model = Model()
         model.begin_txn()
