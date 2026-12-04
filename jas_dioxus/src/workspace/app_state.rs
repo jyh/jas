@@ -114,6 +114,10 @@ pub(crate) use crate::document::model::EditingTarget;
 /// Deleting the reader left the field write-only, so the field went too. Copy
 /// now writes the system clipboard and nothing else, in both ports.
 pub(crate) struct TabState {
+    /// Stable per-tab identity (monotonic within a process) so a batch owner
+    /// can restore `model.batch_action_name` on the exact tab it set it on
+    /// even if effects add, remove, or switch tabs (row 415).
+    pub(crate) id: usize,
     pub(crate) model: Model,
     pub(crate) tools: HashMap<ToolKind, Box<dyn CanvasTool>>,
     /// The SVG this document was last opened from or saved as — "the saved
@@ -191,7 +195,10 @@ impl TabState {
         // stand-in: a tab being constructed has no Artboards-panel selection
         // yet, so `current_artboard` is the first board by its own rule.
         model.center_view_on_current_artboard(&[]);
-        Self { model, tools, saved_svg }
+        static NEXT_TAB_ID: std::sync::atomic::AtomicUsize =
+            std::sync::atomic::AtomicUsize::new(1);
+        let id = NEXT_TAB_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self { id, model, tools, saved_svg }
     }
 }
 
