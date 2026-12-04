@@ -627,13 +627,17 @@ fn eval_func(
             let arg = eval_inner(&args[0], ctx, scope, store_cb);
             let c = color_arg(&arg);
             let (r, g, b) = color_util::parse_hex(&c);
-            let (h, s, bv) = color_util::rgb_to_hsb(r, g, b);
-            if s == 0 {
-                return Value::color(&color_util::rgb_to_hex(r, g, b));
-            }
-            let new_h = (h + 180) % 360;
-            let (nr, ng, nb) = color_util::hsb_to_rgb(new_h as f64, s as f64, bv as f64);
-            Value::color(&color_util::rgb_to_hex(nr, ng, nb))
+            // Exact form (row 401): each channel becomes max + min - c, which keeps
+            // max and min (so S and B, as the spec promises) and turns the hue by 180
+            // degrees; a gray (max == min) comes back unchanged. Rounding H, S and B
+            // to whole numbers first lost a step (#c86432 gave #3295c7, not #3296c8).
+            // max + min <= 510 and each result lies in [min, max], so u16 never wraps.
+            let sum = r.max(g).max(b) as u16 + r.min(g).min(b) as u16;
+            Value::color(&color_util::rgb_to_hex(
+                (sum - r as u16) as u8,
+                (sum - g as u16) as u8,
+                (sum - b as u16) as u8,
+            ))
         }
 
         // Higher-order functions (Phase 3 §6.1)
@@ -1808,6 +1812,76 @@ mod tests {
         let ctx = json!({"state": {"c": "#ff0000"}});
         let result = eval("complement(state.c)", &ctx);
         assert_eq!(result, Value::Color("#00ffff".to_string()));
+    }
+
+    // Row 401 (G8): `complement` keeps S and B exactly via `max + min - c` per
+    // channel, mirroring `JasSwift/Tests/Interpreter/ComplementExactTests.swift`.
+    #[test]
+    fn complement_keeps_the_brightest_channel_exactly() {
+        assert_eq!(
+            eval("complement(#c86432)", &json!({})),
+            Value::Color("#3296c8".to_string())
+        );
+    }
+
+    #[test]
+    fn complement_of_a_gray_is_the_gray() {
+        assert_eq!(
+            eval("complement(#808080)", &json!({})),
+            Value::Color("#808080".to_string())
+        );
+    }
+
+    #[test]
+    fn complement_of_a_near_gray_turns_it() {
+        // Its saturation rounded to 0 under the old form, so it came back unchanged.
+        // (255, 254, 254): max + min = 509, so (254, 255, 255) = #feffff.
+        assert_eq!(
+            eval("complement(#fffefe)", &json!({})),
+            Value::Color("#feffff".to_string())
+        );
+    }
+
+    #[test]
+    fn complement_keeps_max_and_min_and_is_its_own_inverse_on_a_grid() {
+        let ctx = json!({});
+        let mut checked = 0usize;
+        let mut bad: Vec<String> = Vec::new();
+        for r in (0u8..=255).step_by(15) {
+            for g in (0u8..=255).step_by(15) {
+                for b in (0u8..=255).step_by(15) {
+                    let c = format!("#{r:02x}{g:02x}{b:02x}");
+                    let got = eval(&format!("complement({c})"), &ctx);
+                    let hex_out = match got {
+                        Value::Color(s) => s,
+                        _ => {
+                            bad.push(format!("{c}: not a colour"));
+                            continue;
+                        }
+                    };
+                    let (cr, cg, cb) = color_util::parse_hex(&hex_out);
+                    let back = eval(&format!("complement({hex_out})"), &ctx);
+                    let mx = r.max(g).max(b) as u16;
+                    let mn = r.min(g).min(b) as u16;
+                    let keeps = cr.max(cg).max(cb) as u16 == mx && cr.min(cg).min(cb) as u16 == mn;
+                    let sum_ok = (cr as u16 + r as u16 == mx + mn)
+                        && (cg as u16 + g as u16 == mx + mn)
+                        && (cb as u16 + b as u16 == mx + mn);
+                    if !(keeps && sum_ok && back == Value::Color(c.clone())) {
+                        bad.push(c);
+                    }
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(checked, 5832, "the grid is 18^3 colours");
+        assert!(
+            bad.is_empty(),
+            "{} of {} colours break max + min - c; first: {:?}",
+            bad.len(),
+            checked,
+            &bad[..bad.len().min(5)]
+        );
     }
 
     #[test]
