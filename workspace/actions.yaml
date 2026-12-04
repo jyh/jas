@@ -4386,8 +4386,11 @@ actions:
       Open the Brush Options dialog. Mode is one of create,
       library_edit, instance_edit (see BRUSH_OPTIONS_DIALOG.md
       §Modes). Library + brush_slug parameters select the master
-      brush; instance_edit reads the brush from the canvas
-      selection's jas:stroke-brush attribute.
+      brush; in instance_edit, when library or brush_slug is omitted
+      (null), it falls back to active_document.selection_brush_library
+      and active_document.selection_brush_slug (the sole selected
+      brushed stroke's stroke_brush split at its first `/`) so Brush
+      Options for Selection opens seeded from that stroke's brush.
     category: brushes
     params:
       mode: { type: string }
@@ -4398,8 +4401,8 @@ actions:
           id: brush_options
           params:
             mode: "param.mode"
-            library: "param.library"
-            brush_slug: "param.brush_slug"
+            library: "if param.mode == 'instance_edit' and param.library == null then active_document.selection_brush_library else param.library"
+            brush_slug: "if param.mode == 'instance_edit' and param.brush_slug == null then active_document.selection_brush_slug else param.brush_slug"
 
   brush_options_confirm:
     description: >

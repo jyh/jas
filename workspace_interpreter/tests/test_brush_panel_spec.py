@@ -96,6 +96,47 @@ class TestBrushedStrokeFacts:
             assert ad["properties"][key]["type"] == "bool", key
 
 
+# (name, children, selection, expected_library, expected_slug).
+# G14 (row 409): the sole selected brushed stroke's brush id split at its FIRST
+# `/`, both None unless selection_is_single_brushed_stroke is True and for an
+# id with no `/`. Mirrors Rust's and Swift's table.
+SELECTION_BRUSH_REF_CASES = [
+    ("one brushed path", [_path(0, BRUSHED)], [[0, 0]], "default_brushes", "flat_10"),
+    ("a slug with a slash keeps it", [_path(0, "lib/a/b")], [[0, 0]], "lib", "a/b"),
+    ("brushed selected, plain not", [_path(0, BRUSHED), _path(60, None)], [[0, 0]], "default_brushes", "flat_10"),
+    ("one plain path", [_path(0, None)], [[0, 0]], None, None),
+    ("two brushed selected", [_path(0, BRUSHED), _path(60, BRUSHED)], [[0, 0], [0, 1]], None, None),
+    ("brushed + plain selected", [_path(0, BRUSHED), _path(60, None)], [[0, 0], [0, 1]], None, None),
+    ("an id with no slash", [_path(0, "flat_10")], [[0, 0]], None, None),
+    ("empty brush id", [_path(0, "")], [[0, 0]], None, None),
+    ("nothing selected", [_path(0, BRUSHED)], [], None, None),
+    ("a rect", [_rect()], [[0, 0]], None, None),
+]
+
+
+class TestSelectionBrushLibraryAndSlug:
+    @pytest.mark.parametrize(
+        "name,children,selection,lib,slug",
+        SELECTION_BRUSH_REF_CASES,
+        ids=[c[0] for c in SELECTION_BRUSH_REF_CASES],
+    )
+    def test_facts(self, name, children, selection, lib, slug):
+        view = _store(children, selection).eval_context()["active_document"]
+        assert view["selection_brush_library"] == lib, name
+        assert view["selection_brush_slug"] == slug, name
+
+    def test_no_document(self):
+        view = StateStore().eval_context()["active_document"]
+        assert view["selection_brush_library"] is None
+        assert view["selection_brush_slug"] is None
+
+    def test_declared_in_runtime_contexts(self):
+        ad = _yaml("runtime_contexts.yaml")["runtime_contexts"]["active_document"]
+        for key in ("selection_brush_library", "selection_brush_slug"):
+            assert key in ad["defaults"] and ad["defaults"][key] is None, key
+            assert ad["properties"][key]["type"] == "string", key
+
+
 def _widget(node, wid):
     if isinstance(node, dict):
         if node.get("id") == wid:

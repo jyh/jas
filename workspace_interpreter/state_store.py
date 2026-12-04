@@ -1650,9 +1650,19 @@ class StateStore:
         # stroke_brush. Only the selected elements are read, never their
         # descendants.
         brushed = [p for p in canvas_sel if self._is_brushed_stroke(p)]
+        single_brushed = selection_count == 1 and len(brushed) == 1
+        brush_lib: str | None = None
+        brush_slug: str | None = None
+        if single_brushed:
+            elem = self.get_element(brushed[0])
+            raw_brush = elem.get("stroke_brush") if isinstance(elem, dict) else None
+            if isinstance(raw_brush, str) and "/" in raw_brush:
+                brush_lib, brush_slug = raw_brush.split("/", 1)
         brush_facts = {
             "selection_has_brushed_stroke": len(brushed) > 0,
-            "selection_is_single_brushed_stroke": selection_count == 1 and len(brushed) == 1,
+            "selection_is_single_brushed_stroke": single_brushed,
+            "selection_brush_library": brush_lib,
+            "selection_brush_slug": brush_slug,
         }
         # How many live references deleting the selection would leave pointing
         # at a deleted target (REFERENCE_GRAPH.md): delete_selection asks
