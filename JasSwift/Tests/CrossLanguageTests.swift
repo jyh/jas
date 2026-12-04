@@ -9376,3 +9376,39 @@ private func formsArtboardIds(_ out: [[String: Any]]) -> [String] {
         #expect(why.contains(needle), "\(step): refused \(why), want \(needle)")
     }
 }
+
+// MARK: - Every action-corpus transaction is named (row 415)
+
+/// OP_LOG.md §9: every production transaction is named. A transaction OPENED
+/// inside an action's batch takes the action's name by ANY bracket
+/// (`editDocument`, `withTxn`, a direct `beginTxn`), so no case of the action
+/// corpus journals an anonymous transaction. Before row 415 the stroke setters
+/// (`set_stroke_cap`, `set_stroke_join`, `toggle_dashed_line`,
+/// `set_stroke_align`, `set_arrow_align`, the profile set / flip / reset)
+/// journaled `name: nil`: their apply brackets with `withTxn`, which never read
+/// `batchActionName`; only `editDocument` did.
+///
+/// Floors measured 2026-12-03 on main 011a2b93: 233 cases, 161 journaled
+/// transactions. A floor is a minimum: the corpus grows.
+@Test func everyActionCorpusTransactionIsNamed() {
+    var cases = 0, txns = 0
+    var unnamed: [String] = []
+    for fixture in actionFixtures {
+        let raw = readFixture("actions/\(fixture)")
+        guard let data = raw.data(using: .utf8),
+              let cs = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
+        else { Issue.record("unreadable action fixture \(fixture)"); continue }
+        for tc in cs {
+            cases += 1
+            let name = tc["name"] as? String ?? "?"
+            for t in runActionModel(tc).journal {
+                txns += 1
+                if (t.name ?? "").isEmpty { unnamed.append("\(fixture)/\(name)") }
+            }
+        }
+    }
+    #expect(cases >= 233, "the action corpus ran \(cases) cases")
+    #expect(txns >= 161, "the action corpus journaled \(txns) transactions")
+    #expect(unnamed.isEmpty, "\(unnamed.count) anonymous transactions: \(unnamed)")
+    print("ROW415-NAMED cases=\(cases) txns=\(txns) unnamed=\(unnamed.count)")
+}

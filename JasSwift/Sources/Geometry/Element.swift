@@ -3535,20 +3535,19 @@ public struct Text: Equatable {
         // `y + 0.8*fontSize`, matching `text_layout`'s ascent). Width is
         // the widest "\n"-separated line measured with the real font;
         // height is fontSize × line count.
-        // Each line sits at `x + anchorShift(its width)`, so the box spans the
-        // leftmost line start to the rightmost end. Under the default anchor
-        // every start is `x` and this is exactly the old `(x, widest line)`
-        // box. Mirrors Rust's point-text bounds.
+        // Each line sits at `x + anchorShift(its width)`. One anchor governs
+        // every line, so the union of the line boxes is the widest line's box:
+        // `(x + anchorShift(wmax), wmax)`. The width is `wmax` itself, never
+        // `right - left`: `(x + w) - x` is not `w` at the last bit (row 414),
+        // and under the default anchor this is exactly the old
+        // `(x, widest line)` box. Same formula as Rust and the reference.
         let lines = content.split(separator: "\n", omittingEmptySubsequences: false)
-        var left = Double.infinity, right = -Double.infinity
-        for l in lines {
-            let w = renderedTextWidth(String(l), family: fontFamily,
-                                      weight: fontWeight, style: fontStyle, size: fontSize)
-            let start = x + anchorShift(w)
-            left = min(left, start); right = max(right, start + w)
-        }
+        let wmax = lines.map {
+            renderedTextWidth(String($0), family: fontFamily,
+                              weight: fontWeight, style: fontStyle, size: fontSize)
+        }.max() ?? 0
         let height = Double(max(lines.count, 1)) * fontSize
-        return (left, y, right - left, height)
+        return (x + anchorShift(wmax), y, wmax, height)
     }
 }
 

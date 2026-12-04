@@ -105,6 +105,12 @@ class Model:
         self._op_journal: list[Transaction] = []
         self._pending_txn: _PendingTxn | None = None
         self._in_txn: bool = False
+        # The action whose effect batch is running, set by the batch's journal
+        # owner (``run_effects``, OP_LOG.md §9) for its duration and read by
+        # ``begin_txn``, so every bracket (``edit_document``, ``with_txn``, or
+        # direct ``begin_txn``) that opens a transaction inside the batch names
+        # it (row 415). ``None`` outside an action.
+        self.batch_action_name: str | None = None
         self._next_txn_counter: int = 0
         # OP_LOG.md Increment 3a: named version points (VISION.md §6.9). Each
         # labels a journal cursor position and stores the document at that
@@ -383,7 +389,14 @@ class Model:
         if len(self._undo_stack) > _MAX_UNDO:
             self._undo_stack.pop(0)
         self._in_txn = True
-        self._pending_txn = _PendingTxn(doc_at_begin=self._document)
+        # A transaction OPENED inside an action's batch takes the action's name,
+        # by any bracket (``edit_document``, ``with_txn``, or direct
+        # ``begin_txn``, row 415). Named at the open so a later explicit
+        # ``name_txn`` still wins.
+        self._pending_txn = _PendingTxn(
+            name=self.batch_action_name,
+            doc_at_begin=self._document,
+        )
 
     def commit_txn(self) -> None:
         """Finalize the open transaction. No-op rule (OP_LOG.md §5/§9): a

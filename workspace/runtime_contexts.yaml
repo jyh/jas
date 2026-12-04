@@ -24,6 +24,8 @@ runtime_contexts:
       any_layer_unlocked: false
       selection_has_brushed_stroke: false
       selection_is_single_brushed_stroke: false
+      selection_brush_library: null
+      selection_brush_slug: null
       selection_orphan_count: 0
       layers_panel_selection_orphan_count: 0
       symbol_usage: {}
@@ -140,6 +142,22 @@ runtime_contexts:
           non-empty stroke_brush. Brush Options for Selection edits that one
           stroke's per-instance overrides, so a selection that also holds
           other elements does not qualify.
+      selection_brush_library:
+        type: string
+        description: >
+          Library slug of the sole selected brushed stroke's stroke_brush
+          (the substring before its first `/`). Null unless
+          selection_is_single_brushed_stroke is true, and null when the brush
+          id contains no `/`. Read by open_brush_options in instance_edit
+          mode because the expression language has no string split.
+      selection_brush_slug:
+        type: string
+        description: >
+          Brush slug of the sole selected brushed stroke's stroke_brush
+          (the substring after its first `/`). Null unless
+          selection_is_single_brushed_stroke is true, and null when the brush
+          id contains no `/`. Read by open_brush_options in instance_edit
+          mode because the expression language has no string split.
       selection_orphan_count:
         type: int
         description: >

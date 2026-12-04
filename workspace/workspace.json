@@ -6287,7 +6287,7 @@
       "effects": []
     },
     "open_brush_options": {
-      "description": "Open the Brush Options dialog. Mode is one of create, library_edit, instance_edit (see BRUSH_OPTIONS_DIALOG.md \u00a7Modes). Library + brush_slug parameters select the master brush; instance_edit reads the brush from the canvas selection's jas:stroke-brush attribute.\n",
+      "description": "Open the Brush Options dialog. Mode is one of create, library_edit, instance_edit (see BRUSH_OPTIONS_DIALOG.md \u00a7Modes). Library + brush_slug parameters select the master brush; in instance_edit, when library or brush_slug is omitted (null), it falls back to active_document.selection_brush_library and active_document.selection_brush_slug (the sole selected brushed stroke's stroke_brush split at its first `/`) so Brush Options for Selection opens seeded from that stroke's brush.\n",
       "category": "brushes",
       "params": {
         "mode": {
@@ -6308,15 +6308,15 @@
             "id": "brush_options",
             "params": {
               "mode": "param.mode",
-              "library": "param.library",
-              "brush_slug": "param.brush_slug"
+              "library": "if param.mode == 'instance_edit' and param.library == null then active_document.selection_brush_library else param.library",
+              "brush_slug": "if param.mode == 'instance_edit' and param.brush_slug == null then active_document.selection_brush_slug else param.brush_slug"
             }
           }
         }
       ]
     },
     "brush_options_confirm": {
-      "description": "Confirm the Brush Options dialog. Per-mode dispatch:\ncreate \u2014 assemble a new brush dict from dialog state (name,\n  type, type-specific params), call brush.append on the\n  selected library, close the dialog. The slug is generated\n  from the brush_name (lowercased, non-alphanum stripped).\nlibrary_edit \u2014 change NOTHING yet: open the Apply to Strokes\n  confirm (apply_to_strokes_confirm) OVER Brush Options, which\n  stays open with the person's edits pending. The confirm's\n  Apply (apply_brush_changes_to_strokes) commits the edit to\n  the master brush, which every stroke using it then draws\n  with, and closes both dialogs; its Cancel closes only the\n  confirm, so the person is back in Brush Options with the\n  edits as they typed them and the library untouched.\ninstance_edit \u2014 write the dialog state delta as\n  stroke_brush_overrides JSON on the selected element via\n  doc.set_attr_on_selection.\n\nRow 324 (BRP-102): until 2026-11-28 library_edit committed at OK and the confirm was unreachable in every port.\n",
+      "description": "Confirm the Brush Options dialog. Per-mode dispatch:\ncreate \u2014 assemble a new brush dict from dialog state (name,\n  type, type-specific params), call brush.append on the\n  selected library, close the dialog. The slug is generated\n  from the brush_name: lowercased, and each character that is\n  not alphanumeric REPLACED by `_`, one for one (\"Wide  Nib!\"\n  is `wide__nib_`); a slug the library already holds takes the\n  first free suffix `_2`, `_3`, ...\nlibrary_edit \u2014 change NOTHING yet: open the Apply to Strokes\n  confirm (apply_to_strokes_confirm) OVER Brush Options, which\n  stays open with the person's edits pending. The confirm's\n  Apply (apply_brush_changes_to_strokes) commits the edit to\n  the master brush, which every stroke using it then draws\n  with, and closes both dialogs; its Cancel closes only the\n  confirm, so the person is back in Brush Options with the\n  edits as they typed them and the library untouched.\ninstance_edit \u2014 write the dialog state delta as\n  stroke_brush_overrides JSON on the selected element via\n  doc.set_attr_on_selection.\n\nRow 324 (BRP-102): until 2026-11-28 library_edit committed at OK and the confirm was unreachable in every port.\n",
       "category": "brushes",
       "params": {
         "mode": {
@@ -10238,6 +10238,8 @@
         "any_layer_unlocked": false,
         "selection_has_brushed_stroke": false,
         "selection_is_single_brushed_stroke": false,
+        "selection_brush_library": null,
+        "selection_brush_slug": null,
         "selection_orphan_count": 0,
         "layers_panel_selection_orphan_count": 0,
         "symbol_usage": {},
@@ -10334,6 +10336,14 @@
         "selection_is_single_brushed_stroke": {
           "type": "bool",
           "description": "True when exactly one element is canvas-selected and it carries a non-empty stroke_brush. Brush Options for Selection edits that one stroke's per-instance overrides, so a selection that also holds other elements does not qualify.\n"
+        },
+        "selection_brush_library": {
+          "type": "string",
+          "description": "Library slug of the sole selected brushed stroke's stroke_brush (the substring before its first `/`). Null unless selection_is_single_brushed_stroke is true, and null when the brush id contains no `/`. Read by open_brush_options in instance_edit mode because the expression language has no string split.\n"
+        },
+        "selection_brush_slug": {
+          "type": "string",
+          "description": "Brush slug of the sole selected brushed stroke's stroke_brush (the substring after its first `/`). Null unless selection_is_single_brushed_stroke is true, and null when the brush id contains no `/`. Read by open_brush_options in instance_edit mode because the expression language has no string split.\n"
         },
         "selection_orphan_count": {
           "type": "int",

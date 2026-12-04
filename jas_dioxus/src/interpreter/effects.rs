@@ -277,6 +277,17 @@ fn run_effects_into<'h>(
     // The owner commits once at the end, spanning every effect in this batch
     // into a single undo step. commit_txn is a no-op if nothing opened one.
     let owns_txn = model.as_deref().map_or(false, |m| !m.in_txn());
+    // A transaction opened inside this batch by any bracket (`edit_document`,
+    // `with_txn`, or a direct `begin_txn`) takes the action's name at
+    // `begin_txn` (row 415).
+    let prior_batch_name = if owns_txn {
+        match (action_name, model.as_deref_mut()) {
+            (Some(action), Some(m)) => Some(m.batch_action_name.replace(action.to_string())),
+            _ => None,
+        }
+    } else {
+        None
+    };
     // A11: a hosted batch journals its store writes and reports them to the
     // host after each effect. The outermost batch owns the journal.
     let owns_journal = host.is_some() && store.open_writes();
@@ -392,6 +403,9 @@ fn run_effects_into<'h>(
             }
             m.commit_txn();
         }
+    }
+    if let (Some(prior), Some(m)) = (prior_batch_name, model.as_deref_mut()) {
+        m.batch_action_name = prior;
     }
 }
 
@@ -16650,5 +16664,207 @@ mod revert_document_tests {
         assert!(!revert_document(&mut m, None), "no saved version");
         assert_eq!(document_to_test_json(m.document()), edited);
         assert!(m.is_modified());
+    }
+}
+
+#[cfg(test)]
+mod batch_action_name_tests {
+    use super::{run_effects_hosted, EffectHost};
+    use crate::document::document::Document;
+    use crate::document::model::Model;
+    use crate::geometry::element::{CommonProps, Element, LayerElem, RectElem};
+    use crate::interpreter::state_store::StateStore;
+    use serde_json::json;
+
+    fn doc_with_rect(x: f64) -> Document {
+        Document {
+            layers: vec![Element::Layer(LayerElem {
+                children: vec![Element::Rect(RectElem {
+                    x,
+                    y: 0.0,
+                    width: 10.0,
+                    height: 10.0,
+                    rx: 0.0,
+                    ry: 0.0,
+                    fill: None,
+                    stroke: None,
+                    fill_gradient: None,
+                    stroke_gradient: None,
+                    common: CommonProps::default(),
+                }).into()],
+                isolated_blending: false,
+                knockout_group: false,
+                common: CommonProps::default(),
+                color: None,
+            })],
+            ..Document::default()
+        }
+    }
+
+    struct WriteHost;
+
+    impl EffectHost for WriteHost {
+        fn run(
+            &mut self,
+            key: &str,
+            arg: &serde_json::Value,
+            _store: &mut StateStore,
+            model: Option<&mut Model>,
+        ) -> bool {
+            let Some(m) = model else { return false };
+            let x = arg.get("x").and_then(|v| v.as_f64()).unwrap_or(10.0);
+            match key {
+                "host.edit_doc" => {
+                    m.edit_document(doc_with_rect(x));
+                    true
+                }
+                "host.with_txn" => {
+                    m.with_txn(|m| {
+                        m.set_document(doc_with_rect(x));
+                    });
+                    true
+                }
+                "host.with_txn_explicit_name" => {
+                    m.with_txn(|m| {
+                        m.name_txn("explicit_inner");
+                        // A nested no-op begin_txn must not clobber the explicit name.
+                        m.begin_txn();
+                        m.set_document(doc_with_rect(x));
+                    });
+                    true
+                }
+                _ => false,
+            }
+        }
+    }
+
+    #[test]
+    fn edit_document_inside_action_batch_journals_action_name() {
+        let mut store = StateStore::new();
+        let mut model = Model::new(doc_with_rect(0.0), None);
+        let mut host = WriteHost;
+        run_effects_hosted(
+            &[json!({"host.edit_doc": {"x": 10.0}})],
+            &json!({}),
+            &mut store,
+            Some(&mut model),
+            None,
+            None,
+            Some("gradient_reverse"),
+            &mut host,
+        );
+        assert_eq!(model.journal().len(), 1);
+        assert_eq!(
+            model.journal()[0].name.as_deref(),
+            Some("gradient_reverse"),
+            "edit_document inside an action batch must journal the action name"
+        );
+    }
+
+    #[test]
+    fn with_txn_inside_action_batch_journals_action_name() {
+        let mut store = StateStore::new();
+        let mut model = Model::new(doc_with_rect(0.0), None);
+        let mut host = WriteHost;
+        run_effects_hosted(
+            &[json!({"host.with_txn": {"x": 20.0}})],
+            &json!({}),
+            &mut store,
+            Some(&mut model),
+            None,
+            None,
+            Some("set_stroke_cap"),
+            &mut host,
+        );
+        assert_eq!(model.journal().len(), 1);
+        assert_eq!(
+            model.journal()[0].name.as_deref(),
+            Some("set_stroke_cap"),
+            "with_txn inside an action batch must journal the action name"
+        );
+    }
+
+    #[test]
+    fn standalone_edit_document_outside_action_stays_anonymous() {
+        let mut store = StateStore::new();
+        let mut model = Model::new(doc_with_rect(0.0), None);
+        let mut host = WriteHost;
+        run_effects_hosted(
+            &[json!({"host.edit_doc": {"x": 10.0}})],
+            &json!({}),
+            &mut store,
+            Some(&mut model),
+            None,
+            None,
+            Some("gradient_reverse"),
+            &mut host,
+        );
+        assert_eq!(
+            model.batch_action_name, None,
+            "batch_action_name must not outlive its action batch"
+        );
+        let j0 = model.journal().len();
+        model.edit_document(doc_with_rect(30.0));
+        assert_eq!(model.journal().len(), j0 + 1);
+        assert_eq!(
+            model.journal().last().unwrap().name.as_deref(),
+            None,
+            "a standalone edit_document outside any action must remain anonymous"
+        );
+    }
+
+    #[test]
+    fn explicit_name_txn_wins_and_nested_begin_txn_preserves_it() {
+        let mut store = StateStore::new();
+        let mut model = Model::new(doc_with_rect(0.0), None);
+        let mut host = WriteHost;
+        run_effects_hosted(
+            &[json!({"host.with_txn_explicit_name": {"x": 40.0}})],
+            &json!({}),
+            &mut store,
+            Some(&mut model),
+            None,
+            None,
+            Some("outer_action"),
+            &mut host,
+        );
+        assert_eq!(model.journal().len(), 1);
+        assert_eq!(
+            model.journal()[0].name.as_deref(),
+            Some("explicit_inner"),
+            "explicit name_txn inside a batch must win over batch_action_name"
+        );
+    }
+
+    #[test]
+    fn nested_action_batch_restores_outer_batch_action_name() {
+        let mut store = StateStore::new();
+        let mut model = Model::new(doc_with_rect(0.0), None);
+        let mut host = WriteHost;
+        let actions = json!({
+            "inner_action": {
+                "effects": [
+                    {"host.with_txn": {"x": 15.0}}
+                ]
+            }
+        });
+        run_effects_hosted(
+            &[
+                json!({"dispatch": "inner_action"}),
+                json!({"host.edit_doc": {"x": 25.0}}),
+            ],
+            &json!({}),
+            &mut store,
+            Some(&mut model),
+            Some(&actions),
+            None,
+            Some("outer_action"),
+            &mut host,
+        );
+        let names: Vec<Option<&str>> = model.journal().iter().map(|t| t.name.as_deref()).collect();
+        assert_eq!(names, vec![Some("inner_action"), Some("outer_action")]);
+        // And after the outer batch ends, standalone writes stay anonymous.
+        model.edit_document(doc_with_rect(35.0));
+        assert_eq!(model.journal().last().unwrap().name.as_deref(), None);
     }
 }
