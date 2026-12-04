@@ -1,6 +1,5 @@
 //! Color panel menu definition.
 
-use crate::geometry::element::Color;
 use crate::workspace::app_state::AppState;
 use crate::workspace::color_panel_view::ColorMode;
 use crate::workspace::workspace::PanelAddr;
@@ -32,11 +31,11 @@ fn mode_from_command(cmd: &str) -> Option<ColorMode> {
 }
 
 /// Dispatch a menu command for the Color panel.
-pub fn dispatch(cmd: &str, addr: PanelAddr, state: &mut AppState) {
+pub fn dispatch(cmd: &str, addr: PanelAddr, state: &mut AppState) -> Vec<serde_json::Value> {
     // Mode changes (folded command form from the YAML radio group).
     if let Some(mode) = mode_from_command(cmd) {
         state.color_panel_mode = mode;
-        return;
+        return Vec::new();
     }
 
     match cmd {
@@ -44,26 +43,16 @@ pub fn dispatch(cmd: &str, addr: PanelAddr, state: &mut AppState) {
             &mut state.workspace_layout,
             &crate::workspace::layout_apply::op_close_panel(addr),
         ),
-        "invert_active_color" => {
-            if let Some(color) = state.active_color() {
-                let (r, g, b, _) = color.to_rgba();
-                let inverted = Color::rgb(1.0 - r, 1.0 - g, 1.0 - b);
-                state.set_active_color(inverted);
-            }
-        }
-        "complement_active_color" => {
-            if let Some(color) = state.active_color() {
-                let (h, s, br, _) = color.to_hsba();
-                // No-op if saturation is 0
-                if s > 0.001 {
-                    let new_h = (h + 180.0) % 360.0;
-                    let complemented = Color::hsb(new_h, s, br);
-                    state.set_active_color(complemented);
-                }
-            }
+        // Generic YAML dispatch: `invert_active_color` and
+        // `complement_active_color` act on the colour the panel shows (the
+        // selection's when there is one, else the default paint) and push the
+        // result to recent colours as `set_active_color` does.
+        "invert_active_color" | "complement_active_color" => {
+            return super::panel_menu::dispatch_yaml_menu("color_panel_content", cmd, addr, state);
         }
         _ => {}
     }
+    Vec::new()
 }
 
 #[cfg(test)]
@@ -186,5 +175,195 @@ mod tests {
     fn menu_has_close_action() {
         let items = menu_items();
         assert!(commands(&items).contains(&"close_panel"));
+    }
+
+    fn fixture(rel: &str) -> String {
+        let path = format!("{}/../test_fixtures/{rel}", env!("CARGO_MANIFEST_DIR"));
+        std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read {path}: {e}"))
+            .trim()
+            .to_string()
+    }
+
+    /// The corpus cases whose LAST action is one of the two Color menu items.
+    fn menu_cases() -> Vec<serde_json::Value> {
+        let raw = fixture("actions/color_actions.json");
+        let all: Vec<serde_json::Value> =
+            serde_json::from_str(&raw).expect("parse color_actions.json");
+        all.into_iter()
+            .filter(|tc| {
+                matches!(
+                    tc["actions"]
+                        .as_array()
+                        .and_then(|a| a.last())
+                        .and_then(|s| s["action"].as_str()),
+                    Some("invert_active_color" | "complement_active_color")
+                )
+            })
+            .collect()
+    }
+
+    /// Run a corpus case's setup (every action but the last) on `setup_svg`,
+    /// then seed the active tab's document default fill and stroke with a
+    /// chromatic decoy (`#123456`) so a native arm that reads the default paint
+    /// instead of the selection cannot meet the golden or no-op by coincidence.
+    fn setup_menu_case(tc: &serde_json::Value, setup_svg: &str) -> (AppState, String) {
+        let mut setup_tc = tc.clone();
+        let actions = setup_tc["actions"].as_array_mut().expect("case actions array");
+        let last = actions
+            .pop()
+            .expect("case has at least one action")["action"]
+            .as_str()
+            .expect("action name")
+            .to_string();
+        let mut st = crate::recorder::replay::run_action_case(&setup_tc, setup_svg);
+        let decoy = crate::geometry::element::Color::from_hex("#123456").unwrap();
+        let tab = st.tab_mut().expect("active tab");
+        tab.model.default_fill = Some(crate::geometry::element::Fill::new(decoy));
+        tab.model.default_stroke = Some(crate::geometry::element::Stroke::new(decoy, 1.0));
+        (st, last)
+    }
+
+    fn doc_json(st: &AppState) -> String {
+        crate::geometry::test_json::document_to_test_json(
+            st.tab().expect("active tab").model.document(),
+        )
+        .trim()
+        .to_string()
+    }
+
+    fn menu_addr() -> PanelAddr {
+        PanelAddr {
+            group: GroupAddr {
+                dock_id: crate::workspace::workspace::DockId(0),
+                group_idx: 0,
+            },
+            panel_idx: 0,
+        }
+    }
+
+    // G7: the Color panel menu's Invert and Complement act on the colour the
+    // panel shows (the selection's when there is one), matching the YAML
+    // actions pinned by `test_fixtures/actions/color_actions.json` and Swift's
+    // `ColorMenuSelectionTests`.
+    #[test]
+    fn the_color_menus_invert_and_complement_act_on_the_selected_colour() {
+        let cases = menu_cases();
+        assert!(cases.len() >= 3, "the corpus's menu cases: {}", cases.len());
+        let addr = menu_addr();
+        for tc in &cases {
+            let name = tc["name"].as_str().unwrap();
+            let setup_svg = fixture(&format!("svg/{}", tc["setup_svg"].as_str().unwrap()));
+            let golden = fixture(&format!("actions/{}", tc["expected_json"].as_str().unwrap()));
+            let actions = tc["actions"].as_array().unwrap();
+            let key = if actions
+                .iter()
+                .any(|s| s["action"].as_str() == Some("toggle_fill_on_top"))
+            {
+                "stroke_color"
+            } else {
+                "fill_color"
+            };
+            let want = tc["expected_panel_state"][key]
+                .as_str()
+                .unwrap_or_else(|| panic!("{name}: expected_panel_state.{key}"))
+                .to_ascii_lowercase();
+
+            // CONTROL: this setup, finished by the YAML as the corpus runs it,
+            // reaches the golden, so a red below is the menu's and not the harness's.
+            let (mut yaml_st, last) = setup_menu_case(tc, &setup_svg);
+            let before = doc_json(&yaml_st);
+            assert_ne!(
+                before, golden,
+                "CONTROL {name}: the setup alone is already the golden"
+            );
+            crate::interpreter::renderer::dispatch_action(
+                &last,
+                &serde_json::Map::new(),
+                &mut yaml_st,
+            );
+            assert_eq!(
+                doc_json(&yaml_st),
+                golden,
+                "CONTROL {name}: the YAML route does not reach the golden in this harness"
+            );
+
+            // THE MENU: the same setup, finished by the Color panel menu.
+            let (mut st, _) = setup_menu_case(tc, &setup_svg);
+            assert!(
+                !st.recent_colors()
+                    .iter()
+                    .any(|c| c.eq_ignore_ascii_case(&want)),
+                "CONTROL {name}: {want} is already a recent colour"
+            );
+            dispatch(&last, addr, &mut st);
+            assert_eq!(
+                doc_json(&st),
+                golden,
+                "{name}: the menu's {last} left a document that is not {}",
+                tc["expected_json"].as_str().unwrap()
+            );
+            assert_eq!(
+                st.recent_colors().first().map(String::as_str),
+                Some(want.as_str()),
+                "{name}: the recent strip leads with {:?}, not {want}",
+                st.recent_colors().first()
+            );
+        }
+    }
+
+    // Complement of an achromatic colour is a silent no-op (actions.yaml):
+    // no document change, nothing added to recent colors, no undo step.
+    #[test]
+    fn the_color_menus_complement_of_a_gray_selection_is_a_silent_no_op() {
+        let complement_tc = menu_cases()
+            .into_iter()
+            .find(|tc| {
+                tc["actions"]
+                    .as_array()
+                    .and_then(|a| a.last())
+                    .and_then(|s| s["action"].as_str())
+                    == Some("complement_active_color")
+            })
+            .expect("color_actions.json has a complement_active_color case");
+        let muted = fixture(&format!(
+            "svg/{}",
+            complement_tc["setup_svg"].as_str().unwrap()
+        ));
+        assert_eq!(
+            muted.matches("fill=\"rgb(200,100,50)\"").count(),
+            1,
+            "the corpus SVG carries its muted fill exactly once"
+        );
+        let gray = muted.replace("fill=\"rgb(200,100,50)\"", "fill=\"rgb(128,128,128)\"");
+        let (mut st, last) = setup_menu_case(&complement_tc, &gray);
+        assert_eq!(last, "complement_active_color");
+        let before = doc_json(&st);
+        assert!(
+            before.contains("\"r\":0.501961"),
+            "CONTROL: the rectangle's fill is the gray"
+        );
+        let recent_before = st.recent_colors().to_vec();
+        let undo_before = st.tab().expect("active tab").model.can_undo();
+        assert!(!undo_before, "CONTROL: setup leaves no undo step");
+
+        dispatch("complement_active_color", menu_addr(), &mut st);
+
+        assert_eq!(
+            doc_json(&st),
+            before,
+            "complementing a gray changed the document"
+        );
+        assert_eq!(
+            st.recent_colors(),
+            recent_before.as_slice(),
+            "complementing a gray changed the recent strip to {:?}",
+            st.recent_colors()
+        );
+        assert_eq!(
+            st.tab().expect("active tab").model.can_undo(),
+            undo_before,
+            "complementing a gray left an undo step"
+        );
     }
 }
