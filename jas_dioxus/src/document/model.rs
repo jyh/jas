@@ -1601,10 +1601,20 @@ impl Model {
     /// the edit via [`set_document`] / Controller methods), then `commit_txn`.
     /// The scoped one-shot form of the bracket — no borrowing guard, so `f` has
     /// full `&mut Model` access. Returns whatever `f` returns.
+    ///
+    /// Commits only a transaction it opened, matching [`edit_document`] (row
+    /// 421): reached while a transaction is already open (an action's
+    /// `snapshot`, an outer bracket), it joins that open transaction and leaves
+    /// it open for its caller to commit.
     pub fn with_txn<R>(&mut self, f: impl FnOnce(&mut Model) -> R) -> R {
-        self.begin_txn();
+        let opened = !self.in_txn;
+        if opened {
+            self.begin_txn();
+        }
         let r = f(self);
-        self.commit_txn();
+        if opened {
+            self.commit_txn();
+        }
         r
     }
 }
@@ -2394,6 +2404,30 @@ mod tests {
 
         model.undo();
         assert_eq!(model.document().layers.len(), 1, "the whole with_txn body is one undo step");
+    }
+
+    // Row 421: `with_txn` reached while a transaction is ALREADY open (an
+    // action's `snapshot`, an outer bracket) joins it and leaves it open, as
+    // `edit_document` does (`let opened = !self.in_txn`). Mirrors Swift's
+    // `modelWithTxnInsideAnOpenTransactionJoinsItAndLeavesItOpen`.
+    #[test]
+    fn with_txn_inside_open_txn_joins_it_and_leaves_it_open() {
+        let mut model = Model::default();
+        let start = model.document().clone();
+        let a = Document { layers: vec![make_layer("A")], ..Document::default() };
+        let ab = Document { layers: vec![make_layer("A"), make_layer("B")], ..Document::default() };
+
+        model.begin_txn();
+        model.with_txn(|m| m.set_document(a));
+        assert!(model.in_txn, "the inner with_txn must leave its caller's transaction open");
+        model.edit_document(ab.clone());
+        model.commit_txn();
+
+        assert_eq!(model.journal().len(), 1, "one outer bracket = one journal entry");
+        assert_eq!(model.document().layers, ab.layers);
+        model.undo();
+        assert_eq!(model.document().layers, start.layers, "one undo returns to before the outer bracket");
+        assert!(!model.can_undo(), "one outer bracket = one undo step");
     }
 
     #[test]
