@@ -430,6 +430,24 @@
       },
       "notes": "The Paragraph panel writes the POINT-TEXT anchor (council 2026-10-01, O25; transcripts/PARAGRAPH.md \u00a7Storage). One setup document with point, area, on-a-path and unselected text, and five vectors over the alignment radio. Gates Rust, Swift, and the Python reference interpreter (workspace_interpreter/paragraph_law.py). All three runners refuse the setup by name if it does not load as point, point, area, path, point."
     },
+    "test_fixtures/text_bounds": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "rust",
+        "swift",
+        "reference"
+      ],
+      "port_symmetry": true,
+      "runner_symmetry": true,
+      "checker": null,
+      "checker_gap": "the law is one formula over each port's own measurer; a checker would restate it",
+      "claim_style": {
+        "rust": "path literal (read_fixture in src/cross_language_test.rs point_text_bounds_width_is_the_widest_line_bit_for_bit)",
+        "swift": "path literal (Tests/Geometry/TextAnchorTests.swift pointTextBoundsWidthIsTheWidestLineBitForBit)",
+        "reference": "os.path.join segments (workspace_interpreter/tests/test_text_anchor_codec.py test_point_text_bounds_width_is_the_widest_line_bit_for_bit)"
+      },
+      "notes": "Point-text bounds bit for bit (row 414): over a grid of contents, x, font size and anchor, every port's bounds are (x + anchor_shift(wmax), y, wmax, font_size * lines) EXACTLY, wmax the port's own widest-line width, never right - left. Each port measures with its own measurer, so the fixture pins the law, not the widths; each reader asserts the grid is loaded ((x + wmax) - x != wmax somewhere)."
+    },
     "test_fixtures/preservation": {
       "kind": "fixtures",
       "required_consumers": [
