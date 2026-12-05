@@ -82,17 +82,17 @@
         "brush_name": "",
         "brush_type": "calligraphic",
         "angle": 0,
-        "angle_variation": {
-          "mode": "fixed"
-        },
+        "angle_variation_mode": "fixed",
+        "angle_variation_min": null,
+        "angle_variation_max": null,
         "roundness": 100,
-        "roundness_variation": {
-          "mode": "fixed"
-        },
+        "roundness_variation_mode": "fixed",
+        "roundness_variation_min": null,
+        "roundness_variation_max": null,
         "size": 5,
-        "size_variation": {
-          "mode": "fixed"
-        }
+        "size_variation_mode": "fixed",
+        "size_variation_min": null,
+        "size_variation_max": null
       }
     },
     "expected_can_undo": false,

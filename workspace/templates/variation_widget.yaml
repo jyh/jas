@@ -14,9 +14,9 @@ variation_widget:
     id_prefix:    { type: string, default: "" }
     label:        { type: string, default: "" }
     base_path:    { type: string }   # e.g. "dialog.angle"
-    mode_path:    { type: string }   # e.g. "dialog.angle_variation.mode"
-    min_path:     { type: string }   # e.g. "dialog.angle_variation.min"
-    max_path:     { type: string }   # e.g. "dialog.angle_variation.max"
+    mode_path:    { type: string }   # e.g. "dialog.angle_variation_mode"
+    min_path:     { type: string }   # e.g. "dialog.angle_variation_min"
+    max_path:     { type: string }   # e.g. "dialog.angle_variation_max"
     base_min:     { type: number, default: 0 }
     base_max:     { type: number, default: 1000 }
     base_step:    { type: number, default: 1 }

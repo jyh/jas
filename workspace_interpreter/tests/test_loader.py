@@ -67,9 +67,9 @@ class TestLoadSubdirectories:
         state = dlg.get("state", {})
         for key in (
             "brush_name", "brush_type",
-            "angle", "angle_variation",
-            "roundness", "roundness_variation",
-            "size", "size_variation",
+            "angle", "angle_variation_mode", "angle_variation_min", "angle_variation_max",
+            "roundness", "roundness_variation_mode", "roundness_variation_min", "roundness_variation_max",
+            "size", "size_variation_mode", "size_variation_min", "size_variation_max",
         ):
             assert key in state, key
         # Default brush type is calligraphic per spec.

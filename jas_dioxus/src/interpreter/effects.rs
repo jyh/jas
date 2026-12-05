@@ -3858,18 +3858,24 @@ fn brush_options_confirm_dispatch(store: &mut StateStore, model: &mut Model) {
     let angle = store.get_dialog("angle").as_f64().unwrap_or(0.0);
     let roundness = store.get_dialog("roundness").as_f64().unwrap_or(100.0);
     let size = store.get_dialog("size").as_f64().unwrap_or(5.0);
-    let angle_var = match store.get_dialog("angle_variation") {
-        serde_json::Value::Null => serde_json::json!({"mode": "fixed"}),
-        v => v.clone(),
+    let variation_field = |prefix: &str| -> serde_json::Value {
+        let mode = match store.get_dialog(&format!("{prefix}_variation_mode")) {
+            serde_json::Value::Null => serde_json::Value::String("fixed".to_string()),
+            v => v.clone(),
+        };
+        let mut obj = serde_json::Map::new();
+        obj.insert("mode".to_string(), mode);
+        if let Some(lo) = store.get_dialog(&format!("{prefix}_variation_min")).as_f64() {
+            obj.insert("min".to_string(), serde_json::json!(lo));
+        }
+        if let Some(hi) = store.get_dialog(&format!("{prefix}_variation_max")).as_f64() {
+            obj.insert("max".to_string(), serde_json::json!(hi));
+        }
+        serde_json::Value::Object(obj)
     };
-    let roundness_var = match store.get_dialog("roundness_variation") {
-        serde_json::Value::Null => serde_json::json!({"mode": "fixed"}),
-        v => v.clone(),
-    };
-    let size_var = match store.get_dialog("size_variation") {
-        serde_json::Value::Null => serde_json::json!({"mode": "fixed"}),
-        v => v.clone(),
-    };
+    let angle_var = variation_field("angle");
+    let roundness_var = variation_field("roundness");
+    let size_var = variation_field("size");
 
     let lib_key = if !library.is_empty() {
         library

@@ -316,9 +316,10 @@ def _brush_options_confirm(store) -> None:
     mirroring Rust's `brush_options_confirm_dispatch` (`effects.rs`).
 
     Reads `mode`, `library`, and `brush_slug` from the dialog's params and
-    `brush_name`, `brush_type`, `angle`, `roundness`, `size`, and the three
-    `*_variation` fields from the dialog's state. No-op when there is no
-    document or no brush library.
+    `brush_name`, `brush_type`, `angle`, `roundness`, `size`, and the flat
+    `*_variation_mode` / `*_variation_min` / `*_variation_max` fields from
+    the dialog's state (assembling each stored `{mode, min?, max?}` object).
+    No-op when there is no document or no brush library.
     """
     if store._document is None:
         return
@@ -339,11 +340,22 @@ def _brush_options_confirm(store) -> None:
             return float(val)
         return default
 
-    def _variation_field(mapping: dict, key: str):
+    def _opt_f64_field(mapping: dict, key: str) -> float | None:
         val = mapping.get(key)
-        if val is None:
-            return {"mode": "fixed"}
-        return copy.deepcopy(val)
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            return float(val)
+        return None
+
+    def _variation_field(mapping: dict, prefix: str) -> dict:
+        mode = mapping.get(f"{prefix}_variation_mode")
+        var: dict = {"mode": "fixed" if mode is None else copy.deepcopy(mode)}
+        lo = _opt_f64_field(mapping, f"{prefix}_variation_min")
+        if lo is not None:
+            var["min"] = lo
+        hi = _opt_f64_field(mapping, f"{prefix}_variation_max")
+        if hi is not None:
+            var["max"] = hi
+        return var
 
     mode = _str_field(params, "mode", "create")
     library = _str_field(params, "library", "")
@@ -354,9 +366,9 @@ def _brush_options_confirm(store) -> None:
     angle = _f64_field(state, "angle", 0.0)
     roundness = _f64_field(state, "roundness", 100.0)
     size = _f64_field(state, "size", 5.0)
-    angle_var = _variation_field(state, "angle_variation")
-    roundness_var = _variation_field(state, "roundness_variation")
-    size_var = _variation_field(state, "size_variation")
+    angle_var = _variation_field(state, "angle")
+    roundness_var = _variation_field(state, "roundness")
+    size_var = _variation_field(state, "size")
 
     if library:
         lib_key = library
