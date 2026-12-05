@@ -35,6 +35,14 @@ class DocumentSetup:
     simulate_colored_paper: bool = False
     transparency_flattener_preset: FlattenerPreset = FlattenerPreset.MEDIUM_RESOLUTION
     discard_white_overprint: bool = False
+    # Page Isolated Blending (OPACITY.md §Page-level items): the top-level
+    # layers composite onto a transparent backdrop first and the result lands
+    # on the page once. Default False so documents written before the field
+    # existed read as not isolated.
+    page_isolated_blending: bool = False
+    # Page Knockout Group: each top-level layer composites against the page's
+    # initial backdrop only. Default False.
+    page_knockout_group: bool = False
 
     def bleed_rect_for_artboard(
         self, ab: Artboard

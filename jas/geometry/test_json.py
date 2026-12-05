@@ -833,6 +833,12 @@ def _document_setup_json(s):
     o.str("grid_color", s.grid_color)
     o.num("grid_size", s.grid_size)
     o.bool_("highlight_substituted_glyphs", s.highlight_substituted_glyphs)
+    # The page flags (OPACITY.md §Page-level items) are written only when true,
+    # so every document written before they existed keeps its canonical bytes.
+    if s.page_isolated_blending:
+        o.bool_("page_isolated_blending", True)
+    if s.page_knockout_group:
+        o.bool_("page_knockout_group", True)
     o.str("paper_color", s.paper_color)
     o.bool_("show_images_outline", s.show_images_outline)
     o.bool_("simulate_colored_paper", s.simulate_colored_paper)
@@ -1528,6 +1534,16 @@ def _parse_document_setup(v):
             d.transparency_flattener_preset),
         discard_white_overprint=v.get(
             "discard_white_overprint", d.discard_white_overprint),
+        page_isolated_blending=(
+            v["page_isolated_blending"]
+            if isinstance(v.get("page_isolated_blending"), bool)
+            else d.page_isolated_blending
+        ),
+        page_knockout_group=(
+            v["page_knockout_group"]
+            if isinstance(v.get("page_knockout_group"), bool)
+            else d.page_knockout_group
+        ),
     )
 
 
