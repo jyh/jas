@@ -20,9 +20,10 @@ blob_brush_tool_options:
       variation_widget template invocation, identical in shape to
       the Brush Options dialog's three: a base combo bound to
       dialog.<name>, a mode select bound to
-      dialog.<name>_variation.mode offering fixed / random /
+      dialog.<name>_variation_mode offering fixed / random /
       pressure / tilt / bearing / rotation, and a min/max pair
-      bound to dialog.<name>_variation.min/.max that appears only
+      bound to dialog.<name>_variation_min and
+      dialog.<name>_variation_max that appears only
       in random mode. When a Calligraphic brush IS active in the
       Brushes panel, each row is disabled (bind.disabled on the
       row container) with a "(set by active brush)" hint above —
@@ -61,33 +62,73 @@ blob_brush_tool_options:
       type: number
       default: 10
       description: "Default tip diameter in pt"
-    size_variation:
-      type: object
-      default: { mode: fixed }
+    size_variation_mode:
+      type: string
+      default: fixed
       description: >
         Variation mode (fixed / random / pressure / tilt / bearing /
-        rotation) plus the random min/max bounds for size, as percent
-        of the base value. Same shape as brush_options.size_variation.
+        rotation) for size. Matches brush_options.size_variation_mode.
+    size_variation_min:
+      type: number
+      default: null
+      nullable: true
+      description: >
+        Random variation minimum bound for size, as percent of the base
+        value, or null when unset. Matches brush_options.size_variation_min.
+    size_variation_max:
+      type: number
+      default: null
+      nullable: true
+      description: >
+        Random variation maximum bound for size, as percent of the base
+        value, or null when unset. Matches brush_options.size_variation_max.
     angle:
       type: number
       default: 0
       description: "Default tip rotation in degrees"
-    angle_variation:
-      type: object
-      default: { mode: fixed }
+    angle_variation_mode:
+      type: string
+      default: fixed
       description: >
-        Variation mode plus random min/max bounds for angle. Same
-        shape as brush_options.angle_variation.
+        Variation mode for angle. Matches brush_options.angle_variation_mode.
+    angle_variation_min:
+      type: number
+      default: null
+      nullable: true
+      description: >
+        Random variation minimum bound for angle, or null when unset.
+        Matches brush_options.angle_variation_min.
+    angle_variation_max:
+      type: number
+      default: null
+      nullable: true
+      description: >
+        Random variation maximum bound for angle, or null when unset.
+        Matches brush_options.angle_variation_max.
     roundness:
       type: number
       default: 100
       description: "Default tip aspect in percent"
-    roundness_variation:
-      type: object
-      default: { mode: fixed }
+    roundness_variation_mode:
+      type: string
+      default: fixed
       description: >
-        Variation mode plus random min/max bounds for roundness. Same
-        shape as brush_options.roundness_variation.
+        Variation mode for roundness. Matches
+        brush_options.roundness_variation_mode.
+    roundness_variation_min:
+      type: number
+      default: null
+      nullable: true
+      description: >
+        Random variation minimum bound for roundness, or null when unset.
+        Matches brush_options.roundness_variation_min.
+    roundness_variation_max:
+      type: number
+      default: null
+      nullable: true
+      description: >
+        Random variation maximum bound for roundness, or null when unset.
+        Matches brush_options.roundness_variation_max.
   init:
     fidelity: "state.blob_brush_fidelity"
     keep_selected: "state.blob_brush_keep_selected"
@@ -184,9 +225,9 @@ blob_brush_tool_options:
                       id_prefix: bbo_size
                       label: "Size"
                       base_path: "dialog.size"
-                      mode_path: "dialog.size_variation.mode"
-                      min_path: "dialog.size_variation.min"
-                      max_path: "dialog.size_variation.max"
+                      mode_path: "dialog.size_variation_mode"
+                      min_path: "dialog.size_variation_min"
+                      max_path: "dialog.size_variation_max"
                       base_min: 0.5
                       base_max: 500
                       base_step: 0.1
@@ -208,9 +249,9 @@ blob_brush_tool_options:
                       id_prefix: bbo_angle
                       label: "Angle"
                       base_path: "dialog.angle"
-                      mode_path: "dialog.angle_variation.mode"
-                      min_path: "dialog.angle_variation.min"
-                      max_path: "dialog.angle_variation.max"
+                      mode_path: "dialog.angle_variation_mode"
+                      min_path: "dialog.angle_variation_min"
+                      max_path: "dialog.angle_variation_max"
                       base_min: -180
                       base_max: 180
                       base_step: 1
@@ -232,9 +273,9 @@ blob_brush_tool_options:
                       id_prefix: bbo_roundness
                       label: "Roundness"
                       base_path: "dialog.roundness"
-                      mode_path: "dialog.roundness_variation.mode"
-                      min_path: "dialog.roundness_variation.min"
-                      max_path: "dialog.roundness_variation.max"
+                      mode_path: "dialog.roundness_variation_mode"
+                      min_path: "dialog.roundness_variation_min"
+                      max_path: "dialog.roundness_variation_max"
                       base_min: 0
                       base_max: 100
                       base_step: 1

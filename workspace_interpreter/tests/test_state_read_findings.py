@@ -323,7 +323,7 @@ class TestBlobBrushVariationWidgets:
         assert base is not None, f"{prefix}_base never rendered"
         assert mode is not None, f"{prefix}_mode never rendered"
         assert base["bind"]["value"] == f"dialog.{base_key}"
-        assert mode["bind"]["value"] == f"dialog.{var_key}.mode"
+        assert mode["bind"]["value"] == f"dialog.{var_key}_mode"
 
     @pytest.mark.parametrize("prefix,base_key,var_key", WIDGETS)
     def test_random_bounds_appear_only_in_random_mode(self, ws, prefix, base_key, var_key):
@@ -331,24 +331,30 @@ class TestBlobBrushVariationWidgets:
         for suffix in ("min", "max"):
             node = _find_by_id(dialog["content"], f"{prefix}_{suffix}")
             assert node is not None, f"{prefix}_{suffix} never rendered"
+            assert node["bind"]["value"] == f"dialog.{var_key}_{suffix}"
             vis = node["bind"]["visible"]
-            assert evaluate(vis, {"dialog": {var_key: {"mode": "random"}}}).to_bool() is True
-            assert evaluate(vis, {"dialog": {var_key: {"mode": "fixed"}}}).to_bool() is False
+            assert evaluate(vis, {"dialog": {f"{var_key}_mode": "random"}}).to_bool() is True
+            assert evaluate(vis, {"dialog": {f"{var_key}_mode": "fixed"}}).to_bool() is False
 
     @pytest.mark.parametrize("prefix,base_key,var_key", WIDGETS)
     def test_base_control_goes_inert_in_a_live_input_mode(self, ws, prefix, base_key, var_key):
         dialog = ws["dialogs"]["blob_brush_tool_options"]
         dis = _find_by_id(dialog["content"], f"{prefix}_base")["bind"]["disabled"]
-        assert evaluate(dis, {"dialog": {var_key: {"mode": "pressure"}}}).to_bool() is True
-        assert evaluate(dis, {"dialog": {var_key: {"mode": "fixed"}}}).to_bool() is False
+        assert evaluate(dis, {"dialog": {f"{var_key}_mode": "pressure"}}).to_bool() is True
+        assert evaluate(dis, {"dialog": {f"{var_key}_mode": "fixed"}}).to_bool() is False
 
     @pytest.mark.parametrize("prefix,base_key,var_key", WIDGETS)
     def test_the_variation_key_is_declared(self, ws, prefix, base_key, var_key):
         """The finding itself: the read had no declaration, so ``open_dialog``
         seeded nothing and every read was ``Value.null()``."""
         state = ws["dialogs"]["blob_brush_tool_options"]["state"]
-        assert var_key in state, f"dialog.{var_key} is read but never declared"
-        assert state[var_key]["default"]["mode"] == "fixed"
+        mode_key = f"{var_key}_mode"
+        assert mode_key in state, f"dialog.{mode_key} is read but never declared"
+        assert state[mode_key]["default"] == "fixed"
+        for suffix in ("min", "max"):
+            bound_key = f"{var_key}_{suffix}"
+            assert bound_key in state, f"dialog.{bound_key} is read but never declared"
+            assert state[bound_key]["default"] is None
 
     def test_every_dialog_read_in_this_dialog_is_declared(self, ws):
         """A scoped restatement of the gate's own rule, so a NEW undeclared read

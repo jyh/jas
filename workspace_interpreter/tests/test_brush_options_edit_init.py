@@ -24,13 +24,17 @@ ROOT = os.path.join(os.path.dirname(__file__), "..", "..", "workspace")
 KEYS = ("brush_name", "brush_type", "angle", "roundness", "size")
 
 
-def _open(params: dict, *, document: dict | None = None) -> StateStore:
+def _open(params: dict, *, document: dict | None = None,
+          extra_libraries: dict | None = None) -> StateStore:
     with open(os.path.join(ROOT, "workspace.json"), encoding="utf-8") as f:
         b = json.load(f)
     with open(os.path.join(ROOT, "brushes", "default_brushes", "library.json"), encoding="utf-8") as f:
         lib = json.load(f)
+    libs = {"default_brushes": lib}
+    if extra_libraries:
+        libs.update(extra_libraries)
     store = StateStore(document=document)
-    store.set_data({"brush_libraries": {"default_brushes": lib}})
+    store.set_data({"brush_libraries": libs})
     run_effects(b["actions"]["open_brush_options"]["effects"], {"param": params},
                 store, actions=b["actions"], dialogs=b["dialogs"])
     return store
@@ -41,6 +45,48 @@ def test_library_edit_loads_the_brush_it_edits():
     got = {k: store.get_dialog(k) for k in KEYS}
     assert got == {"brush_name": "7 pt. Round", "brush_type": "calligraphic",
                    "angle": 0, "roundness": 100, "size": 7}
+
+
+def test_library_edit_loads_variation_into_flat_keys():
+    custom_lib = {
+        "name": "Custom",
+        "brushes": [
+            {
+                "name": "Varied Nib",
+                "slug": "varied_nib",
+                "type": "calligraphic",
+                "angle": 15,
+                "roundness": 80,
+                "size": 10,
+                "angle_variation": {"mode": "fixed"},
+                "roundness_variation": {"mode": "fixed"},
+                "size_variation": {"mode": "random", "min": 50, "max": 150},
+            }
+        ],
+    }
+    store = _open(
+        {"mode": "library_edit", "library": "custom", "brush_slug": "varied_nib"},
+        extra_libraries={"custom": custom_lib},
+    )
+    got = {
+        k: store.get_dialog(k)
+        for k in (
+            "size_variation_mode", "size_variation_min", "size_variation_max",
+            "angle_variation_mode", "angle_variation_min", "angle_variation_max",
+            "roundness_variation_mode", "roundness_variation_min", "roundness_variation_max",
+        )
+    }
+    assert got == {
+        "size_variation_mode": "random",
+        "size_variation_min": 50,
+        "size_variation_max": 150,
+        "angle_variation_mode": "fixed",
+        "angle_variation_min": None,
+        "angle_variation_max": None,
+        "roundness_variation_mode": "fixed",
+        "roundness_variation_min": None,
+        "roundness_variation_max": None,
+    }
 
 
 def test_instance_edit_loads_the_selected_strokes_brush():

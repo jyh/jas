@@ -29480,7 +29480,7 @@
     },
     "blob_brush_tool_options": {
       "summary": "Blob Brush Tool Options",
-      "description": "Modal dialog opened by double-clicking the Blob Brush icon in the toolbar. Edits six per-document options that drive the Blob Brush tool's sweep and commit behaviour:\n- Fidelity: 5-stop slider (Accurate \u2194 Smooth) driving the\n  RDP simplification epsilon at commit. Tick 1 = 0.5,\n  tick 3 (default) = 5.0, tick 5 = 10.0. See\n  BLOB_BRUSH_TOOL.md \u00a7Fidelity \u2192 simplification tolerance\n  mapping.\n- Keep Selected: when on, the new / merged element becomes\n  the canvas selection after commit. Default false.\n- Merge Only with Selection: when on, painting-mode sweeps\n  merge only with existing Blob Brush elements in the\n  selection; erasing-mode is unaffected.\n- Size / Angle / Roundness: default tip shape values used\n  when no Calligraphic brush is active. Each is a\n  variation_widget template invocation, identical in shape to\n  the Brush Options dialog's three: a base combo bound to\n  dialog.<name>, a mode select bound to\n  dialog.<name>_variation.mode offering fixed / random /\n  pressure / tilt / bearing / rotation, and a min/max pair\n  bound to dialog.<name>_variation.min/.max that appears only\n  in random mode. When a Calligraphic brush IS active in the\n  Brushes panel, each row is disabled (bind.disabled on the\n  row container) with a \"(set by active brush)\" hint above \u2014\n  the brush's own values take precedence. See \u00a7Runtime tip\n  resolution.\n\n  NOT YET EXPRESSIBLE: suppressing the Rotation option for\n  size and roundness alone. variation_widget offers the same\n  six modes at every invocation and declares no per-option\n  disable parameter; adding one is a widget-vocabulary change,\n  not a spec change, so the option is listed here rather than\n  claimed in the widget. Choosing Rotation for size or\n  roundness resolves through the same path as the other live\n  input modes.\n\nReset restores defaults without committing. Cancel discards edits. OK writes all six values to state.blob_brush_*. See BLOB_BRUSH_TOOL.md.\n",
+      "description": "Modal dialog opened by double-clicking the Blob Brush icon in the toolbar. Edits six per-document options that drive the Blob Brush tool's sweep and commit behaviour:\n- Fidelity: 5-stop slider (Accurate \u2194 Smooth) driving the\n  RDP simplification epsilon at commit. Tick 1 = 0.5,\n  tick 3 (default) = 5.0, tick 5 = 10.0. See\n  BLOB_BRUSH_TOOL.md \u00a7Fidelity \u2192 simplification tolerance\n  mapping.\n- Keep Selected: when on, the new / merged element becomes\n  the canvas selection after commit. Default false.\n- Merge Only with Selection: when on, painting-mode sweeps\n  merge only with existing Blob Brush elements in the\n  selection; erasing-mode is unaffected.\n- Size / Angle / Roundness: default tip shape values used\n  when no Calligraphic brush is active. Each is a\n  variation_widget template invocation, identical in shape to\n  the Brush Options dialog's three: a base combo bound to\n  dialog.<name>, a mode select bound to\n  dialog.<name>_variation_mode offering fixed / random /\n  pressure / tilt / bearing / rotation, and a min/max pair\n  bound to dialog.<name>_variation_min and\n  dialog.<name>_variation_max that appears only\n  in random mode. When a Calligraphic brush IS active in the\n  Brushes panel, each row is disabled (bind.disabled on the\n  row container) with a \"(set by active brush)\" hint above \u2014\n  the brush's own values take precedence. See \u00a7Runtime tip\n  resolution.\n\n  NOT YET EXPRESSIBLE: suppressing the Rotation option for\n  size and roundness alone. variation_widget offers the same\n  six modes at every invocation and declares no per-option\n  disable parameter; adding one is a widget-vocabulary change,\n  not a spec change, so the option is listed here rather than\n  claimed in the widget. Choosing Rotation for size or\n  roundness resolves through the same path as the other live\n  input modes.\n\nReset restores defaults without committing. Cancel discards edits. OK writes all six values to state.blob_brush_*. See BLOB_BRUSH_TOOL.md.\n",
       "modal": true,
       "width": 520,
       "params": {},
@@ -29505,36 +29505,66 @@
           "default": 10,
           "description": "Default tip diameter in pt"
         },
-        "size_variation": {
-          "type": "object",
-          "default": {
-            "mode": "fixed"
-          },
-          "description": "Variation mode (fixed / random / pressure / tilt / bearing / rotation) plus the random min/max bounds for size, as percent of the base value. Same shape as brush_options.size_variation.\n"
+        "size_variation_mode": {
+          "type": "string",
+          "default": "fixed",
+          "description": "Variation mode (fixed / random / pressure / tilt / bearing / rotation) for size. Matches brush_options.size_variation_mode.\n"
+        },
+        "size_variation_min": {
+          "type": "number",
+          "default": null,
+          "nullable": true,
+          "description": "Random variation minimum bound for size, as percent of the base value, or null when unset. Matches brush_options.size_variation_min.\n"
+        },
+        "size_variation_max": {
+          "type": "number",
+          "default": null,
+          "nullable": true,
+          "description": "Random variation maximum bound for size, as percent of the base value, or null when unset. Matches brush_options.size_variation_max.\n"
         },
         "angle": {
           "type": "number",
           "default": 0,
           "description": "Default tip rotation in degrees"
         },
-        "angle_variation": {
-          "type": "object",
-          "default": {
-            "mode": "fixed"
-          },
-          "description": "Variation mode plus random min/max bounds for angle. Same shape as brush_options.angle_variation.\n"
+        "angle_variation_mode": {
+          "type": "string",
+          "default": "fixed",
+          "description": "Variation mode for angle. Matches brush_options.angle_variation_mode.\n"
+        },
+        "angle_variation_min": {
+          "type": "number",
+          "default": null,
+          "nullable": true,
+          "description": "Random variation minimum bound for angle, or null when unset. Matches brush_options.angle_variation_min.\n"
+        },
+        "angle_variation_max": {
+          "type": "number",
+          "default": null,
+          "nullable": true,
+          "description": "Random variation maximum bound for angle, or null when unset. Matches brush_options.angle_variation_max.\n"
         },
         "roundness": {
           "type": "number",
           "default": 100,
           "description": "Default tip aspect in percent"
         },
-        "roundness_variation": {
-          "type": "object",
-          "default": {
-            "mode": "fixed"
-          },
-          "description": "Variation mode plus random min/max bounds for roundness. Same shape as brush_options.roundness_variation.\n"
+        "roundness_variation_mode": {
+          "type": "string",
+          "default": "fixed",
+          "description": "Variation mode for roundness. Matches brush_options.roundness_variation_mode.\n"
+        },
+        "roundness_variation_min": {
+          "type": "number",
+          "default": null,
+          "nullable": true,
+          "description": "Random variation minimum bound for roundness, or null when unset. Matches brush_options.roundness_variation_min.\n"
+        },
+        "roundness_variation_max": {
+          "type": "number",
+          "default": null,
+          "nullable": true,
+          "description": "Random variation maximum bound for roundness, or null when unset. Matches brush_options.roundness_variation_max.\n"
         }
       },
       "init": {
@@ -29717,7 +29747,7 @@
                             },
                             "bind": {
                               "value": "dialog.size",
-                              "disabled": "dialog.size_variation.mode == \"pressure\"\nor dialog.size_variation.mode == \"tilt\"\nor dialog.size_variation.mode == \"bearing\"\nor dialog.size_variation.mode == \"rotation\"\n"
+                              "disabled": "dialog.size_variation_mode == \"pressure\"\nor dialog.size_variation_mode == \"tilt\"\nor dialog.size_variation_mode == \"bearing\"\nor dialog.size_variation_mode == \"rotation\"\n"
                             }
                           },
                           {
@@ -29758,7 +29788,7 @@
                               "width": 90
                             },
                             "bind": {
-                              "value": "dialog.size_variation.mode"
+                              "value": "dialog.size_variation_mode"
                             }
                           },
                           {
@@ -29773,8 +29803,8 @@
                               "width": 50
                             },
                             "bind": {
-                              "value": "dialog.size_variation.min",
-                              "visible": "dialog.size_variation.mode == \"random\""
+                              "value": "dialog.size_variation_min",
+                              "visible": "dialog.size_variation_mode == \"random\""
                             }
                           },
                           {
@@ -29789,8 +29819,8 @@
                               "width": 50
                             },
                             "bind": {
-                              "value": "dialog.size_variation.max",
-                              "visible": "dialog.size_variation.mode == \"random\""
+                              "value": "dialog.size_variation_max",
+                              "visible": "dialog.size_variation_mode == \"random\""
                             }
                           }
                         ],
@@ -29839,7 +29869,7 @@
                             },
                             "bind": {
                               "value": "dialog.angle",
-                              "disabled": "dialog.angle_variation.mode == \"pressure\"\nor dialog.angle_variation.mode == \"tilt\"\nor dialog.angle_variation.mode == \"bearing\"\nor dialog.angle_variation.mode == \"rotation\"\n"
+                              "disabled": "dialog.angle_variation_mode == \"pressure\"\nor dialog.angle_variation_mode == \"tilt\"\nor dialog.angle_variation_mode == \"bearing\"\nor dialog.angle_variation_mode == \"rotation\"\n"
                             }
                           },
                           {
@@ -29880,7 +29910,7 @@
                               "width": 90
                             },
                             "bind": {
-                              "value": "dialog.angle_variation.mode"
+                              "value": "dialog.angle_variation_mode"
                             }
                           },
                           {
@@ -29895,8 +29925,8 @@
                               "width": 50
                             },
                             "bind": {
-                              "value": "dialog.angle_variation.min",
-                              "visible": "dialog.angle_variation.mode == \"random\""
+                              "value": "dialog.angle_variation_min",
+                              "visible": "dialog.angle_variation_mode == \"random\""
                             }
                           },
                           {
@@ -29911,8 +29941,8 @@
                               "width": 50
                             },
                             "bind": {
-                              "value": "dialog.angle_variation.max",
-                              "visible": "dialog.angle_variation.mode == \"random\""
+                              "value": "dialog.angle_variation_max",
+                              "visible": "dialog.angle_variation_mode == \"random\""
                             }
                           }
                         ],
@@ -29961,7 +29991,7 @@
                             },
                             "bind": {
                               "value": "dialog.roundness",
-                              "disabled": "dialog.roundness_variation.mode == \"pressure\"\nor dialog.roundness_variation.mode == \"tilt\"\nor dialog.roundness_variation.mode == \"bearing\"\nor dialog.roundness_variation.mode == \"rotation\"\n"
+                              "disabled": "dialog.roundness_variation_mode == \"pressure\"\nor dialog.roundness_variation_mode == \"tilt\"\nor dialog.roundness_variation_mode == \"bearing\"\nor dialog.roundness_variation_mode == \"rotation\"\n"
                             }
                           },
                           {
@@ -30002,7 +30032,7 @@
                               "width": 90
                             },
                             "bind": {
-                              "value": "dialog.roundness_variation.mode"
+                              "value": "dialog.roundness_variation_mode"
                             }
                           },
                           {
@@ -30017,8 +30047,8 @@
                               "width": 50
                             },
                             "bind": {
-                              "value": "dialog.roundness_variation.min",
-                              "visible": "dialog.roundness_variation.mode == \"random\""
+                              "value": "dialog.roundness_variation_min",
+                              "visible": "dialog.roundness_variation_mode == \"random\""
                             }
                           },
                           {
@@ -30033,8 +30063,8 @@
                               "width": 50
                             },
                             "bind": {
-                              "value": "dialog.roundness_variation.max",
-                              "visible": "dialog.roundness_variation.mode == \"random\""
+                              "value": "dialog.roundness_variation_max",
+                              "visible": "dialog.roundness_variation_mode == \"random\""
                             }
                           }
                         ],
@@ -30473,42 +30503,83 @@
           "default": 0,
           "description": "Tip orientation in degrees, screen-fixed."
         },
-        "angle_variation": {
-          "type": "object",
-          "default": {
-            "mode": "fixed"
-          },
-          "description": "Variation mode + min/max for angle."
+        "angle_variation_mode": {
+          "type": "string",
+          "default": "fixed",
+          "description": "Variation mode for angle (fixed / random / pressure / tilt / bearing / rotation)."
+        },
+        "angle_variation_min": {
+          "type": "number",
+          "default": null,
+          "nullable": true,
+          "description": "Random variation minimum bound for angle (percent of base), or null when unset."
+        },
+        "angle_variation_max": {
+          "type": "number",
+          "default": null,
+          "nullable": true,
+          "description": "Random variation maximum bound for angle (percent of base), or null when unset."
         },
         "roundness": {
           "type": "number",
           "default": 100,
           "description": "Tip roundness as percent. 100 = circular."
         },
-        "roundness_variation": {
-          "type": "object",
-          "default": {
-            "mode": "fixed"
-          }
+        "roundness_variation_mode": {
+          "type": "string",
+          "default": "fixed",
+          "description": "Variation mode for roundness (fixed / random / pressure / tilt / bearing / rotation)."
+        },
+        "roundness_variation_min": {
+          "type": "number",
+          "default": null,
+          "nullable": true,
+          "description": "Random variation minimum bound for roundness (percent of base), or null when unset."
+        },
+        "roundness_variation_max": {
+          "type": "number",
+          "default": null,
+          "nullable": true,
+          "description": "Random variation maximum bound for roundness (percent of base), or null when unset."
         },
         "size": {
           "type": "number",
           "default": 5,
           "description": "Major-axis length in points."
         },
-        "size_variation": {
-          "type": "object",
-          "default": {
-            "mode": "fixed"
-          }
+        "size_variation_mode": {
+          "type": "string",
+          "default": "fixed",
+          "description": "Variation mode for size (fixed / random / pressure / tilt / bearing / rotation)."
+        },
+        "size_variation_min": {
+          "type": "number",
+          "default": null,
+          "nullable": true,
+          "description": "Random variation minimum bound for size (percent of base), or null when unset."
+        },
+        "size_variation_max": {
+          "type": "number",
+          "default": null,
+          "nullable": true,
+          "description": "Random variation maximum bound for size (percent of base), or null when unset."
         }
       },
       "init": {
         "brush_name": "if param.brush_slug != null then filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].name else dialog.brush_name",
         "brush_type": "if param.brush_slug != null then filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].type else dialog.brush_type",
         "angle": "if param.brush_slug != null then filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].angle else dialog.angle",
+        "angle_variation_mode": "if param.brush_slug != null then filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].angle_variation.mode else dialog.angle_variation_mode",
+        "angle_variation_min": "if param.brush_slug != null then filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].angle_variation.min else dialog.angle_variation_min",
+        "angle_variation_max": "if param.brush_slug != null then filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].angle_variation.max else dialog.angle_variation_max",
         "roundness": "if param.brush_slug != null then filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].roundness else dialog.roundness",
-        "size": "if param.brush_slug != null then filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].size else dialog.size"
+        "roundness_variation_mode": "if param.brush_slug != null then filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].roundness_variation.mode else dialog.roundness_variation_mode",
+        "roundness_variation_min": "if param.brush_slug != null then filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].roundness_variation.min else dialog.roundness_variation_min",
+        "roundness_variation_max": "if param.brush_slug != null then filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].roundness_variation.max else dialog.roundness_variation_max",
+        "size": "if param.brush_slug != null then filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].size else dialog.size",
+        "size_variation_mode": "if param.brush_slug != null then filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].size_variation.mode else dialog.size_variation_mode",
+        "size_variation_min": "if param.brush_slug != null then filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].size_variation.min else dialog.size_variation_min",
+        "size_variation_max": "if param.brush_slug != null then filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].size_variation.max else dialog.size_variation_max"
       },
       "content": {
         "type": "container",
@@ -30729,7 +30800,7 @@
                     },
                     "bind": {
                       "value": "dialog.angle",
-                      "disabled": "dialog.angle_variation.mode == \"pressure\"\nor dialog.angle_variation.mode == \"tilt\"\nor dialog.angle_variation.mode == \"bearing\"\nor dialog.angle_variation.mode == \"rotation\"\n"
+                      "disabled": "dialog.angle_variation_mode == \"pressure\"\nor dialog.angle_variation_mode == \"tilt\"\nor dialog.angle_variation_mode == \"bearing\"\nor dialog.angle_variation_mode == \"rotation\"\n"
                     }
                   },
                   {
@@ -30770,7 +30841,7 @@
                       "width": 90
                     },
                     "bind": {
-                      "value": "dialog.angle_variation.mode"
+                      "value": "dialog.angle_variation_mode"
                     }
                   },
                   {
@@ -30785,8 +30856,8 @@
                       "width": 50
                     },
                     "bind": {
-                      "value": "dialog.angle_variation.min",
-                      "visible": "dialog.angle_variation.mode == \"random\""
+                      "value": "dialog.angle_variation_min",
+                      "visible": "dialog.angle_variation_mode == \"random\""
                     }
                   },
                   {
@@ -30801,8 +30872,8 @@
                       "width": 50
                     },
                     "bind": {
-                      "value": "dialog.angle_variation.max",
-                      "visible": "dialog.angle_variation.mode == \"random\""
+                      "value": "dialog.angle_variation_max",
+                      "visible": "dialog.angle_variation_mode == \"random\""
                     }
                   }
                 ],
@@ -30837,7 +30908,7 @@
                     },
                     "bind": {
                       "value": "dialog.roundness",
-                      "disabled": "dialog.roundness_variation.mode == \"pressure\"\nor dialog.roundness_variation.mode == \"tilt\"\nor dialog.roundness_variation.mode == \"bearing\"\nor dialog.roundness_variation.mode == \"rotation\"\n"
+                      "disabled": "dialog.roundness_variation_mode == \"pressure\"\nor dialog.roundness_variation_mode == \"tilt\"\nor dialog.roundness_variation_mode == \"bearing\"\nor dialog.roundness_variation_mode == \"rotation\"\n"
                     }
                   },
                   {
@@ -30878,7 +30949,7 @@
                       "width": 90
                     },
                     "bind": {
-                      "value": "dialog.roundness_variation.mode"
+                      "value": "dialog.roundness_variation_mode"
                     }
                   },
                   {
@@ -30893,8 +30964,8 @@
                       "width": 50
                     },
                     "bind": {
-                      "value": "dialog.roundness_variation.min",
-                      "visible": "dialog.roundness_variation.mode == \"random\""
+                      "value": "dialog.roundness_variation_min",
+                      "visible": "dialog.roundness_variation_mode == \"random\""
                     }
                   },
                   {
@@ -30909,8 +30980,8 @@
                       "width": 50
                     },
                     "bind": {
-                      "value": "dialog.roundness_variation.max",
-                      "visible": "dialog.roundness_variation.mode == \"random\""
+                      "value": "dialog.roundness_variation_max",
+                      "visible": "dialog.roundness_variation_mode == \"random\""
                     }
                   }
                 ],
@@ -30945,7 +31016,7 @@
                     },
                     "bind": {
                       "value": "dialog.size",
-                      "disabled": "dialog.size_variation.mode == \"pressure\"\nor dialog.size_variation.mode == \"tilt\"\nor dialog.size_variation.mode == \"bearing\"\nor dialog.size_variation.mode == \"rotation\"\n"
+                      "disabled": "dialog.size_variation_mode == \"pressure\"\nor dialog.size_variation_mode == \"tilt\"\nor dialog.size_variation_mode == \"bearing\"\nor dialog.size_variation_mode == \"rotation\"\n"
                     }
                   },
                   {
@@ -30986,7 +31057,7 @@
                       "width": 90
                     },
                     "bind": {
-                      "value": "dialog.size_variation.mode"
+                      "value": "dialog.size_variation_mode"
                     }
                   },
                   {
@@ -31001,8 +31072,8 @@
                       "width": 50
                     },
                     "bind": {
-                      "value": "dialog.size_variation.min",
-                      "visible": "dialog.size_variation.mode == \"random\""
+                      "value": "dialog.size_variation_min",
+                      "visible": "dialog.size_variation_mode == \"random\""
                     }
                   },
                   {
@@ -31017,8 +31088,8 @@
                       "width": 50
                     },
                     "bind": {
-                      "value": "dialog.size_variation.max",
-                      "visible": "dialog.size_variation.mode == \"random\""
+                      "value": "dialog.size_variation_max",
+                      "visible": "dialog.size_variation_mode == \"random\""
                     }
                   }
                 ],
