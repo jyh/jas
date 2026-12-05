@@ -112,6 +112,40 @@ def panel_content_id(raw: str) -> str:
 
 
 
+#: The five top-level Document keys `jas/geometry/test_json.py:document_to_test_json`
+#: omits when at their default. When `apply_op` re-renders from the Model and
+#: one of these keys is absent from the new JSON, the Model holds that default
+#: — never the pre-op value.
+_TEST_JSON_DEFAULT_OMITTED_KEYS: frozenset[str] = frozenset({
+    "artboard_options",
+    "artboards",
+    "document_setup",
+    "print_preferences",
+    "symbols",
+})
+
+
+def _test_json_omitted_default(key: str):
+    """Return the test-JSON writer's own rendering of the default for one of
+    ``_TEST_JSON_DEFAULT_OMITTED_KEYS``."""
+    if key in ("artboards", "symbols"):
+        return []
+    import json
+    if key == "artboard_options":
+        from document.artboard import ArtboardOptions
+        from geometry.test_json import _artboard_options_json
+        return json.loads(_artboard_options_json(ArtboardOptions()))
+    if key == "document_setup":
+        from document.document_setup import DocumentSetup
+        from geometry.test_json import _document_setup_json
+        return json.loads(_document_setup_json(DocumentSetup()))
+    if key == "print_preferences":
+        from document.print_preferences import PrintPreferences
+        from geometry.test_json import _print_preferences_json
+        return json.loads(_print_preferences_json(PrintPreferences()))
+    raise KeyError(key)
+
+
 #: The `active_document.*` properties an effect may write, each a list that
 #: `list_push` targets (`active_document.<key>`). One today: the recent
 #: colours the Color and Swatches panels read (`runtime_contexts.yaml`).
@@ -1217,11 +1251,15 @@ class StateStore:
         the reference's meaning of an op IS that layer's. It runs on the
         store's ONE held Model (``_held_model``), so ``undo``/``redo`` walk the
         store's history and the paste run lasts; the dict is re-rendered from
-        it through canonical test JSON, and the keys the bridge does not
-        produce (``artboard_options``) are carried across untouched. An op name
-        the layer does not know changes nothing. The layer keeps a transaction
-        open between ops (a ``snapshot`` op commits it and opens the next), so
-        ops with no snapshot between them are one undo step.
+        it through canonical test JSON. For the five keys the writer omits at
+        their default (``artboard_options``, ``artboards``, ``document_setup``,
+        ``print_preferences``, ``symbols``), absence from the new JSON means
+        the model holds that default, so the writer's own rendering of the
+        default is carried rather than the pre-op value; keys the writer never
+        emits are carried across untouched. An op name the layer does not know
+        changes nothing. The layer keeps a transaction open between ops (a
+        ``snapshot`` op commits it and opens the next), so ops with no snapshot
+        between them are one undo step.
         """
         if self._document is None:
             return
@@ -1236,7 +1274,10 @@ class StateStore:
         new = json.loads(document_to_test_json(model.document))
         for k, v in self._document.items():
             if k not in new:
-                new[k] = v
+                if k in _TEST_JSON_DEFAULT_OMITTED_KEYS:
+                    new[k] = _test_json_omitted_default(k)
+                else:
+                    new[k] = v
         self._document = new
         self._model_view = json.dumps(new, sort_keys=True)
 
@@ -1463,9 +1504,10 @@ class StateStore:
         by the dialog's Global section (fade_region_outside_artboard,
         update_while_dragging). Returns True on success. The op layer's law
         (``op_apply.apply_set_artboard_options_field``): only those two
-        fields, and only a bool. Written here rather than through the op layer
-        because test JSON does not carry ``artboard_options``, so the store
-        holds them beside its Model (item 34)."""
+        fields, and only a bool. Written directly to the store's dict (which
+        ``_held_model`` syncs into the Model before the next op); test JSON
+        carries ``artboard_options`` whenever it differs from the default, and
+        ``apply_op`` carries the default when test JSON omits it."""
         if self._document is None:
             return False
         if field not in ("fade_region_outside_artboard", "update_while_dragging") \
