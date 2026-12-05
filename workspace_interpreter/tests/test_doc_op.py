@@ -33,7 +33,7 @@ from workspace_interpreter.state_store import StateStore
 
 def _store(doc: Document) -> StateStore:
     d = json.loads(document_to_test_json(doc))
-    # A store-only key the bridge does not produce: it must survive the op.
+    # Test JSON omits artboard_options at its default; apply_op carries the default.
     d["artboard_options"] = {"fade_region_outside_artboard": True}
     return StateStore(document=d)
 
@@ -677,6 +677,36 @@ def test_delete_symbol_action_asks_before_emptying_instances_and_the_ok_deletes(
         ["Rect", "ReferenceElem", "ReferenceElem"], "the instances stay"
     assert store.get_panel_state("symbols_panel_content")["selected_symbol"] is None
     assert store.get_dialog_id() is None
+
+
+def test_delete_symbol_orphan_confirm_ok_deletes_the_last_master_and_undo_restores_it():
+    """Deleting the ONLY master drops `symbols` from test JSON (empty default):
+    `apply_op` must carry `[]`, not the stale master list, leaving the instance
+    in place; one undo brings the master back."""
+    from geometry.element import ReferenceElem
+    doc = replace(
+        Document(layers=(Layer(name="L", children=(_rect(), ReferenceElem(target="m1", id="i0"))),)),
+        symbols=(_rect(id="m1"),),
+    )
+    store = _store(doc)
+    store.init_panel("symbols_panel_content", {"selected_symbol": "m1"})
+    _run_yaml_action_with_dialogs(store, "delete_symbol_orphan_confirm_ok", {"param": {"master": "m1"}})
+    assert _symbol_ids(store) == []
+    assert [type(c).__name__ for c in _doc_of(store).layers[0].children] == \
+        ["Rect", "ReferenceElem"], "the instance stays"
+    store.apply_op({"op": "undo"})
+    assert _symbol_ids(store) == ["m1"], "one undo brings the master back"
+
+
+def test_set_document_setup_field_back_to_default_clears_stale_store_value():
+    """Returning a `document_setup` field to its default causes test JSON to
+    omit `document_setup`; `apply_op` must carry the writer's default, not the
+    stale non-default dict."""
+    store = _store(Document(layers=(Layer(name="L", children=(_rect(),)),)))
+    run_effects([{"doc.set_document_setup_field": {"field": "bleed_top", "value": "12"}}], {}, store)
+    assert store._document["document_setup"]["bleed_top"] == 12.0
+    run_effects([{"doc.set_document_setup_field": {"field": "bleed_top", "value": "0"}}], {}, store)
+    assert store._document["document_setup"]["bleed_top"] == 0
 
 
 def test_delete_symbol_without_a_master_does_nothing():
