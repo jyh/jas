@@ -10247,6 +10247,7 @@
         "document_setup": {},
         "artboards_count": 0,
         "artboards_panel_selection_ids": [],
+        "deletable_empty_artboard_ids": [],
         "element_tree": [],
         "element_selection": [],
         "recent_colors": []
@@ -10374,6 +10375,11 @@
           "type": "list",
           "item_type": "string",
           "description": "Ids of the artboards selected in the Artboards panel, in selection order. Empty when nothing is selected there.\n"
+        },
+        "deletable_empty_artboard_ids": {
+          "type": "list",
+          "item_type": "string",
+          "description": "Ids of artboards whose rectangle has no half-open overlap with any layer's top-level child's evaluated bounding box, in document order. When every artboard is empty, position 1 is preserved (its id is omitted so at least one artboard always remains). Empty when no document is open or the document has fewer than two artboards. Consumed by delete_empty_artboards.\n"
         },
         "element_tree": {
           "type": "list",

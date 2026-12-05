@@ -458,6 +458,75 @@ class TestActiveDocumentView:
         assert view["next_artboard_name"] == "Artboard 1"
         assert view["current_artboard_id"] is None
         assert view["artboards_panel_selection_ids"] == []
+        assert view["deletable_empty_artboard_ids"] == []
+
+
+class TestDeletableEmptyArtboardIds:
+    """Port of Rust `evaluated_bounds.rs` unit cases for
+    `active_document.deletable_empty_artboard_ids`."""
+
+    @staticmethod
+    def _store_with(artboards, elements):
+        from workspace_interpreter.state_store import _op_layer_on_path
+        _op_layer_on_path()
+        from document.document import Document
+        from geometry.element import Layer
+        from geometry.test_json import document_to_test_json
+        doc = Document(
+            layers=(Layer(name="L", children=tuple(elements)),),
+            artboards=tuple(artboards),
+        )
+        return StateStore(document=json.loads(document_to_test_json(doc)))
+
+    @staticmethod
+    def _ab(ab_id: str, x: float, y: float):
+        from workspace_interpreter.state_store import _op_layer_on_path
+        _op_layer_on_path()
+        from document.artboard import Artboard
+        return Artboard(id=ab_id, name=ab_id, x=x, y=y, width=100.0, height=100.0)
+
+    @staticmethod
+    def _rect_at(x: float, y: float, transform=None):
+        from workspace_interpreter.state_store import _op_layer_on_path
+        _op_layer_on_path()
+        from geometry.element import Rect
+        return Rect(x=x, y=y, width=10.0, height=10.0, transform=transform)
+
+    def test_an_artboard_holding_artwork_is_not_deletable(self):
+        store = self._store_with([self._ab("a", 0.0, 0.0)], [self._rect_at(5.0, 5.0)])
+        assert store._active_document_view()["deletable_empty_artboard_ids"] == []
+
+    def test_an_artboard_holding_nothing_is_deletable(self):
+        store = self._store_with(
+            [self._ab("a", 0.0, 0.0), self._ab("b", 500.0, 0.0)],
+            [self._rect_at(5.0, 5.0)],
+        )
+        assert store._active_document_view()["deletable_empty_artboard_ids"] == ["b"]
+
+    def test_when_every_artboard_is_empty_position_one_survives(self):
+        store = self._store_with(
+            [self._ab("a", 0.0, 0.0), self._ab("b", 500.0, 0.0), self._ab("c", 900.0, 0.0)],
+            [],
+        )
+        assert store._active_document_view()["deletable_empty_artboard_ids"] == ["b", "c"]
+
+    def test_an_element_merely_touching_an_edge_does_not_occupy_the_artboard(self):
+        store = self._store_with(
+            [self._ab("a", 0.0, 0.0), self._ab("b", 500.0, 0.0)],
+            [self._rect_at(490.0, 5.0)],
+        )
+        assert store._active_document_view()["deletable_empty_artboard_ids"] == ["b"]
+
+    def test_a_transformed_element_is_found_where_it_is_drawn(self):
+        from workspace_interpreter.state_store import _op_layer_on_path
+        _op_layer_on_path()
+        from geometry.element import Transform
+        moved = self._rect_at(0.0, 0.0, transform=Transform(1.0, 0.0, 0.0, 1.0, 520.0, 20.0))
+        store = self._store_with(
+            [self._ab("a", 0.0, 0.0), self._ab("b", 500.0, 0.0)],
+            [moved],
+        )
+        assert store._active_document_view()["deletable_empty_artboard_ids"] == ["a"]
 
 
 # ══════════════════════════════════════════════════════════════════
