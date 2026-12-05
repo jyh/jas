@@ -2008,15 +2008,20 @@ class Controller:
                 new_doc = new_doc.replace_element(es.path, new_elem)
         self._model.edit_document(new_doc)
 
-    def set_selection_width_profile(self, width_points: tuple[StrokeWidthPoint, ...]) -> None:
-        """Set the variable-width stroke profile for all selected elements."""
+    def set_selection_width_profile(
+        self, points_for: Callable[[Element], tuple[StrokeWidthPoint, ...]],
+    ) -> None:
+        """Set each selected element's variable-width stroke profile, through
+        containers, with the points computed per paintable leaf by
+        ``points_for`` so each leaf's profile scales by its own stroke width."""
         doc = self._model.document
         if not doc.selection:
             return
         new_doc = doc
         for es in doc.selection:
             elem = new_doc.get_element(es.path)
-            new_elem = _with_width_points(elem, width_points)
+            new_elem = map_paintable(
+                elem, lambda leaf: _with_width_points(leaf, points_for(leaf)))
             if new_elem is not elem:
                 new_doc = new_doc.replace_element(es.path, new_elem)
         self._model.edit_document(new_doc)

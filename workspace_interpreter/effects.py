@@ -2297,14 +2297,27 @@ def apply_stroke_panel_to_selection(
             model.edit_document(new_doc)
         # Width profiles are re-derived only when the edit can change
         # them: the profile shape / flip, or the weight they scale with.
+        # A weight edit gives every leaf the committed width, so the profile
+        # scales by it; any other edit leaves each leaf its own width, so
+        # the profile scales by THAT (per leaf, in the setter).
         if group in PROFILE_REDERIVING_GROUPS:
-            profile_width = (
-                committed_width if group == WIDTH
-                else (sel_stroke.width if sel_stroke is not None
-                      else committed_width))
-            controller.set_selection_width_profile(profile_to_width_points(
-                panel["profile"], profile_width,
-                bool(panel["profile_flipped"])))
+            width_override = committed_width if group == WIDTH else None
+            fallback_width = (
+                sel_stroke.width if sel_stroke is not None
+                else committed_width)
+            profile = panel["profile"]
+            flipped = bool(panel["profile_flipped"])
+
+            def _points_for(leaf):
+                if width_override is not None:
+                    w = width_override
+                else:
+                    leaf_stroke = element_stroke(leaf)
+                    w = (leaf_stroke.width if leaf_stroke is not None
+                         else fallback_width)
+                return profile_to_width_points(profile, w, flipped)
+
+            controller.set_selection_width_profile(_points_for)
 
     # The new-element defaults take the SAME field-scoped edit, built on
     # the default stroke — never on the selected element, whose width /
