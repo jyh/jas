@@ -115,8 +115,6 @@ REFERENCE_DIFFERS: set[tuple[str, str]] = {
     ("artboard_actions.json", "open_paragraph_justification_leaves_a_differing_field_blank"),
     ("artboard_actions.json", "open_paragraph_justification_shows_the_selections_values"),
     ("artboard_actions.json", "open_paragraph_justification_with_nothing_selected_shows_the_defaults"),
-    ("artboard_actions.json", "toggle_page_isolated_blending_turns_the_page_flag_on"),
-    ("artboard_actions.json", "toggle_page_knockout_group_turns_the_page_flag_on"),
     ("panel_scope_actions.json", "layers_nav_down_moves_to_the_next_row"),
     ("panel_scope_actions.json", "layers_nav_up_moves_to_the_previous_row"),
     ("stroke_profile_actions.json", "set_stroke_profile_scales_each_line_by_its_own_width"),

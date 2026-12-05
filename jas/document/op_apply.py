@@ -420,6 +420,10 @@ def apply_print_config_field(
             if as_bool is not None: updates = {"simulate_colored_paper": as_bool}
         elif field == "discard_white_overprint":
             if as_bool is not None: updates = {"discard_white_overprint": as_bool}
+        elif field == "page_isolated_blending":
+            if as_bool is not None: updates = {"page_isolated_blending": as_bool}
+        elif field == "page_knockout_group":
+            if as_bool is not None: updates = {"page_knockout_group": as_bool}
         elif field == "grid_size":
             if as_num is not None: updates = {"grid_size": as_num}
         elif field == "grid_color":

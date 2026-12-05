@@ -663,6 +663,12 @@ def _advanced_to_xml(a, indent: str) -> str:
 
 
 def _document_setup_to_xml(s, indent: str) -> str:
+    # The page flags (OPACITY.md §Page-level items) are written only when true,
+    # so every document written before they existed keeps its bytes.
+    page = (
+        (' page-isolated-blending="true"' if s.page_isolated_blending else "")
+        + (' page-knockout-group="true"' if s.page_knockout_group else "")
+    )
     return (
         f'{indent}<jas:document-setup'
         f' bleed-top="{_fmt(s.bleed_top)}"'
@@ -678,6 +684,7 @@ def _document_setup_to_xml(s, indent: str) -> str:
         f' simulate-colored-paper="{_bool_str(s.simulate_colored_paper)}"'
         f' transparency-flattener-preset="{s.transparency_flattener_preset.value}"'
         f' discard-white-overprint="{_bool_str(s.discard_white_overprint)}"'
+        f'{page}'
         f'/>'
     )
 
@@ -1665,6 +1672,10 @@ def _parse_document_setup_node(node: ET.Element):
             d.transparency_flattener_preset),
         discard_white_overprint=_parse_bool_attr(
             node, "discard-white-overprint", d.discard_white_overprint),
+        page_isolated_blending=_parse_bool_attr(
+            node, "page-isolated-blending", d.page_isolated_blending),
+        page_knockout_group=_parse_bool_attr(
+            node, "page-knockout-group", d.page_knockout_group),
     )
 
 

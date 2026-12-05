@@ -1797,6 +1797,7 @@ class StateStore:
                 "has_selection": has_selection,
                 "selection_count": selection_count,
                 "element_selection": element_selection,
+                "document_setup": {},
                 **brush_facts,
                 **artboards_common,
             }
@@ -1902,8 +1903,51 @@ class StateStore:
             "has_selection": has_selection,
             "selection_count": selection_count,
             "element_selection": element_selection,
+            "document_setup": self._document_setup_view(),
             **brush_facts,
             **artboards_common,
+        }
+
+    def _document_setup_view(self) -> dict:
+        """Build `active_document.document_setup` (fifteen fields; mirrors
+        Rust `document_views.rs`), reading omitted keys as `DocumentSetup()`
+        defaults."""
+        if self._document is None:
+            return {}
+        _op_layer_on_path()
+        from document.document_setup import DocumentSetup
+        d = DocumentSetup()
+        raw = self._document.get("document_setup")
+        if not isinstance(raw, dict):
+            raw = {}
+        return {
+            "bleed_top": raw.get("bleed_top", d.bleed_top),
+            "bleed_right": raw.get("bleed_right", d.bleed_right),
+            "bleed_bottom": raw.get("bleed_bottom", d.bleed_bottom),
+            "bleed_left": raw.get("bleed_left", d.bleed_left),
+            "bleed_uniform": raw.get("bleed_uniform", d.bleed_uniform),
+            "show_images_outline": raw.get("show_images_outline", d.show_images_outline),
+            "highlight_substituted_glyphs": raw.get(
+                "highlight_substituted_glyphs", d.highlight_substituted_glyphs
+            ),
+            "page_isolated_blending": raw.get(
+                "page_isolated_blending", d.page_isolated_blending
+            ),
+            "page_knockout_group": raw.get(
+                "page_knockout_group", d.page_knockout_group
+            ),
+            "grid_size": raw.get("grid_size", d.grid_size),
+            "grid_color": raw.get("grid_color", d.grid_color),
+            "paper_color": raw.get("paper_color", d.paper_color),
+            "simulate_colored_paper": raw.get(
+                "simulate_colored_paper", d.simulate_colored_paper
+            ),
+            "transparency_flattener_preset": raw.get(
+                "transparency_flattener_preset", d.transparency_flattener_preset.value
+            ),
+            "discard_white_overprint": raw.get(
+                "discard_white_overprint", d.discard_white_overprint
+            ),
         }
 
     def _is_brushed_stroke(self, path: tuple[int, ...]) -> bool:
