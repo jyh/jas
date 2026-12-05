@@ -1727,6 +1727,7 @@ class StateStore:
             "current_artboard_id": current_artboard_id,
             "current_artboard": current_artboard,
             "artboards_panel_selection_ids": artboards_panel_selection_ids,
+            "deletable_empty_artboard_ids": self._deletable_empty_artboard_ids(),
         }
         # The writable per-document lists ride with the artboard facts, on
         # both branches below (with and without a document).
@@ -1880,6 +1881,46 @@ class StateStore:
         from geometry.test_json import test_json_to_document
         doc = test_json_to_document(json.dumps(self._document))
         return len(orphaned_references(doc, [list(p) for p in canvas_sel]))
+
+    def _deletable_empty_artboard_ids(self) -> list[str]:
+        # With fewer than two artboards the answer is [] by the law itself (a
+        # document always keeps position 1), so only a document with two or
+        # more is bridged (partial unit-test store documents need not be
+        # well-formed). Mirrors Rust `evaluated_bounds::deletable_empty_artboard_ids`.
+        if self._document is None:
+            return []
+        raw_ab = self._document.get("artboards")
+        if not isinstance(raw_ab, list) or len(raw_ab) < 2:
+            return []
+        import json
+        _op_layer_on_path()
+        from geometry.test_json import test_json_to_document
+        from workspace_interpreter.effects import _element_evaluated_bbox
+        try:
+            doc = test_json_to_document(json.dumps(self._document))
+        except Exception:
+            return []
+        occupied: list[tuple[float, float, float, float]] = []
+        for li, layer in enumerate(doc.layers):
+            children = getattr(layer, "children", ()) or ()
+            for ci in range(len(children)):
+                bbox = _element_evaluated_bbox(doc, (li, ci))
+                if bbox is not None:
+                    occupied.append(bbox)
+        empty = [
+            ab.id
+            for ab in doc.artboards
+            if not any(
+                x < ab.x + ab.width
+                and x + w > ab.x
+                and y < ab.y + ab.height
+                and y + h > ab.y
+                for (x, y, w, h) in occupied
+            )
+        ]
+        if doc.artboards and len(empty) == len(doc.artboards):
+            return empty[1:]
+        return empty
 
     def _symbol_usage(self) -> dict:
         # A store document with no masters has nothing to count, so only one
