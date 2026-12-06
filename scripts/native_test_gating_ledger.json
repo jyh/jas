@@ -239,6 +239,11 @@
       "kind": "debt",
       "reason": "Scale's DRAWN corner radius (SCALE_TOOL.md § Apply behavior, Scale Corners): drives the real scale_options_confirm, then compares the painted path through the transform stack with the spec's expected rect. The painting half is native; the action half is not.",
       "blocked_by": "crate::workspace::app_state, via run_action_case, as action_corpus."
+    },
+    "jas_dioxus/src/recorder/replay.rs::mod named_panel_tests": {
+      "kind": "debt",
+      "reason": "Named-panel scoping in the web action-corpus runner (row 435): pins that a case naming a panel receives that panel's scope while an absent panel stays app-scoped.",
+      "blocked_by": "crate::workspace::app_state, via run_action_case_deferred (same app-shell blocker as every_action_corpus_transaction_is_named)."
     }
   }
 }

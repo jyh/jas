@@ -173,6 +173,7 @@
   {
     "name": "open_swatch_options_create_keeps_the_unpassed_fields_null",
     "setup_svg": "rect_with_stroke.svg",
+    "panel": "swatches_panel_content",
     "actions": [
       {
         "action": "open_swatch_options",
@@ -190,7 +191,7 @@
         "color": "#ff0000",
         "swatch_name": null,
         "color_mode": null,
-        "library": null,
+        "library": "web_colors",
         "index": null
       },
       "state": {
