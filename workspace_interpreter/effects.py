@@ -208,13 +208,18 @@ def _dispatch_param(v, store: StateStore, ctx: dict):
     evaluate the unknown identifier "True" to null. A string is an
     expression, except that a BARE identifier evaluating to null is its own
     name: `params: {target: artboard}` means the string "artboard". A null
-    from a path (`state.absent`) stays null."""
+    from a path (`state.absent`) stays null. A PATH value is encoded as its
+    `__path__` marker (matching Rust's `value_to_json`) so the callee reads
+    it back as a PATH rather than a stringified tuple."""
     if not isinstance(v, str):
         return v
-    value = _eval(v, store, ctx)
-    if value is None and v and all(c.isalnum() or c == "_" for c in v):
+    from workspace_interpreter.expr_types import ValueType
+    result = evaluate(v, store.eval_context(ctx))
+    if result.type == ValueType.NULL and v and all(c.isalnum() or c == "_" for c in v):
         return v
-    return value
+    if result.type == ValueType.CLOSURE:
+        return None
+    return _stored(result)
 
 
 def _stored(v):

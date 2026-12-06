@@ -109,10 +109,7 @@ ACTION_FIXTURES = [
 # POLICY.md section 3 makes the reference the golden unless the spec says
 # otherwise). Two-sided check: any unlisted DIFFERS fails, and any listed pair
 # that becomes EQUAL, UNKNOWN, or nonexistent fails as stale.
-REFERENCE_DIFFERS: set[tuple[str, str]] = {
-    ("panel_scope_actions.json", "layers_nav_down_moves_to_the_next_row"),
-    ("panel_scope_actions.json", "layers_nav_up_moves_to_the_previous_row"),
-}
+REFERENCE_DIFFERS: set[tuple[str, str]] = set()
 
 
 class StoreModel:
