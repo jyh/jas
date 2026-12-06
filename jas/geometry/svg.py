@@ -209,17 +209,17 @@ def _tspan_svg(t) -> str:
     if t.rotate is not None:
         attrs += f' rotate="{_fmt(t.rotate)}"'
     if t.jas_role is not None:
-        attrs += f' urn:jas:1:role="{escape(t.jas_role)}"'
+        attrs += f' jas:role="{escape(t.jas_role)}"'
     if t.jas_left_indent is not None:
-        attrs += f' urn:jas:1:left-indent="{_fmt(t.jas_left_indent)}"'
+        attrs += f' jas:left-indent="{_fmt(t.jas_left_indent)}"'
     if t.jas_right_indent is not None:
-        attrs += f' urn:jas:1:right-indent="{_fmt(t.jas_right_indent)}"'
+        attrs += f' jas:right-indent="{_fmt(t.jas_right_indent)}"'
     if t.jas_hyphenate is not None:
-        attrs += f' urn:jas:1:hyphenate="{"true" if t.jas_hyphenate else "false"}"'
+        attrs += f' jas:hyphenate="{"true" if t.jas_hyphenate else "false"}"'
     if t.jas_hanging_punctuation is not None:
-        attrs += f' urn:jas:1:hanging-punctuation="{"true" if t.jas_hanging_punctuation else "false"}"'
+        attrs += f' jas:hanging-punctuation="{"true" if t.jas_hanging_punctuation else "false"}"'
     if t.jas_list_style is not None:
-        attrs += f' urn:jas:1:list-style="{escape(t.jas_list_style)}"'
+        attrs += f' jas:list-style="{escape(t.jas_list_style)}"'
     # Phase 1b1 panel-surface remainder. text-align / text-align-last /
     # text-indent serialise as bare CSS-style attribute names; the
     # spacing pair is jas-namespaced.
@@ -230,46 +230,46 @@ def _tspan_svg(t) -> str:
     if t.text_indent is not None:
         attrs += f' text-indent="{_fmt(t.text_indent)}"'
     if t.jas_space_before is not None:
-        attrs += f' urn:jas:1:space-before="{_fmt(t.jas_space_before)}"'
+        attrs += f' jas:space-before="{_fmt(t.jas_space_before)}"'
     if t.jas_space_after is not None:
-        attrs += f' urn:jas:1:space-after="{_fmt(t.jas_space_after)}"'
+        attrs += f' jas:space-after="{_fmt(t.jas_space_after)}"'
     # Phase 1b2 / Phase 8 Justification dialog attrs.
     if t.jas_word_spacing_min is not None:
-        attrs += f' urn:jas:1:word-spacing-min="{_fmt(t.jas_word_spacing_min)}"'
+        attrs += f' jas:word-spacing-min="{_fmt(t.jas_word_spacing_min)}"'
     if t.jas_word_spacing_desired is not None:
-        attrs += f' urn:jas:1:word-spacing-desired="{_fmt(t.jas_word_spacing_desired)}"'
+        attrs += f' jas:word-spacing-desired="{_fmt(t.jas_word_spacing_desired)}"'
     if t.jas_word_spacing_max is not None:
-        attrs += f' urn:jas:1:word-spacing-max="{_fmt(t.jas_word_spacing_max)}"'
+        attrs += f' jas:word-spacing-max="{_fmt(t.jas_word_spacing_max)}"'
     if t.jas_letter_spacing_min is not None:
-        attrs += f' urn:jas:1:letter-spacing-min="{_fmt(t.jas_letter_spacing_min)}"'
+        attrs += f' jas:letter-spacing-min="{_fmt(t.jas_letter_spacing_min)}"'
     if t.jas_letter_spacing_desired is not None:
-        attrs += f' urn:jas:1:letter-spacing-desired="{_fmt(t.jas_letter_spacing_desired)}"'
+        attrs += f' jas:letter-spacing-desired="{_fmt(t.jas_letter_spacing_desired)}"'
     if t.jas_letter_spacing_max is not None:
-        attrs += f' urn:jas:1:letter-spacing-max="{_fmt(t.jas_letter_spacing_max)}"'
+        attrs += f' jas:letter-spacing-max="{_fmt(t.jas_letter_spacing_max)}"'
     if t.jas_glyph_scaling_min is not None:
-        attrs += f' urn:jas:1:glyph-scaling-min="{_fmt(t.jas_glyph_scaling_min)}"'
+        attrs += f' jas:glyph-scaling-min="{_fmt(t.jas_glyph_scaling_min)}"'
     if t.jas_glyph_scaling_desired is not None:
-        attrs += f' urn:jas:1:glyph-scaling-desired="{_fmt(t.jas_glyph_scaling_desired)}"'
+        attrs += f' jas:glyph-scaling-desired="{_fmt(t.jas_glyph_scaling_desired)}"'
     if t.jas_glyph_scaling_max is not None:
-        attrs += f' urn:jas:1:glyph-scaling-max="{_fmt(t.jas_glyph_scaling_max)}"'
+        attrs += f' jas:glyph-scaling-max="{_fmt(t.jas_glyph_scaling_max)}"'
     if t.jas_auto_leading is not None:
-        attrs += f' urn:jas:1:auto-leading="{_fmt(t.jas_auto_leading)}"'
+        attrs += f' jas:auto-leading="{_fmt(t.jas_auto_leading)}"'
     if t.jas_single_word_justify is not None:
-        attrs += f' urn:jas:1:single-word-justify="{escape(t.jas_single_word_justify)}"'
+        attrs += f' jas:single-word-justify="{escape(t.jas_single_word_justify)}"'
     if t.jas_hyphenate_min_word is not None:
-        attrs += f' urn:jas:1:hyphenate-min-word="{_fmt(t.jas_hyphenate_min_word)}"'
+        attrs += f' jas:hyphenate-min-word="{_fmt(t.jas_hyphenate_min_word)}"'
     if t.jas_hyphenate_min_before is not None:
-        attrs += f' urn:jas:1:hyphenate-min-before="{_fmt(t.jas_hyphenate_min_before)}"'
+        attrs += f' jas:hyphenate-min-before="{_fmt(t.jas_hyphenate_min_before)}"'
     if t.jas_hyphenate_min_after is not None:
-        attrs += f' urn:jas:1:hyphenate-min-after="{_fmt(t.jas_hyphenate_min_after)}"'
+        attrs += f' jas:hyphenate-min-after="{_fmt(t.jas_hyphenate_min_after)}"'
     if t.jas_hyphenate_limit is not None:
-        attrs += f' urn:jas:1:hyphenate-limit="{_fmt(t.jas_hyphenate_limit)}"'
+        attrs += f' jas:hyphenate-limit="{_fmt(t.jas_hyphenate_limit)}"'
     if t.jas_hyphenate_zone is not None:
-        attrs += f' urn:jas:1:hyphenate-zone="{_fmt(t.jas_hyphenate_zone)}"'
+        attrs += f' jas:hyphenate-zone="{_fmt(t.jas_hyphenate_zone)}"'
     if t.jas_hyphenate_bias is not None:
-        attrs += f' urn:jas:1:hyphenate-bias="{_fmt(t.jas_hyphenate_bias)}"'
+        attrs += f' jas:hyphenate-bias="{_fmt(t.jas_hyphenate_bias)}"'
     if t.jas_hyphenate_capitalized is not None:
-        attrs += f' urn:jas:1:hyphenate-capitalized="{"true" if t.jas_hyphenate_capitalized else "false"}"'
+        attrs += f' jas:hyphenate-capitalized="{"true" if t.jas_hyphenate_capitalized else "false"}"'
     return f"<tspan{attrs}>{escape(t.content)}</tspan>"
 
 
@@ -287,11 +287,11 @@ def _text_extra_attrs(elem) -> str:
         attr("line-height", elem.line_height),
         attr("letter-spacing", elem.letter_spacing),
         attr("xml:lang", elem.xml_lang),
-        attr("urn:jas:1:aa-mode", elem.aa_mode),
+        attr("jas:aa-mode", elem.aa_mode),
         attr("rotate", elem.rotate),
         attr("horizontal-scale", elem.horizontal_scale),
         attr("vertical-scale", elem.vertical_scale),
-        attr("urn:jas:1:kerning-mode", elem.kerning),
+        attr("jas:kerning-mode", elem.kerning),
     ])
 
 
@@ -1193,40 +1193,40 @@ def _parse_tspan(node) -> list:
                 rotate_vals.append(float(p))
             except ValueError:
                 pass
-    jas_role = node.get("urn:jas:1:role")
+    jas_role = _jas_get(node, "role")
     def _opt_float(s):
         try: return float(s) if s is not None else None
         except ValueError: return None
     def _opt_bool(s):
         return None if s is None else (s == "true")
-    jas_left_indent = _opt_float(node.get("urn:jas:1:left-indent"))
-    jas_right_indent = _opt_float(node.get("urn:jas:1:right-indent"))
-    jas_hyphenate = _opt_bool(node.get("urn:jas:1:hyphenate"))
-    jas_hanging_punctuation = _opt_bool(node.get("urn:jas:1:hanging-punctuation"))
-    jas_list_style = node.get("urn:jas:1:list-style")
+    jas_left_indent = _opt_float(_jas_get(node, "left-indent"))
+    jas_right_indent = _opt_float(_jas_get(node, "right-indent"))
+    jas_hyphenate = _opt_bool(_jas_get(node, "hyphenate"))
+    jas_hanging_punctuation = _opt_bool(_jas_get(node, "hanging-punctuation"))
+    jas_list_style = _jas_get(node, "list-style")
     text_align = node.get("text-align")
     text_align_last = node.get("text-align-last")
     text_indent = _opt_float(node.get("text-indent"))
-    jas_space_before = _opt_float(node.get("urn:jas:1:space-before"))
-    jas_space_after = _opt_float(node.get("urn:jas:1:space-after"))
-    jas_word_spacing_min = _opt_float(node.get("urn:jas:1:word-spacing-min"))
-    jas_word_spacing_desired = _opt_float(node.get("urn:jas:1:word-spacing-desired"))
-    jas_word_spacing_max = _opt_float(node.get("urn:jas:1:word-spacing-max"))
-    jas_letter_spacing_min = _opt_float(node.get("urn:jas:1:letter-spacing-min"))
-    jas_letter_spacing_desired = _opt_float(node.get("urn:jas:1:letter-spacing-desired"))
-    jas_letter_spacing_max = _opt_float(node.get("urn:jas:1:letter-spacing-max"))
-    jas_glyph_scaling_min = _opt_float(node.get("urn:jas:1:glyph-scaling-min"))
-    jas_glyph_scaling_desired = _opt_float(node.get("urn:jas:1:glyph-scaling-desired"))
-    jas_glyph_scaling_max = _opt_float(node.get("urn:jas:1:glyph-scaling-max"))
-    jas_auto_leading = _opt_float(node.get("urn:jas:1:auto-leading"))
-    jas_single_word_justify = node.get("urn:jas:1:single-word-justify")
-    jas_hyphenate_min_word = _opt_float(node.get("urn:jas:1:hyphenate-min-word"))
-    jas_hyphenate_min_before = _opt_float(node.get("urn:jas:1:hyphenate-min-before"))
-    jas_hyphenate_min_after = _opt_float(node.get("urn:jas:1:hyphenate-min-after"))
-    jas_hyphenate_limit = _opt_float(node.get("urn:jas:1:hyphenate-limit"))
-    jas_hyphenate_zone = _opt_float(node.get("urn:jas:1:hyphenate-zone"))
-    jas_hyphenate_bias = _opt_float(node.get("urn:jas:1:hyphenate-bias"))
-    jas_hyphenate_capitalized = _opt_bool(node.get("urn:jas:1:hyphenate-capitalized"))
+    jas_space_before = _opt_float(_jas_get(node, "space-before"))
+    jas_space_after = _opt_float(_jas_get(node, "space-after"))
+    jas_word_spacing_min = _opt_float(_jas_get(node, "word-spacing-min"))
+    jas_word_spacing_desired = _opt_float(_jas_get(node, "word-spacing-desired"))
+    jas_word_spacing_max = _opt_float(_jas_get(node, "word-spacing-max"))
+    jas_letter_spacing_min = _opt_float(_jas_get(node, "letter-spacing-min"))
+    jas_letter_spacing_desired = _opt_float(_jas_get(node, "letter-spacing-desired"))
+    jas_letter_spacing_max = _opt_float(_jas_get(node, "letter-spacing-max"))
+    jas_glyph_scaling_min = _opt_float(_jas_get(node, "glyph-scaling-min"))
+    jas_glyph_scaling_desired = _opt_float(_jas_get(node, "glyph-scaling-desired"))
+    jas_glyph_scaling_max = _opt_float(_jas_get(node, "glyph-scaling-max"))
+    jas_auto_leading = _opt_float(_jas_get(node, "auto-leading"))
+    jas_single_word_justify = _jas_get(node, "single-word-justify")
+    jas_hyphenate_min_word = _opt_float(_jas_get(node, "hyphenate-min-word"))
+    jas_hyphenate_min_before = _opt_float(_jas_get(node, "hyphenate-min-before"))
+    jas_hyphenate_min_after = _opt_float(_jas_get(node, "hyphenate-min-after"))
+    jas_hyphenate_limit = _opt_float(_jas_get(node, "hyphenate-limit"))
+    jas_hyphenate_zone = _opt_float(_jas_get(node, "hyphenate-zone"))
+    jas_hyphenate_bias = _opt_float(_jas_get(node, "hyphenate-bias"))
+    jas_hyphenate_capitalized = _opt_bool(_jas_get(node, "hyphenate-capitalized"))
     base_kwargs = dict(
         font_family=font_family, font_size=font_size,
         font_style=font_style, font_weight=font_weight,
@@ -1430,11 +1430,11 @@ def _parse_element(node: ET.Element) -> Element | None:
                 or node.get("xml:lang")
                 or node.get("lang")
                 or "")
-        aa = node.get("urn:jas:1:aa-mode", "")
+        aa = _jas_get(node, "aa-mode") or ""
         rotate = node.get("rotate", "")
         hs = node.get("horizontal-scale", "")
         vs = node.get("vertical-scale", "")
-        kern = node.get("urn:jas:1:kerning-mode", "")
+        kern = _jas_get(node, "kerning-mode") or ""
         # Check for <textPath> child
         for child in node:
             ctag = _strip_ns(child.tag)
