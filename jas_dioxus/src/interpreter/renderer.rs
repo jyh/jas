@@ -2011,6 +2011,17 @@ pub(crate) fn build_active_document_view(
             m.insert("any_modified".to_string(), serde_json::Value::Bool(false));
             m.insert("has_filename".to_string(), serde_json::Value::Bool(false));
             m.insert("filename".to_string(), serde_json::Value::String(String::new()));
+            // No document: every paragraph field at its declared default
+            // (`runtime_contexts.yaml`), built through `paragraph_dialog_values`
+            // on a document with nothing selected so the two cannot drift.
+            m.insert(
+                "paragraph_wrappers".to_string(),
+                serde_json::Value::Object(
+                    crate::interpreter::paragraph_host::paragraph_dialog_values(
+                        &crate::document::document::Document::default(),
+                    ),
+                ),
+            );
         }
         return empty;
     };
@@ -14951,6 +14962,25 @@ mod tests {
         assert_eq!(view["selection_count"], serde_json::json!(0));
         assert_eq!(view["element_selection"], serde_json::json!([]));
         assert_eq!(view["layers_panel_selection_groupable"], serde_json::json!(false));
+    }
+
+    /// `runtime_contexts.yaml`: with no tab open, `paragraph_wrappers` holds
+    /// all nineteen Justification and Hyphenation fields at their declared
+    /// defaults, matching `paragraph_dialog_values(&Document::default())`.
+    #[test]
+    fn active_document_view_no_tabs_publishes_default_paragraph_wrappers() {
+        let mut st = AppState::new();
+        st.tabs.clear();
+        st.active_tab = 0;
+        let view = build_active_document_view(&st);
+        let expected = serde_json::Value::Object(
+            crate::interpreter::paragraph_host::paragraph_dialog_values(
+                &crate::document::document::Document::default(),
+            ),
+        );
+        let pw = &view["paragraph_wrappers"];
+        assert_eq!(pw, &expected);
+        assert_eq!(pw.as_object().map(|m| m.len()), Some(19));
     }
 
     /// The per-document recent colours are `active_document.recent_colors`
