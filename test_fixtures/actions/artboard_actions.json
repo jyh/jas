@@ -451,6 +451,69 @@
     "expected_can_redo": false
   },
   {
+    "name": "open_paragraph_justification_shows_every_field_of_the_selection",
+    "setup_svg": "paragraph_every_field.svg",
+    "actions": [
+      {
+        "action": "select_all",
+        "params": {}
+      },
+      {
+        "action": "open_paragraph_justification",
+        "params": {}
+      }
+    ],
+    "expected_json": "open_paragraph_justification_every_field_expected.json",
+    "expected_dialog": {
+      "id": "paragraph_justification",
+      "state": {
+        "word_spacing_min": 75,
+        "word_spacing_desired": 90,
+        "word_spacing_max": 150,
+        "letter_spacing_min": -4,
+        "letter_spacing_desired": 3,
+        "letter_spacing_max": 12,
+        "glyph_scaling_min": 85,
+        "glyph_scaling_desired": 105,
+        "glyph_scaling_max": 120,
+        "auto_leading": 125,
+        "single_word_justify": "right"
+      }
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "name": "open_paragraph_hyphenation_shows_every_field_of_the_selection",
+    "setup_svg": "paragraph_every_field.svg",
+    "actions": [
+      {
+        "action": "select_all",
+        "params": {}
+      },
+      {
+        "action": "open_paragraph_hyphenation",
+        "params": {}
+      }
+    ],
+    "expected_json": "open_paragraph_hyphenation_every_field_expected.json",
+    "expected_dialog": {
+      "id": "paragraph_hyphenation",
+      "state": {
+        "hyphenate": true,
+        "hyphenate_min_word": 7,
+        "hyphenate_min_before": 3,
+        "hyphenate_min_after": 4,
+        "hyphenate_limit": 2,
+        "hyphenate_zone": 36,
+        "hyphenate_bias": 5,
+        "hyphenate_capitalized": false
+      }
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
     "name": "close_tab_on_an_edited_document_asks_to_save",
     "setup_svg": "rect_with_stroke.svg",
     "actions": [

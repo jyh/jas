@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd" xmlns:jas="urn:jas:1" viewBox="13.3333 26.6667 266.6667 106.6667" width="266.6667" height="106.6667">
+  <sodipodi:namedview id="namedview1">
+    <inkscape:page x="0" y="0" width="816" height="1056" id="pw19dist" inkscape:label="Artboard 1"/>
+  </sodipodi:namedview>
+  <g inkscape:groupmode="layer" inkscape:label="Layer">
+    <text x="13.3333" y="43.7333" font-family="sans-serif" font-size="21.3333" style="inline-size: 266.6667px; white-space: pre-wrap;" fill="rgb(0,0,0)" stroke="none" xml:space="preserve"><tspan jas:role="paragraph" jas:hyphenate="true" jas:word-spacing-min="75" jas:word-spacing-desired="90" jas:word-spacing-max="150" jas:letter-spacing-min="-4" jas:letter-spacing-desired="3" jas:letter-spacing-max="12" jas:glyph-scaling-min="85" jas:glyph-scaling-desired="105" jas:glyph-scaling-max="120" jas:auto-leading="125" jas:single-word-justify="right" jas:hyphenate-min-word="7" jas:hyphenate-min-before="3" jas:hyphenate-min-after="4" jas:hyphenate-limit="2" jas:hyphenate-zone="36" jas:hyphenate-bias="5" jas:hyphenate-capitalized="false"></tspan><tspan>hello world</tspan></text>
+
+  </g>
+</svg>

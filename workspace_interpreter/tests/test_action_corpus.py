@@ -35,7 +35,7 @@ Oracles NOT compared here:
   UNKNOWN, and the reference interpreter has no zoom/view or layout model.
 
 Known limits of this gate:
-1. 65 of the 167 EQUAL cases have a golden equal to their untouched
+1. 65 of the 169 EQUAL cases have a golden equal to their untouched
    ``setup_svg`` document (dialog openers, panel-state writes, round-trip
    toggles, and no-ops). Every one of them carries ``expected_can_undo`` and
    ``expected_can_redo``, and 59 also carry ``expected_dialog``,
