@@ -369,17 +369,18 @@ public func applyParagraphPanelMutualExclusion(
 /// them (PARAGRAPH.md §Justification Dialog, "Mixed selection"): the value
 /// every selected paragraph wrapper agrees on, or NSNull when they differ. An
 /// absent attribute is the dialog's declared default, read from the dialog's
-/// own `state:`. With no paragraph selected every field is its default. The
+/// own `state:`. With no paragraph selected, or no document (`model == nil`,
+/// row 424, as the spec and the reference), every field is its default. The
 /// dialog's `init:` reads it as `active_document.paragraph_wrappers`. Mirrors
 /// Rust `paragraph_host::justification_values`, including text-on-path
 /// wrappers (which `paragraphPanelLiveOverrides` does not read).
-public func paragraphJustificationValues(model: Model) -> [String: Any] {
+public func paragraphJustificationValues(model: Model?) -> [String: Any] {
     let ws = WorkspaceData.load()
     let justification = ws?.dialogStateDefaults("paragraph_justification") ?? [:]
     let hyphenation = ws?.dialogStateDefaults("paragraph_hyphenation") ?? [:]
     var wrappers: [Tspan] = []
-    for es in model.document.selection {
-        guard let elem = model.document.tryGetElement(es.path) else { continue }
+    for es in model?.document.selection ?? [] {
+        guard let elem = model?.document.tryGetElement(es.path) else { continue }
         let tspans: [Tspan]
         switch elem {
         case .text(let t): tspans = t.tspans
