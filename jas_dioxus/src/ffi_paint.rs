@@ -2343,7 +2343,13 @@ mod tests {
             }
         }
 
-        assert_eq!(total, 105, "the fixture corpus changed size");
+        assert_eq!(total, 106, "the fixture corpus changed size");
+        // ⛔ 105 → 106 (jas, 2026-12-05, row 438): `paragraph_every_field.svg`,
+        // paragraph_justified.svg's one text with all nineteen Justification and
+        // Hyphenation attributes on its paragraph wrapper, for the two
+        // every-field paragraph dialog cases. Those attributes paint nothing, so
+        // it is expected to present as its source does; NOT measured here
+        // (Windows-only lane). Both pins bumped in the same edit.
         // ⛔ 104 → 105 (jas, 2026-11-18, row 150): `gradient_three_stops.svg`,
         // gradient_fill_only.svg with a third (green@25) stop on its linear
         // fill, for the Gradient menu's Distribute case. Expected to present
@@ -2549,6 +2555,6 @@ mod tests {
             Vec::<(String, &'static str)>::new(),
             "a document left the presentable set. The Windows app drew EVERY one              of the 70 SVG fixtures as of row DR capability 2; an entry here              names the document and the capability it regressed on."
         );
-        assert_eq!(total - refusing.len(), 105, "the whole corpus presents");
+        assert_eq!(total - refusing.len(), 106, "the whole corpus presents");
     }
 }
