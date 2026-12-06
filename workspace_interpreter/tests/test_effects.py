@@ -69,6 +69,70 @@ class TestSetEffect:
         assert store.has_tool("new_tool")
         assert store.get_tool("new_tool", "flag") is True
 
+    def test_set_yaml_literals_kept_as_themselves(self):
+        """A non-string YAML literal in ``set:`` (bool, number, null) is stored
+        as itself rather than evaluated via ``str(value)`` (which turned ``True``
+        and ``False`` into null). String values are still evaluated as
+        expressions, with no bare-identifier fallback (matching Rust's ``set:``)."""
+        store = StateStore({
+            "fill_on_top": False,
+            "stroke_profile_flipped": True,
+            "count": 0,
+            "ratio": 0.0,
+            "nothing": "was_set",
+            "computed": 0,
+            "bare_unknown": "was_set",
+        })
+        run_effects([
+            {"set": {"fill_on_top": True}},
+            {"set": {"stroke_profile_flipped": False}},
+            {"set": {"count": 42, "ratio": 3.5, "nothing": None}},
+            {"set": {"computed": "state.count + 1", "bare_unknown": "artboard"}},
+        ], {}, store)
+        assert store.get("fill_on_top") is True
+        assert store.get("stroke_profile_flipped") is False
+        assert store.get("count") == 42 and not isinstance(store.get("count"), bool)
+        assert store.get("ratio") == 3.5
+        assert store.get("nothing") is None
+        assert store.get("computed") == 43
+        assert store.get("bare_unknown") is None
+
+    def test_set_yaml_literals_kept_as_themselves_with_schema(self):
+        """Schema-driven ``set:`` branch applies the same rule: non-string YAML
+        literals are kept as themselves, and string values are evaluated as
+        expressions without a bare-identifier fallback."""
+        from workspace_interpreter.schema import load_schema_from_dict
+        schema = load_schema_from_dict({
+            "fill_on_top": {"type": "bool", "default": False},
+            "stroke_profile_flipped": {"type": "bool", "default": True},
+            "count": {"type": "number", "default": 10},
+            "computed": {"type": "number", "default": 0},
+            "bare_unknown": {"type": "string", "default": "init", "nullable": True},
+        })
+        store = StateStore({
+            "fill_on_top": False,
+            "stroke_profile_flipped": True,
+            "count": 10,
+            "computed": 0,
+            "bare_unknown": "init",
+        })
+        diags: list = []
+        run_effects([
+            {"set": {
+                "fill_on_top": True,
+                "stroke_profile_flipped": False,
+                "count": 42,
+                "computed": "state.count + 1",
+                "bare_unknown": "artboard",
+            }},
+        ], {}, store, schema=schema, diagnostics=diags)
+        assert store.get("fill_on_top") is True
+        assert store.get("stroke_profile_flipped") is False
+        assert store.get("count") == 42 and not isinstance(store.get("count"), bool)
+        assert store.get("computed") == 11
+        assert store.get("bare_unknown") is None
+        assert diags == []
+
 
 class TestToggleEffect:
     def test_toggle_true_to_false(self):
