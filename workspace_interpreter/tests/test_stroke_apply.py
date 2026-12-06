@@ -337,8 +337,8 @@ class _FakeController:
         self.model = model
         self.width_profiles = []
 
-    def set_selection_width_profile(self, wp):
-        self.width_profiles.append(wp)
+    def set_selection_width_profile(self, points_for):
+        self.width_profiles.append(points_for)
 
     def set_selection_stroke(self, stroke):
         from geometry.element import with_stroke
@@ -568,3 +568,71 @@ class TestBridgeColourRouteIsColourOnly:
         assert got.end_arrow == rich.end_arrow
         assert got.linecap == rich.linecap
         assert got.opacity == rich.opacity
+
+
+class TestProfilePerLeafThroughContainers:
+    def test_profile_edit_on_group_scales_each_line_by_its_own_width(self):
+        from document.controller import Controller
+        from document.document import Document, ElementSelection, Selection
+        from document.model import Model
+        from geometry.element import (
+            Color, Group, Layer, Line, Stroke, profile_to_width_points,
+        )
+        from workspace_interpreter.effects import apply_stroke_panel_to_selection
+        from workspace_interpreter.state_store import StateStore
+
+        thin = Line(x1=0, y1=0, x2=100, y2=0,
+                    stroke=Stroke(color=Color.BLACK, width=2.0))
+        thick = Line(x1=0, y1=20, x2=100, y2=20,
+                     stroke=Stroke(color=Color.BLACK, width=10.0))
+        grp = Group(children=(thin, thick))
+        doc = Document(
+            layers=(Layer(children=(grp,)),),
+            selection=Selection((ElementSelection((0, 0)),)),
+        )
+        model = Model(document=doc)
+        ctrl = Controller(model)
+        store = StateStore()
+        _seed_panel(store, profile="taper_end", profile_flipped=False)
+
+        apply_stroke_panel_to_selection(store, ctrl, "stroke_profile")
+
+        got_group = model.document.get_element((0, 0))
+        got_thin, got_thick = got_group.children
+        exp_thin = profile_to_width_points("taper_end", 2.0, False)
+        exp_thick = profile_to_width_points("taper_end", 10.0, False)
+        assert got_thin.width_points == exp_thin
+        assert got_thick.width_points == exp_thick
+        assert got_thin.width_points != got_thick.width_points
+
+    def test_weight_edit_on_two_lines_scales_both_profiles_by_committed_weight(self):
+        from document.controller import Controller
+        from document.document import Document, ElementSelection, Selection
+        from document.model import Model
+        from geometry.element import (
+            Color, Layer, Line, Stroke, profile_to_width_points,
+        )
+        from workspace_interpreter.effects import apply_stroke_panel_to_selection
+        from workspace_interpreter.state_store import StateStore
+
+        thin = Line(x1=0, y1=0, x2=100, y2=0,
+                    stroke=Stroke(color=Color.BLACK, width=2.0))
+        thick = Line(x1=0, y1=20, x2=100, y2=20,
+                     stroke=Stroke(color=Color.BLACK, width=10.0))
+        doc = Document(
+            layers=(Layer(children=(thin, thick)),),
+            selection=Selection((
+                ElementSelection((0, 0)),
+                ElementSelection((0, 1)),
+            )),
+        )
+        model = Model(document=doc)
+        ctrl = Controller(model)
+        store = StateStore()
+        _seed_panel(store, weight=6.0, profile="taper_end", profile_flipped=False)
+
+        apply_stroke_panel_to_selection(store, ctrl, "stroke_width")
+
+        exp = profile_to_width_points("taper_end", 6.0, False)
+        assert model.document.get_element((0, 0)).width_points == exp
+        assert model.document.get_element((0, 1)).width_points == exp
