@@ -348,6 +348,16 @@ pub(crate) fn run_action_case_deferred(
         st.workspace_layout = crate::workspace::test_json::test_json_to_workspace(l);
     }
 
+    // A case whose actions the app dispatches FROM a panel names it
+    // (`panel`, row 435), so that panel's scope fills `panel.*` keys the
+    // app-level scope lacks (via `merge_panel_scope`), as a live panel's own
+    // click dispatch does (`renderer::run_click_behaviors`). Without the field
+    // the dispatch stays app-level.
+    let panel_id = tc
+        .get("panel")
+        .and_then(|v| v.as_str())
+        .map(crate::panels::panel_menu::panel_content_id);
+
     for step in tc["actions"].as_array().unwrap() {
         let action = step["action"].as_str().unwrap();
         // Params are an object of resolved literals (mirrors the
@@ -357,7 +367,16 @@ pub(crate) fn run_action_case_deferred(
             .and_then(|p| p.as_object())
             .cloned()
             .unwrap_or_default();
-        deferred.extend(crate::interpreter::renderer::dispatch_action(action, &params, &mut st));
+        let panel_scope = panel_id.as_deref().and_then(|pid| {
+            crate::workspace::dock_panel::panel_body_eval_ctx_for(&st, pid)
+                .and_then(|ctx| ctx.get("panel").cloned())
+        });
+        deferred.extend(crate::interpreter::renderer::dispatch_action_in(
+            action,
+            &params,
+            panel_scope.as_ref(),
+            &mut st,
+        ));
     }
     crate::document::artboard::set_test_id_rng(None);
     (st, deferred)
@@ -474,4 +493,55 @@ pub fn run_key_group_json(group: &Value) -> String {
         arr.push(Value::Object(o));
     }
     canon_value(&Value::Array(arr))
+}
+
+#[cfg(feature = "web")]
+#[cfg(test)]
+mod named_panel_tests {
+    use super::run_action_case_deferred;
+    use serde_json::json;
+
+    const MINIMAL_SVG: &str =
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"></svg>"#;
+
+    fn open_swatch_library(panel: Option<&str>) -> serde_json::Value {
+        let mut tc = json!({
+            "name": "named_panel_probe",
+            "actions": [
+                {
+                    "action": "open_swatch_options",
+                    "params": { "mode": "create", "color": "#ff0000" }
+                }
+            ]
+        });
+        if let Some(p) = panel {
+            tc["panel"] = json!(p);
+        }
+        let (_st, deferred) = run_action_case_deferred(&tc, MINIMAL_SVG);
+        let od = deferred
+            .iter()
+            .rev()
+            .find_map(|e| e.get("open_dialog"))
+            .expect("open_swatch_options defers open_dialog");
+        od["params"]["library"].clone()
+    }
+
+    #[test]
+    fn named_panel_populates_scope_and_absent_panel_stays_app_scoped() {
+        assert_eq!(
+            open_swatch_library(Some("swatches_panel_content")),
+            json!("web_colors"),
+            "Swatches panel scope supplies its selected_library default"
+        );
+        assert_eq!(
+            open_swatch_library(Some("brushes_panel_content")),
+            json!("default_brushes"),
+            "naming another panel supplies THAT panel's selected_library, not Swatches'"
+        );
+        assert_eq!(
+            open_swatch_library(None),
+            serde_json::Value::Null,
+            "without a panel field the dispatch stays app-scoped"
+        );
+    }
 }
