@@ -686,7 +686,15 @@ private func runOne(
             }
             valueCtx["panel"] = p
         }
-        let value = evalExpr(sps["value"], store: store, ctx: valueCtx)
+        // A list or a map is a YAML literal and is stored as itself, unwalked,
+        // as `set:` takes it (SET_EFFECT.md section 4) and as the reference
+        // and Rust take it here (G41). `evalExpr` reads anything but a string
+        // or a number as the empty expression, so it stored null (STATUS-jas
+        // row 444).
+        let rawValue = sps["value"]
+        let written: Any? = (rawValue is [Any] || rawValue is [String: Any])
+            ? rawValue
+            : valueToAny(evalExpr(rawValue, store: store, ctx: valueCtx))
         let writtenPanel: String?
         if let rawPanelId = sps["panel"] as? String {
             // YAML actions name panels by their short kind ("swatches",
@@ -696,10 +704,10 @@ private func runOne(
             // land in ONE bucket. The rule used to live here alone, which
             // is how the artboards selection came to have two.
             let panelId = StateStore.panelContentId(rawPanelId)
-            store.setPanel(panelId, key, valueToAny(value))
+            store.setPanel(panelId, key, written)
             writtenPanel = panelId
         } else if let activeId = store.getActivePanelId() {
-            store.setPanel(activeId, key, valueToAny(value))
+            store.setPanel(activeId, key, written)
             writtenPanel = activeId
         } else {
             writtenPanel = nil
