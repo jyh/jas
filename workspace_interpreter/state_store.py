@@ -1861,7 +1861,10 @@ class StateStore:
                 "has_selection": has_selection,
                 "selection_count": selection_count,
                 "element_selection": element_selection,
+                "is_modified": False,
+                "any_modified": False,
                 "document_setup": {},
+                "print_preferences": {},
                 "paragraph_wrappers": self._paragraph_wrappers_view(),
                 **brush_facts,
                 **artboards_common,
@@ -1951,6 +1954,7 @@ class StateStore:
             bool(sel_paths)
             and all(len(p) > 1 and p[:-1] == sel_paths[0][:-1] for p in sel_paths)
         )
+        is_modified = self._model is not None and self._model.is_modified
         return {
             "top_level_layers": top_level_layers,
             "top_level_layer_paths": top_level_layer_paths,
@@ -1968,7 +1972,10 @@ class StateStore:
             "has_selection": has_selection,
             "selection_count": selection_count,
             "element_selection": element_selection,
+            "is_modified": is_modified,
+            "any_modified": is_modified,
             "document_setup": self._document_setup_view(),
+            "print_preferences": self._print_preferences_view(),
             "paragraph_wrappers": self._paragraph_wrappers_view(),
             **brush_facts,
             **artboards_common,
@@ -2055,6 +2062,98 @@ class StateStore:
             ),
         }
 
+    def _print_preferences_view(self) -> dict:
+        """Build ``active_document.print_preferences`` (mirrors Rust
+        ``document_views.rs``), reading omitted keys as ``PrintPreferences()``
+        defaults and encoding every enum as its canonical string."""
+        if self._document is None:
+            return {}
+        _op_layer_on_path()
+        from geometry.test_json import _parse_print_preferences
+        p = _parse_print_preferences(self._document.get("print_preferences"))
+        m = p.marks_and_bleed
+        o = p.output
+        g = p.graphics
+        c = p.color_management
+        a = p.advanced
+        return {
+            "preset_name": p.preset_name,
+            "printer_name": p.printer_name,
+            "copies": p.copies,
+            "collate": p.collate,
+            "reverse_order": p.reverse_order,
+            "artboard_range_mode": p.artboard_range_mode.value,
+            "artboard_range": p.artboard_range,
+            "ignore_artboards": p.ignore_artboards,
+            "skip_blank_artboards": p.skip_blank_artboards,
+            "media_size": p.media_size.value,
+            "media_width": p.media_width,
+            "media_height": p.media_height,
+            "orientation": p.orientation.value,
+            "auto_rotate": p.auto_rotate,
+            "transverse": p.transverse,
+            "print_layers": p.print_layers.value,
+            "placement_x": p.placement_x,
+            "placement_y": p.placement_y,
+            "scaling_mode": p.scaling_mode.value,
+            "custom_scale": p.custom_scale,
+            "tile_overlap_h": p.tile_overlap_h,
+            "tile_overlap_v": p.tile_overlap_v,
+            "tile_range": p.tile_range,
+            "marks_and_bleed": {
+                "all_printer_marks": m.all_printer_marks,
+                "trim_marks": m.trim_marks,
+                "registration_marks": m.registration_marks,
+                "color_bars": m.color_bars,
+                "page_information": m.page_information,
+                "printer_mark_type": m.printer_mark_type.value,
+                "trim_mark_weight": m.trim_mark_weight,
+                "mark_offset": m.mark_offset,
+                "use_document_bleed": m.use_document_bleed,
+                "bleed_top": m.bleed_top,
+                "bleed_right": m.bleed_right,
+                "bleed_bottom": m.bleed_bottom,
+                "bleed_left": m.bleed_left,
+            },
+            "output": {
+                "mode": o.mode.value,
+                "emulsion": o.emulsion.value,
+                "image_polarity": o.image_polarity.value,
+                "printer_resolution": o.printer_resolution,
+                "convert_spot_to_process": o.convert_spot_to_process,
+                "overprint_black": o.overprint_black,
+                "inks": [
+                    {
+                        "name": ink.name,
+                        "print": ink.print,
+                        "frequency": ink.frequency,
+                        "angle": ink.angle,
+                        "dot_shape": ink.dot_shape.value,
+                    }
+                    for ink in o.inks
+                ],
+            },
+            "graphics": {
+                "flatness": g.flatness,
+                "font_download": g.font_download.value,
+                "postscript_level": g.postscript_level.value,
+                "data_format": g.data_format.value,
+                "compatible_gradient_printing": g.compatible_gradient_printing,
+                "raster_effects_resolution": g.raster_effects_resolution,
+            },
+            "color_management": {
+                "document_profile": c.document_profile,
+                "color_handling": c.color_handling.value,
+                "printer_profile": c.printer_profile,
+                "rendering_intent": c.rendering_intent.value,
+                "preserve_rgb_numbers": c.preserve_rgb_numbers,
+            },
+            "advanced": {
+                "print_as_bitmap": a.print_as_bitmap,
+                "overprint_flattener_preset": a.overprint_flattener_preset.value,
+            },
+        }
+
     def _is_brushed_stroke(self, path: tuple[int, ...]) -> bool:
         elem = self.get_element(path) if self._document is not None else None
         brush = elem.get("stroke_brush") if isinstance(elem, dict) else None
@@ -2087,10 +2186,7 @@ class StateStore:
         _op_layer_on_path()
         from geometry.test_json import test_json_to_document
         from workspace_interpreter.effects import _element_evaluated_bbox
-        try:
-            doc = test_json_to_document(json.dumps(self._document))
-        except Exception:
-            return []
+        doc = test_json_to_document(json.dumps(self._document))
         occupied: list[tuple[float, float, float, float]] = []
         for li, layer in enumerate(doc.layers):
             children = getattr(layer, "children", ()) or ()

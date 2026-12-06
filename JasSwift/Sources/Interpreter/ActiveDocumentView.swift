@@ -202,6 +202,10 @@ public func buildActiveDocumentView(
             "has_filename": false,
             "filename": "",
             "document_setup": documentSetupView(.default),
+            // No document: every paragraph field at its declared default, as
+            // the spec and the reference (row 424); both paragraph dialogs'
+            // `init:` read it, and the panel menu opens them without a guard.
+            "paragraph_wrappers": paragraphJustificationValues(model: nil),
             "print_preferences": printPreferencesView(.default),
             "artboards_count": 0,
             "next_artboard_name": "Artboard 1",

@@ -294,3 +294,19 @@ import Foundation
     let none = buildActiveDocumentView(model: nil, layersPanelSelection: [[0, 0], [0, 1]])
     #expect(none["layers_panel_selection_groupable"] as? Bool == false, "no document")
 }
+
+// Row 424. With no document the view still carries `paragraph_wrappers`, as
+// the spec says ("With no paragraph selected every field is its default",
+// runtime_contexts.yaml) and as the reference builds it: the Paragraph panel
+// menu's Justification… and Hyphenation… have no document guard, and their
+// `init:` reads these nineteen fields. The expectation is DERIVED: a document
+// with nothing selected reads the defaults by another path, which the shared
+// corpus's `*_with_nothing_selected_shows_the_defaults` cases pin.
+@Test func activeDocumentNilModelCarriesTheParagraphWrapperDefaults() {
+    let none = buildActiveDocumentView(model: nil)["paragraph_wrappers"] as? [String: Any]
+    let empty = buildActiveDocumentView(model: Model(document: Document(layers: [Layer(children: [])])))["paragraph_wrappers"] as? [String: Any]
+    #expect(empty?.count == 19, "the control: a document with nothing selected reads all nineteen")
+    #expect(none != nil, "no document: present, never absent")
+    #expect(none.map { NSDictionary(dictionary: $0) } == empty.map { NSDictionary(dictionary: $0) },
+            "no document: the same nineteen defaults as a document with nothing selected")
+}
