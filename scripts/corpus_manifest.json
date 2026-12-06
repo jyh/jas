@@ -270,6 +270,22 @@
       },
       "notes": "THE BARE-VERB LAW (STATUS-jas row 378): one case per bare verb the schema declares ($defs.effect's string enum; every runner derives the list from the schema and refuses a verb with no case). Four runners read it: the reference, the engine (run_batch with the production EngineHost), the web runner (run_yaml_effects_named) and the Mac's action route (LayersPanel.runEffectsForTest). Row 376's defect, the web dropping every bare verb its bare branch did not name, is the mutant it exists for."
     },
+    "test_fixtures/set_literals": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "reference",
+        "rust",
+        "swift"
+      ],
+      "port_symmetry": true,
+      "runner_symmetry": true,
+      "checker": null,
+      "checker_gap": "None needed: each case pins the values its runner must read back after one set: effect, so each runner compares against the corpus directly.",
+      "claim_style": {
+        "swift": "path reference (test_fixtures/set_literals/set_literals.json in Tests/SetLiteralLawTests.swift) + data references"
+      },
+      "notes": "THE SET-LITERAL LAW (STATUS-jas row 442): a string in set: is an expression; any other YAML value (bool, number, null, list, map) is stored as itself and not walked. Row 442's defect: the Mac's set: evaluated a list or map literal to null. The reference and Rust readers land with their own change; until then this row reds the corpus gate, by design."
+    },
     "test_fixtures/unknown_effect": {
       "kind": "fixtures",
       "required_consumers": [
