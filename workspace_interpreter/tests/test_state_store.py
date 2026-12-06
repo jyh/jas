@@ -460,3 +460,83 @@ class TestDialogProperties:
         store.set_dialog("bl", 128)
         # Original was #ff0000 (r=255, g=0, b=0), set bl=128
         assert store.get_dialog("color") == "#ff0080"
+
+
+class TestActiveDocumentParagraphWrappers:
+    """active_document.paragraph_wrappers exposes the nineteen Justification
+    and Hyphenation dialog fields derived from selected paragraph wrappers."""
+
+    def test_no_document_returns_all_nineteen_defaults(self):
+        pw = StateStore()._active_document_view()["paragraph_wrappers"]
+        assert len(pw) == 19
+        assert pw["word_spacing_min"] == 80
+        assert pw["word_spacing_desired"] == 100
+        assert pw["word_spacing_max"] == 133
+        assert pw["letter_spacing_min"] == 0
+        assert pw["letter_spacing_desired"] == 0
+        assert pw["letter_spacing_max"] == 0
+        assert pw["glyph_scaling_min"] == 100
+        assert pw["glyph_scaling_desired"] == 100
+        assert pw["glyph_scaling_max"] == 100
+        assert pw["auto_leading"] == 120
+        assert pw["single_word_justify"] == "justify"
+        assert pw["hyphenate"] is False
+        assert pw["hyphenate_min_word"] == 6
+        assert pw["hyphenate_min_before"] == 2
+        assert pw["hyphenate_min_after"] == 2
+        assert pw["hyphenate_limit"] == 0
+        assert pw["hyphenate_zone"] == 0
+        assert pw["hyphenate_bias"] == 0
+        assert pw["hyphenate_capitalized"] is False
+
+    def test_partial_document_falls_back_to_defaults(self):
+        store = StateStore(document={"layers": [], "selection": [(0,)]})
+        pw = store._active_document_view()["paragraph_wrappers"]
+        assert len(pw) == 19
+        assert pw["word_spacing_min"] == 80
+        assert pw["hyphenate"] is False
+
+    def test_agreement_and_mixed_selection_across_wrappers(self):
+        import json
+        from workspace_interpreter.state_store import _op_layer_on_path
+        _op_layer_on_path()
+        from document.document import Document, ElementSelection, Layer, Selection
+        from geometry.element import Text
+        from geometry.test_json import document_to_test_json
+        from geometry.tspan import Tspan
+
+        t = Text(
+            x=0.0,
+            y=0.0,
+            content="onetwo",
+            tspans=(
+                Tspan(
+                    id=0,
+                    jas_role="paragraph",
+                    jas_word_spacing_min=80.0,
+                    jas_word_spacing_desired=95.0,
+                    jas_hyphenate=True,
+                ),
+                Tspan(id=1, content="one"),
+                Tspan(
+                    id=2,
+                    jas_role="paragraph",
+                    # Absent word_spacing_min resolves to default 80 (int),
+                    # agreeing numerically with 80.0 above.
+                    jas_word_spacing_desired=110.0,
+                    jas_hyphenate=True,
+                ),
+                Tspan(id=3, content="two"),
+            ),
+        )
+        doc = Document(
+            layers=(Layer(name="L1", children=(t,)),),
+            selection=Selection((ElementSelection(path=(0, 0)),)),
+        )
+        store = StateStore(document=json.loads(document_to_test_json(doc)))
+        pw = store._active_document_view()["paragraph_wrappers"]
+        assert pw["word_spacing_min"] == 80.0
+        assert pw["word_spacing_desired"] is None
+        assert pw["hyphenate"] is True
+        assert pw["hyphenate_min_word"] == 6
+        assert pw["single_word_justify"] == "justify"

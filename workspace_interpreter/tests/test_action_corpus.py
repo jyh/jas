@@ -142,11 +142,6 @@ REFERENCE_DIFFERS: set[tuple[str, str]] = set()
 # mismatch fails, and any listed entry that matches, names a nonexistent
 # case, or names a case that is not EQUAL fails as stale.
 REFERENCE_ORACLE_DIFFERS: set[tuple[str, str, str]] = {
-    ("artboard_actions.json", "open_paragraph_hyphenation_shows_the_selections_values_and_blanks_a_difference", "expected_dialog"),
-    ("artboard_actions.json", "open_paragraph_hyphenation_with_nothing_selected_shows_the_defaults", "expected_dialog"),
-    ("artboard_actions.json", "open_paragraph_justification_leaves_a_differing_field_blank", "expected_dialog"),
-    ("artboard_actions.json", "open_paragraph_justification_shows_the_selections_values", "expected_dialog"),
-    ("artboard_actions.json", "open_paragraph_justification_with_nothing_selected_shows_the_defaults", "expected_dialog"),
     ("artboard_actions.json", "open_print_dialog_opens_on_the_declared_defaults", "expected_dialog"),
     ("artboard_actions.json", "quit_with_an_edited_document_asks_to_save", "expected_dialog"),
     ("color_actions.json", "open_swatch_options_create_keeps_the_unpassed_fields_null", "expected_dialog"),

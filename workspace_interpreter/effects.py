@@ -2245,7 +2245,7 @@ def apply_stroke_panel_to_selection(
     fields that own no element attribute.
     """
     from geometry.element import (
-        element_stroke, with_stroke, profile_to_width_points,
+        element_stroke, map_paintable, profile_to_width_points, with_stroke,
     )
     from workspace_interpreter.stroke_law import (
         PROFILE_REDERIVING_GROUPS, WIDTH, stroke_edit_group,
@@ -2285,13 +2285,8 @@ def apply_stroke_panel_to_selection(
     committed_width = float(committed_width)
 
     if doc.selection:
-        new_doc = doc
-        for es in doc.selection:
-            try:
-                elem = new_doc.get_element(es.path)
-            except Exception:
-                continue
-            base = element_stroke(elem)
+        def _edit_leaf(leaf):
+            base = element_stroke(leaf)
             base_attrs = (_stroke_to_attrs(base) if base is not None
                           else fallback_attrs)
             new_attrs = stroke_with_group(
@@ -2300,8 +2295,16 @@ def apply_stroke_panel_to_selection(
             # it, so the element's own colour object goes straight back —
             # the hex in base_attrs would demote its space, drop its alpha
             # and quantise it to 8 bits.
-            new_elem = with_stroke(elem, _stroke_from_attrs(
+            return with_stroke(leaf, _stroke_from_attrs(
                 new_attrs, color=(base or fallback).color))
+
+        new_doc = doc
+        for es in doc.selection:
+            try:
+                elem = new_doc.get_element(es.path)
+            except Exception:
+                continue
+            new_elem = map_paintable(elem, _edit_leaf)
             if new_elem is not elem:
                 new_doc = new_doc.replace_element(es.path, new_elem)
         if new_doc is not doc:
@@ -2893,33 +2896,37 @@ def subscribe_active_color(store: StateStore, controller_getter) -> None:
     :func:`workspace_interpreter.stroke_law.recolor_stroke`.
     """
     from geometry.element import (
-        Color, Fill, element_fill, element_stroke, with_fill, with_stroke,
+        Color, Fill, element_fill, element_stroke, map_paintable,
+        with_fill, with_stroke,
     )
     from workspace_interpreter.stroke_law import recolor_fill, recolor_stroke
 
     def _recolor_selection(ctrl, hex_color: str, *, stroke_side: bool) -> None:
-        """Map the selection, replacing only the colour on each element."""
+        """Map the selection, replacing only the colour on each paintable leaf."""
         doc = ctrl.model.document
         new_doc = doc
+        if stroke_side:
+            def _edit_leaf(leaf):
+                base = element_stroke(leaf)
+                attrs = recolor_stroke(
+                    _stroke_to_attrs(base) if base is not None else None,
+                    hex_color)
+                return with_stroke(leaf, _stroke_from_attrs(attrs))
+        else:
+            def _edit_leaf(leaf):
+                base = element_fill(leaf)
+                attrs = recolor_fill(
+                    {"opacity": base.opacity} if base is not None else None,
+                    hex_color)
+                return with_fill(leaf, Fill(
+                    color=Color.from_hex(attrs["color"]) or Color.BLACK,
+                    opacity=attrs["opacity"]))
         for es in doc.selection:
             try:
                 elem = new_doc.get_element(es.path)
             except Exception:
                 continue
-            if stroke_side:
-                base = element_stroke(elem)
-                attrs = recolor_stroke(
-                    _stroke_to_attrs(base) if base is not None else None,
-                    hex_color)
-                new_elem = with_stroke(elem, _stroke_from_attrs(attrs))
-            else:
-                base = element_fill(elem)
-                attrs = recolor_fill(
-                    {"opacity": base.opacity} if base is not None else None,
-                    hex_color)
-                new_elem = with_fill(elem, Fill(
-                    color=Color.from_hex(attrs["color"]) or Color.BLACK,
-                    opacity=attrs["opacity"]))
+            new_elem = map_paintable(elem, _edit_leaf)
             if new_elem is not elem:
                 new_doc = new_doc.replace_element(es.path, new_elem)
         if new_doc is not doc:

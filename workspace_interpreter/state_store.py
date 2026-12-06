@@ -210,6 +210,70 @@ def _bundled_preferences():
         return None
 
 
+#: The nineteen Justification and Hyphenation dialog fields exposed under
+#: ``active_document.paragraph_wrappers``, paired with the dialog whose
+#: ``state:`` declares each field's default and the backing ``Tspan`` attribute.
+#: Mirrors Rust ``paragraph_host::paragraph_dialog_values``.
+_PARAGRAPH_WRAPPER_FIELDS: tuple[tuple[str, str, str], ...] = (
+    ("word_spacing_min", "paragraph_justification", "jas_word_spacing_min"),
+    ("word_spacing_desired", "paragraph_justification", "jas_word_spacing_desired"),
+    ("word_spacing_max", "paragraph_justification", "jas_word_spacing_max"),
+    ("letter_spacing_min", "paragraph_justification", "jas_letter_spacing_min"),
+    ("letter_spacing_desired", "paragraph_justification", "jas_letter_spacing_desired"),
+    ("letter_spacing_max", "paragraph_justification", "jas_letter_spacing_max"),
+    ("glyph_scaling_min", "paragraph_justification", "jas_glyph_scaling_min"),
+    ("glyph_scaling_desired", "paragraph_justification", "jas_glyph_scaling_desired"),
+    ("glyph_scaling_max", "paragraph_justification", "jas_glyph_scaling_max"),
+    ("auto_leading", "paragraph_justification", "jas_auto_leading"),
+    ("single_word_justify", "paragraph_justification", "jas_single_word_justify"),
+    ("hyphenate", "paragraph_hyphenation", "jas_hyphenate"),
+    ("hyphenate_min_word", "paragraph_hyphenation", "jas_hyphenate_min_word"),
+    ("hyphenate_min_before", "paragraph_hyphenation", "jas_hyphenate_min_before"),
+    ("hyphenate_min_after", "paragraph_hyphenation", "jas_hyphenate_min_after"),
+    ("hyphenate_limit", "paragraph_hyphenation", "jas_hyphenate_limit"),
+    ("hyphenate_zone", "paragraph_hyphenation", "jas_hyphenate_zone"),
+    ("hyphenate_bias", "paragraph_hyphenation", "jas_hyphenate_bias"),
+    ("hyphenate_capitalized", "paragraph_hyphenation", "jas_hyphenate_capitalized"),
+)
+
+
+@functools.lru_cache(maxsize=1)
+def _paragraph_dialog_defaults() -> dict[str, object]:
+    """Read the nineteen Justification and Hyphenation dialog defaults once
+    from each dialog's declared ``state:`` block (mirrors Rust
+    ``paragraph_host::paragraph_dialog_values``)."""
+    import os
+    import yaml
+
+    dialogs_dir = os.path.join(os.path.dirname(__file__), "..", "workspace", "dialogs")
+    states: dict[str, dict] = {}
+    for dialog_id in ("paragraph_justification", "paragraph_hyphenation"):
+        path = os.path.join(dialogs_dir, f"{dialog_id}.yaml")
+        try:
+            with open(path, encoding="utf-8") as f:
+                raw = yaml.safe_load(f) or {}
+            entry = raw.get(dialog_id)
+            states[dialog_id] = entry.get("state", {}) if isinstance(entry, dict) else {}
+        except (OSError, ValueError):
+            states[dialog_id] = {}
+    defaults: dict[str, object] = {}
+    for key, dialog_id, _attr in _PARAGRAPH_WRAPPER_FIELDS:
+        spec = states.get(dialog_id, {}).get(key)
+        defaults[key] = spec.get("default") if isinstance(spec, dict) else None
+    return defaults
+
+
+def _paragraph_value_same(a, b) -> bool:
+    """Two dialog field values as one: numbers by value within 1e-9
+    (``45`` is ``45.0``), booleans never equated to ints, the rest exact.
+    Mirrors Rust ``paragraph_host::json_same``."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return isinstance(a, bool) and isinstance(b, bool) and a == b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return abs(float(a) - float(b)) < 1e-9
+    return a == b
+
+
 # The Layers tree's display label per element (Rust `tree_type_label`): the
 # test-JSON `type`, and for a live element its `kind`.
 _TREE_TYPE_LABELS = {
@@ -1798,6 +1862,7 @@ class StateStore:
                 "selection_count": selection_count,
                 "element_selection": element_selection,
                 "document_setup": {},
+                "paragraph_wrappers": self._paragraph_wrappers_view(),
                 **brush_facts,
                 **artboards_common,
             }
@@ -1904,9 +1969,49 @@ class StateStore:
             "selection_count": selection_count,
             "element_selection": element_selection,
             "document_setup": self._document_setup_view(),
+            "paragraph_wrappers": self._paragraph_wrappers_view(),
             **brush_facts,
             **artboards_common,
         }
+
+    def _paragraph_wrappers_view(self) -> dict:
+        """Build ``active_document.paragraph_wrappers`` (nineteen Justification
+        and Hyphenation dialog fields; mirrors Rust
+        ``paragraph_host::paragraph_dialog_values``).
+
+        Each field is the value every selected paragraph wrapper agrees on,
+        ``None`` where they differ, and an absent attribute reads as its
+        dialog's declared default. With no paragraph selected (or no document),
+        every field is its default.
+        """
+        defaults = _paragraph_dialog_defaults()
+        if self._document is None or not self._canvas_selection_paths():
+            return dict(defaults)
+        import json
+        _op_layer_on_path()
+        from geometry.test_json import test_json_to_document
+        from workspace_interpreter.paragraph_law import selected_wrappers
+        try:
+            doc = test_json_to_document(json.dumps(self._document))
+        except Exception:
+            return dict(defaults)
+        wrappers = selected_wrappers(doc)
+        if not wrappers:
+            return dict(defaults)
+        out: dict = {}
+        for key, _dialog_id, attr in _PARAGRAPH_WRAPPER_FIELDS:
+            default = defaults[key]
+            values = [
+                v if (v := getattr(w, attr)) is not None else default
+                for w in wrappers
+            ]
+            first = values[0]
+            out[key] = (
+                first
+                if all(_paragraph_value_same(v, first) for v in values[1:])
+                else None
+            )
+        return out
 
     def _document_setup_view(self) -> dict:
         """Build `active_document.document_setup` (fifteen fields; mirrors
