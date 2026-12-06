@@ -5672,9 +5672,18 @@ mod tests {
             let name = tc["name"].as_str().unwrap();
             let want = &tc["expected_dialog"];
             let e = engine_on(tc["setup_svg"].as_str().unwrap());
+            let case_panel = tc
+                .get("panel")
+                .and_then(|v| v.as_str())
+                .map(crate::interpreter::state_store::panel_content_id);
             let mut last = (String::new(), String::new());
             for act in tc["actions"].as_array().unwrap() {
-                last = dispatch(e, &act.to_string());
+                let mut req = act.clone();
+                if let (Some(pid), Some(obj)) = (case_panel.as_deref(), req.as_object_mut()) {
+                    obj.entry("panel".to_string())
+                        .or_insert_with(|| serde_json::Value::String(pid.to_string()));
+                }
+                last = dispatch(e, &req.to_string());
             }
             let (reply, err) = &last;
             let reply_dialog = serde_json::from_str::<serde_json::Value>(reply).ok()
