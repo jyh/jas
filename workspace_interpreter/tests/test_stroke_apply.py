@@ -636,3 +636,118 @@ class TestProfilePerLeafThroughContainers:
         exp = profile_to_width_points("taper_end", 6.0, False)
         assert model.document.get_element((0, 0)).width_points == exp
         assert model.document.get_element((0, 1)).width_points == exp
+
+
+class TestPaintWritesRecurseIntoGroups:
+    def test_weight_edit_on_group_updates_both_members_widths(self):
+        from document.controller import Controller
+        from document.document import Document, ElementSelection, Selection
+        from document.model import Model
+        from geometry.element import (
+            Color, Group, Layer, Line, LineCap, Stroke, profile_to_width_points,
+        )
+        from workspace_interpreter.effects import apply_stroke_panel_to_selection
+        from workspace_interpreter.state_store import StateStore
+
+        red = Color.from_hex("#cc0000")
+        blue = Color.from_hex("#0000cc")
+        thin = Line(
+            x1=0, y1=0, x2=100, y2=0,
+            stroke=Stroke(color=red, width=2.0, linecap=LineCap.ROUND),
+        )
+        thick = Line(
+            x1=0, y1=20, x2=100, y2=20,
+            stroke=Stroke(color=blue, width=10.0, linecap=LineCap.SQUARE),
+        )
+        grp = Group(children=(thin, thick))
+        doc = Document(
+            layers=(Layer(children=(grp,)),),
+            selection=Selection((ElementSelection((0, 0)),)),
+        )
+        model = Model(document=doc)
+        ctrl = Controller(model)
+        store = StateStore()
+        _seed_panel(store, weight=6.0, profile="taper_end", profile_flipped=False)
+
+        apply_stroke_panel_to_selection(store, ctrl, "stroke_width")
+
+        got_thin, got_thick = model.document.get_element((0, 0)).children
+        assert got_thin.stroke.width == 6.0
+        assert got_thick.stroke.width == 6.0
+        assert got_thin.stroke.color == red
+        assert got_thick.stroke.color == blue
+        assert got_thin.stroke.linecap == LineCap.ROUND
+        assert got_thick.stroke.linecap == LineCap.SQUARE
+        exp = profile_to_width_points("taper_end", 6.0, False)
+        assert got_thin.width_points == exp
+        assert got_thick.width_points == exp
+
+    def test_stroke_colour_pick_on_group_recolors_both_members(self):
+        from document.controller import Controller
+        from document.document import Document, ElementSelection, Selection
+        from document.model import Model
+        from geometry.element import Color, Group, Layer, Rect, Stroke
+        from workspace_interpreter.effects import subscribe_active_color
+        from workspace_interpreter.state_store import StateStore
+
+        a = Rect(
+            x=0, y=0, width=40, height=40,
+            stroke=Stroke(color=Color.from_hex("#222222"), width=2.0, opacity=0.5),
+        )
+        b = Rect(
+            x=60, y=0, width=40, height=40,
+            stroke=Stroke(color=Color.from_hex("#444444"), width=7.0, opacity=0.9),
+        )
+        grp = Group(children=(a, b))
+        doc = Document(
+            layers=(Layer(children=(grp,)),),
+            selection=Selection((ElementSelection((0, 0)),)),
+        )
+        model = Model(document=doc)
+        ctrl = Controller(model)
+        store = StateStore()
+        subscribe_active_color(store, lambda: ctrl)
+
+        store.set("stroke_color", "#ff0000")
+
+        got_a, got_b = model.document.get_element((0, 0)).children
+        assert got_a.stroke.color == Color.from_hex("#ff0000")
+        assert got_b.stroke.color == Color.from_hex("#ff0000")
+        assert got_a.stroke.width == 2.0
+        assert got_b.stroke.width == 7.0
+        assert got_a.stroke.opacity == 0.5
+        assert got_b.stroke.opacity == 0.9
+
+    def test_fill_colour_pick_on_group_recolors_both_members(self):
+        from document.controller import Controller
+        from document.document import Document, ElementSelection, Selection
+        from document.model import Model
+        from geometry.element import Color, Fill, Group, Layer, Rect
+        from workspace_interpreter.effects import subscribe_active_color
+        from workspace_interpreter.state_store import StateStore
+
+        a = Rect(
+            x=0, y=0, width=40, height=40,
+            fill=Fill(color=Color.from_hex("#111111"), opacity=0.4),
+        )
+        b = Rect(
+            x=60, y=0, width=40, height=40,
+            fill=Fill(color=Color.from_hex("#333333"), opacity=0.8),
+        )
+        grp = Group(children=(a, b))
+        doc = Document(
+            layers=(Layer(children=(grp,)),),
+            selection=Selection((ElementSelection((0, 0)),)),
+        )
+        model = Model(document=doc)
+        ctrl = Controller(model)
+        store = StateStore()
+        subscribe_active_color(store, lambda: ctrl)
+
+        store.set("fill_color", "#00ff00")
+
+        got_a, got_b = model.document.get_element((0, 0)).children
+        assert got_a.fill.color == Color.from_hex("#00ff00")
+        assert got_b.fill.color == Color.from_hex("#00ff00")
+        assert got_a.fill.opacity == 0.4
+        assert got_b.fill.opacity == 0.8
