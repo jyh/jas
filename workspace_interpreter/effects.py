@@ -1518,10 +1518,16 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
                         schema, diagnostics)
         return None
 
-    # set: { key: expr, ... }
+    # set: { key: expr_or_literal, ... }
+    # A string is evaluated as an expression; any other YAML literal (bool,
+    # number, null, list, dict) is kept as itself, matching Rust's runners
+    # (without _dispatch_param's bare-identifier fallback).
     if "set" in effect:
         if schema is not None:
-            evaluated = {k: _eval(v, store, ctx) for k, v in effect["set"].items()}
+            evaluated = {
+                k: (_eval(v, store, ctx) if isinstance(v, str) else v)
+                for k, v in effect["set"].items()
+            }
             apply_set_schemadriven(
                 evaluated, store, schema,
                 diagnostics if diagnostics is not None else [],
@@ -1534,7 +1540,7 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
             # _set_by_scoped_target. Unscoped keys continue to write
             # to the global state map (legacy behavior).
             for key, expr in effect["set"].items():
-                value = _eval(expr, store, ctx)
+                value = _eval(expr, store, ctx) if isinstance(expr, str) else expr
                 _set_by_scoped_target(store, key, value)
         return
 
