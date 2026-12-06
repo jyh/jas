@@ -31,6 +31,7 @@ runtime_contexts:
       layers_panel_selection_orphan_count: 0
       symbol_usage: {}
       document_setup: {}
+      print_preferences: {}
       artboards_count: 0
       artboards_panel_selection_ids: []
       deletable_empty_artboard_ids: []
@@ -204,6 +205,21 @@ runtime_contexts:
           checked from it. Empty when no document is open, so every field
           reads as absent there. Declared here when that menu item became the
           first panel-menu read of it (row 192).
+      print_preferences:
+        type: object
+        description: >
+          The document's Print dialog preferences (PRINT.md §Phase 1B–6):
+          top-level General settings (preset_name, printer_name, copies,
+          collate, reverse_order, artboard_range_mode, artboard_range,
+          ignore_artboards, skip_blank_artboards, media_size, media_width,
+          media_height, orientation, auto_rotate, transverse, print_layers,
+          placement_x, placement_y, scaling_mode, custom_scale,
+          tile_overlap_h, tile_overlap_v, tile_range) and five nested
+          sub-records (marks_and_bleed, output with its inks list, graphics,
+          color_management, advanced), with enums encoded as their canonical
+          strings. Built by every active port's active-document view; the
+          Print dialog seeds its fields from it. Empty when no document is
+          open, so every field reads as absent there.
       # Artboards-panel rollups (ARTBOARDS.md § Artboard data model). Built by
       # every port's active-document view since the artboards work landed and
       # read by artboards.yaml's menu, context menu and keyboard rows; declared
