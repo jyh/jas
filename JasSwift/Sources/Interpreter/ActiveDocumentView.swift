@@ -276,7 +276,9 @@ public func buildActiveDocumentView(
     // reference and Rust do.
     let layersPanelSelectionGroupable: Bool = {
         guard let parent = layersPanelSelection.first?.dropLast() else { return false }
-        return layersPanelSelection.allSatisfy { $0.count != 1 && $0.dropLast() == parent }
+        // `> 1`, not `!= 1`: a length-0 path is not below top level either
+        // (the reference and Rust test length > 1; STATUS-jas row 432).
+        return layersPanelSelection.allSatisfy { $0.count > 1 && $0.dropLast() == parent }
     }()
     let topLevelSelected = layersPanelSelection
         .filter { $0.count == 1 }
