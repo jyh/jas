@@ -141,9 +141,7 @@ REFERENCE_DIFFERS: set[tuple[str, str]] = set()
 # expected_can_undo, expected_can_redo. Two-sided check: any unlisted
 # mismatch fails, and any listed entry that matches, names a nonexistent
 # case, or names a case that is not EQUAL fails as stale.
-REFERENCE_ORACLE_DIFFERS: set[tuple[str, str, str]] = {
-    ("color_actions.json", "open_swatch_options_create_keeps_the_unpassed_fields_null", "expected_dialog"),
-}
+REFERENCE_ORACLE_DIFFERS: set[tuple[str, str, str]] = set()
 
 _COMPARED_ORACLE_KEYS = (
     "expected_dialog",
@@ -459,9 +457,17 @@ def _run_case(fixture_name: str, tc: dict) -> tuple[str, list[str], StateStore]:
                     f"{fixture_name}/{case_name}: undeclared action {action_name!r}"
                 )
             action_spec = W["actions"][action_name]
-            cat = action_spec.get("category")
-            if isinstance(cat, str) and cat and panel_content_id(cat) in W["panels"]:
-                store.set_active_panel(cat)
+            case_panel = tc.get("panel")
+            if case_panel is not None:
+                assert (
+                    isinstance(case_panel, str)
+                    and panel_content_id(case_panel) in W["panels"]
+                ), f"{fixture_name}/{case_name}: unknown panel {case_panel!r}"
+                store.set_active_panel(case_panel)
+            else:
+                cat = action_spec.get("category")
+                if isinstance(cat, str) and cat and panel_content_id(cat) in W["panels"]:
+                    store.set_active_panel(cat)
             _sync_selection_colors(store)
 
             params = dict(step.get("params") or {})
@@ -601,6 +607,45 @@ def test_json_value_eq_and_oracle_guards():
             raise AssertionError(f"expected AssertionError containing {expected_frag!r}")
 
 
+def test_case_named_panel_overrides_action_category():
+    """A case naming ``panel`` activates THAT panel rather than its action's
+    ``category`` panel; a case without ``panel`` keeps the category fallback."""
+    base = {
+        "name": "named_panel_probe",
+        "setup_svg": "rect_with_stroke.svg",
+        "actions": [
+            {
+                "action": "open_swatch_options",
+                "params": {"mode": "create", "color": "#ff0000"},
+            }
+        ],
+        "expected_json": "open_swatch_options_create_expected.json",
+    }
+    assert W["actions"]["open_swatch_options"]["category"] == "swatches"
+
+    # Naming a panel OTHER than the action's category (`swatches`) activates
+    # the named panel (`brushes_panel_content`), whose `selected_library` is
+    # `default_brushes` rather than Swatches' `web_colors`.
+    for panel_spelling in ("brushes_panel_content", "brushes"):
+        tc = dict(base, panel=panel_spelling)
+        outcome, verbs, store = _run_case("inline", tc)
+        assert outcome == "EQUAL" and not verbs, (outcome, verbs)
+        assert store.get_active_panel_id() == "brushes_panel_content", (
+            f"panel={panel_spelling!r}: active panel is {store.get_active_panel_id()!r}, "
+            f"expected 'brushes_panel_content'"
+        )
+        assert store.get_dialog_params()["library"] == "default_brushes", (
+            f"panel={panel_spelling!r}: dialog library is {store.get_dialog_params()['library']!r}, "
+            f"expected 'default_brushes'"
+        )
+
+    # Without `panel`, the runner still activates the action's category panel.
+    outcome, verbs, store = _run_case("inline", base)
+    assert outcome == "EQUAL" and not verbs, (outcome, verbs)
+    assert store.get_active_panel_id() == "swatches_panel_content"
+    assert store.get_dialog_params()["library"] == "web_colors"
+
+
 def test_action_corpus_against_reference():
     shipped = json.loads(SHIPPED_VERBS_PATH.read_text(encoding="utf-8"))
     declared_not_run = set(shipped["not_run"]["reference"])
@@ -674,5 +719,6 @@ def test_action_corpus_against_reference():
 if __name__ == "__main__":
     test_action_fixture_population()
     test_json_value_eq_and_oracle_guards()
+    test_case_named_panel_overrides_action_category()
     test_action_corpus_against_reference()
     print("PASS test_action_corpus")
