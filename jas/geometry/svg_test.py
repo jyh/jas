@@ -952,6 +952,76 @@ class SvgImportTest(absltest.TestCase):
         self.assertEqual(elem.aa_mode, "sharp")
         self.assertEqual(elem.kerning, "optical")
 
+    def test_svg_all_28_jas_attrs_roundtrip(self):
+        para_attrs = (
+            ("jas_role", "role", "paragraph"),
+            ("jas_left_indent", "left-indent", 12.5),
+            ("jas_right_indent", "right-indent", 8.25),
+            ("jas_hyphenate", "hyphenate", True),
+            ("jas_hanging_punctuation", "hanging-punctuation", True),
+            ("jas_list_style", "list-style", "bullet-disc"),
+            ("jas_space_before", "space-before", 6.0),
+            ("jas_space_after", "space-after", 4.5),
+            ("jas_word_spacing_min", "word-spacing-min", 75.0),
+            ("jas_word_spacing_desired", "word-spacing-desired", 95.0),
+            ("jas_word_spacing_max", "word-spacing-max", 140.0),
+            ("jas_letter_spacing_min", "letter-spacing-min", -5.0),
+            ("jas_letter_spacing_desired", "letter-spacing-desired", 2.0),
+            ("jas_letter_spacing_max", "letter-spacing-max", 10.0),
+            ("jas_glyph_scaling_min", "glyph-scaling-min", 90.0),
+            ("jas_glyph_scaling_desired", "glyph-scaling-desired", 102.0),
+            ("jas_glyph_scaling_max", "glyph-scaling-max", 115.0),
+            ("jas_auto_leading", "auto-leading", 135.0),
+            ("jas_single_word_justify", "single-word-justify", "center"),
+            ("jas_hyphenate_min_word", "hyphenate-min-word", 7.0),
+            ("jas_hyphenate_min_before", "hyphenate-min-before", 3.0),
+            ("jas_hyphenate_min_after", "hyphenate-min-after", 4.0),
+            ("jas_hyphenate_limit", "hyphenate-limit", 2.0),
+            ("jas_hyphenate_zone", "hyphenate-zone", 36.0),
+            ("jas_hyphenate_bias", "hyphenate-bias", 4.0),
+            ("jas_hyphenate_capitalized", "hyphenate-capitalized", True),
+        )
+        text_attrs = (
+            ("aa_mode", "aa-mode", "crisp"),
+            ("kerning", "kerning-mode", "optical"),
+        )
+        self.assertEqual(len(para_attrs), 26)
+        self.assertEqual(len(text_attrs), 2)
+
+        wrapper = Tspan(
+            id=0,
+            content="",
+            **{field: val for field, _svg_name, val in para_attrs},
+        )
+        t = Text(
+            x=10,
+            y=20,
+            content="hello",
+            tspans=(wrapper, Tspan(id=1, content="hello")),
+            **{field: val for field, _svg_name, val in text_attrs},
+        )
+        doc = Document(layers=(Layer(children=(t,)),))
+        svg = document_to_svg(doc)
+        self.assertIn('xmlns:jas="urn:jas:1"', svg)
+        for _field, svg_name, _val in para_attrs + text_attrs:
+            self.assertIn(f'jas:{svg_name}="', svg, f"missing jas:{svg_name}")
+        self.assertNotIn("urn:jas:1:", svg)
+
+        doc2 = svg_to_document(svg)
+        elem = doc2.layers[0].children[0]
+        self.assertIsInstance(elem, Text)
+        para = elem.tspans[0]
+        for field, svg_name, expected in para_attrs:
+            got = getattr(para, field)
+            if isinstance(expected, bool):
+                self.assertIs(got, expected, f"{field} (jas:{svg_name})")
+            else:
+                self.assertEqual(got, expected, f"{field} (jas:{svg_name})")
+        for field, svg_name, expected in text_attrs:
+            self.assertEqual(
+                getattr(elem, field), expected, f"{field} (jas:{svg_name})"
+            )
+
     def test_svg_bare_role_attr_on_tspan_is_not_read_as_jas_role(self):
         svg = (
             '<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1">'
