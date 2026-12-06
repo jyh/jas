@@ -709,6 +709,41 @@ def test_set_document_setup_field_back_to_default_clears_stale_store_value():
     assert store._document["document_setup"]["bleed_top"] == 0
 
 
+def test_set_print_preferences_field_back_to_default_clears_stale_store_value():
+    """Returning a `print_preferences` field to its default causes test JSON to
+    omit `print_preferences`; `apply_op` must carry the writer's default, not
+    the stale non-default dict."""
+    store = _store(Document(layers=(Layer(name="L", children=(_rect(),)),)))
+    run_effects([{"doc.set_print_preferences_field": {"field": "copies", "value": "3"}}], {}, store)
+    assert store._document["print_preferences"]["copies"] == 3
+    run_effects([{"doc.set_print_preferences_field": {"field": "copies", "value": "1"}}], {}, store)
+    assert store._document["print_preferences"]["copies"] == 1
+
+
+def test_set_artboard_options_field_back_to_default_clears_stale_store_value():
+    """Returning an `artboard_options` field to its default via `apply_op`
+    causes test JSON to omit `artboard_options`; `apply_op` must carry the
+    writer's default, not the stale non-default dict."""
+    store = _store(Document(layers=(Layer(name="L", children=(_rect(),)),)))
+    store.apply_op({"op": "set_artboard_options_field", "field": "fade_region_outside_artboard", "value": False})
+    assert store._document["artboard_options"]["fade_region_outside_artboard"] is False
+    store.apply_op({"op": "set_artboard_options_field", "field": "fade_region_outside_artboard", "value": True})
+    assert store._document["artboard_options"]["fade_region_outside_artboard"] is True
+
+
+def test_delete_sole_artboard_op_empties_artboards_and_clears_stale_store_value():
+    """`StateStore._store_shape` seeds at least one artboard on init and panel
+    YAML `enabled_when` prevents deleting the last artboard through the UI, but
+    `op_apply.apply_delete_artboard_by_id` itself enforces no floor and CAN
+    empty `doc.artboards`. When it does, test JSON omits `artboards`, so
+    `apply_op` must carry `[]`, not the stale pre-op artboard list."""
+    store = _store(Document(layers=(Layer(name="L", children=(_rect(),)),)))
+    assert len(store._document["artboards"]) == 1
+    sole_id = store._document["artboards"][0]["id"]
+    store.apply_op({"op": "delete_artboard_by_id", "id": sole_id})
+    assert store._document["artboards"] == []
+
+
 def test_delete_symbol_without_a_master_does_nothing():
     for panel in ({"selected_symbol": None}, {"selected_symbol": "no_such_master"}):
         store = _symbols_store(1)
