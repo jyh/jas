@@ -1861,6 +1861,8 @@ class StateStore:
                 "has_selection": has_selection,
                 "selection_count": selection_count,
                 "element_selection": element_selection,
+                "is_modified": False,
+                "any_modified": False,
                 "document_setup": {},
                 "paragraph_wrappers": self._paragraph_wrappers_view(),
                 **brush_facts,
@@ -1951,6 +1953,7 @@ class StateStore:
             bool(sel_paths)
             and all(len(p) > 1 and p[:-1] == sel_paths[0][:-1] for p in sel_paths)
         )
+        is_modified = self._model is not None and self._model.is_modified
         return {
             "top_level_layers": top_level_layers,
             "top_level_layer_paths": top_level_layer_paths,
@@ -1968,6 +1971,8 @@ class StateStore:
             "has_selection": has_selection,
             "selection_count": selection_count,
             "element_selection": element_selection,
+            "is_modified": is_modified,
+            "any_modified": is_modified,
             "document_setup": self._document_setup_view(),
             "paragraph_wrappers": self._paragraph_wrappers_view(),
             **brush_facts,

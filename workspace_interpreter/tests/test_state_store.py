@@ -540,3 +540,54 @@ class TestActiveDocumentParagraphWrappers:
         assert pw["hyphenate"] is True
         assert pw["hyphenate_min_word"] == 6
         assert pw["single_word_justify"] == "justify"
+
+
+class TestActiveDocumentIsModified:
+    """active_document.is_modified and active_document.any_modified reflect
+    the store's held Model's is_modified state (False when no document or no
+    Model is held, False on an unedited document, and False after undoing back
+    to the saved point)."""
+
+    def _rect_store(self) -> StateStore:
+        import json
+        from workspace_interpreter.state_store import _op_layer_on_path
+        _op_layer_on_path()
+        from document.document import Document, ElementSelection, Layer, Selection
+        from geometry.element import Rect
+        from geometry.test_json import document_to_test_json
+
+        doc = Document(
+            layers=(Layer(name="L1", children=(Rect(x=0.0, y=0.0, width=10.0, height=10.0),)),),
+            selection=Selection((ElementSelection(path=(0, 0)),)),
+        )
+        return StateStore(document=json.loads(document_to_test_json(doc)))
+
+    def test_no_document_reads_false(self):
+        view = StateStore()._active_document_view()
+        assert view["is_modified"] is False
+        assert view["any_modified"] is False
+
+    def test_unedited_document_reads_false_with_and_without_held_model(self):
+        store = self._rect_store()
+        view = store._active_document_view()
+        assert view["is_modified"] is False
+        assert view["any_modified"] is False
+        # Even once a Model is held (before any edit), both must still read False.
+        store._held_model()
+        view_with_model = store._active_document_view()
+        assert view_with_model["is_modified"] is False
+        assert view_with_model["any_modified"] is False
+
+    def test_edited_document_reads_true_and_undo_to_saved_point_reads_false(self):
+        store = self._rect_store()
+        store._held_model()
+        store.apply_op({"op": "set_document_setup_field", "field": "bleed_top", "value": 12.0})
+        store._held_model().commit_txn()
+        view_edited = store._active_document_view()
+        assert view_edited["is_modified"] is True
+        assert view_edited["any_modified"] is True
+
+        store.apply_op({"op": "undo"})
+        view_undone = store._active_document_view()
+        assert view_undone["is_modified"] is False
+        assert view_undone["any_modified"] is False
