@@ -387,6 +387,15 @@ private func runOne(
         // what it held before.
         var evaluated: [String: Any] = [:]
         for (key, expr) in pairs {
+            // A list or a map is a YAML literal and is stored as itself,
+            // unwalked, as the reference and Rust take it (SET_EFFECT.md
+            // section 4; the shared corpus test_fixtures/set_literals,
+            // STATUS-jas row 442). `evalExpr` reads anything but a string
+            // or a number as the empty expression, so it stored null.
+            if expr is [Any] || expr is [String: Any] {
+                evaluated[key] = expr
+                continue
+            }
             evaluated[key] = valueToAny(evalExpr(expr, store: store, ctx: ctx))
                 ?? NSNull()
         }
