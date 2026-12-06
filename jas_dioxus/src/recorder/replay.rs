@@ -495,7 +495,8 @@ pub fn run_key_group_json(group: &Value) -> String {
     canon_value(&Value::Array(arr))
 }
 
-#[cfg(all(test, feature = "web"))]
+#[cfg(feature = "web")]
+#[cfg(test)]
 mod named_panel_tests {
     use super::run_action_case_deferred;
     use serde_json::json;
