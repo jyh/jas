@@ -208,13 +208,18 @@ def _dispatch_param(v, store: StateStore, ctx: dict):
     evaluate the unknown identifier "True" to null. A string is an
     expression, except that a BARE identifier evaluating to null is its own
     name: `params: {target: artboard}` means the string "artboard". A null
-    from a path (`state.absent`) stays null."""
+    from a path (`state.absent`) stays null. A PATH value is encoded as its
+    `__path__` marker (matching Rust's `value_to_json`) so the callee reads
+    it back as a PATH rather than a stringified tuple."""
     if not isinstance(v, str):
         return v
-    value = _eval(v, store, ctx)
-    if value is None and v and all(c.isalnum() or c == "_" for c in v):
+    from workspace_interpreter.expr_types import ValueType
+    result = evaluate(v, store.eval_context(ctx))
+    if result.type == ValueType.NULL and v and all(c.isalnum() or c == "_" for c in v):
         return v
-    return value
+    if result.type == ValueType.CLOSURE:
+        return None
+    return _stored(result)
 
 
 def _stored(v):
@@ -2297,14 +2302,27 @@ def apply_stroke_panel_to_selection(
             model.edit_document(new_doc)
         # Width profiles are re-derived only when the edit can change
         # them: the profile shape / flip, or the weight they scale with.
+        # A weight edit gives every leaf the committed width, so the profile
+        # scales by it; any other edit leaves each leaf its own width, so
+        # the profile scales by THAT (per leaf, in the setter).
         if group in PROFILE_REDERIVING_GROUPS:
-            profile_width = (
-                committed_width if group == WIDTH
-                else (sel_stroke.width if sel_stroke is not None
-                      else committed_width))
-            controller.set_selection_width_profile(profile_to_width_points(
-                panel["profile"], profile_width,
-                bool(panel["profile_flipped"])))
+            width_override = committed_width if group == WIDTH else None
+            fallback_width = (
+                sel_stroke.width if sel_stroke is not None
+                else committed_width)
+            profile = panel["profile"]
+            flipped = bool(panel["profile_flipped"])
+
+            def _points_for(leaf):
+                if width_override is not None:
+                    w = width_override
+                else:
+                    leaf_stroke = element_stroke(leaf)
+                    w = (leaf_stroke.width if leaf_stroke is not None
+                         else fallback_width)
+                return profile_to_width_points(profile, w, flipped)
+
+            controller.set_selection_width_profile(_points_for)
 
     # The new-element defaults take the SAME field-scoped edit, built on
     # the default stroke — never on the selected element, whose width /

@@ -859,10 +859,9 @@ class SvgImportTest(absltest.TestCase):
         self.assertEqual(elem.tspans[2].rotate, 0.0)
 
     def test_svg_jas_role_emitted_on_tspan(self):
-        # Phase 1a: a wrapper Tspan with jas_role="paragraph" emits
-        # urn:jas:1:role="paragraph" on the <tspan> element. Full
-        # document round-trip through ElementTree is verified by the
-        # next test below; this one just locks down the emission.
+        # A wrapper Tspan with jas_role="paragraph" emits
+        # jas:role="paragraph" on the <tspan> element and declares
+        # xmlns:jas="urn:jas:1" on the root <svg>.
         from geometry.element import Layer, Text
         t = Text(
             x=10, y=20, content="hello",
@@ -873,13 +872,14 @@ class SvgImportTest(absltest.TestCase):
         layer = Layer(children=(t,))
         doc = Document(layers=(layer,))
         svg = document_to_svg(doc)
-        self.assertIn('urn:jas:1:role="paragraph"', svg)
+        self.assertIn('xmlns:jas="urn:jas:1"', svg)
+        self.assertIn('jas:role="paragraph"', svg)
         self.assertIn(">hello</tspan>", svg)
 
     def test_svg_phase1b1_paragraph_attrs_emitted_on_tspan(self):
         # text-align / text-align-last / text-indent serialise as bare
         # CSS-style attribute names; jas:space-before / jas:space-after
-        # use the urn:jas:1: prefix to keep XML namespace-friendly.
+        # use the jas: namespace prefix.
         from geometry.element import Layer, Text
         t = Text(
             x=10, y=20, content="X",
@@ -896,14 +896,75 @@ class SvgImportTest(absltest.TestCase):
         self.assertIn('text-align="justify"', svg)
         self.assertIn('text-align-last="left"', svg)
         self.assertIn('text-indent="-12"', svg)
-        self.assertIn('urn:jas:1:space-before="6"', svg)
-        self.assertIn('urn:jas:1:space-after="3"', svg)
+        self.assertIn('jas:space-before="6"', svg)
+        self.assertIn('jas:space-after="3"', svg)
 
-    # Full document SVG round-trip through ElementTree is deferred to
-    # Phase 1b alongside the xmlns:jas namespace work — Python's
-    # XML parser, like Foundation's XMLDocument and OCaml's Xmlm,
-    # rejects colon-prefixed attribute names without an explicit
-    # namespace declaration on the SVG root.
+    def test_svg_reads_paragraph_justified_fixture_jas_attrs(self):
+        import pathlib
+        fixture = (pathlib.Path(__file__).resolve().parents[2]
+                   / "test_fixtures" / "svg" / "paragraph_justified.svg")
+        doc = svg_to_document(fixture.read_text(encoding="utf-8"))
+        text_elem = doc.layers[0].children[0]
+        self.assertIsInstance(text_elem, Text)
+        para = text_elem.tspans[0]
+        self.assertEqual(para.jas_role, "paragraph")
+        self.assertEqual(para.jas_word_spacing_min, 70.0)
+        self.assertEqual(para.jas_word_spacing_desired, 95.0)
+        self.assertEqual(para.jas_word_spacing_max, 140.0)
+        self.assertEqual(para.jas_auto_leading, 110.0)
+        self.assertEqual(para.jas_single_word_justify, "left")
+
+    def test_svg_paragraph_wrapper_space_before_roundtrips(self):
+        t = Text(
+            x=10, y=20, content="hello",
+            tspans=(
+                Tspan(id=0, content="", jas_role="paragraph",
+                      jas_space_before=6.0, jas_space_after=3.0,
+                      jas_hyphenate=True, jas_hyphenate_capitalized=False),
+                Tspan(id=1, content="hello"),
+            ))
+        doc = Document(layers=(Layer(children=(t,)),))
+        svg = document_to_svg(doc)
+        self.assertIn('xmlns:jas="urn:jas:1"', svg)
+        self.assertNotIn("urn:jas:1:", svg)
+        doc2 = svg_to_document(svg)
+        self.assertEqual(len(doc2.layers), 1)
+        self.assertEqual(len(doc2.layers[0].children), 1)
+        elem = doc2.layers[0].children[0]
+        self.assertIsInstance(elem, Text)
+        self.assertEqual(elem.tspans[0].jas_role, "paragraph")
+        self.assertEqual(elem.tspans[0].jas_space_before, 6.0)
+        self.assertEqual(elem.tspans[0].jas_space_after, 3.0)
+        self.assertIs(elem.tspans[0].jas_hyphenate, True)
+        self.assertIs(elem.tspans[0].jas_hyphenate_capitalized, False)
+
+    def test_svg_text_aa_mode_and_kerning_mode_roundtrip(self):
+        t = Text(x=10, y=20, content="hi", aa_mode="sharp", kerning="optical")
+        doc = Document(layers=(Layer(children=(t,)),))
+        svg = document_to_svg(doc)
+        self.assertIn('xmlns:jas="urn:jas:1"', svg)
+        self.assertIn('jas:aa-mode="sharp"', svg)
+        self.assertIn('jas:kerning-mode="optical"', svg)
+        self.assertNotIn("urn:jas:1:", svg)
+        doc2 = svg_to_document(svg)
+        elem = doc2.layers[0].children[0]
+        self.assertIsInstance(elem, Text)
+        self.assertEqual(elem.aa_mode, "sharp")
+        self.assertEqual(elem.kerning, "optical")
+
+    def test_svg_bare_role_attr_on_tspan_is_not_read_as_jas_role(self):
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1">'
+            '<g><text x="0" y="0">'
+            '<tspan role="img">foreign</tspan>'
+            '<tspan jas:role="paragraph"></tspan>'
+            '</text></g></svg>'
+        )
+        doc = svg_to_document(svg)
+        elem = doc.layers[0].children[0]
+        self.assertIsInstance(elem, Text)
+        self.assertIsNone(elem.tspans[0].jas_role)
+        self.assertEqual(elem.tspans[1].jas_role, "paragraph")
 
     # ── DASH_ALIGN.md §Persistence ─────────────────────────────
 

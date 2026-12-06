@@ -520,13 +520,16 @@ written down here so the decision does not live only in a commit message:
   the new-element default — a display path must never do that. Two shapes
   for one job: unifying on the pull is the intended direction and wants
   its own pass.
-- **The profile stamp on a multi-selection.** A `profile` / `weight` edit
-  re-derives width points for the whole selection from ONE profile width:
-  the committed weight for a weight edit, else the FIRST selected
-  element's width. With mixed widths selected, the later elements get the
-  first element's profile scale. Correct fix is per-element re-derivation;
-  needs a decision on what the panel's profile picker means across a
-  mixed selection.
+- ~~**The profile stamp on a multi-selection.**~~ **DONE** — Rust
+  (`Controller::set_selection_width_profile` + `stroke_host.rs`) and the
+  reference (`Controller.set_selection_width_profile` +
+  `workspace_interpreter/effects.py`) now take a per-leaf callback and walk
+  through containers via `map_paintable`: a `weight` edit scales every
+  leaf's profile by the committed weight, and a `profile` / flip edit scales
+  each paintable leaf's width points by that leaf's own stroke width.
+  Pinned by `set_stroke_profile_scales_each_line_by_its_own_width` in
+  `test_fixtures/actions/stroke_profile_actions.json` and the grouped-lines
+  test in `workspace_interpreter/tests/test_stroke_apply.py`.
 - ~~**The Character-panel clobber.**~~ **DONE** — CHARPANEL, 2026-07-25.
   Both applies now take the committed `edited` field and write only its
   attribute group, preserving the rest from the element per element, off a

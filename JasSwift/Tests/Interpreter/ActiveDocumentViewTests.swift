@@ -283,6 +283,7 @@ import Foundation
         ([[0], [1]], false, "two top-level layers: one parent, but top level"),
         ([[0, 0], [0, 1, 0]], false, "different parents, different depths"),
         ([[0, 0], [1, 0]], false, "different parents, the same depth"),
+        ([[]], false, "the root path (length 0): not below top level"),
     ]
     for (selection, want, why) in rows {
         let v = buildActiveDocumentView(model: model, layersPanelSelection: selection)
