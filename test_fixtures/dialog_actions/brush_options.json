@@ -454,5 +454,152 @@
       }
     },
     "expected_can_undo": false
+  },
+  {
+    "name": "brush_options_library_edit_loads_three_differing_variation_rows",
+    "setup_svg": "rect_with_stroke.svg",
+    "note": "Row 412 follow-up (a G23 reviewer's NOTE 2): every other library_edit case loads angle and roundness as `fixed` with no bounds, so an init that swaps a row's min and max, reads another row's bounds, or reads another row's mode survives every arm. Here the three rows differ: angle random 10..45, roundness 20..80 then switched to fixed (the bounds kept), size random 2..12; all six bounds are distinct. Min and max are committed in `random` mode because the template shows them only there.",
+    "actions": [
+      {
+        "action": "open_brush_options",
+        "params": {
+          "mode": "create",
+          "library": "default_brushes"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "bo_name_input"
+          },
+          "event": "commit",
+          "value": "Three Rows"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "bo_cal_angle_mode"
+          },
+          "event": "commit",
+          "value": "random"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "bo_cal_angle_min"
+          },
+          "event": "commit",
+          "value": "10"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "bo_cal_angle_max"
+          },
+          "event": "commit",
+          "value": "45"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "bo_cal_roundness_mode"
+          },
+          "event": "commit",
+          "value": "random"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "bo_cal_roundness_min"
+          },
+          "event": "commit",
+          "value": "20"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "bo_cal_roundness_max"
+          },
+          "event": "commit",
+          "value": "80"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "bo_cal_roundness_mode"
+          },
+          "event": "commit",
+          "value": "fixed"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "bo_cal_size_mode"
+          },
+          "event": "commit",
+          "value": "random"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "bo_cal_size_min"
+          },
+          "event": "commit",
+          "value": "2"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "bo_cal_size_max"
+          },
+          "event": "commit",
+          "value": "12"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "action": "brush_options_confirm",
+            "label": "OK"
+          },
+          "event": "click"
+        }
+      },
+      {
+        "action": "open_brush_options",
+        "params": {
+          "mode": "library_edit",
+          "library": "default_brushes",
+          "brush_slug": "three_rows"
+        }
+      }
+    ],
+    "expected_dialog": {
+      "id": "brush_options",
+      "state": {
+        "brush_name": "Three Rows",
+        "angle_variation_mode": "random",
+        "angle_variation_min": 10,
+        "angle_variation_max": 45,
+        "roundness_variation_mode": "fixed",
+        "roundness_variation_min": 20,
+        "roundness_variation_max": 80,
+        "size_variation_mode": "random",
+        "size_variation_min": 2,
+        "size_variation_max": 12
+      }
+    },
+    "expected_document": "unchanged",
+    "expected_can_undo": false
   }
 ]
