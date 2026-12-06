@@ -530,6 +530,10 @@ written down here so the decision does not live only in a commit message:
   Pinned by `set_stroke_profile_scales_each_line_by_its_own_width` in
   `test_fixtures/actions/stroke_profile_actions.json` and the grouped-lines
   test in `workspace_interpreter/tests/test_stroke_apply.py`.
+- **The profile picker on a mixed selection (OPEN).** What the panel's
+  profile picker shows when the selected elements' profiles differ is still
+  undecided. The note above closed the per-element edit only; this question
+  was part of it and is kept here so it is not lost.
 - ~~**The Character-panel clobber.**~~ **DONE** — CHARPANEL, 2026-07-25.
   Both applies now take the committed `edited` field and write only its
   attribute group, preserving the rest from the element per element, off a
