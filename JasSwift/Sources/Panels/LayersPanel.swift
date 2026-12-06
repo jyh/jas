@@ -164,10 +164,15 @@ public enum LayersPanel {
     /// as platformEffects on the active Model. Injects
     /// active_document rollups and (if supplied) panel.layers_panel_selection
     /// into the evaluation context — needed by Group B actions.
+    /// `panelScope` is the scope of the panel the action is dispatched FROM, if
+    /// any (row 435): its keys fill `panel` only where the app-level scope below
+    /// LACKS them, as Rust's `merge_panel_scope`, so passing one can only turn a
+    /// null read into a value.
     public static func dispatchYamlAction(_ actionName: String, model: Model,
                                            panelSelection: [[Int]] = [],
                                            artboardsPanelSelection: [String] = [],
                                            params: [String: Any] = [:],
+                                           panelScope: [String: Any]? = nil,
                                            onCloseDialog: (() -> Void)? = nil,
                                            onLayoutOp: (([String: Any]) -> Void)? = nil) {
         switch actionName {
@@ -204,7 +209,8 @@ public enum LayersPanel {
         let params = mergeDeclaredParamDefaults(params, actionDef: actionDef)
 
         let ctx = actionContext(model: model, ws: ws, panelSelection: panelSelection,
-                                artboardsPanelSelection: artboardsPanelSelection, params: params)
+                                artboardsPanelSelection: artboardsPanelSelection, params: params,
+                                panelScope: panelScope)
 
         runLayersPanelEffects(effects, actionName: actionName, ctx: ctx,
                               model: model, actions: actions,
@@ -220,7 +226,8 @@ public enum LayersPanel {
     /// action then runs in (Rust's `build_appstate_ctx`).
     static func actionContext(model: Model, ws: WorkspaceData,
                               panelSelection: [[Int]], artboardsPanelSelection: [String],
-                              params: [String: Any]) -> [String: Any] {
+                              params: [String: Any],
+                              panelScope: [String: Any]? = nil) -> [String: Any] {
         // The Artboards panel's selection: the caller's, or else the panel
         // scope's own -- what `ArtboardsPanel.dispatch` reads and passes. This
         // used to default to `[]`, so every OTHER caller (`ViewActions`, the
@@ -254,7 +261,7 @@ public enum LayersPanel {
         // panel.isolation_stack is the model's (`Model.layersIsolationStack`,
         // the stack the push and pop handlers below write), as __path__ markers:
         // exit_isolation_to_level pops `length - level_index` levels of it.
-        let panel: [String: Any] = [
+        var panel: [String: Any] = [
             "layers_panel_selection": selectionMarkers,
             "artboards_panel_selection": artboardsPanelSelection,
             "isolation_stack": model.layersIsolationStack.map { ["__path__": $0] },
@@ -276,6 +283,9 @@ public enum LayersPanel {
             // `place_concept_instance` reads; Rust's app scope carries it too.
             "selected_concept": ConceptsPanel.selectedConcept(model) ?? NSNull(),
         ]
+        for (k, v) in panelScope ?? [:] where panel[k] == nil {
+            panel[k] = v
+        }
         let ctx: [String: Any] = [
             "active_document": activeDoc,
             "panel": panel,

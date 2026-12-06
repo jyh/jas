@@ -6413,7 +6413,13 @@ private func runActionCase(_ tc: [String: Any], svgText: String? = nil)
         let params = (step["params"] as? [String: Any]) ?? [:]
         // Every menu verb runs its YAML (the deterministic id source installed
         // above covers make_instance's mint, as it does new_artboard's).
+        // A case whose actions the app dispatches FROM a panel names it
+        // (`panel`, row 435), and that panel's scope fills `panel.*` where the
+        // app-level scope lacks a key (the Swatches panel's New Swatch reads
+        // `panel.selected_library`). Without the field the dispatch is app-level.
+        let panelScope = (tc["panel"] as? String).map { model.stateStore.getPanelState($0) }
         LayersPanel.dispatchYamlAction(action, model: model, params: params,
+                                       panelScope: panelScope,
                                        onLayoutOp: { op in
                                            if layout != nil { layoutApply(&layout!, op) }
                                        })
