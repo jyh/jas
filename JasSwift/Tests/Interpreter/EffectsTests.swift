@@ -424,6 +424,50 @@ import Testing
     #expect(store.getPanel("character_panel_content", "font_family") as? String == "Arial")
 }
 
+// set_panel_state follows `set:`'s rule (SET_EFFECT.md section 4): a STRING
+// value is an expression and is evaluated; any other YAML value (bool,
+// number, null, list, map) is stored as itself, and a list or map is not
+// walked. Twin of Rust's `set_bare_literal_tests::
+// set_panel_state_keeps_non_string_literal_and_evaluates_string` (G41, which
+// gave the reference and Rust the rule), plus a list and a map: the Mac read
+// those through `evalExpr`, which takes anything but a string or a number as
+// the empty expression, so they stored null (STATUS-jas row 444; row 442 is
+// the same defect in `set:`). The effects are parsed from JSON so each value
+// has the type the app's YAML loader gives it (a bool is an NSNumber).
+@Test func setPanelStateKeepsNonStringLiteralAndEvaluatesString() throws {
+    let store = StateStore()
+    store.initPanel("stroke_panel_content", defaults: [
+        "profile_flipped": true, "active_flag": true, "count": 0, "expr_bool": false,
+        "cleared": true, "list_value": "unset", "map_value": "unset",
+    ])
+    store.setActivePanel("stroke_panel_content")
+    let json = """
+    [{"set_panel_state": {"panel": "stroke", "key": "profile_flipped", "value": false}},
+     {"set_panel_state": {"key": "active_flag", "value": false}},
+     {"set_panel_state": {"panel": "stroke", "key": "count", "value": 3}},
+     {"set_panel_state": {"panel": "stroke", "key": "expr_bool", "value": "true"}},
+     {"set_panel_state": {"panel": "stroke", "key": "cleared", "value": null}},
+     {"set_panel_state": {"panel": "stroke", "key": "list_value", "value": [1, "a", "1 + 1"]}},
+     {"set_panel_state": {"panel": "stroke", "key": "map_value", "value": {"k": "v", "n": 2}}}]
+    """
+    let effects = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [Any])
+    runEffects(effects, ctx: [:], store: store)
+
+    func text(_ key: String) -> String {
+        let v: Any = store.getPanel("stroke_panel_content", key) ?? NSNull()
+        guard let d = try? JSONSerialization.data(withJSONObject: v, options: [.sortedKeys, .fragmentsAllowed]),
+              let t = String(data: d, encoding: .utf8) else { return "<unserialisable \(v)>" }
+        return t
+    }
+    let want: [(String, String)] = [
+        ("profile_flipped", "false"), ("active_flag", "false"), ("count", "3"), ("expr_bool", "true"),
+        ("cleared", "null"), ("list_value", "[1,\"a\",\"1 + 1\"]"), ("map_value", "{\"k\":\"v\",\"n\":2}"),
+    ]
+    for (key, expected) in want {
+        #expect(text(key) == expected, "set_panel_state \(key): the panel holds \(text(key)), want \(expected)")
+    }
+}
+
 // MARK: - Scope-routed set targets (Phase 1 of Swift YAML tool runtime)
 
 @Test func setRoutesToolScopedTarget() {
