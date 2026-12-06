@@ -110,11 +110,6 @@ ACTION_FIXTURES = [
 # otherwise). Two-sided check: any unlisted DIFFERS fails, and any listed pair
 # that becomes EQUAL, UNKNOWN, or nonexistent fails as stale.
 REFERENCE_DIFFERS: set[tuple[str, str]] = {
-    ("artboard_actions.json", "open_paragraph_hyphenation_shows_the_selections_values_and_blanks_a_difference"),
-    ("artboard_actions.json", "open_paragraph_hyphenation_with_nothing_selected_shows_the_defaults"),
-    ("artboard_actions.json", "open_paragraph_justification_leaves_a_differing_field_blank"),
-    ("artboard_actions.json", "open_paragraph_justification_shows_the_selections_values"),
-    ("artboard_actions.json", "open_paragraph_justification_with_nothing_selected_shows_the_defaults"),
     ("panel_scope_actions.json", "layers_nav_down_moves_to_the_next_row"),
     ("panel_scope_actions.json", "layers_nav_up_moves_to_the_previous_row"),
 }
