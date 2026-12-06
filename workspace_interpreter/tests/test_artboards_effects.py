@@ -517,6 +517,43 @@ class TestDeletableEmptyArtboardIds:
         )
         assert store._active_document_view()["deletable_empty_artboard_ids"] == ["b"]
 
+    def test_an_element_merely_touching_the_right_edge_does_not_occupy_the_artboard(self):
+        store = self._store_with(
+            [self._ab("a", 0.0, 0.0), self._ab("b", 500.0, 500.0)],
+            [self._rect_at(600.0, 505.0)],
+        )
+        assert store._active_document_view()["deletable_empty_artboard_ids"] == ["b"]
+
+    def test_an_element_merely_touching_the_top_edge_does_not_occupy_the_artboard(self):
+        store = self._store_with(
+            [self._ab("a", 0.0, 0.0), self._ab("b", 500.0, 500.0)],
+            [self._rect_at(505.0, 490.0)],
+        )
+        assert store._active_document_view()["deletable_empty_artboard_ids"] == ["b"]
+
+    def test_an_element_merely_touching_the_bottom_edge_does_not_occupy_the_artboard(self):
+        store = self._store_with(
+            [self._ab("a", 0.0, 0.0), self._ab("b", 500.0, 500.0)],
+            [self._rect_at(505.0, 600.0)],
+        )
+        assert store._active_document_view()["deletable_empty_artboard_ids"] == ["b"]
+
+    def test_artwork_on_a_second_layer_occupies_its_artboard(self):
+        from workspace_interpreter.state_store import _op_layer_on_path
+        _op_layer_on_path()
+        from document.document import Document
+        from geometry.element import Layer
+        from geometry.test_json import document_to_test_json
+        doc = Document(
+            layers=(
+                Layer(name="L1", children=()),
+                Layer(name="L2", children=(self._rect_at(505.0, 505.0),)),
+            ),
+            artboards=(self._ab("a", 0.0, 0.0), self._ab("b", 500.0, 500.0)),
+        )
+        store = StateStore(document=json.loads(document_to_test_json(doc)))
+        assert store._active_document_view()["deletable_empty_artboard_ids"] == ["a"]
+
     def test_a_transformed_element_is_found_where_it_is_drawn(self):
         from workspace_interpreter.state_store import _op_layer_on_path
         _op_layer_on_path()
@@ -527,6 +564,18 @@ class TestDeletableEmptyArtboardIds:
             [moved],
         )
         assert store._active_document_view()["deletable_empty_artboard_ids"] == ["a"]
+
+    def test_malformed_document_with_two_artboards_raises_instead_of_returning_empty(self):
+        bad_doc = {
+            "layers": [],
+            "artboards": [
+                {"id": "a", "name": "A", "x": "not-a-number", "y": 0, "width": 100, "height": 100},
+                {"id": "b", "name": "B", "x": 500, "y": 0, "width": 100, "height": 100},
+            ],
+        }
+        store = StateStore(document=bad_doc)
+        with pytest.raises(ValueError):
+            store._active_document_view()
 
 
 # ══════════════════════════════════════════════════════════════════

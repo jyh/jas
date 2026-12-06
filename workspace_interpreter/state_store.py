@@ -2087,10 +2087,7 @@ class StateStore:
         _op_layer_on_path()
         from geometry.test_json import test_json_to_document
         from workspace_interpreter.effects import _element_evaluated_bbox
-        try:
-            doc = test_json_to_document(json.dumps(self._document))
-        except Exception:
-            return []
+        doc = test_json_to_document(json.dumps(self._document))
         occupied: list[tuple[float, float, float, float]] = []
         for li, layer in enumerate(doc.layers):
             children = getattr(layer, "children", ()) or ()
