@@ -744,6 +744,50 @@ class TestDispatchEffect:
         assert store.get("known") == 5
         assert store.get("flag") is True
 
+    def test_dispatch_param_preserves_path_value(self):
+        """A dispatch param evaluating to a PATH (such as ``nav_after[1]`` from
+        ``tree_row_range`` in ``layers_nav_down`` / ``layers_nav_up``) must be
+        encoded as a ``__path__`` marker so the dispatched action reads it back
+        as a PATH, matching Rust's ``dispatch_param_value`` (``value_to_json``).
+        Without ``_stored``, ``_eval`` unwrapped ``Value.PATH`` to a bare Python
+        tuple ``(1, 0)``, which ``Value.from_python`` in the callee turned into
+        the string ``"(1, 0)"``, making ``as_path(param.path)`` return null."""
+        store = StateStore({"got_path": None, "got_idx0": None, "got_list": None})
+        store.init_panel("layers", {"sel": []})
+        store.set_active_panel("layers")
+        rows = [{"path": [1]}, {"path": [1, 0]}, {"path": [0]}]
+        actions = {
+            "zz_take_path": {
+                "effects": [
+                    {"set_panel_state": {"panel": "layers", "key": "sel", "value": "[as_path(param.path)]"}},
+                    {"set": {
+                        "got_path": "as_path(param.path).id",
+                        "got_idx0": "as_path(param.path).indices[0]",
+                        "got_list": "as_path(param.paths[0]).id",
+                    }},
+                ]
+            }
+        }
+        run_effects(
+            [
+                {"let": {"nav_after": "tree_row_range(rows, path(1), rows[rows.length - 1].path)"}},
+                {"dispatch": {
+                    "action": "zz_take_path",
+                    "params": {
+                        "path": "nav_after[1]",
+                        "paths": "[path(2, 3)]",
+                    },
+                }},
+            ],
+            {"rows": rows},
+            store,
+            actions=actions,
+        )
+        assert store.get_panel("layers", "sel") == [{"__path__": [1, 0]}]
+        assert store.get("got_path") == "1.0"
+        assert store.get("got_idx0") == 1
+        assert store.get("got_list") == "2.3"
+
 
 class TestMultipleEffects:
     def test_sequential_effects(self):
