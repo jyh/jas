@@ -107,7 +107,13 @@
       "stroke_profile_flipped": false
     },
     "expected_can_undo": true,
-    "expected_can_redo": false
+    "expected_can_redo": false,
+    "expected_panel_scope": {
+      "stroke_panel_content": {
+        "profile": "uniform",
+        "profile_flipped": false
+      }
+    }
   },
   {
     "name": "set_arrow_align_center_at_end",
