@@ -364,6 +364,46 @@ import Testing
     #expect(model.journalHeadValue == head, "no transaction for a no-op restore")
 }
 
+// restoreVersion names only a transaction it OPENED (row 449), as withTxn
+// commits only one it opened: on its own it journals one transaction named
+// "restore version <name>"; reached inside an open transaction it joins it and
+// the caller's name stands. Mirrors the Rust and reference model tests.
+
+@Test func modelRestoreVersionNamesTheTransactionItOpens() {
+    let model = Model()
+    model.withTxn { model.setDocument(Document(layers: [Layer(name: "A", children: [])])) }
+    model.labelVersion("v1")
+    model.withTxn {
+        model.setDocument(Document(layers: [Layer(name: "A", children: []),
+                                           Layer(name: "B", children: [])]))
+    }
+    let before = model.journal.count
+
+    #expect(model.restoreVersion("v1"))
+    #expect(model.journal.count == before + 1, "one transaction for the restore")
+    #expect(model.journal.last?.name == "restore version v1")
+}
+
+@Test func modelRestoreVersionInsideAnOpenTransactionKeepsTheCallersName() {
+    let model = Model()
+    model.withTxn { model.setDocument(Document(layers: [Layer(name: "A", children: [])])) }
+    model.labelVersion("v1")
+    model.withTxn {
+        model.setDocument(Document(layers: [Layer(name: "A", children: []),
+                                           Layer(name: "B", children: [])]))
+    }
+    let before = model.journal.count
+
+    model.beginTxn()
+    model.nameTxn("outer")
+    #expect(model.restoreVersion("v1"))
+    model.commitTxn()
+
+    #expect(model.document.layers.count == 1, "restored the labeled document")
+    #expect(model.journal.count == before + 1, "the restore joined the open transaction")
+    #expect(model.journal.last?.name == "outer", "the caller's transaction keeps its name")
+}
+
 @Test func modelLabelVersionRelabelRepointsAndUnknownRestoreReturnsFalse() {
     let model = Model()
     model.withTxn { model.setDocument(Document(layers: [Layer(name: "A", children: [])])) }
