@@ -316,6 +316,52 @@ class VersioningTest(absltest.TestCase):
         self.assertEqual(model.journal_head, head,
                          "no transaction for a no-op restore")
 
+    def test_restore_version_names_the_transaction_it_opens(self):
+        # Row 449: restore_version names only a transaction it opened, as
+        # with_txn commits only one it opened: on its own it journals one
+        # transaction named "restore version <name>". Mirrors the Swift and
+        # Rust model tests.
+        model = Model()
+        a = Layer(children=(), name="A")
+        b = Layer(children=(), name="B")
+        model.with_txn(
+            lambda: setattr(model, "document", Document(layers=(a,))))
+        model.label_version("v1")
+        model.with_txn(
+            lambda: setattr(model, "document", Document(layers=(a, b))))
+        before = len(model.journal)
+
+        self.assertTrue(model.restore_version("v1"))
+        self.assertEqual(len(model.journal), before + 1,
+                         "one transaction for the restore")
+        self.assertEqual(model.journal[-1].name, "restore version v1")
+
+    def test_restore_version_inside_an_open_transaction_keeps_the_callers_name(self):
+        # Row 449: reached inside an open transaction, restore_version joins
+        # it and the caller's name stands. Mirrors the Swift and Rust model
+        # tests.
+        model = Model()
+        a = Layer(children=(), name="A")
+        b = Layer(children=(), name="B")
+        model.with_txn(
+            lambda: setattr(model, "document", Document(layers=(a,))))
+        model.label_version("v1")
+        model.with_txn(
+            lambda: setattr(model, "document", Document(layers=(a, b))))
+        before = len(model.journal)
+
+        model.begin_txn()
+        model.name_txn("outer")
+        self.assertTrue(model.restore_version("v1"))
+        model.commit_txn()
+
+        self.assertEqual(len(model.document.layers), 1,
+                         "restored the labeled document")
+        self.assertEqual(len(model.journal), before + 1,
+                         "the restore joined the open transaction")
+        self.assertEqual(model.journal[-1].name, "outer",
+                         "the caller's transaction keeps its name")
+
     def test_relabel_repoints_and_unknown_restore_returns_false(self):
         model = Model()
         a = Layer(children=(), name="A")

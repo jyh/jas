@@ -1057,13 +1057,20 @@ impl Model {
     /// undo/redo timeline rather than jumping the cursor non-linearly; the
     /// no-op rule makes restoring to the already-current state a no-op. Returns
     /// false if no such version exists.
+    ///
+    /// It names only a transaction it opens (row 449), as [`Self::with_txn`]
+    /// commits only one it opens: reached inside an open transaction, it joins
+    /// it and the caller's name stands.
     pub fn restore_version(&mut self, name: &str) -> bool {
         let Some(version) = self.versions.iter().find(|v| v.label == name) else {
             return false;
         };
         let doc = version.document.clone();
+        let opens = !self.in_txn;
         self.with_txn(|m| {
-            m.name_txn(&format!("restore version {}", name));
+            if opens {
+                m.name_txn(&format!("restore version {}", name));
+            }
             m.set_document(doc);
         });
         true
@@ -2648,6 +2655,50 @@ mod tests {
         // Already at v1's state — restoring is a no-op (not journaled).
         assert!(model.restore_version("v1"));
         assert_eq!(model.journal_head(), head, "no transaction for a no-op restore");
+    }
+
+    // Row 449: `restore_version` names only a transaction it opened, as
+    // `with_txn` commits only one it opened: on its own it journals one
+    // transaction named "restore version <name>"; reached inside an open
+    // transaction it joins it and the caller's name stands. Mirrors the Swift
+    // and reference model tests.
+
+    #[test]
+    fn restore_version_names_the_transaction_it_opens() {
+        let mut model = Model::default();
+        model.with_txn(|m| m.set_document(Document { layers: vec![make_layer("A")], ..Document::default() }));
+        model.label_version("v1");
+        model.with_txn(|m| m.set_document(Document { layers: vec![make_layer("A"), make_layer("B")], ..Document::default() }));
+        let before = model.journal().len();
+
+        assert!(model.restore_version("v1"));
+        assert_eq!(model.journal().len(), before + 1, "one transaction for the restore");
+        assert_eq!(
+            model.journal().last().and_then(|t| t.name.as_deref()),
+            Some("restore version v1"),
+        );
+    }
+
+    #[test]
+    fn restore_version_inside_an_open_transaction_keeps_the_callers_name() {
+        let mut model = Model::default();
+        model.with_txn(|m| m.set_document(Document { layers: vec![make_layer("A")], ..Document::default() }));
+        model.label_version("v1");
+        model.with_txn(|m| m.set_document(Document { layers: vec![make_layer("A"), make_layer("B")], ..Document::default() }));
+        let before = model.journal().len();
+
+        model.begin_txn();
+        model.name_txn("outer");
+        assert!(model.restore_version("v1"));
+        model.commit_txn();
+
+        assert_eq!(model.document().layers.len(), 1, "restored the labeled document");
+        assert_eq!(model.journal().len(), before + 1, "the restore joined the open transaction");
+        assert_eq!(
+            model.journal().last().and_then(|t| t.name.as_deref()),
+            Some("outer"),
+            "the caller's transaction keeps its name",
+        );
     }
 
     #[test]
