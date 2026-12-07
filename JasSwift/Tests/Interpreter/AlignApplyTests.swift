@@ -62,8 +62,27 @@ private func rectXAt(_ model: Model, path: ElementPath) -> Double {
     let rects = [makeRect(0, 0, 10, 10), makeRect(100, 0, 10, 10)]
     let model = modelWithRects(rects, selected: [[0, 0]])
     applyAlignOperation(model: model, store: model.stateStore, op: "align_left")
-    #expect(transformAt(model, path: [0, 0]) == .identity)
-    #expect(transformAt(model, path: [0, 1]) == .identity)
+    // A move is baked into the coordinates (see `rectXAt`), so read them: the
+    // transform is identity whether or not anything moved.
+    #expect(rectXAt(model, path: [0, 0]) == 0)
+    #expect(rectXAt(model, path: [0, 1]) == 100)
+}
+
+/// The test above runs in Selection mode, where one element's reference is
+/// its own box, so it cannot see the fewer-than-two guard: with the guard
+/// deleted nothing moves there either. In Artboard mode the lone element
+/// WOULD move to the artboard's edge. The document needs an artboard:
+/// `modelWithRects` builds one with none, and Artboard mode then falls back to
+/// the selection's own box.
+@Test func applyAlignOperationOneSelectedInArtboardModeDoesNotMove() {
+    let layer = Layer(children: [makeRect(10, 0, 10, 10), makeRect(30, 0, 10, 10)])
+    let doc = Document(layers: [layer], selectedLayer: 0, selection: [ElementSelection.all([0, 1])],
+                       artboards: [Artboard.defaultWithId("aaa")])
+    let model = Model(document: doc)
+    model.stateStore.set("align_to", "artboard")
+    applyAlignOperation(model: model, store: model.stateStore, op: "align_left")
+    #expect(rectXAt(model, path: [0, 0]) == 10)
+    #expect(rectXAt(model, path: [0, 1]) == 30)
 }
 
 @Test func applyAlignOperationUnknownOpDoesNothing() {
