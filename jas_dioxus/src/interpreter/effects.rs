@@ -956,14 +956,16 @@ fn run_one<'h>(
     }
 
     // set_panel_state: { key, value, panel? }
+    // A string is evaluated as an expression; any other YAML literal (bool,
+    // number, null, array, object) is kept as itself, matching `set:` and the
+    // web/Mac runners.
     if let Some(serde_json::Value::Object(sps)) = effect.get("set_panel_state") {
         let key = sps.get("key").and_then(|v| v.as_str()).unwrap_or("");
-        let value_expr = sps.get("value").and_then(|v| v.as_str()).unwrap_or("null");
-        let value = eval_expr(value_expr, store, ctx);
+        let value = resolve_value_or_expr(sps.get("value"), store, ctx);
         if let Some(panel_id) = sps.get("panel").and_then(|v| v.as_str()) {
-            store.set_panel(panel_id, key, value_to_json(&value));
+            store.set_panel(panel_id, key, value);
         } else if let Some(active) = store.active_panel_id().map(|s| s.to_string()) {
-            store.set_panel(&active, key, value_to_json(&value));
+            store.set_panel(&active, key, value);
         }
         return;
     }
@@ -16614,6 +16616,41 @@ mod set_bare_literal_tests {
             let same = match (got.as_f64(), v.as_f64()) { (Some(a), Some(b)) => a == b, _ => got == v };
             assert!(same, "{k}: dialog holds {got}, the bundle sets {v}");
         }
+    }
+
+    #[test]
+    fn set_panel_state_keeps_non_string_literal_and_evaluates_string() {
+        let mut store = StateStore::new();
+        let mut defaults = std::collections::HashMap::new();
+        defaults.insert("profile_flipped".to_string(), json!(true));
+        defaults.insert("active_flag".to_string(), json!(true));
+        defaults.insert("count".to_string(), json!(0));
+        defaults.insert("expr_bool".to_string(), json!(false));
+        defaults.insert("cleared".to_string(), json!(true));
+        store.init_panel("stroke", defaults);
+        store.set_active_panel(Some("stroke"));
+
+        run_effects(
+            &[
+                json!({"set_panel_state": {"panel": "stroke", "key": "profile_flipped", "value": false}}),
+                json!({"set_panel_state": {"key": "active_flag", "value": false}}),
+                json!({"set_panel_state": {"panel": "stroke", "key": "count", "value": 3}}),
+                json!({"set_panel_state": {"panel": "stroke", "key": "expr_bool", "value": "true"}}),
+                json!({"set_panel_state": {"panel": "stroke", "key": "cleared", "value": null}}),
+            ],
+            &json!({}),
+            &mut store,
+            None,
+            None,
+            None,
+            None,
+        );
+
+        assert_eq!(store.get_panel("stroke", "profile_flipped"), &json!(false));
+        assert_eq!(store.get_panel("stroke", "active_flag"), &json!(false));
+        assert_eq!(store.get_panel("stroke", "count"), &json!(3));
+        assert_eq!(store.get_panel("stroke", "expr_bool"), &json!(true));
+        assert_eq!(store.get_panel("stroke", "cleared"), &Value::Null);
     }
 }
 
