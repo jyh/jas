@@ -1,0 +1,655 @@
+{
+ "rows": [
+  {
+   "file": "JasSwift/Sources/Canvas/CanvasSubwindow.swift",
+   "action": "select_tool",
+   "sites": 1,
+   "class": "E",
+   "reason": "writes active_tool and the native current tool, what the YAML's set plus the apply_active_tool hook does"
+  },
+  {
+   "file": "JasSwift/Sources/Canvas/ContentView.swift",
+   "action": "select_tool",
+   "sites": 1,
+   "class": "E",
+   "reason": "writes active_tool and the native current tool, what the YAML's set plus the apply_active_tool hook does"
+  },
+  {
+   "file": "JasSwift/Sources/Document/OpApply.swift",
+   "action": "boolean_union",
+   "sites": 1,
+   "class": "OUT",
+   "reason": "an op name inside the op applier, not an action"
+  },
+  {
+   "file": "JasSwift/Sources/Document/OpApply.swift",
+   "action": "hide_selection",
+   "sites": 1,
+   "class": "OUT",
+   "reason": "an op name inside the op applier, not an action"
+  },
+  {
+   "file": "JasSwift/Sources/Document/OpApply.swift",
+   "action": "show_all",
+   "sites": 1,
+   "class": "OUT",
+   "reason": "an op name inside the op applier, not an action"
+  },
+  {
+   "file": "JasSwift/Sources/Document/OpApply.swift",
+   "action": "ungroup_all",
+   "sites": 1,
+   "class": "OUT",
+   "reason": "an op name inside the op applier, not an action"
+  },
+  {
+   "file": "JasSwift/Sources/Interpreter/DialogWidgetActions.swift",
+   "action": "dismiss_dialog",
+   "sites": 1,
+   "class": "J",
+   "reason": "Cancel runs the YAML's own close_dialog with the tool table, so the preview is restored"
+  },
+  {
+   "file": "JasSwift/Sources/Interpreter/DialogWidgetActions.swift",
+   "action": "paragraph_hyphenation_confirm",
+   "sites": 1,
+   "class": "J",
+   "reason": "OK applies the dialog's fields, then runs the YAML (the engine's panel_behavior intercept)"
+  },
+  {
+   "file": "JasSwift/Sources/Interpreter/DialogWidgetActions.swift",
+   "action": "paragraph_justification_confirm",
+   "sites": 1,
+   "class": "J",
+   "reason": "OK applies the dialog's fields, then runs the YAML (the engine's panel_behavior intercept)"
+  },
+  {
+   "file": "JasSwift/Sources/Interpreter/PanelWidgetEvents.swift",
+   "action": "set_active_color_none",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatchYamlAction, row 403)"
+  },
+  {
+   "file": "JasSwift/Sources/Interpreter/YamlPanelBodyView.swift",
+   "action": "clear_layers_type_filter",
+   "sites": 1,
+   "class": "J",
+   "reason": "a view helper (the checked set after the action), not the action's run"
+  },
+  {
+   "file": "JasSwift/Sources/Menu/JasCommands.swift",
+   "action": "copy",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (EditClipboard.copy)"
+  },
+  {
+   "file": "JasSwift/Sources/Menu/JasCommands.swift",
+   "action": "cut",
+   "sites": 1,
+   "class": "J",
+   "reason": "the shared cut carries the reference-aware orphan confirm, a host alert"
+  },
+  {
+   "file": "JasSwift/Sources/Menu/JasCommands.swift",
+   "action": "open_document_setup",
+   "sites": 1,
+   "class": "J",
+   "reason": "openYamlDialogFromMenu evaluates the dialog's init; the overlay needs the host"
+  },
+  {
+   "file": "JasSwift/Sources/Menu/JasCommands.swift",
+   "action": "open_file",
+   "sites": 2,
+   "class": "J",
+   "reason": "the YAML is a log stub; the file dialog is the host's"
+  },
+  {
+   "file": "JasSwift/Sources/Menu/JasCommands.swift",
+   "action": "open_print_dialog",
+   "sites": 1,
+   "class": "J",
+   "reason": "openYamlDialogFromMenu evaluates the dialog's init; the overlay needs the host"
+  },
+  {
+   "file": "JasSwift/Sources/Menu/JasCommands.swift",
+   "action": "quit",
+   "sites": 1,
+   "class": "J",
+   "reason": "the app's terminate asks about unsaved documents natively"
+  },
+  {
+   "file": "JasSwift/Sources/Menu/JasCommands.swift",
+   "action": "revert",
+   "sites": 1,
+   "class": "Y",
+   "reason": "canRevert, then dispatchYamlAction(\"revert\")"
+  },
+  {
+   "file": "JasSwift/Sources/Menu/JasCommands.swift",
+   "action": "save",
+   "sites": 1,
+   "class": "J",
+   "reason": "the YAML's write branch is a log stub; the file save is the host's"
+  },
+  {
+   "file": "JasSwift/Sources/Menu/JasCommands.swift",
+   "action": "save_as",
+   "sites": 1,
+   "class": "J",
+   "reason": "the YAML is a log stub; the file dialog is the host's"
+  },
+  {
+   "file": "JasSwift/Sources/Menu/MenuBarModel.swift",
+   "action": "select_tool",
+   "sites": 1,
+   "class": "J",
+   "reason": "a key router returning .selectTool, not a run of the action"
+  },
+  {
+   "file": "JasSwift/Sources/Panels/LayersPanel.swift",
+   "action": "concepts_panel_select",
+   "sites": 1,
+   "class": "J",
+   "reason": "set_panel_state no-ops on an uninitialized scope; the panel seeds it natively"
+  },
+  {
+   "file": "JasSwift/Sources/Panels/LayersPanel.swift",
+   "action": "toggle_all_layers_visibility",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatchYamlAction)"
+  },
+  {
+   "file": "JasSwift/Sources/Panels/ParagraphPanel.swift",
+   "action": "open_paragraph_hyphenation",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatchYamlAction, row 398)"
+  },
+  {
+   "file": "JasSwift/Sources/Panels/ParagraphPanel.swift",
+   "action": "open_paragraph_justification",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatchYamlAction, row 398)"
+  },
+  {
+   "file": "JasSwift/Sources/Panels/ParagraphPanel.swift",
+   "action": "reset_paragraph_panel",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatchYamlAction)"
+  },
+  {
+   "file": "JasSwift/Sources/Panels/ParagraphPanel.swift",
+   "action": "toggle_hanging_punctuation",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatchYamlAction)"
+  },
+  {
+   "file": "JasSwift/Sources/Panels/SwatchesPanel.swift",
+   "action": "open_swatch_options",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (runYamlActionByName, mode edit)"
+  },
+  {
+   "file": "JasSwift/Sources/Workspace/DockPanelView.swift",
+   "action": "group",
+   "sites": 1,
+   "class": "OUT",
+   "reason": "a path parser's segment name, not an action"
+  },
+  {
+   "file": "jas_dioxus/src/algorithms/layers_filter.rs",
+   "action": "clear_layers_type_filter",
+   "sites": 1,
+   "class": "J",
+   "reason": "a view helper (the checked set after the action), not the action's run"
+  },
+  {
+   "file": "jas_dioxus/src/document/op_apply.rs",
+   "action": "cycle_element_visibility",
+   "sites": 2,
+   "class": "OUT",
+   "reason": "an op name inside the op applier, not an action"
+  },
+  {
+   "file": "jas_dioxus/src/document/op_apply.rs",
+   "action": "paste",
+   "sites": 1,
+   "class": "OUT",
+   "reason": "an op name inside the op applier, not an action"
+  },
+  {
+   "file": "jas_dioxus/src/document/op_apply.rs",
+   "action": "redo",
+   "sites": 1,
+   "class": "OUT",
+   "reason": "an op name inside the op applier, not an action"
+  },
+  {
+   "file": "jas_dioxus/src/document/op_apply.rs",
+   "action": "toggle_element_lock",
+   "sites": 1,
+   "class": "OUT",
+   "reason": "an op name inside the op applier, not an action"
+  },
+  {
+   "file": "jas_dioxus/src/document/op_apply.rs",
+   "action": "undo",
+   "sites": 1,
+   "class": "OUT",
+   "reason": "an op name inside the op applier, not an action"
+  },
+  {
+   "file": "jas_dioxus/src/interpreter/renderer.rs",
+   "action": "artboards_panel_select",
+   "sites": 1,
+   "class": "J",
+   "reason": "shift and meta fill the YAML's no-op else branch"
+  },
+  {
+   "file": "jas_dioxus/src/interpreter/renderer.rs",
+   "action": "concepts_panel_select",
+   "sites": 1,
+   "class": "J",
+   "reason": "sets the native field place_concept_instance reads, then falls through to the YAML"
+  },
+  {
+   "file": "jas_dioxus/src/interpreter/renderer.rs",
+   "action": "paragraph_hyphenation_confirm",
+   "sites": 1,
+   "class": "J",
+   "reason": "paragraph_host, the one law the web and the engine both run"
+  },
+  {
+   "file": "jas_dioxus/src/interpreter/renderer.rs",
+   "action": "paragraph_justification_confirm",
+   "sites": 1,
+   "class": "J",
+   "reason": "paragraph_host, the one law the web and the engine both run"
+  },
+  {
+   "file": "jas_dioxus/src/interpreter/renderer.rs",
+   "action": "toggle_panel",
+   "sites": 1,
+   "class": "J",
+   "reason": "the scroll into view, then the YAML"
+  },
+  {
+   "file": "jas_dioxus/src/panel_behavior.rs",
+   "action": "paragraph_hyphenation_confirm",
+   "sites": 1,
+   "class": "J",
+   "reason": "the engine's intercept applies paragraph_host before the YAML, which still closes the dialog"
+  },
+  {
+   "file": "jas_dioxus/src/panel_behavior.rs",
+   "action": "paragraph_justification_confirm",
+   "sites": 2,
+   "class": "J",
+   "reason": "the engine's intercept applies paragraph_host before the YAML, which still closes the dialog"
+  },
+  {
+   "file": "jas_dioxus/src/panels/align_panel.rs",
+   "action": "reset_align_panel",
+   "sites": 1,
+   "class": "E",
+   "reason": "AlignPanelState::default() is the YAML's four values"
+  },
+  {
+   "file": "jas_dioxus/src/panels/align_panel.rs",
+   "action": "toggle_use_preview_bounds",
+   "sites": 1,
+   "class": "E",
+   "reason": "the YAML's write lands in the same typed slot"
+  },
+  {
+   "file": "jas_dioxus/src/panels/artboards_panel.rs",
+   "action": "artboards_select_all",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_action)"
+  },
+  {
+   "file": "jas_dioxus/src/panels/artboards_panel.rs",
+   "action": "open_artboard_options",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_action; artboard_id from the first selected row)"
+  },
+  {
+   "file": "jas_dioxus/src/panels/artboards_panel.rs",
+   "action": "rename_artboard",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_action; artboard_id from the first selected row)"
+  },
+  {
+   "file": "jas_dioxus/src/panels/boolean_panel.rs",
+   "action": "reset_boolean_panel",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_action)"
+  },
+  {
+   "file": "jas_dioxus/src/panels/color_panel.rs",
+   "action": "complement_active_color",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_yaml_menu, row 400)"
+  },
+  {
+   "file": "jas_dioxus/src/panels/color_panel.rs",
+   "action": "invert_active_color",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_yaml_menu, row 400)"
+  },
+  {
+   "file": "jas_dioxus/src/panels/layers_panel.rs",
+   "action": "collect_in_new_layer",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_action)"
+  },
+  {
+   "file": "jas_dioxus/src/panels/paragraph_panel.rs",
+   "action": "open_paragraph_hyphenation",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_action)"
+  },
+  {
+   "file": "jas_dioxus/src/panels/paragraph_panel.rs",
+   "action": "open_paragraph_justification",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_action)"
+  },
+  {
+   "file": "jas_dioxus/src/panels/paragraph_panel.rs",
+   "action": "reset_paragraph_panel",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_yaml_menu, row 397)"
+  },
+  {
+   "file": "jas_dioxus/src/panels/paragraph_panel.rs",
+   "action": "toggle_hanging_punctuation",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_yaml_menu, row 181)"
+  },
+  {
+   "file": "jas_dioxus/src/panels/swatches_panel.rs",
+   "action": "duplicate_swatch",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_action)"
+  },
+  {
+   "file": "jas_dioxus/src/panels/swatches_panel.rs",
+   "action": "new_swatch",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_yaml_menu)"
+  },
+  {
+   "file": "jas_dioxus/src/panels/swatches_panel.rs",
+   "action": "open_swatch_options",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_yaml_menu)"
+  },
+  {
+   "file": "jas_dioxus/src/panels/swatches_panel.rs",
+   "action": "save_swatch_library",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_yaml_menu)"
+  },
+  {
+   "file": "jas_dioxus/src/panels/symbols_panel.rs",
+   "action": "delete_symbol_action",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_action)"
+  },
+  {
+   "file": "jas_dioxus/src/panels/symbols_panel.rs",
+   "action": "new_symbol",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_action)"
+  },
+  {
+   "file": "jas_dioxus/src/panels/symbols_panel.rs",
+   "action": "place_instance",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_action)"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/app.rs",
+   "action": "zoom_in",
+   "sites": 1,
+   "class": "OUT",
+   "reason": "a cursor name, not an action dispatch"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/app.rs",
+   "action": "zoom_out",
+   "sites": 1,
+   "class": "OUT",
+   "reason": "a cursor name, not an action dispatch"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/keyboard.rs",
+   "action": "select_tool",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_action)"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_bar.rs",
+   "action": "cut",
+   "sites": 1,
+   "class": "J",
+   "reason": "the reference-aware orphan confirm, as the Mac's cut"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_bar.rs",
+   "action": "fit_active_artboard",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_action)"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_bar.rs",
+   "action": "fit_all_artboards",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_action)"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_bar.rs",
+   "action": "fit_in_window",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_action)"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_bar.rs",
+   "action": "group",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (run_model_verb, then dispatch_action)"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_bar.rs",
+   "action": "hide_selection",
+   "sites": 1,
+   "class": "OUT",
+   "reason": "a name map for the menu's cmd keys (cmd_for), not dispatch"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_bar.rs",
+   "action": "make_instance",
+   "sites": 2,
+   "class": "Y",
+   "reason": "runs the action's YAML (run_model_verb, then dispatch_action)"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_bar.rs",
+   "action": "open_document_setup",
+   "sites": 1,
+   "class": "OUT",
+   "reason": "a name map for the menu's cmd keys (cmd_for), not dispatch"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_bar.rs",
+   "action": "open_file",
+   "sites": 1,
+   "class": "J",
+   "reason": "a name map for the menu's cmd keys (cmd_for) and a host file act"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_bar.rs",
+   "action": "open_print_dialog",
+   "sites": 1,
+   "class": "OUT",
+   "reason": "a name map for the menu's cmd keys (cmd_for), not dispatch"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_bar.rs",
+   "action": "paste",
+   "sites": 1,
+   "class": "Y",
+   "reason": "clipboard_read_and_paste, which runs the YAML's doc.paste"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_bar.rs",
+   "action": "paste_in_place",
+   "sites": 1,
+   "class": "Y",
+   "reason": "clipboard_read_and_paste, which runs the YAML's doc.paste"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_bar.rs",
+   "action": "redo",
+   "sites": 2,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_action)"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_bar.rs",
+   "action": "revert",
+   "sites": 1,
+   "class": "Y",
+   "reason": "can_revert, then dispatch_action(\"revert\")"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_bar.rs",
+   "action": "save",
+   "sites": 1,
+   "class": "J",
+   "reason": "a host file act; the YAML is a log stub"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_bar.rs",
+   "action": "save_as",
+   "sites": 1,
+   "class": "J",
+   "reason": "a host file act; the YAML is a log stub"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_bar.rs",
+   "action": "toggle_pane",
+   "sites": 1,
+   "class": "OUT",
+   "reason": "a name map for the menu's cmd keys (cmd_for), not dispatch"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_bar.rs",
+   "action": "toggle_panel",
+   "sites": 1,
+   "class": "OUT",
+   "reason": "a name map for the menu's cmd keys (cmd_for), not dispatch"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_bar.rs",
+   "action": "undo",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_action)"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_bar.rs",
+   "action": "ungroup",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (run_model_verb, then dispatch_action)"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_bar.rs",
+   "action": "ungroup_all",
+   "sites": 2,
+   "class": "Y",
+   "reason": "runs the action's YAML (run_model_verb, then dispatch_action)"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_native.rs",
+   "action": "copy",
+   "sites": 1,
+   "class": "J",
+   "reason": "the YAML body is a log stub; the system clipboard is the shell's"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_native.rs",
+   "action": "cut",
+   "sites": 1,
+   "class": "J",
+   "reason": "the YAML body is a log stub; the system clipboard is the shell's"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_native.rs",
+   "action": "paste",
+   "sites": 1,
+   "class": "J",
+   "reason": "the YAML body is a log stub; the system clipboard is the shell's"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_native.rs",
+   "action": "paste_in_place",
+   "sites": 1,
+   "class": "J",
+   "reason": "the YAML body is a log stub; the system clipboard is the shell's"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_native.rs",
+   "action": "paste_preserving_layers",
+   "sites": 1,
+   "class": "J",
+   "reason": "the YAML body is a log stub; the system clipboard is the shell's"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/resolve_key.rs",
+   "action": "redo",
+   "sites": 1,
+   "class": "J",
+   "reason": "a chord router to what the engine can do itself, not a copy of an effect"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/resolve_key.rs",
+   "action": "undo",
+   "sites": 1,
+   "class": "J",
+   "reason": "a chord router to what the engine can do itself, not a copy of an effect"
+  }
+ ]
+}
