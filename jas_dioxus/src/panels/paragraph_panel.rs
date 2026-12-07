@@ -5,7 +5,8 @@
 //! (row 181), whose effect derives the panel from the selection first;
 //! Justification… / Hyphenation… are dialog openers handled by
 //! `panel_menu_view.rs` (which has access to the dialog signal).
-//! Reset Panel routes through `apply_paragraph_panel_to_selection`.
+//! Reset Panel also runs its actions.yaml entry on the generic route
+//! (`dispatch_yaml_menu`), whose effect calls `AppState::reset_paragraph_panel`.
 
 use crate::workspace::app_state::AppState;
 use crate::workspace::workspace::PanelAddr;
@@ -23,17 +24,16 @@ pub fn dispatch(cmd: &str, addr: PanelAddr, state: &mut AppState) -> Vec<serde_j
             &mut state.workspace_layout,
             &crate::workspace::layout_apply::op_close_panel(addr),
         ),
-        // The generic route (row 181): the item's YAML runs
+        // The generic route (row 181): Hanging Punctuation runs
         // `toggle_paragraph_field`, whose arm derives the panel from the
         // SELECTION before it flips the one field and applies the whole panel.
         // The native arm this replaced flipped the typed slot as the last
         // write left it, so after a selection change it stamped the previous
         // paragraph's indents and alignment over the new one.
-        "toggle_hanging_punctuation" => {
+        // Reset Panel also runs its actions.yaml entry here, so the action's
+        // batch names its undo transaction.
+        "toggle_hanging_punctuation" | "reset_paragraph_panel" => {
             return super::panel_menu::dispatch_yaml_menu("paragraph_panel_content", cmd, addr, state);
-        }
-        "reset_paragraph_panel" => {
-            state.reset_paragraph_panel();
         }
         // The Justification / Hyphenation openers run their YAML, whose
         // deferred `open_dialog` the menu view applies.
@@ -107,5 +107,23 @@ mod tests {
         dispatch("toggle_hanging_punctuation", addr, &mut st);
         assert_eq!(wrapper(&st, 0), (Some(true), None),
                    "the first paragraph gains the flag and NOT the second's indent");
+    }
+
+    /// Reset Panel runs its actions.yaml entry on the generic route
+    /// (`dispatch_yaml_menu`), so the transaction opened inside the action's
+    /// batch takes the action's name instead of landing unnamed.
+    #[test]
+    fn reset_paragraph_panel_runs_through_yaml_and_names_the_transaction() {
+        let addr = PanelAddr { group: GroupAddr { dock_id: DockId(0), group_idx: 0 }, panel_idx: 0 };
+        let mut st = two_paragraphs();
+        select(&mut st, 1);
+        let before = st.tabs[st.active_tab].model.journal().len();
+        dispatch("reset_paragraph_panel", addr, &mut st);
+        assert_eq!(wrapper(&st, 1), (None, None),
+                   "reset clears both hanging punctuation and left indent on the selected paragraph");
+        let journal = st.tabs[st.active_tab].model.journal();
+        assert_eq!(journal.len(), before + 1, "reset opens one undo transaction");
+        assert_eq!(journal.last().and_then(|t| t.name.as_deref()), Some("reset_paragraph_panel"),
+                   "the generic route batches the action so the transaction takes its name");
     }
 }
