@@ -60,6 +60,7 @@
       "required_consumers": [
         "rust",
         "swift",
+        "reference",
         "scripts"
       ],
       "port_symmetry": false,
@@ -561,6 +562,7 @@
       "required_consumers": [
         "rust",
         "swift",
+        "reference",
         "scripts"
       ],
       "port_symmetry": false,
@@ -569,6 +571,7 @@
       "claim_style": {
         "rust": "DIRECTORY GLOB (tests/cross_language_test.rs json_roundtrip_all_fixtures reads every svg/*.svg) + name-lists + data references",
         "swift": "name-lists (svgRoundtripAllFixtures) + assertSvgParse calls + data references",
+        "reference": "data references (workspace_interpreter/tests/test_action_corpus.py reads each case's setup_svg)",
         "scripts": "commutativity FIXTURE_NAMES"
       },
       "notes": "Hand-authored SVG inputs. Rust's roundtrip test GLOBS the whole directory, so this family's orphan detection is VACUOUS by construction: any stray .svg is auto-exercised by the glob and can never be flagged orphaned here. Deletions must rely on the sibling expected/ family's REAL orphan signal (that is exactly how named_elements.svg was caught: its expected/named_elements.json partner was orphaned) plus review. Port symmetry not machine-checked: Swift's parse/roundtrip name lists are hand-symmetrized with Rust's (S5), while setup SVGs are shared via data references."
