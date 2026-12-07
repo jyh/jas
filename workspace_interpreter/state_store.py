@@ -1378,6 +1378,38 @@ class StateStore:
         self._model_view = json.dumps(new, sort_keys=True)
         return True
 
+    def apply_align_operation(self, op: str) -> bool:
+        """Apply one of the fourteen Align operations to the store's document
+        through the held Model (one undoable step) and re-render
+        ``self._document``. Returns whether any element moved.
+        """
+        if self._document is None:
+            return False
+        import json
+        model = self._held_model()
+        from geometry.test_json import document_to_test_json
+        from workspace_interpreter.align_law import ALIGN_PANEL, apply_align_to_document
+        align_panel = self._panels.get(ALIGN_PANEL, {})
+        ab_panel = self._panels.get(panel_content_id("artboards"), {})
+        ab_sel = ab_panel.get("artboards_panel_selection", [])
+        artboard_selection = (
+            [s for s in ab_sel if isinstance(s, str)]
+            if isinstance(ab_sel, list) else []
+        )
+        new_doc = apply_align_to_document(
+            model.document, op, align_panel, artboard_selection,
+        )
+        if new_doc is None:
+            return False
+        model.edit_document(new_doc)
+        new = json.loads(document_to_test_json(model.document))
+        for k, v in self._document.items():
+            if k not in new:
+                new[k] = v
+        self._document = new
+        self._model_view = json.dumps(new, sort_keys=True)
+        return True
+
     def _held_model(self):
         """The store's one op-layer Model, its document synced to the dict: built
         from the dict at the first op; afterwards, if the dict changed since it
