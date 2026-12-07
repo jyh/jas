@@ -15510,6 +15510,110 @@ mod tests {
         }
     }
 
+    fn json_values_equal(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+        use serde_json::Value;
+        match (a, b) {
+            (Value::Null, Value::Null) => true,
+            (Value::Bool(x), Value::Bool(y)) => x == y,
+            (Value::Number(x), Value::Number(y)) => match (x.as_f64(), y.as_f64()) {
+                (Some(xf), Some(yf)) => xf == yf,
+                _ => x == y,
+            },
+            (Value::String(x), Value::String(y)) => x == y,
+            (Value::Array(xs), Value::Array(ys)) => {
+                xs.len() == ys.len()
+                    && xs.iter().zip(ys.iter()).all(|(x, y)| json_values_equal(x, y))
+            }
+            (Value::Object(xs), Value::Object(ys)) => {
+                xs.len() == ys.len()
+                    && xs
+                        .iter()
+                        .all(|(k, v)| ys.get(k).is_some_and(|w| json_values_equal(v, w)))
+            }
+            _ => false,
+        }
+    }
+
+    /// THE SET-LITERAL LAW on the engine's `run_effects` (STATUS-jas row 442).
+    ///
+    /// Reads the shared corpus `test_fixtures/set_literals/set_literals.json`
+    /// through `read_fixture` (the corpus-completeness gate's runner claim).
+    #[test]
+    fn set_stores_a_non_string_literal_as_itself() {
+        let corpus = read_fixture("set_literals/set_literals.json");
+        let cases = corpus["cases"]
+            .as_array()
+            .expect("set_literals corpus must hold a cases array");
+        assert!(!cases.is_empty(), "set_literals corpus has no cases");
+
+        let mut seen = std::collections::HashSet::new();
+        let mut failures: Vec<String> = Vec::new();
+
+        for tc in cases {
+            let name = tc["name"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .expect("set_literals case must have a non-empty name");
+            assert!(
+                seen.insert(name.to_string()),
+                "duplicate set_literals case {name}"
+            );
+
+            let setup = tc["setup"]
+                .as_object()
+                .unwrap_or_else(|| panic!("case {name}: setup must be an object"));
+            let set_map = tc["set"]
+                .as_object()
+                .unwrap_or_else(|| panic!("case {name}: set must be an object"));
+            let expected = tc["expected"]
+                .as_object()
+                .unwrap_or_else(|| panic!("case {name}: expected must be an object"));
+            assert!(
+                !expected.is_empty(),
+                "case {name}: expected must read at least one key"
+            );
+
+            let mut store = StateStore::new();
+            for (k, v) in setup {
+                store.set(k, v.clone());
+            }
+
+            let batch = [serde_json::json!({"set": set_map})];
+            let report = run_effects(
+                &batch,
+                &serde_json::json!({}),
+                &mut store,
+                None,
+                None,
+                None,
+                None,
+            );
+            assert_eq!(
+                report.unhandled,
+                vec![],
+                "case {name}: unexpected unhandled effects"
+            );
+
+            let mut keys: Vec<&String> = expected.keys().collect();
+            keys.sort();
+            for key in keys {
+                let want = &expected[key];
+                let got = store.get(key);
+                if !json_values_equal(got, want) {
+                    failures.push(format!(
+                        "{name}: {key} is {got}, the corpus pins {want}"
+                    ));
+                }
+            }
+        }
+
+        assert!(
+            failures.is_empty(),
+            "set-literal law failures:\n{}",
+            failures.join("\n")
+        );
+    }
+
     /// The Brushes menu's Sort by Name and Select All Unused, row for row with
     /// the reference's `TestSortBrushesByName` / `TestSelectAllUnusedBrushes`.
     /// Both were log-only stubs in every port.

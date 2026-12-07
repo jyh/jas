@@ -283,9 +283,11 @@
       "checker": null,
       "checker_gap": "None needed: each case pins the values its runner must read back after one set: effect, so each runner compares against the corpus directly.",
       "claim_style": {
+        "reference": "pathlib / chain (workspace_interpreter/tests/test_set_literal_corpus.py)",
+        "rust": "read call (read_fixture(\"set_literals/set_literals.json\") in src/interpreter/effects.rs)",
         "swift": "path reference (test_fixtures/set_literals/set_literals.json in Tests/SetLiteralLawTests.swift) + data references"
       },
-      "notes": "THE SET-LITERAL LAW (STATUS-jas row 442): a string in set: is an expression; any other YAML value (bool, number, null, list, map) is stored as itself and not walked. Row 442's defect: the Mac's set: evaluated a list or map literal to null. The reference and Rust readers land with their own change; until then this row reds the corpus gate, by design."
+      "notes": "THE SET-LITERAL LAW (STATUS-jas row 442): a string in set: is an expression; any other YAML value (bool, number, null, list, map) is stored as itself and not walked. Row 442's defect: the Mac's set: evaluated a list or map literal to null. Three runners read it: the reference (run_effects), the Rust engine (run_effects in effects.rs), and Swift (LayersPanel.runEffectsForTest). Not the web runner: its set: is schema-driven (apply_set_effects in renderer.rs) and refuses any key the state schema does not declare (unknown_key), so a corpus of free keys is not its subject."
     },
     "test_fixtures/unknown_effect": {
       "kind": "fixtures",
