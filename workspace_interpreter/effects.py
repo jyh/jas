@@ -1611,10 +1611,14 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
         return
 
     # set_panel_state: { key, value, panel? }
+    # A string is evaluated as an expression; any other YAML literal (bool,
+    # number, null, list, dict) is kept as itself, matching `set:` and the
+    # web/Mac runners.
     if "set_panel_state" in effect:
         sps = effect["set_panel_state"]
         key = sps.get("key", "")
-        value = _stored(_eval(sps.get("value", "null"), store, ctx))
+        raw = sps.get("value")
+        value = _stored(_eval(raw, store, ctx)) if isinstance(raw, str) else raw
         panel_id = sps.get("panel") or store.get_active_panel_id()
         if panel_id:
             store.set_panel(panel_id, key, value)
