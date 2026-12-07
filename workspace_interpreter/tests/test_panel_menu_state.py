@@ -386,7 +386,7 @@ def test_reference_view_publishes_the_layers_rollups(ws, selection, is_container
 def test_layers_panel_selection_groupable_is_one_parent_below_top_level():
     """Twin of Swift's ``layersPanelSelectionGroupableIsOneParentBelowTopLevel``
     and Rust's ``layers_panel_selection_groupable_is_one_parent_below_top_level``:
-    eight selections (each false row false for ONE clause: non-empty, no
+    nine selections (each false row false for ONE clause: non-empty, no
     top-level path, one parent) plus the no-document view."""
     from workspace_interpreter.state_store import StateStore
     from workspace_interpreter.tests.store_docs import Group, Layer, Rect, store_doc
@@ -408,6 +408,7 @@ def test_layers_panel_selection_groupable_is_one_parent_below_top_level():
         ([[0], [1]], False, "two top-level layers: one parent, but top level"),
         ([[0, 0], [0, 1, 0]], False, "different parents, different depths"),
         ([[0, 0], [1, 0]], False, "different parents, the same depth"),
+        ([[]], False, "the root path (length 0): not below top level"),
     ]
     for selection, want, why in cases:
         store = StateStore(document=doc)
