@@ -767,15 +767,21 @@ class Model:
         undoable edit (one transaction "restore version N"), so it stays on the
         linear undo/redo timeline rather than jumping the cursor non-linearly;
         the no-op rule makes restoring to the already-current state a no-op.
-        Returns False if no such version exists."""
+        Returns False if no such version exists.
+
+        It names only a transaction it opens (row 449), as ``with_txn`` commits
+        only one it opens: reached inside an open transaction, it joins it and
+        the caller's name stands."""
         version = next(
             (v for v in self._versions if v.label == name), None)
         if version is None:
             return False
         doc = version.document
+        opens = not self._in_txn
 
         def body() -> None:
-            self.name_txn(f"restore version {name}")
+            if opens:
+                self.name_txn(f"restore version {name}")
             self.document = doc
 
         self.with_txn(body)

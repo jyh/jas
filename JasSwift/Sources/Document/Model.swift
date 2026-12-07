@@ -1530,14 +1530,19 @@ public class Model: ObservableObject {
     /// undo/redo timeline rather than jumping the cursor non-linearly; the
     /// no-op rule makes restoring to the already-current state a no-op. Returns
     /// false if no such version exists. Mirrors Rust's `restore_version`.
+    ///
+    /// It names only a transaction it opens (row 449), as ``withTxn(_:)``
+    /// commits only one it opens: reached inside an open transaction, it joins
+    /// it and the caller's name stands.
     @discardableResult
     public func restoreVersion(_ name: String) -> Bool {
         guard let version = versionsStore.first(where: { $0.label == name }) else {
             return false
         }
         let doc = version.document
+        let opens = !inTxn
         withTxn {
-            nameTxn("restore version \(name)")
+            if opens { nameTxn("restore version \(name)") }
             document = doc
         }
         return true
