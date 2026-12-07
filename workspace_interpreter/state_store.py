@@ -1344,6 +1344,14 @@ class StateStore:
         op_apply(model, op)
         if model.document is doc:
             return
+        self._render_held_document(model)
+
+    def _render_held_document(self, model) -> None:
+        """Re-render ``self._document`` from ``model.document`` through
+        canonical test JSON, carrying the writer's own default for the five
+        omitted keys and keeping non-bridged keys untouched."""
+        import json
+        from geometry.test_json import document_to_test_json
         new = json.loads(document_to_test_json(model.document))
         for k, v in self._document.items():
             if k not in new:
@@ -1353,6 +1361,97 @@ class StateStore:
                     new[k] = v
         self._document = new
         self._model_view = json.dumps(new, sort_keys=True)
+
+    def document_preview(self, act: str) -> None:
+        """Out-of-band document preview snapshot on the held Model for
+        transform dialogs (Scale / Rotate / Shear Options). Mirrors Rust's
+        ``doc.preview.{capture,restore,clear}`` and ``close_dialog_in``."""
+        if self._document is None:
+            return
+        if act == "capture":
+            self._held_model().capture_preview_snapshot()
+            return
+        if self._model is None or not self._model.has_preview_snapshot:
+            return
+        if act == "clear":
+            self._model.clear_preview_snapshot()
+            return
+        model = self._held_model()
+        if act == "restore":
+            before = model.document
+            model.restore_preview_snapshot()
+            if model.document is not before:
+                self._render_held_document(model)
+        elif act == "cancel":
+            before = model.document
+            model.restore_preview_snapshot()
+            model.clear_preview_snapshot()
+            if model.document is not before:
+                self._render_held_document(model)
+
+    def transform_reference_point(self, value) -> tuple[float, float]:
+        """Resolve the transform pivot (``state.transform_reference_point`` or
+        selection union centre) on the held Model's document."""
+        from workspace_interpreter.transform_law import reference_point
+        doc = self._held_model().document if self._document is not None else None
+        return reference_point(doc, value)
+
+    def apply_transform(
+        self,
+        kind: str,
+        angle: float,
+        axis: str,
+        axis_angle: float,
+        copy: bool,
+        journal: bool,
+        value,
+    ) -> None:
+        """Apply a Rotate or Shear transform to the selection.
+
+        Mirrors Rust's ``rotate_apply`` / ``rotate_apply_journaled`` and
+        ``shear_apply`` / ``shear_apply_journaled`` in ``effects.rs``.
+        """
+        if self._document is None or abs(angle) < 1e-9:
+            return
+        from workspace_interpreter.transform_law import reference_point
+        if journal:
+            if copy:
+                self.apply_op({"op": "copy_selection", "dx": 0.0, "dy": 0.0})
+            rx, ry = reference_point(self._held_model().document, value)
+            if kind == "rotate":
+                self.apply_op({
+                    "op": "rotate_transform",
+                    "angle": angle,
+                    "rx": rx,
+                    "ry": ry,
+                })
+            elif kind == "shear":
+                self.apply_op({
+                    "op": "shear_transform",
+                    "angle": angle,
+                    "axis": axis,
+                    "axis_angle": axis_angle,
+                    "rx": rx,
+                    "ry": ry,
+                })
+            return
+        model = self._held_model()
+        from document.controller import Controller
+        from document.model import Model
+        from document.op_apply import apply_rotate, apply_shear
+        if copy:
+            Controller(model).copy_selection(0.0, 0.0)
+        rx, ry = reference_point(model.document, value)
+        scratch = Model(document=model.document)
+        scratch.begin_txn()
+        if kind == "rotate":
+            apply_rotate(scratch, angle, rx, ry)
+        elif kind == "shear":
+            apply_shear(scratch, angle, axis, axis_angle, rx, ry)
+        else:
+            return
+        model.set_document_unbracketed(scratch.document)
+        self._render_held_document(model)
 
     def apply_paragraph_panel(self, pp) -> bool:
         """Apply a :class:`~workspace_interpreter.paragraph_law.ParagraphPanelState`

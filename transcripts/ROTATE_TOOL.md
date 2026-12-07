@@ -41,11 +41,16 @@ select it.
   rotation angle is computed as
 
   ```text
-  θ = atan2(cursor.y − ref.y, cursor.x − ref.x)
-    − atan2(press.y  − ref.y, press.x  − ref.x)
+  θ = atan2(press.y  − ref.y, press.x  − ref.x)
+    − atan2(cursor.y − ref.y, cursor.x − ref.x)
   ```
 
-  When **Shift** is held, θ is rounded to the nearest 45° tick.
+  The document is y-down, so `atan2` grows clockwise on screen, and a
+  positive θ turns the selection counter-clockwise; press minus cursor
+  is what makes the selection follow the cursor.
+
+  When **Shift** is held, θ is rounded to the nearest 45° tick (a half
+  rounds away from zero).
   On release, `doc.rotate.apply` commits the transformation.
 - **Escape during drag.** Cancels the in-progress rotation; the
   document reverts to its pre-drag state. Reference point is
