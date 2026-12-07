@@ -37,15 +37,16 @@ Oracles NOT compared here:
   UNKNOWN, and the reference interpreter has no zoom/view or layout model.
 
 Known limits of this gate:
-1. 65 of the 169 EQUAL cases have a golden equal to their untouched
-   ``setup_svg`` document (dialog openers, panel-state writes, round-trip
-   toggles, and no-ops). Every one of them carries ``expected_can_undo`` and
-   ``expected_can_redo``, and 59 also carry ``expected_dialog``,
-   ``expected_panel_scope``, or ``expected_panel_state``, all of which this
-   gate now compares (except entries listed in ``REFERENCE_ORACLE_DIFFERS``).
-   For the 6 with no dialog or panel oracle, EQUAL plus
-   ``expected_can_undo`` / ``expected_can_redo`` asserts only the post-action
-   document and whether an undo/redo step was recorded, not intermediate states.
+1. Some EQUAL cases still read EQUAL when their ``actions`` list is emptied
+   (dialog openers, panel-state writes, round-trip toggles, and no-ops). The
+   test counts them in its summary line (along with how many also carry
+   ``expected_dialog``, ``expected_panel_scope``, or ``expected_panel_state``,
+   all of which this gate compares except entries listed in
+   ``REFERENCE_ORACLE_DIFFERS``) and asserts every one carries
+   ``expected_can_undo`` and ``expected_can_redo``. For those with no dialog or
+   panel oracle, EQUAL plus ``expected_can_undo`` / ``expected_can_redo``
+   asserts only the post-action document and whether an undo/redo step was
+   recorded, not intermediate states.
 2. A listed ``REFERENCE_DIFFERS`` case (or a listed
    ``REFERENCE_ORACLE_DIFFERS`` key) is not guarded at all (any further change
    to its output is invisible until the divergence is resolved and the entry
@@ -224,6 +225,12 @@ _COMPARED_ORACLE_KEYS = (
     "expected_panel_state",
     "expected_can_undo",
     "expected_can_redo",
+)
+
+_DIALOG_OR_PANEL_ORACLE_KEYS = (
+    "expected_dialog",
+    "expected_panel_scope",
+    "expected_panel_state",
 )
 
 
@@ -800,6 +807,7 @@ def test_action_corpus_against_reference():
     differs_pairs: set[tuple[str, str]] = set()
     unknown_verbs_seen: set[str] = set()
     oracle_differs: dict[tuple[str, str, str], str] = {}
+    no_actions_equal: dict[tuple[str, str], dict] = {}
     total_cases = 0
 
     for fixture_name in ACTION_FIXTURES:
@@ -834,15 +842,28 @@ def test_action_corpus_against_reference():
                 equal_pairs.add(pair)
                 for key, reason in _compare_oracles(tc, store).items():
                     oracle_differs[(fixture_name, case_name, key)] = reason
+                no_actions_outcome, _, _ = _run_case(
+                    fixture_name, dict(tc, actions=[])
+                )
+                if no_actions_outcome == "EQUAL":
+                    no_actions_equal[pair] = tc
             else:
                 differs_pairs.add(pair)
 
     assert total_cases >= 233, f"expected >= 233 cases, got {total_cases}"
+    no_actions_with_dialog_or_panel = sum(
+        1
+        for tc in no_actions_equal.values()
+        if any(k in tc for k in _DIALOG_OR_PANEL_ORACLE_KEYS)
+    )
     print(
         f"action corpus: {total_cases} cases; "
         f"{len(equal_pairs)} EQUAL, {len(unknown_pairs)} UNKNOWN "
         f"({len(unknown_verbs_seen)} verbs), {len(differs_pairs)} DIFFERS; "
-        f"{len(oracle_differs)} oracle DIFFERS"
+        f"{len(oracle_differs)} oracle DIFFERS; "
+        f"{len(no_actions_equal)} of {len(equal_pairs)} EQUAL cases read EQUAL "
+        f"with their actions removed ({no_actions_with_dialog_or_panel} with a "
+        f"dialog or panel oracle)"
     )
 
     nonexistent = sorted(REFERENCE_DIFFERS - all_pairs)
@@ -861,6 +882,22 @@ def test_action_corpus_against_reference():
         REFERENCE_UNKNOWN, unknown_pairs, all_pairs, equal_pairs, differs_pairs
     )
     _check_oracle_differs(REFERENCE_ORACLE_DIFFERS, oracle_differs, all_pairs, equal_pairs)
+
+    missing_undo_redo = sorted(
+        pair
+        for pair, tc in no_actions_equal.items()
+        if "expected_can_undo" not in tc or "expected_can_redo" not in tc
+    )
+    assert not missing_undo_redo, (
+        "EQUAL cases that still read EQUAL with actions removed must carry "
+        f"both expected_can_undo and expected_can_redo: {missing_undo_redo}"
+    )
+    assert no_actions_equal, (
+        "no EQUAL case read EQUAL with its actions removed (empty-actions rerun is broken)"
+    )
+    assert len(no_actions_equal) < len(equal_pairs), (
+        "every EQUAL case read EQUAL with its actions removed (actions were not removed)"
+    )
 
 
 if __name__ == "__main__":

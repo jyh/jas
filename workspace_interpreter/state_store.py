@@ -536,6 +536,15 @@ class StateStore:
         # dict took since (a YAML write between ops) as one undoable step.
         self._model = None
         self._model_view: str | None = None
+        # The tab's filename (`runtime_contexts.yaml`): minted when the store
+        # gets a document, as Model mints one (`_fresh_filename`), and passed
+        # to the Model `_held_model()` builds so `_active_document_view()` can
+        # publish `filename` and `has_filename` without forcing Model creation.
+        self._filename: str | None = None
+        if self._document is not None:
+            _op_layer_on_path()
+            from document.model import _fresh_filename
+            self._filename = _fresh_filename()
         # The user's preference OVERRIDES (dotted key -> value) over the
         # bundle's defaults (STATUS-jas item 37); the apps persist theirs in
         # their AppConfig record.
@@ -1382,7 +1391,10 @@ class StateStore:
         from geometry.test_json import test_json_to_document
         view = json.dumps(self._document, sort_keys=True)
         if self._model is None:
-            self._model = Model(document=test_json_to_document(json.dumps(self._document)))
+            self._model = Model(
+                document=test_json_to_document(json.dumps(self._document)),
+                filename=self._filename,
+            )
         elif view != self._model_view:
             self._model.edit_document(replace(test_json_to_document(json.dumps(self._document)),
                                               paste_run=self._model.document.paste_run))
@@ -1863,6 +1875,8 @@ class StateStore:
                 "element_selection": element_selection,
                 "is_modified": False,
                 "any_modified": False,
+                "has_filename": False,
+                "filename": "",
                 "document_setup": {},
                 "print_preferences": {},
                 "paragraph_wrappers": self._paragraph_wrappers_view(),
@@ -1955,6 +1969,12 @@ class StateStore:
             and all(len(p) > 1 and p[:-1] == sel_paths[0][:-1] for p in sel_paths)
         )
         is_modified = self._model is not None and self._model.is_modified
+        filename = self._model.filename if self._model is not None else self._filename
+        if filename is None:
+            _op_layer_on_path()
+            from document.model import _fresh_filename
+            filename = self._filename = _fresh_filename()
+        has_filename = not filename.startswith("Untitled-")
         return {
             "top_level_layers": top_level_layers,
             "top_level_layer_paths": top_level_layer_paths,
@@ -1974,6 +1994,8 @@ class StateStore:
             "element_selection": element_selection,
             "is_modified": is_modified,
             "any_modified": is_modified,
+            "has_filename": has_filename,
+            "filename": filename,
             "document_setup": self._document_setup_view(),
             "print_preferences": self._print_preferences_view(),
             "paragraph_wrappers": self._paragraph_wrappers_view(),
