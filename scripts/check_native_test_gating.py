@@ -76,8 +76,10 @@ LEDGER = REPO / "scripts" / "native_test_gating_ledger.json"
 
 CFG = re.compile(r"#\[cfg\((.*)\)\]\s*$")
 MOD = re.compile(r"(?:pub(?:\(crate\))?\s+)?mod\s+(\w+)\s*;")
+INLINE_MOD = re.compile(r"(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*\{")
 FN = re.compile(r"(?:pub(?:\(crate\))?\s+)?(?:async\s+)?fn\s+(\w+)")
-TESTMOD = re.compile(r"(?:pub(?:\(crate\))?\s+)?mod\s+(\w+)\s*\{?")
+TESTMOD = re.compile(r"(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*\{?")
+TEST_ATTR = re.compile(r"#\[test\]|#\[cfg\(test\)\]")
 
 
 def classifies_as_web_gate(cfg_body: str) -> bool:
@@ -101,6 +103,88 @@ RECOGNISED = ('feature="web"', 'all(target_arch="wasm32",feature="web")',
               'not(all(target_arch="wasm32",feature="web"))', 'not(feature="web")')
 
 
+def _inline_mod_has_test(lines, start):
+    """True if the inline `mod x { ... }` at `lines[start]` holds a `#[test]`."""
+    text = "\n".join(lines[start:])
+    depth = 0
+    started = False
+    block_comment = 0
+    code = []
+    n = len(text)
+    p = 0
+    while p < n:
+        ch = text[p]
+        nxt = text[p + 1] if p + 1 < n else ""
+        if block_comment:
+            if ch == "/" and nxt == "*":
+                block_comment += 1
+                p += 2
+            elif ch == "*" and nxt == "/":
+                block_comment -= 1
+                p += 2
+            else:
+                p += 1
+            continue
+        if ch == "/" and nxt == "/":
+            nl = text.find("\n", p + 2)
+            p = n if nl == -1 else nl + 1
+            if started:
+                code.append("\n")
+            continue
+        if ch == "/" and nxt == "*":
+            block_comment = 1
+            p += 2
+            continue
+        prev_is_ident = p > 0 and (text[p - 1].isalnum() or text[p - 1] == "_")
+        if not prev_is_ident and (ch == "r" or (ch == "b" and nxt == "r")):
+            q = p + (2 if ch == "b" else 1)
+            hashes = 0
+            while q < n and text[q] == "#":
+                hashes += 1
+                q += 1
+            if q < n and text[q] == '"':
+                end_seq = '"' + "#" * hashes
+                end = text.find(end_seq, q + 1)
+                p = n if end == -1 else end + len(end_seq)
+                continue
+        if ch == '"' or (not prev_is_ident and ch == "b" and nxt == '"'):
+            p += 2 if ch == "b" else 1
+            while p < n:
+                if text[p] == "\\":
+                    p += 2
+                elif text[p] == '"':
+                    p += 1
+                    break
+                else:
+                    p += 1
+            continue
+        if ch == "'" or (not prev_is_ident and ch == "b" and nxt == "'"):
+            q = p + (2 if ch == "b" else 1)
+            if q < n and text[q] == "\\":
+                end = text.find("'", q + 2)
+                if end != -1:
+                    p = end + 1
+                    continue
+            elif q + 1 < n and text[q] != "\n" and text[q + 1] == "'":
+                p = q + 2
+                continue
+        if ch == "{":
+            depth += 1
+            if not started:
+                started = True
+                p += 1
+                continue
+        elif ch == "}":
+            if started:
+                depth -= 1
+                if depth == 0:
+                    break
+        if started:
+            code.append(ch)
+        p += 1
+    return bool(re.search(r"#\[\s*test\s*\]", "".join(code)))
+
+
 def scan(files):
     """(module_gates, item_gates, unrecognised) over {relpath: text}."""
     modules, items, unknown = {}, {}, []
@@ -116,12 +200,26 @@ def scan(files):
                 continue
             if not classifies_as_web_gate(m.group(1)):
                 continue
+            # walk backward past preceding attributes, comments, and blank lines
+            is_test = False
+            k = i - 1
+            while k >= 0:
+                s = lines[k].strip()
+                if s.startswith("#["):
+                    if TEST_ATTR.match(s):
+                        is_test = True
+                    k -= 1
+                    continue
+                if s.startswith("//") or not s:
+                    k -= 1
+                    continue
+                break
             # walk forward past further attributes and comments to the item
-            j, is_test = i + 1, False
+            j = i + 1
             while j < len(lines):
                 s = lines[j].strip()
                 if s.startswith("#["):
-                    if re.match(r"#\[test\]|#\[cfg\(test\)\]", s):
+                    if TEST_ATTR.match(s):
                         is_test = True
                     j += 1
                     continue
@@ -136,6 +234,8 @@ def scan(files):
             if mm and not is_test:
                 modules[f"{rel}::{mm.group(1)}"] = i + 1
                 continue
+            if not is_test and INLINE_MOD.match(item) and _inline_mod_has_test(lines, j):
+                is_test = True
             if not is_test:
                 continue
             fm = FN.match(item)
@@ -344,6 +444,35 @@ def self_test():
         if not (ledger.get("modules") or ledger.get("items")):
             failures.append("  13: the ledger is EMPTY, so the derived anti-vacuity "
                             "guard in (10) has nothing to go stale")
+
+    # (14) A test attribute ABOVE the web gate still marks the item a test.
+    src = {"u.rs": '#[test]\n#[cfg(feature = "web")]\nfn t() {}\n'}
+    mods, items, unk = scan(src)
+    check("test attr above web cfg found", ["u.rs::t"], sorted(items))
+    check("test attr above web cfg: no module gates", [], sorted(mods))
+
+    # (15) An inline web-gated module without #[cfg(test)] whose body holds a
+    #      #[test] fn is still recorded as a test gate.
+    src = {"v.rs": '#[cfg(feature = "web")]\nmod web_tests {\n    #[test]\n    fn t() {}\n}\n'}
+    mods, items, unk = scan(src)
+    check("inline web mod holding test found", ["v.rs::mod web_tests"], sorted(items))
+    check("inline web mod holding test: no module gates", [], sorted(mods))
+
+    # (16) An inline web-gated helper module with no tests inside is NOT a test
+    #      gate even when a native #[test] follows it in the same file.
+    src = {
+        "w.rs": (
+            '#[cfg(feature = "web")]\n'
+            'mod helpers {\n'
+            '    fn x() {}\n'
+            '}\n'
+            '#[test]\n'
+            'fn native() {}\n'
+        )
+    }
+    mods, items, unk = scan(src)
+    check("inline web helper mod before native test records nothing",
+          ([], []), (sorted(mods), sorted(items)))
 
     if failures:
         print("SELF-TEST FAILED -- the gate does not detect what it claims:",
