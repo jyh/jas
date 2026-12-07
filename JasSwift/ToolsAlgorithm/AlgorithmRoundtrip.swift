@@ -111,8 +111,12 @@ func runElementEvaluatedBounds(_ vectors: [[String: Any]]) -> [[String: Any]] {
         let name = tc["name"] as? String ?? ""
         let elem = parseElement(tc["element"]!)
         let layerTransform = parseTestJsonTransform(tc["layer_transform"])
+        // Row 425: a vector may carry `symbols`, the document's master store,
+        // so a placed instance resolves to the master it names.
+        let symbols = (tc["symbols"] as? [Any] ?? []).map { parseElement($0) }
         let doc = Document(layers: [Layer(name: "Layer", children: [elem],
-                                         transform: layerTransform)])
+                                         transform: layerTransform)],
+                           symbols: symbols)
         guard let b = elementEvaluatedBBox(doc, [0, 0]) else {
             return ["name": name, "result": NSNull()]
         }
