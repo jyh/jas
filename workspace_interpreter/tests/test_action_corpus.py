@@ -62,6 +62,9 @@ import copy
 import dataclasses
 import json
 import pathlib
+import sys
+
+import pytest
 
 from workspace_interpreter.effects import (
     run_effects,
@@ -621,6 +624,20 @@ def _run_case(fixture_name: str, tc: dict) -> tuple[str, list[str], StateStore]:
     return ("DIFFERS", [], store)
 
 
+def _run_case_naming_it(
+    fixture_name: str, tc: dict, how: str = ""
+) -> tuple[str, list[str], StateStore]:
+    """Run ``_run_case`` and wrap any non-assertion exception with the case name."""
+    try:
+        return _run_case(fixture_name, tc)
+    except AssertionError:
+        raise
+    except Exception as exc:
+        raise AssertionError(
+            f"EXCEPTION in {fixture_name}/{tc['name']}{how}: {exc!r}"
+        ) from exc
+
+
 def test_action_fixture_population():
     on_disk = sorted(
         p.name
@@ -821,14 +838,7 @@ def test_action_corpus_against_reference():
             pair = (fixture_name, case_name)
             assert pair not in all_pairs, f"duplicate case {pair}"
             all_pairs.add(pair)
-            try:
-                outcome, verbs, store = _run_case(fixture_name, tc)
-            except AssertionError:
-                raise
-            except Exception as exc:
-                raise AssertionError(
-                    f"EXCEPTION in {fixture_name}/{case_name}: {exc!r}"
-                ) from exc
+            outcome, verbs, store = _run_case_naming_it(fixture_name, tc)
 
             if outcome == "UNKNOWN":
                 undeclared = sorted(set(verbs) - declared_not_run)
@@ -842,8 +852,8 @@ def test_action_corpus_against_reference():
                 equal_pairs.add(pair)
                 for key, reason in _compare_oracles(tc, store).items():
                     oracle_differs[(fixture_name, case_name, key)] = reason
-                no_actions_outcome, _, _ = _run_case(
-                    fixture_name, dict(tc, actions=[])
+                no_actions_outcome, _, _ = _run_case_naming_it(
+                    fixture_name, dict(tc, actions=[]), how=" with its actions removed"
                 )
                 if no_actions_outcome == "EQUAL":
                     no_actions_equal[pair] = tc
@@ -898,6 +908,41 @@ def test_action_corpus_against_reference():
     assert len(no_actions_equal) < len(equal_pairs), (
         "every EQUAL case read EQUAL with its actions removed (actions were not removed)"
     )
+
+
+@pytest.mark.parametrize("raising_run", [1, 2])
+def test_exception_in_either_run_names_the_case(monkeypatch, raising_run):
+    """An exception in either run of an action-corpus case is wrapped in an
+    AssertionError naming ``<fixture>/<case>`` (and noting the empty-actions
+    rerun on the second call), chained from the original exception."""
+    real_run_case = _run_case
+    counts: dict[tuple[str, str], int] = {}
+    planted_pairs: list[tuple[str, str]] = []
+    planted = RuntimeError("planted")
+
+    def stub(fixture_name: str, tc: dict):
+        pair = (fixture_name, tc["name"])
+        counts[pair] = counts.get(pair, 0) + 1
+        if counts[pair] == raising_run:
+            planted_pairs.append(pair)
+            raise planted
+        return real_run_case(fixture_name, tc)
+
+    monkeypatch.setattr(sys.modules[__name__], "_run_case", stub)
+
+    with pytest.raises(AssertionError) as exc_info:
+        test_action_corpus_against_reference()
+
+    assert len(planted_pairs) == 1, f"expected 1 planted pair, got {planted_pairs}"
+    fixture_name, case_name = planted_pairs[0]
+    msg = str(exc_info.value)
+    assert f"{fixture_name}/{case_name}" in msg, (
+        f"expected {fixture_name}/{case_name!r} in {msg!r}"
+    )
+    assert ("with its actions removed" in msg) is (raising_run == 2), (
+        f"raising_run={raising_run}: unexpected message {msg!r}"
+    )
+    assert exc_info.value.__cause__ is planted
 
 
 if __name__ == "__main__":
