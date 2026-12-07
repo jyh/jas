@@ -978,6 +978,29 @@ def run_checks(
                        f"{family}: required consumer '{consumer}' claims no "
                        f"fixtures in it")
 
+    # (a2) claim_style keys must equal required_consumers.
+    for family, row in sorted(rows.items()):
+        if family not in families:
+            continue
+        required = set(row.get("required_consumers", []))
+        claim_style = row.get("claim_style")
+        if not isinstance(claim_style, dict):
+            claim_style_keys: set[str] = set()
+            if claim_style is not None:
+                report(family, None, "claim-style",
+                       f"{family}: claim_style must be an object, "
+                       f"got {type(claim_style).__name__}")
+        else:
+            claim_style_keys = set(claim_style.keys())
+        for consumer in sorted(required - claim_style_keys):
+            report(family, None, "claim-style",
+                   f"{family}: required consumer '{consumer}' is missing "
+                   f"from claim_style")
+        for consumer in sorted(claim_style_keys - required):
+            report(family, None, "claim-style",
+                   f"{family}: claim_style has extra key '{consumer}' not "
+                   f"in required_consumers")
+
     # (b) port symmetry between the ACTIVE ports.
     for family, row in rows.items():
         if not row.get("port_symmetry") or family not in families:
@@ -1040,6 +1063,20 @@ def run_checks(
                 report(family, name, "runner-symmetry",
                        f"{family}/{name} is run by swift's runner but not "
                        f"rust's (a mention elsewhere is not a run)")
+        # (b3) unlisted runner consumer: any consumer whose RUNNER claims
+        # reach a manifest family must be listed in its required_consumers.
+        for family, row in sorted(rows.items()):
+            if family not in families:
+                continue
+            required = set(row.get("required_consumers", []))
+            for consumer in sorted(run_closed):
+                if consumer in required:
+                    continue
+                if any(fam == family for fam, _ in run_closed[consumer]):
+                    report(family, None, "unlisted-consumer",
+                           f"{family}: consumer '{consumer}' has runner "
+                           f"claims in it but is not listed in "
+                           f"required_consumers")
         if limits is not None:
             limits.append(
                 f"runner-symmetry (b2) COVERED {len(covered)}: "
@@ -1737,6 +1774,97 @@ def self_test() -> int:
                               runner_claims=runners3, limits=[])
         check(not any(e.startswith("runner-symmetry:") for e in errs3),
               f"b2: matched runners are clean ({errs3})")
+
+    # --- reverse consumer & claim_style checks (G38) ------------------
+    # Deleting a consumer that still has RUNNER claims from a family's
+    # required_consumers, or letting claim_style keys drift from
+    # required_consumers, must each red by name.
+    import copy
+    with open(MANIFEST_PATH, encoding="utf-8") as fh:
+        real_manifest = json.load(fh)
+    real_families = discover_families(REPO_ROOT)
+    real_family_dirs = [k.split("/", 1)[1] for k in real_families
+                        if k.startswith("test_fixtures/")]
+    real_files = real_consumer_files(REPO_ROOT)
+    real_claims = extract_claims(
+        REPO_ROOT, real_files, NAME_LIST_RULES, HELPER_CALL_RULES,
+        real_family_dirs)
+    real_runners = extract_claims(
+        REPO_ROOT, real_files, NAME_LIST_RULES, HELPER_CALL_RULES,
+        real_family_dirs, mentions=False, read_rules=FAMILY_READ_RULES,
+        list_rules=FAMILY_LIST_RULES, const_rules=FAMILY_CONST_RULES)
+
+    def run_on_manifest(m: dict) -> list[str]:
+        errs, _ = run_checks(
+            REPO_ROOT, m, real_families,
+            {c: set(s) for c, s in real_claims.items()},
+            DIRECTORY_GLOB_RULES,
+            runner_claims={c: set(s) for c, s in real_runners.items()})
+        return errs
+
+    # 1. Delete "reference" from test_fixtures/actions required_consumers only:
+    #    flags unlisted runner consumer AND extra claim_style key.
+    m_drop_req = copy.deepcopy(real_manifest)
+    m_drop_req["families"]["test_fixtures/actions"]["required_consumers"].remove(
+        "reference")
+    e_drop_req = run_on_manifest(m_drop_req)
+    check(any(e.startswith("unlisted-consumer:")
+              and "test_fixtures/actions" in e and "'reference'" in e
+              for e in e_drop_req),
+          f"G38: dropping 'reference' from test_fixtures/actions "
+          f"required_consumers flags unlisted consumer ({e_drop_req})")
+    check(any(e.startswith("claim-style:")
+              and "test_fixtures/actions" in e and "'reference'" in e
+              and "extra" in e
+              for e in e_drop_req),
+          f"G38: dropping 'reference' from test_fixtures/actions "
+          f"required_consumers flags extra claim_style key ({e_drop_req})")
+
+    # 2. Delete "reference" from test_fixtures/actions claim_style only:
+    #    flags missing claim_style key, not unlisted consumer.
+    m_drop_cs_ref = copy.deepcopy(real_manifest)
+    del m_drop_cs_ref["families"]["test_fixtures/actions"]["claim_style"]["reference"]
+    e_drop_cs_ref = run_on_manifest(m_drop_cs_ref)
+    check(any(e.startswith("claim-style:")
+              and "test_fixtures/actions" in e and "'reference'" in e
+              and "missing" in e
+              for e in e_drop_cs_ref)
+          and not any(e.startswith("unlisted-consumer:")
+                      and "test_fixtures/actions" in e
+                      for e in e_drop_cs_ref),
+          f"G38: dropping 'reference' from test_fixtures/actions claim_style "
+          f"flags missing claim_style key ({e_drop_cs_ref})")
+
+    # 3. Delete "reference" from BOTH required_consumers and claim_style:
+    #    flags unlisted runner consumer, not claim_style.
+    m_drop_both = copy.deepcopy(real_manifest)
+    m_drop_both["families"]["test_fixtures/actions"]["required_consumers"].remove(
+        "reference")
+    del m_drop_both["families"]["test_fixtures/actions"]["claim_style"]["reference"]
+    e_drop_both = run_on_manifest(m_drop_both)
+    check(any(e.startswith("unlisted-consumer:")
+              and "test_fixtures/actions" in e and "'reference'" in e
+              for e in e_drop_both)
+          and not any(e.startswith("claim-style:")
+                      and "test_fixtures/actions" in e
+                      for e in e_drop_both),
+          f"G38: dropping 'reference' from both required_consumers and "
+          f"claim_style flags unlisted consumer only ({e_drop_both})")
+
+    # 4. Delete "swift" from test_fixtures/actions claim_style only:
+    #    flags missing claim_style key for swift.
+    m_drop_cs_swift = copy.deepcopy(real_manifest)
+    del m_drop_cs_swift["families"]["test_fixtures/actions"]["claim_style"]["swift"]
+    e_drop_cs_swift = run_on_manifest(m_drop_cs_swift)
+    check(any(e.startswith("claim-style:")
+              and "test_fixtures/actions" in e and "'swift'" in e
+              and "missing" in e
+              for e in e_drop_cs_swift)
+          and not any(e.startswith("unlisted-consumer:")
+                      and "test_fixtures/actions" in e
+                      for e in e_drop_cs_swift),
+          f"G38: dropping 'swift' from test_fixtures/actions claim_style "
+          f"flags missing claim_style key ({e_drop_cs_swift})")
 
     if failures:
         print(f"self-test: {len(failures)} FAILURE(S)")
