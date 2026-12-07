@@ -1194,6 +1194,24 @@ def test_the_active_document_view_publishes_the_save_state():
     assert empty["has_filename"] is False
 
 
+def test_store_tab_name_is_fixed_when_it_gets_its_document():
+    """`StateStore.__init__` mints the tab's `Untitled-N` name when it receives
+    a document, not lazily on the first `active_document` view read. Reading the
+    second store's view before the first's still gives the first store a lower
+    number than the second's."""
+    first = _store(Document(layers=(Layer(name="L"),)))
+    second = _store(Document(layers=(Layer(name="L"),)))
+
+    second_name = second.eval_context()["active_document"]["filename"]
+    first_name = first.eval_context()["active_document"]["filename"]
+
+    assert isinstance(first_name, str) and first_name.startswith("Untitled-"), first_name
+    assert isinstance(second_name, str) and second_name.startswith("Untitled-"), second_name
+    first_num = int(first_name.removeprefix("Untitled-"))
+    second_num = int(second_name.removeprefix("Untitled-"))
+    assert first_num < second_num, f"expected {first_name!r} to precede {second_name!r}"
+
+
 def test_the_undo_and_redo_actions_run_their_yaml():
     """Edit > Undo / Redo's YAML (`doc.op: {op: undo|redo}`, STATUS-jas item 36)
     over the store's held Model."""
