@@ -485,6 +485,7 @@ mod tests {
             (vec![vec![0], vec![1]], false, "two top-level layers: one parent, but top level"),
             (vec![vec![0, 0], vec![0, 1, 0]], false, "different parents, different depths"),
             (vec![vec![0, 0], vec![1, 0]], false, "different parents, the same depth"),
+            (vec![vec![]], false, "the root path (length 0): not below top level"),
         ];
         for (selection, want, why) in rows {
             let v = active_document_view(&m, &selection, &[], None);
