@@ -157,5 +157,12 @@
    "element": {"type": "group", "children": [{"type": "rect", "x": 50.0, "y": 50.0, "width": 10.0, "height": 10.0, "rx": 0.0, "ry": 0.0, "fill": null, "stroke": null, "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview"}, {"type": "live", "kind": "reference", "target": "no_such_master", "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview"}], "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview"},
    "symbols": [{"type": "rect", "x": 5.0, "y": 5.0, "width": 10.0, "height": 20.0, "rx": 0.0, "ry": 0.0, "fill": null, "stroke": null, "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview", "id": "sym_a"}],
    "layer_transform": null,
+   "expected": [50.0, 50.0, 10.0, 10.0]},
+
+  {"name": "group_skips_an_empty_child_group", "function": "element_evaluated_bounds",
+   "_comment": "A group holding a rect far from the origin and an EMPTY group: the empty group occupies nothing and is skipped, so the box is the rect's alone. A port that unions the empty group's (0,0,0,0) pulls the origin into the box (the reference did, before G35). `symbols` is empty: it is there so the reference runs this vector on a real document. Row 447.",
+   "element": {"type": "group", "children": [{"type": "rect", "x": 50.0, "y": 50.0, "width": 10.0, "height": 10.0, "rx": 0.0, "ry": 0.0, "fill": null, "stroke": null, "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview"}, {"type": "group", "children": [], "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview"}], "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview"},
+   "symbols": [],
+   "layer_transform": null,
    "expected": [50.0, 50.0, 10.0, 10.0]}
 ]
