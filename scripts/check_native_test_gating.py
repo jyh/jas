@@ -474,6 +474,56 @@ def self_test():
     check("inline web helper mod before native test records nothing",
           ([], []), (sorted(mods), sorted(items)))
 
+    # (17) The inline-module body lexer skips raw strings, plain strings (with
+    #      escapes), char literals (with escapes, without confusing lifetimes),
+    #      line comments, and nested block comments so braces or `#[test]`
+    #      inside them neither close the module early nor count as a test.
+    lexer_cases = [
+        ("raw string containing }", '    const R: &str = r#"a"}"#;', True),
+        ("byte raw string containing }", '    const R: &[u8] = br#"a"}"#;', True),
+        ("plain string containing {", '    const S: &str = "{";', False),
+        ("plain string containing escaped quote and }", '    const S: &str = "a\\"}";', True),
+        ("char literal }", "    const C: char = '}';", True),
+        ("char literal {", "    const C: char = '{';", False),
+        ("escaped-quote char literal adjacent to }", "    const Q: [char; 2] = ['\\'','}'];", True),
+        (
+            "lifetime quotes across fn body",
+            "    fn f<'a>(x: &'a str) -> &'a str {\n"
+            "        let y: &'a str = x;\n"
+            "        y\n"
+            "    }",
+            True,
+        ),
+        ("line comment containing }", "    // }", True),
+        ("line comment containing #[test]", "    // #[test]", False),
+        ("nested block comment containing }", "    /* a /* b */ } */", True),
+        ("block comment containing #[test]", "    /* #[test] */", False),
+    ]
+    for label, body, has_test in lexer_cases:
+        if has_test:
+            code = (
+                '#[cfg(feature = "web")]\n'
+                'mod h {\n'
+                f'{body}\n'
+                '    #[test]\n'
+                '    fn t() {}\n'
+                '}\n'
+            )
+            want = ["l.rs::mod h"]
+        else:
+            code = (
+                '#[cfg(feature = "web")]\n'
+                'mod h {\n'
+                f'{body}\n'
+                '    fn x() {}\n'
+                '}\n'
+                '#[test]\n'
+                'fn native() {}\n'
+            )
+            want = []
+        mods, items, unk = scan({"l.rs": code})
+        check(f"lexer: {label}", ([], want), (sorted(mods), sorted(items)))
+
     if failures:
         print("SELF-TEST FAILED -- the gate does not detect what it claims:",
               file=sys.stderr)

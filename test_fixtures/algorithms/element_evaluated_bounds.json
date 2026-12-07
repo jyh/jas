@@ -115,5 +115,54 @@
       {"type": "ellipse", "cx": 50.0, "cy": 50.0, "rx": 25.0, "ry": 15.0, "fill": null, "stroke": null, "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview"}],
     "opacity": 1.0, "transform": {"a": 2.0, "b": 0.0, "c": 0.0, "d": 2.0, "e": 0.0, "f": 0.0}, "locked": false, "visibility": "preview"},
    "layer_transform": null,
-   "expected": [10.0, 20.0, 200.0, 110.0]}
+   "expected": [10.0, 20.0, 200.0, 110.0]},
+
+  {"name": "instance_resolves_to_its_master_control", "function": "element_evaluated_bounds",
+   "_comment": "A placed symbol instance with no matrix anywhere: its box is the box of the master it names (the `symbols` store), not the (0,0,0,0) its own struct carries. Row 425.",
+   "element": {"type": "live", "kind": "reference", "target": "sym_a", "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview"},
+   "symbols": [{"type": "rect", "x": 5.0, "y": 5.0, "width": 10.0, "height": 20.0, "rx": 0.0, "ry": 0.0, "fill": null, "stroke": null, "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview", "id": "sym_a"}],
+   "layer_transform": null,
+   "expected": [5.0, 5.0, 10.0, 20.0]},
+
+  {"name": "instance_transform_translate_moves_the_master_box", "function": "element_evaluated_bounds",
+   "_comment": "The instance's own `instance_transform` places the master: translate(30,40) moves its box by (30,40), size unchanged.",
+   "element": {"type": "live", "kind": "reference", "target": "sym_a", "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview", "instance_transform": {"a": 1.0, "b": 0.0, "c": 0.0, "d": 1.0, "e": 30.0, "f": 40.0}},
+   "symbols": [{"type": "rect", "x": 5.0, "y": 5.0, "width": 10.0, "height": 20.0, "rx": 0.0, "ry": 0.0, "fill": null, "stroke": null, "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview", "id": "sym_a"}],
+   "layer_transform": null,
+   "expected": [35.0, 45.0, 10.0, 20.0]},
+
+  {"name": "instance_under_layer_scale_2x", "function": "element_evaluated_bounds",
+   "_comment": "The instance inside a layer carrying scale(2) about the origin: the resolved box is scaled with its origin.",
+   "element": {"type": "live", "kind": "reference", "target": "sym_a", "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview"},
+   "symbols": [{"type": "rect", "x": 5.0, "y": 5.0, "width": 10.0, "height": 20.0, "rx": 0.0, "ry": 0.0, "fill": null, "stroke": null, "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview", "id": "sym_a"}],
+   "layer_transform": {"a": 2.0, "b": 0.0, "c": 0.0, "d": 2.0, "e": 0.0, "f": 0.0},
+   "expected": [10.0, 10.0, 20.0, 40.0]},
+
+  {"name": "instance_with_a_dangling_target_occupies_nothing", "function": "element_evaluated_bounds",
+   "_comment": "The target names no master: the instance occupies nothing, and this function's answer for nothing to show is (0,0,0,0).",
+   "element": {"type": "live", "kind": "reference", "target": "no_such_master", "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview"},
+   "symbols": [{"type": "rect", "x": 5.0, "y": 5.0, "width": 10.0, "height": 20.0, "rx": 0.0, "ry": 0.0, "fill": null, "stroke": null, "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview", "id": "sym_a"}],
+   "layer_transform": null,
+   "expected": [0.0, 0.0, 0.0, 0.0]},
+
+  {"name": "group_of_rect_and_instance_unions_what_they_occupy", "function": "element_evaluated_bounds",
+   "_comment": "A group holding a rect and an instance: the union of the rect's box and the master's.",
+   "element": {"type": "group", "children": [{"type": "rect", "x": 0.0, "y": 0.0, "width": 4.0, "height": 4.0, "rx": 0.0, "ry": 0.0, "fill": null, "stroke": null, "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview"}, {"type": "live", "kind": "reference", "target": "sym_a", "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview"}], "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview"},
+   "symbols": [{"type": "rect", "x": 5.0, "y": 5.0, "width": 10.0, "height": 20.0, "rx": 0.0, "ry": 0.0, "fill": null, "stroke": null, "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview", "id": "sym_a"}],
+   "layer_transform": null,
+   "expected": [0.0, 0.0, 15.0, 25.0]},
+
+  {"name": "group_skips_a_dangling_instance", "function": "element_evaluated_bounds",
+   "_comment": "A group holding a rect far from the origin and a dangling instance: the instance occupies nothing and is skipped, so the box is the rect's alone. A port that unions the instance's (0,0,0,0) pulls the origin into the box.",
+   "element": {"type": "group", "children": [{"type": "rect", "x": 50.0, "y": 50.0, "width": 10.0, "height": 10.0, "rx": 0.0, "ry": 0.0, "fill": null, "stroke": null, "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview"}, {"type": "live", "kind": "reference", "target": "no_such_master", "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview"}], "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview"},
+   "symbols": [{"type": "rect", "x": 5.0, "y": 5.0, "width": 10.0, "height": 20.0, "rx": 0.0, "ry": 0.0, "fill": null, "stroke": null, "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview", "id": "sym_a"}],
+   "layer_transform": null,
+   "expected": [50.0, 50.0, 10.0, 10.0]},
+
+  {"name": "group_skips_an_empty_child_group", "function": "element_evaluated_bounds",
+   "_comment": "A group holding a rect far from the origin and an EMPTY group: the empty group occupies nothing and is skipped, so the box is the rect's alone. A port that unions the empty group's (0,0,0,0) pulls the origin into the box (the reference did, before G35). `symbols` is empty: it is there so the reference runs this vector on a real document. Row 447.",
+   "element": {"type": "group", "children": [{"type": "rect", "x": 50.0, "y": 50.0, "width": 10.0, "height": 10.0, "rx": 0.0, "ry": 0.0, "fill": null, "stroke": null, "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview"}, {"type": "group", "children": [], "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview"}], "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview"},
+   "symbols": [],
+   "layer_transform": null,
+   "expected": [50.0, 50.0, 10.0, 10.0]}
 ]

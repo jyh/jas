@@ -147,13 +147,48 @@ def _stand_in(vector):
     return _FromCorpus(elem, goldens[twin])
 
 
+def _real_doc(vector):
+    """Build a real ``Document`` from a vector carrying ``symbols`` via the
+    domain layer's test-JSON codec, mirroring the Rust and Swift runners (one
+    layer holding ``element`` with ``layer_transform``, plus the ``symbols``
+    master store). Imports from ``jas/`` lazily so the existing stand-in
+    vectors keep running without ``jas/`` importable."""
+    import sys
+    jas_dir = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+        "jas",
+    )
+    if jas_dir not in sys.path:
+        sys.path.insert(0, jas_dir)
+    from geometry.test_json import test_json_to_document
+
+    doc_json = {
+        "layers": [{
+            "type": "layer",
+            "name": "Layer",
+            "children": [vector["element"]],
+            "opacity": 1.0,
+            "transform": vector.get("layer_transform"),
+            "locked": False,
+            "visibility": "preview",
+        }],
+        "selected_layer": 0,
+        "selection": [],
+        "symbols": vector["symbols"],
+    }
+    return test_json_to_document(json.dumps(doc_json))
+
+
 def test_non_rect_vectors_declare_their_twin():
     """The stand-in knows exactly one shape by itself. A vector of another kind
     must name the element_bounds vector its geometric box comes from, so it
-    fails here rather than being silently mis-derived."""
+    fails here rather than being silently mis-derived. Vectors carrying
+    ``symbols`` are exempt because they run on a real document whose expected
+    box derives from the master rect."""
     undeclared = [v["name"] for v in _vectors()
                   if v["element"]["type"] != "rect"
-                  and "_geometric_bounds_from" not in v]
+                  and "_geometric_bounds_from" not in v
+                  and "symbols" not in v]
     assert undeclared == [], (
         f"element_evaluated_bounds.json vectors {undeclared} are not rects and "
         "do not declare _geometric_bounds_from; add the twin element_bounds "
@@ -193,7 +228,10 @@ def test_control_vectors_equal_their_twin_golden():
 
 @pytest.mark.parametrize("vector", _vectors(), ids=lambda v: v["name"])
 def test_reference_reproduces_golden(vector):
-    doc = _Doc(_Layer(_stand_in(vector), vector.get("layer_transform")))
+    if "symbols" in vector:
+        doc = _real_doc(vector)
+    else:
+        doc = _Doc(_Layer(_stand_in(vector), vector.get("layer_transform")))
     got = _element_evaluated_bbox(doc, [0, 0])
     assert got is not None
     for g, w in zip(got, vector["expected"]):

@@ -1170,6 +1170,30 @@ def test_the_history_facts_follow_the_held_model():
     assert facts()[1] is True
 
 
+def test_the_active_document_view_publishes_the_save_state():
+    """`active_document.filename` and `active_document.has_filename`
+    (runtime_contexts.yaml; read by `save`, `revert`, and `close_tab`'s Save
+    Changes dialog) publish the document's save state without building the
+    held Model. Mirrors Rust's `the_active_document_view_publishes_the_save_state`."""
+    store = _store(Document(layers=(Layer(name="L"),)))
+    untitled = store.eval_context()["active_document"]
+    assert isinstance(untitled["filename"], str) and untitled["filename"].startswith("Untitled-"), untitled["filename"]
+    assert untitled["has_filename"] is False
+    assert store._model is None, "reading the view must not build the held Model"
+
+    model = store._held_model()
+    assert model.filename == untitled["filename"]
+
+    model.filename = "drawing.svg"
+    named = store.eval_context()["active_document"]
+    assert named["filename"] == "drawing.svg"
+    assert named["has_filename"] is True
+
+    empty = StateStore().eval_context()["active_document"]
+    assert empty["filename"] == ""
+    assert empty["has_filename"] is False
+
+
 def test_the_undo_and_redo_actions_run_their_yaml():
     """Edit > Undo / Redo's YAML (`doc.op: {op: undo|redo}`, STATUS-jas item 36)
     over the store's held Model."""
