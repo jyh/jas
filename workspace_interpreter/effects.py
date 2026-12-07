@@ -315,6 +315,29 @@ def _eval_number(raw, eval_ctx: dict) -> float:
     return 0.0
 
 
+def _eval_bool(raw, eval_ctx: dict) -> bool:
+    """Evaluate a boolean effect argument as Rust's ``eval_bool`` does:
+    a bool as itself; a string evaluated as an expression in ``eval_ctx``
+    and read by ``Value.to_bool()``; anything else as ``False``."""
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, str):
+        return evaluate(raw, eval_ctx).to_bool()
+    return False
+
+
+def _eval_string(raw, eval_ctx: dict) -> str:
+    """Evaluate a string effect argument as Rust's ``eval_string`` does:
+    a string evaluated as an expression in ``eval_ctx`` and kept only if
+    the result is a string; anything else as ``""``."""
+    from workspace_interpreter.expr_types import ValueType
+    if isinstance(raw, str):
+        result = evaluate(raw, eval_ctx)
+        if result.type == ValueType.STRING and isinstance(result.value, str):
+            return result.value
+    return ""
+
+
 def _used_stroke_brushes(document: dict | None) -> set[str]:
     """Every non-empty ``stroke_brush`` id on any element of the document, at
     any depth (layers and groups nest through ``children``), selected or not.
@@ -824,6 +847,72 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
             dy = _eval_number(spec.get("dy"), eval_ctx)
             if dx != 0 or dy != 0:
                 store.apply_op({"op": "move_selection", "dx": dx, "dy": dy})
+        return None
+
+    # doc.preview.{capture,restore,clear} — out-of-band document snapshot for
+    # transform dialog Preview flows, mirroring Rust's `effects.rs`.
+    if "doc.preview.capture" in effect:
+        store.document_preview("capture")
+        return None
+    if "doc.preview.restore" in effect:
+        store.document_preview("restore")
+        return None
+    if "doc.preview.clear" in effect:
+        store.document_preview("clear")
+        return None
+
+    # doc.rotate.apply — Rotate Options dialog and Rotate tool drag release,
+    # mirroring Rust's `effects.rs`.
+    if "doc.rotate.apply" in effect:
+        spec = effect["doc.rotate.apply"]
+        if isinstance(spec, dict):
+            from workspace_interpreter.expr_types import ValueType
+            from workspace_interpreter.transform_law import drag_to_rotate_angle
+            eval_ctx = store.eval_context(ctx)
+            ref_val = evaluate("state.transform_reference_point", eval_ctx)
+            ref_point = ref_val.value if ref_val.type == ValueType.LIST else None
+            copy = _eval_bool(spec.get("copy"), eval_ctx)
+            if "angle" in spec:
+                angle = _eval_number(spec.get("angle"), eval_ctx)
+            else:
+                rx, ry = store.transform_reference_point(ref_point)
+                px = _eval_number(spec.get("press_x"), eval_ctx)
+                py = _eval_number(spec.get("press_y"), eval_ctx)
+                cx = _eval_number(spec.get("cursor_x"), eval_ctx)
+                cy = _eval_number(spec.get("cursor_y"), eval_ctx)
+                shift = _eval_bool(spec.get("shift"), eval_ctx)
+                angle = drag_to_rotate_angle(px, py, cx, cy, rx, ry, shift)
+            journal = _eval_bool(spec.get("journal"), eval_ctx)
+            store.apply_transform("rotate", angle, "", 0.0, copy, journal, ref_point)
+        return None
+
+    # doc.shear.apply — Shear Options dialog and Shear tool drag release,
+    # mirroring Rust's `effects.rs`.
+    if "doc.shear.apply" in effect:
+        spec = effect["doc.shear.apply"]
+        if isinstance(spec, dict):
+            from workspace_interpreter.expr_types import ValueType
+            from workspace_interpreter.transform_law import drag_to_shear_params
+            eval_ctx = store.eval_context(ctx)
+            ref_val = evaluate("state.transform_reference_point", eval_ctx)
+            ref_point = ref_val.value if ref_val.type == ValueType.LIST else None
+            copy = _eval_bool(spec.get("copy"), eval_ctx)
+            if "angle" in spec and "axis" in spec:
+                angle = _eval_number(spec.get("angle"), eval_ctx)
+                axis = _eval_string(spec.get("axis"), eval_ctx)
+                axis_angle = _eval_number(spec.get("axis_angle"), eval_ctx)
+            else:
+                rx, ry = store.transform_reference_point(ref_point)
+                px = _eval_number(spec.get("press_x"), eval_ctx)
+                py = _eval_number(spec.get("press_y"), eval_ctx)
+                cx = _eval_number(spec.get("cursor_x"), eval_ctx)
+                cy = _eval_number(spec.get("cursor_y"), eval_ctx)
+                shift = _eval_bool(spec.get("shift"), eval_ctx)
+                angle, axis, axis_angle = drag_to_shear_params(
+                    px, py, cx, cy, rx, ry, shift,
+                )
+            journal = _eval_bool(spec.get("journal"), eval_ctx)
+            store.apply_transform("shear", angle, axis, axis_angle, copy, journal, ref_point)
         return None
 
     # The fourteen Align panel operations (`align_left` ...
@@ -1936,13 +2025,10 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
                 k: v for k, v in targets.items() if isinstance(v, str)
             })
         # Document-level preview snapshot for transform-tool dialogs
-        # (Scale Options / Rotate Options / Shear Options). Fired
-        # through the doc.preview.capture platform effect — see
+        # (Scale Options / Rotate Options / Shear Options). See
         # SCALE_TOOL.md §Preview.
-        if dlg_def.get("doc_preview") is True and platform_effects:
-            handler = platform_effects.get("doc.preview.capture")
-            if handler:
-                handler(None, ctx, store)
+        if dlg_def.get("doc_preview") is True:
+            store.document_preview("capture")
         # Wire the dialog's on_change action — fired by the post-run
         # hook in run_effects after any batch that mutated dialog
         # state.
@@ -1972,11 +2058,7 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
                     store.set(key, value)
             store.clear_dialog_snapshot()
         # Document-level preview restore (Cancel path).
-        if platform_effects:
-            for name in ("doc.preview.restore", "doc.preview.clear"):
-                handler = platform_effects.get(name)
-                if handler:
-                    handler(None, ctx, store)
+        store.document_preview("cancel")
         store.close_dialog()
         if has_result and result_to is not None and store.get_dialog_id() is not None:
             store.set_dialog(result_to, result)
