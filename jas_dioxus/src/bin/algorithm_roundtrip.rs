@@ -248,6 +248,13 @@ fn run_element_evaluated_bounds(vectors: &[Value]) -> Vec<Value> {
             let elem = parse_element(&tc["element"]);
             let layer_transform = parse_transform(&tc["layer_transform"]);
             let mut doc = Document::default();
+            // Row 425: a vector may carry `symbols`, the document's master
+            // store, so a placed instance resolves to the master it names.
+            doc.symbols = tc
+                .get("symbols")
+                .and_then(|v| v.as_array())
+                .map(|arr| arr.iter().map(parse_element).collect())
+                .unwrap_or_default();
             doc.layers = vec![Element::Layer(LayerElem {
                 children: vec![std::rc::Rc::new(elem)],
                 common: CommonProps {
