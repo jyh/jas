@@ -2460,16 +2460,88 @@ def sync_stroke_panel_from_selection(store: StateStore, model) -> None:
                             getattr(align, "value", "tip_at_end"))
 
 
+def _rings_bbox(rings):
+    """Axis-aligned bounding box of a ring set, or ``None`` when it holds no
+    points. Mirrors Rust ``geometry::live::rings_bbox``."""
+    min_x = min_y = float("inf")
+    max_x = max_y = float("-inf")
+    found = False
+    for ring in rings:
+        for x, y in ring:
+            if x < min_x:
+                min_x = x
+            if y < min_y:
+                min_y = y
+            if x > max_x:
+                max_x = x
+            if y > max_y:
+                max_y = y
+            found = True
+    if not found:
+        return None
+    return (min_x, min_y, max_x - min_x, max_y - min_y)
+
+
+def _is_resolver_live(node):
+    """True for resolver-backed live elements (``ReferenceElem``,
+    ``RecordedElem``, ``GeneratedElem``) — not ``CompoundShape``, which owns
+    its operands and reports its own ``geometric_bounds``. Duck-typed so
+    stand-in callers need not have ``jas/`` importable."""
+    return callable(getattr(node, "evaluate_with", None)) and not hasattr(node, "operands")
+
+
+def _resolved_geometric_bounds(node, doc, resolver_box):
+    """Resolve ``node``'s local geometric bounding box, or ``None`` when it
+    occupies nothing (a dangling instance, or a group/layer with no occupied
+    children). Mirrors Rust ``geometry::element::resolved_geometric_bounds``:
+    a resolver-backed live element answers with its resolved rings' box (only
+    importing ``geometry.live`` when one is actually met); a container
+    (``Group`` / ``Layer``) unions the children that occupy something; any
+    other element answers with its ``geometric_bounds()``."""
+    if _is_resolver_live(node):
+        from geometry.live import DEFAULT_PRECISION, resolver_from_document
+        if resolver_box[0] is None:
+            resolver_box[0] = resolver_from_document(doc)
+        rings = node.evaluate_with(DEFAULT_PRECISION, resolver_box[0], set())
+        return _rings_bbox(rings)
+    children = getattr(node, "children", None)
+    if children is not None:
+        acc = None
+        for child in children:
+            cb = _resolved_geometric_bounds(child, doc, resolver_box)
+            if cb is None:
+                continue
+            cx, cy, cw, ch = cb
+            if acc is None:
+                acc = (cx, cy, cx + cw, cy + ch)
+            else:
+                acc = (
+                    min(acc[0], cx),
+                    min(acc[1], cy),
+                    max(acc[2], cx + cw),
+                    max(acc[3], cy + ch),
+                )
+        if acc is None:
+            return None
+        return (acc[0], acc[1], acc[2] - acc[0], acc[3] - acc[1])
+    bounds_fn = getattr(node, "geometric_bounds", None)
+    if bounds_fn is None:
+        return None
+    return bounds_fn()
+
+
 def _element_evaluated_bbox(doc, path):
     """Axis-aligned bounding box ``(x, y, w, h)`` of the element at ``path``
-    in DOCUMENT space: the element's geometric bbox corners mapped through
-    its own transform and every ancestor (group / layer) transform, then
-    axis-aligned. Mirrors the selection-highlight transform chain
-    (``canvas.selection_handle_rects``) so the Properties panel numbers match
-    the visible selection box. Returns ``None`` when ``path`` does not
-    resolve. Duck-typed (no geometry imports): a container exposes
-    ``children``; every element exposes ``geometric_bounds`` and an optional
-    ``transform`` with ``apply_point``."""
+    in DOCUMENT space: the element's resolved geometric bbox corners mapped
+    through its own transform and every ancestor (group / layer) transform,
+    then axis-aligned. Mirrors the selection-highlight transform chain
+    (``canvas.selection_handle_rects``) and Rust's ``element_evaluated_bbox``
+    so the Properties panel numbers match the visible selection box. Returns
+    ``None`` when ``path`` does not resolve. Duck-typed (no top-level geometry
+    imports): a container exposes ``children``; every element exposes
+    ``geometric_bounds`` and an optional ``transform`` with ``apply_point``;
+    a resolver-backed live element exposes ``evaluate_with`` and resolves
+    against ``doc`` on demand."""
     if not path:
         return None
     layers = getattr(doc, "layers", None)
@@ -2498,10 +2570,15 @@ def _element_evaluated_bbox(doc, path):
             node = children[path[-1]]
         except (IndexError, TypeError):
             return None
-    bounds_fn = getattr(node, "geometric_bounds", None)
-    if bounds_fn is None:
+    if (not _is_resolver_live(node)
+            and getattr(node, "children", None) is None
+            and getattr(node, "geometric_bounds", None) is None):
         return None
-    bx, by, bw, bh = bounds_fn()
+    resolved = _resolved_geometric_bounds(node, doc, [None])
+    if resolved is None:
+        bx, by, bw, bh = 0.0, 0.0, 0.0, 0.0
+    else:
+        bx, by, bw, bh = resolved
     # Apply innermost-first: the element's own transform, then each ancestor
     # outward (layer last) — matching the painter's combined CTM.
     chain = [getattr(node, "transform", None)] + list(reversed(ancestors))
