@@ -448,6 +448,25 @@ mod tests {
         assert!(!m.can_undo(), "an unchanged click leaves no undo step");
     }
 
+    /// `fewer_than_two_selected_is_unchanged` runs in Selection mode, where one
+    /// element's reference is its own box, so it already sits at its own edge
+    /// and nothing moves with or without the guard. In Artboard mode the lone
+    /// element would move to the artboard's edge.
+    #[test]
+    fn one_selected_element_in_artboard_mode_does_not_move() {
+        let mut m = model_with(
+            vec![rect(10.0, 0.0, 10.0, 10.0), rect(30.0, 0.0, 10.0, 10.0)],
+            &[1],
+            vec![artboard("aaa", 0.0, 0.0, 100.0, 100.0)],
+        );
+        assert_eq!(
+            apply_align_operation(&mut m, "align_left", &input(AlignTo::Artboard)),
+            AlignOutcome::Unchanged
+        );
+        assert_eq!(xs(&m), vec![10.0, 30.0]);
+        assert!(!m.can_undo(), "an unchanged click leaves no undo step");
+    }
+
     #[test]
     fn an_already_aligned_selection_is_unchanged() {
         let mut m = model_with(
