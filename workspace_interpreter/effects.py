@@ -297,6 +297,23 @@ def _doc_op_args(spec: dict, eval_ctx: dict) -> dict:
     return op
 
 
+def _eval_number(raw, eval_ctx: dict) -> float:
+    """Evaluate a numeric effect argument as Rust's ``eval_number`` does:
+    a number as itself; a string evaluated as an expression in ``eval_ctx``
+    and kept only if it is a number; a bool, null, anything else, or an
+    absent key as 0.0."""
+    from workspace_interpreter.expr_types import ValueType
+    if isinstance(raw, bool) or raw is None:
+        return 0.0
+    if isinstance(raw, (int, float)):
+        return float(raw)
+    if isinstance(raw, str):
+        result = evaluate(raw, eval_ctx)
+        if result.type == ValueType.NUMBER and not isinstance(result.value, bool):
+            return float(result.value)
+    return 0.0
+
+
 def _used_stroke_brushes(document: dict | None) -> set[str]:
     """Every non-empty ``stroke_brush`` id on any element of the document, at
     any depth (layers and groups nest through ``children``), selected or not.
@@ -794,6 +811,18 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
         spec = effect["doc.op"]
         if isinstance(spec, dict) and isinstance(spec.get("op"), str):
             store.apply_op(_doc_op_args(spec, store.eval_context(ctx)))
+        return None
+
+    # doc.translate_selection: { dx, dy } — translate the current selection
+    # through the op layer's `move_selection` op, as Rust's `effects.rs` does.
+    if "doc.translate_selection" in effect:
+        spec = effect["doc.translate_selection"]
+        if isinstance(spec, dict):
+            eval_ctx = store.eval_context(ctx)
+            dx = _eval_number(spec.get("dx"), eval_ctx)
+            dy = _eval_number(spec.get("dy"), eval_ctx)
+            if dx != 0 or dy != 0:
+                store.apply_op({"op": "move_selection", "dx": dx, "dy": dy})
         return None
 
     # doc.make_instance: { offset: <number> } — Object > Make Instance, an
