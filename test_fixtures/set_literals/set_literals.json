@@ -1,0 +1,53 @@
+{
+  "law": "THE SET-LITERAL LAW (STATUS-jas row 442). In a `set:` effect a STRING value is an expression and is evaluated; any other YAML value (bool, number, null, list, map) is stored as itself, unevaluated, and a list or map is not walked for expressions (SET_EFFECT.md section 4; the reference's effects.py `set:` branch; Rust's effects.rs `set:` arm). Each runner starts from a store whose global state holds `setup`, runs the one effect `{\"set\": <set>}` through its production effect runner, and reads every key of `expected` back as JSON (a key that reads absent reads null). Row 442 is the defect this exists for: the Mac's `set:` evaluated every value through its expression evaluator, which reads a list or a map as the empty expression, so it stored null.",
+  "cases": [
+    {
+      "name": "bool_literals_are_themselves",
+      "setup": {"a": false, "b": true},
+      "set": {"a": true, "b": false},
+      "expected": {"a": true, "b": false}
+    },
+    {
+      "name": "number_literals_are_themselves",
+      "setup": {"n": 0, "r": 0.5},
+      "set": {"n": 42, "r": 3.5},
+      "expected": {"n": 42, "r": 3.5}
+    },
+    {
+      "name": "a_null_literal_clears",
+      "setup": {"x": "was_set"},
+      "set": {"x": null},
+      "expected": {"x": null}
+    },
+    {
+      "name": "a_string_is_an_expression",
+      "setup": {"count": 2, "c": 0},
+      "set": {"c": "state.count + 1"},
+      "expected": {"c": 3}
+    },
+    {
+      "name": "a_list_literal_is_itself",
+      "setup": {"pair": null},
+      "set": {"pair": [1, "two", true]},
+      "expected": {"pair": [1, "two", true]}
+    },
+    {
+      "name": "a_map_literal_is_itself",
+      "setup": {"opts": null},
+      "set": {"opts": {"a": 1, "b": [true, null]}},
+      "expected": {"opts": {"a": 1, "b": [true, null]}}
+    },
+    {
+      "name": "empty_list_and_map_literals_are_themselves",
+      "setup": {"l": null, "m": null},
+      "set": {"l": [], "m": {}},
+      "expected": {"l": [], "m": {}}
+    },
+    {
+      "name": "a_list_of_expression_strings_is_not_evaluated",
+      "setup": {"count": 2, "l": null},
+      "set": {"l": ["state.count", "state.count + 1"]},
+      "expected": {"l": ["state.count", "state.count + 1"]}
+    }
+  ]
+}
