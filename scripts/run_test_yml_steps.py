@@ -58,6 +58,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -294,6 +295,17 @@ def run(cmd: str, cwd: Path, env: dict, log: Path, timeout: int):
             return "TIMEOUT"
 
 
+@contextmanager
+def step_tmpdir():
+    """A fresh temporary directory for the steps' TMPDIR, removed on exit
+    even when the body raises."""
+    d = Path(tempfile.mkdtemp(prefix="test-yml-tmp-"))
+    try:
+        yield d
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def self_test() -> int:
     failures: list[str] = []
     ran: list[str] = []
@@ -466,6 +478,25 @@ def self_test() -> int:
           "a python3 line runs under python when python3 does not work")
     check(as_run("python3 scripts/a.py --x", True) == "python3 scripts/a.py --x", "a working python3 runs as written")
     check(as_run("python scripts/a.py", False) == "python scripts/a.py", "a python line is never rewritten")
+    # Each run gives its steps their own TMPDIR and removes it on exit, even on error.
+    with step_tmpdir() as tmp1:
+        f1 = tmp1 / "probe.txt"
+        f1.write_text("ok", encoding="utf-8", newline="")
+        check(tmp1.is_dir() and tmp1.name.startswith("test-yml-tmp-") and f1.read_text(encoding="utf-8") == "ok",
+              f"inside step_tmpdir(): directory exists and a written file is readable: {tmp1}")
+    check(not tmp1.exists() and not f1.exists(),
+          f"after step_tmpdir(): directory is gone, file included: {tmp1}")
+    tmp_err = None
+    try:
+        with step_tmpdir() as tmp_err:
+            (tmp_err / "err.txt").write_text("boom", encoding="utf-8", newline="")
+            raise RuntimeError("boom")
+    except RuntimeError:
+        pass
+    check(tmp_err is not None and not tmp_err.exists(),
+          f"when step_tmpdir() body raises: directory is gone too: {tmp_err}")
+    with step_tmpdir() as tmp_a, step_tmpdir() as tmp_b:
+        check(tmp_a != tmp_b, f"two step_tmpdir() calls give two different directories: {tmp_a} vs {tmp_b}")
     arms = len(ran)  # counted as they run, never typed
     for f in failures:
         print(f"  FAIL: {f}")
@@ -541,25 +572,27 @@ def main() -> int:
           + (f"bare-cargo scripts INCLUDED (CARGO_TARGET_DIR={os.environ['CARGO_TARGET_DIR']})" if args.cargo else
              f"skipped {len(skipped)} that call a bare cargo: {', '.join(sorted({script_of(c) for c in skipped})) or 'none'}"))
     failed = []
-    for i, cmd in enumerate(todo):
-        rc = run(as_run(cmd, py3), ROOT, env, logs / f"here-{i:03d}.log", timeout)
-        if rc != 0:
-            failed.append((i, cmd, rc))
     wt = None
     results = []
-    try:
-        if failed and ref:
-            wt = Path(tempfile.mkdtemp(prefix="test-yml-ref-")) / "tree"
-            subprocess.run(["git", "worktree", "add", "-q", "--detach", wt, ref], cwd=ROOT, check=True)
-            if (ROOT / ".venv").is_dir():
-                (wt / ".venv").symlink_to(ROOT / ".venv")
-        for i, cmd, rc in failed:
-            rc_ref = run(as_run(cmd, py3), wt, env, logs / f"ref-{i:03d}.log", timeout) if wt else None
-            results.append((classify(rc, rc_ref), cmd, rc, rc_ref, i))
-    finally:
-        if wt is not None:
-            subprocess.run(["git", "worktree", "remove", "--force", wt], cwd=ROOT)
-            shutil.rmtree(wt.parent, ignore_errors=True)
+    with step_tmpdir() as tmp:
+        env["TMPDIR"] = str(tmp)
+        for i, cmd in enumerate(todo):
+            rc = run(as_run(cmd, py3), ROOT, env, logs / f"here-{i:03d}.log", timeout)
+            if rc != 0:
+                failed.append((i, cmd, rc))
+        try:
+            if failed and ref:
+                wt = Path(tempfile.mkdtemp(prefix="test-yml-ref-")) / "tree"
+                subprocess.run(["git", "worktree", "add", "-q", "--detach", wt, ref], cwd=ROOT, check=True)
+                if (ROOT / ".venv").is_dir():
+                    (wt / ".venv").symlink_to(ROOT / ".venv")
+            for i, cmd, rc in failed:
+                rc_ref = run(as_run(cmd, py3), wt, env, logs / f"ref-{i:03d}.log", timeout) if wt else None
+                results.append((classify(rc, rc_ref), cmd, rc, rc_ref, i))
+        finally:
+            if wt is not None:
+                subprocess.run(["git", "worktree", "remove", "--force", wt], cwd=ROOT)
+                shutil.rmtree(wt.parent, ignore_errors=True)
     mine = [r for r in results if r[0] in ("MINE", "FAIL")]
     for cmd, fs, why in env_only:
         print(f"  ENV  not run: reads {', '.join(fs)}, which {why}  {cmd}")
