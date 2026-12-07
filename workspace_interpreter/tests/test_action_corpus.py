@@ -11,8 +11,10 @@ every case into exactly one of four outcomes:
 - EXCEPTION: fails the test immediately naming the case.
 - UNKNOWN: at least one ``unknown_effect`` diagnostic was recorded; every
   named verb must appear in ``not_run.reference`` of
-  ``test_fixtures/unknown_effect/shipped_verbs.json``, and the case is not
-  compared further.
+  ``test_fixtures/unknown_effect/shipped_verbs.json``, every such
+  ``(file, case_name)`` pair must be listed in ``REFERENCE_UNKNOWN`` (a
+  two-sided check: unlisted UNKNOWN cases and stale entries — EQUAL, DIFFERS,
+  or nonexistent — both fail), and the case is not compared further.
 - EQUAL: no unknown effect and the post-action document equals the golden.
   Every EQUAL case is then checked against its optional non-document oracles:
   ``expected_dialog`` (open dialog ``id``, plus ``params`` and ``state`` as
@@ -127,6 +129,79 @@ ACTION_FIXTURES = [
     "view_state.json",
     "window_actions.json",
 ]
+
+# Known cases whose actions hit an unimplemented effect in the reference
+# interpreter (every named verb must appear in not_run.reference of
+# test_fixtures/unknown_effect/shipped_verbs.json). Two-sided check: any
+# unlisted UNKNOWN case fails, and any listed pair that becomes EQUAL,
+# DIFFERS, or nonexistent fails as stale.
+REFERENCE_UNKNOWN: set[tuple[str, str]] = {
+    ("align.json", "align_bottom_three_rects"),
+    ("align.json", "align_horizontal_center_two_rects"),
+    ("align.json", "align_left_compound_and_rect"),
+    ("align.json", "align_left_two_rects"),
+    ("align.json", "align_right_two_rects"),
+    ("align.json", "align_top_three_rects"),
+    ("align.json", "align_vertical_center_three_rects"),
+    ("align.json", "distribute_bottom_three_rects"),
+    ("align.json", "distribute_horizontal_center_three_rects"),
+    ("align.json", "distribute_horizontal_spacing_three_rects"),
+    ("align.json", "distribute_left_three_rects"),
+    ("align.json", "distribute_right_three_rects"),
+    ("align.json", "distribute_top_three_rects"),
+    ("align.json", "distribute_vertical_center_three_rects"),
+    ("align.json", "distribute_vertical_spacing_three_rects"),
+    ("boolean.json", "boolean_crop_overlapping_rects"),
+    ("boolean.json", "boolean_divide_overlapping_rects"),
+    ("boolean.json", "boolean_exclude_compound_overlapping_rects"),
+    ("boolean.json", "boolean_exclude_overlapping_rects"),
+    ("boolean.json", "boolean_intersection_compound_overlapping_rects"),
+    ("boolean.json", "boolean_intersection_overlapping_rects"),
+    ("boolean.json", "boolean_merge_overlapping_rects"),
+    ("boolean.json", "boolean_subtract_back_overlapping_rects"),
+    ("boolean.json", "boolean_subtract_front_compound_overlapping_rects"),
+    ("boolean.json", "boolean_subtract_front_overlapping_rects"),
+    ("boolean.json", "boolean_trim_overlapping_rects"),
+    ("boolean.json", "boolean_union_compound_overlapping_rects"),
+    ("boolean.json", "boolean_union_overlapping_rects"),
+    ("compound_layer_actions.json", "expand_compound_shape_bakes_a_made_union_in_its_paint"),
+    ("compound_layer_actions.json", "release_after_make_round_trips_two_rects"),
+    ("compound_layer_actions.json", "release_compound_shape_inside_a_group_stays_in_the_group"),
+    ("compound_layer_actions.json", "release_compound_shape_reaches_a_compound_inside_a_selected_group"),
+    ("compound_layer_actions.json", "release_compound_shape_restores_its_operands"),
+    ("compound_layer_actions.json", "release_transform_replaces_the_wrapper_by_its_released_child"),
+    ("compound_layer_actions.json", "repeat_boolean_operation_unions_again_after_select_all"),
+    ("make_compound_shape.json", "make_compound_shape_two_rects"),
+    ("nudge_actions.json", "nudge_down_large_moves_both_rects"),
+    ("nudge_actions.json", "nudge_right_moves_only_the_selected_rect"),
+    ("nudge_actions.json", "nudge_with_nothing_selected_changes_nothing"),
+    ("nudge_actions.json", "nudges_accumulate_on_both_axes"),
+    ("transform_options_actions.json", "rotate_options_confirm_45"),
+    ("transform_options_actions.json", "scale_options_confirm_copy_nonuniform"),
+    ("transform_options_actions.json", "scale_options_confirm_uniform_150"),
+    ("transform_options_actions.json", "scale_options_confirm_uniform_150_corners_off_named"),
+    ("transform_options_actions.json", "scale_options_confirm_uniform_150_strokes_off"),
+    ("transform_options_actions.json", "shear_options_confirm_30_horizontal"),
+    ("view_state.json", "fit_active_artboard_from_wrong_view"),
+    ("view_state.json", "fit_all_artboards_from_wrong_view"),
+    ("view_state.json", "fit_in_window_from_wrong_view"),
+    ("view_state.json", "zoom_in_clamped_at_max_zoom"),
+    ("view_state.json", "zoom_in_default_anchor"),
+    ("view_state.json", "zoom_in_default_anchor_unmeasured_viewport"),
+    ("view_state.json", "zoom_in_explicit_anchor"),
+    ("view_state.json", "zoom_in_twice_moving_anchor"),
+    ("view_state.json", "zoom_out_clamped_at_min_zoom"),
+    ("view_state.json", "zoom_out_default_anchor"),
+    ("view_state.json", "zoom_out_explicit_anchor"),
+    ("view_state.json", "zoom_to_actual_size_recentres"),
+    ("view_state.json", "zoom_to_actual_size_unmeasured_viewport"),
+    ("window_actions.json", "toggle_canvas_maximize_maximizes_the_canvas"),
+    ("window_actions.json", "toggle_pane_hides_the_toolbar"),
+    ("window_actions.json", "toggle_pane_twice_shows_the_dock_again"),
+    ("window_actions.json", "toggle_panel_hides_an_on_screen_panel"),
+    ("window_actions.json", "toggle_panel_raises_a_background_tab"),
+    ("window_actions.json", "toggle_panel_shows_a_panel_in_no_group"),
+}
 
 # Known divergences between the reference interpreter and Rust's action-corpus
 # goldens, each to be adjudicated separately (either side may be wrong:
@@ -345,6 +420,33 @@ def _compare_oracles(tc: dict, store: StateStore) -> dict[str, str]:
                 )
 
     return mismatches
+
+
+def _check_reference_unknown(
+    declared: set[tuple[str, str]],
+    unknown_pairs: set[tuple[str, str]],
+    all_pairs: set[tuple[str, str]],
+    equal_pairs: set[tuple[str, str]],
+    differs_pairs: set[tuple[str, str]],
+) -> None:
+    """Two-sided check for ``REFERENCE_UNKNOWN``."""
+    nonexistent = sorted(declared - all_pairs)
+    stale_equal = sorted(declared & equal_pairs)
+    stale_differs = sorted(declared & differs_pairs)
+    unlisted = sorted(unknown_pairs - declared)
+
+    assert not nonexistent, (
+        f"REFERENCE_UNKNOWN has stale nonexistent cases (remove them): {nonexistent}"
+    )
+    assert not stale_equal, (
+        f"REFERENCE_UNKNOWN has stale EQUAL cases (remove them): {stale_equal}"
+    )
+    assert not stale_differs, (
+        f"REFERENCE_UNKNOWN has stale DIFFERS cases (remove them): {stale_differs}"
+    )
+    assert not unlisted, (
+        f"unlisted UNKNOWN cases ({len(unlisted)}): {unlisted}"
+    )
 
 
 def _check_oracle_differs(
@@ -607,6 +709,48 @@ def test_json_value_eq_and_oracle_guards():
             raise AssertionError(f"expected AssertionError containing {expected_frag!r}")
 
 
+def test_reference_unknown_guard():
+    """Two-sided REFERENCE_UNKNOWN guard rejects nonexistent, stale EQUAL,
+    stale DIFFERS, and unlisted UNKNOWN cases, naming the offending pairs."""
+    all_p = {("f.json", "eq"), ("f.json", "unk"), ("f.json", "dif")}
+    eq_p = {("f.json", "eq")}
+    unk_p = {("f.json", "unk")}
+    dif_p = {("f.json", "dif")}
+
+    _check_reference_unknown({("f.json", "unk")}, unk_p, all_p, eq_p, dif_p)
+
+    for bad_declared, bad_unknown, expected_frags in [
+        (
+            {("f.json", "unk"), ("f.json", "missing")},
+            unk_p,
+            ("stale", "nonexistent", "('f.json', 'missing')"),
+        ),
+        (
+            {("f.json", "unk"), ("f.json", "eq")},
+            unk_p,
+            ("stale", "EQUAL", "('f.json', 'eq')"),
+        ),
+        (
+            {("f.json", "unk"), ("f.json", "dif")},
+            unk_p,
+            ("stale", "DIFFERS", "('f.json', 'dif')"),
+        ),
+        (
+            set(),
+            unk_p,
+            ("unlisted", "UNKNOWN", "('f.json', 'unk')"),
+        ),
+    ]:
+        try:
+            _check_reference_unknown(bad_declared, bad_unknown, all_p, eq_p, dif_p)
+        except AssertionError as exc:
+            msg = str(exc)
+            for frag in expected_frags:
+                assert frag in msg, f"expected {frag!r} in error: {msg}"
+        else:
+            raise AssertionError(f"expected AssertionError matching {expected_frags!r}")
+
+
 def test_case_named_panel_overrides_action_category():
     """A case naming ``panel`` activates THAT panel rather than its action's
     ``category`` panel; a case without ``panel`` keeps the category fallback."""
@@ -713,12 +857,16 @@ def test_action_corpus_against_reference():
         f"unlisted DIFFERS cases ({len(unlisted)}): {unlisted}"
     )
 
+    _check_reference_unknown(
+        REFERENCE_UNKNOWN, unknown_pairs, all_pairs, equal_pairs, differs_pairs
+    )
     _check_oracle_differs(REFERENCE_ORACLE_DIFFERS, oracle_differs, all_pairs, equal_pairs)
 
 
 if __name__ == "__main__":
     test_action_fixture_population()
     test_json_value_eq_and_oracle_guards()
+    test_reference_unknown_guard()
     test_case_named_panel_overrides_action_category()
     test_action_corpus_against_reference()
     print("PASS test_action_corpus")
