@@ -58,7 +58,6 @@
       "doc.rotate.apply": "algorithm_frozen",
       "doc.scale.apply": "algorithm_frozen",
       "doc.shear.apply": "algorithm_frozen",
-      "doc.translate_selection": "algorithm_frozen",
       "doc.zoom.apply": "host_view",
       "doc.zoom.fit_all_artboards": "host_view",
       "doc.zoom.fit_elements": "host_view",
