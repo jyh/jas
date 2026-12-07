@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 
+from workspace_interpreter.align_law import ALIGN_OPS
 from workspace_interpreter.expr import evaluate
 from workspace_interpreter.state_store import StateStore, _native_view
 from workspace_interpreter.stroke_law import DASH_DEFAULT
@@ -824,6 +825,13 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
             if dx != 0 or dy != 0:
                 store.apply_op({"op": "move_selection", "dx": dx, "dy": dy})
         return None
+
+    # The fourteen Align panel operations (`align_left` ...
+    # `distribute_horizontal_spacing`), mirroring Rust's `align_host`.
+    for key in ALIGN_OPS:
+        if key in effect:
+            store.apply_align_operation(key)
+            return None
 
     # doc.make_instance: { offset: <number> } — Object > Make Instance, an
     # offset by-id reference to the one selected element; its two ids are
@@ -2519,14 +2527,15 @@ def _is_resolver_live(node):
     return callable(getattr(node, "evaluate_with", None)) and not hasattr(node, "operands")
 
 
-def _resolved_geometric_bounds(node, doc, resolver_box):
-    """Resolve ``node``'s local geometric bounding box, or ``None`` when it
-    occupies nothing (a dangling instance, or a group/layer with no occupied
-    children). Mirrors Rust ``geometry::element::resolved_geometric_bounds``:
-    a resolver-backed live element answers with its resolved rings' box (only
-    importing ``geometry.live`` when one is actually met); a container
-    (``Group`` / ``Layer``) unions the children that occupy something; any
-    other element answers with its ``geometric_bounds()``."""
+def _resolved_bounds_with(node, doc, resolver_box, leaf):
+    """Resolve ``node``'s local bounding box using ``leaf`` (``"geometric_bounds"``
+    or ``"bounds"``, or a callable ``leaf(node)``), or ``None`` when it occupies
+    nothing (a dangling instance, or a group/layer with no occupied children).
+    Mirrors Rust ``geometry::element::resolved_bounds_with``: a resolver-backed
+    live element answers with its resolved rings' box (only importing
+    ``geometry.live`` when one is actually met); a container (``Group`` /
+    ``Layer``) unions the children that occupy something; any other element
+    answers with ``leaf``."""
     if _is_resolver_live(node):
         from geometry.live import DEFAULT_PRECISION, resolver_from_document
         if resolver_box[0] is None:
@@ -2537,7 +2546,7 @@ def _resolved_geometric_bounds(node, doc, resolver_box):
     if children is not None:
         acc = None
         for child in children:
-            cb = _resolved_geometric_bounds(child, doc, resolver_box)
+            cb = _resolved_bounds_with(child, doc, resolver_box, leaf)
             if cb is None:
                 continue
             cx, cy, cw, ch = cb
@@ -2553,10 +2562,19 @@ def _resolved_geometric_bounds(node, doc, resolver_box):
         if acc is None:
             return None
         return (acc[0], acc[1], acc[2] - acc[0], acc[3] - acc[1])
-    bounds_fn = getattr(node, "geometric_bounds", None)
-    if bounds_fn is None:
-        return None
-    return bounds_fn()
+    if isinstance(leaf, str):
+        bounds_fn = getattr(node, leaf, None)
+        if bounds_fn is None:
+            return None
+        return bounds_fn()
+    return leaf(node)
+
+
+def _resolved_geometric_bounds(node, doc, resolver_box):
+    """Resolve ``node``'s local geometric bounding box, or ``None`` when it
+    occupies nothing (a dangling instance, or a group/layer with no occupied
+    children). Mirrors Rust ``geometry::element::resolved_geometric_bounds``."""
+    return _resolved_bounds_with(node, doc, resolver_box, "geometric_bounds")
 
 
 def _element_evaluated_bbox(doc, path):
