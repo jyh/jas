@@ -22,7 +22,7 @@ from geometry.element import (
     MoveTo, LineTo as LineToCmd, CurveTo, SmoothCurveTo,
     QuadTo, SmoothQuadTo, ArcTo, ClosePath,
     CompoundOperation, CompoundShape, RecordedElem, ReferenceElem,
-    GeneratedElem,
+    GeneratedElem, TransformedElem,
     BlendMode, FillRule, Gradient, GradientMethod, GradientNode, GradientStop,
     GradientType, Mask, StrokeAlign, StrokeSubMode, StrokeWidthPoint,
 )
@@ -762,6 +762,13 @@ def _element_json(elem: Element) -> str:
         _common_fields(o, elem)
         o.str("concept", elem.concept_id)
         o.raw("params", _canonical_value(elem.params))
+    elif isinstance(elem, TransformedElem):
+        o.str("type", "live")
+        o.str("kind", "transformed")
+        _common_fields(o, elem)
+        o.raw("child", _element_json(elem.child))
+        o.raw("matrix", _transform_json(elem.matrix))
+        o.bool_("scale_strokes", elem.scale_strokes)
     _extended_element_fields(o, elem)
     return o.build()
 
@@ -1443,6 +1450,25 @@ def _parse_element_base(d: dict) -> Element:
             return GeneratedElem(
                 concept_id=d.get("concept", ""),
                 params=dict(d.get("params", {})),
+                **common)
+        elif kind == "transformed":
+            # Strict, like Rust's parse_element: a wrapper with no matrix
+            # or no boolean scale_strokes is refused, never defaulted.
+            raw_matrix = d.get("matrix")
+            if (not isinstance(raw_matrix, dict)
+                    or not all(k in raw_matrix for k in ("a", "b", "c", "d", "e", "f"))):
+                raise ValueError(f"transformed: no matrix in {d}")
+            matrix = _parse_transform(raw_matrix)
+            if matrix is None:
+                raise ValueError(f"transformed: no matrix in {d}")
+            scale_strokes = d.get("scale_strokes")
+            if not isinstance(scale_strokes, bool):
+                raise ValueError(f"transformed: no scale_strokes in {d}")
+            child = _parse_element(d["child"])
+            return TransformedElem(
+                child=child,
+                matrix=matrix,
+                scale_strokes=scale_strokes,
                 **common)
         raise ValueError(f"Unknown live kind: {kind}")
     raise ValueError(f"Unknown element type: {typ}")

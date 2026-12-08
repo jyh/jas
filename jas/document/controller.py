@@ -16,7 +16,8 @@ from document.document import (
 )
 from geometry.element import (
     ClosePath, Element, Fill, Gradient, Group, Layer, LineTo, Mask, MoveTo,
-    Path, PathCommand, Polygon, Stroke, StrokeWidthPoint, Transform, Visibility,
+    Path, PathCommand, Polygon, Stroke, StrokeWidthPoint, Transform,
+    TransformedElem, Visibility,
     clear_ids, control_point_count, control_points, move_control_points,
     remap_cp_selection_after_move, map_paintable, paintable_leaves,
     move_path_handle as _move_path_handle,
@@ -2118,6 +2119,36 @@ class Controller:
             new_mask = dataclasses.replace(
                 elem.mask, linked=new_linked, unlink_transform=capture)
             new_doc = new_doc.replace_element(es.path, _with_mask(elem, new_mask))
+        self._model.edit_document(new_doc)
+
+    def release_transform(self) -> None:
+        """Release Transform: every selected TransformedElem (including any
+        inside a selected Group or Layer) is replaced in place by its
+        ``released()`` child in one undoable edit. Mirrors Rust
+        ``Controller::release_transform``.
+        """
+        doc = self._model.document
+        paths: list[ElementPath] = []
+
+        def _wrappers(elem: Element, path: ElementPath) -> None:
+            if isinstance(elem, TransformedElem):
+                paths.append(path)
+            elif isinstance(elem, Group):  # Layer is a Group subclass
+                for i, child in enumerate(elem.children):
+                    _wrappers(child, path + (i,))
+
+        for es in doc.selection:
+            elem = doc.get_element_opt(es.path)
+            if elem is not None:
+                _wrappers(elem, es.path)
+        if not paths:
+            return
+        unique_paths = sorted(set(paths))
+        new_doc = doc
+        for path in unique_paths:
+            elem = new_doc.get_element_opt(path)
+            if isinstance(elem, TransformedElem):
+                new_doc = new_doc.replace_element(path, elem.released())
         self._model.edit_document(new_doc)
 
 

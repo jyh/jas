@@ -968,6 +968,12 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
             })
         return None
 
+    # release_transform — Object > Release Transform (replaces every selected
+    # TransformedElem in place with its released child). Operand is ignored.
+    if "release_transform" in effect:
+        store.release_transform()
+        return None
+
     # The fourteen Align panel operations (`align_left` ...
     # `distribute_horizontal_spacing`), mirroring Rust's `align_host`.
     for key in ALIGN_OPS:

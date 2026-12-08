@@ -1878,6 +1878,88 @@ class GeneratedElem(LiveElement):
         return (0.0, 0.0, 0.0, 0.0)
 
 
+def aabb_through(
+    b: tuple[float, float, float, float],
+    t: Transform,
+) -> tuple[float, float, float, float]:
+    """Axis-aligned box of ``b``'s four corners mapped through ``t``.
+    Mirrors Rust ``aabb_through`` in ``geometry/element.rs``.
+    """
+    bx, by, bw, bh = b
+    corners = (
+        t.apply_point(bx, by),
+        t.apply_point(bx + bw, by),
+        t.apply_point(bx + bw, by + bh),
+        t.apply_point(bx, by + bh),
+    )
+    min_x = min(x for x, _ in corners)
+    min_y = min(y for _, y in corners)
+    max_x = max(x for x, _ in corners)
+    max_y = max(y for _, y in corners)
+    return (min_x, min_y, max_x - min_x, max_y - min_y)
+
+
+@dataclass(frozen=True)
+class TransformedElem(LiveElement):
+    """A live transform wrapper around a single child element (route 4).
+
+    Carries ``matrix`` (the operation's matrix in wrapper coordinates) and
+    ``scale_strokes`` (Scale Strokes ON/OFF). Mirrors Rust ``TransformedElem``.
+    """
+    child: Element
+    matrix: Transform = dataclasses.field(default_factory=Transform)
+    scale_strokes: bool = False
+    id: str | None = None
+    name: str | None = None
+    opacity: float = 1.0
+    transform: Transform | None = None
+    locked: bool = False
+    visibility: Visibility = Visibility.PREVIEW
+    blend_mode: BlendMode = BlendMode.NORMAL
+    mask: "Mask | None" = None
+
+    def child_to_wrapper(self) -> Transform:
+        """The operation's whole matrix over the child's local geometry:
+        the child's own transform first, then the wrapper's ``matrix``."""
+        t = getattr(self.child, "transform", None)
+        return self.matrix.multiply(t) if t is not None else self.matrix
+
+    def bounds(self) -> tuple[float, float, float, float]:
+        """The child's bounds, boxed through ``self.matrix``."""
+        return aabb_through(self.child.bounds(), self.matrix)
+
+    def release(self) -> tuple["Element", ...]:
+        """Releasing the operation returns the child unchanged."""
+        return (self.child,)
+
+    def released(self) -> Element:
+        """Release Transform: the child alone, with the operation composed in
+        so the picture is unchanged. Mirrors Rust ``TransformedElem::released``.
+
+        * Scale Strokes ON composes ``matrix`` outside the child's own transform.
+        * OFF bakes ``matrix`` into the child's coordinates via
+          ``geometry.transformed.map_element_geometry``.
+        * The wrapper's own transform composes on top and its opacity
+          multiplies into the child's.
+        """
+        if self.scale_strokes:
+            t = getattr(self.child, "transform", None)
+            composed = self.matrix.multiply(t) if t is not None else self.matrix
+            out = dataclasses.replace(self.child, transform=composed)
+        else:
+            from geometry.transformed import map_element_geometry
+            out = map_element_geometry(self.child, self.matrix)
+        if self.transform is not None:
+            inner = getattr(out, "transform", None)
+            combined = (
+                self.transform.multiply(inner)
+                if inner is not None else self.transform
+            )
+            out = dataclasses.replace(out, transform=combined)
+        out = dataclasses.replace(out, opacity=out.opacity * self.opacity)
+        return out
+
+
 def translate_element(elem: Element, dx: float, dy: float) -> Element:
     """Translate a whole element by (dx, dy), recursing into Group/Layer
     children and CompoundShape operands. A reference / recorded element has

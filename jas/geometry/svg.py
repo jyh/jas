@@ -18,7 +18,7 @@ from geometry.element import (
     CompoundShape, CurveTo, Element,
     Ellipse, Fill, Group, Layer, normalize_layer_color, Line, LineCap, LineJoin, LineTo, MoveTo, Path,
     PathCommand, Polygon, Polyline, QuadTo, Rect, RecordedElem, ReferenceElem,
-    GeneratedElem,
+    GeneratedElem, TransformedElem,
     SmoothCurveTo,
     SmoothQuadTo, Stroke, StrokeWidthPoint, Text, TextPath, Transform,
     FillRule,
@@ -87,12 +87,17 @@ def _stroke_attrs(stroke: Stroke | None) -> str:
     return "".join(parts)
 
 
+def _matrix_value(t: Transform) -> str:
+    """Format a Transform in ``matrix(a,b,c,d,e,f)`` with e/f in px."""
+    return (f"matrix({_fmt(t.a)},{_fmt(t.b)},{_fmt(t.c)},"
+            f"{_fmt(t.d)},{_fmt(_px(t.e))},{_fmt(_px(t.f))})")
+
+
 def _transform_attr(t: Transform | None) -> str:
     if t is None:
         return ""
     # Scale the translation components to px
-    return (f' transform="matrix({_fmt(t.a)},{_fmt(t.b)},{_fmt(t.c)},'
-            f'{_fmt(t.d)},{_fmt(_px(t.e))},{_fmt(_px(t.f))})"')
+    return f' transform="{_matrix_value(t)}"'
 
 
 def _instance_transform_attr(t: Transform | None) -> str:
@@ -581,6 +586,29 @@ def _element_svg(elem: Element, indent: str) -> str:
             return (f'{indent}<g data-jas-live="generated"'
                     f' data-jas-concept="{escape(concept_id)}"'
                     f' data-jas-params="{escape(params_str)}"{attrs}></g>')
+
+        case TransformedElem(child=child, matrix=matrix,
+                             scale_strokes=scale_strokes, opacity=opacity,
+                             transform=transform, id=eid, name=name):
+            # Mirrors Rust `element_svg`'s Transformed arm: `data-jas-matrix`
+            # (M, always) and `data-jas-own-transform` (W, only when set),
+            # beside a `transform` of W·M for foreign viewers.
+            outer = transform.multiply(matrix) if transform is not None else matrix
+            own_attr = (
+                f' data-jas-own-transform="{_matrix_value(transform)}"'
+                if transform is not None else ""
+            )
+            attrs = (f'{_opacity_attr(opacity)}{_transform_attr(outer)}'
+                     f'{_id_lock_attrs(eid, elem.locked)}{_name_attr(name)}')
+            lines = [
+                f'{indent}<g data-jas-live="transformed"'
+                f' data-jas-scale-strokes="{_bool_str(scale_strokes)}"'
+                f' data-jas-matrix="{_matrix_value(matrix)}"'
+                f'{own_attr}{attrs}>',
+                _element_svg(child, indent + "  "),
+                f'{indent}</g>',
+            ]
+            return "\n".join(lines)
 
     return ""
 
@@ -1514,6 +1542,27 @@ def _parse_element(node: ET.Element) -> Element | None:
             elem = _parse_element(child)
             if elem is not None:
                 children.append(elem)
+        # A Transformed wrapper is <g data-jas-live="transformed"> around
+        # exactly ONE child (route 4). Mirrors Rust `parse_element`'s g-arm.
+        if node.get("data-jas-live") == "transformed" and len(children) == 1:
+            mat = _parse_matrix_attr(node, "data-jas-matrix")
+            if mat is not None:
+                matrix = mat
+                own = _parse_matrix_attr(node, "data-jas-own-transform")
+            else:
+                matrix = transform if transform is not None else Transform()
+                own = None
+            scale_strokes = node.get("data-jas-scale-strokes") == "true"
+            return TransformedElem(
+                child=children[0],
+                matrix=matrix,
+                scale_strokes=scale_strokes,
+                id=eid,
+                name=name,
+                opacity=opacity,
+                transform=own,
+                locked=locked,
+            )
         # A live compound shape is <g data-jas-live="compound_shape">
         # (REFERENCE_GRAPH.md Phase 2): rebuild it instead of demoting
         # to a plain Group. Operation comes from data-jas-operation

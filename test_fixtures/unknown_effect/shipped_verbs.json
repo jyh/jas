@@ -46,7 +46,6 @@
       "make_compound_shape": "algorithm_frozen",
       "maximize": "host_layout",
       "release_compound_shape": "algorithm_frozen",
-      "release_transform": "algorithm_frozen",
       "remove_child": "host_layout",
       "repeat_boolean_operation": "algorithm_frozen",
       "reset_layout": "host_layout",
