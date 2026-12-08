@@ -3186,16 +3186,17 @@ public func applyAlignOperation(model: Model, store: StateStore, op: String) {
     }
     if elements.count < 2 { return }
 
-    // Read align panel state.
-    let usePreview = (store.get("align_use_preview_bounds") as? Bool) ?? false
+    // Read the Align panel's own state by THE ALIGN INPUT LAW (AlignInput.swift),
+    // as the reference and Rust do: never the mirrored globals.
+    let input = AlignInput.fromPanelState(store)
+    let usePreview = input.usePreviewBounds
     // RESOLVEDALIGN: pick the LEAF measurement per Use Preview Bounds, then wrap
     // it so the kinds whose geometry lives behind an id resolve. Both modes were
     // affected — each plain function is resolver-less.
     let leaf: (Element) -> BBox = usePreview ? alignPreviewBounds : alignGeometricBounds
     let resolver = IdIndexResolver(index: model.idIndex)
     let boundsFn: AlignBoundsFn = { alignResolvedBounds($0, resolver, leaf) }
-    let alignTo = (store.get("align_to") as? String) ?? "selection"
-    let keyPathRaw = store.get("align_key_object_path")
+    let alignTo = input.alignTo
 
     // Build the reference.
     let reference: AlignReference
@@ -3216,16 +3217,7 @@ public func applyAlignOperation(model: Model, store: StateStore, op: String) {
             reference = .artboard(alignUnionBounds(refs, boundsFn))
         }
     case "key_object":
-        // Decode the key object path marker.
-        let keyPath: ElementPath? = {
-            if let dict = keyPathRaw as? [String: Any],
-               let arr = dict["__path__"] as? [Int] {
-                return arr
-            }
-            if let arr = keyPathRaw as? [Int] { return arr }
-            return nil
-        }()
-        guard let kp = keyPath else { return }
+        guard let kp = input.keyObjectPath else { return }
         // Guard the path is valid in the document.
         guard let _ = doc.selection.first(where: { $0.path == kp }) else { return }
         guard let keyElem = doc.tryGetElement(kp) else { return }
@@ -3235,30 +3227,10 @@ public func applyAlignOperation(model: Model, store: StateStore, op: String) {
         reference = .selection(alignUnionBounds(refs, boundsFn))
     }
 
-    // Distribute Spacing explicit-gap: only in key-object mode
-    // with a designated key.
-    let explicitGap: Double? = {
-        if alignTo != "key_object" { return nil }
-        if reference.keyPath == nil { return nil }
-        // The number_input commits via commitPanelWrite which writes
-        // to panel state under `distribute_spacing_value`. The global
-        // `align_distribute_spacing` mirror is only updated by the
-        // reset action's dual-write today, so reading it here returned
-        // 0 for a freshly-typed value. Read panel state directly,
-        // falling back to global for any code path that pre-seeds it.
-        let pid = "align_panel_content"
-        if let n = store.getPanel(pid, "distribute_spacing_value") as? NSNumber {
-            return n.doubleValue
-        }
-        if let d = store.getPanel(pid, "distribute_spacing_value") as? Double { return d }
-        if let i = store.getPanel(pid, "distribute_spacing_value") as? Int { return Double(i) }
-        if let n = store.get("align_distribute_spacing") as? NSNumber {
-            return n.doubleValue
-        }
-        if let d = store.get("align_distribute_spacing") as? Double { return d }
-        if let i = store.get("align_distribute_spacing") as? Int { return Double(i) }
-        return 0.0
-    }()
+    // Distribute Spacing explicit-gap: only in key-object mode with a
+    // designated key, read from the panel's `distribute_spacing_value` (the
+    // law reads no other spelling of the gap).
+    let explicitGap = input.explicitGap
 
     // Dispatch to the algorithm.
     let translations: [AlignTranslation]
