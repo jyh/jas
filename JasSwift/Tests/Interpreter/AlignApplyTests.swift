@@ -212,8 +212,14 @@ private func rectXAt(_ model: Model, path: ElementPath) -> Double {
     ]
     let model = modelWithRects(rects, selected: [[0, 0], [0, 1], [0, 2]])
     let s = model.stateStore
-    s.set("align_to", "key_object")
-    s.set("align_key_object_path", ["__path__": [0, 1]])
+    // The op reads the Align panel's own keys (AlignInput.fromPanelState).
+    // The app initialises the panel's scope when it renders the panel
+    // (DockPanelView); StateStore.setPanel drops a write to a scope that was
+    // never initialised, so the test initialises it first.
+    s.initPanel(AlignInput.panelId,
+                defaults: WorkspaceData.load()?.panelStateDefaults(AlignInput.panelId) ?? [:])
+    s.setPanel(AlignInput.panelId, "align_to", "key_object")
+    s.setPanel(AlignInput.panelId, "key_object_path", ["__path__": [0, 1]])
     applyAlignOperation(model: model, store: s, op: "align_left")
     // Everything aligns to the key's left edge (x=30). The offset is
     // baked into coords; transforms stay identity for all three.
@@ -223,6 +229,25 @@ private func rectXAt(_ model: Model, path: ElementPath) -> Double {
     #expect(transformAt(model, path: [0, 0]) == .identity)
     #expect(transformAt(model, path: [0, 1]) == .identity)
     #expect(transformAt(model, path: [0, 2]) == .identity)
+}
+
+/// The op reads the panel, never the mirrored globals: globals naming a key
+/// object, over a panel left at its defaults, align to the selection.
+@Test func alignReadsThePanelNotTheGlobals() {
+    let rects = [
+        makeRect(10, 0, 10, 10),
+        makeRect(30, 0, 10, 10),
+        makeRect(60, 0, 10, 10),
+    ]
+    let model = modelWithRects(rects, selected: [[0, 0], [0, 1], [0, 2]])
+    let s = model.stateStore
+    s.set("align_to", "key_object")
+    s.set("align_key_object_path", ["__path__": [0, 1]])
+    applyAlignOperation(model: model, store: s, op: "align_left")
+    // The selection's left edge is x=10; the globals' key would give 30.
+    #expect(rectXAt(model, path: [0, 0]) == 10)
+    #expect(rectXAt(model, path: [0, 1]) == 10)
+    #expect(rectXAt(model, path: [0, 2]) == 10)
 }
 
 // MARK: - Canvas click intercept for key-object designation

@@ -77,16 +77,18 @@
       "kind": "fixtures",
       "required_consumers": [
         "reference",
-        "rust"
+        "rust",
+        "swift"
       ],
       "port_symmetry": false,
       "checker": null,
       "checker_gap": "None needed: each case pins the four AlignInput fields its runner must read back from align_panel_content, so each runner compares against the corpus directly.",
       "claim_style": {
         "reference": "pathlib / chain (workspace_interpreter/tests/test_align_law.py)",
-        "rust": "read call (format!(\"../test_fixtures/{}\", \"align_input/align_input.json\") in src/interpreter/align_host.rs)"
+        "rust": "read call (format!(\"../test_fixtures/{}\", \"align_input/align_input.json\") in src/interpreter/align_host.rs)",
+        "swift": "readFixture(\"align_input/align_input.json\") in Tests/Interpreter/AlignInputCorpusTests.swift"
       },
-      "notes": "THE ALIGN INPUT LAW: pins how the four state keys workspace/panels/align.yaml declares on align_panel_content (align_to, key_object_path, distribute_spacing_value, use_preview_bounds) decode into AlignInput, including strict rejection of malformed key_object_path arrays, unknown align_to values, mistyped numbers/bools and decoy gap spellings. Two runners read it: the reference (AlignInput.from_panel_state) and Rust (AlignInput::from_panel_state). Swift does not yet: the coverage gap align-input-swift-unread says why."
+      "notes": "THE ALIGN INPUT LAW: pins how the four state keys workspace/panels/align.yaml declares on align_panel_content (align_to, key_object_path, distribute_spacing_value, use_preview_bounds) decode into AlignInput, including strict rejection of malformed key_object_path arrays, unknown align_to values, mistyped numbers/bools and decoy gap spellings. Three runners read it: the reference (AlignInput.from_panel_state), Rust (AlignInput::from_panel_state) and Swift (AlignInput.fromPanelState)."
     },
     "test_fixtures/artboards": {
       "kind": "fixtures",
@@ -1167,13 +1169,6 @@
       "blocks": "Nothing now. Left as a row because the pattern is the finding: this is the same shape as the leading-close bail-outs already repaired in art_flatten and calligraphic_outline, and in all three cases BOTH ports were identically wrong, so no port-vs-port comparison could ever have seen it -- only the relational S-4 pass could, and only once the family was registered.",
       "unblock": "N/A -- closed. Delete this row when the S-4 class is retired, not before.",
       "census": "phase3"
-    },
-    {
-      "id": "align-input-swift-unread",
-      "title": "Swift does not read test_fixtures/align_input/align_input.json: applyAlignOperation reads global align_* keys and decodes key_object_path inline with as? [Int]",
-      "evidence": "Measured in JasSwift/Sources/Interpreter/Effects.swift applyAlignOperation: it reads global keys align_to, align_key_object_path and align_use_preview_bounds (falling back to global align_distribute_spacing for the gap) where the reference (workspace_interpreter/align_law.py) and Rust (jas_dioxus/src/interpreter/align_host.rs) read all four keys from the align_panel_content panel scope, and decodes key_object_path inline with as? [Int], which accepts a negative entry.",
-      "blocks": "Cross-port parity on Align panel input decoding: panel-scoped Align state writes that are not mirrored to globals, or malformed key_object_path arrays with negative entries, are interpreted differently on macOS than in the reference and Rust.",
-      "unblock": "Add an AlignInput.fromPanelState builder in JasSwift reading align_panel_content's four declared keys with strict non-negative integer path validation and JSON bool/number separation, wire applyAlignOperation to it, add a Swift corpus runner for test_fixtures/align_input/align_input.json, add swift to required_consumers, and delete this gap row."
     }
   ],
   "_checker_doc": [

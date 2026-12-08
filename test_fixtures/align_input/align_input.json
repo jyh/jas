@@ -52,6 +52,11 @@
       "expected": {"align_to": "selection", "key_object_path": null, "distribute_spacing": 0, "use_preview_bounds": false}
     },
     {
+      "name": "a_path_with_an_integral_float_entry_is_no_path",
+      "panel": {"key_object_path": {"__path__": [0, 2.0]}},
+      "expected": {"align_to": "selection", "key_object_path": null, "distribute_spacing": 0, "use_preview_bounds": false}
+    },
+    {
       "name": "a_path_with_a_bool_entry_is_no_path",
       "panel": {"key_object_path": {"__path__": [0, true]}},
       "expected": {"align_to": "selection", "key_object_path": null, "distribute_spacing": 0, "use_preview_bounds": false}
