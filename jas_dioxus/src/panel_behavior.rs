@@ -433,6 +433,8 @@ impl EffectHost for EngineHost {
             return true;
         }
         if align_host::hosts(key) {
+            // Row 466: writes since the last crossing may have dropped the key.
+            align_host::harvest_store_key_object(model, store, ALIGN_PANEL);
             let input = AlignInput::from_panel_state(store, ALIGN_PANEL,
                                                      self.artboard_selection.clone());
             align_host::apply_align_operation(model, key, &input);
