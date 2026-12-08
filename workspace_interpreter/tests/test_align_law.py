@@ -375,6 +375,27 @@ def test_a_dangling_key_path_is_unchanged():
     assert not store._held_model().can_undo
 
 
+# ALIGN.md §Panel state: a key object outside the selection is no key, even
+# when a non-canvas selection change left its path in the panel state.
+# Twin of Rust's `align_host::tests::a_key_outside_the_selection_is_unchanged`.
+def test_a_key_outside_the_selection_is_unchanged():
+    store = _store_with(
+        [
+            _rect(10.0, 0.0, 10.0, 10.0),
+            _rect(50.0, 0.0, 10.0, 10.0),
+            _rect(90.0, 0.0, 10.0, 10.0),
+        ],
+        [0, 2],
+        align_panel={
+            "align_to": "key_object",
+            "key_object_path": {"__path__": [0, 1]},
+        },
+    )
+    _dispatch_align(store, "align_left")
+    assert _xs(store) == [10.0, 50.0, 90.0]
+    assert not store._held_model().can_undo
+
+
 # (k) Artboard mode with no artboards falls back to the selection union.
 def test_artboard_mode_with_no_artboards_falls_back_to_selection_union():
     # Driven directly through apply_align_to_document on a Document with

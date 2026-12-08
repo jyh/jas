@@ -274,7 +274,9 @@ pub fn apply_align_operation(model: &mut Model, op: &str, input: &AlignInput) ->
             }
         }
         AlignTo::KeyObject => {
-            let Some(key_path) = input.key_object_path.clone() else {
+            // ALIGN.md §Panel state: a key object that is no longer selected is
+            // no key. Mirrors the reference (align_law.py) and Swift (Effects.swift).
+            let Some(key_path) = key_object_after_selection(doc, input.key_object_path.clone()) else {
                 return AlignOutcome::Unchanged;
             };
             let Some(key_elem) = doc.get_element(&key_path) else {
@@ -796,6 +798,28 @@ mod tests {
             cases.len(),
             failures.join("\n")
         );
+    }
+
+    /// ALIGN.md §Panel state: a key object that is no longer selected is no
+    /// key, so aligning in key-object mode moves nothing and leaves no undo
+    /// step. Twin of the reference's
+    /// `test_a_key_outside_the_selection_is_unchanged`.
+    #[test]
+    fn a_key_outside_the_selection_is_unchanged() {
+        let mut m = model_with(
+            vec![
+                rect(10.0, 0.0, 10.0, 10.0),
+                rect(50.0, 0.0, 10.0, 10.0),
+                rect(90.0, 0.0, 10.0, 10.0),
+            ],
+            &[0, 2],
+            vec![],
+        );
+        let mut i = input(AlignTo::KeyObject);
+        i.key_object_path = Some(vec![0, 1]);
+        assert_eq!(apply_align_operation(&mut m, "align_left", &i), AlignOutcome::Unchanged);
+        assert_eq!(xs(&m), vec![10.0, 50.0, 90.0]);
+        assert!(!m.can_undo(), "an unselected key leaves no undo step");
     }
 
     #[test]
