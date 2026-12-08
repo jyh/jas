@@ -83,6 +83,7 @@ from __future__ import annotations
 
 import json
 import os
+import posixpath
 import re
 import sys
 import tempfile
@@ -162,7 +163,11 @@ def check_coverage_gaps(manifest: dict) -> tuple[list[str], list[str]]:
 
 # Data-reference fields the transitive pass chases, with the family the
 # bare-name form resolves into ("SELF" = the referencing file's family).
-# A value containing "/" is always resolved from the test_fixtures root.
+# A value containing "/" is resolved from the test_fixtures root, except one
+# that begins "../", which climbs from the referencing family's directory as
+# its runners read it (the dialog corpus names a golden in `actions/` that
+# way). A value that begins "<" is inline markup (a setup SVG carried in the
+# fixture), not a file name, and is never a claim (row 465).
 DATA_REF_FIELDS = {
     "setup_svg": "test_fixtures/svg",
     "setup": "test_fixtures/expected",
@@ -835,7 +840,12 @@ def transitive_close(
         refs: list[tuple[str, str]] = []
         _walk_json_refs(data, refs)
         for field, value in refs:
-            if "/" in value:
+            if value.startswith("<"):
+                continue
+            if value.startswith("../"):
+                resolved = posixpath.normpath(posixpath.join(family, value))
+                fam2, _, name2 = resolved.rpartition("/")
+            elif "/" in value:
                 fam2, _, name2 = value.rpartition("/")
                 fam2 = "test_fixtures/" + fam2 if not fam2.startswith(
                     "test_fixtures/") else fam2
@@ -1034,8 +1044,8 @@ def run_checks(
         # family credited and passes (a). Check every direct runner claim
         # against the on-disk files. Mentions are not judged (a mention is
         # not a run, and scripts' own self-tests name synthetic files), and
-        # data references inside fixtures are not judged (this runs before
-        # `transitive_close`).
+        # data references inside fixtures are not judged ((b4) reads
+        # `runner_claims`, which `run_closed` closes only after it).
         for consumer in sorted(runner_claims):
             for family, name in sorted(runner_claims[consumer]):
                 if name not in families.get(family, ()):
@@ -1886,6 +1896,52 @@ def self_test() -> int:
                   for ln in limits4),
               f"b4 (i): limits line names b4, mentions and data references ({limits4})")
 
+    # --- transitive data-reference shapes (G56) -----------------------
+    # Pins two shapes runners already read in test_fixtures/ (row 465):
+    # a "../" reference climbs from the referencing family's directory
+    # (as the dialog corpus's golden in actions/ does), and a value
+    # starting with "<" is inline SVG markup, skipped with `continue`
+    # so later references in the same fixture are still chased.
+    with tempfile.TemporaryDirectory(prefix="corpus_selftest_refs_") as r5:
+        _write(r5, "test_fixtures/dlg/cases.json", json.dumps([
+            {"name": "climbs", "expected_json": "../acts/climb_expected.json"},
+            {"name": "inline",
+             "setup_svg": '<?xml version="1.0"?><svg/>',
+             "expected_json": "inline_expected.json"},
+        ]))
+        _write(r5, "test_fixtures/dlg/inline_expected.json", "{}")
+        _write(r5, "test_fixtures/acts/climb_expected.json", "{}")
+        _write(r5, "test_fixtures/acts/own.json", "[]")
+        seed5 = {
+            ("test_fixtures/dlg", "cases.json"),
+            ("test_fixtures/acts", "own.json"),
+        }
+        closed5 = transitive_close(r5, seed5)
+        check(("test_fixtures/acts", "climb_expected.json") in closed5,
+              f"refs (a): '../' climbs from the referencing family ({closed5})")
+        check(not any(".." in fam or "<" in fam or "<" in name
+                      for fam, name in closed5),
+              f"refs (b): no closed claim carries '..' or '<' ({closed5})")
+        check(("test_fixtures/dlg", "inline_expected.json") in closed5,
+              f"refs (c): inline markup skips with continue, chasing later refs ({closed5})")
+        fams5 = discover_families(r5)
+        row5 = {
+            "kind": "fixtures",
+            "required_consumers": ["rust"],
+            "claim_style": {"rust": "-"},
+        }
+        manifest5 = {
+            "families": {
+                "test_fixtures/dlg": dict(row5),
+                "test_fixtures/acts": dict(row5),
+            }
+        }
+        claims5 = {c: (set(seed5) if c == "rust" else set())
+                   for c in CONSUMERS}
+        errs5, _ = run_checks(r5, manifest5, fams5, claims5, [])
+        check(not any(e.startswith("orphan:") for e in errs5),
+              f"refs (d): climbing and inline refs leave no orphan ({errs5})")
+
     # --- reverse consumer & claim_style checks (G38) ------------------
     # Deleting a consumer that still has RUNNER claims from a family's
     # required_consumers, or letting claim_style keys drift from
@@ -2003,6 +2059,18 @@ def self_test() -> int:
           f"G55 (item 5): cross_language_algorithms.py helper rule matches "
           f"ALGORITHMS keys exactly (rows={len(algo_rows)}, keys={len(algo_keys)}, "
           f"extra={algo_extra}, missing={algo_missing})")
+
+    # 6. Every data-reference claim that transitive_close adds over the real
+    #    tree must land in an on-disk family (no unnormalized ".." climb and
+    #    no inline markup misread as a path).
+    added_refs: set[tuple[str, str]] = set()
+    for claims in real_claims.values():
+        added_refs |= transitive_close(REPO_ROOT, claims) - claims
+    off_disk_fams = sorted({fam for fam, _ in added_refs
+                            if fam not in real_families})
+    check(len(added_refs) >= 500 and not off_disk_fams,
+          f"G56 (item 6): every transitive data-reference claim lands in an "
+          f"on-disk family (added={len(added_refs)}, off_disk={off_disk_fams})")
 
     if failures:
         print(f"self-test: {len(failures)} FAILURE(S)")
