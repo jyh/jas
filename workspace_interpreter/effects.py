@@ -2709,7 +2709,7 @@ def _is_resolver_live(node):
 
 def _resolved_bounds_with(node, doc, resolver_box, leaf):
     """Resolve ``node``'s local bounding box using ``leaf`` (``"geometric_bounds"``
-    or ``"bounds"``, or a callable ``leaf(node)``), or ``None`` when it occupies
+    or ``"bounds"``), or ``None`` when it occupies
     nothing (a dangling instance, or a group/layer with no occupied children).
     Mirrors Rust ``geometry::element::resolved_bounds_with``: a resolver-backed
     live element answers with its resolved rings' box (only importing
@@ -2742,12 +2742,10 @@ def _resolved_bounds_with(node, doc, resolver_box, leaf):
         if acc is None:
             return None
         return (acc[0], acc[1], acc[2] - acc[0], acc[3] - acc[1])
-    if isinstance(leaf, str):
-        bounds_fn = getattr(node, leaf, None)
-        if bounds_fn is None:
-            return None
-        return bounds_fn()
-    return leaf(node)
+    bounds_fn = getattr(node, leaf, None)
+    if bounds_fn is None:
+        return None
+    return bounds_fn()
 
 
 def _resolved_geometric_bounds(node, doc, resolver_box):

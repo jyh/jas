@@ -113,16 +113,17 @@ class AlignInput:
         Artboards panel's selected artboard ids. A missing or mistyped value
         reads as the declared default.
         """
+        align_to_key, key_object_path_key, gap_key, preview_key = PANEL_KEYS
         p = panel if isinstance(panel, Mapping) else {}
-        raw_to = p.get("align_to")
+        raw_to = p.get(align_to_key)
         align_to = raw_to if isinstance(raw_to, str) and raw_to in _ALIGN_TO_VALUES else "selection"
-        key_object_path = path_value(p.get("key_object_path"))
-        raw_gap = p.get("distribute_spacing_value")
+        key_object_path = path_value(p.get(key_object_path_key))
+        raw_gap = p.get(gap_key)
         if isinstance(raw_gap, (int, float)) and not isinstance(raw_gap, bool):
             distribute_spacing = float(raw_gap)
         else:
             distribute_spacing = 0.0
-        use_preview_bounds = p.get("use_preview_bounds") is True
+        use_preview_bounds = p.get(preview_key) is True
         ab_sel = tuple(s for s in artboard_selection if isinstance(s, str))
         return cls(
             align_to=align_to,
