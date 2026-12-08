@@ -1135,7 +1135,7 @@ element-wise recursion with a flat `to_string_coerce` reds exactly ONE vector in
 port — `swatches@nested_selection` — so the nested vector, and only it, pins the
 recursion.
 
-**(d) FALSE ACCOUNTING IN A COMMIT MESSAGE (durable record).** Commit `64282375`
+**(d) FALSE ACCOUNTING IN A COMMIT MESSAGE (durable record).** Commit `64282375` (public `4024216b`, noted 2026-12-08)
 says the carried set is "the WHOLE non-paint set" and then accounts for only EIGHT of
 `CommonProps`' NINE fields — `name` is silently dropped, and `name` IS non-paint.
 Cannot be corrected in place without rewriting history; corrected here instead.
