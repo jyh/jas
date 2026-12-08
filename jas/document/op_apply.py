@@ -1012,6 +1012,75 @@ def _scale_corners(elem, sx_abs, sy_abs):
     return elem
 
 
+def wrap_scale_over_paths(doc, paths, matrix, scale_strokes: bool, corners):
+    """Apply a scale by WRAPPING each element at ``paths`` in a
+    ``TransformedElem`` wrapper (``matrix``, ``scale_strokes``) instead of
+    composing it into a stored transform. Pure (no Model).
+
+    Mirrors Rust's ``wrap_scale_over_paths`` in ``document/op_apply.rs``:
+    - A path of length 1 (a layer) stands for each of its children.
+    - An existing ``TransformedElem`` with the same ``scale_strokes`` whose
+      own ``transform`` is ``None`` or at most a translation
+      (``a == 1, b == 0, c == 0, d == 1``) absorbs the scale:
+      ``matrix = matrix * own_transform * existing.matrix``,
+      ``transform = None``, and ``corners`` applied to its child.
+    - Any other target becomes ``TransformedElem(child=<target with corners>,
+      matrix=matrix, scale_strokes=scale_strokes)``.
+    - Each selection entry naming a target becomes ``ElementSelection.all``.
+    """
+    from document.document import ElementSelection, Selection
+    from geometry.element import Transform, TransformedElem
+
+    targets: list[tuple[int, ...]] = []
+    for path in paths:
+        p = tuple(path)
+        if len(p) == 1:
+            layer = doc.get_element_opt(p)
+            children = getattr(layer, "children", None) if layer is not None else None
+            n = len(children) if children is not None else 0
+            targets.extend((p[0], i) for i in range(n))
+        else:
+            targets.append(p)
+
+    new_doc = doc
+    for path in targets:
+        elem = new_doc.get_element_opt(path)
+        if elem is None:
+            continue
+        if (
+            isinstance(elem, TransformedElem)
+            and elem.scale_strokes == scale_strokes
+            and (
+                elem.transform is None
+                or (
+                    elem.transform.a == 1.0
+                    and elem.transform.b == 0.0
+                    and elem.transform.c == 0.0
+                    and elem.transform.d == 1.0
+                )
+            )
+        ):
+            w = elem.transform if elem.transform is not None else Transform()
+            new_matrix = matrix.multiply(w).multiply(elem.matrix)
+            child = _scale_corners(elem.child, *corners) if corners is not None else elem.child
+            wrapped = dataclasses.replace(
+                elem, child=child, matrix=new_matrix, transform=None
+            )
+        else:
+            child = _scale_corners(elem, *corners) if corners is not None else elem
+            wrapped = TransformedElem(
+                child=child, matrix=matrix, scale_strokes=scale_strokes
+            )
+        new_doc = new_doc.replace_element(path, wrapped)
+
+    target_set = set(targets)
+    new_selection = Selection(
+        ElementSelection.all(es.path) if es.path in target_set else es
+        for es in new_doc.selection
+    )
+    return dataclasses.replace(new_doc, selection=new_selection)
+
+
 def corner_compensation(sx: float, sy: float, scale_corners: bool):
     """Under the stored transform the radii already draw x|sx|, x|sy|: Scale
     Corners ON leaves them (None), OFF divides. Mirrors the Rust
@@ -1039,7 +1108,8 @@ def _selection_paths(doc) -> list[tuple[int, ...]]:
 
 
 def apply_scale(model: Model, sx: float, sy: float, rx: float, ry: float,
-                scale_strokes: bool, scale_corners: bool) -> tuple[bool, list[str]]:
+                scale_strokes: bool, scale_corners: bool,
+                wrap: bool = False) -> tuple[bool, list[str]]:
     from jas.algorithms.transform_apply import scale_matrix
     if abs(sx - 1.0) < 1e-9 and abs(sy - 1.0) < 1e-9:
         return (False, [])
@@ -1047,9 +1117,13 @@ def apply_scale(model: Model, sx: float, sy: float, rx: float, ry: float,
     matrix = scale_matrix(sx, sy, rx, ry)
     stroke_factor = stroke_compensation(sx, sy, scale_strokes)
     corners = corner_compensation(sx, sy, scale_corners)
-    model.document = _compose_matrix_over_paths(
-        model.document, _selection_paths(model.document), matrix,
-        stroke_factor, corners)
+    paths = _selection_paths(model.document)
+    if wrap:
+        model.document = wrap_scale_over_paths(
+            model.document, paths, matrix, scale_strokes, corners)
+    else:
+        model.document = _compose_matrix_over_paths(
+            model.document, paths, matrix, stroke_factor, corners)
     return (True, targets)
 
 
@@ -1811,10 +1885,11 @@ def op_apply(model: Model, op: dict) -> None:
         # P7: RESOLVED matrix params; identity is a journal-nothing no-op.
         scale_strokes = op["scale_strokes"] if isinstance(op.get("scale_strokes"), bool) else True
         scale_corners = op["scale_corners"] if isinstance(op.get("scale_corners"), bool) else False
+        wrap = op["wrap"] if isinstance(op.get("wrap"), bool) else False
         changed, t = apply_scale(
             model, num_field(op, "sx"), num_field(op, "sy"),
             num_field(op, "rx"), num_field(op, "ry"),
-            scale_strokes, scale_corners)
+            scale_strokes, scale_corners, wrap)
         if not changed:
             return
         targets = t
@@ -1825,7 +1900,13 @@ def op_apply(model: Model, op: dict) -> None:
             return
         targets = t
     elif name == "shear_transform":
-        axis = str_field(op, "axis") or "horizontal"
+        # Default to "horizontal" only when `axis` is None (absent, or not a
+        # string), matching Rust's `str_field(op, "axis").unwrap_or("horizontal")`
+        # and Swift's `strField(op, "axis") ?? "horizontal"`; a present `""`
+        # stays `""` so `shear_matrix` treats it as the identity.
+        axis = str_field(op, "axis")
+        if axis is None:
+            axis = "horizontal"
         changed, t = apply_shear(
             model, num_field(op, "angle"), axis, num_field(op, "axis_angle"),
             num_field(op, "rx"), num_field(op, "ry"))

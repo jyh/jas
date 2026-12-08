@@ -73,6 +73,23 @@
       },
       "notes": "Port symmetry is deliberately NOT machine-checked per registration list here: every algorithm in cross_language_algorithms.py's ALGORITHMS dict is gated across both active ports by that script (each port's roundtrip binary runs every fixture), while the in-port unit registrations legitimately differ (Rust natively gates the pane/panel/menu vectors; Swift natively gates align + the tspan primitives). The count is not restated here on purpose -- it was stale at '14' while the dict held 15. The three PANEL vectors are in-port only (not in the ALGORITHMS dict, so not driven by the roundtrip binaries): panel_layout.json pins rects, panel_widget_tree.json pins structure, and panel_bind_values.json pins RESOLVED bind.* VALUES -- the last is also driven by the reference (test_bind_values.py), which additionally asserts the golden is not stale relative to it."
     },
+    "test_fixtures/align_input": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "reference",
+        "rust",
+        "swift"
+      ],
+      "port_symmetry": false,
+      "checker": null,
+      "checker_gap": "None needed: each case pins the four AlignInput fields its runner must read back from align_panel_content, so each runner compares against the corpus directly.",
+      "claim_style": {
+        "reference": "pathlib / chain (workspace_interpreter/tests/test_align_law.py)",
+        "rust": "read call (format!(\"../test_fixtures/{}\", \"align_input/align_input.json\") in src/interpreter/align_host.rs)",
+        "swift": "readFixture(\"align_input/align_input.json\") in Tests/Interpreter/AlignInputCorpusTests.swift"
+      },
+      "notes": "THE ALIGN INPUT LAW: pins how the four state keys workspace/panels/align.yaml declares on align_panel_content (align_to, key_object_path, distribute_spacing_value, use_preview_bounds) decode into AlignInput, including strict rejection of malformed key_object_path arrays, unknown align_to values, mistyped numbers/bools and decoy gap spellings. Three runners read it: the reference (AlignInput.from_panel_state), Rust (AlignInput::from_panel_state) and Swift (AlignInput.fromPanelState)."
+    },
     "test_fixtures/artboards": {
       "kind": "fixtures",
       "required_consumers": [

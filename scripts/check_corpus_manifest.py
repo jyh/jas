@@ -83,6 +83,7 @@ from __future__ import annotations
 
 import json
 import os
+import posixpath
 import re
 import sys
 import tempfile
@@ -162,7 +163,11 @@ def check_coverage_gaps(manifest: dict) -> tuple[list[str], list[str]]:
 
 # Data-reference fields the transitive pass chases, with the family the
 # bare-name form resolves into ("SELF" = the referencing file's family).
-# A value containing "/" is always resolved from the test_fixtures root.
+# A value containing "/" is resolved from the test_fixtures root, except one
+# that begins "../", which climbs from the referencing family's directory as
+# its runners read it (the dialog corpus names a golden in `actions/` that
+# way). A value that begins "<" is inline markup (a setup SVG carried in the
+# fixture), not a file name, and is never a claim (row 465).
 DATA_REF_FIELDS = {
     "setup_svg": "test_fixtures/svg",
     "setup": "test_fixtures/expected",
@@ -432,8 +437,13 @@ HELPER_CALL_RULES = [
      [("test_fixtures/operations", "{}")]),
     ("swift", None, r'runWorkspaceOperationFixture\("([\w.]+)"\)',
      [("test_fixtures/workspace_operations", "{}")]),
+    # Every ALGORITHMS entry opens its tuple with a string on its key's line
+    # (`"measure": ("tolerance", 1e-4),`), whereas the later CHECKER_FUNCS and
+    # CHECKER_LAW_REQUIRED_KEYS dicts open `(` followed by a newline. Matching
+    # the opening quote keeps the rule on ALGORITHMS alone; check (b4) and
+    # self_test's item 5 pin it in both directions.
     ("scripts", "scripts/cross_language_algorithms.py",
-     r'^\s*"([a-z_0-9]+)":\s*\(',
+     r'^\s*"([a-z_0-9]+)":\s*\("',
      [("test_fixtures/algorithms", "{}.json")]),
     ("scripts", "scripts/cross_language_workspace.py", r'_golden\("(\w+)"\)',
      [("test_fixtures/expected", "{}.json")]),
@@ -830,7 +840,12 @@ def transitive_close(
         refs: list[tuple[str, str]] = []
         _walk_json_refs(data, refs)
         for field, value in refs:
-            if "/" in value:
+            if value.startswith("<"):
+                continue
+            if value.startswith("../"):
+                resolved = posixpath.normpath(posixpath.join(family, value))
+                fam2, _, name2 = resolved.rpartition("/")
+            elif "/" in value:
                 fam2, _, name2 = value.rpartition("/")
                 fam2 = "test_fixtures/" + fam2 if not fam2.startswith(
                     "test_fixtures/") else fam2
@@ -1022,6 +1037,21 @@ def run_checks(
     # closed over their data references. A family in which either port has
     # no runner rule cannot be judged, and is NAMED, never passed.
     if runner_claims is not None:
+        # (b4) dangling runner claim (G55): check (a) credits a family to a
+        # consumer when ANY claim of that consumer names the family, so a
+        # runner whose read call misspells a filename (for instance
+        # `readFixture("align_input/align_inputX.json")`) still keeps its
+        # family credited and passes (a). Check every direct runner claim
+        # against the on-disk files. Mentions are not judged (a mention is
+        # not a run, and scripts' own self-tests name synthetic files), and
+        # data references inside fixtures are not judged ((b4) reads
+        # `runner_claims`, which `run_closed` closes only after it).
+        for consumer in sorted(runner_claims):
+            for family, name in sorted(runner_claims[consumer]):
+                if name not in families.get(family, ()):
+                    report(family, name, "dangling-claim",
+                           f"{family}/{name}: consumer '{consumer}' has a "
+                           f"runner claim on it, but no such file exists")
         run_closed = {c: transitive_close(repo_root, s)
                       for c, s in runner_claims.items()}
         covered: list[str] = []
@@ -1078,6 +1108,11 @@ def run_checks(
                            f"claims in it but is not listed in "
                            f"required_consumers")
         if limits is not None:
+            limits.append(
+                "dangling-claim (b4) judges runner claims only: a mention "
+                "(a path-shaped literal or a Python path segment) of a "
+                "missing file, and a data reference inside a fixture, are "
+                "not judged")
             limits.append(
                 f"runner-symmetry (b2) COVERED {len(covered)}: "
                 f"{', '.join(covered) or 'none'}")
@@ -1775,6 +1810,138 @@ def self_test() -> int:
         check(not any(e.startswith("runner-symmetry:") for e in errs3),
               f"b2: matched runners are clean ({errs3})")
 
+    # --- (b4) dangling runner claim (G55) -----------------------------
+    # Check (a) credits a family to a consumer when ANY claim of that
+    # consumer names the family, so a runner reading a misspelled file
+    # keeps its family credited while reading nothing on disk. (b4) flags
+    # every runner claim whose file does not exist on disk, and judges
+    # runner claims only (never mentions or transitive data references).
+    with tempfile.TemporaryDirectory(prefix="corpus_selftest_b4_") as r4:
+        _write(r4, "test_fixtures/align_input/align_input.json", "[]")
+        _write(r4, "test_fixtures/gestures/real.json", json.dumps(
+            [{"name": "real", "expected_json": "real.expected.json"}]))
+        _write(r4, "consumers/rust.rs", "\n".join([
+            'const GESTURES: &[&str] = &["real.json", "ghost.json"];',
+            '#[test]',
+            'fn reads_the_corpus() {',
+            '    let c = read_fixture("align_input/align_input.json");',
+            '}',
+        ]))
+        _write(r4, "consumers/swift.swift", "\n".join([
+            'private let gestures = ["real.json"]',
+            '// names a file it never reads: align_input/align_inputY.json',
+            'let notes = ["align_input/align_inputZ.json"]',
+            '@Test func readsTheCorpus() {',
+            '    let c = readFixture("align_input/align_inputX.json")',
+            '}',
+        ]))
+        fams4 = discover_families(r4)
+        files4 = {
+            "rust": [os.path.join(r4, "consumers/rust.rs")],
+            "swift": [os.path.join(r4, "consumers/swift.swift")],
+            "reference": [],
+            "scripts": [],
+        }
+        rules4 = [
+            ("rust", "consumers/rust.rs", "const GESTURES",
+             [("test_fixtures/gestures", "{}")]),
+            ("swift", "consumers/swift.swift", "private let gestures",
+             [("test_fixtures/gestures", "{}")]),
+        ]
+        fam_row4 = {
+            "kind": "fixtures",
+            "required_consumers": ["rust", "swift"],
+            "claim_style": {"rust": "-", "swift": "-"},
+        }
+        manifest4 = {
+            "families": {
+                "test_fixtures/align_input": dict(fam_row4),
+                "test_fixtures/gestures": dict(fam_row4),
+            }
+        }
+        dirs4 = ["align_input", "gestures"]
+        mentions4 = extract_claims(r4, files4, rules4, [], dirs4,
+                                   read_rules=FAMILY_READ_RULES)
+        runners4 = extract_claims(r4, files4, rules4, [], dirs4,
+                                  mentions=False, read_rules=FAMILY_READ_RULES)
+        limits4: list[str] = []
+        errs4, _ = run_checks(r4, manifest4, fams4, mentions4, [],
+                              runner_claims=runners4, limits=limits4)
+        dangling4 = [e for e in errs4 if e.startswith("dangling-claim:")]
+
+        check(("test_fixtures/align_input", "align_inputX.json") in runners4["swift"],
+              f"b4 (a): swift's runner claims include the misspelled read ({runners4['swift']})")
+        check(not any(e.startswith("missing-consumer:")
+                      and "test_fixtures/align_input" in e for e in errs4),
+              f"b4 (b): check (a) reports no missing-consumer on align_input ({errs4})")
+        check(any("test_fixtures/align_input/align_inputX.json" in e
+                  and "'swift'" in e for e in dangling4),
+              f"b4 (c): misspelled swift read is flagged dangling-claim ({errs4})")
+        check(any("test_fixtures/gestures/ghost.json" in e
+                  and "'rust'" in e for e in dangling4),
+              f"b4 (d): missing rust name-list entry is flagged dangling-claim ({errs4})")
+        check(not any("align_input/align_input.json" in e
+                      or "gestures/real.json" in e for e in dangling4),
+              f"b4 (e): existing runner-claimed files are not flagged ({dangling4})")
+        check(("test_fixtures/align_input", "align_inputZ.json") in mentions4["swift"]
+              and not any("align_inputZ.json" in e or "align_inputY.json" in e
+                          for e in dangling4),
+              f"b4 (f): mentions of missing files are not flagged ({dangling4})")
+        check(not any("real.expected.json" in e for e in dangling4),
+              f"b4 (g): missing transitive data reference is not flagged ({dangling4})")
+        check(len(dangling4) == 2,
+              f"b4 (h): exactly two dangling-claim errors ({dangling4})")
+        check(any(ln.startswith("dangling-claim (b4)")
+                  and "mention" in ln and "data reference" in ln
+                  for ln in limits4),
+              f"b4 (i): limits line names b4, mentions and data references ({limits4})")
+
+    # --- transitive data-reference shapes (G56) -----------------------
+    # Pins two shapes runners already read in test_fixtures/ (row 465):
+    # a "../" reference climbs from the referencing family's directory
+    # (as the dialog corpus's golden in actions/ does), and a value
+    # starting with "<" is inline SVG markup, skipped with `continue`
+    # so later references in the same fixture are still chased.
+    with tempfile.TemporaryDirectory(prefix="corpus_selftest_refs_") as r5:
+        _write(r5, "test_fixtures/dlg/cases.json", json.dumps([
+            {"name": "climbs", "expected_json": "../acts/climb_expected.json"},
+            {"name": "inline",
+             "setup_svg": '<?xml version="1.0"?><svg/>',
+             "expected_json": "inline_expected.json"},
+        ]))
+        _write(r5, "test_fixtures/dlg/inline_expected.json", "{}")
+        _write(r5, "test_fixtures/acts/climb_expected.json", "{}")
+        _write(r5, "test_fixtures/acts/own.json", "[]")
+        seed5 = {
+            ("test_fixtures/dlg", "cases.json"),
+            ("test_fixtures/acts", "own.json"),
+        }
+        closed5 = transitive_close(r5, seed5)
+        check(("test_fixtures/acts", "climb_expected.json") in closed5,
+              f"refs (a): '../' climbs from the referencing family ({closed5})")
+        check(not any(".." in fam or "<" in fam or "<" in name
+                      for fam, name in closed5),
+              f"refs (b): no closed claim carries '..' or '<' ({closed5})")
+        check(("test_fixtures/dlg", "inline_expected.json") in closed5,
+              f"refs (c): inline markup skips with continue, chasing later refs ({closed5})")
+        fams5 = discover_families(r5)
+        row5 = {
+            "kind": "fixtures",
+            "required_consumers": ["rust"],
+            "claim_style": {"rust": "-"},
+        }
+        manifest5 = {
+            "families": {
+                "test_fixtures/dlg": dict(row5),
+                "test_fixtures/acts": dict(row5),
+            }
+        }
+        claims5 = {c: (set(seed5) if c == "rust" else set())
+                   for c in CONSUMERS}
+        errs5, _ = run_checks(r5, manifest5, fams5, claims5, [])
+        check(not any(e.startswith("orphan:") for e in errs5),
+              f"refs (d): climbing and inline refs leave no orphan ({errs5})")
+
     # --- reverse consumer & claim_style checks (G38) ------------------
     # Deleting a consumer that still has RUNNER claims from a family's
     # required_consumers, or letting claim_style keys drift from
@@ -1865,6 +2032,45 @@ def self_test() -> int:
                       for e in e_drop_cs_swift),
           f"G38: dropping 'swift' from test_fixtures/actions claim_style "
           f"flags missing claim_style key ({e_drop_cs_swift})")
+
+    # 5. The scripts/cross_language_algorithms.py HELPER_CALL_RULES row must
+    #    claim every entry of module-level ALGORITHMS and nothing outside it.
+    import ast
+    algo_rel = "scripts/cross_language_algorithms.py"
+    with open(os.path.join(REPO_ROOT, algo_rel), encoding="utf-8") as fh:
+        algo_tree = ast.parse(fh.read(), filename=algo_rel)
+    algo_keys: list[str] = []
+    for node in algo_tree.body:
+        if isinstance(node, ast.Assign):
+            if any(isinstance(t, ast.Name) and t.id == "ALGORITHMS"
+                   for t in node.targets) and isinstance(node.value, ast.Dict):
+                algo_keys = [k.value for k in node.value.keys
+                             if isinstance(k, ast.Constant)
+                             and isinstance(k.value, str)]
+                break
+    algo_rows = [row for row in HELPER_CALL_RULES if row[1] == algo_rel]
+    algo_got = extract_claims(
+        REPO_ROOT, real_files, [], algo_rows, real_family_dirs,
+        mentions=False)["scripts"]
+    algo_want = {("test_fixtures/algorithms", f"{k}.json") for k in algo_keys}
+    algo_extra = sorted(n for _, n in algo_got - algo_want)
+    algo_missing = sorted(n for _, n in algo_want - algo_got)
+    check(len(algo_rows) == 1 and len(algo_keys) >= 30 and algo_got == algo_want,
+          f"G55 (item 5): cross_language_algorithms.py helper rule matches "
+          f"ALGORITHMS keys exactly (rows={len(algo_rows)}, keys={len(algo_keys)}, "
+          f"extra={algo_extra}, missing={algo_missing})")
+
+    # 6. Every data-reference claim that transitive_close adds over the real
+    #    tree must land in an on-disk family (no unnormalized ".." climb and
+    #    no inline markup misread as a path).
+    added_refs: set[tuple[str, str]] = set()
+    for claims in real_claims.values():
+        added_refs |= transitive_close(REPO_ROOT, claims) - claims
+    off_disk_fams = sorted({fam for fam, _ in added_refs
+                            if fam not in real_families})
+    check(len(added_refs) >= 500 and not off_disk_fams,
+          f"G56 (item 6): every transitive data-reference claim lands in an "
+          f"on-disk family (added={len(added_refs)}, off_disk={off_disk_fams})")
 
     if failures:
         print(f"self-test: {len(failures)} FAILURE(S)")

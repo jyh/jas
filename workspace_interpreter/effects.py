@@ -861,6 +861,45 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
         store.document_preview("clear")
         return None
 
+    # doc.scale.apply — Scale Options dialog and Scale tool drag release,
+    # mirroring Rust's `effects.rs`.
+    if "doc.scale.apply" in effect:
+        spec = effect["doc.scale.apply"]
+        if isinstance(spec, dict):
+            from workspace_interpreter.expr_types import ValueType
+            from workspace_interpreter.transform_law import drag_to_scale_factors
+            eval_ctx = store.eval_context(ctx)
+            ref_val = evaluate("state.transform_reference_point", eval_ctx)
+            ref_point = ref_val.value if ref_val.type == ValueType.LIST else None
+            copy = _eval_bool(spec.get("copy"), eval_ctx)
+            if "sx" in spec:
+                sx = _eval_number(spec.get("sx"), eval_ctx)
+                sy = _eval_number(spec.get("sy"), eval_ctx)
+            else:
+                rx, ry = store.transform_reference_point(ref_point)
+                px = _eval_number(spec.get("press_x"), eval_ctx)
+                py = _eval_number(spec.get("press_y"), eval_ctx)
+                cx = _eval_number(spec.get("cursor_x"), eval_ctx)
+                cy = _eval_number(spec.get("cursor_y"), eval_ctx)
+                shift = _eval_bool(spec.get("shift"), eval_ctx)
+                sx, sy = drag_to_scale_factors(px, py, cx, cy, rx, ry, shift)
+            if "scale_strokes" in spec:
+                scale_strokes = _eval_bool(spec.get("scale_strokes"), eval_ctx)
+            else:
+                st = evaluate("state.scale_strokes", eval_ctx)
+                scale_strokes = st.value if st.type == ValueType.BOOL else True
+            if "scale_corners" in spec:
+                scale_corners = _eval_bool(spec.get("scale_corners"), eval_ctx)
+            else:
+                sc = evaluate("state.scale_corners", eval_ctx)
+                scale_corners = sc.value if sc.type == ValueType.BOOL else False
+            wrap = _eval_bool(spec.get("wrap"), eval_ctx)
+            journal = _eval_bool(spec.get("journal"), eval_ctx)
+            store.apply_scale(
+                sx, sy, copy, scale_strokes, scale_corners, wrap, journal, ref_point,
+            )
+        return None
+
     # doc.rotate.apply — Rotate Options dialog and Rotate tool drag release,
     # mirroring Rust's `effects.rs`.
     if "doc.rotate.apply" in effect:
@@ -966,6 +1005,12 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
             store.apply_view("doc.zoom.fit_all_artboards", {
                 "padding": _eval_number(spec.get("padding"), eval_ctx),
             })
+        return None
+
+    # release_transform — Object > Release Transform (replaces every selected
+    # TransformedElem in place with its released child). Operand is ignored.
+    if "release_transform" in effect:
+        store.release_transform()
         return None
 
     # The fourteen Align panel operations (`align_left` ...
@@ -2664,7 +2709,7 @@ def _is_resolver_live(node):
 
 def _resolved_bounds_with(node, doc, resolver_box, leaf):
     """Resolve ``node``'s local bounding box using ``leaf`` (``"geometric_bounds"``
-    or ``"bounds"``, or a callable ``leaf(node)``), or ``None`` when it occupies
+    or ``"bounds"``), or ``None`` when it occupies
     nothing (a dangling instance, or a group/layer with no occupied children).
     Mirrors Rust ``geometry::element::resolved_bounds_with``: a resolver-backed
     live element answers with its resolved rings' box (only importing
@@ -2697,12 +2742,10 @@ def _resolved_bounds_with(node, doc, resolver_box, leaf):
         if acc is None:
             return None
         return (acc[0], acc[1], acc[2] - acc[0], acc[3] - acc[1])
-    if isinstance(leaf, str):
-        bounds_fn = getattr(node, leaf, None)
-        if bounds_fn is None:
-            return None
-        return bounds_fn()
-    return leaf(node)
+    bounds_fn = getattr(node, leaf, None)
+    if bounds_fn is None:
+        return None
+    return bounds_fn()
 
 
 def _resolved_geometric_bounds(node, doc, resolver_box):

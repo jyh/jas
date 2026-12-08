@@ -17,9 +17,15 @@ THE CENSUS (re-derived on every run; nothing is hand-typed)
 -----------------------------------------------------------
 1. ACTIONS: keys of `workspace/actions.yaml` (`actions:` map) whose value is a
    mapping with a non-empty `effects:` list.
-2. FILES: `git ls-files JasSwift/Sources JasSwift/App jas_dioxus/src` ending
-   `.swift` or `.rs`, excluding any path containing `/Tests/`. In a Rust file,
-   every line from the first line matching `^\\s*#\\[cfg\\(test\\)\\]` on is skipped.
+2. FILES: `git ls-files -z JasSwift/Sources JasSwift/App jas_dioxus/src` split
+   on NUL (so non-ASCII paths are read as themselves), ending `.swift` or `.rs`,
+   excluding any path containing `/Tests/`. In a Rust file, a line matching
+   `^\\s*#\\[cfg\\(test\\)\\]` whose next item (past blank, `#[...]` and `//`
+   lines) opens an inline module (`mod NAME {`) starts a skipped block ending
+   at the first later line that, after `rstrip()`, equals that `mod` line's
+   indentation plus `}`; each skipped line enters `code_lines` as `""` so
+   indices and the 400-line subject window keep their meaning. A `#[cfg(test)]`
+   on anything else skips nothing. An unclosed test module is a violation.
 3. SITES: each line is cut at its first `//`. In what remains, a string literal
    `"x"` (`x` matching `[a-z][a-z0-9_.]*`) naming an ACTION is a site in one of
    three forms:
@@ -48,8 +54,18 @@ BLIND SPOTS (what this gate does not see)
 -----------------------------------------
 * Dispatch through a subject outside the watched set in (5).
 * An action name constructed at run time (not a string literal).
+* An action name on a match-arm line with no `=>` (the earlier lines of a
+  multi-line or-pattern).
+* A list of names tested by membership (`names.contains(name)`).
+* A test module's end is found by layout (matching indentation plus `}`),
+  which rustfmt writes and CI does not enforce.
 * Whether a `Y` site genuinely runs the YAML (a class is a reader's word,
   checked by nobody).
+
+FLOOR
+-----
+0 allowlist rows (`floor: the allowlist has 0 rows`) or 0 census sites
+(`floor: the census found 0 sites`) is a violation.
 
 Usage:
     python scripts/check_native_dispatch.py              # run the gate
@@ -60,13 +76,15 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import re
 import subprocess
 import sys
 import tempfile
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
@@ -87,6 +105,7 @@ WATCHED_SUBJECTS = frozenset({
 VALID_CLASSES = frozenset({"Y", "J", "E", "OUT"})
 
 CFG_TEST_RE = re.compile(r"^\s*#\[cfg\(test\)\]")
+INLINE_MOD_RE = re.compile(r"^(\s*)(?:pub(?:\([^)]*\))?\s+)?mod\s+[A-Za-z_]\w*\s*\{")
 STR_LIT_RE = re.compile(r'"([a-z][a-z0-9_.]*)"')
 EQ_BEFORE_RE = re.compile(r"(?<![!=<>])==\s*$")
 EQ_SUBJ_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_.()]*)\s*$")
@@ -98,8 +117,11 @@ MATCH_RE = re.compile(r"\bmatch\s+(.+?)\s*\{")
 
 BLIND_SPOTS_NOTE = (
     "blind spots: dispatch through a subject outside the watched set, "
-    "an action name built at run time, and whether a Y site really runs "
-    "the YAML (a class is a reader's word, checked by nobody)"
+    "an action name built at run time, "
+    "an action name on a match-arm line with no `=>` (the earlier lines of a multi-line or-pattern), "
+    "a list of names tested by membership (`names.contains(name)`), "
+    "a test module's end found by layout (which rustfmt writes and CI does not enforce), "
+    "and whether a Y site really runs the YAML (a class is a reader's word, checked by nobody)"
 )
 
 
@@ -109,6 +131,7 @@ class CensusResult:
     named_sites: int
     unknown_subject_sites: int
     exempt_sites: int
+    unclosed_test_mods: list[str] = field(default_factory=list)
 
     @property
     def total_sites(self) -> int:
@@ -163,7 +186,7 @@ def load_not_run(root: Path) -> tuple[set[str], set[str]]:
 def discover_files(root: Path) -> list[str]:
     """Return tracked Swift and Rust source paths (POSIX) in scope via git."""
     proc = subprocess.run(
-        ["git", "ls-files", "JasSwift/Sources", "JasSwift/App", "jas_dioxus/src"],
+        ["git", "ls-files", "-z", "JasSwift/Sources", "JasSwift/App", "jas_dioxus/src"],
         cwd=root,
         capture_output=True,
         text=True,
@@ -171,7 +194,7 @@ def discover_files(root: Path) -> list[str]:
         check=True,
     )
     files = [
-        p for p in proc.stdout.splitlines()
+        p for p in proc.stdout.split("\0")
         if p.endswith((".swift", ".rs")) and "/Tests/" not in p
     ]
     if not files:
@@ -208,6 +231,7 @@ def run_census(root: Path, rel_files: list[str] | None = None) -> CensusResult:
     named_sites = 0
     unknown_subject_sites = 0
     exempt_sites = 0
+    unclosed_test_mods: list[str] = []
 
     for rel_path in files:
         is_swift = rel_path.endswith(".swift")
@@ -215,10 +239,44 @@ def run_census(root: Path, rel_files: list[str] | None = None) -> CensusResult:
         raw_lines = full_path.read_text(encoding="utf-8").splitlines()
 
         code_lines: list[str] = []
-        for line in raw_lines:
-            if not is_swift and CFG_TEST_RE.match(line):
-                break
-            code_lines.append(line.split("//", 1)[0])
+        if is_swift:
+            for line in raw_lines:
+                code_lines.append(line.split("//", 1)[0])
+        else:
+            idx = 0
+            n_lines = len(raw_lines)
+            while idx < n_lines:
+                line = raw_lines[idx]
+                if CFG_TEST_RE.match(line):
+                    j = idx + 1
+                    while j < n_lines:
+                        stripped = raw_lines[j].strip()
+                        if (
+                            not stripped
+                            or stripped.startswith("#[")
+                            or stripped.startswith("//")
+                        ):
+                            j += 1
+                            continue
+                        break
+                    m_mod = INLINE_MOD_RE.match(raw_lines[j]) if j < n_lines else None
+                    if m_mod:
+                        close_target = m_mod.group(1) + "}"
+                        k = j + 1
+                        while k < n_lines and raw_lines[k].rstrip() != close_target:
+                            k += 1
+                        if k >= n_lines:
+                            unclosed_test_mods.append(
+                                f"unclosed test module: {rel_path}:{idx + 1} "
+                                f"(no closing `{close_target}` at matching indentation)"
+                            )
+                            code_lines.extend([""] * (n_lines - idx))
+                            break
+                        code_lines.extend([""] * (k - idx + 1))
+                        idx = k + 1
+                        continue
+                code_lines.append(line.split("//", 1)[0])
+                idx += 1
 
         port_nr = swift_nr if is_swift else rust_nr
 
@@ -268,6 +326,7 @@ def run_census(root: Path, rel_files: list[str] | None = None) -> CensusResult:
         named_sites=named_sites,
         unknown_subject_sites=unknown_subject_sites,
         exempt_sites=exempt_sites,
+        unclosed_test_mods=unclosed_test_mods,
     )
 
 
@@ -353,6 +412,11 @@ def check_repo(
     al_path = root / "scripts" / "native_dispatch_allowlist.json"
     al_data = json.loads(al_path.read_text(encoding="utf-8"))
     violations, row_count = verify_allowlist(census, al_data)
+    violations.extend(census.unclosed_test_mods)
+    if row_count == 0:
+        violations.append("floor: the allowlist has 0 rows")
+    if census.total_sites == 0:
+        violations.append("floor: the census found 0 sites")
     return violations, census, row_count
 
 
@@ -560,6 +624,292 @@ def self_test() -> int:
             )
         finally:
             al_path.write_text(al_orig, encoding="utf-8", newline="")
+
+        # Arms 9-12: Rust `#[cfg(test)]` skipping and unclosed test module check.
+        plant_rel = "jas_dioxus/src/zz_native_dispatch_plant.rs"
+        plant_path = tmp.joinpath(*plant_rel.split("/"))
+        plant_fn = (
+            'fn plant(cmd: &str) {\n'
+            '    match cmd {\n'
+            '        "invert_active_color" => {}\n'
+            '        _ => {}\n'
+            '    }\n'
+            '}\n'
+        )
+
+        # Arm 9: after `#[cfg(test)]` on a `use`, a live site is counted once.
+        try:
+            plant_path.write_text(
+                "#[cfg(test)]\nuse std::fmt;\n\n" + plant_fn,
+                encoding="utf-8",
+                newline="",
+            )
+            c_use = run_census(tmp, rel_files=[plant_rel])
+            got_use = c_use.counts[(plant_rel, "invert_active_color")]
+            check(
+                got_use == 1,
+                f"arm 9: site after #[cfg(test)] use counted once (found {got_use})",
+            )
+        finally:
+            plant_path.unlink(missing_ok=True)
+
+        # Arm 10: after `#[cfg(test)] mod tests;`, a live site is counted once.
+        try:
+            plant_path.write_text(
+                "#[cfg(test)]\nmod tests;\n\n" + plant_fn,
+                encoding="utf-8",
+                newline="",
+            )
+            c_ext = run_census(tmp, rel_files=[plant_rel])
+            got_ext = c_ext.counts[(plant_rel, "invert_active_color")]
+            check(
+                got_ext == 1,
+                f"arm 10: site after #[cfg(test)] mod tests; counted once (found {got_ext})",
+            )
+        finally:
+            plant_path.unlink(missing_ok=True)
+
+        # Arm 11: after an inline test module holding the same site, counted once.
+        try:
+            plant_path.write_text(
+                "#[cfg(test)]\n"
+                "mod tests {\n"
+                "    fn inside(cmd: &str) {\n"
+                "        if true {\n"
+                "        }\n"
+                "        match cmd {\n"
+                '            "invert_active_color" => {}\n'
+                "            _ => {}\n"
+                "        }\n"
+                "    }\n"
+                "}\n\n"
+                + plant_fn,
+                encoding="utf-8",
+                newline="",
+            )
+            c_after = run_census(tmp, rel_files=[plant_rel])
+            got_after = c_after.counts[(plant_rel, "invert_active_color")]
+            check(
+                got_after == 1,
+                f"arm 11: site after inline test module counted once (found {got_after})",
+            )
+        finally:
+            plant_path.unlink(missing_ok=True)
+
+        # Arm 12: a test module whose `}` sits at another indentation is named.
+        try:
+            plant_path.write_text(
+                "#[cfg(test)]\n"
+                "mod tests {\n"
+                "    fn helper() {\n"
+                "    }\n"
+                "  }\n",
+                encoding="utf-8",
+                newline="",
+            )
+            v_unclosed, _, _ = check_repo(tmp, rel_files=[*rel_files, plant_rel])
+            prefix = f"unclosed test module: {plant_rel}:1 "
+            check(
+                any(msg.startswith(prefix) for msg in v_unclosed),
+                f"arm 12: unclosed test module named `{prefix}...`: {v_unclosed}",
+            )
+        finally:
+            plant_path.unlink(missing_ok=True)
+
+        # Arm 13: commented-out Rust arm adds no site and no violation.
+        try:
+            swatches_path.write_text(
+                swatches_orig.replace(
+                    marker,
+                    marker + '        // "invert_active_color" => {},\n',
+                    1,
+                ),
+                encoding="utf-8",
+                newline="",
+            )
+            v_cmt, c_cmt, _ = check_repo(tmp, rel_files=rel_files)
+            check(
+                v_cmt == [] and c_cmt.total_sites == c_clean.total_sites,
+                f"arm 13: commented-out arm ignored (violations={v_cmt}, sites={c_cmt.total_sites}/{c_clean.total_sites})",
+            )
+        finally:
+            swatches_path.write_text(swatches_orig, encoding="utf-8", newline="")
+
+        # Arm 14: guarded Rust arm (`"..." if true =>`) is named as unlisted.
+        try:
+            swatches_path.write_text(
+                swatches_orig.replace(
+                    marker,
+                    marker + '        "invert_active_color" if true => {},\n',
+                    1,
+                ),
+                encoding="utf-8",
+                newline="",
+            )
+            v_grd, _, _ = check_repo(tmp, rel_files=rel_files)
+            check(
+                any(
+                    "unlisted" in msg
+                    and swatches_rel in msg
+                    and "invert_active_color" in msg
+                    for msg in v_grd
+                ),
+                f"arm 14: guarded Rust arm named as unlisted: {v_grd}",
+            )
+        finally:
+            swatches_path.write_text(swatches_orig, encoding="utf-8", newline="")
+
+        # Arm 15: exempt action site leaves no violation and raises exempt count by 1.
+        action_verbs = load_actions(tmp)
+        _, rust_nr = load_not_run(tmp)
+        exempt_act = sorted(
+            act for act, verbs in action_verbs.items() if verbs & rust_nr
+        )[0]
+        try:
+            swatches_path.write_text(
+                swatches_orig.replace(
+                    marker,
+                    marker + f'        "{exempt_act}" => {{}},\n',
+                    1,
+                ),
+                encoding="utf-8",
+                newline="",
+            )
+            v_ex, c_ex, _ = check_repo(tmp, rel_files=rel_files)
+            check(
+                v_ex == []
+                and c_ex.exempt_sites == c_clean.exempt_sites + 1
+                and c_ex.total_sites == c_clean.total_sites,
+                f"arm 15: exempt action `{exempt_act}` raises exempt count by 1 "
+                f"(violations={v_ex}, exempt={c_ex.exempt_sites}/{c_clean.exempt_sites}, "
+                f"total={c_ex.total_sites}/{c_clean.total_sites})",
+            )
+        finally:
+            swatches_path.write_text(swatches_orig, encoding="utf-8", newline="")
+
+        # Arm 16: invalid `sites` values (0, -1, True, "1") are each named.
+        missed_bad: list[object] = []
+        try:
+            for bad_val in (0, -1, True, "1"):
+                al_bad = json.loads(al_orig)
+                al_bad["rows"][0]["sites"] = bad_val
+                al_path.write_text(
+                    json.dumps(al_bad, indent=1) + "\n",
+                    encoding="utf-8",
+                    newline="",
+                )
+                v_bad, _, _ = check_repo(tmp, rel_files=rel_files)
+                needle = f"invalid sites {bad_val!r}"
+                if not any(
+                    needle in msg
+                    and dropped["file"] in msg
+                    and dropped["action"] in msg
+                    for msg in v_bad
+                ):
+                    missed_bad.append(bad_val)
+            check(
+                not missed_bad,
+                f"arm 16: invalid sites values named (missed={missed_bad})",
+            )
+        finally:
+            al_path.write_text(al_orig, encoding="utf-8", newline="")
+
+        # Arm 17: every source emptied and empty allowlist give exactly the two floor violations.
+        with tempfile.TemporaryDirectory(prefix="native-dispatch-floor-") as td_floor:
+            tmp_floor = Path(td_floor)
+            for meta in (
+                "workspace/actions.yaml",
+                "test_fixtures/unknown_effect/shipped_verbs.json",
+            ):
+                src = tmp.joinpath(*meta.split("/"))
+                dst = tmp_floor.joinpath(*meta.split("/"))
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(src.read_bytes())
+            al_empty = tmp_floor / "scripts" / "native_dispatch_allowlist.json"
+            al_empty.parent.mkdir(parents=True, exist_ok=True)
+            al_empty.write_text('{"rows": []}\n', encoding="utf-8", newline="")
+            for rel in rel_files:
+                p = tmp_floor.joinpath(*rel.split("/"))
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text("", encoding="utf-8", newline="")
+            v_floor, _, _ = check_repo(tmp_floor, rel_files=rel_files)
+            check(
+                sorted(v_floor)
+                == [
+                    "floor: the allowlist has 0 rows",
+                    "floor: the census found 0 sites",
+                ],
+                f"arm 17: empty sources + empty allowlist give exactly the two floor violations: {v_floor}",
+            )
+
+        # Arms 18-19: `main(["--root", <copy>])` end-to-end (clean and planted).
+        subprocess.run(["git", "init", "-q"], cwd=tmp, check=True)
+        subprocess.run(["git", "add", "-A"], cwd=tmp, check=True)
+
+        # Arm 18: clean repo returns 0 and prints exact PASS + blind-spots lines.
+        buf_pass = io.StringIO()
+        with contextlib.redirect_stdout(buf_pass):
+            rc_pass = main(["--root", td])
+        expected_pass = (
+            f"check_native_dispatch: PASS ({n_clean} rows, {c_clean.total_sites} sites "
+            f"[{c_clean.named_sites} named, {c_clean.unknown_subject_sites} ?SUBJECT], "
+            f"{c_clean.exempt_sites} exempt sites)\n"
+            f"  {BLIND_SPOTS_NOTE}\n"
+        )
+        check(
+            rc_pass == 0 and buf_pass.getvalue() == expected_pass,
+            f"arm 18: main() clean pass (rc={rc_pass}, got={buf_pass.getvalue()!r})",
+        )
+
+        # Arm 19: planted swatches arm returns 1, line 1 starts FAIL, names the pair.
+        try:
+            swatches_path.write_text(
+                swatches_orig.replace(
+                    marker,
+                    marker + '        "invert_active_color" => {},\n',
+                    1,
+                ),
+                encoding="utf-8",
+                newline="",
+            )
+            buf_fail = io.StringIO()
+            with contextlib.redirect_stdout(buf_fail):
+                rc_fail = main(["--root", td])
+            fail_lines = buf_fail.getvalue().splitlines()
+            check(
+                rc_fail == 1
+                and bool(fail_lines)
+                and fail_lines[0].startswith("check_native_dispatch: FAIL (")
+                and any(
+                    swatches_rel in ln and "invert_active_color" in ln
+                    for ln in fail_lines[1:]
+                ),
+                f"arm 19: main() planted failure (rc={rc_fail}, lines={fail_lines})",
+            )
+        finally:
+            swatches_path.write_text(swatches_orig, encoding="utf-8", newline="")
+
+    # Arms 20-21: `discover_files` on a temporary git repo with ASCII, non-ASCII, and /Tests/.
+    with tempfile.TemporaryDirectory(prefix="native-dispatch-paths-") as td_paths:
+        tmp_paths = Path(td_paths)
+        ascii_rel = "jas_dioxus/src/ascii_plant.rs"
+        non_ascii_rel = "jas_dioxus/src/\u00e9_plant.rs"
+        tests_rel = "jas_dioxus/src/Tests/t.rs"
+        for rel in (ascii_rel, non_ascii_rel, tests_rel):
+            p = tmp_paths.joinpath(*rel.split("/"))
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("", encoding="utf-8", newline="")
+        subprocess.run(["git", "init", "-q"], cwd=tmp_paths, check=True)
+        subprocess.run(["git", "add", "-A"], cwd=tmp_paths, check=True)
+        discovered = discover_files(tmp_paths)
+        check(
+            ascii_rel in discovered and non_ascii_rel in discovered,
+            f"arm 20: discover_files lists both ASCII and non-ASCII paths: {discovered}",
+        )
+        check(
+            tests_rel not in discovered,
+            f"arm 21: discover_files excludes /Tests/ path: {discovered}",
+        )
 
     for item in failures:
         print(f"  FAIL: {item}")

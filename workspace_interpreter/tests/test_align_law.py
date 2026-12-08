@@ -16,6 +16,14 @@ mode on plain rects) does not reach:
 (f) One selected element in Artboard mode does not move.
 (g) Every Align panel button's own effect key is one of the fourteen hosted by
     ``workspace_interpreter.align_law``.
+(h) Shared ``test_fixtures/align_input/align_input.json`` corpus (20 cases).
+(i) ``PANEL_KEYS`` and ``_ALIGN_TO_VALUES`` match ``workspace/panels/align.yaml``.
+(j) A dangling key path leaves the document and undo stack unchanged.
+(k) Artboard mode with no artboards falls back to the selection union.
+(l) Distribute Spacing ignores the explicit gap outside Key Object mode even
+    when a key path is set.
+(m) Distribute Vertical Spacing uses the explicit gap in Key Object mode.
+(n) Use Preview Bounds still inflates a stroked leaf inside a ``Group``.
 """
 
 from __future__ import annotations
@@ -25,7 +33,15 @@ import pathlib
 
 import pytest
 
-from workspace_interpreter.align_law import ALIGN_OPS, ALIGN_PANEL, is_align_op
+from workspace_interpreter.align_law import (
+    ALIGN_OPS,
+    ALIGN_PANEL,
+    PANEL_KEYS,
+    AlignInput,
+    _ALIGN_TO_VALUES,
+    apply_align_to_document,
+    is_align_op,
+)
 from workspace_interpreter.effects import run_effects
 from workspace_interpreter.loader import panel_state_defaults, state_defaults
 from workspace_interpreter.state_store import StateStore, _op_layer_on_path, panel_content_id
@@ -34,11 +50,14 @@ _op_layer_on_path()
 
 from document.artboard import Artboard
 from document.document import Document, ElementSelection, Selection
-from geometry.element import Color, Fill, Layer, Rect, ReferenceElem, Stroke
+from geometry.element import Color, Fill, Group, Layer, Rect, ReferenceElem, Stroke
 from geometry.test_json import document_to_test_json
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 W = json.loads((ROOT / "workspace" / "workspace.json").read_text(encoding="utf-8"))
+ALIGN_INPUT_CORPUS_PATH = ROOT / "test_fixtures" / "align_input" / "align_input.json"
+_ALIGN_INPUT_CASES = json.loads(ALIGN_INPUT_CORPUS_PATH.read_text(encoding="utf-8"))["cases"]
+assert _ALIGN_INPUT_CASES, "align_input corpus must be non-empty"
 
 
 def _rect(x: float, y: float, w: float, h: float, *, stroke_width: float | None = None,
@@ -115,6 +134,11 @@ def _dispatch_align(store: StateStore, action: str) -> None:
 def _xs(store: StateStore) -> list[float]:
     children = store._held_model().document.layers[0].children
     return [c.x for c in children]
+
+
+def _ys(store: StateStore) -> list[float]:
+    children = store._held_model().document.layers[0].children
+    return [c.y for c in children]
 
 
 # (a) Artboard mode aligns to the Artboards panel's selected artboard, else the first.
@@ -301,3 +325,144 @@ def test_this_host_runs_every_align_panel_button():
 
     assert len(set(keys)) == len(actions), f"each button its own op: {keys!r}"
     assert set(keys) == set(ALIGN_OPS), f"button keys {sorted(keys)} != ALIGN_OPS {sorted(ALIGN_OPS)}"
+
+
+# (h) Shared align_input corpus.
+@pytest.mark.parametrize("case", _ALIGN_INPUT_CASES, ids=[c["name"] for c in _ALIGN_INPUT_CASES])
+def test_the_align_input_corpus(case):
+    store = StateStore()
+    store.init_panel(ALIGN_PANEL, panel_state_defaults(W["panels"][ALIGN_PANEL]))
+    for k, v in case["panel"].items():
+        store.set_panel(ALIGN_PANEL, k, v)
+    got = AlignInput.from_panel_state(store.get_panel_state(ALIGN_PANEL))
+    exp = case["expected"]
+    exp_path = tuple(exp["key_object_path"]) if exp["key_object_path"] is not None else None
+    assert got.align_to == exp["align_to"]
+    assert got.key_object_path == exp_path
+    assert isinstance(got.distribute_spacing, float)
+    assert got.distribute_spacing == float(exp["distribute_spacing"])
+    assert isinstance(got.use_preview_bounds, bool)
+    assert got.use_preview_bounds is exp["use_preview_bounds"]
+
+
+# (i) PANEL_KEYS and _ALIGN_TO_VALUES match workspace/panels/align.yaml.
+def test_the_input_builder_reads_the_keys_align_yaml_declares():
+    declared = panel_state_defaults(W["panels"][ALIGN_PANEL])
+    for k in PANEL_KEYS:
+        assert k in declared, f"{k!r} is not an align panel state key"
+    assert len(PANEL_KEYS) == len(declared), (
+        f"every declared key is read: {sorted(declared)}"
+    )
+
+
+def test_align_to_names_match_the_yaml_enum():
+    declared_values = W["panels"][ALIGN_PANEL]["state"]["align_to"]["values"]
+    assert _ALIGN_TO_VALUES == frozenset(declared_values)
+
+
+# (j) A dangling key path changes nothing and leaves no undo step.
+def test_a_dangling_key_path_is_unchanged():
+    store = _store_with(
+        [_rect(10.0, 0.0, 10.0, 10.0), _rect(50.0, 0.0, 10.0, 10.0)],
+        [0, 1],
+        align_panel={
+            "align_to": "key_object",
+            "key_object_path": {"__path__": [0, 9]},
+        },
+    )
+    _dispatch_align(store, "align_left")
+    assert _xs(store) == [10.0, 50.0]
+    assert not store._held_model().can_undo
+
+
+# ALIGN.md §Panel state: a key object outside the selection is no key, even
+# when a non-canvas selection change left its path in the panel state.
+# Twin of Rust's `align_host::tests::a_key_outside_the_selection_is_unchanged`.
+def test_a_key_outside_the_selection_is_unchanged():
+    store = _store_with(
+        [
+            _rect(10.0, 0.0, 10.0, 10.0),
+            _rect(50.0, 0.0, 10.0, 10.0),
+            _rect(90.0, 0.0, 10.0, 10.0),
+        ],
+        [0, 2],
+        align_panel={
+            "align_to": "key_object",
+            "key_object_path": {"__path__": [0, 1]},
+        },
+    )
+    _dispatch_align(store, "align_left")
+    assert _xs(store) == [10.0, 50.0, 90.0]
+    assert not store._held_model().can_undo
+
+
+# (k) Artboard mode with no artboards falls back to the selection union.
+def test_artboard_mode_with_no_artboards_falls_back_to_selection_union():
+    # Driven directly through apply_align_to_document on a Document with
+    # artboards=(), because the store's held model repairs the at-least-one
+    # artboard invariant.
+    layer = Layer(
+        children=(_rect(50.0, 0.0, 10.0, 10.0), _rect(70.0, 0.0, 10.0, 10.0)),
+        name="L",
+    )
+    sel = Selection.of([ElementSelection.all((0, 0)), ElementSelection.all((0, 1))])
+    doc = Document(layers=(layer,), selected_layer=0, selection=sel, artboards=())
+    assert doc.artboards == ()
+
+    out = apply_align_to_document(doc, "align_left", {"align_to": "artboard"})
+    assert out is not None
+    assert [c.x for c in out.layers[0].children] == [50.0, 50.0]
+
+
+# (l) The explicit gap is ignored outside Key Object mode even with a key path set.
+def test_distribute_spacing_ignores_explicit_gap_outside_key_object_mode_even_with_key_path():
+    store = _store_with(
+        [
+            _rect(10.0, 0.0, 10.0, 10.0),
+            _rect(40.0, 0.0, 10.0, 10.0),
+            _rect(100.0, 0.0, 10.0, 10.0),
+        ],
+        [0, 1, 2],
+        align_panel={
+            "align_to": "selection",
+            "key_object_path": {"__path__": [0, 0]},
+            "distribute_spacing_value": 5.0,
+        },
+    )
+    _dispatch_align(store, "distribute_horizontal_spacing")
+    assert _xs(store) == [10.0, 55.0, 100.0]
+
+
+# (m) Distribute Vertical Spacing uses the explicit gap in Key Object mode.
+def test_distribute_vertical_spacing_uses_the_explicit_gap():
+    store = _store_with(
+        [
+            _rect(0.0, 10.0, 10.0, 10.0),
+            _rect(0.0, 40.0, 10.0, 10.0),
+            _rect(0.0, 100.0, 10.0, 10.0),
+        ],
+        [0, 1, 2],
+        align_panel={
+            "align_to": "key_object",
+            "key_object_path": {"__path__": [0, 0]},
+            "distribute_spacing_value": 5.0,
+        },
+    )
+    _dispatch_align(store, "distribute_vertical_spacing")
+    assert _ys(store) == [10.0, 25.0, 40.0]
+
+
+# (n) Use Preview Bounds still inflates a stroked leaf inside a Group.
+def test_preview_bounds_inflates_a_stroked_leaf_inside_a_group():
+    plain = _rect(10.0, 0.0, 10.0, 10.0)
+    grouped = Group(children=(_rect(10.0, 20.0, 10.0, 10.0, stroke_width=10.0),))
+    store = _store_with(
+        [plain, grouped],
+        [0, 1],
+        align_panel={"use_preview_bounds": True},
+    )
+    _dispatch_align(store, "align_left")
+    children = store._held_model().document.layers[0].children
+    assert children[0].x == 5.0
+    assert isinstance(children[1], Group)
+    assert children[1].children[0].x == 10.0

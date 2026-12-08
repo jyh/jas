@@ -14,6 +14,19 @@ copy) do not reach:
 (h) Confirm after repeated previews does not compound and undoes in one step.
 (i) Shear confirm reads its ``axis`` argument (vertical vs horizontal).
 (j) A zero angle with ``copy: true`` copies nothing and journals nothing.
+(k) Shear confirm with no ``axis`` passes ``""`` (identity transform, points stay put).
+(l) ``shear_transform`` defaults absent or non-string ``axis`` to horizontal, and keeps ``""`` as identity.
+(m) A Shift rotate drag between 45-degree ticks snaps to the nearest tick.
+(n) ``drag_to_rotate_angle`` with Shift rounds half-ticks away from zero on both signs.
+(o) A Shift shear drag mostly along y constrains to vertical shear.
+(p) A rotate drag honours ``state.transform_reference_point`` as its pivot.
+(q) A Shift shear drag honours ``state.transform_reference_point`` as its pivot.
+(r) Preview re-renders ``store.document()``, and ``close_dialog`` re-renders the restore and clears the snapshot.
+(s) Shear confirm with ``axis: "custom"`` honours ``axis_angle``.
+(t) A custom-axis shear drag computes ``axis_angle`` from the press-to-pivot vector.
+(u) Unjournaled ``doc.rotate.apply`` with ``copy: true`` duplicates, transforms, and re-renders ``store.document()``.
+(v) ``transform_reference_point`` rejects booleans in either coordinate and falls back to selection centre.
+(w) ``doc.shear.apply`` with ``angle`` alone (no ``axis``) takes the drag form.
 """
 
 from __future__ import annotations
@@ -27,7 +40,7 @@ import pytest
 from workspace_interpreter.effects import run_effects
 from workspace_interpreter.loader import panel_state_defaults, state_defaults
 from workspace_interpreter.state_store import StateStore, _op_layer_on_path
-from workspace_interpreter.transform_law import drag_to_shear_params
+from workspace_interpreter.transform_law import drag_to_rotate_angle, drag_to_shear_params
 
 _op_layer_on_path()
 
@@ -241,3 +254,243 @@ def test_j_zero_angle_copies_nothing():
     children = store._held_model().document.layers[0].children
     assert len(children) == 1
     assert not store._held_model().can_undo
+
+
+# (k) Shear confirm with no axis passes "" (identity; points stay put).
+def test_k_shear_confirm_without_axis_is_identity():
+    store = _store_with([_rect()])
+    _dispatch(store, "shear_options_confirm", {
+        "angle": 30,
+        "axis_angle": 0,
+        "preview": False,
+        "copy": False,
+    })
+    t = _first_child(store).transform
+    assert t is not None
+    for px, py in ((100.0, 0.0), (0.0, 0.0), (100.0, 40.0)):
+        x, y = t.apply_point(px, py)
+        assert x == pytest.approx(px)
+        assert y == pytest.approx(py)
+
+
+# (l) shear_transform defaults absent or non-string axis to horizontal, keeps "".
+@pytest.mark.parametrize(
+    "axis_field,expected_x",
+    [
+        (None, 100.0 - math.tan(math.radians(30.0)) * 20.0),
+        (7, 100.0 - math.tan(math.radians(30.0)) * 20.0),
+        ("", 100.0),
+    ],
+    ids=["absent", "non_string", "empty"],
+)
+def test_l_shear_transform_op_axis_default(axis_field, expected_x):
+    store = _store_with([_rect()])
+    op = {
+        "op": "shear_transform",
+        "angle": 30.0,
+        "axis_angle": 0.0,
+        "rx": 50.0,
+        "ry": 20.0,
+    }
+    if axis_field is not None:
+        op["axis"] = axis_field
+    store.apply_op(op)
+    t = _first_child(store).transform
+    assert t is not None
+    x, y = t.apply_point(100.0, 0.0)
+    assert x == pytest.approx(expected_x)
+    assert y == pytest.approx(0.0)
+
+
+# (m) A Shift rotate drag between 45-degree ticks snaps to the nearest tick.
+def test_m_shift_rotate_drag_snaps_between_ticks():
+    store = _store_with([_rect()], ref_point=[0.0, 0.0])
+    _run(store, [{
+        "doc.rotate.apply": {
+            "press_x": 100.0,
+            "press_y": 0.0,
+            "cursor_x": 100.0,
+            "cursor_y": -50.0,
+            "shift": True,
+            "copy": "false",
+            "journal": True,
+        },
+    }])
+    t = _first_child(store).transform
+    assert t is not None
+    x, y = t.apply_point(100.0, 0.0)
+    assert x == pytest.approx(100.0 / math.sqrt(2.0))
+    assert y == pytest.approx(-100.0 / math.sqrt(2.0))
+
+
+# (n) Shift rotate snap rounds half-ticks away from zero on both signs.
+@pytest.mark.parametrize(
+    "c,unshifted,snapped",
+    [
+        (-0.41421356237309503, 22.5, 45.0),
+        (0.41421356237309503, -22.5, -45.0),
+    ],
+    ids=["positive_half_tick", "negative_half_tick"],
+)
+def test_n_drag_to_rotate_angle_half_tick_away_from_zero(c, unshifted, snapped):
+    assert drag_to_rotate_angle(1.0, 0.0, 1.0, c, 0.0, 0.0, False) == unshifted
+    assert drag_to_rotate_angle(1.0, 0.0, 1.0, c, 0.0, 0.0, True) == snapped
+
+
+# (o) A Shift shear drag mostly along y constrains to vertical shear.
+def test_o_shift_shear_drag_mostly_vertical():
+    store = _store_with([_rect()], ref_point=[50.0, 20.0])
+    _run(store, [{
+        "doc.shear.apply": {
+            "press_x": 100.0,
+            "press_y": 20.0,
+            "cursor_x": 100.0,
+            "cursor_y": 60.0,
+            "shift": True,
+            "copy": "false",
+            "journal": True,
+        },
+    }])
+    t = _first_child(store).transform
+    assert t is not None
+    x1, y1 = t.apply_point(100.0, 20.0)
+    x2, y2 = t.apply_point(0.0, 20.0)
+    assert x1 == pytest.approx(100.0)
+    assert y1 == pytest.approx(60.0)
+    assert x2 == pytest.approx(0.0)
+    assert y2 == pytest.approx(-20.0)
+
+
+# (p) A rotate drag uses state.transform_reference_point as its pivot.
+def test_p_rotate_drag_uses_transform_reference_point():
+    store = _store_with([_rect()], ref_point=[0.0, 0.0])
+    _run(store, [{
+        "doc.rotate.apply": {
+            "press_x": 100.0,
+            "press_y": 0.0,
+            "cursor_x": 0.0,
+            "cursor_y": 100.0,
+            "shift": False,
+            "copy": "false",
+            "journal": True,
+        },
+    }])
+    t = _first_child(store).transform
+    assert t is not None
+    x, y = t.apply_point(100.0, 0.0)
+    assert x == pytest.approx(0.0)
+    assert y == pytest.approx(100.0)
+
+
+# (q) A Shift shear drag uses state.transform_reference_point as its pivot.
+def test_q_shift_shear_drag_uses_transform_reference_point():
+    store = _store_with([_rect()], ref_point=[0.0, 0.0])
+    _run(store, [{
+        "doc.shear.apply": {
+            "press_x": 100.0,
+            "press_y": 40.0,
+            "cursor_x": 140.0,
+            "cursor_y": 40.0,
+            "shift": True,
+            "copy": "false",
+            "journal": True,
+        },
+    }])
+    t = _first_child(store).transform
+    assert t is not None
+    x, y = t.apply_point(100.0, 40.0)
+    assert x == pytest.approx(140.0)
+    assert y == pytest.approx(40.0)
+
+
+# (r) Preview and cancel re-render store.document() and cancel clears snapshot.
+def test_r_preview_and_cancel_rerender_document_and_clear_snapshot():
+    store = _store_with([_rect()])
+    _run(store, [{"open_dialog": {"id": "rotate_options"}}])
+    _run(store, [{"set": {"dialog.angle": 30}}])
+    assert store.document()["layers"][0]["children"][0]["transform"] is not None
+    _run(store, [{"close_dialog": None}])
+    assert store.document()["layers"][0]["children"][0]["transform"] is None
+    assert not store._held_model().has_preview_snapshot
+
+
+# (s) Shear confirm with custom axis honours axis_angle.
+def test_s_shear_confirm_custom_axis_angle():
+    store = _store_with([_rect()])
+    _dispatch(store, "shear_options_confirm", {
+        "angle": 45,
+        "axis": "custom",
+        "axis_angle": 90,
+        "preview": False,
+        "copy": False,
+    })
+    t = _first_child(store).transform
+    assert t is not None
+    x1, y1 = t.apply_point(100.0, 20.0)
+    x2, y2 = t.apply_point(0.0, 20.0)
+    assert x1 == pytest.approx(100.0)
+    assert y1 == pytest.approx(-30.0)
+    assert x2 == pytest.approx(0.0)
+    assert y2 == pytest.approx(70.0)
+
+
+# (t) A custom-axis shear drag computes axis_angle from press minus pivot.
+def test_t_custom_axis_shear_drag_axis_angle():
+    angle, axis, axis_angle = drag_to_shear_params(50.0, 70.0, 30.0, 70.0, 50.0, 20.0, False)
+    assert angle == pytest.approx(math.degrees(math.atan(0.4)))
+    assert axis == "custom"
+    assert axis_angle == pytest.approx(90.0)
+
+
+# (u) Unjournaled doc.rotate.apply with copy: true duplicates and re-renders.
+def test_u_preview_rotate_copy_duplicates_and_rerenders():
+    store = _store_with([_rect()])
+    _run(store, [{
+        "doc.rotate.apply": {
+            "angle": 90,
+            "copy": True,
+        },
+    }])
+    children = store._held_model().document.layers[0].children
+    assert len(children) == 2
+    assert children[0].transform is None
+    assert children[1].transform is not None
+    assert len(store.document()["layers"][0]["children"]) == 2
+
+
+# (v) transform_reference_point rejects bools in either coordinate.
+@pytest.mark.parametrize(
+    "bad_point",
+    [
+        [True, 5.0],
+        [5.0, True],
+    ],
+    ids=["bool_x", "bool_y"],
+)
+def test_v_transform_reference_point_rejects_bools(bad_point):
+    store = _store_with([_rect()])
+    rx, ry = store.transform_reference_point(bad_point)
+    assert rx == pytest.approx(50.0)
+    assert ry == pytest.approx(20.0)
+
+
+# (w) doc.shear.apply with angle alone (no axis) runs the drag form.
+def test_w_shear_apply_with_angle_without_axis_runs_drag_form():
+    store = _store_with([_rect()], ref_point=[0.0, 0.0])
+    _run(store, [{
+        "doc.shear.apply": {
+            "angle": 30,
+            "press_x": 100.0,
+            "press_y": 40.0,
+            "cursor_x": 140.0,
+            "cursor_y": 40.0,
+            "shift": True,
+            "copy": "false",
+            "journal": True,
+        },
+    }])
+    t = _first_child(store).transform
+    assert t is not None
+    x, y = t.apply_point(100.0, 40.0)
+    assert x == pytest.approx(140.0)
+    assert y == pytest.approx(40.0)

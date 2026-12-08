@@ -101,8 +101,10 @@ impl AlignInput {
 }
 
 /// Read an element path from a state value: `{"__path__": [..]}` (how a path
-/// round-trips through the store) or a bare array. Anything else, including
-/// null, is no path.
+/// round-trips through the store) or a bare array of non-negative integers.
+/// An array with any other entry (string, negative, fractional, bool) is no
+/// path — dropping bad entries would silently name a different element, such
+/// as the parent of the one meant. Anything else, including null, is no path.
 pub fn path_value(val: &serde_json::Value) -> Option<ElementPath> {
     if val.is_null() {
         return None;
@@ -114,11 +116,9 @@ pub fn path_value(val: &serde_json::Value) -> Option<ElementPath> {
     } else {
         return None;
     };
-    let path: Vec<usize> = arr
-        .iter()
-        .filter_map(|v| v.as_u64().map(|n| n as usize))
-        .collect();
-    Some(path)
+    arr.iter()
+        .map(|v| v.as_u64().map(|n| n as usize))
+        .collect()
 }
 
 /// The key object after a canvas click at `(x, y)` in key-object mode
@@ -274,7 +274,9 @@ pub fn apply_align_operation(model: &mut Model, op: &str, input: &AlignInput) ->
             }
         }
         AlignTo::KeyObject => {
-            let Some(key_path) = input.key_object_path.clone() else {
+            // ALIGN.md §Panel state: a key object that is no longer selected is
+            // no key. Mirrors the reference (align_law.py) and Swift (Effects.swift).
+            let Some(key_path) = key_object_after_selection(doc, input.key_object_path.clone()) else {
                 return AlignOutcome::Unchanged;
             };
             let Some(key_elem) = doc.get_element(&key_path) else {
@@ -726,5 +728,167 @@ mod tests {
             assert_eq!(AlignTo::from_str(t.as_str()), Some(t));
         }
         assert_eq!(AlignTo::from_str("canvas"), None);
+    }
+
+    #[test]
+    fn the_align_input_corpus() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../test_fixtures/{}", "align_input/align_input.json"));
+        let raw = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+        let corpus: serde_json::Value = serde_json::from_str(&raw).expect("parse align_input.json");
+        let cases = corpus["cases"].as_array().expect("align_input cases array");
+        assert!(!cases.is_empty(), "align_input corpus must be non-empty");
+
+        let ws = crate::interpreter::workspace::Workspace::load().expect("workspace");
+        let declared = ws.panel_state_defaults("align_panel_content");
+
+        let mut failures: Vec<String> = Vec::new();
+        for case in cases {
+            let name = case["name"].as_str().expect("case name");
+            let panel = case["panel"].as_object().expect("case panel object");
+            let exp = case["expected"].as_object().expect("case expected object");
+
+            let mut store = StateStore::new();
+            store.init_panel("align_panel_content", declared.clone());
+            for (k, v) in panel {
+                store.set_panel("align_panel_content", k, v.clone());
+            }
+            let got = AlignInput::from_panel_state(&store, "align_panel_content", vec![]);
+
+            let exp_align_to = AlignTo::from_str(
+                exp["align_to"].as_str().expect("expected align_to string"),
+            )
+            .expect("valid expected align_to");
+            let exp_key_path: Option<ElementPath> = if exp["key_object_path"].is_null() {
+                None
+            } else {
+                Some(
+                    exp["key_object_path"]
+                        .as_array()
+                        .expect("expected key_object_path array")
+                        .iter()
+                        .map(|v| v.as_u64().expect("expected non-negative int") as usize)
+                        .collect(),
+                )
+            };
+            let exp_gap = exp["distribute_spacing"]
+                .as_f64()
+                .expect("expected distribute_spacing number");
+            let exp_preview = exp["use_preview_bounds"]
+                .as_bool()
+                .expect("expected use_preview_bounds bool");
+
+            let expected = AlignInput {
+                align_to: exp_align_to,
+                key_object_path: exp_key_path,
+                distribute_spacing: exp_gap,
+                use_preview_bounds: exp_preview,
+                artboard_selection: vec![],
+            };
+            if got != expected {
+                failures.push(format!("{name}: got {got:?}, expected {expected:?}"));
+            }
+        }
+
+        assert!(
+            failures.is_empty(),
+            "{} of {} align_input cases differ:\n{}",
+            failures.len(),
+            cases.len(),
+            failures.join("\n")
+        );
+    }
+
+    /// ALIGN.md §Panel state: a key object that is no longer selected is no
+    /// key, so aligning in key-object mode moves nothing and leaves no undo
+    /// step. Twin of the reference's
+    /// `test_a_key_outside_the_selection_is_unchanged`.
+    #[test]
+    fn a_key_outside_the_selection_is_unchanged() {
+        let mut m = model_with(
+            vec![
+                rect(10.0, 0.0, 10.0, 10.0),
+                rect(50.0, 0.0, 10.0, 10.0),
+                rect(90.0, 0.0, 10.0, 10.0),
+            ],
+            &[0, 2],
+            vec![],
+        );
+        let mut i = input(AlignTo::KeyObject);
+        i.key_object_path = Some(vec![0, 1]);
+        assert_eq!(apply_align_operation(&mut m, "align_left", &i), AlignOutcome::Unchanged);
+        assert_eq!(xs(&m), vec![10.0, 50.0, 90.0]);
+        assert!(!m.can_undo(), "an unselected key leaves no undo step");
+    }
+
+    #[test]
+    fn a_dangling_key_path_is_unchanged() {
+        let mut m = model_with(
+            vec![rect(10.0, 0.0, 10.0, 10.0), rect(50.0, 0.0, 10.0, 10.0)],
+            &[0, 1],
+            vec![],
+        );
+        let mut i = input(AlignTo::KeyObject);
+        i.key_object_path = Some(vec![0, 9]);
+        assert_eq!(apply_align_operation(&mut m, "align_left", &i), AlignOutcome::Unchanged);
+        assert_eq!(xs(&m), vec![10.0, 50.0]);
+        assert!(!m.can_undo(), "a dangling key leaves no undo step");
+    }
+
+    #[test]
+    fn artboard_mode_with_no_artboards_falls_back_to_selection_union() {
+        let mut m = model_with(
+            vec![rect(50.0, 0.0, 10.0, 10.0), rect(70.0, 0.0, 10.0, 10.0)],
+            &[0, 1],
+            vec![],
+        );
+        let mut doc = m.document().clone();
+        doc.artboards.clear();
+        m.set_document_for_test(doc);
+        assert!(m.document().artboards.is_empty(), "precondition: no artboards");
+
+        assert_eq!(
+            apply_align_operation(&mut m, "align_left", &input(AlignTo::Artboard)),
+            AlignOutcome::Moved(1)
+        );
+        assert_eq!(xs(&m), vec![50.0, 50.0]);
+    }
+
+    #[test]
+    fn distribute_spacing_ignores_explicit_gap_outside_key_object_mode_even_with_key_path() {
+        let mut m = model_with(
+            vec![
+                rect(10.0, 0.0, 10.0, 10.0),
+                rect(40.0, 0.0, 10.0, 10.0),
+                rect(100.0, 0.0, 10.0, 10.0),
+            ],
+            &[0, 1, 2],
+            vec![],
+        );
+        let mut i = input(AlignTo::Selection);
+        i.key_object_path = Some(vec![0, 0]);
+        i.distribute_spacing = 5.0;
+        assert_eq!(i.explicit_gap(), None);
+        apply_align_operation(&mut m, "distribute_horizontal_spacing", &i);
+        assert_eq!(xs(&m), vec![10.0, 55.0, 100.0]);
+    }
+
+    #[test]
+    fn distribute_vertical_spacing_uses_the_explicit_gap() {
+        let mut m = model_with(
+            vec![
+                rect(0.0, 10.0, 10.0, 10.0),
+                rect(0.0, 40.0, 10.0, 10.0),
+                rect(0.0, 100.0, 10.0, 10.0),
+            ],
+            &[0, 1, 2],
+            vec![],
+        );
+        let mut i = input(AlignTo::KeyObject);
+        i.key_object_path = Some(vec![0, 0]);
+        i.distribute_spacing = 5.0;
+        apply_align_operation(&mut m, "distribute_vertical_spacing", &i);
+        assert_eq!(ys(&m), vec![10.0, 25.0, 40.0]);
     }
 }
