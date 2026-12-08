@@ -3875,33 +3875,12 @@ internal func fitRectIntoViewport(model: Model, x: Double, y: Double,
     model.viewOffsetY = vh / 2.0 - rectCy * z
 }
 
-/// Document bounding box: union of all top-level layer bounds — what
-/// `Fit in Window` frames. Returns (0, 0, 0, 0) for an empty document.
-/// Mirrors Document::bounds() in Rust.
-///
-/// RESOLVED, because a symbol instance measures its TARGET's geometry: the
-/// resolver-less `Element.bounds` answers a zero box at the ORIGIN for
-/// reference, recorded and generated kinds, so a document whose artwork is
-/// instances used to fold a phantom point at the origin into the frame (and a
-/// document of nothing BUT instances framed a zero box there). An element that
-/// resolves to nothing — a dangling reference — contributes nothing rather
-/// than the origin.
+/// Document bounding box — what `Fit in Window` frames. The law (resolved
+/// instances; whatever occupies nothing contributes nothing) is
+/// `Document.bounds`, the same box the SVG writer's `viewBox` uses, as in
+/// Rust's `Document::bounds`. One law in one place: this only relabels it.
 internal func documentBounds(_ doc: Document) -> (x: Double, y: Double, w: Double, h: Double) {
-    if doc.layers.isEmpty {
-        return (0, 0, 0, 0)
-    }
-    let resolver = IdIndexResolver(index: rebuildIdIndex(doc))
-    var acc: BBox?
-    for layer in doc.layers {
-        guard let b = resolvedBoundsWith(.layer(layer), resolver, { $0.bounds })
-        else { continue }
-        guard let a = acc else { acc = b; continue }
-        let minX = min(a.x, b.x), minY = min(a.y, b.y)
-        let maxX = max(a.x + a.width, b.x + b.width)
-        let maxY = max(a.y + a.height, b.y + b.height)
-        acc = (x: minX, y: minY, width: maxX - minX, height: maxY - minY)
-    }
-    guard let b = acc else { return (0, 0, 0, 0) }
+    let b = doc.bounds
     return (Double(b.x), Double(b.y), Double(b.width), Double(b.height))
 }
 
