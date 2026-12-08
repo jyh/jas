@@ -545,6 +545,14 @@ pub(crate) fn build_live_state_map(st: &AppState) -> serde_json::Map<String, ser
         .map(|w| w.state_defaults().into_iter().collect())
         .unwrap_or_default();
 
+    // Overlay per-document declared state values from the active tab; the
+    // live typed values below still win.
+    if let Some(tab) = st.tab() {
+        for (k, v) in &tab.state {
+            m.insert(k.clone(), v.clone());
+        }
+    }
+
     // Override with live values from AppState
     m.insert("fill_on_top".into(), J::Bool(st.fill_on_top));
     m.insert("active_tool".into(), J::String(tool_kind_name(st.active_tool).into()));
@@ -783,6 +791,13 @@ pub(crate) fn build_tool_state_map(
     for k in crate::tools::yaml_tool::BRIDGED_STATE_KEYS {
         if let Some(v) = defaults.get(*k) {
             m.insert((*k).to_string(), v.clone());
+        }
+    }
+    if let Some(tab) = st.tab() {
+        for k in crate::tools::yaml_tool::BRIDGED_STATE_KEYS {
+            if let Some(v) = tab.state.get(*k) {
+                m.insert((*k).to_string(), v.clone());
+            }
         }
     }
     let (fill_value, stroke_value) = live_fill_stroke_values(st);

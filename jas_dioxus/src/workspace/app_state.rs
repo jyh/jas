@@ -136,6 +136,11 @@ pub(crate) struct TabState {
     /// there is no saved version to return to. Same condition JasSwift spells
     /// as `!model.filename.hasPrefix("Untitled-")`.
     pub(crate) saved_svg: Option<String>,
+    /// Per-document values for the `workspace/state.yaml` keys with no typed
+    /// slot on `AppState` (a tool's options, written by its dialog's OK), per
+    /// document as the Mac's model store keeps them, read over the declared
+    /// defaults by the live state map, the tool bridge, and the action scope.
+    pub(crate) state: serde_json::Map<String, serde_json::Value>,
 }
 
 impl TabState {
@@ -198,7 +203,7 @@ impl TabState {
         static NEXT_TAB_ID: std::sync::atomic::AtomicUsize =
             std::sync::atomic::AtomicUsize::new(1);
         let id = NEXT_TAB_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Self { id, model, tools, saved_svg }
+        Self { id, model, tools, saved_svg, state: serde_json::Map::new() }
     }
 }
 
