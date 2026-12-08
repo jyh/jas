@@ -206,6 +206,10 @@ def apply_align_to_document(
     else:  # "key_object"
         if inp.key_object_path is None:
             return None
+        # ALIGN.md §Panel state: a key object that is no longer selected is no
+        # key. Mirrors Rust (align_host.rs) and Swift (Effects.swift).
+        if not any(tuple(es.path) == inp.key_object_path for es in doc.selection):
+            return None
         key_elem = doc.get_element_opt(inp.key_object_path)
         if key_elem is None:
             return None

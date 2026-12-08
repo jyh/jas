@@ -112,5 +112,57 @@
     ],
     "expected_json": "ungroup_all_flattens_every_unlocked_group_expected.json",
     "expected_can_undo": true
+  },
+  {
+    "name": "align_left_moves_the_selection_to_a_selected_key",
+    "setup_svg": "three_rects.svg",
+    "note": "actions.yaml align_left in key_object mode: with the designated key [0, 1] inside the selection, align_left moves the other selected rects to the key's left edge (x 22.5 pt, its 30 px) in one undoable step. Positive control beside align_left_ignores_a_key_no_longer_selected.",
+    "panel_state": {
+      "align_panel_content": {
+        "align_to": "key_object",
+        "key_object_path": {
+          "__path__": [
+            0,
+            1
+          ]
+        }
+      }
+    },
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "action": "align_left"
+      }
+    ],
+    "expected_json": "align_left_moves_the_selection_to_a_selected_key_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "name": "align_left_ignores_a_key_no_longer_selected",
+    "setup_svg": "locked_inheritance.svg",
+    "note": "ALIGN.md §Panel state: a key object outside the selection is no key. Select All selects only the cyan rect [1, 2] and Mixed Group [1, 3] (never the Open Layer's locked green rect [1, 0]) without running a canvas press key sync, so align_left refuses the unselected key [1, 0], leaves the document unchanged, and opens no undo step.",
+    "panel_state": {
+      "align_panel_content": {
+        "align_to": "key_object",
+        "key_object_path": {
+          "__path__": [
+            1,
+            0
+          ]
+        }
+      }
+    },
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "action": "align_left"
+      }
+    ],
+    "expected_json": "select_all_selects_each_unlocked_top_level_object_once_expected.json",
+    "expected_can_undo": false
   }
 ]
