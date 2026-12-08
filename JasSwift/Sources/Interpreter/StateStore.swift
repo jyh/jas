@@ -256,12 +256,9 @@ public class StateStore {
         ownsPanelKey(pid, key) ? ownPanels[pid]?[key] : sharedPanelState?.panels[pid]?[key]
     }
 
-    /// Whether the table that holds `key` has a scope for `pid`: a write to a
-    /// panel with no scope is dropped, as it always was.
-    private func panelKeyHasScope(_ pid: String, _ key: String) -> Bool {
-        ownsPanelKey(pid, key) ? ownPanels[pid] != nil : sharedPanelState?.panels[pid] != nil
-    }
-
+    /// Writes `key` into the table that holds it. A write to a panel with no
+    /// scope in that table is dropped (the optional chain), as it always was;
+    /// the list verbs rely on this and test no scope of their own.
     private func writePanelKey(_ pid: String, _ key: String, _ value: Any) {
         if ownsPanelKey(pid, key) {
             ownPanels[pid]?[key] = value
@@ -561,7 +558,6 @@ public class StateStore {
     public func listPush(_ panelId: String, _ key: String, _ value: Any,
                          unique: Bool = false, maxLength: Int? = nil) {
         let panelId = Self.panelContentId(panelId)
-        guard panelKeyHasScope(panelId, key) else { return }
         var lst = (readPanelKey(panelId, key) as? [Any]) ?? []
         if unique {
             lst.removeAll { item in
@@ -587,7 +583,6 @@ public class StateStore {
     public func listToggle(_ panelId: String, _ key: String, _ value: Any,
                            keyField: String? = nil, insert: [String: Any]? = nil) {
         let panelId = Self.panelContentId(panelId)
-        guard panelKeyHasScope(panelId, key) else { return }
         var lst = (readPanelKey(panelId, key) as? [Any]) ?? []
         if let keyField {
             let match: (Any) -> Bool = { item in

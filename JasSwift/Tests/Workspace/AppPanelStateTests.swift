@@ -146,3 +146,24 @@ private func strings(_ v: Any?) -> [String] { (v as? [Any] ?? []).compactMap { $
     }
     #expect(declared >= 3 && undeclared > 100, "declared \(declared), undeclared \(undeclared)")
 }
+
+@Test func onlyAJSONTrueDeclaresAKeyPerDocument() throws {
+    let json = #"{"panels": {"probe_panel_content": {"state": {"t": {"per_document": true}, "one": {"per_document": 1}, "word": {"per_document": "true"}, "f": {"per_document": false}, "none": {"default": 0}}}}}"#
+    let data = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+    #expect(WorkspaceData(data).perDocumentPanelKeys() == ["probe_panel_content": ["t"]],
+            "a 1, a string or a false declares nothing, as the web's as_bool() == Some(true) reads it")
+}
+
+@Test func aWriteToAPanelWithNoScopeIsDroppedInBothTables() {
+    let t = tier()
+    let a = StateStore()
+    a.sharedPanelState = t
+    for key in ["mine", "shared"] { a.setPanel(pid, key, 1) }
+    for key in ["picks", "marks"] { a.listToggle(pid, key, "x"); a.listPush(pid, key, "y") }
+    #expect(t.panels[pid] == nil && !a.hasPanel(pid), "no write made the panel a scope")
+    #expect(a.getPanelState(pid).isEmpty)
+    let bare = StateStore()
+    bare.setPanel(pid, "mine", 1)
+    bare.listToggle(pid, "marks", "x")
+    #expect(!bare.hasPanel(pid) && bare.getPanelState(pid).isEmpty, "the same with no tier")
+}
