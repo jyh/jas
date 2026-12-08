@@ -164,5 +164,72 @@
     ],
     "expected_json": "select_all_selects_each_unlocked_top_level_object_once_expected.json",
     "expected_can_undo": false
+  },
+  {
+    "name": "align_top_ignores_a_key_that_hiding_the_selection_cleared",
+    "setup_svg": "locked_inheritance.svg",
+    "note": "ALIGN.md, Panel state: a selection change that leaves the key out of the selection clears the designation, on every route. The key is the Open Layer's cyan rect; Select All selects it and the Mixed Group (the first case of this file); Hide clears the selection, which clears the key; Show All and Select All select the same two again. With no key, Align Top in key-object mode moves nothing, so the document is that case's golden. With the key kept, the Mixed Group moves up to the cyan rect.",
+    "panel_state": {
+      "align_panel_content": {
+        "align_to": "key_object",
+        "key_object_path": {
+          "__path__": [
+            1,
+            2
+          ]
+        }
+      }
+    },
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "action": "hide_selection"
+      },
+      {
+        "action": "show_all"
+      },
+      {
+        "action": "select_all"
+      },
+      {
+        "action": "align_top"
+      }
+    ],
+    "expected_json": "select_all_selects_each_unlocked_top_level_object_once_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "name": "align_top_ignores_a_key_that_grouping_cleared",
+    "setup_svg": "locked_inheritance.svg",
+    "note": "ALIGN.md, Panel state: the key is an element, not a path. Group puts the new group at the key's path, and the group is selected while the key is not, so the designation clears; Ungroup selects the cyan rect again at that path, and Align Top still moves nothing, so the document is the first case's golden. A key held only as a path survives Group and moves the Mixed Group up to the cyan rect.",
+    "panel_state": {
+      "align_panel_content": {
+        "align_to": "key_object",
+        "key_object_path": {
+          "__path__": [
+            1,
+            2
+          ]
+        }
+      }
+    },
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "action": "group"
+      },
+      {
+        "action": "ungroup"
+      },
+      {
+        "action": "align_top"
+      }
+    ],
+    "expected_json": "select_all_selects_each_unlocked_top_level_object_once_expected.json",
+    "expected_can_undo": true
   }
 ]
