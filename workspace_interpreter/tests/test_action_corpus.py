@@ -21,8 +21,10 @@ every case into exactly one of four outcomes:
   subsets, where ``state`` is ``eval_context()["dialog"]`` including derived
   ``get:`` keys), ``expected_panel_scope`` (per-panel subset of
   ``get_panel_state(panel_id)``), ``expected_panel_state`` (subset of
-  ``eval_context()["state"]``), ``expected_can_undo``, and
-  ``expected_can_redo`` (from the store's held Model). Every mismatch must be
+  ``eval_context()["state"]``), ``expected_view`` (exact float comparison of
+  ``zoom_level`` / ``view_offset_x`` / ``view_offset_y`` on the held Model),
+  ``expected_can_undo``, and ``expected_can_redo`` (from the store's held
+  Model). Every mismatch must be
   listed in ``REFERENCE_ORACLE_DIFFERS`` as ``(file, case_name, key)`` (a
   two-sided check: unlisted mismatches, listed entries that now match,
   nonexistent cases, and entries whose case is not EQUAL all fail).
@@ -33,20 +35,20 @@ every case into exactly one of four outcomes:
   (their document outcome already names them).
 
 Oracles NOT compared here:
-- ``expected_view`` and ``expected_layout``: every case carrying either key is
-  UNKNOWN, and the reference interpreter has no zoom/view or layout model.
+- ``expected_layout``: every case carrying it is UNKNOWN, and the reference
+  interpreter has no layout model.
 
 Known limits of this gate:
 1. Some EQUAL cases still read EQUAL when their ``actions`` list is emptied
-   (dialog openers, panel-state writes, round-trip toggles, and no-ops). The
-   test counts them in its summary line (along with how many also carry
-   ``expected_dialog``, ``expected_panel_scope``, or ``expected_panel_state``,
-   all of which this gate compares except entries listed in
-   ``REFERENCE_ORACLE_DIFFERS``) and asserts every one carries
-   ``expected_can_undo`` and ``expected_can_redo``. For those with no dialog or
-   panel oracle, EQUAL plus ``expected_can_undo`` / ``expected_can_redo``
-   asserts only the post-action document and whether an undo/redo step was
-   recorded, not intermediate states.
+   (dialog openers, panel-state writes, view actions, round-trip toggles, and
+   no-ops). The test counts them in its summary line (along with how many also
+   carry ``expected_dialog``, ``expected_panel_scope``,
+   ``expected_panel_state``, or ``expected_view``, all of which this gate
+   compares except entries listed in ``REFERENCE_ORACLE_DIFFERS``) and asserts
+   every one carries ``expected_can_undo`` and ``expected_can_redo``. For those
+   with no dialog, panel or view oracle, EQUAL plus ``expected_can_undo`` /
+   ``expected_can_redo`` asserts only the post-action document and whether an
+   undo/redo step was recorded, not intermediate states.
 2. A listed ``REFERENCE_DIFFERS`` case (or a listed
    ``REFERENCE_ORACLE_DIFFERS`` key) is not guarded at all (any further change
    to its output is invisible until the divergence is resolved and the entry
@@ -165,19 +167,6 @@ REFERENCE_UNKNOWN: set[tuple[str, str]] = {
     ("transform_options_actions.json", "scale_options_confirm_uniform_150"),
     ("transform_options_actions.json", "scale_options_confirm_uniform_150_corners_off_named"),
     ("transform_options_actions.json", "scale_options_confirm_uniform_150_strokes_off"),
-    ("view_state.json", "fit_active_artboard_from_wrong_view"),
-    ("view_state.json", "fit_all_artboards_from_wrong_view"),
-    ("view_state.json", "fit_in_window_from_wrong_view"),
-    ("view_state.json", "zoom_in_clamped_at_max_zoom"),
-    ("view_state.json", "zoom_in_default_anchor"),
-    ("view_state.json", "zoom_in_default_anchor_unmeasured_viewport"),
-    ("view_state.json", "zoom_in_explicit_anchor"),
-    ("view_state.json", "zoom_in_twice_moving_anchor"),
-    ("view_state.json", "zoom_out_clamped_at_min_zoom"),
-    ("view_state.json", "zoom_out_default_anchor"),
-    ("view_state.json", "zoom_out_explicit_anchor"),
-    ("view_state.json", "zoom_to_actual_size_recentres"),
-    ("view_state.json", "zoom_to_actual_size_unmeasured_viewport"),
     ("window_actions.json", "toggle_canvas_maximize_maximizes_the_canvas"),
     ("window_actions.json", "toggle_pane_hides_the_toolbar"),
     ("window_actions.json", "toggle_pane_twice_shows_the_dock_again"),
@@ -195,7 +184,7 @@ REFERENCE_DIFFERS: set[tuple[str, str]] = set()
 
 # Known non-document oracle divergences on EQUAL cases, keyed by
 # (fixture_name, case_name, oracle_key) where oracle_key is one of
-# expected_dialog, expected_panel_scope, expected_panel_state,
+# expected_dialog, expected_panel_scope, expected_panel_state, expected_view,
 # expected_can_undo, expected_can_redo. Two-sided check: any unlisted
 # mismatch fails, and any listed entry that matches, names a nonexistent
 # case, or names a case that is not EQUAL fails as stale.
@@ -205,6 +194,7 @@ _COMPARED_ORACLE_KEYS = (
     "expected_dialog",
     "expected_panel_scope",
     "expected_panel_state",
+    "expected_view",
     "expected_can_undo",
     "expected_can_redo",
 )
@@ -213,6 +203,7 @@ _DIALOG_OR_PANEL_ORACLE_KEYS = (
     "expected_dialog",
     "expected_panel_scope",
     "expected_panel_state",
+    "expected_view",
 )
 
 
@@ -332,7 +323,8 @@ def _compare_oracles(tc: dict, store: StateStore) -> dict[str, str]:
     """Compare an EQUAL case's optional non-document oracles against ``store``.
 
     Compares ``expected_dialog``, ``expected_panel_scope``,
-    ``expected_panel_state``, ``expected_can_undo``, and ``expected_can_redo``.
+    ``expected_panel_state``, ``expected_view``, ``expected_can_undo``, and
+    ``expected_can_redo``.
     Returns ``{oracle_key: mismatch_reason}`` for each mismatching key.
     """
     mismatches: dict[str, str] = {}
@@ -384,6 +376,24 @@ def _compare_oracles(tc: dict, store: StateStore) -> dict[str, str]:
         msg = _check_subset(actual_state, exp, "state")
         if msg is not None:
             mismatches["expected_panel_state"] = msg
+
+    if "expected_view" in tc:
+        exp = tc["expected_view"]
+        assert isinstance(exp, dict), f"expected_view must be a dict, got {exp!r}"
+        model = store._held_model()
+        for key, want in exp.items():
+            assert key in ("zoom_level", "view_offset_x", "view_offset_y"), (
+                f"expected_view names unknown view field {key!r}"
+            )
+            assert isinstance(want, (int, float)) and not isinstance(want, bool), (
+                f"expected_view.{key} must be a number, got {want!r}"
+            )
+            got = getattr(model, key)
+            if got != float(want):
+                mismatches["expected_view"] = (
+                    f"view.{key} is {got!r}, expected {float(want)!r}"
+                )
+                break
 
     if "expected_can_undo" in tc or "expected_can_redo" in tc:
         model = store._held_model()
@@ -535,7 +545,10 @@ def _run_case(fixture_name: str, tc: dict) -> tuple[str, list[str], StateStore]:
 
     # Build the held Model once before the first action so a YAML write in
     # step 5 enters as an undoable step against the setup document.
-    store._held_model()
+    model = store._held_model()
+    if isinstance(tc.get("view"), dict):
+        for key, val in tc["view"].items():
+            setattr(model, key, float(val))
 
     diagnostics: list = []
     try:
@@ -697,7 +710,7 @@ def test_json_value_eq_and_oracle_guards():
         eq_p,
     )
     for bad_declared, bad_actual, expected_frag in [
-        ({("f.json", "eq", "expected_view")}, {}, "uncompared"),
+        ({("f.json", "eq", "expected_layout")}, {}, "uncompared"),
         ({("f.json", "missing", "expected_dialog")}, {}, "nonexistent"),
         ({("f.json", "unk", "expected_dialog")}, {}, "non-EQUAL"),
         ({("f.json", "dif", "expected_dialog")}, {}, "non-EQUAL"),
@@ -852,7 +865,7 @@ def test_action_corpus_against_reference():
         f"{len(oracle_differs)} oracle DIFFERS; "
         f"{len(no_actions_equal)} of {len(equal_pairs)} EQUAL cases read EQUAL "
         f"with their actions removed ({no_actions_with_dialog_or_panel} with a "
-        f"dialog or panel oracle)"
+        f"dialog, panel or view oracle)"
     )
 
     nonexistent = sorted(REFERENCE_DIFFERS - all_pairs)
