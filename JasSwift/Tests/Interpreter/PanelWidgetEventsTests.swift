@@ -724,3 +724,22 @@ private func firstMask(_ model: Model) -> (clip: Bool, invert: Bool, linked: Boo
     #expect(abs(model.document.getElement([0, 0]).opacity - 0.4) < 1e-9,
             "the slider's commit writes the selection's opacity")
 }
+
+// Row 475: `new_masks_clipping` is declared `per_document: true`, so the menu's
+// toggle while document A is shown does not shape a mask made from document
+// B's panel body; the body's scope is built as the dock builds it, from the
+// app's one layout.
+@Test func makeMaskInTheBodyReadsTheShownDocumentsClippingPreference() {
+    var layout = WorkspaceLayout.defaultLayout()
+    let addr = PanelAddr(group: GroupAddr(dockId: layout.anchored[0].1.id, groupIdx: 0), panelIdx: 0)
+    let a = modelWithSelectedRect()
+    let b = modelWithSelectedRect()
+    OpacityPanel.dispatch("toggle_new_masks_clipping", addr: addr, layout: &layout, model: a)
+    let ws = WorkspaceData.load()!
+    for (m, want, name) in [(b, true, "B"), (a, false, "A")] {
+        let ctx = buildPanelBodyContext(ws: ws, model: m, contentId: opacity, opacityPanel: layout.opacityPanel)
+        let made = PanelWidgetEvents(model: m, panelId: opacity, scope: ctx).click(shipped(opacity, "op_make_mask"))
+        #expect(made.outcome == "committed", "the click ran in \(name): \(made)")
+        #expect(firstMask(m)?.clip == want, "\(name)'s mask takes \(name)'s preference")
+    }
+}

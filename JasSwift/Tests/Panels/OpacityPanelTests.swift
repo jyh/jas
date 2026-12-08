@@ -219,3 +219,41 @@ private func setupOneRectSelectionModel() -> Model {
     #expect(panelIsChecked(.opacity, cmd: "nonexistent", layout: layout) == false)
     #expect(panelIsChecked(.opacity, cmd: "make_opacity_mask", layout: layout) == false)
 }
+
+// ── Row 475: the new-mask preferences are the DOCUMENT's ─────
+//
+// opacity.yaml declares `new_masks_clipping` and `new_masks_inverted`
+// `per_document: true`; SCHEMA.md §Per-Document State keys such a field by the
+// active document, and with no document it reads its default. The app's one
+// layout is shared by every document a window shows, so a preference set
+// while one document is shown must not shape a mask made in another.
+
+private func newMaskFlags(_ layout: WorkspaceLayout, _ model: Model?) -> [Bool?] {
+    let panel = panelMenuContext("opacity_panel_content", layout: layout, model: model)["panel"] as? [String: Any]
+    return [panel?["new_masks_clipping"] as? Bool, panel?["new_masks_inverted"] as? Bool]
+}
+
+@Test func newMaskPreferencesSetInOneDocumentAreThatDocuments() {
+    var (layout, addr) = makeLayoutAndAddr()
+    let a = setupOneRectSelectionModel()
+    let b = setupOneRectSelectionModel()
+    #expect(newMaskFlags(layout, a) == [true, false], "the control: A reads the declared defaults")
+    OpacityPanel.dispatch("toggle_new_masks_clipping", addr: addr, layout: &layout, model: a)
+    OpacityPanel.dispatch("toggle_new_masks_inverted", addr: addr, layout: &layout, model: a)
+    #expect(newMaskFlags(layout, a) == [false, true], "the two toggles took in A")
+    #expect(newMaskFlags(layout, b) == [true, false], "B, another document, reads its own: the defaults")
+    OpacityPanel.dispatch("make_opacity_mask", addr: addr, layout: &layout, model: b)
+    #expect(b.document.getElement([0, 0]).mask.map { [$0.clip, $0.invert] } == [true, false],
+            "B's new mask takes B's preferences")
+    OpacityPanel.dispatch("make_opacity_mask", addr: addr, layout: &layout, model: a)
+    #expect(a.document.getElement([0, 0]).mask.map { [$0.clip, $0.invert] } == [false, true],
+            "A's new mask takes A's")
+    #expect(newMaskFlags(layout, a) == [false, true], "A keeps its own after B's mask")
+}
+
+@Test func newMaskPreferencesWithNoDocumentReadTheirDefaults() {
+    var (layout, addr) = makeLayoutAndAddr()
+    OpacityPanel.dispatch("toggle_new_masks_clipping", addr: addr, layout: &layout)
+    #expect(newMaskFlags(layout, nil) == [true, false], "no document: the declared defaults")
+    #expect(newMaskFlags(layout, Model()) == [true, false], "a toggle with no document reaches no document")
+}
