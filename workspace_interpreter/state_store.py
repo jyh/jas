@@ -1336,10 +1336,8 @@ class StateStore:
         """
         if self._document is None:
             return
-        import json
         model = self._held_model()
         from document.op_apply import op_apply
-        from geometry.test_json import document_to_test_json
         doc = model.document
         op_apply(model, op)
         if model.document is doc:

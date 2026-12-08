@@ -34,5 +34,23 @@
       {"op": "shear_transform", "angle": 0.0, "axis": "horizontal", "axis_angle": 0.0, "rx": 48.0, "ry": 48.0}
     ],
     "expected_json": "transform_shear_identity_noop_expected.json"
+  },
+  {
+    "name": "shear_transform_absent_axis_is_horizontal",
+    "setup_svg": "rect_with_id.svg",
+    "ops": [
+      {"op": "select_rect", "x": 0, "y": 0, "width": 96, "height": 96, "extend": false},
+      {"op": "shear_transform", "angle": 20.0, "axis_angle": 0.0, "rx": 48.0, "ry": 48.0}
+    ],
+    "expected_json": "transform_shear_horizontal_expected.json"
+  },
+  {
+    "name": "shear_transform_empty_axis_is_identity",
+    "setup_svg": "rect_with_id.svg",
+    "ops": [
+      {"op": "select_rect", "x": 0, "y": 0, "width": 96, "height": 96, "extend": false},
+      {"op": "shear_transform", "angle": 20.0, "axis": "", "axis_angle": 0.0, "rx": 48.0, "ry": 48.0}
+    ],
+    "expected_json": "transform_shear_empty_axis_expected.json"
   }
 ]
