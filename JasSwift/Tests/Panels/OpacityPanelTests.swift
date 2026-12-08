@@ -19,14 +19,11 @@ import Testing
     #expect(s.optionsShown == false)
 }
 
-@Test func opacityPanelStateDefaultNewMasksClippingTrue() {
-    let s = OpacityPanelState()
-    #expect(s.newMasksClipping == true)
-}
-
-@Test func opacityPanelStateDefaultNewMasksInvertedFalse() {
-    let s = OpacityPanelState()
-    #expect(s.newMasksInverted == false)
+@Test func opacityPanelNewMaskPreferencesDefaultFromTheYaml() {
+    // The document's (row 475): read from the menu context, which is the
+    // declared defaults until a document's store holds a value.
+    let (layout, _) = makeLayoutAndAddr()
+    #expect(newMaskFlags(layout, Model()) == [true, false])
 }
 
 // ── Menu shape ───────────────────────────────────────────────
@@ -108,13 +105,12 @@ private func makeLayoutAndAddr() -> (WorkspaceLayout, PanelAddr) {
 }
 
 @Test func opacityPanelPreferencesToggleWithNoDocumentOpen() {
-    // With no document open the dock passes no model; the four panel-local
-    // toggles are the layout's and still flip (the native route did).
+    // With no document open the dock passes no model; the two view toggles
+    // are the layout's and still flip (the native route did). The new-mask
+    // preferences are a document's: `newMaskPreferencesWithNoDocumentReadTheirDefaults`.
     var (layout, addr) = makeLayoutAndAddr()
     OpacityPanel.dispatch("toggle_opacity_thumbnails", addr: addr, layout: &layout)
-    OpacityPanel.dispatch("toggle_new_masks_clipping", addr: addr, layout: &layout)
     #expect(layout.opacityPanel.thumbnailsHidden == true)
-    #expect(layout.opacityPanel.newMasksClipping == false)
 }
 
 @Test func opacityPanelDispatchToggleOptionsFlipsField() {
@@ -128,17 +124,17 @@ private func makeLayoutAndAddr() -> (WorkspaceLayout, PanelAddr) {
 @Test func opacityPanelDispatchToggleNewMasksClippingFlipsFromDefaultTrue() {
     var (layout, addr) = makeLayoutAndAddr()
     let m = Model()
-    #expect(layout.opacityPanel.newMasksClipping == true)
+    #expect(newMaskFlags(layout, m)[0] == true)
     OpacityPanel.dispatch("toggle_new_masks_clipping", addr: addr, layout: &layout, model: m)
-    #expect(layout.opacityPanel.newMasksClipping == false)
+    #expect(newMaskFlags(layout, m)[0] == false)
 }
 
 @Test func opacityPanelDispatchToggleNewMasksInvertedFlipsFromDefaultFalse() {
     var (layout, addr) = makeLayoutAndAddr()
     let m = Model()
-    #expect(layout.opacityPanel.newMasksInverted == false)
+    #expect(newMaskFlags(layout, m)[1] == false)
     OpacityPanel.dispatch("toggle_new_masks_inverted", addr: addr, layout: &layout, model: m)
-    #expect(layout.opacityPanel.newMasksInverted == true)
+    #expect(newMaskFlags(layout, m)[1] == true)
 }
 
 @Test func opacityPanelDispatchMaskLifecycleDoesNotTouchPanelState() {
@@ -175,9 +171,9 @@ private func setupOneRectSelectionModel() -> Model {
 
 @Test func dispatchMakeUsesDocumentDefaultsForClipInvert() {
     var (layout, addr) = makeLayoutAndAddr()
-    layout.opacityPanel.newMasksClipping = false
-    layout.opacityPanel.newMasksInverted = true
     let model = setupOneRectSelectionModel()
+    OpacityPanel.dispatch("toggle_new_masks_clipping", addr: addr, layout: &layout, model: model)
+    OpacityPanel.dispatch("toggle_new_masks_inverted", addr: addr, layout: &layout, model: model)
     OpacityPanel.dispatch("make_opacity_mask", addr: addr, layout: &layout, model: model)
     let m = model.document.getElement([0, 0]).mask
     #expect(m?.clip == false)
@@ -205,13 +201,14 @@ private func setupOneRectSelectionModel() -> Model {
 // ── isChecked ────────────────────────────────────────────────
 
 @Test func opacityPanelIsCheckedReflectsPanelState() {
-    var layout = WorkspaceLayout.defaultLayout()
+    var (layout, addr) = makeLayoutAndAddr()
+    let m = Model()
     #expect(panelIsChecked(.opacity, cmd: "toggle_opacity_thumbnails", layout: layout) == false)
-    #expect(panelIsChecked(.opacity, cmd: "toggle_new_masks_clipping", layout: layout) == true)
+    #expect(panelIsChecked(.opacity, cmd: "toggle_new_masks_clipping", layout: layout, model: m) == true)
     layout.opacityPanel.thumbnailsHidden = true
-    layout.opacityPanel.newMasksClipping = false
+    OpacityPanel.dispatch("toggle_new_masks_clipping", addr: addr, layout: &layout, model: m)
     #expect(panelIsChecked(.opacity, cmd: "toggle_opacity_thumbnails", layout: layout) == true)
-    #expect(panelIsChecked(.opacity, cmd: "toggle_new_masks_clipping", layout: layout) == false)
+    #expect(panelIsChecked(.opacity, cmd: "toggle_new_masks_clipping", layout: layout, model: m) == false)
 }
 
 @Test func opacityPanelIsCheckedReturnsFalseForUnknownCommand() {

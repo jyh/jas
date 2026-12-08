@@ -270,13 +270,14 @@ struct PanelWidgetEvents {
 }
 
 extension PanelWidgetEvents {
-    /// The `panel.*` keys this app holds on the LAYOUT (Opacity's New Opacity
-    /// Masks preferences, ``opacityHeldPanelState``), taken from the scope the
-    /// view rendered into the store before an event. A behavior reads
-    /// `panel.*` from the store (``WidgetEvent/scopeLocals`` leaves `panel` to
-    /// it), and the Mac's menu writes the layout, so without this Make Mask's
-    /// `doc.op` read the bundle's default whatever the menu showed (row 169
-    /// slice 1b). The engine's store holds these keys itself.
+    /// The `panel.*` keys this app holds on the LAYOUT (Opacity's two view
+    /// toggles, ``opacityHeldPanelState``), taken from the scope the view
+    /// rendered into the store before an event. A behavior reads `panel.*`
+    /// from the store (``WidgetEvent/scopeLocals`` leaves `panel` to it), and
+    /// the Mac's menu writes the layout (row 169 slice 1b). The New Opacity
+    /// Masks preferences are not layout-held: they are the document's
+    /// (`per_document: true`, row 475) and already in this store. The
+    /// engine's store holds every key itself.
     static func seedLayoutHeldPanelState(scope: [String: Any], panelId: String,
                                          store: StateStore) {
         guard panelId == "opacity_panel_content",

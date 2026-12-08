@@ -15,9 +15,10 @@
 /// Panel-local state for the Opacity panel. Mirrors the state block in
 /// `workspace/panels/opacity.yaml`. `blendMode` and `opacity` are working
 /// values shown in the panel controls; later phases synchronize them with
-/// the selection's `element.blendMode` / `element.opacity`. The
-/// `newMasks*` fields are document preferences used when creating new
-/// masks (Phase 1 stores them on the panel state).
+/// the selection's `element.blendMode` / `element.opacity`. The new-mask
+/// preferences (`new_masks_clipping`, `new_masks_inverted`) are NOT here:
+/// opacity.yaml declares them `per_document: true`, so the document's Model
+/// store keeps them (row 475); this struct is the layout's, one per window.
 ///
 /// Named `blendMode` rather than `mode` to avoid a collision with the
 /// Color panel's `mode` key in the shared live-overrides map.
@@ -26,23 +27,17 @@ public struct OpacityPanelState: Equatable {
     public var opacity: Double
     public var thumbnailsHidden: Bool
     public var optionsShown: Bool
-    public var newMasksClipping: Bool
-    public var newMasksInverted: Bool
 
     public init(
         blendMode: BlendMode = .normal,
         opacity: Double = 100.0,
         thumbnailsHidden: Bool = false,
-        optionsShown: Bool = false,
-        newMasksClipping: Bool = true,
-        newMasksInverted: Bool = false
+        optionsShown: Bool = false
     ) {
         self.blendMode = blendMode
         self.opacity = opacity
         self.thumbnailsHidden = thumbnailsHidden
         self.optionsShown = optionsShown
-        self.newMasksClipping = newMasksClipping
-        self.newMasksInverted = newMasksInverted
     }
 }
 
@@ -63,10 +58,13 @@ public enum OpacityPanel {
 
     /// Dispatch a menu command: Close is the layout's, and every other row
     /// runs its actions.yaml entry in the panel's scope, as the engine and the
-    /// web do (row 174). This app keeps the four panel-local keys on the
+    /// web do (row 174). This app keeps the two panel-local view keys on the
     /// LAYOUT (``opacityHeldPanelState``) while the action reads and writes
     /// the store, so the layout's values are laid over the store before the
-    /// row runs and the store's are copied back after.
+    /// row runs and the store's are copied back after. The two new-mask
+    /// preferences are the document's (`per_document: true`, row 475): they
+    /// stay in the model's store, and with no document the row runs in a
+    /// scratch model, so a toggle reaches no document.
     public static func dispatch(_ cmd: String, addr: PanelAddr, layout: inout WorkspaceLayout, model: Model? = nil) {
         if cmd == "close_panel" {
             layoutApply(&layout, opClosePanel(addr))
@@ -85,7 +83,5 @@ public enum OpacityPanel {
         let flag = { (k: String, old: Bool) in (store.getPanel(pid, k) as? Bool) ?? old }
         layout.opacityPanel.thumbnailsHidden = flag("thumbnails_hidden", layout.opacityPanel.thumbnailsHidden)
         layout.opacityPanel.optionsShown = flag("options_shown", layout.opacityPanel.optionsShown)
-        layout.opacityPanel.newMasksClipping = flag("new_masks_clipping", layout.opacityPanel.newMasksClipping)
-        layout.opacityPanel.newMasksInverted = flag("new_masks_inverted", layout.opacityPanel.newMasksInverted)
     }
 }

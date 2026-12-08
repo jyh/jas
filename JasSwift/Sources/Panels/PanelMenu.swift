@@ -607,12 +607,14 @@ private func layoutHeldPanelState(_ contentId: String,
 
 /// The Opacity panel's `panel.*` values this app keeps on
 /// ``OpacityPanelState``: one map for the menu's context and the body's.
+/// The layout is one per window, so a key here is the same for every document
+/// the window shows. The new-mask preferences are not here: opacity.yaml
+/// declares them `per_document: true`, so the document's Model store keeps
+/// them and this map must not be laid over it (row 475).
 func opacityHeldPanelState(_ op: OpacityPanelState) -> [String: Any] {
     [
         "thumbnails_hidden": op.thumbnailsHidden,
         "options_shown": op.optionsShown,
-        "new_masks_clipping": op.newMasksClipping,
-        "new_masks_inverted": op.newMasksInverted,
     ]
 }
 

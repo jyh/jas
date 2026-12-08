@@ -132,7 +132,8 @@ too)
 - Menu dispatch for the four panel-local toggles, four mask-lifecycle
   actions. `isChecked` reflects `layout.opacityPanel` state.
 - `dispatchMakeUsesDocumentDefaultsForClipInvert`: make_opacity_mask
-  reads live `newMasksClipping` / `newMasksInverted`.
+  reads the document's `new_masks_clipping` / `new_masks_inverted`
+  (its model store: `per_document: true`, row 475).
 - Disable / unlink toggle element.mask fields; release clears.
 
 **Swift — `JasSwift/Tests/Document/ControllerTests.swift`** (mask

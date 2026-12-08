@@ -101,11 +101,16 @@ private func brushesModel() -> Model {
     #expect(!panelIsChecked(.color, cmd: "set_color_panel_mode:rgb",
                             layout: layout, model: model))
 
-    // Opacity: four independent toggles, also on WorkspaceLayout.
+    // Opacity: two view toggles on WorkspaceLayout, and the two new-mask
+    // preferences in the document's store (`per_document: true`, row 475).
     layout.opacityPanel.thumbnailsHidden = true
     layout.opacityPanel.optionsShown = false
-    layout.opacityPanel.newMasksClipping = false
-    layout.opacityPanel.newMasksInverted = true
+    if !model.stateStore.hasPanel("opacity_panel_content") {
+        model.stateStore.initPanel("opacity_panel_content",
+                                   defaults: WorkspaceData.load()?.panelStateDefaults("opacity_panel_content") ?? [:])
+    }
+    model.stateStore.setPanel("opacity_panel_content", "new_masks_clipping", false)
+    model.stateStore.setPanel("opacity_panel_content", "new_masks_inverted", true)
     #expect(panelIsChecked(.opacity, cmd: "toggle_opacity_thumbnails",
                            layout: layout, model: model))
     #expect(!panelIsChecked(.opacity, cmd: "toggle_opacity_options",

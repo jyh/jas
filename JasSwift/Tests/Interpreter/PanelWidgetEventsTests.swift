@@ -628,15 +628,20 @@ private func filterAfter(_ picks: [(String, Bool)], from initial: [String]) -> [
 // `YamlPanelBodyView.handleWidgetClick` that ran the Controller and never read
 // the `doc.op` behaviors the YAML declares. Without them the click takes this
 // route, with the scope the dock builds (`buildPanelBodyContext`), and Make
-// Mask reads `panel.new_masks_clipping`, which the Mac keeps on the layout's
-// `OpacityPanelState`, not in the store.
+// Mask reads `panel.new_masks_clipping` from the document's store (declared
+// `per_document: true`; until row 475 the Mac kept it on the layout's
+// `OpacityPanelState`).
 
 private let opacity = "opacity_panel_content"
 
 private func opacityRoute(_ model: Model, clipping: Bool) -> PanelWidgetEvents {
     let ws = WorkspaceData.load()!
+    if !model.stateStore.hasPanel(opacity) {
+        model.stateStore.initPanel(opacity, defaults: ws.panelStateDefaults(opacity))
+    }
+    model.stateStore.setPanel(opacity, "new_masks_clipping", clipping)
     let ctx = buildPanelBodyContext(ws: ws, model: model, contentId: opacity,
-                                    opacityPanel: OpacityPanelState(newMasksClipping: clipping))
+                                    opacityPanel: OpacityPanelState())
     return PanelWidgetEvents(model: model, panelId: opacity, scope: ctx)
 }
 
@@ -646,7 +651,7 @@ private func firstMask(_ model: Model) -> (clip: Bool, invert: Bool, linked: Boo
     return (m.clip, m.invert, m.linked)
 }
 
-@Test func makeMaskRunsItsYamlAndReadsTheLayoutsClippingPreference() {
+@Test func makeMaskRunsItsYamlAndReadsTheDocumentsClippingPreference() {
     for clipping in [true, false] {
         let model = modelWithSelectedRect()
         #expect(firstMask(model) == nil, "the control: no mask before the click")

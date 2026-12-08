@@ -1071,9 +1071,10 @@ func buildPanelBodyContext(ws: WorkspaceData, model: Model?, contentId: String,
     // reader of row 139).
     for (k, v) in modelHeldPanelState(contentId, model: model) { panelMap[k] = v }
     // The Opacity `panel.*` keys this app holds on the layout
-    // (``OpacityPanelState``), overlaid as ``panelMenuContext`` overlays them,
-    // so Make Mask's `doc.op` reads the menu's New Opacity Masks preferences
-    // (row 169 slice 1b). The store's copy is never written here.
+    // (``OpacityPanelState``: the two view toggles), overlaid as
+    // ``panelMenuContext`` overlays them. Make Mask's `doc.op` reads the New
+    // Opacity Masks preferences from the store above, the document's own
+    // (`per_document: true`, row 475), where the menu's toggle writes them.
     if contentId == "opacity_panel_content" {
         for (k, v) in opacityHeldPanelState(opacityPanel) { panelMap[k] = v }
     }
