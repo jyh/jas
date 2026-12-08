@@ -915,6 +915,59 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
             store.apply_transform("shear", angle, axis, axis_angle, copy, journal, ref_point)
         return None
 
+    # doc.zoom.{apply,set,fit_rect,fit_elements,fit_all_artboards} — viewport
+    # zoom and fit effects, mirroring Rust's `effects.rs` on the held Model.
+    if "doc.zoom.apply" in effect:
+        spec = effect["doc.zoom.apply"]
+        if isinstance(spec, dict):
+            eval_ctx = store.eval_context(ctx)
+            store.apply_view("doc.zoom.apply", {
+                "factor": _eval_number(spec.get("factor"), eval_ctx),
+                "anchor_x": _eval_number(spec.get("anchor_x"), eval_ctx),
+                "anchor_y": _eval_number(spec.get("anchor_y"), eval_ctx),
+            })
+        return None
+
+    if "doc.zoom.set" in effect:
+        spec = effect["doc.zoom.set"]
+        if isinstance(spec, dict):
+            eval_ctx = store.eval_context(ctx)
+            store.apply_view("doc.zoom.set", {
+                "level": _eval_number(spec.get("level"), eval_ctx),
+            })
+        return None
+
+    if "doc.zoom.fit_rect" in effect:
+        spec = effect["doc.zoom.fit_rect"]
+        if isinstance(spec, dict):
+            eval_ctx = store.eval_context(ctx)
+            store.apply_view("doc.zoom.fit_rect", {
+                "rect_x": _eval_number(spec.get("rect_x"), eval_ctx),
+                "rect_y": _eval_number(spec.get("rect_y"), eval_ctx),
+                "rect_w": _eval_number(spec.get("rect_w"), eval_ctx),
+                "rect_h": _eval_number(spec.get("rect_h"), eval_ctx),
+                "padding": _eval_number(spec.get("padding"), eval_ctx),
+            })
+        return None
+
+    if "doc.zoom.fit_elements" in effect:
+        spec = effect["doc.zoom.fit_elements"]
+        if isinstance(spec, dict):
+            eval_ctx = store.eval_context(ctx)
+            store.apply_view("doc.zoom.fit_elements", {
+                "padding": _eval_number(spec.get("padding"), eval_ctx),
+            })
+        return None
+
+    if "doc.zoom.fit_all_artboards" in effect:
+        spec = effect["doc.zoom.fit_all_artboards"]
+        if isinstance(spec, dict):
+            eval_ctx = store.eval_context(ctx)
+            store.apply_view("doc.zoom.fit_all_artboards", {
+                "padding": _eval_number(spec.get("padding"), eval_ctx),
+            })
+        return None
+
     # The fourteen Align panel operations (`align_left` ...
     # `distribute_horizontal_spacing`), mirroring Rust's `align_host`.
     for key in ALIGN_OPS:

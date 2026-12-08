@@ -1453,6 +1453,35 @@ class StateStore:
         model.set_document_unbracketed(scratch.document)
         self._render_held_document(model)
 
+    def apply_view(self, verb: str, args: dict) -> None:
+        """Apply one of the five shipped ``doc.zoom.*`` view effects directly
+        on the held Model.
+
+        ``min_zoom`` / ``max_zoom`` are read from ``self.preferences()["viewport"]``
+        (defaults ``0.1`` and ``64.0``), mirroring Rust's ``read_pref_number``.
+        View state is not document content, so nothing journals and
+        ``self._document`` is not re-rendered.
+        """
+        if self._document is None:
+            return
+        model = self._held_model()
+        prefs = self.preferences()
+        viewport = prefs.get("viewport") if isinstance(prefs, dict) else None
+        raw_min = viewport.get("min_zoom") if isinstance(viewport, dict) else None
+        raw_max = viewport.get("max_zoom") if isinstance(viewport, dict) else None
+        min_zoom = (
+            float(raw_min)
+            if isinstance(raw_min, (int, float)) and not isinstance(raw_min, bool)
+            else 0.1
+        )
+        max_zoom = (
+            float(raw_max)
+            if isinstance(raw_max, (int, float)) and not isinstance(raw_max, bool)
+            else 64.0
+        )
+        from workspace_interpreter.view_law import apply_view_effect
+        apply_view_effect(model, verb, args, min_zoom=min_zoom, max_zoom=max_zoom)
+
     def apply_paragraph_panel(self, pp) -> bool:
         """Apply a :class:`~workspace_interpreter.paragraph_law.ParagraphPanelState`
         to every selected Text / TextPath in the store's document through the
