@@ -717,17 +717,28 @@ fn apply_set_effects(
     set_map: &serde_json::Map<String, serde_json::Value>,
     st: &mut crate::workspace::app_state::AppState,
 ) {
-    use super::schema::{get_entry, coerce_value, Diagnostic};
+    use super::schema::{set_key_home, SetKeyHome, coerce_value, Diagnostic};
 
     let mut pending: Vec<(String, serde_json::Value)> = Vec::new();
+    let mut declared: Vec<(String, serde_json::Value)> = Vec::new();
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
 
     for (key, val) in set_map {
-        match get_entry(key.as_str()) {
-            None => {
+        match set_key_home(key.as_str()) {
+            SetKeyHome::Unknown => {
                 diagnostics.push(Diagnostic::warning(key, "unknown_key"));
             }
-            Some(entry) => {
+            SetKeyHome::Declared(entry) => {
+                match coerce_value(val, &entry) {
+                    Err(reason) => {
+                        diagnostics.push(Diagnostic::error(key, reason));
+                    }
+                    Ok(coerced) => {
+                        declared.push((key.clone(), coerced));
+                    }
+                }
+            }
+            SetKeyHome::Typed(entry) => {
                 if !entry.writable {
                     diagnostics.push(Diagnostic::warning(key, "field_not_writable"));
                     continue;
@@ -769,6 +780,12 @@ fn apply_set_effects(
         .filter(|(key, _)| key.starts_with("gradient_")).map(|(key, _)| key.clone()).collect();
     for (key, val) in pending {
         set_app_state_field(key.as_str(), &val, st);
+    }
+    // A declared key with no typed slot is the active document's.
+    if let Some(tab) = st.tab_mut() {
+        for (key, val) in declared {
+            tab.state.insert(key, val);
+        }
     }
     // Each gradient_* key written reaches the selection by its own law
     // (`AppState::apply_gradient_panel_keys`).
@@ -1779,6 +1796,13 @@ fn build_appstate_ctx(
     let mut state = state;
     if let Some(m) = state.as_object_mut() {
         m.extend(crate::workspace::dock_panel::stroke_state_entries(sp));
+        // Per-document values for workspace/state.yaml keys with no typed slot
+        // on AppState (tool options, etc.); a value the map computes wins.
+        if let Some(tab) = st.tab() {
+            for (k, v) in &tab.state {
+                m.entry(k.clone()).or_insert_with(|| v.clone());
+            }
+        }
         // The Boolean panel's options, from their home (`set_app_state_field`
         // writes them to `st.boolean_panel`), as the panel guards read them.
         // Until 2026-10-13 they were absent here, so `open_boolean_options`
@@ -17001,6 +17025,245 @@ mod tests {
             selection: vec![ElementSelection::all(vec![0, 0])],
             ..Document::default()
         });
+    }
+
+    fn r470_num(v: Option<&serde_json::Value>) -> Option<f64> {
+        v.and_then(|x| x.as_f64())
+    }
+
+    fn r470_state_with_a_tab() -> AppState {
+        let mut st = make_state_with_colors("ffffff", "000000");
+        st.tabs.push(crate::workspace::app_state::TabState::new());
+        st.active_tab = 0;
+        st
+    }
+
+    #[test]
+    fn a_tool_options_ok_keeps_its_keys_for_its_document() {
+        use crate::workspace::dock_panel::{build_live_state_map, build_tool_state_map};
+        let mut st = r470_state_with_a_tab();
+        // Positive control: declared default before any OK.
+        assert_eq!(
+            r470_num(build_live_state_map(&st).get("paintbrush_fidelity")),
+            Some(3.0),
+            "default paintbrush_fidelity",
+        );
+
+        let params: serde_json::Map<String, serde_json::Value> = serde_json::from_value(
+            serde_json::json!({
+                "fidelity": 5,
+                "fill_new_strokes": true,
+                "keep_selected": true,
+                "edit_selected_paths": false,
+                "edit_within": 20,
+            }),
+        ).unwrap();
+        dispatch_action("paintbrush_tool_options_confirm", &params, &mut st);
+
+        let live = build_live_state_map(&st);
+        assert_eq!(r470_num(live.get("paintbrush_fidelity")), Some(5.0), "the live state map");
+        assert_eq!(live.get("paintbrush_keep_selected"), Some(&serde_json::json!(true)));
+        let bridged = build_tool_state_map(&st);
+        assert_eq!(r470_num(bridged.get("paintbrush_fidelity")), Some(5.0), "the tool bridge");
+        let ctx = build_appstate_ctx(&serde_json::Map::new(), &st);
+        assert_eq!(
+            r470_num(ctx.get("state").and_then(|s| s.get("paintbrush_fidelity"))),
+            Some(5.0),
+            "the action scope",
+        );
+
+        // Per document: a second tab reads the default in both maps.
+        st.tabs.push(crate::workspace::app_state::TabState::new());
+        st.active_tab = 1;
+        assert_eq!(
+            r470_num(build_live_state_map(&st).get("paintbrush_fidelity")),
+            Some(3.0),
+            "second tab live state map",
+        );
+        assert_eq!(
+            r470_num(build_tool_state_map(&st).get("paintbrush_fidelity")),
+            Some(3.0),
+            "second tab tool bridge",
+        );
+
+        // Switching back to the first tab restores its 5.
+        st.active_tab = 0;
+        assert_eq!(
+            r470_num(build_live_state_map(&st).get("paintbrush_fidelity")),
+            Some(5.0),
+            "first tab live state map restored",
+        );
+        assert_eq!(
+            r470_num(build_tool_state_map(&st).get("paintbrush_fidelity")),
+            Some(5.0),
+            "first tab tool bridge restored",
+        );
+    }
+
+    #[test]
+    fn an_ok_in_the_second_tab_is_that_documents() {
+        use crate::workspace::dock_panel::build_live_state_map;
+        let mut st = r470_state_with_a_tab();
+        st.tabs.push(crate::workspace::app_state::TabState::new());
+        st.active_tab = 1;
+
+        let params: serde_json::Map<String, serde_json::Value> = serde_json::from_value(
+            serde_json::json!({
+                "fidelity": 7,
+                "fill_new_strokes": false,
+                "keep_selected": true,
+                "edit_selected_paths": true,
+                "edit_within": 12,
+            }),
+        ).unwrap();
+        dispatch_action("paintbrush_tool_options_confirm", &params, &mut st);
+
+        assert_eq!(
+            r470_num(build_live_state_map(&st).get("paintbrush_fidelity")),
+            Some(7.0),
+            "second tab holds its own write",
+        );
+        st.active_tab = 0;
+        assert_eq!(
+            r470_num(build_live_state_map(&st).get("paintbrush_fidelity")),
+            Some(3.0),
+            "first tab stays at default",
+        );
+    }
+
+    #[test]
+    fn a_declared_key_is_coerced_by_its_declared_type() {
+        use crate::workspace::dock_panel::build_live_state_map;
+        let mut st = r470_state_with_a_tab();
+
+        // Enum: valid value accepted, invalid value refused.
+        let mut m = serde_json::Map::new();
+        m.insert("shear_axis".into(), serde_json::json!("vertical"));
+        apply_set_effects(&m, &mut st);
+        assert_eq!(
+            build_live_state_map(&st).get("shear_axis"),
+            Some(&serde_json::json!("vertical")),
+        );
+
+        let mut m = serde_json::Map::new();
+        m.insert("shear_axis".into(), serde_json::json!("diagonal"));
+        apply_set_effects(&m, &mut st);
+        assert_eq!(
+            build_live_state_map(&st).get("shear_axis"),
+            Some(&serde_json::json!("vertical")),
+        );
+
+        // Number: non-numeric string refused, default stands.
+        let mut m = serde_json::Map::new();
+        m.insert("paintbrush_fidelity".into(), serde_json::json!("abc"));
+        apply_set_effects(&m, &mut st);
+        assert_eq!(
+            r470_num(build_live_state_map(&st).get("paintbrush_fidelity")),
+            Some(3.0),
+        );
+
+        // Nullable string: takes a string and then null.
+        let mut m = serde_json::Map::new();
+        m.insert("stroke_brush".into(), serde_json::json!("a_brush"));
+        apply_set_effects(&m, &mut st);
+        assert_eq!(
+            build_live_state_map(&st).get("stroke_brush"),
+            Some(&serde_json::json!("a_brush")),
+        );
+
+        let mut m = serde_json::Map::new();
+        m.insert("stroke_brush".into(), serde_json::Value::Null);
+        apply_set_effects(&m, &mut st);
+        assert_eq!(
+            build_live_state_map(&st).get("stroke_brush"),
+            Some(&serde_json::Value::Null),
+        );
+    }
+
+    #[test]
+    fn each_tool_options_family_keeps_its_keys() {
+        use crate::workspace::dock_panel::{build_live_state_map, build_tool_state_map};
+        let mut st = r470_state_with_a_tab();
+
+        // Scale Options OK
+        let scale_params: serde_json::Map<String, serde_json::Value> = serde_json::from_value(
+            serde_json::json!({
+                "uniform": true,
+                "uniform_pct": 150,
+                "horizontal_pct": 100,
+                "vertical_pct": 100,
+                "scale_strokes": true,
+                "scale_corners": true,
+                "preview": false,
+                "copy": false,
+            }),
+        ).unwrap();
+        dispatch_action("scale_options_confirm", &scale_params, &mut st);
+        assert_eq!(
+            r470_num(build_live_state_map(&st).get("scale_uniform_pct")),
+            Some(150.0),
+            "Scale OK keeps scale_uniform_pct",
+        );
+
+        // Eyedropper Tool Options OK
+        let eyedropper_params: serde_json::Map<String, serde_json::Value> = serde_json::from_value(
+            serde_json::json!({
+                "fill": false,
+                "stroke": true,
+                "stroke_color": true,
+                "stroke_weight": true,
+                "stroke_cap_join": true,
+                "stroke_align": true,
+                "stroke_dash": true,
+                "stroke_arrowheads": true,
+                "stroke_profile": true,
+                "stroke_brush": true,
+                "opacity": true,
+                "opacity_alpha": true,
+                "opacity_blend": true,
+                "character": true,
+                "character_font": true,
+                "character_size": true,
+                "character_leading": true,
+                "character_kerning": true,
+                "character_tracking": true,
+                "character_color": true,
+                "paragraph": true,
+                "paragraph_align": true,
+                "paragraph_indent": true,
+                "paragraph_space": true,
+                "paragraph_hyphenate": true,
+            }),
+        ).unwrap();
+        dispatch_action("eyedropper_tool_options_confirm", &eyedropper_params, &mut st);
+        assert_eq!(
+            build_live_state_map(&st).get("eyedropper_fill"),
+            Some(&serde_json::json!(false)),
+            "Eyedropper OK keeps eyedropper_fill",
+        );
+
+        // Blob Brush Tool Options OK
+        let blob_params: serde_json::Map<String, serde_json::Value> = serde_json::from_value(
+            serde_json::json!({
+                "fidelity": 5,
+                "keep_selected": false,
+                "merge_only_with_selection": false,
+                "size": 10,
+                "angle": 0,
+                "roundness": 100,
+            }),
+        ).unwrap();
+        dispatch_action("blob_brush_tool_options_confirm", &blob_params, &mut st);
+        assert_eq!(
+            r470_num(build_live_state_map(&st).get("blob_brush_fidelity")),
+            Some(5.0),
+            "Blob Brush OK keeps blob_brush_fidelity in live state map",
+        );
+        assert_eq!(
+            r470_num(build_tool_state_map(&st).get("blob_brush_fidelity")),
+            Some(5.0),
+            "Blob Brush OK keeps blob_brush_fidelity in tool bridge",
+        );
     }
 
     #[test]

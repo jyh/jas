@@ -2,7 +2,7 @@ import Testing
 @testable import JasLib
 
 /// EDIT_SEMANTICS_FREEZE.md §3.1, applied to the four same-kind `Path` rebuilds
-/// that are STILL open in `Element.swift` after cb7e2a78 claimed the class
+/// that are STILL open in `Element.swift` after cb7e2a78 (public a023fc4a3, noted 2026-12-08) claimed the class
 /// closed there.
 ///
 /// A fresh mechanical pass over the file at HEAD — brace-matched declaration

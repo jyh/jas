@@ -17,6 +17,8 @@ pub enum FieldType {
     String,
     Color,
     Enum(&'static [&'static str]),
+    /// An enum declared in `workspace/state.yaml` with no arm below.
+    DeclaredEnum(Vec<std::string::String>),
     List,
     Object,
 }
@@ -80,6 +82,48 @@ const GRADIENT_TYPE_VALUES: &[&str] = &["linear", "radial", "freeform"];
 const GRADIENT_METHOD_VALUES: &[&str] = &["classic", "smooth", "points", "lines"];
 const GRADIENT_STROKE_SUB_MODE_VALUES: &[&str] = &["within", "along", "across"];
 const ALIGN_TO_VALUES: &[&str] = &["selection", "artboard", "key_object"];
+
+/// Where a `set:` write of a state key lands on the web.
+#[derive(Debug, Clone)]
+pub enum SetKeyHome {
+    /// A key with an arm below: its typed slot on `AppState`.
+    Typed(SchemaEntry),
+    /// A key `workspace/state.yaml` declares with no arm below (a tool's
+    /// options, most of them): the ACTIVE TAB keeps it, since state.yaml calls
+    /// these per document and the Mac keeps them in the document's model store.
+    Declared(SchemaEntry),
+    /// Not a key `workspace/state.yaml` declares: refused as `unknown_key`.
+    Unknown,
+}
+
+/// The home of a `set:` write of `key`.
+pub fn set_key_home(key: &str) -> SetKeyHome {
+    if let Some(entry) = get_entry(key) {
+        return SetKeyHome::Typed(entry);
+    }
+    let ws = crate::interpreter::workspace::Workspace::load();
+    match ws.as_ref().and_then(|w| w.state_defs().get(key)) {
+        Some(def) => SetKeyHome::Declared(declared_entry(def)),
+        None => SetKeyHome::Unknown,
+    }
+}
+
+/// A declared key's entry, from its `workspace/state.yaml` definition.
+fn declared_entry(def: &serde_json::Value) -> SchemaEntry {
+    let field_type = match def.get("type").and_then(|t| t.as_str()).unwrap_or("") {
+        "bool" => FieldType::Bool,
+        "number" => FieldType::Number,
+        "color" => FieldType::Color,
+        "enum" => FieldType::DeclaredEnum(def.get("values").and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+            .unwrap_or_default()),
+        "list" => FieldType::List,
+        "object" | "path" => FieldType::Object,
+        _ => FieldType::String,
+    };
+    let nullable = def.get("nullable").and_then(|n| n.as_bool()).unwrap_or(false);
+    SchemaEntry { field_type, nullable, writable: true }
+}
 
 /// Look up the schema entry for a global `state:` field by name.
 ///
@@ -234,6 +278,14 @@ pub fn coerce_value(
             }
             Err("enum_value_not_in_values")
         }
+        FieldType::DeclaredEnum(allowed) => {
+            if let Some(s) = val.as_str() {
+                if allowed.iter().any(|a| a == s) {
+                    return Ok(serde_json::json!(s));
+                }
+            }
+            Err("enum_value_not_in_values")
+        }
         FieldType::List => {
             if val.is_array() {
                 return Ok(val.clone());
@@ -260,6 +312,32 @@ fn is_hex_color(s: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn every_declared_state_key_has_a_set_home() {
+        let ws = crate::interpreter::workspace::Workspace::load()
+            .expect("embedded workspace.json must load");
+        let defs = ws.state_defs().as_object()
+            .expect("workspace state definitions must be an object");
+        assert!(
+            defs.len() > 100,
+            "expected > 100 declared state keys, got {}",
+            defs.len(),
+        );
+        let mut unknown: Vec<&str> = defs
+            .keys()
+            .map(String::as_str)
+            .filter(|k| matches!(set_key_home(k), SetKeyHome::Unknown))
+            .collect();
+        unknown.sort();
+        assert!(
+            unknown.is_empty(),
+            "{} declared state.yaml keys answered SetKeyHome::Unknown: {:?}",
+            unknown.len(),
+            unknown,
+        );
+        assert!(matches!(set_key_home("no_such_state_key_r470"), SetKeyHome::Unknown));
+    }
 
     // --- coerce_value: bool ---
 

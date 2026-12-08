@@ -156,6 +156,43 @@ pub fn key_object_after_selection(doc: &crate::document::document::Document, key
     key.filter(|k| doc.selection.iter().any(|es| &es.path == k))
 }
 
+/// The key object after the document writes since the last harvest (ALIGN.md
+/// §Panel state: a selection change that leaves the key out clears it, on
+/// every route). `key` is the panel's key as the host holds it. A key the
+/// model does not watch yet (a designation, a seed) is adopted and kept; a
+/// watched key that a write dropped comes back `None` and the watch clears.
+pub fn harvest_key_object(model: &mut Model, key: Option<ElementPath>) -> Option<ElementPath> {
+    let Some(k) = key else {
+        model.set_key_watch(None);
+        return None;
+    };
+    match model.key_watch() {
+        Some(w) if w.path == k && w.dropped => {
+            model.set_key_watch(None);
+            None
+        }
+        Some(w) if w.path == k => Some(k),
+        _ => {
+            model.set_key_watch(Some(crate::document::model::KeyWatch { path: k.clone(), dropped: false }));
+            Some(k)
+        }
+    }
+}
+
+/// [`harvest_key_object`] on a store: the key is the `panel` scope's
+/// `key_object_path`, and a dropped key is cleared there and in the global
+/// `align_key_object_path`, the pair the YAML's own clears write. No key is
+/// passed down too, so a key cleared since the last harvest leaves no watch
+/// behind for the next designation to meet.
+pub fn harvest_store_key_object(model: &mut Model, store: &mut StateStore, panel: &str) {
+    let key = path_value(store.get_panel(panel, "key_object_path"));
+    let held = key.is_some();
+    if harvest_key_object(model, key).is_none() && held {
+        store.set_panel(panel, "key_object_path", serde_json::Value::Null);
+        store.set("align_key_object_path", serde_json::Value::Null);
+    }
+}
+
 /// A key object path as the store holds one (`{"__path__": [..]}`, which
 /// [`path_value`] reads back), or null.
 pub fn path_store_value(path: Option<&ElementPath>) -> serde_json::Value {
@@ -820,6 +857,68 @@ mod tests {
         assert_eq!(apply_align_operation(&mut m, "align_left", &i), AlignOutcome::Unchanged);
         assert_eq!(xs(&m), vec![10.0, 50.0, 90.0]);
         assert!(!m.can_undo(), "an unselected key leaves no undo step");
+    }
+
+    /// ALIGN.md §Panel state (row 466): `harvest_key_object` adopts an
+    /// unwatched key, keeps an undropped watched key, clears and returns `None`
+    /// for a dropped watched key, adopts a different key over a dropped watch,
+    /// and clears the watch when given `None`.
+    #[test]
+    fn the_harvest_adopts_keeps_and_drops_the_key() {
+        use crate::document::model::KeyWatch;
+        let mut m = Model::default();
+        assert_eq!(harvest_key_object(&mut m, Some(vec![0, 1])), Some(vec![0, 1]));
+        assert_eq!(m.key_watch(), Some(&KeyWatch { path: vec![0, 1], dropped: false }),
+                   "unwatched key is adopted undropped");
+        assert_eq!(harvest_key_object(&mut m, Some(vec![0, 1])), Some(vec![0, 1]),
+                   "undropped watched key is kept");
+
+        m.set_key_watch(Some(KeyWatch { path: vec![0, 1], dropped: true }));
+        assert_eq!(harvest_key_object(&mut m, Some(vec![0, 1])), None,
+                   "dropped watched key returns None");
+        assert_eq!(m.key_watch(), None, "dropped watch clears on harvest");
+
+        m.set_key_watch(Some(KeyWatch { path: vec![0, 1], dropped: true }));
+        assert_eq!(harvest_key_object(&mut m, Some(vec![0, 2])), Some(vec![0, 2]),
+                   "a different key adopts cleanly over a stale dropped watch");
+        assert_eq!(m.key_watch(), Some(&KeyWatch { path: vec![0, 2], dropped: false }));
+
+        assert_eq!(harvest_key_object(&mut m, None), None);
+        assert_eq!(m.key_watch(), None, "None clears the watch");
+    }
+
+    /// ALIGN.md §Panel state (row 466): `harvest_store_key_object` keeps both
+    /// copies of an undropped key, nulls both the panel's `key_object_path` and
+    /// the global `align_key_object_path` when the watch dropped, and passes a
+    /// null key down so no stale watch survives a store-side clear.
+    #[test]
+    fn the_store_harvest_clears_both_copies_of_a_dropped_key() {
+        use crate::document::model::KeyWatch;
+        let mut m = Model::default();
+        let mut store = StateStore::new();
+        store.init_panel("align_panel_content", Default::default());
+        let marker = serde_json::json!({"__path__": [0, 1]});
+        store.set_panel("align_panel_content", "key_object_path", marker.clone());
+        store.set("align_key_object_path", marker.clone());
+
+        harvest_store_key_object(&mut m, &mut store, "align_panel_content");
+        assert_eq!(store.get_panel("align_panel_content", "key_object_path"), &marker,
+                   "undropped key stays in panel scope");
+        assert_eq!(store.get("align_key_object_path"), &marker,
+                   "undropped key stays in global mirror");
+
+        m.set_key_watch(Some(KeyWatch { path: vec![0, 1], dropped: true }));
+        harvest_store_key_object(&mut m, &mut store, "align_panel_content");
+        assert!(store.get_panel("align_panel_content", "key_object_path").is_null(),
+                "dropped key nulls panel scope");
+        assert!(store.get("align_key_object_path").is_null(),
+                "dropped key nulls global mirror");
+        assert_eq!(m.key_watch(), None);
+
+        m.set_key_watch(Some(KeyWatch { path: vec![0, 1], dropped: false }));
+        harvest_store_key_object(&mut m, &mut store, "align_panel_content");
+        assert_eq!(m.key_watch(), None,
+                   "null panel key passes down and clears any watch left behind");
     }
 
     #[test]

@@ -71,7 +71,7 @@ def _tracked_check_scripts() -> int:
     TIMES on 2026-07-30 alone, once wrongly (17 read off the CI job count
     instead of the script count). This repo's own record on hand-typed floors
     is that two of four replacement numbers were wrong on the first attempt
-    (65b6218). A count nobody has to restate is a count nobody can get wrong.
+    (65f6b218). A count nobody has to restate is a count nobody can get wrong.
 
     NOT EVERY FLOOR SHOULD BECOME THIS. Two kinds must stay hand-typed:
       * a floor guarding a PARSE (MIN_RUST_ARMS, EXPECTED_PATH_NAMES) -- there

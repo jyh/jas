@@ -291,9 +291,12 @@ pub unsafe extern "C" fn jas_pointer_event(
     y: f64,
     mods: u32,
 ) -> JasStatus {
+    // Row 466: harvest the Align key first, so the key intercept never reads a
+    // key that writes since the last crossing dropped.
+    if let Some(engine) = unsafe { e.as_ref() } { engine.harvest_align_key(); }
     // Row 78 step 3: the pointer, then the Layers reveal if it moved the selection.
     let out = unsafe { jas_pointer_event_inner(e, kind, x, y, mods) };
-    if let Some(engine) = unsafe { e.as_ref() } { engine.reveal_layers_selection_if_changed(); }
+    if let Some(engine) = unsafe { e.as_ref() } { engine.reveal_layers_selection_if_changed(); engine.harvest_align_key(); }
     out
 }
 
@@ -396,21 +399,6 @@ unsafe fn jas_pointer_event_inner(
     // The globals the tool's handlers own (the transform tools' reference
     // point) go to the engine's store, where a dialog applies (flask §537).
     engine.with_store_mut(|store| for (k, v) in owned { store.set(&k, v) });
-    // A key that the tool's event deselected is cleared, as the web canvas
-    // clears it after every press and release (ALIGN.md §Panel state).
-    // The web clears the key after a press and a release; its `dblclick`
-    // clears nothing, so neither does a double-click here.
-    if matches!(kind, KIND_PRESS | KIND_RELEASE) {
-        engine.with_store_mut(|store| {
-            let key = align_host::path_value(store.get_panel(ALIGN_PANEL, "key_object_path"));
-            if key.is_some() {
-                let kept = engine.with_model(|m| align_host::key_object_after_selection(m.document(), key.clone()));
-                if kept != key {
-                    store.set_panel(ALIGN_PANEL, "key_object_path", align_host::path_store_value(kept.as_ref()));
-                }
-            }
-        });
-    }
     if let Some((id, params)) = opened {
         crate::ffi::open_tool_dialog(engine, &id, &params);
     }
@@ -777,6 +765,189 @@ mod tests {
                 None,
             );
         });
+    }
+
+    /// Dispatch one action JSON `{"action": action}` through the C ABI and free
+    /// its reply span.
+    fn act(e: *mut JasEngine, action: &str) {
+        let req = serde_json::json!({ "action": action }).to_string();
+        let out = unsafe { crate::ffi::jas_dispatch_action(e, req.as_ptr(), req.len()) };
+        unsafe { crate::ffi::jas_free(out) };
+    }
+
+    /// Seed the Align panel's scope in key-object mode with rect B (`[0, 1]`)
+    /// designated in both the panel scope and the global mirror.
+    fn designate_b(e: *mut JasEngine) {
+        let marker = serde_json::json!({ "__path__": [0, 1] });
+        unsafe { &*e }.with_store_mut(|s| {
+            if !s.has_panel(ALIGN_PANEL) {
+                let ws = crate::interpreter::workspace::Workspace::load().expect("workspace");
+                s.init_panel(ALIGN_PANEL, ws.panel_state_defaults(ALIGN_PANEL));
+            }
+            s.set_panel(ALIGN_PANEL, "align_to", serde_json::json!("key_object"));
+            s.set_panel(ALIGN_PANEL, "key_object_path", marker.clone());
+            s.set("align_key_object_path", marker);
+        });
+    }
+
+    /// ALIGN.md §Panel state (row 466): an action crossing that deselects the
+    /// Align key clears both its panel-scope and global copies.
+    #[test]
+    fn an_action_that_deselects_the_key_clears_both_copies() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        seed_two(e);
+        designate_b(e);
+        let copies = || unsafe { &*e }.with_store_mut(|s| (
+            align_host::path_value(s.get_panel(ALIGN_PANEL, "key_object_path")),
+            align_host::path_value(s.get("align_key_object_path")),
+        ));
+        act(e, "select_all");
+        assert_eq!(selection_len(e), 2, "select_all selects A and B");
+        assert_eq!(copies(), (Some(vec![0, 1]), Some(vec![0, 1])),
+                   "keeping B selected keeps both copies of the key");
+        act(e, "hide_selection");
+        assert_eq!(selection_len(e), 0, "hide_selection clears the selection");
+        assert_eq!(copies(), (None, None), "deselecting B clears both copies of the key");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// ALIGN.md §Panel state (row 466): when document writes outside any
+    /// crossing drop the key and later re-select its element, the Align
+    /// operation harvests the watch first so nothing aligns to the dropped key.
+    #[test]
+    fn the_align_op_harvests_a_key_dropped_outside_any_crossing() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        seed_two(e);
+        designate_b(e);
+        act(e, "select_all");
+        unsafe { &*e }.with_model_mut(|m| {
+            let mut d = m.document().clone();
+            d.selection = vec![ElementSelection::all(vec![0, 0])];
+            m.edit_document(d);
+            let mut d = m.document().clone();
+            d.selection = vec![ElementSelection::all(vec![0, 0]), ElementSelection::all(vec![0, 1])];
+            m.edit_document(d);
+        });
+        let rect_xs = || unsafe { &*e }.with_document(|d| {
+            [vec![0, 0], vec![0, 1]]
+                .into_iter()
+                .map(|p| match d.get_element(&p) {
+                    Some(Element::Rect(r)) => r.x,
+                    other => panic!("expected rect at {p:?}, got {other:?}"),
+                })
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(rect_xs(), vec![20.0, 220.0]);
+        act(e, "align_left");
+        assert_eq!(rect_xs(), vec![20.0, 220.0],
+                   "align_left harvests the dropped key before running and moves nothing");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 466: key-object mode on the Align panel's scope (seeded as a shell's
+    /// first look leaves it), the selection tool, and A and B both selected.
+    fn key_mode_with_both(e: *mut JasEngine) {
+        unsafe { assert_eq!(jas_set_tool(e, 0), JasStatus::Ok) };
+        unsafe { &*e }.with_store_mut(|s| {
+            if !s.has_panel(ALIGN_PANEL) {
+                let ws = crate::interpreter::workspace::Workspace::load().expect("workspace");
+                s.init_panel(ALIGN_PANEL, ws.panel_state_defaults(ALIGN_PANEL));
+            }
+            s.set_panel(ALIGN_PANEL, "align_to", serde_json::json!("key_object"));
+        });
+        unsafe { &*e }.with_model_mut(|m| {
+            let mut d = m.document().clone();
+            d.selection = vec![ElementSelection::all(vec![0, 0]), ElementSelection::all(vec![0, 1])];
+            m.set_document_for_test(d);
+        });
+    }
+
+    /// A press and its release at (x, y) with `mods`.
+    fn click(e: *mut JasEngine, x: f64, y: f64, mods: u32) {
+        unsafe {
+            jas_pointer_event(e, KIND_PRESS, x, y, mods);
+            jas_pointer_event(e, KIND_RELEASE, x, y, mods);
+        }
+    }
+
+    /// Row 466 (G58's review, finding 1): a key CLEARED by a press leaves no
+    /// watch behind, so designating the same element again after it left the
+    /// selection and came back holds, as on the Mac. With the watch left armed,
+    /// the deselection marks it dropped and the crossing that designates B
+    /// again finds it and clears the new key.
+    #[test]
+    fn a_key_cleared_by_a_press_and_designated_again_after_a_deselection_holds() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        seed_two(e);
+        key_mode_with_both(e);
+        let key = || unsafe { &*e }.with_store_mut(|s|
+            align_host::path_value(s.get_panel(ALIGN_PANEL, "key_object_path")));
+        click(e, 250.0, 60.0, 0);
+        assert_eq!(key(), Some(vec![0, 1]), "a plain press on B designates B");
+        click(e, 250.0, 60.0, 0);
+        assert_eq!(key(), None, "a second plain press on the key clears it");
+        click(e, 250.0, 60.0, MOD_SHIFT);
+        assert_eq!(selection_len(e), 1, "a shift press toggles B out");
+        click(e, 250.0, 60.0, MOD_SHIFT);
+        assert_eq!(selection_len(e), 2, "a second shift press toggles B back");
+        click(e, 250.0, 60.0, 0);
+        assert_eq!(key(), Some(vec![0, 1]), "B is designated again and stays the key");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 466 (G58's review, finding 2): the pointer crossing harvests BEFORE
+    /// the key intercept reads the key, so a key that writes outside any
+    /// crossing dropped (B deselected, then selected again) is no key when the
+    /// press lands, and a plain press on B designates it, as on the Mac. Read
+    /// without that harvest, the dropped key is still current and the press
+    /// clears it instead.
+    #[test]
+    fn a_press_on_a_key_dropped_outside_any_crossing_designates_it_again() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        seed_two(e);
+        key_mode_with_both(e);
+        let key = || unsafe { &*e }.with_store_mut(|s|
+            align_host::path_value(s.get_panel(ALIGN_PANEL, "key_object_path")));
+        click(e, 250.0, 60.0, 0);
+        assert_eq!(key(), Some(vec![0, 1]), "a plain press on B designates B");
+        unsafe { &*e }.with_model_mut(|m| {
+            let mut d = m.document().clone();
+            d.selection = vec![ElementSelection::all(vec![0, 0])];
+            m.edit_document(d);
+            let mut d = m.document().clone();
+            d.selection = vec![ElementSelection::all(vec![0, 0]), ElementSelection::all(vec![0, 1])];
+            m.edit_document(d);
+        });
+        assert_eq!(selection_len(e), 2);
+        click(e, 250.0, 60.0, 0);
+        assert_eq!(key(), Some(vec![0, 1]), "the press designates B, the dropped key being no key");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 466: a pointer crossing that deselects the key returns with the key
+    /// cleared, before any later event: the shell reads the store between
+    /// events (the panel's key), and the Mac clears it at the change itself.
+    /// The next crossing's start would clear it too, so only a read between
+    /// the shift press and its release sees the end-of-crossing harvest.
+    #[test]
+    fn a_shift_press_that_deselects_the_key_returns_with_it_cleared() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        seed_two(e);
+        key_mode_with_both(e);
+        let key = || unsafe { &*e }.with_store_mut(|s|
+            align_host::path_value(s.get_panel(ALIGN_PANEL, "key_object_path")));
+        click(e, 250.0, 60.0, 0);
+        assert_eq!(key(), Some(vec![0, 1]), "a plain press on B designates B");
+        unsafe { jas_pointer_event(e, KIND_PRESS, 250.0, 60.0, MOD_SHIFT) };
+        assert_eq!(selection_len(e), 1, "the shift press toggles B out");
+        assert_eq!(key(), None, "the press that left B out returns with no key");
+        unsafe { jas_pointer_event(e, KIND_RELEASE, 250.0, 60.0, MOD_SHIFT) };
+        unsafe { jas_engine_free(e) };
     }
 
     fn selection_len(e: *mut JasEngine) -> usize {
