@@ -38,7 +38,6 @@
       "close_panel": "host_layout",
       "create_child": "host_layout",
       "delete_layout": "host_layout",
-      "doc.scale.apply": "algorithm_frozen",
       "expand_compound_shape": "algorithm_frozen",
       "geometry.export_pdf": "host_file",
       "layout": "host_layout",

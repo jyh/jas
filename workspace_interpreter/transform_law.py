@@ -1,9 +1,10 @@
-"""The Transform-tool apply law (Rotate / Shear) — reference interpreter.
+"""The Transform-tool apply law (Scale / Rotate / Shear) — reference interpreter.
 
 Mirrors Rust's transform helpers in ``jas_dioxus/src/interpreter/effects.rs``
-(``resolve_reference_point``, ``drag_to_rotate_angle``, and
-``drag_to_shear_params``). Pure functions over a ``Document`` and drag/pivot
-inputs; callers commit mutations through the held ``Model`` and op layer.
+(``resolve_reference_point``, ``drag_to_scale_factors``,
+``drag_to_rotate_angle``, and ``drag_to_shear_params``). Pure functions over a
+``Document`` and drag/pivot inputs; callers commit mutations through the held
+``Model`` and op layer.
 """
 
 from __future__ import annotations
@@ -66,6 +67,35 @@ def reference_point(doc, value: Any) -> tuple[float, float]:
 
     x, y, w, h = aa.union_bounds(elements, bounds_fn)
     return (x + w / 2.0, y + h / 2.0)
+
+
+def drag_to_scale_factors(
+    px: float,
+    py: float,
+    cx: float,
+    cy: float,
+    rx: float,
+    ry: float,
+    shift: bool,
+) -> tuple[float, float]:
+    """Convert drag inputs ``(press, cursor, ref)`` to scale factors ``(sx, sy)``.
+
+    Mirrors Rust's ``drag_to_scale_factors`` in ``effects.rs`` line for line:
+    per axis ``(cursor - pivot) / (press - pivot)``, defaulting to ``1.0`` when
+    ``|press - pivot| < 1e-9``; Shift forces the signed geometric mean
+    ``sign(sx * sy) * sqrt(|sx * sy|)`` (``+`` at ``0.0``) onto both axes.
+    """
+    denom_x = px - rx
+    denom_y = py - ry
+    sx = 1.0 if abs(denom_x) < 1e-9 else (cx - rx) / denom_x
+    sy = 1.0 if abs(denom_y) < 1e-9 else (cy - ry) / denom_y
+    if shift:
+        prod = sx * sy
+        sign = 1.0 if prod >= 0.0 else -1.0
+        mag = math.sqrt(abs(prod))
+        s = sign * mag
+        return (s, s)
+    return (sx, sy)
 
 
 def drag_to_rotate_angle(

@@ -861,6 +861,45 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
         store.document_preview("clear")
         return None
 
+    # doc.scale.apply — Scale Options dialog and Scale tool drag release,
+    # mirroring Rust's `effects.rs`.
+    if "doc.scale.apply" in effect:
+        spec = effect["doc.scale.apply"]
+        if isinstance(spec, dict):
+            from workspace_interpreter.expr_types import ValueType
+            from workspace_interpreter.transform_law import drag_to_scale_factors
+            eval_ctx = store.eval_context(ctx)
+            ref_val = evaluate("state.transform_reference_point", eval_ctx)
+            ref_point = ref_val.value if ref_val.type == ValueType.LIST else None
+            copy = _eval_bool(spec.get("copy"), eval_ctx)
+            if "sx" in spec:
+                sx = _eval_number(spec.get("sx"), eval_ctx)
+                sy = _eval_number(spec.get("sy"), eval_ctx)
+            else:
+                rx, ry = store.transform_reference_point(ref_point)
+                px = _eval_number(spec.get("press_x"), eval_ctx)
+                py = _eval_number(spec.get("press_y"), eval_ctx)
+                cx = _eval_number(spec.get("cursor_x"), eval_ctx)
+                cy = _eval_number(spec.get("cursor_y"), eval_ctx)
+                shift = _eval_bool(spec.get("shift"), eval_ctx)
+                sx, sy = drag_to_scale_factors(px, py, cx, cy, rx, ry, shift)
+            if "scale_strokes" in spec:
+                scale_strokes = _eval_bool(spec.get("scale_strokes"), eval_ctx)
+            else:
+                st = evaluate("state.scale_strokes", eval_ctx)
+                scale_strokes = st.value if st.type == ValueType.BOOL else True
+            if "scale_corners" in spec:
+                scale_corners = _eval_bool(spec.get("scale_corners"), eval_ctx)
+            else:
+                sc = evaluate("state.scale_corners", eval_ctx)
+                scale_corners = sc.value if sc.type == ValueType.BOOL else False
+            wrap = _eval_bool(spec.get("wrap"), eval_ctx)
+            journal = _eval_bool(spec.get("journal"), eval_ctx)
+            store.apply_scale(
+                sx, sy, copy, scale_strokes, scale_corners, wrap, journal, ref_point,
+            )
+        return None
+
     # doc.rotate.apply — Rotate Options dialog and Rotate tool drag release,
     # mirroring Rust's `effects.rs`.
     if "doc.rotate.apply" in effect:

@@ -1396,6 +1396,55 @@ class StateStore:
         doc = self._held_model().document if self._document is not None else None
         return reference_point(doc, value)
 
+    def apply_scale(
+        self,
+        sx: float,
+        sy: float,
+        copy: bool,
+        scale_strokes: bool,
+        scale_corners: bool,
+        wrap: bool,
+        journal: bool,
+        ref_value,
+    ) -> None:
+        """Apply a Scale transform to the selection.
+
+        Mirrors Rust's ``scale_apply`` / ``scale_apply_journaled`` in
+        ``effects.rs``.
+        """
+        if self._document is None or (abs(sx - 1.0) < 1e-9 and abs(sy - 1.0) < 1e-9):
+            return
+        from workspace_interpreter.transform_law import reference_point
+        if journal:
+            if copy:
+                self.apply_op({"op": "copy_selection", "dx": 0.0, "dy": 0.0})
+            rx, ry = reference_point(self._held_model().document, ref_value)
+            op = {
+                "op": "scale_transform",
+                "sx": sx,
+                "sy": sy,
+                "rx": rx,
+                "ry": ry,
+                "scale_strokes": scale_strokes,
+                "scale_corners": scale_corners,
+            }
+            if wrap:
+                op["wrap"] = True
+            self.apply_op(op)
+            return
+        model = self._held_model()
+        from document.controller import Controller
+        from document.model import Model
+        from document.op_apply import apply_scale
+        if copy:
+            Controller(model).copy_selection(0.0, 0.0)
+        rx, ry = reference_point(model.document, ref_value)
+        scratch = Model(document=model.document)
+        scratch.begin_txn()
+        apply_scale(scratch, sx, sy, rx, ry, scale_strokes, scale_corners, wrap)
+        model.set_document_unbracketed(scratch.document)
+        self._render_held_document(model)
+
     def apply_transform(
         self,
         kind: str,
