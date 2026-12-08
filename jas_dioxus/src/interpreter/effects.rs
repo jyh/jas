@@ -7792,8 +7792,10 @@ fn drag_to_scale_factors(
 }
 
 /// Convert drag inputs to a rotation angle in degrees per
-/// ROTATE_TOOL.md §Gestures: `θ = atan2(c−ref) − atan2(p−ref)`.
-/// Shift snaps to the nearest 45° tick.
+/// ROTATE_TOOL.md §Gestures: `θ = atan2(p−ref) − atan2(c−ref)`, press minus
+/// cursor (the document is y-down and a positive θ turns counter-clockwise, so
+/// the selection follows the cursor). Shift snaps to the nearest 45° tick (a
+/// half rounds away from zero).
 fn drag_to_rotate_angle(
     px: f64, py: f64, cx: f64, cy: f64, rx: f64, ry: f64, shift: bool,
 ) -> f64 {
