@@ -160,7 +160,6 @@ REFERENCE_UNKNOWN: set[tuple[str, str]] = {
     ("compound_layer_actions.json", "release_compound_shape_inside_a_group_stays_in_the_group"),
     ("compound_layer_actions.json", "release_compound_shape_reaches_a_compound_inside_a_selected_group"),
     ("compound_layer_actions.json", "release_compound_shape_restores_its_operands"),
-    ("compound_layer_actions.json", "release_transform_replaces_the_wrapper_by_its_released_child"),
     ("compound_layer_actions.json", "repeat_boolean_operation_unions_again_after_select_all"),
     ("make_compound_shape.json", "make_compound_shape_two_rects"),
     ("transform_options_actions.json", "scale_options_confirm_copy_nonuniform"),

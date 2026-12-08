@@ -1538,6 +1538,26 @@ class StateStore:
         self._model_view = json.dumps(new, sort_keys=True)
         return True
 
+    def release_transform(self) -> None:
+        """Object > Release Transform on the store's document through the held
+        Model (one undoable step) and re-render ``self._document``."""
+        if self._document is None:
+            return
+        import json
+        model = self._held_model()
+        from document.controller import Controller
+        from geometry.test_json import document_to_test_json
+        before = model.document
+        Controller(model).release_transform()
+        if model.document is before:
+            return
+        new = json.loads(document_to_test_json(model.document))
+        for k, v in self._document.items():
+            if k not in new:
+                new[k] = v
+        self._document = new
+        self._model_view = json.dumps(new, sort_keys=True)
+
     def _held_model(self):
         """The store's one op-layer Model, its document synced to the dict: built
         from the dict at the first op; afterwards, if the dict changed since it
