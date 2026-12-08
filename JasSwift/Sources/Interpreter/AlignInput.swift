@@ -78,9 +78,13 @@ public func alignPathValue(_ raw: Any?) -> ElementPath? {
     }
     var path: ElementPath = []
     for entry in list {
-        guard let n = alignJSONNumber(entry), n >= 0, n == n.rounded(), n <= Double(Int.max / 2)
+        // An entry is an index only as a JSON INTEGER: not a bool, not a float
+        // (an integral one, `2.0`, included: the reference reads it as a float
+        // and Rust's `as_u64` refuses an f64), and not negative.
+        guard let n = entry as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+              !CFNumberIsFloatType(n as CFNumber), n.int64Value >= 0
         else { return nil }
-        path.append(Int(n))
+        path.append(n.intValue)
     }
     return path
 }
