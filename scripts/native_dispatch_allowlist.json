@@ -261,6 +261,13 @@
   },
   {
    "file": "jas_dioxus/src/interpreter/renderer.rs",
+   "action": "dismiss_dialog",
+   "sites": 1,
+   "class": "E",
+   "reason": "returns to the parent dialog with no result, what the YAML's lone close_dialog does in apply_deferred_dialog_effects_to"
+  },
+  {
+   "file": "jas_dioxus/src/interpreter/renderer.rs",
    "action": "paragraph_hyphenation_confirm",
    "sites": 1,
    "class": "J",
