@@ -1900,7 +1900,13 @@ def op_apply(model: Model, op: dict) -> None:
             return
         targets = t
     elif name == "shear_transform":
-        axis = str_field(op, "axis") or "horizontal"
+        # Default to "horizontal" only when `axis` is None (absent, or not a
+        # string), matching Rust's `str_field(op, "axis").unwrap_or("horizontal")`
+        # and Swift's `strField(op, "axis") ?? "horizontal"`; a present `""`
+        # stays `""` so `shear_matrix` treats it as the identity.
+        axis = str_field(op, "axis")
+        if axis is None:
+            axis = "horizontal"
         changed, t = apply_shear(
             model, num_field(op, "angle"), axis, num_field(op, "axis_angle"),
             num_field(op, "rx"), num_field(op, "ry"))
