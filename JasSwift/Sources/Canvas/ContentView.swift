@@ -204,6 +204,11 @@ public class WorkspaceState: ObservableObject {
     /// adopted into every canvas's store below, as jas_dioxus holds
     /// `AppState.brush_libraries` across tabs.
     public let brushLibraries = AppBrushLibraries()
+    /// One table for the panel `state:` keys no panel declares per document
+    /// (STATUS-jas row 490), adopted into every canvas's store below, as
+    /// jas_dioxus holds `AppState::panel_state` across tabs. Each store keeps
+    /// its document's declared keys.
+    public let panelState = AppPanelState()
     @Published public var workspaceLayout: WorkspaceLayout
     @Published public var appConfig: AppConfig
     @Published public var theme: Theme
@@ -275,6 +280,9 @@ public class WorkspaceState: ObservableObject {
         for entry in canvases where entry.model.stateStore.sharedBrushLibraries !== brushLibraries {
             entry.model.stateStore.sharedBrushLibraries = brushLibraries
         }
+        for entry in canvases where entry.model.stateStore.sharedPanelState !== panelState {
+            entry.model.stateStore.sharedPanelState = panelState
+        }
         for entry in canvases where entry.model.appDefaults !== appDefaults {
             entry.model.appDefaults = appDefaults
         }
@@ -289,7 +297,8 @@ public class WorkspaceState: ObservableObject {
 
     /// The model the dock's panels act on when NO document is open (STATUS-jas
     /// row 286): adopted into the same app tiers every canvas shares (default
-    /// paint, swatch, gradient and brush libraries), so an app-level panel
+    /// paint, swatch, gradient and brush libraries, the app-wide panel keys),
+    /// so an app-level panel
     /// effect (Color's None, Swap, the brush-library menu) lands where the next
     /// document reads it. Before this the dock got `activeModel`, nil with no
     /// canvas, and every panel button was inert; on Windows they act (flask
@@ -299,6 +308,7 @@ public class WorkspaceState: ObservableObject {
         m.swatchLibraries = swatchLibraries
         m.gradientLibraries = gradientLibraries
         m.stateStore.sharedBrushLibraries = brushLibraries
+        m.stateStore.sharedPanelState = panelState
         m.appDefaults = appDefaults
         return m
     }()

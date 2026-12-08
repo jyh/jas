@@ -12,8 +12,21 @@ public class StateStore {
     // MARK: - Global state
 
     private var state: [String: Any]
-    private var panels: [String: [String: Any]] = [:]
+    /// This store's own panel tables: every key with no tier installed, else
+    /// only the keys their panel declares `per_document: true`. Read and
+    /// written through the panel helpers below, never directly.
+    private var ownPanels: [String: [String: Any]] = [:]
     private var activePanel: String?
+
+    /// The app-wide panel tier (STATUS-jas row 490), installed by the
+    /// workspace into every adopted canvas's store. When set, a key its panel
+    /// declares `per_document: true` stays in this store and every other key
+    /// is the tier's, so a value set in one document is read in every other,
+    /// as on the web (SCHEMA.md §Per-Document State). `nil` keeps every key
+    /// this store's own. Installing it moves this store's undeclared keys in.
+    public var sharedPanelState: AppPanelState? {
+        didSet { if sharedPanelState !== oldValue { adoptOwnPanels() } }
+    }
 
     /// File writes an effect asked for, in order, for the HOST to drain
     /// (`brush.save_library`): the interpreter does no file I/O itself.
@@ -220,16 +233,82 @@ public class StateStore {
         raw.hasSuffix("_panel_content") ? raw : raw + "_panel_content"
     }
 
-    public func initPanel(_ panelId: String, defaults: [String: Any]) {
-        panels[Self.panelContentId(panelId)] = defaults
+    // MARK: Where a panel key lives (STATUS-jas row 490)
+
+    /// Whether `key` of panel `pid` (a content id) is in this store's own
+    /// table: always with no tier, else iff its panel declares it per document.
+    private func ownsPanelKey(_ pid: String, _ key: String) -> Bool {
+        sharedPanelState?.isPerDocument(pid, key) ?? true
     }
 
+    /// `pid`'s table as a reader sees it: the tier's keys with this store's
+    /// own laid over them; nil when neither holds the panel.
+    private func panelTable(_ pid: String) -> [String: Any]? {
+        guard let tier = sharedPanelState else { return ownPanels[pid] }
+        let shared = tier.panels[pid], own = ownPanels[pid]
+        guard shared != nil || own != nil else { return nil }
+        var table = shared ?? [:]
+        for (k, v) in own ?? [:] { table[k] = v }
+        return table
+    }
+
+    private func readPanelKey(_ pid: String, _ key: String) -> Any? {
+        ownsPanelKey(pid, key) ? ownPanels[pid]?[key] : sharedPanelState?.panels[pid]?[key]
+    }
+
+    /// Whether the table that holds `key` has a scope for `pid`: a write to a
+    /// panel with no scope is dropped, as it always was.
+    private func panelKeyHasScope(_ pid: String, _ key: String) -> Bool {
+        ownsPanelKey(pid, key) ? ownPanels[pid] != nil : sharedPanelState?.panels[pid] != nil
+    }
+
+    private func writePanelKey(_ pid: String, _ key: String, _ value: Any) {
+        if ownsPanelKey(pid, key) {
+            ownPanels[pid]?[key] = value
+        } else {
+            sharedPanelState?.panels[pid]?[key] = value
+        }
+    }
+
+    /// A newly installed tier takes this store's undeclared keys: a panel the
+    /// tier does not hold yet takes this store's values, and one it holds
+    /// keeps its own (the app's). This store keeps only its declared keys.
+    private func adoptOwnPanels() {
+        guard let tier = sharedPanelState else { return }
+        for (pid, table) in ownPanels {
+            ownPanels[pid] = table.filter { tier.isPerDocument(pid, $0.key) }
+            if tier.panels[pid] == nil {
+                tier.panels[pid] = table.filter { !tier.isPerDocument(pid, $0.key) }
+            }
+        }
+    }
+
+    /// Give the panel its declared defaults. With a tier, this store's
+    /// declared keys start from them, and the app-wide keys only when the tier
+    /// does not hold the panel yet: SCHEMA.md §Lifecycle Summary applies
+    /// defaults when the workspace loads and when a panel is re-opened, never
+    /// at a document switch, so a document shown the panel later reads the
+    /// values every other document set.
+    public func initPanel(_ panelId: String, defaults: [String: Any]) {
+        let pid = Self.panelContentId(panelId)
+        guard let tier = sharedPanelState else { ownPanels[pid] = defaults; return }
+        ownPanels[pid] = defaults.filter { tier.isPerDocument(pid, $0.key) }
+        if tier.panels[pid] == nil {
+            tier.panels[pid] = defaults.filter { !tier.isPerDocument(pid, $0.key) }
+        }
+    }
+
+    /// With a tier, BOTH halves must hold the panel: a panel destroyed through
+    /// another store (its app-wide half gone) reads as not shown, so the next
+    /// show initialises it fresh.
     public func hasPanel(_ panelId: String) -> Bool {
-        panels[Self.panelContentId(panelId)] != nil
+        let pid = Self.panelContentId(panelId)
+        guard ownPanels[pid] != nil else { return false }
+        return sharedPanelState.map { $0.panels[pid] != nil } ?? true
     }
 
     public func getPanel(_ panelId: String, _ key: String) -> Any? {
-        panels[Self.panelContentId(panelId)]?[key]
+        readPanelKey(Self.panelContentId(panelId), key)
     }
 
     /// A nil VALUE is stored as `NSNull`, never as a missing key: assigning an
@@ -239,11 +318,11 @@ public class StateStore {
     /// scope no longer had it at all. The reference's `set_panel` stores None
     /// with the key present (the action corpus, `cancel_artboard_rename`).
     public func setPanel(_ panelId: String, _ key: String, _ value: Any?) {
-        panels[Self.panelContentId(panelId)]?[key] = value ?? NSNull()
+        writePanelKey(Self.panelContentId(panelId), key, value ?? NSNull())
     }
 
     public func getPanelState(_ panelId: String) -> [String: Any] {
-        panels[Self.panelContentId(panelId)] ?? [:]
+        panelTable(Self.panelContentId(panelId)) ?? [:]
     }
 
     public func setActivePanel(_ panelId: String?) {
@@ -256,12 +335,15 @@ public class StateStore {
 
     public func getActivePanelState() -> [String: Any] {
         guard let pid = activePanel else { return [:] }
-        return panels[pid] ?? [:]
+        return panelTable(pid) ?? [:]
     }
 
+    /// With a tier, closing the panel destroys its app-wide state too
+    /// (SCHEMA.md §State Destruction: removed from the workspace).
     public func destroyPanel(_ panelId: String) {
         let panelId = Self.panelContentId(panelId)
-        panels.removeValue(forKey: panelId)
+        ownPanels.removeValue(forKey: panelId)
+        sharedPanelState?.panels.removeValue(forKey: panelId)
         if activePanel == panelId {
             activePanel = nil
         }
@@ -479,8 +561,8 @@ public class StateStore {
     public func listPush(_ panelId: String, _ key: String, _ value: Any,
                          unique: Bool = false, maxLength: Int? = nil) {
         let panelId = Self.panelContentId(panelId)
-        guard panels[panelId] != nil else { return }
-        var lst = (panels[panelId]?[key] as? [Any]) ?? []
+        guard panelKeyHasScope(panelId, key) else { return }
+        var lst = (readPanelKey(panelId, key) as? [Any]) ?? []
         if unique {
             lst.removeAll { item in
                 "\(item)" == "\(value)"
@@ -490,7 +572,7 @@ public class StateStore {
         if let max = maxLength, lst.count > max {
             lst = Array(lst.prefix(max))
         }
-        panels[panelId]?[key] = lst
+        writePanelKey(panelId, key, lst)
     }
 
     /// Add `value` to a panel-state list, or remove its FIRST occurrence if
@@ -505,8 +587,8 @@ public class StateStore {
     public func listToggle(_ panelId: String, _ key: String, _ value: Any,
                            keyField: String? = nil, insert: [String: Any]? = nil) {
         let panelId = Self.panelContentId(panelId)
-        guard panels[panelId] != nil else { return }
-        var lst = (panels[panelId]?[key] as? [Any]) ?? []
+        guard panelKeyHasScope(panelId, key) else { return }
+        var lst = (readPanelKey(panelId, key) as? [Any]) ?? []
         if let keyField {
             let match: (Any) -> Bool = { item in
                 guard let d = item as? [String: Any], let v = d[keyField] as? NSObject else { return false }
@@ -524,7 +606,7 @@ public class StateStore {
         } else {
             lst.append(value)
         }
-        panels[panelId]?[key] = lst
+        writePanelKey(panelId, key, lst)
     }
 
     /// Set membership for `listToggle`. Equal values match; so do two forms of
@@ -554,7 +636,7 @@ public class StateStore {
     public func evalContext(extra: [String: Any]? = nil) -> [String: Any] {
         var ctx: [String: Any] = ["state": state]
 
-        if let pid = activePanel, let scope = panels[pid] {
+        if let pid = activePanel, let scope = panelTable(pid) {
             ctx["panel"] = scope
         } else {
             ctx["panel"] = [String: Any]()

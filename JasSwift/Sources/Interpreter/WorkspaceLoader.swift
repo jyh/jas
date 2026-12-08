@@ -216,6 +216,23 @@ class WorkspaceData {
         return defaults
     }
 
+    /// The panel `state:` keys declared `per_document: true` (SCHEMA.md
+    /// §Per-Document State), by panel content id. A flag that is not a JSON
+    /// boolean `true` declares nothing, as jas_dioxus's
+    /// `Workspace::panel_key_per_document` reads it.
+    func perDocumentPanelKeys() -> [String: Set<String>] {
+        var out: [String: Set<String>] = [:]
+        for cid in (panels() ?? [:]).keys {
+            guard let state = panel(cid)?["state"] as? [String: Any] else { continue }
+            for (key, defn) in state {
+                guard let flag = (defn as? [String: Any])?["per_document"] as? NSNumber,
+                      flag.isBool, flag.boolValue else { continue }
+                out[cid, default: []].insert(key)
+            }
+        }
+        return out
+    }
+
     /// Extract default values from a panel's state section.
     func panelStateDefaults(_ contentId: String) -> [String: Any] {
         guard let panel = panel(contentId),
