@@ -1,0 +1,105 @@
+{
+  "law": "THE ALIGN INPUT LAW. workspace/panels/align.yaml declares four state keys on align_panel_content: align_to (enum selection, artboard, or key_object; default selection), key_object_path (element path as {\"__path__\": [..]} or a bare list of non-negative integers; any other value or any invalid entry refuses the whole path as null; default null), distribute_spacing_value (number, not bool; default 0; other spellings such as distribute_spacing or align_distribute_spacing are ignored), and use_preview_bounds (bool strictly true; default false). Each runner initializes align_panel_content with its declared defaults, applies every entry in panel to that panel scope, builds AlignInput with from_panel_state, and compares align_to, key_object_path, distribute_spacing (as float) and use_preview_bounds (as bool) against expected.",
+  "cases": [
+    {
+      "name": "the_declared_defaults",
+      "panel": {},
+      "expected": {"align_to": "selection", "key_object_path": null, "distribute_spacing": 0, "use_preview_bounds": false}
+    },
+    {
+      "name": "every_key_is_read",
+      "panel": {"align_to": "key_object", "key_object_path": {"__path__": [0, 2]}, "distribute_spacing_value": 12, "use_preview_bounds": true},
+      "expected": {"align_to": "key_object", "key_object_path": [0, 2], "distribute_spacing": 12, "use_preview_bounds": true}
+    },
+    {
+      "name": "the_other_spellings_of_the_gap_are_not_read",
+      "panel": {"align_to": "key_object", "key_object_path": [0, 1], "distribute_spacing": 99, "align_distribute_spacing": 98},
+      "expected": {"align_to": "key_object", "key_object_path": [0, 1], "distribute_spacing": 0, "use_preview_bounds": false}
+    },
+    {
+      "name": "an_unknown_align_to_reads_selection",
+      "panel": {"align_to": "canvas"},
+      "expected": {"align_to": "selection", "key_object_path": null, "distribute_spacing": 0, "use_preview_bounds": false}
+    },
+    {
+      "name": "a_non_string_align_to_reads_selection",
+      "panel": {"align_to": 1},
+      "expected": {"align_to": "selection", "key_object_path": null, "distribute_spacing": 0, "use_preview_bounds": false}
+    },
+    {
+      "name": "each_align_to_value_is_itself",
+      "panel": {"align_to": "artboard"},
+      "expected": {"align_to": "artboard", "key_object_path": null, "distribute_spacing": 0, "use_preview_bounds": false}
+    },
+    {
+      "name": "a_bare_list_is_a_path",
+      "panel": {"key_object_path": [3]},
+      "expected": {"align_to": "selection", "key_object_path": [3], "distribute_spacing": 0, "use_preview_bounds": false}
+    },
+    {
+      "name": "a_path_with_a_string_entry_is_no_path",
+      "panel": {"key_object_path": {"__path__": [0, "x", 2]}},
+      "expected": {"align_to": "selection", "key_object_path": null, "distribute_spacing": 0, "use_preview_bounds": false}
+    },
+    {
+      "name": "a_path_with_a_negative_entry_is_no_path",
+      "panel": {"key_object_path": [0, -1]},
+      "expected": {"align_to": "selection", "key_object_path": null, "distribute_spacing": 0, "use_preview_bounds": false}
+    },
+    {
+      "name": "a_path_with_a_fractional_entry_is_no_path",
+      "panel": {"key_object_path": [0, 1.5]},
+      "expected": {"align_to": "selection", "key_object_path": null, "distribute_spacing": 0, "use_preview_bounds": false}
+    },
+    {
+      "name": "a_path_with_a_bool_entry_is_no_path",
+      "panel": {"key_object_path": {"__path__": [0, true]}},
+      "expected": {"align_to": "selection", "key_object_path": null, "distribute_spacing": 0, "use_preview_bounds": false}
+    },
+    {
+      "name": "a_string_is_no_path",
+      "panel": {"key_object_path": "0.1"},
+      "expected": {"align_to": "selection", "key_object_path": null, "distribute_spacing": 0, "use_preview_bounds": false}
+    },
+    {
+      "name": "a_marker_without_a_list_is_no_path",
+      "panel": {"key_object_path": {"__path__": "0.1"}},
+      "expected": {"align_to": "selection", "key_object_path": null, "distribute_spacing": 0, "use_preview_bounds": false}
+    },
+    {
+      "name": "a_map_without_the_marker_is_no_path",
+      "panel": {"key_object_path": {"path": [0, 1]}},
+      "expected": {"align_to": "selection", "key_object_path": null, "distribute_spacing": 0, "use_preview_bounds": false}
+    },
+    {
+      "name": "a_fractional_gap_is_itself",
+      "panel": {"distribute_spacing_value": 2.5},
+      "expected": {"align_to": "selection", "key_object_path": null, "distribute_spacing": 2.5, "use_preview_bounds": false}
+    },
+    {
+      "name": "a_bool_gap_reads_zero",
+      "panel": {"distribute_spacing_value": true},
+      "expected": {"align_to": "selection", "key_object_path": null, "distribute_spacing": 0, "use_preview_bounds": false}
+    },
+    {
+      "name": "a_string_gap_reads_zero",
+      "panel": {"distribute_spacing_value": "12"},
+      "expected": {"align_to": "selection", "key_object_path": null, "distribute_spacing": 0, "use_preview_bounds": false}
+    },
+    {
+      "name": "a_number_is_not_the_preview_flag",
+      "panel": {"use_preview_bounds": 1},
+      "expected": {"align_to": "selection", "key_object_path": null, "distribute_spacing": 0, "use_preview_bounds": false}
+    },
+    {
+      "name": "a_string_is_not_the_preview_flag",
+      "panel": {"use_preview_bounds": "true"},
+      "expected": {"align_to": "selection", "key_object_path": null, "distribute_spacing": 0, "use_preview_bounds": false}
+    },
+    {
+      "name": "null_values_read_their_defaults",
+      "panel": {"align_to": null, "distribute_spacing_value": null, "use_preview_bounds": null},
+      "expected": {"align_to": "selection", "key_object_path": null, "distribute_spacing": 0, "use_preview_bounds": false}
+    }
+  ]
+}
