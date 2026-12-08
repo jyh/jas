@@ -4,7 +4,7 @@ import Testing
 /// EDIT_SEMANTICS_FREEZE.md §3.1, applied to three of the open-coded same-kind
 /// rebuilds in `Element.swift`.
 ///
-/// NOT "the last" ones, though this header and cb7e2a78 both said so — see
+/// NOT "the last" ones, though this header and cb7e2a78 (public a023fc4a3, noted 2026-12-08) both said so — see
 /// EDIT_SEMANTICS_FREEZE.md §6 correction 8. The pass behind that word looked
 /// only at the functions it had already named; a brace-matched pass over the
 /// whole file finds four same-kind `Path` rebuilds still open in
