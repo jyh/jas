@@ -282,7 +282,12 @@ public class Model: ObservableObject {
             // tree (collapsed ancestors open). Here, at the chokepoint, so a
             // canvas click, an undo and a script step all reach it, and the
             // tree's draw never writes the store.
-            if oldValue.selection != document.selection { revealLayersSelection(model: self) }
+            if oldValue.selection != document.selection {
+                revealLayersSelection(model: self)
+                // ALIGN.md §Panel state: a selection change that leaves the
+                // Align key out clears it, on every route (row 466).
+                syncAlignKeyObjectFromSelection(model: self, store: stateStore, previous: oldValue)
+            }
             notify()
         }
     }

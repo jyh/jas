@@ -3404,20 +3404,29 @@ public func alignKeyObjectPressIntercept(model: Model, store: StateStore,
     return tryDesignateAlignKeyObject(model: model, store: store, x: docX, y: docY)
 }
 
-/// Clear the key-object path if the previously-designated key is
-/// no longer part of the current selection. Call after any
-/// selection change to uphold the spec guarantee that selection
-/// changes clear a dangling designation automatically. Idempotent
-/// — safe to call when no key is designated.
-public func syncAlignKeyObjectFromSelection(model: Model, store: StateStore) {
-    guard let dict = store.get("align_key_object_path") as? [String: Any],
-          let keyPath = dict["__path__"] as? [Int] else { return }
-    let stillSelected = model.document.selection.contains {
-        $0.path == keyPath
-    }
-    if !stillSelected {
+/// Clear the key object when a selection change leaves it out (ALIGN.md
+/// §Panel state: "the selection changes and the previously-designated key is
+/// no longer among the selected elements"). `Model.document`'s `didSet` calls
+/// this whenever the selection changed, so every route reaches it: a canvas
+/// click, Select All, Hide, the Layers panel, Group, undo and redo. The key is
+/// an ELEMENT held as a path, so with `previous` (the document before the
+/// change) it also clears when the element at that path is no longer the one
+/// that was there: Group puts the new group at the key's path, and the group
+/// is selected while the key is not. The key read is the panel's, the one the
+/// Align operation reads (`AlignInput`), else the global copy; both are
+/// cleared. Idempotent: safe to call when no key is designated.
+public func syncAlignKeyObjectFromSelection(model: Model, store: StateStore,
+                                            previous: Document? = nil) {
+    let keyPath = alignPathValue(store.getPanel("align_panel_content", "key_object_path"))
+        ?? alignPathValue(store.get("align_key_object_path"))
+    guard let keyPath else { return }
+    let doc = model.document
+    let stillSelected = doc.selection.contains { $0.path == keyPath }
+    let sameElement = previous.map { $0.tryGetElement(keyPath) == doc.tryGetElement(keyPath) } ?? true
+    if !(stillSelected && sameElement) {
         store.set("align_key_object_path", NSNull())
         store.setPanel("align_panel_content", "key_object_path", NSNull())
+        model.panelStateVersion &+= 1
     }
 }
 

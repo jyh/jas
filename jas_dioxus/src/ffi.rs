@@ -309,6 +309,17 @@ impl JasEngine {
         }
     }
 
+    /// Clear, at the end of a crossing, an Align key that the crossing's
+    /// document writes dropped (ALIGN.md §Panel state, row 466).
+    pub(crate) fn harvest_align_key(&self) {
+        let mut store = self.store.borrow_mut();
+        crate::interpreter::align_host::harvest_store_key_object(
+            &mut self.model.borrow_mut(),
+            &mut store,
+            crate::panel_behavior::ALIGN_PANEL,
+        );
+    }
+
     /// Name a refusal for [`jas_last_error_json`] from a sibling module.
     pub(crate) fn set_last_error(&self, json: String) { *self.last_error.borrow_mut() = Some(json); }
     pub(crate) fn dpi_scale(&self) -> f64 { self.dpi_scale.get() }
@@ -2100,7 +2111,7 @@ pub unsafe extern "C" fn jas_dispatch_action(
 ) -> JasBytes {
     // Row 78 step 3: the crossing, then the Layers reveal if it moved the selection.
     let out = unsafe { jas_dispatch_action_inner(e, action_json, action_len) };
-    if let Some(engine) = unsafe { e.as_ref() } { engine.reveal_layers_selection_if_changed(); }
+    if let Some(engine) = unsafe { e.as_ref() } { engine.reveal_layers_selection_if_changed(); engine.harvest_align_key(); }
     out
 }
 

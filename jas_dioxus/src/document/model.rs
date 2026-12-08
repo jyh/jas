@@ -7,7 +7,7 @@
 //! In the Dioxus version, reactivity is handled by Dioxus signals rather than
 //! manual callbacks. The Model still owns undo/redo stacks and filename state.
 
-use super::document::Document;
+use super::document::{Document, ElementPath};
 // Phase 4b: the persistent id->element index + its builders live in the CORE
 // `document::id_index` module (not the web-gated `canvas::render`), so the
 // Model — which is core — compiles under `--no-default-features` and the
@@ -272,6 +272,14 @@ fn differs_only_in_selection(old: &Document, new: &Document) -> bool {
         && old.print_preferences == new.print_preferences
 }
 
+/// The Align key object as [`Model`] watches it: its path, and whether a
+/// document write has dropped it since the host last harvested it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyWatch {
+    pub path: ElementPath,
+    pub dropped: bool,
+}
+
 /// Holds an immutable Document with undo/redo support.
 #[derive(Debug, Clone)]
 pub struct Model {
@@ -307,6 +315,15 @@ pub struct Model {
     /// [`Checkpoint`] — the half of "document state" worth having, without the
     /// half (persistence) that would be wrong.
     paste_run: Option<PasteRun>,
+    /// The Align panel's key object, watched across document writes (ALIGN.md
+    /// §Panel state). The key lives with its panel (the engine's store, the
+    /// web's `AlignPanelState`), and the host registers and harvests it with
+    /// `align_host::harvest_key_object`. Each of the four document writers that
+    /// changes the selection marks it dropped when its path is no longer
+    /// selected or the element at that path is not the one that was there
+    /// (Group puts the new group at the key's path). Swift applies the same law
+    /// at its document setter. Not undoable and not saved.
+    key_watch: Option<KeyWatch>,
     generation: u64,
     /// True while an undoable transaction is open (between `begin_txn` and
     /// `commit_txn`). OP_LOG.md Increment 1 consolidates every undoable mutation
@@ -415,6 +432,7 @@ impl Default for Model {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             paste_run: None,
+            key_watch: None,
             generation: 0,
             in_txn: false,
             batch_action_name: None,
@@ -474,6 +492,7 @@ impl Model {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             paste_run: None,
+            key_watch: None,
             generation: 0,
             in_txn: false,
             batch_action_name: None,
@@ -597,6 +616,32 @@ impl Model {
         self.recent_colors.insert(0, colour);
         if let Some(max) = max_length {
             self.recent_colors.truncate(max);
+        }
+    }
+
+    /// The currently watched Align key object, if any.
+    pub fn key_watch(&self) -> Option<&KeyWatch> {
+        self.key_watch.as_ref()
+    }
+
+    /// Register, update, or clear the watched Align key object.
+    pub fn set_key_watch(&mut self, watch: Option<KeyWatch>) {
+        self.key_watch = watch;
+    }
+
+    /// The key law after a document write; `old` is the document before it.
+    fn watch_key_across(&mut self, old: &Document) {
+        let Some(w) = self.key_watch.as_mut() else { return };
+        if w.dropped || old.selection == self.document.selection {
+            return;
+        }
+        let selected = self.document.selection.iter().any(|es| es.path == w.path);
+        let same = match (old.get_element(&w.path), self.document.get_element(&w.path)) {
+            (Some(a), Some(b)) => std::ptr::eq(a, b) || a == b,
+            _ => false,
+        };
+        if !(selected && same) {
+            w.dropped = true;
         }
     }
 
@@ -758,12 +803,13 @@ impl Model {
             &self.document, // old
             &doc,           // new
         );
-        self.document = doc;
+        let old = std::mem::replace(&mut self.document, doc);
         debug_assert!(
             self.id_index == rebuild_id_index(&self.document),
             "id index diverged from rebuild after write_document",
         );
         self.generation += 1;
+        self.watch_key_across(&old);
     }
 
     /// Capture the current document into the preview snapshot slot,
@@ -909,7 +955,7 @@ impl Model {
         self.live_baseline = None;
         if let Some(prev) = self.undo_stack.pop() {
             self.redo_stack.push(self.checkpoint());
-            self.document = prev.doc;
+            let old = std::mem::replace(&mut self.document, prev.doc);
             self.id_index = prev.index;
             // The paste run rides the checkpoint, so undoing a paste restores
             // the count that paste incremented: the next paste lands exactly
@@ -921,6 +967,7 @@ impl Model {
                 "id index diverged from rebuild after undo",
             );
             self.generation += 1;
+            self.watch_key_across(&old);
             // Move the journal cursor back one transaction (OP_LOG.md §5). Only
             // when a checkpoint was actually popped, so a no-op undo at the
             // stack floor does not desync the cursor.
@@ -940,7 +987,7 @@ impl Model {
         self.live_baseline = None;
         if let Some(next) = self.redo_stack.pop() {
             self.undo_stack.push(self.checkpoint());
-            self.document = next.doc;
+            let old = std::mem::replace(&mut self.document, next.doc);
             self.id_index = next.index;
             // Mirror of undo: redo restores the run as it stood after the redone
             // transaction, so a further paste continues rather than re-landing.
@@ -950,6 +997,7 @@ impl Model {
                 "id index diverged from rebuild after redo",
             );
             self.generation += 1;
+            self.watch_key_across(&old);
             // Advance the journal cursor one transaction (OP_LOG.md §5), bounded
             // by the journal length so a no-op redo cannot overrun.
             if self.journal_head < self.op_journal.len() {
@@ -1487,8 +1535,9 @@ impl Model {
     pub fn abort_txn(&mut self) {
         if self.in_txn {
             if let Some(chk) = self.undo_stack.pop() {
-                self.document = chk.doc;
+                let old = std::mem::replace(&mut self.document, chk.doc);
                 self.id_index = chk.index;
+                self.watch_key_across(&old);
                 // An abort rolls the paste run back with the document: the
                 // aborted transaction's paste, if any, never happened.
                 self.paste_run = chk.paste_run;
@@ -2176,6 +2225,109 @@ mod tests {
         assert_eq!(model.id_index(), &rebuild_id_index(model.document()));
         assert!(resolves(&model, "c"));
         assert!(!resolves(&model, "a") && !resolves(&model, "b"), "old subtree gone");
+    }
+
+    /// Row 466: three rects in layer 0, all selected, with the middle rect
+    /// `[0, 1]` watched as the Align key object.
+    fn key_watch_model() -> Model {
+        use crate::document::document::ElementSelection;
+        let mut model = Model::default();
+        let mut doc = model.document().clone();
+        for id in ["k0", "k1", "k2"] {
+            doc.layers[0].children_mut().unwrap().push(std::rc::Rc::new(id_rect(id)));
+        }
+        doc.selection = vec![
+            ElementSelection::all(vec![0, 0]),
+            ElementSelection::all(vec![0, 1]),
+            ElementSelection::all(vec![0, 2]),
+        ];
+        model.set_document_for_test(doc);
+        model.set_key_watch(Some(KeyWatch { path: vec![0, 1], dropped: false }));
+        model
+    }
+
+    /// A clone of `model`'s document with `paths` selected.
+    fn selecting(model: &Model, paths: &[ElementPath]) -> Document {
+        use crate::document::document::ElementSelection;
+        let mut doc = model.document().clone();
+        doc.selection = paths.iter().cloned().map(ElementSelection::all).collect();
+        doc
+    }
+
+    /// Whether `model`'s Align key watch has been marked dropped.
+    fn key_dropped(model: &Model) -> bool {
+        model.key_watch().is_some_and(|w| w.dropped)
+    }
+
+    /// ALIGN.md §Panel state (row 466): a document write that leaves the
+    /// watched key out of the selection marks it dropped, and re-selecting it
+    /// later does not clear the dropped flag (Hide -> Show All -> Select All).
+    #[test]
+    fn a_write_that_deselects_the_watched_key_drops_it_for_good() {
+        let mut m = key_watch_model();
+        m.edit_document(selecting(&m, &[vec![0, 0], vec![0, 2]]));
+        assert!(key_dropped(&m), "deselecting the key marks it dropped");
+        m.edit_document(selecting(&m, &[vec![0, 0], vec![0, 1], vec![0, 2]]));
+        assert!(key_dropped(&m), "re-selecting the key does not restore a dropped watch");
+    }
+
+    /// ALIGN.md §Panel state (row 466): a selection change that still includes
+    /// the key path with the same element keeps the watched key alive.
+    #[test]
+    fn a_selection_change_that_keeps_the_key_and_its_element_keeps_it() {
+        let mut m = key_watch_model();
+        m.edit_document(selecting(&m, &[vec![0, 1]]));
+        assert!(!key_dropped(&m), "keeping the same element selected keeps the key");
+    }
+
+    /// ALIGN.md §Panel state (row 466): the key is an element, not a path.
+    /// Replacing the element at the key's path while the selection changes
+    /// (Group's shape) drops the watch even though the path stays selected.
+    #[test]
+    fn another_element_at_the_key_path_drops_it_when_the_selection_changes() {
+        let mut m = key_watch_model();
+        let mut doc = selecting(&m, &[vec![0, 1]]);
+        doc.layers[0].children_mut().unwrap()[1] = std::rc::Rc::new(id_rect("group"));
+        m.edit_document(doc);
+        assert!(key_dropped(&m), "a different element at the key path drops the watch");
+    }
+
+    /// ALIGN.md §Panel state (row 466): a document edit that leaves the
+    /// selection unchanged (a nudge or property edit on the key) keeps the
+    /// watched key alive even though the element value changed.
+    #[test]
+    fn an_edit_that_leaves_the_selection_alone_keeps_the_key() {
+        let mut m = key_watch_model();
+        let mut doc = m.document().clone();
+        doc.layers[0].children_mut().unwrap()[1] = std::rc::Rc::new(id_rect("moved"));
+        m.edit_document(doc);
+        assert!(!key_dropped(&m), "unchanged selection keeps the watched key");
+    }
+
+    /// ALIGN.md §Panel state (row 466): `undo`, `redo` and `abort_txn` each
+    /// write `self.document` outside `write_document`, so each must run the
+    /// key watch law when it changes the selection and drops the key.
+    #[test]
+    fn undo_redo_and_abort_drop_a_key_they_deselect() {
+        let mut m = key_watch_model();
+        m.edit_document(selecting(&m, &[vec![0, 0]]));
+        m.edit_document(selecting(&m, &[vec![0, 0], vec![0, 1]]));
+
+        m.set_key_watch(Some(KeyWatch { path: vec![0, 1], dropped: false }));
+        m.undo();
+        assert!(key_dropped(&m), "undo that deselects the key drops it");
+
+        m.undo();
+        m.set_key_watch(Some(KeyWatch { path: vec![0, 1], dropped: false }));
+        m.redo();
+        assert!(key_dropped(&m), "redo that deselects the key drops it");
+
+        m.set_key_watch(Some(KeyWatch { path: vec![0, 1], dropped: false }));
+        m.begin_txn();
+        m.set_document(selecting(&m, &[vec![0, 1]]));
+        assert!(!key_dropped(&m), "selecting the key inside a txn keeps it");
+        m.abort_txn();
+        assert!(key_dropped(&m), "abort_txn rolling back to a selection without the key drops it");
     }
 
     #[test]
