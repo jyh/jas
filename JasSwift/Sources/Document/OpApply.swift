@@ -1471,7 +1471,7 @@ func wrapScaleOverPaths(
         guard let elem = newDoc.tryGetElement(path) else { continue }
         let wrapped: Element
         if case .live(.transformed(var t)) = elem, t.scaleStrokes == scaleStrokes,
-           t.transform.map({ $0.a == 1 && $0.b == 0 && $0.c == 0 && $0.d == 1 }) ?? true {
+           t.transform.map({ $0.a == 1 && $0.c == 0 && $0.d == 1 }) ?? true {
             let w = t.transform ?? Transform()
             t.transform = nil
             t.matrix = matrix.multiply(w).multiply(t.matrix)

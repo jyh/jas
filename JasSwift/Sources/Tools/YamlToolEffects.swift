@@ -3578,7 +3578,7 @@ func dragToScaleFactors(
     let sy = abs(denomY) < 1e-9 ? 1.0 : (cy - ry) / denomY
     if shift {
         let prod = sx * sy
-        let sign: Double = prod >= 0 ? 1.0 : -1.0
+        let sign: Double = prod > 0 ? 1.0 : -1.0
         let s = sign * sqrt(abs(prod))
         return (s, s)
     }

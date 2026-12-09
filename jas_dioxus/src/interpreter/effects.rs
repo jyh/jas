@@ -7782,7 +7782,7 @@ fn drag_to_scale_factors(
     let sy = if denom_y.abs() < 1e-9 { 1.0 } else { (cy - ry) / denom_y };
     if shift {
         let prod = sx * sy;
-        let sign = if prod >= 0.0 { 1.0 } else { -1.0 };
+        let sign = if prod > 0.0 { 1.0 } else { -1.0 };
         let mag = prod.abs().sqrt();
         let s = sign * mag;
         (s, s)
