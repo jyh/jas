@@ -536,6 +536,7 @@ class StateStore:
         # dict took since (a YAML write between ops) as one undoable step.
         self._model = None
         self._model_view: str | None = None
+        self._align_key_previous = None
         # The tab's filename (`runtime_contexts.yaml`): minted when the store
         # gets a document, as Model mints one (`_fresh_filename`), and passed
         # to the Model `_held_model()` builds so `_active_document_view()` can
@@ -1622,11 +1623,30 @@ class StateStore:
                 document=test_json_to_document(json.dumps(self._document)),
                 filename=self._filename,
             )
+            self._align_key_previous = self._model.document
+            self._model.on_document_changed(self._align_key_law)
         elif view != self._model_view:
             self._model.edit_document(replace(test_json_to_document(json.dumps(self._document)),
                                               paste_run=self._model.document.paste_run))
         self._model_view = view
         return self._model
+
+    def _align_key_law(self, document) -> None:
+        """Clear the designated Align key when a document write changes the
+        selection and leaves that key element out (ALIGN.md §Panel state)."""
+        previous, self._align_key_previous = self._align_key_previous, document
+        from workspace_interpreter.align_law import (
+            ALIGN_PANEL,
+            key_object_survives,
+            path_value,
+        )
+        key = path_value(self.get_panel(ALIGN_PANEL, "key_object_path"))
+        if key is None:
+            key = path_value(self._state.get("align_key_object_path"))
+        if key is None or key_object_survives(previous, document, key):
+            return
+        self.set_panel(ALIGN_PANEL, "key_object_path", None)
+        self.set("align_key_object_path", None)
 
     def _store_shape(self, document: dict) -> None:
         """Put a document dict in the shape the store holds, in place: the

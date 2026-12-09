@@ -482,7 +482,11 @@ def _check_oracle_differs(
     )
 
 
-def _run_case(fixture_name: str, tc: dict) -> tuple[str, list[str], StateStore]:
+def _run_case(
+    fixture_name: str,
+    tc: dict,
+    goldens_dir: pathlib.Path = ACTIONS_DIR,
+) -> tuple[str, list[str], StateStore]:
     """Run one action-corpus case.
 
     Returns ``("UNKNOWN", unknown_verbs, store)``, ``("EQUAL", [], store)``, or
@@ -509,6 +513,20 @@ def _run_case(fixture_name: str, tc: dict) -> tuple[str, list[str], StateStore]:
     )
     for pid, spec in W["panels"].items():
         store.init_panel(pid, panel_state_defaults(spec))
+    if tc.get("panel_state") is not None:
+        panel_state = tc["panel_state"]
+        assert isinstance(panel_state, dict), (
+            f"{fixture_name}/{case_name}: panel_state must be a dict, got {panel_state!r}"
+        )
+        for pid, kvs in panel_state.items():
+            assert isinstance(pid, str) and panel_content_id(pid) in W["panels"], (
+                f"{fixture_name}/{case_name}: unknown panel_state panel {pid!r}"
+            )
+            assert isinstance(kvs, dict), (
+                f"{fixture_name}/{case_name}: panel_state[{pid!r}] must be a dict, got {kvs!r}"
+            )
+            for k, v in kvs.items():
+                store.set_panel(pid, k, v)
     default_artboards = copy.deepcopy(store._document.get("artboards"))
 
     # 2b. Host launch wiring: Stroke, active-colour, and Properties subscriptions.
@@ -594,7 +612,7 @@ def _run_case(fixture_name: str, tc: dict) -> tuple[str, list[str], StateStore]:
         return ("UNKNOWN", unknown_verbs, store)
 
     # 6. Compare resulting document against the golden.
-    golden_text = (ACTIONS_DIR / tc["expected_json"]).read_text(encoding="utf-8")
+    golden_text = (goldens_dir / tc["expected_json"]).read_text(encoding="utf-8")
     golden_obj = json.loads(golden_text)
     doc_after = copy.deepcopy(store._document)
     if (
