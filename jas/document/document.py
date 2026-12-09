@@ -306,16 +306,100 @@ class Document:
         """Return the set of all element paths in the selection."""
         return frozenset(es.path for es in self.selection)
 
+    def _resolved_bounds(
+        self, node: Element, resolver_box: list
+    ) -> tuple[float, float, float, float] | None:
+        """Resolve ``node``'s bounding box, or ``None`` when it occupies nothing.
+
+        Mirrors Rust's ``geometry::element::resolved_bounds_with`` (with the
+        ``Element::bounds`` leaf):
+        - A resolver-backed live element (callable ``evaluate_with`` and no
+          ``operands``, so not ``CompoundShape``) evaluates with the document's
+          resolver (built lazily once per ``bounds()`` call) and returns the
+          bounding box of its points, or ``None`` when there are none.
+        - A ``Group`` (and so a ``Layer``) unions its children's boxes without
+          applying transforms, skipping ``None``s, and returns ``None`` when
+          none occupies anything.
+        - Any other element returns its own ``bounds()``.
+        """
+        if callable(getattr(node, "evaluate_with", None)) and not hasattr(node, "operands"):
+            from geometry.live import DEFAULT_PRECISION, resolver_from_document
+            if resolver_box[0] is None:
+                resolver_box[0] = resolver_from_document(self)
+            rings = node.evaluate_with(DEFAULT_PRECISION, resolver_box[0], set())
+            min_x = min_y = float("inf")
+            max_x = max_y = float("-inf")
+            found = False
+            for ring in rings:
+                for x, y in ring:
+                    if x < min_x:
+                        min_x = x
+                    if y < min_y:
+                        min_y = y
+                    if x > max_x:
+                        max_x = x
+                    if y > max_y:
+                        max_y = y
+                    found = True
+            if not found:
+                return None
+            return (min_x, min_y, max_x - min_x, max_y - min_y)
+        if isinstance(node, Group):
+            acc: tuple[float, float, float, float] | None = None
+            for child in node.children:
+                cb = self._resolved_bounds(child, resolver_box)
+                if cb is None:
+                    continue
+                cx, cy, cw, ch = cb
+                if acc is None:
+                    acc = (cx, cy, cx + cw, cy + ch)
+                else:
+                    acc = (
+                        min(acc[0], cx),
+                        min(acc[1], cy),
+                        max(acc[2], cx + cw),
+                        max(acc[3], cy + ch),
+                    )
+            if acc is None:
+                return None
+            return (acc[0], acc[1], acc[2] - acc[0], acc[3] - acc[1])
+        return node.bounds()
+
     def bounds(self) -> tuple[float, float, float, float]:
-        """Return the bounding box of all layers combined."""
-        if not self.layers:
+        """Return the resolved bounding box of all layers combined, skipping
+        layers and containers that occupy nothing.
+
+        Unions ``_resolved_bounds`` over ``self.layers`` (mirroring Rust's
+        ``Document::bounds`` and Swift's ``Document.bounds``): resolver-backed
+        live elements (such as symbol instances) are measured by evaluating
+        against a lazily-built document resolver, ``Group``/``Layer`` nodes
+        union their occupied children without applying transforms (returning
+        ``None`` when empty), and any other element answers with its own
+        ``bounds()``. Returns ``(0, 0, 0, 0)`` when every layer is ``None``.
+
+        Readers: Fit in Window (``zoom_fit_elements`` in
+        ``workspace_interpreter/view_law.py``) and the SVG writer's root
+        ``viewBox`` (``document_to_svg`` in ``jas/geometry/svg.py``).
+        """
+        resolver_box: list = [None]
+        acc: tuple[float, float, float, float] | None = None
+        for layer in self.layers:
+            lb = self._resolved_bounds(layer, resolver_box)
+            if lb is None:
+                continue
+            lx, ly, lw, lh = lb
+            if acc is None:
+                acc = (lx, ly, lx + lw, ly + lh)
+            else:
+                acc = (
+                    min(acc[0], lx),
+                    min(acc[1], ly),
+                    max(acc[2], lx + lw),
+                    max(acc[3], ly + lh),
+                )
+        if acc is None:
             return (0, 0, 0, 0)
-        all_bounds = [layer.bounds() for layer in self.layers]
-        min_x = min(b[0] for b in all_bounds)
-        min_y = min(b[1] for b in all_bounds)
-        max_x = max(b[0] + b[2] for b in all_bounds)
-        max_y = max(b[1] + b[3] for b in all_bounds)
-        return (min_x, min_y, max_x - min_x, max_y - min_y)
+        return (acc[0], acc[1], acc[2] - acc[0], acc[3] - acc[1])
 
     def get_element(self, path: ElementPath) -> Element:
         """Return the element at the given path."""

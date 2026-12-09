@@ -1,6 +1,6 @@
 from absl.testing import absltest
 
-from geometry.element import Group, Layer, Line, Rect, Circle
+from geometry.element import Group, Layer, Line, Rect, Circle, ReferenceElem
 from document.document import Document
 
 
@@ -194,6 +194,66 @@ class SelectionTest(absltest.TestCase):
         new_rect = Rect(x=1, y=1, width=2, height=2)
         doc2 = self.doc.replace_element((0, 0), new_rect)
         self.assertIsInstance(doc2.layers[0], Layer)
+
+
+class DocumentResolvedBoundsTest(absltest.TestCase):
+    """`Document.bounds()` skips what occupies nothing and measures a symbol
+    instance by its resolved target, mirroring Rust's `Document::bounds` and
+    Swift's `Document.bounds`."""
+
+    def test_empty_layer_first_and_last_are_skipped(self):
+        rect_layer = Layer(children=(Rect(x=100, y=100, width=50, height=50),))
+        empty = Layer(children=())
+        self.assertEqual(
+            Document(layers=(empty, rect_layer)).bounds(),
+            (100, 100, 50, 50),
+        )
+        self.assertEqual(
+            Document(layers=(rect_layer, empty)).bounds(),
+            (100, 100, 50, 50),
+        )
+
+    def test_two_empty_layers_return_zero_box(self):
+        doc = Document(layers=(Layer(children=()), Layer(children=())))
+        self.assertEqual(doc.bounds(), (0, 0, 0, 0))
+
+    def test_instance_resolves_target_without_inventing_origin(self):
+        # Twin of Rust's `document_bounds_must_not_invent_a_point_at_the_origin`.
+        doc = Document(
+            layers=(Layer(children=(ReferenceElem(target="m1", id="i1"),)),),
+            symbols=(Rect(x=5, y=7, width=10, height=20, id="m1"),),
+        )
+        self.assertEqual(doc.bounds(), (5, 7, 10, 20))
+
+    def test_union_skips_what_resolves_to_nothing(self):
+        # Twin of Rust's `document_bounds_union_skips_what_resolves_to_nothing`.
+        doc = Document(
+            layers=(
+                Layer(
+                    children=(
+                        ReferenceElem(target="m1", id="i1"),
+                        ReferenceElem(target="gone", id="i2"),
+                        Rect(x=100, y=100, width=10, height=10),
+                    ),
+                ),
+            ),
+            symbols=(Rect(x=5, y=7, width=10, height=20, id="m1"),),
+        )
+        self.assertEqual(doc.bounds(), (5, 7, 105, 103))
+
+    def test_document_to_svg_viewbox_skips_empty_layer(self):
+        import xml.etree.ElementTree as ET
+        from geometry.svg import document_to_svg
+
+        rect_layer = Layer(children=(Rect(x=100, y=100, width=50, height=50),))
+        doc_with_empty = Document(layers=(Layer(children=()), rect_layer))
+        doc_alone = Document(layers=(rect_layer,))
+
+        vb_with_empty = ET.fromstring(document_to_svg(doc_with_empty)).get("viewBox")
+        vb_alone = ET.fromstring(document_to_svg(doc_alone)).get("viewBox")
+        self.assertTrue(vb_with_empty)
+        self.assertTrue(vb_alone)
+        self.assertEqual(vb_with_empty, vb_alone)
 
 
 if __name__ == "__main__":
