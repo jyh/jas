@@ -231,6 +231,25 @@ private func rectXAt(_ model: Model, path: ElementPath) -> Double {
     #expect(transformAt(model, path: [0, 2]) == .identity)
 }
 
+/// A dangling key path changes nothing and leaves no undo step. The key's path
+/// is SELECTED, so the not-in-selection guard passes and the "no such element"
+/// guard is the one that answers. Twin of Rust's
+/// `align_host::tests::a_dangling_key_path_is_unchanged` and the reference's
+/// `test_a_dangling_key_path_is_unchanged`.
+@Test func alignADanglingSelectedKeyPathIsUnchanged() {
+    let model = modelWithRects([makeRect(10, 0, 10, 10), makeRect(50, 0, 10, 10)],
+                               selected: [[0, 0], [0, 1], [0, 9]])
+    let s = model.stateStore
+    s.initPanel(AlignInput.panelId,
+                defaults: WorkspaceData.load()?.panelStateDefaults(AlignInput.panelId) ?? [:])
+    s.setPanel(AlignInput.panelId, "align_to", "key_object")
+    s.setPanel(AlignInput.panelId, "key_object_path", ["__path__": [0, 9]])
+    applyAlignOperation(model: model, store: s, op: "align_left")
+    #expect(rectXAt(model, path: [0, 0]) == 10)
+    #expect(rectXAt(model, path: [0, 1]) == 50)
+    #expect(!model.canUndo)
+}
+
 /// The op reads the panel, never the mirrored globals: globals naming a key
 /// object, over a panel left at its defaults, align to the selection.
 @Test func alignReadsThePanelNotTheGlobals() {

@@ -925,7 +925,7 @@ mod tests {
     fn a_dangling_key_path_is_unchanged() {
         let mut m = model_with(
             vec![rect(10.0, 0.0, 10.0, 10.0), rect(50.0, 0.0, 10.0, 10.0)],
-            &[0, 1],
+            &[0, 1, 9],
             vec![],
         );
         let mut i = input(AlignTo::KeyObject);
