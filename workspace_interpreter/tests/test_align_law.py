@@ -364,7 +364,7 @@ def test_align_to_names_match_the_yaml_enum():
 def test_a_dangling_key_path_is_unchanged():
     store = _store_with(
         [_rect(10.0, 0.0, 10.0, 10.0), _rect(50.0, 0.0, 10.0, 10.0)],
-        [0, 1],
+        [0, 1, 9],
         align_panel={
             "align_to": "key_object",
             "key_object_path": {"__path__": [0, 9]},
