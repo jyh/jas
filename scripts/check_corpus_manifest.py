@@ -458,10 +458,12 @@ HELPER_CALL_RULES = [
 # (`strip_unrun`). A fixture name held in a constant is credited by
 # FAMILY_CONST_RULES (row 305); one passed only through a helper's DEFAULT
 # argument is NOT seen, so a runner must name its file at the call.
+# Swift's `appendingPathComponent` read also takes the literal after a
+# `test_fixtures/` prefix (row 485).
 FAMILY_READ_RULES = [
     ("rust", r'\bread_fixture\(\s*"([a-z0-9_]+)/([\w.\-]+)"\s*\)'),
     ("swift", r'\breadFixture\(\s*"([a-z0-9_]+)/([\w.\-]+)"\s*\)'),
-    ("swift", r'\.appendingPathComponent\(\s*"([a-z0-9_]+)/([\w.\-]+)"\s*\)'),
+    ("swift", r'\.appendingPathComponent\(\s*"(?:test_fixtures/)?([a-z0-9_]+)/([\w.\-]+)"\s*\)'),
     # Row 305 (forms read off the real tree): Rust embeds a fixture with
     # `include_str!(concat!("../../../test_fixtures/", "<fam>/<file>"))`
     # (layers, preferences, preference_actions) and builds a path with
@@ -1941,6 +1943,72 @@ def self_test() -> int:
         errs5, _ = run_checks(r5, manifest5, fams5, claims5, [])
         check(not any(e.startswith("orphan:") for e in errs5),
               f"refs (d): climbing and inline refs leave no orphan ({errs5})")
+
+    # --- Swift appendingPathComponent("test_fixtures/<fam>/<file>") (G70) ---
+    # Pins row 485: Swift's appendingPathComponent read with an optional
+    # `test_fixtures/` prefix is a runner claim judged by (b3) unlisted-consumer
+    # and (b4) dangling-claim, while the unprefixed form still stays a runner
+    # claim (placed in its own family listing swift so it cannot satisfy (b)
+    # by itself).
+    with tempfile.TemporaryDirectory(prefix="corpus_selftest_pfx_") as r6:
+        _write(r6, "test_fixtures/boards/seeded.json", "[]")
+        _write(r6, "test_fixtures/plates/plain.json", "[]")
+        _write(r6, "consumers/rust.rs", "\n".join([
+            '#[test]',
+            'fn reads_fixtures() {',
+            '    let b = read_fixture("boards/seeded.json");',
+            '    let p = read_fixture("plates/plain.json");',
+            '}',
+        ]))
+        _write(r6, "consumers/swift.swift", "\n".join([
+            '@Test func readsFixtures() {',
+            '    let b = root.appendingPathComponent("test_fixtures/boards/seeded.json")',
+            '    let x = root.appendingPathComponent("test_fixtures/boards/seededX.json")',
+            '    let p = root.appendingPathComponent("plates/plain.json")',
+            '}',
+        ]))
+        fams6 = discover_families(r6)
+        files6 = {
+            "rust": [os.path.join(r6, "consumers/rust.rs")],
+            "swift": [os.path.join(r6, "consumers/swift.swift")],
+            "reference": [],
+            "scripts": [],
+        }
+        manifest6 = {
+            "families": {
+                "test_fixtures/boards": {
+                    "kind": "fixtures",
+                    "required_consumers": ["rust"],
+                    "claim_style": {"rust": "-"},
+                },
+                "test_fixtures/plates": {
+                    "kind": "fixtures",
+                    "required_consumers": ["rust", "swift"],
+                    "claim_style": {"rust": "-", "swift": "-"},
+                },
+            }
+        }
+        dirs6 = ["boards", "plates"]
+        mentions6 = extract_claims(r6, files6, [], [], dirs6,
+                                   read_rules=FAMILY_READ_RULES)
+        runners6 = extract_claims(r6, files6, [], [], dirs6,
+                                  mentions=False, read_rules=FAMILY_READ_RULES)
+        errs6, _ = run_checks(r6, manifest6, fams6, mentions6, [],
+                              runner_claims=runners6)
+
+        check(("test_fixtures/boards", "seeded.json") in runners6["swift"],
+              f"pfx (a): swift's prefixed appendingPathComponent read is a "
+              f"runner claim ({runners6['swift']})")
+        check(any(e.startswith("unlisted-consumer: test_fixtures/boards:")
+                  and "'swift'" in e for e in errs6),
+              f"pfx (b): prefixed read in a family not listing swift flags "
+              f"unlisted-consumer ({errs6})")
+        check(any(e.startswith("dangling-claim: test_fixtures/boards/seededX.json:")
+                  and "'swift'" in e for e in errs6),
+              f"pfx (c): misspelled prefixed read flags dangling-claim ({errs6})")
+        check(("test_fixtures/plates", "plain.json") in runners6["swift"],
+              f"pfx (d): swift's unprefixed appendingPathComponent read stays "
+              f"a runner claim ({runners6['swift']})")
 
     # --- reverse consumer & claim_style checks (G38) ------------------
     # Deleting a consumer that still has RUNNER claims from a family's
