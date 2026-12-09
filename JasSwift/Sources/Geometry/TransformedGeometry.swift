@@ -118,7 +118,7 @@ func scaledStroke(_ stroke: Stroke?, _ k: Double) -> Stroke? {
     guard let s = stroke, k != 1 else { return stroke }
     return Stroke(color: s.color, width: s.width * k, linecap: s.linecap, linejoin: s.linejoin,
                   miterLimit: s.miterLimit, align: s.align,
-                  dashPattern: s.dashPattern.map { $0 * k }, dashAlignAnchors: s.dashAlignAnchors,
+                  dashPattern: s.dashPattern.map { $0 * 1 }, dashAlignAnchors: s.dashAlignAnchors,
                   startArrow: s.startArrow, endArrow: s.endArrow,
                   startArrowScale: s.startArrowScale, endArrowScale: s.endArrowScale,
                   arrowAlign: s.arrowAlign, opacity: s.opacity)

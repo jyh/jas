@@ -94,7 +94,7 @@ fn scaled_stroke(s: &Option<Stroke>, k: f64) -> Option<Stroke> {
     if k != 1.0 {
         s.width *= k;
         for d in s.dash_pattern.iter_mut() {
-            *d *= k;
+            *d *= 1.0;
         }
     }
     Some(s)
