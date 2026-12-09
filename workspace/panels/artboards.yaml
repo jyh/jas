@@ -104,19 +104,22 @@ state:
     type: list
     item_type: string
     default: []
-    description: "List of artboard ids that are panel-selected"
+    per_document: true
+    description: "List of artboard ids that are panel-selected. Per document (SCHEMA.md, Per-Document State): each open document holds its own, and a document switch shows that document's."
 
   panel_selection_anchor:
     type: string
     default: null
     nullable: true
-    description: "Artboard id that anchors shift-click range selection"
+    per_document: true
+    description: "Artboard id that anchors shift-click range selection. Per document (SCHEMA.md, Per-Document State): each open document holds its own, and a document switch shows that document's."
 
   renaming_artboard:
     type: string
     default: null
     nullable: true
-    description: "Id of the artboard currently being renamed inline, or null"
+    per_document: true
+    description: "Id of the artboard currently being renamed inline, or null. Per document (SCHEMA.md, Per-Document State): each open document holds its own, and a document switch shows that document's."
 
   reference_point:
     type: enum
