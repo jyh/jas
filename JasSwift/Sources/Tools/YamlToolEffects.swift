@@ -3567,7 +3567,8 @@ private func resolveReferencePoint(
 /// Convert drag inputs (press, cursor, ref) to scale factors per
 /// SCALE_TOOL.md §Gestures: sx = (cx-rx)/(px-rx), sy = (cy-ry)/(py-ry).
 /// Shift forces signed geometric mean onto both axes.
-private func dragToScaleFactors(
+/// Internal (not `private`) so `ScaleWrapCorpusTests` can read the shared corpus directly.
+func dragToScaleFactors(
     px: Double, py: Double, cx: Double, cy: Double,
     rx: Double, ry: Double, shift: Bool
 ) -> (Double, Double) {

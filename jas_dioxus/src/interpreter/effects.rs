@@ -17017,3 +17017,83 @@ mod batch_action_name_tests {
         assert_eq!(model.journal().last().unwrap().name.as_deref(), None);
     }
 }
+
+#[cfg(test)]
+mod scale_drag_corpus_tests {
+    use super::drag_to_scale_factors;
+    use serde_json::Value;
+    use std::path::Path;
+
+    /// Shared Scale drag parity corpus (`test_fixtures/algorithms/scale_wrap.json`,
+    /// `drag_to_scale_factors` vectors).
+    /// Reference twin: `workspace_interpreter/tests/test_scale_wrap_corpus.py`.
+    /// Swift twin: `JasSwift/Tests/Document/ScaleWrapCorpusTests.swift::scaleDragCorpusMatchesInEveryVector`.
+    #[test]
+    fn scale_drag_corpus_matches_in_every_vector() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../test_fixtures")
+            .join("algorithms/scale_wrap.json");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+        let corpus: Value = serde_json::from_str(&text)
+            .unwrap_or_else(|e| panic!("failed to parse {}: {e}", path.display()));
+        let vectors = corpus["vectors"]
+            .as_array()
+            .expect("scale_wrap.json must carry a 'vectors' array");
+        let drag_vectors: Vec<&Value> = vectors
+            .iter()
+            .filter(|v| v["function"].as_str() == Some("drag_to_scale_factors"))
+            .collect();
+        assert!(
+            drag_vectors.len() >= 9,
+            "expected at least 9 drag_to_scale_factors vectors, got {}",
+            drag_vectors.len()
+        );
+
+        let mut failures: Vec<String> = Vec::new();
+        for vec in &drag_vectors {
+            let name = vec["name"].as_str().unwrap_or("<unnamed>");
+            let args = vec["args"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{name}: missing 'args' array"));
+            assert_eq!(args.len(), 7, "{name}: expected 7 args");
+            let px = args[0].as_f64().unwrap_or_else(|| panic!("{name}: px not f64"));
+            let py = args[1].as_f64().unwrap_or_else(|| panic!("{name}: py not f64"));
+            let cx = args[2].as_f64().unwrap_or_else(|| panic!("{name}: cx not f64"));
+            let cy = args[3].as_f64().unwrap_or_else(|| panic!("{name}: cy not f64"));
+            let rx = args[4].as_f64().unwrap_or_else(|| panic!("{name}: rx not f64"));
+            let ry = args[5].as_f64().unwrap_or_else(|| panic!("{name}: ry not f64"));
+            let shift = args[6].as_bool().unwrap_or_else(|| panic!("{name}: shift not bool"));
+
+            let expected = vec["expected"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{name}: missing 'expected' array"));
+            assert_eq!(expected.len(), 2, "{name}: expected 2 factors");
+            let exp_sx = expected[0].as_f64().unwrap_or_else(|| panic!("{name}: expected[0] not f64"));
+            let exp_sy = expected[1].as_f64().unwrap_or_else(|| panic!("{name}: expected[1] not f64"));
+
+            let (got_sx, got_sy) = drag_to_scale_factors(px, py, cx, cy, rx, ry, shift);
+            let ok = (got_sx - exp_sx).abs() <= 1e-12
+                && (got_sy - exp_sy).abs() <= 1e-12
+                && got_sx.is_sign_negative() == exp_sx.is_sign_negative()
+                && got_sy.is_sign_negative() == exp_sy.is_sign_negative();
+            if !ok {
+                failures.push(format!(
+                    "{name}: got ({got_sx:?}, {got_sy:?}) [neg=({}, {})], expected ({exp_sx:?}, {exp_sy:?}) [neg=({}, {})]",
+                    got_sx.is_sign_negative(),
+                    got_sy.is_sign_negative(),
+                    exp_sx.is_sign_negative(),
+                    exp_sy.is_sign_negative(),
+                ));
+            }
+        }
+
+        assert!(
+            failures.is_empty(),
+            "{} of {} drag_to_scale_factors vectors differ:\n{}",
+            failures.len(),
+            drag_vectors.len(),
+            failures.join("\n")
+        );
+    }
+}
