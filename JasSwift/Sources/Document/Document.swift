@@ -459,13 +459,30 @@ public struct Document: Equatable {
         return out
     }
 
+    /// The bounding box of all layers combined: what Fit in Window frames
+    /// (`documentBounds`) and what the SVG writer puts in the root `viewBox`.
+    /// Mirrors Rust's `Document::bounds`.
+    ///
+    /// RESOLVED, because a symbol instance measures its TARGET's geometry (the
+    /// resolver-less `Element.bounds` answers a zero box at the origin for
+    /// reference, recorded and generated kinds); and a layer or element that
+    /// occupies nothing (an empty layer, a dangling reference) contributes
+    /// nothing rather than the origin. (0, 0, 0, 0) when nothing occupies
+    /// anything.
     public var bounds: BBox {
         guard !layers.isEmpty else { return (0, 0, 0, 0) }
-        let all = layers.map(\.bounds)
-        let minX = all.map(\.x).min()!, minY = all.map(\.y).min()!
-        let maxX = all.map { $0.x + $0.width }.max()!
-        let maxY = all.map { $0.y + $0.height }.max()!
-        return (minX, minY, maxX - minX, maxY - minY)
+        let resolver = IdIndexResolver(index: rebuildIdIndex(self))
+        var acc: BBox?
+        for layer in layers {
+            guard let b = resolvedBoundsWith(.layer(layer), resolver, { $0.bounds })
+            else { continue }
+            guard let a = acc else { acc = b; continue }
+            let minX = min(a.x, b.x), minY = min(a.y, b.y)
+            let maxX = max(a.x + a.width, b.x + b.width)
+            let maxY = max(a.y + a.height, b.y + b.height)
+            acc = (x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+        }
+        return acc ?? (0, 0, 0, 0)
     }
 
     /// Return the element at the given path.

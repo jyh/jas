@@ -469,5 +469,39 @@
     },
     "expected_can_undo": false,
     "expected_can_redo": false
+  },
+  {
+    "_doc": [
+      "fit_in_window skips an empty layer rather than folding a (0,0,0,0) box",
+      "at the origin into Document.bounds(). empty_layer_then_rect.svg holds an",
+      "empty Layer 1 followed by Layer 2 with a rect at (96, 32, 64, 32) px,",
+      "which imports at the 0.75 px->pt scale to (72, 24, 48, 24) pt. With",
+      "padding = 20 on an 800x600 viewport:",
+      "  z = min((800 - 40) / 48, (600 - 40) / 24) = min(760 / 48, 560 / 24) = 760 / 48 = 15.833333333333334",
+      "  px = 400 - (72 + 24) * z = 400 - 96 * (760 / 48) = 400 - 1520 = -1120.0",
+      "  py = 300 - (24 + 12) * z = 300 - 36 * (760 / 48) = 300 - 570  = -270.0",
+      "Folding the empty layer would union (0, 0, 0, 0) into (0, 0, 120, 48)",
+      "and land at (6.333333333333333, 20.0, 148.0) instead."
+    ],
+    "name": "fit_in_window_skips_an_empty_layer",
+    "setup_svg": "empty_layer_then_rect.svg",
+    "view": {
+      "zoom_level": 3.0,
+      "view_offset_x": 500.0,
+      "view_offset_y": 400.0,
+      "viewport_w": 800.0,
+      "viewport_h": 600.0
+    },
+    "actions": [
+      { "action": "fit_in_window", "params": {} }
+    ],
+    "expected_json": "view_state_empty_layer_then_rect_unchanged_expected.json",
+    "expected_view": {
+      "zoom_level": 15.833333333333334,
+      "view_offset_x": -1120.0,
+      "view_offset_y": -270.0
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
   }
 ]

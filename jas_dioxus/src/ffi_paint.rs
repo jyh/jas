@@ -2343,7 +2343,12 @@ mod tests {
             }
         }
 
-        assert_eq!(total, 106, "the fixture corpus changed size");
+        // ⛔ 106 → 107 (jas, 2026-12-08, G65): `empty_layer_then_rect.svg`, an
+        // empty Layer 1 followed by Layer 2 holding one solid-fill rect, for
+        // `fit_in_window_skips_an_empty_layer` in `view_state.json`: no
+        // gradient and no text. Expected to present; NOT measured here (a
+        // Windows-only lane). Both pins bumped in the same edit.
+        assert_eq!(total, 107, "the fixture corpus changed size");
         // ⛔ 105 → 106 (jas, 2026-12-05, row 438): `paragraph_every_field.svg`,
         // paragraph_justified.svg's one text with all nineteen Justification and
         // Hyphenation attributes on its paragraph wrapper, for the two
@@ -2555,6 +2560,6 @@ mod tests {
             Vec::<(String, &'static str)>::new(),
             "a document left the presentable set. The Windows app drew EVERY one              of the 70 SVG fixtures as of row DR capability 2; an entry here              names the document and the capability it regressed on."
         );
-        assert_eq!(total - refusing.len(), 106, "the whole corpus presents");
+        assert_eq!(total - refusing.len(), 107, "the whole corpus presents");
     }
 }
