@@ -90,6 +90,31 @@ def path_value(val: Any) -> tuple[int, ...] | None:
     return tuple(out)
 
 
+def key_object_survives(previous, document, key: tuple[int, ...]) -> bool:
+    """Whether a designated Align key object survives a document write.
+
+    ALIGN.md §Panel state clears the key object when "the selection changes
+    and the previously-designated key is no longer among the selected
+    elements". The key is an element held as a path, so after a write that
+    changes the selection it survives only while its path is still selected
+    AND the element at that path is the one that was there (Group puts the
+    new group at the key's path and selects it). A write that leaves the
+    selection unchanged keeps the key, even when it moves the key.
+
+    Mirrors Rust's ``Model::watch_key_across``
+    (``jas_dioxus/src/document/model.rs``) and Swift's
+    ``syncAlignKeyObjectFromSelection``
+    (``JasSwift/Sources/Interpreter/Effects.swift``).
+    """
+    if previous.selection == document.selection:
+        return True
+    if not any(tuple(es.path) == key for es in document.selection):
+        return False
+    before = previous.get_element_opt(key)
+    after = document.get_element_opt(key)
+    return before is not None and after is not None and (before is after or before == after)
+
+
 @dataclass(frozen=True)
 class AlignInput:
     """Everything an align operation reads besides the document.
