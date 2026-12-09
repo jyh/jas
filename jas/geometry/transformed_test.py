@@ -1,7 +1,7 @@
 """Tests for ``TransformedElem``, ``geometry.transformed``, SVG/test-JSON
 round-trips, and ``Controller.release_transform`` (G53).
 
-Arms (a) through (n), mirroring Rust's transformed wrapper and release tests:
+Arms (a) through (w), mirroring Rust's transformed wrapper and release tests:
 (a) Axis-aligned scale OFF keeps Rect and scales radii per axis.
 (b) Rotated rect OFF becomes a 10-command Path starting at rotate(30)(2, 1).
 (c) Scale Strokes ON preserves geometry and composes matrix outside child transform.
@@ -16,6 +16,15 @@ Arms (a) through (n), mirroring Rust's transformed wrapper and release tests:
 (l) SVG round-trip with and without own transform, plus hand-written transform-only group.
 (m) Test JSON round-trip of nested wrappers and strict refusal when scale_strokes is missing.
 (n) TransformedElem.bounds boxes the child's bounds through matrix.
+(o) Path maps MoveTo, LineTo, CurveTo, QuadTo, SmoothCurveTo, SmoothQuadTo and ClosePath.
+(p) Line, Polyline, Polygon and Group map geometry and scale Line stroke under OFF.
+(q) Sheared Rect becomes Path keeping fill, opacity, mask, name, id and scaled dashed stroke.
+(r) Axis-aligned Ellipse under scale OFF omits zero rotation and scales stroke.
+(s) Mirrored Rect under scale(-2, 3) keeps positive corner radii via abs.
+(t) Unmapped Text keeps the wrapper matrix composed outside its own transform.
+(u) SVG writes transform as W*M, round-trips opacity/lock/name, and rejects multi-child wrapper.
+(v) Test JSON preserves wrapper common fields and refuses a wrapper missing matrix.
+(w) Quarter-turn ArcTo updates x_rotation to 90 degrees exactly.
 """
 
 from __future__ import annotations
@@ -29,19 +38,30 @@ from document.document import Document, ElementSelection, Selection
 from document.model import Model
 from geometry.element import (
     ArcTo,
+    ClosePath,
     Color,
+    CurveTo,
     Ellipse,
     Fill,
     Group,
     Layer,
+    Line,
+    LineTo,
+    Mask,
     MoveTo,
     Path,
+    Polygon,
+    Polyline,
+    QuadTo,
     Rect,
+    SmoothCurveTo,
+    SmoothQuadTo,
     Stroke,
+    Text,
     Transform,
     TransformedElem,
 )
-from geometry.svg import document_to_svg, svg_to_document
+from geometry.svg import _matrix_value, document_to_svg, svg_to_document
 from geometry.test_json import _element_json, parse_element_json
 
 
@@ -52,6 +72,10 @@ def _r(*, rx: float = 1.0, ry: float = 0.5, opacity: float = 1.0,
         stroke=Stroke(color=Color.BLACK, width=1.0),
         opacity=opacity, transform=transform, id="child",
     )
+
+
+def _off(child, m: Transform, **kw) -> TransformedElem:
+    return TransformedElem(child=child, matrix=m, scale_strokes=False, **kw)
 
 
 def test_a_axis_aligned_scale_off_keeps_rect():
@@ -341,3 +365,180 @@ def test_n_bounds_boxes_child_through_matrix():
         matrix=Transform.scale(2.0, 3.0),
     )
     assert w.bounds() == (2.0, 3.0, 4.0, 6.0)
+
+
+def test_o_path_maps_every_command():
+    p = Path(d=(
+        MoveTo(1.0, 1.0),
+        LineTo(2.0, 1.0),
+        CurveTo(1.0, 2.0, 2.0, 2.0, 3.0, 1.0),
+        QuadTo(4.0, 2.0, 5.0, 1.0),
+        SmoothCurveTo(6.0, 2.0, 7.0, 1.0),
+        SmoothQuadTo(8.0, 1.0),
+        ClosePath(),
+    ))
+    m = Transform.translate(5.0, 7.0).multiply(Transform.scale(2.0, 3.0))
+    assert _off(p, m).released() == Path(d=(
+        MoveTo(7.0, 10.0),
+        LineTo(9.0, 10.0),
+        CurveTo(7.0, 13.0, 9.0, 13.0, 11.0, 10.0),
+        QuadTo(13.0, 13.0, 15.0, 10.0),
+        SmoothCurveTo(17.0, 13.0, 19.0, 10.0),
+        SmoothQuadTo(21.0, 10.0),
+        ClosePath(),
+    ))
+
+
+def test_p_line_polyline_polygon_and_group_map_geometry():
+    s = Transform.scale(2.0, 3.0)
+    line = Line(
+        x1=1.0, y1=1.0, x2=3.0, y2=2.0,
+        stroke=Stroke(color=Color.BLACK, width=1.0),
+        transform=Transform.scale(2.0, 2.0),
+    )
+    assert _off(line, s).released() == Line(
+        x1=4.0, y1=6.0, x2=12.0, y2=12.0,
+        stroke=Stroke(color=Color.BLACK, width=2.0),
+    )
+
+    pline = Polyline(points=((0.0, 0.0), (1.0, 2.0)))
+    assert _off(pline, s).released() == Polyline(
+        points=((0.0, 0.0), (2.0, 6.0)),
+    )
+
+    poly = Polygon(points=((0.0, 0.0), (1.0, 0.0), (0.0, 1.0)))
+    assert _off(poly, s).released() == Polygon(
+        points=((0.0, 0.0), (2.0, 0.0), (0.0, 3.0)),
+    )
+
+    grp = Group(children=(poly,), transform=Transform.translate(1.0, 1.0))
+    assert _off(grp, s).released() == Group(
+        children=(Polygon(points=((2.0, 3.0), (4.0, 3.0), (2.0, 6.0))),),
+    )
+
+
+def test_q_sheared_rect_to_path_preserves_paint_and_scales_dashes():
+    fill = Fill(color=Color.BLACK)
+    mask = Mask(subtree=Group())
+    rect = Rect(
+        x=1.0, y=1.0, width=4.0, height=2.0,
+        fill=fill,
+        stroke=Stroke(color=Color.BLACK, width=1.0, dash_pattern=(2.0, 1.0)),
+        opacity=0.5,
+        transform=Transform.scale(2.0, 2.0),
+        mask=mask,
+        name="r",
+        id="child",
+    )
+    assert _off(rect, Transform.shear(0.5, 0.0)).released() == Path(
+        d=(
+            MoveTo(3.0, 2.0),
+            LineTo(11.0, 2.0),
+            LineTo(13.0, 6.0),
+            LineTo(5.0, 6.0),
+            ClosePath(),
+        ),
+        fill=fill,
+        stroke=Stroke(color=Color.BLACK, width=2.0, dash_pattern=(4.0, 2.0)),
+        opacity=0.5,
+        mask=mask,
+        name="r",
+        id="child",
+    )
+
+
+def test_r_ellipse_zero_rotation_has_no_transform_and_scales_stroke():
+    el = Ellipse(
+        cx=0.0, cy=0.0, rx=2.0, ry=1.0,
+        stroke=Stroke(color=Color.BLACK, width=1.0),
+        transform=Transform.scale(2.0, 2.0),
+    )
+    assert _off(el, Transform.scale(2.0, 3.0)).released() == Ellipse(
+        cx=0.0, cy=0.0, rx=8.0, ry=6.0,
+        stroke=Stroke(color=Color.BLACK, width=2.0),
+    )
+
+
+def test_s_mirrored_rect_keeps_positive_radii():
+    assert _off(_r(), Transform.scale(-2.0, 3.0)).released() == Rect(
+        x=-10.0, y=3.0, width=8.0, height=6.0, rx=2.0, ry=1.5,
+        stroke=Stroke(color=Color.BLACK, width=1.0),
+        id="child",
+    )
+
+
+def test_t_unmapped_element_keeps_composed_transform():
+    s = Transform.scale(2.0, 3.0)
+    t = Text(x=1.0, y=2.0, content="a")
+    assert _off(t, s).released() == Text(x=1.0, y=2.0, content="a", transform=s)
+
+    own = Transform.translate(1.0, 1.0)
+    t_own = Text(x=1.0, y=2.0, content="a", transform=own)
+    assert _off(t_own, s).released() == Text(
+        x=1.0, y=2.0, content="a", transform=s.multiply(own),
+    )
+
+
+def test_u_svg_transform_order_common_attrs_and_multi_child_refusal():
+    child = Rect(
+        x=3.0, y=3.0, width=12.0, height=12.0,
+        stroke=Stroke(color=Color.BLACK, width=3.0),
+        id="c",
+    )
+    own = Transform.translate(6.0, 9.0)
+    mat = Transform.scale(2.0, 3.0)
+    w = _off(
+        child, mat,
+        transform=own, id="w", name="wrap", opacity=0.5, locked=True,
+    )
+    doc = Document(layers=(Layer(name="Layer 1", children=(w,)),))
+    svg = document_to_svg(doc)
+    assert f' transform="{_matrix_value(own.multiply(mat))}"' in svg
+    assert svg_to_document(svg).layers == doc.layers
+
+    two_children = (
+        '<svg xmlns="http://www.w3.org/2000/svg"'
+        ' xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape">\n'
+        '  <g inkscape:groupmode="layer" inkscape:label="L">\n'
+        '    <g data-jas-live="transformed" data-jas-scale-strokes="false"'
+        ' transform="matrix(2,0,0,3,0,0)">\n'
+        '      <rect x="4" y="4" width="16" height="16"/>\n'
+        '      <rect x="40" y="4" width="16" height="16"/>\n'
+        '    </g>\n'
+        '  </g>\n'
+        '</svg>'
+    )
+    elem = svg_to_document(two_children).get_element((0, 0))
+    assert isinstance(elem, Group) and len(elem.children) == 2
+
+
+def test_v_test_json_wrapper_common_fields_and_missing_matrix():
+    w = TransformedElem(
+        child=_r(),
+        matrix=Transform.scale(2.0, 3.0),
+        scale_strokes=True,
+        id="w",
+        name="wrap",
+        opacity=0.5,
+        locked=True,
+        transform=Transform.translate(1.0, 2.0),
+    )
+    raw = json.loads(_element_json(w))
+    assert parse_element_json(raw) == w
+    raw.pop("matrix")
+    with pytest.raises(ValueError, match="no matrix"):
+        parse_element_json(raw)
+
+
+def test_w_quarter_turn_arc_rotates_x_rotation_exactly():
+    p = Path(d=(
+        MoveTo(0.0, 0.0),
+        ArcTo(rx=2.0, ry=1.0, x_rotation=0.0, large_arc=False, sweep=True,
+              x=4.0, y=0.0),
+    ))
+    q = Transform(a=0.0, b=1.0, c=-1.0, d=0.0)
+    assert _off(p, q).released() == Path(d=(
+        MoveTo(0.0, 0.0),
+        ArcTo(rx=2.0, ry=1.0, x_rotation=90.0, large_arc=False, sweep=True,
+              x=0.0, y=4.0),
+    ))
