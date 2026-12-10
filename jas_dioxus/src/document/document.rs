@@ -349,6 +349,10 @@ impl Document {
     pub fn bounds(&self) -> (f64, f64, f64, f64) {
         let index = crate::document::id_index::rebuild_id_index(self);
         let resolver = crate::document::id_index::IndexResolver(&index);
+        // Keep the accumulator as the extremes `(min_x, min_y, max_x, max_y)`,
+        // as `resolved_children_bounds` does one level down and as the
+        // reference does: a running `(x, y, w, h)` re-derives each max as
+        // `x + w` and can land an ulp off it from the third occupied layer on.
         let mut acc: Option<(f64, f64, f64, f64)> = None;
         for layer in &self.layers {
             let Some((x, y, w, h)) = crate::geometry::element::resolved_bounds_with(
@@ -359,17 +363,13 @@ impl Document {
                 continue;
             };
             acc = Some(match acc {
-                None => (x, y, w, h),
-                Some((ax, ay, aw, ah)) => {
-                    let min_x = ax.min(x);
-                    let min_y = ay.min(y);
-                    let max_x = (ax + aw).max(x + w);
-                    let max_y = (ay + ah).max(y + h);
-                    (min_x, min_y, max_x - min_x, max_y - min_y)
-                }
+                None => (x, y, x + w, y + h),
+                Some((ax, ay, bx, by)) => (ax.min(x), ay.min(y), bx.max(x + w), by.max(y + h)),
             });
         }
-        acc.unwrap_or((0.0, 0.0, 0.0, 0.0))
+        acc.map_or((0.0, 0.0, 0.0, 0.0), |(ax, ay, bx, by)| {
+            (ax, ay, bx - ax, by - ay)
+        })
     }
 
     /// Return a reference to the element at the given path.

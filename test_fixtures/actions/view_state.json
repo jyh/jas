@@ -539,5 +539,46 @@
     },
     "expected_can_undo": false,
     "expected_can_redo": false
+  },
+  {
+    "_doc": [
+      "Document.bounds() unions occupied layers by their EXTREMES (min x, min y,",
+      "max x, max y) and computes width and height once at the end, as",
+      "resolved_children_bounds does one level down and as the reference does.",
+      "three_layer_row.svg holds three layers each with one rect (y=0, height=40",
+      "px): Layer 1 at x=47.9 width=33.5, Layer 2 at x=176.1 width=105.7, and",
+      "Layer 3 at x=27.8 width=40.5. Importing at the 0.75 px->pt scale gives",
+      "layer boxes (35.925, 0, 25.125, 30), (132.075, 0, 79.275, 30) and",
+      "(20.85, 0, 30.375, 30) pt. Keeping extremes gives min x = 20.85 and",
+      "max x = 132.075 + 79.275 = 211.35, so w = 190.5 and h = 30. With",
+      "padding = 20 on an 800x600 viewport:",
+      "  z  = min(760 / 190.5, 560 / 30) = 3.989501312335958",
+      "  px = 400 - (20.85 + 95.25) * z  = -63.18110236220474",
+      "  py = 300 - 15 * z               = 240.15748031496062",
+      "A running (x, y, w, h) union instead re-derives max x at the third layer",
+      "as 35.925 + 175.425 = 211.35000000000002, so w = 190.50000000000003 and",
+      "it lands an ulp off at (3.9895013123359573, -63.18110236220474,",
+      "240.15748031496065)."
+    ],
+    "name": "fit_in_window_unions_three_layers_by_their_extremes",
+    "setup_svg": "three_layer_row.svg",
+    "view": {
+      "zoom_level": 3.0,
+      "view_offset_x": 500.0,
+      "view_offset_y": 400.0,
+      "viewport_w": 800.0,
+      "viewport_h": 600.0
+    },
+    "actions": [
+      { "action": "fit_in_window", "params": {} }
+    ],
+    "expected_json": "view_state_three_layer_row_unchanged_expected.json",
+    "expected_view": {
+      "zoom_level": 3.989501312335958,
+      "view_offset_x": -63.18110236220474,
+      "view_offset_y": 240.15748031496062
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
   }
 ]
