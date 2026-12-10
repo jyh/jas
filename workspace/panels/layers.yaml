@@ -309,6 +309,7 @@ state:
     type: list
     item_type: path
     default: []
+    per_document: true
     description: >
       The layers panel's TREE selection: the paths of the rows the artist has
       selected in the panel (path markers, not element ids), independent of
@@ -323,6 +324,8 @@ state:
       `panel_selection`, so the panel's own bind and keyboard rows read a
       key nothing wrote. (The line this replaced called the entries
       "element IDs"; they are paths.)
+      Per document (SCHEMA.md, Per-Document State): each open document holds
+      its own, and a document switch shows that document's.
 
   isolation_stack:
     type: list
@@ -346,6 +349,7 @@ state:
     item_type: path
     default: []
     persist: true
+    per_document: true
     description: >
       The paths (lists of child indices) of the collapsed containers in the
       tree; a container not listed is expanded. Persists across sessions.
@@ -354,16 +358,21 @@ state:
       expression could index by path). A path names a POSITION, not an
       element: inserting, deleting or reordering a sibling above an entry
       moves it onto another element, as both native trees behave.
+      Per document (SCHEMA.md, Per-Document State): each open document holds
+      its own, and a document switch shows that document's.
 
   renaming_element:
     type: list
     item_type: number
     default: null
     nullable: true
+    per_document: true
     description: >
       The path of the element being renamed inline, or null. A path, not an
       element id (ids are optional; STATUS-jas item 38), with the same
       position caveat as collapsed_paths.
+      Per document (SCHEMA.md, Per-Document State): each open document holds
+      its own, and a document switch shows that document's.
 
   drag_active:
     type: bool
@@ -375,22 +384,28 @@ state:
     item_type: number
     default: null
     nullable: true
+    per_document: true
     description: >
       The path of the element soloed by an Option-click on its eye, or null
       when nothing is soloed. A second Option-click on the same path restores
       solo_saved; a plain eye click clears both. A path, not an element id
       (STATUS-jas item 8; this and solo_saved replace `solo_state`, which held
       ids in a map that no expression could write).
+      Per document (SCHEMA.md, Per-Document State): each open document holds
+      its own, and a document switch shows that document's.
 
   solo_saved:
     type: list
     item_type: list
     default: []
+    per_document: true
     description: >
       The soloed element's siblings as they were before the solo, as
       [path, visibility] pairs (visibility "preview", "outline" or
       "invisible"), so the unsolo restores each one exactly, an Outline
       sibling included. Empty when nothing is soloed.
+      Per document (SCHEMA.md, Per-Document State): each open document holds
+      its own, and a document switch shows that document's.
 
   next_layer_color_index:
     type: number
