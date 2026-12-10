@@ -8146,6 +8146,56 @@ pub(crate) mod tests {
         );
     }
 
+    /// Law: every JSON number in a shared corpus, document, or FFI call lands
+    /// on the same nearest IEEE-754 f64 in every port (matching Python's `json`
+    /// and Swift's `JSONSerialization`).
+    /// Defect: `serde_json`'s default float parser is not correctly rounded —
+    /// e.g. `240.15748031496062` reads as `240.15748031496065`, the next f64
+    /// up.
+    /// Cure: enable `serde_json`'s `float_roundtrip` feature in `Cargo.toml`.
+    #[test]
+    fn json_reader_reads_the_nearest_f64() {
+        let literals = [
+            "240.15748031496062",
+            "240.15748031496065",
+            "253.84076828674802",
+            "959.7451819098103",
+            "-451.37681906657724",
+            "-193.97951526816757",
+            "949.6649046639513",
+        ];
+        let json = format!("[{}]", literals.join(", "));
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let arr = parsed.as_array().unwrap();
+        assert_eq!(
+            arr.len(),
+            7,
+            "expected 7 parsed JSON numbers, got {}",
+            arr.len()
+        );
+        // Control: the first two literals are adjacent f64s, so a reader that
+        // collapses the pair cannot pass.
+        let first_expected: f64 = literals[0].parse().unwrap();
+        let second_expected: f64 = literals[1].parse().unwrap();
+        assert_ne!(
+            first_expected.to_bits(),
+            second_expected.to_bits(),
+            "control failed: {} and {} must parse to distinct f64s",
+            literals[0],
+            literals[1]
+        );
+        for (lit, val) in literals.iter().zip(arr.iter()) {
+            let expected: f64 = lit.parse().unwrap();
+            let got = val.as_f64().unwrap();
+            assert_eq!(
+                got.to_bits(),
+                expected.to_bits(),
+                "serde_json read literal {lit} as {got:?} instead of {expected:?} \
+                 (enable serde_json's float_roundtrip feature)"
+            );
+        }
+    }
+
     // ---------------------------------------------------------------
     // Toolbar and menu structure tests
     // ---------------------------------------------------------------
