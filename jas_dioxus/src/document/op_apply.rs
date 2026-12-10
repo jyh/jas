@@ -3808,3 +3808,148 @@ mod clipboard_payload_tests {
         assert_eq!(selection_clipboard_svg(&doc_with(vec![])), None);
     }
 }
+
+#[cfg(test)]
+mod scale_wrap_corpus_tests {
+    use super::wrap_scale_over_paths;
+    use crate::document::document::ElementPath;
+    use crate::geometry::element::Transform;
+    use crate::geometry::test_json::{document_to_test_json, test_json_to_document};
+    use serde_json::Value;
+    use std::path::Path;
+
+    fn json_diff(got: &Value, expected: &Value, path: &str) -> Option<String> {
+        match (got, expected) {
+            (Value::Null, Value::Null) => None,
+            (Value::Bool(a), Value::Bool(b)) if a == b => None,
+            (Value::String(a), Value::String(b)) if a == b => None,
+            (Value::Number(a), Value::Number(b)) => {
+                let (Some(fa), Some(fb)) = (a.as_f64(), b.as_f64()) else {
+                    return Some(format!("{path}: non-f64 number got={a}, expected={b}"));
+                };
+                if (fa - fb).abs() <= 1e-9 {
+                    None
+                } else {
+                    Some(format!("{path}: got {fa}, expected {fb}"))
+                }
+            }
+            (Value::Array(ga), Value::Array(ea)) => {
+                if ga.len() != ea.len() {
+                    return Some(format!(
+                        "{path}: array length got {}, expected {}",
+                        ga.len(),
+                        ea.len()
+                    ));
+                }
+                for (i, (gv, ev)) in ga.iter().zip(ea.iter()).enumerate() {
+                    if let Some(d) = json_diff(gv, ev, &format!("{path}[{i}]")) {
+                        return Some(d);
+                    }
+                }
+                None
+            }
+            (Value::Object(gm), Value::Object(em)) => {
+                let mut keys: Vec<&String> = gm.keys().chain(em.keys()).collect();
+                keys.sort();
+                keys.dedup();
+                for k in keys {
+                    match (gm.get(k), em.get(k)) {
+                        (Some(gv), Some(ev)) => {
+                            if let Some(d) = json_diff(gv, ev, &format!("{path}.{k}")) {
+                                return Some(d);
+                            }
+                        }
+                        (None, Some(_)) => return Some(format!("{path}: missing key `{k}`")),
+                        (Some(_), None) => return Some(format!("{path}: unexpected key `{k}`")),
+                        (None, None) => unreachable!(),
+                    }
+                }
+                None
+            }
+            _ => Some(format!("{path}: got {got}, expected {expected}")),
+        }
+    }
+
+    /// Shared Scale wrap parity corpus (`test_fixtures/algorithms/scale_wrap.json`,
+    /// `wrap_scale_over_paths` vectors).
+    /// Reference twin: `workspace_interpreter/tests/test_scale_wrap_corpus.py`.
+    /// Swift twin: `JasSwift/Tests/Document/ScaleWrapCorpusTests.swift::scaleWrapCorpusMatchesInEveryVector`.
+    #[test]
+    fn scale_wrap_corpus_matches_in_every_vector() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../test_fixtures")
+            .join("algorithms/scale_wrap.json");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+        let corpus: Value = serde_json::from_str(&text)
+            .unwrap_or_else(|e| panic!("failed to parse {}: {e}", path.display()));
+        let vectors = corpus["vectors"]
+            .as_array()
+            .expect("scale_wrap.json must carry a 'vectors' array");
+        let wrap_vectors: Vec<&Value> = vectors
+            .iter()
+            .filter(|v| v["function"].as_str() == Some("wrap_scale_over_paths"))
+            .collect();
+        assert!(
+            wrap_vectors.len() >= 13,
+            "expected at least 13 wrap_scale_over_paths vectors, got {}",
+            wrap_vectors.len()
+        );
+
+        let mut failures: Vec<String> = Vec::new();
+        for vec in &wrap_vectors {
+            let name = vec["name"].as_str().unwrap_or("<unnamed>");
+            let doc_str = serde_json::to_string(&vec["document"])
+                .unwrap_or_else(|e| panic!("{name}: failed to serialize document: {e}"));
+            let doc = test_json_to_document(&doc_str);
+            let paths: Vec<ElementPath> = vec["paths"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{name}: missing 'paths' array"))
+                .iter()
+                .map(|p| {
+                    p.as_array()
+                        .unwrap_or_else(|| panic!("{name}: path entry is not an array"))
+                        .iter()
+                        .map(|idx| idx.as_u64().unwrap_or_else(|| panic!("{name}: index not u64")) as usize)
+                        .collect()
+                })
+                .collect();
+            let m = &vec["matrix"];
+            let matrix = Transform {
+                a: m["a"].as_f64().unwrap_or_else(|| panic!("{name}: matrix.a not f64")),
+                b: m["b"].as_f64().unwrap_or_else(|| panic!("{name}: matrix.b not f64")),
+                c: m["c"].as_f64().unwrap_or_else(|| panic!("{name}: matrix.c not f64")),
+                d: m["d"].as_f64().unwrap_or_else(|| panic!("{name}: matrix.d not f64")),
+                e: m["e"].as_f64().unwrap_or_else(|| panic!("{name}: matrix.e not f64")),
+                f: m["f"].as_f64().unwrap_or_else(|| panic!("{name}: matrix.f not f64")),
+            };
+            let scale_strokes = vec["scale_strokes"]
+                .as_bool()
+                .unwrap_or_else(|| panic!("{name}: scale_strokes not bool"));
+            let corners = match &vec["corners"] {
+                Value::Null => None,
+                Value::Array(arr) if arr.len() == 2 => Some((
+                    arr[0].as_f64().unwrap_or_else(|| panic!("{name}: corners[0] not f64")),
+                    arr[1].as_f64().unwrap_or_else(|| panic!("{name}: corners[1] not f64")),
+                )),
+                other => panic!("{name}: unexpected corners value: {other}"),
+            };
+
+            let out = wrap_scale_over_paths(&doc, &paths, &matrix, scale_strokes, corners);
+            let emitted = document_to_test_json(&out);
+            let got: Value = serde_json::from_str(&emitted)
+                .unwrap_or_else(|e| panic!("{name}: emitted invalid test JSON: {e}\n{emitted}"));
+            if let Some(diff) = json_diff(&got, &vec["expected"], "$") {
+                failures.push(format!("{name}: {diff}"));
+            }
+        }
+
+        assert!(
+            failures.is_empty(),
+            "{} of {} wrap_scale_over_paths vectors differ:\n{}",
+            failures.len(),
+            wrap_vectors.len(),
+            failures.join("\n")
+        );
+    }
+}

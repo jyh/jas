@@ -457,7 +457,7 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
     m.insert("align_to".into(), J::String(ap.align_to.as_str().into()));
     m.insert(
         "key_object_path".into(),
-        match &ap.key_object_path {
+        match &st.align_key() {
             Some(p) => serde_json::json!({"__path__": p}),
             None => J::Null,
         },
@@ -562,7 +562,7 @@ pub(crate) fn build_live_state_map(st: &AppState) -> serde_json::Map<String, ser
     // panel `init:` reads on open.
     let ap = &st.align_panel;
     m.insert("align_to".into(), J::String(ap.align_to.as_str().into()));
-    m.insert("align_key_object_path".into(), match &ap.key_object_path {
+    m.insert("align_key_object_path".into(), match &st.align_key() {
         Some(p) => serde_json::json!({"__path__": p}),
         None => J::Null,
     });

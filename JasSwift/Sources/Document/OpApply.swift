@@ -1490,12 +1490,6 @@ func wrapScaleOverPaths(
     return newDoc.replacing(selection: selection)
 }
 
-/// The factor the STORED stroke width is multiplied by, so the DRAWN width is
-/// what SCALE_TOOL.md § Apply behavior says. The scale is stored as a transform,
-/// which already scales the drawn stroke by √|sx·sy|: Scale Strokes ON leaves
-/// the width (nil), OFF divides it. Exact for a uniform scale; the non-uniform
-/// residue is a spec question (10-17 pack ask 4). Mirrors Rust
-/// `op_apply::stroke_compensation`.
 func cornerCompensation(sx: Double, sy: Double, scaleCorners: Bool) -> (Double, Double)? {
     // Mirrors Rust `op_apply::corner_compensation`: under the stored transform
     // the radii already draw ×|sx|, ×|sy|; ON leaves them, OFF divides.
@@ -1503,6 +1497,12 @@ func cornerCompensation(sx: Double, sy: Double, scaleCorners: Bool) -> (Double, 
     scaleCorners || sx == 0 || sy == 0 ? nil : (1.0 / abs(sx), 1.0 / abs(sy))
 }
 
+/// The factor the STORED stroke width is multiplied by, so the DRAWN width is
+/// what SCALE_TOOL.md § Apply behavior says. The scale is stored as a transform,
+/// which already scales the drawn stroke by √|sx·sy|: Scale Strokes ON leaves
+/// the width (nil), OFF divides it. Exact for a uniform scale; the non-uniform
+/// residue is a spec question (10-17 pack ask 4). Mirrors Rust
+/// `op_apply::stroke_compensation`.
 func strokeCompensation(sx: Double, sy: Double, scaleStrokes: Bool) -> Double? {
     let f = TransformApply.strokeWidthFactor(sx: sx, sy: sy)
     // A degenerate (zero) factor collapses the shape: nothing to compensate.

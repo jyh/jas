@@ -80,7 +80,8 @@
         "rust",
         "swift"
       ],
-      "port_symmetry": false,
+      "port_symmetry": true,
+      "runner_symmetry": true,
       "checker": null,
       "checker_gap": "None needed: each case pins the four AlignInput fields its runner must read back from align_panel_content, so each runner compares against the corpus directly.",
       "claim_style": {

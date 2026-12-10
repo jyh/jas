@@ -21,6 +21,18 @@ on plain rects) do not reach:
     no undo step.
 (h) The unjournaled preview path passes both ``copy`` and ``wrap`` through.
 (i) The drag form uses ``state.transform_reference_point`` as its pivot.
+(j) ``drag_to_scale_factors`` applies the 1e-9 guard on y alone.
+(k) Shift with a zero product gives ``+0.0`` (positive sign) on both axes.
+(l) Any non-translation own-transform entry (a, b, c, d) forces nesting.
+(m) An absorbed wrapper with ``transform=None`` composes ``S * M`` cleanly.
+(n) Non-bool ``state.scale_corners`` falls back to False in ``doc.scale.apply``.
+(o) Explicit spec ``scale_corners`` beats ``state.scale_corners``.
+(p) Unjournaled preview honors ``state.transform_reference_point``.
+(q) Drag form forwards ``shift`` to ``drag_to_scale_factors``.
+(r) Drag form passes ``press_y`` and ``(rx, ry)`` to ``drag_to_scale_factors``.
+(s) Journaled ``apply_scale`` records ``scale_corners=True`` on the op.
+(t) Unjournaled preview forwards ``scale_corners=True``.
+(u) Unjournaled preview forwards ``scale_strokes=False``.
 """
 
 from __future__ import annotations
@@ -331,3 +343,232 @@ def test_i_drag_form_uses_transform_reference_point():
         c.transform.e,
         c.transform.f,
     ) == pytest.approx((2.0, 0.0, 0.0, 3.0, 0.0, 0.0))
+
+
+# (j) drag_to_scale_factors applies the 1e-9 guard on y alone.
+def test_j_drag_to_scale_factors_guards_y_axis_alone():
+    assert drag_to_scale_factors(10.0, 0.0, 20.0, 30.0, 0.0, 0.0, False) == (
+        pytest.approx(2.0),
+        pytest.approx(1.0),
+    )
+
+
+# (k) Shift with a zero product yields positive zero (+0.0) on both axes.
+def test_k_drag_to_scale_factors_shift_zero_product_is_positive_zero():
+    sx, sy = drag_to_scale_factors(10.0, 10.0, 0.0, 30.0, 0.0, 0.0, True)
+    assert (sx, sy) == (pytest.approx(0.0), pytest.approx(0.0))
+    assert math.copysign(1.0, sx) == 1.0
+    assert math.copysign(1.0, sy) == 1.0
+
+
+# (l) Any single non-translation own-transform entry (a, b, c, d) forces nesting.
+@pytest.mark.parametrize(
+    "own",
+    [
+        Transform(a=2.0),
+        Transform(b=0.5),
+        Transform(c=0.5),
+        Transform(d=2.0),
+    ],
+    ids=["a", "b", "c", "d"],
+)
+def test_l_non_translation_own_transform_entry_nests(own):
+    leaf = _rounded("r")
+    w = TransformedElem(
+        child=leaf,
+        matrix=Transform.scale(2.0, 3.0),
+        scale_strokes=False,
+        transform=own,
+    )
+    doc = _doc_of([w], [ElementSelection.all((0, 0))])
+    s = Transform.scale(1.5, 1.5)
+    out = wrap_scale_over_paths(doc, [(0, 0)], s, False, None)
+    outer = out.get_element((0, 0))
+    assert isinstance(outer, TransformedElem)
+    assert outer.child == w
+    assert outer.matrix == s
+
+
+# (m) Absorbed wrapper with no own transform composes S * M cleanly.
+def test_m_absorbed_wrapper_with_no_own_transform():
+    leaf = _rounded("r")
+    m = Transform.scale(2.0, 3.0)
+    w = TransformedElem(child=leaf, matrix=m, scale_strokes=True, transform=None)
+    doc = _doc_of([w], [ElementSelection.all((0, 0))])
+    s = Transform.scale(1.5, 1.5)
+    out = wrap_scale_over_paths(doc, [(0, 0)], s, True, None)
+    absorbed = out.get_element((0, 0))
+    assert isinstance(absorbed, TransformedElem)
+    assert absorbed.child == leaf
+    assert absorbed.matrix == s.multiply(m)
+    assert absorbed.transform is None
+
+
+# (n) Non-bool state.scale_corners falls back to False.
+def test_n_non_bool_state_scale_corners_falls_back_to_false():
+    store = _store_with(
+        [_rounded("r", rx=2.0, ry=2.0)],
+        state_overrides={"scale_corners": ""},
+    )
+    _run(store, [{
+        "doc.scale.apply": {
+            "sx": 2.0,
+            "sy": 2.0,
+            "journal": True,
+        },
+    }])
+    c = store._held_model().document.layers[0].children[0]
+    assert isinstance(c, Rect)
+    assert (c.rx, c.ry) == (pytest.approx(1.0), pytest.approx(1.0))
+
+
+# (o) Explicit spec scale_corners beats state.scale_corners.
+def test_o_spec_scale_corners_overrides_state():
+    store = _store_with(
+        [_rounded("r", rx=2.0, ry=2.0)],
+        state_overrides={"scale_corners": True},
+    )
+    _run(store, [{
+        "doc.scale.apply": {
+            "sx": 2.0,
+            "sy": 2.0,
+            "scale_corners": False,
+            "journal": True,
+        },
+    }])
+    c = store._held_model().document.layers[0].children[0]
+    assert isinstance(c, Rect)
+    assert (c.rx, c.ry) == (pytest.approx(1.0), pytest.approx(1.0))
+
+
+# (p) Unjournaled preview honors state.transform_reference_point.
+def test_p_preview_path_uses_transform_reference_point():
+    store = _store_with(
+        [_rounded("r", x=10.0, y=10.0, w=10.0, h=10.0)],
+        state_overrides={"transform_reference_point": [0.0, 0.0]},
+    )
+    _run(store, [{
+        "doc.scale.apply": {
+            "sx": 2.0,
+            "sy": 3.0,
+            "journal": False,
+        },
+    }])
+    c = store._held_model().document.layers[0].children[0]
+    assert isinstance(c, Rect)
+    assert c.transform is not None
+    assert (
+        c.transform.a,
+        c.transform.b,
+        c.transform.c,
+        c.transform.d,
+        c.transform.e,
+        c.transform.f,
+    ) == pytest.approx((2.0, 0.0, 0.0, 3.0, 0.0, 0.0))
+
+
+# (q) Drag form forwards shift to drag_to_scale_factors.
+def test_q_drag_form_forwards_shift():
+    store = _store_with(
+        [_rounded("r", x=10.0, y=10.0, w=10.0, h=10.0)],
+        state_overrides={"transform_reference_point": [0.0, 0.0]},
+    )
+    _run(store, [{
+        "doc.scale.apply": {
+            "press_x": 10.0,
+            "press_y": 10.0,
+            "cursor_x": 20.0,
+            "cursor_y": 30.0,
+            "shift": True,
+            "journal": True,
+        },
+    }])
+    c = store._held_model().document.layers[0].children[0]
+    assert isinstance(c, Rect)
+    assert c.transform is not None
+    root6 = math.sqrt(6.0)
+    assert (
+        c.transform.a,
+        c.transform.b,
+        c.transform.c,
+        c.transform.d,
+        c.transform.e,
+        c.transform.f,
+    ) == pytest.approx((root6, 0.0, 0.0, root6, 0.0, 0.0))
+
+
+# (r) Drag form passes press_y and (rx, ry) in order to drag_to_scale_factors.
+def test_r_drag_form_reads_press_y_and_pivot_order():
+    store = _store_with(
+        [_rounded("r", x=10.0, y=10.0, w=10.0, h=10.0)],
+        state_overrides={"transform_reference_point": [0.0, 5.0]},
+    )
+    _run(store, [{
+        "doc.scale.apply": {
+            "press_x": 10.0,
+            "press_y": 15.0,
+            "cursor_x": 20.0,
+            "cursor_y": 30.0,
+            "shift": False,
+            "journal": True,
+        },
+    }])
+    c = store._held_model().document.layers[0].children[0]
+    assert isinstance(c, Rect)
+    assert c.transform is not None
+    assert (
+        c.transform.a,
+        c.transform.b,
+        c.transform.c,
+        c.transform.d,
+        c.transform.e,
+        c.transform.f,
+    ) == pytest.approx((2.0, 0.0, 0.0, 2.5, 0.0, -7.5))
+
+
+# (s) Journaled apply_scale records scale_corners=True on the op.
+def test_s_journaled_apply_scale_records_scale_corners_true():
+    store = _store_with([_rounded("r", rx=2.0, ry=2.0)])
+    _run(store, [{
+        "doc.scale.apply": {
+            "sx": 2.0,
+            "sy": 2.0,
+            "scale_corners": True,
+            "journal": True,
+        },
+    }])
+    c = store._held_model().document.layers[0].children[0]
+    assert isinstance(c, Rect)
+    assert (c.rx, c.ry) == (pytest.approx(2.0), pytest.approx(2.0))
+
+
+# (t) Unjournaled preview forwards scale_corners=True.
+def test_t_preview_path_forwards_scale_corners_true():
+    store = _store_with([_rounded("r", rx=2.0, ry=2.0)])
+    _run(store, [{
+        "doc.scale.apply": {
+            "sx": 2.0,
+            "sy": 2.0,
+            "scale_corners": True,
+            "journal": False,
+        },
+    }])
+    c = store._held_model().document.layers[0].children[0]
+    assert isinstance(c, Rect)
+    assert (c.rx, c.ry) == (pytest.approx(2.0), pytest.approx(2.0))
+
+
+# (u) Unjournaled preview forwards scale_strokes=False.
+def test_u_preview_path_forwards_scale_strokes_false():
+    store = _store_with([_rounded("r", stroke_width=2.0)])
+    _run(store, [{
+        "doc.scale.apply": {
+            "sx": 2.0,
+            "sy": 2.0,
+            "scale_strokes": False,
+            "journal": False,
+        },
+    }])
+    c = store._held_model().document.layers[0].children[0]
+    assert isinstance(c, Rect)
+    assert c.stroke is not None and c.stroke.width == pytest.approx(1.0)

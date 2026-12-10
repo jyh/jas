@@ -136,7 +136,7 @@ web-sys = { version = "0.3", optional = true, features = [
     "CssStyleDeclaration",
 ] }
 serde = { version = "1", features = ["derive", "rc"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
 rmpv = { version = "1", features = ["with-serde"] }
 flate2 = "1"
 # Persistent map for the id->element index (REFERENCE_GRAPH.md §2.4): O(log n)
