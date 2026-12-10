@@ -503,5 +503,41 @@
     },
     "expected_can_undo": false,
     "expected_can_redo": false
+  },
+  {
+    "_doc": [
+      "An explicit anchor at (0, 0) is the screen's top-left corner, not",
+      "'no anchor': the zoom law (transcripts/ZOOM_TOOL.md, 'Anchor and clamp",
+      "math') treats only a NEGATIVE anchor (the declared -1 default) as the",
+      "viewport-centre sentinel.",
+      "  doc_ax = (0 - -100) / 2 = 50 ; doc_ay = (0 - -50) / 2 = 25",
+      "  z_new = 2.0 * 1.2 = 2.4",
+      "  px = 0 - 50 * 2.4 = -120 ; py = 0 - 25 * 2.4 = -60",
+      "A port testing the sentinel with `<= 0` instead of `< 0` would anchor",
+      "at the viewport centre and land at zoom_in_default_anchor's triple",
+      "(2.4, -200, -120). Every other anchored case in this file uses a",
+      "positive anchor, so until this case no shared vector could tell `< 0`",
+      "from `<= 0`."
+    ],
+    "name": "zoom_in_anchor_at_the_origin",
+    "setup_svg": "two_rects.svg",
+    "view": {
+      "zoom_level": 2.0,
+      "view_offset_x": -100.0,
+      "view_offset_y": -50.0,
+      "viewport_w": 800.0,
+      "viewport_h": 600.0
+    },
+    "actions": [
+      { "action": "zoom_in", "params": { "anchor_x": 0.0, "anchor_y": 0.0 } }
+    ],
+    "expected_json": "view_state_two_rects_unchanged_expected.json",
+    "expected_view": {
+      "zoom_level": 2.4,
+      "view_offset_x": -120.0,
+      "view_offset_y": -60.0
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
   }
 ]
