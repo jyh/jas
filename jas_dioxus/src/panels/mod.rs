@@ -86,7 +86,7 @@ pub(crate) fn panel_dispatch(
         PanelKind::Character => { character_panel::dispatch(cmd, addr, state); Vec::new() }
         PanelKind::Paragraph => paragraph_panel::dispatch(cmd, addr, state),
         PanelKind::Artboards => artboards_panel::dispatch(cmd, addr, state),
-        PanelKind::Align => { align_panel::dispatch(cmd, addr, state); Vec::new() }
+        PanelKind::Align => align_panel::dispatch(cmd, addr, state),
         PanelKind::Boolean => boolean_panel::dispatch(cmd, addr, state),
         PanelKind::Opacity => { opacity_panel::dispatch(cmd, addr, state); Vec::new() }
         PanelKind::MagicWand => { magic_wand_panel::dispatch(cmd, addr, state); Vec::new() }

@@ -472,17 +472,23 @@ public struct Document: Equatable {
     public var bounds: BBox {
         guard !layers.isEmpty else { return (0, 0, 0, 0) }
         let resolver = IdIndexResolver(index: rebuildIdIndex(self))
-        var acc: BBox?
+        // The accumulator keeps the EXTREMES (min x, min y, max x, max y), as
+        // `resolvedChildrenBounds` does one level down and as the reference
+        // does: a running (x, y, w, h) re-derives each max as x + w and can
+        // land an ulp off it from the third occupied layer on.
+        var acc: (Double, Double, Double, Double)?
         for layer in layers {
             guard let b = resolvedBoundsWith(.layer(layer), resolver, { $0.bounds })
             else { continue }
-            guard let a = acc else { acc = b; continue }
-            let minX = min(a.x, b.x), minY = min(a.y, b.y)
-            let maxX = max(a.x + a.width, b.x + b.width)
-            let maxY = max(a.y + a.height, b.y + b.height)
-            acc = (x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+            if let (ax, ay, bx, by) = acc {
+                acc = (min(ax, b.x), min(ay, b.y),
+                       max(bx, b.x + b.width), max(by, b.y + b.height))
+            } else {
+                acc = (b.x, b.y, b.x + b.width, b.y + b.height)
+            }
         }
-        return acc ?? (0, 0, 0, 0)
+        guard let (ax, ay, bx, by) = acc else { return (0, 0, 0, 0) }
+        return (x: ax, y: ay, width: bx - ax, height: by - ay)
     }
 
     /// Return the element at the given path.

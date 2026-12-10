@@ -21,6 +21,7 @@ for Selection is "disabled unless exactly one brushed stroke is selected".
 
 from __future__ import annotations
 
+import json
 import os
 
 import pytest
@@ -96,25 +97,41 @@ class TestBrushedStrokeFacts:
             assert ad["properties"][key]["type"] == "bool", key
 
 
+_BRUSH_REF_FIXTURE = os.path.join(
+    os.path.dirname(_WS), "test_fixtures", "brush_ref", "selection_brush_ref.json"
+)
+
+
+def _load_selection_brush_ref_cases() -> list[tuple[str, list, list, str | None, str | None]]:
+    with open(_BRUSH_REF_FIXTURE, encoding="utf-8") as f:
+        corpus = json.load(f)
+    cases = []
+    for case in corpus["cases"]:
+        children = []
+        for child in case["children"]:
+            kind = child["kind"]
+            if kind == "path":
+                children.append(_path(child["x"], child["stroke_brush"]))
+            elif kind == "rect":
+                children.append(_rect())
+            else:
+                raise ValueError(f"{case['name']}: unknown child kind {kind!r}")
+        selection = [[0, i] for i in case["selection"]]
+        cases.append((case["name"], children, selection, case["library"], case["slug"]))
+    return cases
+
+
 # (name, children, selection, expected_library, expected_slug).
-# G14 (row 409): the sole selected brushed stroke's brush id split at its FIRST
-# `/`, both None unless selection_is_single_brushed_stroke is True and for an
-# id with no `/`. Mirrors Rust's and Swift's table.
-SELECTION_BRUSH_REF_CASES = [
-    ("one brushed path", [_path(0, BRUSHED)], [[0, 0]], "default_brushes", "flat_10"),
-    ("a slug with a slash keeps it", [_path(0, "lib/a/b")], [[0, 0]], "lib", "a/b"),
-    ("brushed selected, plain not", [_path(0, BRUSHED), _path(60, None)], [[0, 0]], "default_brushes", "flat_10"),
-    ("one plain path", [_path(0, None)], [[0, 0]], None, None),
-    ("two brushed selected", [_path(0, BRUSHED), _path(60, BRUSHED)], [[0, 0], [0, 1]], None, None),
-    ("brushed + plain selected", [_path(0, BRUSHED), _path(60, None)], [[0, 0], [0, 1]], None, None),
-    ("an id with no slash", [_path(0, "flat_10")], [[0, 0]], None, None),
-    ("empty brush id", [_path(0, "")], [[0, 0]], None, None),
-    ("nothing selected", [_path(0, BRUSHED)], [], None, None),
-    ("a rect", [_rect()], [[0, 0]], None, None),
-]
+# G14 (row 409) / G79: the sole selected brushed stroke's brush id split at its
+# FIRST `/`, both None unless selection_is_single_brushed_stroke is True and for
+# an id with no `/`. Loaded from the shared corpus table.
+SELECTION_BRUSH_REF_CASES = _load_selection_brush_ref_cases()
 
 
 class TestSelectionBrushLibraryAndSlug:
+    def test_corpus_has_all_fourteen_cases(self):
+        assert len(SELECTION_BRUSH_REF_CASES) == 14
+
     @pytest.mark.parametrize(
         "name,children,selection,lib,slug",
         SELECTION_BRUSH_REF_CASES,

@@ -84,3 +84,23 @@ private func viewBox(_ svg: String) -> String? {
         #expect([f.x, f.y, f.w, f.h] == box(doc.bounds), "document \(i)")
     }
 }
+
+/// The union keeps its EXTREMES (min x, min y, max x, max y) and takes the width
+/// and height once, at the end, as `resolvedChildrenBounds` does one level down
+/// and as the reference's `Document.bounds` does. A running (x, y, w, h) re-derives
+/// each max as x + width, and from the third occupied layer on that can land an
+/// ulp off: here 35.925 + 175.425 = 211.35000000000002 at the third layer, so the
+/// width read 190.50000000000003 where the extremes give 211.35 - 20.85 = 190.5.
+/// The boxes are `three_layer_row.svg`'s in pt (each survives the test-JSON round
+/// trip, so the reference reads the same doubles). Fit in Window frames this box
+/// (`documentBounds`), so the shared corpus case
+/// `fit_in_window_unions_three_layers_by_their_extremes` pins the same law.
+@Test func documentBoundsKeepsTheUnionsExtremes() {
+    let doc = Document(layers: [
+        Layer(children: [.rect(Rect(x: 35.925, y: 0, width: 25.125, height: 30))]),
+        Layer(children: [.rect(Rect(x: 132.075, y: 0, width: 79.275, height: 30))]),
+        Layer(children: [.rect(Rect(x: 20.85, y: 0, width: 30.375, height: 30))]),
+    ])
+    #expect(box(doc.bounds) == [20.85, 0, 190.5, 30],
+            "the width is the extremes' difference, 190.5, not a re-derived max's")
+}

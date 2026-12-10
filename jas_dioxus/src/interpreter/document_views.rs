@@ -518,26 +518,55 @@ mod tests {
         }
     }
 
-    /// G14 (row 409): `selection_brush_library` and `selection_brush_slug` split
-    /// the sole selected brushed stroke's brush id at its FIRST `/`, both null
-    /// unless `selection_is_single_brushed_stroke` is true and for an id with
-    /// no `/`. Mirrors the reference's and Swift's table.
+    /// G14 (row 409) / G79: `selection_brush_library` and `selection_brush_slug`
+    /// split the sole selected brushed stroke's brush id at its FIRST `/`, both
+    /// null unless `selection_is_single_brushed_stroke` is true and for an id
+    /// with no `/`. Reads the shared corpus `test_fixtures/brush_ref/selection_brush_ref.json`.
     #[test]
     fn selection_brush_library_and_slug_match_the_reference_table() {
-        let cases: Vec<(&str, Vec<Element>, Vec<usize>, Option<&str>, Option<&str>)> = vec![
-            ("one brushed path", vec![path(0.0, B)], vec![0], Some("default_brushes"), Some("flat_10")),
-            ("a slug with a slash keeps it", vec![path(0.0, Some("lib/a/b"))], vec![0], Some("lib"), Some("a/b")),
-            ("brushed selected, plain not", vec![path(0.0, B), path(60.0, None)], vec![0], Some("default_brushes"), Some("flat_10")),
-            ("one plain path", vec![path(0.0, None)], vec![0], None, None),
-            ("two brushed selected", vec![path(0.0, B), path(60.0, B)], vec![0, 1], None, None),
-            ("brushed + plain selected", vec![path(0.0, B), path(60.0, None)], vec![0, 1], None, None),
-            ("an id with no slash", vec![path(0.0, Some("flat_10"))], vec![0], None, None),
-            ("empty brush id", vec![path(0.0, Some(""))], vec![0], None, None),
-            ("nothing selected", vec![path(0.0, B)], vec![], None, None),
-            ("a rect", vec![rect(0.0, 0.0, 10.0, 10.0)], vec![0], None, None),
-            ("a stale selection path", vec![path(0.0, B)], vec![7], None, None),
-        ];
-        for (name, children, sel, lib, slug) in cases {
+        let fixture_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../test_fixtures/{}", "brush_ref/selection_brush_ref.json"));
+        let raw = std::fs::read_to_string(&fixture_path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", fixture_path.display()));
+        let corpus: Value = serde_json::from_str(&raw)
+            .expect("parse selection_brush_ref.json");
+        let cases = corpus["cases"]
+            .as_array()
+            .expect("selection_brush_ref cases array");
+        assert_eq!(cases.len(), 14, "selection_brush_ref corpus must hold 14 cases");
+        fn opt_str<'a>(v: &'a Value, name: &str, field: &str) -> Option<&'a str> {
+            if v.is_null() {
+                None
+            } else {
+                Some(
+                    v.as_str()
+                        .unwrap_or_else(|| panic!("{name}: {field} must be string or null")),
+                )
+            }
+        }
+        for case in cases {
+            let name = case["name"].as_str().expect("case name");
+            let children: Vec<Element> = case["children"]
+                .as_array()
+                .expect("case children")
+                .iter()
+                .map(|c| match c["kind"].as_str().expect("child kind") {
+                    "path" => path(
+                        c["x"].as_f64().expect("path x"),
+                        opt_str(&c["stroke_brush"], name, "stroke_brush"),
+                    ),
+                    "rect" => rect(0.0, 0.0, 10.0, 10.0),
+                    other => panic!("{name}: unknown child kind {other:?}"),
+                })
+                .collect();
+            let sel: Vec<usize> = case["selection"]
+                .as_array()
+                .expect("case selection")
+                .iter()
+                .map(|i| i.as_u64().expect("selection index") as usize)
+                .collect();
+            let lib = opt_str(&case["library"], name, "library");
+            let slug = opt_str(&case["slug"], name, "slug");
             let m = model_with(children, &sel);
             assert_eq!(selection_brush_ref(m.document()), (lib, slug), "{name}: helper");
             let v = active_document_view(&m, &[], &[], None);

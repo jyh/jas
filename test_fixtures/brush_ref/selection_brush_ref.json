@@ -1,0 +1,134 @@
+{
+  "_doc": "active_document.selection_brush_library and active_document.selection_brush_slug (workspace/runtime_contexts.yaml): the sole selected brushed stroke's stroke_brush id split at its first `/`, giving the substring before it (library) and the substring after it (slug). Both are null unless selection_is_single_brushed_stroke is true, and both are null when the id contains no `/`. When the id contains `/`, an empty part on either side is an empty string, not null.",
+  "cases": [
+    {
+      "name": "one brushed path",
+      "children": [
+        {"kind": "path", "x": 0.0, "stroke_brush": "default_brushes/flat_10"}
+      ],
+      "selection": [0],
+      "library": "default_brushes",
+      "slug": "flat_10"
+    },
+    {
+      "name": "a slug with a slash keeps it",
+      "children": [
+        {"kind": "path", "x": 0.0, "stroke_brush": "lib/a/b"}
+      ],
+      "selection": [0],
+      "library": "lib",
+      "slug": "a/b"
+    },
+    {
+      "name": "brushed selected, plain not",
+      "children": [
+        {"kind": "path", "x": 0.0, "stroke_brush": "default_brushes/flat_10"},
+        {"kind": "path", "x": 60.0, "stroke_brush": null}
+      ],
+      "selection": [0],
+      "library": "default_brushes",
+      "slug": "flat_10"
+    },
+    {
+      "name": "one plain path",
+      "children": [
+        {"kind": "path", "x": 0.0, "stroke_brush": null}
+      ],
+      "selection": [0],
+      "library": null,
+      "slug": null
+    },
+    {
+      "name": "two brushed selected",
+      "children": [
+        {"kind": "path", "x": 0.0, "stroke_brush": "default_brushes/flat_10"},
+        {"kind": "path", "x": 60.0, "stroke_brush": "default_brushes/flat_10"}
+      ],
+      "selection": [0, 1],
+      "library": null,
+      "slug": null
+    },
+    {
+      "name": "brushed + plain selected",
+      "children": [
+        {"kind": "path", "x": 0.0, "stroke_brush": "default_brushes/flat_10"},
+        {"kind": "path", "x": 60.0, "stroke_brush": null}
+      ],
+      "selection": [0, 1],
+      "library": null,
+      "slug": null
+    },
+    {
+      "name": "an id with no slash",
+      "children": [
+        {"kind": "path", "x": 0.0, "stroke_brush": "flat_10"}
+      ],
+      "selection": [0],
+      "library": null,
+      "slug": null
+    },
+    {
+      "name": "empty brush id",
+      "children": [
+        {"kind": "path", "x": 0.0, "stroke_brush": ""}
+      ],
+      "selection": [0],
+      "library": null,
+      "slug": null
+    },
+    {
+      "name": "nothing selected",
+      "children": [
+        {"kind": "path", "x": 0.0, "stroke_brush": "default_brushes/flat_10"}
+      ],
+      "selection": [],
+      "library": null,
+      "slug": null
+    },
+    {
+      "name": "a rect",
+      "children": [
+        {"kind": "rect"}
+      ],
+      "selection": [0],
+      "library": null,
+      "slug": null
+    },
+    {
+      "name": "a stale selection path",
+      "children": [
+        {"kind": "path", "x": 0.0, "stroke_brush": "default_brushes/flat_10"}
+      ],
+      "selection": [7],
+      "library": null,
+      "slug": null
+    },
+    {
+      "name": "an empty slug",
+      "children": [
+        {"kind": "path", "x": 0.0, "stroke_brush": "lib/"}
+      ],
+      "selection": [0],
+      "library": "lib",
+      "slug": ""
+    },
+    {
+      "name": "an empty library",
+      "children": [
+        {"kind": "path", "x": 0.0, "stroke_brush": "/flat_10"}
+      ],
+      "selection": [0],
+      "library": "",
+      "slug": "flat_10"
+    },
+    {
+      "name": "a lone slash",
+      "children": [
+        {"kind": "path", "x": 0.0, "stroke_brush": "/"}
+      ],
+      "selection": [0],
+      "library": "",
+      "slug": ""
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 288 40" width="288" height="40">
+  <g inkscape:groupmode="layer" inkscape:label="Layer 1">
+    <rect x="47.9" y="0" width="33.5" height="40" fill="rgb(255,0,0)" stroke="none"/>
+  </g>
+  <g inkscape:groupmode="layer" inkscape:label="Layer 2">
+    <rect x="176.1" y="0" width="105.7" height="40" fill="rgb(0,128,0)" stroke="none"/>
+  </g>
+  <g inkscape:groupmode="layer" inkscape:label="Layer 3">
+    <rect x="27.8" y="0" width="40.5" height="40" fill="rgb(0,0,255)" stroke="none"/>
+  </g>
+</svg>

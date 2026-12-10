@@ -138,6 +138,21 @@
       },
       "notes": "The effective brush a canvas draws a brushed path with (row 410): the master library brush with the element's stroke_brush_overrides object laid over it, key by key and shallow; absent, empty, unparseable or non-object overrides give the master. Both ACTIVE canvases (the web's draw_brushed_path, the Mac's drawBrushedPath) call the one function the corpus pins. The reference has no canvas, so it is not a consumer."
     },
+    "test_fixtures/brush_ref": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "reference",
+        "rust"
+      ],
+      "port_symmetry": false,
+      "checker": null,
+      "checker_gap": "None needed: each case pins the selection_brush_library and selection_brush_slug values its runner must produce for the sole selected brushed stroke's stroke_brush id, so each runner compares against the corpus directly.",
+      "claim_style": {
+        "reference": "os.path.join segments (workspace_interpreter/tests/test_brush_panel_spec.py)",
+        "rust": "read call (format!(\"../test_fixtures/{}\", \"brush_ref/selection_brush_ref.json\") in src/interpreter/document_views.rs)"
+      },
+      "notes": "Pins how active_document.selection_brush_library and active_document.selection_brush_slug (workspace/runtime_contexts.yaml) split the sole selected brushed stroke's stroke_brush id at its first `/`, returning null unless selection_is_single_brushed_stroke is true and returning null when no `/` is present, with empty parts kept as empty strings. Two runners read it today: the reference (workspace_interpreter/tests/test_brush_panel_spec.py) and Rust (jas_dioxus/src/interpreter/document_views.rs). Swift builds the same two fields and reads the table in a later item."
+    },
     "test_fixtures/character_apply": {
       "kind": "fixtures",
       "required_consumers": [
