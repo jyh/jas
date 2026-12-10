@@ -737,7 +737,6 @@ pub fn App() -> Element {
                         Vec::new()
                     };
                 apply_pending_panel_writes(st, pending);
-                st.sync_align_key_object_from_selection();
             }));
         }
     };
@@ -812,7 +811,6 @@ pub fn App() -> Element {
                         (Vec::new(), None)
                     };
                 apply_pending_panel_writes(st, pending);
-                st.sync_align_key_object_from_selection();
                 // A dialog the tool opened (Scale's Alt-click) opens in the app's
                 // dialog signal (flask STATUS §285). Its params are VALUES
                 // resolved in the tool's scope, which `open_dialog` takes as such.
