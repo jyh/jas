@@ -1070,7 +1070,7 @@ fn set_app_state_field(
             }
         }
         "align_key_object_path" => {
-            st.align_panel.key_object_path = parse_path_value(val);
+            st.set_align_key(parse_path_value(val));
         }
         "align_distribute_spacing" => {
             if let Some(n) = val.as_f64() { st.align_panel.distribute_spacing = n; }
@@ -1219,7 +1219,7 @@ pub(crate) fn apply_set_panel_state_with_ctx(
             let ap = &st.align_panel;
             let panel_json = serde_json::json!({
                 "align_to": ap.align_to.as_str(),
-                "key_object_path": ap.key_object_path.as_ref()
+                "key_object_path": st.align_key().as_ref()
                     .map(|p| serde_json::json!({"__path__": p}))
                     .unwrap_or(serde_json::Value::Null),
                 "distribute_spacing_value": ap.distribute_spacing,
@@ -1228,7 +1228,7 @@ pub(crate) fn apply_set_panel_state_with_ctx(
             let bp = &st.boolean_panel;
             let state_json = serde_json::json!({
                 "align_to": ap.align_to.as_str(),
-                "align_key_object_path": ap.key_object_path.as_ref()
+                "align_key_object_path": st.align_key().as_ref()
                     .map(|p| serde_json::json!({"__path__": p}))
                     .unwrap_or(serde_json::Value::Null),
                 "align_distribute_spacing": ap.distribute_spacing,
@@ -1257,7 +1257,7 @@ pub(crate) fn apply_set_panel_state_with_ctx(
                 }
             }
             "key_object_path" => {
-                st.align_panel.key_object_path = parse_path_value(&resolved);
+                st.set_align_key(parse_path_value(&resolved));
             }
             "distribute_spacing_value" => {
                 if let Some(n) = resolved.as_f64() {
@@ -1821,7 +1821,7 @@ fn build_appstate_ctx(
         // press could not turn it off.
         let ap = &st.align_panel;
         m.insert("align_to".into(), serde_json::json!(ap.align_to.as_str()));
-        m.insert("align_key_object_path".into(), ap.key_object_path.as_ref()
+        m.insert("align_key_object_path".into(), st.align_key().as_ref()
             .map(|p| serde_json::json!({"__path__": p}))
             .unwrap_or(serde_json::Value::Null));
         m.insert("align_distribute_spacing".into(), serde_json::json!(ap.distribute_spacing));
@@ -11519,20 +11519,24 @@ mod tests {
     #[test]
     fn align_key_object_path_writes_parse_the_path() {
         let mut st = make_state_with_colors("ffffff", "000000");
+        if st.tabs.is_empty() {
+            st.tabs.push(crate::workspace::app_state::TabState::new());
+            st.active_tab = 0;
+        }
         set_app_state_field("align_key_object_path",
                             &serde_json::json!({"__path__": [0, 2]}), &mut st);
-        assert_eq!(st.align_panel.key_object_path, Some(vec![0, 2]));
+        assert_eq!(st.align_key(), Some(vec![0, 2]));
         set_app_state_field("align_key_object_path", &serde_json::Value::Null, &mut st);
-        assert_eq!(st.align_panel.key_object_path, None);
+        assert_eq!(st.align_key(), None);
 
         // The panel route: a non-string value passes through unevaluated;
         // a string is an expression, and align.yaml clears with "null".
         let set = serde_json::json!({"key": "key_object_path", "value": {"__path__": [1, 3]}});
         apply_set_panel_state_with_ctx(set.as_object().unwrap(), &mut st, None);
-        assert_eq!(st.align_panel.key_object_path, Some(vec![1, 3]));
+        assert_eq!(st.align_key(), Some(vec![1, 3]));
         let clear = serde_json::json!({"key": "key_object_path", "value": "null"});
         apply_set_panel_state_with_ctx(clear.as_object().unwrap(), &mut st, None);
-        assert_eq!(st.align_panel.key_object_path, None);
+        assert_eq!(st.align_key(), None);
     }
 
     #[test]
@@ -17264,6 +17268,29 @@ mod tests {
             Some(5.0),
             "Blob Brush OK keeps blob_brush_fidelity in tool bridge",
         );
+    }
+
+    #[test]
+    fn the_action_scopes_read_the_shown_tabs_align_key() {
+        let mut st = make_state_with_colors("ffffff", "000000");
+        while st.tabs.len() < 2 {
+            st.tabs.push(crate::workspace::app_state::TabState::new());
+        }
+        st.active_tab = 0;
+        st.set_align_key(Some(vec![0, 2]));
+        let ctx = build_appstate_ctx(&serde_json::Map::new(), &st);
+        assert!(matches!(
+            expr::eval("\"\" + as_path(state.align_key_object_path)", &ctx),
+            Value::Str(ref s) if s == "0.2"
+        ));
+        for expr_str in ["panel.key_object_path", "state.align_key_object_path"] {
+            let sps = serde_json::json!({"key": "key_object_path", "value": expr_str});
+            apply_set_panel_state_with_ctx(sps.as_object().unwrap(), &mut st, None);
+            assert_eq!(st.align_key(), Some(vec![0, 2]), "expr {expr_str}");
+        }
+        st.active_tab = 1;
+        let ctx_b = build_appstate_ctx(&serde_json::Map::new(), &st);
+        assert!(matches!(expr::eval("state.align_key_object_path", &ctx_b), Value::Null));
     }
 
     #[test]

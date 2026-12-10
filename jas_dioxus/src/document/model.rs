@@ -316,9 +316,10 @@ pub struct Model {
     /// half (persistence) that would be wrong.
     paste_run: Option<PasteRun>,
     /// The Align panel's key object, watched across document writes (ALIGN.md
-    /// §Panel state). The key lives with its panel (the engine's store, the
-    /// web's `AlignPanelState`), and the host registers and harvests it with
-    /// `align_host::harvest_key_object`. Each of the four document writers that
+    /// §Panel state). In the engine the key lives in its store, where the host
+    /// registers and harvests it with `align_host::harvest_key_object`; on the
+    /// web this watch IS the key (`AppState::align_key`). Each of the four
+    /// document writers that
     /// changes the selection marks it dropped when its path is no longer
     /// selected or the element at that path is not the one that was there
     /// (Group puts the new group at the key's path). Swift applies the same law

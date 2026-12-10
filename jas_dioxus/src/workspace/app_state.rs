@@ -478,16 +478,15 @@ impl Default for GradientPanelState {
 /// Align panel state — mirrors the four fields documented in
 /// `transcripts/ALIGN.md` §Panel state:
 /// - `align_to`: selection target mode.
-/// - `key_object_path`: path of the designated key object while
-///   in key_object mode; `None` when no key is designated.
 /// - `distribute_spacing`: explicit gap in points for Distribute
 ///   Spacing operations in key-object mode.
 /// - `use_preview_bounds`: whether operations consult preview
 ///   (stroke-inclusive) bounds instead of geometric bounds.
+/// The designated key object is NOT here: it names an element of ONE document,
+/// so it lives on that tab's model (`AppState::align_key`).
 #[derive(Debug, Clone)]
 pub(crate) struct AlignPanelState {
     pub align_to: AlignTo,
-    pub key_object_path: Option<crate::document::document::ElementPath>,
     pub distribute_spacing: f64,
     pub use_preview_bounds: bool,
 }
@@ -500,7 +499,6 @@ impl Default for AlignPanelState {
     fn default() -> Self {
         Self {
             align_to: AlignTo::Selection,
-            key_object_path: None,
             distribute_spacing: 0.0,
             use_preview_bounds: false,
         }
@@ -1742,6 +1740,7 @@ impl AppState {
     /// false.
     pub(crate) fn reset_align_panel(&mut self) {
         self.align_panel = AlignPanelState::default();
+        self.set_align_key(None);
     }
 
     /// Make a compound shape from the current selection. Wraps
@@ -1854,7 +1853,7 @@ impl AppState {
     pub(crate) fn apply_align_operation(&mut self, op: &str) {
         let input = crate::interpreter::align_host::AlignInput {
             align_to: self.align_panel.align_to,
-            key_object_path: self.align_panel.key_object_path.clone(),
+            key_object_path: self.align_key(),
             distribute_spacing: self.align_panel.distribute_spacing,
             use_preview_bounds: self.align_panel.use_preview_bounds,
             artboard_selection: self.artboards_panel_selection.clone(),
@@ -1905,6 +1904,25 @@ impl AppState {
         std::mem::replace(&mut self.gradient_panel.picking, false)
     }
 
+    /// The Align key object of the ACTIVE document (ALIGN.md §Panel state).
+    /// It is the tab's model's key watch, so another tab never sees it (the
+    /// Mac keeps it in the document's model store, the engine in its one
+    /// document session), and a document write that leaves it out of the
+    /// selection has already marked it dropped, on every route: read here,
+    /// a dropped key is no key.
+    pub(crate) fn align_key(&self) -> Option<crate::document::document::ElementPath> {
+        self.tabs.get(self.active_tab)?.model.key_watch()
+            .filter(|w| !w.dropped).map(|w| w.path.clone())
+    }
+
+    /// Designate, replace or clear the ACTIVE document's Align key object.
+    /// With no tab open there is no document to hold one.
+    pub(crate) fn set_align_key(&mut self, key: Option<crate::document::document::ElementPath>) {
+        if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+            tab.model.set_key_watch(key.map(|path| crate::document::model::KeyWatch { path, dropped: false }));
+        }
+    }
+
     pub(crate) fn try_designate_align_key_object(&mut self, x: f64, y: f64) -> bool {
         if self.align_panel.align_to != AlignTo::KeyObject {
             return false;
@@ -1913,24 +1931,10 @@ impl AppState {
         // Caller passes canvas-element coordinates. The hit, the toggle and
         // the clear are `align_host`'s, which the engine's pointer route
         // calls too.
-        self.align_panel.key_object_path = crate::interpreter::align_host::designate_key_object(
-            &tab.model, self.align_panel.key_object_path.as_ref(), x, y);
+        let key = crate::interpreter::align_host::designate_key_object(
+            &tab.model, self.align_key().as_ref(), x, y);
+        self.set_align_key(key);
         true
-    }
-
-    /// Clear the key-object path if the previously-designated key
-    /// is no longer part of the current selection. Called after
-    /// any selection change to uphold the spec guarantee:
-    /// "Changing the selection so the key is no longer part of it
-    /// also clears the designation automatically." Idempotent
-    /// — safe to call when no key is designated.
-    pub(crate) fn sync_align_key_object_from_selection(&mut self) {
-        if self.align_panel.key_object_path.is_none() {
-            return;
-        }
-        let Some(tab) = self.tabs.get(self.active_tab) else { return; };
-        self.align_panel.key_object_path = crate::interpreter::align_host::key_object_after_selection(
-            tab.model.document(), self.align_panel.key_object_path.take());
     }
 
     /// Commit the 11 Justification-dialog field values onto every
@@ -2699,7 +2703,6 @@ mod align_panel_state_tests {
     fn align_panel_state_defaults_match_spec() {
         let s = AlignPanelState::default();
         assert_eq!(s.align_to, AlignTo::Selection);
-        assert!(s.key_object_path.is_none());
         assert_eq!(s.distribute_spacing, 0.0);
         assert!(!s.use_preview_bounds);
     }
@@ -2729,7 +2732,7 @@ mod align_panel_state_tests {
     fn app_state_default_includes_align_panel_with_defaults() {
         let st = AppState::new();
         assert_eq!(st.align_panel.align_to, AlignTo::Selection);
-        assert!(st.align_panel.key_object_path.is_none());
+        assert!(st.align_key().is_none());
         assert_eq!(st.align_panel.distribute_spacing, 0.0);
         assert!(!st.align_panel.use_preview_bounds);
     }
@@ -2737,13 +2740,18 @@ mod align_panel_state_tests {
     #[test]
     fn reset_align_panel_restores_all_defaults() {
         let mut st = AppState::new();
+        if st.tabs.is_empty() {
+            st.tabs.push(super::TabState::new());
+            st.active_tab = 0;
+        }
         st.align_panel.align_to = AlignTo::KeyObject;
-        st.align_panel.key_object_path = Some(vec![0, 1]);
+        st.set_align_key(Some(vec![0, 1]));
+        assert_eq!(st.align_key(), Some(vec![0, 1]));
         st.align_panel.distribute_spacing = 12.0;
         st.align_panel.use_preview_bounds = true;
         st.reset_align_panel();
         assert_eq!(st.align_panel.align_to, AlignTo::Selection);
-        assert!(st.align_panel.key_object_path.is_none());
+        assert!(st.align_key().is_none());
         assert_eq!(st.align_panel.distribute_spacing, 0.0);
         assert!(!st.align_panel.use_preview_bounds);
     }
@@ -2878,7 +2886,7 @@ mod align_panel_state_tests {
         );
         // Align To defaults to Selection, so intercept must not fire.
         assert!(!st.try_designate_align_key_object(25.0, 25.0));
-        assert!(st.align_panel.key_object_path.is_none());
+        assert!(st.align_key().is_none());
     }
 
     #[test]
@@ -2894,7 +2902,7 @@ mod align_panel_state_tests {
         st.align_panel.align_to = AlignTo::KeyObject;
         let consumed = st.try_designate_align_key_object(25.0, 25.0);
         assert!(consumed);
-        assert_eq!(st.align_panel.key_object_path, Some(vec![0, 0]));
+        assert_eq!(st.align_key(), Some(vec![0, 0]));
     }
 
     #[test]
@@ -2910,7 +2918,7 @@ mod align_panel_state_tests {
         st.align_panel.align_to = AlignTo::KeyObject;
         st.try_designate_align_key_object(25.0, 25.0);
         st.try_designate_align_key_object(25.0, 25.0);
-        assert!(st.align_panel.key_object_path.is_none());
+        assert!(st.align_key().is_none());
     }
 
     #[test]
@@ -2924,10 +2932,10 @@ mod align_panel_state_tests {
             vec![vec![0, 0], vec![0, 1]],
         );
         st.align_panel.align_to = AlignTo::KeyObject;
-        st.align_panel.key_object_path = Some(vec![0, 0]);
+        st.set_align_key(Some(vec![0, 0]));
         // Click far off any selected rect.
         assert!(st.try_designate_align_key_object(500.0, 500.0));
-        assert!(st.align_panel.key_object_path.is_none());
+        assert!(st.align_key().is_none());
     }
 
     #[test]
@@ -2941,56 +2949,10 @@ mod align_panel_state_tests {
             vec![vec![0, 0], vec![0, 1]],
         );
         st.align_panel.align_to = AlignTo::KeyObject;
-        st.align_panel.key_object_path = Some(vec![0, 0]);
+        st.set_align_key(Some(vec![0, 0]));
         // Click on the second rect.
         st.try_designate_align_key_object(125.0, 25.0);
-        assert_eq!(st.align_panel.key_object_path, Some(vec![0, 1]));
-    }
-
-    #[test]
-    fn sync_align_key_object_noop_when_no_key() {
-        let rects = vec![
-            make_rect(0.0, 0.0, 50.0, 50.0),
-            make_rect(100.0, 0.0, 50.0, 50.0),
-        ];
-        let mut st = state_with_three_rects(
-            rects,
-            vec![vec![0, 0], vec![0, 1]],
-        );
-        st.sync_align_key_object_from_selection();
-        assert!(st.align_panel.key_object_path.is_none());
-    }
-
-    #[test]
-    fn sync_align_key_object_preserves_still_selected_key() {
-        let rects = vec![
-            make_rect(0.0, 0.0, 50.0, 50.0),
-            make_rect(100.0, 0.0, 50.0, 50.0),
-        ];
-        let mut st = state_with_three_rects(
-            rects,
-            vec![vec![0, 0], vec![0, 1]],
-        );
-        st.align_panel.key_object_path = Some(vec![0, 1]);
-        st.sync_align_key_object_from_selection();
-        assert_eq!(st.align_panel.key_object_path, Some(vec![0, 1]));
-    }
-
-    #[test]
-    fn sync_align_key_object_clears_when_key_no_longer_selected() {
-        // Selection is [0, 0] only; key references [0, 1] which is
-        // not selected.
-        let rects = vec![
-            make_rect(0.0, 0.0, 50.0, 50.0),
-            make_rect(100.0, 0.0, 50.0, 50.0),
-        ];
-        let mut st = state_with_three_rects(
-            rects,
-            vec![vec![0, 0]],
-        );
-        st.align_panel.key_object_path = Some(vec![0, 1]);
-        st.sync_align_key_object_from_selection();
-        assert!(st.align_panel.key_object_path.is_none());
+        assert_eq!(st.align_key(), Some(vec![0, 1]));
     }
 
     // The web method hands the align host every field it reads. Each arm
@@ -3052,7 +3014,7 @@ mod align_panel_state_tests {
         let mut st = state_with_three_rects(
             rects, vec![vec![0, 0], vec![0, 1], vec![0, 2]]);
         st.align_panel.align_to = AlignTo::KeyObject;
-        st.align_panel.key_object_path = Some(vec![0, 0]);
+        st.set_align_key(Some(vec![0, 0]));
         st.align_panel.distribute_spacing = 5.0;
         st.apply_align_operation("distribute_horizontal_spacing");
         assert_eq!(rect_x_at(&st, vec![0, 0]), 10.0);
@@ -3103,6 +3065,142 @@ mod align_panel_state_tests {
         assert_eq!(line.x1, 0.0);
         assert_eq!(line.x2, 0.0);
         assert_eq!(transform_at(&st, vec![0, 1]), Transform::IDENTITY);
+    }
+
+    fn tab_with_rects(st: &mut AppState, rects: Vec<Element>, selected: Vec<Vec<usize>>) {
+        use crate::geometry::element::LayerElem;
+        let mut tab = super::TabState::new();
+        let layer = Element::Layer(LayerElem {
+            children: rects.into_iter().map(std::rc::Rc::new).collect(),
+            isolated_blending: false,
+            knockout_group: false,
+            common: CommonProps {
+                name: Some("L".into()),
+                ..Default::default()
+            },
+            color: None,
+        });
+        let selection: Vec<ElementSelection> = selected.into_iter()
+            .map(ElementSelection::all)
+            .collect();
+        let doc = Document { layers: vec![layer], selected_layer: 0, selection, ..Document::default() };
+        tab.model.set_document_for_test(doc);
+        tab.model.zoom_level = 1.0;
+        tab.model.view_offset_x = 0.0;
+        tab.model.view_offset_y = 0.0;
+        st.tabs.push(tab);
+    }
+
+    fn key_in_a_then_b_shown() -> AppState {
+        let mut st = state_with_three_rects(
+            vec![
+                make_rect(0.0, 0.0, 50.0, 50.0),
+                make_rect(100.0, 0.0, 50.0, 50.0),
+            ],
+            vec![vec![0, 0], vec![0, 1]],
+        );
+        st.align_panel.align_to = AlignTo::KeyObject;
+        assert!(st.try_designate_align_key_object(125.0, 25.0));
+        assert_eq!(st.align_key(), Some(vec![0, 1]));
+        tab_with_rects(
+            &mut st,
+            vec![
+                make_rect(0.0, 0.0, 50.0, 50.0),
+                make_rect(300.0, 0.0, 50.0, 50.0),
+            ],
+            vec![vec![0, 0], vec![0, 1]],
+        );
+        st.active_tab = 1;
+        st
+    }
+
+    #[test]
+    fn a_key_designated_in_one_tab_does_not_act_in_another() {
+        let mut st = key_in_a_then_b_shown();
+        assert_eq!(st.align_key(), None);
+        st.apply_align_operation("align_left");
+        assert_eq!(rect_x_at(&st, vec![0, 0]), 0.0);
+        assert_eq!(rect_x_at(&st, vec![0, 1]), 300.0);
+    }
+
+    #[test]
+    fn a_return_to_the_tab_restores_its_key() {
+        let mut st = key_in_a_then_b_shown();
+        st.active_tab = 0;
+        assert_eq!(st.align_key(), Some(vec![0, 1]));
+    }
+
+    #[test]
+    fn a_hide_clears_the_key_with_no_canvas_press() {
+        let mut st = state_with_three_rects(
+            vec![
+                make_rect(0.0, 0.0, 50.0, 50.0),
+                make_rect(100.0, 0.0, 50.0, 50.0),
+            ],
+            vec![vec![0, 0], vec![0, 1]],
+        );
+        st.align_panel.align_to = AlignTo::KeyObject;
+        assert!(st.try_designate_align_key_object(125.0, 25.0));
+        assert_eq!(st.align_key(), Some(vec![0, 1]));
+        crate::document::controller::Controller::hide_selection(&mut st.tabs[0].model);
+        assert!(st.tabs[0].model.document().selection.is_empty());
+        assert_eq!(st.align_key(), None);
+    }
+
+    #[test]
+    fn a_selection_that_keeps_the_key_keeps_it() {
+        let mut st = state_with_three_rects(
+            vec![
+                make_rect(0.0, 0.0, 50.0, 50.0),
+                make_rect(100.0, 0.0, 50.0, 50.0),
+            ],
+            vec![vec![0, 0], vec![0, 1]],
+        );
+        st.align_panel.align_to = AlignTo::KeyObject;
+        assert!(st.try_designate_align_key_object(125.0, 25.0));
+        assert_eq!(st.align_key(), Some(vec![0, 1]));
+        crate::document::controller::Controller::select_all(&mut st.tabs[0].model);
+        assert_eq!(st.align_key(), Some(vec![0, 1]));
+    }
+
+    #[test]
+    fn a_key_designated_in_the_second_tab_is_that_tabs_alone() {
+        let mut st = state_with_three_rects(
+            vec![
+                make_rect(0.0, 0.0, 50.0, 50.0),
+                make_rect(100.0, 0.0, 50.0, 50.0),
+            ],
+            vec![vec![0, 0], vec![0, 1]],
+        );
+        tab_with_rects(
+            &mut st,
+            vec![
+                make_rect(0.0, 0.0, 50.0, 50.0),
+                make_rect(300.0, 0.0, 50.0, 50.0),
+            ],
+            vec![vec![0, 0], vec![0, 1]],
+        );
+        st.active_tab = 1;
+        st.align_panel.align_to = AlignTo::KeyObject;
+        assert!(st.try_designate_align_key_object(325.0, 25.0));
+        assert_eq!(st.align_key(), Some(vec![0, 1]));
+        st.active_tab = 0;
+        assert_eq!(st.align_key(), None);
+    }
+
+    #[test]
+    fn the_panel_scopes_read_the_shown_tabs_key() {
+        let mut st = key_in_a_then_b_shown();
+        let panel_b = crate::workspace::dock_panel::build_live_panel_overrides(&st);
+        let state_b = crate::workspace::dock_panel::build_live_state_map(&st);
+        assert_eq!(panel_b.get("key_object_path"), Some(&serde_json::Value::Null));
+        assert_eq!(state_b.get("align_key_object_path"), Some(&serde_json::Value::Null));
+        st.active_tab = 0;
+        let expected = serde_json::json!({"__path__": [0, 1]});
+        let panel_a = crate::workspace::dock_panel::build_live_panel_overrides(&st);
+        let state_a = crate::workspace::dock_panel::build_live_state_map(&st);
+        assert_eq!(panel_a.get("key_object_path"), Some(&expected));
+        assert_eq!(state_a.get("align_key_object_path"), Some(&expected));
     }
 }
 
