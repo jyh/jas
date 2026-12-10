@@ -305,15 +305,15 @@
    "file": "jas_dioxus/src/panels/align_panel.rs",
    "action": "reset_align_panel",
    "sites": 1,
-   "class": "E",
-   "reason": "AlignPanelState::default() is the YAML's four values"
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_yaml_menu)"
   },
   {
    "file": "jas_dioxus/src/panels/align_panel.rs",
    "action": "toggle_use_preview_bounds",
    "sites": 1,
-   "class": "E",
-   "reason": "the YAML's write lands in the same typed slot"
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_yaml_menu)"
   },
   {
    "file": "jas_dioxus/src/panels/artboards_panel.rs",
