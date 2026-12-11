@@ -471,8 +471,8 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
     // can't toggle between the static name and the text_input.
     m.insert(
         "renaming_artboard".into(),
-        match &st.artboards_renaming {
-            Some(id) => J::String(id.clone()),
+        match st.artboards_renaming() {
+            Some(id) => J::String(id),
             None => J::Null,
         },
     );
@@ -601,10 +601,10 @@ pub(crate) fn build_live_state_map(st: &AppState) -> serde_json::Map<String, ser
 
     // Layers panel UI state — included so the panel re-renders when
     // inline rename or twirl state changes.
-    if let Some(ref path) = st.layers_renaming {
+    if let Some(path) = st.layers_renaming() {
         m.insert("_layers_renaming".into(), serde_json::json!(path));
     }
-    let collapsed_count = st.layers_collapsed.len();
+    let collapsed_count = st.layers_collapsed_paths().len();
     m.insert("_layers_collapsed_count".into(), serde_json::Value::Number(collapsed_count.into()));
     // Include the FULL panel selection paths (not just the count) so
     // clicking from one row to another with the same selection size
@@ -618,7 +618,7 @@ pub(crate) fn build_live_state_map(st: &AppState) -> serde_json::Map<String, ser
     if let Some(ref dt) = st.layers_drag_target {
         m.insert("_layers_drag_target".into(), serde_json::json!(dt));
     }
-    if st.layers_context_menu.is_some() {
+    if st.layers_context_menu().is_some() {
         m.insert("_layers_context_menu".into(), serde_json::Value::Bool(true));
     }
     m.insert("_layers_search_query".into(), serde_json::Value::String(st.layers_search_query.clone()));

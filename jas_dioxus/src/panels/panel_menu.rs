@@ -681,7 +681,7 @@ fn live_panel_state(
             // corpus, 2026-10-12).
             (
                 "renaming_artboard",
-                st.artboards_renaming.clone().map(J::String).unwrap_or(J::Null),
+                st.artboards_renaming().map(J::String).unwrap_or(J::Null),
             ),
         ],
         "layers_panel_content" => {
@@ -715,13 +715,16 @@ fn live_panel_state(
                 // sorted so the published scope is deterministic; only
                 // membership is ever read (`tree_visible_rows`, the twirl icon).
                 ("collapsed_paths", {
-                    let mut paths: Vec<&Vec<usize>> = st.layers_collapsed.iter().collect();
-                    paths.sort();
-                    J::Array(paths.into_iter().map(|p| serde_json::json!(p)).collect())
+                    J::Array(
+                        st.layers_collapsed_paths()
+                            .into_iter()
+                            .map(|p| serde_json::json!(p))
+                            .collect(),
+                    )
                 }),
                 (
                     "renaming_element",
-                    st.layers_renaming.as_ref().map_or(J::Null, |p| serde_json::json!(p)),
+                    st.layers_renaming().as_ref().map_or(J::Null, |p| serde_json::json!(p)),
                 ),
                 // "Exit Isolation Mode" reads `panel.isolation_stack.length`;
                 // "Collect in New Layer" wants it EMPTY. Each entry is a path

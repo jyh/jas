@@ -593,6 +593,7 @@ mod tests {
             };
             let layout = WorkspaceLayout::default_layout();
             let mut state = test_app_state(layout);
+            state.tabs.push(crate::workspace::app_state::TabState::new());
             let before = panel_menu::panel_menu_ctx(content_id, &state)["panel"][key].clone();
             assert_ne!(
                 before, expected,
@@ -654,17 +655,11 @@ mod tests {
             boolean_panel: crate::workspace::app_state::BooleanPanelState::default(),
             opacity_panel: crate::workspace::app_state::OpacityPanelState::default(),
             swatches_panel: crate::workspace::app_state::SwatchesPanelState::default(),
-            layers_renaming: None,
-            layers_rename_draft: None,
-            layers_collapsed: std::collections::HashSet::new(),
-            layers_reveal_seen: None,
             layers_drag_target: None,
             layers_drag_source: None,
-            layers_context_menu: None,
             layers_search_query: String::new(),
             layers_type_filter: std::collections::HashSet::new(),
             layers_filter_dropdown_open: false,
-            artboards_renaming: None,
             artboards_reference_point: "center".to_string(),
             artboards_rearrange_dirty: false,
             symbols_selected: None,
