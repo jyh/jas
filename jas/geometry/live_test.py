@@ -760,3 +760,126 @@ def test_path_operand_honours_its_declared_fill_rule():
     )
     assert len(nz) == 1, f"non-zero fills the middle: {nz!r}"
     assert abs(abs(_ring_area(nz[0])) - 400.0) < 1e-9
+
+
+# ── CompoundShape.expand identity & preservation law ─────────────────────
+# Mirrors jas_dioxus/src/geometry/live.rs:2080-2169 (G77).
+
+
+def _rich_compound_kwargs(elem_id: str) -> dict:
+    from geometry.element import BlendMode, Color, Fill, Mask, Rect, Visibility
+
+    return {
+        "opacity": 0.25,
+        "blend_mode": BlendMode.MULTIPLY,
+        "transform": None,
+        "locked": False,
+        "visibility": Visibility.OUTLINE,
+        "mask": Mask(
+            subtree=Rect(
+                x=0.0,
+                y=0.0,
+                width=4.0,
+                height=4.0,
+                rx=0.0,
+                ry=0.0,
+                fill=Fill(color=Color.BLACK),
+            ),
+            clip=False,
+            invert=False,
+            disabled=False,
+            linked=True,
+            unlink_transform=None,
+        ),
+        "id": elem_id,
+    }
+
+
+def _assert_compound_is_rich(cs) -> None:
+    from geometry.element import BlendMode, Visibility
+
+    assert cs.opacity != 1.0, "fixture opacity decayed to default"
+    assert cs.blend_mode is not BlendMode.NORMAL, "fixture blend mode decayed to default"
+    assert cs.visibility is not Visibility.PREVIEW, "fixture visibility decayed"
+    assert cs.mask is not None, "fixture mask decayed to default"
+    assert cs.id is not None, "fixture must carry an id"
+
+
+def test_expand_of_a_split_compound_does_not_replicate_its_id():
+    """Mirrors Rust's ``expand_of_a_split_compound_does_not_replicate_its_id``."""
+    from geometry.element import CompoundOperation, CompoundShape, Polygon
+    from geometry.live import DEFAULT_PRECISION
+
+    cs = CompoundShape(
+        operation=CompoundOperation.EXCLUDE,
+        operands=(_rect_at(0.0, 0.0, 10.0, 10.0), _rect_at(5.0, 0.0, 10.0, 10.0)),
+        **_rich_compound_kwargs("cs-1"),
+    )
+    _assert_compound_is_rich(cs)
+    expanded = cs.expand(DEFAULT_PRECISION)
+    assert len(expanded) == 2, "XOR of two overlapping rects -> 2 rings"
+    boxes = []
+    for elem in expanded:
+        assert isinstance(elem, Polygon), f"expected Polygon, got {elem!r}"
+        b = _bbox(elem.points)
+        boxes.append((b[0], b[2]))
+    boxes.sort(key=lambda pair: pair[0])
+    assert abs(boxes[0][0] - 0.0) < 1e-9 and abs(boxes[0][1] - 5.0) < 1e-9, (
+        f"left bar should span x 0..5, got {boxes[0]!r}"
+    )
+    assert abs(boxes[1][0] - 10.0) < 1e-9 and abs(boxes[1][1] - 15.0) < 1e-9, (
+        f"right bar should span x 10..15, got {boxes[1]!r}"
+    )
+    assert [elem.id for elem in expanded] == [None, None], (
+        "a 1 -> N expansion may not hand its identity to any ring; "
+        "the effect layer mints instead"
+    )
+
+
+def test_expand_of_a_split_compound_copies_every_other_field_to_every_ring():
+    """Mirrors Rust's ``expand_of_a_split_compound_copies_every_other_field_to_every_ring``
+    (without ``name`` and ``tool_origin``, which Python's ``CompoundShape`` lacks).
+    """
+    from geometry.element import CompoundOperation, CompoundShape, Polygon
+    from geometry.live import DEFAULT_PRECISION
+
+    want = _rich_compound_kwargs("cs-1")
+    cs = CompoundShape(
+        operation=CompoundOperation.EXCLUDE,
+        operands=(_rect_at(0.0, 0.0, 10.0, 10.0), _rect_at(5.0, 0.0, 10.0, 10.0)),
+        **want,
+    )
+    _assert_compound_is_rich(cs)
+    expanded = cs.expand(DEFAULT_PRECISION)
+    assert len(expanded) == 2
+    for elem in expanded:
+        assert isinstance(elem, Polygon)
+        assert elem.opacity == want["opacity"]
+        assert elem.blend_mode == want["blend_mode"]
+        assert elem.visibility == want["visibility"]
+        assert elem.mask == want["mask"]
+        assert elem.transform == want["transform"]
+        assert elem.locked == want["locked"]
+
+
+def test_expand_of_a_single_ring_compound_keeps_its_identity():
+    """Mirrors Rust's ``expand_of_a_single_ring_compound_keeps_its_identity``."""
+    from geometry.element import CompoundOperation, CompoundShape, Polygon
+    from geometry.live import DEFAULT_PRECISION
+
+    cs = CompoundShape(
+        operation=CompoundOperation.UNION,
+        operands=(_rect_at(0.0, 0.0, 10.0, 10.0), _rect_at(5.0, 0.0, 10.0, 10.0)),
+        **_rich_compound_kwargs("cs-1"),
+    )
+    _assert_compound_is_rich(cs)
+    expanded = cs.expand(DEFAULT_PRECISION)
+    assert len(expanded) == 1, "union of two overlapping rects -> 1 ring"
+    assert isinstance(expanded[0], Polygon)
+    min_x, _, max_x, _ = _bbox(expanded[0].points)
+    assert abs(min_x - 0.0) < 1e-9 and abs(max_x - 15.0) < 1e-9, (
+        f"union should span x 0..15, got {min_x}..{max_x}"
+    )
+    assert expanded[0].id == "cs-1", (
+        "a 1 -> 1 expansion preserves the identity it could keep"
+    )

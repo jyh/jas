@@ -1591,11 +1591,21 @@ class CompoundShape(LiveElement):
         """Replace the compound shape with static Polygon element(s)
         derived from its evaluated geometry. Each emitted polygon
         carries the compound shape's own fill / stroke / common
-        props; the operand tree is discarded. Rings with fewer than
-        3 points are dropped. See BOOLEAN.md § Expand and Release
-        semantics.
+        props (opacity, transform, locked, visibility, blend_mode,
+        mask); the operand tree is discarded. Rings with fewer than
+        3 points are dropped.
+
+        Identity law (EDIT_SEMANTICS_FREEZE §3.6, mirroring Rust's
+        ``CompoundShape::expand``): a 1 -> 1 expansion (one surviving
+        ring) keeps ``self.id``; a 1 -> N split (two or more rings)
+        clears ``id`` to ``None`` so the document layer mints fresh
+        distinct ids. Python's ``CompoundShape`` has no ``name`` or
+        ``tool_origin`` field, so those two are not carried. See
+        BOOLEAN.md § Expand and Release semantics.
         """
-        ps = self.evaluate(precision)
+        rings = [ring for ring in self.evaluate(precision) if len(ring) >= 3]
+        identity_dies = len(rings) > 1
+        frag_id = None if identity_dies else self.id
         return [
             Polygon(
                 points=tuple(ring),
@@ -1605,8 +1615,11 @@ class CompoundShape(LiveElement):
                 transform=self.transform,
                 locked=self.locked,
                 visibility=self.visibility,
+                blend_mode=self.blend_mode,
+                mask=self.mask,
+                id=frag_id,
             )
-            for ring in ps if len(ring) >= 3
+            for ring in rings
         ]
 
     def release(self) -> tuple["Element", ...]:
