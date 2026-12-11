@@ -340,95 +340,6 @@ def _mint_one_unique_id(
     return None
 
 
-def _first_repeated_vertex(
-    ring: list[tuple[float, float]]
-) -> tuple[int, int] | None:
-    """First repeated vertex ``(i, j)`` with ``i < j`` and ``ring[i] == ring[j]``,
-    scanning ``j`` ascending then ``i`` ascending (so ``-0.0 == 0.0`` and
-    ``NaN != NaN``). Mirrors Rust's ``first_repeated_vertex`` in
-    ``jas_dioxus/src/algorithms/boolean.rs``."""
-    seen: dict[tuple[float, float], int] = {}
-    for j, (x, y) in enumerate(ring):
-        if math.isnan(x) or math.isnan(y):
-            continue
-        key = (x + 0.0, y + 0.0)
-        i = seen.get(key)
-        if i is not None:
-            return (i, j)
-        seen[key] = j
-    return None
-
-
-def _split_pinched_ring(
-    ring: list[tuple[float, float]], out: list[list[tuple[float, float]]]
-) -> None:
-    if len(ring) < 3:
-        return
-    repeat = _first_repeated_vertex(ring)
-    if repeat is None:
-        out.append(ring)
-        return
-    i, j = repeat
-    lobe = ring[i:j]
-    rest = ring[:i] + ring[j:]
-    _split_pinched_ring(lobe, out)
-    _split_pinched_ring(rest, out)
-
-
-def _split_pinched_rings(
-    rings: list[list[tuple[float, float]]]
-) -> list[list[tuple[float, float]]]:
-    """Cut every ring that revisits a vertex into separate simple rings,
-    lobe before remainder. Mirrors Rust's ``split_pinched_rings`` in
-    ``jas_dioxus/src/algorithms/boolean.rs`` (which ``jas/algorithms/boolean.py``
-    does not yet run at the end of ``_connect_edges``)."""
-    out: list[list[tuple[float, float]]] = []
-    for ring in rings:
-        _split_pinched_ring(ring, out)
-    return out
-
-
-def _bool_union(a, b):
-    from algorithms.boolean import boolean_union
-
-    return _split_pinched_rings(boolean_union(a, b))
-
-
-def _bool_intersect(a, b):
-    from algorithms.boolean import boolean_intersect
-
-    return _split_pinched_rings(boolean_intersect(a, b))
-
-
-def _bool_subtract(a, b):
-    from algorithms.boolean import boolean_subtract
-
-    return _split_pinched_rings(boolean_subtract(a, b))
-
-
-def _bool_exclude(a, b):
-    from algorithms.boolean import boolean_exclude
-
-    return _split_pinched_rings(boolean_exclude(a, b))
-
-
-def _element_to_polygon_set(elem, precision: float):
-    """Flatten ``elem`` to a PolygonSet, folding ``boolean_union`` across
-    Group/Layer children to match Rust's ``union_of_members`` in
-    ``jas_dioxus/src/geometry/live.rs``."""
-    from geometry.element import Group, Layer
-    from geometry.live import element_to_polygon_set
-
-    if isinstance(elem, (Group, Layer)):
-        if not elem.children:
-            return []
-        acc = _element_to_polygon_set(elem.children[0], precision)
-        for child in elem.children[1:]:
-            acc = _bool_union(acc, _element_to_polygon_set(child, precision))
-        return acc
-    return element_to_polygon_set(elem, precision)
-
-
 def apply_destructive_boolean(
     model,
     op_name: str,
@@ -444,6 +355,12 @@ def apply_destructive_boolean(
     Never opens or closes a transaction (``model.edit_document`` self-brackets
     only when no transaction is open, and joins an open one).
     """
+    from algorithms.boolean import (
+        boolean_exclude,
+        boolean_intersect,
+        boolean_subtract,
+        boolean_union,
+    )
     from document.artboard import generate_element_id
     from document.controller import element_ids
     from document.document import ElementSelection, Selection
@@ -455,6 +372,7 @@ def apply_destructive_boolean(
         Path,
         Polygon,
     )
+    from geometry.live import element_to_polygon_set
 
     if options is None:
         options = BooleanOptions()
@@ -483,11 +401,11 @@ def apply_destructive_boolean(
     precision = options.precision
 
     if op_name in ("union", "intersection", "exclude"):
-        operand_sets = [_element_to_polygon_set(e, precision) for e in elements]
+        operand_sets = [element_to_polygon_set(e, precision) for e in elements]
         fold_fn = {
-            "union": _bool_union,
-            "intersection": _bool_intersect,
-            "exclude": _bool_exclude,
+            "union": boolean_union,
+            "intersection": boolean_intersect,
+            "exclude": boolean_exclude,
         }[op_name]
         result = operand_sets[0]
         for b in operand_sets[1:]:
@@ -509,13 +427,13 @@ def apply_destructive_boolean(
             None,
         ))
     elif op_name in ("subtract_front", "crop"):
-        cutter = _element_to_polygon_set(elements[-1], precision)
+        cutter = element_to_polygon_set(elements[-1], precision)
         for survivor in elements[:-1]:
-            survivor_set = _element_to_polygon_set(survivor, precision)
+            survivor_set = element_to_polygon_set(survivor, precision)
             if op_name == "crop":
-                result = _bool_intersect(survivor_set, cutter)
+                result = boolean_intersect(survivor_set, cutter)
             else:
-                result = _bool_subtract(survivor_set, cutter)
+                result = boolean_subtract(survivor_set, cutter)
             outputs.append((
                 result,
                 _resolved_fill(survivor),
@@ -524,10 +442,10 @@ def apply_destructive_boolean(
                 _resolved_stroke_profile(survivor),
             ))
     elif op_name == "subtract_back":
-        cutter = _element_to_polygon_set(elements[0], precision)
+        cutter = element_to_polygon_set(elements[0], precision)
         for survivor in elements[1:]:
-            survivor_set = _element_to_polygon_set(survivor, precision)
-            result = _bool_subtract(survivor_set, cutter)
+            survivor_set = element_to_polygon_set(survivor, precision)
+            result = boolean_subtract(survivor_set, cutter)
             outputs.append((
                 result,
                 _resolved_fill(survivor),
@@ -538,17 +456,17 @@ def apply_destructive_boolean(
     elif op_name == "divide":
         accumulator: list[tuple[list, int]] = []
         for i, op_elem in enumerate(elements):
-            op_set = _element_to_polygon_set(op_elem, precision)
+            op_set = element_to_polygon_set(op_elem, precision)
             new_acc: list[tuple[list, int]] = []
             remaining = list(op_set)
             for existing_region, existing_idx in accumulator:
-                overlap = _bool_intersect(existing_region, op_set)
+                overlap = boolean_intersect(existing_region, op_set)
                 if overlap:
                     new_acc.append((overlap, i))
-                non_overlap = _bool_subtract(existing_region, op_set)
+                non_overlap = boolean_subtract(existing_region, op_set)
                 if non_overlap:
                     new_acc.append((non_overlap, existing_idx))
-                remaining = _bool_subtract(remaining, existing_region)
+                remaining = boolean_subtract(remaining, existing_region)
             if remaining:
                 new_acc.append((remaining, i))
             accumulator = new_acc
@@ -574,12 +492,12 @@ def apply_destructive_boolean(
                 None,
             ))
     elif op_name in ("trim", "merge"):
-        operand_sets = [_element_to_polygon_set(e, precision) for e in elements]
+        operand_sets = [element_to_polygon_set(e, precision) for e in elements]
         trimmed: list[tuple[list, Any, Any, int]] = []
         for i in range(len(elements)):
             region = list(operand_sets[i])
             for later in operand_sets[i + 1:]:
-                region = _bool_subtract(region, later)
+                region = boolean_subtract(region, later)
             if region:
                 trimmed.append((
                     region,
@@ -612,7 +530,7 @@ def apply_destructive_boolean(
                         if consumed[j]:
                             continue
                         if _fills_merge_equal(fill_i, trimmed[j][1]):
-                            merged = _bool_union(merged, trimmed[j][0])
+                            merged = boolean_union(merged, trimmed[j][0])
                             stroke_winner = trimmed[j][2]
                             group.append(trimmed[j][3])
                             consumed[j] = True

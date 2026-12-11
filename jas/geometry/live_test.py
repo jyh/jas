@@ -636,3 +636,74 @@ def test_dict_resolver_resolves_concepts_from_registry():
     ps = ge.evaluate_with(1.0, r, set())
     assert len(ps) == 1
     assert len(ps[0]) == 4
+
+
+def _point_in_ring(ring, pt):
+    px, py = pt
+    n = len(ring)
+    if n < 3:
+        return False
+    inside = False
+    j = n - 1
+    for i in range(n):
+        xi, yi = ring[i]
+        xj, yj = ring[j]
+        if ((yi > py) != (yj > py)
+                and px < (xj - xi) * (py - yi) / (yj - yi) + xi):
+            inside = not inside
+        j = i
+    return inside
+
+
+def _point_in_polygon_set(ps, pt):
+    return sum(1 for r in ps if _point_in_ring(r, pt)) % 2 == 1
+
+
+def test_a_containers_region_is_the_union_of_its_members_at_every_depth():
+    """Mirrors Rust's ``a_containers_region_is_the_union_of_its_members_at_every_depth``
+    in ``jas_dioxus/src/geometry/live.rs``.
+    """
+    from geometry.element import Group, Layer
+    from geometry.live import DEFAULT_PRECISION, element_to_polygon_set
+
+    pair = (_rect_at(0.0, 0.0, 100.0, 100.0), _rect_at(50.0, 0.0, 100.0, 100.0))
+    group = Group(children=pair)
+    layer = Layer(children=pair)
+    nested = Group(
+        children=(
+            Group(children=pair),
+            _rect_at(150.0, 0.0, 100.0, 100.0),
+        )
+    )
+    for label, elem, covered, uncovered in [
+        ("group", group, [25.0, 75.0, 125.0], [175.0, -5.0]),
+        ("layer", layer, [25.0, 75.0, 125.0], [175.0, -5.0]),
+        ("nested group", nested, [25.0, 75.0, 125.0, 200.0], [255.0, -5.0]),
+    ]:
+        ps = element_to_polygon_set(elem, DEFAULT_PRECISION)
+        for x in covered:
+            assert _point_in_polygon_set(ps, (x, 50.0)), (
+                f"{label}: x = {x} is inside a member and must be covered; rings = {ps!r}"
+            )
+        for x in uncovered:
+            assert not _point_in_polygon_set(ps, (x, 50.0)), (
+                f"{label}: x = {x} is outside every member; rings = {ps!r}"
+            )
+
+
+def test_a_one_member_container_is_its_members_rings_and_an_empty_one_is_empty():
+    """A one-member container returns its member's own rings unchanged (the fold
+    starts from the first member's set, not from an empty set through
+    ``boolean_union``, which would snap ``0.1 + 0.2`` onto the boolean grid);
+    an empty container flattens to ``[]``.
+    """
+    from geometry.element import Group, Polygon
+    from geometry.live import DEFAULT_PRECISION, element_to_polygon_set
+
+    pts = ((0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.1 + 0.2, 10.0))
+    poly = Polygon(points=pts)
+    assert element_to_polygon_set(poly, DEFAULT_PRECISION) == [list(pts)]
+    assert element_to_polygon_set(Group(children=(poly,)), DEFAULT_PRECISION) == [
+        list(pts)
+    ]
+    assert element_to_polygon_set(Group(children=()), DEFAULT_PRECISION) == []

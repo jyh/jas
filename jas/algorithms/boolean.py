@@ -727,7 +727,57 @@ def _connect_edges(events: list[_SweepEvent], order: list[int]) -> PolygonSet:
         if len(ring) >= 3:
             result.append(ring)
 
-    return result
+    # Split any ring that revisits a vertex: the walk above cannot tell which
+    # of two regions touching at a pinch vertex it is on, so it emits one
+    # self-touching ring where the answer is separate simple rings.
+    return _split_pinched_rings(result)
+
+
+def _first_repeated_vertex(
+    ring: list[tuple[float, float]]
+) -> tuple[int, int] | None:
+    """First repeated vertex ``(i, j)`` with ``i < j`` and ``ring[i] == ring[j]``,
+    scanning ``j`` ascending then ``i`` ascending (so ``-0.0 == 0.0`` and
+    ``NaN != NaN``). Mirrors Rust's ``first_repeated_vertex`` in
+    ``jas_dioxus/src/algorithms/boolean.rs``."""
+    seen: dict[tuple[float, float], int] = {}
+    for j, (x, y) in enumerate(ring):
+        if math.isnan(x) or math.isnan(y):
+            continue
+        key = (x + 0.0, y + 0.0)
+        i = seen.get(key)
+        if i is not None:
+            return (i, j)
+        seen[key] = j
+    return None
+
+
+def _split_pinched_ring(
+    ring: list[tuple[float, float]], out: list[list[tuple[float, float]]]
+) -> None:
+    if len(ring) < 3:
+        return
+    repeat = _first_repeated_vertex(ring)
+    if repeat is None:
+        out.append(ring)
+        return
+    i, j = repeat
+    lobe = ring[i:j]
+    rest = ring[:i] + ring[j:]
+    _split_pinched_ring(lobe, out)
+    _split_pinched_ring(rest, out)
+
+
+def _split_pinched_rings(
+    rings: list[list[tuple[float, float]]]
+) -> list[list[tuple[float, float]]]:
+    """Cut every ring that revisits a vertex into separate simple rings,
+    lobe before remainder. Mirrors Rust's ``split_pinched_rings`` in
+    ``jas_dioxus/src/algorithms/boolean.rs``."""
+    out: list[list[tuple[float, float]]] = []
+    for ring in rings:
+        _split_pinched_ring(ring, out)
+    return out
 
 
 # Wire the normalizer into _normalize_hook by importing the module after
