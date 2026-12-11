@@ -22,18 +22,9 @@
   },
   "not_run": {
     "reference": {
-      "boolean_crop": "algorithm_frozen",
-      "boolean_divide": "algorithm_frozen",
-      "boolean_exclude": "algorithm_frozen",
       "boolean_exclude_compound": "algorithm_frozen",
-      "boolean_intersection": "algorithm_frozen",
       "boolean_intersection_compound": "algorithm_frozen",
-      "boolean_merge": "algorithm_frozen",
-      "boolean_subtract_back": "algorithm_frozen",
-      "boolean_subtract_front": "algorithm_frozen",
       "boolean_subtract_front_compound": "algorithm_frozen",
-      "boolean_trim": "algorithm_frozen",
-      "boolean_union": "algorithm_frozen",
       "boolean_union_compound": "algorithm_frozen",
       "close_panel": "host_layout",
       "create_child": "host_layout",

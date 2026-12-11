@@ -10,6 +10,10 @@ from __future__ import annotations
 import math
 
 from workspace_interpreter.align_law import ALIGN_OPS
+from workspace_interpreter.boolean_law import (
+    DESTRUCTIVE_BOOLEAN_OPS,
+    run_destructive_boolean_on_store,
+)
 from workspace_interpreter.expr import evaluate
 from workspace_interpreter.state_store import StateStore, _native_view
 from workspace_interpreter.stroke_law import DASH_DEFAULT
@@ -1018,6 +1022,13 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
     for key in ALIGN_OPS:
         if key in effect:
             store.apply_align_operation(key)
+            return None
+
+    # The nine destructive Boolean operations (`boolean_union` ...
+    # `boolean_subtract_back`), mirroring Rust's `boolean_host::run`.
+    for key in DESTRUCTIVE_BOOLEAN_OPS:
+        if key in effect:
+            run_destructive_boolean_on_store(store, key)
             return None
 
     # doc.make_instance: { offset: <number> } — Object > Make Instance, an
