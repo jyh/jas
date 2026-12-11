@@ -100,6 +100,28 @@ pub(crate) struct Act(pub Rc<RefCell<dyn FnMut(Box<dyn FnOnce(&mut AppState)>)>>
 /// ``crate::workspace::app_state::EditingTarget``.
 pub(crate) use crate::document::model::EditingTarget;
 
+/// The panel selections that name objects of ONE document: the Layers panel's
+/// rows (element paths) and the Artboards panel's rows (artboard ids) with
+/// their shift-click anchor. Each tab holds its own (`TabState::panel_selections`),
+/// read through `AppState::layers_panel_selection`, `artboards_panel_selection`
+/// and `artboards_panel_anchor` and written through
+/// `AppState::panel_selections_mut`, so a selection made in one tab never acts
+/// in another: the Mac keeps them in the document's model store
+/// (`layersPanelSelection(model:)`, PanelMenu.swift) and the engine in its one
+/// document session. Artboard ids are the document's own and a file carries
+/// them (`document_to_svg`'s `inkscape:page id`), so two tabs can hold equal ids.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct TabPanelSelections {
+    /// The Layers panel's selected rows. Independent of element selection
+    /// (the select square). Used for menu operations and drag.
+    pub(crate) layers: Vec<Vec<usize>>,
+    /// The Artboards panel's selected artboard ids, tracked by stable id so
+    /// the selection survives a reorder (ARTBOARDS.md §Selection semantics).
+    pub(crate) artboards: Vec<String>,
+    /// The anchor id for a shift-click range in the Artboards panel.
+    pub(crate) artboards_anchor: Option<String>,
+}
+
 /// Per-tab state: each tab has its own document and tools.
 /// View state (zoom_level, view_offset_x, view_offset_y) lives on the
 /// inner Model so doc.zoom.* effects can mutate it directly.
@@ -141,6 +163,8 @@ pub(crate) struct TabState {
     /// document as the Mac's model store keeps them, read over the declared
     /// defaults by the live state map, the tool bridge, and the action scope.
     pub(crate) state: serde_json::Map<String, serde_json::Value>,
+    /// This document's Layers and Artboards panel selections ([`TabPanelSelections`]).
+    pub(crate) panel_selections: TabPanelSelections,
 }
 
 impl TabState {
@@ -203,7 +227,14 @@ impl TabState {
         static NEXT_TAB_ID: std::sync::atomic::AtomicUsize =
             std::sync::atomic::AtomicUsize::new(1);
         let id = NEXT_TAB_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Self { id, model, tools, saved_svg, state: serde_json::Map::new() }
+        Self {
+            id,
+            model,
+            tools,
+            saved_svg,
+            state: serde_json::Map::new(),
+            panel_selections: TabPanelSelections::default(),
+        }
     }
 }
 
@@ -288,9 +319,6 @@ pub(crate) struct AppState {
     /// Model's document setter; moving this one out of the render too is
     /// row 78 step 3.
     pub(crate) layers_reveal_seen: Option<Vec<Vec<usize>>>,
-    /// Panel-selected element paths in the layers panel. Independent of
-    /// element selection (select square). Used for menu operations and drag.
-    pub(crate) layers_panel_selection: Vec<Vec<usize>>,
     /// Active drag in the layers panel: drop target path and position.
     /// The drop inserts before the element at this path.
     pub(crate) layers_drag_target: Option<Vec<usize>>,
@@ -323,12 +351,6 @@ pub(crate) struct AppState {
     /// Whether the type filter dropdown is open.
     pub(crate) layers_filter_dropdown_open: bool,
 
-    /// Artboards panel — panel-selected artboard ids. Tracked by stable
-    /// id so selection survives reorder (ARTBOARDS.md §Selection
-    /// semantics).
-    pub(crate) artboards_panel_selection: Vec<String>,
-    /// Anchor id for shift-click range selection in the Artboards panel.
-    pub(crate) artboards_panel_anchor: Option<String>,
     /// Id of the artboard currently being renamed inline, or None.
     pub(crate) artboards_renaming: Option<String>,
     /// Reference-point widget preference. One of the 9 anchor names.
@@ -630,8 +652,8 @@ impl AppState {
     /// keys (`JasEngine::artboard_facts`).
     pub(crate) fn artboard_tool_facts(&self) -> serde_json::Value {
         serde_json::json!({
-            "artboards_panel_selection_ids": self.artboards_panel_selection,
-            "artboards_panel_anchor": self.artboards_panel_anchor,
+            "artboards_panel_selection_ids": self.artboards_panel_selection(),
+            "artboards_panel_anchor": self.artboards_panel_anchor(),
         })
     }
 
@@ -708,15 +730,12 @@ impl AppState {
             layers_rename_draft: None,
             layers_collapsed: std::collections::HashSet::new(),
             layers_reveal_seen: None,
-            layers_panel_selection: Vec::new(),
             layers_drag_target: None,
             layers_drag_source: None,
             layers_context_menu: None,
             layers_search_query: String::new(),
             layers_type_filter: std::collections::HashSet::new(),
             layers_filter_dropdown_open: false,
-            artboards_panel_selection: Vec::new(),
-            artboards_panel_anchor: None,
             artboards_renaming: None,
             artboards_reference_point: "center".to_string(),
             artboards_rearrange_dirty: false,
@@ -935,6 +954,36 @@ impl AppState {
     /// The ACTIVE tab's isolation stack, to change (`None` with no tab open).
     pub(crate) fn isolation_stack_mut(&mut self) -> Option<&mut Vec<Vec<usize>>> {
         self.tabs.get_mut(self.active_tab).map(|t| &mut t.model.isolation_stack)
+    }
+
+    /// The Layers panel's selection in the ACTIVE document (empty with no tab
+    /// open). It names rows of one document, so it lives on that tab
+    /// ([`TabPanelSelections`]).
+    pub(crate) fn layers_panel_selection(&self) -> &[Vec<usize>] {
+        match self.tabs.get(self.active_tab) {
+            Some(tab) => &tab.panel_selections.layers,
+            None => &[],
+        }
+    }
+
+    /// The Artboards panel's selection in the ACTIVE document, by artboard id
+    /// (empty with no tab open).
+    pub(crate) fn artboards_panel_selection(&self) -> &[String] {
+        match self.tabs.get(self.active_tab) {
+            Some(tab) => &tab.panel_selections.artboards,
+            None => &[],
+        }
+    }
+
+    /// The Artboards panel's shift-click anchor in the ACTIVE document.
+    pub(crate) fn artboards_panel_anchor(&self) -> Option<String> {
+        self.tabs.get(self.active_tab)?.panel_selections.artboards_anchor.clone()
+    }
+
+    /// The ACTIVE document's panel selections, to change (`None` with no tab
+    /// open: there is no document to hold one).
+    pub(crate) fn panel_selections_mut(&mut self) -> Option<&mut TabPanelSelections> {
+        self.tabs.get_mut(self.active_tab).map(|t| &mut t.panel_selections)
     }
 
     pub(crate) fn add_tab(&mut self, tab: TabState) {
@@ -1386,8 +1435,8 @@ impl AppState {
         if cw <= 0.0 || ch <= 0.0 { return; }
         // Cloned before the &mut borrow of self.tabs. Centring resolves
         // `active_document.current_artboard`, so it needs the Artboards
-        // panel's selection, which lives here on AppState.
-        let panel_selection = self.artboards_panel_selection.clone();
+        // panel's selection, which lives on the tab.
+        let panel_selection = self.artboards_panel_selection().to_vec();
         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
             let was_default = (tab.model.viewport_w - 888.0).abs() < 0.5
                 && (tab.model.viewport_h - 900.0).abs() < 0.5;
@@ -1463,7 +1512,7 @@ impl AppState {
             h,
             tab.model.document(),
             self.boolean_panel.precision,
-            &self.artboards_panel_selection,
+            self.artboards_panel_selection(),
             tab.model.mask_isolation_path.as_deref(),
             layers_isolation,
             &self.brush_libraries,
@@ -1856,7 +1905,7 @@ impl AppState {
             key_object_path: self.align_key(),
             distribute_spacing: self.align_panel.distribute_spacing,
             use_preview_bounds: self.align_panel.use_preview_bounds,
-            artboard_selection: self.artboards_panel_selection.clone(),
+            artboard_selection: self.artboards_panel_selection().to_vec(),
         };
         let Some(tab) = self.tabs.get_mut(self.active_tab) else { return; };
         crate::interpreter::align_host::apply_align_operation(&mut tab.model, op, &input);
@@ -2994,7 +3043,7 @@ mod align_panel_state_tests {
         doc.artboards = vec![board("aaa", 0.0), board("bbb", 200.0)];
         st.tabs[st.active_tab].model.set_document_for_test(doc);
         st.align_panel.align_to = AlignTo::Artboard;
-        st.artboards_panel_selection = vec!["bbb".into()];
+        st.panel_selections_mut().unwrap().artboards = vec!["bbb".into()];
         st.apply_align_operation("align_left");
         // Selection mode would give 50; the first artboard would give 0.
         assert_eq!(rect_x_at(&st, vec![0, 0]), 200.0);

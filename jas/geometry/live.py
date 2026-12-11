@@ -50,7 +50,7 @@ def element_to_polygon_set(elem: "Element", precision: float) -> PolygonSet:
 
     - Rect / Polygon / Polyline / Circle / Ellipse: direct conversion.
       Polyline is implicitly closed for even-odd fill.
-    - Group / Layer: recursively concatenate children's rings.
+    - Group / Layer: the UNION of the children's regions.
     - CompoundShape: recursively evaluate.
     - Reference: resolve target (through the resolver) and evaluate.
     - Path / TextPath: flatten Bezier commands to rings per subpath.
@@ -107,12 +107,7 @@ def element_to_polygon_set_with(
     if isinstance(elem, Ellipse):
         return [_ellipse_to_ring(elem.cx, elem.cy, elem.rx, elem.ry, precision)]
     if isinstance(elem, (Group, Layer)):
-        out: PolygonSet = []
-        for child in elem.children:
-            out.extend(
-                element_to_polygon_set_with(child, precision, resolver, visiting)
-            )
-        return out
+        return _union_of_members(elem.children, precision, resolver, visiting)
     # ReferenceElem must precede CompoundShape: both are LiveElement, but
     # only CompoundShape carries operands. (They are unrelated leaf kinds,
     # so order is not strictly required, but the explicit case keeps the
@@ -135,6 +130,31 @@ def element_to_polygon_set_with(
     if isinstance(elem, (Line, Text)):
         return []
     return []
+
+
+def _union_of_members(
+    children,
+    precision: float,
+    resolver: "ElementResolver",
+    visiting: set,
+) -> PolygonSet:
+    """A container's region: the UNION of its members' regions.
+
+    Mirrors Rust's ``union_of_members`` in ``jas_dioxus/src/geometry/live.rs``.
+    Builds each member's set in order through ``element_to_polygon_set_with``,
+    returns ``[]`` for no member, and otherwise folds ``boolean_union``
+    starting from the first member's own set so a one-member container is
+    exactly its member's rings, unchanged.
+    """
+    if not children:
+        return []
+    acc = element_to_polygon_set_with(children[0], precision, resolver, visiting)
+    for child in children[1:]:
+        acc = boolean_union(
+            acc,
+            element_to_polygon_set_with(child, precision, resolver, visiting),
+        )
+    return acc
 
 
 def apply_operation(

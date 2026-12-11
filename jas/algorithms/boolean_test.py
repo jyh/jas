@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import math
+import pathlib
 
 from algorithms.boolean import (
     boolean_union,
@@ -599,3 +601,240 @@ def test_project_diagonal():
     assert abs(p[1] - 5.0) < 1e-10
     # Projected point lies exactly on y=x.
     assert p[0] == p[1]
+
+
+# ---------------------------------------------------------------------------
+# Pinch-split helper and shared cross-language boolean corpora
+# ---------------------------------------------------------------------------
+
+
+def test_first_repeated_vertex_folds_signed_zero_and_never_matches_nan():
+    from algorithms.boolean import _first_repeated_vertex
+
+    # -0.0 == 0.0: (-0.0, 0.0) repeats (0.0, 0.0) at (0, 3).
+    ring_signed_zero = [
+        (0.0, 0.0),
+        (10.0, 0.0),
+        (10.0, 10.0),
+        (-0.0, 0.0),
+        (0.0, 10.0),
+    ]
+    assert _first_repeated_vertex(ring_signed_zero) == (0, 3)
+
+    # NaN != NaN, even when the exact same float("nan") object appears twice.
+    nan = float("nan")
+    ring_nan = [
+        (nan, 0.0),
+        (10.0, 0.0),
+        (10.0, 10.0),
+        (nan, 0.0),
+        (0.0, 10.0),
+    ]
+    assert _first_repeated_vertex(ring_nan) is None
+
+    # A simple three-vertex ring has no repeated vertex.
+    assert _first_repeated_vertex([(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)]) is None
+
+
+_ALGORITHMS_CORPUS_DIR = (
+    pathlib.Path(__file__).resolve().parents[2] / "test_fixtures" / "algorithms"
+)
+
+BOOLEAN_CORPUS_GAPS: dict[str, str] = {
+    "subtract_from_nonzero_declared_solid": (
+        "declares a_fill_rule=nonzero; this layer reads every operand even-odd"
+    ),
+    "subtract_from_nonzero_edge_shared_ring_pair": (
+        "declares a_fill_rule=nonzero; this layer reads every operand even-odd"
+    ),
+    "exclude_from_nonzero_declared_solid_bar": (
+        "declares a_fill_rule=nonzero; this layer reads every operand even-odd"
+    ),
+}
+
+NORMALIZE_CORPUS_GAPS: dict[str, str] = {
+    "co_rotating_spliced_loop_evenodd": (
+        "per-ring non-zero normalizer; Rust reads the declared rule over the whole set"
+    ),
+    "co_rotating_spliced_loop_nonzero": (
+        "per-ring non-zero normalizer; Rust reads the declared rule over the whole set"
+    ),
+    "doubly_wound_square_evenodd_empties": (
+        "per-ring non-zero normalizer; Rust reads the declared rule over the whole set"
+    ),
+    "doubly_wound_square_nonzero_fills": (
+        "per-ring non-zero normalizer; Rust reads the declared rule over the whole set"
+    ),
+    "nested_co_oriented_rings_nonzero_solid": (
+        "per-ring non-zero normalizer; Rust reads the declared rule over the whole set"
+    ),
+    "overlapping_rings_nonzero_union": (
+        "per-ring non-zero normalizer; Rust reads the declared rule over the whole set"
+    ),
+    "pinch_at_revisited_vertex": (
+        "per-ring non-zero normalizer; Rust reads the declared rule over the whole set"
+    ),
+    "retrograde_counter_wound_loop": (
+        "per-ring non-zero normalizer; Rust reads the declared rule over the whole set"
+    ),
+    "rings_sharing_a_collinear_edge_nonzero_fuse": (
+        "per-ring non-zero normalizer; Rust reads the declared rule over the whole set"
+    ),
+    "t_junction_self_touch_bowtie": (
+        "per-ring non-zero normalizer; Rust reads the declared rule over the whole set"
+    ),
+}
+
+
+def _proper_crossing(ax1, ay1, ax2, ay2, bx1, by1, bx2, by2):
+    def cross(ux, uy, vx, vy):
+        return ux * vy - uy * vx
+
+    d1 = cross(bx2 - bx1, by2 - by1, ax1 - bx1, ay1 - by1)
+    d2 = cross(bx2 - bx1, by2 - by1, ax2 - bx1, ay2 - by1)
+    d3 = cross(ax2 - ax1, ay2 - ay1, bx1 - ax1, by1 - ay1)
+    d4 = cross(ax2 - ax1, ay2 - ay1, bx2 - ax1, by2 - ay1)
+    return d1 * d2 < 0 and d3 * d4 < 0
+
+
+def _is_ring_simple(ring):
+    """True iff no two non-adjacent edges properly cross (the harness's meaning)."""
+    n = len(ring)
+    if n < 3:
+        return True
+    for i in range(n):
+        ax1, ay1 = ring[i]
+        ax2, ay2 = ring[(i + 1) % n]
+        for j in range(i + 2, n):
+            if i == 0 and j == n - 1:
+                continue
+            bx1, by1 = ring[j]
+            bx2, by2 = ring[(j + 1) % n]
+            if _proper_crossing(ax1, ay1, ax2, ay2, bx1, by1, bx2, by2):
+                return False
+    return True
+
+
+def _all_rings_simple(ps):
+    return all(_is_ring_simple(r) for r in ps)
+
+
+def _ring_has_repeated_vertex(ring):
+    for i in range(len(ring)):
+        for j in range(i + 1, len(ring)):
+            if ring[i] == ring[j]:
+                return True
+    return False
+
+
+def _to_polygon_set(raw):
+    return [[(float(p[0]), float(p[1])) for p in ring] for ring in raw]
+
+
+def _check_corpus_vector(result, expected, tol, *, check_no_repeated_vertex=False):
+    failures = []
+    if "ring_count" in expected and len(result) != expected["ring_count"]:
+        failures.append(
+            f"ring_count expected {expected['ring_count']}, got {len(result)}"
+        )
+    if "area" in expected:
+        got_area = polygon_set_area(result)
+        if abs(got_area - expected["area"]) > tol:
+            failures.append(
+                f"area expected {expected['area']} (+/- {tol}), got {got_area}"
+            )
+    if "sample_points" in expected:
+        for sp in expected["sample_points"]:
+            pt = (float(sp["point"][0]), float(sp["point"][1]))
+            got_inside = point_in_polygon_set(result, pt)
+            if got_inside != sp["inside"]:
+                failures.append(
+                    f"sample_point {pt} expected inside={sp['inside']}, got {got_inside}"
+                )
+    if "all_rings_simple" in expected:
+        got_simple = _all_rings_simple(result)
+        if got_simple != expected["all_rings_simple"]:
+            failures.append(
+                f"all_rings_simple expected {expected['all_rings_simple']}, got {got_simple}"
+            )
+    if check_no_repeated_vertex:
+        for idx, ring in enumerate(result):
+            if _ring_has_repeated_vertex(ring):
+                failures.append(f"ring {idx} repeats a vertex")
+    return failures
+
+
+def _run_corpus_suite(fixture_name, gaps, gaps_name, runner, *, check_no_repeated_vertex):
+    data = json.loads(
+        (_ALGORITHMS_CORPUS_DIR / fixture_name).read_text(encoding="utf-8")
+    )
+    vectors = data["vectors"]
+    tol = float(data["tolerance"])
+    vector_names = {v["name"] for v in vectors}
+
+    unknown_gaps = sorted(set(gaps) - vector_names)
+    assert not unknown_gaps, (
+        f"{gaps_name}: gap entries name no vector in {fixture_name}: {unknown_gaps}"
+    )
+    assert len(vectors) > len(gaps), (
+        f"{fixture_name}: no vector checked ({len(vectors)} vectors, {len(gaps)} gaps)"
+    )
+
+    unlisted_failures = []
+    stale_gaps = []
+    for vec in vectors:
+        name = vec["name"]
+        result = runner(vec)
+        failures = _check_corpus_vector(
+            result,
+            vec["expected"],
+            tol,
+            check_no_repeated_vertex=check_no_repeated_vertex,
+        )
+        if name in gaps:
+            if not failures:
+                stale_gaps.append(name)
+        elif failures:
+            unlisted_failures.append(f"{name}: {'; '.join(failures)}")
+
+    assert not unlisted_failures, (
+        f"{fixture_name}: unlisted failures ({len(unlisted_failures)}):\n  "
+        + "\n  ".join(unlisted_failures)
+    )
+    assert not stale_gaps, (
+        f"stale {gaps_name} entries (they now pass): {stale_gaps}"
+    )
+
+
+def test_shared_boolean_corpus():
+    dispatch = {
+        "union": boolean_union,
+        "intersect": boolean_intersect,
+        "subtract": boolean_subtract,
+        "exclude": boolean_exclude,
+    }
+
+    def run_vec(vec):
+        fn = dispatch[vec["function"]]
+        return fn(_to_polygon_set(vec["a"]), _to_polygon_set(vec["b"]))
+
+    _run_corpus_suite(
+        "boolean.json",
+        BOOLEAN_CORPUS_GAPS,
+        "BOOLEAN_CORPUS_GAPS",
+        run_vec,
+        check_no_repeated_vertex=True,
+    )
+
+
+def test_shared_boolean_normalize_corpus():
+    def run_vec(vec):
+        return boolean_normalize.normalize(_to_polygon_set(vec["input"]))
+
+    _run_corpus_suite(
+        "boolean_normalize.json",
+        NORMALIZE_CORPUS_GAPS,
+        "NORMALIZE_CORPUS_GAPS",
+        run_vec,
+        check_no_repeated_vertex=False,
+    )

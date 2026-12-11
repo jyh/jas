@@ -460,7 +460,7 @@ mod tests {
     fn state_reads_a_layers_key_in_the_mac_reply_form() {
         let mut st = AppState::new();
         open(&mut st, FIXTURE, "three_rects.svg");
-        st.layers_panel_selection = vec![vec![1], vec![1, 0]];
+        st.panel_selections_mut().unwrap().layers = vec![vec![1], vec![1, 0]];
         st.layers_renaming = Some(vec![0]);
         let v = |s: String| serde_json::from_str::<serde_json::Value>(&s).expect("state answers JSON");
         assert_eq!(v(state(&st, "panel.layers.layers_panel_selection")),

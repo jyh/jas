@@ -479,7 +479,7 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
     m.insert(
         "artboards_panel_selection".into(),
         J::Array(
-            st.artboards_panel_selection
+            st.artboards_panel_selection()
                 .iter()
                 .map(|s| J::String(s.clone()))
                 .collect(),
@@ -487,8 +487,8 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
     );
     m.insert(
         "panel_selection_anchor".into(),
-        match &st.artboards_panel_anchor {
-            Some(id) => J::String(id.clone()),
+        match st.artboards_panel_anchor() {
+            Some(id) => J::String(id),
             None => J::Null,
         },
     );
@@ -609,11 +609,11 @@ pub(crate) fn build_live_state_map(st: &AppState) -> serde_json::Map<String, ser
     // Include the FULL panel selection paths (not just the count) so
     // clicking from one row to another with the same selection size
     // invalidates the panel memo cache and the row highlights update.
-    let panel_sel_count = st.layers_panel_selection.len();
+    let panel_sel_count = st.layers_panel_selection().len();
     m.insert("_layers_panel_sel_count".into(), serde_json::Value::Number(panel_sel_count.into()));
     m.insert(
         "_layers_panel_selection".into(),
-        serde_json::json!(st.layers_panel_selection),
+        serde_json::json!(st.layers_panel_selection()),
     );
     if let Some(ref dt) = st.layers_drag_target {
         m.insert("_layers_drag_target".into(), serde_json::json!(dt));

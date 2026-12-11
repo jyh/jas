@@ -667,11 +667,11 @@ fn live_panel_state(
         "artboards_panel_content" => vec![
             (
                 "artboards_panel_selection",
-                J::Array(st.artboards_panel_selection.iter().cloned().map(J::String).collect()),
+                J::Array(st.artboards_panel_selection().iter().cloned().map(J::String).collect()),
             ),
             (
                 "panel_selection_anchor",
-                st.artboards_panel_anchor.clone().map(J::String).unwrap_or(J::Null),
+                st.artboards_panel_anchor().map(J::String).unwrap_or(J::Null),
             ),
             ("reference_point", s(&st.artboards_reference_point)),
             ("rearrange_dirty", b(st.artboards_rearrange_dirty)),
@@ -702,7 +702,7 @@ fn live_panel_state(
                 (
                     "layers_panel_selection",
                     J::Array(
-                        st.layers_panel_selection
+                        st.layers_panel_selection()
                             .iter()
                             .map(|p| serde_json::json!({
                                 "__path__": p.iter().map(|&i| i as u64).collect::<Vec<_>>()
