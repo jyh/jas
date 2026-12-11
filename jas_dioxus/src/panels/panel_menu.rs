@@ -550,6 +550,8 @@ pub fn typed_panel_slot_keys() -> Vec<(&'static str, &'static str)> {
         ("layers_panel_content", "type_filter"),
         ("layers_panel_content", "collapsed_paths"),
         ("layers_panel_content", "renaming_element"),
+        ("layers_panel_content", "solo_path"),
+        ("layers_panel_content", "solo_saved"),
         ("opacity_panel_content", "thumbnails_hidden"),
         ("opacity_panel_content", "options_shown"),
         ("opacity_panel_content", "new_masks_clipping"),
@@ -726,6 +728,8 @@ fn live_panel_state(
                     "renaming_element",
                     st.layers_renaming().as_ref().map_or(J::Null, |p| serde_json::json!(p)),
                 ),
+                ("solo_path", st.layers_solo_path()),
+                ("solo_saved", st.layers_solo_saved()),
                 // "Exit Isolation Mode" reads `panel.isolation_stack.length`;
                 // "Collect in New Layer" wants it EMPTY. Each entry is a path
                 // of child indices, published as the YAML's list-of-lists.

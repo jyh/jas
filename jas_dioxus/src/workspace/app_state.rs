@@ -125,16 +125,19 @@ pub(crate) struct TabPanelSelections {
 /// The panel display state that names rows of ONE document: the Layers
 /// twirl's closed containers, the selection the Layers reveal last ran for,
 /// the Layers row being renamed with what its input holds, the open Layers row
-/// menu, and the artboard being renamed. Each tab holds its own
-/// (`TabState::panel_view`), read through `AppState::layers_collapsed_paths`,
-/// `layers_renaming`, `layers_context_menu` and `artboards_renaming` and
-/// written through `AppState::panel_view_mut`, so a twirl, a rename or a row
-/// menu opened in one tab never shows or acts in another: the Mac keeps the
-/// twirls and the rename in the document's model store
-/// (`layersCollapsedPaths(model:)`, `layersRenamingPath(model:)`,
-/// PanelMenu.swift) and reveals on a selection change per Model, and the
-/// engine keeps them in its one document session. The Layers drag pair is not
-/// here: it is the pointer's gesture state, and the app has one pointer.
+/// menu, the Layers solo (its soloed row and the visibilities it saved), and
+/// the artboard being renamed. Each tab holds its own (`TabState::panel_view`),
+/// read through `AppState::layers_collapsed_paths`, `layers_renaming`,
+/// `layers_context_menu`, `layers_solo_path`, `layers_solo_saved` and
+/// `artboards_renaming` and written through `AppState::panel_view_mut`, so a
+/// twirl, a rename, a row menu or a solo made in one tab never shows or acts
+/// in another (a solo restored in another tab wrote the saved visibilities onto
+/// that document's rows): the Mac keeps the twirls and the rename in the
+/// document's model store (`layersCollapsedPaths(model:)`,
+/// `layersRenamingPath(model:)`, PanelMenu.swift) and reveals on a selection
+/// change per Model, and the engine keeps them in its one document session. The
+/// Layers drag pair is not here: it is the pointer's gesture state, and the app
+/// has one pointer.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct TabPanelView {
     /// Collapsed element paths in the layers panel. Elements not in this
@@ -156,6 +159,13 @@ pub(crate) struct TabPanelView {
     pub(crate) layers_context_menu: Option<(f64, f64, Vec<usize>)>,
     /// Id of the artboard currently being renamed inline, or None.
     pub(crate) artboards_renaming: Option<String>,
+    /// The Layers solo's soloed row (`panel.solo_path`), as the YAML wrote it;
+    /// None reads as null. An eye's second Option-click on it restores
+    /// `layers_solo_saved` (actions.yaml `solo_element_visibility`).
+    pub(crate) layers_solo_path: Option<serde_json::Value>,
+    /// The Layers solo's saved [path, visibility] pairs (`panel.solo_saved`),
+    /// as the YAML wrote them; None reads as `[]`.
+    pub(crate) layers_solo_saved: Option<serde_json::Value>,
 }
 
 /// Per-tab state: each tab has its own document and tools.
@@ -1030,6 +1040,20 @@ impl AppState {
     /// tab open: there is no document to hold it).
     pub(crate) fn panel_view_mut(&mut self) -> Option<&mut TabPanelView> {
         self.tabs.get_mut(self.active_tab).map(|t| &mut t.panel_view)
+    }
+
+    /// The Layers solo's soloed row in the ACTIVE document (`panel.solo_path`,
+    /// as the YAML wrote it), or null.
+    pub(crate) fn layers_solo_path(&self) -> serde_json::Value {
+        self.tabs.get(self.active_tab).and_then(|t| t.panel_view.layers_solo_path.clone())
+            .unwrap_or(serde_json::Value::Null)
+    }
+
+    /// The Layers solo's saved [path, visibility] pairs in the ACTIVE document
+    /// (`panel.solo_saved`, as the YAML wrote them), or `[]`.
+    pub(crate) fn layers_solo_saved(&self) -> serde_json::Value {
+        self.tabs.get(self.active_tab).and_then(|t| t.panel_view.layers_solo_saved.clone())
+            .unwrap_or_else(|| serde_json::json!([]))
     }
 
     pub(crate) fn add_tab(&mut self, tab: TabState) {

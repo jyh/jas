@@ -1572,6 +1572,20 @@ fn apply_typed_panel_slot(
             }
             true
         }
+        // The Layers solo (STATUS-jas row 473): one document's row and the
+        // visibilities it saved, so they live on the tab, as written.
+        ("layers_panel_content", "solo_path") => {
+            if let Some(v) = st.panel_view_mut() {
+                v.layers_solo_path = Some(resolved.clone());
+            }
+            true
+        }
+        ("layers_panel_content", "solo_saved") => {
+            if let Some(v) = st.panel_view_mut() {
+                v.layers_solo_saved = Some(resolved.clone());
+            }
+            true
+        }
         _ => false,
     }
 }
@@ -1864,15 +1878,11 @@ fn build_appstate_ctx(
     });
     let collapsed: Vec<serde_json::Value> = st.layers_collapsed_paths().iter().map(marker).collect();
     let renaming = st.layers_renaming().as_ref().map(marker).unwrap_or(serde_json::Value::Null);
-    // The Layers solo's two keys (`solo_element_visibility`), which no typed
-    // slot holds: they live in the panel's generic store, where its
-    // `set_panel_state` writes land, so a second Option-click on the soloed
-    // row sees `panel.solo_path` and restores.
-    let layers_kv = st.panel_state.get("layers_panel_content");
-    let solo_path = layers_kv.and_then(|m| m.get("solo_path")).cloned()
-        .unwrap_or(serde_json::Value::Null);
-    let solo_saved = layers_kv.and_then(|m| m.get("solo_saved")).cloned()
-        .unwrap_or_else(|| serde_json::json!([]));
+    // The Layers solo's two keys (`solo_element_visibility`), the SHOWN
+    // document's (row 473), so a second Option-click on the soloed row sees
+    // `panel.solo_path` and restores that document's rows.
+    let solo_path = st.layers_solo_path();
+    let solo_saved = st.layers_solo_saved();
     let panel = serde_json::json!({
         "solo_path": solo_path,
         "solo_saved": solo_saved,
@@ -15898,6 +15908,95 @@ mod tests {
         assert_eq!(st.artboards_renaming().as_deref(), Some("page1"), "positive control: A is renaming page1");
         st.active_tab = 1;
         assert_eq!(st.artboards_renaming(), None, "B's page1 shows no rename field");
+    }
+
+    fn solo(st: &mut AppState, row: usize) {
+        let mut params = serde_json::Map::new();
+        params.insert("path".into(), serde_json::json!([row]));
+        dispatch(st, "solo_element_visibility", params);
+    }
+
+    fn shown_visibilities(st: &AppState) -> Vec<Visibility> {
+        st.tabs[st.active_tab]
+            .model
+            .document()
+            .layers
+            .iter()
+            .map(|el| el.common().visibility)
+            .collect()
+    }
+
+    fn two_tabs_for_solo() -> AppState {
+        let mut st = two_tabs_of_layers();
+        let mut doc_a = st.tabs[0].model.document().clone();
+        doc_a.layers[1].common_mut().visibility = Visibility::Outline;
+        st.tabs[0].model.set_document_for_test(doc_a);
+        st
+    }
+
+    #[test]
+    fn a_solo_in_one_tab_does_not_restore_onto_another() {
+        let mut st = two_tabs_for_solo();
+        solo(&mut st, 0);
+        assert_eq!(
+            shown_visibilities(&st),
+            vec![Visibility::Preview, Visibility::Invisible],
+            "positive control: soloing A1 hides A2"
+        );
+        assert!(
+            !st.layers_solo_path().is_null(),
+            "positive control: A holds a solo path"
+        );
+        st.active_tab = 1;
+        assert!(st.layers_solo_path().is_null(), "B holds no solo");
+        assert_eq!(
+            st.layers_solo_saved(),
+            serde_json::json!([]),
+            "B has no saved visibilities"
+        );
+        solo(&mut st, 0);
+        assert_eq!(
+            shown_visibilities(&st),
+            vec![Visibility::Preview, Visibility::Invisible, Visibility::Invisible],
+            "soloing B1 hides B2 and B3 instead of restoring A2's saved visibility"
+        );
+    }
+
+    #[test]
+    fn a_return_to_the_tab_restores_its_solo() {
+        let mut st = two_tabs_for_solo();
+        solo(&mut st, 0);
+        st.active_tab = 1;
+        solo(&mut st, 0);
+        st.active_tab = 0;
+        solo(&mut st, 0);
+        assert_eq!(
+            shown_visibilities(&st),
+            vec![Visibility::Preview, Visibility::Outline],
+            "A's second Option-click restores A2's Outline visibility"
+        );
+    }
+
+    #[test]
+    fn a_solo_in_the_second_tab_is_that_tabs_alone() {
+        use crate::panels::panel_menu::panel_menu_ctx;
+        let mut st = two_tabs_for_solo();
+        st.active_tab = 1;
+        solo(&mut st, 0);
+        assert!(
+            !st.layers_solo_path().is_null(),
+            "positive control: B holds a solo path"
+        );
+        assert!(
+            !panel_menu_ctx("layers_panel_content", &st)["panel"]["solo_path"].is_null(),
+            "positive control: B's panel menu scope publishes solo_path"
+        );
+        st.active_tab = 0;
+        assert!(st.layers_solo_path().is_null(), "A holds no solo");
+        assert!(
+            panel_menu_ctx("layers_panel_content", &st)["panel"]["solo_path"].is_null(),
+            "A's panel menu scope publishes no solo_path"
+        );
     }
 
     #[test]
