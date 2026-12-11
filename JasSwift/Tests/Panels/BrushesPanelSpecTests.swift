@@ -14,6 +14,23 @@ private func path(_ x: Double, _ brush: String?) -> Element {
 
 private let brushed = "default_brushes/flat_10"
 
+private func repoRoot() -> String {
+    // The file, then Panels/, Tests/ and JasSwift/.
+    var p = #filePath as NSString
+    for _ in 0..<4 { p = p.deletingLastPathComponent as NSString }
+    return p as String
+}
+
+/// `test_fixtures/<rel>`, parsed. The corpus-completeness gate reads a
+/// `readFixture("<family>/<file>")` call as this runner's claim on the file.
+private func readFixture(_ rel: String) throws -> Any {
+    let path = "\(repoRoot())/test_fixtures/\(rel)"
+    let data = try #require(FileManager.default.contents(atPath: path), "read \(path)")
+    return try JSONSerialization.jsonObject(with: data)
+}
+
+private enum CorpusError: Error { case unknownKind(String) }
+
 private func facts(_ children: [Element], _ selected: [Int]) -> (Bool?, Bool?) {
     let model = Model(document: Document(
         layers: [Layer(children: children)],
@@ -49,39 +66,45 @@ private func facts(_ children: [Element], _ selected: [Int]) -> (Bool?, Bool?) {
 /// carries that brush's library and slug, the id split at its FIRST `/`, both
 /// null unless exactly one brushed stroke is selected (and for an id with no
 /// `/`). The expression language has no string split, so `open_brush_options`
-/// reads these two in instance_edit. The reference and Rust pin the same table.
-@Test func selectionBrushLibraryAndSlugMatchTheReferenceTable() {
-    func ref(_ children: [Element], _ selected: [Int]) -> (Any?, Any?) {
+/// reads these two in instance_edit. The reference
+/// (`workspace_interpreter/tests/test_brush_panel_spec.py`) and Rust
+/// (`selection_brush_library_and_slug_match_the_reference_table` in
+/// `jas_dioxus/src/interpreter/document_views.rs`) read the same table,
+/// `test_fixtures/brush_ref/selection_brush_ref.json`; each case's library and
+/// slug is a string or null, and an empty part is the empty string.
+@Test func selectionBrushLibraryAndSlugMatchTheReferenceTable() throws {
+    let corpus = try #require(try readFixture("brush_ref/selection_brush_ref.json") as? [String: Any])
+    let cases = try #require(corpus["cases"] as? [[String: Any]])
+    #expect(cases.count == 14, "selection_brush_ref corpus must hold 14 cases, got \(cases.count)")
+    /// A JSON string is that string; a JSON null is NSNull, as the view writes it.
+    func matches(_ got: Any?, _ want: Any?) -> Bool {
+        if want is NSNull { return got is NSNull }
+        guard let w = want as? String else { return false }
+        return (got as? String) == w
+    }
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let children: [Element] = try (try #require(c["children"] as? [[String: Any]])).map { (child: [String: Any]) throws -> Element in
+            switch child["kind"] as? String {
+            case "path":
+                let x = try #require(child["x"] as? Double, "\(name): path x")
+                return path(x, child["stroke_brush"] as? String)
+            case "rect":
+                return .rect(Rect(x: 0, y: 0, width: 10, height: 10))
+            default:
+                throw CorpusError.unknownKind("\(name): \(String(describing: child["kind"]))")
+            }
+        }
+        let selected = try #require(c["selection"] as? [Int], "\(name): selection")
         let model = Model(document: Document(
             layers: [Layer(children: children)],
             selection: selected.map { ElementSelection.all([0, $0]) }))
         let view = buildActiveDocumentView(model: model)
-        return (view["selection_brush_library"], view["selection_brush_slug"])
+        let lib = view["selection_brush_library"], slug = view["selection_brush_slug"]
+        #expect(matches(lib, c["library"]), "\(name): library \(String(describing: lib)), want \(String(describing: c["library"]))")
+        #expect(matches(slug, c["slug"]), "\(name): slug \(String(describing: slug)), want \(String(describing: c["slug"]))")
     }
-    func str(_ v: Any?) -> String? { v as? String }
     func isNull(_ v: Any?) -> Bool { v is NSNull }
-    let set: [(String, [Element], [Int], String, String)] = [
-        ("one brushed path", [path(0, brushed)], [0], "default_brushes", "flat_10"),
-        ("a slug with a slash keeps it", [path(0, "lib/a/b")], [0], "lib", "a/b"),
-        ("brushed selected, plain not", [path(0, brushed), path(60, nil)], [0], "default_brushes", "flat_10"),
-    ]
-    for (name, children, selected, lib, slug) in set {
-        let (l, s) = ref(children, selected)
-        #expect(str(l) == lib, "\(name): library \(String(describing: l))")
-        #expect(str(s) == slug, "\(name): slug \(String(describing: s))")
-    }
-    let null: [(String, [Element], [Int])] = [
-        ("one plain path", [path(0, nil)], [0]),
-        ("two brushed selected", [path(0, brushed), path(60, brushed)], [0, 1]),
-        ("brushed + plain selected", [path(0, brushed), path(60, nil)], [0, 1]),
-        ("an id with no slash", [path(0, "flat_10")], [0]),
-        ("nothing selected", [path(0, brushed)], []),
-        ("a rect", [.rect(Rect(x: 0, y: 0, width: 10, height: 10))], [0]),
-    ]
-    for (name, children, selected) in null {
-        let (l, s) = ref(children, selected)
-        #expect(isNull(l) && isNull(s), "\(name): both null, got \(String(describing: l)) / \(String(describing: s))")
-    }
     let empty = buildActiveDocumentView(model: nil)
     #expect(isNull(empty["selection_brush_library"]) && isNull(empty["selection_brush_slug"]), "no document: both null")
 }
