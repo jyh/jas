@@ -2105,6 +2105,10 @@ When the user switches documents, `panel.recent_colors`
 automatically reflects the new document's list. If no document is
 active, per-document fields resolve to their default value.
 
+At a document switch a per-document field takes the new document's
+value, and an `init` row for that field does not re-run: the swap is
+the switch's whole effect on it.
+
 #### State Destruction
 
 Panel state is destroyed when the panel is removed from the
@@ -2120,7 +2124,7 @@ init expressions.
 | Tab switch to this panel       | No                | Yes        | Yes                       |
 | Tab switch away from panel     | No                | No         | Yes                       |
 | Global state dependency changes | No               | Yes (reactive) | Yes                   |
-| Document switch                | No                | Yes        | Yes (per-doc fields swap)  |
+| Document switch                | No                | Yes, but not a per-document field's row | Yes (per-doc fields swap) |
 | Panel closed                   | N/A               | N/A        | State destroyed            |
 | Panel re-opened                | Yes               | Yes        | N/A (fresh)               |
 
