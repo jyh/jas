@@ -144,6 +144,9 @@ def test_option_boolean_remove_redundant_points_collapses_collinear_vertices():
       ``collapse_collinear_points(ring, options.precision)`` when true.
     - ``jas_dioxus/src/document/controller.rs:276-308`` drops every ring
       vertex whose perpendicular distance to ``prev -> next`` is ``< tol``.
+    - ``jas_dioxus/src/document/controller.rs:6442``
+      (``destructive_remove_redundant_points_collapses_collinear``) pins the
+      same 8 off / 4 on counts on the same two rects.
 
     Two diagonally overlapping rects (as in ``overlapping_rects.svg``) have
     only 90-degree corners, so redundant-point removal changes nothing there.
@@ -178,6 +181,56 @@ def test_option_boolean_remove_redundant_points_collapses_collinear_vertices():
     bumped = [(0.0, 0.0), (5.0, 0.2), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]
     assert len(collapse_collinear_points(bumped, 0.1)) == 5
     assert len(collapse_collinear_points(bumped, 0.5)) == 4
+
+
+def test_option_boolean_remove_redundant_points_collapses_within_boolean_precision():
+    """``boolean_remove_redundant_points`` collapses using ``boolean_precision``.
+
+    Derived from Rust:
+    - ``jas_dioxus/src/document/controller.rs:2912-2916`` calls
+      ``collapse_collinear_points(ring, options.precision)`` when
+      ``options.remove_redundant_points`` is true, so the collapse tolerance
+      IS the ``boolean_precision`` option.
+
+    Both sides are pinned so that a tolerance read from anywhere other than
+    ``options.precision`` fails one of them: at the default precision
+    (0.0283) the 0.2 pt bump survives, while at ``boolean_precision=0.5``
+    it collapses to the four outer corners.
+    """
+    shapes = [
+        Polygon(
+            points=(
+                (0.0, 0.0),
+                (5.0, 0.2),
+                (10.0, 0.0),
+                (10.0, 10.0),
+                (0.0, 10.0),
+            ),
+            fill=RED,
+        ),
+        Rect(x=0.0, y=5.0, width=10.0, height=10.0, fill=RED),
+    ]
+
+    store_default = _store_with(
+        shapes, [0, 1], {"boolean_remove_redundant_points": True}
+    )
+    _dispatch_action(store_default, "boolean_union")
+    children_default = store_default._document["layers"][0]["children"]
+    assert len(children_default) == 1
+    pts_default = {tuple(p) for p in children_default[0]["points"]}
+    assert (5.0, 0.2) in pts_default
+
+    store_loose = _store_with(
+        shapes,
+        [0, 1],
+        {"boolean_remove_redundant_points": True, "boolean_precision": 0.5},
+    )
+    _dispatch_action(store_loose, "boolean_union")
+    children_loose = store_loose._document["layers"][0]["children"]
+    assert len(children_loose) == 1
+    pts_loose = {tuple(p) for p in children_loose[0]["points"]}
+    assert (5.0, 0.2) not in pts_loose
+    assert pts_loose == {(0.0, 0.0), (10.0, 0.0), (10.0, 15.0), (0.0, 15.0)}
 
 
 def test_option_boolean_divide_remove_unpainted_drops_unpainted_divide_fragments():
