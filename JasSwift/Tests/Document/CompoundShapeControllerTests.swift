@@ -418,3 +418,53 @@ private func twoOverlappingPainted() -> Model {
     #expect(p.opacity == 0.25)
     #expect(p.blendMode == .screen)
 }
+
+// MARK: - Expand replaces the compound IN PLACE (BOOLEAN.md §Expand and Release
+// semantics: "replace the compound shape"). Until row 502 it inserted the
+// fragments into the LAYER at the compound's second path index, and counted
+// every selected live element in the selection offset, in Rust and Swift alike.
+
+private func compoundOf(_ op: CompoundOperation, _ a: Double, _ b: Double) -> Element {
+    .live(.compoundShape(CompoundShape(operation: op, operands: [rectAt(a, 0), rectAt(b, 0)],
+                                       name: nil, id: nil)))
+}
+
+@Test func expandCompoundShapeInsideAGroupStaysInTheGroup() {
+    let group = Element.group(Group(children: [rectAt(50, 50), compoundOf(.union, 0, 5)]))
+    let model = modelWithRects([group], selected: [[0, 0, 1]])
+    Controller(model: model).expandCompoundShape()
+    #expect(topChildrenCount(model) == 1, "the polygon left its group")
+    guard case .group(let g) = model.document.layers[0].children[0] else {
+        Issue.record("expected the group at [0, 0]"); return
+    }
+    #expect(g.children.count == 2)
+    if case .polygon = g.children[1] {} else { Issue.record("expected the polygon at [0, 0, 1]") }
+    #expect(model.document.selection.map { $0.path } == [[0, 0, 1]])
+}
+
+@Test func expandCompoundShapeSelectsThePolygonNotAReferenceBeforeIt() {
+    let ref = Element.live(.reference(ReferenceElem(target: ElementRef("nowhere"), name: nil)))
+    let model = modelWithRects([ref, compoundOf(.union, 0, 5)], selected: [[0, 0], [0, 1]])
+    Controller(model: model).expandCompoundShape()
+    #expect(topChildrenCount(model) == 2)
+    if case .polygon = model.document.layers[0].children[1] {} else {
+        Issue.record("expected the polygon at [0, 1]")
+    }
+    #expect(model.document.selection.map { $0.path } == [[0, 1]])
+}
+
+@Test func expandCompoundShapeOffsetsTheSelectionOnlyWithinItsParent() {
+    // A split (EXCLUDE: two rings) then a whole (UNION) compound in ONE group,
+    // and a split compound in the layer after the group.
+    let group = Element.group(Group(children: [compoundOf(.exclude, 0, 5), compoundOf(.union, 30, 35)]))
+    let model = modelWithRects([group, compoundOf(.exclude, 60, 65)],
+                               selected: [[0, 0, 0], [0, 0, 1], [0, 1]])
+    Controller(model: model).expandCompoundShape()
+    guard case .group(let g) = model.document.layers[0].children[0] else {
+        Issue.record("expected the group at [0, 0]"); return
+    }
+    #expect(g.children.count == 3)
+    #expect(topChildrenCount(model) == 3)
+    #expect(model.document.selection.map { $0.path }
+            == [[0, 0, 0], [0, 0, 1], [0, 0, 2], [0, 1], [0, 2]])
+}
