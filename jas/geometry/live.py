@@ -16,11 +16,13 @@ import math
 from typing import TYPE_CHECKING
 
 from algorithms.boolean import (
+    PolyFillRule,
     PolygonSet,
     boolean_exclude,
     boolean_intersect,
     boolean_subtract,
     boolean_union,
+    canonicalize,
 )
 
 if TYPE_CHECKING:
@@ -77,6 +79,7 @@ def element_to_polygon_set_with(
         Circle,
         CompoundShape,
         Ellipse,
+        FillRule,
         Group,
         Layer,
         Line,
@@ -124,7 +127,19 @@ def element_to_polygon_set_with(
         return elem.evaluate_with(precision, resolver, visiting)
     if isinstance(elem, CompoundShape):
         return elem.evaluate_with(precision, resolver, visiting)
-    if isinstance(elem, (Path, TextPath)):
+    if isinstance(elem, Path):
+        # Carry the path's declared fill rule across the geometry boundary so
+        # a nonzero path's middle does not come back as a hole under the
+        # boolean layer's bare even-odd convention.
+        rule = (
+            PolyFillRule.NONZERO
+            if elem.fill_rule == FillRule.NONZERO
+            else PolyFillRule.EVENODD
+        )
+        return canonicalize(flatten_path_to_rings(elem.d), rule)
+    if isinstance(elem, TextPath):
+        # TextPath's `d` is a baseline, not a filled region, so no fill rule
+        # is carried and its flattened rings stay bare.
         return flatten_path_to_rings(elem.d)
     # Line has zero area; Text glyph flattening deferred.
     if isinstance(elem, (Line, Text)):

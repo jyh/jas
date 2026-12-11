@@ -707,3 +707,56 @@ def test_a_one_member_container_is_its_members_rings_and_an_empty_one_is_empty()
         list(pts)
     ]
     assert element_to_polygon_set(Group(children=()), DEFAULT_PRECISION) == []
+
+
+def _ring_area(ring):
+    n = len(ring)
+    if n < 3:
+        return 0.0
+    total = 0.0
+    for i in range(n):
+        x1, y1 = ring[i]
+        x2, y2 = ring[(i + 1) % n]
+        total += x1 * y2 - x2 * y1
+    return total / 2.0
+
+
+def _nested_subpath_path(rule):
+    from geometry.element import ClosePath, LineTo, MoveTo, Path
+
+    def ring_cmds(x0, y0, x1, y1):
+        return (
+            MoveTo(x0, y0),
+            LineTo(x1, y0),
+            LineTo(x1, y1),
+            LineTo(x0, y1),
+            ClosePath(),
+        )
+
+    d = ring_cmds(0.0, 0.0, 20.0, 20.0) + ring_cmds(5.0, 5.0, 15.0, 15.0)
+    return Path(d=d, fill_rule=rule)
+
+
+def test_path_operand_honours_its_declared_fill_rule():
+    """Mirrors Rust's ``path_operand_honours_its_declared_fill_rule``
+    in ``jas_dioxus/src/geometry/live.rs``.
+    """
+    from geometry.element import FillRule
+    from geometry.live import DEFAULT_PRECISION, element_to_polygon_set
+
+    # Even-odd: a ray from inside the inner subpath crosses two edges, so the
+    # middle is a hole. Both rings survive; net filled area 400 - 100 = 300.
+    eo = element_to_polygon_set(
+        _nested_subpath_path(FillRule.EVENODD), DEFAULT_PRECISION
+    )
+    assert len(eo) == 2, f"even-odd keeps the hole: {eo!r}"
+    assert abs(abs(_ring_area(eo[0])) - 400.0) < 1e-9
+    assert abs(abs(_ring_area(eo[1])) - 100.0) < 1e-9
+
+    # Non-zero: inside the inner subpath the winding is 1 + 1 = 2, so the
+    # middle is filled and the operand is a solid square of 400.
+    nz = element_to_polygon_set(
+        _nested_subpath_path(FillRule.NONZERO), DEFAULT_PRECISION
+    )
+    assert len(nz) == 1, f"non-zero fills the middle: {nz!r}"
+    assert abs(abs(_ring_area(nz[0])) - 400.0) < 1e-9

@@ -4,10 +4,14 @@ Port of jas_dioxus/src/algorithms/boolean.rs.
 
 Data model: a `PolygonSet` is a list of rings; a ring is a closed polygon
 expressed as a list of (x, y) vertices without the implicit closing vertex.
-Multiple rings represent a region under the even-odd fill rule.
 
-Inputs may be self-intersecting; they are normalized as a pre-pass under
-the non-zero winding fill rule. See `boolean_normalize.py`.
+Carried-rule law: rings alone are geometry, not a region — a `PolyFillRule`
+says which points they enclose. `canonicalize(rings, rule)` and the `*_ruled`
+entry points consume each operand's declared rule via `boolean_normalize.py`,
+producing canonical simple rings whose region is read under the even-odd fill
+rule. The four bare entry points (`boolean_union`, `boolean_intersect`,
+`boolean_subtract`, `boolean_exclude`) follow the standing convention for bare
+sets and read both operands even-odd.
 """
 
 from __future__ import annotations
@@ -24,6 +28,15 @@ from functools import cmp_to_key
 Point = tuple[float, float]
 Ring = list[Point]
 PolygonSet = list[Ring]
+
+
+class PolyFillRule(Enum):
+    """Which fill rule reads a `PolygonSet`'s rings (mirrors Rust's
+    `PolyFillRule`).
+    """
+
+    NONZERO = "nonzero"
+    EVENODD = "evenodd"
 
 
 # ---------------------------------------------------------------------------
@@ -68,6 +81,13 @@ class _SweepEvent:
 # ---------------------------------------------------------------------------
 
 
+def canonicalize(rings: PolygonSet, rule: PolyFillRule) -> PolygonSet:
+    """Consume the carried rule: return canonical simple rings bounding the
+    region `rings` denotes under `rule`.
+    """
+    return _normalize_hook[0](rings, rule)
+
+
 def boolean_union(a: PolygonSet, b: PolygonSet) -> PolygonSet:
     """`a ∪ b` — region covered by either operand."""
     return _run_boolean(a, b, _Op.UNION)
@@ -86,6 +106,34 @@ def boolean_subtract(a: PolygonSet, b: PolygonSet) -> PolygonSet:
 def boolean_exclude(a: PolygonSet, b: PolygonSet) -> PolygonSet:
     """`a ⊕ b` — symmetric difference."""
     return _run_boolean(a, b, _Op.XOR)
+
+
+def boolean_union_ruled(
+    a: PolygonSet, a_rule: PolyFillRule, b: PolygonSet, b_rule: PolyFillRule
+) -> PolygonSet:
+    """`a ∪ b`, honouring each operand's declared fill rule."""
+    return _run_boolean(a, b, _Op.UNION, a_rule, b_rule)
+
+
+def boolean_intersect_ruled(
+    a: PolygonSet, a_rule: PolyFillRule, b: PolygonSet, b_rule: PolyFillRule
+) -> PolygonSet:
+    """`a ∩ b`, honouring each operand's declared fill rule."""
+    return _run_boolean(a, b, _Op.INTERSECTION, a_rule, b_rule)
+
+
+def boolean_subtract_ruled(
+    a: PolygonSet, a_rule: PolyFillRule, b: PolygonSet, b_rule: PolyFillRule
+) -> PolygonSet:
+    """`a − b`, honouring each operand's declared fill rule."""
+    return _run_boolean(a, b, _Op.DIFFERENCE, a_rule, b_rule)
+
+
+def boolean_exclude_ruled(
+    a: PolygonSet, a_rule: PolyFillRule, b: PolygonSet, b_rule: PolyFillRule
+) -> PolygonSet:
+    """`a ⊕ b`, honouring each operand's declared fill rule."""
+    return _run_boolean(a, b, _Op.XOR, a_rule, b_rule)
 
 
 # ---------------------------------------------------------------------------
@@ -312,14 +360,20 @@ def _add_polygon_set(events: list[_SweepEvent], ps: PolygonSet, polygon: _Polygo
 
 # Hook for the normalizer. Set by boolean_normalize.py at import time so we
 # avoid a circular import (boolean_normalize imports from this module).
-_normalize_hook: list = [lambda ps: ps]
+_normalize_hook: list = [lambda ps, rule: ps]
 
 
 def _set_normalize_hook(fn) -> None:
     _normalize_hook[0] = fn
 
 
-def _run_boolean(a: PolygonSet, b: PolygonSet, op: _Op) -> PolygonSet:
+def _run_boolean(
+    a: PolygonSet,
+    b: PolygonSet,
+    op: _Op,
+    a_rule: PolyFillRule = PolyFillRule.EVENODD,
+    b_rule: PolyFillRule = PolyFillRule.EVENODD,
+) -> PolygonSet:
     grid = _snap_grid(a, b)
     if grid is not None:
         a_snap = _snap_round(a, grid)
@@ -328,8 +382,8 @@ def _run_boolean(a: PolygonSet, b: PolygonSet, op: _Op) -> PolygonSet:
         a_snap = _clone_nondegenerate(a)
         b_snap = _clone_nondegenerate(b)
 
-    a_norm = _normalize_hook[0](a_snap)
-    b_norm = _normalize_hook[0](b_snap)
+    a_norm = _normalize_hook[0](a_snap, a_rule)
+    b_norm = _normalize_hook[0](b_snap, b_rule)
 
     grid2 = _snap_grid(a_norm, b_norm)
     if grid2 is not None:
