@@ -142,17 +142,6 @@ ACTION_FIXTURES = [
 # unlisted UNKNOWN case fails, and any listed pair that becomes EQUAL,
 # DIFFERS, or nonexistent fails as stale.
 REFERENCE_UNKNOWN: set[tuple[str, str]] = {
-    ("boolean.json", "boolean_exclude_compound_overlapping_rects"),
-    ("boolean.json", "boolean_intersection_compound_overlapping_rects"),
-    ("boolean.json", "boolean_subtract_front_compound_overlapping_rects"),
-    ("boolean.json", "boolean_union_compound_overlapping_rects"),
-    ("compound_layer_actions.json", "expand_compound_shape_bakes_a_made_union_in_its_paint"),
-    ("compound_layer_actions.json", "release_after_make_round_trips_two_rects"),
-    ("compound_layer_actions.json", "release_compound_shape_inside_a_group_stays_in_the_group"),
-    ("compound_layer_actions.json", "release_compound_shape_reaches_a_compound_inside_a_selected_group"),
-    ("compound_layer_actions.json", "release_compound_shape_restores_its_operands"),
-    ("compound_layer_actions.json", "repeat_boolean_operation_unions_again_after_select_all"),
-    ("make_compound_shape.json", "make_compound_shape_two_rects"),
     ("window_actions.json", "toggle_canvas_maximize_maximizes_the_canvas"),
     ("window_actions.json", "toggle_pane_hides_the_toolbar"),
     ("window_actions.json", "toggle_pane_twice_shows_the_dock_again"),

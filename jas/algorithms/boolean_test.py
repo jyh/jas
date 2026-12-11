@@ -7,10 +7,15 @@ import math
 import pathlib
 
 from algorithms.boolean import (
+    PolyFillRule,
     boolean_union,
     boolean_intersect,
     boolean_subtract,
     boolean_exclude,
+    boolean_union_ruled,
+    boolean_intersect_ruled,
+    boolean_subtract_ruled,
+    boolean_exclude_ruled,
     project_onto_segment,
 )
 from algorithms import boolean_normalize
@@ -489,13 +494,13 @@ def total_area(ps):
 
 def test_normalize_simple_square_passthrough():
     input_ps = [[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]]
-    out = boolean_normalize.normalize(input_ps)
+    out = boolean_normalize.normalize(input_ps, PolyFillRule.NONZERO)
     assert len(out) == 1
     assert approx_eq(total_area(out), 100.0)
 
 
 def test_normalize_empty_yields_empty():
-    assert boolean_normalize.normalize([]) == []
+    assert boolean_normalize.normalize([], PolyFillRule.NONZERO) == []
 
 
 def test_normalize_consecutive_duplicates():
@@ -503,7 +508,7 @@ def test_normalize_consecutive_duplicates():
         (0.0, 0.0), (0.0, 0.0), (10.0, 0.0), (10.0, 10.0),
         (10.0, 10.0), (0.0, 10.0)
     ]]
-    out = boolean_normalize.normalize(input_ps)
+    out = boolean_normalize.normalize(input_ps, PolyFillRule.NONZERO)
     assert len(out) == 1
     assert len(out[0]) == 4
     assert approx_eq(total_area(out), 100.0)
@@ -511,7 +516,7 @@ def test_normalize_consecutive_duplicates():
 
 def test_normalize_figure_eight():
     input_ps = [[(0.0, 0.0), (10.0, 10.0), (10.0, 0.0), (0.0, 10.0)]]
-    out = boolean_normalize.normalize(input_ps)
+    out = boolean_normalize.normalize(input_ps, PolyFillRule.NONZERO)
     assert len(out) == 2
     assert approx_eq(total_area(out), 50.0)
     for r in out:
@@ -640,50 +645,9 @@ _ALGORITHMS_CORPUS_DIR = (
     pathlib.Path(__file__).resolve().parents[2] / "test_fixtures" / "algorithms"
 )
 
-BOOLEAN_CORPUS_GAPS: dict[str, str] = {
-    "subtract_from_nonzero_declared_solid": (
-        "declares a_fill_rule=nonzero; this layer reads every operand even-odd"
-    ),
-    "subtract_from_nonzero_edge_shared_ring_pair": (
-        "declares a_fill_rule=nonzero; this layer reads every operand even-odd"
-    ),
-    "exclude_from_nonzero_declared_solid_bar": (
-        "declares a_fill_rule=nonzero; this layer reads every operand even-odd"
-    ),
-}
+BOOLEAN_CORPUS_GAPS: dict[str, str] = {}
 
-NORMALIZE_CORPUS_GAPS: dict[str, str] = {
-    "co_rotating_spliced_loop_evenodd": (
-        "per-ring non-zero normalizer; Rust reads the declared rule over the whole set"
-    ),
-    "co_rotating_spliced_loop_nonzero": (
-        "per-ring non-zero normalizer; Rust reads the declared rule over the whole set"
-    ),
-    "doubly_wound_square_evenodd_empties": (
-        "per-ring non-zero normalizer; Rust reads the declared rule over the whole set"
-    ),
-    "doubly_wound_square_nonzero_fills": (
-        "per-ring non-zero normalizer; Rust reads the declared rule over the whole set"
-    ),
-    "nested_co_oriented_rings_nonzero_solid": (
-        "per-ring non-zero normalizer; Rust reads the declared rule over the whole set"
-    ),
-    "overlapping_rings_nonzero_union": (
-        "per-ring non-zero normalizer; Rust reads the declared rule over the whole set"
-    ),
-    "pinch_at_revisited_vertex": (
-        "per-ring non-zero normalizer; Rust reads the declared rule over the whole set"
-    ),
-    "retrograde_counter_wound_loop": (
-        "per-ring non-zero normalizer; Rust reads the declared rule over the whole set"
-    ),
-    "rings_sharing_a_collinear_edge_nonzero_fuse": (
-        "per-ring non-zero normalizer; Rust reads the declared rule over the whole set"
-    ),
-    "t_junction_self_touch_bowtie": (
-        "per-ring non-zero normalizer; Rust reads the declared rule over the whole set"
-    ),
-}
+NORMALIZE_CORPUS_GAPS: dict[str, str] = {}
 
 
 def _proper_crossing(ax1, ay1, ax2, ay2, bx1, by1, bx2, by2):
@@ -806,17 +770,32 @@ def _run_corpus_suite(fixture_name, gaps, gaps_name, runner, *, check_no_repeate
     )
 
 
+def _declared_rule(vector, key) -> PolyFillRule:
+    """Read an operand's declared fill rule; absent means even-odd, matching
+    Rust's ``parse_fill_rule`` in ``algorithm_roundtrip.rs``, and any other
+    value raises ``ValueError``.
+    """
+    if key not in vector:
+        return PolyFillRule.EVENODD
+    return PolyFillRule(vector[key])
+
+
 def test_shared_boolean_corpus():
     dispatch = {
-        "union": boolean_union,
-        "intersect": boolean_intersect,
-        "subtract": boolean_subtract,
-        "exclude": boolean_exclude,
+        "union": boolean_union_ruled,
+        "intersect": boolean_intersect_ruled,
+        "subtract": boolean_subtract_ruled,
+        "exclude": boolean_exclude_ruled,
     }
 
     def run_vec(vec):
         fn = dispatch[vec["function"]]
-        return fn(_to_polygon_set(vec["a"]), _to_polygon_set(vec["b"]))
+        return fn(
+            _to_polygon_set(vec["a"]),
+            _declared_rule(vec, "a_fill_rule"),
+            _to_polygon_set(vec["b"]),
+            _declared_rule(vec, "b_fill_rule"),
+        )
 
     _run_corpus_suite(
         "boolean.json",
@@ -829,7 +808,10 @@ def test_shared_boolean_corpus():
 
 def test_shared_boolean_normalize_corpus():
     def run_vec(vec):
-        return boolean_normalize.normalize(_to_polygon_set(vec["input"]))
+        return boolean_normalize.normalize(
+            _to_polygon_set(vec["input"]),
+            _declared_rule(vec, "fill_rule"),
+        )
 
     _run_corpus_suite(
         "boolean_normalize.json",

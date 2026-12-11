@@ -18,13 +18,20 @@ import math
 import pathlib
 
 from workspace_interpreter.boolean_law import (
+    BOOLEAN_KEYS,
+    COMPOUND_BOOLEAN_OPS,
     DEFAULT_PRECISION,
     DEFAULT_SIMPLIFY_PRECISION,
     DESTRUCTIVE_BOOLEAN_OPS,
     BooleanOptions,
     apply_destructive_boolean,
     collapse_collinear_points,
+    compound_operation,
     destructive_op_name,
+    expand_compound_shape,
+    make_compound_shape,
+    release_compound_shape,
+    run_boolean,
     run_destructive_boolean,
 )
 from workspace_interpreter.effects import run_effects
@@ -33,24 +40,32 @@ from workspace_interpreter.state_store import StateStore, _op_layer_on_path
 
 _op_layer_on_path()
 
+from document.controller import element_ids
 from document.document import Document, ElementSelection, Selection
 from document.model import Model
 from geometry.element import (
     BlendMode,
     ClosePath,
     Color,
+    CompoundOperation,
+    CompoundShape,
     Ellipse,
     Fill,
     FillRule,
     Group,
     Layer,
+    Line,
     LineTo,
+    LiveElement,
+    Mask,
     MoveTo,
     Path,
     Polygon,
     Rect,
     Stroke,
     StrokeWidthPoint,
+    Transform,
+    Visibility,
 )
 from geometry.test_json import document_to_test_json
 
@@ -595,3 +610,798 @@ def test_group_operand_unions_overlapping_children():
     xs = [p[0] for p in out[0].points]
     ys = [p[1] for p in out[0].points]
     assert (min(xs), max(xs), min(ys), max(ys)) == (0.0, 15.0, 0.0, 10.0)
+
+
+# ---------------------------------------------------------------------------
+# Compound shapes: Make, Release, Expand, and Repeat (G77)
+# Mirrors jas_dioxus/src/interpreter/boolean_host.rs,
+# jas_dioxus/src/document/controller.rs, and jas_dioxus/src/panel_behavior.rs.
+# ---------------------------------------------------------------------------
+
+GREEN_COLOR = Color.rgb(0.0, 1.0, 0.0)
+
+
+def _a_mask() -> Mask:
+    return Mask(
+        subtree=Rect(
+            x=0.0,
+            y=0.0,
+            width=4.0,
+            height=4.0,
+            rx=0.0,
+            ry=0.0,
+            fill=Fill(color=Color.BLACK),
+            stroke=None,
+        ),
+        clip=False,
+        invert=False,
+        disabled=False,
+        linked=True,
+        unlink_transform=None,
+    )
+
+
+def _setup_model() -> Model:
+    rect = Rect(x=0.0, y=0.0, width=10.0, height=10.0)
+    group = Group(
+        children=(
+            Line(x1=1.0, y1=1.0, x2=2.0, y2=2.0),
+            Line(x1=3.0, y1=3.0, x2=4.0, y2=4.0),
+        )
+    )
+    line = Line(x1=0.0, y1=0.0, x2=5.0, y2=5.0)
+    layer = Layer(name="L0", children=(rect, group, line))
+    return Model(document=Document(layers=(layer,), selected_layer=0))
+
+
+def _two_overlapping_rects() -> Model:
+    r1 = Rect(x=0.0, y=0.0, width=10.0, height=10.0)
+    r2 = Rect(x=5.0, y=0.0, width=10.0, height=10.0)
+    layer = Layer(name="L0", children=(r1, r2))
+    doc = Document(
+        layers=(layer,),
+        selected_layer=0,
+        selection=Selection.of([
+            ElementSelection.all((0, 0)),
+            ElementSelection.all((0, 1)),
+        ]),
+    )
+    return Model(document=doc)
+
+
+def _rich_rect(
+    x: float,
+    w: float,
+    elem_id: str,
+    name: str | None,
+    opacity: float,
+    transform: Transform | None = None,
+) -> Rect:
+    r = Rect(
+        x=x,
+        y=0.0,
+        width=w,
+        height=10.0,
+        rx=0.0,
+        ry=0.0,
+        fill=Fill(color=Color.BLACK),
+        stroke=Stroke(color=Color.BLACK, width=2.0),
+        opacity=opacity,
+        blend_mode=BlendMode.MULTIPLY,
+        transform=transform,
+        locked=False,
+        visibility=Visibility.OUTLINE,
+        mask=_a_mask(),
+        name=name,
+        id=elem_id,
+    )
+    assert r.opacity != 1.0
+    assert r.blend_mode is not BlendMode.NORMAL
+    assert r.visibility is not Visibility.PREVIEW
+    assert r.mask is not None
+    assert r.id is not None
+    return r
+
+
+def _rich_pair(
+    back_name: str | None,
+    front_name: str | None,
+    back_opacity: float,
+    front_opacity: float,
+    back_transform: Transform | None = None,
+    front_transform: Transform | None = None,
+) -> Model:
+    back = _rich_rect(0.0, 10.0, "id-back", back_name, back_opacity, back_transform)
+    front = _rich_rect(5.0, 10.0, "id-front", front_name, front_opacity, front_transform)
+    layer = Layer(name="L0", children=(back, front))
+    doc = Document(
+        layers=(layer,),
+        selected_layer=0,
+        selection=Selection.of([
+            ElementSelection.all((0, 0)),
+            ElementSelection.all((0, 1)),
+        ]),
+    )
+    return Model(document=doc)
+
+
+def _rich_compound(op: CompoundOperation) -> Model:
+    back = _rich_rect(0.0, 10.0, "op-back", "port", 0.5)
+    front = _rich_rect(5.0, 10.0, "op-front", "starboard", 0.5)
+    cs = CompoundShape(
+        operation=op,
+        operands=(back, front),
+        fill=Fill(color=Color.BLACK),
+        stroke=Stroke(color=Color.BLACK, width=2.0),
+        opacity=0.25,
+        blend_mode=BlendMode.MULTIPLY,
+        transform=None,
+        locked=False,
+        visibility=Visibility.OUTLINE,
+        mask=_a_mask(),
+        id="cs-1",
+    )
+    assert cs.opacity != 1.0
+    assert cs.blend_mode is not BlendMode.NORMAL
+    assert cs.visibility is not Visibility.PREVIEW
+    assert cs.mask is not None
+    assert cs.id is not None
+    layer = Layer(name="L0", children=(cs,))
+    doc = Document(
+        layers=(layer,),
+        selected_layer=0,
+        selection=Selection.of([ElementSelection.all((0, 0))]),
+    )
+    return Model(document=doc)
+
+
+def _only_child(model: Model):
+    children = model.document.layers[0].children
+    assert len(children) == 1, f"expected exactly one output element, got {len(children)}"
+    return children[0]
+
+
+def _polygon_point_bbox(elem) -> tuple[float, float, float, float]:
+    assert isinstance(elem, Polygon), f"expected Polygon, got {elem!r}"
+    xs = [p[0] for p in elem.points]
+    ys = [p[1] for p in elem.points]
+    min_x, max_x = min(xs), max(xs)
+    min_y, max_y = min(ys), max(ys)
+    return (min_x, min_y, max_x - min_x, max_y - min_y)
+
+
+def _children_by_left_edge(model: Model) -> list:
+    return sorted(
+        model.document.layers[0].children,
+        key=lambda e: _polygon_point_bbox(e)[0],
+    )
+
+
+def _collect_all_ids(doc: Document) -> list[str]:
+    seen: list[str] = []
+
+    def walk(elem) -> None:
+        if getattr(elem, "id", None) is not None:
+            seen.append(elem.id)
+        if isinstance(elem, CompoundShape):
+            for o in elem.operands:
+                walk(o)
+        for c in getattr(elem, "children", None) or ():
+            walk(c)
+
+    for layer in doc.layers:
+        walk(layer)
+    return seen
+
+
+def _assert_ids_unique(model: Model, label: str) -> None:
+    seen = _collect_all_ids(model.document)
+    assert len(set(seen)) == len(seen), f"duplicate id after {label}: {seen!r}"
+
+
+def test_the_fourteen_keys_are_classified_and_nothing_else_is():
+    """Mirrors ``jas_dioxus/src/interpreter/boolean_host.rs:168-187``."""
+    destructive = (
+        "union",
+        "subtract_front",
+        "intersection",
+        "exclude",
+        "divide",
+        "trim",
+        "merge",
+        "crop",
+        "subtract_back",
+    )
+    compound = (
+        ("union", CompoundOperation.UNION),
+        ("subtract_front", CompoundOperation.SUBTRACT_FRONT),
+        ("intersection", CompoundOperation.INTERSECTION),
+        ("exclude", CompoundOperation.EXCLUDE),
+    )
+    for op in destructive:
+        assert destructive_op_name(f"boolean_{op}") == op
+        assert compound_operation(f"boolean_{op}") is None
+    for op, expected in compound:
+        assert compound_operation(f"boolean_{op}_compound") is expected
+        assert destructive_op_name(f"boolean_{op}_compound") is None
+    assert "expand_compound_shape" in BOOLEAN_KEYS
+    assert destructive_op_name("expand_compound_shape") is None
+    assert compound_operation("expand_compound_shape") is None
+    assert len(COMPOUND_BOOLEAN_OPS) == 4
+    assert len(BOOLEAN_KEYS) == 14
+    assert all(
+        destructive_op_name(k) is not None
+        or compound_operation(k) is not None
+        or k == "expand_compound_shape"
+        for k in BOOLEAN_KEYS
+    )
+    model = _two_overlapping_rects()
+    for no in (
+        "boolean_divide_compound",
+        "boolean_",
+        "make_compound_shape",
+        "repeat_boolean_operation",
+        "boolean_union_x",
+    ):
+        assert no not in BOOLEAN_KEYS, no
+        assert destructive_op_name(no) is None, no
+        assert compound_operation(no) is None, no
+        assert not run_boolean(model, no), no
+
+
+def test_a_compound_key_makes_a_live_shape_and_expand_removes_it():
+    """Mirrors ``jas_dioxus/src/interpreter/boolean_host.rs:227-233``."""
+    r1 = Rect(x=0.0, y=0.0, width=10.0, height=10.0)
+    r2 = Rect(x=5.0, y=5.0, width=10.0, height=10.0)
+    doc = Document(
+        layers=(Layer(name="L0", children=(r1, r2)),),
+        selected_layer=0,
+        selection=Selection.of([
+            ElementSelection.all((0, 0)),
+            ElementSelection.all((0, 1)),
+        ]),
+    )
+    model = Model(document=doc)
+    assert run_boolean(model, "boolean_union_compound")
+    assert any(isinstance(e, LiveElement) for e in model.document.layers[0].children), (
+        "no compound made"
+    )
+    assert run_boolean(model, "expand_compound_shape")
+    assert not any(
+        isinstance(e, LiveElement) for e in model.document.layers[0].children
+    ), "not expanded"
+
+
+def test_make_compound_shape_wraps_selection_in_one_live_element():
+    """Mirrors ``jas_dioxus/src/document/controller.rs:5827-5844``, plus
+    pinning that the compound sits in the FIRST operand's slot."""
+    import dataclasses
+
+    model = _setup_model()
+    model.edit_document(
+        dataclasses.replace(
+            model.document,
+            selection=Selection.of([
+                ElementSelection.all((0, 0)),
+                ElementSelection.all((0, 2)),
+            ]),
+        )
+    )
+    make_compound_shape(model)
+    children = model.document.layers[0].children
+    assert len(children) == 2
+    assert sum(1 for c in children if isinstance(c, LiveElement)) == 1
+    assert isinstance(children[0], CompoundShape), (
+        "compound must sit in the first operand's slot"
+    )
+    assert len(model.document.selection) == 1
+    assert model.document.selection[0].path == (0, 0)
+
+
+def test_make_compound_shape_with_op_subtract_front():
+    """Mirrors ``jas_dioxus/src/document/controller.rs:5847-5859``."""
+    model = _two_overlapping_rects()
+    make_compound_shape(model, CompoundOperation.SUBTRACT_FRONT)
+    child = model.document.layers[0].children[0]
+    assert isinstance(child, CompoundShape)
+    assert child.operation is CompoundOperation.SUBTRACT_FRONT
+
+
+def test_make_compound_shape_with_op_intersection():
+    """Mirrors ``jas_dioxus/src/document/controller.rs:5862-5874``."""
+    model = _two_overlapping_rects()
+    make_compound_shape(model, CompoundOperation.INTERSECTION)
+    child = model.document.layers[0].children[0]
+    assert isinstance(child, CompoundShape)
+    assert child.operation is CompoundOperation.INTERSECTION
+
+
+def test_make_compound_shape_with_op_exclude():
+    """Mirrors ``jas_dioxus/src/document/controller.rs:5877-5889``."""
+    model = _two_overlapping_rects()
+    make_compound_shape(model, CompoundOperation.EXCLUDE)
+    child = model.document.layers[0].children[0]
+    assert isinstance(child, CompoundShape)
+    assert child.operation is CompoundOperation.EXCLUDE
+
+
+def test_make_compound_shape_menu_still_uses_union():
+    """Mirrors ``jas_dioxus/src/document/controller.rs:5892-5903``."""
+    model = _two_overlapping_rects()
+    make_compound_shape(model)
+    child = model.document.layers[0].children[0]
+    assert isinstance(child, CompoundShape)
+    assert child.operation is CompoundOperation.UNION
+
+
+def test_release_compound_shape_restores_operands():
+    """Mirrors ``jas_dioxus/src/document/controller.rs:6061-6077``."""
+    import dataclasses
+
+    model = _setup_model()
+    model.edit_document(
+        dataclasses.replace(
+            model.document,
+            selection=Selection.of([
+                ElementSelection.all((0, 0)),
+                ElementSelection.all((0, 2)),
+            ]),
+        )
+    )
+    make_compound_shape(model)
+    release_compound_shape(model)
+    children = model.document.layers[0].children
+    assert sum(1 for c in children if isinstance(c, LiveElement)) == 0
+    assert len(children) == 3
+    assert len(model.document.selection) == 2
+
+
+def test_make_compound_shape_over_a_grouped_operand_takes_its_members_paint():
+    """Mirrors ``jas_dioxus/src/document/controller.rs:6717-6729``."""
+    back = Group(
+        name="wrapper",
+        children=(
+            Rect(
+                x=0.0,
+                y=0.0,
+                width=10.0,
+                height=10.0,
+                fill=RED,
+                stroke=Stroke(color=GREEN_COLOR, width=3.0),
+            ),
+        ),
+    )
+    front = Group(
+        name="wrapper",
+        children=(
+            Rect(
+                x=5.0,
+                y=0.0,
+                width=10.0,
+                height=10.0,
+                fill=BLUE,
+                stroke=Stroke(color=Color.BLACK, width=7.0),
+            ),
+        ),
+    )
+    doc = Document(
+        layers=(Layer(name="L0", children=(back, front)),),
+        selected_layer=0,
+        selection=Selection.of([
+            ElementSelection.all((0, 0)),
+            ElementSelection.all((0, 1)),
+        ]),
+    )
+    model = Model(document=doc)
+    make_compound_shape(model)
+    child = model.document.layers[0].children[0]
+    assert child.fill is not None and child.fill.color == BLUE.color
+    assert child.stroke is not None and child.stroke.width == 7.0
+
+
+def test_make_compound_shape_over_a_grouped_operand_composes_the_opacities():
+    """Mirrors ``jas_dioxus/src/document/controller.rs:6887-6902``."""
+    container_opacity = 0.5
+    leaf_opacity = 0.8
+    back = Rect(
+        x=0.0,
+        y=0.0,
+        width=10.0,
+        height=10.0,
+        fill=BLUE,
+        stroke=Stroke(color=Color.BLACK, width=7.0),
+        opacity=1.0,
+    )
+    front = Group(
+        opacity=container_opacity,
+        children=(
+            Rect(
+                x=5.0,
+                y=0.0,
+                width=10.0,
+                height=10.0,
+                fill=BLUE,
+                stroke=Stroke(color=Color.BLACK, width=7.0),
+                opacity=leaf_opacity,
+            ),
+        ),
+    )
+    doc = Document(
+        layers=(Layer(name="L0", children=(back, front)),),
+        selected_layer=0,
+        selection=Selection.of([
+            ElementSelection.all((0, 0)),
+            ElementSelection.all((0, 1)),
+        ]),
+    )
+    model = Model(document=doc)
+    make_compound_shape(model)
+    child = model.document.layers[0].children[0]
+    assert child.opacity == container_opacity * leaf_opacity
+
+
+def test_expand_compound_shape_replaces_with_polygons():
+    """Mirrors ``jas_dioxus/src/document/controller.rs:6999-7027``."""
+    model = _two_overlapping_rects()
+    make_compound_shape(model)
+    expand_compound_shape(model)
+    children = model.document.layers[0].children
+    assert len(children) == 1
+    assert isinstance(children[0], Polygon)
+    assert len(model.document.selection) == 1
+
+
+def test_compound_shape_make_never_wears_an_operand_s_id():
+    """Mirrors ``jas_dioxus/src/document/controller.rs:9731-9745``."""
+    model = _rich_pair("hull", "keel", 0.25, 0.75)
+    make_compound_shape(model, CompoundOperation.UNION)
+    out = _only_child(model)
+    bx, by, bw, bh = out.bounds()
+    assert (
+        abs(bx - 0.0) < 1e-9
+        and abs(by - 0.0) < 1e-9
+        and abs(bw - 15.0) < 1e-9
+        and abs(bh - 10.0) < 1e-9
+    ), f"compound bbox should be [0..15]x[0..10], got {bx},{by},{bw},{bh}"
+    assert out.id != "id-front"
+    assert out.id != "id-back"
+
+
+def test_compound_shape_make_leaves_no_duplicate_id_in_the_document():
+    """Mirrors ``jas_dioxus/src/document/controller.rs:9750-9778``."""
+    model = _rich_pair("hull", "keel", 0.25, 0.75)
+    make_compound_shape(model, CompoundOperation.UNION)
+    _assert_ids_unique(model, "Make Compound Shape")
+
+
+def test_compound_shape_make_leaves_its_operands_untouched():
+    """Mirrors ``jas_dioxus/src/document/controller.rs:9782-9797``."""
+    model = _rich_pair("hull", "keel", 0.25, 0.75)
+    make_compound_shape(model, CompoundOperation.UNION)
+    out = _only_child(model)
+    assert isinstance(out, CompoundShape)
+    assert len(out.operands) == 2
+    assert out.operands[0].id == "id-back"
+    assert out.operands[1].id == "id-front"
+    assert out.operands[0].name == "hull"
+    assert out.operands[1].name == "keel"
+
+
+def test_compound_shape_make_takes_paint_but_not_identity_or_mask():
+    """Mirrors ``jas_dioxus/src/document/controller.rs:9803-9821``."""
+    model = _rich_pair("hull", "keel", 0.25, 0.75)
+    make_compound_shape(model, CompoundOperation.UNION)
+    out = _only_child(model)
+    assert out.opacity == 0.75
+    assert out.blend_mode is BlendMode.MULTIPLY
+    assert out.fill is not None
+    assert out.stroke is not None
+    assert out.id is None
+    assert out.mask is None
+    assert getattr(out, "name", None) is None
+    assert getattr(out, "tool_origin", None) is None
+
+
+def test_compound_shape_make_carries_a_unanimous_transform_only():
+    """Mirrors ``jas_dioxus/src/document/controller.rs:9837-9871``."""
+    t = Transform.translate(12.0, 34.0)
+
+    # Unanimous: both operands carry the same transform -> it rides.
+    model = _rich_pair(None, None, 0.5, 0.5, back_transform=t, front_transform=t)
+    make_compound_shape(model, CompoundOperation.UNION)
+    assert _only_child(model).transform == t
+
+    # Disagreement: front carries t, back carries None -> default None.
+    model = _rich_pair(None, None, 0.5, 0.5, back_transform=None, front_transform=t)
+    make_compound_shape(model, CompoundOperation.UNION)
+    assert _only_child(model).transform is None
+
+
+def test_expand_compound_shape_leaves_no_duplicate_id_in_the_document():
+    """Mirrors ``jas_dioxus/src/document/controller.rs:10153-10166``."""
+    model = _rich_compound(CompoundOperation.EXCLUDE)
+    expand_compound_shape(model)
+    kids = _children_by_left_edge(model)
+    assert len(kids) == 2, "XOR of two overlapping rects -> 2 rings"
+    for i, (want_x, want_w) in enumerate(((0.0, 5.0), (10.0, 5.0))):
+        bx, _, bw, _ = _polygon_point_bbox(kids[i])
+        assert abs(bx - want_x) < 1e-9 and abs(bw - want_w) < 1e-9, (
+            f"ring {i} should be x={want_x} w={want_w}, got x={bx} w={bw}"
+        )
+    _assert_ids_unique(model, "expand compound shape")
+
+
+def test_expand_compound_shape_fragments_wear_fresh_distinct_ids():
+    """Mirrors ``jas_dioxus/src/document/controller.rs:10173-10191``."""
+    model = _rich_compound(CompoundOperation.EXCLUDE)
+    before = element_ids(model.document)
+    assert {"cs-1", "op-back", "op-front"} <= before, (
+        f"the avoid-set must see the compound AND its operands: {before!r}"
+    )
+    expand_compound_shape(model)
+    kids = _children_by_left_edge(model)
+    assert len(kids) == 2
+    a, b = kids[0].id, kids[1].id
+    assert a is not None and b is not None
+    assert a != b, "two fragments of one expansion may not share an id"
+    assert a not in before and b not in before
+
+
+def test_expand_compound_shape_single_ring_keeps_its_identity():
+    """Mirrors ``jas_dioxus/src/document/controller.rs:10218-10231``."""
+    model = _rich_compound(CompoundOperation.UNION)
+    expand_compound_shape(model)
+    out = _only_child(model)
+    bx, by, bw, bh = _polygon_point_bbox(out)
+    assert (
+        abs(bx - 0.0) < 1e-9
+        and abs(by - 0.0) < 1e-9
+        and abs(bw - 15.0) < 1e-9
+        and abs(bh - 10.0) < 1e-9
+    ), f"union bbox should be [0..15]x[0..10], got {bx},{by},{bw},{bh}"
+    assert out.id == "cs-1"
+    _assert_ids_unique(model, "expand compound shape (single ring)")
+
+
+def test_expand_compound_shape_fragments_copy_the_unspoken_fields():
+    """Mirrors ``jas_dioxus/src/document/controller.rs:10196-10211``
+    (without ``name`` and ``tool_origin``, which Python's ``CompoundShape`` lacks).
+    """
+    model = _rich_compound(CompoundOperation.EXCLUDE)
+    expand_compound_shape(model)
+    kids = _children_by_left_edge(model)
+    assert len(kids) == 2
+    for kid in kids:
+        assert kid.opacity == 0.25
+        assert kid.blend_mode is BlendMode.MULTIPLY
+        assert kid.visibility is Visibility.OUTLINE
+        assert kid.mask == _a_mask()
+        assert kid.fill is not None and kid.stroke is not None
+
+
+# ── Ten additional arms pinning decisions left unpinned above ──────────
+
+
+def test_make_compound_shape_needs_two_selected_siblings():
+    """One selected path or two in different parents is a no-op."""
+    doc_one = Document(
+        layers=(Layer(name="L0", children=(Rect(0.0, 0.0, 10.0, 10.0),)),),
+        selected_layer=0,
+        selection=Selection.of([ElementSelection.all((0, 0))]),
+    )
+    model_one = Model(document=doc_one)
+    make_compound_shape(model_one)
+    assert model_one.document is doc_one
+
+    doc_diff_parents = Document(
+        layers=(
+            Layer(name="L0", children=(Rect(0.0, 0.0, 10.0, 10.0),)),
+            Layer(name="L1", children=(Rect(5.0, 0.0, 10.0, 10.0),)),
+        ),
+        selected_layer=0,
+        selection=Selection.of([
+            ElementSelection.all((0, 0)),
+            ElementSelection.all((1, 0)),
+        ]),
+    )
+    model_diff = Model(document=doc_diff_parents)
+    make_compound_shape(model_diff)
+    assert model_diff.document is doc_diff_parents
+
+
+def test_make_a_transform_on_the_back_operand_alone_is_not_unanimous():
+    """Back carries a transform, front carries None -> wrapper takes None."""
+    t = Transform.translate(12.0, 34.0)
+    model = _rich_pair(None, None, 0.5, 0.5, back_transform=t, front_transform=None)
+    make_compound_shape(model, CompoundOperation.UNION)
+    assert _only_child(model).transform is None
+
+
+def test_release_two_compounds_in_one_parent_selects_each_ones_operands():
+    """A 3-operand compound at (0,0), a rect at (0,1), and a 2-operand compound
+    at (0,2): releasing both selects (0,0) (0,1) (0,2) (0,4) (0,5)."""
+    cs1 = CompoundShape(
+        operation=CompoundOperation.UNION,
+        operands=(
+            Rect(0.0, 0.0, 5.0, 5.0),
+            Rect(2.0, 0.0, 5.0, 5.0),
+            Rect(4.0, 0.0, 5.0, 5.0),
+        ),
+    )
+    mid = Rect(20.0, 0.0, 5.0, 5.0)
+    cs2 = CompoundShape(
+        operation=CompoundOperation.UNION,
+        operands=(
+            Rect(30.0, 0.0, 5.0, 5.0),
+            Rect(32.0, 0.0, 5.0, 5.0),
+        ),
+    )
+    doc = Document(
+        layers=(Layer(name="L0", children=(cs1, mid, cs2)),),
+        selected_layer=0,
+        selection=Selection.of([
+            ElementSelection.all((0, 0)),
+            ElementSelection.all((0, 2)),
+        ]),
+    )
+    model = Model(document=doc)
+    release_compound_shape(model)
+    assert len(model.document.layers[0].children) == 6
+    assert [es.path for es in model.document.selection] == [
+        (0, 0),
+        (0, 1),
+        (0, 2),
+        (0, 4),
+        (0, 5),
+    ]
+
+
+def test_release_counts_the_offset_only_inside_its_own_parent():
+    """A 3-operand compound inside a group at (0,0,0) and a 2-operand one at
+    (0,1): selection is (0,0,0) (0,0,1) (0,0,2) (0,1) (0,2)."""
+    cs_in_group = CompoundShape(
+        operation=CompoundOperation.UNION,
+        operands=(
+            Rect(0.0, 0.0, 5.0, 5.0),
+            Rect(2.0, 0.0, 5.0, 5.0),
+            Rect(4.0, 0.0, 5.0, 5.0),
+        ),
+    )
+    grp = Group(children=(cs_in_group,))
+    cs_top = CompoundShape(
+        operation=CompoundOperation.UNION,
+        operands=(
+            Rect(30.0, 0.0, 5.0, 5.0),
+            Rect(32.0, 0.0, 5.0, 5.0),
+        ),
+    )
+    doc = Document(
+        layers=(Layer(name="L0", children=(grp, cs_top)),),
+        selected_layer=0,
+        selection=Selection.of([
+            ElementSelection.all((0, 0, 0)),
+            ElementSelection.all((0, 1)),
+        ]),
+    )
+    model = Model(document=doc)
+    release_compound_shape(model)
+    assert [es.path for es in model.document.selection] == [
+        (0, 0, 0),
+        (0, 0, 1),
+        (0, 0, 2),
+        (0, 1),
+        (0, 2),
+    ]
+
+
+def test_release_a_group_and_its_own_compound_selected_together_releases_it_once():
+    """Selecting both a group and the compound inside it deduplicates the path."""
+    cs = CompoundShape(
+        operation=CompoundOperation.UNION,
+        operands=(
+            Rect(0.0, 0.0, 5.0, 5.0),
+            Rect(2.0, 0.0, 5.0, 5.0),
+        ),
+    )
+    grp = Group(children=(cs,))
+    doc = Document(
+        layers=(Layer(name="L0", children=(grp,)),),
+        selected_layer=0,
+        selection=Selection.of([
+            ElementSelection.all((0, 0)),
+            ElementSelection.all((0, 0, 0)),
+        ]),
+    )
+    model = Model(document=doc)
+    release_compound_shape(model)
+    group_after = model.document.layers[0].children[0]
+    assert isinstance(group_after, Group)
+    assert len(group_after.children) == 2
+    assert [es.path for es in model.document.selection] == [(0, 0, 0), (0, 0, 1)]
+
+
+def test_expand_a_failed_mint_aborts_the_whole_edit():
+    """A mint that always collides with existing ids leaves the document
+    object untouched (both a repeated compound id and distinct pre-edit ids)."""
+    model = _rich_compound(CompoundOperation.EXCLUDE)
+    before = model.document
+    expand_compound_shape(model, mint=lambda: "cs-1")
+    assert model.document is before
+
+    colliding = iter(["cs-1", "op-back"] * 200)
+    expand_compound_shape(model, mint=lambda: next(colliding))
+    assert model.document is before
+
+
+def test_expand_selects_every_fragment_of_every_compound():
+    """An EXCLUDE compound (2 rings) followed by a UNION compound (1 ring),
+    both selected -> 3 polygons, selection (0,0) (0,1) (0,2)."""
+    cs_exclude = CompoundShape(
+        operation=CompoundOperation.EXCLUDE,
+        operands=(
+            Rect(0.0, 0.0, 10.0, 10.0),
+            Rect(5.0, 0.0, 10.0, 10.0),
+        ),
+    )
+    cs_union = CompoundShape(
+        operation=CompoundOperation.UNION,
+        operands=(
+            Rect(30.0, 0.0, 10.0, 10.0),
+            Rect(35.0, 0.0, 10.0, 10.0),
+        ),
+    )
+    doc = Document(
+        layers=(Layer(name="L0", children=(cs_exclude, cs_union)),),
+        selected_layer=0,
+        selection=Selection.of([
+            ElementSelection.all((0, 0)),
+            ElementSelection.all((0, 1)),
+        ]),
+    )
+    model = Model(document=doc)
+    expand_compound_shape(model)
+    children = model.document.layers[0].children
+    assert len(children) == 3
+    assert all(isinstance(c, Polygon) for c in children)
+    assert [es.path for es in model.document.selection] == [(0, 0), (0, 1), (0, 2)]
+
+
+def test_repeat_with_no_last_operation_changes_nothing():
+    """Repeat Boolean Operation with ``last_boolean_op`` unset is a no-op."""
+    shapes = [
+        Rect(x=0.0, y=0.0, width=10.0, height=10.0, fill=RED),
+        Rect(x=5.0, y=0.0, width=10.0, height=10.0, fill=BLUE),
+    ]
+    store = _store_with(shapes, [0, 1])
+    before = json.dumps(store._document, sort_keys=True)
+    _dispatch_action(store, "repeat_boolean_operation")
+    assert json.dumps(store._document, sort_keys=True) == before
+
+
+def test_repeat_after_a_compound_key_makes_a_compound_with_that_operation():
+    """Repeat Boolean Operation with ``last_boolean_op='exclude_compound'``
+    builds a compound shape with operation ``exclude``."""
+    shapes = [
+        Rect(x=0.0, y=0.0, width=10.0, height=10.0, fill=RED),
+        Rect(x=5.0, y=0.0, width=10.0, height=10.0, fill=BLUE),
+    ]
+    store = _store_with(shapes, [0, 1], {"last_boolean_op": "exclude_compound"})
+    _dispatch_action(store, "repeat_boolean_operation")
+    children = store._document["layers"][0]["children"]
+    assert len(children) == 1
+    assert children[0]["type"] == "live"
+    assert children[0]["kind"] == "compound_shape"
+    assert children[0]["operation"] == "exclude"
+
+
+def test_repeat_of_a_key_that_is_not_repeatable_changes_nothing():
+    """Non-repeatable values of ``last_boolean_op`` change nothing."""
+    shapes = [
+        Rect(x=0.0, y=0.0, width=10.0, height=10.0, fill=RED),
+        Rect(x=5.0, y=0.0, width=10.0, height=10.0, fill=BLUE),
+    ]
+    for non_repeatable in ("expand_compound_shape", "divide_compound", "nope"):
+        store = _store_with(shapes, [0, 1], {"last_boolean_op": non_repeatable})
+        before = json.dumps(store._document, sort_keys=True)
+        _dispatch_action(store, "repeat_boolean_operation")
+        assert json.dumps(store._document, sort_keys=True) == before, non_repeatable

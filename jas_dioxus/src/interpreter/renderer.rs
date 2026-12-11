@@ -479,10 +479,13 @@ pub(crate) fn apply_deferred_dialog_effects(
 /// Enter commits nothing twice. ONE path for every target: the non-wasm build
 /// used to read no value and exit without committing.
 pub(crate) fn commit_layer_rename(st: &mut crate::workspace::app_state::AppState, path: &[usize], initial: &str) {
-    if st.layers_renaming.as_deref() != Some(path) {
+    if st.layers_renaming().as_deref() != Some(path) {
         return;
     }
-    let val = st.layers_rename_draft.take().unwrap_or_else(|| initial.to_string());
+    let val = st
+        .panel_view_mut()
+        .and_then(|v| v.layers_rename_draft.take())
+        .unwrap_or_else(|| initial.to_string());
     if let Some(tab) = st.tab_mut() {
         tab.model.begin_txn();
         let mut doc = tab.model.document().clone();
@@ -492,7 +495,9 @@ pub(crate) fn commit_layer_rename(st: &mut crate::workspace::app_state::AppState
         tab.model.set_document(doc);
         tab.model.commit_txn();
     }
-    st.layers_renaming = None;
+    if let Some(v) = st.panel_view_mut() {
+        v.layers_renaming = None;
+    }
 }
 
 pub(crate) fn dispatch_action(action: &str, params: &serde_json::Map<String, serde_json::Value>, st: &mut crate::workspace::app_state::AppState) -> Vec<serde_json::Value> {
@@ -1555,12 +1560,30 @@ fn apply_typed_panel_slot(
         // tree draws them. An entry that is not a path is dropped.
         ("layers_panel_content", "collapsed_paths") => {
             if let Some(items) = resolved.as_array() {
-                st.layers_collapsed = items.iter().filter_map(json_index_path).collect();
+                if let Some(v) = st.panel_view_mut() {
+                    v.layers_collapsed = items.iter().filter_map(json_index_path).collect();
+                }
             }
             true
         }
         ("layers_panel_content", "renaming_element") => {
-            st.layers_renaming = json_index_path(resolved);
+            if let Some(v) = st.panel_view_mut() {
+                v.layers_renaming = json_index_path(resolved);
+            }
+            true
+        }
+        // The Layers solo (STATUS-jas row 473): one document's row and the
+        // visibilities it saved, so they live on the tab, as written.
+        ("layers_panel_content", "solo_path") => {
+            if let Some(v) = st.panel_view_mut() {
+                v.layers_solo_path = Some(resolved.clone());
+            }
+            true
+        }
+        ("layers_panel_content", "solo_saved") => {
+            if let Some(v) = st.panel_view_mut() {
+                v.layers_solo_saved = Some(resolved.clone());
+            }
             true
         }
         _ => false,
@@ -1853,19 +1876,13 @@ fn build_appstate_ctx(
     let marker = |p: &Vec<usize>| serde_json::json!({
         "__path__": p.iter().map(|&i| i as u64).collect::<Vec<_>>()
     });
-    let mut collapsed: Vec<&Vec<usize>> = st.layers_collapsed.iter().collect();
-    collapsed.sort();
-    let collapsed: Vec<serde_json::Value> = collapsed.into_iter().map(marker).collect();
-    let renaming = st.layers_renaming.as_ref().map(marker).unwrap_or(serde_json::Value::Null);
-    // The Layers solo's two keys (`solo_element_visibility`), which no typed
-    // slot holds: they live in the panel's generic store, where its
-    // `set_panel_state` writes land, so a second Option-click on the soloed
-    // row sees `panel.solo_path` and restores.
-    let layers_kv = st.panel_state.get("layers_panel_content");
-    let solo_path = layers_kv.and_then(|m| m.get("solo_path")).cloned()
-        .unwrap_or(serde_json::Value::Null);
-    let solo_saved = layers_kv.and_then(|m| m.get("solo_saved")).cloned()
-        .unwrap_or_else(|| serde_json::json!([]));
+    let collapsed: Vec<serde_json::Value> = st.layers_collapsed_paths().iter().map(marker).collect();
+    let renaming = st.layers_renaming().as_ref().map(marker).unwrap_or(serde_json::Value::Null);
+    // The Layers solo's two keys (`solo_element_visibility`), the SHOWN
+    // document's (row 473), so a second Option-click on the soloed row sees
+    // `panel.solo_path` and restores that document's rows.
+    let solo_path = st.layers_solo_path();
+    let solo_saved = st.layers_solo_saved();
     let panel = serde_json::json!({
         "solo_path": solo_path,
         "solo_saved": solo_saved,
@@ -3484,11 +3501,13 @@ pub(crate) fn apply_artboards_panel_field(
             }
         }
         "renaming_artboard" => {
-            st.artboards_renaming = match value {
-                serde_json::Value::Null => None,
-                serde_json::Value::String(s) => Some(s.clone()),
-                _ => st.artboards_renaming.clone(),
-            };
+            if let Some(v) = st.panel_view_mut() {
+                v.artboards_renaming = match value {
+                    serde_json::Value::Null => None,
+                    serde_json::Value::String(s) => Some(s.clone()),
+                    _ => v.artboards_renaming.clone(),
+                };
+            }
         }
         "reference_point" => {
             if let Some(s) = value.as_str() {
@@ -9006,8 +9025,9 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
         if let Some(tab) = st.tab() {
             let doc = tab.model.document();
             let selected_paths = doc.selected_paths();
-            let renaming_path = st.layers_renaming.clone();
-            let collapsed_paths = &st.layers_collapsed;
+            let renaming_path = st.layers_renaming();
+            let collapsed_set: TreeHashSet<Vec<usize>> = st.layers_collapsed_paths().into_iter().collect();
+            let collapsed_paths = &collapsed_set;
             let panel_selection = st.layers_panel_selection();
             let engine_rows = crate::interpreter::document_views::element_tree(&doc);
             let row_ax = engine_rows.as_array().into_iter().flatten()
@@ -9102,7 +9122,7 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
     let btn_style = "width:16px;height:16px;display:flex;align-items:center;justify-content:center;flex-shrink:0;cursor:pointer";
 
     // Read current context menu state from AppState
-    let context_menu_state = rctx.app.borrow().layers_context_menu.clone();
+    let context_menu_state = rctx.app.borrow().layers_context_menu();
 
     let kb_app = app.clone();
     let mut kb_rev = revision;
@@ -9138,7 +9158,7 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
         };
         let skip_panel_shortcuts = {
             let st = kb_app.borrow();
-            st.layers_renaming.is_some()
+            st.layers_renaming().is_some()
         } || active_is_input;
         if skip_panel_shortcuts {
             return;
@@ -9188,7 +9208,7 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
             // released, as the panel context menu does.
             apply_deferred_dialog_effects(&deferred, &a, &mut kb_dialog_signal);
             // F2 / Enter started a rename: focus its input.
-            let renaming = a.borrow().layers_renaming.clone();
+            let renaming = a.borrow().layers_renaming();
             if let Some(path) = renaming {
                 schedule_focus_rename_input(&path);
             }
@@ -9395,7 +9415,9 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                             } else if let Some(sel) = st.panel_selections_mut() {
                                 sel.layers = vec![p];
                             }
-                            st.layers_context_menu = None;
+                            if let Some(v) = st.panel_view_mut() {
+                                v.layers_context_menu = None;
+                            }
                             // Sync doc.selected_layer to the top-level
                             // ancestor of the most-recently selected
                             // panel row. Controller::add_element appends
@@ -9483,7 +9505,9 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                         spawn(async move {
                             let mut st = a.borrow_mut();
                             let _ = layers_row_secondary_press(&holder, &scope, &p, &mut st);
-                            st.layers_context_menu = Some((coords.x, coords.y, p));
+                            if let Some(v) = st.panel_view_mut() {
+                                v.layers_context_menu = Some((coords.x, coords.y, p));
+                            }
                             ctx_rev += 1;
                         });
                     };
@@ -9546,7 +9570,9 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                                         let mut st = a_for_cb.borrow_mut();
                                         // Only expand if still hovering the same row during drag
                                         if st.layers_drag_target.as_ref() == Some(&p_for_cb) {
-                                            st.layers_collapsed.remove(&p_for_cb);
+                                            if let Some(v) = st.panel_view_mut() {
+                                                v.layers_collapsed.remove(&p_for_cb);
+                                            }
                                             rev_for_cb += 1;
                                         }
                                     });
@@ -9858,10 +9884,12 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                                                 let a = twirl_app.clone();
                                                 spawn(async move {
                                                     let mut st = a.borrow_mut();
-                                                    if st.layers_collapsed.contains(&p) {
-                                                        st.layers_collapsed.remove(&p);
-                                                    } else {
-                                                        st.layers_collapsed.insert(p);
+                                                    if let Some(v) = st.panel_view_mut() {
+                                                        if v.layers_collapsed.contains(&p) {
+                                                            v.layers_collapsed.remove(&p);
+                                                        } else {
+                                                            v.layers_collapsed.insert(p);
+                                                        }
                                                     }
                                                     twirl_rev += 1;
                                                 });
@@ -9916,7 +9944,9 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                                             oninput: {
                                                 let a = confirm_app.clone();
                                                 move |evt: Event<FormData>| {
-                                                    a.borrow_mut().layers_rename_draft = Some(evt.value());
+                                                    if let Some(v) = a.borrow_mut().panel_view_mut() {
+                                                        v.layers_rename_draft = Some(evt.value());
+                                                    }
                                                 }
                                             },
                                             onkeydown: move |evt: Event<KeyboardData>| {
@@ -9933,8 +9963,10 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                                                     let a = cancel_app.clone();
                                                     spawn(async move {
                                                         let mut st = a.borrow_mut();
-                                                        st.layers_renaming = None;
-                                                        st.layers_rename_draft = None;
+                                                        if let Some(v) = st.panel_view_mut() {
+                                                            v.layers_renaming = None;
+                                                            v.layers_rename_draft = None;
+                                                        }
                                                         cancel_rev += 1;
                                                     });
                                                 }
@@ -9976,7 +10008,9 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                                                     let p = name_path.clone();
                                                     let a = name_app.clone();
                                                     spawn(async move {
-                                                        a.borrow_mut().layers_renaming = Some(p.clone());
+                                                        if let Some(v) = a.borrow_mut().panel_view_mut() {
+                                                            v.layers_renaming = Some(p.clone());
+                                                        }
                                                         name_rev += 1;
                                                         schedule_focus_rename_input(&p);
                                                     });
@@ -10042,7 +10076,9 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                                 let deferred = {
                                     let mut st = a2.borrow_mut();
                                     let d = dispatch_action_in(&action, &params, Some(&scope), &mut st);
-                                    st.layers_context_menu = None;
+                                    if let Some(v) = st.panel_view_mut() {
+                                        v.layers_context_menu = None;
+                                    }
                                     d
                                 };
                                 for eff in deferred {
@@ -10085,7 +10121,9 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                             onclick: move |_: Event<MouseData>| {
                                 let a = close_app1.clone();
                                 spawn(async move {
-                                    a.borrow_mut().layers_context_menu = None;
+                                    if let Some(v) = a.borrow_mut().panel_view_mut() {
+                                        v.layers_context_menu = None;
+                                    }
                                     close_rev1 += 1;
                                 });
                             },
@@ -10093,7 +10131,9 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                                 evt.prevent_default();
                                 let a = close_app2.clone();
                                 spawn(async move {
-                                    a.borrow_mut().layers_context_menu = None;
+                                    if let Some(v) = a.borrow_mut().panel_view_mut() {
+                                        v.layers_context_menu = None;
+                                    }
                                     close_rev2 += 1;
                                 });
                             },
@@ -10685,22 +10725,23 @@ mod hue_strip_tests {
 
 
 /// Row 78: the Layers reveal, run only when the canvas selection CHANGED
-/// since it last ran (`AppState::layers_reveal_seen`). The law is actions.yaml
+/// since it last ran in the shown document (`TabPanelView::layers_reveal_seen`). The law is actions.yaml
 /// `scroll_to_selected`'s: every strict ancestor of a selected path opens, a
 /// selected container itself stays collapsed. Re-running it on every render
 /// reopened a group the user had just collapsed. Swift runs the same law from
 /// its Model's document setter; moving this call out of the render is row 78
 /// step 3.
 pub(crate) fn reveal_layers_selection_if_changed(st: &mut crate::workspace::app_state::AppState, selected_paths: &[Vec<usize>]) {
-    if st.layers_reveal_seen.as_deref() == Some(selected_paths) {
+    let Some(v) = st.panel_view_mut() else { return; };
+    if v.layers_reveal_seen.as_deref() == Some(selected_paths) {
         return;
     }
     for p in selected_paths {
         for i in 1..p.len() {
-            st.layers_collapsed.remove(&p[..i].to_vec());
+            v.layers_collapsed.remove(&p[..i].to_vec());
         }
     }
-    st.layers_reveal_seen = Some(selected_paths.to_vec());
+    v.layers_reveal_seen = Some(selected_paths.to_vec());
 }
 #[cfg(test)]
 mod tests {
@@ -15726,6 +15767,238 @@ mod tests {
         assert_eq!(map_b["_layers_panel_sel_count"], serde_json::json!(0));
     }
 
+    fn twirl(st: &mut AppState, path: &[usize]) {
+        let mut params = serde_json::Map::new();
+        params.insert("path".into(), serde_json::json!(path));
+        dispatch(st, "toggle_element_twirl", params);
+    }
+
+    fn open_rename(st: &mut AppState, row: usize) {
+        let mut params = serde_json::Map::new();
+        params.insert("path".into(), serde_json::json!([row]));
+        dispatch(st, "rename_element", params);
+    }
+
+    fn type_rename_draft(st: &mut AppState, text: &str) {
+        st.panel_view_mut().unwrap().layers_rename_draft = Some(text.to_string());
+    }
+
+    fn open_row_menu(st: &mut AppState, row: usize) {
+        st.panel_view_mut().unwrap().layers_context_menu = Some((10.0, 20.0, vec![row]));
+    }
+
+    #[test]
+    fn a_twirl_closed_in_one_tab_stays_open_in_another() {
+        let mut st = two_tabs_of_layers();
+        twirl(&mut st, &[0]);
+        assert_eq!(st.layers_collapsed_paths(), vec![vec![0]], "positive control: A has [0] collapsed");
+        assert_eq!(
+            crate::workspace::dock_panel::build_live_state_map(&st)["_layers_collapsed_count"],
+            serde_json::json!(1)
+        );
+        st.active_tab = 1;
+        assert!(st.layers_collapsed_paths().is_empty(), "B has no closed twirl");
+        assert_eq!(
+            crate::workspace::dock_panel::build_live_state_map(&st)["_layers_collapsed_count"],
+            serde_json::json!(0)
+        );
+    }
+
+    #[test]
+    fn a_return_to_the_tab_restores_its_twirls() {
+        let mut st = two_tabs_of_layers();
+        twirl(&mut st, &[0]);
+        st.active_tab = 1;
+        st.active_tab = 0;
+        assert_eq!(st.layers_collapsed_paths(), vec![vec![0]]);
+    }
+
+    #[test]
+    fn a_twirl_closed_in_the_second_tab_is_that_tabs_alone() {
+        let mut st = two_tabs_of_layers();
+        st.active_tab = 1;
+        twirl(&mut st, &[2]);
+        assert_eq!(st.layers_collapsed_paths(), vec![vec![2]], "positive control: B has [2] collapsed");
+        st.active_tab = 0;
+        assert!(st.layers_collapsed_paths().is_empty(), "A has no closed twirl");
+    }
+
+    #[test]
+    fn the_reveal_in_one_tab_does_not_skip_anothers() {
+        let mut st = two_tabs_of_layers();
+        let sel = vec![vec![0, 1]];
+        reveal_layers_selection_if_changed(&mut st, &sel);
+        st.active_tab = 1;
+        twirl(&mut st, &[0]);
+        assert_eq!(st.layers_collapsed_paths(), vec![vec![0]], "positive control: B has [0] collapsed");
+        reveal_layers_selection_if_changed(&mut st, &sel);
+        assert!(st.layers_collapsed_paths().is_empty(), "B's draw opens [0] over its selected [0,1]");
+    }
+
+    #[test]
+    fn a_rename_opened_in_one_tab_is_not_open_in_another() {
+        let mut st = two_tabs_of_layers();
+        open_rename(&mut st, 0);
+        type_rename_draft(&mut st, "typed");
+        assert_eq!(st.layers_renaming(), Some(vec![0]), "positive control: A is renaming [0]");
+        assert_eq!(
+            crate::workspace::dock_panel::build_live_state_map(&st)["_layers_renaming"],
+            serde_json::json!([0])
+        );
+        st.active_tab = 1;
+        assert_eq!(st.layers_renaming(), None, "B has no rename open");
+        assert!(!crate::workspace::dock_panel::build_live_state_map(&st).contains_key("_layers_renaming"));
+        commit_layer_rename(&mut st, &[0], "B1");
+        assert_eq!(shown_layer_names(&st), vec!["B1", "B2", "B3"]);
+    }
+
+    #[test]
+    fn a_rename_opened_in_the_second_tab_is_that_tabs_alone() {
+        let mut st = two_tabs_of_layers();
+        st.active_tab = 1;
+        open_rename(&mut st, 2);
+        assert_eq!(st.layers_renaming(), Some(vec![2]), "positive control: B is renaming [2]");
+        st.active_tab = 0;
+        assert_eq!(st.layers_renaming(), None, "A has no rename open");
+    }
+
+    #[test]
+    fn a_new_document_leaves_an_open_rename_and_its_draft_in_their_tab() {
+        use crate::workspace::app_state::TabState;
+        let mut st = two_tabs_of_layers();
+        open_rename(&mut st, 0);
+        type_rename_draft(&mut st, "typed");
+        assert_eq!(st.layers_renaming(), Some(vec![0]), "positive control: A is renaming [0]");
+        st.add_tab(TabState::new());
+        let new_names = shown_layer_names(&st);
+        let initial = new_names[0].clone();
+        commit_layer_rename(&mut st, &[0], &initial);
+        assert_eq!(shown_layer_names(&st), new_names, "the new document's row keeps its name");
+        st.active_tab = 0;
+        assert_eq!(st.layers_renaming(), Some(vec![0]), "A's rename is still open");
+        commit_layer_rename(&mut st, &[0], "A1");
+        assert_eq!(shown_layer_names(&st), vec!["typed", "A2"]);
+    }
+
+    #[test]
+    fn a_row_menu_opened_in_one_tab_is_not_open_in_another() {
+        let mut st = two_tabs_of_layers();
+        open_row_menu(&mut st, 1);
+        assert_eq!(
+            st.layers_context_menu().map(|(_, _, p)| p),
+            Some(vec![1]),
+            "positive control: A has menu on [1]"
+        );
+        assert_eq!(
+            crate::workspace::dock_panel::build_live_state_map(&st)["_layers_context_menu"],
+            serde_json::json!(true)
+        );
+        st.active_tab = 1;
+        assert_eq!(st.layers_context_menu(), None, "B draws no row menu");
+        assert!(!crate::workspace::dock_panel::build_live_state_map(&st).contains_key("_layers_context_menu"));
+    }
+
+    #[test]
+    fn an_artboard_rename_opened_in_one_tab_is_not_open_in_another() {
+        let mut st = two_tabs_of_artboards();
+        select_artboard(&mut st, "page1", "none");
+        let mut params = serde_json::Map::new();
+        params.insert("artboard_id".into(), serde_json::json!("page1"));
+        dispatch(&mut st, "rename_artboard", params);
+        assert_eq!(st.artboards_renaming().as_deref(), Some("page1"), "positive control: A is renaming page1");
+        st.active_tab = 1;
+        assert_eq!(st.artboards_renaming(), None, "B's page1 shows no rename field");
+    }
+
+    fn solo(st: &mut AppState, row: usize) {
+        let mut params = serde_json::Map::new();
+        params.insert("path".into(), serde_json::json!([row]));
+        dispatch(st, "solo_element_visibility", params);
+    }
+
+    fn shown_visibilities(st: &AppState) -> Vec<Visibility> {
+        st.tabs[st.active_tab]
+            .model
+            .document()
+            .layers
+            .iter()
+            .map(|el| el.common().visibility)
+            .collect()
+    }
+
+    fn two_tabs_for_solo() -> AppState {
+        let mut st = two_tabs_of_layers();
+        let mut doc_a = st.tabs[0].model.document().clone();
+        doc_a.layers[1].common_mut().visibility = Visibility::Outline;
+        st.tabs[0].model.set_document_for_test(doc_a);
+        st
+    }
+
+    #[test]
+    fn a_solo_in_one_tab_does_not_restore_onto_another() {
+        let mut st = two_tabs_for_solo();
+        solo(&mut st, 0);
+        assert_eq!(
+            shown_visibilities(&st),
+            vec![Visibility::Preview, Visibility::Invisible],
+            "positive control: soloing A1 hides A2"
+        );
+        assert!(
+            !st.layers_solo_path().is_null(),
+            "positive control: A holds a solo path"
+        );
+        st.active_tab = 1;
+        assert!(st.layers_solo_path().is_null(), "B holds no solo");
+        assert_eq!(
+            st.layers_solo_saved(),
+            serde_json::json!([]),
+            "B has no saved visibilities"
+        );
+        solo(&mut st, 0);
+        assert_eq!(
+            shown_visibilities(&st),
+            vec![Visibility::Preview, Visibility::Invisible, Visibility::Invisible],
+            "soloing B1 hides B2 and B3 instead of restoring A2's saved visibility"
+        );
+    }
+
+    #[test]
+    fn a_return_to_the_tab_restores_its_solo() {
+        let mut st = two_tabs_for_solo();
+        solo(&mut st, 0);
+        st.active_tab = 1;
+        solo(&mut st, 0);
+        st.active_tab = 0;
+        solo(&mut st, 0);
+        assert_eq!(
+            shown_visibilities(&st),
+            vec![Visibility::Preview, Visibility::Outline],
+            "A's second Option-click restores A2's Outline visibility"
+        );
+    }
+
+    #[test]
+    fn a_solo_in_the_second_tab_is_that_tabs_alone() {
+        use crate::panels::panel_menu::panel_menu_ctx;
+        let mut st = two_tabs_for_solo();
+        st.active_tab = 1;
+        solo(&mut st, 0);
+        assert!(
+            !st.layers_solo_path().is_null(),
+            "positive control: B holds a solo path"
+        );
+        assert!(
+            !panel_menu_ctx("layers_panel_content", &st)["panel"]["solo_path"].is_null(),
+            "positive control: B's panel menu scope publishes solo_path"
+        );
+        st.active_tab = 0;
+        assert!(st.layers_solo_path().is_null(), "A holds no solo");
+        assert!(
+            panel_menu_ctx("layers_panel_content", &st)["panel"]["solo_path"].is_null(),
+            "A's panel menu scope publishes no solo_path"
+        );
+    }
+
     #[test]
     fn new_artboard_action_appends_one() {
         let mut st = make_state_with_artboards(&["aaa00001"]);
@@ -15818,20 +16091,20 @@ mod tests {
             serde_json::json!("aaa"),
         );
         dispatch(&mut st, "rename_artboard", params);
-        assert_eq!(st.artboards_renaming, Some("aaa".to_string()));
+        assert_eq!(st.artboards_renaming(), Some("aaa".to_string()));
     }
 
     #[test]
     fn confirm_artboard_rename_writes_name() {
         let mut st = make_state_with_artboards(&["aaa"]);
-        st.artboards_renaming = Some("aaa".to_string());
+        st.panel_view_mut().unwrap().artboards_renaming = Some("aaa".to_string());
         let mut params = serde_json::Map::new();
         params.insert("artboard_id".to_string(), serde_json::json!("aaa"));
         params.insert("new_name".to_string(), serde_json::json!("Cover"));
         dispatch(&mut st, "confirm_artboard_rename", params);
         let doc = st.tabs[st.active_tab].model.document();
         assert_eq!(doc.artboards[0].name, "Cover");
-        assert_eq!(st.artboards_renaming, None);
+        assert_eq!(st.artboards_renaming(), None);
     }
 
     #[test]
@@ -17503,15 +17776,20 @@ mod tests {
 
     #[test]
     fn the_action_scope_carries_the_layers_collapse_and_rename() {
+        use crate::workspace::app_state::TabState;
         // An action's `tree_visible_rows(..)` reads these two keys; without them
         // a Shift-click range ran over a collapsed group's hidden children.
         let mut st = make_state_with_colors("ffffff", "000000");
+        if st.tabs.is_empty() {
+            st.tabs.push(TabState::new());
+            st.active_tab = 0;
+        }
         let empty = build_appstate_ctx(&serde_json::Map::new(), &st);
         assert!(matches!(expr::eval("panel.collapsed_paths.length", &empty), Value::Number(n) if n == 0.0));
         assert!(matches!(expr::eval("panel.renaming_element", &empty), Value::Null));
-        st.layers_collapsed.insert(vec![1]);
-        st.layers_collapsed.insert(vec![0, 2]);
-        st.layers_renaming = Some(vec![0, 1]);
+        st.panel_view_mut().unwrap().layers_collapsed.insert(vec![1]);
+        st.panel_view_mut().unwrap().layers_collapsed.insert(vec![0, 2]);
+        st.panel_view_mut().unwrap().layers_renaming = Some(vec![0, 1]);
         let ctx = build_appstate_ctx(&serde_json::Map::new(), &st);
         assert!(matches!(expr::eval("panel.collapsed_paths.length", &ctx), Value::Number(n) if n == 2.0));
         assert!(matches!(expr::eval("\"\" + as_path(panel.collapsed_paths[0])", &ctx), Value::Str(ref s) if s == "0.2"),
@@ -17525,23 +17803,26 @@ mod tests {
     /// Twin of Swift's LayersRevealTests.
     #[test]
     fn the_layers_reveal_runs_on_a_selection_change_only() {
+        use crate::workspace::app_state::TabState;
         let mut st = AppState::new();
-        st.layers_collapsed.insert(vec![0]);
-        st.layers_collapsed.insert(vec![1]);
-        st.layers_collapsed.insert(vec![0, 1]);
+        if st.tabs.is_empty() {
+            st.tabs.push(TabState::new());
+            st.active_tab = 0;
+        }
+        st.panel_view_mut().unwrap().layers_collapsed.insert(vec![0]);
+        st.panel_view_mut().unwrap().layers_collapsed.insert(vec![1]);
+        st.panel_view_mut().unwrap().layers_collapsed.insert(vec![0, 1]);
         let sel = vec![vec![0, 1]];
         reveal_layers_selection_if_changed(&mut st, &sel);
-        let mut got: Vec<Vec<usize>> = st.layers_collapsed.iter().cloned().collect();
-        got.sort();
-        assert_eq!(got, vec![vec![0, 1], vec![1]], "[0] opens; the selected [0,1] and the unrelated [1] stay");
+        assert_eq!(st.layers_collapsed_paths(), vec![vec![0, 1], vec![1]], "[0] opens; the selected [0,1] and the unrelated [1] stay");
         // The user collapses [0] again; the same selection does not reopen it.
-        st.layers_collapsed.insert(vec![0]);
+        st.panel_view_mut().unwrap().layers_collapsed.insert(vec![0]);
         reveal_layers_selection_if_changed(&mut st, &sel);
-        assert!(st.layers_collapsed.contains(&vec![0]), "an unchanged selection does not reveal");
+        assert!(st.layers_collapsed_paths().contains(&vec![0]), "an unchanged selection does not reveal");
         // A changed selection does.
         reveal_layers_selection_if_changed(&mut st, &[vec![0, 0, 3]]);
-        assert!(!st.layers_collapsed.contains(&vec![0]), "a new selection under [0] opens it");
-        assert!(st.layers_collapsed.contains(&vec![1]));
+        assert!(!st.layers_collapsed_paths().contains(&vec![0]), "a new selection under [0] opens it");
+        assert!(st.layers_collapsed_paths().contains(&vec![1]));
     }
 
     /// Row 74, on the declared breadcrumb (row 210 removed the web's own bar,
@@ -17832,21 +18113,24 @@ mod tests {
         let name = |st: &AppState| st.tab().unwrap().model.document().layers[0].common().name.clone();
         let before = name(&st);
         // Not the row being renamed: nothing.
-        st.layers_rename_draft = Some("Other".into());
+        st.panel_view_mut().unwrap().layers_rename_draft = Some("Other".into());
         commit_layer_rename(&mut st, &[0], "Initial");
         assert_eq!(name(&st), before, "no rename in progress: nothing commits");
-        st.layers_renaming = Some(vec![0]);
-        st.layers_rename_draft = Some("Renamed".into());
+        st.panel_view_mut().unwrap().layers_renaming = Some(vec![0]);
+        st.panel_view_mut().unwrap().layers_rename_draft = Some("Renamed".into());
         commit_layer_rename(&mut st, &[0], "Initial");
         assert_eq!(name(&st).as_deref(), Some("Renamed"));
-        assert!(st.layers_renaming.is_none() && st.layers_rename_draft.is_none(), "rename mode ends");
+        assert!(
+            st.layers_renaming().is_none() && st.panel_view_mut().unwrap().layers_rename_draft.is_none(),
+            "rename mode ends"
+        );
         st.tab_mut().unwrap().model.undo();
         assert_eq!(name(&st), before, "one undo step");
-        st.layers_renaming = Some(vec![0]);
+        st.panel_view_mut().unwrap().layers_renaming = Some(vec![0]);
         commit_layer_rename(&mut st, &[0], "Initial");
         assert_eq!(name(&st).as_deref(), Some("Initial"), "nothing typed: the initial name");
-        st.layers_renaming = Some(vec![0]);
-        st.layers_rename_draft = Some(String::new());
+        st.panel_view_mut().unwrap().layers_renaming = Some(vec![0]);
+        st.panel_view_mut().unwrap().layers_rename_draft = Some(String::new());
         commit_layer_rename(&mut st, &[0], "Initial");
         assert_eq!(name(&st), None, "empty clears the name");
     }
@@ -18359,7 +18643,7 @@ mod layers_tree_key_tests {
         let mut st = two_layers();
         st.panel_selections_mut().unwrap().layers = vec![vec![1, 0]];
         assert!(layers_tree_key(&mut st, &key("F2")).is_some());
-        assert_eq!(st.layers_renaming, Some(vec![1, 0]));
+        assert_eq!(st.layers_renaming(), Some(vec![1, 0]));
     }
 
     #[test]
@@ -18703,7 +18987,7 @@ mod text_entry_tests {
         st.add_tab(crate::workspace::app_state::TabState::new());
         let ab = st.tabs[st.active_tab].model.document().artboards.first()
             .expect("a new document has an artboard").clone();
-        st.artboards_renaming = Some(ab.id.clone());
+        st.panel_view_mut().unwrap().artboards_renaming = Some(ab.id.clone());
         let ctx = serde_json::json!({
             "ab": {"id": ab.id, "name": ab.name},
             "panel": {"renaming_artboard": ab.id},
@@ -18731,10 +19015,10 @@ mod text_entry_tests {
         let before = name_of(&st, &id);
         run_text_entry_behavior(&rename_field(), "Cov", Some("v"), &ctx, &mut st, "keydown");
         assert_eq!(name_of(&st, &id), before, "a letter is not Enter");
-        assert_eq!(st.artboards_renaming.as_deref(), Some(id.as_str()), "and the field stays open");
+        assert_eq!(st.artboards_renaming().as_deref(), Some(id.as_str()), "and the field stays open");
         run_text_entry_behavior(&rename_field(), "Cov", Some("Escape"), &ctx, &mut st, "keydown");
         assert_eq!(name_of(&st, &id), before, "Escape writes no name");
-        assert_eq!(st.artboards_renaming, None, "and closes the field");
+        assert_eq!(st.artboards_renaming(), None, "and closes the field");
     }
 
     #[test]

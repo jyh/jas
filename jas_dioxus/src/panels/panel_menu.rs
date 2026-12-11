@@ -550,6 +550,8 @@ pub fn typed_panel_slot_keys() -> Vec<(&'static str, &'static str)> {
         ("layers_panel_content", "type_filter"),
         ("layers_panel_content", "collapsed_paths"),
         ("layers_panel_content", "renaming_element"),
+        ("layers_panel_content", "solo_path"),
+        ("layers_panel_content", "solo_saved"),
         ("opacity_panel_content", "thumbnails_hidden"),
         ("opacity_panel_content", "options_shown"),
         ("opacity_panel_content", "new_masks_clipping"),
@@ -681,7 +683,7 @@ fn live_panel_state(
             // corpus, 2026-10-12).
             (
                 "renaming_artboard",
-                st.artboards_renaming.clone().map(J::String).unwrap_or(J::Null),
+                st.artboards_renaming().map(J::String).unwrap_or(J::Null),
             ),
         ],
         "layers_panel_content" => {
@@ -715,14 +717,19 @@ fn live_panel_state(
                 // sorted so the published scope is deterministic; only
                 // membership is ever read (`tree_visible_rows`, the twirl icon).
                 ("collapsed_paths", {
-                    let mut paths: Vec<&Vec<usize>> = st.layers_collapsed.iter().collect();
-                    paths.sort();
-                    J::Array(paths.into_iter().map(|p| serde_json::json!(p)).collect())
+                    J::Array(
+                        st.layers_collapsed_paths()
+                            .into_iter()
+                            .map(|p| serde_json::json!(p))
+                            .collect(),
+                    )
                 }),
                 (
                     "renaming_element",
-                    st.layers_renaming.as_ref().map_or(J::Null, |p| serde_json::json!(p)),
+                    st.layers_renaming().as_ref().map_or(J::Null, |p| serde_json::json!(p)),
                 ),
+                ("solo_path", st.layers_solo_path()),
+                ("solo_saved", st.layers_solo_saved()),
                 // "Exit Isolation Mode" reads `panel.isolation_stack.length`;
                 // "Collect in New Layer" wants it EMPTY. Each entry is a path
                 // of child indices, published as the YAML's list-of-lists.

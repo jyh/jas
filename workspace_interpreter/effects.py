@@ -11,8 +11,11 @@ import math
 
 from workspace_interpreter.align_law import ALIGN_OPS
 from workspace_interpreter.boolean_law import (
-    DESTRUCTIVE_BOOLEAN_OPS,
-    run_destructive_boolean_on_store,
+    BOOLEAN_KEYS,
+    make_compound_shape_on_store,
+    release_compound_shape_on_store,
+    repeat_boolean_operation_on_store,
+    run_boolean_on_store,
 )
 from workspace_interpreter.expr import evaluate
 from workspace_interpreter.state_store import StateStore, _native_view
@@ -1024,12 +1027,26 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
             store.apply_align_operation(key)
             return None
 
-    # The nine destructive Boolean operations (`boolean_union` ...
-    # `boolean_subtract_back`), mirroring Rust's `boolean_host::run`.
-    for key in DESTRUCTIVE_BOOLEAN_OPS:
+    # The fourteen Boolean panel operations (9 destructive, 4 compound-creating,
+    # and expand_compound_shape), mirroring Rust's `boolean_host::run`, plus the
+    # three panel-menu verbs (`make_compound_shape`, `release_compound_shape`,
+    # `repeat_boolean_operation`), mirroring Rust's `panel_behavior.rs`.
+    for key in BOOLEAN_KEYS:
         if key in effect:
-            run_destructive_boolean_on_store(store, key)
+            run_boolean_on_store(store, key)
             return None
+
+    if "make_compound_shape" in effect:
+        make_compound_shape_on_store(store)
+        return None
+
+    if "release_compound_shape" in effect:
+        release_compound_shape_on_store(store)
+        return None
+
+    if "repeat_boolean_operation" in effect:
+        repeat_boolean_operation_on_store(store)
+        return None
 
     # doc.make_instance: { offset: <number> } — Object > Make Instance, an
     # offset by-id reference to the one selected element; its two ids are

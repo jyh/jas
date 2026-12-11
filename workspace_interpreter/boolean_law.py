@@ -690,6 +690,18 @@ def run_destructive_boolean(
     return True
 
 
+def _run_on_store(store, fn: Callable[[Any], None]) -> None:
+    """Run ``fn(model)`` against ``store``'s held Model and re-render
+    ``store._document`` only when the document changed."""
+    if store._document is None:
+        return
+    model = store._held_model()
+    before = model.document
+    fn(model)
+    if model.document is not before:
+        store._render_held_document(model)
+
+
 def run_destructive_boolean_on_store(store, key: str) -> bool:
     """Effect-runner entry point: run ``key`` against ``store``'s held Model
     with ``BooleanOptions.from_store(store)`` and re-render ``store._document``
@@ -697,12 +709,352 @@ def run_destructive_boolean_on_store(store, key: str) -> bool:
     op_name = destructive_op_name(key)
     if op_name is None:
         return False
-    if store._document is None:
-        return True
-    options = BooleanOptions.from_store(store)
-    model = store._held_model()
-    before = model.document
-    run_destructive_boolean(model, key, options)
-    if model.document is not before:
-        store._render_held_document(model)
+    _run_on_store(
+        store,
+        lambda model: run_destructive_boolean(
+            model, key, BooleanOptions.from_store(store)
+        ),
+    )
     return True
+
+
+# ---------------------------------------------------------------------------
+# Compound shapes: Make, Release, Expand, and Repeat (G77)
+# Mirrors Rust's `boolean_host.rs`, `Controller::make_compound_shape_with_op`,
+# `release_compound_shape`, `expand_compound_shape_minting`, and
+# `panel_behavior.rs`.
+# ---------------------------------------------------------------------------
+
+#: The four compound-creating Boolean effect keys, in Rust's ``boolean_host::KEYS``
+#: order.
+COMPOUND_BOOLEAN_OPS: tuple[str, ...] = (
+    "boolean_union_compound",
+    "boolean_subtract_front_compound",
+    "boolean_intersection_compound",
+    "boolean_exclude_compound",
+)
+
+#: All fourteen Boolean panel effect keys hosted by ``run_boolean``, mirroring
+#: Rust's ``boolean_host::KEYS``.
+BOOLEAN_KEYS: tuple[str, ...] = (
+    DESTRUCTIVE_BOOLEAN_OPS + COMPOUND_BOOLEAN_OPS + ("expand_compound_shape",)
+)
+
+_COMPOUND_OP_NAMES: dict[str, str] = {
+    "boolean_union_compound": "union",
+    "boolean_subtract_front_compound": "subtract_front",
+    "boolean_intersection_compound": "intersection",
+    "boolean_exclude_compound": "exclude",
+}
+
+
+def compound_operation(key: str):
+    """Return the ``CompoundOperation`` named by a ``boolean_<op>_compound``
+    effect key, else ``None``. Mirrors Rust's ``BooleanKey::from_key``
+    ``Compound`` arm."""
+    name = _COMPOUND_OP_NAMES.get(key)
+    if name is None:
+        return None
+    from geometry.element import CompoundOperation
+
+    return CompoundOperation(name)
+
+
+def make_compound_shape(model, operation=None) -> None:
+    """Make a live compound shape from ``model``'s current selection using
+    ``operation`` (``None`` defaults to ``CompoundOperation.UNION``).
+
+    Mirrors Rust's ``Controller::make_compound_shape_with_op`` in
+    ``jas_dioxus/src/document/controller.rs`` line for line: requires at least
+    two selected siblings; takes the frontmost operand's resolved fill,
+    resolved stroke, composed opacity, own blend mode, and a unanimous
+    transform (else ``None``) with fresh id and no mask (EDIT_SEMANTICS_FREEZE
+    §3.4); keeps operands untouched in path order; inserts at the first path
+    and selects the new compound.
+    """
+    from document.controller import _insert_element_at
+    from document.document import ElementSelection, Selection
+    from geometry.element import BlendMode, CompoundOperation, CompoundShape
+
+    if operation is None:
+        operation = CompoundOperation.UNION
+
+    doc = model.document
+    if not doc.selection:
+        return
+    paths = sorted(tuple(es.path) for es in doc.selection)
+    if len(paths) < 2 or not paths[0]:
+        return
+    parent = paths[0][:-1]
+    if not all(len(p) == len(paths[0]) and p[:-1] == parent for p in paths):
+        return
+
+    elements = []
+    for p in paths:
+        elem = doc.get_element_opt(p)
+        if elem is None:
+            return
+        elements.append(elem)
+
+    frontmost = elements[-1]
+    fill = _resolved_fill(frontmost)
+    stroke = _resolved_stroke(frontmost)
+    first_transform = getattr(elements[0], "transform", None)
+    unanimous_transform = (
+        first_transform
+        if all(getattr(e, "transform", None) == first_transform for e in elements)
+        else None
+    )
+    compound = CompoundShape(
+        operation=operation,
+        operands=tuple(elements),
+        fill=fill,
+        stroke=stroke,
+        opacity=_resolved_opacity(frontmost),
+        blend_mode=getattr(frontmost, "blend_mode", BlendMode.NORMAL),
+        transform=unanimous_transform,
+    )
+
+    new_doc = doc
+    for p in reversed(paths):
+        new_doc = new_doc.delete_element(p)
+    insert_path = paths[0]
+    new_doc = _insert_element_at(new_doc, insert_path, compound)
+    new_doc = dataclasses.replace(
+        new_doc, selection=Selection.of([ElementSelection.all(insert_path)])
+    )
+    model.edit_document(new_doc)
+
+
+def release_compound_shape(model) -> None:
+    """Release every compound shape reached by ``model``'s selection (through
+    groups and layers, never into a compound), replacing each in its own parent
+    at its own index with its operands and selecting the released operands.
+
+    Mirrors Rust's ``Controller::release_compound_shape`` in
+    ``jas_dioxus/src/document/controller.rs`` line for line.
+    """
+    from document.controller import _insert_element_at
+    from document.document import ElementSelection, Selection
+    from geometry.element import CompoundShape, Group, Layer
+
+    doc = model.document
+    if not doc.selection:
+        return
+
+    def _collect_compounds(
+        elem, path: tuple[int, ...], out: list[tuple[int, ...]]
+    ) -> None:
+        if isinstance(elem, CompoundShape):
+            out.append(path)
+        elif isinstance(elem, (Group, Layer)):
+            for i, child in enumerate(elem.children):
+                _collect_compounds(child, path + (i,), out)
+
+    cs_paths: list[tuple[int, ...]] = []
+    for es in doc.selection:
+        p = tuple(es.path)
+        elem = doc.get_element_opt(p)
+        if elem is not None:
+            _collect_compounds(elem, p, cs_paths)
+    if not cs_paths:
+        return
+    cs_paths = sorted(set(cs_paths))
+
+    orig_doc = doc
+    new_doc = doc
+    for cs_path in reversed(cs_paths):
+        cs_elem = new_doc.get_element_opt(cs_path)
+        if not isinstance(cs_elem, CompoundShape):
+            continue
+        operands = cs_elem.operands
+        new_doc = new_doc.delete_element(cs_path)
+        if len(cs_path) >= 2:
+            parent = cs_path[:-1]
+            last = cs_path[-1]
+            for j, op in enumerate(operands):
+                new_doc = _insert_element_at(new_doc, parent + (last + j,), op)
+
+    def _operand_count(p: tuple[int, ...]) -> int | None:
+        elem = orig_doc.get_element_opt(p)
+        if isinstance(elem, CompoundShape):
+            return len(elem.operands)
+        return None
+
+    new_selection: list[ElementSelection] = []
+    for k, cs_path in enumerate(cs_paths):
+        n = _operand_count(cs_path)
+        if n is None or len(cs_path) < 2:
+            continue
+        parent = cs_path[:-1]
+        last = cs_path[-1]
+        offset = sum(
+            m - 1
+            for p in cs_paths[:k]
+            if len(p) == len(cs_path) and p[:-1] == parent
+            for m in (_operand_count(p),)
+            if m is not None
+        )
+        first = last + offset
+        for j in range(n):
+            path = parent + (first + j,)
+            if new_doc.get_element_opt(path) is not None:
+                new_selection.append(ElementSelection.all(path))
+    new_doc = dataclasses.replace(new_doc, selection=Selection.of(new_selection))
+    model.edit_document(new_doc)
+
+
+def expand_compound_shape(model, mint: Callable[[], str] | None = None) -> None:
+    """Expand every selected compound shape into static ``Polygon`` element(s)
+    derived from its evaluated geometry, minting fresh unique ids when an
+    expansion splits into two or more rings (aborting the whole edit on a
+    failed mint).
+
+    Mirrors Rust's ``Controller::expand_compound_shape_minting`` in
+    ``jas_dioxus/src/document/controller.rs`` line for line (including its
+    ``LiveElement`` population and layer-level insertion at ``cs_path[1]``).
+    """
+    from document.artboard import generate_element_id
+    from document.controller import element_ids
+    from document.document import ElementSelection, Selection
+    from geometry.element import CompoundShape, LiveElement
+    from geometry.live import DEFAULT_PRECISION as LIVE_DEFAULT_PRECISION
+
+    id_mint = mint if mint is not None else generate_element_id
+
+    doc = model.document
+    if not doc.selection:
+        return
+    cs_paths: list[tuple[int, ...]] = []
+    for es in doc.selection:
+        p = tuple(es.path)
+        elem = doc.get_element_opt(p)
+        if isinstance(elem, LiveElement):
+            cs_paths.append(p)
+    if not cs_paths:
+        return
+    cs_paths.sort()
+
+    orig_doc = doc
+    new_doc = doc
+    expanded_counts: list[int] = []
+    existing_ids = element_ids(orig_doc)
+
+    for cs_path in reversed(cs_paths):
+        cs_elem = new_doc.get_element_opt(cs_path)
+        if cs_elem is None:
+            expanded_counts.append(0)
+            continue
+        if not isinstance(cs_elem, CompoundShape):
+            expanded_counts.append(0)
+            continue
+        expanded = cs_elem.expand(LIVE_DEFAULT_PRECISION)
+        if len(expanded) > 1:
+            ids: list[str] = []
+            for _ in range(len(expanded)):
+                minted = _mint_one_unique_id(existing_ids, id_mint)
+                if minted is None:
+                    return
+                ids.append(minted)
+            expanded = [
+                dataclasses.replace(frag, id=fid)
+                for frag, fid in zip(expanded, ids)
+            ]
+        expanded_counts.append(len(expanded))
+        new_doc = new_doc.delete_element(cs_path)
+        if len(cs_path) >= 2:
+            layer_idx = cs_path[0]
+            child_idx = cs_path[1]
+            layer = new_doc.layers[layer_idx]
+            children = list(layer.children)
+            for j, poly in enumerate(expanded):
+                insert_idx = child_idx + j
+                if insert_idx <= len(children):
+                    children.insert(insert_idx, poly)
+                else:
+                    children.append(poly)
+            new_layer = dataclasses.replace(layer, children=tuple(children))
+            new_layers = (
+                new_doc.layers[:layer_idx]
+                + (new_layer,)
+                + new_doc.layers[layer_idx + 1:]
+            )
+            new_doc = dataclasses.replace(new_doc, layers=new_layers)
+
+    expanded_counts.reverse()
+
+    new_selection: list[ElementSelection] = []
+    offset = 0
+    for cs_path, n in zip(cs_paths, expanded_counts):
+        if len(cs_path) >= 2:
+            layer_idx = cs_path[0]
+            child_idx = cs_path[1] + offset
+            for j in range(n):
+                if child_idx + j >= 0:
+                    path = (layer_idx, child_idx + j)
+                    if new_doc.get_element_opt(path) is not None:
+                        new_selection.append(ElementSelection.all(path))
+        offset += n - 1
+    new_doc = dataclasses.replace(new_doc, selection=Selection.of(new_selection))
+    model.edit_document(new_doc)
+
+
+def run_boolean(
+    model,
+    key: str,
+    options: BooleanOptions | None = None,
+    mint: Callable[[], str] | None = None,
+) -> bool:
+    """Run any of the fourteen Boolean panel effect keys on ``model``.
+
+    Mirrors Rust's ``boolean_host::run`` in
+    ``jas_dioxus/src/interpreter/boolean_host.rs``. Returns ``False`` for any
+    key this module does not host.
+    """
+    if destructive_op_name(key) is not None:
+        return run_destructive_boolean(model, key, options, mint=mint)
+    op = compound_operation(key)
+    if op is not None:
+        make_compound_shape(model, op)
+        return True
+    if key == "expand_compound_shape":
+        expand_compound_shape(model, mint=mint)
+        return True
+    return False
+
+
+def run_boolean_on_store(store, key: str) -> bool:
+    """Effect-runner entry point for the fourteen Boolean panel keys."""
+    if key not in BOOLEAN_KEYS:
+        return False
+    _run_on_store(
+        store,
+        lambda model: run_boolean(model, key, BooleanOptions.from_store(store)),
+    )
+    return True
+
+
+def make_compound_shape_on_store(store) -> None:
+    """Effect-runner entry point for ``make_compound_shape`` (panel menu)."""
+    _run_on_store(store, make_compound_shape)
+
+
+def release_compound_shape_on_store(store) -> None:
+    """Effect-runner entry point for ``release_compound_shape`` (panel menu)."""
+    _run_on_store(store, release_compound_shape)
+
+
+def repeat_boolean_operation_on_store(store) -> None:
+    """Effect-runner entry point for ``repeat_boolean_operation`` (panel menu).
+
+    Mirrors Rust's ``panel_behavior.rs`` arm: reads ``state.last_boolean_op``,
+    checks that ``boolean_<last>`` names a destructive or compound key, and
+    runs it; a null or non-repeatable value is a no-op.
+    """
+    last = store.get("last_boolean_op")
+    if not isinstance(last, str):
+        return
+    op_key = f"boolean_{last}"
+    if destructive_op_name(op_key) is None and compound_operation(op_key) is None:
+        return
+    run_boolean_on_store(store, op_key)

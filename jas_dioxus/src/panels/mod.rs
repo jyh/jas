@@ -561,7 +561,7 @@ mod tests {
     #[test]
     fn every_typed_write_target_round_trips_through_the_menu_context() {
         let claimed = panel_menu::typed_panel_slot_keys();
-        assert_eq!(claimed.len(), 17, "the typed-slot census changed; add a probe below");
+        assert_eq!(claimed.len(), 19, "the typed-slot census changed; add a probe below");
         for (content_id, key) in claimed {
             // A value the key's own enum / type accepts and that is NOT the
             // declared default, so a write that silently does nothing reds.
@@ -582,6 +582,12 @@ mod tests {
                     ("[[1, 0]]", serde_json::json!([[1, 0]])),
                 ("layers_panel_content", "renaming_element") =>
                     ("[1, 0]", serde_json::json!([1, 0])),
+                // Kept as the YAML's evaluator wrote them (numbers as floats),
+                // the bytes the generic store held before they moved.
+                ("layers_panel_content", "solo_path") =>
+                    ("[1]", serde_json::json!([1.0])),
+                ("layers_panel_content", "solo_saved") =>
+                    ("[[[1], \"outline\"]]", serde_json::json!([[[1.0], "outline"]])),
                 // The Opacity and Character menus' toggles (row 174): their
                 // actions.yaml entries write these, and the web renders them
                 // from typed AppState fields.
@@ -593,6 +599,7 @@ mod tests {
             };
             let layout = WorkspaceLayout::default_layout();
             let mut state = test_app_state(layout);
+            state.tabs.push(crate::workspace::app_state::TabState::new());
             let before = panel_menu::panel_menu_ctx(content_id, &state)["panel"][key].clone();
             assert_ne!(
                 before, expected,
@@ -654,17 +661,11 @@ mod tests {
             boolean_panel: crate::workspace::app_state::BooleanPanelState::default(),
             opacity_panel: crate::workspace::app_state::OpacityPanelState::default(),
             swatches_panel: crate::workspace::app_state::SwatchesPanelState::default(),
-            layers_renaming: None,
-            layers_rename_draft: None,
-            layers_collapsed: std::collections::HashSet::new(),
-            layers_reveal_seen: None,
             layers_drag_target: None,
             layers_drag_source: None,
-            layers_context_menu: None,
             layers_search_query: String::new(),
             layers_type_filter: std::collections::HashSet::new(),
             layers_filter_dropdown_open: false,
-            artboards_renaming: None,
             artboards_reference_point: "center".to_string(),
             artboards_rearrange_dirty: false,
             symbols_selected: None,

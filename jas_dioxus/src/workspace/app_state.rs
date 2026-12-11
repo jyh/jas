@@ -122,6 +122,52 @@ pub(crate) struct TabPanelSelections {
     pub(crate) artboards_anchor: Option<String>,
 }
 
+/// The panel display state that names rows of ONE document: the Layers
+/// twirl's closed containers, the selection the Layers reveal last ran for,
+/// the Layers row being renamed with what its input holds, the open Layers row
+/// menu, the Layers solo (its soloed row and the visibilities it saved), and
+/// the artboard being renamed. Each tab holds its own (`TabState::panel_view`),
+/// read through `AppState::layers_collapsed_paths`, `layers_renaming`,
+/// `layers_context_menu`, `layers_solo_path`, `layers_solo_saved` and
+/// `artboards_renaming` and written through `AppState::panel_view_mut`, so a
+/// twirl, a rename, a row menu or a solo made in one tab never shows or acts
+/// in another (a solo restored in another tab wrote the saved visibilities onto
+/// that document's rows): the Mac keeps the twirls and the rename in the
+/// document's model store (`layersCollapsedPaths(model:)`,
+/// `layersRenamingPath(model:)`, PanelMenu.swift) and reveals on a selection
+/// change per Model, and the engine keeps them in its one document session. The
+/// Layers drag pair is not here: it is the pointer's gesture state, and the app
+/// has one pointer.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct TabPanelView {
+    /// Collapsed element paths in the layers panel. Elements not in this
+    /// set are expanded (open) by default.
+    pub(crate) layers_collapsed: std::collections::HashSet<Vec<usize>>,
+    /// The canvas selection the Layers reveal last ran for (row 78): the
+    /// reveal runs when the selection CHANGES, never on every render, so a
+    /// container holding the selection can be collapsed and stays collapsed.
+    /// `None` until the document's first render. Swift runs the same law from
+    /// its Model's document setter; moving this one out of the render too is
+    /// row 78 step 3.
+    pub(crate) layers_reveal_seen: Option<Vec<Vec<usize>>>,
+    /// Element path currently being renamed in the layers panel, or None.
+    pub(crate) layers_renaming: Option<Vec<usize>>,
+    /// What the rename input holds since the user last typed (its `oninput`),
+    /// or None when nothing was typed; `commit_layer_rename` takes it.
+    pub(crate) layers_rename_draft: Option<String>,
+    /// Context menu state: (screen_x, screen_y, right-clicked element path).
+    pub(crate) layers_context_menu: Option<(f64, f64, Vec<usize>)>,
+    /// Id of the artboard currently being renamed inline, or None.
+    pub(crate) artboards_renaming: Option<String>,
+    /// The Layers solo's soloed row (`panel.solo_path`), as the YAML wrote it;
+    /// None reads as null. An eye's second Option-click on it restores
+    /// `layers_solo_saved` (actions.yaml `solo_element_visibility`).
+    pub(crate) layers_solo_path: Option<serde_json::Value>,
+    /// The Layers solo's saved [path, visibility] pairs (`panel.solo_saved`),
+    /// as the YAML wrote them; None reads as `[]`.
+    pub(crate) layers_solo_saved: Option<serde_json::Value>,
+}
+
 /// Per-tab state: each tab has its own document and tools.
 /// View state (zoom_level, view_offset_x, view_offset_y) lives on the
 /// inner Model so doc.zoom.* effects can mutate it directly.
@@ -165,6 +211,8 @@ pub(crate) struct TabState {
     pub(crate) state: serde_json::Map<String, serde_json::Value>,
     /// This document's Layers and Artboards panel selections ([`TabPanelSelections`]).
     pub(crate) panel_selections: TabPanelSelections,
+    /// This document's Layers and Artboards panel display state ([`TabPanelView`]).
+    pub(crate) panel_view: TabPanelView,
 }
 
 impl TabState {
@@ -234,6 +282,7 @@ impl TabState {
             saved_svg,
             state: serde_json::Map::new(),
             panel_selections: TabPanelSelections::default(),
+            panel_view: TabPanelView::default(),
         }
     }
 }
@@ -304,21 +353,6 @@ pub(crate) struct AppState {
     /// `panel.selected_swatches.contains(swatch._index)` for the
     /// selection-highlight binding.
     pub(crate) swatches_panel: SwatchesPanelState,
-    /// Element path currently being renamed in the layers panel, or None.
-    pub(crate) layers_renaming: Option<Vec<usize>>,
-    /// What the rename input holds since the user last typed (its `oninput`),
-    /// or None when nothing was typed; `commit_layer_rename` takes it.
-    pub(crate) layers_rename_draft: Option<String>,
-    /// Collapsed element paths in the layers panel. Elements not in this
-    /// set are expanded (open) by default.
-    pub(crate) layers_collapsed: std::collections::HashSet<Vec<usize>>,
-    /// The canvas selection the Layers reveal last ran for (row 78): the
-    /// reveal runs when the selection CHANGES, never on every render, so a
-    /// container holding the selection can be collapsed and stays collapsed.
-    /// `None` until the first render. Swift runs the same law from its
-    /// Model's document setter; moving this one out of the render too is
-    /// row 78 step 3.
-    pub(crate) layers_reveal_seen: Option<Vec<Vec<usize>>>,
     /// Active drag in the layers panel: drop target path and position.
     /// The drop inserts before the element at this path.
     pub(crate) layers_drag_target: Option<Vec<usize>>,
@@ -327,8 +361,6 @@ pub(crate) struct AppState {
     /// at least one mouseenter on a different row fired) from a
     /// pure click that never moved (target == source — no drop).
     pub(crate) layers_drag_source: Option<Vec<usize>>,
-    /// Context menu state: (screen_x, screen_y, right-clicked element path).
-    pub(crate) layers_context_menu: Option<(f64, f64, Vec<usize>)>,
     /// Layers panel search query (case-insensitive name filter).
     pub(crate) layers_search_query: String,
     /// Isolation mode stack. Each entry is the path of a container that
@@ -351,8 +383,6 @@ pub(crate) struct AppState {
     /// Whether the type filter dropdown is open.
     pub(crate) layers_filter_dropdown_open: bool,
 
-    /// Id of the artboard currently being renamed inline, or None.
-    pub(crate) artboards_renaming: Option<String>,
     /// Reference-point widget preference. One of the 9 anchor names.
     /// Persists as a panel preference, not per document.
     pub(crate) artboards_reference_point: String,
@@ -726,17 +756,11 @@ impl AppState {
             boolean_panel,
             opacity_panel: OpacityPanelState::default(),
             swatches_panel: SwatchesPanelState::default(),
-            layers_renaming: None,
-            layers_rename_draft: None,
-            layers_collapsed: std::collections::HashSet::new(),
-            layers_reveal_seen: None,
             layers_drag_target: None,
             layers_drag_source: None,
-            layers_context_menu: None,
             layers_search_query: String::new(),
             layers_type_filter: std::collections::HashSet::new(),
             layers_filter_dropdown_open: false,
-            artboards_renaming: None,
             artboards_reference_point: "center".to_string(),
             artboards_rearrange_dirty: false,
             symbols_selected: None,
@@ -984,6 +1008,52 @@ impl AppState {
     /// open: there is no document to hold one).
     pub(crate) fn panel_selections_mut(&mut self) -> Option<&mut TabPanelSelections> {
         self.tabs.get_mut(self.active_tab).map(|t| &mut t.panel_selections)
+    }
+
+    /// The Layers twirl's closed containers in the ACTIVE document, sorted
+    /// (empty with no tab open).
+    pub(crate) fn layers_collapsed_paths(&self) -> Vec<Vec<usize>> {
+        let mut paths: Vec<Vec<usize>> = match self.tabs.get(self.active_tab) {
+            Some(tab) => tab.panel_view.layers_collapsed.iter().cloned().collect(),
+            None => Vec::new(),
+        };
+        paths.sort();
+        paths
+    }
+
+    /// The Layers row being renamed inline in the ACTIVE document, if any.
+    pub(crate) fn layers_renaming(&self) -> Option<Vec<usize>> {
+        self.tabs.get(self.active_tab)?.panel_view.layers_renaming.clone()
+    }
+
+    /// The Layers row menu open in the ACTIVE document: (x, y, row path).
+    pub(crate) fn layers_context_menu(&self) -> Option<(f64, f64, Vec<usize>)> {
+        self.tabs.get(self.active_tab)?.panel_view.layers_context_menu.clone()
+    }
+
+    /// The artboard being renamed inline in the ACTIVE document, by id.
+    pub(crate) fn artboards_renaming(&self) -> Option<String> {
+        self.tabs.get(self.active_tab)?.panel_view.artboards_renaming.clone()
+    }
+
+    /// The ACTIVE document's panel display state, to change (`None` with no
+    /// tab open: there is no document to hold it).
+    pub(crate) fn panel_view_mut(&mut self) -> Option<&mut TabPanelView> {
+        self.tabs.get_mut(self.active_tab).map(|t| &mut t.panel_view)
+    }
+
+    /// The Layers solo's soloed row in the ACTIVE document (`panel.solo_path`,
+    /// as the YAML wrote it), or null.
+    pub(crate) fn layers_solo_path(&self) -> serde_json::Value {
+        self.tabs.get(self.active_tab).and_then(|t| t.panel_view.layers_solo_path.clone())
+            .unwrap_or(serde_json::Value::Null)
+    }
+
+    /// The Layers solo's saved [path, visibility] pairs in the ACTIVE document
+    /// (`panel.solo_saved`, as the YAML wrote them), or `[]`.
+    pub(crate) fn layers_solo_saved(&self) -> serde_json::Value {
+        self.tabs.get(self.active_tab).and_then(|t| t.panel_view.layers_solo_saved.clone())
+            .unwrap_or_else(|| serde_json::json!([]))
     }
 
     pub(crate) fn add_tab(&mut self, tab: TabState) {
