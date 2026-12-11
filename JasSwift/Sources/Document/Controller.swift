@@ -2088,9 +2088,12 @@ public class Controller {
     public func expandCompoundShape() {
         let doc = model.document
         guard !doc.selection.isEmpty else { return }
+        // Only a COMPOUND SHAPE expands, so only a compound enters the
+        // population: every `.live` element used to, and a selected reference
+        // before a compound then shifted the compound's selection (row 502).
         var csPaths: [ElementPath] = []
         for es in doc.selection {
-            if case .live = doc.getElement(es.path) {
+            if case .live(.compoundShape) = doc.getElement(es.path) {
                 csPaths.append(es.path)
             }
         }
@@ -2105,7 +2108,8 @@ public class Controller {
         // `expand_compound_shape_minting`, row 346b).
         var existingIds = doc.elementIds
         for csPath in csPaths.reversed() {
-            guard case .live(.compoundShape(let cs)) = newDoc.getElement(csPath) else {
+            guard case .live(.compoundShape(let cs)) = newDoc.getElement(csPath),
+                  csPath.count >= 2, let idx = csPath.last else {
                 expandedCounts.append(0)
                 continue
             }
@@ -2125,29 +2129,43 @@ public class Controller {
                 expanded = zip(expanded, ids).map { $0.withId($1) }
             }
             expandedCounts.append(expanded.count)
-            newDoc = newDoc.deleteElement(csPath)
-            let layerIdx = csPath[0]
-            let childIdx = csPath.count > 1 ? csPath[1] : 0
-            let layer = newDoc.layers[layerIdx]
-            var newChildren = layer.children
-            newChildren.insert(contentsOf: expanded, at: childIdx)
-            // T4 bystander clause: see `addElement`. Same four-of-eleven
-            // literal, same seven fields lost, once per iteration.
-            let newLayer = layer.withChildren(newChildren)
-            var newLayers = newDoc.layers
-            newLayers[layerIdx] = newLayer
-            newDoc = newDoc.replacing(layers: newLayers, selection: [])
+            // In the compound's OWN parent, at its own index: Expand REPLACES the
+            // compound shape (BOOLEAN.md §Expand and Release semantics), as
+            // Release does. Until row 502 the fragments went into the LAYER at
+            // `csPath[1]`, so a compound inside a group expanded out of it.
+            let parent = Array(csPath.dropLast())
+            func spliced(_ children: [Element]) -> [Element] {
+                var c = children
+                c.remove(at: idx)
+                c.insert(contentsOf: expanded, at: idx)
+                return c
+            }
+            if parent.count == 1 {
+                let layer = newDoc.layers[parent[0]]
+                // T4 bystander clause: see `addElement`. Same four-of-eleven
+                // literal, same seven fields lost, once per iteration.
+                var newLayers = newDoc.layers
+                newLayers[parent[0]] = layer.withChildren(spliced(layer.children))
+                newDoc = newDoc.replacing(layers: newLayers, selection: [])
+            } else if case .group(let g) = newDoc.getElement(parent) {
+                newDoc = newDoc.replaceElement(parent, with: .group(g.withChildren(spliced(g.children))))
+            }
         }
         expandedCounts.reverse()
+        // Each earlier expanded compound IN THE SAME PARENT shifted this one by
+        // (its fragment count - 1); one in another parent did not.
         var newSelection: Selection = []
-        var offset = 0
-        for (csPath, n) in zip(csPaths, expandedCounts) {
-            let layerIdx = csPath[0]
-            let childIdx = (csPath.count > 1 ? csPath[1] : 0) + offset
-            for j in 0..<n {
-                newSelection.append(ElementSelection.all([layerIdx, childIdx + j]))
+        for (k, csPath) in csPaths.enumerated() {
+            let n = expandedCounts[k]
+            guard csPath.count >= 2, let last = csPath.last else { continue }
+            let parent = Array(csPath.dropLast())
+            var offset = 0
+            for i in 0..<k where csPaths[i].count == csPath.count && Array(csPaths[i].dropLast()) == parent {
+                offset += expandedCounts[i] - 1
             }
-            offset += n - 1
+            for j in 0..<n {
+                newSelection.append(ElementSelection.all(parent + [last + offset + j]))
+            }
         }
         model.editDocument(newDoc.replacing(selection: newSelection))
     }
