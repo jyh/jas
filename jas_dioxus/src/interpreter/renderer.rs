@@ -1204,7 +1204,10 @@ pub(crate) fn apply_set_panel_state_with_ctx(
         // A list of paths (markers or index lists) replaces the selection; an
         // entry that is not a path is dropped. Anything but a list writes nothing.
         if let Some(items) = resolved.as_array() {
-            st.layers_panel_selection = items.iter().filter_map(json_index_path).collect();
+            let paths = items.iter().filter_map(json_index_path).collect();
+            if let Some(sel) = st.panel_selections_mut() {
+                sel.layers = paths;
+            }
         }
         return;
     }
@@ -1351,11 +1354,11 @@ pub(crate) fn apply_set_panel_state_with_ctx(
                 .unwrap_or_default();
             let active_doc = serde_json::json!({
                 "artboards": artboards_json,
-                "artboards_panel_selection_ids": st.artboards_panel_selection.clone(),
+                "artboards_panel_selection_ids": st.artboards_panel_selection(),
                 "deletable_empty_artboard_ids": deletable_empty,
             });
             let panel_json = serde_json::json!({
-                "artboards_panel_selection": st.artboards_panel_selection.clone(),
+                "artboards_panel_selection": st.artboards_panel_selection(),
                 "reference_point": st.artboards_reference_point.clone(),
                 "rearrange_dirty": st.artboards_rearrange_dirty,
             });
@@ -1718,7 +1721,7 @@ pub(crate) fn build_dialog_outer_scope(
     // prop expressions. Extend as new dialogs need it.
     let panel = serde_json::json!({
         "reference_point": st.artboards_reference_point.clone(),
-        "artboards_panel_selection": st.artboards_panel_selection.clone(),
+        "artboards_panel_selection": st.artboards_panel_selection(),
     });
     serde_json::json!({
         "panel": panel,
@@ -1830,7 +1833,7 @@ fn build_appstate_ctx(
     // Panel namespace: expose layers_panel_selection as a list of path
     // markers so YAML actions (delete/duplicate_layer_selection) can
     // iterate it.
-    let sel_paths: Vec<serde_json::Value> = st.layers_panel_selection.iter()
+    let sel_paths: Vec<serde_json::Value> = st.layers_panel_selection().iter()
         .map(|p| serde_json::json!({
             "__path__": p.iter().map(|&i| i as u64).collect::<Vec<_>>()
         }))
@@ -1996,8 +1999,8 @@ pub(crate) fn build_active_document_view(
             // Empty, not absent: a `foreach` over a MISSING key and one over an
             // empty list are different failures, and only one of them is quiet.
             "deletable_empty_artboard_ids": [],
-            "artboards_panel_selection_ids": st.artboards_panel_selection.clone(),
-            "artboards_panel_anchor": st.artboards_panel_anchor.clone()
+            "artboards_panel_selection_ids": st.artboards_panel_selection(),
+            "artboards_panel_anchor": st.artboards_panel_anchor()
                 .map(serde_json::Value::String)
                 .unwrap_or(serde_json::Value::Null),
             "zoom_level": 1.0,
@@ -2049,11 +2052,12 @@ pub(crate) fn build_active_document_view(
         }
         return empty;
     };
+    let anchor = st.artboards_panel_anchor();
     let mut view = crate::interpreter::document_views::active_document_view(
         &tab.model,
-        &st.layers_panel_selection,
-        &st.artboards_panel_selection,
-        st.artboards_panel_anchor.as_deref(),
+        st.layers_panel_selection(),
+        st.artboards_panel_selection(),
+        anchor.as_deref(),
     );
     // Over every open tab, not only the active one (`quit`'s question).
     view["any_modified"] = serde_json::Value::Bool(st.tabs.iter().any(|t| t.model.is_modified()));
@@ -3420,12 +3424,13 @@ pub(crate) fn apply_artboards_panel_select_modifier(
         .map(|a| a.id.clone()).collect();
     let target_idx = ids.iter().position(|id| id == target_id);
     let Some(target_idx) = target_idx else { return; };
+    let Some(sel) = st.panel_selections_mut() else { return; };
 
     match modifier {
         "shift" => {
             // Anchor falls back to first selected, then to target itself.
-            let anchor = st.artboards_panel_anchor.clone()
-                .or_else(|| st.artboards_panel_selection.first().cloned())
+            let anchor = sel.artboards_anchor.clone()
+                .or_else(|| sel.artboards.first().cloned())
                 .unwrap_or_else(|| target_id.to_string());
             let anchor_idx = ids.iter().position(|id| id == &anchor)
                 .unwrap_or(target_idx);
@@ -3434,19 +3439,19 @@ pub(crate) fn apply_artboards_panel_select_modifier(
             } else {
                 (target_idx, anchor_idx)
             };
-            st.artboards_panel_selection = ids[lo..=hi].to_vec();
+            sel.artboards = ids[lo..=hi].to_vec();
             // Anchor stays put across shift-clicks (per spec).
-            st.artboards_panel_anchor = Some(anchor);
+            sel.artboards_anchor = Some(anchor);
         }
         "meta" => {
-            if let Some(pos) = st.artboards_panel_selection
+            if let Some(pos) = sel.artboards
                 .iter().position(|id| id == target_id)
             {
-                st.artboards_panel_selection.remove(pos);
+                sel.artboards.remove(pos);
             } else {
-                st.artboards_panel_selection.push(target_id.to_string());
+                sel.artboards.push(target_id.to_string());
             }
-            st.artboards_panel_anchor = Some(target_id.to_string());
+            sel.artboards_anchor = Some(target_id.to_string());
         }
         _ => {}
     }
@@ -3460,18 +3465,23 @@ pub(crate) fn apply_artboards_panel_field(
     match key {
         "artboards_panel_selection" => {
             if let serde_json::Value::Array(arr) = value {
-                st.artboards_panel_selection = arr
+                let ids = arr
                     .iter()
                     .filter_map(|v| v.as_str().map(|s| s.to_string()))
                     .collect();
+                if let Some(sel) = st.panel_selections_mut() {
+                    sel.artboards = ids;
+                }
             }
         }
         "panel_selection_anchor" => {
-            st.artboards_panel_anchor = match value {
-                serde_json::Value::Null => None,
-                serde_json::Value::String(s) => Some(s.clone()),
-                _ => st.artboards_panel_anchor.clone(),
-            };
+            if let Some(sel) = st.panel_selections_mut() {
+                sel.artboards_anchor = match value {
+                    serde_json::Value::Null => None,
+                    serde_json::Value::String(s) => Some(s.clone()),
+                    _ => sel.artboards_anchor.clone(),
+                };
+            }
         }
         "renaming_artboard" => {
             st.artboards_renaming = match value {
@@ -8998,7 +9008,7 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
             let selected_paths = doc.selected_paths();
             let renaming_path = st.layers_renaming.clone();
             let collapsed_paths = &st.layers_collapsed;
-            let panel_selection = &st.layers_panel_selection;
+            let panel_selection = st.layers_panel_selection();
             let engine_rows = crate::interpreter::document_views::element_tree(&doc);
             let row_ax = engine_rows.as_array().into_iter().flatten()
                 .filter_map(|r| {
@@ -9362,24 +9372,28 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                         let all_paths = row_all_paths.clone();
                         spawn(async move {
                             let mut st = a.borrow_mut();
-                            if shift && !st.layers_panel_selection.is_empty() {
+                            if shift && !st.layers_panel_selection().is_empty() {
                                 // Range-select in visual order from the last panel-selected
                                 // to the clicked row.
-                                let anchor = st.layers_panel_selection.last().unwrap().clone();
+                                let anchor = st.layers_panel_selection().last().unwrap().clone();
                                 let anchor_idx = all_paths.iter().position(|pp| *pp == anchor);
                                 let clicked_idx = all_paths.iter().position(|pp| *pp == p);
                                 if let (Some(a_idx), Some(c_idx)) = (anchor_idx, clicked_idx) {
                                     let (lo, hi) = if a_idx <= c_idx { (a_idx, c_idx) } else { (c_idx, a_idx) };
-                                    st.layers_panel_selection = all_paths[lo..=hi].to_vec();
+                                    if let Some(sel) = st.panel_selections_mut() {
+                                        sel.layers = all_paths[lo..=hi].to_vec();
+                                    }
                                 }
                             } else if meta {
-                                if let Some(idx) = st.layers_panel_selection.iter().position(|pp| *pp == p) {
-                                    st.layers_panel_selection.remove(idx);
-                                } else {
-                                    st.layers_panel_selection.push(p);
+                                if let Some(sel) = st.panel_selections_mut() {
+                                    if let Some(idx) = sel.layers.iter().position(|pp| *pp == p) {
+                                        sel.layers.remove(idx);
+                                    } else {
+                                        sel.layers.push(p);
+                                    }
                                 }
-                            } else {
-                                st.layers_panel_selection = vec![p];
+                            } else if let Some(sel) = st.panel_selections_mut() {
+                                sel.layers = vec![p];
                             }
                             st.layers_context_menu = None;
                             // Sync doc.selected_layer to the top-level
@@ -9388,7 +9402,7 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                             // new shapes into doc.selected_layer, so this
                             // makes "draw a rect" land in the layer the
                             // user just clicked.
-                            if let Some(last) = st.layers_panel_selection.last().cloned() {
+                            if let Some(last) = st.layers_panel_selection().last().cloned() {
                                 if let Some(layer_idx) = last.first().copied() {
                                     if let Some(tab) = st.tab_mut() {
                                         let mut new_doc = tab.model.document().clone();
@@ -9572,7 +9586,7 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                             if true_drag {
                                 // Move all panel-selected elements to a position
                                 // determined by the target row.
-                                let sources = st.layers_panel_selection.clone();
+                                let sources = st.layers_panel_selection().to_vec();
                                 let search_active = !st.layers_search_query.is_empty();
                                 // Determine drop semantics based on target type AND
                                 // whether any source is a Layer (Layers always sibling-
@@ -9589,7 +9603,7 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                                     let any_source_is_layer = st.tab()
                                         .map(|t| {
                                             let doc = t.model.document();
-                                            st.layers_panel_selection.iter().any(|s| {
+                                            sources.iter().any(|s| {
                                                 doc.get_element(s)
                                                     .map(|e| e.is_layer()).unwrap_or(false)
                                             })
@@ -9676,7 +9690,7 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                                     }
                                 };
                                 if allowed {
-                                    if let Some(tab) = st.tab_mut() {
+                                    let new_paths = if let Some(tab) = st.tab_mut() {
                                         tab.model.begin_txn();
                                         // Build insert path: effective_parent + insert_index.
                                         // The edits, and the canvas selection carried
@@ -9687,10 +9701,15 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                                             tab.model.document(), &sources, &insert_path);
                                         tab.model.set_document(doc);
                                         tab.model.commit_txn();
-                                        st.layers_panel_selection = new_paths;
+                                        Some(new_paths)
+                                    } else {
+                                        None
+                                    };
+                                    if let (Some(new_paths), Some(sel)) = (new_paths, st.panel_selections_mut()) {
+                                        sel.layers = new_paths;
                                     }
-                                } else {
-                                    st.layers_panel_selection.clear();
+                                } else if let Some(sel) = st.panel_selections_mut() {
+                                    sel.layers.clear();
                                 }
                             }
                             drag_up_rev += 1;
@@ -9710,14 +9729,14 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                     let is_drag_target = {
                         let st = rctx.app.borrow();
                         st.layers_drag_target.as_ref() == Some(&row.path) &&
-                        !st.layers_panel_selection.contains(&row.path)
+                        !st.layers_panel_selection().contains(&row.path)
                     };
                     let drop_indicator = if is_drag_target {
                         let st = rctx.app.borrow();
                         let any_source_is_layer = st.tab()
                             .map(|t| {
                                 let doc = t.model.document();
-                                st.layers_panel_selection.iter().any(|s| {
+                                st.layers_panel_selection().iter().any(|s| {
                                     doc.get_element(s)
                                         .map(|e| e.is_layer()).unwrap_or(false)
                                 })
@@ -9772,7 +9791,9 @@ fn render_tree_view(el: &serde_json::Value, ctx: &serde_json::Value, rctx: &Rend
                             let mut st = a.borrow_mut();
                             // Make the target container the panel selection
                             // so enter_isolation_mode resolves to it.
-                            st.layers_panel_selection = vec![p];
+                            if let Some(sel) = st.panel_selections_mut() {
+                                sel.layers = vec![p];
+                            }
                             let params = serde_json::Map::new();
                             dispatch_action("enter_isolation_mode", &params, &mut st);
                             dblclick_rev += 1;
@@ -12684,7 +12705,7 @@ mod tests {
             ("B".into(), Visibility::Preview, false),
         ]);
         // Select the second layer (path [1]) so duplicate inserts one clone.
-        st.layers_panel_selection = vec![vec![1]];
+        st.panel_selections_mut().unwrap().layers = vec![vec![1]];
         let pre_doc = st.tabs[st.active_tab].model.document().clone();
         let before = st.tabs[st.active_tab].model.journal().len();
 
@@ -12737,7 +12758,7 @@ mod tests {
         let mut st = make_state_with_layers(vec![
             ("Layer 1".into(), Visibility::Preview, false),
         ]);
-        st.layers_panel_selection = vec![];
+        st.panel_selections_mut().unwrap().layers = vec![];
         let pre_doc = st.tabs[st.active_tab].model.document().clone();
         let before = st.tabs[st.active_tab].model.journal().len();
 
@@ -12886,7 +12907,7 @@ mod tests {
             ("C".into(), Visibility::Preview, false),
         ]);
         // Select top-level layers 0 and 2 (paths [0] and [2]).
-        st.layers_panel_selection = vec![vec![0], vec![2]];
+        st.panel_selections_mut().unwrap().layers = vec![vec![0], vec![2]];
         let pre_doc = st.tabs[st.active_tab].model.document().clone();
         let before = st.tabs[st.active_tab].model.journal().len();
 
@@ -12962,7 +12983,7 @@ mod tests {
         assert_eq!(resolved_name_before, "Layer 3",
             "with Layer 1 + Layer 2 present, next_layer_name resolves to Layer 3");
 
-        st.layers_panel_selection = vec![vec![0], vec![1]];
+        st.panel_selections_mut().unwrap().layers = vec![vec![0], vec![1]];
         let pre_doc = st.tabs[st.active_tab].model.document().clone();
         let before = st.tabs[st.active_tab].model.journal().len();
 
@@ -13033,7 +13054,7 @@ mod tests {
             st.tabs[st.active_tab].model.set_document_for_test(new_doc);
         }
         // Select the group (path [1]).
-        st.layers_panel_selection = vec![vec![1]];
+        st.panel_selections_mut().unwrap().layers = vec![vec![1]];
         let pre_doc = st.tabs[st.active_tab].model.document().clone();
         let before = st.tabs[st.active_tab].model.journal().len();
 
@@ -13295,13 +13316,13 @@ mod tests {
             ("B".into(), Visibility::Preview, false),
             ("C".into(), Visibility::Preview, false),
         ]);
-        st.layers_panel_selection = vec![vec![0], vec![2]];
+        st.panel_selections_mut().unwrap().layers = vec![vec![0], vec![2]];
         let params = serde_json::Map::new();
         dispatch_action("delete_layer_selection", &params, &mut st);
         let layers = &st.tabs[st.active_tab].model.document().layers;
         assert_eq!(layers.len(), 1);
         assert_eq!(tab_layer(&st, 0).name(), "B");
-        assert_eq!(st.layers_panel_selection.len(), 0);
+        assert_eq!(st.layers_panel_selection().len(), 0);
     }
 
     /// Row 327: a transaction opened INSIDE a branch is named with its action.
@@ -13319,7 +13340,7 @@ mod tests {
             ("B".into(), Visibility::Preview, false),
             ("C".into(), Visibility::Preview, false),
         ]);
-        st.layers_panel_selection = vec![vec![0], vec![2]];
+        st.panel_selections_mut().unwrap().layers = vec![vec![0], vec![2]];
         let before = st.tabs[st.active_tab].model.journal().len();
         dispatch_action("delete_layer_selection", &serde_json::Map::new(), &mut st);
         let model = &st.tabs[st.active_tab].model;
@@ -13338,7 +13359,7 @@ mod tests {
         crate::workspace::menu_native::make_instance(&mut m);
         crate::document::controller::Controller::set_selection(&mut m, vec![]);
         st.tabs[st.active_tab].model.set_document_for_test(m.document().clone());
-        st.layers_panel_selection = panel_sel;
+        st.panel_selections_mut().unwrap().layers = panel_sel;
         st
     }
 
@@ -13373,13 +13394,13 @@ mod tests {
         assert_eq!(opened[0]["id"], "delete_layer_orphan_confirm");
         assert_eq!(opened[0]["params"]["count"], serde_json::json!(1), "it names the count");
         assert_eq!(doc_json(&st), before, "nothing is deleted yet");
-        assert_eq!(st.layers_panel_selection, vec![vec![0, 0]], "the selection is kept for the confirm");
+        assert_eq!(st.layers_panel_selection(), &[vec![0, 0]], "the selection is kept for the confirm");
 
         let mut st = referenced_rect_state(vec![vec![0, 1]]);
         let deferred = dispatch_action("delete_layer_selection", &serde_json::Map::new(), &mut st);
         assert!(deferred.iter().all(|e| e.get("open_dialog").is_none()), "no orphan: no dialog {deferred:?}");
         assert_eq!(tab_layer(&st, 0).children.len(), 1, "the reference is deleted at once");
-        assert!(st.layers_panel_selection.is_empty());
+        assert!(st.layers_panel_selection().is_empty());
     }
 
     #[test]
@@ -13421,7 +13442,7 @@ mod tests {
         let mut new_doc = st.tabs[st.active_tab].model.document().clone();
         new_doc.layers = vec![layer_a, group, layer_b];
         st.tabs[st.active_tab].model.set_document_for_test(new_doc);
-        st.layers_panel_selection = vec![vec![1]];
+        st.panel_selections_mut().unwrap().layers = vec![vec![1]];
         let params = serde_json::Map::new();
         dispatch_action("flatten_artwork", &params, &mut st);
         let layers = &st.tabs[st.active_tab].model.document().layers;
@@ -13443,7 +13464,7 @@ mod tests {
             ("Layer 2".into(), Visibility::Preview, false),
             ("Layer 3".into(), Visibility::Preview, false),
         ]);
-        st.layers_panel_selection = vec![vec![0], vec![2]];
+        st.panel_selections_mut().unwrap().layers = vec![vec![0], vec![2]];
         let params = serde_json::Map::new();
         dispatch_action("collect_in_new_layer", &params, &mut st);
         let layers = &st.tabs[st.active_tab].model.document().layers;
@@ -13472,7 +13493,7 @@ mod tests {
             ("B".into(), Visibility::Preview, false),
             ("C".into(), Visibility::Preview, false),
         ]);
-        st.layers_panel_selection = vec![vec![0], vec![2]];
+        st.panel_selections_mut().unwrap().layers = vec![vec![0], vec![2]];
         let params = serde_json::Map::new();
         dispatch_action("new_group", &params, &mut st);
         let layers = &st.tabs[st.active_tab].model.document().layers;
@@ -13572,7 +13593,7 @@ mod tests {
             ("A".into(), Visibility::Preview, false),
             ("B".into(), Visibility::Preview, false),
         ]);
-        st.layers_panel_selection = vec![vec![1]];
+        st.panel_selections_mut().unwrap().layers = vec![vec![1]];
         let params = serde_json::Map::new();
         dispatch_action("enter_isolation_mode", &params, &mut st);
         assert_eq!(st.isolation_stack().len(), 1);
@@ -13584,7 +13605,7 @@ mod tests {
         let mut st = make_state_with_layers(vec![
             ("Layer 1".into(), Visibility::Preview, false),
         ]);
-        st.layers_panel_selection = vec![];
+        st.panel_selections_mut().unwrap().layers = vec![];
         let params = serde_json::Map::new();
         dispatch_action("new_layer", &params, &mut st);
         let layers = &st.tabs[st.active_tab].model.document().layers;
@@ -13600,7 +13621,7 @@ mod tests {
             ("Layer 2".into(), Visibility::Preview, false),
             ("Layer 3".into(), Visibility::Preview, false),
         ]);
-        st.layers_panel_selection = vec![vec![1]];
+        st.panel_selections_mut().unwrap().layers = vec![vec![1]];
         let params = serde_json::Map::new();
         dispatch_action("new_layer", &params, &mut st);
         let layers = &st.tabs[st.active_tab].model.document().layers;
@@ -13617,7 +13638,7 @@ mod tests {
             ("A".into(), Visibility::Preview, false),
             ("B".into(), Visibility::Preview, false),
         ]);
-        st.layers_panel_selection = vec![vec![1]];
+        st.panel_selections_mut().unwrap().layers = vec![vec![1]];
         let params = serde_json::Map::new();
         dispatch_action("duplicate_layer_selection", &params, &mut st);
         let layers = &st.tabs[st.active_tab].model.document().layers;
@@ -13720,7 +13741,7 @@ mod tests {
         let mut st = make_state_with_layers(vec![
             ("Existing".into(), Visibility::Preview, false),
         ]);
-        st.layers_panel_selection = vec![];
+        st.panel_selections_mut().unwrap().layers = vec![];
         let mut params = serde_json::Map::new();
         params.insert("layer_id".into(), serde_json::Value::Null);
         params.insert("name".into(), serde_json::Value::String("Brand New".into()));
@@ -14984,7 +15005,8 @@ mod tests {
         let mut st = AppState::new();
         st.tabs.clear();
         st.active_tab = 0;
-        st.layers_panel_selection = vec![vec![0, 0], vec![0, 1]];
+        assert!(st.layers_panel_selection().is_empty());
+        assert!(st.panel_selections_mut().is_none());
         let view = build_active_document_view(&st);
         assert_eq!(view["has_selection"], serde_json::json!(false));
         assert_eq!(view["selection_count"], serde_json::json!(0));
@@ -15518,6 +15540,192 @@ mod tests {
         dispatch_action(action, &params, st);
     }
 
+    fn shown_layer_names(st: &AppState) -> Vec<String> {
+        st.tabs[st.active_tab]
+            .model
+            .document()
+            .layers
+            .iter()
+            .map(|el| match el {
+                Element::Layer(le) => le.common.name.clone().unwrap_or_default(),
+                _ => String::new(),
+            })
+            .collect()
+    }
+
+    fn shown_artboard_ids(st: &AppState) -> Vec<String> {
+        st.tabs[st.active_tab]
+            .model
+            .document()
+            .artboards
+            .iter()
+            .map(|a| a.id.clone())
+            .collect()
+    }
+
+    fn two_tabs_of_layers() -> AppState {
+        use crate::workspace::app_state::TabState;
+        let mut st = make_state_with_layers(vec![
+            ("A1".into(), Visibility::Preview, false),
+            ("A2".into(), Visibility::Preview, false),
+        ]);
+        let mut tab_b = TabState::new();
+        let mut doc_b = tab_b.model.document().clone();
+        doc_b.layers = ["B1", "B2", "B3"]
+            .into_iter()
+            .map(|name| {
+                Element::Layer(LayerElem {
+                    children: Vec::new(),
+                    isolated_blending: false,
+                    knockout_group: false,
+                    common: CommonProps {
+                        opacity: 1.0,
+                        mode: crate::geometry::element::BlendMode::Normal,
+                        transform: None,
+                        locked: false,
+                        visibility: Visibility::Preview,
+                        mask: None,
+                        tool_origin: None,
+                        name: Some(name.into()),
+                        id: None,
+                    },
+                    color: None,
+                })
+            })
+            .collect();
+        tab_b.model.set_document_for_test(doc_b);
+        st.tabs.push(tab_b);
+        st.active_tab = 0;
+        st
+    }
+
+    fn two_tabs_of_artboards() -> AppState {
+        use crate::workspace::app_state::TabState;
+        let mut st = make_state_with_artboards(&["page1", "page2"]);
+        let mut tab_b = TabState::new();
+        let mut doc_b = tab_b.model.document().clone();
+        doc_b.artboards = ["page1", "page2", "page3"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, id)| {
+                let mut a = Artboard::default_with_id(id.to_string());
+                a.name = format!("Artboard {}", i + 1);
+                a
+            })
+            .collect();
+        tab_b.model.set_document_for_test(doc_b);
+        st.tabs.push(tab_b);
+        st.active_tab = 0;
+        st
+    }
+
+    fn select_layer_row(st: &mut AppState, row: usize) {
+        let mut params = serde_json::Map::new();
+        params.insert("path".into(), serde_json::json!([row]));
+        params.insert("modifier".into(), serde_json::json!("none"));
+        dispatch(st, "layers_panel_select", params);
+    }
+
+    fn select_artboard(st: &mut AppState, id: &str, modifier: &str) {
+        let mut params = serde_json::Map::new();
+        params.insert("artboard_id".into(), serde_json::json!(id));
+        params.insert("modifier".into(), serde_json::json!(modifier));
+        dispatch(st, "artboards_panel_select", params);
+    }
+
+    #[test]
+    fn a_layers_row_selected_in_one_tab_does_not_act_in_another() {
+        let mut st = two_tabs_of_layers();
+        select_layer_row(&mut st, 1);
+        assert_eq!(st.layers_panel_selection(), &[vec![1]], "positive control: A has row 1");
+        st.active_tab = 1;
+        assert!(st.layers_panel_selection().is_empty(), "B has no Layers selection");
+        dispatch(&mut st, "delete_layer_selection", serde_json::Map::new());
+        assert_eq!(shown_layer_names(&st), vec!["B1", "B2", "B3"]);
+    }
+
+    #[test]
+    fn a_return_to_the_tab_restores_its_layers_selection() {
+        let mut st = two_tabs_of_layers();
+        select_layer_row(&mut st, 1);
+        st.active_tab = 1;
+        st.active_tab = 0;
+        assert_eq!(st.layers_panel_selection(), &[vec![1]]);
+    }
+
+    #[test]
+    fn a_layers_row_selected_in_the_second_tab_is_that_tabs_alone() {
+        let mut st = two_tabs_of_layers();
+        st.active_tab = 1;
+        select_layer_row(&mut st, 2);
+        assert_eq!(st.layers_panel_selection(), &[vec![2]], "positive control: B has row 2");
+        st.active_tab = 0;
+        assert!(st.layers_panel_selection().is_empty(), "A has no Layers selection");
+    }
+
+    #[test]
+    fn an_artboard_selected_in_one_tab_does_not_act_in_another() {
+        let mut st = two_tabs_of_artboards();
+        select_artboard(&mut st, "page1", "none");
+        assert_eq!(st.artboards_panel_selection(), &["page1"]);
+        assert_eq!(st.artboards_panel_anchor().as_deref(), Some("page1"));
+        st.active_tab = 1;
+        assert!(st.artboards_panel_selection().is_empty(), "B has no Artboards selection");
+        assert_eq!(st.artboards_panel_anchor(), None, "B has no Artboards anchor");
+        dispatch(&mut st, "delete_artboards", serde_json::Map::new());
+        assert_eq!(shown_artboard_ids(&st), vec!["page1", "page2", "page3"]);
+    }
+
+    #[test]
+    fn a_return_to_the_tab_restores_its_artboards_selection_and_anchor() {
+        let mut st = two_tabs_of_artboards();
+        select_artboard(&mut st, "page1", "none");
+        select_artboard(&mut st, "page2", "meta");
+        st.active_tab = 1;
+        st.active_tab = 0;
+        assert_eq!(st.artboards_panel_selection(), &["page1", "page2"]);
+        assert_eq!(st.artboards_panel_anchor().as_deref(), Some("page2"));
+    }
+
+    #[test]
+    fn an_artboard_selected_in_the_second_tab_is_that_tabs_alone() {
+        let mut st = two_tabs_of_artboards();
+        st.active_tab = 1;
+        select_artboard(&mut st, "page3", "none");
+        select_artboard(&mut st, "page1", "shift");
+        assert_eq!(st.artboards_panel_selection(), &["page1", "page2", "page3"]);
+        assert_eq!(st.artboards_panel_anchor().as_deref(), Some("page3"));
+        st.active_tab = 0;
+        assert!(st.artboards_panel_selection().is_empty(), "A has no Artboards selection");
+        assert_eq!(st.artboards_panel_anchor(), None, "A has no Artboards anchor");
+    }
+
+    #[test]
+    fn the_artboard_tool_reads_the_shown_tabs_artboards_selection() {
+        let mut st = two_tabs_of_artboards();
+        select_artboard(&mut st, "page1", "none");
+        let facts_a = st.artboard_tool_facts();
+        assert_eq!(facts_a["artboards_panel_selection_ids"], serde_json::json!(["page1"]));
+        assert_eq!(facts_a["artboards_panel_anchor"], serde_json::json!("page1"));
+        st.active_tab = 1;
+        let facts_b = st.artboard_tool_facts();
+        assert_eq!(facts_b["artboards_panel_selection_ids"], serde_json::json!([]));
+        assert_eq!(facts_b["artboards_panel_anchor"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn the_live_state_map_reads_the_shown_tabs_layers_selection() {
+        let mut st = two_tabs_of_layers();
+        select_layer_row(&mut st, 1);
+        let map_a = crate::workspace::dock_panel::build_live_state_map(&st);
+        assert_eq!(map_a["_layers_panel_selection"], serde_json::json!([[1]]));
+        assert_eq!(map_a["_layers_panel_sel_count"], serde_json::json!(1));
+        st.active_tab = 1;
+        let map_b = crate::workspace::dock_panel::build_live_state_map(&st);
+        assert_eq!(map_b["_layers_panel_selection"], serde_json::json!([]));
+        assert_eq!(map_b["_layers_panel_sel_count"], serde_json::json!(0));
+    }
+
     #[test]
     fn new_artboard_action_appends_one() {
         let mut st = make_state_with_artboards(&["aaa00001"]);
@@ -15540,19 +15748,19 @@ mod tests {
     #[test]
     fn delete_artboards_action_removes_selection() {
         let mut st = make_state_with_artboards(&["aaa", "bbb", "ccc"]);
-        st.artboards_panel_selection = vec!["bbb".to_string()];
+        st.panel_selections_mut().unwrap().artboards = vec!["bbb".to_string()];
         dispatch(&mut st, "delete_artboards", serde_json::Map::new());
         let doc = st.tabs[st.active_tab].model.document();
         let ids: Vec<&str> = doc.artboards.iter().map(|a| a.id.as_str()).collect();
         assert_eq!(ids, vec!["aaa", "ccc"]);
         // Action clears panel-selection after delete.
-        assert!(st.artboards_panel_selection.is_empty());
+        assert!(st.artboards_panel_selection().is_empty());
     }
 
     #[test]
     fn duplicate_artboards_action_preserves_count_plus_one() {
         let mut st = make_state_with_artboards(&["aaa"]);
-        st.artboards_panel_selection = vec!["aaa".to_string()];
+        st.panel_selections_mut().unwrap().artboards = vec!["aaa".to_string()];
         dispatch(&mut st, "duplicate_artboards", serde_json::Map::new());
         let doc = st.tabs[st.active_tab].model.document();
         assert_eq!(doc.artboards.len(), 2);
@@ -15566,7 +15774,7 @@ mod tests {
     #[test]
     fn move_artboard_up_action_applies_swap_rule() {
         let mut st = make_state_with_artboards(&["aaa", "bbb", "ccc"]);
-        st.artboards_panel_selection = vec!["bbb".to_string()];
+        st.panel_selections_mut().unwrap().artboards = vec!["bbb".to_string()];
         dispatch(&mut st, "move_artboard_up", serde_json::Map::new());
         let ids: Vec<&str> = st
             .tabs[st.active_tab]
@@ -15583,7 +15791,7 @@ mod tests {
     fn move_artboard_up_discontiguous_1_3_5() {
         // ART-103 canonical example: selection {1, 3, 5} → [1, 3, 2, 5, 4].
         let mut st = make_state_with_artboards(&["a1", "a2", "a3", "a4", "a5"]);
-        st.artboards_panel_selection = vec![
+        st.panel_selections_mut().unwrap().artboards = vec![
             "a1".to_string(),
             "a3".to_string(),
             "a5".to_string(),
@@ -15603,7 +15811,7 @@ mod tests {
     #[test]
     fn rename_artboard_action_sets_renaming_field() {
         let mut st = make_state_with_artboards(&["aaa"]);
-        st.artboards_panel_selection = vec!["aaa".to_string()];
+        st.panel_selections_mut().unwrap().artboards = vec!["aaa".to_string()];
         let mut params = serde_json::Map::new();
         params.insert(
             "artboard_id".to_string(),
@@ -15629,11 +15837,11 @@ mod tests {
     #[test]
     fn reset_artboards_panel_restores_reference_point() {
         let mut st = make_state_with_artboards(&["aaa"]);
-        st.artboards_panel_selection = vec!["aaa".to_string()];
+        st.panel_selections_mut().unwrap().artboards = vec!["aaa".to_string()];
         st.artboards_reference_point = "top_left".to_string();
         dispatch(&mut st, "reset_artboards_panel", serde_json::Map::new());
         assert_eq!(st.artboards_reference_point, "center");
-        assert!(st.artboards_panel_selection.is_empty());
+        assert!(st.artboards_panel_selection().is_empty());
     }
 
     #[test]
@@ -15897,7 +16105,7 @@ mod tests {
     fn build_dialog_outer_scope_has_panel_and_active_document() {
         let mut st = make_state_with_artboards(&["aaa00001"]);
         st.artboards_reference_point = "top_left".to_string();
-        st.artboards_panel_selection = vec!["aaa00001".to_string()];
+        st.panel_selections_mut().unwrap().artboards = vec!["aaa00001".to_string()];
         let outer = super::build_dialog_outer_scope(&st);
         assert_eq!(
             outer["panel"]["reference_point"],
@@ -18132,24 +18340,24 @@ mod layers_tree_key_tests {
     #[test]
     fn down_moves_the_selection_and_the_target_layer() {
         let mut st = two_layers();
-        st.layers_panel_selection = vec![vec![1]];
+        st.panel_selections_mut().unwrap().layers = vec![vec![1]];
         assert!(layers_tree_key(&mut st, &key("ArrowDown")).is_some(), "a row resolved");
-        assert_eq!(st.layers_panel_selection, vec![vec![1, 0]]);
+        assert_eq!(st.layers_panel_selection(), &[vec![1, 0]]);
         assert_eq!(st.tab().unwrap().model.document().selected_layer, 1);
     }
 
     #[test]
     fn up_with_nothing_selected_selects_the_last_row() {
         let mut st = two_layers();
-        st.layers_panel_selection.clear();
+        st.panel_selections_mut().unwrap().layers.clear();
         assert!(layers_tree_key(&mut st, &key("ArrowUp")).is_some());
-        assert_eq!(st.layers_panel_selection, vec![vec![0, 0]]);
+        assert_eq!(st.layers_panel_selection(), &[vec![0, 0]]);
     }
 
     #[test]
     fn f2_starts_the_rename_of_the_one_selected_row() {
         let mut st = two_layers();
-        st.layers_panel_selection = vec![vec![1, 0]];
+        st.panel_selections_mut().unwrap().layers = vec![vec![1, 0]];
         assert!(layers_tree_key(&mut st, &key("F2")).is_some());
         assert_eq!(st.layers_renaming, Some(vec![1, 0]));
     }
@@ -18157,7 +18365,7 @@ mod layers_tree_key_tests {
     #[test]
     fn escape_pops_one_isolation_level() {
         let mut st = two_layers();
-        st.layers_panel_selection = vec![vec![1]];
+        st.panel_selections_mut().unwrap().layers = vec![vec![1]];
         st.isolation_stack_mut().expect("a tab").push(vec![1]);
         assert!(layers_tree_key(&mut st, &key("Escape")).is_some());
         assert!(st.isolation_stack().is_empty());
@@ -18166,9 +18374,9 @@ mod layers_tree_key_tests {
     #[test]
     fn an_unbound_key_is_left_to_the_host() {
         let mut st = two_layers();
-        st.layers_panel_selection = vec![vec![1]];
+        st.panel_selections_mut().unwrap().layers = vec![vec![1]];
         assert!(layers_tree_key(&mut st, &key("X")).is_none());
-        assert_eq!(st.layers_panel_selection, vec![vec![1]], "nothing moved");
+        assert_eq!(st.layers_panel_selection(), &[vec![1]], "nothing moved");
     }
 
     #[test]
@@ -18176,20 +18384,20 @@ mod layers_tree_key_tests {
         // `layers_select_all` runs its YAML now; the native Ctrl/Command+A arm
         // that collected every element path is gone.
         let mut st = two_layers();
-        st.layers_panel_selection = vec![vec![1]];
+        st.panel_selections_mut().unwrap().layers = vec![vec![1]];
         let ctrl_a = KeyChord::new("a", true, false, false, false);
         assert!(layers_tree_key(&mut st, &ctrl_a).is_some(), "the Ctrl+A row resolved");
-        assert_eq!(st.layers_panel_selection, vec![vec![1], vec![1, 0], vec![0], vec![0, 0]]);
+        assert_eq!(st.layers_panel_selection(), &[vec![1], vec![1, 0], vec![0], vec![0, 0]]);
     }
 
     #[test]
     fn ctrl_a_in_isolation_selects_only_the_isolated_subtree() {
         let mut st = two_layers();
-        st.layers_panel_selection = vec![vec![1]];
+        st.panel_selections_mut().unwrap().layers = vec![vec![1]];
         st.isolation_stack_mut().expect("a tab").push(vec![1]);
         let ctrl_a = KeyChord::new("a", true, false, false, false);
         assert!(layers_tree_key(&mut st, &ctrl_a).is_some());
-        assert_eq!(st.layers_panel_selection, vec![vec![1, 0]]);
+        assert_eq!(st.layers_panel_selection(), &[vec![1, 0]]);
     }
     /// Row 214: every drivable `set_panel_state` writer (its value a `param.`
     /// or a `not panel.` flip), dispatched on the web, is visible in the panel
@@ -18380,17 +18588,21 @@ mod layers_row_menu_tests {
     fn a_secondary_press_runs_the_rows_yaml_rule_on_app_state() {
         let (holder, mut ctx) = holder_and_ctx(false);
         let mut st = crate::workspace::app_state::AppState::new();
+        if st.tabs.is_empty() {
+            st.tabs.push(crate::workspace::app_state::TabState::new());
+            st.active_tab = 0;
+        }
         let set = |ctx: &mut serde_json::Value, st: &mut crate::workspace::app_state::AppState, sel: &[Vec<usize>]| {
-            st.layers_panel_selection = sel.to_vec();
+            st.panel_selections_mut().unwrap().layers = sel.to_vec();
             ctx["panel"]["layers_panel_selection"] = serde_json::Value::Array(
                 sel.iter().map(|p| serde_json::json!({"__path__": p})).collect());
         };
         set(&mut ctx, &mut st, &[vec![1]]);
         assert!(layers_row_secondary_press(&holder, &ctx, &[0], &mut st).is_some(), "row [0] is a row");
-        assert_eq!(st.layers_panel_selection, vec![vec![0]], "an unselected row becomes the sole selection");
+        assert_eq!(st.layers_panel_selection(), &[vec![0]], "an unselected row becomes the sole selection");
         set(&mut ctx, &mut st, &[vec![1], vec![0]]);
         layers_row_secondary_press(&holder, &ctx, &[0], &mut st);
-        assert_eq!(st.layers_panel_selection, vec![vec![1], vec![0]], "a press inside the selection keeps it whole");
+        assert_eq!(st.layers_panel_selection(), &[vec![1], vec![0]], "a press inside the selection keeps it whole");
         assert!(layers_row_secondary_press(&holder, &ctx, &[7], &mut st).is_none(), "a path that is no row sends nothing");
     }
 

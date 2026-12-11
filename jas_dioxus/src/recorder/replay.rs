@@ -333,11 +333,14 @@ pub(crate) fn run_action_case_deferred(
     // `panel.layers_panel_selection` -- delete / duplicate layer selection,
     // new_group -- consume it. Mirrors run_action_model in Swift (2026-10-11).
     if let Some(rows) = tc.get("layers_panel_selection").and_then(|v| v.as_array()) {
-        st.layers_panel_selection = rows
+        let paths: Vec<Vec<usize>> = rows
             .iter()
             .filter_map(|p| p.as_array())
             .map(|p| p.iter().filter_map(|n| n.as_u64().map(|u| u as usize)).collect())
             .collect();
+        if let Some(sel) = st.panel_selections_mut() {
+            sel.layers = paths;
+        }
     }
 
     // Optional pane/dock layout seed: the window verbs (toggle_pane, ...)

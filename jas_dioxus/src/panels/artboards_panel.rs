@@ -52,7 +52,7 @@ pub fn dispatch(cmd: &str, addr: PanelAddr, state: &mut AppState) -> Vec<serde_j
         // topmost panel-selected row (YAML spec uses
         // `active_document.artboards_panel_selection_ids[0]`).
         "rename_artboard" | "open_artboard_options" => {
-            if let Some(id) = state.artboards_panel_selection.first().cloned() {
+            if let Some(id) = state.artboards_panel_selection().first().cloned() {
                 let mut params = serde_json::Map::new();
                 params.insert("artboard_id".into(), serde_json::Value::String(id));
                 return crate::interpreter::renderer::dispatch_action(cmd, &params, state);
