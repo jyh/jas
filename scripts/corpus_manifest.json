@@ -142,16 +142,18 @@
       "kind": "fixtures",
       "required_consumers": [
         "reference",
-        "rust"
+        "rust",
+        "swift"
       ],
-      "port_symmetry": false,
+      "port_symmetry": true,
       "checker": null,
       "checker_gap": "None needed: each case pins the selection_brush_library and selection_brush_slug values its runner must produce for the sole selected brushed stroke's stroke_brush id, so each runner compares against the corpus directly.",
       "claim_style": {
         "reference": "os.path.join segments (workspace_interpreter/tests/test_brush_panel_spec.py)",
-        "rust": "read call (format!(\"../test_fixtures/{}\", \"brush_ref/selection_brush_ref.json\") in src/interpreter/document_views.rs)"
+        "rust": "read call (format!(\"../test_fixtures/{}\", \"brush_ref/selection_brush_ref.json\") in src/interpreter/document_views.rs)",
+        "swift": "readFixture(\"brush_ref/selection_brush_ref.json\") in Tests/Panels/BrushesPanelSpecTests.swift"
       },
-      "notes": "Pins how active_document.selection_brush_library and active_document.selection_brush_slug (workspace/runtime_contexts.yaml) split the sole selected brushed stroke's stroke_brush id at its first `/`, returning null unless selection_is_single_brushed_stroke is true and returning null when no `/` is present, with empty parts kept as empty strings. Two runners read it today: the reference (workspace_interpreter/tests/test_brush_panel_spec.py) and Rust (jas_dioxus/src/interpreter/document_views.rs). Swift builds the same two fields and reads the table in a later item."
+      "notes": "Pins how active_document.selection_brush_library and active_document.selection_brush_slug (workspace/runtime_contexts.yaml) split the sole selected brushed stroke's stroke_brush id at its first `/`, returning null unless selection_is_single_brushed_stroke is true and returning null when no `/` is present, with empty parts kept as empty strings. Three runners read it: the reference (workspace_interpreter/tests/test_brush_panel_spec.py), Rust (jas_dioxus/src/interpreter/document_views.rs) and Swift (JasSwift/Tests/Panels/BrushesPanelSpecTests.swift, through buildActiveDocumentView)."
     },
     "test_fixtures/character_apply": {
       "kind": "fixtures",
