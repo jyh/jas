@@ -3916,12 +3916,13 @@ Test-Case 'box nudge: another explorer window is not nudged' {
 # last one repeats), a nudging read is counted, and the clock moves only when
 # the wait sleeps. Every arm prints how many reads, nudges and minutes it took,
 # so a wait that never looked again cannot pass for one that did.
-function Invoke-SbBoxWait($BoxSnaps, [int]$Recheck, [int]$Floor = 600) {
+function Invoke-SbBoxWait($BoxSnaps, [int]$Recheck, [int]$Floor = 600, [switch]$First) {
     $tape = @{ at = 0; nudges = 0; slept = 0 }
     $w = Wait-SbBoxReady -MinIdleSeconds $Floor -RecheckMinutes $Recheck -EveryMinutes 5 `
         -Read { param([bool]$Move) if ($Move) { $tape.nudges++ }; $one = $BoxSnaps[[math]::Min($tape.at, $BoxSnaps.Count - 1)]; $tape.at++; $one } `
         -Sleep { param([int]$Pause) $tape.slept += $Pause } `
         -Minutes { $tape.slept }
+    if ($First) { return $w.First }
     "$($w.Verdict) reads=$($w.Reads)/$($tape.at) nudges=$($tape.nudges) slept=$($tape.slept)"
 }
 Test-Case 'box wait: a READY box is read once, with no nudge and no wait' { Invoke-SbBoxWait @($snReady) 45 } 'READY reads=1/1 nudges=0 slept=0'
@@ -3932,6 +3933,8 @@ Test-Case 'box wait: a person who stays is NOT RUN at the limit, read to its end
 Test-Case 'box wait: a popup the move does not clear is nudged ONCE, then read to the limit' { Invoke-SbBoxWait @($snTip) 45 } 'NOT RUN(box: a topmost window is up: class=Xaml_WindowedPopupClass process=explorer owner=Shell_TrayWnd rect=2364,1315,2564,1389) reads=11/11 nudges=1 slept=45'
 Test-Case 'box wait: a limit of 0 reads once and refuses, as the nightly did' { Invoke-SbBoxWait @($snBusy, $snReady) 0 } 'NOT RUN(box: in use: the last input was 42 s ago, under 600) reads=1/1 nudges=0 slept=0'
 Test-Case 'box wait: an attended run (no quiet floor) is refused at once, never waited or nudged' { Invoke-SbBoxWait @($snTip, $snReady) 45 0 } 'NOT RUN(box: a topmost window is up: class=Xaml_WindowedPopupClass process=explorer owner=Shell_TrayWnd rect=2364,1315,2564,1389) reads=1/1 nudges=0 slept=0'
+Test-Case 'box wait: First is the FIRST read''s verdict, not the last refusal before READY' {
+    Invoke-SbBoxWait @($snBusy, (New-SbBoxSnap -LogonUI $true), $snReady) 45 -First } 'NOT RUN(box: in use: the last input was 42 s ago, under 600)'
 # The receipt keeps what the wait saw first. A night that was ready at once
 # writes no line, so its receipt is today's, byte for byte.
 Test-Case 'box wait: the receipt line names the reads, the minutes, the nudge and the FIRST verdict' {
