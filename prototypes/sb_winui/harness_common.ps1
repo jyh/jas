@@ -4553,8 +4553,10 @@ function ConvertTo-SbParenSafe([string]$Text) { return $Text.Replace('(', '[').R
 # -IgnoreProcess is the nightly's stop re-read (jas's LOW on #826): the shell
 # launches topmost, so a shell that outlived a failed item is that item's RED,
 # never the box's NOT RUN. The start's read passes nothing and stays strict.
+# -IgnoreExplorerPopup is Test-SbBoxNudge's question alone ("would the box be
+# READY without it?"); no verdict a run acts on passes it.
 function Get-SbBoxReadiness {
-    param($Snapshot, [int]$MinIdleSeconds = 0, [string[]]$IgnoreProcess = @())
+    param($Snapshot, [int]$MinIdleSeconds = 0, [string[]]$IgnoreProcess = @(), [switch]$IgnoreExplorerPopup)
     $why = New-Object System.Collections.Generic.List[string]
     $console = [int]$Snapshot.ConsoleSession
     if (@($Snapshot.ExplorerSessions) -notcontains $console) {
@@ -4569,7 +4571,7 @@ function Get-SbBoxReadiness {
     if (@($Snapshot.ConsentSessions) -contains $console) { $why.Add('a UAC prompt is up: consent.exe') }
     $reboot = @($Snapshot.RebootPending | Where-Object { $_ })
     if ($reboot.Count -gt 0) { $why.Add("reboot pending: $($reboot -join ', ')") }
-    foreach ($r in @(Get-SbBoxWindowReasons $Snapshot.WindowRows $console $IgnoreProcess)) { $why.Add($r) }
+    foreach ($r in @(Get-SbBoxWindowReasons $Snapshot.WindowRows $console $IgnoreProcess -IgnoreExplorerPopup:$IgnoreExplorerPopup)) { $why.Add($r) }
     if ($MinIdleSeconds -gt 0) {
         $idle = @(@($Snapshot.WindowRows) | Where-Object { $null -ne $_ } | ForEach-Object { "$_".TrimEnd() } | Where-Object { $_ -cmatch '^BOX IDLE ' })
         if ($idle.Count -eq 0) { $why.Add('the window read wrote no BOX IDLE row') }
@@ -4578,6 +4580,66 @@ function Get-SbBoxReadiness {
     }
     if ($why.Count -eq 0) { return 'READY' }
     return "NOT RUN(box: $($why -join '; '))"
+}
+
+# Whether ONE pointer move is worth making before the box is read again. An
+# explorer popup (a taskbar tooltip, say) stays up until the next input (flask
+# STATUS-flask 978), and an unattended box gets none: on 2026-12-11, 12-12 and
+# 12-13 one ended the night at its first read. True only when such a popup is
+# the SOLE reason the box is not READY, so the move can change the answer, and
+# the quiet gate was asked and passed, so nobody's pointer is moved under them.
+function Test-SbBoxNudge {
+    param($Snapshot, [int]$MinIdleSeconds = 0)
+    if ($MinIdleSeconds -le 0) { return $false }
+    if ((Get-SbBoxReadiness $Snapshot -MinIdleSeconds $MinIdleSeconds) -eq 'READY') { return $false }
+    return ((Get-SbBoxReadiness $Snapshot -MinIdleSeconds $MinIdleSeconds -IgnoreExplorerPopup) -eq 'READY')
+}
+
+# The nightly's start: read the box until it is READY or the limit is reached.
+# Returns @{Verdict; Reads; Nudged; First}; Nudged is '' or what the moving read
+# wrote about its own move. The box, the sleep and the clock are passed in, so
+# the self-test drives every path with no desktop:
+#   -Read    { param([bool]$Move) <a snapshot> }   $true moves the pointer first
+#   -Sleep   { param([int]$Pause) }                minutes
+#   -Minutes { <minutes since the run started> }
+# * The move is made at most ONCE a night. The read right after it does not ask
+#   the quiet gate, because the last input is then the move itself. If the popup
+#   outlives it, the next reads can also say "in use" for the length of the
+#   floor: that input is this harness's own, and nudged=1[...] on the receipt
+#   says so.
+# * With no quiet floor (0, an attended run) the first read is the answer.
+# * The last read falls on the limit, never past it.
+function Wait-SbBoxReady {
+    param([scriptblock]$Read, [scriptblock]$Sleep, [scriptblock]$Minutes,
+          [int]$MinIdleSeconds = 0, [int]$RecheckMinutes = 0, [int]$EveryMinutes = 5)
+    $first = ''
+    $count = 0
+    $nudged = ''
+    while ($true) {
+        $snap = & $Read $false
+        $count++
+        $verdict = Get-SbBoxReadiness $snap -MinIdleSeconds $MinIdleSeconds
+        if (-not $first) { $first = $verdict }
+        if (-not $nudged -and (Test-SbBoxNudge $snap $MinIdleSeconds)) {
+            $snap = & $Read $true
+            $row = @(@($snap.WindowRows) | Where-Object { "$_" -cmatch '^BOX NUDGE ' } | Select-Object -First 1)
+            $nudged = if ($row.Count -gt 0) { "$($row[0])".Substring(10).Trim() } else { 'no BOX NUDGE row' }
+            $count++
+            $verdict = Get-SbBoxReadiness $snap
+        }
+        if ($verdict -eq 'READY' -or $MinIdleSeconds -le 0) { break }
+        if (([double](& $Minutes) + $EveryMinutes) -gt $RecheckMinutes) { break }
+        $null = & $Sleep $EveryMinutes
+    }
+    return @{ Verdict = $verdict; Reads = $count; Nudged = $nudged; First = $first }
+}
+
+# The receipt's record of a start that took more than one read: what the box
+# said FIRST, which line 1 no longer carries. Empty for a single read, so a
+# night that was ready at once writes today's receipt, byte for byte.
+function Get-SbBoxRecheckLine($Wait, [double]$Minutes) {
+    if ($Wait.Reads -le 1) { return '' }
+    "BOX-RECHECK reads=$($Wait.Reads) minutes=$([math]::Round($Minutes, 1)) nudged=$(if ($Wait.Nudged) { "1[$($Wait.Nudged)]" } else { '0' }) first=$($Wait.First) (report: line 1 carries the last read)"
 }
 
 # ---------------------------------------------------------------------------
@@ -4764,7 +4826,11 @@ function Get-SbPanelIdsFromSpecs([string[]]$Texts) {
 # TOPMOST rows it counts. An unreadable row is named, never skipped. A topmost
 # window that is not the shell's and overlaps the screen is an intruder; one
 # wholly off it (a minimized window sits at -32000) cannot take a press.
-function Get-SbBoxWindowReasons($Rows, [int]$Console, [string[]]$IgnoreProcess = @()) {
+# The refusal carries the window's owner and rect: three nights of receipts
+# (2026-12-11 to 12-13) named only a class and a process, and nobody could say
+# which popup had been up. A row with no owner field reads owner=unread.
+function Get-SbBoxWindowReasons {
+    param($Rows, [int]$Console, [string[]]$IgnoreProcess = @(), [switch]$IgnoreExplorerPopup)
     $rows = @($Rows | Where-Object { $null -ne $_ } | ForEach-Object { "$_".TrimEnd() } | Where-Object { $_ -ne '' })
     $head = @($rows | Where-Object { $_ -cmatch '^BOX WINDOWS ' })
     if ($head.Count -eq 0) { return @('the session-1 window read wrote no BOX WINDOWS row') }
@@ -4795,9 +4861,11 @@ function Get-SbBoxWindowReasons($Rows, [int]$Console, [string[]]$IgnoreProcess =
         # reader DPI-aware would scale it past 96 at 200% (jas STATUS-flask 980).
         if ($proc -eq 'explorer' -and $cls -ceq 'Xaml_WindowedPopupClass' -and $owner -ceq 'Shell_TrayWnd' `
             -and ($wR - $wL) -le 96 -and ($wB - $wT) -le 96) { continue }
+        if ($IgnoreExplorerPopup -and $proc -eq 'explorer' -and $cls -ceq 'Xaml_WindowedPopupClass') { continue }
         if (@($IgnoreProcess) -contains $proc) { continue }
         if ($wR -le $sL -or $wL -ge $sR -or $wB -le $sT -or $wT -ge $sB) { continue }
-        $out += "a topmost window is up: class=$(ConvertTo-SbParenSafe $cls) process=$(ConvertTo-SbParenSafe $proc)"
+        $ownerText = if ($owner) { ConvertTo-SbParenSafe $owner } else { 'unread' }
+        $out += "a topmost window is up: class=$(ConvertTo-SbParenSafe $cls) process=$(ConvertTo-SbParenSafe $proc) owner=$ownerText rect=$wL,$wT,$wR,$wB"
     }
     return $out
 }
@@ -4807,12 +4875,14 @@ function Get-SbBoxWindowReasons($Rows, [int]$Console, [string[]]$IgnoreProcess =
 # an Interactive scheduled task, the same route the app is launched by. No
 # interactive user means the task never runs and no header is written, which
 # the verdict reads as NOT RUN. -RebootKeys exists for the live arm: the real
-# keys cannot be set without telling Windows a reboot is owed.
+# keys cannot be set without telling Windows a reboot is owed. -Nudge has
+# box_windows.ps1 move the pointer before it reads (Test-SbBoxNudge decides).
 function Read-SbBoxSnapshot {
     param(
         [string]$WindowsOut = (Join-Path $env:TEMP "jas-sb-box-windows-$PID.txt"),
         [int]$TimeoutSeconds = 20,
-        $RebootKeys = $SbRebootKeys
+        $RebootKeys = $SbRebootKeys,
+        [switch]$Nudge
     )
     if (-not ('SbBoxNative' -as [type])) {
         Add-Type -TypeDefinition @'
@@ -4831,7 +4901,7 @@ public static class SbBoxNative {
     Remove-Item -LiteralPath $WindowsOut -ErrorAction SilentlyContinue
     $task = 'jas-sb-box-windows'
     $arg = '-WindowStyle Hidden -NoProfile -ExecutionPolicy Bypass -File "' +
-        (Join-Path $PSScriptRoot 'box_windows.ps1') + '" -Out "' + $WindowsOut + '"'
+        (Join-Path $PSScriptRoot 'box_windows.ps1') + '" -Out "' + $WindowsOut + '"' + $(if ($Nudge) { ' -Nudge' } else { '' })
     $rows = $null
     try {
         $principal = New-ScheduledTaskPrincipal -UserId (Get-SbUid) -LogonType Interactive -RunLevel Limited

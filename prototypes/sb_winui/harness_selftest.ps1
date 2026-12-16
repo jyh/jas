@@ -3932,9 +3932,23 @@ Test-Case 'box wait: an attended run (no quiet floor) is refused at once, never 
 # The receipt keeps what the wait saw first. A night that was ready at once
 # writes no line, so its receipt is today's, byte for byte.
 Test-Case 'box wait: the receipt line names the reads, the minutes, the nudge and the FIRST verdict' {
-    Get-SbBoxRecheckLine @{ Verdict = 'READY'; Reads = 3; Nudged = $true; First = 'NOT RUN(box: locked: LogonUI is running)' } 10.04
-} 'BOX-RECHECK reads=3 minutes=10 nudged=1 first=NOT RUN(box: locked: LogonUI is running) (report: line 1 carries the last read)'
-Test-Case 'box wait: one read writes no receipt line' { Get-SbBoxRecheckLine @{ Verdict = 'READY'; Reads = 1; Nudged = $false; First = 'READY' } 0.1 } ''
+    Get-SbBoxRecheckLine @{ Verdict = 'READY'; Reads = 3; Nudged = ''; First = 'NOT RUN(box: locked: LogonUI is running)' } 10.04
+} 'BOX-RECHECK reads=3 minutes=10 nudged=0 first=NOT RUN(box: locked: LogonUI is running) (report: line 1 carries the last read)'
+Test-Case 'box wait: one read writes no receipt line' { Get-SbBoxRecheckLine @{ Verdict = 'READY'; Reads = 1; Nudged = ''; First = 'READY' } 0.1 } ''
+# Whether the move reached the session's input is the moving read's own row, so
+# it rides the receipt; a read that wrote no such row says that instead.
+$boxTipNo = 'NOT RUN(box: a topmost window is up: class=Xaml_WindowedPopupClass process=explorer owner=Shell_TrayWnd rect=2300,1310,2540,1380)'
+function Get-SbBoxWaitLine($Moved) {
+    $tip = $snTip
+    Get-SbBoxRecheckLine (Wait-SbBoxReady -MinIdleSeconds 600 -RecheckMinutes 45 -Sleep { } -Minutes { 0 } `
+        -Read { param([bool]$Move) if ($Move) { $Moved } else { $tip } }) 0.2
+}
+Test-Case 'box wait: the move''s own evidence rides the receipt line' {
+    Get-SbBoxWaitLine (New-SbBoxSnap -Rows @($boxIdle[0], $boxTray, 'BOX NUDGE idle-before=1800 idle-after=2', 'BOX IDLE seconds=2'))
+} "BOX-RECHECK reads=2 minutes=0.2 nudged=1[idle-before=1800 idle-after=2] first=$boxTipNo (report: line 1 carries the last read)"
+Test-Case 'box wait: a moving read that wrote no BOX NUDGE row says so' {
+    Get-SbBoxWaitLine $snBusy
+} "BOX-RECHECK reads=2 minutes=0.2 nudged=1[no BOX NUDGE row] first=$boxTipNo (report: line 1 carries the last read)"
 
 # The nightly's verdict over one run: GREEN, RED, or NOT RUN, kept apart. NOT
 # RUN when the box was not ready at the start, or went not ready mid-run (the
