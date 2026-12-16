@@ -1331,6 +1331,59 @@ mod tests {
         assert!(eo.is_empty(), "even-odd should empty it: {:?}", eo);
     }
 
+    // ----------- Three guards no other arm could see -----------
+    // Each arm below fails when one guard is weakened, and every other
+    // arm in this file passes: the wrap-around dedup, the fast path's
+    // refusal of a consecutive pair that meets in more than its shared
+    // vertex, and the quarter in the probe offset.
+
+    /// The closing vertex of an explicitly closed ring is a duplicate.
+    /// Left in, it is a zero-length edge, so the ring goes to the
+    /// arrangement, which rebuilds it counter-clockwise: the region is
+    /// the same and the author's winding is gone.
+    #[test]
+    fn a_closed_clockwise_square_loses_only_its_closing_vertex() {
+        let open = vec![(0.0, 0.0), (0.0, 10.0), (10.0, 10.0), (10.0, 0.0)];
+        let mut closed = open.clone();
+        closed.push(open[0]);
+        for rule in [PolyFillRule::EvenOdd, PolyFillRule::NonZero] {
+            assert_eq!(normalize(&vec![closed.clone()], rule), vec![open.clone()], "{rule:?}");
+        }
+    }
+
+    /// A spike so thin that its two edges count as parallel, followed by
+    /// an edge steep enough to leave without touching the first. Only the
+    /// two CONSECUTIVE edges meet (in an overlap, not at their vertex),
+    /// so that pair alone must send the ring to the arrangement. Taken as
+    /// normalized, the spike stays and the shape is 0.1 wide, not 0.06.
+    #[test]
+    fn a_hairline_spike_between_consecutive_edges_is_cut_off() {
+        let ring = vec![(0.0, 0.0), (0.1, 0.0), (0.06, 1e-11), (0.06, 0.01)];
+        for rule in [PolyFillRule::EvenOdd, PolyFillRule::NonZero] {
+            assert_eq!(
+                normalize(&vec![ring.clone()], rule),
+                vec![vec![(0.0, 0.0), (0.06, 1e-11), (0.06, 0.01)]],
+                "{rule:?}"
+            );
+        }
+    }
+
+    /// A strip ten long and one high, crossed by a bar. The nearest span
+    /// to the middle of the strip's lower edge is straight across, one
+    /// away, so a probe placed the whole distance out lands ON it and
+    /// reads the wrong side. Area: 10 + 14 - 2 = 22.
+    #[test]
+    fn a_span_whose_neighbour_is_straight_across_is_probed_short_of_it() {
+        let input: PolygonSet = vec![
+            vec![(0.0, 0.0), (10.0, 0.0), (10.0, 1.0), (0.0, 1.0)],
+            vec![(4.0, -3.0), (6.0, -3.0), (6.0, 4.0), (4.0, 4.0)],
+        ];
+        let out = normalize(&input, PolyFillRule::NonZero);
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(out[0].len(), 12, "{out:?}");
+        assert!((total_area(&out) - 22.0).abs() < 1e-9, "{out:?}");
+    }
+
     #[test]
     fn zero_area_collinear_ring_is_dropped() {
         // Three collinear vertices enclose nothing, so the non-zero

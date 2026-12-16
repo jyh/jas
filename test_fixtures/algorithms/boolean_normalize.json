@@ -292,6 +292,17 @@
         "ring_count": 0,
         "all_rings_simple": true
       }
+    },
+    {
+      "name": "strip_crossed_by_a_bar_nonzero_union",
+      "fill_rule": "nonzero",
+      "_derivation": "A strip 10 long and 1 high crossed by a bar 2 wide and 7 high. The span nearest the middle of the strip's lower-left edge is the edge straight across, 1 away, so the point that decides which side of a span is filled must be taken short of its nearest neighbour: taken the whole distance out it lies ON that neighbour and the strip's lower edges are dropped. Union area 10 + 14 - 2 = 22, one ring of 12 vertices.",
+      "input": [[[0,0],[10,0],[10,1],[0,1]],[[4,-3],[6,-3],[6,4],[4,4]]],
+      "expected": {
+        "area": 22.0,
+        "ring_count": 1,
+        "all_rings_simple": true
+      }
     }
   ]
 }

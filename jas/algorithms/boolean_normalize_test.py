@@ -386,6 +386,34 @@ def test_a_multiply_wound_ring_is_a_rule_disagreement_too():
     assert eo == [], f"even-odd should empty it: {eo!r}"
 
 
+# Three guards no other arm could see. Each arm below fails when one guard is
+# weakened, and every other arm in this file passes. Derivations are in the
+# same-named Rust tests.
+def test_a_closed_clockwise_square_loses_only_its_closing_vertex():
+    ring = [(0.0, 0.0), (0.0, 10.0), (10.0, 10.0), (10.0, 0.0)]
+    for rule in (PolyFillRule.EVENODD, PolyFillRule.NONZERO):
+        assert normalize([ring + [ring[0]]], rule) == [ring], rule
+
+
+def test_a_hairline_spike_between_consecutive_edges_is_cut_off():
+    ring = [(0.0, 0.0), (0.1, 0.0), (0.06, 1e-11), (0.06, 0.01)]
+    for rule in (PolyFillRule.EVENODD, PolyFillRule.NONZERO):
+        assert normalize([ring], rule) == [
+            [(0.0, 0.0), (0.06, 1e-11), (0.06, 0.01)]
+        ], rule
+
+
+def test_a_span_whose_neighbour_is_straight_across_is_probed_short_of_it():
+    inp = [
+        [(0.0, 0.0), (10.0, 0.0), (10.0, 1.0), (0.0, 1.0)],
+        [(4.0, -3.0), (6.0, -3.0), (6.0, 4.0), (4.0, 4.0)],
+    ]
+    out = normalize(inp, PolyFillRule.NONZERO)
+    assert len(out) == 1, out
+    assert len(out[0]) == 12, out
+    assert abs(_total_area(out) - 22.0) < 1e-9, out
+
+
 def test_zero_area_collinear_ring_is_dropped():
     inp = [[(0.0, 0.0), (5.0, 0.0), (10.0, 0.0)]]
     assert normalize(inp, PolyFillRule.NONZERO) == []
