@@ -30378,11 +30378,13 @@
                 }
               },
               {
+                "id": "bo_cancel",
                 "type": "button",
                 "label": "Cancel",
                 "action": "dismiss_dialog"
               },
               {
+                "id": "bo_ok",
                 "type": "button",
                 "label": "OK",
                 "action": "boolean_options_confirm",

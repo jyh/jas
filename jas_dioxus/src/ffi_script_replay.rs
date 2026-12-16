@@ -2342,6 +2342,27 @@ fn a_dialog_step_naming_a_widget_the_dialog_lacks_is_refused_by_name() {
     assert!(why.contains("no_such_widget"), "{why}");
 }
 
+/// Both buttons of the Boolean Options dialog answer a dialog step by id, so a
+/// script can open it from the panel's menu, edit it, and leave it either way.
+/// They carried no id until 2026-12-16, and a step could not name them.
+#[test]
+fn the_boolean_options_buttons_answer_a_dialog_step_by_id() {
+    let _counters = crate::ffi_instr::test_lock::lock();
+    for button in ["bo_ok", "bo_cancel"] {
+        let script = serde_json::json!({"item": "forms.dialog", "setup_svg": "overlapping_rects.svg", "tool": "selection",
+            "steps": [
+                {"panel_menu": "boolean_panel_content", "action": "open_boolean_options"},
+                {"read": "dialog"},
+                {"dialog": "boolean_options", "widget": "bo_remove_redundant_points", "event": "click"},
+                {"dialog": "boolean_options", "widget": button, "event": "click"},
+                {"read": "dialog"},
+                {"read": "document"}]});
+        let out = replay_forms(&script).expect("replay");
+        assert_eq!(refusal(&out), None, "{button}: {out:?}");
+        assert_eq!(dialog_reads(&out), vec![Value::String("boolean_options".into()), Value::Null], "{button}: {out:?}");
+    }
+}
+
 /// The A4 preset's size, from its own option label `A4 (W × H)` in the spec.
 fn a4_from_the_spec() -> (f64, f64) {
     let ws = crate::interpreter::workspace::Workspace::load().expect("workspace");
