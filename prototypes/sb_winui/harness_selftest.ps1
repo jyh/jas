@@ -3798,9 +3798,9 @@ Test-Case 'box: LogonUI running is NOT RUN (locked), never red' { Get-SbBoxReadi
 Test-Case 'box: a pending reboot is NOT RUN naming its source' { Get-SbBoxReadiness (New-SbBoxSnap -Reboot @('WU RebootRequired')) } 'NOT RUN(box: reboot pending: WU RebootRequired)'
 Test-Case 'box: two reboot sources are both named' { Get-SbBoxReadiness (New-SbBoxSnap -Reboot @('WU RebootRequired', 'CBS RebootPending')) } 'NOT RUN(box: reboot pending: WU RebootRequired, CBS RebootPending)'
 Test-Case 'box: a full-screen topmost modal (the 10-13 post-update dim) is NOT RUN naming it' {
-    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=PickerHost rect=0,0,2560,1440 class=Shell_SystemDim')) } 'NOT RUN(box: a topmost window is up: class=Shell_SystemDim process=PickerHost)'
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=PickerHost rect=0,0,2560,1440 class=Shell_SystemDim')) } 'NOT RUN(box: a topmost window is up: class=Shell_SystemDim process=PickerHost owner=unread rect=0,0,2560,1440)'
 Test-Case 'box: a class name with a space is read whole (class is the last field)' {
-    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=setup rect=100,100,600,400 class=Some Dialog Class')) } 'NOT RUN(box: a topmost window is up: class=Some Dialog Class process=setup)'
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=setup rect=100,100,600,400 class=Some Dialog Class')) } 'NOT RUN(box: a topmost window is up: class=Some Dialog Class process=setup owner=unread rect=100,100,600,400)'
 Test-Case 'box: a topmost window entirely off the screen (minimized) is not an intruder' {
     Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=tool rect=-32000,-32000,-31840,-31972 class=ToolWnd')) } 'READY'
 Test-Case 'box: a topmost window touching the screen by its edge only is not an intruder' {
@@ -3814,21 +3814,21 @@ $boxPop = 'TOPMOST process=explorer rect=1032,1347,1086,1389 owner=Shell_TrayWnd
 Test-Case 'box: the taskbar hover popup (owner Shell_TrayWnd, 54x42) is not an intruder' {
     Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, $boxPop)) } 'READY'
 Test-Case 'box: the same popup with no owner field (an older read) is still an intruder' {
-    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=explorer rect=1032,1347,1086,1389 class=Xaml_WindowedPopupClass')) } 'NOT RUN(box: a topmost window is up: class=Xaml_WindowedPopupClass process=explorer)'
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=explorer rect=1032,1347,1086,1389 class=Xaml_WindowedPopupClass')) } 'NOT RUN(box: a topmost window is up: class=Xaml_WindowedPopupClass process=explorer owner=unread rect=1032,1347,1086,1389)'
 Test-Case 'box: a taskbar-owned popup larger than 96x96 is an intruder' {
-    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=explorer rect=800,600,1400,1000 owner=Shell_TrayWnd class=Xaml_WindowedPopupClass')) } 'NOT RUN(box: a topmost window is up: class=Xaml_WindowedPopupClass process=explorer)'
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=explorer rect=800,600,1400,1000 owner=Shell_TrayWnd class=Xaml_WindowedPopupClass')) } 'NOT RUN(box: a topmost window is up: class=Xaml_WindowedPopupClass process=explorer owner=Shell_TrayWnd rect=800,600,1400,1000)'
 Test-Case 'box: a small popup owned by anything else is an intruder' {
-    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=explorer rect=1032,1347,1086,1389 owner=none class=Xaml_WindowedPopupClass')) } 'NOT RUN(box: a topmost window is up: class=Xaml_WindowedPopupClass process=explorer)'
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=explorer rect=1032,1347,1086,1389 owner=none class=Xaml_WindowedPopupClass')) } 'NOT RUN(box: a topmost window is up: class=Xaml_WindowedPopupClass process=explorer owner=none rect=1032,1347,1086,1389)'
 # jas STATUS-flask 980: the excuse names the PROCESS and the CLASS too, each
 # pinned by its own arm. The rect is in the window read's own unit: box_windows
 # runs DPI-unaware (screen=2560x1440 on a 3840x2160 panel), so a 54x42 popup
 # reads 54x42 at any display scale; a DPI-AWARE reader would read it larger.
 Test-Case 'box: a small taskbar-owned popup from another process is an intruder' {
-    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=setup rect=1032,1347,1086,1389 owner=Shell_TrayWnd class=Xaml_WindowedPopupClass')) } 'NOT RUN(box: a topmost window is up: class=Xaml_WindowedPopupClass process=setup)'
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=setup rect=1032,1347,1086,1389 owner=Shell_TrayWnd class=Xaml_WindowedPopupClass')) } 'NOT RUN(box: a topmost window is up: class=Xaml_WindowedPopupClass process=setup owner=Shell_TrayWnd rect=1032,1347,1086,1389)'
 Test-Case 'box: a small taskbar-owned explorer window of another class is an intruder' {
-    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=explorer rect=1032,1347,1086,1389 owner=Shell_TrayWnd class=PickerHost')) } 'NOT RUN(box: a topmost window is up: class=PickerHost process=explorer)'
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=explorer rect=1032,1347,1086,1389 owner=Shell_TrayWnd class=PickerHost')) } 'NOT RUN(box: a topmost window is up: class=PickerHost process=explorer owner=Shell_TrayWnd rect=1032,1347,1086,1389)'
 Test-Case 'box: an owner field before a class with spaces still reads the whole class' {
-    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=setup rect=100,100,600,400 owner=none class=Some Dialog Class')) } 'NOT RUN(box: a topmost window is up: class=Some Dialog Class process=setup)'
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=setup rect=100,100,600,400 owner=none class=Some Dialog Class')) } 'NOT RUN(box: a topmost window is up: class=Some Dialog Class process=setup owner=none rect=100,100,600,400)'
 Test-Case 'box: no window rows at all is NOT RUN, never READY (the read did not run)' { Get-SbBoxReadiness (New-SbBoxSnap -Rows $null) } 'NOT RUN(box: the session-1 window read wrote no BOX WINDOWS row)'
 Test-Case 'box: TOPMOST rows without the header are NOT RUN, never READY' { Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxTray)) } 'NOT RUN(box: the session-1 window read wrote no BOX WINDOWS row)'
 Test-Case 'box: a window read from another session is NOT RUN (it saw another desktop)' {
@@ -3839,7 +3839,7 @@ Test-Case 'box: an unreadable TOPMOST row is NOT RUN naming it, never skipped' {
     Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=x rect=a,b,c,d class=Y')) } "NOT RUN(box: unreadable window row: 'TOPMOST process=x rect=a,b,c,d class=Y')"
 Test-Case 'box: no explorer in the console session is NOT RUN (no interactive user)' { Get-SbBoxReadiness (New-SbBoxSnap -Explorer @(2)) } 'NOT RUN(box: no interactive user: explorer is not running in console session 1)'
 Test-Case 'box: every reason is named, in a fixed order' {
-    Get-SbBoxReadiness (New-SbBoxSnap -LogonUI $true -Reboot @('CBS RebootPending') -Rows @($boxHead, $boxTray, 'TOPMOST process=PickerHost rect=0,0,2560,1440 class=Shell_SystemDim')) } 'NOT RUN(box: locked: LogonUI is running; reboot pending: CBS RebootPending; a topmost window is up: class=Shell_SystemDim process=PickerHost)'
+    Get-SbBoxReadiness (New-SbBoxSnap -LogonUI $true -Reboot @('CBS RebootPending') -Rows @($boxHead, $boxTray, 'TOPMOST process=PickerHost rect=0,0,2560,1440 class=Shell_SystemDim')) } 'NOT RUN(box: locked: LogonUI is running; reboot pending: CBS RebootPending; a topmost window is up: class=Shell_SystemDim process=PickerHost owner=unread rect=0,0,2560,1440)'
 # jas's two LOWs on #825. LOW 1: LogonUI is judged by SESSION, so a login
 # screen in another session (RDP) is not the console's lock. LOW 2: a UAC
 # prompt is drawn on the secure desktop, which a session-1 window read cannot
@@ -3857,9 +3857,9 @@ $boxShell = 'TOPMOST process=SbWinUi rect=0,0,1600,1000 class=WinUIDesktopWin32W
 Test-Case 'box: the stop re-read ignores the shell''s own topmost window (an app that outlived its item stays RED)' {
     Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, $boxShell)) -IgnoreProcess @('SbWinUi') } 'READY'
 Test-Case 'box: with nothing ignored, the shell''s own topmost window is an intruder (the start stays strict)' {
-    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, $boxShell)) } 'NOT RUN(box: a topmost window is up: class=WinUIDesktopWin32WindowClass process=SbWinUi)'
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, $boxShell)) } 'NOT RUN(box: a topmost window is up: class=WinUIDesktopWin32WindowClass process=SbWinUi owner=unread rect=0,0,1600,1000)'
 Test-Case 'box: ignoring the shell hides no other process''s window' {
-    Get-SbBoxReadiness (New-SbBoxSnap -Rows @('BOX WINDOWS session=1 screen=0,0,2560,1440 topmost=3', $boxTray, $boxShell, 'TOPMOST process=PickerHost rect=0,0,2560,1440 class=Shell_SystemDim')) -IgnoreProcess @('SbWinUi') } 'NOT RUN(box: a topmost window is up: class=Shell_SystemDim process=PickerHost)'
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @('BOX WINDOWS session=1 screen=0,0,2560,1440 topmost=3', $boxTray, $boxShell, 'TOPMOST process=PickerHost rect=0,0,2560,1440 class=Shell_SystemDim')) -IgnoreProcess @('SbWinUi') } 'NOT RUN(box: a topmost window is up: class=Shell_SystemDim process=PickerHost owner=unread rect=0,0,2560,1440)'
 
 # The nightly's quiet gate: the run drives the console's real mouse, so a box
 # someone used in the last -MinIdleSeconds is NOT RUN (in use), never driven.
@@ -3876,6 +3876,65 @@ Test-Case 'box quiet: an unreadable BOX IDLE row is NOT RUN naming it' {
 Test-Case 'box quiet: no floor (0) never asks, so a read without the row is READY' { Get-SbBoxReadiness (New-SbBoxSnap) -MinIdleSeconds 0 } 'READY'
 Test-Case 'box quiet: in use is named after the window findings' {
     Get-SbBoxReadiness (New-SbBoxSnap -Reboot @('WU RebootRequired') -Rows @($boxIdle[0], $boxTray, 'BOX IDLE seconds=5')) -MinIdleSeconds 600 } 'NOT RUN(box: reboot pending: WU RebootRequired; in use: the last input was 5 s ago, under 600)'
+
+# THE START'S RE-CHECK. On 2026-12-11, 12-12 and 12-13 the nightly read the box
+# once, at 22:16, found an explorer popup up, and ended NOT RUN; the receipts did
+# not say which popup, because the refusal named neither its owner nor its rect
+# (both are named now, in the arms above). Such a popup stays up until the next
+# input (flask STATUS-flask 978), and an unattended box gets none, so waiting
+# alone never clears it. So the start does two things:
+# * when an explorer popup is the ONLY thing between the box and READY, and the
+#   quiet gate says nobody is there, the pointer is moved once and the box is
+#   read again (Test-SbBoxNudge decides; box_windows.ps1 -Nudge moves);
+# * a box that is still not ready is read again every few minutes until
+#   -RecheckMinutes, so a person who leaves at 22:20 no longer costs the night.
+$boxHead3 = 'BOX WINDOWS session=1 screen=0,0,2560,1440 topmost=3'
+$boxTip = 'TOPMOST process=explorer rect=2300,1310,2540,1380 owner=Shell_TrayWnd class=Xaml_WindowedPopupClass'
+$boxCalm = 'BOX IDLE seconds=1800'
+$boxBusy = 'BOX IDLE seconds=42'
+$snTip = New-SbBoxSnap -Rows @($boxHead, $boxTray, $boxTip, $boxCalm)
+$snReady = New-SbBoxSnap -Rows @($boxIdle[0], $boxTray, $boxCalm)
+$snBusy = New-SbBoxSnap -Rows @($boxIdle[0], $boxTray, $boxBusy)
+Test-Case 'box nudge: an explorer popup alone, on a quiet box, is worth one pointer move' { Test-SbBoxNudge $snTip 600 } 'True'
+Test-Case 'box nudge: a READY box is never nudged' { Test-SbBoxNudge $snReady 600 } 'False'
+Test-Case 'box nudge: with someone at the box (input inside the floor) the pointer is left alone' {
+    Test-SbBoxNudge (New-SbBoxSnap -Rows @($boxHead, $boxTray, $boxTip, $boxBusy)) 600 } 'False'
+Test-Case 'box nudge: with no quiet floor (0, an attended run) the pointer is left alone' { Test-SbBoxNudge $snTip 0 } 'False'
+Test-Case 'box nudge: a popup beside a pending reboot is not nudged (the move could not make it READY)' {
+    Test-SbBoxNudge (New-SbBoxSnap -Reboot @('WU RebootRequired') -Rows @($boxHead, $boxTray, $boxTip, $boxCalm)) 600 } 'False'
+Test-Case 'box nudge: a popup beside another intruder is not nudged' {
+    Test-SbBoxNudge (New-SbBoxSnap -Rows @($boxHead3, $boxTray, $boxTip, 'TOPMOST process=PickerHost rect=0,0,2560,1440 owner=none class=Shell_SystemDim', $boxCalm)) 600 } 'False'
+Test-Case 'box nudge: another process''s popup of the same class is not nudged' {
+    Test-SbBoxNudge (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=setup rect=2300,1310,2540,1380 owner=none class=Xaml_WindowedPopupClass', $boxCalm)) 600 } 'False'
+Test-Case 'box nudge: another explorer window is not nudged' {
+    Test-SbBoxNudge (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=explorer rect=0,0,2560,1440 owner=none class=XamlExplorerHostIslandWindow', $boxCalm)) 600 } 'False'
+
+# The wait itself, over scripted reads: each read takes the next snapshot (the
+# last one repeats), a nudging read is counted, and the clock moves only when
+# the wait sleeps. Every arm prints how many reads, nudges and minutes it took,
+# so a wait that never looked again cannot pass for one that did.
+function Invoke-SbBoxWait($BoxSnaps, [int]$Recheck, [int]$Floor = 600) {
+    $tape = @{ at = 0; nudges = 0; slept = 0 }
+    $w = Wait-SbBoxReady -MinIdleSeconds $Floor -RecheckMinutes $Recheck -EveryMinutes 5 `
+        -Read { param([bool]$Move) if ($Move) { $tape.nudges++ }; $one = $BoxSnaps[[math]::Min($tape.at, $BoxSnaps.Count - 1)]; $tape.at++; $one } `
+        -Sleep { param([int]$Pause) $tape.slept += $Pause } `
+        -Minutes { $tape.slept }
+    "$($w.Verdict) reads=$($w.Reads)/$($tape.at) nudges=$($tape.nudges) slept=$($tape.slept)"
+}
+Test-Case 'box wait: a READY box is read once, with no nudge and no wait' { Invoke-SbBoxWait @($snReady) 45 } 'READY reads=1/1 nudges=0 slept=0'
+Test-Case 'box wait: the popup of 12-11 is cleared by one pointer move and the night runs' { Invoke-SbBoxWait @($snTip, $snReady) 45 } 'READY reads=2/2 nudges=1 slept=0'
+Test-Case 'box wait: the read after the nudge does not count the nudge as someone at the box' { Invoke-SbBoxWait @($snTip, $snBusy) 45 } 'READY reads=2/2 nudges=1 slept=0'
+Test-Case 'box wait: a person who leaves costs the wait, not the night' { Invoke-SbBoxWait @($snBusy, $snBusy, $snReady) 45 } 'READY reads=3/3 nudges=0 slept=10'
+Test-Case 'box wait: a person who stays is NOT RUN at the limit, read to its end' { Invoke-SbBoxWait @($snBusy) 45 } 'NOT RUN(box: in use: the last input was 42 s ago, under 600) reads=10/10 nudges=0 slept=45'
+Test-Case 'box wait: a popup the move does not clear is nudged ONCE, then read to the limit' { Invoke-SbBoxWait @($snTip) 45 } 'NOT RUN(box: a topmost window is up: class=Xaml_WindowedPopupClass process=explorer owner=Shell_TrayWnd rect=2300,1310,2540,1380) reads=11/11 nudges=1 slept=45'
+Test-Case 'box wait: a limit of 0 reads once and refuses, as the nightly did' { Invoke-SbBoxWait @($snBusy, $snReady) 0 } 'NOT RUN(box: in use: the last input was 42 s ago, under 600) reads=1/1 nudges=0 slept=0'
+Test-Case 'box wait: an attended run (no quiet floor) is refused at once, never waited or nudged' { Invoke-SbBoxWait @($snTip, $snReady) 45 0 } 'NOT RUN(box: a topmost window is up: class=Xaml_WindowedPopupClass process=explorer owner=Shell_TrayWnd rect=2300,1310,2540,1380) reads=1/1 nudges=0 slept=0'
+# The receipt keeps what the wait saw first. A night that was ready at once
+# writes no line, so its receipt is today's, byte for byte.
+Test-Case 'box wait: the receipt line names the reads, the minutes, the nudge and the FIRST verdict' {
+    Get-SbBoxRecheckLine @{ Verdict = 'READY'; Reads = 3; Nudged = $true; First = 'NOT RUN(box: locked: LogonUI is running)' } 10.04
+} 'BOX-RECHECK reads=3 minutes=10 nudged=1 first=NOT RUN(box: locked: LogonUI is running) (report: line 1 carries the last read)'
+Test-Case 'box wait: one read writes no receipt line' { Get-SbBoxRecheckLine @{ Verdict = 'READY'; Reads = 1; Nudged = $false; First = 'READY' } 0.1 } ''
 
 # The nightly's verdict over one run: GREEN, RED, or NOT RUN, kept apart. NOT
 # RUN when the box was not ready at the start, or went not ready mid-run (the
@@ -3911,7 +3970,7 @@ Test-Case 'nightly: an empty corpus is NOT RUN, never a vacuous green' {
 Test-Case 'nightly: an item''s unbalanced parenthesis is bracketed, so RED(...) stays balanced' {
     Get-SbNightlyVerdict -Box 'READY' -Items @('E2E-CERT v1 item=e.drag verdict=NOT RUN -- no PROBE row (did the hand press? keys=') -ItemsWanted 1 -Panels @($pOk) -PanelsWanted 1 } 'RED(items=0/1 panels=1/1; first: item e.drag NOT RUN -- no PROBE row [did the hand press? keys=)'
 Test-Case 'box: a window class with a parenthesis is bracketed, so NOT RUN(...) stays balanced' {
-    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=odd) rect=0,0,10,10 class=Odd(Class')) } 'NOT RUN(box: a topmost window is up: class=Odd[Class process=odd])'
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=odd) rect=0,0,10,10 class=Odd(Class')) } 'NOT RUN(box: a topmost window is up: class=Odd[Class process=odd] owner=unread rect=0,0,10,10)'
 # Dialogs at level 2 (flask STATUS 749): each covered dialog's rendered tree,
 # opened by its derived menubar opener. The field appears only when dialogs are
 # wanted, so a run without them writes today's receipt byte for byte; systems'
