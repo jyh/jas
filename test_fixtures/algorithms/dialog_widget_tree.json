@@ -71,7 +71,7 @@
           0
         ],
         "type": "button",
-        "id": "",
+        "id": "appearance_save_as_cancel",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -85,7 +85,7 @@
           1
         ],
         "type": "button",
-        "id": "",
+        "id": "appearance_save_as_save",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -154,7 +154,7 @@
           0
         ],
         "type": "button",
-        "id": "",
+        "id": "ats_cancel_btn",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -2086,7 +2086,7 @@
           0
         ],
         "type": "button",
-        "id": "",
+        "id": "bbo_reset",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -2117,7 +2117,7 @@
           0
         ],
         "type": "button",
-        "id": "",
+        "id": "bbo_cancel",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -2132,7 +2132,7 @@
           1
         ],
         "type": "button",
-        "id": "",
+        "id": "bbo_ok",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -2643,7 +2643,7 @@
           0
         ],
         "type": "button",
-        "id": "",
+        "id": "brush_library_save_cancel",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -2657,7 +2657,7 @@
           1
         ],
         "type": "button",
-        "id": "",
+        "id": "brush_library_save_save",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -3312,7 +3312,7 @@
           1
         ],
         "type": "button",
-        "id": "",
+        "id": "bo_cancel_btn",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -3907,7 +3907,7 @@
           0
         ],
         "type": "button",
-        "id": "",
+        "id": "cp_ok",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -3926,7 +3926,7 @@
           1
         ],
         "type": "button",
-        "id": "",
+        "id": "cp_cancel",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -3945,7 +3945,7 @@
           2
         ],
         "type": "button",
-        "id": "",
+        "id": "cp_color_swatches",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -4744,7 +4744,7 @@
           0
         ],
         "type": "button",
-        "id": "",
+        "id": "cut_orphan_cancel_btn",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -4825,7 +4825,7 @@
           0
         ],
         "type": "button",
-        "id": "",
+        "id": "delete_layer_orphan_cancel_btn",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -4906,7 +4906,7 @@
           0
         ],
         "type": "button",
-        "id": "",
+        "id": "delete_orphan_cancel_btn",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -4987,7 +4987,7 @@
           0
         ],
         "type": "button",
-        "id": "",
+        "id": "delete_symbol_orphan_cancel_btn",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -5714,7 +5714,7 @@
           1
         ],
         "type": "button",
-        "id": "",
+        "id": "ds_cancel",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -5728,7 +5728,7 @@
           2
         ],
         "type": "button",
-        "id": "",
+        "id": "ds_ok",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -6366,7 +6366,7 @@
           0
         ],
         "type": "button",
-        "id": "",
+        "id": "eto_reset",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -6397,7 +6397,7 @@
           0
         ],
         "type": "button",
-        "id": "",
+        "id": "eto_cancel",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -6412,7 +6412,7 @@
           1
         ],
         "type": "button",
-        "id": "",
+        "id": "eto_ok",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -6494,7 +6494,7 @@
           0
         ],
         "type": "button",
-        "id": "",
+        "id": "gradient_library_save_cancel",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -6508,7 +6508,7 @@
           1
         ],
         "type": "button",
-        "id": "",
+        "id": "gradient_library_save_save",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -7644,7 +7644,7 @@
           0
         ],
         "type": "button",
-        "id": "",
+        "id": "pto_reset",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -7675,7 +7675,7 @@
           0
         ],
         "type": "button",
-        "id": "",
+        "id": "pto_cancel",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -7690,7 +7690,7 @@
           1
         ],
         "type": "button",
-        "id": "",
+        "id": "pto_ok",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -8515,7 +8515,7 @@
           2
         ],
         "type": "button",
-        "id": "",
+        "id": "ph_cancel",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -8529,7 +8529,7 @@
           3
         ],
         "type": "button",
-        "id": "",
+        "id": "ph_ok",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -9363,7 +9363,7 @@
           2
         ],
         "type": "button",
-        "id": "",
+        "id": "pj_cancel",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -9377,7 +9377,7 @@
           3
         ],
         "type": "button",
-        "id": "",
+        "id": "pj_ok",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -9668,7 +9668,7 @@
           0
         ],
         "type": "button",
-        "id": "",
+        "id": "pr_page_setup",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -9684,7 +9684,7 @@
           1
         ],
         "type": "button",
-        "id": "",
+        "id": "pr_setup",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -9716,7 +9716,7 @@
           3
         ],
         "type": "button",
-        "id": "",
+        "id": "pr_cancel",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -9730,7 +9730,7 @@
           4
         ],
         "type": "button",
-        "id": "",
+        "id": "pr_done",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -9744,7 +9744,7 @@
           5
         ],
         "type": "button",
-        "id": "",
+        "id": "pr_print",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -9889,7 +9889,7 @@
           0
         ],
         "type": "button",
-        "id": "",
+        "id": "ro_reset",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -9920,7 +9920,7 @@
           0
         ],
         "type": "button",
-        "id": "",
+        "id": "ro_copy",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -9935,7 +9935,7 @@
           1
         ],
         "type": "button",
-        "id": "",
+        "id": "ro_cancel",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -9950,7 +9950,7 @@
           2
         ],
         "type": "button",
-        "id": "",
+        "id": "ro_ok",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -10762,7 +10762,7 @@
           0
         ],
         "type": "button",
-        "id": "",
+        "id": "so_reset",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -10793,7 +10793,7 @@
           0
         ],
         "type": "button",
-        "id": "",
+        "id": "so_copy",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -10808,7 +10808,7 @@
           1
         ],
         "type": "button",
-        "id": "",
+        "id": "so_cancel",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -10823,7 +10823,7 @@
           2
         ],
         "type": "button",
-        "id": "",
+        "id": "so_ok",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -11234,7 +11234,7 @@
           0
         ],
         "type": "button",
-        "id": "",
+        "id": "sho_reset",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -11265,7 +11265,7 @@
           0
         ],
         "type": "button",
-        "id": "",
+        "id": "sho_copy",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -11280,7 +11280,7 @@
           1
         ],
         "type": "button",
-        "id": "",
+        "id": "sho_cancel",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -11295,7 +11295,7 @@
           2
         ],
         "type": "button",
-        "id": "",
+        "id": "sho_ok",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -11377,7 +11377,7 @@
           0
         ],
         "type": "button",
-        "id": "",
+        "id": "swatch_library_save_cancel",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -11391,7 +11391,7 @@
           1
         ],
         "type": "button",
-        "id": "",
+        "id": "swatch_library_save_save",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -13461,7 +13461,7 @@
           2
         ],
         "type": "button",
-        "id": "",
+        "id": "swatch_options_cancel",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -13475,7 +13475,7 @@
           3
         ],
         "type": "button",
-        "id": "",
+        "id": "swatch_options_ok",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -13637,7 +13637,7 @@
           0
         ],
         "type": "button",
-        "id": "",
+        "id": "ws_cancel",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -13651,7 +13651,7 @@
           1
         ],
         "type": "button",
-        "id": "",
+        "id": "ws_save",
         "kind": "button",
         "col": 0,
         "visible": true,

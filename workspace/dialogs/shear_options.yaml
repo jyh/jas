@@ -139,14 +139,16 @@ shear_options:
         layout: row
         style: { gap: 8, alignment: center, justify: space-between }
         children:
-          - type: button
+          - id: sho_reset
+            type: button
             label: "Reset"
             action: shear_options_reset
           - type: container
             layout: row
             style: { gap: 8 }
             children:
-              - type: button
+              - id: sho_copy
+                type: button
                 label: "Copy"
                 action: shear_options_confirm
                 params:
@@ -155,8 +157,9 @@ shear_options:
                   axis_angle: "dialog.axis_angle"
                   preview:    "dialog.preview"
                   copy:       true
-              - { type: button, label: "Cancel", action: dismiss_dialog }
-              - type: button
+              - { id: sho_cancel, type: button, label: "Cancel", action: dismiss_dialog }
+              - id: sho_ok
+                type: button
                 label: "OK"
                 action: shear_options_confirm
                 variant: primary

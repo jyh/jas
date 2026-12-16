@@ -35,8 +35,9 @@ gradient_library_save:
       - type: row
         style: { justify: end, gap: 8 }
         children:
-          - { type: button, label: "Cancel", action: dismiss_dialog }
-          - type: button
+          - { id: gradient_library_save_cancel, type: button, label: "Cancel", action: dismiss_dialog }
+          - id: gradient_library_save_save
+            type: button
             label: "Save"
             action: gradient_save_library_confirm
             variant: primary

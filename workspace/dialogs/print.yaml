@@ -1376,20 +1376,23 @@ print:
         layout: row
         style: { gap: 8, padding: 12, alignment: center, justify: end, border_top: "1px solid var(--jas-border,#555)" }
         children:
-          - type: button
+          - id: pr_page_setup
+            type: button
             label: "Page Setup..."
             bind:
               disabled: "true"
             action: noop
-          - type: button
+          - id: pr_setup
+            type: button
             label: "Setup..."
             bind:
               disabled: "true"
             action: noop
           - type: spacer
             style: { flex: 1 }
-          - { type: button, label: "Cancel", action: dismiss_dialog }
-          - type: button
+          - { id: pr_cancel, type: button, label: "Cancel", action: dismiss_dialog }
+          - id: pr_done
+            type: button
             label: "Done"
             action: print_dialog_done
             params:
@@ -1460,7 +1463,8 @@ print:
               cm_preserve_rgb_numbers: "dialog.cm_preserve_rgb_numbers"
               adv_print_as_bitmap:            "dialog.adv_print_as_bitmap"
               adv_overprint_flattener_preset: "dialog.adv_overprint_flattener_preset"
-          - type: button
+          - id: pr_print
+            type: button
             label: "Print"
             variant: primary
             action: print_dialog_print
