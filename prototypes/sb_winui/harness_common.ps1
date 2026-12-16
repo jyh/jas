@@ -4583,9 +4583,11 @@ function Get-SbBoxReadiness {
 }
 
 # Whether ONE pointer move is worth making before the box is read again. An
-# explorer popup (a taskbar tooltip, say) stays up until the next input (flask
-# STATUS-flask 978), and an unattended box gets none: on 2026-12-11, 12-12 and
-# 12-13 one ended the night at its first read. True only when such a popup is
+# explorer popup stays up until the next input (flask STATUS-flask 978), and an
+# unattended box gets none: on 2026-12-11, 12-12 and 12-13 one ended the night
+# at its first read. The taskbar's own tooltips do it: over the clock and the
+# tray they are 105 to 200 wide (measured 12-16), past the 96 the gate excuses,
+# and a pointer left there keeps one up. True only when such a popup is
 # the SOLE reason the box is not READY, so the move can change the answer, and
 # the quiet gate was asked and passed, so nobody's pointer is moved under them.
 function Test-SbBoxNudge {

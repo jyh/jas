@@ -3882,14 +3882,17 @@ Test-Case 'box quiet: in use is named after the window findings' {
 # not say which popup, because the refusal named neither its owner nor its rect
 # (both are named now, in the arms above). Such a popup stays up until the next
 # input (flask STATUS-flask 978), and an unattended box gets none, so waiting
-# alone never clears it. So the start does two things:
+# alone never clears it. Measured on the box on 12-16 by hovering along the
+# taskbar: the clock's tooltip reads 200x74 and the tray's 105x42 to 137x58,
+# owner Shell_TrayWnd, all past the 96x96 the gate excuses; one was still up 12 s
+# after the last move, and one move took it down. So the start does two things:
 # * when an explorer popup is the ONLY thing between the box and READY, and the
 #   quiet gate says nobody is there, the pointer is moved once and the box is
 #   read again (Test-SbBoxNudge decides; box_windows.ps1 -Nudge moves);
 # * a box that is still not ready is read again every few minutes until
 #   -RecheckMinutes, so a person who leaves at 22:20 no longer costs the night.
 $boxHead3 = 'BOX WINDOWS session=1 screen=0,0,2560,1440 topmost=3'
-$boxTip = 'TOPMOST process=explorer rect=2300,1310,2540,1380 owner=Shell_TrayWnd class=Xaml_WindowedPopupClass'
+$boxTip = 'TOPMOST process=explorer rect=2364,1315,2564,1389 owner=Shell_TrayWnd class=Xaml_WindowedPopupClass'
 $boxCalm = 'BOX IDLE seconds=1800'
 $boxBusy = 'BOX IDLE seconds=42'
 $snTip = New-SbBoxSnap -Rows @($boxHead, $boxTray, $boxTip, $boxCalm)
@@ -3905,7 +3908,7 @@ Test-Case 'box nudge: a popup beside a pending reboot is not nudged (the move co
 Test-Case 'box nudge: a popup beside another intruder is not nudged' {
     Test-SbBoxNudge (New-SbBoxSnap -Rows @($boxHead3, $boxTray, $boxTip, 'TOPMOST process=PickerHost rect=0,0,2560,1440 owner=none class=Shell_SystemDim', $boxCalm)) 600 } 'False'
 Test-Case 'box nudge: another process''s popup of the same class is not nudged' {
-    Test-SbBoxNudge (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=setup rect=2300,1310,2540,1380 owner=none class=Xaml_WindowedPopupClass', $boxCalm)) 600 } 'False'
+    Test-SbBoxNudge (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=setup rect=2364,1315,2564,1389 owner=none class=Xaml_WindowedPopupClass', $boxCalm)) 600 } 'False'
 Test-Case 'box nudge: another explorer window is not nudged' {
     Test-SbBoxNudge (New-SbBoxSnap -Rows @($boxHead, $boxTray, 'TOPMOST process=explorer rect=0,0,2560,1440 owner=none class=XamlExplorerHostIslandWindow', $boxCalm)) 600 } 'False'
 
@@ -3926,9 +3929,9 @@ Test-Case 'box wait: the popup of 12-11 is cleared by one pointer move and the n
 Test-Case 'box wait: the read after the nudge does not count the nudge as someone at the box' { Invoke-SbBoxWait @($snTip, $snBusy) 45 } 'READY reads=2/2 nudges=1 slept=0'
 Test-Case 'box wait: a person who leaves costs the wait, not the night' { Invoke-SbBoxWait @($snBusy, $snBusy, $snReady) 45 } 'READY reads=3/3 nudges=0 slept=10'
 Test-Case 'box wait: a person who stays is NOT RUN at the limit, read to its end' { Invoke-SbBoxWait @($snBusy) 45 } 'NOT RUN(box: in use: the last input was 42 s ago, under 600) reads=10/10 nudges=0 slept=45'
-Test-Case 'box wait: a popup the move does not clear is nudged ONCE, then read to the limit' { Invoke-SbBoxWait @($snTip) 45 } 'NOT RUN(box: a topmost window is up: class=Xaml_WindowedPopupClass process=explorer owner=Shell_TrayWnd rect=2300,1310,2540,1380) reads=11/11 nudges=1 slept=45'
+Test-Case 'box wait: a popup the move does not clear is nudged ONCE, then read to the limit' { Invoke-SbBoxWait @($snTip) 45 } 'NOT RUN(box: a topmost window is up: class=Xaml_WindowedPopupClass process=explorer owner=Shell_TrayWnd rect=2364,1315,2564,1389) reads=11/11 nudges=1 slept=45'
 Test-Case 'box wait: a limit of 0 reads once and refuses, as the nightly did' { Invoke-SbBoxWait @($snBusy, $snReady) 0 } 'NOT RUN(box: in use: the last input was 42 s ago, under 600) reads=1/1 nudges=0 slept=0'
-Test-Case 'box wait: an attended run (no quiet floor) is refused at once, never waited or nudged' { Invoke-SbBoxWait @($snTip, $snReady) 45 0 } 'NOT RUN(box: a topmost window is up: class=Xaml_WindowedPopupClass process=explorer owner=Shell_TrayWnd rect=2300,1310,2540,1380) reads=1/1 nudges=0 slept=0'
+Test-Case 'box wait: an attended run (no quiet floor) is refused at once, never waited or nudged' { Invoke-SbBoxWait @($snTip, $snReady) 45 0 } 'NOT RUN(box: a topmost window is up: class=Xaml_WindowedPopupClass process=explorer owner=Shell_TrayWnd rect=2364,1315,2564,1389) reads=1/1 nudges=0 slept=0'
 # The receipt keeps what the wait saw first. A night that was ready at once
 # writes no line, so its receipt is today's, byte for byte.
 Test-Case 'box wait: the receipt line names the reads, the minutes, the nudge and the FIRST verdict' {
@@ -3937,10 +3940,13 @@ Test-Case 'box wait: the receipt line names the reads, the minutes, the nudge an
 Test-Case 'box wait: one read writes no receipt line' { Get-SbBoxRecheckLine @{ Verdict = 'READY'; Reads = 1; Nudged = ''; First = 'READY' } 0.1 } ''
 # Whether the move reached the session's input is the moving read's own row, so
 # it rides the receipt; a read that wrote no such row says that instead.
-$boxTipNo = 'NOT RUN(box: a topmost window is up: class=Xaml_WindowedPopupClass process=explorer owner=Shell_TrayWnd rect=2300,1310,2540,1380)'
+$boxTipNo = 'NOT RUN(box: a topmost window is up: class=Xaml_WindowedPopupClass process=explorer owner=Shell_TrayWnd rect=2364,1315,2564,1389)'
 function Get-SbBoxWaitLine($Moved) {
     $tip = $snTip
-    Get-SbBoxRecheckLine (Wait-SbBoxReady -MinIdleSeconds 600 -RecheckMinutes 45 -Sleep { } -Minutes { 0 } `
+    # The limit is 0: this clock never moves, so with a limit above it a box that
+    # stayed not ready would be read for ever, and a regression would hang the
+    # suite instead of failing it.
+    Get-SbBoxRecheckLine (Wait-SbBoxReady -MinIdleSeconds 600 -RecheckMinutes 0 -Sleep { } -Minutes { 0 } `
         -Read { param([bool]$Move) if ($Move) { $Moved } else { $tip } }) 0.2
 }
 Test-Case 'box wait: the move''s own evidence rides the receipt line' {
