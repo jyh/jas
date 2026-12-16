@@ -291,8 +291,9 @@ document_setup:
         children:
           - type: spacer
             style: { flex: 1 }
-          - { type: button, label: "Cancel", action: dismiss_dialog }
-          - type: button
+          - { id: ds_cancel, type: button, label: "Cancel", action: dismiss_dialog }
+          - id: ds_ok
+            type: button
             label: "OK"
             action: document_setup_confirm
             variant: primary

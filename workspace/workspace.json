@@ -28654,11 +28654,13 @@
             },
             "children": [
               {
+                "id": "appearance_save_as_cancel",
                 "type": "button",
                 "label": "Cancel",
                 "action": "dismiss_dialog"
               },
               {
+                "id": "appearance_save_as_save",
                 "type": "button",
                 "label": "Save",
                 "action": "save_appearance_confirm",
@@ -28707,6 +28709,7 @@
             },
             "children": [
               {
+                "id": "ats_cancel_btn",
                 "type": "button",
                 "label": "Cancel",
                 "action": "dismiss_dialog"
@@ -30108,6 +30111,7 @@
             },
             "children": [
               {
+                "id": "bbo_reset",
                 "type": "button",
                 "label": "Reset",
                 "action": "blob_brush_tool_options_reset"
@@ -30120,11 +30124,13 @@
                 },
                 "children": [
                   {
+                    "id": "bbo_cancel",
                     "type": "button",
                     "label": "Cancel",
                     "action": "dismiss_dialog"
                   },
                   {
+                    "id": "bbo_ok",
                     "type": "button",
                     "label": "OK",
                     "action": "blob_brush_tool_options_confirm",
@@ -30456,11 +30462,13 @@
             },
             "children": [
               {
+                "id": "brush_library_save_cancel",
                 "type": "button",
                 "label": "Cancel",
                 "action": "dismiss_dialog"
               },
               {
+                "id": "brush_library_save_save",
                 "type": "button",
                 "label": "Save",
                 "action": "save_brush_library_confirm",
@@ -31157,6 +31165,7 @@
                 }
               },
               {
+                "id": "bo_cancel_btn",
                 "type": "button",
                 "label": "Cancel",
                 "action": "dismiss_dialog"
@@ -31566,6 +31575,7 @@
                         },
                         "children": [
                           {
+                            "id": "cp_ok",
                             "type": "button",
                             "label": "OK",
                             "variant": "primary",
@@ -31622,6 +31632,7 @@
                             ]
                           },
                           {
+                            "id": "cp_cancel",
                             "type": "button",
                             "label": "Cancel",
                             "action": "dismiss_dialog",
@@ -31630,6 +31641,7 @@
                             }
                           },
                           {
+                            "id": "cp_color_swatches",
                             "type": "button",
                             "label": "Color Swatches",
                             "style": {
@@ -31994,6 +32006,7 @@
             },
             "children": [
               {
+                "id": "cut_orphan_cancel_btn",
                 "type": "button",
                 "label": "Cancel",
                 "action": "dismiss_dialog"
@@ -32039,6 +32052,7 @@
             },
             "children": [
               {
+                "id": "delete_layer_orphan_cancel_btn",
                 "type": "button",
                 "label": "Cancel",
                 "action": "dismiss_dialog"
@@ -32084,6 +32098,7 @@
             },
             "children": [
               {
+                "id": "delete_orphan_cancel_btn",
                 "type": "button",
                 "label": "Cancel",
                 "action": "dismiss_dialog"
@@ -32132,6 +32147,7 @@
             },
             "children": [
               {
+                "id": "delete_symbol_orphan_cancel_btn",
                 "type": "button",
                 "label": "Cancel",
                 "action": "dismiss_dialog"
@@ -32700,11 +32716,13 @@
                 }
               },
               {
+                "id": "ds_cancel",
                 "type": "button",
                 "label": "Cancel",
                 "action": "dismiss_dialog"
               },
               {
+                "id": "ds_ok",
                 "type": "button",
                 "label": "OK",
                 "action": "document_setup_confirm",
@@ -33212,6 +33230,7 @@
             },
             "children": [
               {
+                "id": "eto_reset",
                 "type": "button",
                 "label": "Reset",
                 "action": "eyedropper_tool_options_reset"
@@ -33224,11 +33243,13 @@
                 },
                 "children": [
                   {
+                    "id": "eto_cancel",
                     "type": "button",
                     "label": "Cancel",
                     "action": "dismiss_dialog"
                   },
                   {
+                    "id": "eto_ok",
                     "type": "button",
                     "label": "OK",
                     "action": "eyedropper_tool_options_confirm",
@@ -33322,11 +33343,13 @@
             },
             "children": [
               {
+                "id": "gradient_library_save_cancel",
                 "type": "button",
                 "label": "Cancel",
                 "action": "dismiss_dialog"
               },
               {
+                "id": "gradient_library_save_save",
                 "type": "button",
                 "label": "Save",
                 "action": "gradient_save_library_confirm",
@@ -34034,6 +34057,7 @@
             },
             "children": [
               {
+                "id": "pto_reset",
                 "type": "button",
                 "label": "Reset",
                 "action": "paintbrush_tool_options_reset"
@@ -34046,11 +34070,13 @@
                 },
                 "children": [
                   {
+                    "id": "pto_cancel",
                     "type": "button",
                     "label": "Cancel",
                     "action": "dismiss_dialog"
                   },
                   {
+                    "id": "pto_ok",
                     "type": "button",
                     "label": "OK",
                     "action": "paintbrush_tool_options_confirm",
@@ -34518,11 +34544,13 @@
                 }
               },
               {
+                "id": "ph_cancel",
                 "type": "button",
                 "label": "Cancel",
                 "action": "dismiss_dialog"
               },
               {
+                "id": "ph_ok",
                 "type": "button",
                 "label": "OK",
                 "action": "paragraph_hyphenation_confirm",
@@ -35052,11 +35080,13 @@
                 }
               },
               {
+                "id": "pj_cancel",
                 "type": "button",
                 "label": "Cancel",
                 "action": "dismiss_dialog"
               },
               {
+                "id": "pj_ok",
                 "type": "button",
                 "label": "OK",
                 "action": "paragraph_justification_confirm",
@@ -37860,6 +37890,7 @@
             },
             "children": [
               {
+                "id": "pr_page_setup",
                 "type": "button",
                 "label": "Page Setup...",
                 "bind": {
@@ -37868,6 +37899,7 @@
                 "action": "noop"
               },
               {
+                "id": "pr_setup",
                 "type": "button",
                 "label": "Setup...",
                 "bind": {
@@ -37882,11 +37914,13 @@
                 }
               },
               {
+                "id": "pr_cancel",
                 "type": "button",
                 "label": "Cancel",
                 "action": "dismiss_dialog"
               },
               {
+                "id": "pr_done",
                 "type": "button",
                 "label": "Done",
                 "action": "print_dialog_done",
@@ -37961,6 +37995,7 @@
                 }
               },
               {
+                "id": "pr_print",
                 "type": "button",
                 "label": "Print",
                 "variant": "primary",
@@ -38126,6 +38161,7 @@
             },
             "children": [
               {
+                "id": "ro_reset",
                 "type": "button",
                 "label": "Reset",
                 "action": "rotate_options_reset"
@@ -38138,6 +38174,7 @@
                 },
                 "children": [
                   {
+                    "id": "ro_copy",
                     "type": "button",
                     "label": "Copy",
                     "action": "rotate_options_confirm",
@@ -38148,11 +38185,13 @@
                     }
                   },
                   {
+                    "id": "ro_cancel",
                     "type": "button",
                     "label": "Cancel",
                     "action": "dismiss_dialog"
                   },
                   {
+                    "id": "ro_ok",
                     "type": "button",
                     "label": "OK",
                     "action": "rotate_options_confirm",
@@ -38613,6 +38652,7 @@
             },
             "children": [
               {
+                "id": "so_reset",
                 "type": "button",
                 "label": "Reset",
                 "action": "scale_options_reset"
@@ -38625,6 +38665,7 @@
                 },
                 "children": [
                   {
+                    "id": "so_copy",
                     "type": "button",
                     "label": "Copy",
                     "action": "scale_options_confirm",
@@ -38640,11 +38681,13 @@
                     }
                   },
                   {
+                    "id": "so_cancel",
                     "type": "button",
                     "label": "Cancel",
                     "action": "dismiss_dialog"
                   },
                   {
+                    "id": "so_ok",
                     "type": "button",
                     "label": "OK",
                     "action": "scale_options_confirm",
@@ -38864,6 +38907,7 @@
             },
             "children": [
               {
+                "id": "sho_reset",
                 "type": "button",
                 "label": "Reset",
                 "action": "shear_options_reset"
@@ -38876,6 +38920,7 @@
                 },
                 "children": [
                   {
+                    "id": "sho_copy",
                     "type": "button",
                     "label": "Copy",
                     "action": "shear_options_confirm",
@@ -38888,11 +38933,13 @@
                     }
                   },
                   {
+                    "id": "sho_cancel",
                     "type": "button",
                     "label": "Cancel",
                     "action": "dismiss_dialog"
                   },
                   {
+                    "id": "sho_ok",
                     "type": "button",
                     "label": "OK",
                     "action": "shear_options_confirm",
@@ -38966,11 +39013,13 @@
             },
             "children": [
               {
+                "id": "swatch_library_save_cancel",
                 "type": "button",
                 "label": "Cancel",
                 "action": "dismiss_dialog"
               },
               {
+                "id": "swatch_library_save_save",
                 "type": "button",
                 "label": "Save",
                 "action": "save_swatch_library_confirm",
@@ -40203,11 +40252,13 @@
                 }
               },
               {
+                "id": "swatch_options_cancel",
                 "type": "button",
                 "label": "Cancel",
                 "action": "dismiss_dialog"
               },
               {
+                "id": "swatch_options_ok",
                 "type": "button",
                 "label": "OK",
                 "action": "swatch_options_confirm",
@@ -41057,11 +41108,13 @@
             },
             "children": [
               {
+                "id": "ws_cancel",
                 "type": "button",
                 "label": "Cancel",
                 "action": "dismiss_dialog"
               },
               {
+                "id": "ws_save",
                 "type": "button",
                 "label": "Save",
                 "action": "save_workspace_confirm",

@@ -23,8 +23,9 @@ appearance_save_as:
       - type: row
         style: { justify: end, gap: 8 }
         children:
-          - { type: button, label: "Cancel", action: dismiss_dialog }
-          - type: button
+          - { id: appearance_save_as_cancel, type: button, label: "Cancel", action: dismiss_dialog }
+          - id: appearance_save_as_save
+            type: button
             label: "Save"
             action: save_appearance_confirm
             variant: primary
