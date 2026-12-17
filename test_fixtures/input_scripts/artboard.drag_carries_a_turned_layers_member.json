@@ -1,0 +1,15 @@
+{
+  "item": "artboard.drag_carries_a_turned_layers_member",
+  "spec": "workspace/tools/artboard.yaml",
+  "setup_svg": "turned_layer_on_an_artboard.svg",
+  "tool": "artboard",
+  "app_state": {},
+  "steps": [
+    {"kind": "press", "x": 150, "y": 100},
+    {"kind": "move", "x": 190, "y": 100, "dragging": true},
+    {"kind": "move", "x": 230, "y": 100, "dragging": true},
+    {"kind": "release", "x": 230, "y": 100},
+    {"read": "document"}
+  ],
+  "expected_json": "artboard.drag_carries_a_turned_layers_member.expected.json"
+}

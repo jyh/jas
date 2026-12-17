@@ -1,0 +1,15 @@
+{
+  "item": "boolean.union_slanted_polygons",
+  "spec": "workspace/panels/boolean.yaml",
+  "setup_svg": "three_slanted_polygons.svg",
+  "tool": "selection",
+  "app_state": {},
+  "steps": [
+    {"kind": "press", "x": 394, "y": 294},
+    {"kind": "move", "x": 2, "y": 2, "dragging": true},
+    {"kind": "release", "x": 2, "y": 2},
+    {"panel": "boolean_panel_content", "widget": "boolean_union_button", "event": "click"},
+    {"read": "document"}
+  ],
+  "expected_json": "boolean.union_slanted_polygons.expected.json"
+}
