@@ -20,7 +20,7 @@ use crate::algorithms::boolean::{
     self, canonicalize, PolygonSet, RuledPolygonSet,
 };
 
-use super::element::{translate_element, Bounds, CommonProps, Element, Fill, Stroke, Transform};
+use super::element::{translate_own_points, Bounds, CommonProps, Element, Fill, Stroke, Transform};
 // RECORDED_ELEMENTS.md: the recipe is a normalized op-segment from the journal.
 use crate::document::op_log::PrimitiveOp;
 
@@ -792,7 +792,7 @@ impl RecordedElem {
                         if let Some(el) = working.get(&src) {
                             let derived_id = format!("${counter}");
                             counter += 1;
-                            let copy = translate_element(el, dx, dy);
+                            let copy = translate_own_points(el, dx, dy);
                             working.insert(derived_id.clone(), copy);
                             output_ids.push(derived_id);
                         }
@@ -802,7 +802,7 @@ impl RecordedElem {
                     let (dx, dy) = (num(&op.params, "dx"), num(&op.params, "dy"));
                     for id in str_ids(op.params.get("ids")) {
                         if let Some(el) = working.get(&id) {
-                            let moved = translate_element(el, dx, dy);
+                            let moved = translate_own_points(el, dx, dy);
                             working.insert(id, moved);
                         }
                     }
@@ -1154,10 +1154,9 @@ impl LiveElement for TransformedElem {
     /// ⚠️ NOT YET EDITABLE THROUGH: editing a child through the wrapper is its
     /// own slice (route 4, slice 3), with its own arms in both ports.
     fn children_mut(&mut self) -> Option<&mut Vec<Rc<Element>>> { None }
-    /// The child's bounds, boxed through the matrix (the stroke is not in
-    /// `bounds`, as for every other element).
+    /// The child's bounds, boxed through its own transform and then the matrix.
     fn bounds(&self) -> Bounds {
-        crate::geometry::element::aabb_through(self.child.bounds(), &self.matrix)
+        crate::geometry::element::aabb_through(self.child.bounds(), &self.child_to_wrapper())
     }
     /// Expanding a wrapper is the child with the matrix written into its own
     /// transform: the Scale Strokes choice is the renderer's, so an expand that

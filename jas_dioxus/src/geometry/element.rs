@@ -2010,11 +2010,20 @@ pub fn aabb_through(b: Bounds, t: &Transform) -> Bounds {
     (min_x, min_y, max_x - min_x, max_y - min_y)
 }
 
+/// `b`, measured in the element's own coordinates, as its PARENT sees it:
+/// through the element's transform, boxed again.
+pub fn box_in_parent(elem: &Element, b: Bounds) -> Bounds {
+    match elem.transform() {
+        Some(t) => aabb_through(b, t),
+        None => b,
+    }
+}
+
 fn children_bounds(children: &[Rc<Element>]) -> Bounds {
     if children.is_empty() {
         return (0.0, 0.0, 0.0, 0.0);
     }
-    let all: Vec<Bounds> = children.iter().map(|c| c.bounds()).collect();
+    let all: Vec<Bounds> = children.iter().map(|c| box_in_parent(c, c.bounds())).collect();
     let min_x = all.iter().map(|b| b.0).fold(f64::INFINITY, f64::min);
     let min_y = all.iter().map(|b| b.1).fold(f64::INFINITY, f64::min);
     let max_x = all
@@ -2101,9 +2110,10 @@ fn resolved_children_bounds(
 ) -> Option<Bounds> {
     let mut acc: Option<(f64, f64, f64, f64)> = None;
     for c in children {
-        let Some((x, y, w, h)) = resolved_bounds_with(c, resolver, leaf) else {
+        let Some(own) = resolved_bounds_with(c, resolver, leaf) else {
             continue;
         };
+        let (x, y, w, h) = box_in_parent(c, own);
         acc = Some(match acc {
             None => (x, y, x + w, y + h),
             Some((ax, ay, bx, by)) => {
@@ -2118,7 +2128,7 @@ fn geometric_children_bounds(children: &[Rc<Element>]) -> Bounds {
     if children.is_empty() {
         return (0.0, 0.0, 0.0, 0.0);
     }
-    let all: Vec<Bounds> = children.iter().map(|c| c.geometric_bounds()).collect();
+    let all: Vec<Bounds> = children.iter().map(|c| box_in_parent(c, c.geometric_bounds())).collect();
     let min_x = all.iter().map(|b| b.0).fold(f64::INFINITY, f64::min);
     let min_y = all.iter().map(|b| b.1).fold(f64::INFINITY, f64::min);
     let max_x = all
@@ -2758,7 +2768,7 @@ pub fn move_control_points(
         Element::Group(_)
         | Element::Layer(_)
         | Element::Live(_) if kind.is_all(control_point_count(elem)) => {
-            translate_element(elem, dx, dy)
+            translate_own_points(elem, dx, dy)
         }
         _ => elem.clone(),
     }
@@ -3269,8 +3279,44 @@ fn translate_path_commands(d: &[PathCommand], dx: f64, dy: f64) -> Vec<PathComma
         .collect()
 }
 
-/// Translate an element by (dx, dy), recursing into groups.
+/// Whether a move of the whole element is written onto its `transform`: the
+/// live kinds with no coordinates of their own.
+pub fn moves_by_its_transform(elem: &Element) -> bool {
+    use super::live::LiveVariant::*;
+    match elem {
+        Element::Live(v) => match v {
+            Reference(_) | Recorded(_) | Generated(_) | Transformed(_) => true,
+            CompoundShape(_) => false,
+        },
+        _ => false,
+    }
+}
+
+/// Move the element by (dx, dy) as its PARENT sees it.
+///
+/// An element wearing a transform stores points that the transform then maps,
+/// so the offset is turned back through it first. A transform with no inverse
+/// squashes the element onto a line; its points take the offset unchanged, as
+/// a drag's do.
 pub fn translate_element(elem: &Element, dx: f64, dy: f64) -> Element {
+    let inverse = match elem.transform() {
+        Some(t) if !moves_by_its_transform(elem) => t.inverse(),
+        _ => None,
+    };
+    match inverse {
+        Some(inv) => translate_own_points(
+            elem, inv.a * dx + inv.c * dy, inv.b * dx + inv.d * dy),
+        None => translate_own_points(elem, dx, dy),
+    }
+}
+
+/// Add (dx, dy) to the element's own coordinates, INSIDE its transform.
+///
+/// A container's members move by it as their parent's offset, so a turned
+/// member goes the same way as a flat one. A compound shape's operands take it
+/// unturned, because its evaluator reads their points without their
+/// transforms. A live element with no coordinates moves on its `transform`.
+pub fn translate_own_points(elem: &Element, dx: f64, dy: f64) -> Element {
     match elem {
         Element::Line(e) => Element::Line(LineElem {
             x1: e.x1 + dx, y1: e.y1 + dy, x2: e.x2 + dx, y2: e.y2 + dy, ..e.clone()
@@ -3308,7 +3354,7 @@ pub fn translate_element(elem: &Element, dx: f64, dy: f64) -> Element {
             super::live::LiveVariant::CompoundShape(cs) => Element::Live(
                 super::live::LiveVariant::CompoundShape(super::live::CompoundShape {
                     operands: cs.operands.iter()
-                        .map(|c| Rc::new(translate_element(c, dx, dy)))
+                        .map(|c| Rc::new(translate_own_points(c, dx, dy)))
                         .collect(),
                     ..cs.clone()
                 }),
@@ -4198,6 +4244,16 @@ mod tests {
             rect(20.0, 20.0, 10.0, 10.0),
         ]);
         assert_eq!(g.geometric_bounds(), (0.0, 0.0, 30.0, 30.0));
+    }
+
+    /// A member is boxed where it is drawn: the second wears a quarter turn and
+    /// lies at (40, 0)-(50, 20), not at its stored (0, 0)-(20, 10).
+    #[test]
+    fn geometric_bounds_group_holds_a_turned_member_where_it_is_drawn() {
+        let mut turned = rect(0.0, 0.0, 20.0, 10.0);
+        turned.common_mut().transform = Some(Transform { a: 0.0, b: 1.0, c: -1.0, d: 0.0, e: 50.0, f: 0.0 });
+        let g = group(vec![rect(0.0, 0.0, 10.0, 10.0), turned]);
+        assert_eq!(g.geometric_bounds(), (0.0, 0.0, 50.0, 20.0));
     }
 
     #[test]

@@ -3167,6 +3167,13 @@ public func resetAlignPanel(store: StateStore) {
     store.setPanel(pid, "use_preview_bounds", false)
 }
 
+/// A box as an element the align algorithm can measure. Mirrors Rust
+/// `align_host::plain_rect`.
+private func plainRect(_ box: BBox) -> Element {
+    let (x, y, width, height) = box
+    return .rect(Rect(x: x, y: y, width: width, height: height))
+}
+
 /// Execute one of the 14 Align panel operations by name. The
 /// operation reads the current selection, builds an
 /// `AlignReference` from the store's `align_*` keys, calls the
@@ -3177,25 +3184,25 @@ public func resetAlignPanel(store: StateStore) {
 /// for taking a snapshot first — the yaml-emitted `snapshot`
 /// effect runs before this handler per ALIGN.md Undo semantics.
 public func applyAlignOperation(model: Model, store: StateStore, op: String) {
-    // Gather (path, element) pairs from the current selection.
     let doc = model.document
-    var elements: [(ElementPath, Element)] = []
-    for es in doc.selection {
-        guard let el = doc.tryGetElement(es.path) else { continue }
-        elements.append((es.path, el))
-    }
-    if elements.count < 2 { return }
-
     // Read the Align panel's own state by THE ALIGN INPUT LAW (AlignInput.swift),
     // as the reference and Rust do: never the mirrored globals.
     let input = AlignInput.fromPanelState(store)
     let usePreview = input.usePreviewBounds
-    // RESOLVEDALIGN: pick the LEAF measurement per Use Preview Bounds, then wrap
-    // it so the kinds whose geometry lives behind an id resolve. Both modes were
-    // affected — each plain function is resolver-less.
+    // Align works on the boxes the page shows: each element's own box through
+    // its transform and its ancestors'. They go to the algorithm as plain
+    // rectangles, so it needs no document. The leaf measurement follows Use
+    // Preview Bounds, and the resolver answers for the kinds whose geometry
+    // lives behind an id, in both modes.
     let leaf: (Element) -> BBox = usePreview ? alignPreviewBounds : alignGeometricBounds
     let resolver = IdIndexResolver(index: model.idIndex)
-    let boundsFn: AlignBoundsFn = { alignResolvedBounds($0, resolver, leaf) }
+    var elements: [(ElementPath, Element)] = []
+    for es in doc.selection where doc.tryGetElement(es.path) != nil {
+        guard let b = elementBoxOnPage(doc, es.path, resolver, leaf) else { continue }
+        elements.append((es.path, plainRect(b)))
+    }
+    if elements.count < 2 { return }
+    let boundsFn: AlignBoundsFn = alignGeometricBounds
     let alignTo = input.alignTo
 
     // Build the reference.
@@ -3220,8 +3227,8 @@ public func applyAlignOperation(model: Model, store: StateStore, op: String) {
         guard let kp = input.keyObjectPath else { return }
         // Guard the path is valid in the document.
         guard let _ = doc.selection.first(where: { $0.path == kp }) else { return }
-        guard let keyElem = doc.tryGetElement(kp) else { return }
-        reference = .keyObject(bbox: boundsFn(keyElem), path: kp)
+        guard let key = elements.first(where: { $0.0 == kp }) else { return }
+        reference = .keyObject(bbox: boundsFn(key.1), path: kp)
     default:
         let refs = elements.map(\.1)
         reference = .selection(alignUnionBounds(refs, boundsFn))
@@ -3261,14 +3268,13 @@ public func applyAlignOperation(model: Model, store: StateStore, op: String) {
     // end.
     var newDoc = model.document
     for t in translations {
-        let elem = newDoc.getElement(t.path)
-        // Bake the offset into raw coords (vs `withTransformTranslated`,
+        // Bake the offset on the page into raw coords (vs `withTransformTranslated`,
         // which only updates the transform field). The bake keeps
         // `bounds`, hit-test, and selection-overlay consistent with
         // the rendered position — without it, a second align_left
         // click computes deltas off the original (un-aligned) bbox
         // and doubles the offset.
-        let moved = elem.translated(dx: t.dx, dy: t.dy)
+        guard let moved = elementMovedOnPage(newDoc, t.path, dx: t.dx, dy: t.dy) else { continue }
         newDoc = newDoc.replaceElement(t.path, with: moved)
     }
     // Undoable align. The snapshot effect already opened the txn, so
@@ -3301,8 +3307,7 @@ public func tryDesignateAlignKeyObject(model: Model, store: StateStore,
     // `try_designate_align_key_object`.
     let keyResolver = IdIndexResolver(index: rebuildIdIndex(doc))
     for es in doc.selection {
-        guard let el = doc.tryGetElement(es.path) else { continue }
-        guard let b = resolvedBoundsWith(el, keyResolver, { $0.bounds }) else { continue }
+        guard let b = elementBoxOnPage(doc, es.path, keyResolver, { $0.bounds }) else { continue }
         if x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height {
             hit = es.path
             break

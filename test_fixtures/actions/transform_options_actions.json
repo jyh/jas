@@ -158,5 +158,28 @@
     "expected_json": "shear_options_confirm_30_horizontal_expected.json",
     "expected_can_undo": true,
     "expected_can_redo": false
+  },
+  {
+    "name": "rotate_turns_a_turned_bar_about_its_own_centre",
+    "setup_svg": "flat_bar_and_turned_bar_apart.svg",
+    "selection": [
+      [
+        0,
+        1
+      ]
+    ],
+    "actions": [
+      {
+        "action": "rotate_options_confirm",
+        "params": {
+          "angle": 90,
+          "preview": false,
+          "copy": false
+        }
+      }
+    ],
+    "expected_json": "rotate_turns_a_turned_bar_about_its_own_centre_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
   }
 ]

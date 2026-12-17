@@ -1041,7 +1041,8 @@ private func resolvedChildrenBounds(_ children: [Element],
                                     _ leaf: (Element) -> BBox) -> BBox? {
     var acc: (Double, Double, Double, Double)? = nil
     for c in children {
-        guard let b = resolvedBoundsWith(c, resolver, leaf) else { continue }
+        guard let own = resolvedBoundsWith(c, resolver, leaf) else { continue }
+        let b = boxInParent(c, own)
         if let (ax, ay, bx, by) = acc {
             acc = (min(ax, b.x), min(ay, b.y),
                    max(bx, b.x + b.width), max(by, b.y + b.height))
@@ -1053,9 +1054,16 @@ private func resolvedChildrenBounds(_ children: [Element],
     return (x: ax, y: ay, width: bx - ax, height: by - ay)
 }
 
+/// `b`, measured in the element's own coordinates, as its PARENT sees it:
+/// through the element's transform, boxed again. Mirrors Rust `box_in_parent`.
+func boxInParent(_ elem: Element, _ b: BBox) -> BBox {
+    guard let t = elem.transform else { return b }
+    return aabbThrough(b, t)
+}
+
 private func childrenGeometricBounds(_ children: [Element]) -> BBox {
     guard !children.isEmpty else { return (0, 0, 0, 0) }
-    let all = children.map(\.geometricBounds)
+    let all = children.map { boxInParent($0, $0.geometricBounds) }
     let minX = all.map(\.x).min()!, minY = all.map(\.y).min()!
     let maxX = all.map { $0.x + $0.width }.max()!
     let maxY = all.map { $0.y + $0.height }.max()!
@@ -1389,7 +1397,7 @@ public enum Element: Equatable {
             // distance ratio drives both font-size and origin so
             // the fixed corner stays put.
             if kind.isAll(total: 4) {
-                return self.translated(dx: dx, dy: dy)
+                return ownPointsTranslated(dx: dx, dy: dy)
             }
             guard case .text(let v) = self else { return self }
             let cornerIdx = (0..<4).first(where: { kind.contains($0) })
@@ -1432,7 +1440,7 @@ public enum Element: Equatable {
             return .live(.reference(updated))
         // CONTAINERS AND THE REMAINING LIVE KINDS. A container has no control
         // points of its own, so selecting it selects the whole subtree and
-        // moving it moves its members. `translated(dx:dy:)` already does that
+        // moving it moves its members. `ownPointsTranslated` already does that
         // for every one of these kinds (it is the Align and paste path), so
         // delegate rather than re-derive.
         //
@@ -1459,7 +1467,7 @@ public enum Element: Equatable {
             // not a move, and group resize does not exist — it correctly falls
             // through. Twin: `a_container_moves_however_its_full_selection_is_spelled`.
             guard kind.isAll(total: controlPointCount) else { return self }
-            return translated(dx: dx, dy: dy)
+            return ownPointsTranslated(dx: dx, dy: dy)
         default:
             return self
         }
@@ -1941,7 +1949,38 @@ public enum Element: Equatable {
         }
     }
 
+    /// Whether a move of the whole element is written onto its `transform`: the
+    /// live kinds with no coordinates of their own. Mirrors Rust
+    /// `moves_by_its_transform`.
+    public var movesByItsTransform: Bool {
+        guard case .live(let v) = self else { return false }
+        switch v {
+        case .reference, .recorded, .generated, .transformed: return true
+        case .compoundShape: return false
+        }
+    }
+
+    /// Move the element by (dx, dy) as its PARENT sees it.
+    ///
+    /// An element wearing a transform stores points that the transform then
+    /// maps, so the offset is turned back through it first. A transform with no
+    /// inverse squashes the element onto a line; its points take the offset
+    /// unchanged, as a drag's do. Mirrors Rust `translate_element`.
     public func translated(dx: Double, dy: Double) -> Element {
+        guard !movesByItsTransform, let inv = transform?.inverse() else {
+            return ownPointsTranslated(dx: dx, dy: dy)
+        }
+        return ownPointsTranslated(dx: inv.a * dx + inv.c * dy, dy: inv.b * dx + inv.d * dy)
+    }
+
+    /// Add (dx, dy) to the element's own coordinates, INSIDE its transform.
+    ///
+    /// A container's members move by it as their parent's offset, so a turned
+    /// member goes the same way as a flat one. A compound shape's operands take
+    /// it unturned, because its evaluator reads their points without their
+    /// transforms. A live element with no coordinates moves on its `transform`.
+    /// Mirrors Rust `translate_own_points`.
+    func ownPointsTranslated(dx: Double, dy: Double) -> Element {
         // PRESERVATION (EDIT_SEMANTICS_FREEZE.md §3.1): a translation speaks
         // to POSITION only, so every arm is clone-then-mutate — the Swift
         // counterpart of Rust `translate_element`'s `..e.clone()`. These arms
@@ -2002,7 +2041,7 @@ public enum Element: Equatable {
             // compound shape is in the selection — the earlier "unreachable"
             // note was wrong and diverged from the other three apps.)
             var updated = cs
-            updated.operands = cs.operands.map { $0.translated(dx: dx, dy: dy) }
+            updated.operands = cs.operands.map { $0.ownPointsTranslated(dx: dx, dy: dy) }
             return .live(.compoundShape(updated))
         case .live:
             // Recorded / Generated live elements have no raw coordinates to
@@ -3733,7 +3772,7 @@ public struct Group: Equatable {
 
     public var bounds: BBox {
         guard !children.isEmpty else { return (0, 0, 0, 0) }
-        let all = children.map(\.bounds)
+        let all = children.map { boxInParent($0, $0.bounds) }
         let minX = all.map(\.x).min()!, minY = all.map(\.y).min()!
         let maxX = all.map { $0.x + $0.width }.max()!
         let maxY = all.map { $0.y + $0.height }.max()!
@@ -3798,7 +3837,7 @@ public struct Layer: Equatable {
 
     public var bounds: BBox {
         guard !children.isEmpty else { return (0, 0, 0, 0) }
-        let all = children.map(\.bounds)
+        let all = children.map { boxInParent($0, $0.bounds) }
         let minX = all.map(\.x).min()!, minY = all.map(\.y).min()!
         let maxX = all.map { $0.x + $0.width }.max()!
         let maxY = all.map { $0.y + $0.height }.max()!

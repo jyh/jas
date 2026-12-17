@@ -601,7 +601,7 @@ public struct RecordedElem: Equatable {
                     if let el = working[src] {
                         let derivedId = "$\(counter)"
                         counter += 1
-                        let copy = el.translated(dx: dx, dy: dy)
+                        let copy = el.ownPointsTranslated(dx: dx, dy: dy)
                         working[derivedId] = copy
                         outputIds.append(derivedId)
                     }
@@ -611,7 +611,7 @@ public struct RecordedElem: Equatable {
                 let dy = recordedNum(op.params, "dy")
                 for elemId in recordedStrIds(op.params, "ids") {
                     if let el = working[elemId] {
-                        working[elemId] = el.translated(dx: dx, dy: dy)
+                        working[elemId] = el.ownPointsTranslated(dx: dx, dy: dy)
                     }
                 }
             default:
@@ -1661,8 +1661,8 @@ public struct TransformedElem: Equatable {
         return transformPolygonSet(local, childToWrapper)
     }
 
-    /// The child's bounds, boxed through the matrix.
-    public var bounds: BBox { aabbThrough(child.bounds, matrix) }
+    /// The child's bounds, boxed through its own transform and then the matrix.
+    public var bounds: BBox { aabbThrough(child.bounds, childToWrapper) }
 
     /// RELEASE TRANSFORM: the child alone, with the operation composed in so
     /// the picture is unchanged (EDIT_SEMANTICS_FREEZE §3.4). ON composes the

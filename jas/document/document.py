@@ -15,7 +15,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import TypeVar
 
-from geometry.element import Element, Group, Layer
+from geometry.element import Element, Group, Layer, box_in_parent
 from document.artboard import Artboard, ArtboardOptions
 from document.document_setup import DocumentSetup
 from document.print_preferences import PrintPreferences
@@ -350,7 +350,7 @@ class Document:
                 cb = self._resolved_bounds(child, resolver_box)
                 if cb is None:
                     continue
-                cx, cy, cw, ch = cb
+                cx, cy, cw, ch = box_in_parent(child, cb)
                 if acc is None:
                     acc = (cx, cy, cx + cw, cy + ch)
                 else:
@@ -373,9 +373,10 @@ class Document:
         ``Document::bounds`` and Swift's ``Document.bounds``): resolver-backed
         live elements (such as symbol instances) are measured by evaluating
         against a lazily-built document resolver, ``Group``/``Layer`` nodes
-        union their occupied children without applying transforms (returning
-        ``None`` when empty), and any other element answers with its own
-        ``bounds()``. Returns ``(0, 0, 0, 0)`` when every layer is ``None``.
+        union their occupied children where each is drawn, through its own
+        transform (returning ``None`` when empty), and any other element answers
+        with its own ``bounds()``. Returns ``(0, 0, 0, 0)`` when every layer is
+        ``None``.
 
         Readers: Fit in Window (``zoom_fit_elements`` in
         ``workspace_interpreter/view_law.py``) and the SVG writer's root
@@ -387,7 +388,7 @@ class Document:
             lb = self._resolved_bounds(layer, resolver_box)
             if lb is None:
                 continue
-            lx, ly, lw, lh = lb
+            lx, ly, lw, lh = box_in_parent(layer, lb)
             if acc is None:
                 acc = (lx, ly, lx + lw, ly + lh)
             else:

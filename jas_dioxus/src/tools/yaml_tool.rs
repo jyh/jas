@@ -1937,6 +1937,17 @@ fn build_rounded_rect_path(
     ctx.close_path();
 }
 
+/// The box the page shows for the selection, or `None` when nothing selected
+/// resolves. The transform tools' pivot is its middle, so what is drawn and
+/// what is applied read one box.
+fn selected_box_on_page(model: &Model) -> Option<(f64, f64, f64, f64)> {
+    let doc = model.document();
+    doc.selection
+        .iter()
+        .any(|es| doc.get_element(&es.path).is_some())
+        .then(|| crate::document::evaluated_bounds::selection_evaluated_bounds(doc))
+}
+
 /// Resolve the reference-point coordinate for a transform-tool
 /// overlay. Reads the `ref_point` render field (a `Value::List` of
 /// two numbers expressed as `state.transform_reference_point`) or,
@@ -1949,7 +1960,6 @@ fn resolve_overlay_reference_point(
     render: &serde_json::Value,
     model: &Model,
 ) -> Option<(f64, f64)> {
-    use crate::algorithms::align;
     use crate::interpreter::expr_types::Value;
     // Custom reference point (state.transform_reference_point), if set.
     if let Some(field) = render.get("ref_point") {
@@ -1964,21 +1974,7 @@ fn resolve_overlay_reference_point(
         }
     }
     // Fallback: selection union bbox center.
-    let doc = model.document();
-    let elements: Vec<&crate::geometry::element::Element> = doc.selection.iter()
-        .filter_map(|es| doc.get_element(&es.path))
-        .collect();
-    if elements.is_empty() {
-        return None;
-    }
-    // RESOLVEDALIGN: resolve the kinds whose geometry lives behind an id, so a
-    // selection containing a symbol instance gets a pivot at the middle of what
-    // is DRAWN rather than one dragged toward the origin.
-    let resolver = crate::document::id_index::IndexResolver(model.id_index());
-    let bounds_fn = |e: &crate::geometry::element::Element| {
-        align::resolved_bounds(e, &resolver, crate::geometry::element::Element::geometric_bounds)
-    };
-    let (x, y, w, h) = align::union_bounds(&elements, &bounds_fn);
+    let (x, y, w, h) = selected_box_on_page(model)?;
     Some((x + w / 2.0, y + h / 2.0))
 }
 
@@ -2119,21 +2115,7 @@ fn draw_bbox_ghost(
     };
 
     // Compute the selection's pre-transform union bbox in document space.
-    let doc = model.document();
-    let elements: Vec<&crate::geometry::element::Element> = doc.selection.iter()
-        .filter_map(|es| doc.get_element(&es.path))
-        .collect();
-    if elements.is_empty() {
-        return;
-    }
-    // RESOLVEDALIGN: resolve the kinds whose geometry lives behind an id, so a
-    // selection containing a symbol instance gets a pivot at the middle of what
-    // is DRAWN rather than one dragged toward the origin.
-    let resolver = crate::document::id_index::IndexResolver(model.id_index());
-    let bounds_fn = |e: &crate::geometry::element::Element| {
-        align::resolved_bounds(e, &resolver, crate::geometry::element::Element::geometric_bounds)
-    };
-    let (bx, by, bw, bh) = align::union_bounds(&elements, &bounds_fn);
+    let Some((bx, by, bw, bh)) = selected_box_on_page(model) else { return };
 
     // Transform the four corners in DOCUMENT space — the matrix, its pivot
     // (rx, ry), and the bbox are all doc-space — then map each corner to
@@ -2335,6 +2317,26 @@ mod tests {
     use crate::geometry::element::{
         Color, CommonProps, Element, Fill, LayerElem, RectElem,
     };
+
+    /// The cross is drawn at the pivot the tool will use: the middle of the
+    /// shape as drawn. The stored box's middle is (60, 105).
+    #[test]
+    fn the_default_centre_cross_sits_on_a_turned_shape() {
+        use crate::document::document::ElementSelection;
+        let mut model = model_with_rect_at(30.0, 90.0, 60.0, 30.0);
+        let mut doc = model.document().clone();
+        doc.get_element_mut(&vec![0, 0]).unwrap().common_mut().transform =
+            Some(crate::geometry::element::Transform { a: 0.0, b: 1.0, c: -1.0, d: 0.0, e: 225.0, f: 45.0 });
+        doc.selection = vec![ElementSelection::all(vec![0, 0])];
+        model.edit_document(doc);
+        let at = |m: &Model| resolve_overlay_reference_point(
+            &serde_json::json!({}), &serde_json::json!({}), m);
+        assert_eq!(at(&model), Some((120.0, 105.0)));
+        let mut none = model.document().clone();
+        none.selection.clear();
+        model.edit_document(none);
+        assert_eq!(at(&model), None, "nothing selected: no cross");
+    }
 
     fn model_with_rect_at(x: f64, y: f64, w: f64, h: f64) -> Model {
         let rect = Element::Rect(RectElem {

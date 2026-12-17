@@ -73,7 +73,8 @@ rotates. It is **shared across the transform-tool family** (Scale,
 Rotate, Shear) via `state.transform_reference_point`.
 
 - **Default** (key is `null` AND a selection exists): the union
-  bounding-box center of the selection.
+  bounding-box center of the selection as the page shows it, each
+  element measured through its transform and its groups'.
 - **Custom**: set by a click on canvas (plain or Alt) per
   § Gestures. Stored in absolute document coordinates.
 - **Lifetime**: resets to `null` on any selection change. Tool

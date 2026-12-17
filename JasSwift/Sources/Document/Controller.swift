@@ -1255,11 +1255,11 @@ public class Controller {
     /// True when `moveControlPoints` implements this move by translating the
     /// element's OWN `transform` rather than its local control points.
     ///
-    /// A reference has no geometry of its own, so a whole-element move adds the
-    /// delta to its `transform`'s `e`/`f`. That lands the element in its
+    /// A live element with no coordinates of its own (`movesByItsTransform`)
+    /// moves whole by adding the delta to its `transform`'s `e`/`f`. That lands the element in its
     /// PARENT's space already, so the element's own transform must be left OUT
     /// of the conversion — while every ancestor's is still applied. Converting
-    /// a reference by the full chain moves it along its own rotated axes: the
+    /// it by the full chain moves it along its own rotated axes: the
     /// exact defect this repair exists to remove, reintroduced one level down.
     ///
     /// The predicate must agree with the MOVER it predicts, or the conversion
@@ -1274,8 +1274,7 @@ public class Controller {
     /// Twin: Rust's `moves_in_parent_space`, the reference's
     /// `_moves_in_parent_space`.
     private func movesInParentSpace(_ elem: Element, _ kind: SelectionKind) -> Bool {
-        if case .live(.reference) = elem { return kind.isAll(total: elem.controlPointCount) }
-        return false
+        elem.movesByItsTransform && kind.isAll(total: elem.controlPointCount)
     }
 
     /// Map a DOCUMENT-space delta to `path`'s LOCAL space.

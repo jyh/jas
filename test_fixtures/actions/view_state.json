@@ -580,5 +580,71 @@
     },
     "expected_can_undo": false,
     "expected_can_redo": false
+  },
+  {
+    "_doc": [
+      "fit_in_window frames a turned shape where it is drawn. The flat bar covers",
+      "(30, 30)-(90, 60); the other wears a quarter turn and is drawn at",
+      "(105, 75)-(135, 135), though its stored points are (30, 90)-(90, 120).",
+      "So the frame is (30, 30)-(135, 135), 105 square, and with padding 20:",
+      "  z = min(760 / 105, 560 / 105) = 5.333333333333333",
+      "  px = 400 - 82.5 * z = -40, py = 300 - 82.5 * z = -140",
+      "Reading the stored points would frame 60 x 90 and push the bar off screen."
+    ],
+    "name": "fit_in_window_frames_a_turned_shape_where_it_is_drawn",
+    "setup_svg": "flat_bar_and_turned_bar_apart.svg",
+    "view": {
+      "zoom_level": 3.0,
+      "view_offset_x": 500.0,
+      "view_offset_y": 400.0,
+      "viewport_w": 800.0,
+      "viewport_h": 600.0
+    },
+    "actions": [
+      {
+        "action": "fit_in_window",
+        "params": {}
+      }
+    ],
+    "expected_json": "view_state_flat_and_turned_bar_unchanged_expected.json",
+    "expected_view": {
+      "zoom_level": 5.333333333333333,
+      "view_offset_x": -40.0,
+      "view_offset_y": -140.0
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": [
+      "fit_in_window reads a LAYER's transform too. The layer wears a quarter",
+      "turn, so its 30 x 60 rect is drawn 60 wide and 30 high at (30, 0).",
+      "With padding 20:",
+      "  z = min(760 / 60, 560 / 30) = 12.666666666666666",
+      "  px = 400 - 60 * z = -360, py = 300 - 15 * z = 110"
+    ],
+    "name": "fit_in_window_frames_a_turned_layer",
+    "setup_svg": "turned_layer.svg",
+    "view": {
+      "zoom_level": 3.0,
+      "view_offset_x": 500.0,
+      "view_offset_y": 400.0,
+      "viewport_w": 800.0,
+      "viewport_h": 600.0
+    },
+    "actions": [
+      {
+        "action": "fit_in_window",
+        "params": {}
+      }
+    ],
+    "expected_json": "view_state_turned_layer_unchanged_expected.json",
+    "expected_view": {
+      "zoom_level": 12.666666666666666,
+      "view_offset_x": -360.0,
+      "view_offset_y": 110.0
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
   }
 ]

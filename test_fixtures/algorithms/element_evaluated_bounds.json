@@ -164,5 +164,224 @@
    "element": {"type": "group", "children": [{"type": "rect", "x": 50.0, "y": 50.0, "width": 10.0, "height": 10.0, "rx": 0.0, "ry": 0.0, "fill": null, "stroke": null, "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview"}, {"type": "group", "children": [], "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview"}], "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview"},
    "symbols": [],
    "layer_transform": null,
-   "expected": [50.0, 50.0, 10.0, 10.0]}
+   "expected": [50.0, 50.0, 10.0, 10.0]},
+  {
+    "name": "group_holds_its_turned_member_where_it_is_drawn",
+    "function": "element_evaluated_bounds",
+    "_comment": "The second member wears a quarter turn and is drawn at (40, 0)-(50, 20). Until row 517 the box used its stored points, (0, 0)-(20, 10).",
+    "element": {
+      "type": "group",
+      "children": [
+        {
+          "type": "rect",
+          "x": 0.0,
+          "y": 0.0,
+          "width": 10.0,
+          "height": 10.0,
+          "rx": 0.0,
+          "ry": 0.0,
+          "fill": null,
+          "stroke": null,
+          "opacity": 1.0,
+          "transform": null,
+          "locked": false,
+          "visibility": "preview"
+        },
+        {
+          "type": "rect",
+          "x": 0.0,
+          "y": 0.0,
+          "width": 20.0,
+          "height": 10.0,
+          "rx": 0.0,
+          "ry": 0.0,
+          "fill": null,
+          "stroke": null,
+          "opacity": 1.0,
+          "transform": {
+            "a": 0.0,
+            "b": 1.0,
+            "c": -1.0,
+            "d": 0.0,
+            "e": 50.0,
+            "f": 0.0
+          },
+          "locked": false,
+          "visibility": "preview"
+        }
+      ],
+      "opacity": 1.0,
+      "transform": null,
+      "locked": false,
+      "visibility": "preview"
+    },
+    "symbols": [],
+    "layer_transform": null,
+    "expected": [
+      0.0,
+      0.0,
+      50.0,
+      20.0
+    ]
+  },
+  {
+    "name": "group_holds_a_scaled_group",
+    "function": "element_evaluated_bounds",
+    "_comment": "Each container places its own members: the inner group doubles, so its square is drawn at (10, 10)-(30, 30).",
+    "element": {
+      "type": "group",
+      "children": [
+        {
+          "type": "group",
+          "children": [
+            {
+              "type": "rect",
+              "x": 5.0,
+              "y": 5.0,
+              "width": 10.0,
+              "height": 10.0,
+              "rx": 0.0,
+              "ry": 0.0,
+              "fill": null,
+              "stroke": null,
+              "opacity": 1.0,
+              "transform": null,
+              "locked": false,
+              "visibility": "preview"
+            }
+          ],
+          "opacity": 1.0,
+          "transform": {
+            "a": 2.0,
+            "b": 0.0,
+            "c": 0.0,
+            "d": 2.0,
+            "e": 0.0,
+            "f": 0.0
+          },
+          "locked": false,
+          "visibility": "preview"
+        }
+      ],
+      "opacity": 1.0,
+      "transform": null,
+      "locked": false,
+      "visibility": "preview"
+    },
+    "symbols": [],
+    "layer_transform": null,
+    "expected": [
+      10.0,
+      10.0,
+      20.0,
+      20.0
+    ]
+  },
+  {
+    "name": "wrapper_holds_a_moved_child",
+    "function": "element_evaluated_bounds",
+    "_comment": "The wrapper's matrix applies after the child's own transform: (30, 40)-(40, 50), doubled.",
+    "element": {
+      "type": "live",
+      "kind": "transformed",
+      "matrix": {
+        "a": 2.0,
+        "b": 0.0,
+        "c": 0.0,
+        "d": 2.0,
+        "e": 0.0,
+        "f": 0.0
+      },
+      "scale_strokes": false,
+      "child": {
+        "type": "rect",
+        "x": 0.0,
+        "y": 0.0,
+        "width": 10.0,
+        "height": 10.0,
+        "rx": 0.0,
+        "ry": 0.0,
+        "fill": null,
+        "stroke": null,
+        "opacity": 1.0,
+        "transform": {
+          "a": 1.0,
+          "b": 0.0,
+          "c": 0.0,
+          "d": 1.0,
+          "e": 30.0,
+          "f": 40.0
+        },
+        "locked": false,
+        "visibility": "preview"
+      },
+      "opacity": 1.0,
+      "transform": null,
+      "locked": false,
+      "visibility": "preview"
+    },
+    "symbols": [],
+    "layer_transform": null,
+    "expected": [
+      60.0,
+      80.0,
+      20.0,
+      20.0
+    ]
+  },
+  {
+    "name": "group_holds_a_moved_instance_where_it_is_drawn",
+    "function": "element_evaluated_bounds",
+    "_comment": "An instance is moved by its transform, so a group's box must read it: the master's (5, 5)-(15, 25), moved by (30, 40).",
+    "element": {
+      "type": "group",
+      "children": [
+        {
+          "type": "live",
+          "kind": "reference",
+          "target": "sym_a",
+          "opacity": 1.0,
+          "transform": {
+            "a": 1.0,
+            "b": 0.0,
+            "c": 0.0,
+            "d": 1.0,
+            "e": 30.0,
+            "f": 40.0
+          },
+          "locked": false,
+          "visibility": "preview"
+        }
+      ],
+      "opacity": 1.0,
+      "transform": null,
+      "locked": false,
+      "visibility": "preview"
+    },
+    "symbols": [
+      {
+        "type": "rect",
+        "x": 5.0,
+        "y": 5.0,
+        "width": 10.0,
+        "height": 20.0,
+        "rx": 0.0,
+        "ry": 0.0,
+        "fill": null,
+        "stroke": null,
+        "opacity": 1.0,
+        "transform": null,
+        "locked": false,
+        "visibility": "preview",
+        "id": "sym_a"
+      }
+    ],
+    "layer_transform": null,
+    "expected": [
+      35.0,
+      45.0,
+      10.0,
+      20.0
+    ]
+  }
 ]

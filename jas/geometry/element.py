@@ -1391,7 +1391,7 @@ class Group(Element):
     def bounds(self) -> tuple[float, float, float, float]:
         if not self.children:
             return (0, 0, 0, 0)
-        all_bounds = [c.bounds() for c in self.children]
+        all_bounds = [box_in_parent(c, c.bounds()) for c in self.children]
         min_x = min(b[0] for b in all_bounds)
         min_y = min(b[1] for b in all_bounds)
         max_x = max(b[0] + b[2] for b in all_bounds)
@@ -1401,7 +1401,7 @@ class Group(Element):
     def geometric_bounds(self) -> tuple[float, float, float, float]:
         if not self.children:
             return (0, 0, 0, 0)
-        all_bounds = [c.geometric_bounds() for c in self.children]
+        all_bounds = [box_in_parent(c, c.geometric_bounds()) for c in self.children]
         min_x = min(b[0] for b in all_bounds)
         min_y = min(b[1] for b in all_bounds)
         max_x = max(b[0] + b[2] for b in all_bounds)
@@ -1795,14 +1795,14 @@ class RecordedElem(LiveElement):
                     if el is not None:
                         derived_id = f"${counter}"
                         counter += 1
-                        working[derived_id] = translate_element(el, dx, dy)
+                        working[derived_id] = translate_own_points(el, dx, dy)
                         output_ids.append(derived_id)
             elif op.op == "translate":
                 dx, dy = _num(op.params, "dx"), _num(op.params, "dy")
                 for eid in _str_ids(op.params.get("ids")):
                     el = working.get(eid)
                     if el is not None:
-                        working[eid] = translate_element(el, dx, dy)
+                        working[eid] = translate_own_points(el, dx, dy)
             # Else: outside the replay-safe subset — skip.
 
         # Output = the derived elements' geometry, in derivation order.
@@ -1938,8 +1938,9 @@ class TransformedElem(LiveElement):
         return self.matrix.multiply(t) if t is not None else self.matrix
 
     def bounds(self) -> tuple[float, float, float, float]:
-        """The child's bounds, boxed through ``self.matrix``."""
-        return aabb_through(self.child.bounds(), self.matrix)
+        """The child's bounds, boxed through its own transform and then
+        ``self.matrix``."""
+        return aabb_through(self.child.bounds(), self.child_to_wrapper())
 
     def release(self) -> tuple["Element", ...]:
         """Releasing the operation returns the child unchanged."""
@@ -1973,11 +1974,48 @@ class TransformedElem(LiveElement):
         return out
 
 
+def box_in_parent(elem: Element, box):
+    """``box``, measured in the element's own coordinates, as its PARENT sees
+    it: through the element's transform, boxed again. Mirrors the Rust
+    ``box_in_parent``.
+    """
+    t = getattr(elem, "transform", None)
+    return box if t is None else aabb_through(box, t)
+
+
+def moves_by_its_transform(elem: Element) -> bool:
+    """Whether a move of the whole element is written onto its ``transform``:
+    the live kinds with no coordinates of their own. Mirrors the Rust
+    ``moves_by_its_transform``.
+    """
+    return isinstance(
+        elem, (ReferenceElem, RecordedElem, GeneratedElem, TransformedElem))
+
+
 def translate_element(elem: Element, dx: float, dy: float) -> Element:
-    """Translate a whole element by (dx, dy), recursing into Group/Layer
-    children and CompoundShape operands. A reference / recorded element has
-    no geometry of its own to translate; its move rides on ``transform``.
-    Mirrors the Rust ``translate_element``.
+    """Move the element by (dx, dy) as its PARENT sees it.
+
+    An element wearing a transform stores points that the transform then maps,
+    so the offset is turned back through it first. A transform with no inverse
+    squashes the element onto a line; its points take the offset unchanged, as
+    a drag's do. Mirrors the Rust ``translate_element``.
+    """
+    t = getattr(elem, "transform", None)
+    if t is not None and not moves_by_its_transform(elem):
+        inv = t.inverse()
+        if inv is not None:
+            dx, dy = inv.a * dx + inv.c * dy, inv.b * dx + inv.d * dy
+    return translate_own_points(elem, dx, dy)
+
+
+def translate_own_points(elem: Element, dx: float, dy: float) -> Element:
+    """Add (dx, dy) to the element's own coordinates, INSIDE its transform.
+
+    A container's members move by it as their parent's offset, so a turned
+    member goes the same way as a flat one. A compound shape's operands take it
+    unturned, because its evaluator reads their points without their
+    transforms. A live element with no coordinates moves on its ``transform``.
+    Mirrors the Rust ``translate_own_points``.
     """
     from dataclasses import replace
     if isinstance(elem, Line):
@@ -2005,15 +2043,9 @@ def translate_element(elem: Element, dx: float, dy: float) -> Element:
                                       for c in elem.children))
     if isinstance(elem, CompoundShape):
         return replace(elem,
-                       operands=tuple(translate_element(c, dx, dy)
+                       operands=tuple(translate_own_points(c, dx, dy)
                                       for c in elem.operands))
-    if isinstance(elem, (ReferenceElem, RecordedElem, GeneratedElem)):
-        # Reference / recorded / generated elements have no raw coordinates to
-        # bake into, so their move rides on the transform (matching Rust /
-        # Swift / OCaml). Previously GeneratedElem fell through to the no-op
-        # `return elem` below, so a generated element would not move under
-        # align — a cross-app divergence (not yet action-gated because the
-        # generated-element SVG round-trip is deferred, CONCEPTS.md).
+    if moves_by_its_transform(elem):
         existing = elem.transform if elem.transform is not None else Transform()
         return replace(elem, transform=replace(
             existing, e=existing.e + dx, f=existing.f + dy))
@@ -2436,11 +2468,10 @@ def move_control_points(elem: Element, kind, dx: float, dy: float) -> Element:
             existing = elem.transform if elem.transform is not None else Transform()
             return replace(elem, transform=replace(
                 existing, e=existing.e + dx, f=existing.f + dy))
-        case (Group() | CompoundShape() | RecordedElem() | GeneratedElem()
-              | ReferenceElem()) if _is_all(kind, control_point_count(elem)):
+        case (Group() | LiveElement()) if _is_all(kind, control_point_count(elem)):
             # CONTAINERS AND THE REMAINING LIVE KINDS (GROUPMOVE, CPGUARD).
             # A container's full selection is a selection of its subtree, so a
-            # move translates its members; `translate_element` already does
+            # move translates its members; `translate_own_points` already does
             # that for every one of these kinds (it is the paste path), so
             # this delegates rather than re-deriving. Until 2026-09-21 this
             # fell to ``case _`` and a group selected as ONE entry did not
@@ -2451,7 +2482,7 @@ def move_control_points(elem: Element, kind, dx: float, dy: float) -> Element:
             # A ReferenceElem selected by its four corners lands here too, as
             # in both active ports (measured 2026-09-21: an earlier note that
             # Swift did not move it had read only Swift's reference arm).
-            return translate_element(elem, dx, dy)
+            return translate_own_points(elem, dx, dy)
         case _:
             return elem
 

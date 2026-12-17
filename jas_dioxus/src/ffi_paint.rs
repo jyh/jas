@@ -2359,7 +2359,14 @@ mod tests {
         // a group: the setups for a Boolean of shapes that wear different
         // transforms. No stroke, no gradient, no text. Measured to present by
         // this test's own run. Both pins bumped in the same edit.
-        assert_eq!(total, 114, "the fixture corpus changed size");
+        // ⛔ 114 → 118 (jas, 2026-12-16, rows 515-518): `group_of_flat_and_turned_bar`,
+        // `turned_wrapper`, `flat_bar_and_turned_bar_apart` and `turned_layer`, one
+        // layer of one or two solid-fill rects each, some under a matrix, in a
+        // group or in a transformed wrapper: the setups for moving, aligning and
+        // framing a turned shape. No stroke, no gradient, no text. Expected to
+        // present; NOT measured here (a Windows-only lane). Both pins bumped in
+        // the same edit.
+        assert_eq!(total, 118, "the fixture corpus changed size");
         // ⛔ 105 → 106 (jas, 2026-12-05, row 438): `paragraph_every_field.svg`,
         // paragraph_justified.svg's one text with all nineteen Justification and
         // Hyphenation attributes on its paragraph wrapper, for the two
@@ -2571,6 +2578,6 @@ mod tests {
             Vec::<(String, &'static str)>::new(),
             "a document left the presentable set. The Windows app drew EVERY one              of the 70 SVG fixtures as of row DR capability 2; an entry here              names the document and the capability it regressed on."
         );
-        assert_eq!(total - refusing.len(), 114, "the whole corpus presents");
+        assert_eq!(total - refusing.len(), 118, "the whole corpus presents");
     }
 }

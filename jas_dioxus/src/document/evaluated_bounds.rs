@@ -16,7 +16,7 @@
 //! drives `element_evaluated_bbox` in both ports.
 
 use crate::document::document::Document;
-use crate::geometry::element::Transform;
+use crate::geometry::element::{Element, Transform};
 
 /// Axis-aligned bounding box `(x, y, w, h)` of the element at `path` in
 /// DOCUMENT space: its geometric bbox corners mapped through its own transform
@@ -29,7 +29,25 @@ pub fn element_evaluated_bbox(doc: &Document, path: &[usize]) -> Option<(f64, f6
     if path.is_empty() {
         return None;
     }
+    // `doc` is the whole document, so the index is built here rather than
+    // threaded in; this is the Properties-panel path, not a per-frame one.
     let index = crate::document::id_index::rebuild_id_index(doc);
+    let resolver = crate::document::id_index::IndexResolver(&index);
+    element_box_on_page(doc, path, &resolver, Element::geometric_bounds)
+}
+
+/// [`element_evaluated_bbox`] with the resolver and the leaf measurement the
+/// caller's: Align reads many elements at once, and either leaf under its Use
+/// Preview Bounds flag.
+pub fn element_box_on_page(
+    doc: &Document,
+    path: &[usize],
+    resolver: &dyn crate::geometry::live::ElementResolver,
+    leaf: fn(&Element) -> crate::geometry::element::Bounds,
+) -> Option<(f64, f64, f64, f64)> {
+    if path.is_empty() {
+        return None;
+    }
     let mut node = doc.layers.get(path[0])?;
     let mut ancestors: Vec<Option<Transform>> = Vec::new();
     if path.len() > 1 {
@@ -43,11 +61,8 @@ pub fn element_evaluated_bbox(doc: &Document, path: &[usize]) -> Option<(f64, f6
     let elem = node;
     // RESOLVEDBOUNDS: resolve the kinds whose geometry lives behind an id, so a
     // placed symbol instance reports the box it OCCUPIES rather than the
-    // `(0,0,0,0)` its own struct carries. `doc` is the whole document, so the
-    // index is built here rather than threaded in; this is the Properties-panel
-    // path, not a per-frame one.
-    let resolver = crate::document::id_index::IndexResolver(&index);
-    let (bx, by, bw, bh) = match crate::geometry::element::resolved_geometric_bounds(elem, &resolver)
+    // `(0,0,0,0)` its own struct carries.
+    let (bx, by, bw, bh) = match crate::geometry::element::resolved_bounds_with(elem, resolver, leaf)
     {
         Some(b) => b,
         // Occupies nothing (a dangling instance, or a group of them). There is
@@ -127,6 +142,19 @@ pub fn accumulated_transform(
         });
     }
     combined
+}
+
+/// The element at `path`, moved by (dx, dy) on the PAGE, or `None` when the
+/// path does not resolve: the offset is turned back through every ancestor,
+/// then through the element's own transform. A frame with no inverse leaves it
+/// as it is.
+pub fn element_moved_on_page(doc: &Document, path: &[usize], dx: f64, dy: f64) -> Option<Element> {
+    let elem = doc.get_element(&path.to_vec())?;
+    let (dx, dy) = match accumulated_transform(doc, path, false).and_then(|t| t.inverse()) {
+        Some(inv) => (inv.a * dx + inv.c * dy, inv.b * dx + inv.d * dy),
+        None => (dx, dy),
+    };
+    Some(crate::geometry::element::translate_element(elem, dx, dy))
 }
 
 /// Map a DOCUMENT-space delta into the LOCAL space of the element at `path`,

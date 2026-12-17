@@ -5,7 +5,10 @@
     "ops": [
       {
         "op": "select_element",
-        "path": [0, 0]
+        "path": [
+          0,
+          0
+        ]
       },
       {
         "dx": 12,
@@ -21,7 +24,10 @@
     "ops": [
       {
         "op": "select_element",
-        "path": [0, 0]
+        "path": [
+          0,
+          0
+        ]
       },
       {
         "dx": 12,
@@ -30,5 +36,62 @@
       }
     ],
     "expected_json": "move_translated_rect.json"
+  },
+  {
+    "name": "move_group_carries_a_turned_member_the_same_way",
+    "setup_svg": "group_of_flat_and_turned_bar.svg",
+    "ops": [
+      {
+        "op": "select_element",
+        "path": [
+          0,
+          0
+        ]
+      },
+      {
+        "dx": 12,
+        "dy": -7,
+        "op": "move_selection"
+      }
+    ],
+    "expected_json": "move_group_carries_a_turned_member_the_same_way.json"
+  },
+  {
+    "name": "move_scaled_group_carries_a_turned_member_the_same_way",
+    "setup_svg": "bar_and_turned_bar_in_scaled_group.svg",
+    "ops": [
+      {
+        "op": "select_element",
+        "path": [
+          0,
+          1
+        ]
+      },
+      {
+        "dx": 12,
+        "dy": -7,
+        "op": "move_selection"
+      }
+    ],
+    "expected_json": "move_scaled_group_carries_a_turned_member_the_same_way.json"
+  },
+  {
+    "name": "move_turned_wrapper_goes_where_it_is_dragged",
+    "setup_svg": "turned_wrapper.svg",
+    "ops": [
+      {
+        "op": "select_element",
+        "path": [
+          0,
+          0
+        ]
+      },
+      {
+        "dx": 12,
+        "dy": -7,
+        "op": "move_selection"
+      }
+    ],
+    "expected_json": "move_turned_wrapper_goes_where_it_is_dragged.json"
   }
 ]

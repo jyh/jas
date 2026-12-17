@@ -2757,7 +2757,7 @@ def _resolved_bounds_with(node, doc, resolver_box, leaf):
             cb = _resolved_bounds_with(child, doc, resolver_box, leaf)
             if cb is None:
                 continue
-            cx, cy, cw, ch = cb
+            cx, cy, cw, ch = _box_in_parent(child, cb)
             if acc is None:
                 acc = (cx, cy, cx + cw, cy + ch)
             else:
@@ -2783,7 +2783,20 @@ def _resolved_geometric_bounds(node, doc, resolver_box):
     return _resolved_bounds_with(node, doc, resolver_box, "geometric_bounds")
 
 
-def _element_evaluated_bbox(doc, path):
+def _box_in_parent(node, box):
+    """``box`` through ``node``'s transform, boxed again. Mirrors Rust
+    ``geometry::element::box_in_parent``."""
+    t = getattr(node, "transform", None)
+    if t is None:
+        return box
+    x, y, w, h = box
+    corners = [t.apply_point(px, py)
+               for px, py in ((x, y), (x + w, y), (x + w, y + h), (x, y + h))]
+    xs, ys = [p[0] for p in corners], [p[1] for p in corners]
+    return (min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
+
+
+def _element_evaluated_bbox(doc, path, leaf="geometric_bounds", resolver_box=None):
     """Axis-aligned bounding box ``(x, y, w, h)`` of the element at ``path``
     in DOCUMENT space: the element's resolved geometric bbox corners mapped
     through its own transform and every ancestor (group / layer) transform,
@@ -2794,7 +2807,8 @@ def _element_evaluated_bbox(doc, path):
     imports): a container exposes ``children``; every element exposes
     ``geometric_bounds`` and an optional ``transform`` with ``apply_point``;
     a resolver-backed live element exposes ``evaluate_with`` and resolves
-    against ``doc`` on demand."""
+    against ``doc`` on demand. ``leaf`` picks the measurement, as Align's Use
+    Preview Bounds does; ``resolver_box`` shares one resolver between calls."""
     if not path:
         return None
     layers = getattr(doc, "layers", None)
@@ -2827,7 +2841,8 @@ def _element_evaluated_bbox(doc, path):
             and getattr(node, "children", None) is None
             and getattr(node, "geometric_bounds", None) is None):
         return None
-    resolved = _resolved_geometric_bounds(node, doc, [None])
+    resolved = _resolved_bounds_with(
+        node, doc, [None] if resolver_box is None else resolver_box, leaf)
     if resolved is None:
         bx, by, bw, bh = 0.0, 0.0, 0.0, 0.0
     else:
