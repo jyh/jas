@@ -59,7 +59,7 @@
     "codec_field_survival.json and `expected_violations` in",
     "test_fixtures/preservation/). Empty is the goal state."
   ],
-  "_tag_arity_doc": "tag -> packed slot count. Base arity (the index the extension block starts at) is this number minus 3 -- and minus 5 for `path`, which also carries stroke_brush + stroke_brush_overrides, and for `layer` and `group`, which since 2026-07-28 also carry isolated_blending + knockout_group at the SAME two offsets (a tag holds the path pair or the container pair, never both). Kept OUTSIDE `tag_arity` so the gate can assert that it reaches every declared key -- a comment inside the map would read as a thirteenth tag.",
+  "_tag_arity_doc": "tag -> packed slot count. Base arity (the index the extension block starts at) is this number minus 3 -- and minus 5 for `path`, which also carries stroke_brush + stroke_brush_overrides, and for `layer` and `group`, which since 2026-07-28 also carry isolated_blending + knockout_group at the SAME two offsets (a tag holds the path pair or the container pair, never both). `live` ends, since 2026-12-16, with three slots of its own: what the array means (the kind's schema version), then the fill and the stroke the element holds itself. Kept OUTSIDE `tag_arity` so the gate can assert that it reaches every declared key -- a comment inside the map would read as a thirteenth tag.",
   "tag_arity": {
     "layer": 15,
     "group": 15,
@@ -71,7 +71,7 @@
     "path": 19,
     "text": 25,
     "text_path": 23,
-    "live": 15
+    "live": 18
   },
   "cases": [
     {
@@ -89,7 +89,7 @@
     {
       "name": "live_default",
       "_doc": "All four LIVE kinds (compound_shape, reference, recorded, generated), which share one tag and therefore one arity.",
-      "hex": "4a4153000200000094919f00c2cb3ff000000000000002c0c0c0949f0bc2cb3ff000000000000002c0c0c0ae636f6d706f756e645f7368617065a5756e696f6e9000c0c0c0c09f0bc2cb3ff000000000000002c0c0c0a97265666572656e6365a26d31c000c0c0c0c09f0bc2cb3ff000000000000002c0c0c0a87265636f72646564a25b5da25b5d00c0c0c0c09f0bc2cb3ff000000000000002c0c0c0a967656e657261746564a673706972616ca27b7d00c0c0c0c000c0c0c2c2c0c0009090",
+      "hex": "4a4153000200000094919f00c2cb3ff000000000000002c0c0c094dc00120bc2cb3ff000000000000002c0c0c0ae636f6d706f756e645f7368617065a5756e696f6e9000c0c0c0c002c0c0dc00120bc2cb3ff000000000000002c0c0c0a97265666572656e6365a26d31c000c0c0c0c001c0c0dc00120bc2cb3ff000000000000002c0c0c0a87265636f72646564a25b5da25b5d00c0c0c0c001c0c0dc00120bc2cb3ff000000000000002c0c0c0a967656e657261746564a673706972616ca27b7d00c0c0c0c001c0c000c0c0c2c2c0c0009090",
       "port_hex": {}
     },
     {

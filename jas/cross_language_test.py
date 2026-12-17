@@ -275,6 +275,8 @@ class CrossLanguageTest(absltest.TestCase):
             "live_reference", "live_compound",
             # A compound with a stable id round-trips its id="..." attr.
             "live_compound_id",
+            # Row 512: files written before and after the compound schema mark.
+            "compound_old_files", "compound_own_transform",
             # Symbols P1: <defs> master + <use> instance round-trips through
             # SVG (SYMBOLS.md §5 / Fork S3) — defs masters import to symbols,
             # not layers, and re-export identically.
@@ -317,6 +319,8 @@ class CrossLanguageTest(absltest.TestCase):
             "live_compound_roundtrip", "live_reference_roundtrip",
             # A compound with a stable id ("c1") round-trips its id field.
             "live_compound_id",
+            # Row 512: files written before and after the compound schema mark.
+            "compound_old_files", "compound_own_transform",
             # Symbols P1: the `symbols` array (a master) + the instance in
             # layers round-trips through test_json (SYMBOLS.md §10).
             "symbols_basic",
@@ -358,6 +362,8 @@ class CrossLanguageTest(absltest.TestCase):
             "live_compound_roundtrip", "live_reference_roundtrip",
             # A compound with a stable id ("c1") round-trips its id field.
             "live_compound_id",
+            # Row 512: files written before and after the compound schema mark.
+            "compound_old_files", "compound_own_transform",
             # Symbols P1: the master store rides the trailing element array in
             # the binary document (SYMBOLS.md §5); JSON-compare round-trip.
             "symbols_basic",
@@ -710,6 +716,22 @@ class CrossLanguageTest(absltest.TestCase):
         # CompoundShape whose stable id is populated from the id attr,
         # matching Rust's common_attrs_no_name (id but no name).
         _assert_svg_parse(self, "live_compound_id")
+
+    def test_svg_parse_compound_schemas(self):
+        # Row 512. A compound shape saved before the schema mark has the
+        # transform MAKE copied onto its wrapper taken off again; one saved
+        # with the mark keeps its own transform, name and paint.
+        _assert_svg_parse(self, "compound_old_files")
+        _assert_svg_parse(self, "compound_own_transform")
+
+    def test_binary_compound_of_an_old_session(self):
+        # The bytes the old writer gave for the same document, which is what a
+        # session restore reads: the same answer as the old SVG's.
+        path = os.path.join(_FIXTURES, "expected", "compound_old_files.bin")
+        with open(path, "rb") as f:
+            doc = binary_to_document(f.read())
+        self.assertEqual(document_to_test_json(doc),
+                         _read_fixture("expected/compound_old_files.json"))
 
     def test_rect_corner_promotion(self):
         # Ratified answer (3): a Partial move on a Rect flattens its rounding

@@ -29,9 +29,10 @@ from geometry.element import (
     MoveTo, LineTo as LineToCmd, CurveTo, SmoothCurveTo,
     QuadTo, SmoothQuadTo, ArcTo, ClosePath,
     CompoundOperation, CompoundShape, RecordedElem, ReferenceElem,
-    GeneratedElem, BlendMode, FillRule, Mask,
+    GeneratedElem, LiveElement, BlendMode, FillRule, Mask,
     with_fill_gradient, with_stroke_gradient,
 )
+from geometry.live import COMPOUND_SCHEMA, without_carried_transform
 from geometry.normalize import dedupe_element_ids
 from geometry.test_json import gradient_json, parse_gradient
 
@@ -381,10 +382,6 @@ def _pack_common(elem: Element) -> list:
     1..6. name and id are stored as msgpack value-or-nil (None -> nil), so
     every element type round-trips them uniformly — mirroring test_json's
     ``_common_fields``. The type-specific payload follows at index 7."""
-    # name / id are read via getattr because not every element carries
-    # both: CompoundShape (REFERENCE_GRAPH.md Phase 2b) has a stable id but
-    # no name field, so name packs as nil while id packs through —
-    # mirroring test_json's _common_fields.
     return [
         elem.locked,
         elem.opacity,
@@ -423,6 +420,13 @@ def _pack_element(elem: Element) -> list:
     # older reader ignores the trailing slot. Mirrors Rust's `pack_element`.
     if isinstance(elem, Layer) and elem.color is not None:
         slots.append(elem.color)
+    # What a live kind's array means, then the paint of its own it holds, AFTER
+    # the gradient pair on every live kind. Session restore is binary in both
+    # apps, so before these slots a compound shape lost its colour at every
+    # relaunch. Mirrors Rust's `live_slots`.
+    if isinstance(elem, LiveElement):
+        slots += [COMPOUND_SCHEMA if isinstance(elem, CompoundShape) else 1,
+                  _pack_fill(elem.fill), _pack_stroke(elem.stroke)]
     return slots
 
 
@@ -521,9 +525,8 @@ def _pack_element_base(elem: Element) -> list:
                 _pack_fill(elem.fill), _pack_stroke(elem.stroke),
                 tspans]
     # Live elements (REFERENCE_GRAPH.md Phase 2b): a single _TAG_LIVE with
-    # a kind string at index 7, then a kind-specific payload. Paint
-    # (fill/stroke) is omitted in Phase 1 (references inherit; compound
-    # carries none here), mirroring the test_json live codec.
+    # a kind string at index 7, then a kind-specific payload. The paint a
+    # live element holds itself rides the trailing live slots.
     elif isinstance(elem, ReferenceElem):
         # [tag, common(1..6), kind(7), target(8), instance_transform(9)]
         # Symbols P4 (SYMBOLS.md §4 / Fork F2): the instance transform
@@ -735,6 +738,19 @@ def _unpack_element(arr: list) -> Element:
         elem = with_fill_gradient(elem, fill_g)
     if stroke_g is not None:
         elem = with_stroke_gradient(elem, stroke_g)
+    if isinstance(elem, LiveElement):
+        fill, stroke = _slot(arr, at + 3), _slot(arr, at + 4)
+        elem = dataclasses.replace(
+            elem,
+            fill=_unpack_fill(fill) if isinstance(fill, list) else None,
+            stroke=_unpack_stroke(stroke) if isinstance(stroke, list) else None)
+    if isinstance(elem, CompoundShape):
+        schema = _slot(arr, at + 2)
+        if isinstance(schema, bool) or not isinstance(schema, int) or schema < COMPOUND_SCHEMA:
+            # The operands' transforms as SAVED, off the arrays: an operand that
+            # is itself an old compound shape has had its own rewritten.
+            elem = dataclasses.replace(elem, transform=without_carried_transform(
+                elem.transform, [_unpack_transform(c[4]) for c in arr[9]]))
     return elem
 
 
@@ -848,18 +864,14 @@ def _unpack_element_body(arr: list) -> Element:
             return ReferenceElem(target=arr[8],
                                  instance_transform=inst_t, **common)
         elif kind == "compound_shape":
-            # CompoundShape carries a stable id but no name field, so strip
-            # name (it doesn't accept it) and pass id through. Unknown
-            # operation strings default to union, matching the Rust reader.
-            live_common = {k: v for k, v in common.items()
-                           if k != "name"}
+            # Unknown operation strings default to union, matching the Rust
+            # reader.
             try:
                 op = CompoundOperation(arr[8])
             except ValueError:
                 op = CompoundOperation.UNION
             operands = tuple(_unpack_element(c) for c in arr[9])
-            return CompoundShape(operation=op, operands=operands,
-                                 fill=None, stroke=None, **live_common)
+            return CompoundShape(operation=op, operands=operands, **common)
         elif kind == "recorded":
             # RecordedElem is a first-class element with its own id / name, so
             # it takes the full common kwargs. Inverse of the packer: slot 8 is

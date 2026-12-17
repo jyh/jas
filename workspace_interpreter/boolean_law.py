@@ -766,11 +766,11 @@ def make_compound_shape(model, operation=None) -> None:
 
     Mirrors Rust's ``Controller::make_compound_shape_with_op`` in
     ``jas_dioxus/src/document/controller.rs`` line for line: requires at least
-    two selected siblings; takes the frontmost operand's resolved fill,
-    resolved stroke, composed opacity, own blend mode, and a unanimous
-    transform (else ``None``) with fresh id and no mask (EDIT_SEMANTICS_FREEZE
-    §3.4); keeps operands untouched in path order; inserts at the first path
-    and selects the new compound.
+    two selected siblings; takes the frontmost operand's PAINT (resolved fill,
+    resolved stroke, composed opacity, own blend mode) and nothing else
+    (EDIT_SEMANTICS_FREEZE §3.4); keeps operands untouched in path order;
+    inserts at the first path and selects the new compound. The wrapper wears
+    no transform: each operand is drawn through its own.
     """
     from document.controller import _insert_element_at
     from document.document import ElementSelection, Selection
@@ -799,12 +799,6 @@ def make_compound_shape(model, operation=None) -> None:
     frontmost = elements[-1]
     fill = _resolved_fill(frontmost)
     stroke = _resolved_stroke(frontmost)
-    first_transform = getattr(elements[0], "transform", None)
-    unanimous_transform = (
-        first_transform
-        if all(getattr(e, "transform", None) == first_transform for e in elements)
-        else None
-    )
     compound = CompoundShape(
         operation=operation,
         operands=tuple(elements),
@@ -812,7 +806,6 @@ def make_compound_shape(model, operation=None) -> None:
         stroke=stroke,
         opacity=_resolved_opacity(frontmost),
         blend_mode=getattr(frontmost, "blend_mode", BlendMode.NORMAL),
-        transform=unanimous_transform,
     )
 
     new_doc = doc
@@ -867,7 +860,7 @@ def release_compound_shape(model) -> None:
         cs_elem = new_doc.get_element_opt(cs_path)
         if not isinstance(cs_elem, CompoundShape):
             continue
-        operands = cs_elem.operands
+        operands = cs_elem.release()
         new_doc = new_doc.delete_element(cs_path)
         if len(cs_path) >= 2:
             parent = cs_path[:-1]
@@ -911,13 +904,14 @@ def expand_compound_shape(model, mint: Callable[[], str] | None = None) -> None:
     failed mint).
 
     Mirrors Rust's ``Controller::expand_compound_shape_minting`` in
-    ``jas_dioxus/src/document/controller.rs`` line for line (including its
-    ``LiveElement`` population and layer-level insertion at ``cs_path[1]``).
+    ``jas_dioxus/src/document/controller.rs`` line for line: the polygons go
+    into the compound's OWN parent, at its place, at any depth. Another live
+    kind in the selection is passed over.
     """
     from document.artboard import generate_element_id
-    from document.controller import element_ids
+    from document.controller import _insert_element_at, element_ids
     from document.document import ElementSelection, Selection
-    from geometry.element import CompoundShape, LiveElement
+    from geometry.element import CompoundShape
     from geometry.live import DEFAULT_PRECISION as LIVE_DEFAULT_PRECISION
 
     id_mint = mint if mint is not None else generate_element_id
@@ -929,11 +923,11 @@ def expand_compound_shape(model, mint: Callable[[], str] | None = None) -> None:
     for es in doc.selection:
         p = tuple(es.path)
         elem = doc.get_element_opt(p)
-        if isinstance(elem, LiveElement):
+        if isinstance(elem, CompoundShape) and len(p) >= 2:
             cs_paths.append(p)
     if not cs_paths:
         return
-    cs_paths.sort()
+    cs_paths = sorted(set(cs_paths))
 
     orig_doc = doc
     new_doc = doc
@@ -941,14 +935,7 @@ def expand_compound_shape(model, mint: Callable[[], str] | None = None) -> None:
     existing_ids = element_ids(orig_doc)
 
     for cs_path in reversed(cs_paths):
-        cs_elem = new_doc.get_element_opt(cs_path)
-        if cs_elem is None:
-            expanded_counts.append(0)
-            continue
-        if not isinstance(cs_elem, CompoundShape):
-            expanded_counts.append(0)
-            continue
-        expanded = cs_elem.expand(LIVE_DEFAULT_PRECISION)
+        expanded = new_doc.get_element_opt(cs_path).expand(LIVE_DEFAULT_PRECISION)
         if len(expanded) > 1:
             ids: list[str] = []
             for _ in range(len(expanded)):
@@ -962,39 +949,26 @@ def expand_compound_shape(model, mint: Callable[[], str] | None = None) -> None:
             ]
         expanded_counts.append(len(expanded))
         new_doc = new_doc.delete_element(cs_path)
-        if len(cs_path) >= 2:
-            layer_idx = cs_path[0]
-            child_idx = cs_path[1]
-            layer = new_doc.layers[layer_idx]
-            children = list(layer.children)
-            for j, poly in enumerate(expanded):
-                insert_idx = child_idx + j
-                if insert_idx <= len(children):
-                    children.insert(insert_idx, poly)
-                else:
-                    children.append(poly)
-            new_layer = dataclasses.replace(layer, children=tuple(children))
-            new_layers = (
-                new_doc.layers[:layer_idx]
-                + (new_layer,)
-                + new_doc.layers[layer_idx + 1:]
-            )
-            new_doc = dataclasses.replace(new_doc, layers=new_layers)
+        parent, last = cs_path[:-1], cs_path[-1]
+        for j, poly in enumerate(expanded):
+            new_doc = _insert_element_at(new_doc, parent + (last + j,), poly)
 
     expanded_counts.reverse()
 
+    # Each earlier expanded compound IN THE SAME PARENT shifted this one by
+    # (its polygon count - 1); one in another parent did not.
     new_selection: list[ElementSelection] = []
-    offset = 0
-    for cs_path, n in zip(cs_paths, expanded_counts):
-        if len(cs_path) >= 2:
-            layer_idx = cs_path[0]
-            child_idx = cs_path[1] + offset
-            for j in range(n):
-                if child_idx + j >= 0:
-                    path = (layer_idx, child_idx + j)
-                    if new_doc.get_element_opt(path) is not None:
-                        new_selection.append(ElementSelection.all(path))
-        offset += n - 1
+    for k, (cs_path, n) in enumerate(zip(cs_paths, expanded_counts)):
+        parent = cs_path[:-1]
+        first = cs_path[-1] + sum(
+            m - 1
+            for p, m in zip(cs_paths[:k], expanded_counts)
+            if p[:-1] == parent
+        )
+        for j in range(n):
+            path = parent + (first + j,)
+            if new_doc.get_element_opt(path) is not None:
+                new_selection.append(ElementSelection.all(path))
     new_doc = dataclasses.replace(new_doc, selection=Selection.of(new_selection))
     model.edit_document(new_doc)
 

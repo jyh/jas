@@ -1546,8 +1546,10 @@ class CompoundShape(LiveElement):
     # Stable id, mirroring the Rust CompoundShape's ``common`` id. A
     # compound is a first-class element that can be a reference target
     # (REFERENCE_GRAPH.md §4) and must be stampable by assign_id, so it
-    # needs its own id. None by default; no name field is intended.
+    # needs its own id. None by default.
     id: str | None = None
+    # The user-visible name (SVG inkscape:label), as every element has.
+    name: str | None = None
     fill: Fill | None = None
     stroke: Stroke | None = None
     opacity: float = 1.0
@@ -1570,14 +1572,16 @@ class CompoundShape(LiveElement):
 
     def evaluate_with(self, precision: float, resolver: ElementResolver,
                       visiting: set):
-        """Resolver-aware evaluation: flattens each operand (threading
-        the resolver + cycle-guard set so a referenced operand resolves
-        through ``resolver``), then applies the boolean operation.
+        """Resolver-aware evaluation: flattens each operand where the compound
+        sees it, through the operand's own transform (threading the resolver +
+        cycle-guard set so a referenced operand resolves through
+        ``resolver``), then applies the boolean operation.
         Mirrors the Rust ``CompoundShape::evaluate_with``.
         """
-        from geometry.live import apply_operation, element_to_polygon_set_with
+        from geometry.live import (
+            apply_operation, element_to_placed_polygon_set_with)
         operand_sets = [
-            element_to_polygon_set_with(op, precision, resolver, visiting)
+            element_to_placed_polygon_set_with(op, precision, resolver, visiting)
             for op in self.operands
         ]
         return apply_operation(self.operation, operand_sets)
@@ -1599,9 +1603,9 @@ class CompoundShape(LiveElement):
         ``CompoundShape::expand``): a 1 -> 1 expansion (one surviving
         ring) keeps ``self.id``; a 1 -> N split (two or more rings)
         clears ``id`` to ``None`` so the document layer mints fresh
-        distinct ids. Python's ``CompoundShape`` has no ``name`` or
-        ``tool_origin`` field, so those two are not carried. See
-        BOOLEAN.md § Expand and Release semantics.
+        distinct ids. ``name`` rides to every ring; Python's
+        ``CompoundShape`` has no ``tool_origin`` field, so that one is not
+        carried. See BOOLEAN.md § Expand and Release semantics.
         """
         rings = [ring for ring in self.evaluate(precision) if len(ring) >= 3]
         identity_dies = len(rings) > 1
@@ -1617,6 +1621,7 @@ class CompoundShape(LiveElement):
                 visibility=self.visibility,
                 blend_mode=self.blend_mode,
                 mask=self.mask,
+                name=self.name,
                 id=frag_id,
             )
             for ring in rings
@@ -1624,10 +1629,17 @@ class CompoundShape(LiveElement):
 
     def release(self) -> tuple["Element", ...]:
         """Return the operand tree as independent elements (inverse
-        of Make). Each operand keeps its own paint; the compound
-        shape's paint is discarded.
+        of Make), each where the compound showed it: the compound's own
+        transform composes onto the operand's. Each operand keeps its own
+        paint; the compound shape's paint is discarded.
         """
-        return self.operands
+        w = self.transform
+        if w is None:
+            return self.operands
+        return tuple(
+            dataclasses.replace(
+                op, transform=w if op.transform is None else w.multiply(op.transform))
+            for op in self.operands)
 
 
 @dataclass(frozen=True)
@@ -1759,7 +1771,8 @@ class RecordedElem(LiveElement):
         of the inputs (OP_LOG.md §7). Mirrors the Rust
         ``RecordedElem::evaluate_with``.
         """
-        from geometry.live import element_to_polygon_set
+        from algorithms.boolean import boolean_union
+        from geometry.live import element_to_placed_polygon_set
 
         # Resolve inputs into a working set keyed by stable id. A cycle breaks
         # to empty at the re-entry edge; a dangling input yields empty.
@@ -1795,28 +1808,30 @@ class RecordedElem(LiveElement):
                     if el is not None:
                         derived_id = f"${counter}"
                         counter += 1
-                        working[derived_id] = translate_own_points(el, dx, dy)
+                        working[derived_id] = translate_element(el, dx, dy)
                         output_ids.append(derived_id)
             elif op.op == "translate":
                 dx, dy = _num(op.params, "dx"), _num(op.params, "dy")
                 for eid in _str_ids(op.params.get("ids")):
                     el = working.get(eid)
                     if el is not None:
-                        working[eid] = translate_own_points(el, dx, dy)
+                        working[eid] = translate_element(el, dx, dy)
             # Else: outside the replay-safe subset — skip.
 
-        # Output = the derived elements' geometry, in derivation order.
+        # Output = the UNION of the derived elements' regions, each where it is
+        # seen (RECORDED_ELEMENTS.md §2).
         # Flatten each produced element through the NullResolver / fresh-visiting
-        # form (Rust uses element_to_polygon_set(el, precision)), NOT the live
+        # form (as Rust does), NOT the live
         # resolver/visiting: the recipe already resolved every input by id above,
         # so an input that itself resolved to a live element stays unexpanded on
         # replay — matching the Rust reference exactly (live.rs evaluate_with).
-        out: list = []
+        out: list | None = None
         for eid in output_ids:
             el = working.get(eid)
             if el is not None:
-                out.extend(element_to_polygon_set(el, precision))
-        return out
+                placed = element_to_placed_polygon_set(el, precision)
+                out = placed if out is None else boolean_union(out, placed)
+        return out if out is not None else []
 
     def dependencies(self) -> list[ElementRef]:
         """A recorded element's by-id inputs are the recipe's source ids."""
@@ -2011,10 +2026,9 @@ def translate_element(elem: Element, dx: float, dy: float) -> Element:
 def translate_own_points(elem: Element, dx: float, dy: float) -> Element:
     """Add (dx, dy) to the element's own coordinates, INSIDE its transform.
 
-    A container's members move by it as their parent's offset, so a turned
-    member goes the same way as a flat one. A compound shape's operands take it
-    unturned, because its evaluator reads their points without their
-    transforms. A live element with no coordinates moves on its ``transform``.
+    A container's members, and a compound shape's operands, move by it as their
+    parent's offset, so a turned one goes the same way as a flat one. A live
+    element with no coordinates moves on its ``transform``.
     Mirrors the Rust ``translate_own_points``.
     """
     from dataclasses import replace
@@ -2043,7 +2057,7 @@ def translate_own_points(elem: Element, dx: float, dy: float) -> Element:
                                       for c in elem.children))
     if isinstance(elem, CompoundShape):
         return replace(elem,
-                       operands=tuple(translate_own_points(c, dx, dy)
+                       operands=tuple(translate_element(c, dx, dy)
                                       for c in elem.operands))
     if moves_by_its_transform(elem):
         existing = elem.transform if elem.transform is not None else Transform()

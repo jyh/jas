@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 240 200" width="240" height="200">
+  <g inkscape:groupmode="layer" inkscape:label="Layer 1">
+    <rect id="r1" x="160" y="120" width="40" height="40" fill="rgb(0,255,0)" stroke="none"/>
+    <g>
+      <use href="#r1"/>
+      <g data-jas-live="compound_shape" data-jas-operation="subtract_front" data-jas-schema="2">
+        <rect x="0" y="40" width="120" height="40" fill="rgb(255,0,0)" stroke="none"/>
+        <rect x="40" y="0" width="40" height="160" fill="rgb(0,0,255)" stroke="none"/>
+      </g>
+    </g>
+    <g>
+      <g data-jas-live="compound_shape" data-jas-operation="subtract_front" data-jas-schema="2">
+        <rect x="0" y="40" width="120" height="40" fill="rgb(255,0,0)" stroke="none"/>
+        <rect x="40" y="0" width="40" height="160" fill="rgb(0,0,255)" stroke="none"/>
+      </g>
+      <g data-jas-live="compound_shape" data-jas-operation="subtract_front" data-jas-schema="2">
+        <rect x="0" y="120" width="120" height="40" fill="rgb(255,0,0)" stroke="none"/>
+        <rect x="40" y="0" width="40" height="200" fill="rgb(0,0,255)" stroke="none"/>
+      </g>
+    </g>
+  </g>
+</svg>
