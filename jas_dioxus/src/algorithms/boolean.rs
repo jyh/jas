@@ -2683,7 +2683,9 @@ mod tests {
     /// close points is judged against the point KEPT, so it thins out
     /// rather than collapsing: (25, 5) is a step from (24, 4), which went,
     /// and five from (20, 0), which stayed. The wrap is judged too, keeping
-    /// the first point, and a ring left with fewer than three points goes.
+    /// the first point, until the last point is far from it: in `around` the
+    /// last two points are eight apart and both four from the first. A ring
+    /// left with fewer than three points goes.
     #[test]
     fn a_point_within_four_steps_of_the_point_kept_before_it_is_dropped() {
         let ring: Ring = vec![
@@ -2703,6 +2705,9 @@ mod tests {
         );
         let apart: PolygonSet = vec![vec![(0.0, 0.0), (5.0, 0.0), (5.0, 5.0), (0.0, 5.0)]];
         assert_eq!(drop_neighbouring_points(&apart, 1.0), apart);
+        let around: Ring =
+            vec![(0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0), (-4.0, 4.0), (4.0, -4.0)];
+        assert_eq!(drop_neighbouring_points(&vec![around.clone()], 1.0), vec![around[..4].to_vec()]);
     }
 
     /// Two rings of one operand that share an edge are one region across
