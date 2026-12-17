@@ -11,6 +11,12 @@
 # (the owner's class with spaces written as `_`, or `none`; the class stays last
 # because a class name may hold spaces)
 #   BOX IDLE seconds=<since the console session's last input>
+# With -Nudge the pointer is moved to the middle of the primary screen first, the
+# shell is given two seconds to take its popup down, and one more row is written:
+#   BOX NUDGE idle-before=<s> idle-after=<s>
+# idle-after of about 2 is the evidence that the move reached this session's input;
+# the call itself reports nothing. No button is pressed. Whether a move is
+# wanted is the caller's decision (Test-SbBoxNudge), never this script's.
 # The screen is the primary monitor, read through GetSystemMetrics in this same
 # process, so it and every rect share one DPI context. The class goes last
 # because a class name may hold a space.
@@ -18,10 +24,10 @@
 # The file is written whole to a temporary name and then renamed, so a reader
 # that polls for it never sees half a read.
 #
-#   powershell -File box_windows.ps1 -Out <path>
+#   powershell -File box_windows.ps1 -Out <path> [-Nudge]
 
 [CmdletBinding()]
-param([Parameter(Mandatory = $true)][string]$Out)
+param([Parameter(Mandatory = $true)][string]$Out, [switch]$Nudge)
 
 $ErrorActionPreference = 'Stop'
 
@@ -42,7 +48,17 @@ public static class SbBoxWindows {
     [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int n);
     [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO i);
+    [DllImport("user32.dll")] static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
     [StructLayout(LayoutKind.Sequential)] struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
+
+    // Two absolute moves (MOUSEEVENTF_ABSOLUTE 0x8000 | MOUSEEVENTF_MOVE 0x1, on
+    // the primary screen's 0..65535 scale), because a move to where the pointer
+    // already is delivers no motion. It ends in the middle, clear of the taskbar.
+    public static void Nudge() {
+        mouse_event(0x8001, 30000, 30000, 0, UIntPtr.Zero);
+        System.Threading.Thread.Sleep(100);
+        mouse_event(0x8001, 32768, 32768, 0, UIntPtr.Zero);
+    }
 
     // Seconds since the last keyboard or mouse input in THIS session; -1 if unreadable.
     // The tick count wraps at 49.7 days, so the difference is taken in uint.
@@ -82,6 +98,14 @@ public static class SbBoxWindows {
 }
 '@
 
+$nudgeRow = @()
+if ($Nudge) {
+    $before = [SbBoxWindows]::IdleSeconds()
+    [SbBoxWindows]::Nudge()
+    Start-Sleep -Seconds 2
+    $nudgeRow = @("BOX NUDGE idle-before=$before idle-after=$([SbBoxWindows]::IdleSeconds())")
+}
+
 $rows = New-Object System.Collections.Generic.List[string]
 foreach ($w in [SbBoxWindows]::Topmost()) {
     $proc = (Get-Process -Id $w[0] -ErrorAction SilentlyContinue).ProcessName
@@ -91,7 +115,7 @@ foreach ($w in [SbBoxWindows]::Topmost()) {
 $session = (Get-Process -Id $PID).SessionId
 $cx = [SbBoxWindows]::GetSystemMetrics(0)
 $cy = [SbBoxWindows]::GetSystemMetrics(1)
-$text = @("BOX WINDOWS session=$session screen=0,0,$cx,$cy topmost=$($rows.Count)") + $rows
+$text = @("BOX WINDOWS session=$session screen=0,0,$cx,$cy topmost=$($rows.Count)") + $rows + $nudgeRow
 # The quiet gate's reading. -1 (the call failed) is written as it is, and the
 # reader refuses it as unreadable rather than taking it as idle.
 $idle = [SbBoxWindows]::IdleSeconds()

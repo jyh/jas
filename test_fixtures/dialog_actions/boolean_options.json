@@ -57,8 +57,7 @@
       {
         "dialog_event": {
           "address": {
-            "action": "boolean_options_confirm",
-            "label": "OK"
+            "id": "bo_ok"
           },
           "event": "click"
         }
@@ -111,8 +110,7 @@
       {
         "dialog_event": {
           "address": {
-            "action": "dismiss_dialog",
-            "label": "Cancel"
+            "id": "bo_cancel"
           },
           "event": "click"
         }

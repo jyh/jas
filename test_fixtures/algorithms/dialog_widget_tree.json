@@ -2547,7 +2547,7 @@
           1
         ],
         "type": "button",
-        "id": "",
+        "id": "bo_cancel",
         "kind": "button",
         "col": 0,
         "visible": true,
@@ -2561,7 +2561,7 @@
           2
         ],
         "type": "button",
-        "id": "",
+        "id": "bo_ok",
         "kind": "button",
         "col": 0,
         "visible": true,
