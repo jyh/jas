@@ -4122,7 +4122,9 @@ func thumbnailBodyWithDefs(_ elem: Element) -> String {
 /// assert its output. Being unreachable is why the undeclared-prefix defect
 /// shipped: nothing could look at what this function emitted.
 func buildPreviewSvg(_ elem: Element) -> String {
-    let b = elem.bounds
+    // Where the element is DRAWN: the body carries its own `transform`, so the
+    // stored box alone frames a turned shape's unturned place (row 521).
+    let b = boxInParent(elem, elem.bounds)
     if !b.width.isFinite || !b.height.isFinite || b.width <= 0 || b.height <= 0 {
         return ""
     }
