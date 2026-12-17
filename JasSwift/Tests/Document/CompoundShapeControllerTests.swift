@@ -418,3 +418,22 @@ private func twoOverlappingPainted() -> Model {
     #expect(p.opacity == 0.25)
     #expect(p.blendMode == .screen)
 }
+
+/// MAKE is a wrap: the wrapper takes the frontmost operand's PAINT (BOOLEAN.md,
+/// "Operand and paint rules") and nothing else it wears. It used to take the
+/// front's transform and visibility, and to drop its blend mode (row 512).
+@Test func makeCompoundShapeTakesTheFrontOperandsPaintAndNothingElse() {
+    let turn = Transform(a: 0, b: 1, c: -1, d: 0, e: 50, f: 0)
+    let front = Element.rect(Rect(x: 5, y: 0, width: 10, height: 10, opacity: 0.5, transform: turn,
+                                  visibility: .outline, blendMode: .multiply))
+    let model = modelWithRects([rectAt(0, 0), front], selected: [[0, 0], [0, 1]])
+    Controller(model: model).makeCompoundShape()
+    guard case .live(.compoundShape(let cs)) = model.document.layers[0].children[0] else {
+        Issue.record("expected a compound shape"); return
+    }
+    #expect(cs.opacity == 0.5)
+    #expect(cs.blendMode == .multiply)
+    #expect(cs.transform == nil)
+    #expect(cs.visibility == .preview)
+    #expect(cs.operands == [rectAt(0, 0), front], "each operand keeps what it wears")
+}

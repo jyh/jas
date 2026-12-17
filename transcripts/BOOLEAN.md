@@ -71,6 +71,8 @@ An operation combines the shapes where they are SEEN. A bar turned a quarter tur
 
 The shared cases are in `test_fixtures/actions/boolean.json` (`*_one_bar_turned`, `*_scaled_group`, `*_group_of_square_and_turned_bar`, `*_turned_together`). Until 2026-12-16 every operation ignored the operands' transforms, so the cross came back as one flat bar.
 
+A LIVE compound shape reads its operands the same way, each where the compound sees it, through the operand's own transform; so does a group its members, at every depth. Made, then expanded, it gives what the destructive operation gives. Its shared cases are in `test_fixtures/actions/compound_layer_actions.json`.
+
 Precision is measured in an operand's own points, as it is when all agree: a curve that is scaled up is flattened as coarsely as it was before the scaling.
 
 A live compound shape does NOT follow this yet; see Standard paint and placement properties below.
@@ -139,7 +141,7 @@ A LiveElement serializes as:
 {
   "type": "live",
   "kind": "compound_shape",        // or "drop_shadow", "blend", ...
-  "kind_schema_version": 1,
+  "kind_schema_version": 2,        // 1 for every kind but this one, today
   "children": [ ... embedded element objects ... ],
   "params": { ... feature-specific scalars ... },
   // plus standard paint and transform properties on the LiveElement itself
@@ -158,8 +160,8 @@ As a LiveElement conformer, a CompoundShape populates Source as follows:
 
 - **`source.children`**: the operand list, in z-order (index 0 = backmost, last index = frontmost). Recursive — operands can be paths, groups, text, or nested LiveElements (including other compound shapes).
 - **`source.params`**: `{ operation: "union" | "subtract_front" | "intersection" | "exclude" }`. Only the four Shape Mode operations can be compound; the destructive-only Path operations never produce compound shapes.
-- **Standard paint and placement properties** (`fill`, `stroke`, `opacity`, `blend_mode`, `transform`) live on the LiveElement wrapper; afterward they are independently editable. At creation the four PAINT properties inherit from the frontmost child per the Operand and paint rules. `transform` does NOT: MAKE is a WRAP, and a wrapper is 0->1 — it never wears a member's `common` (`transcripts/EDIT_SEMANTICS_FREEZE.md` §3.4/§3.6, ratified 2026-07-27). Rust carries only a *unanimous* transform, and that is bug containment rather than law: the evaluator below flattens operands through a transform-blind walk, so an operand's own transform is ignored and only the wrapper's is applied at render. When that walk becomes transform-aware the carry is deleted and the children keep their own. Rust landed this 2026-07-27; JasSwift's `makeCompoundShape(operation:)` still hard-codes `opacity: 1.0` and `locked: false`, elects the frontmost's `transform` and `visibility` outright, and passes no `name`, `mask`, `blendMode` or `id` at all — so it diverges the other way and needs the matching commit.
-- **In SVG** the wrapper is `<g data-jas-live="compound_shape" data-jas-operation="...">`, and its own `fill` and `stroke` are written on that `<g>` when present and read back from it. An absent attribute reads as no paint, so an unpainted compound's markup is the same as before this rule existed. The operands keep their own paint attributes, and nothing is inherited between the wrapper and the operands in either direction. (Until 2026-10-18 the codec dropped the wrapper's paint in Rust, Swift and the shared Python domain layer (`jas/geometry/svg.py`, which the reference interpreter imports and which is live, not frozen), so a saved compound reopened unpainted and Expand carried no paint. All three carry it from that date.)
+- **Standard paint and placement properties** (`fill`, `stroke`, `opacity`, `blend_mode`, `transform`) live on the LiveElement wrapper; afterward they are independently editable. At creation the four PAINT properties inherit from the frontmost child per the Operand and paint rules. `transform` does NOT: MAKE is a WRAP, and a wrapper is 0->1 — it never wears a member's `common` (`transcripts/EDIT_SEMANTICS_FREEZE.md` §3.4/§3.6, ratified 2026-07-27). Each operand keeps its own transform and is drawn through it. (Until 2026-12-16 the evaluator ignored the operands' transforms, and MAKE hid that by copying one onto the wrapper: Rust and the reference a transform all the operands shared, JasSwift the frontmost's, with its `visibility`.)
+- **In SVG** the wrapper is `<g data-jas-live="compound_shape" data-jas-operation="...">`, and its own `fill` and `stroke` are written on that `<g>` when present and read back from it. An absent attribute reads as no paint, so an unpainted compound's markup is the same as before this rule existed. The operands keep their own paint attributes, and nothing is inherited between the wrapper and the operands in either direction. The `<g>` also carries `data-jas-schema="2"`, always (see "Files saved before the schema mark" below). The binary codec, which the session restore reads, keeps the wrapper's paint too, from 2026-12-16; until then a compound shape lost its colour at every relaunch. (Until 2026-10-18 the SVG codec dropped the wrapper's paint in Rust, Swift and the shared Python domain layer (`jas/geometry/svg.py`, which the reference interpreter imports and which is live, not frozen), so a saved compound reopened unpainted and Expand carried no paint. All three carry it from that date.)
 - **Internal cache**: a polygon set produced by evaluating `source.params.operation` over `source.children`, refit to a Bézier path via `algorithms/fit_curve` for rendering. Derived, not serialized. Invalidated on any child geometry or z-order change, or on an `operation` param edit.
 
 ### Selection and isolation
@@ -176,7 +178,18 @@ Outside isolation: one hit test against `cached_geometry`. Inside isolation: per
 
 ### Serialization
 
-Serialized via the LiveElement schema above with `kind: "compound_shape"`, `kind_schema_version: 1`, `children` = operands, and `params.operation` = one of the four Shape Mode operations. Never serialize the internal polygon-set cache; recompute on load. This keeps documents resilient to Precision changes — opening the same file with a different Precision re-evaluates every compound shape.
+Serialized via the LiveElement schema above with `kind: "compound_shape"`, `kind_schema_version: 2`, `children` = operands, and `params.operation` = one of the four Shape Mode operations. Never serialize the internal polygon-set cache; recompute on load. This keeps documents resilient to Precision changes — opening the same file with a different Precision re-evaluates every compound shape.
+
+#### Files saved before the schema mark
+
+In SVG the version is `data-jas-schema` on the wrapper's `<g>`; in the binary codec it is a trailing slot. A compound shape that says no version, or 1, was written when the operands' own transforms were not drawn, and MAKE may have copied one onto the wrapper. Read as it stands, that transform would now count twice, so the reader takes it off where it can tell, from the transforms as SAVED, C being the frontmost operand's own:
+
+1. The wrapper or the frontmost operand wears none: nothing was copied; the wrapper is left.
+2. The wrapper wears exactly C: it was copied; the wrapper wears none.
+3. Every operand wears C, and C has an inverse: the compound was turned again after it was made; the wrapper keeps that later turn alone (its transform times the inverse of C).
+4. Anything else is left.
+
+So a file whose picture was right opens unchanged. One whose operands disagreed showed a wrong picture, and now shows the operands where the artist put them.
 
 ### Undo / redo
 
@@ -186,7 +199,7 @@ Serialized via the LiveElement schema above with `kind: "compound_shape"`, `kind
 
 ### Transforms
 
-Outer transform: apply to the compound shape's own `transform`; no geometry recomputation, same as group transforms. Inner transform (on an operand): apply to the operand and invalidate `cached_geometry`.
+Outer transform: apply to the compound shape's own `transform`; no geometry recomputation, same as group transforms. Inner transform (on an operand): apply to the operand and invalidate `cached_geometry`; the operand is drawn through it. Moving the compound shape moves every operand as its members move with a group, so a turned operand goes the same way as a flat one.
 
 ### Bounds
 
@@ -198,8 +211,9 @@ Compound shapes appear as expandable containers, visually distinguished from gro
 
 ### Expand and Release semantics
 
-- **Expand**: replace the compound shape with a single Bézier path refit from `cached_geometry` using Precision. The expanded path carries the compound shape's own paint. Operand tree discarded.
-- **Release**: replace the compound shape with its operands, inserted into the parent at the compound shape's position and in their original operand-list z-order. Each operand keeps its own paint. The compound shape's paint is discarded.
+- **Expand**: replace the compound shape with a single Bézier path refit from `cached_geometry` using Precision. The expanded path carries the compound shape's own paint, name and transform. Operand tree discarded.
+- **Release**: replace the compound shape with its operands, inserted into the parent at the compound shape's position and in their original operand-list z-order. Each operand keeps its own paint. The compound shape's paint is discarded. Its transform is NOT: it composes onto each operand's, so a compound shape that was turned and is then released leaves its operands where they were seen.
+- **Both** act on every compound shape the selection holds, through groups and layers and never into another compound shape; each is replaced in its OWN parent, at its place, and what replaced it is selected. Another live element in the selection is passed over.
 
 ### Implementation sequence
 
