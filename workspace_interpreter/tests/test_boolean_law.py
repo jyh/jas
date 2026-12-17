@@ -17,6 +17,8 @@ import json
 import math
 import pathlib
 
+import pytest
+
 from workspace_interpreter.boolean_law import (
     BOOLEAN_KEYS,
     COMPOUND_BOOLEAN_OPS,
@@ -1405,3 +1407,27 @@ def test_repeat_of_a_key_that_is_not_repeatable_changes_nothing():
         before = json.dumps(store._document, sort_keys=True)
         _dispatch_action(store, "repeat_boolean_operation")
         assert json.dumps(store._document, sort_keys=True) == before, non_repeatable
+
+
+def test_a_survivor_whose_matrix_has_no_inverse_keeps_its_place():
+    """Mirrors the Rust test of the same name: a square drawn 1e8 wide and
+    scaled down to 10. The survivor drops the matrix and keeps the points where
+    they are seen. The shared cases cannot say this: their text rounds a matrix
+    to six decimals."""
+    tiny = Transform(a=1e-7, b=0.0, c=0.0, d=1e-7, e=5.0, f=0.0)
+    assert tiny.inverse() is None
+    cutter = Rect(x=0.0, y=0.0, width=10.0, height=10.0)
+    survivor = Rect(x=0.0, y=0.0, width=1e8, height=1e8, transform=tiny)
+    doc = Document(
+        layers=(Layer(name="L0", children=(cutter, survivor)),),
+        selected_layer=0,
+        selection=Selection.of([
+            ElementSelection.all((0, 0)),
+            ElementSelection.all((0, 1)),
+        ]),
+    )
+    model = Model(document=doc)
+    apply_destructive_boolean(model, "subtract_back")
+    (child,) = model.document.layers[0].children
+    assert child.transform is None
+    assert child.bounds() == pytest.approx((10.0, 0.0, 5.0, 10.0), abs=1e-6)

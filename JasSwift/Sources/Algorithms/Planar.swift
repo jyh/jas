@@ -417,6 +417,11 @@ extension PlanarGraph {
         }
 
         // ----- 13. Hole assignment -----
+        //
+        // A hole's outline belongs to a separate piece, so it shares no edge
+        // with the face around it. A lone face's own outline, walked the
+        // other way, shares every edge and has the same area up to rounding:
+        // "strictly smaller" alone took it for a hole of the face itself.
         var faceHoles: [[Int]] = Array(repeating: [], count: nFaces)
         for negI in negCycles {
             let areaNeg = abs(areas[negI])
@@ -426,7 +431,7 @@ extension PlanarGraph {
             for fi in 0..<nFaces {
                 let cycG = posCycles[fi]
                 let areaF = areas[cycG]
-                if areaF <= areaNeg { continue }
+                if areaF <= areaNeg || cycles[negI].contains(where: { heCycle[heTwin[$0]] == cycG }) { continue }
                 if planarWindingNumber(cyclePolys[cycG], sample) != 0 && areaF < bestArea {
                     bestArea = areaF
                     best = fi

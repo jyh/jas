@@ -2183,7 +2183,8 @@ public class Controller {
         let doc = model.document
         guard !doc.selection.isEmpty else { return }
         let paths = doc.selection.map(\.path).sorted { $0.lexicographicallyPrecedes($1) }
-        guard paths.count >= 2 else { return }
+        // Two or more, inside a layer: a layer itself is not an operand.
+        guard paths.count >= 2, paths[0].count >= 2 else { return }
         let parent = Array(paths[0].dropLast())
         guard paths.allSatisfy({ Array($0.dropLast()) == parent }) else { return }
         let elements = paths.map { doc.getElement($0) }
@@ -2196,6 +2197,16 @@ public class Controller {
         let paintSources = elements.map(booleanPaintSource)
         let precision = options.precision
 
+        // Operands that all wear one transform are combined in their own
+        // points, and the product wears it. Otherwise each is placed in the
+        // parent's space first, and every output is carried back through what
+        // it wears, below.
+        let oneFrame = wearOneFrame(elements)
+        func operandSet(_ e: Element) -> BoolPolygonSet {
+            oneFrame ? elementToPolygonSet(e, precision: precision)
+                : elementToPlacedPolygonSet(e, precision: precision)
+        }
+
         // outputs: one (polygonSet, fill, stroke, common) tuple per fragment —
         // the same shape Rust's `apply_destructive_boolean_minting` builds.
         // The 5th slot is the survivor's STROKE PROFILE — the width points /
@@ -2205,7 +2216,7 @@ public class Controller {
         var outputs: [(BoolPolygonSet, Fill?, Stroke?, BooleanCommon, StrokeProfile?)] = []
         switch opName {
         case "union", "intersection", "exclude":
-            let sets = elements.map { elementToPolygonSet($0, precision: precision) }
+            let sets = elements.map(operandSet)
             let op: CompoundOperation = opName == "union" ? .union
                 : opName == "intersection" ? .intersection : .exclude
             let front = paintSources.last!
@@ -2263,9 +2274,9 @@ public class Controller {
             outputs.append((applyOperation(op, sets), front.fill, front.stroke,
                             common, nil))
         case "subtract_front", "crop":
-            let cutter = elementToPolygonSet(elements.last!, precision: precision)
+            let cutter = operandSet(elements.last!)
             for (i, survivor) in elements.dropLast().enumerated() {
-                let sSet = elementToPolygonSet(survivor, precision: precision)
+                let sSet = operandSet(survivor)
                 let res = opName == "crop"
                     ? booleanIntersect(sSet, cutter)
                     : booleanSubtract(sSet, cutter)
@@ -2279,9 +2290,9 @@ public class Controller {
                                 resolvedStrokeProfile(survivor)))
             }
         case "subtract_back":
-            let cutter = elementToPolygonSet(elements.first!, precision: precision)
+            let cutter = operandSet(elements.first!)
             for (i, survivor) in elements.enumerated().dropFirst() {
-                let sSet = elementToPolygonSet(survivor, precision: precision)
+                let sSet = operandSet(survivor)
                 let src = paintSources[i]
                 outputs.append((booleanSubtract(sSet, cutter),
                                 src.fill, src.stroke,
@@ -2294,7 +2305,7 @@ public class Controller {
             // operand index) pairs. Each incoming operand splits
             // every existing region into overlap / non-overlap;
             // overlap relabels to the incoming index (now frontmost).
-            let operandSets = elements.map { elementToPolygonSet($0, precision: precision) }
+            let operandSets = elements.map(operandSet)
             var accumulator: [(BoolPolygonSet, Int)] = []
             for (i, opSet) in operandSets.enumerated() {
                 var newAcc: [(BoolPolygonSet, Int)] = []
@@ -2348,7 +2359,10 @@ public class Controller {
                 outputs.append((region, src.fill, src.stroke, common, nil))
             }
         case "trim", "merge":
-            let operandSets = elements.map { elementToPolygonSet($0, precision: precision) }
+            let operandSets = elements.map(operandSet)
+            // The operand each survivor came from: what a MERGED group wears is
+            // decided per group below, from its contributors.
+            var trimmedFrom: [Int] = []
             var trimmed: [(BoolPolygonSet, Fill?, Stroke?, BooleanCommon, StrokeProfile?)] = []
             for i in 0..<elements.count {
                 var region = operandSets[i]
@@ -2364,18 +2378,22 @@ public class Controller {
                     trimmed.append((region, src.fill, src.stroke,
                                     BooleanCommon(survivor: elements[i]),
                                     resolvedStrokeProfile(elements[i])))
+                    trimmedFrom.append(i)
                 }
             }
             if opName == "trim" {
                 outputs.append(contentsOf: trimmed)
             } else {
                 // MERGE: unify touching same-fill survivors. O(N^2)
-                // pass; acceptable for panel-sized selections. The
-                // frontmost contributor wins stroke / common props
-                // on the merged output — KNOWN OPEN and identical in Rust:
-                // a multi-contributor merge is N → 1, where §3.6 calls for a
-                // fresh mint and unanimity, not a z-order winner. Same
-                // both-ports-at-once repair as the DIVIDE row above.
+                // pass; acceptable for panel-sized selections.
+                //
+                // §3.6's MERGE row, per group. ONE contributor is 1 → 1 and
+                // keeps everything, identity included. TWO or more is N → 1:
+                // paint rides from the frontmost, every other field by
+                // unanimity, and an id is minted when one was at stake, as in
+                // the UNION arm. The frontmost contributor's whole `common`
+                // used to ride here.
+                var existing = doc.elementIds
                 var consumed = [Bool](repeating: false, count: trimmed.count)
                 for i in 0..<trimmed.count {
                     if consumed[i] { continue }
@@ -2383,7 +2401,7 @@ public class Controller {
                     var merged = trimmed[i].0
                     let fillI = trimmed[i].1
                     var strokeWinner = trimmed[i].2
-                    var commonWinner = trimmed[i].3
+                    var group = [trimmedFrom[i]]
                     if let fillI = fillI {
                         for j in (i + 1)..<trimmed.count {
                             if consumed[j] { continue }
@@ -2392,12 +2410,26 @@ public class Controller {
                                 merged = booleanUnion(merged, trimmed[j].0)
                                 // j > i in operand z-order, so j is frontmost.
                                 strokeWinner = trimmed[j].2
-                                commonWinner = trimmed[j].3
+                                group.append(trimmedFrom[j])
                                 consumed[j] = true
                             }
                         }
                     }
-                    outputs.append((merged, fillI, strokeWinner, commonWinner, nil))
+                    var common = trimmed[i].3
+                    if group.count > 1 {
+                        let contributors = group.map { elements[$0] }
+                        let voters = contributors.flatMap(booleanOperandLeaves)
+                        common = booleanMergedCommon(voters, front: paintSources[group.last!],
+                                                     frontOperand: contributors.last!)
+                        if (contributors + voters).contains(where: { $0.id != nil }) {
+                            guard let minted = mintUniqueIds(1, existing: &existing,
+                                                             mint: { generateElementId() })
+                            // A failed mint aborts the whole edit.
+                            else { return }
+                            common.id = minted[0]
+                        }
+                    }
+                    outputs.append((merged, fillI, strokeWinner, common, nil))
                 }
             }
         default:
@@ -2447,12 +2479,20 @@ public class Controller {
                && fill == nil && stroke == nil {
                 continue
             }
-            let kept: [BoolRing] = ps.map { ring in
+            var kept: [BoolRing] = ps.map { ring in
                 options.removeRedundantPoints
                     ? collapseCollinearPoints(ring, tolerance: options.precision)
                     : ring
             }.filter { $0.count >= 3 }
             if kept.isEmpty { continue }
+            var common = common
+            if !oneFrame, let worn = common.transform {
+                if let back = worn.inverse() {
+                    kept = mapPolygonSet(kept, back)
+                } else {
+                    common.transform = nil
+                }
+            }
             // A single ring is a Polygon — UNLESS the survivor carried a
             // stroke profile, which Polygon has no slot for. §3.5 rules that
             // demotion a VIOLATION of §3.1 for the 1 -> 1 arms: the artist's
@@ -2510,12 +2550,14 @@ public class Controller {
         for path in paths.reversed() {
             newDoc = newDoc.deleteElement(path)
         }
-        let insertPath = paths[0]
-        let layerIdx = insertPath[0]
-        let childIdx = insertPath.count > 1 ? insertPath[1] : 0
-        let layer = newDoc.layers[layerIdx]
-        var newChildren = layer.children
-        newChildren.insert(contentsOf: newElements, at: childIdx)
+        // Into the operands' OWN parent, where the first of them stood, at any
+        // depth: a product made inside a group stays in the group.
+        let first = paths[0].last!
+        func spliced(_ children: [Element]) -> [Element] {
+            var c = children
+            c.insert(contentsOf: newElements, at: first)
+            return c
+        }
         // T4, THE BYSTANDER CLAUSE: the layer names no part of this edit; the
         // op only rebuilds it to reach its target, so every one of ITS fields
         // comes back unchanged. The inline
@@ -2525,14 +2567,16 @@ public class Controller {
         // boolean op — and an inline container rebuild is not a copy API, so no
         // per-copy-API battery would ever have been written for it (§4.1). Rust
         // never had the hole: `layers[i].children_mut()` mutates in place.
-        let newLayer = layer.withChildren(newChildren)
-        var newLayers = newDoc.layers
-        newLayers[layerIdx] = newLayer
-        var newSelection: Selection = []
-        for i in 0..<newElements.count {
-            newSelection.append(ElementSelection.all([layerIdx, childIdx + i]))
+        if parent.count == 1 {
+            let layer = newDoc.layers[parent[0]]
+            var newLayers = newDoc.layers
+            newLayers[parent[0]] = layer.withChildren(spliced(layer.children))
+            newDoc = newDoc.replacing(layers: newLayers)
+        } else if case .group(let g) = newDoc.getElement(parent) {
+            newDoc = newDoc.replaceElement(parent, with: .group(g.withChildren(spliced(g.children))))
         }
-        model.editDocument(newDoc.replacing(layers: newLayers, selection: newSelection))
+        model.editDocument(newDoc.replacing(
+            selection: newElements.indices.map { ElementSelection.all(parent + [first + $0]) }))
     }
 
     /// Re-apply the last destructive or compound-creating boolean op

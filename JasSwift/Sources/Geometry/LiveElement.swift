@@ -1199,6 +1199,54 @@ public func elementToPolygonSet(_ elem: Element, precision: Double) -> BoolPolyg
     return elementToPolygonSetWith(elem, precision: precision, resolver: NullResolver(), visiting: &visiting)
 }
 
+/// Whether the elements' own points can be compared as they stand: every leaf
+/// wears the same transform, and no container adds one of its own.
+///
+/// Then an operation may work on the points as stored and its product wears
+/// that one transform. Mirrors Rust `wear_one_frame`.
+func wearOneFrame(_ elems: [Element]) -> Bool {
+    var worn: Transform??
+    func agrees(_ e: Element) -> Bool {
+        let t = e.transform
+        switch e {
+        case .group(let g): return t == nil && g.children.allSatisfy(agrees)
+        case .layer(let l): return t == nil && l.children.allSatisfy(agrees)
+        default:
+            guard let first = worn else { worn = .some(t); return true }
+            return first == t
+        }
+    }
+    return elems.allSatisfy(agrees)
+}
+
+/// The element's region where its PARENT sees it: its own points carried
+/// through its transform, and a container's members through theirs first.
+///
+/// ``elementToPolygonSet`` answers in the element's own coordinates, where two
+/// elements wearing different transforms cannot be compared. Mirrors Rust
+/// `element_to_placed_polygon_set`.
+func elementToPlacedPolygonSet(_ elem: Element, precision: Double) -> BoolPolygonSet {
+    func placedMembers(_ children: [Element]) -> BoolPolygonSet {
+        guard let first = children.first else { return [] }
+        return children.dropFirst().reduce(elementToPlacedPolygonSet(first, precision: precision)) {
+            booleanUnion($0, elementToPlacedPolygonSet($1, precision: precision))
+        }
+    }
+    let rings: BoolPolygonSet
+    switch elem {
+    case .group(let g): rings = placedMembers(g.children)
+    case .layer(let l): rings = placedMembers(l.children)
+    default: rings = elementToPolygonSet(elem, precision: precision)
+    }
+    guard let t = elem.transform else { return rings }
+    return mapPolygonSet(rings, t)
+}
+
+/// Every point of every ring through `t`.
+func mapPolygonSet(_ rings: BoolPolygonSet, _ t: Transform) -> BoolPolygonSet {
+    rings.map { ring in ring.map { t.applyPoint($0.0, $0.1) } }
+}
+
 /// A container's region: the UNION of its members' regions (spec's S4 §1;
 /// BOOLEAN.md "Groups"; row 346). Mirrors Rust `union_of_members`. This used
 /// to CONCATENATE the members' rings, and a bare polygon set is read even-odd,

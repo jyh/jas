@@ -379,6 +379,13 @@ Decisions this clause makes beyond the landed code:
   (`element_to_polygon_set_with`: zero `transform` occurrences in the
   function body, gauntlet-counted), and the eraser's placement (§3.2) —
   and the post-S-3 sweep covers all three together.
+  **Status of the boolean member, 2026-12-16: the DESTRUCTIVE operations are
+  repaired** in the reference, Rust and Swift (BOOLEAN.md, "Operands that wear
+  different transforms"). The flattening walk itself still answers in the
+  element's own coordinates; the operations place its answer. The carry list
+  already held `transform` in all three, so a unanimous transform rides as
+  before. STILL BLIND: the compound-shape evaluator, whose wrapper carries a
+  unanimous transform to contain it (§3.4).
   **A FOURTH MEMBER, added 2026-09-17 by ruling: the MOVE itself** —
   `move_selection`, reached by the Properties panel's X/Y fields, by a
   journaled `move_selection` op, and by the canvas drag. It handed a

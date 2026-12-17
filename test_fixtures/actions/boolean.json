@@ -156,5 +156,181 @@
     },
     "expected_can_undo": false,
     "expected_can_redo": false
+  },
+  {
+    "name": "boolean_union_one_bar_turned",
+    "setup_svg": "bars_one_turned.svg",
+    "selection": [[0, 0], [0, 1]],
+    "actions": [
+      {"action": "boolean_union", "params": {}}
+    ],
+    "expected_json": "boolean_union_one_bar_turned_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "boolean_intersection_one_bar_turned",
+    "setup_svg": "bars_one_turned.svg",
+    "selection": [[0, 0], [0, 1]],
+    "actions": [
+      {"action": "boolean_intersection", "params": {}}
+    ],
+    "expected_json": "boolean_intersection_one_bar_turned_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "boolean_exclude_one_bar_turned",
+    "setup_svg": "bars_one_turned.svg",
+    "selection": [[0, 0], [0, 1]],
+    "actions": [
+      {"action": "boolean_exclude", "params": {}}
+    ],
+    "expected_json": "boolean_exclude_one_bar_turned_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "boolean_subtract_front_one_bar_turned",
+    "setup_svg": "bars_one_turned.svg",
+    "selection": [[0, 0], [0, 1]],
+    "actions": [
+      {"action": "boolean_subtract_front", "params": {}}
+    ],
+    "expected_json": "boolean_subtract_front_one_bar_turned_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "boolean_subtract_back_one_bar_turned",
+    "setup_svg": "bars_one_turned.svg",
+    "selection": [[0, 0], [0, 1]],
+    "actions": [
+      {"action": "boolean_subtract_back", "params": {}}
+    ],
+    "expected_json": "boolean_subtract_back_one_bar_turned_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "boolean_crop_one_bar_turned",
+    "setup_svg": "bars_one_turned.svg",
+    "selection": [[0, 0], [0, 1]],
+    "actions": [
+      {"action": "boolean_crop", "params": {}}
+    ],
+    "expected_json": "boolean_crop_one_bar_turned_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "boolean_trim_one_bar_turned",
+    "setup_svg": "bars_one_turned.svg",
+    "selection": [[0, 0], [0, 1]],
+    "actions": [
+      {"action": "boolean_trim", "params": {}}
+    ],
+    "expected_json": "boolean_trim_one_bar_turned_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "boolean_merge_one_bar_turned",
+    "setup_svg": "bars_one_turned_same_fill.svg",
+    "selection": [[0, 0], [0, 1]],
+    "actions": [
+      {"action": "boolean_merge", "params": {}}
+    ],
+    "expected_json": "boolean_merge_one_bar_turned_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "boolean_divide_one_bar_turned",
+    "setup_svg": "bars_one_turned.svg",
+    "selection": [[0, 0], [0, 1]],
+    "actions": [
+      {"action": "boolean_divide", "params": {}}
+    ],
+    "expected_json": "boolean_divide_one_bar_turned_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "boolean_union_bars_turned_together",
+    "setup_svg": "bars_turned_together.svg",
+    "selection": [[0, 0], [0, 1]],
+    "actions": [
+      {"action": "boolean_union", "params": {}}
+    ],
+    "expected_json": "boolean_union_bars_turned_together_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "boolean_union_turned_bar_in_scaled_group",
+    "setup_svg": "bar_and_turned_bar_in_scaled_group.svg",
+    "selection": [[0, 0], [0, 1]],
+    "actions": [
+      {"action": "boolean_union", "params": {}}
+    ],
+    "expected_json": "boolean_union_turned_bar_in_scaled_group_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "boolean_subtract_back_turned_bar_in_scaled_group",
+    "setup_svg": "bar_and_turned_bar_in_scaled_group.svg",
+    "selection": [[0, 0], [0, 1]],
+    "actions": [
+      {"action": "boolean_subtract_back", "params": {}}
+    ],
+    "expected_json": "boolean_subtract_back_turned_bar_in_scaled_group_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "boolean_subtract_back_group_of_square_and_turned_bar",
+    "setup_svg": "bar_and_group_of_square_and_turned_bar.svg",
+    "selection": [[0, 0], [0, 1]],
+    "actions": [
+      {"action": "boolean_subtract_back", "params": {}}
+    ],
+    "expected_json": "boolean_subtract_back_group_of_square_and_turned_bar_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "boolean_union_scaled_group_of_overlapping_squares",
+    "setup_svg": "bar_and_scaled_group_of_overlapping_squares.svg",
+    "selection": [[0, 0], [0, 1]],
+    "actions": [
+      {"action": "boolean_union", "params": {}}
+    ],
+    "expected_json": "boolean_union_scaled_group_of_overlapping_squares_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "boolean_union_inside_a_scaled_group_stays_in_the_group",
+    "setup_svg": "bar_and_scaled_group_of_overlapping_squares.svg",
+    "selection": [[0, 1, 0], [0, 1, 1]],
+    "actions": [
+      {"action": "boolean_union", "params": {}}
+    ],
+    "expected_json": "boolean_union_inside_a_scaled_group_stays_in_the_group_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "boolean_divide_inside_a_group_keeps_the_place_of_its_first_operand",
+    "setup_svg": "isolation_marquee.svg",
+    "selection": [[0, 0, 1], [0, 0, 2]],
+    "actions": [
+      {"action": "boolean_divide", "params": {}}
+    ],
+    "expected_json": "boolean_divide_inside_a_group_keeps_the_place_of_its_first_operand_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
   }
 ]

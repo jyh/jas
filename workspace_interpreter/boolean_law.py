@@ -362,7 +362,7 @@ def apply_destructive_boolean(
         boolean_union,
     )
     from document.artboard import generate_element_id
-    from document.controller import element_ids
+    from document.controller import _insert_element_at, element_ids
     from document.document import ElementSelection, Selection
     from geometry.element import (
         ClosePath,
@@ -372,7 +372,12 @@ def apply_destructive_boolean(
         Path,
         Polygon,
     )
-    from geometry.live import element_to_polygon_set
+    from geometry.live import (
+        element_to_placed_polygon_set,
+        element_to_polygon_set,
+        map_polygon_set,
+        wear_one_frame,
+    )
 
     if options is None:
         options = BooleanOptions()
@@ -382,7 +387,8 @@ def apply_destructive_boolean(
     if not doc.selection:
         return
     paths = sorted(tuple(es.path) for es in doc.selection)
-    if len(paths) < 2 or not paths[0]:
+    # Two or more, inside a layer: a layer itself is not an operand.
+    if len(paths) < 2 or len(paths[0]) < 2:
         return
     # Siblings only.
     parent = paths[0][:-1]
@@ -400,8 +406,18 @@ def apply_destructive_boolean(
     outputs: list[tuple[list, Any, Any, _CommonProps, _StrokeProfile | None]] = []
     precision = options.precision
 
+    # Operands that all wear one transform are combined in their own points,
+    # and the product wears it. Otherwise each is placed in the parent's space
+    # first, and every output is carried back through what it wears, below.
+    one_frame = wear_one_frame(elements)
+
+    def operand_set(e):
+        if one_frame:
+            return element_to_polygon_set(e, precision)
+        return element_to_placed_polygon_set(e, precision)
+
     if op_name in ("union", "intersection", "exclude"):
-        operand_sets = [element_to_polygon_set(e, precision) for e in elements]
+        operand_sets = [operand_set(e) for e in elements]
         fold_fn = {
             "union": boolean_union,
             "intersection": boolean_intersect,
@@ -427,9 +443,9 @@ def apply_destructive_boolean(
             None,
         ))
     elif op_name in ("subtract_front", "crop"):
-        cutter = element_to_polygon_set(elements[-1], precision)
+        cutter = operand_set(elements[-1])
         for survivor in elements[:-1]:
-            survivor_set = element_to_polygon_set(survivor, precision)
+            survivor_set = operand_set(survivor)
             if op_name == "crop":
                 result = boolean_intersect(survivor_set, cutter)
             else:
@@ -442,9 +458,9 @@ def apply_destructive_boolean(
                 _resolved_stroke_profile(survivor),
             ))
     elif op_name == "subtract_back":
-        cutter = element_to_polygon_set(elements[0], precision)
+        cutter = operand_set(elements[0])
         for survivor in elements[1:]:
-            survivor_set = element_to_polygon_set(survivor, precision)
+            survivor_set = operand_set(survivor)
             result = boolean_subtract(survivor_set, cutter)
             outputs.append((
                 result,
@@ -456,7 +472,7 @@ def apply_destructive_boolean(
     elif op_name == "divide":
         accumulator: list[tuple[list, int]] = []
         for i, op_elem in enumerate(elements):
-            op_set = element_to_polygon_set(op_elem, precision)
+            op_set = operand_set(op_elem)
             new_acc: list[tuple[list, int]] = []
             remaining = list(op_set)
             for existing_region, existing_idx in accumulator:
@@ -492,7 +508,7 @@ def apply_destructive_boolean(
                 None,
             ))
     elif op_name in ("trim", "merge"):
-        operand_sets = [element_to_polygon_set(e, precision) for e in elements]
+        operand_sets = [operand_set(e) for e in elements]
         trimmed: list[tuple[list, Any, Any, int]] = []
         for i in range(len(elements)):
             region = list(operand_sets[i])
@@ -576,6 +592,12 @@ def apply_destructive_boolean(
 
         if not kept:
             continue
+        if not one_frame and common.transform is not None:
+            back = common.transform.inverse()
+            if back is None:
+                common.transform = None
+            else:
+                kept = map_polygon_set(kept, back)
         if len(kept) == 1 and profile is None:
             new_elements.append(
                 Polygon(
@@ -631,36 +653,14 @@ def apply_destructive_boolean(
     for p in reversed(paths):
         new_doc = new_doc.delete_element(p)
 
-    # Insert new elements starting at paths[0]'s child_idx.
-    insert_base = paths[0]
-    if len(insert_base) >= 2:
-        layer_idx = insert_base[0]
-        child_idx = insert_base[1]
-        layer = new_doc.layers[layer_idx]
-        children = list(layer.children)
-        for i, elem in enumerate(new_elements):
-            insert_idx = child_idx + i
-            if insert_idx <= len(children):
-                children.insert(insert_idx, elem)
-            else:
-                children.append(elem)
-        new_layer = dataclasses.replace(layer, children=tuple(children))
-        new_layers = (
-            new_doc.layers[:layer_idx]
-            + (new_layer,)
-            + new_doc.layers[layer_idx + 1:]
-        )
-        new_doc = dataclasses.replace(new_doc, layers=new_layers)
-
-    # Select the new elements.
+    # Into the operands' OWN parent, where the first of them stood, at any
+    # depth: a product made inside a group stays in the group.
+    first = paths[0][-1]
     new_selection: list[ElementSelection] = []
-    if len(insert_base) >= 2:
-        layer_idx = insert_base[0]
-        base_child_idx = insert_base[1]
-        for i in range(len(new_elements)):
-            path = (layer_idx, base_child_idx + i)
-            if new_doc.get_element_opt(path) is not None:
-                new_selection.append(ElementSelection.all(path))
+    for i, elem in enumerate(new_elements):
+        at = parent + (first + i,)
+        new_doc = _insert_element_at(new_doc, at, elem)
+        new_selection.append(ElementSelection.all(at))
     new_doc = dataclasses.replace(new_doc, selection=Selection.of(new_selection))
     model.edit_document(new_doc)
 

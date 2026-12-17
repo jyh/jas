@@ -442,6 +442,11 @@ impl PlanarGraph {
         }
 
         // ----- 13. Hole assignment for each negative cycle.
+        //
+        // A hole's outline belongs to a separate piece, so it shares no edge
+        // with the face around it. A lone face's own outline, walked the
+        // other way, shares every edge and has the same area up to rounding:
+        // "strictly smaller" alone took it for a hole of the face itself.
         let mut face_holes: Vec<Vec<usize>> = vec![Vec::new(); n_faces];
         for &neg_i in &neg_cycles {
             let area_neg = areas[neg_i].abs();
@@ -451,7 +456,9 @@ impl PlanarGraph {
             for fi in 0..n_faces {
                 let cyc_g = pos_cycles[fi];
                 let area_f = areas[cyc_g];
-                if area_f <= area_neg {
+                if area_f <= area_neg
+                    || cycles[neg_i].iter().any(|&e| he_cycle[he_twin[e]] == cyc_g as isize)
+                {
                     continue;
                 }
                 if winding_number(&cycle_polys[cyc_g], sample) != 0

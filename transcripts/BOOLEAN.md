@@ -62,6 +62,19 @@ The rules above name "the frontmost operand's fill, stroke, opacity, and blend m
 
 Identity is not paint and is not settled by this clause: a consumed container's own `name` and `id` do not ride onto the product — the operands' MEMBERS vote, under the cardinality rules of `transcripts/EDIT_SEMANTICS_FREEZE.md` §3.6.
 
+### Operands that wear different transforms
+
+An operation combines the shapes where they are SEEN. A bar turned a quarter turn across another unites with it into a cross.
+
+- **All the operands wear one transform** (every leaf agrees, and no group adds one of its own): the operation works on the points as they are stored, and each result wears that transform. Two bars turned together stay a turned shape whose own points are upright.
+- **Otherwise** each operand is first placed in the space of their shared parent: its points through its own transform, a group's members through theirs first. What a result WEARS does not change: a survivor keeps its own transform, and a merged result takes one only where its sources agree. Where a result wears one, its points are carried back through the inverse, so it is seen where the cut was made. A transform with no inverse is dropped and the points stay placed.
+
+The shared cases are in `test_fixtures/actions/boolean.json` (`*_one_bar_turned`, `*_scaled_group`, `*_group_of_square_and_turned_bar`, `*_turned_together`). Until 2026-12-16 every operation ignored the operands' transforms, so the cross came back as one flat bar.
+
+Precision is measured in an operand's own points, as it is when all agree: a curve that is scaled up is flattened as coarsely as it was before the scaling.
+
+A live compound shape does NOT follow this yet; see Standard paint and placement properties below.
+
 ## Compound shapes (live, non-destructive)
 
 The four Shape Mode operations (UNION, SUBTRACT_FRONT, INTERSECTION, EXCLUDE) have two activation modes:
@@ -347,7 +360,7 @@ Landed **in Rust only**, in two waves on 2026-07-27, all in `Controller::apply_d
 
 - **UNION / INTERSECTION / EXCLUDE** (wave 1). N->1.
 - **DIVIDE** (wave 2). The arm handed EVERY output region the designated operand's whole `common`, id included, so an operand covering two regions left two live elements wearing one id. The arrow is now counted per designated operand off the partition: an operand that yielded one region is 1->1 and keeps its identity (`path_erase_at_rect`'s own branch, and a NAMED DELTA from §3.6's flat "fresh mint" for the degenerate case); an operand the partition split mints a fresh id per fragment and copies appearance, `transform` and `name` to each.
-- **MERGE** (wave 2). The rejected rule was written down here rather than disguised: `common_winner = trim_j.3.clone()` plus the comment "j is frontmost; its stroke/common wins". Now branched per merged group — a one-contributor group is 1->1 and preserves everything; a multi-contributor group is N->1 through the SAME `merged_common` helper the UNION arm uses, with only PAINT riding from the frontmost contributor.
+- **MERGE** (wave 2). The rejected rule was written down here rather than disguised: `common_winner = trim_j.3.clone()` plus the comment "j is frontmost; its stroke/common wins". Now branched per merged group — a one-contributor group is 1->1 and preserves everything; a multi-contributor group is N->1 through the SAME `merged_common` helper the UNION arm uses, with only PAINT riding from the frontmost contributor. JasSwift followed on 2026-12-16 (`booleanMergedCommon`); until then its merged product wore the frontmost contributor's name, id and transform.
 - **TRIM** (wave 2, unchanged behaviour, newly pinned). Every operand is 1->1 and clones its own `common`.
 
 Twenty-four batteries in `controller.rs`'s `preservation_law_tests` cover these, each with the §3.1 anti-vacuity guard and a geometry pairing.

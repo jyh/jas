@@ -1869,6 +1869,30 @@ private func setupTwoRectSelection() -> Controller {
     #expect(ctrl.document.layers[0].children.count == layerCountBefore + 1)
 }
 
+// MARK: - A Boolean of shapes that wear different transforms
+
+/// Twin of Rust's `a_survivor_whose_matrix_has_no_inverse_keeps_its_place`.
+/// A square drawn 1e8 wide and scaled down to 10 by a matrix too small to
+/// invert: the survivor drops the matrix and keeps the points where they are
+/// seen. The shared cases (`actions/boolean.json`) cannot say this: their text
+/// rounds a matrix to six decimals.
+@Test func aSurvivorWhoseMatrixHasNoInverseKeepsItsPlace() {
+    let tiny = Transform(a: 1e-7, b: 0, c: 0, d: 1e-7, e: 5, f: 0)
+    #expect(tiny.inverse() == nil)
+    let cutter = Element.rect(Rect(x: 0, y: 0, width: 10, height: 10))
+    let survivor = Element.rect(Rect(x: 0, y: 0, width: 1e8, height: 1e8, transform: tiny))
+    let doc = Document(layers: [Layer(name: "L0", children: [cutter, survivor])],
+                       selection: [.all([0, 0]), .all([0, 1])])
+    let ctrl = Controller(model: Model(document: doc))
+
+    ctrl.applyDestructiveBoolean("subtract_back")
+
+    let child = ctrl.document.layers[0].children[0]
+    #expect(child.transform == nil)
+    let b = child.bounds
+    #expect(abs(b.x - 10) < 1e-6 && abs(b.y) < 1e-6 && abs(b.width - 5) < 1e-6 && abs(b.height - 10) < 1e-6, "\(b)")
+}
+
 // MARK: - PROFILESURVIVOR: a cut must not strip the survivor's stroke profile
 
 /// Twin of Rust's `a_subtract_survivor_keeps_its_stroke_profile`.
