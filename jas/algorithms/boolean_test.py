@@ -16,6 +16,7 @@ from algorithms.boolean import (
     boolean_intersect_ruled,
     boolean_subtract_ruled,
     boolean_exclude_ruled,
+    _drop_neighbouring_points,
 )
 from algorithms import boolean_normalize
 
@@ -533,6 +534,71 @@ def test_turned_cells_keep_their_region_through_two_operations():
             != ((i, j, upper) in cells)
         ]
         assert not wrong, f"trial {trial}, operations {first}, {second}: {wrong} in {rings}"
+
+
+def _closest_neighbours(rings):
+    """The smallest distance between two consecutive points of any ring, the
+    wrap included."""
+    return min(
+        math.dist(ring[i], ring[(i + 1) % len(ring)])
+        for ring in rings
+        for i in range(len(ring))
+    )
+
+
+def test_a_turned_corner_is_one_point():
+    """Three bars on one base line, turned, joined by two unions. Each
+    operation rounds to its own grid, so a corner where two edges meet only
+    up to rounding came out as two points a step apart (about 5e-7 here):
+    not seen when drawn, met as two anchors when the corner is dragged.
+    Before 2026-12-16, 26 of these 150 did. The twin of the Rust and Swift
+    tests of this name, on the same generator.
+    """
+    seed = 514
+
+    def draw(n):
+        nonlocal seed
+        seed = (seed * 6364136223846793005 + 1442695040888963407) % 2**64
+        return (seed >> 33) % n
+
+    for trial in range(150):
+        turn = math.radians([15, 20, 30, 45][draw(4)])
+        c, s = math.cos(turn), math.sin(turn)
+
+        def at(x, y):
+            x, y = x - 200.0, y - 150.0
+            return (x * c - y * s + 200.0, x * s + y * c + 150.0)
+
+        bars, x = [], 80
+        for _ in range(3):
+            w, h = 10 * (4 + draw(8)), 10 * (3 + draw(9))
+            bars.append([at(x, 200 - h), at(x + w, 200 - h), at(x + w, 200), at(x, 200)])
+            x += 10 * (2 + draw(w // 10 - 2))
+        rings = [bars[0]]
+        for bar in bars[1:]:
+            rings = boolean_union_ruled(rings, PolyFillRule.EVENODD, [bar], PolyFillRule.EVENODD)
+            gap = _closest_neighbours(rings)
+            assert gap > 1e-3, f"trial {trial}: two points {gap:.1e} apart in {rings}"
+
+
+def test_a_point_within_four_steps_of_the_point_kept_before_it_is_dropped():
+    """Four steps on both axes is the same corner; five is not. A run of
+    close points is judged against the point KEPT, so it thins out rather
+    than collapsing: (25, 5) is a step from (24, 4), which went, and five
+    from (20, 0), which stayed. The wrap is judged too, keeping the first
+    point, until the last point is far from it: in `around` the last two
+    points are eight apart and both four from the first. A ring left with
+    fewer than three points goes."""
+    ring = [(0.0, 0.0), (4.0, 0.0), (20.0, 0.0), (24.0, 4.0), (25.0, 5.0),
+            (20.0, 20.0), (0.0, 20.0), (0.0, 4.0)]
+    speck = [(40.0, 40.0), (44.0, 40.0), (44.0, 44.0)]
+    assert _drop_neighbouring_points([ring, speck], 1.0) == [
+        [(0.0, 0.0), (20.0, 0.0), (25.0, 5.0), (20.0, 20.0), (0.0, 20.0)]
+    ]
+    apart = [(0.0, 0.0), (5.0, 0.0), (5.0, 5.0), (0.0, 5.0)]
+    assert _drop_neighbouring_points([apart], 1.0) == [apart]
+    around = [(0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0), (-4.0, 4.0), (4.0, -4.0)]
+    assert _drop_neighbouring_points([around], 1.0) == [around[:4]]
 
 
 def test_an_edge_an_operand_holds_twice_bounds_nothing():

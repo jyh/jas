@@ -551,6 +551,29 @@
           {"point": [5.490381056766581,20.49038105676658], "inside": false}
         ]
       }
+    },
+    {
+      "name": "union_turned_bars_meet_at_one_point_per_corner",
+      "_derivation": "Two bars on one base line, turned 20 degrees about (200, 150): A is 60 by 40 and B is 80 by 60, overlapping by 20 along the line, so the union is 2400 + 4800 - 800 = 6400. A's lower right corner lies on B's lower edge, up to rounding, and the union's corner where A's right edge meets B's lower edge is that same point. Before 2026-12-16 every port returned it twice, a grid step apart (2.4e-7 here), as the vertex and as the crossing: 8 points, two of them one corner, which the region cannot show and a drag of the corner does. Since then a point within four steps of the point kept before it is dropped (transcripts/BOOLEAN.md): 7 points. The region law reads a zero-length edge as nothing, and the ports agreed on the twin, so no lane here could red on it: the witness is each port's test `a_turned_corner_is_one_point`. This vector holds the ports to one encoding of the corner.",
+      "function": "union",
+      "a": [
+        [[83.8166840724343,118.35450900877883],[140.19824131958882,138.87571760831895],[126.51743558656206,176.4634224397553],[70.13587833940755,155.94221384021517]]
+      ],
+      "b": [
+        [[128.244791770384,113.24146232608742],[203.4202014332567,140.60307379214092],[182.89899283371656,196.98463103929544],[107.72358317084388,169.62301957324192]]
+      ],
+      "expected": {
+        "area": 6400.0,
+        "ring_count": 1,
+        "sample_points": [
+          {"point": [95.77013362163909,143.9887642910104], "inside": true},
+          {"point": [120.54071081195967,163.64629479863953], "inside": true},
+          {"point": [164.96881850990937,158.5332481159481], "inside": true},
+          {"point": [106.03073792140916,115.79798566743312], "inside": false},
+          {"point": [94.9064555297281,175.5997443478443], "inside": false},
+          {"point": [202.55652334134572,172.21405384897486], "inside": false}
+        ]
+      }
     }
   ]
 }

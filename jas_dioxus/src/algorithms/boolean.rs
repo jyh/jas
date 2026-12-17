@@ -629,6 +629,45 @@ fn snap_round(ps: &PolygonSet, grid: f64) -> PolygonSet {
     out
 }
 
+/// How far apart, in grid steps on each axis, two points of a result ring
+/// may be and still be one corner. See [`drop_neighbouring_points`].
+const NEIGHBOUR_STEPS: f64 = 4.0;
+
+/// Drop every point that is within [`NEIGHBOUR_STEPS`] grid steps, on both
+/// axes, of the point kept before it in its ring; the wrap is judged too,
+/// keeping the first point. Rings left with fewer than three points go.
+///
+/// Such points are one corner. Where two edges meet only up to rounding
+/// (two turned shapes on one base line) the corner comes out of
+/// [`conform`] twice: as a vertex in one cell and as the edges' crossing
+/// in a cell nearby. The crossing's error grows as the corner narrows (a
+/// step at a right angle, two at 30 degrees), so four steps covers corners
+/// down to about 15 degrees. The comparison is with the point KEPT, so a
+/// run of close points thins out rather than collapsing. No point moves,
+/// and an edge moves by at most four steps: under 1e-8 of the drawing's
+/// diagonal. Mirrored by Swift's `dropNeighbouringPoints` and the
+/// reference's `_drop_neighbouring_points`.
+fn drop_neighbouring_points(ps: &PolygonSet, grid: f64) -> PolygonSet {
+    let reach = grid * NEIGHBOUR_STEPS;
+    let near = |p: (f64, f64), q: (f64, f64)| (p.0 - q.0).abs() <= reach && (p.1 - q.1).abs() <= reach;
+    let mut out: PolygonSet = Vec::with_capacity(ps.len());
+    for ring in ps {
+        let mut kept: Ring = Vec::with_capacity(ring.len());
+        for &p in ring {
+            if kept.last().is_none_or(|&q| !near(p, q)) {
+                kept.push(p);
+            }
+        }
+        while kept.len() >= 2 && near(kept[kept.len() - 1], kept[0]) {
+            kept.pop();
+        }
+        if kept.len() >= 3 {
+            out.push(kept);
+        }
+    }
+    out
+}
+
 fn run_boolean(a: &PolygonSet, b: &PolygonSet, op: Operation) -> PolygonSet {
     run_boolean_ruled(
         &RuledPolygonSet::even_odd(a.clone()),
@@ -662,7 +701,8 @@ fn run_boolean_ruled(
         let conformed = conform(&[&snapped], grid).remove(0);
         crate::algorithms::boolean_normalize::normalize(&conformed, set.rule)
     };
-    run_boolean_sweep(&canonical(a), &canonical(b), grid, op)
+    let result = run_boolean_sweep(&canonical(a), &canonical(b), grid, op);
+    drop_neighbouring_points(&result, grid)
 }
 
 /// Run just the Martinez sweep + connection step on inputs whose
@@ -2585,6 +2625,84 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The smallest distance between two consecutive points of any ring,
+    /// the wrap included.
+    fn closest_neighbours(rings: &PolygonSet) -> f64 {
+        rings
+            .iter()
+            .flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()])))
+            .map(|(p, q)| (p.0 - q.0).hypot(p.1 - q.1))
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    /// Three bars on one base line, turned, joined by two unions. Each
+    /// operation rounds to its own grid, so a corner where two edges meet
+    /// only up to rounding came out as two points a step apart (about
+    /// 5e-7 here): not seen when drawn, met as two anchors when the corner
+    /// is dragged. Before 2026-12-16, 26 of these 150 did in the
+    /// reference. Mirrored in Swift and in the reference, on the same
+    /// generator.
+    #[test]
+    fn a_turned_corner_is_one_point() {
+        let mut seed: u64 = 514;
+        let mut next = |n: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        for case in 0..150 {
+            let turn = [15.0_f64, 20.0, 30.0, 45.0][next(4) as usize].to_radians();
+            let (c, s) = (turn.cos(), turn.sin());
+            let at = |x: f64, y: f64| {
+                let (x, y) = (x - 200.0, y - 150.0);
+                (x * c - y * s + 200.0, x * s + y * c + 150.0)
+            };
+            let mut bars: Vec<Ring> = Vec::new();
+            let mut x = 80.0;
+            for _ in 0..3 {
+                let w = 10 * (4 + next(8));
+                let h = (10 * (3 + next(9))) as f64;
+                let wf = w as f64;
+                bars.push(vec![at(x, 200.0 - h), at(x + wf, 200.0 - h), at(x + wf, 200.0), at(x, 200.0)]);
+                x += (10 * (2 + next(w / 10 - 2))) as f64;
+            }
+            let mut rings: PolygonSet = vec![bars[0].clone()];
+            for bar in &bars[1..] {
+                rings = boolean_union_ruled(
+                    &RuledPolygonSet::even_odd(rings),
+                    &RuledPolygonSet::even_odd(vec![bar.clone()]),
+                );
+                let gap = closest_neighbours(&rings);
+                assert!(gap > 1e-3, "case {case}: two points {gap:e} apart in {rings:?}");
+            }
+        }
+    }
+
+    /// Four steps on both axes is the same corner; five is not. A run of
+    /// close points is judged against the point KEPT, so it thins out
+    /// rather than collapsing: (25, 5) is a step from (24, 4), which went,
+    /// and five from (20, 0), which stayed. The wrap is judged too, keeping
+    /// the first point, and a ring left with fewer than three points goes.
+    #[test]
+    fn a_point_within_four_steps_of_the_point_kept_before_it_is_dropped() {
+        let ring: Ring = vec![
+            (0.0, 0.0),
+            (4.0, 0.0),
+            (20.0, 0.0),
+            (24.0, 4.0),
+            (25.0, 5.0),
+            (20.0, 20.0),
+            (0.0, 20.0),
+            (0.0, 4.0),
+        ];
+        let speck: Ring = vec![(40.0, 40.0), (44.0, 40.0), (44.0, 44.0)];
+        assert_eq!(
+            drop_neighbouring_points(&vec![ring, speck], 1.0),
+            vec![vec![(0.0, 0.0), (20.0, 0.0), (25.0, 5.0), (20.0, 20.0), (0.0, 20.0)]]
+        );
+        let apart: PolygonSet = vec![vec![(0.0, 0.0), (5.0, 0.0), (5.0, 5.0), (0.0, 5.0)]];
+        assert_eq!(drop_neighbouring_points(&apart, 1.0), apart);
     }
 
     /// Two rings of one operand that share an edge are one region across

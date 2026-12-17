@@ -300,6 +300,44 @@ def _snap_round(ps: PolygonSet, grid: float) -> PolygonSet:
     return out
 
 
+# How far apart, in grid steps on each axis, two points of a result ring may
+# be and still be one corner. See `_drop_neighbouring_points`.
+_NEIGHBOUR_STEPS = 4.0
+
+
+def _drop_neighbouring_points(ps: PolygonSet, grid: float) -> PolygonSet:
+    """Drop every point that is within `_NEIGHBOUR_STEPS` grid steps, on both
+    axes, of the point kept before it in its ring; the wrap is judged too,
+    keeping the first point. Rings left with fewer than three points go.
+
+    Such points are one corner. Where two edges meet only up to rounding (two
+    turned shapes on one base line) the corner comes out of conforming twice:
+    as a vertex in one cell and as the edges' crossing in a cell nearby. The
+    crossing's error grows as the corner narrows (a step at a right angle,
+    two at 30 degrees), so four steps covers corners down to about 15
+    degrees. The comparison is with the point KEPT, so a run of close points
+    thins out rather than collapsing. No point moves, and an edge moves by
+    at most four steps: under 1e-8 of the drawing's diagonal. Mirrors Rust's
+    ``drop_neighbouring_points`` and Swift's ``dropNeighbouringPoints``.
+    """
+    reach = grid * _NEIGHBOUR_STEPS
+
+    def near(p: Point, q: Point) -> bool:
+        return abs(p[0] - q[0]) <= reach and abs(p[1] - q[1]) <= reach
+
+    out: PolygonSet = []
+    for ring in ps:
+        kept: Ring = []
+        for p in ring:
+            if not kept or not near(p, kept[-1]):
+                kept.append(p)
+        while len(kept) >= 2 and near(kept[-1], kept[0]):
+            kept.pop()
+        if len(kept) >= 3:
+            out.append(kept)
+    return out
+
+
 def _clone_nondegenerate(ps: PolygonSet) -> PolygonSet:
     return [list(r) for r in ps if len(r) >= 3]
 
@@ -378,7 +416,8 @@ def _run_boolean(
     def canonical(ps: PolygonSet, rule: PolyFillRule) -> PolygonSet:
         return _normalize_hook[0](conform([_snap_round(ps, grid)], grid)[0], rule)
 
-    return _run_boolean_sweep(canonical(a, a_rule), canonical(b, b_rule), grid, op)
+    result = _run_boolean_sweep(canonical(a, a_rule), canonical(b, b_rule), grid, op)
+    return _drop_neighbouring_points(result, grid)
 
 
 def _run_boolean_sweep(a: PolygonSet, b: PolygonSet, grid: float, op: _Op) -> PolygonSet:

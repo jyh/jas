@@ -477,6 +477,82 @@ private typealias CellShape = (cells: Set<GridCell>, rings: BoolPolygonSet)
     }
 }
 
+/// The smallest distance between two consecutive points of any ring, the
+/// wrap included.
+private func closestNeighbours(_ rings: BoolPolygonSet) -> Double {
+    var least = Double.infinity
+    for ring in rings {
+        for i in 0..<ring.count {
+            let (p, q) = (ring[i], ring[(i + 1) % ring.count])
+            least = min(least, hypot(p.0 - q.0, p.1 - q.1))
+        }
+    }
+    return least
+}
+
+/// Three bars on one base line, turned, joined by two unions. Each operation
+/// rounds to its own grid, so a corner where two edges meet only up to
+/// rounding came out as two points a step apart (about 5e-7 here): not seen
+/// when drawn, met as two anchors when the corner is dragged. Before
+/// 2026-12-16, 26 of these 150 did in the reference. The twin of Rust's
+/// `a_turned_corner_is_one_point`, on the same generator.
+@Test func aTurnedCornerIsOnePoint() {
+    var seed: UInt64 = 514
+    func next(_ n: UInt64) -> Int {
+        seed = seed &* 6364136223846793005 &+ 1442695040888963407
+        return Int((seed >> 33) % n)
+    }
+    for trial in 0..<150 {
+        let turn = [15.0, 20.0, 30.0, 45.0][next(4)] * (Double.pi / 180)
+        let (c, s) = (cos(turn), sin(turn))
+        func at(_ x: Double, _ y: Double) -> (Double, Double) {
+            let (x, y) = (x - 200, y - 150)
+            return (x * c - y * s + 200, x * s + y * c + 150)
+        }
+        var bars: [BoolRing] = []
+        var x = 80.0
+        for _ in 0..<3 {
+            let w = 10 * (4 + next(8))
+            let h = Double(10 * (3 + next(9)))
+            let wf = Double(w)
+            bars.append([at(x, 200 - h), at(x + wf, 200 - h), at(x + wf, 200), at(x, 200)])
+            x += Double(10 * (2 + next(UInt64(w / 10 - 2))))
+        }
+        var rings: BoolPolygonSet = [bars[0]]
+        for bar in bars[1...] {
+            rings = booleanUnionRuled(.evenOdd(rings), .evenOdd([bar]))
+            let gap = closestNeighbours(rings)
+            #expect(gap > 1e-3, "trial \(trial): two points \(gap) apart in \(rings)")
+        }
+    }
+}
+
+/// Four steps on both axes is the same corner; five is not. A run of close
+/// points is judged against the point KEPT, so it thins out rather than
+/// collapsing: (25, 5) is a step from (24, 4), which went, and five from
+/// (20, 0), which stayed. The wrap is judged too, keeping the first point,
+/// until the last point is far from it: in `around` the last two points are
+/// eight apart and both four from the first. A ring left with fewer than
+/// three points goes.
+@Test func aPointWithinFourStepsOfThePointKeptBeforeItIsDropped() {
+    let ring: BoolRing = [
+        (0.0, 0.0), (4.0, 0.0), (20.0, 0.0), (24.0, 4.0), (25.0, 5.0),
+        (20.0, 20.0), (0.0, 20.0), (0.0, 4.0),
+    ]
+    let speck: BoolRing = [(40.0, 40.0), (44.0, 40.0), (44.0, 44.0)]
+    let out = dropNeighbouringPoints([ring, speck], grid: 1.0)
+    #expect(out.count == 1)
+    #expect(out.first.map { $0.map { [$0.0, $0.1] } } == [[0, 0], [20, 0], [25, 5], [20, 20], [0, 20]])
+    let apart: BoolRing = [(0.0, 0.0), (5.0, 0.0), (5.0, 5.0), (0.0, 5.0)]
+    let kept = dropNeighbouringPoints([apart], grid: 1.0)
+    #expect(kept.count == 1)
+    #expect(kept.first.map { $0.map { [$0.0, $0.1] } } == apart.map { [$0.0, $0.1] })
+    let around: BoolRing = [(0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0), (-4.0, 4.0), (4.0, -4.0)]
+    let closed = dropNeighbouringPoints([around], grid: 1.0)
+    #expect(closed.count == 1)
+    #expect(closed.first.map { $0.map { [$0.0, $0.1] } } == [[0, 0], [20, 0], [20, 20], [0, 20]])
+}
+
 /// Two rings of one operand that share an edge are one region across it:
 /// the sweep is given the edges that bound the set, not all of them.
 @Test func anEdgeAnOperandHoldsTwiceBoundsNothing() {
