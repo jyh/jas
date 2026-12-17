@@ -18,13 +18,17 @@
       <rect x="0" y="40" width="160" height="40" fill="rgb(0,0,255)" stroke="none" transform="matrix(0,1,-1,0,120,0)"/>
     </g>
     <g data-jas-live="compound_shape" data-jas-operation="union" id="nested" transform="matrix(0,1,-1,0,120,0)">
+      <rect x="80" y="60" width="40" height="60" fill="rgb(0,255,0)" stroke="none" transform="matrix(0,1,-1,0,120,0)"/>
       <g data-jas-live="compound_shape" data-jas-operation="union" id="inner" transform="matrix(0,1,-1,0,120,0)">
         <rect x="0" y="40" width="120" height="40" fill="rgb(255,0,0)" stroke="none" transform="matrix(0,1,-1,0,120,0)"/>
         <rect x="40" y="60" width="40" height="60" fill="rgb(0,0,255)" stroke="none" transform="matrix(0,1,-1,0,120,0)"/>
       </g>
-      <rect x="80" y="60" width="40" height="60" fill="rgb(0,255,0)" stroke="none" transform="matrix(0,1,-1,0,120,0)"/>
     </g>
     <g data-jas-live="compound_shape" data-jas-operation="union" id="nothing_carried">
+      <rect x="0" y="40" width="120" height="40" fill="rgb(255,0,0)" stroke="none" transform="matrix(0,1,-1,0,120,0)"/>
+      <rect x="40" y="60" width="40" height="60" fill="rgb(0,0,255)" stroke="none" transform="matrix(0,1,-1,0,120,0)"/>
+    </g>
+    <g data-jas-live="compound_shape" data-jas-operation="union" id="made_then_moved" transform="matrix(0,1,-1,0,140,0)">
       <rect x="0" y="40" width="120" height="40" fill="rgb(255,0,0)" stroke="none" transform="matrix(0,1,-1,0,120,0)"/>
       <rect x="40" y="60" width="40" height="60" fill="rgb(0,0,255)" stroke="none" transform="matrix(0,1,-1,0,120,0)"/>
     </g>
