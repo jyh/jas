@@ -5425,7 +5425,23 @@ private func scriptUsesForms(_ script: [String: Any]) -> Bool {
             }
             let expected = readFixture("input_scripts/\(script["expected_json"] as! String)")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            #expect(formsDocReads(out).last == expected, "script \(item): the forms read-back moved")
+            // The open's artboard and minted ids, as the gesture branch below
+            // and Rust's engine replay (`set_aside_the_opens_artboard`,
+            // `accept_minted_ids`, for EVERY script) treat them. Until 12-17
+            // this branch compared the raw read, which only a forms script
+            // whose expected names its artboards could pass.
+            guard let raw = formsDocReads(out).last else {
+                Issue.record("script \(item): the forms run made no document read")
+                continue
+            }
+            let actual: String
+            switch setAsideTheOpensArtboard(raw, expected).flatMap({ acceptMintedIds($0, expected) }) {
+            case .success(let a): actual = a
+            case .failure(let e):
+                Issue.record("script \(item): \(e.why)")
+                continue
+            }
+            #expect(actual == expected, "script \(item): the forms read-back moved")
             continue
         }
         let steps = script["steps"] as! [[String: Any]]

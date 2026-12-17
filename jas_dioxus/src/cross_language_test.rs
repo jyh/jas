@@ -2077,7 +2077,8 @@ pub(crate) mod tests {
     /// its pointer steps are the gesture events; any other step this runner
     /// cannot replay yet is REFUSED by name, never skipped; and the script must
     /// end on `{"read": "document"}`, or it asserts nothing.
-    const SCRIPT_FIXTURES: &[&str] = &["selection.drag.json", "rect.draw.json", "ellipse.draw.json", "line.draw.json", "polygon.draw.json",
+    const SCRIPT_FIXTURES: &[&str] = &["rotate.turn_move_turn.json", "artboard.drag_carries_a_turned_layers_member.json",
+                                       "selection.drag.json", "rect.draw.json", "ellipse.draw.json", "line.draw.json", "polygon.draw.json",
                                        "shortcut.delete.json", "shortcut.undo.json", "rounded_rect.draw.json", "star.draw.json", "pencil.draw.json", "rect.draw_shift.json", "partial_selection.marquee.json", "shortcut.redo.json", "ellipse.draw_shift.json", "selection.drag_alt.json", "magic_wand.click.json", "shortcut.nudge.json"];
 
     #[cfg(feature = "web")]
