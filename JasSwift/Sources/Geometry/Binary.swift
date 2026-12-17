@@ -1021,7 +1021,55 @@ private func packElement(_ elem: Element) -> MsgValue {
     // the slots it did before (the wire goldens stay byte-identical), and an
     // older reader ignores a trailing slot. Mirrors Rust's `pack_element`.
     if case .layer(let l) = elem, let c = l.color { slots.append(.string(c)) }
+    if case .live(let v) = elem { slots += liveSlots(v) }
     return .array(slots)
+}
+
+/// What a live kind's array means (its schema version), then the paint the
+/// element holds itself, AFTER the gradient pair on every live kind. Session
+/// restore is binary in both apps, so before these slots a compound shape lost
+/// its colour at every relaunch. Mirrors Rust's `live_slots`.
+private func liveSlots(_ v: LiveVariant) -> [MsgValue] {
+    let own = v.ownPaint
+    return [vint(v.kindSchemaVersion), packFill(own.fill), packStroke(own.stroke)]
+}
+
+/// Applies the ``liveSlots`` an array carries, read TOLERANTLY: absent, nil or
+/// malformed paint is none, and an array that does not say its schema was
+/// written before it was said. Called on the finished element, outside the
+/// recursion, so no nested read pays for its frame. Mirrors Rust's
+/// `with_live_slots`.
+private func withLiveSlots(_ live: LiveVariant, _ arr: [MsgValue]) -> Element {
+    let at = tagBaseArity(tagLive) + tagExtLen(tagLive) + 2
+    func slot(_ i: Int) -> MsgValue { at + i < arr.count ? arr[at + i] : .nil }
+    let fill = (try? unpackFill(slot(1))) ?? nil
+    let stroke = (try? unpackStroke(slot(2))) ?? nil
+    switch live {
+    case .compoundShape(var cs):
+        (cs.fill, cs.stroke) = (fill, stroke)
+        var schema = 1
+        if case .int(let n) = slot(0) { schema = Int(n) }
+        if schema < compoundSchema, case .array(let operands) = arr[9] {
+            // The operands' transforms as SAVED, off the arrays: an operand
+            // that is itself an old compound shape has had its own rewritten.
+            cs.transform = withoutCarriedTransform(cs.transform, operandsWorn: operands.map { o in
+                guard case .array(let slots) = o, slots.count > 4 else { return nil }
+                return (try? unpackTransform(slots[4])) ?? nil
+            })
+        }
+        return .live(.compoundShape(cs))
+    case .reference(var r):
+        (r.fill, r.stroke) = (fill, stroke)
+        return .live(.reference(r))
+    case .recorded(var r):
+        (r.fill, r.stroke) = (fill, stroke)
+        return .live(.recorded(r))
+    case .generated(var g):
+        (g.fill, g.stroke) = (fill, stroke)
+        return .live(.generated(g))
+    case .transformed:
+        return .live(live)
+    }
 }
 
 /// The fill and stroke gradients as the canonical test-JSON gradient TEXT
@@ -1131,8 +1179,7 @@ private func packElementBase(_ elem: Element) -> MsgValue {
     case .live(let v):
         // Live elements (REFERENCE_GRAPH.md Phase 2b): a single tagLive
         // with a kind string at index 7, then a kind-specific payload.
-        // Paint (fill/stroke) is omitted in Phase 1 (references inherit;
-        // compound carries none here), mirroring the test_json live codec.
+        // The paint a live element holds itself rides `liveSlots`.
         switch v {
         case .compoundShape(let cs):
             // A live element's `name` rides the generic common block at slot 5
@@ -1583,17 +1630,17 @@ private func unpackElement(_ v: MsgValue) throws -> Element {
         case "compound_shape":
             // Unknown operation strings default to union, matching the
             // Rust / Python readers. `name` and `id` both come out of the
-            // generic common block (paint is nil in Phase 1); the reader used
+            // generic common block; the reader used
             // to drop `name` on the floor because there was nowhere to put it.
             // Reads go through `at(...)` so a short array is an error, not a
             // trap -- the two halves of this line landed in separate waves.
             let operation = CompoundOperation(rawValue: try asStr(at(arr, 8))) ?? .union
             let operands = try asArray(at(arr, 9)).map { try unpackElement($0) }
-            return .live(.compoundShape(CompoundShape(
+            return withLiveSlots(.compoundShape(CompoundShape(
                 operation: operation, operands: operands, name: name, id: id,
                 opacity: opacity, transform: xform,
                 locked: locked, visibility: vis,
-                blendMode: mode, mask: mask)))
+                blendMode: mode, mask: mask)), arr)
         case "reference":
             // ReferenceElem is a first-class element with its own id; it
             // takes the full common block (target at index 8, paint nil).
@@ -1602,14 +1649,14 @@ private func unpackElement(_ v: MsgValue) throws -> Element {
             // TOLERANTLY so existing 9-element .bin (no slot 9) decode to nil
             // (SYMBOLS.md §4 / Fork F2).
             let instanceXform = arr.count > 9 ? try unpackTransform(arr[9]) : nil
-            return .live(.reference(ReferenceElem(
+            return withLiveSlots(.reference(ReferenceElem(
                 target: target,
                 name: name,
                 id: id,
                 transform: xform,
                 instanceTransform: instanceXform,
                 opacity: opacity, locked: locked, visibility: vis,
-                blendMode: mode, mask: mask)))
+                blendMode: mode, mask: mask)), arr)
         case "recorded":
             // Decode the recipe from the two JSON strings packed at slots 8/9
             // (RECORDED_ELEMENTS.md), mirroring the Rust binary codec.
@@ -1617,11 +1664,11 @@ private func unpackElement(_ v: MsgValue) throws -> Element {
             let opsJson = try asStr(at(arr, 9))
             let inputs = decodeRecordedInputs(inputsJson)
             let ops = decodeRecordedOps(opsJson)
-            return .live(.recorded(RecordedElem(
+            return withLiveSlots(.recorded(RecordedElem(
                 ops: ops, inputs: inputs, name: name, id: id,
                 transform: xform, opacity: opacity,
                 locked: locked, visibility: vis,
-                blendMode: mode, mask: mask)))
+                blendMode: mode, mask: mask)), arr)
         case "generated":
             // Decode the concept id + params from slots 8/9 (CONCEPTS.md),
             // mirroring the Rust binary codec.
@@ -1629,11 +1676,11 @@ private func unpackElement(_ v: MsgValue) throws -> Element {
             let paramsJson = try asStr(at(arr, 9))
             let params = (try? JSONSerialization.jsonObject(
                 with: Data(paramsJson.utf8))) as? [String: Any] ?? [:]
-            return .live(.generated(GeneratedElem(
+            return withLiveSlots(.generated(GeneratedElem(
                 conceptId: conceptId, params: params, name: name, id: id,
                 transform: xform, opacity: opacity,
                 locked: locked, visibility: vis,
-                blendMode: mode, mask: mask)))
+                blendMode: mode, mask: mask)), arr)
         case "transformed":
             return try unpackTransformed(arr, name: name, id: id, transform: xform, opacity: opacity,
                                          locked: locked, visibility: vis, blendMode: mode, mask: mask)

@@ -603,6 +603,24 @@ public struct Document: Equatable {
         return effectiveLocked([active])
     }
 
+    /// `elems` in a row among the children of `path`'s parent, the first of them
+    /// at `path`. The parent is rebuilt only to reach its children, so every
+    /// field of its own stays (EDIT_SEMANTICS_FREEZE.md, the bystander clause).
+    public func insertElements(_ elems: [Element], at path: ElementPath) -> Document {
+        guard let at = path.last, path.count >= 2 else { fatalError("Path must name a child") }
+        let parent = Array(path.dropLast())
+        func spliced(_ children: [Element]) -> [Element] {
+            Array(children[..<at]) + elems + children[at...]
+        }
+        if parent.count == 1 {
+            var newLayers = layers
+            newLayers[parent[0]] = layers[parent[0]].withChildren(spliced(layers[parent[0]].children))
+            return replacing(layers: newLayers)
+        }
+        guard case .group(let g) = getElement(parent) else { return self }
+        return replaceElement(parent, with: .group(g.withChildren(spliced(g.children))))
+    }
+
     /// Return a new document with the element at path replaced by newElem.
     public func replaceElement(_ path: ElementPath, with newElem: Element) -> Document {
         guard !path.isEmpty else { fatalError("Path must be non-empty") }

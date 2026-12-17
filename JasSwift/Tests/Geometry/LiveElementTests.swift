@@ -1073,3 +1073,52 @@ private func ringAreaAbs(_ ring: BoolRing) -> Double {
     #expect(boolPolygonSetsEqual(got, fresh),
             "a reader that declared no epoch was served the seeding caller's geometry for id m1")
 }
+
+// MARK: - Row 512: every live region is read where its parts are SEEN
+
+/// (x, y) -> (50 - y, x).
+private let quarterTurn = Transform(a: 0, b: 1, c: -1, d: 0, e: 50, f: 0)
+
+/// 10 wide and 20 high as stored; seen at 30..50 by 0..10.
+private let turnedRect = Element.rect(Rect(x: 0, y: 0, width: 10, height: 20, transform: quarterTurn))
+
+private func corners(_ ps: BoolPolygonSet) -> [Double] {
+    let b = boundsOfPolygonSet(ps)
+    return [b.x, b.y, b.x + b.width, b.y + b.height]
+}
+
+@Test func aCompoundReadsEachOperandThroughItsOwnTransform() {
+    let flat = Element.rect(Rect(x: 35, y: -5, width: 10, height: 10))
+    let cs = CompoundShape(operation: .intersection, operands: [flat, turnedRect], name: nil)
+    #expect(corners(cs.evaluate(precision: DEFAULT_PRECISION)) == [35, 0, 45, 5])
+}
+
+@Test func aContainersOwnRegionHoldsItsMembersWhereItShowsThem() {
+    let group = Element.group(Group(children: [turnedRect], transform: quarterTurn))
+    #expect(corners(elementToPolygonSet(group, precision: DEFAULT_PRECISION)) == [30, 0, 50, 10])
+    #expect(corners(elementToPlacedPolygonSet(group, precision: DEFAULT_PRECISION)) == [40, 30, 50, 50])
+}
+
+@Test func aRecordingReplaysATurnedInputWhereItIsSeen() {
+    let rec = RecordedElem(
+        ops: [PrimitiveOp(op: "copy", params: ["from": ["eye"], "dx": 100.0, "dy": 0.0], targets: []),
+              PrimitiveOp(op: "translate", params: ["ids": ["$0"], "dx": 0.0, "dy": 7.0], targets: [])],
+        inputs: [ElementRef("eye")], name: nil)
+    var visiting = VisitSet()
+    let ps = rec.evaluateWith(
+        precision: DEFAULT_PRECISION, resolver: MapResolver(map: ["eye": turnedRect]), visiting: &visiting)
+    #expect(corners(ps) == [130, 7, 150, 17])
+}
+
+@Test func theCarriedTransformComesOffOnlyWhereItCanBeTold() {
+    let q = quarterTurn, moved = Transform(a: 1, b: 0, c: 0, d: 1, e: 12, f: 0)
+    let flat = Transform(a: 0, b: 0, c: 0, d: 1, e: 0, f: 0)  // no inverse
+    #expect(withoutCarriedTransform(nil, operandsWorn: [q, q]) == nil)
+    #expect(withoutCarriedTransform(q, operandsWorn: []) == q)
+    #expect(withoutCarriedTransform(q, operandsWorn: [q, nil]) == q, "the front wears none")
+    #expect(withoutCarriedTransform(q, operandsWorn: [q, q]) == nil)
+    #expect(withoutCarriedTransform(q, operandsWorn: [nil, q]) == nil, "the front one was elected")
+    #expect(withoutCarriedTransform(moved.multiply(q), operandsWorn: [q, q]) == moved)
+    #expect(withoutCarriedTransform(moved.multiply(q), operandsWorn: [nil, q]) == moved.multiply(q))
+    #expect(withoutCarriedTransform(moved, operandsWorn: [flat, flat]) == moved)
+}

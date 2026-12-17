@@ -380,5 +380,16 @@
     "expected_json": "expand_compound_shape_reaches_a_compound_inside_a_selected_group_expected.json",
     "expected_can_undo": true,
     "expected_can_redo": false
+  },
+  {
+    "name": "expand_a_named_compound_carries_its_name_and_paint",
+    "setup_svg": "compound_own_transform.svg",
+    "selection": [[0, 0]],
+    "actions": [
+      {"action": "expand_compound_shape", "params": {}}
+    ],
+    "expected_json": "expand_a_named_compound_carries_its_name_and_paint_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
   }
 ]
