@@ -375,7 +375,10 @@ artboard's displacement. Elements contained in zero or > 1 artboards
 don't move. Groups/layers translate as a whole if their combined
 bounds are fully contained in one artboard; otherwise the rule
 recurses to leaves. Elements in locked layers still translate (lock
-prevents editing, not transform).
+prevents editing, not transform). Bounds and displacement are both on
+the page: an element is judged where it is DRAWN (through its own and
+its layer's transform) and moved by the artboard's displacement as the
+page sees it, so a turned layer's member follows its artboard.
 
 **Multi-select move:** each panel-selected artboard pulls its own
 contained elements per the containment rule. An element fully
