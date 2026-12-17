@@ -1643,7 +1643,7 @@ private func unpackElement(_ v: MsgValue) throws -> Element {
                 blendMode: mode, mask: mask)), arr)
         case "reference":
             // ReferenceElem is a first-class element with its own id; it
-            // takes the full common block (target at index 8, paint nil).
+            // takes the full common block (target at index 8).
             let target = ElementRef(try asStr(at(arr, 8)))
             // Symbols P4: the instance `transform` rides slot 9, read
             // TOLERANTLY so existing 9-element .bin (no slot 9) decode to nil

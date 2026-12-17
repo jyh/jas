@@ -1518,6 +1518,7 @@ private func parseElementBase(_ d: [String: Any]) -> Element {
                 id: id,
                 transform: transform,
                 instanceTransform: parseTransform(d["instance_transform"]),
+                fill: fill, stroke: stroke,
                 opacity: opacity, locked: locked, visibility: visibility)))
         case "recorded":
             // RECORDED_ELEMENTS.md §8: read the input ids and the recipe ops
@@ -1538,7 +1539,7 @@ private func parseElementBase(_ d: [String: Any]) -> Element {
             let conceptId = d["concept"] as? String ?? ""
             let params = d["params"] as? [String: Any] ?? [:]
             return .live(.generated(GeneratedElem(
-                conceptId: conceptId, params: params, name: name, id: id,
+                conceptId: conceptId, params: params, name: name, fill: fill, stroke: stroke, id: id,
                 transform: transform, opacity: opacity,
                 locked: locked, visibility: visibility)))
         case "transformed":

@@ -965,3 +965,22 @@ def test_the_carried_transform_comes_off_only_where_it_can_be_told():
     assert off(moved.multiply(q), [q, q]) == moved
     assert off(moved.multiply(q), [None, q]) == moved.multiply(q)
     assert off(moved, [flat, flat]) == moved
+
+
+def test_every_live_kind_keeps_the_paint_it_holds_itself():
+    """Through the two codecs that carry a document inside the app."""
+    from document.document import Document
+    from geometry.binary import binary_to_document, document_to_binary
+    from geometry.element import (
+        Color, CompoundShape, Fill, GeneratedElem, Layer, RecordedElem,
+        ReferenceElem, RgbColor, Stroke)
+    from geometry.test_json import document_to_test_json, test_json_to_document
+    paint = dict(fill=Fill(color=RgbColor(1.0, 0.0, 0.0)),
+                 stroke=Stroke(color=Color.BLACK, width=3.0))
+    for elem in (CompoundShape(**paint), ReferenceElem(target="m1", **paint),
+                 RecordedElem(**paint), GeneratedElem(concept_id="spiral", **paint)):
+        doc = Document(layers=(Layer(children=(elem,)),))
+        for back in (binary_to_document(document_to_binary(doc)),
+                     test_json_to_document(document_to_test_json(doc))):
+            got = back.layers[0].children[0]
+            assert (got.fill, got.stroke) == (elem.fill, elem.stroke), type(elem)

@@ -391,5 +391,16 @@
     "expected_json": "expand_a_named_compound_carries_its_name_and_paint_expected.json",
     "expected_can_undo": true,
     "expected_can_redo": false
+  },
+  {
+    "name": "release_compound_shape_selected_with_its_group_releases_once",
+    "setup_svg": "group_with_compound.svg",
+    "selection": [[0, 0], [0, 0, 0]],
+    "actions": [
+      {"action": "release_compound_shape", "params": {}}
+    ],
+    "expected_json": "release_compound_shape_selected_with_its_group_releases_once_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
   }
 ]

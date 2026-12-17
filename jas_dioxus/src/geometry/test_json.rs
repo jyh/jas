@@ -975,10 +975,6 @@ fn element_json(elem: &Element) -> String {
                 o.str_val("kind", "reference");
                 o.str_val("target", &r.target.0);
                 common_fields(&mut o, &r.common);
-                // fill/stroke are emitted only when set; in Phase 1 references
-                // carry none (paint inheritance default / Fork F2), matching how
-                // compound omits its own paint here.
-                //
                 // Symbols P4 (SYMBOLS.md §4 / Fork F2): the instance `transform`
                 // field (distinct from common.transform, which `common_fields`
                 // emits as the `transform` key) is emitted as a separate

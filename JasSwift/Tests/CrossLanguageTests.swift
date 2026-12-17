@@ -7459,6 +7459,27 @@ private func wireLiveElements() -> [Element] {
     ]
 }
 
+/// The paint a live element holds itself survives the two codecs that carry a
+/// document inside the app, on every kind that can hold one. Mirrors Rust.
+@Test func everyLiveKindKeepsThePaintItHoldsItself() throws {
+    for plain in wireLiveElements() {
+        let painted = withStroke(withFill(plain, fill: Fill(color: Color(r: 1, g: 0, b: 0))),
+                                 stroke: Stroke(color: .black, width: 3))
+        let doc = Document(layers: [Layer(children: [painted])], selectedLayer: 0)
+        #expect(try binaryToDocument(documentToBinary(doc)).layers[0].children == [painted])
+        #expect(testJsonToDocument(documentToTestJson(doc)).layers[0].children == [painted])
+    }
+}
+
+/// A Transformed wrapper holds no paint of its own: `fill` answers with the
+/// child's, and storing that would say it twice. Mirrors Rust.
+@Test func aTransformedWrapperStoresNoPaintOfItsOwn() {
+    let child = Element.rect(Rect(x: 0, y: 0, width: 1, height: 2, fill: Fill(color: .black)))
+    let own = LiveVariant.transformed(TransformedElem(
+        child: child, matrix: .identity, scaleStrokes: true, name: nil)).ownPaint
+    #expect(own.fill == nil && own.stroke == nil)
+}
+
 /// The document a named wire case packs. Mirrors `wire_case_document` in Rust
 /// -- the two constructions ARE the thing being compared, so they must stay
 /// identical shape for identical shape.

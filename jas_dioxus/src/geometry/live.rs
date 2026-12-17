@@ -1473,7 +1473,7 @@ pub(crate) fn element_to_placed_polygon_set_with(
 /// What a compound shape's saved form means. 1: MAKE could copy its operands'
 /// transform onto the wrapper, and the operands' own were not drawn. 2: each
 /// operand is drawn through its own transform. A file that says nothing is 1.
-pub const COMPOUND_SCHEMA: u32 = 2;
+pub(crate) const COMPOUND_SCHEMA: u32 = 2;
 
 /// The transform a compound shape saved under schema 1 wears under schema 2.
 ///

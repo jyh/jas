@@ -9523,6 +9523,45 @@ pub(crate) mod tests {
         }
     }
 
+    /// The paint a live element holds itself survives the two codecs that carry
+    /// a document inside the app, on every kind that can hold one. The wire case
+    /// above holds no paint, so it cannot see a kind whose slots are not read.
+    #[test]
+    fn every_live_kind_keeps_the_paint_it_holds_itself() {
+        use crate::document::document::Document;
+        use crate::geometry::element::*;
+        let layer = |kid: &Element| Document {
+            layers: vec![Element::Layer(LayerElem {
+                children: vec![std::rc::Rc::new(kid.clone())], isolated_blending: false,
+                knockout_group: false, common: CommonProps::default(), color: None })],
+            ..Document::default()
+        };
+        for plain in wire_live_elements() {
+            let painted = with_stroke(
+                &with_fill(&plain, Some(Fill::new(Color::rgb(1.0, 0.0, 0.0)))),
+                Some(Stroke::new(Color::BLACK, 3.0)));
+            let doc = layer(&painted);
+            let binary = binary_to_document(&document_to_binary(&doc, false)).unwrap();
+            let json = test_json_to_document(&document_to_test_json(&doc));
+            for (codec, back) in [("binary", binary), ("json", json)] {
+                assert_eq!(*back.layers[0].children().unwrap()[0], painted, "{codec}");
+            }
+        }
+    }
+
+    /// A Transformed wrapper holds no paint of its own: `fill()` answers with the
+    /// child's, and storing that would say it twice.
+    #[test]
+    fn a_transformed_wrapper_stores_no_paint_of_its_own() {
+        use crate::geometry::element::*;
+        use crate::geometry::live::{LiveVariant, TransformedElem};
+        let Element::Rect(rect) = &wire_tag_elements()[3] else { panic!("the rect") };
+        let child = with_fill(&Element::Rect(rect.clone()), Some(Fill::new(Color::BLACK)));
+        let wrapper = LiveVariant::Transformed(TransformedElem::new(
+            std::rc::Rc::new(child), Transform::default(), true));
+        assert_eq!(wrapper.own_paint(), (None, None));
+    }
+
     fn wire_hex(bytes: &[u8]) -> String {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
