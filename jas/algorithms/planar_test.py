@@ -3,6 +3,9 @@ jas_dioxus/src/algorithms/planar.rs."""
 
 from __future__ import annotations
 
+import json
+import pathlib
+
 import pytest
 
 from algorithms.planar import build
@@ -96,9 +99,8 @@ def test_two_squares_sharing_an_edge():
     assert abs(total_top_level_area(g) - 200.0) < AREA_EPS
 
 
-# ----- 7. T-junction (deferred) -----
+# ----- 7. T-junction that closes nothing -----
 
-@pytest.mark.skip(reason="T-junctions where one polyline's vertex lands on another's interior not yet supported")
 def test_t_junction():
     g = build([
         segment((0.0, 0.0), (10.0, 0.0)),
@@ -262,12 +264,26 @@ def test_hit_test_in_hole():
     assert g.faces[hole_hit].parent == outer_hit
 
 
+# ----- The shared corpus: the cases the Rust and Swift ports are held to -----
+
+_CORPUS = json.loads((
+    pathlib.Path(__file__).resolve().parents[2]
+    / "test_fixtures" / "algorithms" / "planar.json"
+).read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("case", _CORPUS["vectors"], ids=lambda c: c["name"])
+def test_shared_corpus(case):
+    g = build([[(x, y) for x, y in poly] for poly in case["polylines"]])
+    want, tol = case["expected"], _CORPUS["tolerance"]
+    assert g.face_count() == want["face_count"]
+    areas = sorted(g.face_net_area(f) for f in range(g.face_count()))
+    assert areas == pytest.approx(want["face_areas_sorted"], abs=tol)
+    for sp in want["sample_points"]:
+        assert (g.hit_test(tuple(sp["point"])) is not None) == sp["inside_any_face"], sp
+
+
 # ----- Deferred / known limitations -----
-
-@pytest.mark.skip(reason="collinear self-overlap not yet supported (mirrors boolean_normalize)")
-def test_collinear_overlap():
-    pass
-
 
 @pytest.mark.skip(reason="incremental rebuild not yet supported")
 def test_incremental_add_stroke():

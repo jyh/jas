@@ -6,24 +6,32 @@ jas_dioxus/src/algorithms/planar.rs.
 
 Pipeline:
     1. Collect all line segments from all input polylines.
-    2. Find every segment-segment intersection (naive O(n²)).
+    2. Split every segment at every meeting with every other one:
+       crossings, T-junctions and the ends of collinear overlaps, by
+       ``arrangement.split_points`` (naive O(n²)).
     3. Snap nearby intersection points and shared endpoints into
-       single vertices.
+       single vertices (the epsilon policy is ``arrangement``'s).
     4. Prune vertices of degree 1 iteratively.
     5. Build a DCEL (doubly connected edge list).
     6. Traverse half-edge cycles to enumerate faces.
     7. Drop the unbounded outer face.
     8. Compute face containment to mark hole relationships.
 
-Deferred (mirrors boolean_normalize): Bezier curves (caller flattens),
-T-junctions, collinear overlap, incremental rebuild, spatial
-acceleration.
+Deferred, as in the Rust port: Bezier curves (caller flattens),
+incremental rebuild, spatial acceleration.
 """
 
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+
+from algorithms.arrangement import (
+    VERT_EPS,
+    add_or_find_vertex,
+    dist,
+    split_points,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -134,55 +142,6 @@ class PlanarGraph:
 # Numerical helpers
 # ---------------------------------------------------------------------------
 
-# Vertex coincidence and zero-length tolerance, in input units.
-_VERT_EPS = 1e-9
-
-# Parameter-band epsilon; matches boolean_normalize.
-_PARAM_EPS = 1e-9
-
-# Determinant tolerance for parallel-segment rejection.
-_DENOM_EPS = 1e-12
-
-
-def _dist(a: Point, b: Point) -> float:
-    dx = a[0] - b[0]
-    dy = a[1] - b[1]
-    return math.sqrt(dx * dx + dy * dy)
-
-
-def _add_or_find_vertex(verts: list[Point], pt: Point) -> int:
-    """Linear-search vertex dedup."""
-    for i, v in enumerate(verts):
-        if _dist(v, pt) < _VERT_EPS:
-            return i
-    verts.append(pt)
-    return len(verts) - 1
-
-
-def _intersect_proper(a1: Point, a2: Point, b1: Point, b2: Point):
-    """Parametric line-line intersection requiring a strictly
-    interior crossing on both segments. Mirrors
-    boolean_normalize._segment_proper_intersection.
-
-    Returns ``(point, s, t)`` or ``None``.
-    """
-    dxa = a2[0] - a1[0]
-    dya = a2[1] - a1[1]
-    dxb = b2[0] - b1[0]
-    dyb = b2[1] - b1[1]
-    denom = dxa * dyb - dya * dxb
-    if abs(denom) < _DENOM_EPS:
-        return None
-    dxab = a1[0] - b1[0]
-    dyab = a1[1] - b1[1]
-    s = (dxb * dyab - dyb * dxab) / denom
-    t = (dxa * dyab - dya * dxab) / denom
-    if s <= _PARAM_EPS or s >= 1.0 - _PARAM_EPS \
-            or t <= _PARAM_EPS or t >= 1.0 - _PARAM_EPS:
-        return None
-    return ((a1[0] + s * dxa, a1[1] + s * dya), s, t)
-
-
 def _winding_number(poly: list[Point], point: Point) -> int:
     """Half-open upward/downward classification to avoid
     double-counting at vertices."""
@@ -247,7 +206,7 @@ def build(polylines: list[Polyline]) -> PlanarGraph:
         for i in range(len(poly) - 1):
             a = poly[i]
             b = poly[i + 1]
-            if _dist(a, b) > _VERT_EPS:
+            if dist(a, b) > VERT_EPS:
                 segments.append((a, b))
     if not segments:
         return PlanarGraph()
@@ -256,24 +215,23 @@ def build(polylines: list[Polyline]) -> PlanarGraph:
     vert_pts: list[Point] = []
     seg_params: list[list[tuple[float, int]]] = [[] for _ in segments]
     for si, (a, b) in enumerate(segments):
-        va = _add_or_find_vertex(vert_pts, a)
-        vb = _add_or_find_vertex(vert_pts, b)
+        va = add_or_find_vertex(vert_pts, a)
+        vb = add_or_find_vertex(vert_pts, b)
         seg_params[si].append((0.0, va))
         seg_params[si].append((1.0, vb))
 
-    # ----- 4. Naive O(n²) proper-interior intersection -----
+    # ----- 4. Naive O(n²) pairwise splitting -----
+    # After this no segment's interior holds another's vertex, and no two
+    # segments overlap over a span.
     n_seg = len(segments)
     for i in range(n_seg):
         for j in range(i + 1, n_seg):
             a1, a2 = segments[i]
             b1, b2 = segments[j]
-            hit = _intersect_proper(a1, a2, b1, b2)
-            if hit is None:
-                continue
-            p, s, t = hit
-            v = _add_or_find_vertex(vert_pts, p)
-            seg_params[i].append((s, v))
-            seg_params[j].append((t, v))
+            for p, s, t in split_points(a1, a2, b1, b2):
+                v = add_or_find_vertex(vert_pts, p)
+                seg_params[i].append((s, v))
+                seg_params[j].append((t, v))
 
     # ----- 5. Sort each segment's vertex list, drop snapped
     # duplicates, emit atomic edges. -----
@@ -433,6 +391,11 @@ def build(polylines: list[Polyline]) -> PlanarGraph:
                 changed = True
 
     # ----- 13. Hole assignment -----
+    #
+    # A hole's outline belongs to a separate piece, so it shares no edge with
+    # the face around it. A lone face's own outline, walked the other way,
+    # shares every edge and has the same area up to rounding: "strictly
+    # smaller" alone took it for a hole of the face itself.
     face_holes: list[list[int]] = [[] for _ in range(n_faces)]
     for neg_i in neg_cycles:
         area_neg = abs(areas[neg_i])
@@ -442,7 +405,9 @@ def build(polylines: list[Polyline]) -> PlanarGraph:
         for fi in range(n_faces):
             cyc_g = pos_cycles[fi]
             area_f = areas[cyc_g]
-            if area_f <= area_neg:
+            if area_f <= area_neg or any(
+                he_cycle[he_twin[e]] == cyc_g for e in cycles[neg_i]
+            ):
                 continue
             if _winding_number(cycle_polys[cyc_g], sample) != 0 \
                     and area_f < best_area:

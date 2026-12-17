@@ -182,6 +182,72 @@
           {"point": [5.0, 12.0], "inside_any_face": false}
         ]
       }
+    },
+    {
+      "name": "one_triangle_away_from_the_origin_keeps_its_area",
+      "_derivation": "One triangle and nothing else: 1 face, and half the cross product of two sides is 13856.065. A face is bounded by its outline walked one way; walked the other way the same outline bounds the outside and has the same area up to rounding. When rounding made the second a hair smaller, the face was given its own outline as a hole and its net area read 0.",
+      "polylines": [
+        [[219.4,355.0],[143.7,242.6],[382.1,230.5],[219.4,355.0]]
+      ],
+      "expected": {
+        "face_count": 1,
+        "face_areas_sorted": [13856.065],
+        "sample_points": [
+          {"point": [248.0, 276.0], "inside_any_face": true},
+          {"point": [150.0, 350.0], "inside_any_face": false}
+        ]
+      }
+    },
+    {
+      "name": "turned_square_with_a_hole_away_from_the_origin",
+      "_derivation": "An outer square of area 8558.10 with an inner one of area 1011.03: 2 faces, the inner one and the ring between them, 7547.07. The same rounding took the outer outline for a second hole, and the ring read -1011.03.",
+      "polylines": [
+        [[180.9,107.8],[271.2,127.9],[251.1,218.2],[160.8,198.1],[180.9,107.8]],
+        [[201.0,138.0],[231.2,148.0],[221.1,178.2],[191.0,168.2],[201.0,138.0]]
+      ],
+      "expected": {
+        "face_count": 2,
+        "face_areas_sorted": [1011.03, 7547.07],
+        "sample_points": [
+          {"point": [211.1, 158.1], "inside_any_face": true},
+          {"point": [190.9, 122.9], "inside_any_face": true},
+          {"point": [291.2, 107.9], "inside_any_face": false}
+        ]
+      }
+    },
+    {
+      "name": "turned_squares_sharing_part_of_a_side",
+      "_derivation": "The shape of collinear_partial_overlap_two_squares, side 100, turned 25 degrees about the origin: still 2 faces of area 10000. Turned, the shared side is on one line only up to rounding, and a splitter that asks the determinant first finds no overlap there and leaves 1 face.",
+      "polylines": [
+        [[0.0,0.0],[90.63077870366499,42.261826174069945],[48.36895252959504,132.89260487773493],[-42.261826174069945,90.63077870366499],[0.0,0.0]],
+        [[86.404596086258,51.324904044436444],[177.03537478992297,93.58673021850639],[134.77354861585303,184.2175089221714],[44.14276991218805,141.95568274810145],[86.404596086258,51.324904044436444]]
+      ],
+      "expected": {
+        "face_count": 2,
+        "face_areas_sorted": [10000.0, 10000.0],
+        "sample_points": [
+          {"point": [24.184, 66.446], "inside_any_face": true},
+          {"point": [110.589, 117.771], "inside_any_face": true},
+          {"point": [-5.399, 129.888], "inside_any_face": false}
+        ]
+      }
+    },
+    {
+      "name": "hole_that_hugs_the_outline",
+      "_derivation": "A square of side 1000 with another 0.05 inside it all round (side 999.9): 2 faces, the inner square 999.9^2 = 999800.01 and the thin ring 1000^2 - 999.9^2 = 199.99. The point that stands for an outline is taken 1/10000 of an edge inside it, here 0.1, so the OUTER outline's point lands in the INNER square too, and only the size test keeps the outer outline from being a hole of the inner square.",
+      "polylines": [
+        [[0,0],[1000,0],[1000,1000],[0,1000],[0,0]],
+        [[0.05,0.05],[999.95,0.05],[999.95,999.95],[0.05,999.95],[0.05,0.05]]
+      ],
+      "expected": {
+        "face_count": 2,
+        "face_areas_sorted": [199.99, 999800.01],
+        "sample_points": [
+          {"point": [500.0, 500.0], "inside_any_face": true},
+          {"point": [0.02, 500.0], "inside_any_face": true},
+          {"point": [-0.02, 500.0], "inside_any_face": false}
+        ]
+      }
     }
   ]
 }
