@@ -101,7 +101,7 @@ LEDGER: dict[str, dict[str, str]] = {
             "swapping the accessor.",
     },
     "element_preview.rs": {
-        "let (x, y, w, h) = elem.bounds();":
+        "let (x, y, w, h) = crate::geometry::element::box_in_parent(elem, elem.bounds());":
             "REACHABLE, UNCONVERTED — the Layers-panel thumbnail "
             "(`preview_svg`, moved here from renderer.rs's `tree_preview_svg` "
             "for row 52 so the FFI build reaches it; the web tree and the "
@@ -114,7 +114,10 @@ LEDGER: dict[str, dict[str, str]] = {
             "thumbnail that carries no defs. So the thumbnail needs its own "
             "geometry path; widening the shared writer would bake the instance "
             "into every saved document. Feature-sized, and it touches the file "
-            "format's boundary — not an accessor swap.",
+            "format's boundary — not an accessor swap. 2026-12-16 (row 521): "
+            "the box is now carried through the element's own transform, so a "
+            "turned shape is framed where it is drawn; an instance's zero box "
+            "stays zero through it, and this verdict is unchanged.",
     },
     "interpreter/effects.rs": {
         "None => child.bounds(),":
