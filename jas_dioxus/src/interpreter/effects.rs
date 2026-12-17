@@ -4768,18 +4768,21 @@ fn artboard_translate_from_preview(
     // recursion into nested groups for the layer-spans-multiple-
     // artboards case is a refinement.
     if dx != 0.0 || dy != 0.0 {
-        use crate::geometry::element::{translate_element, Element, LayerElem};
+        use crate::geometry::element::{Element, LayerElem};
         use std::rc::Rc;
-        let new_layers: Vec<Element> = new_doc
+        let doc = &new_doc;
+        let new_layers: Vec<Element> = doc
             .layers
             .iter()
-            .map(|layer| match layer {
+            .enumerate()
+            .map(|(li, layer)| match layer {
                 Element::Layer(le) => {
                     let new_children: Vec<Rc<Element>> = le
                         .children
                         .iter()
-                        .map(|child| {
-                            let bounds = crate::geometry::element::box_in_parent(child, child.bounds());
+                        .enumerate()
+                        .map(|(ci, child)| {
+                            let bounds = member_box_on_page(doc, li, ci, child);
                             let mut containers: Vec<&str> = Vec::new();
                             for (id, ab) in &artboard_bounds {
                                 if artboard_contains_element_bounds(*ab, bounds) {
@@ -4789,7 +4792,7 @@ fn artboard_translate_from_preview(
                             if containers.len() == 1
                                 && target_ids.iter().any(|id| id == containers[0])
                             {
-                                Rc::new(translate_element(child, dx, dy))
+                                Rc::new(member_moved_on_page(doc, li, ci, child, dx, dy))
                             } else {
                                 Rc::clone(child)
                             }
@@ -4821,7 +4824,7 @@ fn artboard_translate_from_preview(
     // in BOTH source and duplicate at the start of drag (overlap),
     // so the "exactly one" check fails. Explicit paths bypass that.
     if dx != 0.0 || dy != 0.0 {
-        use crate::geometry::element::{translate_element, Element, LayerElem};
+        use crate::geometry::element::{Element, LayerElem};
         use std::rc::Rc;
         let dup_paths: Vec<Vec<usize>> = store
             .eval_context()
@@ -4866,7 +4869,7 @@ fn artboard_translate_from_preview(
                             .enumerate()
                             .map(|(ci, child)| {
                                 if layer_dup_paths.iter().any(|&i| i == ci) {
-                                    Rc::new(translate_element(child, dx, dy))
+                                    Rc::new(member_moved_on_page(&new_doc, li, ci, child, dx, dy))
                                 } else {
                                     Rc::clone(child)
                                 }
@@ -4886,6 +4889,44 @@ fn artboard_translate_from_preview(
     }
 
     model.set_document_unbracketed(new_doc, NonUndoableIntent::LiveDrag);
+}
+
+/// The box of the layer member at `[li, ci]` ON THE PAGE, where the artboards
+/// are: its corners through its own transform and its layer's
+/// ([`accumulated_transform`]), boxed. The leaf is `bounds()`, as before; only
+/// the frame changed (a turned layer's member used to be judged by its box in
+/// the LAYER's frame).
+///
+/// [`accumulated_transform`]: crate::document::evaluated_bounds::accumulated_transform
+fn member_box_on_page(
+    doc: &crate::document::document::Document,
+    li: usize,
+    ci: usize,
+    child: &crate::geometry::element::Element,
+) -> (f64, f64, f64, f64) {
+    let own = child.bounds();
+    match crate::document::evaluated_bounds::accumulated_transform(doc, &[li, ci], true) {
+        Some(t) => crate::geometry::element::aabb_through(own, &t),
+        None => own,
+    }
+}
+
+/// The layer member at `[li, ci]` moved by (dx, dy) ON THE PAGE, the
+/// artboard's displacement: the offset is turned back through its layer
+/// ([`element_moved_on_page`]). `child` answers a path that does not resolve,
+/// which these callers never pass.
+///
+/// [`element_moved_on_page`]: crate::document::evaluated_bounds::element_moved_on_page
+fn member_moved_on_page(
+    doc: &crate::document::document::Document,
+    li: usize,
+    ci: usize,
+    child: &crate::geometry::element::Element,
+    dx: f64,
+    dy: f64,
+) -> crate::geometry::element::Element {
+    crate::document::evaluated_bounds::element_moved_on_page(doc, &[li, ci], dx, dy)
+        .unwrap_or_else(|| crate::geometry::element::translate_element(child, dx, dy))
 }
 
 /// True iff `inner` (an element's axis-aligned bounding box) is
@@ -5191,8 +5232,8 @@ fn artboard_duplicate_init(model: &mut Model, store: &mut StateStore) {
                 let mut new_children: Vec<Rc<Element>> = le.children.clone();
                 let original_count = le.children.len();
                 let mut appended = 0usize;
-                for child in &le.children {
-                    let bounds = crate::geometry::element::box_in_parent(child, child.bounds());
+                for (ci, child) in le.children.iter().enumerate() {
+                    let bounds = member_box_on_page(&new_doc, layer_idx, ci, child);
                     let mut containers: Vec<&str> = Vec::new();
                     for (id, ab) in &artboard_bounds {
                         if artboard_contains_element_bounds(*ab, bounds) {
@@ -11743,6 +11784,101 @@ mod tests {
         } else {
             panic!("expected layer at root");
         }
+    }
+
+    /// The artboard (0, 0, 180, 150) and a layer wearing a quarter turn,
+    /// `matrix(0, 1, -1, 0, 90, 0)`, so a member stored at (x, y) is drawn at
+    /// (90 - y, x). Two members (the web drive's `turned_layer_artboard.svg`,
+    /// as the app reads it):
+    /// * `r_in`, stored (0, 0, 30, 60), drawn at (30, 0)-(90, 30): inside;
+    /// * `r_out`, stored (112.5, 0, 60, 30), inside the artboard in the LAYER's
+    ///   frame, but drawn at (60, 112.5)-(90, 172.5), across its bottom edge.
+    #[cfg(test)]
+    fn turned_layer_artboard_model() -> Model {
+        use crate::document::artboard::Artboard;
+        use crate::document::document::Document;
+        use crate::geometry::element::{CommonProps, Element, LayerElem, RectElem, Transform};
+        use std::rc::Rc;
+        let mut doc = Document::default();
+        doc.artboards.clear();
+        let mut a = Artboard::default_with_id("aaa00001".into());
+        a.x = 0.0; a.y = 0.0; a.width = 180.0; a.height = 150.0;
+        doc.artboards.push(a);
+        let rect = |x: f64, y: f64, width: f64, height: f64| Rc::new(Element::Rect(RectElem {
+            x, y, width, height, rx: 0.0, ry: 0.0, fill: None, stroke: None,
+            common: CommonProps::default(), fill_gradient: None, stroke_gradient: None,
+        }));
+        let quarter = Transform { a: 0.0, b: 1.0, c: -1.0, d: 0.0, e: 90.0, f: 0.0 };
+        doc.layers = vec![Element::Layer(LayerElem {
+            children: vec![rect(0.0, 0.0, 30.0, 60.0), rect(112.5, 0.0, 60.0, 30.0)],
+            common: CommonProps { transform: Some(quarter), ..CommonProps::default() },
+            ..LayerElem::default()
+        })];
+        Model::new(doc, None)
+    }
+
+    /// The stored (x, y) of each member of the first layer.
+    #[cfg(test)]
+    fn first_layer_rect_origins(model: &Model) -> Vec<(f64, f64)> {
+        use crate::geometry::element::Element;
+        let Element::Layer(le) = &model.document().layers[0] else { panic!("expected a layer") };
+        le.children.iter().map(|c| match c.as_ref() {
+            Element::Rect(r) => (r.x, r.y),
+            other => panic!("expected a rect, got {other:?}"),
+        }).collect()
+    }
+
+    /// ARTBOARD_TOOL.md §Move/Copy Artwork, judged on the PAGE: the artboard
+    /// goes 80 to the right, so `r_in` is drawn 80 to the right, which in the
+    /// turned layer's frame is its stored y going -80 (stored x unchanged); and
+    /// `r_out`, drawn across the artboard's edge, stays. Before the fix the
+    /// member took (80, 0) in the layer's frame, so it went DOWN 80 on the
+    /// page, and `r_out` moved too, its stored box being inside (driven in the
+    /// deployed web app 12-16: stored x 0 -> 80 and 112.5 -> 192.5).
+    #[test]
+    fn artboard_move_carries_a_turned_layers_member_where_it_is_drawn() {
+        let mut store = StateStore::new();
+        let mut model = turned_layer_artboard_model();
+        model.capture_preview_snapshot();
+        store.set_tool("artboard", "hit_artboard_id", serde_json::json!("aaa00001"));
+        let effects = vec![serde_json::json!({
+            "doc.artboard.move_apply": {
+                "press_x": "150", "press_y": "100",
+                "cursor_x": "230", "cursor_y": "100",
+                "shift_held": "false",
+            }
+        })];
+        run_effects(&effects, &serde_json::json!({}), &mut store,
+            Some(&mut model), None, None, None);
+        assert_eq!((model.document().artboards[0].x, model.document().artboards[0].y), (80.0, 0.0));
+        assert_eq!(first_layer_rect_origins(&model), vec![(0.0, -80.0), (112.5, 0.0)],
+            "r_in goes right on the page (its stored y -80); r_out, drawn across the edge, stays");
+    }
+
+    /// Alt-drag duplicate under the same turned layer: only `r_in`, which is
+    /// DRAWN inside the source, is copied, and the copy follows the duplicate
+    /// to the right on the page. Before the fix both members were copied
+    /// (both stored boxes are inside) and the copies went down.
+    #[test]
+    fn artboard_duplicate_copies_a_turned_layers_member_judged_where_it_is_drawn() {
+        let mut store = StateStore::new();
+        let mut model = turned_layer_artboard_model();
+        store.set_tool("artboard", "hit_artboard_id", serde_json::json!("aaa00001"));
+        run_duplicate_init(&mut store, &mut model);
+        model.capture_preview_snapshot();
+        let effects = vec![serde_json::json!({
+            "doc.artboard.move_apply": {
+                "press_x": "150", "press_y": "100",
+                "cursor_x": "350", "cursor_y": "100",
+                "shift_held": "false",
+            }
+        })];
+        run_effects(&effects, &serde_json::json!({}), &mut store,
+            Some(&mut model), None, None, None);
+        assert_eq!(model.document().artboards.len(), 2);
+        assert_eq!((model.document().artboards[1].x, model.document().artboards[1].y), (200.0, 0.0));
+        assert_eq!(first_layer_rect_origins(&model), vec![(0.0, 0.0), (112.5, 0.0), (0.0, -200.0)],
+            "the originals stay; one copy, of r_in, drawn 200 to the right");
     }
 
     #[test]

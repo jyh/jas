@@ -559,6 +559,84 @@ fn a6_reveal_law_carries_the_mask_subtree_bbox() {
     }
 }
 
+/// The reveal law's bbox is `bounds(mask_xf · subtree)` (A6 §3.3), and the
+/// subtree's OWN transform is part of the subtree: the artwork is painted
+/// through it. Here the subtree is a group (the root `make_mask` builds)
+/// wearing a quarter turn, `matrix(0, 1, -1, 0, 40, 20)`, around a 20x10 rect
+/// at its origin: stored (0, 0, 20, 10), painted at (30, 20)-(40, 40). The body
+/// carries no transform and the mask is linked, so `mask_xf` is absent and the
+/// box is the painted one. Before row 521 the producer boxed the stored
+/// (0, 0, 20, 10), so the reveal law erased the body where no mask was drawn.
+#[test]
+fn a6_reveal_law_boxes_the_mask_subtree_through_its_own_transform() {
+    use crate::geometry::element::{GroupElem, Mask, Transform};
+    use crate::painter::Mask as PMask;
+    let turn = Transform { a: 0.0, b: 1.0, c: -1.0, d: 0.0, e: 40.0, f: 20.0 };
+    let mut body = rect(10.0, 10.0, 40.0, 40.0, fill(Color::rgb(0.9, 0.2, 0.2)), None);
+    if let Element::Rect(e) = &mut body {
+        e.common.mask = Some(Box::new(Mask {
+            subtree: Box::new(Element::Group(GroupElem {
+                children: vec![Rc::new(rect(0.0, 0.0, 20.0, 10.0, fill(Color::WHITE), None))],
+                common: CommonProps { transform: Some(turn), ..CommonProps::default() },
+                ..GroupElem::default()
+            })),
+            clip: false, invert: false, disabled: false, linked: true, unlink_transform: None,
+        }));
+    }
+    let got = ops(&body, 1.0);
+    // The control: the artwork IS painted through the turn, so the box below
+    // is about where the mask is drawn, not a convention.
+    assert!(got.iter().any(|c| matches!(c, Command::PushState { transform } if *transform == turn)),
+            "the mask artwork is painted through the subtree's own transform, got {got:?}");
+    let law = got.iter().find_map(|c| match c {
+        Command::PushMaskLayer { mask } => Some(*mask),
+        _ => None,
+    }).expect("a mask layer");
+    match law {
+        PMask::AlphaRevealOutsideBbox { bbox } => {
+            assert_eq!((bbox.x, bbox.y, bbox.w, bbox.h), (30.0, 20.0, 10.0, 20.0),
+                       "the bbox is where the mask subtree is PAINTED");
+        }
+        other => panic!("(clip:false, invert:false) lowers to reveal, got {other:?}"),
+    }
+}
+
+/// The composite's ORDER: the same turned group root under a linked mask on a
+/// body translated by (5, 7), so `mask_xf` is that translate. The subtree is
+/// painted through its own turn FIRST, then the mask's translate: stored
+/// (0, 0, 20, 10) -> turned (30, 20, 10, 20) -> (35, 27, 10, 20). The other
+/// order (translate, then turn) would give (23, 25, 10, 20).
+#[test]
+fn a6_reveal_law_turns_the_subtree_before_the_masks_transform() {
+    use crate::geometry::element::{GroupElem, Mask, Transform};
+    use crate::painter::Mask as PMask;
+    let turn = Transform { a: 0.0, b: 1.0, c: -1.0, d: 0.0, e: 40.0, f: 20.0 };
+    let mut body = rect(10.0, 10.0, 40.0, 40.0, fill(Color::rgb(0.9, 0.2, 0.2)), None);
+    if let Element::Rect(e) = &mut body {
+        e.common.transform = Some(Transform::translate(5.0, 7.0));
+        e.common.mask = Some(Box::new(Mask {
+            subtree: Box::new(Element::Group(GroupElem {
+                children: vec![Rc::new(rect(0.0, 0.0, 20.0, 10.0, fill(Color::WHITE), None))],
+                common: CommonProps { transform: Some(turn), ..CommonProps::default() },
+                ..GroupElem::default()
+            })),
+            clip: false, invert: false, disabled: false, linked: true, unlink_transform: None,
+        }));
+    }
+    let got = ops(&body, 1.0);
+    let law = got.iter().find_map(|c| match c {
+        Command::PushMaskLayer { mask } => Some(*mask),
+        _ => None,
+    }).expect("a mask layer");
+    match law {
+        PMask::AlphaRevealOutsideBbox { bbox } => {
+            assert_eq!((bbox.x, bbox.y, bbox.w, bbox.h), (35.0, 27.0, 10.0, 20.0),
+                       "the subtree's own turn first, then the mask's translate");
+        }
+        other => panic!("(clip:false, invert:false) lowers to reveal, got {other:?}"),
+    }
+}
+
 /// `(clip:false, invert:true)` COLLAPSES onto `(true, true)` — A6 §4 says so and
 /// the truth table implements it. Pinned through the PRODUCER, not just the table.
 #[test]

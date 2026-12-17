@@ -135,12 +135,13 @@ LEDGER: dict[str, dict[str, str]] = {
             "RESOLVED — `Document::bounds` resolves since FITPHANTOM.",
         "let b = model.document().bounds();":
             "RESOLVED — same.",
-        "let bounds = crate::geometry::element::box_in_parent(child, child.bounds());":
-            "REACHABLE, UNCONVERTED (x2: artboard containment on move and on "
-            "duplicate). An instance is assigned to whichever artboard contains "
-            "the point its transform moves the ORIGIN to, rather than the one "
-            "it is drawn on (until row 518 it was the origin itself: the call "
-            "ignored every transform). Wants the "
+        "let own = child.bounds();":
+            "REACHABLE, UNCONVERTED (`member_box_on_page`: artboard containment "
+            "on move and on duplicate). An instance is assigned to whichever "
+            "artboard contains the PAGE point its transform and its layer's "
+            "move the ORIGIN to, rather than the one it is drawn on (until row "
+            "518 it was the origin itself: the call ignored every transform; "
+            "until row 521 the point was in the layer's frame). Wants the "
             "artboard-membership rule settled first — ARTBOARDS.md is silent "
             "on which artboard owns an instance whose master lives elsewhere.",
         "let (min_x, min_y, w, h) = eye.bounds();":
@@ -164,7 +165,7 @@ LEDGER: dict[str, dict[str, str]] = {
             "NOT REACHABLE — `tuple_bounds`, called only from the "
             "`Element::Line` and `Element::Path` arms, where the receiver is "
             "that concrete kind.",
-        "None => mask.subtree.bounds(),":
+        "let stored = mask.subtree.bounds();":
             "REACHABLE, UNCONVERTED — and it is the SAME SITE as "
             "`canvas/render.rs`'s, deliberately. A6's element bracket lowers "
             "`(clip:false, invert:false)` to `AlphaRevealOutsideBbox { bbox }`, "
@@ -178,15 +179,13 @@ LEDGER: dict[str, dict[str, str]] = {
             "reconcile, not a fix. The open question is unchanged and belongs "
             "to the same stone: MASKS.md does not say whether an instance may "
             "BE a mask, and neither renderer should decide that by accident. "
-            "LIVE since PH4's production conversion (2026-08-30); this is the "
-            "untransformed-mask arm of the bbox computation.",
-        "Some(t) => crate::geometry::element::aabb_through(mask.subtree.bounds(), t),":
-            "REACHABLE, UNCONVERTED — the transformed-mask arm of the same "
-            "site (the ruled A6 §3.3 contract, 2026-08-31: bounds taken "
-            "through the mask's effective transform). Same verdict, same "
-            "stone: an instance-built mask still yields a zero box — here "
-            "mapped through the transform, still degenerate — and the "
-            "instance-as-mask question still belongs to MASKS.md.",
+            "LIVE since PH4's production conversion (2026-08-30). Since row 521 "
+            "(2026-12-16) its two arms, untransformed and transformed, are one "
+            "read: `mask_reveal_box` takes this box through the subtree's own "
+            "transform and then the mask's effective one (the ruled A6 §3.3 "
+            "contract, 2026-08-31). An instance-built mask still yields a zero "
+            "box, mapped and still degenerate, and the instance-as-mask "
+            "question still belongs to MASKS.md.",
     },
     "tools/yaml_tool.rs": {
         "let (lx, ly, lw, lh) = elem.geometric_bounds(); // LOCAL geometry, no stroke":
@@ -204,7 +203,9 @@ LEDGER: dict[str, dict[str, str]] = {
         "let b = mask.subtree.bounds();":
             "REACHABLE, UNCONVERTED — the mask subtree's bbox clip (since "
             "2026-08-31 taken through the mask's effective transform per the "
-            "ruled A6 §3.3 contract, which changes nothing for this verdict). "
+            "ruled A6 §3.3 contract, and since row 521 through the subtree's "
+            "own transform first, `mask_reveal_box`; neither changes this "
+            "verdict). "
             "A mask built from an instance clips to a rect at the origin, "
             "i.e. hides the masked element entirely. Rare enough to want a "
             "repro before a fix, and MASKS.md does not say whether an "

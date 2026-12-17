@@ -100,3 +100,40 @@ private func rotatedRevealDoc() -> Element {
     #expect(rowPattern(buf, 6) == want,
             "…and the mirror row agrees (the input is symmetric about y = 4)")
 }
+
+/// The same contract with the transform on the SUBTREE itself (row 521), the
+/// twin of jas_dioxus's
+/// `a_reveal_mask_boxes_its_subtree_through_the_subtrees_own_transform`: the
+/// mask root is a group wearing a +4 translate around a white 8×8 rect, so the
+/// artwork is painted at x 4–12 and the reveal box is (4, 0, 8, 8). The 16-wide
+/// body is kept everywhere: outside the box, and inside it under the white
+/// artwork. Before the fix the box was the root's STORED (0, 0, 8, 8), and
+/// x 0–4, where no mask is drawn, was erased: `....############`.
+@Test func aRevealMaskBoxesItsSubtreeThroughTheSubtreesOwnTransform() {
+    let (ctx, buf) = makeBitmap()
+    defer { buf.deallocate() }
+    let artwork: Element = .group(Group(children: [
+        .rect(Rect(x: 0, y: 0, width: 8, height: 8,
+                   fill: Fill(color: Color(r: 1, g: 1, b: 1)))),
+    ], transform: Transform(a: 1, b: 0, c: 0, d: 1, e: 4, f: 0)))
+    let doc: Element = .rect(Rect(
+        x: 0, y: 0, width: 16, height: 8,
+        fill: Fill(color: Color(r: 0, g: 0, b: 0)),
+        mask: Mask(subtreeElement: artwork, clip: false, invert: false)
+    ))
+    drawElement(ctx, doc)
+    #expect(rowPattern(buf, 4) == "################",
+            "the reveal box is where the subtree is painted")
+}
+
+/// The composite's ORDER, the twin of jas_dioxus's
+/// `a6_reveal_law_turns_the_subtree_before_the_masks_transform`: the subtree's
+/// own quarter turn `matrix(0, 1, -1, 0, 40, 20)` first, then the mask's
+/// translate (5, 7): stored (0, 0, 20, 10) -> (35, 27, 10, 20). The other order
+/// would give (23, 25, 10, 20).
+@Test func maskRevealBoxTurnsTheSubtreeBeforeTheMasksTransform() {
+    let turn = Transform(a: 0, b: 1, c: -1, d: 0, e: 40, f: 20)
+    let shift = Transform(a: 1, b: 0, c: 0, d: 1, e: 5, f: 7)
+    let b = maskRevealBox((0, 0, 20, 10), own: turn, maskXf: shift)
+    #expect([b.0, b.1, b.2, b.3] == [35, 27, 10, 20])
+}

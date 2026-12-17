@@ -944,6 +944,25 @@ public func aabbThrough(_ b: BBox, _ t: Transform) -> BBox {
     return (minX, minY, maxX - minX, maxY - minY)
 }
 
+/// The reveal law's box (A6 §3.3), `bounds(mask_xf · subtree)`: the mask
+/// subtree's box where it is PAINTED. The subtree's own transform is part of
+/// the subtree (the artwork is drawn through it), so its stored bounds go
+/// through that and then the mask's effective transform, as one composite.
+/// Twin of Rust `mask_reveal_box`, with its signature: `stored` is the
+/// subtree's `bounds`, read by the caller. Until row 521 the box left the
+/// subtree's own transform out.
+func maskRevealBox(_ stored: BBox, own: Transform?, maskXf: Transform?) -> BBox {
+    let composite: Transform?
+    switch (maskXf, own) {
+    case let (m?, o?): composite = m.multiply(o)
+    case let (m?, nil): composite = m
+    case let (nil, o?): composite = o
+    case (nil, nil): composite = nil
+    }
+    guard let t = composite else { return stored }
+    return aabbThrough(stored, t)
+}
+
 /// Expand bounding box (x, y, w, h) by the ink the stroke actually puts
 /// OUTSIDE the path, which depends on `stroke.align`.
 ///
