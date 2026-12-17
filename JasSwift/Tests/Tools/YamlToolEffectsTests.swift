@@ -1828,6 +1828,72 @@ private func artboardModel(_ artboards: [Artboard]) -> Model {
     #expect(result.y == 70.0)
 }
 
+/// The artboard (0, 0, 180, 150) and a layer wearing a quarter turn,
+/// `matrix(0, 1, -1, 0, 90, 0)`, so a member stored at (x, y) is drawn at
+/// (90 - y, x). `r_in`, stored (0, 0, 30, 60), is drawn at (30, 0)-(90, 30),
+/// inside; `r_out`, stored (112.5, 0, 60, 30), is inside in the LAYER's frame
+/// but drawn at (60, 112.5)-(90, 172.5), across the artboard's bottom edge.
+/// Twin of Rust's `turned_layer_artboard_model`.
+private func turnedLayerArtboardModel() -> Model {
+    let ab = Artboard(id: "aaa00001", name: "Artboard 1",
+                      x: 0, y: 0, width: 180, height: 150)
+    let quarter = Transform(a: 0, b: 1, c: -1, d: 0, e: 90, f: 0)
+    let layer = Layer(name: "Layer 1", children: [
+        .rect(Rect(x: 0, y: 0, width: 30, height: 60)),
+        .rect(Rect(x: 112.5, y: 0, width: 60, height: 30)),
+    ], transform: quarter)
+    return Model(document: Document(
+        layers: [layer], selectedLayer: 0, selection: [], artboards: [ab]))
+}
+
+/// The stored (x, y) of each rect in the first layer.
+private func firstLayerRectOrigins(_ model: Model) -> [[Double]] {
+    model.document.layers[0].children.map { child in
+        guard case .rect(let r) = child else { return [.nan, .nan] }
+        return [r.x, r.y]
+    }
+}
+
+/// ARTBOARD_TOOL.md §Move/Copy Artwork, judged on the PAGE: the artboard
+/// goes 80 right, so `r_in` is drawn 80 right (its stored y -80) and `r_out`,
+/// drawn across the edge, stays. Twin of Rust's
+/// `artboard_move_carries_a_turned_layers_member_where_it_is_drawn`.
+@Test func artboardMoveCarriesATurnedLayersMemberWhereItIsDrawn() {
+    let model = turnedLayerArtboardModel()
+    model.capturePreviewSnapshot()
+    let store = StateStore()
+    store.setTool("artboard", "hit_artboard_id", "aaa00001")
+    let effects = buildYamlToolEffects(model: model)
+    runEffects([["doc.artboard.move_apply": [
+        "press_x": "150", "press_y": "100",
+        "cursor_x": "230", "cursor_y": "100",
+        "shift_held": "false"
+    ]]], ctx: [:], store: store, platformEffects: effects)
+    #expect(model.document.artboards[0].x == 80.0)
+    #expect(firstLayerRectOrigins(model) == [[0, -80], [112.5, 0]])
+}
+
+/// Alt-drag duplicate under the same layer: only `r_in` (drawn inside) is
+/// copied, and the copy follows the duplicate right on the page. Twin of
+/// Rust's `artboard_duplicate_copies_a_turned_layers_member_judged_where_it_is_drawn`.
+@Test func artboardDuplicateCopiesATurnedLayersMemberJudgedWhereItIsDrawn() {
+    let model = turnedLayerArtboardModel()
+    let store = StateStore()
+    store.setTool("artboard", "hit_artboard_id", "aaa00001")
+    let effects = buildYamlToolEffects(model: model)
+    runEffects([["doc.artboard.duplicate_init": [:]]],
+               ctx: [:], store: store, platformEffects: effects)
+    model.capturePreviewSnapshot()
+    runEffects([["doc.artboard.move_apply": [
+        "press_x": "150", "press_y": "100",
+        "cursor_x": "350", "cursor_y": "100",
+        "shift_held": "false"
+    ]]], ctx: [:], store: store, platformEffects: effects)
+    #expect(model.document.artboards.count == 2)
+    #expect(model.document.artboards.count == 2 && model.document.artboards[1].x == 200.0)
+    #expect(firstLayerRectOrigins(model) == [[0, 0], [112.5, 0], [0, -200]])
+}
+
 // Note: doc.artboard.delete_panel_selected reads target ids from
 // active_document.artboards_panel_selection_ids, which is built by
 // the renderer per-tab. Unit-testing the delete path requires the
