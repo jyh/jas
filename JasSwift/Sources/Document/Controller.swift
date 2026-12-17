@@ -2183,7 +2183,8 @@ public class Controller {
         let doc = model.document
         guard !doc.selection.isEmpty else { return }
         let paths = doc.selection.map(\.path).sorted { $0.lexicographicallyPrecedes($1) }
-        guard paths.count >= 2 else { return }
+        // Two or more, inside a layer: a layer itself is not an operand.
+        guard paths.count >= 2, paths[0].count >= 2 else { return }
         let parent = Array(paths[0].dropLast())
         guard paths.allSatisfy({ Array($0.dropLast()) == parent }) else { return }
         let elements = paths.map { doc.getElement($0) }
@@ -2549,12 +2550,14 @@ public class Controller {
         for path in paths.reversed() {
             newDoc = newDoc.deleteElement(path)
         }
-        let insertPath = paths[0]
-        let layerIdx = insertPath[0]
-        let childIdx = insertPath.count > 1 ? insertPath[1] : 0
-        let layer = newDoc.layers[layerIdx]
-        var newChildren = layer.children
-        newChildren.insert(contentsOf: newElements, at: childIdx)
+        // Into the operands' OWN parent, where the first of them stood, at any
+        // depth: a product made inside a group stays in the group.
+        let first = paths[0].last!
+        func spliced(_ children: [Element]) -> [Element] {
+            var c = children
+            c.insert(contentsOf: newElements, at: first)
+            return c
+        }
         // T4, THE BYSTANDER CLAUSE: the layer names no part of this edit; the
         // op only rebuilds it to reach its target, so every one of ITS fields
         // comes back unchanged. The inline
@@ -2564,14 +2567,16 @@ public class Controller {
         // boolean op — and an inline container rebuild is not a copy API, so no
         // per-copy-API battery would ever have been written for it (§4.1). Rust
         // never had the hole: `layers[i].children_mut()` mutates in place.
-        let newLayer = layer.withChildren(newChildren)
-        var newLayers = newDoc.layers
-        newLayers[layerIdx] = newLayer
-        var newSelection: Selection = []
-        for i in 0..<newElements.count {
-            newSelection.append(ElementSelection.all([layerIdx, childIdx + i]))
+        if parent.count == 1 {
+            let layer = newDoc.layers[parent[0]]
+            var newLayers = newDoc.layers
+            newLayers[parent[0]] = layer.withChildren(spliced(layer.children))
+            newDoc = newDoc.replacing(layers: newLayers)
+        } else if case .group(let g) = newDoc.getElement(parent) {
+            newDoc = newDoc.replaceElement(parent, with: .group(g.withChildren(spliced(g.children))))
         }
-        model.editDocument(newDoc.replacing(layers: newLayers, selection: newSelection))
+        model.editDocument(newDoc.replacing(
+            selection: newElements.indices.map { ElementSelection.all(parent + [first + $0]) }))
     }
 
     /// Re-apply the last destructive or compound-creating boolean op

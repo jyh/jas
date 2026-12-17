@@ -2475,7 +2475,8 @@ impl Controller {
         let mut paths: Vec<ElementPath> =
             doc.selection.iter().map(|es| es.path.clone()).collect();
         paths.sort();
-        if paths.len() < 2 {
+        // Two or more, inside a layer: a layer itself is not an operand.
+        if paths.len() < 2 || paths[0].len() < 2 {
             return;
         }
         // Siblings only.
@@ -3027,34 +3028,15 @@ impl Controller {
             new_doc = new_doc.delete_element(p);
         }
 
-        // Insert new elements starting at paths[0]'s child_idx.
-        let insert_base = paths[0].clone();
-        if insert_base.len() >= 2 {
-            let layer_idx = insert_base[0];
-            let child_idx = insert_base[1];
-            if let Some(layer_children) = new_doc.layers[layer_idx].children_mut() {
-                for (i, elem) in new_elements.iter().enumerate() {
-                    let insert_idx = child_idx + i;
-                    if insert_idx <= layer_children.len() {
-                        layer_children.insert(insert_idx, elem.clone());
-                    } else {
-                        layer_children.push(elem.clone());
-                    }
-                }
-            }
-        }
-
-        // Select the new elements.
+        // Into the operands' OWN parent, where the first of them stood, at
+        // any depth: a product made inside a group stays in the group.
+        let first = paths[0][parent.len()];
         let mut new_selection = Vec::new();
-        if insert_base.len() >= 2 {
-            let layer_idx = insert_base[0];
-            let base_child_idx = insert_base[1];
-            for i in 0..new_elements.len() {
-                let path = vec![layer_idx, base_child_idx + i];
-                if new_doc.get_element(&path).is_some() {
-                    new_selection.push(ElementSelection::all(path));
-                }
-            }
+        for (i, elem) in new_elements.iter().enumerate() {
+            let mut at = parent.clone();
+            at.push(first + i);
+            new_doc = new_doc.insert_element_at(&at, (**elem).clone());
+            new_selection.push(ElementSelection::all(at));
         }
         new_doc.selection = new_selection;
         model.edit_document(new_doc);

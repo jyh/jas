@@ -362,7 +362,7 @@ def apply_destructive_boolean(
         boolean_union,
     )
     from document.artboard import generate_element_id
-    from document.controller import element_ids
+    from document.controller import _insert_element_at, element_ids
     from document.document import ElementSelection, Selection
     from geometry.element import (
         ClosePath,
@@ -387,7 +387,8 @@ def apply_destructive_boolean(
     if not doc.selection:
         return
     paths = sorted(tuple(es.path) for es in doc.selection)
-    if len(paths) < 2 or not paths[0]:
+    # Two or more, inside a layer: a layer itself is not an operand.
+    if len(paths) < 2 or len(paths[0]) < 2:
         return
     # Siblings only.
     parent = paths[0][:-1]
@@ -652,36 +653,14 @@ def apply_destructive_boolean(
     for p in reversed(paths):
         new_doc = new_doc.delete_element(p)
 
-    # Insert new elements starting at paths[0]'s child_idx.
-    insert_base = paths[0]
-    if len(insert_base) >= 2:
-        layer_idx = insert_base[0]
-        child_idx = insert_base[1]
-        layer = new_doc.layers[layer_idx]
-        children = list(layer.children)
-        for i, elem in enumerate(new_elements):
-            insert_idx = child_idx + i
-            if insert_idx <= len(children):
-                children.insert(insert_idx, elem)
-            else:
-                children.append(elem)
-        new_layer = dataclasses.replace(layer, children=tuple(children))
-        new_layers = (
-            new_doc.layers[:layer_idx]
-            + (new_layer,)
-            + new_doc.layers[layer_idx + 1:]
-        )
-        new_doc = dataclasses.replace(new_doc, layers=new_layers)
-
-    # Select the new elements.
+    # Into the operands' OWN parent, where the first of them stood, at any
+    # depth: a product made inside a group stays in the group.
+    first = paths[0][-1]
     new_selection: list[ElementSelection] = []
-    if len(insert_base) >= 2:
-        layer_idx = insert_base[0]
-        base_child_idx = insert_base[1]
-        for i in range(len(new_elements)):
-            path = (layer_idx, base_child_idx + i)
-            if new_doc.get_element_opt(path) is not None:
-                new_selection.append(ElementSelection.all(path))
+    for i, elem in enumerate(new_elements):
+        at = parent + (first + i,)
+        new_doc = _insert_element_at(new_doc, at, elem)
+        new_selection.append(ElementSelection.all(at))
     new_doc = dataclasses.replace(new_doc, selection=Selection.of(new_selection))
     model.edit_document(new_doc)
 
