@@ -2464,7 +2464,8 @@ impl Controller {
         };
         use crate::geometry::element::{CommonProps, Fill, PolygonElem, Stroke};
         use crate::geometry::live::{
-            apply_operation, element_to_polygon_set, CompoundOperation,
+            apply_operation, element_to_placed_polygon_set, element_to_polygon_set,
+            map_polygon_set, wear_one_frame, CompoundOperation,
         };
 
         let doc = model.document();
@@ -2507,11 +2508,24 @@ impl Controller {
         )> = Vec::new();
         let precision = options.precision;
 
+        // Operands that all wear one transform are combined in their own
+        // points, and the product wears it. Otherwise each is placed in the
+        // parent's space first, and every output is carried back through what
+        // it wears, below.
+        let one_frame = wear_one_frame(&elements);
+        let operand_set = |e: &Rc<Element>| {
+            if one_frame {
+                element_to_polygon_set(e, precision)
+            } else {
+                element_to_placed_polygon_set(e, precision)
+            }
+        };
+
         match op_name {
             "union" | "intersection" | "exclude" => {
                 let operand_sets: Vec<PolygonSet> = elements
                     .iter()
-                    .map(|e| element_to_polygon_set(e, precision))
+                    .map(operand_set)
                     .collect();
                 let op = match op_name {
                     "union" => CompoundOperation::Union,
@@ -2596,11 +2610,9 @@ impl Controller {
             }
             "subtract_front" | "crop" => {
                 // Frontmost (= last in path order) consumed.
-                let cutter = element_to_polygon_set(
-                    elements.last().unwrap(), precision,
-                );
+                let cutter = operand_set(elements.last().unwrap());
                 for survivor in &elements[..elements.len() - 1] {
-                    let survivor_set = element_to_polygon_set(survivor, precision);
+                    let survivor_set = operand_set(survivor);
                     let result = if op_name == "crop" {
                         boolean_intersect(&survivor_set, &cutter)
                     } else {
@@ -2619,9 +2631,9 @@ impl Controller {
                 }
             }
             "subtract_back" => {
-                let cutter = element_to_polygon_set(&elements[0], precision);
+                let cutter = operand_set(&elements[0]);
                 for survivor in &elements[1..] {
-                    let survivor_set = element_to_polygon_set(survivor, precision);
+                    let survivor_set = operand_set(survivor);
                     let result = boolean_subtract(&survivor_set, &cutter);
                     outputs.push((
                         result,
@@ -2640,7 +2652,7 @@ impl Controller {
                 // overlap relabels to the incoming index (now frontmost).
                 let mut accumulator: Vec<(PolygonSet, usize)> = Vec::new();
                 for (i, op_elem) in elements.iter().enumerate() {
-                    let op_set = element_to_polygon_set(op_elem, precision);
+                    let op_set = operand_set(op_elem);
                     let mut new_acc: Vec<(PolygonSet, usize)> = Vec::new();
                     let mut remaining = op_set.clone();
                     for (existing_region, existing_idx) in &accumulator {
@@ -2742,7 +2754,7 @@ impl Controller {
                 // paint. Frontmost (i = N-1) is untouched.
                 let operand_sets: Vec<PolygonSet> = elements
                     .iter()
-                    .map(|e| element_to_polygon_set(e, precision))
+                    .map(operand_set)
                     .collect();
                 // Each survivor carries the OPERAND INDEX it came from, not a
                 // snapshot of that operand's `common`. Which identity an
@@ -2898,7 +2910,7 @@ impl Controller {
         // produce when run on the polygon result.
         use crate::geometry::element::{FillRule, PathCommand, PathElem};
         let mut new_elements: Vec<Rc<Element>> = Vec::new();
-        for (ps, fill, stroke, common, profile) in outputs {
+        for (ps, fill, stroke, mut common, profile) in outputs {
             if op_name == "divide"
                 && options.divide_remove_unpainted
                 && fill.is_none()
@@ -2906,7 +2918,7 @@ impl Controller {
             {
                 continue;
             }
-            let kept: Vec<Vec<(f64, f64)>> = ps
+            let mut kept: Vec<Vec<(f64, f64)>> = ps
                 .into_iter()
                 .map(|ring| {
                     if options.remove_redundant_points {
@@ -2917,6 +2929,12 @@ impl Controller {
                 })
                 .filter(|r| r.len() >= 3)
                 .collect();
+            if let (false, Some(worn)) = (one_frame, common.transform) {
+                match worn.inverse() {
+                    Some(back) => kept = map_polygon_set(kept, &back),
+                    None => common.transform = None,
+                }
+            }
             match kept.len() {
                 0 => {}
                 // A single ring is a Polygon — UNLESS the survivor carried a
@@ -6115,6 +6133,40 @@ mod tests {
         let mut model = two_overlapping_rects();
         Controller::apply_destructive_boolean(&mut model, "intersection", &BooleanOptions::default());
         assert_eq!(top_children_count(&model), 1);
+    }
+
+    /// A square drawn 1e8 wide and scaled down to 10 by a matrix too small to
+    /// invert. The cut cannot be carried back through it, so the survivor drops
+    /// the matrix and keeps the points where they are seen. The shared cases
+    /// (`actions/boolean.json`) cannot say this: their text rounds a matrix to
+    /// six decimals.
+    #[test]
+    fn a_survivor_whose_matrix_has_no_inverse_keeps_its_place() {
+        let cutter = make_rect(0.0, 0.0, 10.0, 10.0);
+        let mut survivor = make_rect(0.0, 0.0, 1e8, 1e8);
+        let tiny = Transform { a: 1e-7, b: 0.0, c: 0.0, d: 1e-7, e: 5.0, f: 0.0 };
+        assert!(tiny.inverse().is_none());
+        survivor.common_mut().transform = Some(tiny);
+        let layer = Element::Layer(LayerElem {
+            children: vec![Rc::new(cutter), Rc::new(survivor)],
+            isolated_blending: false,
+            knockout_group: false,
+            common: CommonProps::default(),
+            color: None,
+        });
+        let doc = Document {
+            layers: vec![layer],
+            selection: vec![ElementSelection::all(vec![0, 0]), ElementSelection::all(vec![0, 1])],
+            ..Document::default()
+        };
+        let mut model = Model::new(doc, None);
+        Controller::apply_destructive_boolean(&mut model, "subtract_back", &BooleanOptions::default());
+        let child = model.document().layers[0].children().unwrap()[0].clone();
+        assert!(child.common().transform.is_none());
+        let (x, y, w, h) = child.bounds();
+        for (got, want) in [(x, 10.0), (y, 0.0), (w, 5.0), (h, 10.0)] {
+            assert!((got - want).abs() < 1e-6, "{:?}", child.bounds());
+        }
     }
 
     #[test]

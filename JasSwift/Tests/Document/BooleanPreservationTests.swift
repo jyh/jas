@@ -576,3 +576,48 @@ private func twoMemberModel(aName: String?, bName: String?,
         }
     }
 }
+
+// MARK: - §3.6, the MERGE row: a group of one survives, a group of more is N→1
+
+// On `richPair` both rects carry the same fill, so the two trimmed survivors
+// ([0..5] from the back, [5..15] from the front) merge into one [0..15] bar.
+// Twins of Rust's `boolean_merge_*`.
+
+@Test func booleanMergeOfTwoContributorsMintsAFreshId() {
+    let m = richPair(backName: "hull", frontName: "keel", backOpacity: 0.25, frontOpacity: 0.75)
+    let before = m.document.elementIds
+    Controller(model: m).applyDestructiveBoolean("merge")
+    let out = onlyChild(m)
+    let (bx, by, bw, bh) = polygonPointBBox(out)
+    #expect(abs(bx) < 1e-9 && abs(by) < 1e-9 && abs(bw - 15) < 1e-9 && abs(bh - 10) < 1e-9,
+            "merge bbox should be [0..15]x[0..10], got \(bx),\(by),\(bw),\(bh)")
+    #expect(out.id != nil, "an identity was at stake, so the product wears one")
+    #expect(!before.contains(out.id ?? ""), "the product wears a contributor's id: \(out.id ?? "")")
+}
+
+@Test func booleanMergeNameCarriesFromTheOnlyAssertingContributor() {
+    let m = richPair(backName: "hull", frontName: nil, backOpacity: 0.25, frontOpacity: 0.75)
+    Controller(model: m).applyDestructiveBoolean("merge")
+    #expect(onlyChild(m).name == "hull", "the only name asserted must survive the merged group")
+}
+
+@Test func booleanMergeDisagreeingNameFallsToTheDefaultAndPaintStaysTheFrontmosts() {
+    let m = richPair(backName: "hull", frontName: "keel", backOpacity: 0.25, frontOpacity: 0.75)
+    Controller(model: m).applyDestructiveBoolean("merge")
+    let out = onlyChild(m)
+    #expect(out.name == nil, "two asserted names disagree")
+    #expect(out.opacity == 0.75, "opacity is paint: the frontmost contributor's")
+    #expect(out.blendMode == .multiply)
+    #expect(out.visibility == .outline, "the contributors agree on it")
+    #expect(out.fill != nil && out.stroke != nil)
+}
+
+@Test func booleanMergeGroupOfOneKeepsItsOwnIdentity() {
+    let m = richPair(backName: "hull", frontName: "keel", backOpacity: 0.25, frontOpacity: 0.75)
+    let red = withFill(m.document.getElement([0, 0]), fill: Fill(color: Color(r: 1, g: 0, b: 0)))
+    m.editDocument(m.document.replaceElement([0, 0], with: red))
+    Controller(model: m).applyDestructiveBoolean("merge")
+    let kids = m.document.layers[0].children
+    #expect(kids.map(\.id) == ["id-back", "id-front"], "different fills never merge, and each survivor keeps its id")
+    #expect(kids.map(\.name) == ["hull", "keel"])
+}

@@ -1390,6 +1390,55 @@ pub(crate) fn element_to_polygon_set_with(
     }
 }
 
+/// Whether the elements' own points can be compared as they stand: every leaf
+/// wears the same transform, and no container adds one of its own.
+///
+/// Then an operation may work on the points as stored and its product wears
+/// that one transform. JasSwift and the reference carry the same function.
+pub(crate) fn wear_one_frame(elems: &[Rc<Element>]) -> bool {
+    fn agrees(e: &Element, worn: &mut Option<Option<Transform>>) -> bool {
+        let t = e.common().transform;
+        let children = match e {
+            Element::Group(g) => &g.children,
+            Element::Layer(l) => &l.children,
+            _ => return *worn.get_or_insert(t) == t,
+        };
+        t.is_none() && children.iter().all(|c| agrees(c, worn))
+    }
+    let mut worn = None;
+    elems.iter().all(|e| agrees(e, &mut worn))
+}
+
+/// The element's region where its PARENT sees it: its own points carried
+/// through its transform, and a container's members through theirs first.
+///
+/// [`element_to_polygon_set`] answers in the element's own coordinates, where
+/// two elements wearing different transforms cannot be compared.
+pub(crate) fn element_to_placed_polygon_set(elem: &Element, precision: f64) -> PolygonSet {
+    let placed_members = |children: &[Rc<Element>]| {
+        let mut sets = children.iter().map(|c| element_to_placed_polygon_set(c, precision));
+        let Some(first) = sets.next() else { return PolygonSet::new() };
+        sets.fold(first, |acc, s| boolean::boolean_union(&acc, &s))
+    };
+    let rings = match elem {
+        Element::Group(g) => placed_members(&g.children),
+        Element::Layer(l) => placed_members(&l.children),
+        _ => element_to_polygon_set(elem, precision),
+    };
+    match elem.common().transform {
+        Some(t) => map_polygon_set(rings, &t),
+        None => rings,
+    }
+}
+
+/// Every point of every ring through `t`.
+pub(crate) fn map_polygon_set(rings: PolygonSet, t: &Transform) -> PolygonSet {
+    rings
+        .into_iter()
+        .map(|ring| ring.into_iter().map(|(x, y)| t.apply_point(x, y)).collect())
+        .collect()
+}
+
 /// A container's region: the UNION of its members' regions (spec's S4 §1;
 /// BOOLEAN.md "Groups"; row 346). This used to CONCATENATE the members'
 /// rings, and a bare polygon set is read even-odd, so two overlapping members

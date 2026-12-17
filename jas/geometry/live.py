@@ -32,6 +32,7 @@ if TYPE_CHECKING:
         Element,
         ElementRef,
         ElementResolver,
+        Transform,
     )
 
 
@@ -145,6 +146,53 @@ def element_to_polygon_set_with(
     if isinstance(elem, (Line, Text)):
         return []
     return []
+
+
+def wear_one_frame(elems) -> bool:
+    """Whether the elements' own points can be compared as they stand: every
+    leaf wears the same transform, and no container adds one of its own.
+
+    Then an operation may work on the points as stored and its product wears
+    that one transform. Mirrors the Rust ``wear_one_frame``.
+    """
+    from geometry.element import Group, Layer
+
+    worn: list = []
+
+    def agrees(e) -> bool:
+        t = getattr(e, "transform", None)
+        if isinstance(e, (Group, Layer)):
+            return t is None and all(agrees(c) for c in e.children)
+        worn.append(t)
+        return worn[0] == t
+
+    return all(agrees(e) for e in elems)
+
+
+def element_to_placed_polygon_set(elem: "Element", precision: float) -> PolygonSet:
+    """The element's region where its PARENT sees it: its own points carried
+    through its transform, and a container's members through theirs first.
+
+    ``element_to_polygon_set`` answers in the element's own coordinates, where
+    two elements wearing different transforms cannot be compared. Mirrors the
+    Rust ``element_to_placed_polygon_set``.
+    """
+    from geometry.element import Group, Layer
+
+    if isinstance(elem, (Group, Layer)):
+        rings: PolygonSet = []
+        for i, child in enumerate(elem.children):
+            placed = element_to_placed_polygon_set(child, precision)
+            rings = placed if i == 0 else boolean_union(rings, placed)
+    else:
+        rings = element_to_polygon_set(elem, precision)
+    t = getattr(elem, "transform", None)
+    return rings if t is None else map_polygon_set(rings, t)
+
+
+def map_polygon_set(rings: PolygonSet, t: "Transform") -> PolygonSet:
+    """Every point of every ring through ``t``."""
+    return [[t.apply_point(x, y) for x, y in ring] for ring in rings]
 
 
 def _union_of_members(
