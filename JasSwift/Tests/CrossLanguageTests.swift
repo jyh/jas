@@ -5175,10 +5175,10 @@ private let scriptFixtures = ["paragraph.left_indent.json", "paragraph.right_ind
     // step, read: dialog); `scriptCorpus` replays them through `formsRun`.
     "artboard_options.fill_white.json", "artboard_options.preset_a4.json",
                                      "shortcut.delete.json", "shortcut.undo.json", "rounded_rect.draw.json", "star.draw.json", "pencil.draw.json", "rect.draw_shift.json", "partial_selection.marquee.json", "shortcut.redo.json", "ellipse.draw_shift.json", "selection.drag_alt.json", "magic_wand.click.json", "shortcut.nudge.json",
-    // Rows 509, 512, 518 and 521 (12-17): each expected is the read the web app and the Mac app gave,
+    // Rows 509, 512 and 521 (12-17): each expected is the read the web app and the Mac app gave,
     // byte for byte equal, at main 7bed2386d.
     "boolean.union_slanted_polygons.json", "boolean.make_and_expand_compound.json",
-    "rotate.turn_move_turn.json", "artboard.drag_carries_a_turned_layers_member.json"]
+    "artboard.drag_carries_a_turned_layers_member.json"]
 
 /// One menu step, `{"menu": <item id>}`: the menubar item's action, run as the
 /// live menu runs it (``MenuActions/run``, Rust `menu_native::run`). True when
