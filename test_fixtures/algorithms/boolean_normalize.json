@@ -39,25 +39,25 @@
     "min_inside_probes_per_vector": {
       "anchor": 13
     },
-    "_min_inside_probes_per_vector_why": "THE INFORMATION FLOOR; see boolean.json's entry for the failure it exists to catch. It counts the accepted probes landing INSIDE the region under test, read from the INPUT under its declared rule and never from the output, so a wrong or runaway output cannot talk its way past it. CHARGED TO THE ANCHOR LANE, WHICH IS THE LANE IT WAS DERIVED FROM: 13 is the CORPUS MINIMUM over the seedless lattice, set by pinch_at_revisited_vertex, whose two 4x4 lobes sit in a 14x14 sampling box; the next are simple_triangle_passthrough at 14 and t_junction_self_touch_bowtie at 16, and the maximum is 30. It is higher than boolean's 3 because every vector here is a canonicalisation of ONE input, so the region always fills a decent share of its own bounding box, where boolean's intersections can be a sliver of the operand hull. The old justification -- `derived from the anchor lane, so the 24 generative draws can only add and the seed cannot make it flaky` -- was a true statement about the floor's STABILITY and a false one about what it measured, because the comparison was against the union and draws that can only add can also be the only thing there.",
+    "_min_inside_probes_per_vector_why": "THE INFORMATION FLOOR; see boolean.json's entry for the failure it exists to catch. It counts the accepted probes landing INSIDE the region under test, read from the INPUT under its declared rule and never from the output, so a wrong or runaway output cannot talk its way past it. CHARGED TO THE ANCHOR LANE, WHICH IS THE LANE IT WAS DERIVED FROM: 13 is the CORPUS MINIMUM over the seedless lattice, set by pinch_at_revisited_vertex, whose two 4x4 lobes sit in a 14x14 sampling box, and turned_rectangles_sharing_edge_lines_nonzero; the next are simple_triangle_passthrough and strips_crossed_by_a_bar_nonzero_union at 14 and t_junction_self_touch_bowtie at 16, and the maximum is 30 (2026-12-16). It is higher than boolean's 3 because every vector here is a canonicalisation of ONE input, so the region always fills a decent share of its own bounding box, where boolean's intersections can be a sliver of the operand hull. The old justification -- `derived from the anchor lane, so the 24 generative draws can only add and the seed cannot make it flaky` -- was a true statement about the floor's STABILITY and a false one about what it measured, because the comparison was against the union and draws that can only add can also be the only thing there.",
     "no_information_floor": {
-      "generative": "AS boolean.json, and measured on this corpus too: 24 uniform draws cannot carry a per-vector information floor. Over 300 seeds simple_triangle_passthrough and t_junction_self_touch_bowtie each reached ZERO probes inside at least once, so any floor of 1 or more here would be flaky, and a flaky floor is lowered until it is vacuous. This family's regions fill more of their boxes than boolean's, so it is closer to affordable than boolean's is -- and that is exactly why it is declared rather than quietly set to a number that works most of the time. The information guarantee is the ANCHOR lane's (64 of the 88 probes, seedless, floored at 13 above); this lane is held to a POPULATION floor (18 per vector) and to a fixture-wide total (342), so a generative lane that stopped running still reds."
+      "generative": "AS boolean.json, and measured on this corpus too: 24 uniform draws cannot carry a per-vector information floor. Over 300 seeds simple_triangle_passthrough and t_junction_self_touch_bowtie each reached ZERO probes inside at least once, so any floor of 1 or more here would be flaky, and a flaky floor is lowered until it is vacuous. This family's regions fill more of their boxes than boolean's, so it is closer to affordable than boolean's is -- and that is exactly why it is declared rather than quietly set to a number that works most of the time. The information guarantee is the ANCHOR lane's (64 of the 88 probes, seedless, floored at 13 above); this lane is held to a POPULATION floor (18 per vector) and to a fixture-wide total (396), so a generative lane that stopped running still reds."
     },
-    "min_rulable_vectors": 19,
+    "min_rulable_vectors": 22,
     "min_checks_per_probe_lane": {
-      "anchor": 1216,
-      "generative": 342
+      "anchor": 1408,
+      "generative": 396
     },
-    "_min_checks_per_probe_lane_why": "THE FIXTURE-WIDE HALF OF THE SAME REPAIR: min_checks_per_lane below is the SUM, and a sum is paid by whichever half has it. DERIVED, and the derivation is machine-checked so the numbers cannot drift apart in this file: min_accepted_per_vector[lane] x min_rulable_vectors, so 64 x 19 = 1216 and 18 x 19 = 342. For scale, the measured anchor total is exactly 1216 and the generative total ranges 454 to 456 across 300 seeds.",
-    "min_checks_per_lane": 1558,
-    "_min_checks_per_lane_why": "DERIVED: the sum of min_checks_per_probe_lane, 1216 + 342. Derived rather than pinned at the measured total (about 1670) so the generative lane's variation cannot make the floor flaky. It is the LANGUAGE lane's total (rust, swift), which is the axis --reconcile iterates; the probe-lane split above is the axis a union total cannot see.",
+    "_min_checks_per_probe_lane_why": "THE FIXTURE-WIDE HALF OF THE SAME REPAIR: min_checks_per_lane below is the SUM, and a sum is paid by whichever half has it. DERIVED, and the derivation is machine-checked so the numbers cannot drift apart in this file: min_accepted_per_vector[lane] x min_rulable_vectors, so 64 x 22 = 1408 and 18 x 22 = 396. For scale, the measured anchor total is exactly 1408; at 19 vectors (2026-08-01) the generative total ranged 454 to 456 across 300 seeds.",
+    "min_checks_per_lane": 1804,
+    "_min_checks_per_lane_why": "DERIVED: the sum of min_checks_per_probe_lane, 1408 + 396. Derived rather than pinned at the measured total (about 1930) so the generative lane's variation cannot make the floor flaky. It is the LANGUAGE lane's total (rust, swift), which is the axis --reconcile iterates; the probe-lane split above is the axis a union total cannot see.",
     "min_witnesses": {
-      "declares_nonzero": 5,
+      "declares_nonzero": 8,
       "declares_evenodd_explicitly": 4,
-      "input_ring_is_not_simple": 11,
-      "input_has_multiple_rings": 5
+      "input_ring_is_not_simple": 12,
+      "input_has_multiple_rings": 8
     },
-    "_min_witnesses_why": "The rule is the only thing this function SPENDS, so a corpus with no non-zero vector -- or none that declares even-odd explicitly, which is the other half of every pinned PAIR here -- watches the rule-reading half of the law with nothing, however many vectors it holds. `input_ring_is_not_simple` is the witness that canonicalisation is being asked to do something: a corpus of already-canonical inputs cannot tell this function from the identity, and eleven of these inputs are figure-eights, bowties, pinches, slits, retrograde loops or doubly-traced squares. `input_has_multiple_rings` witnesses `the rule reads the whole set at once`. Each floor equals the authored count.",
+    "_min_witnesses_why": "The rule is the only thing this function SPENDS, so a corpus with no non-zero vector -- or none that declares even-odd explicitly, which is the other half of every pinned PAIR here -- watches the rule-reading half of the law with nothing, however many vectors it holds. `input_ring_is_not_simple` is the witness that canonicalisation is being asked to do something: a corpus of already-canonical inputs cannot tell this function from the identity, and twelve of these inputs are figure-eights, bowties, pinches, slits, hairline spikes, retrograde loops or doubly-traced squares. `input_has_multiple_rings` witnesses `the rule reads the whole set at once`. Each floor equals the authored count.",
     "unrulable": {
       "empty_input_yields_empty": "an input with no vertex denotes the empty region and offers no place to put a probe, so there is no membership question to ask. The vector still earns its keep through the `expected` golden (0 rings, 0 area); it is the LAW that cannot rule it, not the corpus that cannot use it."
     },
@@ -70,8 +70,8 @@
       "name": "normalisation_that_does_not_spend_the_rule",
       "provenance": "THE PRE-2026-07-26 STATE, recorded in transcripts/BOOLEAN.md's 'Superseded reading, for the record': 'the tree contradicted itself: algorithms/boolean declared even-odd with orientation outside the contract, while algorithms/boolean_normalize documented its input as non-zero winding', which clause 3 closed with 'canonicalization SPENDS the rule ... this is the single place a declared rule is interpreted'. Its artist-visible symptom is stated one section up in the same document: 'a document declaring fill-rule=nonzero would be silently reinterpreted by a boolean operation, and the artist would get a hole they never drew.' The mutant hands the input's rings straight back, to be read even-odd downstream -- a rule unspent.",
       "_why_this_one": "It attacks BOTH halves of the law, and the two sets of vectors it reaches barely overlap. On a non-zero vector it is a WRONG REGION and the membership clause refuses it; on a self-crossing, pinched, retraced or doubly-traced input it is a NON-SIMPLE RING and the structural clause refuses it. boolean.json's mutant is the mirror image -- structural teeth almost everywhere and membership teeth nowhere -- so between them the two families keep both clauses measured. PER-CLAUSE TEETH, RE-MEASURED 2026-08-01 AFTER F1: rejected 11 times by `every output ring is simple`, once by membership (a non-zero vector whose region changes), once by laminarity (overlapping_rings_nonzero_union, whose two input rings partially overlap) and ZERO times by containment -- which is expected and not a gap in this mutant, because handing the input's own rings back cannot put a vertex outside the input's box. It reaches three of the law's four clauses, more than any other registered mutant in the tree, which is why the ordering inside the law puts the STRUCTURAL verdict before the membership one -- returning at the first wrong point would leave laminarity unreachable on any output that is both misshapen and mis-membered.",
-      "min_discriminating": 13,
-      "_min_discriminating_why": "MEASURED on this corpus, 2026-08-01: 13 of 19 rulable vectors. Toothless, honestly, on the six whose input is already canonical under the rule it declares (simple_square_passthrough, simple_triangle_passthrough, consecutive_duplicates_deduped, nested_co_oriented_rings_evenodd_hole, rings_sharing_a_collinear_edge_evenodd, rings_sharing_a_collinear_edge_nonzero_fuse -- the last because a shared collinear edge fuses into the same REGION either way, which is exactly what that pair was authored to show)."
+      "min_discriminating": 16,
+      "_min_discriminating_why": "MEASURED on this corpus, 2026-12-16: 16 of 22 rulable vectors (13 of 19 on 2026-08-01). Toothless, honestly, on the six whose input is already canonical under the rule it declares (simple_square_passthrough, simple_triangle_passthrough, consecutive_duplicates_deduped, nested_co_oriented_rings_evenodd_hole, rings_sharing_a_collinear_edge_evenodd, rings_sharing_a_collinear_edge_nonzero_fuse -- the last because a shared collinear edge fuses into the same REGION either way, which is exactly what that pair was authored to show)."
     }
   },
   "vectors": [
@@ -290,6 +290,50 @@
       "expected": {
         "area": 0.0,
         "ring_count": 0,
+        "all_rings_simple": true
+      }
+    },
+    {
+      "name": "strips_crossed_by_a_bar_nonzero_union",
+      "fill_rule": "nonzero",
+      "_derivation": "Two strips 10 long and 1.5 high, 1.5 apart, crossed by a bar 2 wide and 5.5 high. The span nearest the middle of the lower strip's lower-left edge is the edge straight across, 1.5 away, so the point that decides which side of a span is filled must be taken short of its nearest neighbour: taken the whole distance out it lies ON that neighbour, the strips' edges are dropped and 4.5 is left. Union area 15 + 15 + 11 - 3 - 3 = 35, one ring of 20 vertices.",
+      "input": [
+        [[0,0],[10,0],[10,1.5],[0,1.5]],
+        [[0,3],[10,3],[10,4.5],[0,4.5]],
+        [[4,-0.5],[6,-0.5],[6,5],[4,5]]
+      ],
+      "expected": {
+        "area": 35.0,
+        "ring_count": 1,
+        "all_rings_simple": true
+      }
+    },
+    {
+      "name": "turned_rectangles_sharing_edge_lines_nonzero",
+      "fill_rule": "nonzero",
+      "_derivation": "Three sets of cells of 100, turned 30 degrees: a 3x2 rectangle, a 2x1 strip inside it along its top edge, and a 1x1 square standing on that edge at the corner. Non-zero: 6 + 1 = 7 cells, area 70000, one ring. The shapes' edges lie on two shared lines up to rounding only; taking that rounding for crossings lost half of the region.",
+      "input": [
+        [[0.0,0.0],[259.8076211353316,149.99999999999997],[159.8076211353316,323.2050807568877],[-99.99999999999999,173.20508075688775]],
+        [[-49.99999999999999,86.60254037844388],[123.20508075688775,186.60254037844385],[73.20508075688777,273.20508075688775],[-99.99999999999999,173.20508075688775]],
+        [[-99.99999999999999,173.20508075688775],[-13.39745962155611,223.20508075688775],[-63.397459621556095,309.8076211353316],[-149.99999999999997,259.8076211353316]]
+      ],
+      "expected": {
+        "area": 70000.0,
+        "ring_count": 1,
+        "all_rings_simple": true
+      }
+    },
+    {
+      "name": "hairline_spike_tip_on_a_lobes_corner_nonzero",
+      "fill_rule": "nonzero",
+      "_derivation": "A spike 64 long whose tip is at the origin, and a five-cornered shape (0,0) (240,-320) (480,-320) (480,160) (240,160) with a corner there too. The shape's area is 240 * 480 + 240 * 480 / 2 = 172800. The spike's is 0.00006 (by its five corners: its cap is 4 long and 1e-5 to 2e-5 high), and nothing overlaps, so the region is 172800.0001 at four decimals, in two rings. One spike vertex, (-60, 2e-14), is on the spike's other edge up to rounding; left unjoined, the shape's boundary was chained wrongly and 177919.9997 came back.",
+      "input": [
+        [[-64,0],[0,0],[-60,2e-14],[-60,1e-05],[-64,2e-05]],
+        [[0,0],[240,-320],[480,-320],[480,160],[240,160]]
+      ],
+      "expected": {
+        "area": 172800.00006,
+        "ring_count": 2,
         "all_rings_simple": true
       }
     }

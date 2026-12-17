@@ -329,8 +329,9 @@ swatch_options:
               checked: "dialog.preview"
           - type: spacer
             style: { flex: 1 }
-          - { type: button, label: "Cancel", action: dismiss_dialog }
-          - type: button
+          - { id: swatch_options_cancel, type: button, label: "Cancel", action: dismiss_dialog }
+          - id: swatch_options_ok
+            type: button
             label: "OK"
             action: swatch_options_confirm
             variant: primary

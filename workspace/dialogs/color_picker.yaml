@@ -207,7 +207,8 @@ color_picker:
                     layout: column
                     style: { gap: 6 }
                     children:
-                      - type: button
+                      - id: cp_ok
+                        type: button
                         label: "OK"
                         variant: primary
                         style: { padding: "6 20" }
@@ -234,9 +235,9 @@ color_picker:
                               # dialog it was opened over (open_color_picker's
                               # result_to).
                               - close_dialog: { result: "dialog.color" }
-                      - { type: button, label: "Cancel", action: dismiss_dialog,
+                      - { id: cp_cancel, type: button, label: "Cancel", action: dismiss_dialog,
                           style: { padding: "6 20" } }
-                      - { type: button, label: "Color Swatches",
+                      - { id: cp_color_swatches, type: button, label: "Color Swatches",
                           style: { padding: "6 20", opacity: 0.5 } }
 
               # Separator

@@ -62,6 +62,24 @@ def _line_distance(a1: Point, a2: Point, p: Point) -> float:
     return abs((p[0] - a1[0]) * dy - (p[1] - a1[1]) * dx) / length
 
 
+def _on_one_line(a1: Point, a2: Point, b1: Point, b2: Point) -> bool:
+    """Are the two segments on one line: both ends of either within
+    `COLLINEAR_EPS` of the line through the other?
+
+    Asked before the determinant is believed. `DENOM_EPS` is absolute and a
+    determinant grows with the product of the lengths, so for a slanted
+    collinear pair it is rounding, often over the threshold, and the
+    parameters divided by it are rounding over rounding.
+    """
+    return (
+        _line_distance(a1, a2, b1) <= COLLINEAR_EPS
+        and _line_distance(a1, a2, b2) <= COLLINEAR_EPS
+    ) or (
+        _line_distance(b1, b2, a1) <= COLLINEAR_EPS
+        and _line_distance(b1, b2, a2) <= COLLINEAR_EPS
+    )
+
+
 def _project_param(a1: Point, a2: Point, p: Point) -> float:
     """Parameter of `p` projected onto segment `a1`-`a2`, clamped to `[0, 1]`.
     Returns 0 for a degenerate segment.
@@ -100,7 +118,21 @@ def split_points(
     dyb = b2[1] - b1[1]
     denom = dxa * dyb - dya * dxb
 
-    if abs(denom) > DENOM_EPS:
+    one_line = _on_one_line(a1, a2, b1, b2)
+    if not one_line:
+        # Two segments off each other's line meet at most once, so a shared end
+        # IS the meeting. Computed instead, at a grazing angle it lands beside
+        # the vertex.
+        for p, s, q, t in (
+            (a1, 0.0, b1, 0.0),
+            (a1, 0.0, b2, 1.0),
+            (a2, 1.0, b1, 0.0),
+            (a2, 1.0, b2, 1.0),
+        ):
+            if p == q:
+                return [(p, s, t)]
+
+    if abs(denom) > DENOM_EPS and not one_line:
         dxab = a1[0] - b1[0]
         dyab = a1[1] - b1[1]
         s = (dxb * dyab - dyb * dxab) / denom
@@ -130,10 +162,7 @@ def split_points(
     len2a = dxa * dxa + dya * dya
     if len2a <= 0.0:
         return []
-    if (
-        _line_distance(a1, a2, b1) > COLLINEAR_EPS
-        or _line_distance(a1, a2, b2) > COLLINEAR_EPS
-    ):
+    if not one_line:
         return []
 
     # Project b's endpoints into a's parameter space (unclamped).

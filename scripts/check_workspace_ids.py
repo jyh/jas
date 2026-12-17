@@ -57,8 +57,16 @@ verb resolves through the UNION of ``actions:`` and ``native_intercepts:``
 runtime and a native port disagree about who handles it, silently. So the two
 tables are ONE namespace here.
 
+THE ONE CLAUSE ABOUT A MISSING ID: every button in a DIALOG carries one. An
+input script's dialog step names a widget by its id, so a Cancel or OK without one is
+a button no script can press. On 2026-12-16, 55 of the 104 dialog buttons had none, and
+the Boolean Options dialog had never been read by a script on any build for that
+reason alone. A label is not a substitute: 24 dialogs have a "Cancel".
+
 WHAT IT DOES NOT COVER, and why
 -------------------------------
+* A missing id anywhere else. Panel buttons, inputs and layout nodes without one
+  are legal; a panel row's buttons are addressed by position.
 * ``workspace/tests/**`` -- corpus fixtures. ``load_workspace`` never reads
   them; they are input to the corpus compilers, which key on the case ``name``
   and are gated by their own freshness checks.
@@ -124,6 +132,8 @@ LOADED_SUBDIRS = KEYED_SUBDIRS + MERGED_SUBDIRS
 ELEMENT_EDGES = ("children", "content", "title_bar", "buttons", "tabs")
 # The menubar is its own tree shape: a list of menus, each with `items`.
 MENU_EDGES = ("items",)
+# The element types the missing-id clause covers, in dialogs only.
+BUTTON_TYPES = ("button", "icon_button")
 
 YAML_SUFFIXES = (".yaml", ".yml")
 
@@ -188,6 +198,7 @@ class Registry:
     def __init__(self):
         self.first = {}
         self.findings = []
+        self.unnamed = []           # dialog buttons with no id
         self.counts = {}
 
     def add(self, namespace, ident, site, collector):
@@ -262,6 +273,23 @@ def _collect_element_ids(node, where, namespace, reg, collector, edges=ELEMENT_E
             else:
                 _collect_element_ids(child, where, namespace, reg, collector,
                                      edges, at_root=False)
+
+
+def _collect_dialog_buttons(node, where, dialog, reg):
+    """Every button along a dialog's element edges; one with no string id is
+    recorded as unnamed, by its label and its site."""
+    if not _is_map(node):
+        return
+    if _scalar(_get(node, "type")) in BUTTON_TYPES:
+        reg.counts["dialog-buttons"] = reg.counts.get("dialog-buttons", 0) + 1
+        if not isinstance(_scalar(_get(node, "id")), str):
+            reg.unnamed.append({"dialog": dialog, "label": _scalar(_get(node, "label")),
+                                "site": _site(where, node)})
+    for edge in ELEMENT_EDGES:
+        child = _get(node, edge)
+        if child is not None:
+            for item in _items(child) if _is_seq(child) else [child]:
+                _collect_dialog_buttons(item, where, dialog, reg)
 
 
 def _normalize_chord(text):
@@ -402,6 +430,8 @@ def evaluate(docs):
                 collector = "dialog-widgets" if subdir == "dialogs" else "template-widgets"
                 _collect_element_ids(value_node, relpath, f"{owner}:{key} element id",
                                      reg, collector)
+                if subdir == "dialogs":
+                    _collect_dialog_buttons(value_node, relpath, key, reg)
 
     return reg
 
@@ -474,7 +504,7 @@ def tracked_workspace_yaml(root=ROOT):
 # in its namespace, which is indistinguishable from a namespace with none.
 COLLECTORS = ("mapping-keys", "top-level", "layout", "menubar", "shortcuts",
               "action-verb", "panels", "tools", "concepts", "dialogs",
-              "templates", "panel-widgets", "dialog-widgets", "template-widgets",
+              "templates", "panel-widgets", "dialog-widgets", "dialog-buttons", "template-widgets",
               "concept-operations", "concept-constraints")
 
 
@@ -543,6 +573,23 @@ def _self_test():
         if not (f["first"] and f["second"] and f["first"] != f["second"]):
             failures.append(f"{label}: the finding did not name two distinct sites")
 
+    # 5b. A DIALOG BUTTON WITH NO ID IS RED, and it is named by dialog, label and
+    #     site. The same button in a PANEL stays green: the clause is dialogs'.
+    if reg.unnamed:
+        failures.append(f"the clean fixture reported unnamed buttons: {reg.unnamed}")
+    bare = dict(clean)
+    bare["workspace/dialogs/first.yaml"] = bare["workspace/dialogs/first.yaml"].replace(
+        "{ id: first_cancel, type: button,", "{ type: button,")
+    assert bare["workspace/dialogs/first.yaml"] != clean["workspace/dialogs/first.yaml"]
+    got = evaluate(bare).unnamed
+    if [(u["dialog"], u["label"]) for u in got] != [("first_dialog", "Cancel")] \
+            or "first.yaml" not in str(got[0]["site"]):
+        failures.append(f"a dialog button with no id was not named, got {got}")
+    panel = dict(clean)
+    panel["workspace/panels/alpha.yaml"] += "    - { type: button, label: \"Go\" }\n"
+    if evaluate(panel).unnamed:
+        failures.append("a PANEL button with no id was reported; the clause is dialogs'")
+
     # 6. THE SAME ID IN TWO DIFFERENT NAMESPACES IS GREEN. Uniqueness is per
     #    namespace; the ONE cross-namespace clause is `actions` U
     #    `native_intercepts`, and it is case 5's own row. Without this arm a
@@ -574,6 +621,7 @@ def _self_test():
           f"one; an unparseable file refuses; all {len(COLLECTORS)} collectors "
           f"find something in a clean fixture; a planted duplicate reds each "
           f"of {len(_planted_cases(_fixture()))} namespaces naming both sites; "
+          f"a dialog button with no id reds and a panel's does not; "
           f"one id in two namespaces stays green; chord case-folding matches "
           f"parse_shortcut).")
     return 0
@@ -670,6 +718,8 @@ def _fixture():
             "    children:\n"
             "      - id: first_row\n"
             "        type: row\n"
+            "        children:\n"
+            "          - { id: first_cancel, type: button, label: \"Cancel\" }\n"
         ),
         "workspace/dialogs/second.yaml": (
             "second_dialog:\n"
@@ -816,6 +866,16 @@ def main():
               "`merged.update`), first-wins for the walks\n"
               "(`find_element_by_id`, `resolve_key_in`). Rename one of the two "
               "sites.", file=sys.stderr)
+        return 1
+
+    if reg.unnamed:
+        print(f"FAIL: {len(reg.unnamed)} of {reg.counts['dialog-buttons']} dialog "
+              f"buttons carry no id:", file=sys.stderr)
+        for u in reg.unnamed:
+            print(f"  {u['dialog']}: {u['label']!r} at {u['site']}", file=sys.stderr)
+        print("\nAn input script's dialog step names a widget by its id, so it "
+              "cannot press\nthese. Give each one an id in its dialog's own form "
+              "(artboard_options has\nao_cancel and ao_ok).", file=sys.stderr)
         return 1
 
     print(f"OK: {len(reg.namespaces)} namespaces, {reg.ids} ids, 0 duplicates "

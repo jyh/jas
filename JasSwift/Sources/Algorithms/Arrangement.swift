@@ -28,11 +28,13 @@ import Foundation
 //   - ARR_PARAM_EPS (1e-9, on the normalized segment parameter): a
 //     parameter within this of 0 or 1 IS 0 or 1, i.e. the meeting is at
 //     an endpoint rather than in the interior.
-//   - ARR_DENOM_EPS (1e-12, on the raw 2x2 determinant): below this the
-//     pair is treated as parallel.
-//   - ARR_COLLINEAR_EPS (1e-9, absolute perpendicular distance): a
-//     parallel pair is collinear if both of one segment's endpoints are
-//     within this of the other's infinite line.
+//   - ARR_COLLINEAR_EPS (1e-9, absolute perpendicular distance): a pair
+//     is collinear if both of one segment's endpoints are within this of
+//     the other's infinite line. Asked FIRST, whatever the determinant
+//     is: for a slanted pair it is rounding, not zero.
+//   - ARR_DENOM_EPS (1e-12, on the raw 2x2 determinant): below this a
+//     pair that is not collinear is treated as parallel, and has no
+//     meeting.
 //
 // The one deliberate change of BEHAVIOUR is inclusivity: the old
 // predicate demanded a strictly interior crossing on both segments
@@ -93,6 +95,23 @@ private func arrLineDistance(
     return abs((p.0 - a1.0) * dy - (p.1 - a1.1) * dx) / len
 }
 
+/// Are the two segments on one line: both ends of either within
+/// ARR_COLLINEAR_EPS of the line through the other?
+///
+/// Asked before the determinant is believed. ARR_DENOM_EPS is absolute and
+/// a determinant grows with the product of the lengths, so for a slanted
+/// collinear pair it is rounding, often over the threshold, and the
+/// parameters divided by it are rounding over rounding.
+private func arrOnOneLine(
+    _ a1: (Double, Double), _ a2: (Double, Double),
+    _ b1: (Double, Double), _ b2: (Double, Double)
+) -> Bool {
+    (arrLineDistance(a1, a2, b1) <= ARR_COLLINEAR_EPS
+        && arrLineDistance(a1, a2, b2) <= ARR_COLLINEAR_EPS)
+        || (arrLineDistance(b1, b2, a1) <= ARR_COLLINEAR_EPS
+            && arrLineDistance(b1, b2, a2) <= ARR_COLLINEAR_EPS)
+}
+
 /// Parameter of `p` projected onto segment a1-a2, clamped to [0,1].
 private func arrProjectParam(
     _ a1: (Double, Double), _ a2: (Double, Double), _ p: (Double, Double)
@@ -138,7 +157,18 @@ public func arrangementSplitPoints(
     let dyB = b2.1 - b1.1
     let denom = dxA * dyB - dyA * dxB
 
-    if abs(denom) > ARR_DENOM_EPS {
+    let oneLine = arrOnOneLine(a1, a2, b1, b2)
+    if !oneLine {
+        // Two segments off each other's line meet at most once, so a shared
+        // end IS the meeting. Computed instead, at a grazing angle it lands
+        // beside the vertex.
+        if a1 == b1 { return [(a1, 0.0, 0.0)] }
+        if a1 == b2 { return [(a1, 0.0, 1.0)] }
+        if a2 == b1 { return [(a2, 1.0, 0.0)] }
+        if a2 == b2 { return [(a2, 1.0, 1.0)] }
+    }
+
+    if abs(denom) > ARR_DENOM_EPS && !oneLine {
         let dxAB = a1.0 - b1.0
         let dyAB = a1.1 - b1.1
         var s = (dxB * dyAB - dyB * dxAB) / denom
@@ -168,11 +198,7 @@ public func arrangementSplitPoints(
     // Parallel. Only collinear pairs can overlap.
     let len2A = dxA * dxA + dyA * dyA
     if len2A <= 0.0 { return [] }
-    if arrLineDistance(a1, a2, b1) > ARR_COLLINEAR_EPS
-        || arrLineDistance(a1, a2, b2) > ARR_COLLINEAR_EPS
-    {
-        return []
-    }
+    if !oneLine { return [] }
 
     // Project b's endpoints into a's parameter space (unclamped, so a
     // span starting before a1 or ending after a2 is detected).

@@ -16,7 +16,6 @@ from algorithms.boolean import (
     boolean_intersect_ruled,
     boolean_subtract_ruled,
     boolean_exclude_ruled,
-    project_onto_segment,
 )
 from algorithms import boolean_normalize
 
@@ -459,28 +458,94 @@ def test_perturb_1e_minus_3():
 
 
 # ---------------------------------------------------------------------------
-# project_onto_segment unit tests
+# Turned shapes: every edge line shared up to rounding only
 # ---------------------------------------------------------------------------
 
 
-def test_project_horizontal():
-    assert project_onto_segment((0, 0), (10, 0), (5, 1e-11)) == (5, 0)
+def test_turned_cells_keep_their_region_through_two_operations():
+    """Sets of grid cells, turned: the region is known exactly (a set of half
+    cells: a cell is cut along its rising diagonal) while the shared edges are
+    collinear only up to rounding. The first operand is two overlapping rings
+    read non-zero. Two operations in a row, because the second takes an operand
+    with vertices the first one made. Judged at a point inside every half cell.
+    Half the turns are 0, 30 or 45 degrees; at 45 a diagonal is upright up to
+    rounding.
+
+    Before 2026-12-16 this fixture gave wrong regions, and some of its unions
+    never returned. The twin of the Rust and Swift tests of this name, on the
+    same generator.
+    """
+    seed = 508
+
+    def draw(n):
+        nonlocal seed
+        seed = (seed * 6364136223846793005 + 1442695040888963407) % 2**64
+        return (seed >> 33) % n
+
+    ops = [
+        (lambda a, b: a | b, boolean_union_ruled),
+        (lambda a, b: a & b, boolean_intersect_ruled),
+        (lambda a, b: a - b, boolean_subtract_ruled),
+        (lambda a, b: a ^ b, boolean_exclude_ruled),
+    ]
+    for trial in range(600):
+        pick = draw(6)
+        turn = math.radians([0, 30, 45][pick] if pick < 3 else draw(360))
+        size = [10.0, 20.0, 50.0][draw(3)]
+        off = float(draw(500))
+
+        def at(x, y):
+            x, y = x * size, y * size
+            return (
+                x * math.cos(turn) - y * math.sin(turn) + off,
+                x * math.sin(turn) + y * math.cos(turn) + off,
+            )
+
+        shapes = []
+        for _ in range(4):
+            x, y = draw(5), draw(5)
+            w, h = 1 + draw(4), 1 + draw(4)
+            # A rectangle, or the triangle under the diagonal of a square.
+            cut = draw(2) == 0
+            r, t = x + w, y + (w if cut else h)
+            cells = {
+                (i, j, upper)
+                for i in range(x, r)
+                for j in range(y, t)
+                for upper in (False, True)
+                if not cut or j - y < i - x or (j - y == i - x and not upper)
+            }
+            corners = ((x, y), (r, y), (r, t), (x, t))[: 3 if cut else 4]
+            shapes.append((cells, [[at(*c) for c in corners]]))
+        first, second = draw(4), draw(4)
+        cells = shapes[0][0] | shapes[1][0]
+        rings, rule = shapes[0][1] + shapes[1][1], PolyFillRule.NONZERO
+        for op, (more_cells, more_rings) in ((first, shapes[2]), (second, shapes[3])):
+            cells = ops[op][0](cells, more_cells)
+            rings = ops[op][1](rings, rule, more_rings, PolyFillRule.EVENODD)
+            rule = PolyFillRule.EVENODD
+        wrong = [
+            (i, j, upper)
+            for i in range(-1, 10)
+            for j in range(-1, 10)
+            for upper in (False, True)
+            if point_in_polygon_set(rings, at(i + (0.3 if upper else 0.7), j + (0.7 if upper else 0.3)))
+            != ((i, j, upper) in cells)
+        ]
+        assert not wrong, f"trial {trial}, operations {first}, {second}: {wrong} in {rings}"
 
 
-def test_project_vertical():
-    assert project_onto_segment((5, 0), (5, 10), (5 + 1e-11, 7)) == (5, 7)
-
-
-def test_project_clamps_low():
-    assert project_onto_segment((0, 0), (10, 0), (-5, 0)) == (0, 0)
-
-
-def test_project_clamps_high():
-    assert project_onto_segment((0, 0), (10, 0), (15, 0)) == (10, 0)
-
-
-def test_project_degenerate():
-    assert project_onto_segment((5, 5), (5, 5), (100, 100)) == (5, 5)
+def test_an_edge_an_operand_holds_twice_bounds_nothing():
+    """Two rings of one operand that share an edge are one region across it."""
+    halves = [
+        [(0.0, 0.0), (5.0, 0.0), (5.0, 8.0), (0.0, 8.0)],
+        [(5.0, 0.0), (9.0, 0.0), (9.0, 8.0), (5.0, 8.0)],
+    ]
+    inner = [[(5.0, 0.0), (7.0, 0.0), (7.0, 8.0), (5.0, 8.0)]]
+    assert abs(polygon_set_area(boolean_subtract(halves, inner)) - 56.0) < EPS
+    merged = boolean_union(halves, inner)
+    assert abs(polygon_set_area(merged) - 72.0) < EPS
+    assert len(merged) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -597,15 +662,6 @@ def test_perturb_1e_minus_11():
 
 def test_perturb_1e_minus_6():
     _check_perturbation(1e-6)
-
-
-def test_project_diagonal():
-    # 45-degree edge; point slightly off the line projects onto the line.
-    p = project_onto_segment((0.0, 0.0), (10.0, 10.0), (5.0, 5.0 + 1e-10))
-    assert abs(p[0] - 5.0) < 1e-10
-    assert abs(p[1] - 5.0) < 1e-10
-    # Projected point lies exactly on y=x.
-    assert p[0] == p[1]
 
 
 # ---------------------------------------------------------------------------

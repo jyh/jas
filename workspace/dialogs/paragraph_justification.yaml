@@ -356,6 +356,6 @@ paragraph_justification:
               checked: "dialog.preview"
           - type: spacer
             style: { flex: 1 }
-          - { type: button, label: "Cancel", action: dismiss_dialog }
-          - { type: button, label: "OK", action: paragraph_justification_confirm,
+          - { id: pj_cancel, type: button, label: "Cancel", action: dismiss_dialog }
+          - { id: pj_ok, type: button, label: "OK", action: paragraph_justification_confirm,
               variant: primary }

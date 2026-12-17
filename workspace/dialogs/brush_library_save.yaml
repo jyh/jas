@@ -35,8 +35,9 @@ brush_library_save:
       - type: row
         style: { justify: end, gap: 8 }
         children:
-          - { type: button, label: "Cancel", action: dismiss_dialog }
-          - type: button
+          - { id: brush_library_save_cancel, type: button, label: "Cancel", action: dismiss_dialog }
+          - id: brush_library_save_save
+            type: button
             label: "Save"
             action: save_brush_library_confirm
             variant: primary

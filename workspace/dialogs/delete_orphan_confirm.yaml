@@ -38,7 +38,7 @@ delete_orphan_confirm:
       - type: row
         style: { justify: end, gap: 8 }
         children:
-          - { type: button, label: "Cancel", action: dismiss_dialog }
+          - { id: delete_orphan_cancel_btn, type: button, label: "Cancel", action: dismiss_dialog }
           - id: delete_orphan_ok_btn
             type: button
             label: "Delete"

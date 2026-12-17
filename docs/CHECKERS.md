@@ -167,8 +167,9 @@ seat adjudicates them in full.
 4dp. The region is unique; **the encoding is not** — ring order, start vertex,
 winding, one-ring-versus-two at a pinch and retained collinear vertices are all
 free. `boolean.json`'s `intersect_edge_shared_ring_pair_evenodd` is the worked
-example: both ports emit the single rectangle `[8,12]x[2,8]` as **two** abutting
-rings. A region law is blind to that and refuses a wrong region instead.
+example: until 2026-12-16 both ports emitted the single rectangle
+`[8,12]x[2,8]` as **two** abutting rings, and they now emit it as one. A region
+law is blind to that and refuses a wrong region instead.
 
 **Four measurements, all reproducible, none assumed:**
 
@@ -178,6 +179,10 @@ rings. A region law is blind to that and refuses a wrong region instead.
 | Swift tie-break **inverted** | **RED** (1) | RED (1) | green |
 | **BOTH ports** inverted (a shared bug) | **RED (2, one per lane)** | **GREEN** | RED (1, on `area`) |
 | Swift **pre-STABLETIE spelling** | green | green | green |
+
+(Measured 2026-08-01. Since 2026-12-16 the operands are conformed before the
+sweep and no two of its events tie, so inverting the tie-break changes nothing;
+what the rows show about the instruments still holds.)
 
 Read the third row: a bug present in both ports leaves the port-vs-port
 comparison **completely green**, and the region law reds in both lanes. Read the
@@ -863,26 +868,26 @@ rather than hand-transcribing it.
   each returns a subset of its inputs' union. A future family gets no free
   ride from it; it gets the *question* ("does this law's property admit an
   exact clause?"), which is the transferable part. The **information floor is
-  general but blunt**: one scalar per fixture is bounded by the weakest
-  vector, so `boolean`'s floor is **3**, set by
+  general but blunt**: one scalar per fixture is bounded by the
+  vector that fills its box least, so `boolean`'s floor is **3**, set by
   `intersect_edge_shared_ring_pair_evenodd`, while the median vector carries
-  17 and the strongest 27. It reds on a *collapse* and would not red on a
+  15 and the strongest 27. It reds on a *collapse* and would not red on a
   vector quietly halving. A per-vector floor map would be tight and would also
   be a maintenance wall; if one is ever wanted, the number to key it on is the
   ANCHOR lane's count, which is the only seed-independent one.
-- **THE REGION LAW IS GREEN ON THE CORPUS AND RED ON RANDOM INPUT, AND THAT GAP
-  IS NOT YET ADJUDICATED.** A one-off fuzz (not wired to CI; 900 operand pairs
-  built only from axis-aligned rectangles, right triangles and corner-cut
-  pentagons on a 6x6 integer grid) had the law reject **153** of them on the
-  clean tree — 46 by the membership clause, 92 by ring simplicity, 23 by
-  laminarity. Two of those were minimised by hand into confirmed shared wrong
-  answers (see the findings in the Phase-2 report; both ports agree, both are
-  wrong, and independent Monte-Carlo integration over `spec/geometry/region.py`
-  adjudicates them). The rest are **unclassified**: some are certainly the same
-  class, and some may be the law over-claiming that a boolean RESULT'S rings are
-  always simple, which `BOOLEAN.md` states of `canonicalize`'s output but nowhere
-  states of the sweep's. **Do not widen the corpus with fuzz output until that is
-  ruled**, and do not read the 153 as 153 defects.
+- **THE REGION LAW WAS GREEN ON THE CORPUS AND RED ON RANDOM INPUT. CLOSED
+  2026-12-16: THE LAW WAS RIGHT AND THE SWEEP WAS WRONG.** A one-off fuzz (not
+  wired to CI; 900 operand pairs built only from axis-aligned rectangles, right
+  triangles and corner-cut pentagons on a 6x6 integer grid) had the law reject
+  **153** of them, 46 by the membership clause, and this entry left them
+  unadjudicated. Repeated on two fresh seeds of the same three shapes, 1,800
+  pairs, with `spec/geometry/region.py` as the judge of membership: the old
+  engine gave a wrong region on **65** and a ring that is not simple on 18; with
+  the operands conformed before the sweep (`algorithms/conform`), **0** and
+  **0**. Two things are not claimed: the 153 were not kept, so they were not
+  replayed one by one; and laminarity was not judged in the repeat. The
+  standing witness is each port's
+  `turned_cells_keep_their_region_through_two_operations`.
 - **`polygon_metrics` is now the SECOND membership sampler, not the only one.**
   `spec/geometry/region.py` answers the same question harness-side, importing
   nothing. It could replace both production copies

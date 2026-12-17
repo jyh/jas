@@ -29,7 +29,7 @@ apply_to_strokes_confirm:
       - type: row
         style: { justify: end, gap: 8 }
         children:
-          - { type: button, label: "Cancel", action: dismiss_dialog }
+          - { id: ats_cancel_btn, type: button, label: "Cancel", action: dismiss_dialog }
           - id: ats_apply_btn
             type: button
             label: "Apply"

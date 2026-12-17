@@ -33,14 +33,13 @@
 //!   - [`PARAM_EPS`] (1e-9, on the normalized segment parameter) — a
 //!     parameter within this of 0 or 1 *is* 0 or 1, i.e. the meeting
 //!     is at an endpoint rather than in the interior.
-//!   - [`DENOM_EPS`] (1e-12, on the raw 2x2 determinant) — below this
-//!     the pair is treated as parallel. Pairs this close to parallel
-//!     are then either collinear (handled by the overlap branch) or
-//!     crossing at a grazing angle far outside both segments, which
-//!     the parametric branch would reject anyway.
 //!   - [`COLLINEAR_EPS`] (1e-9, absolute perpendicular distance) — a
-//!     parallel pair is collinear if both of one segment's endpoints
-//!     are within this of the other's infinite line.
+//!     pair is collinear if both of one segment's endpoints are within
+//!     this of the other's infinite line. Asked FIRST, whatever the
+//!     determinant is: for a slanted pair it is rounding, not zero.
+//!   - [`DENOM_EPS`] (1e-12, on the raw 2x2 determinant) — below this a
+//!     pair that is not collinear is treated as parallel, and has no
+//!     meeting.
 //!
 //! The one deliberate change of *behaviour* is inclusivity: the old
 //! predicate demanded a strictly interior crossing on both segments
@@ -105,6 +104,20 @@ fn line_distance(a1: Point, a2: Point, p: Point) -> f64 {
     ((p.0 - a1.0) * dy - (p.1 - a1.1) * dx).abs() / len
 }
 
+/// Are the two segments on one line: both ends of either within
+/// [`COLLINEAR_EPS`] of the line through the other?
+///
+/// Asked before the determinant is believed. [`DENOM_EPS`] is absolute
+/// and a determinant grows with the product of the lengths, so for a
+/// slanted collinear pair it is rounding, often over the threshold, and
+/// the parameters divided by it are rounding over rounding.
+fn on_one_line(a1: Point, a2: Point, b1: Point, b2: Point) -> bool {
+    let off = |p: Point, q: Point, u: Point, v: Point| {
+        line_distance(p, q, u) <= COLLINEAR_EPS && line_distance(p, q, v) <= COLLINEAR_EPS
+    };
+    off(a1, a2, b1, b2) || off(b1, b2, a1, a2)
+}
+
 /// Parameter of `p` projected onto segment `a1`-`a2`, clamped to
 /// `[0, 1]`. Returns 0 for a degenerate segment.
 fn project_param(a1: Point, a2: Point, p: Point) -> f64 {
@@ -157,7 +170,19 @@ pub fn split_points(a1: Point, a2: Point, b1: Point, b2: Point) -> Vec<(Point, f
     let dyb = b2.1 - b1.1;
     let denom = dxa * dyb - dya * dxb;
 
-    if denom.abs() > DENOM_EPS {
+    let one_line = on_one_line(a1, a2, b1, b2);
+    if !one_line {
+        // Two segments off each other's line meet at most once, so a
+        // shared end IS the meeting. Computed instead, at a grazing angle
+        // it lands beside the vertex.
+        for (p, s, q, t) in [(a1, 0.0, b1, 0.0), (a1, 0.0, b2, 1.0), (a2, 1.0, b1, 0.0), (a2, 1.0, b2, 1.0)] {
+            if p == q {
+                return vec![(p, s, t)];
+            }
+        }
+    }
+
+    if denom.abs() > DENOM_EPS && !one_line {
         let dxab = a1.0 - b1.0;
         let dyab = a1.1 - b1.1;
         let s = (dxb * dyab - dyb * dxab) / denom;
@@ -186,7 +211,7 @@ pub fn split_points(a1: Point, a2: Point, b1: Point, b2: Point) -> Vec<(Point, f
     if len2a <= 0.0 {
         return Vec::new();
     }
-    if line_distance(a1, a2, b1) > COLLINEAR_EPS || line_distance(a1, a2, b2) > COLLINEAR_EPS {
+    if !one_line {
         return Vec::new();
     }
 

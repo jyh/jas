@@ -434,6 +434,39 @@ private func isSimple(_ ring: BoolRing) -> Bool {
     #expect(normalize(twice, .evenodd).isEmpty)
 }
 
+// ----------- Three guards no other arm could see -----------
+// Each arm below fails when one guard is weakened, and every other arm in
+// this file passes. Derivations are in the same-named Rust tests.
+
+@Test func normClosedClockwiseSquareLosesOnlyItsClosingVertex() {
+    let open: BoolRing = [(0.0, 0.0), (0.0, 10.0), (10.0, 10.0), (10.0, 0.0)]
+    for rule in [BoolFillRule.evenodd, BoolFillRule.nonzero] {
+        let out = normalize([open + [open[0]]], rule)
+        #expect(out.count == 1)
+        #expect(out.count == 1 && ringsEqual(out[0], open), "\(rule): \(out)")
+    }
+}
+
+@Test func normHairlineSpikeBetweenConsecutiveEdgesIsCutOff() {
+    let ring: BoolRing = [(0.0, 0.0), (0.1, 0.0), (0.06, 1e-11), (0.06, 0.01)]
+    let want: BoolRing = [(0.0, 0.0), (0.06, 1e-11), (0.06, 0.01)]
+    for rule in [BoolFillRule.evenodd, BoolFillRule.nonzero] {
+        let out = normalize([ring], rule)
+        #expect(out.count == 1 && ringsEqual(out[0], want), "\(rule): \(out)")
+    }
+}
+
+@Test func normSpanWhoseNeighbourIsStraightAcrossIsProbedShortOfIt() {
+    let input: BoolPolygonSet = [
+        [(0.0, 0.0), (10.0, 0.0), (10.0, 1.0), (0.0, 1.0)],
+        [(4.0, -3.0), (6.0, -3.0), (6.0, 4.0), (4.0, 4.0)],
+    ]
+    let out = normalize(input, .nonzero)
+    #expect(out.count == 1)
+    #expect(out.first?.count == 12, "\(out)")
+    #expect(abs(absArea(out) - 22.0) < NEPS, "\(out)")
+}
+
 @Test func normZeroAreaCollinearRingIsDropped() {
     // Three collinear vertices enclose nothing, so the non-zero region
     // is empty and the output must be empty too.
