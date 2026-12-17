@@ -1579,13 +1579,14 @@ fn active_mask(elem: &Element) -> Option<&crate::geometry::element::Mask> {
 ///   BUILD time). `bbox` is computed HERE and passed in — a backend never
 ///   computes bounds (§3.3) — and per the ruled contract (the helm's design
 ///   word, 2026-08-31) it is the axis-aligned bounds OF the transformed mask
-///   subtree: `mask.subtree.bounds()` taken through the mask's effective
-///   transform by [`aabb_through`](crate::geometry::element::aabb_through),
-///   in the frame where `pop_mask_layer` applies the clip (the element's
-///   parent frame). Never `mask_xf · bounds` as a region — a rotation makes
-///   that inexpressible in an axis-aligned `Rect`. The legacy
-///   `RevealOutsideBbox` arm computes the identical value with the identical
-///   helper, which is what keeps the two paths in pixel agreement.
+///   subtree: `mask.subtree.bounds()` taken through the subtree's own
+///   transform and then the mask's effective one by
+///   [`mask_reveal_box`](crate::geometry::element::mask_reveal_box), in the
+///   frame where `pop_mask_layer` applies the clip (the element's parent
+///   frame). Never `mask_xf · bounds` as a region — a rotation makes that
+///   inexpressible in an axis-aligned `Rect`. The legacy `RevealOutsideBbox`
+///   arm computes the identical value with the identical helper, which is
+///   what keeps the two paths in pixel agreement.
 /// - **The body's alpha is `incoming_alpha`, NOT `incoming_alpha *
 ///   elem.opacity()`.** The element's own opacity rides the LAYER and is spent
 ///   once at `pop_isolated_layer`; multiplying it into the body as well is
@@ -1641,10 +1642,8 @@ fn emit_masked_element(
     };
     // The ruled §3.3 contract: bounds AFTER the mask's effective transform,
     // in the frame the clip is applied in. Same helper as legacy's arm.
-    let (bx, by, bw, bh) = match mask_xf {
-        Some(t) => crate::geometry::element::aabb_through(mask.subtree.bounds(), t),
-        None => mask.subtree.bounds(),
-    };
+    let stored = mask.subtree.bounds();
+    let (bx, by, bw, bh) = crate::geometry::element::mask_reveal_box(stored, mask.subtree.transform(), mask_xf);
     let law = crate::painter::mask_from_flags(
         mask.clip,
         mask.invert,

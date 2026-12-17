@@ -653,7 +653,11 @@ pre-op bounds, translate by that artboard's displacement. Elements contained
 in zero or >1 artboards don't move. Groups/layers translate as a whole if the
 group's combined bounds are fully contained in one artboard; otherwise the
 rule recurses to leaves. Elements in locked layers still translate under Move
-Artwork (lock prevents editing, not transform).
+Artwork (lock prevents editing, not transform). Both halves are on the PAGE,
+where the artboards are: an element's bounds are where it is DRAWN (through
+its own transform and its layer's), and it moves by the artboard's
+displacement as the page sees it, so a member of a turned layer goes where
+its artboard goes and a member drawn across an artboard's edge stays.
 
 When `MOVE_ARTWORK_CHECKBOX` is off, only artboards move; all elements stay.
 

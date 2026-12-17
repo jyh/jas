@@ -1434,10 +1434,8 @@ fn draw_element_with_mask(
         // inside `apply_mask_artwork`.
         let reveal_bbox = if plan == MaskPlan::RevealOutsideBbox {
             let b = mask.subtree.bounds();
-            Some(match effective_mask_transform(mask, elem) {
-                Some(t) => crate::geometry::element::aabb_through(b, t),
-                None => b,
-            })
+            Some(crate::geometry::element::mask_reveal_box(
+                b, mask.subtree.transform(), effective_mask_transform(mask, elem)))
         } else {
             None
         };
@@ -4956,6 +4954,31 @@ mod ph4_conversion_tests {
                    "legacy: body and bbox ride the +4 translate; inside the \
                     bbox only the artwork survives");
         assert_eq!(scan(&doc, 20, false), "....##....##........",
+                   "…and the converted path must agree with it");
+    }
+
+    /// The same contract with the transform on the SUBTREE itself (row 521):
+    /// the mask root is a group wearing a +4 translate around a white 8x8
+    /// rect, so the artwork is painted at x 4-12 and the reveal box is
+    /// (4, 0, 8, 8). The 16-wide body is kept everywhere: outside the box, and
+    /// inside it under the white artwork. Before the fix both arms boxed the
+    /// root's STORED (0, 0, 8, 8) and erased x 0-4, where no mask is drawn:
+    /// `....############`.
+    #[wasm_bindgen_test]
+    fn a_reveal_mask_boxes_its_subtree_through_the_subtrees_own_transform() {
+        use crate::geometry::element::Transform;
+        let artwork = Element::Group(GroupElem {
+            children: vec![Rc::new(opaque_rect(0.0, 0.0, 8.0, 8.0, Color::WHITE))],
+            common: CommonProps {
+                transform: Some(Transform { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 4.0, f: 0.0 }),
+                ..CommonProps::default()
+            },
+            isolated_blending: false, knockout_group: false,
+        });
+        let doc = masked(opaque_rect(0.0, 0.0, 16.0, 8.0, Color::BLACK), artwork, false, false);
+        assert_eq!(scan(&doc, 16, true), "################",
+                   "legacy: the reveal box is where the subtree is painted");
+        assert_eq!(scan(&doc, 16, false), "################",
                    "…and the converted path must agree with it");
     }
 

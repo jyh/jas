@@ -33,8 +33,10 @@
 # Move/Copy Artwork is hard-coded on in phase 1 (no toggle UI). The
 # per-app move/duplicate effects translate or copy contained elements
 # per the containment rule in ARTBOARDS.md §Rearrange Dialogue
-# Move-artwork semantics. Drag-to-resize never transforms elements
-# regardless of toggle.
+# Move-artwork semantics, judged on the page: an element's box is where
+# it is drawn (through its own and its layer's transform) and it moves by
+# the artboard's displacement as the page sees it. Drag-to-resize never
+# transforms elements regardless of toggle.
 #
 # Validated against schema/tool.schema.json.
 

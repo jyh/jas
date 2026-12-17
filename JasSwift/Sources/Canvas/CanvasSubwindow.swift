@@ -1339,20 +1339,16 @@ private func drawElementWithMask(
     // ⚖️ THE REVEAL LAW'S BBOX CLIP IS SET HERE, BEFORE THE MASK TRANSFORM
     // GOES ON THE CONTEXT — the ruled A6 §3.3 contract (2026-08-31): the
     // bbox is the axis-aligned bounds OF the transformed mask subtree,
-    // computed via ``aabbThrough`` (the same helper Rust's two mask paths
-    // use) and clipped in the frame the law applies in. Setting the rect
+    // computed via ``maskRevealBox`` (the twin of the helper Rust's two mask
+    // paths use: the subtree's own transform, then the mask's) and clipped in
+    // the frame the law applies in. Setting the rect
     // AFTER the transform clipped `mask_xf · bounds` as a region — under a
     // rotation, a ROTATED rect that made the reveal law a no-op for rect
     // artwork filling its own bounds. Pinned pixel-side by
     // RevealMaskBBoxFrameTests, the twin of jas_dioxus's rotation fixture.
     let revealBBox: BBox? = plan == .revealOutsideBbox
-        ? {
-            let local = mask.subtreeElement.bounds
-            if let t = effectiveMaskTransform(mask, elem) {
-                return aabbThrough(local, t)
-            }
-            return local
-        }()
+        ? maskRevealBox(mask.subtreeElement.bounds, own: mask.subtreeElement.transform,
+                        maskXf: effectiveMaskTransform(mask, elem))
         : nil
     if let (bx, by, bw, bh) = revealBBox, bw > 0, bh > 0 {
         ctx.clip(to: CGRect(x: bx, y: by, width: bw, height: bh))
