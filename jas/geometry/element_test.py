@@ -81,6 +81,15 @@ class ElementTest(absltest.TestCase):
         r = Rect(x=5, y=10, width=100, height=50)
         self.assertEqual(r.bounds(), (5, 10, 100, 50))
 
+    def test_group_boxes_hold_a_turned_member_where_it_is_drawn(self):
+        # The second member wears a quarter turn and lies at (40, 0)-(50, 20),
+        # not at its stored (0, 0)-(20, 10).
+        turned = Rect(x=0, y=0, width=20, height=10,
+                      transform=Transform(a=0, b=1, c=-1, d=0, e=50, f=0))
+        g = Group(children=(Rect(x=0, y=0, width=10, height=10), turned))
+        self.assertEqual(g.geometric_bounds(), (0, 0, 50, 20))
+        self.assertEqual(g.bounds(), (0, 0, 50, 20))
+
     def test_rect_rounded(self):
         r = Rect(x=0, y=0, width=10, height=10, rx=2, ry=2)
         self.assertEqual(r.rx, 2)

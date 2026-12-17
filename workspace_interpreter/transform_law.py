@@ -31,9 +31,8 @@ def reference_point(doc, value: Any) -> tuple[float, float]:
 
     Uses ``value`` when it is a list or tuple whose first two items are numbers
     (never a ``bool``), returned as floats. Otherwise returns the centre of the
-    union bounding box of the selected elements that resolve, measured through
-    ``_resolved_geometric_bounds`` (``None`` measures ``(0, 0, 0, 0)``), or
-    ``(0.0, 0.0)`` when no selected element resolves.
+    union of the boxes the page shows for the selected elements that resolve
+    (``_element_evaluated_bbox``), or ``(0.0, 0.0)`` when none does.
     """
     if isinstance(value, (list, tuple)) and len(value) >= 2:
         rx, ry = value[0], value[1]
@@ -48,24 +47,12 @@ def reference_point(doc, value: Any) -> tuple[float, float]:
     if doc is None:
         return (0.0, 0.0)
 
-    elements = []
-    for es in doc.selection:
-        elem = doc.get_element_opt(es.path)
-        if elem is not None:
-            elements.append(elem)
-    if not elements:
+    if not any(doc.get_element_opt(es.path) is not None for es in doc.selection):
         return (0.0, 0.0)
 
-    from algorithms import align as aa
-    from workspace_interpreter.effects import _resolved_geometric_bounds
+    from workspace_interpreter.effects import selection_evaluated_bounds
 
-    resolver_box: list[Any] = [None]
-
-    def bounds_fn(e):
-        box = _resolved_geometric_bounds(e, doc, resolver_box)
-        return box if box is not None else (0.0, 0.0, 0.0, 0.0)
-
-    x, y, w, h = aa.union_bounds(elements, bounds_fn)
+    x, y, w, h = selection_evaluated_bounds(doc)
     return (x + w / 2.0, y + h / 2.0)
 
 

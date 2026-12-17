@@ -355,13 +355,14 @@ impl Document {
         // `x + w` and can land an ulp off it from the third occupied layer on.
         let mut acc: Option<(f64, f64, f64, f64)> = None;
         for layer in &self.layers {
-            let Some((x, y, w, h)) = crate::geometry::element::resolved_bounds_with(
+            let Some(own) = crate::geometry::element::resolved_bounds_with(
                 layer,
                 &resolver,
                 Element::bounds,
             ) else {
                 continue;
             };
+            let (x, y, w, h) = crate::geometry::element::box_in_parent(layer, own);
             acc = Some(match acc {
                 None => (x, y, x + w, y + h),
                 Some((ax, ay, bx, by)) => (ax.min(x), ay.min(y), bx.max(x + w), by.max(y + h)),

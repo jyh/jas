@@ -4779,7 +4779,7 @@ fn artboard_translate_from_preview(
                         .children
                         .iter()
                         .map(|child| {
-                            let bounds = child.bounds();
+                            let bounds = crate::geometry::element::box_in_parent(child, child.bounds());
                             let mut containers: Vec<&str> = Vec::new();
                             for (id, ab) in &artboard_bounds {
                                 if artboard_contains_element_bounds(*ab, bounds) {
@@ -5192,7 +5192,7 @@ fn artboard_duplicate_init(model: &mut Model, store: &mut StateStore) {
                 let original_count = le.children.len();
                 let mut appended = 0usize;
                 for child in &le.children {
-                    let bounds = child.bounds();
+                    let bounds = crate::geometry::element::box_in_parent(child, child.bounds());
                     let mut containers: Vec<&str> = Vec::new();
                     for (id, ab) in &artboard_bounds {
                         if artboard_contains_element_bounds(*ab, bounds) {
@@ -7741,7 +7741,6 @@ fn resolve_reference_point(
     store: &StateStore,
     ctx: &serde_json::Value,
 ) -> (f64, f64) {
-    use crate::algorithms::align;
     // Custom reference point — Value::List wraps a Vec<serde_json::Value>.
     if let Value::List(items) = eval_expr("state.transform_reference_point", store, ctx) {
         if items.len() >= 2 {
@@ -7750,22 +7749,10 @@ fn resolve_reference_point(
             }
         }
     }
-    // Fallback: selection union bbox center.
-    let doc = model.document();
-    let elements: Vec<&crate::geometry::element::Element> = doc.selection.iter()
-        .filter_map(|es| doc.get_element(&es.path))
-        .collect();
-    if elements.is_empty() {
-        return (0.0, 0.0);
-    }
-    // RESOLVEDALIGN: resolve the kinds whose geometry lives behind an id, so a
-    // selection containing a symbol instance gets a pivot at the middle of what
-    // is DRAWN rather than one dragged toward the origin.
-    let resolver = crate::document::id_index::IndexResolver(model.id_index());
-    let bounds_fn = |e: &crate::geometry::element::Element| {
-        align::resolved_bounds(e, &resolver, crate::geometry::element::Element::geometric_bounds)
-    };
-    let (x, y, w, h) = align::union_bounds(&elements, &bounds_fn);
+    // Fallback: the middle of what the page shows selected, the box the
+    // Properties panel reads. (0, 0) when nothing selected resolves.
+    let (x, y, w, h) =
+        crate::document::evaluated_bounds::selection_evaluated_bounds(model.document());
     (x + w / 2.0, y + h / 2.0)
 }
 

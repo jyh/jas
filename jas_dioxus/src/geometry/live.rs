@@ -1154,10 +1154,9 @@ impl LiveElement for TransformedElem {
     /// ⚠️ NOT YET EDITABLE THROUGH: editing a child through the wrapper is its
     /// own slice (route 4, slice 3), with its own arms in both ports.
     fn children_mut(&mut self) -> Option<&mut Vec<Rc<Element>>> { None }
-    /// The child's bounds, boxed through the matrix (the stroke is not in
-    /// `bounds`, as for every other element).
+    /// The child's bounds, boxed through its own transform and then the matrix.
     fn bounds(&self) -> Bounds {
-        crate::geometry::element::aabb_through(self.child.bounds(), &self.matrix)
+        crate::geometry::element::aabb_through(self.child.bounds(), &self.child_to_wrapper())
     }
     /// Expanding a wrapper is the child with the matrix written into its own
     /// transform: the Scale Strokes choice is the renderer's, so an expand that

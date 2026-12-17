@@ -197,26 +197,28 @@ def apply_align_to_document(
     if not is_align_op(op):
         return None
 
-    elements = []
-    for es in doc.selection:
-        elem = doc.get_element_opt(es.path)
-        if elem is not None:
-            elements.append((es.path, elem))
-    if len(elements) < 2:
-        return None
-
     inp = AlignInput.from_panel_state(align_panel, artboard_selection)
 
     from algorithms import align as aa
-    from geometry.element import translate_element
-    from workspace_interpreter.effects import _resolved_bounds_with
+    from document.controller import element_moved_on_page
+    from geometry.element import Rect
+    from workspace_interpreter.effects import _element_evaluated_bbox
 
+    # Align works on the boxes the page shows: each element's own box through
+    # its transform and its ancestors'. They go to the algorithm as plain
+    # rectangles, so it needs no document.
     leaf = "bounds" if inp.use_preview_bounds else "geometric_bounds"
     resolver_box: list[Any] = [None]
+    elements = []
+    for es in doc.selection:
+        if doc.get_element_opt(es.path) is not None:
+            box = _element_evaluated_bbox(doc, es.path, leaf, resolver_box)
+            elements.append((es.path, Rect(*box)))
+    if len(elements) < 2:
+        return None
 
     def bounds_fn(e):
-        box = _resolved_bounds_with(e, doc, resolver_box, leaf)
-        return box if box is not None else (0.0, 0.0, 0.0, 0.0)
+        return e.geometric_bounds()
 
     if inp.align_to == "selection":
         refs = [e for _, e in elements]
@@ -235,7 +237,8 @@ def apply_align_to_document(
         # key. Mirrors Rust (align_host.rs) and Swift (Effects.swift).
         if not any(tuple(es.path) == inp.key_object_path for es in doc.selection):
             return None
-        key_elem = doc.get_element_opt(inp.key_object_path)
+        key_elem = next(
+            (e for p, e in elements if tuple(p) == inp.key_object_path), None)
         if key_elem is None:
             return None
         reference = aa.AlignReference.key_object(bounds_fn(key_elem), inp.key_object_path)
@@ -280,9 +283,7 @@ def apply_align_to_document(
 
     new_doc = doc
     for t in translations:
-        elem = new_doc.get_element_opt(t.path)
-        if elem is not None:
-            new_doc = new_doc.replace_element(
-                t.path, translate_element(elem, t.dx, t.dy),
-            )
+        moved = element_moved_on_page(new_doc, t.path, t.dx, t.dy)
+        if moved is not None:
+            new_doc = new_doc.replace_element(t.path, moved)
     return new_doc

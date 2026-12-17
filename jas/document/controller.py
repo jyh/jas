@@ -681,6 +681,24 @@ def _document_delta_to_local(doc, path, dx: float, dy: float,
     return (inv.a * dx + inv.c * dy, inv.b * dx + inv.d * dy)
 
 
+def element_moved_on_page(doc, path, dx: float, dy: float):
+    """The element at ``path``, moved by (dx, dy) on the PAGE, or ``None`` when
+    the path does not resolve: the offset is turned back through every
+    ancestor, then through the element's own transform. A frame with no inverse
+    leaves it as it is. Mirrors the Rust ``element_moved_on_page``.
+    """
+    from geometry.element import translate_element
+
+    elem = doc.get_element_opt(tuple(path))
+    if elem is None:
+        return None
+    frame = _accumulated_transform(doc, path, include_own=False)
+    inv = frame.inverse() if frame is not None else None
+    if inv is not None:
+        dx, dy = inv.a * dx + inv.c * dy, inv.b * dx + inv.d * dy
+    return translate_element(elem, dx, dy)
+
+
 class Controller:
     """Mediates between user actions and the document model."""
 

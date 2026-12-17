@@ -1041,7 +1041,8 @@ private func resolvedChildrenBounds(_ children: [Element],
                                     _ leaf: (Element) -> BBox) -> BBox? {
     var acc: (Double, Double, Double, Double)? = nil
     for c in children {
-        guard let b = resolvedBoundsWith(c, resolver, leaf) else { continue }
+        guard let own = resolvedBoundsWith(c, resolver, leaf) else { continue }
+        let b = boxInParent(c, own)
         if let (ax, ay, bx, by) = acc {
             acc = (min(ax, b.x), min(ay, b.y),
                    max(bx, b.x + b.width), max(by, b.y + b.height))
@@ -1053,9 +1054,16 @@ private func resolvedChildrenBounds(_ children: [Element],
     return (x: ax, y: ay, width: bx - ax, height: by - ay)
 }
 
+/// `b`, measured in the element's own coordinates, as its PARENT sees it:
+/// through the element's transform, boxed again. Mirrors Rust `box_in_parent`.
+func boxInParent(_ elem: Element, _ b: BBox) -> BBox {
+    guard let t = elem.transform else { return b }
+    return aabbThrough(b, t)
+}
+
 private func childrenGeometricBounds(_ children: [Element]) -> BBox {
     guard !children.isEmpty else { return (0, 0, 0, 0) }
-    let all = children.map(\.geometricBounds)
+    let all = children.map { boxInParent($0, $0.geometricBounds) }
     let minX = all.map(\.x).min()!, minY = all.map(\.y).min()!
     let maxX = all.map { $0.x + $0.width }.max()!
     let maxY = all.map { $0.y + $0.height }.max()!
@@ -3764,7 +3772,7 @@ public struct Group: Equatable {
 
     public var bounds: BBox {
         guard !children.isEmpty else { return (0, 0, 0, 0) }
-        let all = children.map(\.bounds)
+        let all = children.map { boxInParent($0, $0.bounds) }
         let minX = all.map(\.x).min()!, minY = all.map(\.y).min()!
         let maxX = all.map { $0.x + $0.width }.max()!
         let maxY = all.map { $0.y + $0.height }.max()!
@@ -3829,7 +3837,7 @@ public struct Layer: Equatable {
 
     public var bounds: BBox {
         guard !children.isEmpty else { return (0, 0, 0, 0) }
-        let all = children.map(\.bounds)
+        let all = children.map { boxInParent($0, $0.bounds) }
         let minX = all.map(\.x).min()!, minY = all.map(\.y).min()!
         let maxX = all.map { $0.x + $0.width }.max()!
         let maxY = all.map { $0.y + $0.height }.max()!

@@ -478,8 +478,9 @@ public struct Document: Equatable {
         // land an ulp off it from the third occupied layer on.
         var acc: (Double, Double, Double, Double)?
         for layer in layers {
-            guard let b = resolvedBoundsWith(.layer(layer), resolver, { $0.bounds })
+            guard let own = resolvedBoundsWith(.layer(layer), resolver, { $0.bounds })
             else { continue }
+            let b = boxInParent(.layer(layer), own)
             if let (ax, ay, bx, by) = acc {
                 acc = (min(ax, b.x), min(ay, b.y),
                        max(bx, b.x + b.width), max(by, b.y + b.height))

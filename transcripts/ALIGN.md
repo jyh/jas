@@ -175,6 +175,13 @@ two. When checked, every operation consults preview bounds.
 When unchecked (default), every operation consults geometric
 bounds. The choice persists across panel opens.
 
+Either box is the one the page shows: an element that has been
+turned, scaled or sheared is measured through its transform and
+its groups' transforms, as the Properties panel's X / Y / W / H
+are, and it moves by that distance on the page. Until 2026-12-16
+Align read the shape as it was before the transform, so Align
+Left could leave a turned bar where it was.
+
 "Bounding box" in the Alignment, Distribute, and Distribute
 Spacing descriptions always refers to whichever variant the
 menu currently selects.
@@ -282,10 +289,11 @@ null) when any of the following conditions hold:
 
 The Align panel does not introduce any new SVG or `jas:*`
 attributes on the selected elements. Every Align, Distribute,
-and Distribute Spacing operation mutates element positions by
-updating the translation component of each moved element's
-`transform` attribute (or inserting a `transform="translate(…)"`
-when the element previously had none).
+and Distribute Spacing operation moves an element by changing its
+own coordinates, as a drag does. An element that wears a
+`transform` keeps it, and its coordinates take the offset turned
+back through it. An element with no coordinates of its own (an
+instance, for one) has the offset added to its `transform`.
 
 The "Align To" target, "Use Preview Bounds" flag, the
 designated key object path, and the Distribute Spacing value all
@@ -294,8 +302,8 @@ document. None of them are persisted in the saved SVG.
 
 **Identity-value rule.** Consistent with peer panels, when an
 operation's computed translation is zero (the element was
-already in the target position) the move is a no-op and no
-`transform` mutation is written.
+already in the target position) the move is a no-op and nothing
+is written.
 
 ## Keyboard shortcuts
 

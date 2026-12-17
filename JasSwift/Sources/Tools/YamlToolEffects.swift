@@ -3549,18 +3549,9 @@ private func resolveReferencePoint(
         let ry = (items[1].value as? NSNumber)?.doubleValue ?? Double.nan
         if !rx.isNaN && !ry.isNaN { return (rx, ry) }
     }
-    // Fallback: selection union bbox center.
-    let doc = model.document
-    let elements: [Element] = doc.selection.compactMap { es in
-        isValidPath(doc, es.path) ? doc.getElement(es.path) : nil
-    }
-    if elements.isEmpty { return (0, 0) }
-    // RESOLVEDALIGN: resolve behind-an-id geometry so a selection holding a
-    // symbol instance gets a pivot at the middle of what is DRAWN.
-    let pivotResolver = IdIndexResolver(index: model.idIndex)
-    let bb = alignUnionBounds(elements) {
-        alignResolvedBounds($0, pivotResolver, alignGeometricBounds)
-    }
+    // Fallback: the middle of what the page shows selected, the box the
+    // Properties panel reads. (0, 0) when nothing selected resolves.
+    let bb = selectionEvaluatedBounds(model.document)
     return (bb.x + bb.width / 2, bb.y + bb.height / 2)
 }
 
@@ -4619,31 +4610,6 @@ private func artboardContainsBounds(
         && ix + iw <= ox + ow && iy + ih <= oy + oh
 }
 
-/// Local element translator — file-private port of the helper in
-/// JasCommands.swift. Mirrors Rust's translate_element from
-/// geometry/element.rs. Recurses into Group / Layer children.
-private func artboardTranslateElement(
-    _ elem: Element, dx: Double, dy: Double
-) -> Element {
-    if dx == 0 && dy == 0 { return elem }
-    switch elem {
-    case .group(let g):
-        // T4: translating a group speaks to its children's geometry and to
-        // nothing of the group's own. The four-field literals that stood here
-        // dropped `id`, `name`, `mask`, `blendMode`, `visibility`,
-        // `isolatedBlending` and `knockoutGroup` — so dragging an artboard
-        // un-hid every hidden group inside it and orphaned every reference to
-        // one. Rust's `translate_element` spreads `..e.clone()` on both arms.
-        return .group(g.withChildren(
-            g.children.map { artboardTranslateElement($0, dx: dx, dy: dy) }))
-    case .layer(let l):
-        return .layer(l.withChildren(
-            l.children.map { artboardTranslateElement($0, dx: dx, dy: dy) }))
-    default:
-        return elem.moveControlPoints(.all, dx: dx, dy: dy)
-    }
-}
-
 /// Apply a (dx, dy) displacement to every artboard in `targetIds`,
 /// using restorePreviewSnapshot as the idempotent base. Live-drag
 /// effects call this on every mousemove; commit effects call once
@@ -4676,7 +4642,7 @@ private func artboardTranslateFromPreview(
     if dx != 0 || dy != 0 {
         newLayers = newLayers.map { layer -> Layer in
             let newChildren: [Element] = layer.children.map { child in
-                let bb = child.bounds
+                let bb = boxInParent(child, child.bounds)
                 var containers: [String] = []
                 for (id, ab) in artboardBounds {
                     if artboardContainsBounds(ab, bb) {
@@ -4686,7 +4652,7 @@ private func artboardTranslateFromPreview(
                 let inOne = containers.count == 1
                 let isMoving = inOne && targetIds.contains(containers[0])
                 if isMoving {
-                    return artboardTranslateElement(child, dx: dx, dy: dy)
+                    return child.translated(dx: dx, dy: dy)
                 }
                 return child
             }
@@ -4732,7 +4698,7 @@ private func artboardTranslateFromPreview(
                     .enumerated()
                     .map { (ci, child) in
                         if layerDupChildIdxs.contains(ci) {
-                            return artboardTranslateElement(child, dx: dx, dy: dy)
+                            return child.translated(dx: dx, dy: dy)
                         }
                         return child
                     }
@@ -5019,7 +4985,7 @@ private func artboardDuplicateInit(model: Model, store: StateStore) {
         let originalCount = layer.children.count
         var appended = 0
         for child in layer.children {
-            let bb = child.bounds
+            let bb = boxInParent(child, child.bounds)
             var containers: [String] = []
             for (id, ab) in artboardBounds {
                 if artboardContainsBounds(ab, bb) { containers.append(id) }

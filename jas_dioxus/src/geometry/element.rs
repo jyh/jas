@@ -2010,11 +2010,20 @@ pub fn aabb_through(b: Bounds, t: &Transform) -> Bounds {
     (min_x, min_y, max_x - min_x, max_y - min_y)
 }
 
+/// `b`, measured in the element's own coordinates, as its PARENT sees it:
+/// through the element's transform, boxed again.
+pub fn box_in_parent(elem: &Element, b: Bounds) -> Bounds {
+    match elem.transform() {
+        Some(t) => aabb_through(b, t),
+        None => b,
+    }
+}
+
 fn children_bounds(children: &[Rc<Element>]) -> Bounds {
     if children.is_empty() {
         return (0.0, 0.0, 0.0, 0.0);
     }
-    let all: Vec<Bounds> = children.iter().map(|c| c.bounds()).collect();
+    let all: Vec<Bounds> = children.iter().map(|c| box_in_parent(c, c.bounds())).collect();
     let min_x = all.iter().map(|b| b.0).fold(f64::INFINITY, f64::min);
     let min_y = all.iter().map(|b| b.1).fold(f64::INFINITY, f64::min);
     let max_x = all
@@ -2101,9 +2110,10 @@ fn resolved_children_bounds(
 ) -> Option<Bounds> {
     let mut acc: Option<(f64, f64, f64, f64)> = None;
     for c in children {
-        let Some((x, y, w, h)) = resolved_bounds_with(c, resolver, leaf) else {
+        let Some(own) = resolved_bounds_with(c, resolver, leaf) else {
             continue;
         };
+        let (x, y, w, h) = box_in_parent(c, own);
         acc = Some(match acc {
             None => (x, y, x + w, y + h),
             Some((ax, ay, bx, by)) => {
@@ -2118,7 +2128,7 @@ fn geometric_children_bounds(children: &[Rc<Element>]) -> Bounds {
     if children.is_empty() {
         return (0.0, 0.0, 0.0, 0.0);
     }
-    let all: Vec<Bounds> = children.iter().map(|c| c.geometric_bounds()).collect();
+    let all: Vec<Bounds> = children.iter().map(|c| box_in_parent(c, c.geometric_bounds())).collect();
     let min_x = all.iter().map(|b| b.0).fold(f64::INFINITY, f64::min);
     let min_y = all.iter().map(|b| b.1).fold(f64::INFINITY, f64::min);
     let max_x = all
@@ -4234,6 +4244,16 @@ mod tests {
             rect(20.0, 20.0, 10.0, 10.0),
         ]);
         assert_eq!(g.geometric_bounds(), (0.0, 0.0, 30.0, 30.0));
+    }
+
+    /// A member is boxed where it is drawn: the second wears a quarter turn and
+    /// lies at (40, 0)-(50, 20), not at its stored (0, 0)-(20, 10).
+    #[test]
+    fn geometric_bounds_group_holds_a_turned_member_where_it_is_drawn() {
+        let mut turned = rect(0.0, 0.0, 20.0, 10.0);
+        turned.common_mut().transform = Some(Transform { a: 0.0, b: 1.0, c: -1.0, d: 0.0, e: 50.0, f: 0.0 });
+        let g = group(vec![rect(0.0, 0.0, 10.0, 10.0), turned]);
+        assert_eq!(g.geometric_bounds(), (0.0, 0.0, 50.0, 20.0));
     }
 
     #[test]

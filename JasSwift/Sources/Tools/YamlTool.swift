@@ -1438,6 +1438,15 @@ private func addOvalPath(
 
 // MARK: - Transform-tool overlays
 
+/// The box the page shows for the selection, or nil when nothing selected
+/// resolves. The transform tools' pivot is its middle, so what is drawn and
+/// what is applied read one box. Mirrors Rust `selected_box_on_page`.
+private func selectedBoxOnPage(_ model: Model) -> BBox? {
+    let doc = model.document
+    guard doc.selection.contains(where: { isValidPath(doc, $0.path) }) else { return nil }
+    return selectionEvaluatedBounds(doc)
+}
+
 /// Resolve the reference-point coordinate for a transform-tool
 /// overlay. Reads the `ref_point` field (typically the expression
 /// `state.transform_reference_point`) — a Value.list of two
@@ -1456,17 +1465,7 @@ private func resolveOverlayRefPoint(
             if !rx.isNaN && !ry.isNaN { return (rx, ry) }
         }
     }
-    let doc = model.document
-    let elements: [Element] = doc.selection.compactMap { es in
-        isValidPath(doc, es.path) ? doc.getElement(es.path) : nil
-    }
-    if elements.isEmpty { return nil }
-    // RESOLVEDALIGN: resolve behind-an-id geometry so a selection holding a
-    // symbol instance gets a pivot at the middle of what is DRAWN.
-    let pivotResolver = IdIndexResolver(index: model.idIndex)
-    let bb = alignUnionBounds(elements) {
-        alignResolvedBounds($0, pivotResolver, alignGeometricBounds)
-    }
+    guard let bb = selectedBoxOnPage(model) else { return nil }
     return (bb.x + bb.width / 2, bb.y + bb.height / 2)
 }
 
@@ -1587,17 +1586,7 @@ private func drawBBoxGhost(
         }
     }()
 
-    let doc = model.document
-    let elements: [Element] = doc.selection.compactMap { es in
-        isValidPath(doc, es.path) ? doc.getElement(es.path) : nil
-    }
-    if elements.isEmpty { return }
-    // RESOLVEDALIGN: resolve behind-an-id geometry so a selection holding a
-    // symbol instance gets a pivot at the middle of what is DRAWN.
-    let pivotResolver = IdIndexResolver(index: model.idIndex)
-    let bb = alignUnionBounds(elements) {
-        alignResolvedBounds($0, pivotResolver, alignGeometricBounds)
-    }
+    guard let bb = selectedBoxOnPage(model) else { return }
     // Transform the four corners in DOCUMENT space — the matrix, its pivot
     // (rx, ry), and the bbox are all doc-space — then map each corner to
     // screen for drawing. The dashed stroke pattern stays in screen pixels

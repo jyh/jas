@@ -163,5 +163,121 @@
     "expected_json": "align_left_compound_and_rect_expected.json",
     "expected_can_undo": true,
     "expected_can_redo": false
+  },
+  {
+    "name": "align_left_moves_a_turned_bar_sideways",
+    "setup_svg": "flat_bar_and_turned_bar_apart.svg",
+    "selection": [
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "actions": [
+      {
+        "action": "align_left",
+        "params": {}
+      }
+    ],
+    "expected_json": "align_left_moves_a_turned_bar_sideways_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "align_top_moves_a_turned_bar_up",
+    "setup_svg": "flat_bar_and_turned_bar_apart.svg",
+    "selection": [
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "actions": [
+      {
+        "action": "align_top",
+        "params": {}
+      }
+    ],
+    "expected_json": "align_top_moves_a_turned_bar_up_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "align_right_moves_the_flat_bar_to_the_turned_one",
+    "setup_svg": "flat_bar_and_turned_bar_apart.svg",
+    "selection": [
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "actions": [
+      {
+        "action": "align_right",
+        "params": {}
+      }
+    ],
+    "expected_json": "align_right_moves_the_flat_bar_to_the_turned_one_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "align_left_reads_a_turned_member_in_a_group",
+    "setup_svg": "bar_and_group_of_square_and_turned_bar.svg",
+    "selection": [
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "actions": [
+      {
+        "action": "align_left",
+        "params": {}
+      }
+    ],
+    "expected_json": "align_left_reads_a_turned_member_in_a_group_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "align_left_into_a_scaled_group",
+    "setup_svg": "bar_and_turned_bar_in_scaled_group.svg",
+    "selection": [
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        1,
+        0
+      ]
+    ],
+    "actions": [
+      {
+        "action": "align_left",
+        "params": {}
+      }
+    ],
+    "expected_json": "align_left_into_a_scaled_group_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
   }
 ]

@@ -1661,8 +1661,8 @@ public struct TransformedElem: Equatable {
         return transformPolygonSet(local, childToWrapper)
     }
 
-    /// The child's bounds, boxed through the matrix.
-    public var bounds: BBox { aabbThrough(child.bounds, matrix) }
+    /// The child's bounds, boxed through its own transform and then the matrix.
+    public var bounds: BBox { aabbThrough(child.bounds, childToWrapper) }
 
     /// RELEASE TRANSFORM: the child alone, with the operation composed in so
     /// the picture is unchanged (EDIT_SEMANTICS_FREEZE §3.4). ON composes the

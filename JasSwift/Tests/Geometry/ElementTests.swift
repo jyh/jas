@@ -76,6 +76,15 @@ import Testing
     #expect(b.x == 20 && b.y == 35 && b.width == 60 && b.height == 30)
 }
 
+/// A member is boxed where it is drawn: the second wears a quarter turn and lies
+/// at (40, 0)-(50, 20), not at its stored (0, 0)-(20, 10).
+@Test func geometricBoundsGroupHoldsATurnedMemberWhereItIsDrawn() {
+    let turned = Element.rect(Rect(x: 0, y: 0, width: 20, height: 10,
+                                   transform: Transform(a: 0, b: 1, c: -1, d: 0, e: 50, f: 0)))
+    let g = Element.group(Group(children: [.rect(Rect(x: 0, y: 0, width: 10, height: 10)), turned]))
+    #expect(g.geometricBounds == (x: 0, y: 0, width: 50, height: 20))
+}
+
 @Test func geometricBoundsGroupUnionsChildrenWithoutInflation() {
     let c1 = Element.rect(Rect(x: 0, y: 0, width: 10, height: 10))
     let c2 = Element.rect(Rect(x: 20, y: 20, width: 10, height: 10))

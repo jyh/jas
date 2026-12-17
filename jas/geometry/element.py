@@ -1391,7 +1391,7 @@ class Group(Element):
     def bounds(self) -> tuple[float, float, float, float]:
         if not self.children:
             return (0, 0, 0, 0)
-        all_bounds = [c.bounds() for c in self.children]
+        all_bounds = [box_in_parent(c, c.bounds()) for c in self.children]
         min_x = min(b[0] for b in all_bounds)
         min_y = min(b[1] for b in all_bounds)
         max_x = max(b[0] + b[2] for b in all_bounds)
@@ -1401,7 +1401,7 @@ class Group(Element):
     def geometric_bounds(self) -> tuple[float, float, float, float]:
         if not self.children:
             return (0, 0, 0, 0)
-        all_bounds = [c.geometric_bounds() for c in self.children]
+        all_bounds = [box_in_parent(c, c.geometric_bounds()) for c in self.children]
         min_x = min(b[0] for b in all_bounds)
         min_y = min(b[1] for b in all_bounds)
         max_x = max(b[0] + b[2] for b in all_bounds)
@@ -1938,8 +1938,9 @@ class TransformedElem(LiveElement):
         return self.matrix.multiply(t) if t is not None else self.matrix
 
     def bounds(self) -> tuple[float, float, float, float]:
-        """The child's bounds, boxed through ``self.matrix``."""
-        return aabb_through(self.child.bounds(), self.matrix)
+        """The child's bounds, boxed through its own transform and then
+        ``self.matrix``."""
+        return aabb_through(self.child.bounds(), self.child_to_wrapper())
 
     def release(self) -> tuple["Element", ...]:
         """Releasing the operation returns the child unchanged."""
@@ -1971,6 +1972,15 @@ class TransformedElem(LiveElement):
             out = dataclasses.replace(out, transform=combined)
         out = dataclasses.replace(out, opacity=out.opacity * self.opacity)
         return out
+
+
+def box_in_parent(elem: Element, box):
+    """``box``, measured in the element's own coordinates, as its PARENT sees
+    it: through the element's transform, boxed again. Mirrors the Rust
+    ``box_in_parent``.
+    """
+    t = getattr(elem, "transform", None)
+    return box if t is None else aabb_through(box, t)
 
 
 def moves_by_its_transform(elem: Element) -> bool:

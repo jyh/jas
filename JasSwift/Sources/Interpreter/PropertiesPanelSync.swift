@@ -29,6 +29,17 @@ private func propChildren(_ e: Element) -> [Element] { e.pathChildren }
 /// no transform-folding code at all; the `element_evaluated_bounds` family
 /// gates this function instead (CORPUS_CENSUS.md 5.1).
 public func elementEvaluatedBBox(_ doc: Document, _ path: ElementPath) -> BBox? {
+    // `doc` is the whole document, so the resolver is built here rather than
+    // threaded in; this is the Properties-panel path, not a per-frame one.
+    elementBoxOnPage(doc, path, RebuildResolver(document: doc)) { $0.geometricBounds }
+}
+
+/// ``elementEvaluatedBBox(_:_:)`` with the resolver and the leaf measurement
+/// the caller's: Align reads many elements at once, and either leaf under its
+/// Use Preview Bounds flag. Mirrors Rust `element_box_on_page`.
+func elementBoxOnPage(
+    _ doc: Document, _ path: ElementPath, _ resolver: ElementResolver, _ leaf: (Element) -> BBox
+) -> BBox? {
     guard !path.isEmpty, path[0] < doc.layers.count else { return nil }
     var node: Element = .layer(doc.layers[path[0]])
     var ancestors: [Transform?] = []  // outermost (layer) first
@@ -46,15 +57,13 @@ public func elementEvaluatedBBox(_ doc: Document, _ path: ElementPath) -> BBox? 
     }
     // RESOLVEDBOUNDS: resolve the kinds whose geometry lives behind an id, so a
     // placed symbol instance reports the box it OCCUPIES rather than the zero
-    // box its own struct carries. `doc` is the whole document, so the resolver
-    // is built here rather than threaded in; this is the Properties-panel path,
-    // not a per-frame one. Mirrors Rust `element_evaluated_bbox`.
+    // box its own struct carries.
     //
     // `nil` means it occupies nothing (a dangling instance, or a group of
     // them). There is no honest box, and the zero box is what this function has
     // always returned for "nothing to show" — kept, so only the resolvable case
     // changes.
-    let b = resolvedGeometricBounds(node, RebuildResolver(document: doc))
+    let b = resolvedBoundsWith(node, resolver, leaf)
         ?? (x: 0, y: 0, width: 0, height: 0)
     // Apply innermost-first: the element's own transform, then each ancestor
     // outward (layer last) — matching the rendered combined CTM.
@@ -112,6 +121,18 @@ public func accumulatedTransform(
         combined = combined.map { t.multiply($0) } ?? t
     }
     return combined
+}
+
+/// The element at `path`, moved by (dx, dy) on the PAGE, or `nil` when the path
+/// does not resolve: the offset is turned back through every ancestor, then
+/// through the element's own transform. A frame with no inverse leaves it as it
+/// is. Mirrors Rust `element_moved_on_page`.
+func elementMovedOnPage(_ doc: Document, _ path: ElementPath, dx: Double, dy: Double) -> Element? {
+    guard let elem = doc.tryGetElement(path) else { return nil }
+    guard let inv = accumulatedTransform(doc, path, includeOwn: false)?.inverse() else {
+        return elem.translated(dx: dx, dy: dy)
+    }
+    return elem.translated(dx: inv.a * dx + inv.c * dy, dy: inv.b * dx + inv.d * dy)
 }
 
 /// Map a DOCUMENT-space delta into the LOCAL space of the element at `path`,

@@ -140,9 +140,8 @@ pub fn designate_key_object(model: &Model, current: Option<&ElementPath>, x: f64
     let key_index = crate::document::id_index::rebuild_id_index(doc);
     let key_resolver = crate::document::id_index::IndexResolver(&key_index);
     let hit = doc.selection.iter().find_map(|es| {
-        let e = doc.get_element(&es.path)?;
-        let (bx, by, bw, bh) = crate::geometry::element::resolved_bounds_with(
-            e, &key_resolver, Element::bounds)?;
+        let (bx, by, bw, bh) = crate::document::evaluated_bounds::element_box_on_page(
+            doc, &es.path, &key_resolver, Element::bounds)?;
         (doc_x >= bx && doc_x <= bx + bw && doc_y >= by && doc_y <= by + bh).then(|| es.path.clone())
     })?;
     // Toggle: clicking the current key clears it.
@@ -246,6 +245,16 @@ impl AlignOp {
     }
 }
 
+/// A box as an element the align algorithm can measure.
+fn plain_rect((x, y, width, height): Bounds) -> Element {
+    Element::Rect(crate::geometry::element::RectElem {
+        x, y, width, height, rx: 0.0, ry: 0.0,
+        fill: None, stroke: None,
+        common: crate::geometry::element::CommonProps::default(),
+        fill_gradient: None, stroke_gradient: None,
+    })
+}
+
 /// True when `key` is an effect this host runs.
 pub fn hosts(key: &str) -> bool {
     AlignOp::from_key(key).is_some()
@@ -262,31 +271,34 @@ pub fn apply_align_operation(model: &mut Model, op: &str, input: &AlignInput) ->
         return AlignOutcome::UnknownOp;
     };
 
-    // Gather (path, &Element) pairs from the current selection.
+    // Align works on the boxes the page shows: each element's own box through
+    // its transform and its ancestors'. They go to the algorithm as plain
+    // rectangles, so it needs no document. The leaf measurement follows Use
+    // Preview Bounds, and the resolver answers for the kinds whose geometry
+    // lives behind an id, in both modes.
     let doc = model.document();
-    let mut elements: Vec<(ElementPath, &Element)> = Vec::new();
-    for es in &doc.selection {
-        if let Some(e) = doc.get_element(&es.path) {
-            elements.push((es.path.clone(), e));
-        }
-    }
-    if elements.len() < 2 {
-        return AlignOutcome::Unchanged;
-    }
-
-    // Pick the LEAF measurement per Use Preview Bounds, then wrap it so the
-    // three kinds whose geometry lives behind an id resolve (RESOLVEDALIGN).
-    // Both modes were affected: `preview_bounds` and `geometric_bounds` are
-    // each resolver-less, so an instance measured as a zero box at the
-    // origin whichever way the flag was set.
     let leaf: fn(&Element) -> Bounds = if input.use_preview_bounds {
         Element::bounds
     } else {
         Element::geometric_bounds
     };
     let resolver = crate::document::id_index::IndexResolver(model.id_index());
-    let bounds_fn_body = |e: &Element| aa::resolved_bounds(e, &resolver, leaf);
-    let bounds_fn: aa::BoundsFn = &bounds_fn_body;
+    let boxes: Vec<(ElementPath, Element)> = doc
+        .selection
+        .iter()
+        .filter(|es| doc.get_element(&es.path).is_some())
+        .filter_map(|es| {
+            let b = crate::document::evaluated_bounds::element_box_on_page(
+                doc, &es.path, &resolver, leaf)?;
+            Some((es.path.clone(), plain_rect(b)))
+        })
+        .collect();
+    let elements: Vec<(ElementPath, &Element)> =
+        boxes.iter().map(|(p, e)| (p.clone(), e)).collect();
+    if elements.len() < 2 {
+        return AlignOutcome::Unchanged;
+    }
+    let bounds_fn: aa::BoundsFn = &aa::geometric_bounds;
 
     // Build the reference.
     let reference = match input.align_to {
@@ -316,11 +328,11 @@ pub fn apply_align_operation(model: &mut Model, op: &str, input: &AlignInput) ->
             let Some(key_path) = key_object_after_selection(doc, input.key_object_path.clone()) else {
                 return AlignOutcome::Unchanged;
             };
-            let Some(key_elem) = doc.get_element(&key_path) else {
+            let Some((_, key_box)) = elements.iter().find(|(p, _)| *p == key_path) else {
                 return AlignOutcome::Unchanged;
             };
             aa::AlignReference::KeyObject {
-                bbox: bounds_fn(key_elem),
+                bbox: bounds_fn(key_box),
                 path: key_path,
             }
         }
@@ -354,8 +366,8 @@ pub fn apply_align_operation(model: &mut Model, op: &str, input: &AlignInput) ->
         return AlignOutcome::Unchanged;
     }
 
-    // Translate each element by baking dx/dy into its coordinates
-    // (translate_element). Stuffing the offset into common().transform
+    // Move each element by its offset on the page, baked into its coordinates
+    // (element_moved_on_page). Stuffing the offset into common().transform
     // produces a visual move but leaves the element's own coords — and
     // therefore bounds() and hit_test — at the original position, so
     // subsequent clicks and the selection overlay disagree with the rendered
@@ -363,8 +375,10 @@ pub fn apply_align_operation(model: &mut Model, op: &str, input: &AlignInput) ->
     // lockstep.
     let mut new_doc = doc.clone();
     for t in &translations {
-        if let Some(elem) = new_doc.get_element_mut(&t.path) {
-            *elem = crate::geometry::element::translate_element(elem, t.dx, t.dy);
+        if let Some(moved) = crate::document::evaluated_bounds::element_moved_on_page(
+            &new_doc, &t.path, t.dx, t.dy)
+        {
+            new_doc = new_doc.replace_element(&t.path, moved);
         }
     }
     // Self-bracketing (OP_LOG.md Increment 1): a direct call (tests) opens
