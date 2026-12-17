@@ -248,6 +248,8 @@ One step is not governed by Precision, because it decides whether an answer is r
 
 Until 2026-12-16 the operation compared slanted edges with a tolerance finer than the grid: about 3 in 100 unions of two small rectangles turned by 30° came out wrong, and a union of three could run for ever.
 
+**A corner is one point.** Where two edges meet only up to rounding (the corner of one turned bar on the base line of the next), the grid gives their corner twice: as one shape's vertex, and as the crossing of the two edges a step or two away. The region is right and nothing shows, but the outline then has two anchors at that corner, and dragging it pulls them apart. So, last, each outline of the result keeps a point only if it is more than four grid steps, on one axis or the other, from the point kept before it; the last point is judged against the first too, and an outline left with fewer than three points is dropped. Four steps covers corners down to about 15°, since a crossing's error grows as the corner narrows. An edge moves by at most four steps, still far below anything visible. Until 2026-12-16, about 1 chain in 6 of three turned bars joined by two unions carried such a pair.
+
 Element-type handling for operands:
 
 - **Paths** (including ellipses, rectangles, and other parametric shapes): feed their geometry straight in. Open paths are implicitly closed with a straight segment.

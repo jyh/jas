@@ -551,6 +551,29 @@
           {"point": [5.490381056766581,20.49038105676658], "inside": false}
         ]
       }
+    },
+    {
+      "name": "union_turned_bars_meet_at_one_point_per_corner",
+      "_derivation": "Two bars on one base line, turned 20 degrees about (20, 15): A is 6 by 3 at x 8 to 14 and B is 6 by 6 at x 13 to 19, both resting on y = 20, so the union is 18 + 36 - 3 = 51. A's lower right corner (14, 20) lies on B's lower edge up to rounding, and it is also where A's right edge crosses that edge. Before 2026-12-16 every port returned it twice, a grid step apart, as the vertex and as the crossing: 8 points, two of them one corner, which the region cannot show and a drag of the corner does. Since then a point within four steps of the point kept before it is dropped (transcripts/BOOLEAN.md): 7 points. The region law reads a zero-length edge as nothing, and the ports agreed on the twin, so no lane here could red on it: the witness is each port's test `a_turned_corner_is_one_point`. This vector holds the ports to one encoding of the corner.",
+      "function": "union",
+      "a": [
+        [[8.039648263917762,12.775143521663793],[13.677803988633212,14.827264381617805],[12.651743558656205,17.646342243975532],[7.013587833940756,15.594221384021518]]
+      ],
+      "b": [
+        [[13.76417179782431,11.666166375934411],[19.40232752253976,13.718287235888424],[17.350206662585748,19.356442960603875],[11.712050937870298,17.304322100649863]]
+      ],
+      "expected": {
+        "area": 51.0,
+        "ring_count": 1,
+        "sample_points": [
+          {"point": [9.406003290501074,14.868722739493993], "inside": true},
+          {"point": [12.694927463251755,16.065793241133832], "inside": true},
+          {"point": [15.55718923020503,15.511304668269142], "inside": true},
+          {"point": [10.43206372047808,12.049644877136267], "inside": false},
+          {"point": [14.189108656902354,19.270075151412776], "inside": false},
+          {"point": [19.31595971334866,16.879385241571818], "inside": false}
+        ]
+      }
     }
   ]
 }

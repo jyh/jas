@@ -386,6 +386,46 @@ struct BoolSweep {
 
 // MARK: - Top-level dispatch
 
+/// How far apart, in grid steps on each axis, two points of a result ring
+/// may be and still be one corner. See `dropNeighbouringPoints`.
+let neighbourSteps: Double = 4.0
+
+/// Drop every point that is within `neighbourSteps` grid steps, on both
+/// axes, of the point kept before it in its ring; the wrap is judged too,
+/// keeping the first point. Rings left with fewer than three points go.
+///
+/// Such points are one corner. Where two edges meet only up to rounding (two
+/// turned shapes on one base line) the corner comes out of `conform` twice:
+/// as a vertex in one cell and as the edges' crossing in a cell nearby. The
+/// crossing's error grows as the corner narrows (a step at a right angle,
+/// two at 30 degrees), so four steps covers corners down to about 15
+/// degrees. The comparison is with the point KEPT, so a run of close points
+/// thins out rather than collapsing. No point moves, and an edge moves by
+/// at most four steps: under 1e-8 of the drawing's diagonal. Mirrors Rust's
+/// `drop_neighbouring_points` and the reference's
+/// `_drop_neighbouring_points`.
+func dropNeighbouringPoints(_ ps: BoolPolygonSet, grid: Double) -> BoolPolygonSet {
+    let reach = grid * neighbourSteps
+    func near(_ p: (Double, Double), _ q: (Double, Double)) -> Bool {
+        abs(p.0 - q.0) <= reach && abs(p.1 - q.1) <= reach
+    }
+    var out: BoolPolygonSet = []
+    out.reserveCapacity(ps.count)
+    for ring in ps {
+        var kept: BoolRing = []
+        kept.reserveCapacity(ring.count)
+        for p in ring {
+            if let q = kept.last, near(p, q) { continue }
+            kept.append(p)
+        }
+        while kept.count >= 2, near(kept[kept.count - 1], kept[0]) {
+            kept.removeLast()
+        }
+        if kept.count >= 3 { out.append(kept) }
+    }
+    return out
+}
+
 func runBoolean(_ a: BoolPolygonSet, _ b: BoolPolygonSet, _ op: BoolOperation) -> BoolPolygonSet {
     runBooleanRuled(.evenOdd(a), .evenOdd(b), op)
 }
@@ -408,7 +448,8 @@ func runBooleanRuled(_ a: BoolRuledPolygonSet,
         let snapped = snapRound(set.rings, grid: grid)
         return normalize(conform([snapped], spacing: grid)[0], set.rule)
     }
-    return runBooleanSweep(canonical(a), canonical(b), grid: grid, op)
+    let result = runBooleanSweep(canonical(a), canonical(b), grid: grid, op)
+    return dropNeighbouringPoints(result, grid: grid)
 }
 
 /// Run just the Martinez sweep on inputs whose vertices are multiples of
