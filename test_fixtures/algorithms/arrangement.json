@@ -298,6 +298,44 @@
           {"p": [143.30127018922195,125.0], "s": 1.0, "t": 0.4444444444444444, "endpoint": "a2"}
         ]
       }
+    },
+    {
+      "name": "short_span_lying_along_a_long_one_reports_both_its_ends",
+      "function": "split_points",
+      "derivation": "a is 0.001 long and both its ends are within 1e-9 of b, the x axis from 0 to 1000; b's ends are 9e-4 from a's line, which a's small tilt carries far off. One segment's ends on the other's line are enough, whichever it is: a is inside b's span, so the meeting is a1 (t = 0.5/1000) and a2 (t = 0.501/1000). Read as a crossing it gives a1 alone, and a2 is left a hair off an edge that is never split there.",
+      "a": [[0.5, 0.0], [0.501, 9e-10]],
+      "b": [[0.0, 0.0], [1000.0, 0.0]],
+      "expected": {
+        "points": [
+          {"p": [0.5, 0.0], "s": 0.0, "t": 0.0005, "endpoint": "a1"},
+          {"p": [0.501, 9e-10], "s": 1.0, "t": 0.000501, "endpoint": "a2"}
+        ]
+      }
+    },
+    {
+      "name": "long_one_with_a_short_span_lying_along_it_reports_both_its_ends",
+      "function": "split_points",
+      "derivation": "The vector above with a and b exchanged: the same two points, and the parameters exchanged with them.",
+      "a": [[0.0, 0.0], [1000.0, 0.0]],
+      "b": [[0.5, 0.0], [0.501, 9e-10]],
+      "expected": {
+        "points": [
+          {"p": [0.5, 0.0], "s": 0.0005, "t": 0.0, "endpoint": "b1"},
+          {"p": [0.501, 9e-10], "s": 0.000501, "t": 1.0, "endpoint": "b2"}
+        ]
+      }
+    },
+    {
+      "name": "spans_ending_at_one_vertex_at_a_grazing_angle_meet_there",
+      "function": "split_points",
+      "derivation": "Both segments end at (10,0), and b's far end is 1e-7 off a's line, so they are not collinear (COLLINEAR_EPS is 1e-9) and two lines meet once: at the end they share, s = t = 1. denom is about 1e-6 and the numerators round by about 1e-13, so the quotient puts s at 0.99999989, outside PARAM_EPS: a second vertex beside the real one when both parameters do it.",
+      "a": [[20.0, 10.0], [10.0, 0.0]],
+      "b": [[50.0, 40.0000001], [10.0, 0.0]],
+      "expected": {
+        "points": [
+          {"p": [10.0, 0.0], "s": 1.0, "t": 1.0, "endpoint": "a2"}
+        ]
+      }
     }
   ]
 }

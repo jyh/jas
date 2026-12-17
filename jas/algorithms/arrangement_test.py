@@ -1,12 +1,18 @@
 """Arrangement primitive tests.
 
 Mirrors jas_dioxus/src/algorithms/arrangement.rs (all 11 unit tests, name for
-name, assertion for assertion) plus one off-axis T-junction bit-exactness arm.
+name, assertion for assertion) plus one off-axis T-junction bit-exactness arm
+and the shared `arrangement.json` family.
 """
 
 from __future__ import annotations
 
-from algorithms.arrangement import split_points
+import json
+import pathlib
+
+import pytest
+
+from algorithms.arrangement import add_or_find_vertex, split_points
 
 
 def test_proper_crossing_reports_interior_parameters():
@@ -111,3 +117,26 @@ def test_collinear_full_retrace_reports_both_endpoints():
     assert len(pts) == 2
     assert pts[0][0] == (5.0, 10.0)
     assert pts[1][0] == (5.0, 5.0)
+
+
+def test_shared_arrangement_corpus():
+    """Every vector of the shared family, which Rust and Swift also answer."""
+    path = (
+        pathlib.Path(__file__).resolve().parents[2]
+        / "test_fixtures" / "algorithms" / "arrangement.json"
+    )
+    data = json.loads(path.read_text(encoding="utf-8"))
+    ran = {"split_points": 0, "add_or_find_vertex": 0}
+    for v in data["vectors"]:
+        ran[v["function"]] += 1
+        if v["function"] == "split_points":
+            got = split_points(*map(tuple, v["a"]), *map(tuple, v["b"]))
+            want = [(tuple(p["p"]), p["s"], p["t"]) for p in v["expected"]["points"]]
+            flat = lambda pts: [n for (x, y), s, t in pts for n in (x, y, s, t)]  # noqa: E731
+            assert flat(got) == pytest.approx(flat(want), abs=data["tolerance"]), v["name"]
+        else:
+            verts = [tuple(p) for p in v["vertices"]]
+            indices = [add_or_find_vertex(verts, tuple(p)) for p in v["points"]]
+            assert indices == v["expected"]["indices"], v["name"]
+            assert verts == [tuple(p) for p in v["expected"]["vertices"]], v["name"]
+    assert min(ran.values()) > 0, ran

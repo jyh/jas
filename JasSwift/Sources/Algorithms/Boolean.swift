@@ -210,22 +210,6 @@ func boolSignedArea(_ p0: (Double, Double), _ p1: (Double, Double), _ p2: (Doubl
     (p0.0 - p2.0) * (p1.1 - p2.1) - (p1.0 - p2.0) * (p0.1 - p2.1)
 }
 
-func pointsEq(_ a: (Double, Double), _ b: (Double, Double)) -> Bool {
-    abs(a.0 - b.0) < 1e-9 && abs(a.1 - b.1) < 1e-9
-}
-
-/// Project `p` onto the segment `a → b`, clamped to the segment endpoints.
-/// Used by `handleCollinear` to keep split points on the edge being split.
-func projectOntoSegment(_ a: (Double, Double), _ b: (Double, Double), _ p: (Double, Double)) -> (Double, Double) {
-    let dx = b.0 - a.0
-    let dy = b.1 - a.1
-    let lenSq = dx * dx + dy * dy
-    if lenSq == 0.0 { return a }
-    var t = ((p.0 - a.0) * dx + (p.1 - a.1) * dy) / lenSq
-    t = max(0.0, min(1.0, t))
-    return (a.0 + t * dx, a.1 + t * dy)
-}
-
 // MARK: - Event ordering
 
 func eventLess(_ events: [BoolSweepEvent], _ a: Int, _ b: Int) -> Bool {
@@ -374,14 +358,29 @@ struct BoolSweep {
         events.append(re)
     }
 
+    /// Add the edges that bound `ps`, read even-odd. An edge the set holds
+    /// an even number of times has the same side of the region on both
+    /// sides and bounds nothing: two rings that share an edge are one
+    /// region across it. `ps` must be conformed, so that a shared edge is
+    /// the same two vertices in every ring that has it.
     mutating func addPolygonSet(_ ps: BoolPolygonSet, _ polygon: BoolPolygonId) {
-        for ring in ps {
-            let n = ring.count
-            if n < 3 { continue }
-            for i in 0..<n {
-                addEdge(ring[i], ring[(i + 1) % n], polygon)
+        var held: [[Double]: Int] = [:]
+        var edges: [(p: (Double, Double), q: (Double, Double), times: Int)] = []
+        for ring in ps where ring.count >= 3 {
+            for i in ring.indices {
+                let p = ring[i]
+                let q = ring[(i + 1) % ring.count]
+                let (l, r) = pointLexLess(p, q) ? (p, q) : (q, p)
+                let key = [l.0, l.1, r.0, r.1]
+                if let at = held[key] {
+                    edges[at].times += 1
+                } else {
+                    held[key] = edges.count
+                    edges.append((p, q, 1))
+                }
             }
         }
+        for e in edges where e.times % 2 == 1 { addEdge(e.p, e.q, polygon) }
     }
 }
 
@@ -395,41 +394,33 @@ func runBooleanRuled(_ a: BoolRuledPolygonSet,
                      _ b: BoolRuledPolygonSet,
                      _ op: BoolOperation) -> BoolPolygonSet {
     // Snap-round inputs onto a grid sized as a fixed fraction of the
-    // combined bounding-box diagonal.
-    let aSnap: BoolPolygonSet
-    let bSnap: BoolPolygonSet
-    if let grid = snapGrid(a.rings, b.rings) {
-        aSnap = snapRound(a.rings, grid: grid)
-        bSnap = snapRound(b.rings, grid: grid)
-    } else {
-        aSnap = cloneNondegenerate(a.rings)
-        bSnap = cloneNondegenerate(b.rings)
-    }
+    // combined bounding-box diagonal. No grid means every point of both
+    // operands is one point, or there is none: neither bounds a region.
+    guard let grid = snapGrid(a.rings, b.rings) else { return [] }
 
     // Consume each operand's DECLARED fill rule (the carried-rule law):
     // resolve self-intersections and inter-ring relations into canonical
     // rings, so the sweep can keep assuming simple input rings read
-    // under one rule. No-op for input that is already canonical.
-    let aNorm = normalize(aSnap, a.rule)
-    let bNorm = normalize(bSnap, b.rule)
-
-    // Re-snap: normalize() may introduce off-grid intersection points.
-    let aFinal: BoolPolygonSet
-    let bFinal: BoolPolygonSet
-    if let grid = snapGrid(aNorm, bNorm) {
-        aFinal = snapRound(aNorm, grid: grid)
-        bFinal = snapRound(bNorm, grid: grid)
-    } else {
-        aFinal = aNorm
-        bFinal = bNorm
+    // under one rule. No-op for input that is already canonical. The
+    // operand is conformed to ITSELF first: snapping bends slanted edges
+    // off each other by more than the normalizer's tolerances.
+    func canonical(_ set: BoolRuledPolygonSet) -> BoolPolygonSet {
+        let snapped = snapRound(set.rings, grid: grid)
+        return normalize(conform([snapped], spacing: grid)[0], set.rule)
     }
-
-    return runBooleanSweep(aFinal, bFinal, op)
+    return runBooleanSweep(canonical(a), canonical(b), grid: grid, op)
 }
 
-/// Run just the Martinez sweep on already-prepared inputs. Tests call
-/// this directly to bypass snap-rounding when needed.
-func runBooleanSweep(_ a: BoolPolygonSet, _ b: BoolPolygonSet, _ op: BoolOperation) -> BoolPolygonSet {
+/// Run just the Martinez sweep on inputs whose vertices are multiples of
+/// `grid`. Conforms the operands to each other. Tests call this directly
+/// to bypass snap-rounding and normalization.
+///
+/// It always ends: conformed edges meet only at shared vertices, so the
+/// sweep never splits one. The events are all known before it starts, and
+/// it visits each of them once.
+func runBooleanSweep(
+    _ a: BoolPolygonSet, _ b: BoolPolygonSet, grid: Double, _ op: BoolOperation
+) -> BoolPolygonSet {
     let aEmpty = a.allSatisfy { $0.count < 3 }
     let bEmpty = b.allSatisfy { $0.count < 3 }
     if aEmpty && bEmpty { return [] }
@@ -446,71 +437,49 @@ func runBooleanSweep(_ a: BoolPolygonSet, _ b: BoolPolygonSet, _ op: BoolOperati
         }
     }
 
+    let both = conform([a, b], spacing: grid)
     var sweep = BoolSweep()
-    sweep.addPolygonSet(a, .subject)
-    sweep.addPolygonSet(b, .clipping)
+    sweep.addPolygonSet(both[0], .subject)
+    sweep.addPolygonSet(both[1], .clipping)
 
-    // Build the priority queue. Sorted descending by event_less so the
-    // smallest is at the back where popLast() removes it in O(1).
-    //
-    // Tie-break on the event index. Rust's `sort_by` is STABLE, so events
-    // its comparator calls Equal keep their original order — and the
-    // original order here is ascending index, because the queue starts as
-    // 0..<events.count. Swift's `sort` is NOT guaranteed stable, so
-    // without this the two ports may pop a tied pair in opposite orders.
-    // The tie is REACHABLE and it is not cosmetic: eventLess ties when two
-    // events share a point, a direction, a collinear opposite endpoint AND
-    // a polygon id, which is exactly what two rings of the SAME operand
-    // touching along an edge or at a vertex produce; feeding the sweep the
-    // other order changes which edges enter the result and yields a WRONG
-    // REGION, not merely a rotated ring (see booleanSweepQueueTieOrder in
-    // Tests/Algorithms/BooleanTests.swift, and the twin Rust case).
-    // Mirrors the tie-breaks in BooleanNormalize.swift and Planar.swift.
+    // Every event there will be, in the order the sweep visits them. No
+    // two tie: conformed edges that leave one point in one direction are
+    // the same edge, and an operand holds each edge once. The index is
+    // the last word all the same, because Rust's sort is stable and
+    // Swift's is not promised to be.
     var queue: [Int] = Array(0..<sweep.events.count)
     queue.sort { a, b in
-        if eventLess(sweep.events, b, a) { return true }
-        if eventLess(sweep.events, a, b) { return false }
+        if eventLess(sweep.events, a, b) { return true }
+        if eventLess(sweep.events, b, a) { return false }
         return a < b
     }
 
-    var processed: [Int] = []
-    processed.reserveCapacity(queue.count * 2)
     var status: [Int] = []
-
-    while let idx = queue.popLast() {
-        processed.append(idx)
-        let isLeft = sweep.events[idx].isLeft
-        if isLeft {
+    for idx in queue {
+        if sweep.events[idx].isLeft {
             let pos = statusInsertPos(sweep.events, status, idx)
             status.insert(idx, at: pos)
+            // Before the shared-edge check, which compares the in/out
+            // flags of the two copies.
             computeFields(&sweep.events, status, pos)
-            if pos + 1 < status.count {
-                let above = status[pos + 1]
-                possibleIntersection(&sweep.events, &queue, idx, above, op)
-            }
+            // An edge both operands have is two entries, side by side: the
+            // subject's comes first in the queue and lies below in the
+            // status line.
             if pos > 0 {
-                let below = status[pos - 1]
-                possibleIntersection(&sweep.events, &queue, below, idx, op)
+                classifySharedEdge(&sweep.events, status[pos - 1], idx, op)
             }
             sweep.events[idx].inResult = edgeInResult(sweep.events[idx], op)
         } else {
             let other = sweep.events[idx].otherEvent
-            if let pos = status.firstIndex(of: other) {
-                let above: Int? = pos + 1 < status.count ? status[pos + 1] : nil
-                let below: Int? = pos > 0 ? status[pos - 1] : nil
-                status.remove(at: pos)
-                if let bIdx = below, let aIdx = above {
-                    possibleIntersection(&sweep.events, &queue, bIdx, aIdx, op)
-                }
-            }
+            if let pos = status.firstIndex(of: other) { status.remove(at: pos) }
             sweep.events[idx].inResult = sweep.events[other].inResult
         }
     }
 
-    return connectEdges(sweep.events, processed)
+    return connectEdges(sweep.events, queue)
 }
 
-// MARK: - Status & queue helpers
+// MARK: - Status helpers
 
 func statusInsertPos(_ events: [BoolSweepEvent], _ status: [Int], _ idx: Int) -> Int {
     // Linear search; status is small in practice.
@@ -527,255 +496,27 @@ func statusInsertPos(_ events: [BoolSweepEvent], _ status: [Int], _ idx: Int) ->
     return lo
 }
 
-func queuePush(_ queue: inout [Int], _ events: [BoolSweepEvent], _ idx: Int) {
-    // Queue is sorted DESCENDING by eventLess so that popLast() gives
-    // the smallest event in O(1). Insert idx at the first position
-    // where the existing element is NOT strictly greater than idx —
-    // i.e., walk past elements that are bigger and stop where they
-    // are equal-or-smaller.
-    var lo = 0
-    var hi = queue.count
-    while lo < hi {
-        let mid = (lo + hi) / 2
-        // queue[mid] > idx means "queue[mid] should come before idx"
-        // in descending order, so look right past it.
-        if eventLess(events, idx, queue[mid]) {
-            lo = mid + 1
-        } else {
-            hi = mid
-        }
-    }
-    queue.insert(idx, at: lo)
-}
+// MARK: - Edges both operands have
 
-// MARK: - Intersection detection
-
-enum BoolIntersection {
-    case none
-    case point((Double, Double))
-    case overlap
-}
-
-func findIntersection(_ a1: (Double, Double), _ a2: (Double, Double),
-                      _ b1: (Double, Double), _ b2: (Double, Double)) -> BoolIntersection {
-    let dxA = a2.0 - a1.0
-    let dyA = a2.1 - a1.1
-    let dxB = b2.0 - b1.0
-    let dyB = b2.1 - b1.1
-    let denom = dxA * dyB - dyA * dxB
-    if abs(denom) < 1e-12 {
-        return .overlap
-    }
-    let dxAB = a1.0 - b1.0
-    let dyAB = a1.1 - b1.1
-    var s = (dxB * dyAB - dyB * dxAB) / denom
-    let t = (dxA * dyAB - dyA * dxAB) / denom
-    let eps = 1e-9
-    if s < -eps || s > 1.0 + eps || t < -eps || t > 1.0 + eps {
-        return .none
-    }
-    s = max(0.0, min(1.0, s))
-    return .point((a1.0 + s * dxA, a1.1 + s * dyA))
-}
-
-func possibleIntersection(_ events: inout [BoolSweepEvent], _ queue: inout [Int],
-                          _ e1: Int, _ e2: Int, _ op: BoolOperation) {
+/// If `e1` and `e2` are the same edge, one from each operand, classify the
+/// pair: `e1` as nonContributing, and `e2` as sameTransition (both operands
+/// lie on the same side of it) or differentTransition (on opposite sides).
+/// The connection step then emits the edge once, or not at all.
+///
+/// This is the only way two conformed edges can overlap, so equality of the
+/// end points is the whole test.
+func classifySharedEdge(_ events: inout [BoolSweepEvent], _ e1: Int, _ e2: Int, _ op: BoolOperation) {
     if events[e1].polygon == events[e2].polygon { return }
-    let a1 = events[e1].point
-    let a2 = events[events[e1].otherEvent].point
-    let b1 = events[e2].point
-    let b2 = events[events[e2].otherEvent].point
-    switch findIntersection(a1, a2, b1, b2) {
-    case .none:
-        break
-    case .point(let p):
-        if !pointsEq(p, a1) && !pointsEq(p, a2) {
-            _ = divideSegment(&events, &queue, e1, p)
-        }
-        if !pointsEq(p, b1) && !pointsEq(p, b2) {
-            _ = divideSegment(&events, &queue, e2, p)
-        }
-    case .overlap:
-        handleCollinear(&events, &queue, e1, e2, op)
-    }
-}
-
-// MARK: - Collinear handling
-
-func handleCollinear(_ events: inout [BoolSweepEvent], _ queue: inout [Int],
-                     _ e1: Int, _ e2: Int, _ op: BoolOperation) {
-    let e1r = events[e1].otherEvent
-    let e2r = events[e2].otherEvent
-    let p1l = events[e1].point
-    let p1r = events[e1r].point
-    let p2l = events[e2].point
-    let p2r = events[e2r].point
-
-    // Re-check collinearity (find_intersection's overlap fires for
-    // parallel-disjoint too).
-    if abs(boolSignedArea(p1l, p1r, p2l)) > 1e-9
-        || abs(boolSignedArea(p1l, p1r, p2r)) > 1e-9 {
-        return
-    }
-
-    // Overlap extent on dominant axis.
-    let dx = abs(p1r.0 - p1l.0)
-    let dy = abs(p1r.1 - p1l.1)
-    let proj: ((Double, Double)) -> Double = { p in dx >= dy ? p.0 : p.1 }
-    let s1Lo = min(proj(p1l), proj(p1r))
-    let s1Hi = max(proj(p1l), proj(p1r))
-    let s2Lo = min(proj(p2l), proj(p2r))
-    let s2Hi = max(proj(p2l), proj(p2r))
-    let lo = max(s1Lo, s2Lo)
-    let hi = min(s1Hi, s2Hi)
-    if hi - lo <= 1e-9 { return }
-
-    let leftCoincide = pointsEq(p1l, p2l)
-    let rightCoincide = pointsEq(p1r, p2r)
-
+    let end1 = events[events[e1].otherEvent].point
+    let end2 = events[events[e2].otherEvent].point
+    if events[e1].point != events[e2].point || end1 != end2 { return }
     let sameDir = events[e1].inOut == events[e2].inOut
-    let keptType: BoolEdgeType = sameDir ? .sameTransition : .differentTransition
-
-    if leftCoincide && rightCoincide {
-        // Case A — identical edges.
-        events[e1].edgeType = .nonContributing
-        events[e2].edgeType = keptType
-        events[e1].inResult = edgeInResult(events[e1], op)
-        events[e2].inResult = edgeInResult(events[e2], op)
-        return
-    }
-
-    if leftCoincide {
-        // Case B — shared left endpoint.
-        let longerLeft: Int
-        var shorterRightPt: (Double, Double)
-        if eventLess(events, e1r, e2r) {
-            longerLeft = e2; shorterRightPt = p1r
-        } else {
-            longerLeft = e1; shorterRightPt = p2r
-        }
-        let longerLeftPt = events[longerLeft].point
-        let longerRightPt = events[events[longerLeft].otherEvent].point
-        shorterRightPt = projectOntoSegment(longerLeftPt, longerRightPt, shorterRightPt)
-        if longerLeft == e1 {
-            events[e1].edgeType = .nonContributing
-            events[e2].edgeType = keptType
-        } else {
-            events[e1].edgeType = keptType
-            events[e2].edgeType = .nonContributing
-        }
-        events[e1].inResult = edgeInResult(events[e1], op)
-        events[e2].inResult = edgeInResult(events[e2], op)
-        _ = divideSegment(&events, &queue, longerLeft, shorterRightPt)
-        return
-    }
-
-    if rightCoincide {
-        // Case C — shared right endpoint.
-        let longerLeft: Int
-        var laterLeftPt: (Double, Double)
-        if eventLess(events, e1, e2) {
-            longerLeft = e1; laterLeftPt = p2l
-        } else {
-            longerLeft = e2; laterLeftPt = p1l
-        }
-        let longerLeftPt = events[longerLeft].point
-        let longerRightPt = events[events[longerLeft].otherEvent].point
-        laterLeftPt = projectOntoSegment(longerLeftPt, longerRightPt, laterLeftPt)
-        let (_, nrIdx) = divideSegment(&events, &queue, longerLeft, laterLeftPt)
-        events[nrIdx].edgeType = .nonContributing
-        let shorter = longerLeft == e1 ? e2 : e1
-        events[shorter].edgeType = keptType
-        events[nrIdx].inResult = edgeInResult(events[nrIdx], op)
-        events[shorter].inResult = edgeInResult(events[shorter], op)
-        return
-    }
-
-    // Case D — neither coincide. Sort the four endpoints by event order.
-    //
-    // Tie-break on the SLOT in the [e1, e1r, e2, e2r] quad, not on the
-    // event index: Rust's `sort_by` is STABLE, so a pair its comparator
-    // calls Equal keeps its position in that literal, and the event
-    // indices sitting in those positions are in no particular order.
-    // Swift's `sort` is not guaranteed stable, so the order is sorted
-    // explicitly rather than left to the sort's discretion. Case D is
-    // reached only after cases A-C have ruled out coinciding endpoints,
-    // so a conforming call should never present a tie here (a 20k-vector
-    // fuzz over tie-carrying operands produced none) — but "should never"
-    // is the sort of guarantee worth writing down rather than depending
-    // on silently, exactly as at the outgoing-span tie-break in
-    // BooleanNormalize.swift.
-    let quad = [e1, e1r, e2, e2r]
-    var slots = [0, 1, 2, 3]
-    slots.sort { i, j in
-        if eventLess(events, quad[i], quad[j]) { return true }
-        if eventLess(events, quad[j], quad[i]) { return false }
-        return i < j
-    }
-    let endpoints = slots.map { quad[$0] }
-    let first = endpoints[0]
-    let second = endpoints[1]
-    let third = endpoints[2]
-    let fourth = endpoints[3]
-
-    if events[first].otherEvent == fourth {
-        // Case D1 — containment. Split first twice.
-        let firstPt = events[first].point
-        let firstOtherPt = events[events[first].otherEvent].point
-        let midLeft = projectOntoSegment(firstPt, firstOtherPt, events[second].point)
-        let midRight = projectOntoSegment(firstPt, firstOtherPt, events[third].point)
-        let (_, nr1) = divideSegment(&events, &queue, first, midLeft)
-        let (_, _) = divideSegment(&events, &queue, nr1, midRight)
-        events[nr1].edgeType = .nonContributing
-        let shorter = first == e1 ? e2 : e1
-        events[shorter].edgeType = keptType
-        events[nr1].inResult = edgeInResult(events[nr1], op)
-        events[shorter].inResult = edgeInResult(events[shorter], op)
-    } else {
-        // Case D2 — partial overlap.
-        let firstPt = events[first].point
-        let firstOtherPt = events[events[first].otherEvent].point
-        let splitA = projectOntoSegment(firstPt, firstOtherPt, events[second].point)
-        let otherLeft = events[fourth].otherEvent
-        let otherLeftPt = events[otherLeft].point
-        let otherRightPt = events[events[otherLeft].otherEvent].point
-        let splitB = projectOntoSegment(otherLeftPt, otherRightPt, events[third].point)
-        let (_, nr1) = divideSegment(&events, &queue, first, splitA)
-        let (_, _) = divideSegment(&events, &queue, otherLeft, splitB)
-        events[nr1].edgeType = .nonContributing
-        let keptLeft = first == e1 ? e2 : e1
-        events[keptLeft].edgeType = keptType
-        events[nr1].inResult = edgeInResult(events[nr1], op)
-        events[keptLeft].inResult = edgeInResult(events[keptLeft], op)
-    }
+    events[e1].edgeType = .nonContributing
+    events[e2].edgeType = sameDir ? .sameTransition : .differentTransition
+    events[e1].inResult = edgeInResult(events[e1], op)
+    events[e2].inResult = edgeInResult(events[e2], op)
 }
 
-// MARK: - Segment subdivision
-
-func divideSegment(_ events: inout [BoolSweepEvent], _ queue: inout [Int],
-                   _ edgeLeftIdx: Int, _ p: (Double, Double)) -> (Int, Int) {
-    let edgeRightIdx = events[edgeLeftIdx].otherEvent
-    let polygon = events[edgeLeftIdx].polygon
-
-    let lIdx = events.count
-    let nrIdx = lIdx + 1
-    var lEvent = BoolSweepEvent(point: p, isLeft: false, polygon: polygon)
-    lEvent.otherEvent = edgeLeftIdx
-    var nrEvent = BoolSweepEvent(point: p, isLeft: true, polygon: polygon)
-    nrEvent.otherEvent = edgeRightIdx
-    events.append(lEvent)
-    events.append(nrEvent)
-
-    events[edgeLeftIdx].otherEvent = lIdx
-    events[edgeRightIdx].otherEvent = nrIdx
-
-    queuePush(&queue, events, lIdx)
-    queuePush(&queue, events, nrIdx)
-
-    return (lIdx, nrIdx)
-}
-
-// MARK: - Field computation
 
 func computeFields(_ events: inout [BoolSweepEvent], _ status: [Int], _ pos: Int) {
     let idx = status[pos]

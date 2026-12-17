@@ -217,6 +217,10 @@ The core algorithm in `algorithms/boolean` operates on polygon sets (rings of po
 - **Refit.** The output polygon set is passed through `algorithms/fit_curve` so the resulting element is a Bézier path that matches what the artist drew. The same Precision bounds the fit error.
 - **Redundant-point removal.** When "Remove Redundant Points" is checked in the Boolean Options dialog, collinear points in the output are collapsed within Precision.
 
+One step is not governed by Precision, because it decides whether an answer is right rather than how close it is: **shapes that share an edge line share it exactly.** Two rectangles turned together by 30° have edges on one line, but their corners, once stored as numbers, sit a rounding off it. Before an operation, every point is moved to a fine grid (about a billionth of the drawing's diagonal), and every edge is then routed through each grid point it passes within half a step of (`algorithms/conform`). After that two edges either meet only at corners or are the same edge, and the operation never has to guess. No point moves by more than a step or so, which is far below anything visible. An edge that one operand holds twice (two of its rings side by side) separates nothing and is dropped, so the two rings come out as one.
+
+Until 2026-12-16 the operation compared slanted edges with a tolerance finer than the grid: about 3 in 100 unions of two small rectangles turned by 30° came out wrong, and a union of three could run for ever.
+
 Element-type handling for operands:
 
 - **Paths** (including ellipses, rectangles, and other parametric shapes): feed their geometry straight in. Open paths are implicitly closed with a straight segment.

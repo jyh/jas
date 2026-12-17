@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import JasLib
 
@@ -386,36 +387,108 @@ private func checkPerturbation(_ delta: Double) {
 @Test func perturb1eMinus6()  { checkPerturbation(1e-6)  }
 @Test func perturb1eMinus3()  { checkPerturbation(1e-3)  }
 
-// MARK: - project_onto_segment unit tests
+// MARK: - Turned shapes: every edge line shared up to rounding only
 
-@Test func projectOntoSegmentHorizontal() {
-    let p = projectOntoSegment((0, 0), (10, 0), (5, 1e-11))
-    #expect(p == (5, 0))
+private struct GridCell: Hashable { let x: Int; let y: Int; let upper: Bool }
+private typealias CellShape = (cells: Set<GridCell>, rings: BoolPolygonSet)
+
+/// Sets of grid cells, turned: the region is known exactly (a set of half
+/// cells: a cell is cut along its rising diagonal) while the shared edges
+/// are collinear only up to rounding. The first operand is two overlapping
+/// rings read non-zero. Two operations in a row, because the second takes an
+/// operand with vertices the first one made. Judged at a point inside every
+/// half cell. Half the turns are 0, 30 or 45 degrees; at 45 a diagonal is
+/// upright up to rounding.
+///
+/// Before 2026-12-16 this fixture gave wrong regions, and some of its
+/// unions never returned. The twin of Rust's
+/// `turned_cells_keep_their_region_through_two_operations`, on the same
+/// generator.
+@Test func turnedCellsKeepTheirRegionThroughTwoOperations() {
+    var seed: UInt64 = 508
+    func next(_ n: UInt64) -> Int {
+        seed = seed &* 6364136223846793005 &+ 1442695040888963407
+        return Int((seed >> 33) % n)
+    }
+    func apply(
+        _ op: Int, _ a: Set<GridCell>, _ b: Set<GridCell>,
+        _ p: BoolRuledPolygonSet, _ q: BoolRuledPolygonSet
+    ) -> CellShape {
+        switch op {
+        case 0: return (a.union(b), booleanUnionRuled(p, q))
+        case 1: return (a.intersection(b), booleanIntersectRuled(p, q))
+        case 2: return (a.subtracting(b), booleanSubtractRuled(p, q))
+        default: return (a.symmetricDifference(b), booleanExcludeRuled(p, q))
+        }
+    }
+    for trial in 0..<600 {
+        let degrees: Double
+        switch next(6) {
+        case 0: degrees = 0
+        case 1: degrees = 30
+        case 2: degrees = 45
+        default: degrees = Double(next(360))
+        }
+        let turn = degrees * (Double.pi / 180)
+        let size = [10.0, 20.0, 50.0][next(3)]
+        let off = Double(next(500))
+        func at(_ x: Double, _ y: Double) -> (Double, Double) {
+            let (x, y) = (x * size, y * size)
+            return (x * cos(turn) - y * sin(turn) + off, x * sin(turn) + y * cos(turn) + off)
+        }
+        let shapes: [CellShape] = (0..<4).map { _ in
+            let (x, y) = (next(5), next(5))
+            let w = 1 + next(4)
+            let h = 1 + next(4)
+            // A rectangle, or the triangle under the diagonal of a square.
+            let cut = next(2) == 0
+            let r = x + w
+            let t = cut ? y + w : y + h
+            var cells = Set<GridCell>()
+            for i in x..<r {
+                for j in y..<t {
+                    let above = cut && j - y >= i - x
+                    if !above { cells.insert(GridCell(x: i, y: j, upper: true)) }
+                    if !above || j - y == i - x { cells.insert(GridCell(x: i, y: j, upper: false)) }
+                }
+            }
+            let corners = cut ? [(x, y), (r, y), (r, t)] : [(x, y), (r, y), (r, t), (x, t)]
+            return (cells, [corners.map { at(Double($0.0), Double($0.1)) }])
+        }
+        let first = next(4)
+        let second = next(4)
+        let pair = BoolRuledPolygonSet.nonZero(shapes[0].rings + shapes[1].rings)
+        let one = apply(
+            first, shapes[0].cells.union(shapes[1].cells), shapes[2].cells,
+            pair, .evenOdd(shapes[2].rings))
+        let out = apply(
+            second, one.cells, shapes[3].cells, .evenOdd(one.rings), .evenOdd(shapes[3].rings))
+        var wrong: [GridCell] = []
+        for i in -1..<10 {
+            for j in -1..<10 {
+                for upper in [false, true] {
+                    let p = at(Double(i) + (upper ? 0.3 : 0.7), Double(j) + (upper ? 0.7 : 0.3))
+                    let cell = GridCell(x: i, y: j, upper: upper)
+                    if pointInPolygonSetT(out.rings, p) != out.cells.contains(cell) { wrong.append(cell) }
+                }
+            }
+        }
+        #expect(wrong.isEmpty, "trial \(trial), operations \(first), \(second): \(wrong) in \(out.rings)")
+    }
 }
 
-@Test func projectOntoSegmentVertical() {
-    let p = projectOntoSegment((5, 0), (5, 10), (5 + 1e-11, 7))
-    #expect(p == (5, 7))
-}
-
-@Test func projectOntoSegmentClampsLow() {
-    #expect(projectOntoSegment((0, 0), (10, 0), (-5, 0)) == (0, 0))
-}
-
-@Test func projectOntoSegmentClampsHigh() {
-    #expect(projectOntoSegment((0, 0), (10, 0), (15, 0)) == (10, 0))
-}
-
-@Test func projectOntoSegmentDegenerate() {
-    #expect(projectOntoSegment((5, 5), (5, 5), (100, 100)) == (5, 5))
-}
-
-@Test func projectOntoSegmentDiagonal() {
-    // 45-degree edge; point slightly off the line projects onto the line.
-    let p = projectOntoSegment((0.0, 0.0), (10.0, 10.0), (5.0, 5.0 + 1e-10))
-    #expect(abs(p.0 - 5.0) < 1e-10)
-    #expect(abs(p.1 - 5.0) < 1e-10)
-    #expect(p.0 == p.1)
+/// Two rings of one operand that share an edge are one region across it:
+/// the sweep is given the edges that bound the set, not all of them.
+@Test func anEdgeAnOperandHoldsTwiceBoundsNothing() {
+    let halves: BoolPolygonSet = [
+        [(0.0, 0.0), (5.0, 0.0), (5.0, 8.0), (0.0, 8.0)],
+        [(5.0, 0.0), (9.0, 0.0), (9.0, 8.0), (5.0, 8.0)],
+    ]
+    let inner: BoolPolygonSet = [[(5.0, 0.0), (7.0, 0.0), (7.0, 8.0), (5.0, 8.0)]]
+    #expect(approxEqT(polygonSetAreaT(booleanSubtract(halves, inner)), 56.0))
+    let all = booleanUnion(halves, inner)
+    #expect(approxEqT(polygonSetAreaT(all), 72.0))
+    #expect(all.count == 1)
 }
 
 // MARK: - Hole / non-axis-aligned / non-commutativity coverage
@@ -685,28 +758,19 @@ private func ringsEqualT(_ a: BoolRing, _ b: BoolRing) -> Bool {
     #expect(ringsEqualT(kept[0], clean))
 }
 
-// MARK: - Sweep-queue tie order (cross-port)
+// MARK: - Two rings of one operand that share part of an edge (cross-port)
 //
-// The Martinez sweep pops events from a queue sorted by `eventLess`.
-// `eventLess` is a STRICT WEAK ordering, not a total one: it ties when two
-// events share a point, a direction, a collinear opposite endpoint AND a
-// polygon id. Rust orders a tie with a STABLE `sort_by` (queue starts as
-// 0..n, so a tie keeps ascending index); Swift's `sort` is documented as
-// not guaranteed stable, so Boolean.swift spells the same rule out.
-//
-// The vectors below FORCE that tie — no other vector in this file or in the
-// shared corpus reaches it — and pin the exact rings, because the tie order
-// decides which edges enter the result: pop the other way and the region
-// itself is wrong, not just the vertex rotation.
+// `eventLess` used to TIE on this subject: two right events at (3,3) with
+// the same point, direction, line and polygon. The queue order then decided
+// the region (area 1.5 instead of 2.0 for the difference below). Conformed,
+// the shared part is one edge held twice, which bounds nothing, and no two
+// events tie. The twins are the `boolean_sweep_queue_tie_order` tests in
+// jas_dioxus/src/algorithms/boolean.rs; both pin the exact rings.
 
-/// The tie-forcing operand pair, shared by the three checks below.
-///
 /// Subject carries TWO rings that touch along x = 3, y in [2,3]:
 ///   R1 = [2,3] x [1,3]   R2 = [3,4] x [2,3]
 /// Both own a vertex at (3,3), and the vertical edge arriving there from
-/// below is collinear in each — R1's from (3,1), R2's from (3,2). So the
-/// two RIGHT events at (3,3) match on point, on direction, on orientation
-/// (signed area 0) and on polygon id (both subject): a full eventLess tie.
+/// below is collinear in each — R1's from (3,1), R2's from (3,2).
 private let tieSubject: BoolPolygonSet = [
     [(2.0, 1.0), (3.0, 1.0), (3.0, 3.0), (2.0, 3.0)],
     [(3.0, 2.0), (4.0, 2.0), (4.0, 3.0), (3.0, 3.0)],
@@ -715,27 +779,20 @@ private let tieClipping: BoolPolygonSet = [
     [(1.0, 2.0), (3.0, 2.0), (3.0, 5.0), (1.0, 5.0)],
 ]
 
-@Test func booleanSweepQueueTieIsActuallyForced() {
-    // Guard the vector itself: if a future eventLess gains a further
-    // tie-break, this stops being a tie test and must be rebuilt rather
-    // than silently passing for the wrong reason.
+/// Every coordinate of the two operands is a multiple of this.
+private let tieGrid = 1.0 / 1024.0
+
+@Test func conformedEdgesNeverTieInTheQueue() {
+    let both = conform([tieSubject, tieClipping], spacing: tieGrid)
     var sweep = BoolSweep()
-    sweep.addPolygonSet(tieSubject, .subject)
-    sweep.addPolygonSet(tieClipping, .clipping)
-    var ties: [(Int, Int)] = []
+    sweep.addPolygonSet(both[0], .subject)
+    sweep.addPolygonSet(both[1], .clipping)
     for i in 0..<sweep.events.count {
-        for j in (i + 1)..<sweep.events.count
-        where !eventLess(sweep.events, i, j) && !eventLess(sweep.events, j, i) {
-            ties.append((i, j))
+        for j in (i + 1)..<sweep.events.count {
+            #expect(
+                eventLess(sweep.events, i, j) || eventLess(sweep.events, j, i),
+                "events \(i) and \(j) tie")
         }
-    }
-    #expect(ties.count == 1)
-    guard let (i, j) = ties.first else { return }
-    // Both members are the right event at (3,3), both subject.
-    for e in [i, j] {
-        #expect(sweep.events[e].point == (3.0, 3.0))
-        #expect(sweep.events[e].isLeft == false)
-        #expect(sweep.events[e].polygon == .subject)
     }
 }
 
@@ -747,7 +804,7 @@ private let tieClipping: BoolPolygonSet = [
     // runBooleanSweep, not booleanSubtract: the normalizer would fuse the
     // two touching subject rings into one L before the sweep ever sees
     // them, and the tie with it.
-    let out = runBooleanSweep(tieSubject, tieClipping, .difference)
+    let out = runBooleanSweep(tieSubject, tieClipping, grid: tieGrid, .difference)
     #expect(abs(polygonSetArea(out) - 2.0) < EPS)
     #expect(out.count == 2)
     let got = out.map { rotatedT($0) }.sorted { x, y in
@@ -764,7 +821,7 @@ private let tieClipping: BoolPolygonSet = [
 @Test func booleanSweepQueueTieOrderUnion() {
     // UNION of the same pair: the L-shaped subject plus the clip
     // rectangle. Area 3 + 6 - 1 = 8, one ring.
-    let out = runBooleanSweep(tieSubject, tieClipping, .union)
+    let out = runBooleanSweep(tieSubject, tieClipping, grid: tieGrid, .union)
     #expect(abs(polygonSetArea(out) - 8.0) < EPS)
     #expect(out.count == 1)
     #expect(ringsEqualT(rotatedT(out[0]), [

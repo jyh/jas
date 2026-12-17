@@ -81,6 +81,10 @@
 //! - Open polylines. Boolean operations are defined on regions,
 //!   not curves; lines and polylines have no interior.
 
+use std::collections::HashMap;
+
+use crate::algorithms::conform::conform;
+
 // ---------------------------------------------------------------------------
 // Public types
 // ---------------------------------------------------------------------------
@@ -244,12 +248,11 @@ pub fn boolean_exclude_ruled(a: &RuledPolygonSet, b: &RuledPolygonSet) -> Polygo
 //   - Reference C++ implementation accompanying the paper.
 //   - Open-source Rust ports (geo-booleanop, polygon-clipping/JS).
 //
-// All three phases are implemented:
-//   - Phase 1: data structures, event queue ordering, sweep loop with
-//     in_out / other_in_out / in_result computation, connection step.
-//   - Phase 2: intersection detection / edge subdivision.
-//   - Phase 3: degeneracy fixes (collinear edges, vertex coincidences,
-//     vertical edges, robustness tweaks).
+// Where this departs from the paper: the paper splits edges as the sweep
+// meets their crossings, which needs a decision, per pair, about what
+// counts as collinear. Here `conform` routes every edge through the grid
+// cells it passes BEFORE the sweep starts, in exact integer arithmetic,
+// so edges meet only at shared vertices and the sweep splits nothing.
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -400,9 +403,8 @@ fn event_less(events: &[SweepEvent], a: usize, b: usize) -> bool {
 ///
 /// The key property: if edge `a` is below edge `b` at sweep x,
 /// then at any sweep x where both are active, `a` is still below
-/// `b` (because edges in the status line have been split at every
-/// intersection — there are no proper crossings inside the
-/// status-line slab).
+/// `b` (because conformed edges meet only at shared vertices — there
+/// are no proper crossings inside the status-line slab).
 fn status_less(events: &[SweepEvent], a: usize, b: usize) -> bool {
     if a == b {
         return false;
@@ -498,34 +500,44 @@ impl Sweep {
         self.events.push(re);
     }
 
-    /// Push every edge of the given `PolygonSet` into the events
-    /// arena, tagged with `polygon`.
+    /// Push the edges that bound `ps`, read even-odd, into the events
+    /// arena, tagged with `polygon`. An edge the set holds an even number
+    /// of times has the same side of the region on both sides and bounds
+    /// nothing: two rings that share an edge are one region across it.
+    ///
+    /// `ps` must be conformed, so that a shared edge is the same two
+    /// vertices in every ring that has it.
     fn add_polygon_set(&mut self, ps: &PolygonSet, polygon: PolygonId) {
-        for ring in ps {
-            let n = ring.len();
-            if n < 3 {
-                continue;
+        let mut held: HashMap<[u64; 4], usize> = HashMap::new();
+        let mut edges: Vec<((f64, f64), (f64, f64), usize)> = Vec::new();
+        for ring in ps.iter().filter(|r| r.len() >= 3) {
+            for i in 0..ring.len() {
+                let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
+                let (l, r) = if point_lex_less(p, q) { (p, q) } else { (q, p) };
+                // `+ 0.0` folds -0.0 into 0.0, which `==` calls equal.
+                let key = [l.0, l.1, r.0, r.1].map(|v| (v + 0.0).to_bits());
+                let at = *held.entry(key).or_insert_with(|| {
+                    edges.push((p, q, 0));
+                    edges.len() - 1
+                });
+                edges[at].2 += 1;
             }
-            for i in 0..n {
-                let p = ring[i];
-                let q = ring[(i + 1) % n];
+        }
+        for (p, q, times) in edges {
+            if times % 2 == 1 {
                 self.add_edge(p, q, polygon);
             }
         }
     }
 }
 
-/// Top-level dispatch: build a `Sweep`, run it, return the result
-/// `PolygonSet`. Handles the trivial empty-operand cases without
-/// invoking the sweep machinery.
 /// Snap-rounding ratio: the grid spacing is `SNAP_RATIO * diagonal`
 /// of the combined input bounding box. For a typical user-drawn
 /// document (diagonal on the order of 10² units) this produces a
-/// grid of 10⁻⁷ units — well below any visible resolution but well
-/// above the 10⁻¹² / 10⁻⁹ thresholds used inside the sweep. The
-/// goal is to fuse points that are "numerically equal" from the
-/// algorithm's point of view before they hit the sweep, so the
-/// sweep never has to reason about sub-epsilon differences.
+/// grid of 10⁻⁷ units — well below any visible resolution. The goal is
+/// to make points that are "numerically equal" the SAME point before
+/// the sweep. It does not make slanted edges collinear again (rounding
+/// bends them off each other by up to a cell): [`conform`] does that.
 const SNAP_RATIO: f64 = 1e-9;
 
 /// Compute the snap-rounding grid spacing for two input polygon
@@ -631,44 +643,40 @@ fn run_boolean_ruled(
     op: Operation,
 ) -> PolygonSet {
     // Snap-round inputs onto a grid sized as a fixed fraction of the
-    // combined bounding-box diagonal. See `SNAP_RATIO`.
-    let (a_snap, b_snap) = match snap_grid(&a.rings, &b.rings) {
-        Some(grid) => (snap_round(&a.rings, grid), snap_round(&b.rings, grid)),
-        None => (
-            clone_nondegenerate(&a.rings),
-            clone_nondegenerate(&b.rings),
-        ),
+    // combined bounding-box diagonal. See `SNAP_RATIO`. No grid means
+    // every point of both operands is one point, or there is none:
+    // neither bounds a region.
+    let Some(grid) = snap_grid(&a.rings, &b.rings) else {
+        return Vec::new();
     };
 
     // Consume each operand's DECLARED fill rule (the carried-rule law):
     // resolve self-intersections and inter-ring relations into canonical
     // rings, so the sweep below can keep assuming simple input rings
     // read under one rule. The normalizer is a no-op for inputs that
-    // are already canonical, which is the common case.
-    let a_norm =
-        crate::algorithms::boolean_normalize::normalize(&a_snap, a.rule);
-    let b_norm =
-        crate::algorithms::boolean_normalize::normalize(&b_snap, b.rule);
-
-    // The normalizer can introduce new vertices at intersection
-    // points that don't land on the snap grid. Re-snap so downstream
-    // Martinez still sees grid-aligned input. The grid is unchanged
-    // because normalize() doesn't expand the bounding box.
-    let (a_final, b_final) = match snap_grid(&a_norm, &b_norm) {
-        Some(grid) => (snap_round(&a_norm, grid), snap_round(&b_norm, grid)),
-        None => (a_norm, b_norm),
+    // are already canonical, which is the common case. The operand is
+    // conformed to ITSELF first: snapping bends slanted edges off each
+    // other by more than the normalizer's tolerances.
+    let canonical = |set: &RuledPolygonSet| {
+        let snapped = snap_round(&set.rings, grid);
+        let conformed = conform(&[&snapped], grid).remove(0);
+        crate::algorithms::boolean_normalize::normalize(&conformed, set.rule)
     };
-
-    run_boolean_sweep(&a_final, &b_final, op)
+    run_boolean_sweep(&canonical(a), &canonical(b), grid, op)
 }
 
-/// Run just the Martinez sweep + connection step on already-prepared
-/// inputs. Does NOT snap-round, normalize, or otherwise pre-process.
+/// Run just the Martinez sweep + connection step on inputs whose
+/// vertices are multiples of `grid`. Conforms the operands to each other
+/// and does NOT snap-round or normalize.
 ///
 /// Factored out so tests can exercise the raw sweep on hand-crafted
 /// fixtures where snap-rounding or normalization would otherwise
 /// hide the condition under test.
-fn run_boolean_sweep(a: &PolygonSet, b: &PolygonSet, op: Operation) -> PolygonSet {
+///
+/// **It always ends.** Conformed edges meet only at shared vertices, so
+/// the sweep never splits one: the events are all known before it
+/// starts, and it visits each of them once.
+fn run_boolean_sweep(a: &PolygonSet, b: &PolygonSet, grid: f64, op: Operation) -> PolygonSet {
     // Trivial cases — handled here so the sweep code can assume both
     // operands are non-empty.
     let a_empty = a.iter().all(|r| r.len() < 3);
@@ -689,86 +697,51 @@ fn run_boolean_sweep(a: &PolygonSet, b: &PolygonSet, op: Operation) -> PolygonSe
         };
     }
 
+    let both = conform(&[a, b], grid);
     let mut sweep = Sweep::new();
-    sweep.add_polygon_set(a, PolygonId::Subject);
-    sweep.add_polygon_set(b, PolygonId::Clipping);
+    sweep.add_polygon_set(&both[0], PolygonId::Subject);
+    sweep.add_polygon_set(&both[1], PolygonId::Clipping);
 
-    // Build the priority queue. Sorted in *descending* event_less
-    // order so `pop` removes the smallest from the back in O(1).
+    // Every event there will be, in the order the sweep visits them.
     let mut queue: Vec<usize> = (0..sweep.events.len()).collect();
     queue.sort_by(|&a, &b| {
         if event_less(&sweep.events, a, b) {
-            std::cmp::Ordering::Greater
-        } else if event_less(&sweep.events, b, a) {
             std::cmp::Ordering::Less
+        } else if event_less(&sweep.events, b, a) {
+            std::cmp::Ordering::Greater
         } else {
             std::cmp::Ordering::Equal
         }
     });
 
-    // Trace of every event we processed, in pop order — needed by
-    // the connection step.
-    let mut processed: Vec<usize> = Vec::with_capacity(queue.len() * 2);
     let mut status: Vec<usize> = Vec::new(); // sorted by status_less
-
-    while let Some(idx) = queue.pop() {
-        processed.push(idx);
-        let is_left = sweep.events[idx].is_left;
-        if is_left {
+    for &idx in &queue {
+        if sweep.events[idx].is_left {
             // Insert this edge into the status line at its proper
             // position.
             let pos = status_insert_pos(&sweep.events, &status, idx);
             status.insert(pos, idx);
 
             // Compute in_out / other_in_out from the edge directly
-            // below. We do this *before* intersection handling so
-            // the collinear-overlap branch (phase 3) can compare
-            // in/out flags between two coincident edges.
+            // below. We do this *before* the shared-edge check so that
+            // it can compare in/out flags between the two copies.
             compute_fields(&mut sweep.events, &status, pos);
 
-            // Check for intersections with the new neighbours: the
-            // edge directly below (`prev`) and directly above
-            // (`next`). Each `possible_intersection` may split one
-            // or both edges and queue up the resulting sub-events,
-            // *or* set edge_type on this event and the neighbour
-            // when the two are collinear and overlapping.
-            //
-            // After splitting, neither edge changes its position
-            // in the status line — only its right endpoint moves
-            // — so the slot at `pos` still refers to the current
-            // event below.
-            if pos + 1 < status.len() {
-                let above = status[pos + 1];
-                possible_intersection(&mut sweep.events, &mut queue, idx, above, op);
-            }
+            // An edge both operands have is two entries, side by side: the
+            // subject's comes first in the queue and lies below in the
+            // status line.
             if pos > 0 {
-                let below = status[pos - 1];
-                possible_intersection(&mut sweep.events, &mut queue, below, idx, op);
+                classify_shared_edge(&mut sweep.events, status[pos - 1], idx, op);
             }
 
             sweep.events[idx].in_result =
                 edge_in_result(&sweep.events[idx], op);
         } else {
-            // Right event — find the matching left event in the
-            // status line and remove it. After removal, the
-            // edges that used to be `pos-1` and `pos+1` become
-            // direct neighbours; check them for intersection.
+            // Right event — take the matching left event out of the
+            // status line.
             let other = sweep.events[idx].other_event;
             if let Some(pos) = status.iter().position(|&e| e == other) {
-                let above = if pos + 1 < status.len() {
-                    Some(status[pos + 1])
-                } else {
-                    None
-                };
-                let below = if pos > 0 {
-                    Some(status[pos - 1])
-                } else {
-                    None
-                };
                 status.remove(pos);
-                if let (Some(b), Some(a)) = (below, above) {
-                    possible_intersection(&mut sweep.events, &mut queue, b, a, op);
-                }
             }
             // Propagate in_result from the left event so the
             // connection step can find both endpoints.
@@ -777,7 +750,7 @@ fn run_boolean_sweep(a: &PolygonSet, b: &PolygonSet, op: Operation) -> PolygonSe
         }
     }
 
-    connect_edges(&sweep.events, &processed)
+    connect_edges(&sweep.events, &queue)
 }
 
 /// Find the insertion position for `idx` in `status` such that the
@@ -797,455 +770,33 @@ fn status_insert_pos(events: &[SweepEvent], status: &[usize], idx: usize) -> usi
 }
 
 // ---------------------------------------------------------------------------
-// Phase 2: priority queue helpers and intersection detection
+// Edges both operands have
 // ---------------------------------------------------------------------------
 
-/// Insert `idx` into the priority queue, maintaining descending
-/// `event_less` order so that the smallest is at the back (where
-/// `pop` removes it in O(1)).
-fn queue_push(queue: &mut Vec<usize>, events: &[SweepEvent], idx: usize) {
-    let pos = queue
-        .binary_search_by(|&probe| {
-            if event_less(events, probe, idx) {
-                // probe is *earlier* than idx — should come *after*
-                // idx in the descending arrangement.
-                std::cmp::Ordering::Greater
-            } else if event_less(events, idx, probe) {
-                std::cmp::Ordering::Less
-            } else {
-                std::cmp::Ordering::Equal
-            }
-        })
-        .unwrap_or_else(|e| e);
-    queue.insert(pos, idx);
-}
-
-/// Result of intersecting two segments.
-#[derive(Debug, Clone, Copy)]
-enum Intersection {
-    None,
-    /// Single intersection point. The point may coincide with an
-    /// endpoint of either or both segments — the caller decides
-    /// whether splitting is required.
-    Point((f64, f64)),
-    /// Segments are collinear and share more than a single point.
-    /// Phase 2 reports this as `None` and defers all collinear
-    /// handling to phase 3, which will inject `EdgeType::*` flags
-    /// rather than splitting.
-    Overlap,
-}
-
-/// Geometric intersection of two segments `a = a1→a2` and
-/// `b = b1→b2`.
-fn find_intersection(
-    a1: (f64, f64),
-    a2: (f64, f64),
-    b1: (f64, f64),
-    b2: (f64, f64),
-) -> Intersection {
-    let dx_a = a2.0 - a1.0;
-    let dy_a = a2.1 - a1.1;
-    let dx_b = b2.0 - b1.0;
-    let dy_b = b2.1 - b1.1;
-    let denom = dx_a * dy_b - dy_a * dx_b;
-    if denom.abs() < 1e-12 {
-        // Parallel or collinear. We don't try to distinguish them
-        // geometrically here; phase 3 handles collinear overlaps.
-        return Intersection::Overlap;
-    }
-    let dx_ab = a1.0 - b1.0;
-    let dy_ab = a1.1 - b1.1;
-    let s = (dx_b * dy_ab - dy_b * dx_ab) / denom;
-    let t = (dx_a * dy_ab - dy_a * dx_ab) / denom;
-    // Allow a small slack at the endpoints so vertex-incident
-    // intersections aren't missed by FP noise.
-    const EPS: f64 = 1e-9;
-    if !(-EPS..=1.0 + EPS).contains(&s) || !(-EPS..=1.0 + EPS).contains(&t) {
-        return Intersection::None;
-    }
-    let s = s.clamp(0.0, 1.0);
-    Intersection::Point((a1.0 + s * dx_a, a1.1 + s * dy_a))
-}
-
-/// Test whether the edges represented by left events `e1` and `e2`
-/// intersect, and if they do, split each edge at the intersection
-/// point so subsequent processing sees a clean partition.
+/// If `e1` and `e2` are the same edge, one from each operand, classify
+/// the pair: `e1` as `NonContributing`, and `e2` as `SameTransition`
+/// (both operands lie on the same side of it) or `DifferentTransition`
+/// (on opposite sides). The connection step then emits the edge once, or
+/// not at all.
 ///
-/// For *transverse* (non-collinear) intersections this is the
-/// phase 2 behaviour: split each edge at the intersection point if
-/// it's strictly interior, and queue the new sub-events.
-///
-/// For *collinear-overlap* intersections this delegates to
-/// [`handle_collinear`], which classifies one of the two edges as
-/// `EdgeType::NonContributing` and the other as
-/// `EdgeType::SameTransition` or `EdgeType::DifferentTransition`,
-/// possibly subdividing the longer of the two so the kept and
-/// suppressed copies span exactly the overlap region.
-fn possible_intersection(
-    events: &mut Vec<SweepEvent>,
-    queue: &mut Vec<usize>,
-    e1: usize,
-    e2: usize,
-    op: Operation,
-) {
-    if events[e1].polygon == events[e2].polygon {
-        // Edges of the same polygon don't normally intersect in a
-        // valid input. Same-polygon collinear overlaps are also
-        // skipped — they'd indicate a degenerate self-touching
-        // ring which is out of scope.
+/// This is the only way two conformed edges can overlap, so equality of
+/// the end points is the whole test.
+fn classify_shared_edge(events: &mut [SweepEvent], e1: usize, e2: usize, op: Operation) {
+    let ends = |e: usize| (events[e].point, events[events[e].other_event].point);
+    if events[e1].polygon == events[e2].polygon || ends(e1) != ends(e2) {
         return;
     }
-    let a1 = events[e1].point;
-    let a2 = events[events[e1].other_event].point;
-    let b1 = events[e2].point;
-    let b2 = events[events[e2].other_event].point;
-    match find_intersection(a1, a2, b1, b2) {
-        Intersection::None => {}
-        Intersection::Point(p) => {
-            // Only split an edge if `p` is strictly interior — at
-            // an endpoint there's nothing to subdivide.
-            if !points_eq(p, a1) && !points_eq(p, a2) {
-                divide_segment(events, queue, e1, p);
-            }
-            if !points_eq(p, b1) && !points_eq(p, b2) {
-                divide_segment(events, queue, e2, p);
-            }
-        }
-        Intersection::Overlap => {
-            handle_collinear(events, queue, e1, e2, op);
-        }
-    }
-}
-
-/// Phase 3 collinear-overlap handling. Called when
-/// [`find_intersection`] reports the two edges as parallel /
-/// collinear with non-zero overlap (or possibly parallel-disjoint
-/// — we re-check that case here and return early).
-///
-/// On a real overlap, classifies the kept edge as
-/// `SameTransition` (both edges traverse the boundary in the same
-/// direction, so they're either both an in-transition or both an
-/// out-transition) or `DifferentTransition` (one in, one out), and
-/// marks the other as `NonContributing`. The connection step then
-/// emits the kept edge once.
-///
-/// If the overlap is partial — only one endpoint coincides, or
-/// neither — the longer edge(s) are subdivided so the kept and
-/// suppressed copies have matching endpoints.
-fn handle_collinear(
-    events: &mut Vec<SweepEvent>,
-    queue: &mut Vec<usize>,
-    e1: usize,
-    e2: usize,
-    op: Operation,
-) {
-    let e1r = events[e1].other_event;
-    let e2r = events[e2].other_event;
-    let p1l = events[e1].point;
-    let p1r = events[e1r].point;
-    let p2l = events[e2].point;
-    let p2r = events[e2r].point;
-
-    // Re-check true collinearity. find_intersection's "Overlap"
-    // result also fires for parallel-but-disjoint segments, so
-    // verify that *all four* endpoints lie on the same line.
-    if signed_area(p1l, p1r, p2l).abs() > 1e-9
-        || signed_area(p1l, p1r, p2r).abs() > 1e-9
-    {
-        return;
-    }
-
-    // Check that the two segments actually overlap (not just
-    // collinear-but-disjoint). Project to the dominant axis and
-    // intersect the 1-D intervals. The dominant axis is the one
-    // with the larger extent, which avoids dividing by a tiny
-    // delta on a near-vertical or near-horizontal edge.
-    let dx = (p1r.0 - p1l.0).abs();
-    let dy = (p1r.1 - p1l.1).abs();
-    let proj = |p: (f64, f64)| if dx >= dy { p.0 } else { p.1 };
-    let s1_lo = proj(p1l).min(proj(p1r));
-    let s1_hi = proj(p1l).max(proj(p1r));
-    let s2_lo = proj(p2l).min(proj(p2r));
-    let s2_hi = proj(p2l).max(proj(p2r));
-    let lo = s1_lo.max(s2_lo);
-    let hi = s1_hi.min(s2_hi);
-    const TOUCH_EPS: f64 = 1e-9;
-    if hi - lo <= TOUCH_EPS {
-        // Touch at a single point or fully disjoint — neither is
-        // an "overlap" for our purposes.
-        return;
-    }
-
-    let left_coincide = points_eq(p1l, p2l);
-    let right_coincide = points_eq(p1r, p2r);
-
-    // Helper: classify the *kept* edge based on whether the two
-    // overlapping edges traverse the boundary in the same
-    // direction. The `in_out` field of a left event captures the
-    // direction (in→out or out→in) of *its own polygon* across the
-    // edge; if both events have the same `in_out`, they agree on
-    // the direction of the shared boundary.
+    // The `in_out` field of a left event is the direction (in→out or
+    // out→in) of *its own polygon* across the edge.
     let same_dir = events[e1].in_out == events[e2].in_out;
-    let kept_type = if same_dir {
+    events[e1].edge_type = EdgeType::NonContributing;
+    events[e2].edge_type = if same_dir {
         EdgeType::SameTransition
     } else {
         EdgeType::DifferentTransition
     };
-
-    if left_coincide && right_coincide {
-        // Case A — edges are identical. Suppress one copy and
-        // classify the other. Recompute in_result for both:
-        // e1's in_result was set with EdgeType::Normal earlier
-        // and is now stale.
-        events[e1].edge_type = EdgeType::NonContributing;
-        events[e2].edge_type = kept_type;
-        events[e1].in_result = edge_in_result(&events[e1], op);
-        events[e2].in_result = edge_in_result(&events[e2], op);
-        return;
-    }
-
-    if left_coincide {
-        // Case B — shared left endpoint, different right
-        // endpoints. The shorter edge sits inside the longer; we
-        // split the longer at the shorter's right.
-        let (longer_left, shorter_right_pt) = if event_less(events, e1r, e2r) {
-            // e1's right is earlier, so e1 is the shorter.
-            (e2, p1r)
-        } else {
-            (e1, p2r)
-        };
-        // Project the split point onto the longer edge so the split
-        // lies exactly on the longer's line, not on the (possibly
-        // near-parallel) shorter's line.
-        let longer_left_pt = events[longer_left].point;
-        let longer_right_pt = events[events[longer_left].other_event].point;
-        let shorter_right_pt =
-            project_onto_segment(longer_left_pt, longer_right_pt, shorter_right_pt);
-        // Mark the (now-overlap) portion: the shorter is kept; the
-        // longer's left half (after splitting) is suppressed.
-        if longer_left == e1 {
-            events[e1].edge_type = EdgeType::NonContributing;
-            events[e2].edge_type = kept_type;
-        } else {
-            events[e1].edge_type = kept_type;
-            events[e2].edge_type = EdgeType::NonContributing;
-        }
-        events[e1].in_result = edge_in_result(&events[e1], op);
-        events[e2].in_result = edge_in_result(&events[e2], op);
-        divide_segment(events, queue, longer_left, shorter_right_pt);
-        return;
-    }
-
-    if right_coincide {
-        // Case C — shared right endpoint, different left
-        // endpoints. We split the longer at the later left so that
-        // the longer's right half exactly matches the shorter; that
-        // right half is the suppressed overlap copy.
-        let (longer_left, later_left_pt) = if event_less(events, e1, e2) {
-            // e2's left is later, so e2 is the shorter; e1 is longer.
-            (e1, p2l)
-        } else {
-            (e2, p1l)
-        };
-        // Project the split point onto the longer edge to keep the
-        // sub-edges aligned with the longer's direction.
-        let longer_left_pt = events[longer_left].point;
-        let longer_right_pt = events[events[longer_left].other_event].point;
-        let later_left_pt =
-            project_onto_segment(longer_left_pt, longer_right_pt, later_left_pt);
-        let (_l_split, nr_idx) = divide_segment(events, queue, longer_left, later_left_pt);
-        // `nr_idx` is the left event of the longer's right half
-        // (later_left_pt → shared right). That sub-edge is
-        // collinear with the shorter; mark it suppressed.
-        events[nr_idx].edge_type = EdgeType::NonContributing;
-        let shorter = if longer_left == e1 { e2 } else { e1 };
-        events[shorter].edge_type = kept_type;
-        events[nr_idx].in_result = edge_in_result(&events[nr_idx], op);
-        events[shorter].in_result = edge_in_result(&events[shorter], op);
-        return;
-    }
-
-    // Case D — neither endpoint coincides. Two sub-cases:
-    //   D1: one edge entirely contains the other.
-    //   D2: edges overlap "in the middle" with neither containing
-    //       the other.
-    //
-    // Sort the four endpoints by event order. The middle two span
-    // the overlap region.
-    let mut endpoints = [e1, e1r, e2, e2r];
-    endpoints.sort_by(|&a, &b| {
-        if event_less(events, a, b) {
-            std::cmp::Ordering::Less
-        } else if event_less(events, b, a) {
-            std::cmp::Ordering::Greater
-        } else {
-            std::cmp::Ordering::Equal
-        }
-    });
-
-    // The first endpoint owns one of the two left events; the
-    // last endpoint owns one of the two right events. Determine
-    // whether they belong to the same edge (containment) or
-    // different edges (mid-overlap).
-    let first = endpoints[0];
-    let second = endpoints[1];
-    let third = endpoints[2];
-    let fourth = endpoints[3];
-
-    if events[first].other_event == fourth {
-        // Containment: edge `first..fourth` fully contains the
-        // other. Split it twice — once at `second.point` and once
-        // at `third.point`. The MIDDLE sub-edge of the longer is
-        // the one that overlaps the shorter; mark it suppressed.
-        //
-        // Both split points are endpoints of the CONTAINED edge,
-        // which may be slightly off the containing edge's line.
-        // Project them onto the containing edge to keep the splits
-        // aligned.
-        let first_pt = events[first].point;
-        let first_other_pt = events[events[first].other_event].point;
-        let mid_left = project_onto_segment(first_pt, first_other_pt, events[second].point);
-        let mid_right = project_onto_segment(first_pt, first_other_pt, events[third].point);
-        // First split: `first` now represents (first.point, mid_left);
-        // `nr1` is the left of the right half (mid_left, fourth.point).
-        let (_l1, nr1) = divide_segment(events, queue, first, mid_left);
-        // Second split (on the right half): `nr1` now represents
-        // (mid_left, mid_right); `nr2` is the new left of the
-        // tail (mid_right, fourth.point).
-        let (_l2, _nr2) = divide_segment(events, queue, nr1, mid_right);
-        // After both splits, `nr1` is the middle sub-edge — the
-        // one collinear with the shorter. Mark it suppressed.
-        events[nr1].edge_type = EdgeType::NonContributing;
-        let shorter = if first == e1 { e2 } else { e1 };
-        events[shorter].edge_type = kept_type;
-        events[nr1].in_result = edge_in_result(&events[nr1], op);
-        events[shorter].in_result = edge_in_result(&events[shorter], op);
-    } else {
-        // Partial overlap: split each edge at the other's interior
-        // endpoint. The OVERLAP region is `(second.point,
-        // third.point)`; on each edge it forms the right half of
-        // the split (since first.point and fourth.point are the
-        // outer endpoints of the union of the two segments).
-        //
-        // After divide_segment(first, second.point):
-        //   - `first` represents (first.point, second.point)   non-overlap
-        //   - `nr1`   represents (second.point, third.point)   overlap of e_first
-        // After divide_segment(other_left, third.point):
-        //   - `other_left` represents (second.point, third.point) overlap of e_other
-        //   - `nr2`        represents (third.point, fourth.point) non-overlap
-        //
-        // Each split point is an endpoint of the OTHER edge and may
-        // be slightly off the edge being split. Project onto the
-        // respective edge to keep all sub-edges exactly aligned.
-        let first_pt = events[first].point;
-        let first_other_pt = events[events[first].other_event].point;
-        let split_a =
-            project_onto_segment(first_pt, first_other_pt, events[second].point);
-        let other_left = events[fourth].other_event;
-        let other_left_pt = events[other_left].point;
-        let other_right_pt = events[events[other_left].other_event].point;
-        let split_b =
-            project_onto_segment(other_left_pt, other_right_pt, events[third].point);
-        let (_l1, nr1) = divide_segment(events, queue, first, split_a);
-        let (_l2, _nr2) = divide_segment(events, queue, other_left, split_b);
-        // `nr1` is the overlap copy from `first`'s edge; suppress it.
-        events[nr1].edge_type = EdgeType::NonContributing;
-        // `other_left` (whichever of e1/e2 is NOT `first`) is the
-        // overlap copy from the other edge; this is the kept one.
-        let kept_left = if first == e1 { e2 } else { e1 };
-        events[kept_left].edge_type = kept_type;
-        events[nr1].in_result = edge_in_result(&events[nr1], op);
-        events[kept_left].in_result = edge_in_result(&events[kept_left], op);
-    }
-}
-
-/// Approximate point equality with the same epsilon used by
-/// `find_intersection`.
-fn points_eq(a: (f64, f64), b: (f64, f64)) -> bool {
-    const EPS: f64 = 1e-9;
-    (a.0 - b.0).abs() < EPS && (a.1 - b.1).abs() < EPS
-}
-
-/// Project `p` onto the line segment from `a` to `b`, clamped to
-/// the segment's endpoints. Returns the point on the segment closest
-/// to `p`.
-///
-/// This is used by [`handle_collinear`] when splitting one edge at
-/// a point that is *supposed to be* on that edge but may be slightly
-/// off because the two edges are only approximately collinear.
-/// Splitting at the raw off-line point produces slanted sub-edges
-/// and corrupts the sweep's invariants downstream (see the long
-/// comment in `handle_collinear` for history). Projecting onto the
-/// edge being split keeps all sub-edges perfectly aligned with the
-/// original edge's direction.
-fn project_onto_segment(a: (f64, f64), b: (f64, f64), p: (f64, f64)) -> (f64, f64) {
-    let dx = b.0 - a.0;
-    let dy = b.1 - a.1;
-    let len_sq = dx * dx + dy * dy;
-    if len_sq == 0.0 {
-        return a;
-    }
-    let t = ((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len_sq;
-    let t = t.clamp(0.0, 1.0);
-    (a.0 + t * dx, a.1 + t * dy)
-}
-
-/// Subdivide the edge whose left event is `edge_left_idx` at point
-/// `p`. After this call:
-///
-/// - the original left event still refers to the *same* point but
-///   its right partner has been replaced with a new event at `p`;
-/// - a new left event is created at `p` whose right partner is the
-///   original right event;
-/// - the new "right of the left half" and "left of the right half"
-///   events are pushed onto `queue` so they will be processed in
-///   priority order.
-///
-/// Split an edge at point `p`. Returns `(l_idx, nr_idx)` where:
-///   - `l_idx` is the new *right* event of the left half (at `p`).
-///   - `nr_idx` is the new *left* event of the right half (at `p`).
-///
-/// After the call:
-///   - `edge_left_idx` (unchanged identity) represents the LEFT half
-///     (`orig_left_point` → `p`); its partner is `l_idx`.
-///   - `nr_idx` represents the RIGHT half (`p` → `orig_right_point`);
-///     its partner is the original right event.
-///
-/// Callers that need to refer to the right half (e.g.
-/// [`handle_collinear`] tagging which sub-segment is the suppressed
-/// overlap copy) MUST use `nr_idx` returned here. Walking through
-/// `events[events[edge_left_idx].other_event].other_event` resolves
-/// back to `edge_left_idx`, not to `nr_idx` — that "round trip" via
-/// the new right-of-left-half points back to its own partner, which
-/// is `edge_left_idx`.
-fn divide_segment(
-    events: &mut Vec<SweepEvent>,
-    queue: &mut Vec<usize>,
-    edge_left_idx: usize,
-    p: (f64, f64),
-) -> (usize, usize) {
-    let edge_right_idx = events[edge_left_idx].other_event;
-    let polygon = events[edge_left_idx].polygon;
-
-    // l = right of the left half (at p, is_left = false)
-    // nr = left of the right half (at p, is_left = true)
-    let l_idx = events.len();
-    let nr_idx = l_idx + 1;
-    let mut l_event = SweepEvent::new(p, false, polygon);
-    l_event.other_event = edge_left_idx;
-    let mut nr_event = SweepEvent::new(p, true, polygon);
-    nr_event.other_event = edge_right_idx;
-    events.push(l_event);
-    events.push(nr_event);
-
-    // Re-link partner pointers.
-    events[edge_left_idx].other_event = l_idx;
-    events[edge_right_idx].other_event = nr_idx;
-
-    queue_push(queue, events, l_idx);
-    queue_push(queue, events, nr_idx);
-
-    (l_idx, nr_idx)
+    events[e1].in_result = edge_in_result(&events[e1], op);
+    events[e2].in_result = edge_in_result(&events[e2], op);
 }
 
 /// Populate `in_out` / `other_in_out` for the left event at
@@ -1326,8 +877,8 @@ fn connect_edges(events: &[SweepEvent], order: &[usize]) -> PolygonSet {
 
     // For O(1) "where is event X in the in_result list?" lookups
     // during the walk.
-    let mut pos_in_result: std::collections::HashMap<usize, usize> =
-        std::collections::HashMap::with_capacity(in_result.len());
+    let mut pos_in_result: HashMap<usize, usize> =
+        HashMap::with_capacity(in_result.len());
     for (i, &idx) in in_result.iter().enumerate() {
         pos_in_result.insert(idx, i);
     }
@@ -1620,8 +1171,8 @@ fn first_repeated_vertex_scan(ring: &Ring) -> Option<(usize, usize)> {
 /// The index-map reduction. Separately named for the same reason as
 /// [`first_repeated_vertex_scan`].
 fn first_repeated_vertex_map(ring: &Ring) -> Option<(usize, usize)> {
-    let mut seen: std::collections::HashMap<(u64, u64), usize> =
-        std::collections::HashMap::with_capacity(ring.len());
+    let mut seen: HashMap<(u64, u64), usize> =
+        HashMap::with_capacity(ring.len());
     for (j, v) in ring.iter().enumerate() {
         let Some(key) = vertex_key(v) else { continue };
         match seen.get(&key) {
@@ -2863,11 +2414,9 @@ mod tests {
     // with `b` shifted vertically by a small delta, so its top and
     // bottom edges are no longer perfectly collinear with `a`'s.
     //
-    // Three epsilons in the implementation govern the behaviour:
-    //   - 1e-12 in find_intersection (denom.abs() < 1e-12 -> Overlap)
-    //   - 1e-9 in points_eq, handle_collinear collinearity re-check,
-    //     find_intersection parameter clamp, overlap extent check
-    //   - strict `!= 0.0` in status_less (no epsilon)
+    // The snap grid (about 1e-9 of the diagonal) governs the behaviour:
+    // below it the shapes share their edges exactly, above it they do
+    // not, and `conform` fuses what is left within half a cell.
     //
     // For each delta we run union and subtract on the perturbed
     // fixture, assert the result area is within 0.1 of correct (a
@@ -2933,9 +2482,8 @@ mod tests {
         check_perturbation(1e-10, "1e-10");
     }
 
-    // Zone where perturbation survives snap-rounding (above the
-    // grid cell) and the edges are distinct enough that
-    // find_intersection returns Point, bypassing the collinear path.
+    // Zone where the perturbation survives snap-rounding (it is near or
+    // above the grid cell), so the shapes' edges are distinct.
     #[test]
     fn perturb_1e_minus_8() {
         check_perturbation(1e-8, "1e-8");
@@ -2952,69 +2500,112 @@ mod tests {
     }
 
     // -------------------------------------------------------------------
-    // Projection fix: splits inside handle_collinear should produce
-    // sub-edges that are exactly on the edge being split, not off-
-    // line "slanted" sub-edges.
-    //
-    // The projection itself is unit-tested here. End-to-end coverage
-    // of the off-line-split bug is indirect — the snap-rounding
-    // pre-pass in run_boolean fuses sub-grid perturbations before
-    // they can reach handle_collinear, so the ignored perturbation
-    // tests pass via snap-rounding rather than via the projection.
-    // The projection remains as a defence-in-depth fix so the bug
-    // can't resurface if snap-rounding ever misses an input.
+    // Turned shapes: every edge line shared up to rounding only
     // -------------------------------------------------------------------
 
+    /// Sets of grid cells, turned: the region is known exactly (a set of
+    /// half cells: a cell is cut along its rising diagonal) while the
+    /// shared edges are collinear only up to rounding. The first operand
+    /// is two overlapping rings read non-zero. Two operations in a row,
+    /// because the second takes an operand with vertices the first one
+    /// made. Judged at a point inside every half cell. Half the turns are
+    /// 0, 30 or 45 degrees; at 45 a diagonal is upright up to rounding.
+    ///
+    /// Before 2026-12-16 this fixture gave wrong regions, and some of its
+    /// unions never returned. Mirrored in Swift and in the reference, on
+    /// the same generator.
     #[test]
-    fn project_onto_segment_horizontal() {
-        // Point sits above a horizontal edge; projection drops it to
-        // the edge's y-coordinate.
-        let p = project_onto_segment((0.0, 0.0), (10.0, 0.0), (5.0, 1e-11));
-        assert_eq!(p, (5.0, 0.0));
+    fn turned_cells_keep_their_region_through_two_operations() {
+        type Cells = std::collections::BTreeSet<(i64, i64, bool)>;
+        let mut seed: u64 = 508;
+        let mut next = |n: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((seed >> 33) % n) as i64
+        };
+        for case in 0..600 {
+            let turn: f64 = match next(6) {
+                0 => 0.0,
+                1 => 30.0,
+                2 => 45.0,
+                _ => next(360) as f64,
+            };
+            let turn = turn.to_radians();
+            let (size, off) = ([10.0, 20.0, 50.0][next(3) as usize], next(500) as f64);
+            let at = |x: f64, y: f64| {
+                let (x, y) = (x * size, y * size);
+                (x * turn.cos() - y * turn.sin() + off, x * turn.sin() + y * turn.cos() + off)
+            };
+            let shapes: Vec<(Cells, PolygonSet)> = (0..4)
+                .map(|_| {
+                    let (x, y) = (next(5), next(5));
+                    let (w, h) = (1 + next(4), 1 + next(4));
+                    // A rectangle, or the triangle under the diagonal of a square.
+                    let cut = next(2) == 0;
+                    let (r, t) = if cut { (x + w, y + w) } else { (x + w, y + h) };
+                    let cells = (x..r)
+                        .flat_map(|i| (y..t).flat_map(move |j| [(i, j, true), (i, j, false)]))
+                        .filter(|&(i, j, upper)| !cut || j - y < i - x || (j - y == i - x && !upper))
+                        .collect();
+                    let mut ring = vec![(x, y), (r, y), (r, t), (x, t)];
+                    if cut {
+                        ring.pop();
+                    }
+                    (cells, vec![ring.iter().map(|&(i, j)| at(i as f64, j as f64)).collect()])
+                })
+                .collect();
+            let apply = |op: i64, a: &(Cells, PolygonSet), b: &(Cells, PolygonSet)| match op {
+                0 => (&a.0 | &b.0, boolean_union(&a.1, &b.1)),
+                1 => (&a.0 & &b.0, boolean_intersect(&a.1, &b.1)),
+                2 => (&a.0 - &b.0, boolean_subtract(&a.1, &b.1)),
+                _ => (&a.0 ^ &b.0, boolean_exclude(&a.1, &b.1)),
+            };
+            let (first, second) = (next(4), next(4));
+            let pair = RuledPolygonSet::non_zero([&shapes[0].1[..], &shapes[1].1[..]].concat());
+            let third = RuledPolygonSet::even_odd(shapes[2].1.clone());
+            let ruled = match first {
+                0 => boolean_union_ruled(&pair, &third),
+                1 => boolean_intersect_ruled(&pair, &third),
+                2 => boolean_subtract_ruled(&pair, &third),
+                _ => boolean_exclude_ruled(&pair, &third),
+            };
+            let both = (&shapes[0].0 | &shapes[1].0, Vec::new());
+            let region = apply(first, &both, &(shapes[2].0.clone(), Vec::new())).0;
+            let out = apply(second, &(region, ruled), &shapes[3]);
+            for i in -1..10 {
+                for j in -1..10 {
+                    for upper in [false, true] {
+                        let (dx, dy) = if upper { (0.3, 0.7) } else { (0.7, 0.3) };
+                        assert_eq!(
+                            point_in_polygon_set(&out.1, at(i as f64 + dx, j as f64 + dy)),
+                            out.0.contains(&(i, j, upper)),
+                            "case {case}: cell ({i}, {j}, {upper}) after {first}, {second}: {:?}",
+                            out.1
+                        );
+                    }
+                }
+            }
+        }
     }
 
+    /// Two rings of one operand that share an edge are one region across
+    /// it: the sweep is given the edges that bound the set, not all of them.
     #[test]
-    fn project_onto_segment_vertical() {
-        // Point sits just right of a vertical edge; projection snaps
-        // to the edge's x-coordinate.
-        let p = project_onto_segment((5.0, 0.0), (5.0, 10.0), (5.0 + 1e-11, 7.0));
-        assert_eq!(p, (5.0, 7.0));
-    }
-
-    #[test]
-    fn project_onto_segment_clamps_to_endpoints() {
-        // Projection of a point before the segment's start clamps to
-        // the start.
-        let p = project_onto_segment((0.0, 0.0), (10.0, 0.0), (-5.0, 0.0));
-        assert_eq!(p, (0.0, 0.0));
-        let q = project_onto_segment((0.0, 0.0), (10.0, 0.0), (15.0, 0.0));
-        assert_eq!(q, (10.0, 0.0));
-    }
-
-    #[test]
-    fn project_onto_segment_diagonal() {
-        // 45-degree edge; point slightly off the line projects
-        // onto the nearest point on the line.
-        let p = project_onto_segment((0.0, 0.0), (10.0, 10.0), (5.0, 5.0 + 1e-10));
-        // Projection of (5, 5+1e-10) onto y=x is ((5+5+1e-10)/2, (5+5+1e-10)/2)
-        //   = (5 + 5e-11, 5 + 5e-11).
-        assert!((p.0 - 5.0).abs() < 1e-10);
-        assert!((p.1 - 5.0).abs() < 1e-10);
-        // Point is on the line exactly:
-        assert_eq!(p.0, p.1);
-    }
-
-    #[test]
-    fn project_onto_segment_degenerate_edge() {
-        // Zero-length "edge": return the start point regardless of p.
-        let p = project_onto_segment((5.0, 5.0), (5.0, 5.0), (100.0, 100.0));
-        assert_eq!(p, (5.0, 5.0));
+    fn an_edge_an_operand_holds_twice_bounds_nothing() {
+        let halves: PolygonSet = vec![
+            vec![(0.0, 0.0), (5.0, 0.0), (5.0, 8.0), (0.0, 8.0)],
+            vec![(5.0, 0.0), (9.0, 0.0), (9.0, 8.0), (5.0, 8.0)],
+        ];
+        let inner: PolygonSet = vec![vec![(5.0, 0.0), (7.0, 0.0), (7.0, 8.0), (5.0, 8.0)]];
+        let left = boolean_subtract(&halves, &inner);
+        assert!((polygon_set_area(&left) - 56.0).abs() < EPS, "{left:?}");
+        let all = boolean_union(&halves, &inner);
+        assert!((polygon_set_area(&all) - 72.0).abs() < EPS, "{all:?}");
+        assert_eq!(all.len(), 1, "{all:?}");
     }
 
     /// All four operations on the shared-edge fixture from
     /// `xor_minimal_repro_shared_top_and_bottom_edges`. This is the
-    /// regression check for the collinear-shared-edge bug fixed in
-    /// `divide_segment` / `handle_collinear`.
+    /// regression check for shared edges that overlap only in part.
     #[test]
     fn shared_edges_all_ops() {
         let a: PolygonSet = vec![vec![(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]];
@@ -3151,29 +2742,20 @@ mod tests {
         );
     }
 
-    // ----------------- Sweep-queue tie order (cross-port) -----------------
+    // ------------ Two rings of one operand that share part of an edge ------------
     //
-    // `event_less` is a STRICT WEAK ordering, not a total one: it ties when
-    // two events share a point, a direction, a collinear opposite endpoint
-    // AND a polygon id. `run_boolean_sweep` orders the queue with a STABLE
-    // `sort_by`, so a tie keeps ascending event index (the queue starts as
-    // 0..events.len()). JasSwift's `sort` is documented as not guaranteed
-    // stable, so Boolean.swift spells the same rule out; these vectors are
-    // the twin of `booleanSweepQueueTieOrder` in
-    // JasSwift/Tests/Algorithms/BooleanTests.swift and pin the byte-exact
-    // rings both ports must produce.
-    //
-    // No other vector here or in the shared corpus reaches the tie, and it
-    // is not cosmetic: pop the tied pair the other way and the region comes
-    // out WRONG (area 1.5 instead of 2.0 for the difference below), not
-    // merely rotated.
+    // `event_less` used to TIE on this subject: two right events at (3,3) with
+    // the same point, direction, line and polygon. The queue order then decided
+    // the region (area 1.5 instead of 2.0 for the difference below). Conformed,
+    // the shared part is one edge held twice, which bounds nothing, and no two
+    // events tie. These vectors are the twin of `booleanSweepQueueTieOrder` in
+    // JasSwift/Tests/Algorithms/BooleanTests.swift and pin the byte-exact rings
+    // both ports must produce.
 
     /// Subject carries TWO rings touching along x = 3, y in [2,3]:
     ///   R1 = [2,3] x [1,3]   R2 = [3,4] x [2,3]
     /// Both own a vertex at (3,3), and the vertical edge arriving there
     /// from below is collinear in each — R1's from (3,1), R2's from (3,2).
-    /// So the two RIGHT events at (3,3) match on point, on direction, on
-    /// orientation (signed area 0) and on polygon id: a full tie.
     fn tie_subject() -> PolygonSet {
         vec![
             vec![(2.0, 1.0), (3.0, 1.0), (3.0, 3.0), (2.0, 3.0)],
@@ -3186,32 +2768,23 @@ mod tests {
     }
 
     #[test]
-    fn boolean_sweep_queue_tie_is_actually_forced() {
-        // Guard the vector itself: if a future `event_less` gains a further
-        // tie-break this stops being a tie test and must be rebuilt rather
-        // than silently passing for the wrong reason.
+    fn conformed_edges_never_tie_in_the_queue() {
+        let both = conform(&[&tie_subject(), &tie_clipping()], TIE_GRID);
         let mut sweep = Sweep::new();
-        sweep.add_polygon_set(&tie_subject(), PolygonId::Subject);
-        sweep.add_polygon_set(&tie_clipping(), PolygonId::Clipping);
-        let mut ties: Vec<(usize, usize)> = Vec::new();
+        sweep.add_polygon_set(&both[0], PolygonId::Subject);
+        sweep.add_polygon_set(&both[1], PolygonId::Clipping);
         for i in 0..sweep.events.len() {
             for j in (i + 1)..sweep.events.len() {
-                if !event_less(&sweep.events, i, j) && !event_less(&sweep.events, j, i) {
-                    ties.push((i, j));
-                }
+                assert!(
+                    event_less(&sweep.events, i, j) || event_less(&sweep.events, j, i),
+                    "events {i} and {j} tie"
+                );
             }
         }
-        assert_eq!(
-            ties.len(),
-            1,
-            "expected exactly one event_less tie, got {ties:?}"
-        );
-        for &e in &[ties[0].0, ties[0].1] {
-            assert_eq!(sweep.events[e].point, (3.0, 3.0));
-            assert!(!sweep.events[e].is_left);
-            assert_eq!(sweep.events[e].polygon as u8, PolygonId::Subject as u8);
-        }
     }
+
+    /// Every coordinate of the two operands is a multiple of this.
+    const TIE_GRID: f64 = 1.0 / 1024.0;
 
     #[test]
     fn boolean_sweep_queue_tie_order() {
@@ -3222,7 +2795,7 @@ mod tests {
         // run_boolean_sweep, not boolean_subtract: the normalizer would
         // fuse the two touching subject rings into one L before the sweep
         // ever saw them, and the tie with it.
-        let out = run_boolean_sweep(&tie_subject(), &tie_clipping(), Operation::Difference);
+        let out = run_boolean_sweep(&tie_subject(), &tie_clipping(), TIE_GRID, Operation::Difference);
         assert!(
             (polygon_set_area(&out) - 2.0).abs() < EPS,
             "expected area 2, got {} (rings {out:?})",
@@ -3246,7 +2819,7 @@ mod tests {
     fn boolean_sweep_queue_tie_order_union() {
         // UNION of the same pair: the L-shaped subject plus the clip
         // rectangle. Area 3 + 6 - 1 = 8, one ring.
-        let out = run_boolean_sweep(&tie_subject(), &tie_clipping(), Operation::Union);
+        let out = run_boolean_sweep(&tie_subject(), &tie_clipping(), TIE_GRID, Operation::Union);
         assert!((polygon_set_area(&out) - 8.0).abs() < EPS);
         assert_eq!(out.len(), 1);
         assert_eq!(

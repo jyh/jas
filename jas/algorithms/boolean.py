@@ -21,6 +21,8 @@ from dataclasses import dataclass
 from enum import Enum
 from functools import cmp_to_key
 
+from algorithms.conform import conform
+
 # ---------------------------------------------------------------------------
 # Public types
 # ---------------------------------------------------------------------------
@@ -149,29 +151,6 @@ def _point_lex_less(a: Point, b: Point) -> bool:
 
 def _signed_area(p0: Point, p1: Point, p2: Point) -> float:
     return (p0[0] - p2[0]) * (p1[1] - p2[1]) - (p1[0] - p2[0]) * (p0[1] - p2[1])
-
-
-def _points_eq(a: Point, b: Point) -> bool:
-    return abs(a[0] - b[0]) < 1e-9 and abs(a[1] - b[1]) < 1e-9
-
-
-def project_onto_segment(a: Point, b: Point, p: Point) -> Point:
-    """Project `p` onto the segment `a → b`, clamped to the endpoints.
-
-    Used by `_handle_collinear` to keep split points on the edge being
-    split (see boolean.rs comments for the off-line-split bug history).
-    """
-    dx = b[0] - a[0]
-    dy = b[1] - a[1]
-    len_sq = dx * dx + dy * dy
-    if len_sq == 0.0:
-        return a
-    t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len_sq
-    if t < 0.0:
-        t = 0.0
-    elif t > 1.0:
-        t = 1.0
-    return (a[0] + t * dx, a[1] + t * dy)
 
 
 # ---------------------------------------------------------------------------
@@ -346,12 +325,25 @@ def _add_edge(events: list[_SweepEvent], p1: Point, p2: Point, polygon: _Polygon
 
 
 def _add_polygon_set(events: list[_SweepEvent], ps: PolygonSet, polygon: _Polygon) -> None:
+    """Add the edges that bound `ps`, read even-odd.
+
+    An edge the set holds an even number of times has the same side of the
+    region on both sides and bounds nothing: two rings that share an edge are
+    one region across it. `ps` must be conformed, so that a shared edge is the
+    same two vertices in every ring that has it.
+    """
+    held: dict[tuple[Point, Point], list] = {}
     for ring in ps:
         n = len(ring)
         if n < 3:
             continue
         for i in range(n):
-            _add_edge(events, ring[i], ring[(i + 1) % n], polygon)
+            p, q = ring[i], ring[(i + 1) % n]
+            entry = held.setdefault((p, q) if _point_lex_less(p, q) else (q, p), [p, q, 0])
+            entry[2] += 1
+    for p, q, times in held.values():
+        if times % 2 == 1:
+            _add_edge(events, p, q, polygon)
 
 
 # ---------------------------------------------------------------------------
@@ -374,30 +366,29 @@ def _run_boolean(
     a_rule: PolyFillRule = PolyFillRule.EVENODD,
     b_rule: PolyFillRule = PolyFillRule.EVENODD,
 ) -> PolygonSet:
+    # No grid means every point of both operands is one point, or there is
+    # none: neither bounds a region.
     grid = _snap_grid(a, b)
-    if grid is not None:
-        a_snap = _snap_round(a, grid)
-        b_snap = _snap_round(b, grid)
-    else:
-        a_snap = _clone_nondegenerate(a)
-        b_snap = _clone_nondegenerate(b)
+    if grid is None:
+        return []
 
-    a_norm = _normalize_hook[0](a_snap, a_rule)
-    b_norm = _normalize_hook[0](b_snap, b_rule)
+    # The operand is conformed to ITSELF before it is normalized: snapping
+    # bends slanted edges off each other by more than the normalizer's
+    # tolerances.
+    def canonical(ps: PolygonSet, rule: PolyFillRule) -> PolygonSet:
+        return _normalize_hook[0](conform([_snap_round(ps, grid)], grid)[0], rule)
 
-    grid2 = _snap_grid(a_norm, b_norm)
-    if grid2 is not None:
-        a_final = _snap_round(a_norm, grid2)
-        b_final = _snap_round(b_norm, grid2)
-    else:
-        a_final = a_norm
-        b_final = b_norm
-
-    return _run_boolean_sweep(a_final, b_final, op)
+    return _run_boolean_sweep(canonical(a, a_rule), canonical(b, b_rule), grid, op)
 
 
-def _run_boolean_sweep(a: PolygonSet, b: PolygonSet, op: _Op) -> PolygonSet:
-    """Run just the Martinez sweep on already-prepared inputs."""
+def _run_boolean_sweep(a: PolygonSet, b: PolygonSet, grid: float, op: _Op) -> PolygonSet:
+    """Run just the Martinez sweep on inputs whose vertices are multiples of
+    `grid`. Conforms the operands to each other.
+
+    It always ends: conformed edges meet only at shared vertices, so the sweep
+    never splits one. The events are all known before it starts, and it visits
+    each of them once.
+    """
     a_empty = all(len(r) < 3 for r in a)
     b_empty = all(len(r) < 3 for r in b)
     if a_empty and b_empty:
@@ -412,8 +403,9 @@ def _run_boolean_sweep(a: PolygonSet, b: PolygonSet, op: _Op) -> PolygonSet:
         return []
 
     events: list[_SweepEvent] = []
-    _add_polygon_set(events, a, _Polygon.SUBJECT)
-    _add_polygon_set(events, b, _Polygon.CLIPPING)
+    a_conformed, b_conformed = conform([a, b], grid)
+    _add_polygon_set(events, a_conformed, _Polygon.SUBJECT)
+    _add_polygon_set(events, b_conformed, _Polygon.CLIPPING)
 
     # Ascending event_less order so popping from the front is correct.
     def cmp_events(a: int, b: int) -> int:
@@ -426,38 +418,32 @@ def _run_boolean_sweep(a: PolygonSet, b: PolygonSet, op: _Op) -> PolygonSet:
     queue: list[int] = list(range(len(events)))
     queue.sort(key=cmp_to_key(cmp_events))
 
-    processed: list[int] = []
     status: list[int] = []
-
-    while queue:
-        idx = queue.pop(0)
-        processed.append(idx)
+    for idx in queue:
         ev = events[idx]
         if ev.is_left:
             pos = _status_insert_pos(events, status, idx)
             status.insert(pos, idx)
+            # Before the shared-edge check, which compares the in/out flags
+            # of the two copies.
             _compute_fields(events, status, pos)
-            if pos + 1 < len(status):
-                _possible_intersection(events, queue, idx, status[pos + 1], op)
+            # An edge both operands have is two entries, side by side: the
+            # subject's comes first in the queue and lies below in the status
+            # line.
             if pos > 0:
-                _possible_intersection(events, queue, status[pos - 1], idx, op)
+                _classify_shared_edge(events, status[pos - 1], idx, op)
             events[idx].in_result = _edge_in_result(events[idx], op)
         else:
             other = ev.other_event
             if other in status:
-                pos = status.index(other)
-                above = status[pos + 1] if pos + 1 < len(status) else None
-                below = status[pos - 1] if pos > 0 else None
-                status.pop(pos)
-                if below is not None and above is not None:
-                    _possible_intersection(events, queue, below, above, op)
+                status.remove(other)
             events[idx].in_result = events[other].in_result
 
-    return _connect_edges(events, processed)
+    return _connect_edges(events, queue)
 
 
 # ---------------------------------------------------------------------------
-# Status & queue helpers
+# Status helpers
 # ---------------------------------------------------------------------------
 
 
@@ -473,224 +459,31 @@ def _status_insert_pos(events: list[_SweepEvent], status: list[int], idx: int) -
     return lo
 
 
-def _queue_push(queue: list[int], events: list[_SweepEvent], idx: int) -> None:
-    """Insert into the queue maintaining ascending event_less order."""
-    lo = 0
-    hi = len(queue)
-    while lo < hi:
-        mid = (lo + hi) // 2
-        if _event_less(events, queue[mid], idx):
-            lo = mid + 1
-        else:
-            hi = mid
-    queue.insert(lo, idx)
-
-
 # ---------------------------------------------------------------------------
-# Intersection detection
+# Edges both operands have
 # ---------------------------------------------------------------------------
 
 
-def _find_intersection(a1: Point, a2: Point, b1: Point, b2: Point):
-    """Returns ('none', None), ('point', p), or ('overlap', None)."""
-    dx_a = a2[0] - a1[0]
-    dy_a = a2[1] - a1[1]
-    dx_b = b2[0] - b1[0]
-    dy_b = b2[1] - b1[1]
-    denom = dx_a * dy_b - dy_a * dx_b
-    if abs(denom) < 1e-12:
-        return ("overlap", None)
-    dx_ab = a1[0] - b1[0]
-    dy_ab = a1[1] - b1[1]
-    s = (dx_b * dy_ab - dy_b * dx_ab) / denom
-    t = (dx_a * dy_ab - dy_a * dx_ab) / denom
-    eps = 1e-9
-    if s < -eps or s > 1.0 + eps or t < -eps or t > 1.0 + eps:
-        return ("none", None)
-    if s < 0.0:
-        s = 0.0
-    elif s > 1.0:
-        s = 1.0
-    return ("point", (a1[0] + s * dx_a, a1[1] + s * dy_a))
+def _classify_shared_edge(events: list[_SweepEvent], e1: int, e2: int, op: _Op) -> None:
+    """If `e1` and `e2` are the same edge, one from each operand, classify the
+    pair: `e1` as NON_CONTRIBUTING, and `e2` as SAME_TRANSITION (both operands
+    lie on the same side of it) or DIFFERENT_TRANSITION (on opposite sides).
+    The connection step then emits the edge once, or not at all.
 
-
-def _possible_intersection(
-    events: list[_SweepEvent], queue: list[int], e1: int, e2: int, op: _Op
-) -> None:
-    if events[e1].polygon == events[e2].polygon:
+    This is the only way two conformed edges can overlap, so equality of the
+    end points is the whole test.
+    """
+    p, q = events[e1], events[e2]
+    if p.polygon == q.polygon or p.point != q.point:
         return
-    a1 = events[e1].point
-    a2 = events[events[e1].other_event].point
-    b1 = events[e2].point
-    b2 = events[events[e2].other_event].point
-    kind, p = _find_intersection(a1, a2, b1, b2)
-    if kind == "none":
+    if events[p.other_event].point != events[q.other_event].point:
         return
-    if kind == "point":
-        if not _points_eq(p, a1) and not _points_eq(p, a2):
-            _divide_segment(events, queue, e1, p)
-        if not _points_eq(p, b1) and not _points_eq(p, b2):
-            _divide_segment(events, queue, e2, p)
-    else:  # overlap
-        _handle_collinear(events, queue, e1, e2, op)
-
-
-# ---------------------------------------------------------------------------
-# Collinear handling
-# ---------------------------------------------------------------------------
-
-
-def _handle_collinear(
-    events: list[_SweepEvent], queue: list[int], e1: int, e2: int, op: _Op
-) -> None:
-    ev1 = events[e1]
-    ev2 = events[e2]
-    e1r = ev1.other_event
-    e2r = ev2.other_event
-    p1l = ev1.point
-    p1r = events[e1r].point
-    p2l = ev2.point
-    p2r = events[e2r].point
-
-    # Re-check true collinearity
-    if (abs(_signed_area(p1l, p1r, p2l)) > 1e-9
-            or abs(_signed_area(p1l, p1r, p2r)) > 1e-9):
-        return
-
-    # Overlap extent on dominant axis
-    dx = abs(p1r[0] - p1l[0])
-    dy = abs(p1r[1] - p1l[1])
-
-    def proj(p: Point) -> float:
-        return p[0] if dx >= dy else p[1]
-
-    s1_lo = min(proj(p1l), proj(p1r))
-    s1_hi = max(proj(p1l), proj(p1r))
-    s2_lo = min(proj(p2l), proj(p2r))
-    s2_hi = max(proj(p2l), proj(p2r))
-    lo = max(s1_lo, s2_lo)
-    hi = min(s1_hi, s2_hi)
-    if hi - lo <= 1e-9:
-        return
-
-    left_coincide = _points_eq(p1l, p2l)
-    right_coincide = _points_eq(p1r, p2r)
-
-    same_dir = ev1.in_out == ev2.in_out
-    kept_type = _EdgeType.SAME_TRANSITION if same_dir else _EdgeType.DIFFERENT_TRANSITION
-
-    if left_coincide and right_coincide:
-        # Case A — identical edges
-        ev1.edge_type = _EdgeType.NON_CONTRIBUTING
-        ev2.edge_type = kept_type
-        ev1.in_result = _edge_in_result(ev1, op)
-        ev2.in_result = _edge_in_result(ev2, op)
-        return
-
-    if left_coincide:
-        # Case B — shared left endpoint
-        if _event_less(events, e1r, e2r):
-            longer_left, shorter_right_pt = e2, p1r
-        else:
-            longer_left, shorter_right_pt = e1, p2r
-        longer_left_pt = events[longer_left].point
-        longer_right_pt = events[events[longer_left].other_event].point
-        shorter_right_pt = project_onto_segment(longer_left_pt, longer_right_pt, shorter_right_pt)
-        if longer_left == e1:
-            ev1.edge_type = _EdgeType.NON_CONTRIBUTING
-            ev2.edge_type = kept_type
-        else:
-            ev1.edge_type = kept_type
-            ev2.edge_type = _EdgeType.NON_CONTRIBUTING
-        ev1.in_result = _edge_in_result(ev1, op)
-        ev2.in_result = _edge_in_result(ev2, op)
-        _divide_segment(events, queue, longer_left, shorter_right_pt)
-        return
-
-    if right_coincide:
-        # Case C — shared right endpoint
-        if _event_less(events, e1, e2):
-            longer_left, later_left_pt = e1, p2l
-        else:
-            longer_left, later_left_pt = e2, p1l
-        longer_left_pt = events[longer_left].point
-        longer_right_pt = events[events[longer_left].other_event].point
-        later_left_pt = project_onto_segment(longer_left_pt, longer_right_pt, later_left_pt)
-        _, nr_idx = _divide_segment(events, queue, longer_left, later_left_pt)
-        events[nr_idx].edge_type = _EdgeType.NON_CONTRIBUTING
-        shorter = e2 if longer_left == e1 else e1
-        events[shorter].edge_type = kept_type
-        events[nr_idx].in_result = _edge_in_result(events[nr_idx], op)
-        events[shorter].in_result = _edge_in_result(events[shorter], op)
-        return
-
-    # Case D — neither coincide. Sort the four endpoints by event order.
-    def cmp_ev(a: int, b: int) -> int:
-        if _event_less(events, a, b):
-            return -1
-        if _event_less(events, b, a):
-            return 1
-        return 0
-
-    endpoints = sorted([e1, e1r, e2, e2r], key=cmp_to_key(cmp_ev))
-    first, second, third, fourth = endpoints
-    first_ev = events[first]
-    if first_ev.other_event == fourth:
-        # Case D1 — containment
-        first_pt = first_ev.point
-        first_other_pt = events[first_ev.other_event].point
-        mid_left = project_onto_segment(first_pt, first_other_pt, events[second].point)
-        mid_right = project_onto_segment(first_pt, first_other_pt, events[third].point)
-        _, nr1 = _divide_segment(events, queue, first, mid_left)
-        _, _ = _divide_segment(events, queue, nr1, mid_right)
-        events[nr1].edge_type = _EdgeType.NON_CONTRIBUTING
-        shorter = e2 if first == e1 else e1
-        events[shorter].edge_type = kept_type
-        events[nr1].in_result = _edge_in_result(events[nr1], op)
-        events[shorter].in_result = _edge_in_result(events[shorter], op)
-    else:
-        # Case D2 — partial overlap
-        first_pt = first_ev.point
-        first_other_pt = events[first_ev.other_event].point
-        split_a = project_onto_segment(first_pt, first_other_pt, events[second].point)
-        other_left = events[fourth].other_event
-        other_left_pt = events[other_left].point
-        other_right_pt = events[events[other_left].other_event].point
-        split_b = project_onto_segment(other_left_pt, other_right_pt, events[third].point)
-        _, nr1 = _divide_segment(events, queue, first, split_a)
-        _, _ = _divide_segment(events, queue, other_left, split_b)
-        events[nr1].edge_type = _EdgeType.NON_CONTRIBUTING
-        kept_left = e2 if first == e1 else e1
-        events[kept_left].edge_type = kept_type
-        events[nr1].in_result = _edge_in_result(events[nr1], op)
-        events[kept_left].in_result = _edge_in_result(events[kept_left], op)
-
-
-# ---------------------------------------------------------------------------
-# Segment subdivision
-# ---------------------------------------------------------------------------
-
-
-def _divide_segment(
-    events: list[_SweepEvent], queue: list[int], edge_left_idx: int, p: Point
-) -> tuple[int, int]:
-    edge_left = events[edge_left_idx]
-    edge_right_idx = edge_left.other_event
-    polygon = edge_left.polygon
-
-    l_idx = len(events)
-    nr_idx = l_idx + 1
-    l_event = _SweepEvent(point=p, is_left=False, polygon=polygon, other_event=edge_left_idx)
-    nr_event = _SweepEvent(point=p, is_left=True, polygon=polygon, other_event=edge_right_idx)
-    events.append(l_event)
-    events.append(nr_event)
-
-    edge_left.other_event = l_idx
-    events[edge_right_idx].other_event = nr_idx
-
-    _queue_push(queue, events, l_idx)
-    _queue_push(queue, events, nr_idx)
-    return (l_idx, nr_idx)
+    p.edge_type = _EdgeType.NON_CONTRIBUTING
+    q.edge_type = (
+        _EdgeType.SAME_TRANSITION if p.in_out == q.in_out else _EdgeType.DIFFERENT_TRANSITION
+    )
+    p.in_result = _edge_in_result(p, op)
+    q.in_result = _edge_in_result(q, op)
 
 
 # ---------------------------------------------------------------------------
