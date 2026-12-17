@@ -6,9 +6,10 @@
 # kept apart because they go to different places: RED to jas's queue, NOT RUN
 # reported and paged to no one.
 # * NOT RUN: the box was not ready at the start (Get-SbBoxReadiness, with the
-#   quiet gate); or it went not ready mid-run, because after ANY failure the box
-#   is read again and the run stops there, so a modal that appears at item 40
-#   is NOT RUN and not 76 failures; or the run is torn.
+#   quiet gate) and did not become ready within -RecheckMinutes; or it went not
+#   ready mid-run, because after ANY failure the box is read again and the run
+#   stops there, so a modal that appears at item 40 is NOT RUN and not 76
+#   failures; or the run is torn.
 # * RED: main does not build, an item is not CERTIFIED, or a panel exits non-zero.
 #
 # The corpus is read from the repo, never typed here: the scripts are
@@ -24,12 +25,20 @@
 # With covered dialogs (scripts/dialog_openers.py), the counts end `dialogs=<k>/<m>`;
 # CORPUS names the dialogs run and the uncovered count. systems' reader takes the
 # extra field unchanged (flask STATUS 754, measured on its own code).
-# then BOX, and one ITEM or PANEL line per failure. apps-left is a MACHINE READ
+# then BOX (and BOX-RECHECK, when the start took more than one read), and one
+# ITEM or PANEL line per failure. apps-left is a MACHINE READ
 # of SbWinUi processes after the run; it should be 0.
 #
 #   exit 0 GREEN    1 RED    3 NOT RUN
 #
-#   powershell -File nightly.ps1 -Out <receipt> [-MinIdleSeconds 600] [-Only <substring>]
+#   powershell -File nightly.ps1 -Out <receipt> [-MinIdleSeconds 600] [-RecheckMinutes 45] [-Only <substring>]
+#
+# -RecheckMinutes: a box that is not ready is read again every 5 minutes until
+# this many minutes after the start, and a lone explorer popup on a quiet box is
+# given one pointer move (Wait-SbBoxReady). 45, because the scheduled task is
+# stopped at 2 hours and the longest run measured took 66 minutes (2026-11-21).
+# It asks nothing of an attended run (-MinIdleSeconds 0), which is refused at
+# once, and a run with -Only waits only when it is passed.
 #
 # -Only narrows both lists to names containing <substring>, for a short check of
 # the runner itself. Its receipt says scope=only(...), and nothing should
@@ -39,6 +48,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Out,
     [int]$MinIdleSeconds = 600,
+    [int]$RecheckMinutes = 45,
     [string]$Only = ''
 )
 
@@ -71,8 +81,15 @@ $dirty = @(& git -C $repo status --porcelain).Count
 if ($dirty -ne 0) { Complete-Night "NOT RUN(tree: the worktree has $dirty uncommitted path(s))" }
 
 # ---- the box, before anything touches the desktop ---------------------------
-$box = Get-SbBoxReadiness (Read-SbBoxSnapshot) -MinIdleSeconds $MinIdleSeconds
+if ($Only -and -not $PSBoundParameters.ContainsKey('RecheckMinutes')) { $RecheckMinutes = 0 }
+$start = Wait-SbBoxReady -MinIdleSeconds $MinIdleSeconds -RecheckMinutes $RecheckMinutes `
+    -Read { param([bool]$Move) Read-SbBoxSnapshot -Nudge:$Move } `
+    -Sleep { param([int]$Pause) Start-Sleep -Seconds (60 * $Pause) } `
+    -Minutes { $clock.Elapsed.TotalMinutes }
+$box = $start.Verdict
 $lines.Add("BOX $box")
+$recheck = Get-SbBoxRecheckLine $start $clock.Elapsed.TotalMinutes
+if ($recheck) { $lines.Add($recheck) }
 if ($box -ne 'READY') { Complete-Night $box }
 
 # ---- the corpus, from the repo ---------------------------------------------
