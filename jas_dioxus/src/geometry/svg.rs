@@ -1308,9 +1308,10 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
                 if cs.fill.is_some() { paint.push_str(&fill_attrs(&cs.fill)); }
                 if cs.stroke.is_some() { paint.push_str(&stroke_attrs(&cs.stroke)); }
                 let mut lines = vec![format!(
-                    "{}<g data-jas-live=\"compound_shape\" data-jas-operation=\"{}\"{}{}>",
+                    "{}<g data-jas-live=\"compound_shape\" data-jas-operation=\"{}\" data-jas-schema=\"{}\"{}{}>",
                     indent,
                     op,
+                    crate::geometry::live::COMPOUND_SCHEMA,
                     paint,
                     common_attrs(&cs.common),
                 )];
@@ -2252,6 +2253,14 @@ fn parse_transform(node: &XmlNode) -> Option<Transform> {
     acc
 }
 
+/// Whether a saved compound shape says it was written under the schema in which
+/// its operands are drawn through their own transforms. An absent or unreadable
+/// `data-jas-schema` is an old file.
+fn says_current_compound_schema(node: &XmlNode) -> bool {
+    node.attrs.get("data-jas-schema").and_then(|v| v.parse::<u32>().ok())
+        .is_some_and(|v| v >= crate::geometry::live::COMPOUND_SCHEMA)
+}
+
 /// Parse a `matrix(a,b,c,d,e,f)` value from the named attribute, returning
 /// `None` when the attribute is absent or malformed. Used for the Symbols P4
 /// instance transform (data-jas-instance-transform); e/f are converted from px
@@ -2869,8 +2878,16 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
         }
         "g" => {
             let mut children = Vec::new();
+            // What each child wears AS SAVED: a compound shape of the old
+            // schema has had its own transform rewritten by the time it is a
+            // child.
+            let mut worn_as_saved = Vec::new();
             for child in &node.children {
                 if let Some(elem) = parse_element(child) {
+                    worn_as_saved.push(match &elem {
+                        Element::Live(crate::geometry::live::LiveVariant::CompoundShape(_)) => parse_transform(child),
+                        _ => elem.transform().copied(),
+                    });
                     children.push(Rc::new(elem));
                 }
             }
@@ -2884,6 +2901,11 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                     Some("exclude") => crate::geometry::live::CompoundOperation::Exclude,
                     _ => crate::geometry::live::CompoundOperation::Union,
                 };
+                let mut common = common;
+                if !says_current_compound_schema(node) {
+                    common.transform = crate::geometry::live::without_carried_transform(
+                        common.transform, &worn_as_saved);
+                }
                 return Some(Element::Live(crate::geometry::live::LiveVariant::CompoundShape(
                     crate::geometry::live::CompoundShape {
                         operation, operands: children,

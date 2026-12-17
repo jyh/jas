@@ -350,7 +350,8 @@ private func bbox(_ points: [(Double, Double)]) -> (Double, Double, Double, Doub
     let expanded = cs.expand(precision: DEFAULT_PRECISION)
     #expect(expanded.count == 2, "XOR of two overlapping rects -> 2 rings")
     guard expanded.count == 2 else { return }
-    // MANDATORY GEOMETRY PAIRING: XOR really is the two outer bars.
+    // MANDATORY GEOMETRY PAIRING: XOR really is the two outer bars, where the
+    // operands' own translate(3, 4) shows them.
     var bars: [(Double, Double)] = []
     for (i, e) in expanded.enumerated() {
         guard case .polygon(let p) = e else {
@@ -369,10 +370,10 @@ private func bbox(_ points: [(Double, Double)]) -> (Double, Double, Double, Doub
         #expect(p.mask == cs.mask, "ring \(i) lost the compound's mask")
     }
     bars.sort { $0.0 < $1.0 }
-    #expect(abs(bars[0].0 - 0) < 1e-9 && abs(bars[0].1 - 5) < 1e-9,
-            "left bar should span x 0..5, got \(bars[0])")
-    #expect(abs(bars[1].0 - 10) < 1e-9 && abs(bars[1].1 - 15) < 1e-9,
-            "right bar should span x 10..15, got \(bars[1])")
+    #expect(abs(bars[0].0 - 3) < 1e-9 && abs(bars[0].1 - 8) < 1e-9,
+            "left bar should span x 3..8, got \(bars[0])")
+    #expect(abs(bars[1].0 - 13) < 1e-9 && abs(bars[1].1 - 18) < 1e-9,
+            "right bar should span x 13..18, got \(bars[1])")
 }
 
 /// THE IDENTITY VIOLATION, the 1 -> 1 half. A compound that evaluates to ONE
@@ -388,10 +389,11 @@ private func bbox(_ points: [(Double, Double)]) -> (Double, Double, Double, Doub
     guard case .polygon(let p) = expanded.first else {
         Issue.record("expected one polygon"); return
     }
-    // MANDATORY GEOMETRY PAIRING: the ring is the merged bar [0..15].
+    // MANDATORY GEOMETRY PAIRING: the ring is the merged bar [3..18], where
+    // the operands' own translate(3, 4) shows them.
     let (minX, _, maxX, _) = bbox(p.points)
-    #expect(abs(minX - 0) < 1e-9 && abs(maxX - 15) < 1e-9,
-            "union should span x 0..15, got \(minX)..\(maxX)")
+    #expect(abs(minX - 3) < 1e-9 && abs(maxX - 18) < 1e-9,
+            "union should span x 3..18, got \(minX)..\(maxX)")
     #expect(p.id == "cs-1",
             "a 1 -> 1 expansion preserves the identity it could keep, got \(String(describing: p.id))")
 }
@@ -443,13 +445,13 @@ private func bbox(_ points: [(Double, Double)]) -> (Double, Double, Double, Doub
         }
         bars.sort { $0.0 < $1.0 }
         if wantRings == 1 {
-            #expect(abs(bars[0].0 - 0) < 1e-9 && abs(bars[0].1 - 15) < 1e-9,
-                    "the union ring should span x 0..15, got \(bars[0])")
+            #expect(abs(bars[0].0 - 3) < 1e-9 && abs(bars[0].1 - 18) < 1e-9,
+                    "the union ring should span x 3..18, got \(bars[0])")
         } else {
-            #expect(abs(bars[0].0 - 0) < 1e-9 && abs(bars[0].1 - 5) < 1e-9,
-                    "left bar should span x 0..5, got \(bars[0])")
-            #expect(abs(bars[1].0 - 10) < 1e-9 && abs(bars[1].1 - 15) < 1e-9,
-                    "right bar should span x 10..15, got \(bars[1])")
+            #expect(abs(bars[0].0 - 3) < 1e-9 && abs(bars[0].1 - 8) < 1e-9,
+                    "left bar should span x 3..8, got \(bars[0])")
+            #expect(abs(bars[1].0 - 13) < 1e-9 && abs(bars[1].1 - 18) < 1e-9,
+                    "right bar should span x 13..18, got \(bars[1])")
         }
         // Identity, by the arrow.
         let ids = kids.map(\.id)

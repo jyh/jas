@@ -883,3 +883,104 @@ def test_expand_of_a_single_ring_compound_keeps_its_identity():
     assert expanded[0].id == "cs-1", (
         "a 1 -> 1 expansion preserves the identity it could keep"
     )
+
+
+# ── Row 512: every live region is read where its parts are SEEN ────────────
+
+def _quarter_turn():
+    """(x, y) -> (50 - y, x)."""
+    from geometry.element import Transform
+    return Transform(a=0.0, b=1.0, c=-1.0, d=0.0, e=50.0, f=0.0)
+
+
+def _turned_rect(**kw):
+    """10 wide and 20 high as stored; seen at 30..50 by 0..10."""
+    import dataclasses
+    return dataclasses.replace(
+        _rect_at(0, 0, 10.0, 20.0), transform=_quarter_turn(), **kw)
+
+
+def _box(ps):
+    xs = [x for ring in ps for x, _ in ring]
+    ys = [y for ring in ps for _, y in ring]
+    return (min(xs), min(ys), max(xs), max(ys))
+
+
+def test_a_compound_reads_each_operand_through_its_own_transform():
+    from geometry.element import CompoundOperation, CompoundShape
+    from geometry.live import DEFAULT_PRECISION
+    cs = CompoundShape(operation=CompoundOperation.INTERSECTION,
+                       operands=(_rect_at(35, -5, 10.0, 10.0), _turned_rect()))
+    assert _box(cs.evaluate(DEFAULT_PRECISION)) == (35.0, 0.0, 45.0, 5.0)
+
+
+def test_a_containers_own_region_holds_its_members_where_it_shows_them():
+    from geometry.element import Group
+    from geometry.live import (
+        DEFAULT_PRECISION, element_to_placed_polygon_set, element_to_polygon_set)
+    group = Group(children=(_turned_rect(),), transform=_quarter_turn())
+    assert _box(element_to_polygon_set(group, DEFAULT_PRECISION)) == (30.0, 0.0, 50.0, 10.0)
+    assert _box(element_to_placed_polygon_set(group, DEFAULT_PRECISION)) == (40.0, 30.0, 50.0, 50.0)
+
+
+def test_a_recording_replays_a_turned_input_where_it_is_seen():
+    from document.op_log import PrimitiveOp
+    from geometry.element import RecordedElem
+    from geometry.live import DEFAULT_PRECISION, DictResolver
+
+    def recorded(*ops):
+        return RecordedElem(inputs=("eye",), ops=tuple(
+            PrimitiveOp(op=op, params=params, targets=[]) for op, params in ops))
+
+    resolver = DictResolver({"eye": _turned_rect(id="eye")})
+    copied = ("copy", {"from": ["eye"], "dx": 100.0, "dy": 0.0})
+    moved = ("translate", {"ids": ["$0"], "dx": 0.0, "dy": 7.0})
+    ps = recorded(copied, moved).evaluate_with(DEFAULT_PRECISION, resolver, set())
+    assert _box(ps) == (130.0, 7.0, 150.0, 17.0)
+
+
+def test_a_recordings_outputs_that_overlap_never_cancel():
+    """RECORDED_ELEMENTS.md section 2: the region is the UNION of the outputs."""
+    from document.op_log import PrimitiveOp
+    from geometry.element import RecordedElem
+    from geometry.live import DEFAULT_PRECISION, DictResolver
+    rec = RecordedElem(inputs=("eye",), ops=tuple(
+        PrimitiveOp(op="copy", params={"from": ["eye"], "dx": dx, "dy": 0.0}, targets=[])
+        for dx in (0.0, 5.0)))
+    ps = rec.evaluate_with(
+        DEFAULT_PRECISION, DictResolver({"eye": _rect_at(0, 0)}), set())
+    assert len(ps) == 1 and _box(ps) == (0.0, 0.0, 15.0, 10.0)
+
+
+def test_the_carried_transform_comes_off_only_where_it_can_be_told():
+    from geometry.element import Transform
+    from geometry.live import without_carried_transform as off
+    q, moved = _quarter_turn(), Transform(e=12.0)
+    flat = Transform(a=0.0, d=1.0)  # no inverse
+    assert off(None, [q, q]) is None
+    assert off(q, []) == q
+    assert off(q, [q, None]) == q            # the front wears none
+    assert off(q, [q, q]) is None
+    assert off(q, [None, q]) is None         # the front one was elected
+    assert off(moved.multiply(q), [q, q]) == moved
+    assert off(moved.multiply(q), [None, q]) == moved.multiply(q)
+    assert off(moved, [flat, flat]) == moved
+
+
+def test_every_live_kind_keeps_the_paint_it_holds_itself():
+    """Through the two codecs that carry a document inside the app."""
+    from document.document import Document
+    from geometry.binary import binary_to_document, document_to_binary
+    from geometry.element import (
+        Color, CompoundShape, Fill, GeneratedElem, Layer, RecordedElem,
+        ReferenceElem, RgbColor, Stroke)
+    from geometry.test_json import document_to_test_json, test_json_to_document
+    paint = dict(fill=Fill(color=RgbColor(1.0, 0.0, 0.0)),
+                 stroke=Stroke(color=Color.BLACK, width=3.0))
+    for elem in (CompoundShape(**paint), ReferenceElem(target="m1", **paint),
+                 RecordedElem(**paint), GeneratedElem(concept_id="spiral", **paint)):
+        doc = Document(layers=(Layer(children=(elem,)),))
+        for back in (binary_to_document(document_to_binary(doc)),
+                     test_json_to_document(document_to_test_json(doc))):
+            got = back.layers[0].children[0]
+            assert (got.fill, got.stroke) == (elem.fill, elem.stroke), type(elem)

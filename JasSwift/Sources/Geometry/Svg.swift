@@ -1114,7 +1114,7 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
             let paint = (cs.fill == nil ? "" : fillAttrs(cs.fill))
                 + (cs.stroke == nil ? "" : strokeAttrs(cs.stroke))
             var lines = ["\(indent)<g data-jas-live=\"compound_shape\"" +
-                " data-jas-operation=\"\(cs.operation.rawValue)\"" + paint +
+                " data-jas-operation=\"\(cs.operation.rawValue)\" data-jas-schema=\"\(compoundSchema)\"" + paint +
                 "\(opacityAttr(cs.opacity))\(transformAttr(cs.transform))\(idLockAttrs(cs.id, locked: cs.locked))\(nameAttr(cs.name))>"]
             for child in cs.operands {
                 lines.append(elementSvg(child, indent: indent + "  "))
@@ -1972,6 +1972,14 @@ private func parseTransform(_ node: XMLElement) -> Transform? {
     return acc
 }
 
+/// Whether a saved compound shape says it was written under the schema in which
+/// its operands are drawn through their own transforms. An absent or unreadable
+/// `data-jas-schema` is an old file. Mirrors Rust's.
+private func saysCurrentCompoundSchema(_ node: XMLElement) -> Bool {
+    let said = node.attribute(forName: "data-jas-schema")?.stringValue.flatMap { Int($0) }
+    return (said ?? 1) >= compoundSchema
+}
+
 /// Parse a `matrix(a,b,c,d,e,f)` value from the named attribute, returning
 /// nil when the attribute is absent or malformed. Used for the Symbols P4
 /// instance transform (data-jas-instance-transform); e/f are converted from px
@@ -2409,10 +2417,18 @@ private func parseElementBody(_ node: XMLNode) -> Element? {
 
     case "g":
         var children: [Element] = []
+        // What each child wears AS SAVED: a compound shape of the old schema
+        // has had its own transform rewritten by the time it is a child.
+        var wornAsSaved: [Transform?] = []
         if let childNodes = elem.children {
             for child in childNodes {
                 if let parsed = parseElement(child) {
                     children.append(parsed)
+                    if case .live(.compoundShape) = parsed, let node = child as? XMLElement {
+                        wornAsSaved.append(parseTransform(node))
+                    } else {
+                        wornAsSaved.append(parsed.transform)
+                    }
                 }
             }
         }
@@ -2424,13 +2440,15 @@ private func parseElementBody(_ node: XMLNode) -> Element? {
         if liveKind == "compound_shape" {
             let opStr = elem.attribute(forName: "data-jas-operation")?.stringValue ?? ""
             let operation = CompoundOperation(rawValue: opStr) ?? .union
+            let worn = saysCurrentCompoundSchema(elem)
+                ? transform : withoutCarriedTransform(transform, operandsWorn: wornAsSaved)
             // `name` came off inkscape:label in the common read above, the
             // same attribute that names a rect or a group. It used to be
             // discarded here for want of a slot.
             return .live(.compoundShape(CompoundShape(
                 operation: operation, operands: children, name: name, id: id,
                 fill: parseFill(elem), stroke: parseStroke(elem),
-                opacity: opacity, transform: transform)))
+                opacity: opacity, transform: worn)))
         }
         // A Transformed wrapper is <g data-jas-live="transformed"> around
         // exactly ONE child (route 4). Its `transform` is W·M; the split rides

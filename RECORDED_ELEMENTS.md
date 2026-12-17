@@ -53,7 +53,9 @@ a scratch document, and returns the produced geometry/elements. Output is value-
 across apps (equivalence pinned on OUTPUT, `LIVE_ELEMENTS.md` §2 / `VISION.md` §3).
 The live element's REGION is the **union** of its produced elements' regions, as a
 group's is (`transcripts/BOOLEAN.md`, "Groups"): two outputs that overlap never cancel,
-so the live element covers exactly what its expanded elements cover. Until row 349
+so the live element covers exactly what its expanded elements cover. Each output is read
+where it is seen, through its own transform, and `copy` and `translate` move it as its
+parent sees it (2026-12-16). Until row 349
 (2026-11-30) both active ports concatenated the outputs' rings, which a bare even-odd
 reading cancels wherever two outputs overlap.
 

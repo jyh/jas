@@ -284,15 +284,16 @@ public struct CompoundShape: Equatable {
         return evaluateWith(precision: precision, resolver: NullResolver(), visiting: &visiting)
     }
 
-    /// Resolver-aware evaluation: flattens each operand (threading the
-    /// resolver + cycle-guard set so a referenced operand resolves through
-    /// `resolver`), then applies the boolean operation. Mirrors Rust
+    /// Resolver-aware evaluation: flattens each operand where the compound
+    /// sees it, through the operand's own transform (threading the resolver +
+    /// cycle-guard set so a referenced operand resolves through `resolver`),
+    /// then applies the boolean operation. Mirrors Rust
     /// `CompoundShape::evaluate_with`.
     public func evaluateWith(
         precision: Double, resolver: ElementResolver, visiting: inout VisitSet
     ) -> BoolPolygonSet {
         let operandSets = operands.map {
-            elementToPolygonSetWith($0, precision: precision, resolver: resolver, visiting: &visiting)
+            elementToPlacedPolygonSetWith($0, precision: precision, resolver: resolver, visiting: &visiting)
         }
         return applyOperation(operation, operandSets)
     }
@@ -305,9 +306,9 @@ public struct CompoundShape: Equatable {
     /// Replace the compound shape with Polygon elements derived from its
     /// evaluated geometry. Each polygon carries every field the compound
     /// shape itself carries — fill, stroke, `opacity`, `transform`, `locked`,
-    /// `visibility`, `blendMode` AND `mask` (it used to hand-forward six of
-    /// those and silently drop `blendMode` and `mask`, so a masked, multiplied
-    /// compound expanded to rings that were neither). Rings with fewer than 3
+    /// `visibility`, `blendMode`, `mask` AND `name` (it used to hand-forward six
+    /// of those and silently drop `blendMode` and `mask`, so a masked, multiplied
+    /// compound expanded to rings that were neither; `name` until row 512). Rings with fewer than 3
     /// points are dropped. See BOOLEAN.md § Expand and Release semantics.
     ///
     /// IDENTITY is the exception, and the arrow is counted off the ring count
@@ -351,14 +352,20 @@ public struct CompoundShape: Equatable {
                 visibility: visibility,
                 blendMode: blendMode,
                 mask: mask,
+                name: name,
                 id: identityDies ? nil : id
             ))
         }
     }
 
-    /// Inverse of Make. Returns the operand list verbatim; each
-    /// keeps its own paint, compound-shape paint is discarded.
-    public func release() -> [Element] { operands }
+    /// Inverse of Make: each operand where the compound showed it, the
+    /// compound's own transform composed onto the operand's
+    /// (EDIT_SEMANTICS_FREEZE.md §3.4, COMPOSE). Each keeps its own paint,
+    /// compound-shape paint is discarded.
+    public func release() -> [Element] {
+        guard let w = transform else { return operands }
+        return operands.map { $0.withTransformPremultiplied(w) }
+    }
 }
 
 // MARK: - ReferenceElem — by-id reference (REFERENCE_GRAPH.md §1.1)
@@ -601,7 +608,7 @@ public struct RecordedElem: Equatable {
                     if let el = working[src] {
                         let derivedId = "$\(counter)"
                         counter += 1
-                        let copy = el.ownPointsTranslated(dx: dx, dy: dy)
+                        let copy = el.translated(dx: dx, dy: dy)
                         working[derivedId] = copy
                         outputIds.append(derivedId)
                     }
@@ -611,21 +618,21 @@ public struct RecordedElem: Equatable {
                 let dy = recordedNum(op.params, "dy")
                 for elemId in recordedStrIds(op.params, "ids") {
                     if let el = working[elemId] {
-                        working[elemId] = el.ownPointsTranslated(dx: dx, dy: dy)
+                        working[elemId] = el.translated(dx: dx, dy: dy)
                     }
                 }
             default:
                 break  // outside the replay-safe subset: skip
             }
         }
-        // Output = the UNION of the derived elements' regions (row 349, row
-        // 346's sibling; mirrors Rust). Concatenating their rings, as this
+        // Output = the UNION of the derived elements' regions, each where it is
+        // seen (rows 349 and 512; mirrors Rust). Concatenating their rings, as this
         // did, cancelled any overlap between two outputs under the bare
         // even-odd reading, so the live element drew a hole its expanded
         // elements do not have. The fold starts from the first output's own
         // set, so one output is exactly its rings, as before.
         let sets = outputIds.compactMap { working[$0] }
-            .map { elementToPolygonSet($0, precision: precision) }
+            .map { elementToPlacedPolygonSet($0, precision: precision) }
         guard let first = sets.first else { return [] }
         return sets.dropFirst().reduce(first) { acc, s in booleanUnion(acc, s) }
     }
@@ -1202,8 +1209,8 @@ public func elementToPolygonSet(_ elem: Element, precision: Double) -> BoolPolyg
 /// Whether the elements' own points can be compared as they stand: every leaf
 /// wears the same transform, and no container adds one of its own.
 ///
-/// Then an operation may work on the points as stored and its product wears
-/// that one transform. Mirrors Rust `wear_one_frame`.
+/// Then an operation may work on the points as stored (``leavesPolygonSet``)
+/// and its product wears that one transform. Mirrors Rust `wear_one_frame`.
 func wearOneFrame(_ elems: [Element]) -> Bool {
     var worn: Transform??
     func agrees(_ e: Element) -> Bool {
@@ -1219,27 +1226,62 @@ func wearOneFrame(_ elems: [Element]) -> Bool {
     return elems.allSatisfy(agrees)
 }
 
-/// The element's region where its PARENT sees it: its own points carried
-/// through its transform, and a container's members through theirs first.
+/// The region of an element's leaves in the one frame they all wear
+/// (``wearOneFrame``): no transform is applied at any depth. Mirrors Rust
+/// `leaves_polygon_set`.
+func leavesPolygonSet(_ elem: Element, precision: Double) -> BoolPolygonSet {
+    let children: [Element]
+    switch elem {
+    case .group(let g): children = g.children
+    case .layer(let l): children = l.children
+    default: return elementToPolygonSet(elem, precision: precision)
+    }
+    guard let first = children.first else { return [] }
+    return children.dropFirst().reduce(leavesPolygonSet(first, precision: precision)) {
+        booleanUnion($0, leavesPolygonSet($1, precision: precision))
+    }
+}
+
+/// ``elementToPlacedPolygonSetWith``, resolving no references.
+func elementToPlacedPolygonSet(_ elem: Element, precision: Double) -> BoolPolygonSet {
+    var visiting = VisitSet()
+    return elementToPlacedPolygonSetWith(elem, precision: precision, resolver: NullResolver(), visiting: &visiting)
+}
+
+/// The element's region where its PARENT sees it: its own region carried
+/// through its transform.
 ///
 /// ``elementToPolygonSet`` answers in the element's own coordinates, where two
 /// elements wearing different transforms cannot be compared. Mirrors Rust
-/// `element_to_placed_polygon_set`.
-func elementToPlacedPolygonSet(_ elem: Element, precision: Double) -> BoolPolygonSet {
-    func placedMembers(_ children: [Element]) -> BoolPolygonSet {
-        guard let first = children.first else { return [] }
-        return children.dropFirst().reduce(elementToPlacedPolygonSet(first, precision: precision)) {
-            booleanUnion($0, elementToPlacedPolygonSet($1, precision: precision))
-        }
-    }
-    let rings: BoolPolygonSet
-    switch elem {
-    case .group(let g): rings = placedMembers(g.children)
-    case .layer(let l): rings = placedMembers(l.children)
-    default: rings = elementToPolygonSet(elem, precision: precision)
-    }
+/// `element_to_placed_polygon_set_with`.
+func elementToPlacedPolygonSetWith(
+    _ elem: Element, precision: Double, resolver: ElementResolver, visiting: inout VisitSet
+) -> BoolPolygonSet {
+    let rings = elementToPolygonSetWith(elem, precision: precision, resolver: resolver, visiting: &visiting)
     guard let t = elem.transform else { return rings }
     return mapPolygonSet(rings, t)
+}
+
+/// What a compound shape's saved form means. 1: MAKE could copy its operands'
+/// transform onto the wrapper, and the operands' own were not drawn. 2: each
+/// operand is drawn through its own transform. A file that says nothing is 1.
+/// Mirrors Rust `COMPOUND_SCHEMA`.
+let compoundSchema = 2
+
+/// The transform a compound shape saved under schema 1 wears under schema 2.
+///
+/// MAKE used to put the operands' transform on the wrapper because the
+/// operands' own were not drawn; now they are, so it would count twice. `worn`
+/// is the wrapper's, `operandsWorn` the operands' own in order, all as saved.
+/// Taken off where it can be told: the wrapper still wears exactly what the
+/// front operand wears, or every operand wears one transform and the wrapper
+/// was turned again after. Anything else is left. Mirrors Rust
+/// `without_carried_transform`.
+func withoutCarriedTransform(_ worn: Transform?, operandsWorn: [Transform?]) -> Transform? {
+    guard let w = worn, let last = operandsWorn.last, let front = last else { return worn }
+    if w == front { return nil }
+    guard let back = front.inverse(), operandsWorn.allSatisfy({ $0 == front }) else { return worn }
+    return w.multiply(back)
 }
 
 /// Every point of every ring through `t`.
@@ -1247,8 +1289,9 @@ func mapPolygonSet(_ rings: BoolPolygonSet, _ t: Transform) -> BoolPolygonSet {
     rings.map { ring in ring.map { t.applyPoint($0.0, $0.1) } }
 }
 
-/// A container's region: the UNION of its members' regions (spec's S4 §1;
-/// BOOLEAN.md "Groups"; row 346). Mirrors Rust `union_of_members`. This used
+/// A container's region: the UNION of its members' regions, each through the
+/// member's own transform (spec's S4 §1; BOOLEAN.md "Groups"; rows 346 and
+/// 512). Mirrors Rust `union_of_members`. This used
 /// to CONCATENATE the members' rings, and a bare polygon set is read even-odd,
 /// so two overlapping members CANCELLED: a group {[0,100], [50,150]} read with
 /// [50,100] uncovered, and every boolean, compound shape, reference or
@@ -1262,9 +1305,9 @@ private func unionOfMembers(
     _ children: [Element], precision: Double, resolver: ElementResolver, visiting: inout VisitSet
 ) -> BoolPolygonSet {
     guard let first = children.first else { return [] }
-    var acc = elementToPolygonSetWith(first, precision: precision, resolver: resolver, visiting: &visiting)
+    var acc = elementToPlacedPolygonSetWith(first, precision: precision, resolver: resolver, visiting: &visiting)
     for child in children.dropFirst() {
-        let s = elementToPolygonSetWith(child, precision: precision, resolver: resolver, visiting: &visiting)
+        let s = elementToPlacedPolygonSetWith(child, precision: precision, resolver: resolver, visiting: &visiting)
         acc = booleanUnion(acc, s)
     }
     return acc
@@ -1708,13 +1751,8 @@ public enum LiveVariant: Equatable {
     }
 
     public var kindSchemaVersion: Int {
-        switch self {
-        case .compoundShape: return 1
-        case .reference: return 1
-        case .recorded: return 1
-        case .generated: return 1
-        case .transformed: return 1
-        }
+        if case .compoundShape = self { return compoundSchema }
+        return 1
     }
 
     /// This live element's own stable id. Both conformers carry their
@@ -1764,6 +1802,14 @@ public enum LiveVariant: Equatable {
         // A wrapper's paint is its child's: it is an operation, not a shape.
         case .transformed(let t): return t.child.stroke
         }
+    }
+
+    /// The paint this element holds itself, which is what the codecs store. A
+    /// Transformed wrapper holds none: `fill` and `stroke` answer with its
+    /// child's. Mirrors Rust `own_paint`.
+    public var ownPaint: (fill: Fill?, stroke: Stroke?) {
+        if case .transformed = self { return (nil, nil) }
+        return (fill, stroke)
     }
 
     public var opacity: Double {

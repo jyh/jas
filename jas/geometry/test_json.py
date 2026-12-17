@@ -22,7 +22,7 @@ from geometry.element import (
     MoveTo, LineTo as LineToCmd, CurveTo, SmoothCurveTo,
     QuadTo, SmoothQuadTo, ArcTo, ClosePath,
     CompoundOperation, CompoundShape, RecordedElem, ReferenceElem,
-    GeneratedElem, TransformedElem,
+    GeneratedElem, LiveElement, TransformedElem,
     BlendMode, FillRule, Gradient, GradientMethod, GradientNode, GradientStop,
     GradientType, Mask, StrokeAlign, StrokeSubMode, StrokeWidthPoint,
 )
@@ -564,6 +564,13 @@ def _extended_element_fields(o: _JsonObj, elem: Element):
     # every shipped golden byte-identical.
     if isinstance(elem, Layer) and elem.color is not None:
         o.str("color", elem.color)
+    # The paint a live element holds itself, only when set. A Transformed
+    # wrapper has none: it answers with its child's.
+    if isinstance(elem, LiveElement) and not isinstance(elem, TransformedElem):
+        if elem.fill is not None:
+            o.raw("fill", _fill_json(elem.fill))
+        if elem.stroke is not None:
+            o.raw("stroke", _stroke_json(elem.stroke))
 
 
 def _element_json(elem: Element) -> str:
@@ -714,10 +721,6 @@ def _element_json(elem: Element) -> str:
         o.str("kind", "reference")
         o.str("target", elem.target)
         _common_fields(o, elem)
-        # fill / stroke are emitted only when set; in Phase 1 references carry
-        # none (paint inheritance default / Fork F2), matching how compound
-        # omits its own paint here.
-        #
         # Symbols P4 (SYMBOLS.md §4 / Fork F2): the instance transform field
         # (distinct from the render CTM, which ``_common_fields`` emits as the
         # ``transform`` key) is emitted as a separate ``instance_transform``
@@ -1411,20 +1414,15 @@ def _parse_element_base(d: dict) -> Element:
                         **tspans_kw, **common)
     elif typ == "live":
         kind = d.get("kind", "")
+        # The paint the live element holds itself; an absent key is none.
+        paint = dict(fill=_parse_fill(d.get("fill")),
+                     stroke=_parse_stroke(d.get("stroke")))
         if kind == "compound_shape":
-            # CompoundShape carries a stable id but no name field, so
-            # strip name (it doesn't accept it) and pass id through.
-            live_common = {k: v for k, v in common.items()
-                           if k != "name"}
             op = CompoundOperation(d.get("operation", "union"))
             operands = tuple(_parse_element(c) for c in d.get("children", []))
             return CompoundShape(operation=op, operands=operands,
-                                 fill=None, stroke=None, **live_common)
+                                 **paint, **common)
         elif kind == "reference":
-            # ReferenceElem is a first-class element with its own id /
-            # name (REFERENCE_GRAPH.md §4), so it accepts the full common
-            # kwargs — unlike CompoundShape.
-            #
             # Symbols P4: the instance transform field rides the
             # ``instance_transform`` key (absent ⇒ None / null ⇒ None),
             # distinct from the render CTM in ``transform`` (SYMBOLS.md §4 /
@@ -1432,7 +1430,7 @@ def _parse_element_base(d: dict) -> Element:
             return ReferenceElem(
                 target=d.get("target", ""),
                 instance_transform=_parse_transform(d.get("instance_transform")),
-                **common)
+                **paint, **common)
         elif kind == "recorded":
             # RecordedElem is a first-class element with its own id / name,
             # so it accepts the full common kwargs (RECORDED_ELEMENTS.md §8).
@@ -1443,14 +1441,14 @@ def _parse_element_base(d: dict) -> Element:
                             targets=list(o.get("targets", [])))
                 for o in d.get("ops", []))
             inputs = tuple(d.get("inputs", []))
-            return RecordedElem(ops=ops, inputs=inputs, **common)
+            return RecordedElem(ops=ops, inputs=inputs, **paint, **common)
         elif kind == "generated":
             # GeneratedElem is a first-class element with its own id / name,
             # so it accepts the full common kwargs (CONCEPTS.md §6).
             return GeneratedElem(
                 concept_id=d.get("concept", ""),
                 params=dict(d.get("params", {})),
-                **common)
+                **paint, **common)
         elif kind == "transformed":
             # Strict, like Rust's parse_element: a wrapper with no matrix
             # or no boolean scale_strokes is refused, never defaulted.

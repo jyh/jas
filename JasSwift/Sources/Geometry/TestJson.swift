@@ -372,6 +372,12 @@ private func extendedElementFields(_ o: JsonObj, _ elem: Element) {
     // A layer's own colour (STATUS-jas row 53(b)), only when it has one,
     // which keeps every shipped golden byte-identical.
     if case .layer(let l) = elem, let c = l.color { o.str("color", c) }
+    // The paint a live element holds itself, only when set.
+    if case .live(let v) = elem {
+        let own = v.ownPaint
+        if own.fill != nil { o.raw("fill", fillJson(own.fill)) }
+        if own.stroke != nil { o.raw("stroke", strokeJson(own.stroke)) }
+    }
 }
 
 private func linecapStr(_ lc: LineCap) -> String {
@@ -742,11 +748,6 @@ package func elementJson(_ elem: Element) -> String {
         case .reference(let r):
             o.str("target", r.target.id)
             commonFields(o, r.opacity, r.transform, r.locked, r.visibility, r.name, r.id)
-            // fill/stroke are emitted only when set; in Phase 1 references
-            // carry none (paint inheritance default / Fork F2), matching how
-            // compound omits its own paint here. (The render CTM `transform` is
-            // emitted as null by commonFields, matching the fixtures.)
-            //
             // Symbols P4 (SYMBOLS.md §4 / Fork F2): the instance `transform`
             // field (distinct from the render CTM, which `commonFields` emits as
             // the `transform` key) is emitted as a separate `instance_transform`
@@ -1496,12 +1497,15 @@ private func parseElementBase(_ d: [String: Any]) -> Element {
                             locked: locked, visibility: visibility, id: id))
     case "live":
         let kind = d["kind"] as? String ?? ""
+        // The paint the element holds itself; an absent key is none.
+        let (fill, stroke) = (parseFill(d["fill"]), parseStroke(d["stroke"]))
         switch kind {
         case "compound_shape":
             let operation = CompoundOperation(rawValue: d["operation"] as? String ?? "union") ?? .union
             let operands = (d["children"] as? [Any] ?? []).map { parseElement($0) }
             return .live(.compoundShape(CompoundShape(
                 operation: operation, operands: operands, name: name, id: id,
+                fill: fill, stroke: stroke,
                 opacity: opacity, transform: transform,
                 locked: locked, visibility: visibility)))
         case "reference":
@@ -1514,6 +1518,7 @@ private func parseElementBase(_ d: [String: Any]) -> Element {
                 id: id,
                 transform: transform,
                 instanceTransform: parseTransform(d["instance_transform"]),
+                fill: fill, stroke: stroke,
                 opacity: opacity, locked: locked, visibility: visibility)))
         case "recorded":
             // RECORDED_ELEMENTS.md §8: read the input ids and the recipe ops
@@ -1525,7 +1530,7 @@ private func parseElementBase(_ d: [String: Any]) -> Element {
                 .map { ElementRef($0) }
             let ops = (d["ops"] as? [[String: Any]] ?? []).map { parseRecordedOp($0) }
             return .live(.recorded(RecordedElem(
-                ops: ops, inputs: inputs, name: name, id: id,
+                ops: ops, inputs: inputs, name: name, fill: fill, stroke: stroke, id: id,
                 transform: transform, opacity: opacity,
                 locked: locked, visibility: visibility)))
         case "generated":
@@ -1534,7 +1539,7 @@ private func parseElementBase(_ d: [String: Any]) -> Element {
             let conceptId = d["concept"] as? String ?? ""
             let params = d["params"] as? [String: Any] ?? [:]
             return .live(.generated(GeneratedElem(
-                conceptId: conceptId, params: params, name: name, id: id,
+                conceptId: conceptId, params: params, name: name, fill: fill, stroke: stroke, id: id,
                 transform: transform, opacity: opacity,
                 locked: locked, visibility: visibility)))
         case "transformed":

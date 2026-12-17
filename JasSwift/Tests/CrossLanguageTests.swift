@@ -79,6 +79,8 @@ private func assertSvgRoundtrip(_ name: String) {
         // <g data-jas-live="compound_shape" data-jas-operation="...">.
         // live_compound_id additionally carries the compound's own id.
         "live_reference", "live_compound", "live_compound_id",
+        // Row 512: files written before and after the compound schema mark.
+        "compound_old_files", "compound_own_transform",
         // Symbols P1: <defs> master + <use> instance round-trips through SVG
         // (SYMBOLS.md §5 / Fork S3) — defs masters import to symbols, not
         // layers, and re-export identically.
@@ -311,6 +313,11 @@ private func hrefRectFillGradient(_ defs: String, _ fill: String = "g") -> Gradi
 /// REFERENCE_GRAPH.md Phase 2a: a <g data-jas-live="compound_shape"
 /// data-jas-operation="..."> imports as a CompoundShape, not a Group.
 @Test func svgParseLiveCompound() { assertSvgParse("live_compound") }
+/// Row 512. A compound shape saved before the schema mark has the transform MAKE
+/// copied onto its wrapper taken off again; one saved with the mark keeps its
+/// own transform, name and paint.
+@Test func svgParseCompoundOldFiles() { assertSvgParse("compound_old_files") }
+@Test func svgParseCompoundOwnTransform() { assertSvgParse("compound_own_transform") }
 /// REFERENCE_GRAPH.md §4: the compound's own id="..." attribute imports
 /// into CompoundShape.id (name stays excluded for live elements).
 @Test func svgParseLiveCompoundId() { assertSvgParse("live_compound_id") }
@@ -462,6 +469,8 @@ private func assertJsonRoundtrip(_ name: String) {
         // additionally carries the compound's own id (REFERENCE_GRAPH.md §4).
         "live_reference_roundtrip", "live_compound_roundtrip",
         "live_compound_id",
+        // Row 512: files written before and after the compound schema mark.
+        "compound_old_files", "compound_own_transform",
         // Symbols P1: the `symbols` array (a master) + the instance in layers
         // round-trips through test_json (SYMBOLS.md §10).
         "symbols_basic",
@@ -522,6 +531,8 @@ private func readFixtureData(_ path: String) -> Data {
         // live_compound_id additionally carries the compound's own id (§4).
         "live_reference_roundtrip", "live_compound_roundtrip",
         "live_compound_id",
+        // Row 512: files written before and after the compound schema mark.
+        "compound_old_files", "compound_own_transform",
         // Symbols P1: the master store rides the trailing element array in the
         // binary document (SYMBOLS.md §5); JSON-compare round-trip.
         "symbols_basic",
@@ -567,6 +578,8 @@ private func readFixtureData(_ path: String) -> Data {
         // compound's own id through the binary common block (§4).
         "live_reference_roundtrip", "live_compound_roundtrip",
         "live_compound_id",
+        // Row 512: files written before and after the compound schema mark.
+        "compound_old_files",
         // Symbols P1: decode the Python-generated symbols_basic.bin (master
         // store + instance) to the exact expected JSON (SYMBOLS.md §5).
         "symbols_basic",
@@ -6892,12 +6905,9 @@ private let seedKnown: Set<String> = [
     "boolean.json::boolean_exclude_compound_overlapping_rects",
     "menu_object_ops.json::menu_lock_two_rects",
     "menu_object_ops.json::menu_hide_two_rects",
-    // A SELECTION artifact of the relation, MEASURED (2026-10-11): once Release
-    // reached a compound inside a selected group, the two documents' layers are
-    // equal after unwrapping, and only `selection` differs (the operands are
-    // selected inside the wrapper, and the unwrap does not remap selection
-    // paths). Mirrors Rust's KNOWN.
-    "compound_layer_actions.json::release_compound_shape_restores_its_operands",
+    // Row 512's MAKE cases: the same artifact again.
+    "compound_layer_actions.json::make_compound_shape_of_one_bar_turned_wears_no_transform",
+    "compound_layer_actions.json::make_compound_shape_of_bars_turned_together_wears_no_transform",
     // Route 4 slice 5 (2026-10-16): Scale wraps whatever is selected, so the
     // seeded version is wrapper{group{rect}} around the same rect the plain one
     // wraps. The seed group sits inside a LIVE element, which the unwrap cannot
@@ -6906,6 +6916,18 @@ private let seedKnown: Set<String> = [
     "transform_options_actions.json::scale_options_confirm_uniform_150_strokes_off",
     "transform_options_actions.json::scale_options_confirm_uniform_150_corners_off_named",
     "transform_options_actions.json::scale_options_confirm_copy_nonuniform",
+]
+
+/// Release and Expand reach a compound inside a selected group and select what
+/// they put in its place, INSIDE the wrapper ([0,1,0], not [0,1]). The unwrap
+/// remaps layers but not selection paths, so only `selection` differs; the
+/// LAYERS are required to be equal. Mirrors Rust's `KNOWN_BY_SELECTION`.
+private let seedKnownBySelection: Set<String> = [
+    "compound_layer_actions.json::release_compound_shape_restores_its_operands",
+    "compound_layer_actions.json::release_a_turned_compound_leaves_its_operands_in_place",
+    "compound_layer_actions.json::expand_a_turned_compound",
+    "compound_layer_actions.json::expand_compounds_of_an_old_file",
+    "compound_layer_actions.json::expand_a_named_compound_carries_its_name_and_paint",
 ]
 
 /// Anti-vacuity floor: the number of cases the corpus can actually seed today
@@ -6965,7 +6987,11 @@ private let seedFloor = 20
             let b = documentToTestJson(unwrapSeeds(seeded.document))
             if a != b {
                 let key = "\(fixture)::\(tc["name"] as? String ?? "<unnamed>")"
-                if seedKnown.contains(key) { seenKnown.insert(key) }
+                let layersAgree = documentToTestJson(unwrapSeeds(plain.document).replacing(selection: []))
+                    == documentToTestJson(unwrapSeeds(seeded.document).replacing(selection: []))
+                if seedKnown.contains(key) || (seedKnownBySelection.contains(key) && layersAgree) {
+                    seenKnown.insert(key)
+                }
                 else { disagreements.append(key) }
             }
         }
@@ -6987,7 +7013,7 @@ private let seedFloor = 20
     // A KNOWN row that stopped disagreeing must GO — the same expiry discipline
     // the exemption ledgers carry (check_gate_consistency.py), so that fixing
     // one of these cannot leave a stale question standing behind it.
-    let vanished = seedKnown.subtracting(seenKnown).sorted()
+    let vanished = seedKnown.union(seedKnownBySelection).subtracting(seenKnown).sorted()
     #expect(
         vanished.isEmpty,
         """
@@ -7431,6 +7457,27 @@ private func wireLiveElements() -> [Element] {
         .live(.recorded(RecordedElem(ops: [], inputs: [], name: nil))),
         .live(.generated(GeneratedElem(conceptId: "spiral", params: [:], name: nil))),
     ]
+}
+
+/// The paint a live element holds itself survives the two codecs that carry a
+/// document inside the app, on every kind that can hold one. Mirrors Rust.
+@Test func everyLiveKindKeepsThePaintItHoldsItself() throws {
+    for plain in wireLiveElements() {
+        let painted = withStroke(withFill(plain, fill: Fill(color: Color(r: 1, g: 0, b: 0))),
+                                 stroke: Stroke(color: .black, width: 3))
+        let doc = Document(layers: [Layer(children: [painted])], selectedLayer: 0)
+        #expect(try binaryToDocument(documentToBinary(doc)).layers[0].children == [painted])
+        #expect(testJsonToDocument(documentToTestJson(doc)).layers[0].children == [painted])
+    }
+}
+
+/// A Transformed wrapper holds no paint of its own: `fill` answers with the
+/// child's, and storing that would say it twice. Mirrors Rust.
+@Test func aTransformedWrapperStoresNoPaintOfItsOwn() {
+    let child = Element.rect(Rect(x: 0, y: 0, width: 1, height: 2, fill: Fill(color: .black)))
+    let own = LiveVariant.transformed(TransformedElem(
+        child: child, matrix: .identity, scaleStrokes: true, name: nil)).ownPaint
+    #expect(own.fill == nil && own.stroke == nil)
 }
 
 /// The document a named wire case packs. Mirrors `wire_case_document` in Rust

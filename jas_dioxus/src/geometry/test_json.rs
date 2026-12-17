@@ -785,6 +785,16 @@ fn extended_element_fields(o: &mut JsonObj, elem: &Element) {
     if let Element::Layer(LayerElem { color: Some(c), .. }) = elem {
         o.str_val("color", c);
     }
+    // The paint a live element holds itself, only when set.
+    if let Element::Live(v) = elem {
+        let (fill, stroke) = v.own_paint();
+        if fill.is_some() {
+            o.raw("fill", fill_json(&fill.cloned()));
+        }
+        if stroke.is_some() {
+            o.raw("stroke", stroke_json(&stroke.cloned()));
+        }
+    }
 }
 
 fn element_json(elem: &Element) -> String {
@@ -965,10 +975,6 @@ fn element_json(elem: &Element) -> String {
                 o.str_val("kind", "reference");
                 o.str_val("target", &r.target.0);
                 common_fields(&mut o, &r.common);
-                // fill/stroke are emitted only when set; in Phase 1 references
-                // carry none (paint inheritance default / Fork F2), matching how
-                // compound omits its own paint here.
-                //
                 // Symbols P4 (SYMBOLS.md §4 / Fork F2): the instance `transform`
                 // field (distinct from common.transform, which `common_fields`
                 // emits as the `transform` key) is emitted as a separate
@@ -1869,6 +1875,8 @@ fn parse_element_base(v: &serde_json::Value) -> Element {
         },
         "live" => {
             let kind = v["kind"].as_str().unwrap_or("");
+            // The paint the element holds itself; an absent key is none.
+            let (fill, stroke) = (parse_fill(&v["fill"]), parse_stroke(&v["stroke"]));
             match kind {
                 "compound_shape" => {
                     let operation = match v["operation"].as_str().unwrap_or("union") {
@@ -1881,7 +1889,7 @@ fn parse_element_base(v: &serde_json::Value) -> Element {
                         .iter().map(|c| std::rc::Rc::new(parse_element(c))).collect();
                     Element::Live(crate::geometry::live::LiveVariant::CompoundShape(
                         crate::geometry::live::CompoundShape {
-                            operation, operands, fill: None, stroke: None, common,
+                            operation, operands, fill, stroke, common,
                         },
                     ))
                 }
@@ -1892,6 +1900,7 @@ fn parse_element_base(v: &serde_json::Value) -> Element {
                     // Symbols P4: the instance `transform` field rides the
                     // `instance_transform` key (absent ⇒ None / null ⇒ None).
                     re.transform = parse_transform_opt(&v["instance_transform"]);
+                    (re.fill, re.stroke) = (fill, stroke);
                     Element::Live(crate::geometry::live::LiveVariant::Reference(re))
                 }
                 "recorded" => {
@@ -1916,16 +1925,16 @@ fn parse_element_base(v: &serde_json::Value) -> Element {
                                 .collect(),
                         })
                         .collect();
-                    Element::Live(crate::geometry::live::LiveVariant::Recorded(
-                        crate::geometry::live::RecordedElem::new(ops, inputs, common),
-                    ))
+                    let mut rec = crate::geometry::live::RecordedElem::new(ops, inputs, common);
+                    (rec.fill, rec.stroke) = (fill, stroke);
+                    Element::Live(crate::geometry::live::LiveVariant::Recorded(rec))
                 }
                 "generated" => {
                     let concept_id = v["concept"].as_str().unwrap_or("").to_string();
                     let params = v["params"].clone();
-                    Element::Live(crate::geometry::live::LiveVariant::Generated(
-                        crate::geometry::live::GeneratedElem::new(concept_id, params, common),
-                    ))
+                    let mut ge = crate::geometry::live::GeneratedElem::new(concept_id, params, common);
+                    (ge.fill, ge.stroke) = (fill, stroke);
+                    Element::Live(crate::geometry::live::LiveVariant::Generated(ge))
                 }
                 "transformed" => {
                     // Strict, like every reader here: a wrapper with no matrix

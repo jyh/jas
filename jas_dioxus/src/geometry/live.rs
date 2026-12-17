@@ -20,7 +20,7 @@ use crate::algorithms::boolean::{
     self, canonicalize, PolygonSet, RuledPolygonSet,
 };
 
-use super::element::{translate_own_points, Bounds, CommonProps, Element, Fill, Stroke, Transform};
+use super::element::{translate_element, Bounds, CommonProps, Element, Fill, Stroke, Transform};
 // RECORDED_ELEMENTS.md: the recipe is a normalized op-segment from the journal.
 use crate::document::op_log::PrimitiveOp;
 
@@ -519,9 +519,10 @@ impl CompoundShape {
         self.evaluate_with(precision, &NullResolver, &mut visiting)
     }
 
-    /// Resolver-aware evaluation: flattens each operand (threading the
-    /// resolver + cycle-guard set so a referenced operand resolves through
-    /// `resolver`), then applies the boolean operation.
+    /// Resolver-aware evaluation: flattens each operand where the compound
+    /// sees it, through the operand's own transform (threading the resolver +
+    /// cycle-guard set so a referenced operand resolves through `resolver`),
+    /// then applies the boolean operation.
     pub fn evaluate_with(
         &self,
         precision: f64,
@@ -529,7 +530,7 @@ impl CompoundShape {
         visiting: &mut VisitSet,
     ) -> PolygonSet {
         let operands: Vec<PolygonSet> = self.operands.iter()
-            .map(|e| element_to_polygon_set_with(e, precision, resolver, visiting))
+            .map(|e| element_to_placed_polygon_set_with(e, precision, resolver, visiting))
             .collect();
         apply_operation(self.operation, &operands)
     }
@@ -537,7 +538,7 @@ impl CompoundShape {
 
 impl LiveElement for CompoundShape {
     fn kind(&self) -> &'static str { "compound_shape" }
-    fn kind_schema_version(&self) -> u32 { 1 }
+    fn kind_schema_version(&self) -> u32 { COMPOUND_SCHEMA }
     fn common(&self) -> &CommonProps { &self.common }
     fn common_mut(&mut self) -> &mut CommonProps { &mut self.common }
     fn fill(&self) -> Option<&Fill> { self.fill.as_ref() }
@@ -607,8 +608,19 @@ impl LiveElement for CompoundShape {
             .collect()
     }
 
+    /// Each operand where the compound showed it: the compound's own transform
+    /// composes onto the operand's (EDIT_SEMANTICS_FREEZE.md §3.4, COMPOSE).
     fn release(&self) -> Vec<Rc<Element>> {
-        self.operands.clone()
+        let Some(w) = self.common.transform else { return self.operands.clone() };
+        self.operands
+            .iter()
+            .map(|op| {
+                let mut e = (**op).clone();
+                let t = e.common().transform.map_or(w, |t| w.multiply(&t));
+                e.common_mut().transform = Some(t);
+                Rc::new(e)
+            })
+            .collect()
     }
 }
 
@@ -792,7 +804,7 @@ impl RecordedElem {
                         if let Some(el) = working.get(&src) {
                             let derived_id = format!("${counter}");
                             counter += 1;
-                            let copy = translate_own_points(el, dx, dy);
+                            let copy = translate_element(el, dx, dy);
                             working.insert(derived_id.clone(), copy);
                             output_ids.push(derived_id);
                         }
@@ -802,7 +814,7 @@ impl RecordedElem {
                     let (dx, dy) = (num(&op.params, "dx"), num(&op.params, "dy"));
                     for id in str_ids(op.params.get("ids")) {
                         if let Some(el) = working.get(&id) {
-                            let moved = translate_own_points(el, dx, dy);
+                            let moved = translate_element(el, dx, dy);
                             working.insert(id, moved);
                         }
                     }
@@ -810,8 +822,8 @@ impl RecordedElem {
                 _ => {} // outside the replay-safe subset: skip
             }
         }
-        // Output = the UNION of the derived elements' regions (row 349, row
-        // 346's sibling). Concatenating their rings, as this did, cancelled
+        // Output = the UNION of the derived elements' regions, each where it is
+        // seen (row 349, row 346's sibling; row 512). Concatenating their rings, as this did, cancelled
         // any overlap between two outputs under the bare even-odd reading, so
         // the live element drew a hole its expanded elements do not have.
         // The fold starts from the first output's own set, so one output is
@@ -819,7 +831,7 @@ impl RecordedElem {
         let mut sets = output_ids
             .iter()
             .filter_map(|id| working.get(id))
-            .map(|el| element_to_polygon_set(el, precision));
+            .map(|el| element_to_placed_polygon_set(el, precision));
         let Some(first) = sets.next() else { return PolygonSet::new() };
         sets.fold(first, |acc, s| boolean::boolean_union(&acc, &s))
     }
@@ -1184,6 +1196,18 @@ pub enum LiveVariant {
     Transformed(TransformedElem),
 }
 
+impl LiveVariant {
+    /// The paint this element holds itself, which is what the codecs store. A
+    /// Transformed wrapper holds none: `fill()` and `stroke()` answer with its
+    /// child's.
+    pub fn own_paint(&self) -> (Option<&Fill>, Option<&Stroke>) {
+        match self {
+            LiveVariant::Transformed(_) => (None, None),
+            _ => (self.fill(), self.stroke()),
+        }
+    }
+}
+
 impl LiveElement for LiveVariant {
     fn kind(&self) -> &'static str {
         match self {
@@ -1313,8 +1337,8 @@ impl LiveElement for LiveVariant {
 ///
 /// - Rect / Polygon / Polyline / Circle / Ellipse → direct conversion.
 ///   Polyline is implicitly closed.
-/// - Group / Layer → the UNION of the children's regions, at every depth
-///   (row 346; see [`union_of_members`]).
+/// - Group / Layer → the UNION of the children's regions, each through its own
+///   transform, at every depth (rows 346 and 512; see [`union_of_members`]).
 /// - Live → recursively evaluate.
 /// - Path / Text / TextPath / Line → empty for now. Path flattening
 ///   (Bézier → polyline) lands in a follow-up phase; Text glyph
@@ -1392,8 +1416,9 @@ pub(crate) fn element_to_polygon_set_with(
 /// Whether the elements' own points can be compared as they stand: every leaf
 /// wears the same transform, and no container adds one of its own.
 ///
-/// Then an operation may work on the points as stored and its product wears
-/// that one transform. JasSwift and the reference carry the same function.
+/// Then an operation may work on the points as stored ([`leaves_polygon_set`])
+/// and its product wears that one transform. JasSwift and the reference carry
+/// the same two functions.
 pub(crate) fn wear_one_frame(elems: &[Rc<Element>]) -> bool {
     fn agrees(e: &Element, worn: &mut Option<Option<Transform>>) -> bool {
         let t = e.common().transform;
@@ -1408,25 +1433,68 @@ pub(crate) fn wear_one_frame(elems: &[Rc<Element>]) -> bool {
     elems.iter().all(|e| agrees(e, &mut worn))
 }
 
-/// The element's region where its PARENT sees it: its own points carried
-/// through its transform, and a container's members through theirs first.
+/// The region of an element's leaves in the one frame they all wear
+/// ([`wear_one_frame`]): no transform is applied at any depth.
+pub(crate) fn leaves_polygon_set(elem: &Element, precision: f64) -> PolygonSet {
+    let children = match elem {
+        Element::Group(g) => &g.children,
+        Element::Layer(l) => &l.children,
+        _ => return element_to_polygon_set(elem, precision),
+    };
+    let mut sets = children.iter().map(|c| leaves_polygon_set(c, precision));
+    let Some(first) = sets.next() else { return PolygonSet::new() };
+    sets.fold(first, |acc, s| boolean::boolean_union(&acc, &s))
+}
+
+/// [`element_to_placed_polygon_set_with`], resolving no references.
+pub(crate) fn element_to_placed_polygon_set(elem: &Element, precision: f64) -> PolygonSet {
+    let mut visiting = VisitSet::new();
+    element_to_placed_polygon_set_with(elem, precision, &NullResolver, &mut visiting)
+}
+
+/// The element's region where its PARENT sees it: its own region carried
+/// through its transform.
 ///
 /// [`element_to_polygon_set`] answers in the element's own coordinates, where
 /// two elements wearing different transforms cannot be compared.
-pub(crate) fn element_to_placed_polygon_set(elem: &Element, precision: f64) -> PolygonSet {
-    let placed_members = |children: &[Rc<Element>]| {
-        let mut sets = children.iter().map(|c| element_to_placed_polygon_set(c, precision));
-        let Some(first) = sets.next() else { return PolygonSet::new() };
-        sets.fold(first, |acc, s| boolean::boolean_union(&acc, &s))
-    };
-    let rings = match elem {
-        Element::Group(g) => placed_members(&g.children),
-        Element::Layer(l) => placed_members(&l.children),
-        _ => element_to_polygon_set(elem, precision),
-    };
+pub(crate) fn element_to_placed_polygon_set_with(
+    elem: &Element,
+    precision: f64,
+    resolver: &dyn ElementResolver,
+    visiting: &mut VisitSet,
+) -> PolygonSet {
+    let rings = element_to_polygon_set_with(elem, precision, resolver, visiting);
     match elem.common().transform {
         Some(t) => map_polygon_set(rings, &t),
         None => rings,
+    }
+}
+
+/// What a compound shape's saved form means. 1: MAKE could copy its operands'
+/// transform onto the wrapper, and the operands' own were not drawn. 2: each
+/// operand is drawn through its own transform. A file that says nothing is 1.
+pub(crate) const COMPOUND_SCHEMA: u32 = 2;
+
+/// The transform a compound shape saved under schema 1 wears under schema 2.
+///
+/// MAKE used to put the operands' transform on the wrapper because the
+/// operands' own were not drawn; now they are, so it would count twice. `worn`
+/// is the wrapper's, `operands_worn` the operands' own in order, all as saved.
+/// Taken off where it can be told: the wrapper still wears exactly what the
+/// front operand wears, or every operand wears one transform and the wrapper
+/// was turned again after. Anything else is left. JasSwift and the reference
+/// carry the same function.
+pub(crate) fn without_carried_transform(
+    worn: Option<Transform>,
+    operands_worn: &[Option<Transform>],
+) -> Option<Transform> {
+    let (Some(w), Some(Some(front))) = (worn, operands_worn.last()) else { return worn };
+    if w == *front {
+        return None;
+    }
+    match front.inverse() {
+        Some(back) if operands_worn.iter().all(|t| *t == Some(*front)) => Some(w.multiply(&back)),
+        _ => worn,
     }
 }
 
@@ -1438,8 +1506,9 @@ pub(crate) fn map_polygon_set(rings: PolygonSet, t: &Transform) -> PolygonSet {
         .collect()
 }
 
-/// A container's region: the UNION of its members' regions (spec's S4 §1;
-/// BOOLEAN.md "Groups"; row 346). This used to CONCATENATE the members'
+/// A container's region: the UNION of its members' regions, each through the
+/// member's own transform (spec's S4 §1; BOOLEAN.md "Groups"; rows 346 and
+/// 512). This used to CONCATENATE the members'
 /// rings, and a bare polygon set is read even-odd, so two overlapping members
 /// CANCELLED: a group {[0,100], [50,150]} read with [50,100] uncovered, and
 /// every boolean, compound shape, reference or transform over it inherited
@@ -1457,7 +1526,7 @@ fn union_of_members(
 ) -> PolygonSet {
     let mut sets = children
         .iter()
-        .map(|child| element_to_polygon_set_with(child, precision, resolver, visiting));
+        .map(|child| element_to_placed_polygon_set_with(child, precision, resolver, visiting));
     let Some(first) = sets.next() else { return PolygonSet::new() };
     sets.fold(first, |acc, s| boolean::boolean_union(&acc, &s))
 }
@@ -1745,7 +1814,7 @@ mod tests {
     fn compound_shape_kind_and_version() {
         let cs = empty_compound(CompoundOperation::Union);
         assert_eq!(cs.kind(), "compound_shape");
-        assert_eq!(cs.kind_schema_version(), 1);
+        assert_eq!(cs.kind_schema_version(), COMPOUND_SCHEMA);
     }
 
     #[test]
@@ -3207,4 +3276,69 @@ mod tests {
         );
     }
 
+    // --- Row 512: every live region is read where its parts are SEEN ---------
+
+    /// (x, y) -> (50 - y, x).
+    fn quarter_turn() -> Transform {
+        Transform { a: 0.0, b: 1.0, c: -1.0, d: 0.0, e: 50.0, f: 0.0 }
+    }
+
+    /// 10 wide and 20 high as stored; seen at 30..50 by 0..10.
+    fn turned_rect() -> Rc<Element> {
+        let mut e = (*rc_rect(0.0, 0.0, 10.0, 20.0)).clone();
+        e.common_mut().transform = Some(quarter_turn());
+        Rc::new(e)
+    }
+
+    fn corners(ps: &PolygonSet) -> (f64, f64, f64, f64) {
+        let (x, y, w, h) = bounds_of_polygon_set(ps);
+        (x, y, x + w, y + h)
+    }
+
+    #[test]
+    fn a_compound_reads_each_operand_through_its_own_transform() {
+        let cs = CompoundShape {
+            operation: CompoundOperation::Intersection,
+            operands: vec![rc_rect(35.0, -5.0, 10.0, 10.0), turned_rect()],
+            fill: None, stroke: None, common: CommonProps::default(),
+        };
+        assert_eq!(corners(&cs.evaluate(DEFAULT_PRECISION)), (35.0, 0.0, 45.0, 5.0));
+    }
+
+    #[test]
+    fn a_containers_own_region_holds_its_members_where_it_shows_them() {
+        let group = Element::Group(crate::geometry::element::GroupElem {
+            children: vec![turned_rect()], isolated_blending: false, knockout_group: false,
+            common: CommonProps { transform: Some(quarter_turn()), ..CommonProps::default() },
+        });
+        assert_eq!(corners(&element_to_polygon_set(&group, DEFAULT_PRECISION)), (30.0, 0.0, 50.0, 10.0));
+        assert_eq!(corners(&element_to_placed_polygon_set(&group, DEFAULT_PRECISION)), (40.0, 30.0, 50.0, 50.0));
+    }
+
+    #[test]
+    fn a_recording_replays_a_turned_input_where_it_is_seen() {
+        let recipe = vec![
+            recorded_op("copy", serde_json::json!({"from": ["eye"], "dx": 100.0, "dy": 0.0})),
+            recorded_op("translate", serde_json::json!({"ids": ["$0"], "dx": 0.0, "dy": 7.0})),
+        ];
+        let rec = RecordedElem::new(recipe, vec![ElementRef("eye".into())], CommonProps::default());
+        let resolver = MapResolver([("eye".to_string(), turned_rect())].into());
+        let ps = rec.evaluate_with(DEFAULT_PRECISION, &resolver, &mut VisitSet::new());
+        assert_eq!(corners(&ps), (130.0, 7.0, 150.0, 17.0));
+    }
+
+    #[test]
+    fn the_carried_transform_comes_off_only_where_it_can_be_told() {
+        let off = |w, worn: &[Option<Transform>]| without_carried_transform(w, worn);
+        let (q, moved) = (quarter_turn(), Transform::default().translated(12.0, 0.0));
+        let flat = Transform { a: 0.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 }; // no inverse
+        assert_eq!(off(None, &[Some(q), Some(q)]), None);
+        assert_eq!(off(Some(q), &[]), Some(q));
+        assert_eq!(off(Some(q), &[Some(q), None]), Some(q), "the front wears none");
+        assert_eq!(off(Some(q), &[Some(q), Some(q)]), None);
+        assert_eq!(off(Some(q), &[None, Some(q)]), None, "the front one was elected");
+        assert_eq!(off(Some(moved.multiply(&q)), &[Some(q), Some(q)]), Some(moved));
+        assert_eq!(off(Some(moved.multiply(&q)), &[None, Some(q)]), Some(moved.multiply(&q)));
+        assert_eq!(off(Some(moved), &[Some(flat), Some(flat)]), Some(moved));
+    }
 }

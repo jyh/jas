@@ -1104,19 +1104,17 @@ def test_compound_shape_make_takes_paint_but_not_identity_or_mask():
     assert getattr(out, "tool_origin", None) is None
 
 
-def test_compound_shape_make_carries_a_unanimous_transform_only():
-    """Mirrors ``jas_dioxus/src/document/controller.rs:9837-9871``."""
+def test_compound_shape_make_wears_no_transform_and_keeps_the_operands_own():
+    """Mirrors Rust's ``compound_shape_make_wears_no_transform_...``: a wrapper
+    is new and wears no member's, whether the operands agree or not."""
     t = Transform.translate(12.0, 34.0)
-
-    # Unanimous: both operands carry the same transform -> it rides.
-    model = _rich_pair(None, None, 0.5, 0.5, back_transform=t, front_transform=t)
-    make_compound_shape(model, CompoundOperation.UNION)
-    assert _only_child(model).transform == t
-
-    # Disagreement: front carries t, back carries None -> default None.
-    model = _rich_pair(None, None, 0.5, 0.5, back_transform=None, front_transform=t)
-    make_compound_shape(model, CompoundOperation.UNION)
-    assert _only_child(model).transform is None
+    for back in (t, None):
+        model = _rich_pair(
+            None, None, 0.5, 0.5, back_transform=back, front_transform=t)
+        make_compound_shape(model, CompoundOperation.UNION)
+        out = _only_child(model)
+        assert out.transform is None
+        assert [op.transform for op in out.operands] == [back, t]
 
 
 def test_expand_compound_shape_leaves_no_duplicate_id_in_the_document():

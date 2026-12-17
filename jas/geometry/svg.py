@@ -23,6 +23,7 @@ from geometry.element import (
     SmoothQuadTo, Stroke, StrokeWidthPoint, Text, TextPath, Transform,
     FillRule,
 )
+from geometry.live import COMPOUND_SCHEMA, without_carried_transform
 
 _PT_TO_PX = 96.0 / 72.0
 
@@ -527,10 +528,8 @@ def _element_svg(elem: Element, indent: str) -> str:
         # Mirrors the Rust ``element_svg`` Live arm.
         case CompoundShape(operation=operation, operands=operands,
                            opacity=opacity, transform=transform, id=eid):
-            # Mirror Rust's common_attrs_no_name: opacity + transform + id,
-            # but NOT name (live elements never emit inkscape:label).
             attrs = (f'{_opacity_attr(opacity)}{_transform_attr(transform)}'
-                     f'{_id_lock_attrs(eid, elem.locked)}')
+                     f'{_id_lock_attrs(eid, elem.locked)}{_name_attr(elem.name)}')
             # The wrapper's own paint (BOOLEAN.md: a compound "carries paint
             # of its own on the wrapper"), written only when present so an
             # unpainted compound's markup is unchanged, after the operation
@@ -538,7 +537,8 @@ def _element_svg(elem: Element, indent: str) -> str:
             paint = ((_fill_attrs(elem.fill) if elem.fill is not None else '')
                      + (_stroke_attrs(elem.stroke) if elem.stroke is not None else ''))
             lines = [f'{indent}<g data-jas-live="compound_shape"'
-                     f' data-jas-operation="{operation.value}"{paint}{attrs}>']
+                     f' data-jas-operation="{operation.value}"'
+                     f' data-jas-schema="{COMPOUND_SCHEMA}"{paint}{attrs}>']
             for child in operands:
                 lines.append(_element_svg(child, indent + "  "))
             lines.append(f'{indent}</g>')
@@ -1007,6 +1007,14 @@ def _parse_transform(node: ET.Element) -> Transform | None:
         sy = parts[1] if len(parts) > 1 else parts[0]
         return Transform.scale(parts[0], sy)
     return None
+
+
+def _says_current_compound_schema(node: ET.Element) -> bool:
+    """Whether a saved compound shape says it was written under the schema in
+    which its operands are drawn through their own transforms. An absent or
+    unreadable ``data-jas-schema`` is an old file."""
+    said = node.get("data-jas-schema") or ""
+    return said.isascii() and said.isdigit() and int(said) >= COMPOUND_SCHEMA
 
 
 def _parse_matrix_attr(node: ET.Element, attr: str) -> Transform | None:
@@ -1536,12 +1544,18 @@ def _parse_element(node: ET.Element) -> Element | None:
 
     if tag == "g":
         children = []
+        # What each child wears AS SAVED: a compound shape of the old schema
+        # has had its own transform rewritten by the time it is a child.
+        worn_as_saved = []
         for child in node:
             if _strip_ns(child.tag) == "title":
                 continue  # title used for name; skip as element
             elem = _parse_element(child)
             if elem is not None:
                 children.append(elem)
+                worn_as_saved.append(
+                    _parse_transform(child) if isinstance(elem, CompoundShape)
+                    else elem.transform)
         # A Transformed wrapper is <g data-jas-live="transformed"> around
         # exactly ONE child (route 4). Mirrors Rust `parse_element`'s g-arm.
         if node.get("data-jas-live") == "transformed" and len(children) == 1:
@@ -1575,8 +1589,10 @@ def _parse_element(node: ET.Element) -> Element | None:
                 "intersection": CompoundOperation.INTERSECTION,
                 "exclude": CompoundOperation.EXCLUDE,
             }.get(op_str, CompoundOperation.UNION)
+            if not _says_current_compound_schema(node):
+                transform = without_carried_transform(transform, worn_as_saved)
             return CompoundShape(
-                operation=operation, operands=tuple(children),
+                operation=operation, operands=tuple(children), name=name,
                 fill=_parse_fill(node), stroke=_parse_stroke(node),
                 opacity=opacity, transform=transform, id=eid, locked=locked)
         # Layer detection: only inkscape:groupmode="layer" promotes a

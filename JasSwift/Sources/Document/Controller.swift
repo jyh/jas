@@ -1929,7 +1929,9 @@ public class Controller {
             // A compound is a WRAP: 0 -> 1, and a container never wears a
             // member's identity (EDIT_SEMANTICS_FREEZE.md §3.4). Only the
             // frontmost operand's PAINT is inherited, which is exactly what
-            // Rust's `make_compound_shape_with_op` copies. So: unnamed.
+            // Rust's `make_compound_shape_with_op` copies. So: unnamed, and with
+            // no transform or visibility of its own. Each operand is drawn
+            // through its own.
             name: nil,
             fill: paintSrc.fill,
             stroke: paintSrc.stroke,
@@ -1941,29 +1943,16 @@ public class Controller {
             // the identity on a leaf, so it closes that divergence in the same
             // stroke as it answers the container case.
             opacity: booleanComposedOpacity(frontmost),
-            transform: frontmost.transform,
-            locked: false,
-            visibility: frontmost.visibility
+            blendMode: frontmost.blendMode
         )
         let compound = Element.live(.compoundShape(cs))
         var newDoc = doc
         for path in paths.reversed() {
             newDoc = newDoc.deleteElement(path)
         }
-        let insertPath = paths[0]
-        let layerIdx = insertPath[0]
-        let childIdx = insertPath.count > 1 ? insertPath[1] : 0
-        let layer = newDoc.layers[layerIdx]
-        var newChildren = layer.children
-        newChildren.insert(compound, at: childIdx)
-        // T4 bystander clause: the layer is rebuilt only to reach its children.
-        // See `addElement` — the same four-of-eleven literal, same seven fields
-        // lost, and the containing layer is the artist's, not this op's.
-        let newLayer = layer.withChildren(newChildren)
-        var newLayers = newDoc.layers
-        newLayers[layerIdx] = newLayer
-        let newSelection: Selection = [ElementSelection.all(insertPath)]
-        model.editDocument(newDoc.replacing(layers: newLayers, selection: newSelection))
+        // Into the operands' OWN parent, where the first of them stood.
+        model.editDocument(newDoc.insertElements([compound], at: paths[0])
+            .replacing(selection: [ElementSelection.all(paths[0])]))
     }
 
     /// Alt/Option+click on the four Shape Mode buttons. Creates a
@@ -2009,146 +1998,75 @@ public class Controller {
         model.editDocument(newDoc)
     }
 
-    /// Release every selected compound shape. Each is replaced with
-    /// its operand children; operands keep their own paint. Released
-    /// operands become the new selection.
-    public func releaseCompoundShape() {
+    /// Put `partsOf(compound)` in place of every compound shape the selection
+    /// holds, each in the compound's OWN parent at its own place, at any depth,
+    /// and select the parts. `partsOf` answering nil abandons the whole edit.
+    ///
+    /// The selection holds a compound THROUGH groups and layers, never into
+    /// another compound: a group selected around a compound answers as its sole
+    /// member would. Mirrors Rust `replace_selected_compounds`.
+    private func replaceSelectedCompounds(with partsOf: (CompoundShape) -> [Element]?) {
         let doc = model.document
-        guard !doc.selection.isEmpty else { return }
-        // Every compound shape the selection holds, THROUGH groups and layers
-        // (never into a compound): a group selected around a compound releases
-        // it, as its sole member would. Deduplicated. Mirrors Rust.
-        func compounds(_ elem: Element, _ path: ElementPath, _ out: inout [ElementPath]) {
+        var found: Set<ElementPath> = []
+        func collect(_ elem: Element, _ path: ElementPath) {
             switch elem {
-            case .live(.compoundShape): out.append(path)
-            case .group(let g): for (i, c) in g.children.enumerated() { compounds(c, path + [i], &out) }
-            case .layer(let l): for (i, c) in l.children.enumerated() { compounds(c, path + [i], &out) }
+            case .live(.compoundShape): found.insert(path)
+            case .group(let g): for (i, c) in g.children.enumerated() { collect(c, path + [i]) }
+            case .layer(let l): for (i, c) in l.children.enumerated() { collect(c, path + [i]) }
             default: break
             }
         }
-        var csPaths: [ElementPath] = []
-        for es in doc.selection {
-            compounds(doc.getElement(es.path), es.path, &csPaths)
-        }
-        guard !csPaths.isEmpty else { return }
-        csPaths.sort { $0.lexicographicallyPrecedes($1) }
-        csPaths = csPaths.enumerated().filter { $0.offset == 0 || csPaths[$0.offset - 1] != $0.element }.map { $0.element }
+        for es in doc.selection { collect(doc.getElement(es.path), es.path) }
+        guard !found.isEmpty else { return }
+        let paths = found.sorted { $0.lexicographicallyPrecedes($1) }
         var newDoc = doc
-        for csPath in csPaths.reversed() {
-            guard case .live(.compoundShape(let cs)) = newDoc.getElement(csPath),
-                  csPath.count >= 2, let idx = csPath.last else { continue }
-            // Into the compound's OWN parent, at its position, at any depth. This
-            // used to splice into `layers[path[0]]` at `path[1]`, so a compound
-            // inside a group spilled its operands into the LAYER, out of the
-            // group (`compound_layer_actions.json`, 2026-10-11). Mirrors Rust.
-            let parent = Array(csPath.dropLast())
-            func spliced(_ children: [Element]) -> [Element] {
-                var c = children
-                c.remove(at: idx)
-                c.insert(contentsOf: cs.operands, at: idx)
-                return c
-            }
-            if parent.count == 1 {
-                let layer = newDoc.layers[parent[0]]
-                // T4 bystander clause: see `addElement`. Same four-of-eleven
-                // literal, same seven fields lost, once per iteration.
-                var newLayers = newDoc.layers
-                newLayers[parent[0]] = layer.withChildren(spliced(layer.children))
-                newDoc = newDoc.replacing(layers: newLayers, selection: [])
-            } else if case .group(let g) = newDoc.getElement(parent) {
-                newDoc = newDoc.replaceElement(parent, with: .group(g.withChildren(spliced(g.children))))
-            }
+        var counts: [ElementPath: Int] = [:]
+        // In reverse, so an earlier sibling's index stands.
+        for path in paths.reversed() {
+            guard case .live(.compoundShape(let cs)) = newDoc.getElement(path),
+                  let parts = partsOf(cs) else { return }
+            counts[path] = parts.count
+            newDoc = newDoc.deleteElement(path).insertElements(parts, at: path)
         }
-        // Each earlier released compound IN THE SAME PARENT shifted this one by
-        // (its operand count - 1); one in another parent did not.
-        func operandCount(_ p: ElementPath) -> Int? {
-            if case .live(.compoundShape(let cs)) = doc.getElement(p) { return cs.operands.count }
-            return nil
+        // Each earlier compound IN THE SAME PARENT shifted this one by (its
+        // part count - 1); one in another parent did not.
+        var selected: Selection = []
+        for (k, path) in paths.enumerated() {
+            let parent = path.dropLast()
+            let first = path.last! + paths[..<k].filter { $0.dropLast() == parent }
+                .reduce(0) { $0 + counts[$1]! - 1 }
+            selected += (0..<counts[path]!).map { ElementSelection.all(parent + [first + $0]) }
         }
-        var newSelection: Selection = []
-        for (k, csPath) in csPaths.enumerated() {
-            guard let n = operandCount(csPath), csPath.count >= 2, let last = csPath.last else { continue }
-            let parent = Array(csPath.dropLast())
-            let offset = csPaths[..<k]
-                .filter { $0.count == csPath.count && Array($0.dropLast()) == parent }
-                .compactMap { operandCount($0).map { $0 - 1 } }
-                .reduce(0, +)
-            for j in 0..<n {
-                newSelection.append(ElementSelection.all(parent + [last + offset + j]))
-            }
-        }
-        model.editDocument(newDoc.replacing(selection: newSelection))
+        model.editDocument(newDoc.replacing(selection: selected))
     }
 
-    /// Expand every selected compound shape into static Polygon
-    /// elements derived from its evaluated geometry. Expanded
-    /// polygons become the new selection; a split's fragments each wear a
-    /// fresh id, a one-ring expansion keeps the compound's.
+    /// Release every compound shape the selection holds: its operands, where
+    /// the compound showed them, take its place and are selected. Each keeps
+    /// its own paint; the compound's is discarded.
+    public func releaseCompoundShape() {
+        replaceSelectedCompounds { $0.release() }
+    }
+
+    /// Expand every compound shape the selection holds into static Polygon
+    /// elements derived from its evaluated geometry. Expanded polygons become
+    /// the new selection; a split's fragments each wear a fresh id, a one-ring
+    /// expansion keeps the compound's. A failed mint abandons the whole edit,
+    /// never a half-identified split.
     public func expandCompoundShape() {
-        let doc = model.document
-        guard !doc.selection.isEmpty else { return }
-        var csPaths: [ElementPath] = []
-        for es in doc.selection {
-            if case .live = doc.getElement(es.path) {
-                csPaths.append(es.path)
-            }
-        }
-        guard !csPaths.isEmpty else { return }
-        csPaths.sort { $0.lexicographicallyPrecedes($1) }
-        var expandedCounts: [Int] = []
-        var newDoc = doc
-        // Built ONCE from the pre-edit document, so fragments of two
-        // different compounds in one selection cannot collide either. It
-        // still holds the compounds' and operands' ids, which are about to
-        // vanish: avoiding them is merely conservative (Rust's
-        // `expand_compound_shape_minting`, row 346b).
-        var existingIds = doc.elementIds
-        for csPath in csPaths.reversed() {
-            guard case .live(.compoundShape(let cs)) = newDoc.getElement(csPath) else {
-                expandedCounts.append(0)
-                continue
-            }
-            var expanded = cs.expand(precision: DEFAULT_PRECISION)
+        // It still holds the compounds' and operands' ids, which are about to
+        // vanish: avoiding them is merely conservative.
+        var existingIds = model.document.elementIds
+        replaceSelectedCompounds { cs in
+            let expanded = cs.expand(precision: DEFAULT_PRECISION)
             // The cardinality law: `expand` is pure, so it can only clear the
-            // identity of a compound it SPLIT; the fresh ids the law owes
-            // those fragments are minted here, unconditionally. A one-ring
-            // expansion is 1 -> 1 and keeps its own id.
-            if expanded.count > 1 {
-                guard let ids = mintUniqueIds(expanded.count, existing: &existingIds,
-                                              mint: { generateElementId() })
-                else {
-                    // A failed mint aborts the whole edit, never a
-                    // half-identified split.
-                    return
-                }
-                expanded = zip(expanded, ids).map { $0.withId($1) }
-            }
-            expandedCounts.append(expanded.count)
-            newDoc = newDoc.deleteElement(csPath)
-            let layerIdx = csPath[0]
-            let childIdx = csPath.count > 1 ? csPath[1] : 0
-            let layer = newDoc.layers[layerIdx]
-            var newChildren = layer.children
-            newChildren.insert(contentsOf: expanded, at: childIdx)
-            // T4 bystander clause: see `addElement`. Same four-of-eleven
-            // literal, same seven fields lost, once per iteration.
-            let newLayer = layer.withChildren(newChildren)
-            var newLayers = newDoc.layers
-            newLayers[layerIdx] = newLayer
-            newDoc = newDoc.replacing(layers: newLayers, selection: [])
+            // identity of a compound it SPLIT; the fresh ids the law owes those
+            // fragments are minted here, unconditionally.
+            guard expanded.count > 1 else { return expanded }
+            guard let ids = mintUniqueIds(expanded.count, existing: &existingIds,
+                                          mint: { generateElementId() })
+            else { return nil }
+            return zip(expanded, ids).map { $0.withId($1) }
         }
-        expandedCounts.reverse()
-        var newSelection: Selection = []
-        var offset = 0
-        for (csPath, n) in zip(csPaths, expandedCounts) {
-            let layerIdx = csPath[0]
-            let childIdx = (csPath.count > 1 ? csPath[1] : 0) + offset
-            for j in 0..<n {
-                newSelection.append(ElementSelection.all([layerIdx, childIdx + j]))
-            }
-            offset += n - 1
-        }
-        model.editDocument(newDoc.replacing(selection: newSelection))
     }
 
     /// Destructively apply one of the nine boolean ops to the
@@ -2202,7 +2120,7 @@ public class Controller {
         // it wears, below.
         let oneFrame = wearOneFrame(elements)
         func operandSet(_ e: Element) -> BoolPolygonSet {
-            oneFrame ? elementToPolygonSet(e, precision: precision)
+            oneFrame ? leavesPolygonSet(e, precision: precision)
                 : elementToPlacedPolygonSet(e, precision: precision)
         }
 
@@ -2551,31 +2469,9 @@ public class Controller {
         }
         // Into the operands' OWN parent, where the first of them stood, at any
         // depth: a product made inside a group stays in the group.
-        let first = paths[0].last!
-        func spliced(_ children: [Element]) -> [Element] {
-            var c = children
-            c.insert(contentsOf: newElements, at: first)
-            return c
-        }
-        // T4, THE BYSTANDER CLAUSE: the layer names no part of this edit; the
-        // op only rebuilds it to reach its target, so every one of ITS fields
-        // comes back unchanged. The inline
-        // `Layer(name:children:opacity:transform:)` this replaced kept four of
-        // eleven, silently erasing the layer's `id`, `locked`, `visibility`,
-        // `blendMode`, `isolatedBlending`, `knockoutGroup` and `mask` on EVERY
-        // boolean op — and an inline container rebuild is not a copy API, so no
-        // per-copy-API battery would ever have been written for it (§4.1). Rust
-        // never had the hole: `layers[i].children_mut()` mutates in place.
-        if parent.count == 1 {
-            let layer = newDoc.layers[parent[0]]
-            var newLayers = newDoc.layers
-            newLayers[parent[0]] = layer.withChildren(spliced(layer.children))
-            newDoc = newDoc.replacing(layers: newLayers)
-        } else if case .group(let g) = newDoc.getElement(parent) {
-            newDoc = newDoc.replaceElement(parent, with: .group(g.withChildren(spliced(g.children))))
-        }
+        newDoc = newDoc.insertElements(newElements, at: paths[0])
         model.editDocument(newDoc.replacing(
-            selection: newElements.indices.map { ElementSelection.all(parent + [first + $0]) }))
+            selection: newElements.indices.map { ElementSelection.all(parent + [paths[0].last! + $0]) }))
     }
 
     /// Re-apply the last destructive or compound-creating boolean op

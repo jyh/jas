@@ -1975,10 +1975,9 @@ public enum Element: Equatable {
 
     /// Add (dx, dy) to the element's own coordinates, INSIDE its transform.
     ///
-    /// A container's members move by it as their parent's offset, so a turned
-    /// member goes the same way as a flat one. A compound shape's operands take
-    /// it unturned, because its evaluator reads their points without their
-    /// transforms. A live element with no coordinates moves on its `transform`.
+    /// A container's members, and a compound shape's operands, move by it as
+    /// their parent's offset, so a turned one goes the same way as a flat one.
+    /// A live element with no coordinates moves on its `transform`.
     /// Mirrors Rust `translate_own_points`.
     func ownPointsTranslated(dx: Double, dy: Double) -> Element {
         // PRESERVATION (EDIT_SEMANTICS_FREEZE.md §3.1): a translation speaks
@@ -2041,7 +2040,7 @@ public enum Element: Equatable {
             // compound shape is in the selection — the earlier "unreachable"
             // note was wrong and diverged from the other three apps.)
             var updated = cs
-            updated.operands = cs.operands.map { $0.ownPointsTranslated(dx: dx, dy: dy) }
+            updated.operands = cs.operands.map { $0.translated(dx: dx, dy: dy) }
             return .live(.compoundShape(updated))
         case .live:
             // Recorded / Generated live elements have no raw coordinates to

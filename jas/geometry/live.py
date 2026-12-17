@@ -53,7 +53,8 @@ def element_to_polygon_set(elem: "Element", precision: float) -> PolygonSet:
 
     - Rect / Polygon / Polyline / Circle / Ellipse: direct conversion.
       Polyline is implicitly closed for even-odd fill.
-    - Group / Layer: the UNION of the children's regions.
+    - Group / Layer: the UNION of the children's regions, each through its
+      own transform.
     - CompoundShape: recursively evaluate.
     - Reference: resolve target (through the resolver) and evaluate.
     - Path / TextPath: flatten Bezier commands to rings per subpath.
@@ -152,8 +153,9 @@ def wear_one_frame(elems) -> bool:
     """Whether the elements' own points can be compared as they stand: every
     leaf wears the same transform, and no container adds one of its own.
 
-    Then an operation may work on the points as stored and its product wears
-    that one transform. Mirrors the Rust ``wear_one_frame``.
+    Then an operation may work on the points as stored
+    (``leaves_polygon_set``) and its product wears that one transform. Mirrors
+    the Rust ``wear_one_frame``.
     """
     from geometry.element import Group, Layer
 
@@ -169,25 +171,73 @@ def wear_one_frame(elems) -> bool:
     return all(agrees(e) for e in elems)
 
 
+def leaves_polygon_set(elem: "Element", precision: float) -> PolygonSet:
+    """The region of an element's leaves in the one frame they all wear
+    (``wear_one_frame``): no transform is applied at any depth. Mirrors the
+    Rust ``leaves_polygon_set``."""
+    from geometry.element import Group, Layer
+
+    if not isinstance(elem, (Group, Layer)):
+        return element_to_polygon_set(elem, precision)
+    rings: PolygonSet = []
+    for i, child in enumerate(elem.children):
+        leaves = leaves_polygon_set(child, precision)
+        rings = leaves if i == 0 else boolean_union(rings, leaves)
+    return rings
+
+
 def element_to_placed_polygon_set(elem: "Element", precision: float) -> PolygonSet:
-    """The element's region where its PARENT sees it: its own points carried
-    through its transform, and a container's members through theirs first.
+    """``element_to_placed_polygon_set_with``, resolving no references."""
+    from geometry.element import NullResolver
+
+    return element_to_placed_polygon_set_with(
+        elem, precision, NullResolver(), set())
+
+
+def element_to_placed_polygon_set_with(
+    elem: "Element",
+    precision: float,
+    resolver: "ElementResolver",
+    visiting: set,
+) -> PolygonSet:
+    """The element's region where its PARENT sees it: its own region carried
+    through its transform.
 
     ``element_to_polygon_set`` answers in the element's own coordinates, where
     two elements wearing different transforms cannot be compared. Mirrors the
-    Rust ``element_to_placed_polygon_set``.
+    Rust ``element_to_placed_polygon_set_with``.
     """
-    from geometry.element import Group, Layer
-
-    if isinstance(elem, (Group, Layer)):
-        rings: PolygonSet = []
-        for i, child in enumerate(elem.children):
-            placed = element_to_placed_polygon_set(child, precision)
-            rings = placed if i == 0 else boolean_union(rings, placed)
-    else:
-        rings = element_to_polygon_set(elem, precision)
+    rings = element_to_polygon_set_with(elem, precision, resolver, visiting)
     t = getattr(elem, "transform", None)
     return rings if t is None else map_polygon_set(rings, t)
+
+
+#: What a compound shape's saved form means. 1: MAKE could copy its operands'
+#: transform onto the wrapper, and the operands' own were not drawn. 2: each
+#: operand is drawn through its own transform. A file that says nothing is 1.
+COMPOUND_SCHEMA = 2
+
+
+def without_carried_transform(worn, operands_worn):
+    """The transform a compound shape saved under schema 1 wears under schema 2.
+
+    MAKE used to put the operands' transform on the wrapper because the
+    operands' own were not drawn; now they are, so it would count twice.
+    ``worn`` is the wrapper's, ``operands_worn`` the operands' own in order, all
+    as saved. Taken off where it can be told: the wrapper still wears exactly
+    what the front operand wears, or every operand wears one transform and the
+    wrapper was turned again after. Anything else is left. Mirrors the Rust
+    ``without_carried_transform``.
+    """
+    front = operands_worn[-1] if operands_worn else None
+    if worn is None or front is None:
+        return worn
+    if worn == front:
+        return None
+    back = front.inverse()
+    if back is None or any(t != front for t in operands_worn):
+        return worn
+    return worn.multiply(back)
 
 
 def map_polygon_set(rings: PolygonSet, t: "Transform") -> PolygonSet:
@@ -201,21 +251,23 @@ def _union_of_members(
     resolver: "ElementResolver",
     visiting: set,
 ) -> PolygonSet:
-    """A container's region: the UNION of its members' regions.
+    """A container's region: the UNION of its members' regions, each through the
+    member's own transform.
 
     Mirrors Rust's ``union_of_members`` in ``jas_dioxus/src/geometry/live.rs``.
-    Builds each member's set in order through ``element_to_polygon_set_with``,
+    Builds each member's set in order through ``element_to_placed_polygon_set_with``,
     returns ``[]`` for no member, and otherwise folds ``boolean_union``
     starting from the first member's own set so a one-member container is
     exactly its member's rings, unchanged.
     """
     if not children:
         return []
-    acc = element_to_polygon_set_with(children[0], precision, resolver, visiting)
+    acc = element_to_placed_polygon_set_with(
+        children[0], precision, resolver, visiting)
     for child in children[1:]:
         acc = boolean_union(
             acc,
-            element_to_polygon_set_with(child, precision, resolver, visiting),
+            element_to_placed_polygon_set_with(child, precision, resolver, visiting),
         )
     return acc
 

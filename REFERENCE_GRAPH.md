@@ -267,9 +267,10 @@ seam generalizes to `generate_element_id`.
     applied to a reference at both render seams (the element-level `apply_transform`
     above the per-kind match) — zero new render wiring — and the move tool mutates the
     same field, so "create offset, then drag to reposition" is split-brain-free. Eval
-    stays transform-free for *all* element kinds (a transformed rect ignores its
-    transform as a boolean operand too), so references remain consistent — no new
-    divergence. The instance `transform` field (Fork F2) stays reserved for the genuine
+    answers in an element's OWN coordinates for *all* kinds: whoever reads the
+    answer places it. A boolean operand, a group's member and a recording's
+    output are placed through their own transforms (2026-12-16); a reference is
+    the exception, and shows its target's local geometry. The instance `transform` field (Fork F2) stays reserved for the genuine
     parametric role (mirror/scale instance overrides); when wired, the two compose
     `common.transform ∘ instance.transform ∘ (target local geometry)`.
   - **Moving a reference** required teaching `move_control_points` and `translate_element`

@@ -384,8 +384,10 @@ Decisions this clause makes beyond the landed code:
   different transforms"). The flattening walk itself still answers in the
   element's own coordinates; the operations place its answer. The carry list
   already held `transform` in all three, so a unanimous transform rides as
-  before. STILL BLIND: the compound-shape evaluator, whose wrapper carries a
-  unanimous transform to contain it (§3.4).
+  before. **The compound-shape evaluator followed the same day**: it, a
+  container's region and a recording's outputs all place what they read, so the
+  walk is no longer blind at any depth, and the wrapper's carried transform is
+  gone (§3.4; BOOLEAN.md, "Files saved before the schema mark").
   **A FOURTH MEMBER, added 2026-09-17 by ruling: the MOVE itself** —
   `move_selection`, reached by the Properties panel's X/Y fields, by a
   journaled `move_selection` op, and by the canvas drag. It handed a
