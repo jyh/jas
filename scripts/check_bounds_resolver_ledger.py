@@ -132,10 +132,12 @@ LEDGER: dict[str, dict[str, str]] = {
             "RESOLVED — `Document::bounds` resolves since FITPHANTOM.",
         "let b = model.document().bounds();":
             "RESOLVED — same.",
-        "let bounds = child.bounds();":
-            "REACHABLE, UNCONVERTED (x2: artboard containment on open and on "
-            "paste). An instance is assigned to whichever artboard contains "
-            "the ORIGIN rather than the one it is drawn on. Wants the "
+        "let bounds = crate::geometry::element::box_in_parent(child, child.bounds());":
+            "REACHABLE, UNCONVERTED (x2: artboard containment on move and on "
+            "duplicate). An instance is assigned to whichever artboard contains "
+            "the point its transform moves the ORIGIN to, rather than the one "
+            "it is drawn on (until row 518 it was the origin itself: the call "
+            "ignored every transform). Wants the "
             "artboard-membership rule settled first — ARTBOARDS.md is silent "
             "on which artboard owns an instance whose master lives elsewhere.",
         "let (min_x, min_y, w, h) = eye.bounds();":

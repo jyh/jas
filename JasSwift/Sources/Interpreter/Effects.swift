@@ -3167,6 +3167,13 @@ public func resetAlignPanel(store: StateStore) {
     store.setPanel(pid, "use_preview_bounds", false)
 }
 
+/// A box as an element the align algorithm can measure. Mirrors Rust
+/// `align_host::plain_rect`.
+private func plainRect(_ box: BBox) -> Element {
+    let (x, y, width, height) = box
+    return .rect(Rect(x: x, y: y, width: width, height: height))
+}
+
 /// Execute one of the 14 Align panel operations by name. The
 /// operation reads the current selection, builds an
 /// `AlignReference` from the store's `align_*` keys, calls the
@@ -3192,7 +3199,7 @@ public func applyAlignOperation(model: Model, store: StateStore, op: String) {
     var elements: [(ElementPath, Element)] = []
     for es in doc.selection where doc.tryGetElement(es.path) != nil {
         guard let b = elementBoxOnPage(doc, es.path, resolver, leaf) else { continue }
-        elements.append((es.path, .rect(Rect(x: b.x, y: b.y, width: b.width, height: b.height))))
+        elements.append((es.path, plainRect(b)))
     }
     if elements.count < 2 { return }
     let boundsFn: AlignBoundsFn = alignGeometricBounds
