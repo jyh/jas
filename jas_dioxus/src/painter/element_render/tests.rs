@@ -601,6 +601,42 @@ fn a6_reveal_law_boxes_the_mask_subtree_through_its_own_transform() {
     }
 }
 
+/// The composite's ORDER: the same turned group root under a linked mask on a
+/// body translated by (5, 7), so `mask_xf` is that translate. The subtree is
+/// painted through its own turn FIRST, then the mask's translate: stored
+/// (0, 0, 20, 10) -> turned (30, 20, 10, 20) -> (35, 27, 10, 20). The other
+/// order (translate, then turn) would give (23, 25, 10, 20).
+#[test]
+fn a6_reveal_law_turns_the_subtree_before_the_masks_transform() {
+    use crate::geometry::element::{GroupElem, Mask, Transform};
+    use crate::painter::Mask as PMask;
+    let turn = Transform { a: 0.0, b: 1.0, c: -1.0, d: 0.0, e: 40.0, f: 20.0 };
+    let mut body = rect(10.0, 10.0, 40.0, 40.0, fill(Color::rgb(0.9, 0.2, 0.2)), None);
+    if let Element::Rect(e) = &mut body {
+        e.common.transform = Some(Transform::translate(5.0, 7.0));
+        e.common.mask = Some(Box::new(Mask {
+            subtree: Box::new(Element::Group(GroupElem {
+                children: vec![Rc::new(rect(0.0, 0.0, 20.0, 10.0, fill(Color::WHITE), None))],
+                common: CommonProps { transform: Some(turn), ..CommonProps::default() },
+                ..GroupElem::default()
+            })),
+            clip: false, invert: false, disabled: false, linked: true, unlink_transform: None,
+        }));
+    }
+    let got = ops(&body, 1.0);
+    let law = got.iter().find_map(|c| match c {
+        Command::PushMaskLayer { mask } => Some(*mask),
+        _ => None,
+    }).expect("a mask layer");
+    match law {
+        PMask::AlphaRevealOutsideBbox { bbox } => {
+            assert_eq!((bbox.x, bbox.y, bbox.w, bbox.h), (35.0, 27.0, 10.0, 20.0),
+                       "the subtree's own turn first, then the mask's translate");
+        }
+        other => panic!("(clip:false, invert:false) lowers to reveal, got {other:?}"),
+    }
+}
+
 /// `(clip:false, invert:true)` COLLAPSES onto `(true, true)` — A6 §4 says so and
 /// the truth table implements it. Pinned through the PRODUCER, not just the table.
 #[test]

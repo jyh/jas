@@ -1434,10 +1434,8 @@ fn draw_element_with_mask(
         // inside `apply_mask_artwork`.
         let reveal_bbox = if plan == MaskPlan::RevealOutsideBbox {
             let b = mask.subtree.bounds();
-            Some(match effective_mask_transform(mask, elem) {
-                Some(t) => crate::geometry::element::aabb_through(b, t),
-                None => b,
-            })
+            Some(crate::geometry::element::mask_reveal_box(
+                b, mask.subtree.transform(), effective_mask_transform(mask, elem)))
         } else {
             None
         };

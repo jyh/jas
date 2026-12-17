@@ -1992,8 +1992,8 @@ fn path_bounds(d: &[PathCommand]) -> Bounds {
 /// geometry reaches its bbox corners (every rect mask); for a rotated subtree
 /// that does not, it is the box of the transformed BOUNDS — a superset of the
 /// transformed geometry's box, the same over-approximation the evaluated-bbox
-/// family already makes. Both mask paths call this one function, so they
-/// cannot disagree with each other.
+/// family already makes. Both mask paths reach it through one function,
+/// [`mask_reveal_box`], so they cannot disagree with each other.
 pub fn aabb_through(b: Bounds, t: &Transform) -> Bounds {
     let (bx, by, bw, bh) = b;
     let mut min_x = f64::INFINITY;
@@ -2008,6 +2008,29 @@ pub fn aabb_through(b: Bounds, t: &Transform) -> Bounds {
         max_y = max_y.max(y);
     }
     (min_x, min_y, max_x - min_x, max_y - min_y)
+}
+
+/// The reveal law's box (A6 §3.3), `bounds(mask_xf · subtree)`: the mask
+/// subtree's box where it is PAINTED. The subtree's own transform is part of
+/// the subtree (the artwork is drawn through it), so its stored bounds go
+/// through that and then the mask's effective transform, as one composite.
+/// Both Rust renderers call this, so they cannot disagree; Swift's twin is
+/// `maskRevealBox`. Until row 521 both left the subtree's own transform out.
+///
+/// `stored` is the subtree's `bounds()`, read by the CALLER: that read is a
+/// resolver-less bounds call `check_bounds_resolver_ledger.py` must see, and
+/// the ledger does not scan `geometry/`.
+pub fn mask_reveal_box(stored: Bounds, own: Option<&Transform>, mask_xf: Option<&Transform>) -> Bounds {
+    let composite = match (mask_xf, own) {
+        (Some(m), Some(o)) => Some(m.multiply(o)),
+        (Some(m), None) => Some(*m),
+        (None, Some(o)) => Some(*o),
+        (None, None) => None,
+    };
+    match composite {
+        Some(t) => aabb_through(stored, &t),
+        None => stored,
+    }
 }
 
 /// `b`, measured in the element's own coordinates, as its PARENT sees it:
