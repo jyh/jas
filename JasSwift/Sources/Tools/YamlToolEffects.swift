@@ -4610,6 +4610,24 @@ private func artboardContainsBounds(
         && ix + iw <= ox + ow && iy + ih <= oy + oh
 }
 
+/// The box of the layer member at `[li, ci]` ON THE PAGE, where the artboards
+/// are: its corners through its own transform and its layer's
+/// (`accumulatedTransform`), boxed. The leaf is `bounds`, as before; only the
+/// frame changed. Twin of Rust `member_box_on_page`.
+private func memberBoxOnPage(_ doc: Document, _ li: Int, _ ci: Int, _ child: Element) -> BBox {
+    guard let t = accumulatedTransform(doc, [li, ci], includeOwn: true) else { return child.bounds }
+    return aabbThrough(child.bounds, t)
+}
+
+/// The layer member at `[li, ci]` moved by (dx, dy) ON THE PAGE, the
+/// artboard's displacement, turned back through its layer
+/// (`elementMovedOnPage`). `child` answers a path that does not resolve, which
+/// these callers never pass. Twin of Rust `member_moved_on_page`.
+private func memberMovedOnPage(_ doc: Document, _ li: Int, _ ci: Int, _ child: Element,
+                               dx: Double, dy: Double) -> Element {
+    elementMovedOnPage(doc, [li, ci], dx: dx, dy: dy) ?? child.translated(dx: dx, dy: dy)
+}
+
 /// Apply a (dx, dy) displacement to every artboard in `targetIds`,
 /// using restorePreviewSnapshot as the idempotent base. Live-drag
 /// effects call this on every mousemove; commit effects call once
@@ -4640,9 +4658,9 @@ private func artboardTranslateFromPreview(
     // children). Each layer's children are walked; matching
     // children translate by (dx, dy).
     if dx != 0 || dy != 0 {
-        newLayers = newLayers.map { layer -> Layer in
-            let newChildren: [Element] = layer.children.map { child in
-                let bb = boxInParent(child, child.bounds)
+        newLayers = newLayers.enumerated().map { (li, layer) -> Layer in
+            let newChildren: [Element] = layer.children.enumerated().map { (ci, child) in
+                let bb = memberBoxOnPage(doc, li, ci, child)
                 var containers: [String] = []
                 for (id, ab) in artboardBounds {
                     if artboardContainsBounds(ab, bb) {
@@ -4652,7 +4670,7 @@ private func artboardTranslateFromPreview(
                 let inOne = containers.count == 1
                 let isMoving = inOne && targetIds.contains(containers[0])
                 if isMoving {
-                    return child.translated(dx: dx, dy: dy)
+                    return memberMovedOnPage(doc, li, ci, child, dx: dx, dy: dy)
                 }
                 return child
             }
@@ -4698,7 +4716,7 @@ private func artboardTranslateFromPreview(
                     .enumerated()
                     .map { (ci, child) in
                         if layerDupChildIdxs.contains(ci) {
-                            return child.translated(dx: dx, dy: dy)
+                            return memberMovedOnPage(doc, li, ci, child, dx: dx, dy: dy)
                         }
                         return child
                     }
@@ -4984,8 +5002,8 @@ private func artboardDuplicateInit(model: Model, store: StateStore) {
         var newChildren = layer.children
         let originalCount = layer.children.count
         var appended = 0
-        for child in layer.children {
-            let bb = boxInParent(child, child.bounds)
+        for (ci, child) in layer.children.enumerated() {
+            let bb = memberBoxOnPage(doc, li, ci, child)
             var containers: [String] = []
             for (id, ab) in artboardBounds {
                 if artboardContainsBounds(ab, bb) { containers.append(id) }
