@@ -369,5 +369,16 @@
     "expected_json": "expand_compounds_of_an_old_file_expected.json",
     "expected_can_undo": true,
     "expected_can_redo": false
+  },
+  {
+    "name": "expand_compound_shape_reaches_a_compound_inside_a_selected_group",
+    "setup_svg": "group_with_compound.svg",
+    "selection": [[0, 0]],
+    "actions": [
+      {"action": "expand_compound_shape", "params": {}}
+    ],
+    "expected_json": "expand_compound_shape_reaches_a_compound_inside_a_selected_group_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
   }
 ]

@@ -150,19 +150,40 @@ def element_to_polygon_set_with(
 
 
 def wear_one_frame(elems) -> bool:
-    """Whether the elements' own points can be compared as they stand: none is
-    a container, and all wear the same transform.
+    """Whether the elements' own points can be compared as they stand: every
+    leaf wears the same transform, and no container adds one of its own.
 
-    Then an operation may work on the points as stored and its product wears
-    that one transform. Mirrors the Rust ``wear_one_frame``.
+    Then an operation may work on the points as stored
+    (``leaves_polygon_set``) and its product wears that one transform. Mirrors
+    the Rust ``wear_one_frame``.
     """
     from geometry.element import Group, Layer
 
-    elems = list(elems)
-    return not any(isinstance(e, (Group, Layer)) for e in elems) and all(
-        getattr(e, "transform", None) == getattr(elems[0], "transform", None)
-        for e in elems
-    )
+    worn: list = []
+
+    def agrees(e) -> bool:
+        t = getattr(e, "transform", None)
+        if isinstance(e, (Group, Layer)):
+            return t is None and all(agrees(c) for c in e.children)
+        worn.append(t)
+        return worn[0] == t
+
+    return all(agrees(e) for e in elems)
+
+
+def leaves_polygon_set(elem: "Element", precision: float) -> PolygonSet:
+    """The region of an element's leaves in the one frame they all wear
+    (``wear_one_frame``): no transform is applied at any depth. Mirrors the
+    Rust ``leaves_polygon_set``."""
+    from geometry.element import Group, Layer
+
+    if not isinstance(elem, (Group, Layer)):
+        return element_to_polygon_set(elem, precision)
+    rings: PolygonSet = []
+    for i, child in enumerate(elem.children):
+        leaves = leaves_polygon_set(child, precision)
+        rings = leaves if i == 0 else boolean_union(rings, leaves)
+    return rings
 
 
 def element_to_placed_polygon_set(elem: "Element", precision: float) -> PolygonSet:

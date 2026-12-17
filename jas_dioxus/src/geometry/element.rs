@@ -3312,10 +3312,9 @@ pub fn translate_element(elem: &Element, dx: f64, dy: f64) -> Element {
 
 /// Add (dx, dy) to the element's own coordinates, INSIDE its transform.
 ///
-/// A container's members move by it as their parent's offset, so a turned
-/// member goes the same way as a flat one. A compound shape's operands take it
-/// unturned, because its evaluator reads their points without their
-/// transforms. A live element with no coordinates moves on its `transform`.
+/// A container's members, and a compound shape's operands, move by it as their
+/// parent's offset, so a turned one goes the same way as a flat one. A live
+/// element with no coordinates moves on its `transform`.
 pub fn translate_own_points(elem: &Element, dx: f64, dy: f64) -> Element {
     match elem {
         Element::Line(e) => Element::Line(LineElem {
@@ -3354,7 +3353,7 @@ pub fn translate_own_points(elem: &Element, dx: f64, dy: f64) -> Element {
             super::live::LiveVariant::CompoundShape(cs) => Element::Live(
                 super::live::LiveVariant::CompoundShape(super::live::CompoundShape {
                     operands: cs.operands.iter()
-                        .map(|c| Rc::new(translate_own_points(c, dx, dy)))
+                        .map(|c| Rc::new(translate_element(c, dx, dy)))
                         .collect(),
                     ..cs.clone()
                 }),

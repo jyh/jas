@@ -98,6 +98,8 @@ pub(crate) mod tests {
             "live_reference_roundtrip", "live_compound_roundtrip",
             // A compound shape carrying its own stable id.
             "live_compound_id",
+            // Row 512: files written before and after the compound schema mark.
+            "compound_old_files", "compound_own_transform",
             // Symbols P1: the `symbols` array (a master) + the instance in
             // layers round-trips through test_json (SYMBOLS.md §10).
             "symbols_basic",
@@ -162,6 +164,8 @@ pub(crate) mod tests {
             "live_reference_roundtrip", "live_compound_roundtrip",
             // A compound shape carrying its own stable id.
             "live_compound_id",
+            // Row 512: files written before and after the compound schema mark.
+            "compound_old_files", "compound_own_transform",
             // Symbols P1: the master store rides the trailing element array in
             // the binary document (SYMBOLS.md §5); JSON-compare round-trip.
             "symbols_basic",
@@ -289,6 +293,8 @@ pub(crate) mod tests {
             "live_reference_roundtrip", "live_compound_roundtrip",
             // A compound shape carrying its own stable id.
             "live_compound_id",
+            // Row 512: files written before and after the compound schema mark.
+            "compound_old_files",
             // Symbols: a master in doc.symbols + an instance referencing it.
             "symbols_basic",
             // A reference carrying a non-identity instance transform (scale 2x).
@@ -331,6 +337,8 @@ pub(crate) mod tests {
             // all three codecs; id is the only common field SVG preserves for
             // live elements — name is intentionally excluded).
             "live_compound_id",
+            // Row 512: files written before and after the compound schema mark.
+            "compound_old_files", "compound_own_transform",
             // G1: the attribute-only twin of css_class_paint.svg. Its golden is
             // regenerated here; css_class_paint.json is a COPY of it, never a
             // regeneration (see `css_class_paint_goldens_are_one_document`).
@@ -379,6 +387,8 @@ pub(crate) mod tests {
             // A compound shape carrying its own stable id (SVG preserves the
             // compound's id attribute through the round-trip).
             "live_compound_id",
+            // Row 512: files written before and after the compound schema mark.
+            "compound_old_files", "compound_own_transform",
             // Symbols P1: <defs> master + <use> instance round-trips through
             // SVG (SYMBOLS.md §5 / Fork S3) — defs masters import to symbols,
             // not layers, and re-export identically.
@@ -744,6 +754,15 @@ pub(crate) mod tests {
         // A compound shape with id="c1" imports as a CompoundShape whose
         // common.id is set — the compound is now a valid reference target.
         assert_svg_parse("live_compound_id");
+    }
+
+    #[test]
+    fn svg_parse_compound_schemas() {
+        // Row 512. A compound shape saved before the schema mark has the
+        // transform MAKE copied onto its wrapper taken off again; one saved
+        // with the mark keeps its own transform, name and paint.
+        assert_svg_parse("compound_old_files");
+        assert_svg_parse("compound_own_transform");
     }
 
     #[test]
@@ -9800,13 +9819,9 @@ pub(crate) mod tests {
             "boolean.json::boolean_exclude_compound_overlapping_rects",
             "menu_object_ops.json::menu_lock_two_rects",
             "menu_object_ops.json::menu_hide_two_rects",
-            // A SELECTION artifact of this relation, MEASURED (2026-10-11): once
-            // Release reached a compound inside a selected group, the two
-            // documents' LAYERS are byte-equal after unwrapping, and only
-            // `selection` differs -- the released operands are selected at
-            // [0,1,0],[0,1,1] inside the wrapper, and `unwrap_seeds` remaps
-            // layers but not selection paths. Mirrors Swift's `seedKnown`.
-            "compound_layer_actions.json::release_compound_shape_restores_its_operands",
+            // Row 512's MAKE cases: the same artifact again.
+            "compound_layer_actions.json::make_compound_shape_of_one_bar_turned_wears_no_transform",
+            "compound_layer_actions.json::make_compound_shape_of_bars_turned_together_wears_no_transform",
             // Route 4 slice 5 (2026-10-16): Scale wraps WHATEVER is selected, so
             // the seeded version is wrapper{group{rect}} where the plain one is
             // wrapper{rect}, around a byte-identical rect (MEASURED, both JSONs
@@ -9816,6 +9831,18 @@ pub(crate) mod tests {
             "transform_options_actions.json::scale_options_confirm_uniform_150_strokes_off",
             "transform_options_actions.json::scale_options_confirm_uniform_150_corners_off_named",
             "transform_options_actions.json::scale_options_confirm_copy_nonuniform",
+        ];
+
+        // Release and Expand reach a compound inside a selected group and select
+        // what they put in its place, INSIDE the wrapper ([0,1,0], not [0,1]).
+        // `unwrap_seeds` remaps layers but not selection paths, so only
+        // `selection` differs; the LAYERS are required to be equal, below.
+        // Mirrors Swift's `seedKnownBySelection`.
+        const KNOWN_BY_SELECTION: &[&str] = &[
+            "compound_layer_actions.json::release_compound_shape_restores_its_operands",
+            "compound_layer_actions.json::release_a_turned_compound_leaves_its_operands_in_place",
+            "compound_layer_actions.json::expand_a_turned_compound",
+            "compound_layer_actions.json::expand_compounds_of_an_old_file",
         ];
 
         let mut checked = 0usize;
@@ -9875,7 +9902,13 @@ pub(crate) mod tests {
                 if a != b {
                     let name = tc["name"].as_str().unwrap_or("<unnamed>");
                     let key = format!("{fname}::{name}");
-                    if KNOWN.contains(&key.as_str()) {
+                    plain_doc.selection.clear();
+                    seeded_doc.selection.clear();
+                    let layers_agree =
+                        document_to_test_json(&plain_doc) == document_to_test_json(&seeded_doc);
+                    if KNOWN.contains(&key.as_str())
+                        || (KNOWN_BY_SELECTION.contains(&key.as_str()) && layers_agree)
+                    {
                         seen_known.push(key);
                     } else {
                         disagreements.push(key);
@@ -9894,7 +9927,7 @@ pub(crate) mod tests {
         // A KNOWN row that stopped disagreeing is a row that must go -- the
         // same expiry discipline the exemption ledgers carry, so a fix cannot
         // leave a stale question behind.
-        let vanished: Vec<&str> = KNOWN.iter()
+        let vanished: Vec<&str> = KNOWN.iter().chain(KNOWN_BY_SELECTION)
             .filter(|k| !seen_known.iter().any(|s| s == *k))
             .copied()
             .collect();

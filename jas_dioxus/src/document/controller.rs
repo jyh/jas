@@ -2059,16 +2059,8 @@ impl Controller {
         // the operand keeps its own would composite the mask twice, and its
         // `name` and `tool_origin` belong to the element that earned them.
         //
-        // `transform` is the ONE exception, and it is BUG CONTAINMENT, not
-        // law. `CompoundShape::evaluate_with` flattens operands through
-        // `element_to_polygon_set_with`, which has ZERO transform references:
-        // an operand's own transform is ignored by the evaluator and only the
-        // wrapper's is applied at render, so a fresh-default wrapper would
-        // make a compound built from transformed operands jump to the
-        // untransformed position. A UNANIMOUS transform therefore carries —
-        // no winner elected — and disagreement takes the default. Delete this
-        // carry when the compound evaluator becomes transform-aware (the S-3
-        // transform-blind class), not before.
+        // So does its `transform`: each operand keeps its own and is drawn
+        // through it.
         //
         // A CONTAINER OPERAND ANSWERS WITH ITS MEMBERS' PAINT
         // (BOARD-boolean-container-fill). BOOLEAN.md §operands makes a group a
@@ -2088,18 +2080,9 @@ impl Controller {
         let frontmost = elements.last().unwrap();
         let fill = crate::geometry::element::resolved_fill(frontmost);
         let stroke = crate::geometry::element::resolved_stroke(frontmost);
-        let unanimous_transform = {
-            let first = elements[0].common().transform;
-            elements
-                .iter()
-                .all(|e| e.common().transform == first)
-                .then_some(first)
-                .flatten()
-        };
         let common = crate::geometry::element::CommonProps {
             opacity: resolved_opacity(frontmost),
             mode: frontmost.common().mode,
-            transform: unanimous_transform,
             ..crate::geometry::element::CommonProps::default()
         };
 
@@ -2121,101 +2104,85 @@ impl Controller {
         model.edit_document(new_doc);
     }
 
-    /// Release every selected compound shape: replace it in place with
-    /// its operand children. Each operand keeps its own paint. The
-    /// compound shape's paint is discarded. Selection becomes the
-    /// restored operands.
-    pub fn release_compound_shape(model: &mut Model) {
-        let doc = model.document();
-        if doc.selection.is_empty() {
-            return;
-        }
-        // Every compound shape the selection holds, THROUGH groups and layers
-        // (never into a compound): a group selected around a compound releases
-        // it, as its sole member would (the group-equals-member relation fired
-        // here; boolean ops already admit a group as an operand). Deduplicated,
-        // so a group and its own compound selected together release it once.
+    /// Put `parts_of(compound)` in place of every compound shape the selection
+    /// holds, each in the compound's OWN parent at its own place, at any depth,
+    /// and select the parts. `parts_of` answering `None` abandons the whole
+    /// edit.
+    ///
+    /// The selection holds a compound THROUGH groups and layers, never into
+    /// another compound: a group selected around a compound answers as its sole
+    /// member would.
+    fn replace_selected_compounds(
+        model: &mut Model,
+        mut parts_of: impl FnMut(&crate::geometry::live::CompoundShape) -> Option<Vec<Rc<Element>>>,
+    ) {
+        use crate::geometry::live::LiveVariant;
         fn compounds(elem: &Element, path: &ElementPath, out: &mut Vec<ElementPath>) {
-            match elem {
-                Element::Live(crate::geometry::live::LiveVariant::CompoundShape(_)) => out.push(path.clone()),
-                Element::Group(g) => for (i, c) in g.children.iter().enumerate() {
-                    let mut p = path.clone(); p.push(i); compounds(c, &p, out);
-                },
-                Element::Layer(l) => for (i, c) in l.children.iter().enumerate() {
-                    let mut p = path.clone(); p.push(i); compounds(c, &p, out);
-                },
-                _ => {}
+            let children = match elem {
+                Element::Live(LiveVariant::CompoundShape(_)) => return out.push(path.clone()),
+                Element::Group(g) => &g.children,
+                Element::Layer(l) => &l.children,
+                _ => return,
+            };
+            for (i, c) in children.iter().enumerate() {
+                compounds(c, &[&path[..], &[i]].concat(), out);
             }
         }
-        let mut cs_paths: Vec<ElementPath> = Vec::new();
+        let doc = model.document();
+        let mut paths: Vec<ElementPath> = Vec::new();
         for es in &doc.selection {
             if let Some(elem) = doc.get_element(&es.path) {
-                compounds(elem, &es.path, &mut cs_paths);
+                compounds(elem, &es.path, &mut paths);
             }
         }
-        if cs_paths.is_empty() {
+        paths.sort();
+        paths.dedup();
+        if paths.is_empty() {
             return;
         }
-        cs_paths.sort();
-        cs_paths.dedup();
 
-        let orig_doc = doc.clone();
         let mut new_doc = doc.clone();
-        // Process in reverse to preserve sibling indices.
-        for cs_path in cs_paths.iter().rev() {
-            let cs_elem = match new_doc.get_element(cs_path).cloned() {
-                Some(e) => e,
-                None => continue,
+        let mut counts = vec![0usize; paths.len()];
+        // In reverse, so an earlier sibling's index stands.
+        for (path, count) in paths.iter().zip(&mut counts).rev() {
+            let parts = match new_doc.get_element(path) {
+                Some(Element::Live(LiveVariant::CompoundShape(cs))) => parts_of(cs),
+                _ => None,
             };
-            let operands: Vec<Rc<Element>> = match &cs_elem {
-                Element::Live(crate::geometry::live::LiveVariant::CompoundShape(cs)) => {
-                    cs.operands.clone()
-                }
-                _ => continue,
-            };
-            new_doc = new_doc.delete_element(cs_path);
-            // Into the compound's OWN parent, at its position, at any depth. This
-            // used to insert into `layers[path[0]]` at `path[1]`, so a compound
-            // inside a group spilled its operands into the LAYER, out of the
-            // group (`compound_layer_actions.json`, 2026-10-11).
-            if cs_path.len() >= 2 {
-                let (last, parent) = cs_path.split_last().unwrap();
-                for (j, op) in operands.iter().enumerate() {
-                    let mut at = parent.to_vec();
-                    at.push(last + j);
-                    new_doc = new_doc.insert_element_at(&at, (**op).clone());
-                }
+            let (Some(parts), Some((last, parent))) = (parts, path.split_last()) else { return };
+            *count = parts.len();
+            new_doc = new_doc.delete_element(path);
+            for (j, part) in parts.iter().enumerate() {
+                new_doc = new_doc.insert_element_at(&[parent, &[last + j]].concat(), (**part).clone());
             }
         }
 
-        // Build selection of released operands. Each earlier released compound
-        // IN THE SAME PARENT shifted this one right by (its operand count - 1);
-        // one in another parent did not (the old running offset counted every
-        // compound, as if all shared one layer).
-        let operand_count = |p: &ElementPath| match orig_doc.get_element(p) {
-            Some(Element::Live(crate::geometry::live::LiveVariant::CompoundShape(cs))) => Some(cs.operands.len()),
-            _ => None,
-        };
-        let mut new_selection = Vec::new();
-        for (k, cs_path) in cs_paths.iter().enumerate() {
-            let Some(n) = operand_count(cs_path) else { continue };
-            let Some((last, parent)) = cs_path.split_last() else { continue };
-            if parent.is_empty() { continue; }
-            let offset: i64 = cs_paths[..k].iter()
-                .filter(|p| p.len() == cs_path.len() && p[..p.len() - 1] == *parent)
-                .filter_map(|p| operand_count(p).map(|m| m as i64 - 1))
+        // Each earlier compound IN THE SAME PARENT shifted this one by (its
+        // part count - 1); one in another parent did not.
+        let mut selected = Vec::new();
+        for (k, path) in paths.iter().enumerate() {
+            let Some((last, parent)) = path.split_last() else { continue };
+            let shift: i64 = paths[..k].iter().zip(&counts)
+                .filter(|(p, _)| p.split_last().is_some_and(|(_, q)| q == parent))
+                .map(|(_, &n)| n as i64 - 1)
                 .sum();
-            let first = (*last as i64 + offset) as usize;
-            for j in 0..n {
-                let mut path = parent.to_vec();
-                path.push(first + j);
-                if new_doc.get_element(&path).is_some() {
-                    new_selection.push(ElementSelection::all(path));
+            for j in 0..counts[k] {
+                let at = [parent, &[(*last as i64 + shift) as usize + j]].concat();
+                if new_doc.get_element(&at).is_some() {
+                    selected.push(ElementSelection::all(at));
                 }
             }
         }
-        new_doc.selection = new_selection;
+        new_doc.selection = selected;
         model.edit_document(new_doc);
+    }
+
+    /// Release every compound shape the selection holds: its operands, where
+    /// the compound showed them, take its place and are selected. Each keeps
+    /// its own paint; the compound's is discarded.
+    pub fn release_compound_shape(model: &mut Model) {
+        use crate::geometry::live::LiveElement;
+        Self::replace_selected_compounds(model, |cs| Some(cs.release()));
     }
 
     /// RELEASE TRANSFORM (council 2026-10-16, ruling 4; route 4 slice 3): every
@@ -2260,7 +2227,7 @@ impl Controller {
         model.edit_document(new_doc);
     }
 
-    /// Expand every selected compound shape into static Polygon
+    /// Expand every compound shape the selection holds into static Polygon
     /// elements derived from its evaluated geometry. The expanded
     /// polygons carry the compound shape's own paint. Operand tree
     /// is discarded.
@@ -2292,119 +2259,24 @@ impl Controller {
         model: &mut Model,
         mint: &mut dyn FnMut() -> String,
     ) {
-        use crate::geometry::live::{DEFAULT_PRECISION, LiveElement, LiveVariant};
-        let doc = model.document();
-        if doc.selection.is_empty() {
-            return;
-        }
-        let mut cs_paths: Vec<ElementPath> = Vec::new();
-        for es in &doc.selection {
-            if let Some(elem) = doc.get_element(&es.path)
-                && matches!(elem, Element::Live(_))
-            {
-                cs_paths.push(es.path.clone());
-            }
-        }
-        if cs_paths.is_empty() {
-            return;
-        }
-        cs_paths.sort();
-
-        let orig_doc = doc.clone();
-        let mut new_doc = doc.clone();
-        let mut expanded_counts: Vec<usize> = Vec::with_capacity(cs_paths.len());
-        // Built ONCE from the pre-edit document, so fragments of two
-        // different compounds in one selection cannot collide with each
-        // other either. It still holds the compounds' own (and their
-        // operands') ids, which are about to vanish — avoiding them is
-        // merely conservative, never wrong.
-        let mut existing_ids = orig_doc.element_ids();
-
-        for cs_path in cs_paths.iter().rev() {
-            let cs_elem = match new_doc.get_element(cs_path).cloned() {
-                Some(e) => e,
-                None => {
-                    expanded_counts.push(0);
-                    continue;
-                }
-            };
-            let expanded: Vec<Rc<Element>> = match &cs_elem {
-                Element::Live(LiveVariant::CompoundShape(cs)) => cs.expand(DEFAULT_PRECISION),
-                _ => {
-                    expanded_counts.push(0);
-                    continue;
-                }
-            };
-            // §3.2, at the layer that holds the document. `CompoundShape::
-            // expand` already cleared `id` on every fragment of a compound
-            // the expansion SPLIT — it is pure and cannot mint — so the fresh
-            // ids the law owes those fragments are minted here. A single-ring
-            // expansion is 1 -> 1 and arrives with its own id intact, so
-            // there is nothing to mint and nothing to guess.
-            //
+        use crate::geometry::live::{DEFAULT_PRECISION, LiveElement};
+        // It still holds the compounds' own (and their operands') ids, which
+        // are about to vanish: avoiding them is merely conservative.
+        let mut existing_ids = model.document().element_ids();
+        Self::replace_selected_compounds(model, |cs| {
+            let mut expanded = cs.expand(DEFAULT_PRECISION);
             // The split arm mints UNCONDITIONALLY, including for an id-less
             // compound, because that is what the landed splits
             // (`path_erase_at_rect`, the DIVIDE arm) do.
-            let expanded: Vec<Rc<Element>> = if expanded.len() > 1 {
-                let ids = match crate::document::artboard::mint_unique_ids(
-                    expanded.len(), &mut existing_ids, mint,
-                ) {
-                    Some(ids) => ids,
-                    // A failed mint aborts the WHOLE edit: never a
-                    // half-identified split, and never a selection expanded
-                    // only as far as the budget held.
-                    None => return,
-                };
-                expanded
-                    .into_iter()
-                    .zip(ids)
-                    .map(|(frag, id)| {
-                        let mut e = (*frag).clone();
-                        e.common_mut().id = Some(id);
-                        Rc::new(e)
-                    })
-                    .collect()
-            } else {
-                expanded
-            };
-            expanded_counts.push(expanded.len());
-            new_doc = new_doc.delete_element(cs_path);
-            if cs_path.len() >= 2 {
-                let layer_idx = cs_path[0];
-                let child_idx = cs_path[1];
-                if let Some(layer_children) = new_doc.layers[layer_idx].children_mut() {
-                    for (j, poly) in expanded.iter().enumerate() {
-                        let insert_idx = child_idx + j;
-                        if insert_idx <= layer_children.len() {
-                            layer_children.insert(insert_idx, poly.clone());
-                        } else {
-                            layer_children.push(poly.clone());
-                        }
-                    }
+            if expanded.len() > 1 {
+                let ids = crate::document::artboard::mint_unique_ids(
+                    expanded.len(), &mut existing_ids, mint)?;
+                for (frag, id) in expanded.iter_mut().zip(ids) {
+                    Rc::make_mut(frag).common_mut().id = Some(id);
                 }
             }
-        }
-        expanded_counts.reverse(); // restore forward order
-
-        // Build selection of expanded polygons.
-        let mut new_selection = Vec::new();
-        let mut offset: i64 = 0;
-        for (cs_path, &n) in cs_paths.iter().zip(expanded_counts.iter()) {
-            let _orig = orig_doc.get_element(cs_path);
-            if cs_path.len() >= 2 {
-                let layer_idx = cs_path[0];
-                let child_idx = (cs_path[1] as i64 + offset) as usize;
-                for j in 0..n {
-                    let path = vec![layer_idx, child_idx + j];
-                    if new_doc.get_element(&path).is_some() {
-                        new_selection.push(ElementSelection::all(path));
-                    }
-                }
-            }
-            offset += n as i64 - 1;
-        }
-        new_doc.selection = new_selection;
-        model.edit_document(new_doc);
+            Some(expanded)
+        });
     }
 
     /// Destructively apply one of the nine implemented boolean ops to the
@@ -2463,7 +2335,7 @@ impl Controller {
         };
         use crate::geometry::element::{CommonProps, Fill, PolygonElem, Stroke};
         use crate::geometry::live::{
-            apply_operation, element_to_placed_polygon_set, element_to_polygon_set,
+            apply_operation, element_to_placed_polygon_set, leaves_polygon_set,
             map_polygon_set, wear_one_frame, CompoundOperation,
         };
 
@@ -2515,7 +2387,7 @@ impl Controller {
         let one_frame = wear_one_frame(&elements);
         let operand_set = |e: &Rc<Element>| {
             if one_frame {
-                element_to_polygon_set(e, precision)
+                leaves_polygon_set(e, precision)
             } else {
                 element_to_placed_polygon_set(e, precision)
             }
@@ -9853,54 +9725,29 @@ mod preservation_law_tests {
                    "a capability marker belongs to the element that earned it");
     }
 
-    /// BUG CONTAINMENT, not law, and pinned so it cannot be mistaken for
-    /// law. `CompoundShape::evaluate_with` flattens each operand through
-    /// `element_to_polygon_set_with`, which contains ZERO transform
-    /// references — an operand's own transform is IGNORED by the evaluator,
-    /// and only the wrapper's is applied at render. So a WRAP that leaves the
-    /// wrapper's transform at its fresh default would make a compound built
-    /// from transformed operands jump to the untransformed position.
-    ///
-    /// A UNANIMOUS transform therefore carries — no winner is elected, and it
-    /// is the only transform under which the raw rings mean anything.
-    /// Disagreement takes the default, exactly as §3.3 rules for every other
-    /// field. Delete this carry when the compound evaluator becomes
-    /// transform-aware (the S-3 class), not before.
+    /// A wrapper is new and wears no member's transform, whether the operands
+    /// agree or not; each operand keeps its own, which the evaluator reads
+    /// (row 512: until then a transform they agreed on was copied up here).
     #[test]
-    fn compound_shape_make_carries_a_unanimous_transform_only() {
+    fn compound_shape_make_wears_no_transform_and_keeps_the_operands_own() {
         use crate::geometry::element::Transform;
+        use crate::geometry::live::{CompoundOperation, LiveVariant};
         let t = Transform::default().translated(12.0, 34.0);
-        // Unanimous: both operands carry the same transform -> it rides.
-        let mut model = rich_pair(None, None, 0.5, 0.5);
-        {
-            let doc = model.document().clone();
-            let mut new_doc = doc.clone();
-            for p in [vec![0, 0], vec![0, 1]] {
-                let mut e = (*doc.get_element(&p).unwrap()).clone();
-                e.common_mut().transform = Some(t);
-                new_doc = new_doc.replace_element(&p, e);
+        for back in [Some(t), None] {
+            let mut model = rich_pair(None, None, 0.5, 0.5);
+            let mut doc = model.document().clone();
+            for (path, worn) in [(vec![0, 0], back), (vec![0, 1], Some(t))] {
+                let mut e = (*doc.get_element(&path).unwrap()).clone();
+                e.common_mut().transform = worn;
+                doc = doc.replace_element(&path, e);
             }
-            model.edit_document(new_doc);
+            model.edit_document(doc);
+            Controller::make_compound_shape_with_op(&mut model, CompoundOperation::Union);
+            let Element::Live(LiveVariant::CompoundShape(cs)) = &*only_child(&model) else { panic!("a compound") };
+            assert_eq!(cs.common.transform, None);
+            let worn: Vec<_> = cs.operands.iter().map(|o| o.common().transform).collect();
+            assert_eq!(worn, [back, Some(t)]);
         }
-        Controller::make_compound_shape_with_op(
-            &mut model, crate::geometry::live::CompoundOperation::Union);
-        assert_eq!(only_child(&model).common().transform, Some(t),
-                   "a unanimous transform must ride the wrapper while the \
-                    compound evaluator is transform-blind");
-
-        // Disagreement: the default stands. No operand is elected.
-        let mut model = rich_pair(None, None, 0.5, 0.5);
-        {
-            let doc = model.document().clone();
-            let mut front = (*doc.get_element(&vec![0, 1]).unwrap()).clone();
-            front.common_mut().transform = Some(t);
-            let new_doc = doc.replace_element(&vec![0, 1], front);
-            model.edit_document(new_doc);
-        }
-        Controller::make_compound_shape_with_op(
-            &mut model, crate::geometry::live::CompoundOperation::Union);
-        assert_eq!(only_child(&model).common().transform, None,
-                   "disagreeing transforms must fall to the default");
     }
 
     // ── The corner drag is a MULTI-SAMPLE gesture ─────────────────────────

@@ -620,7 +620,50 @@ fn pack_element(elem: &Element) -> Value {
     if let Element::Layer(LayerElem { color: Some(c), .. }) = elem {
         slots.push(vstr(c));
     }
+    if let Element::Live(v) = elem {
+        slots.extend(live_slots(v));
+    }
     Value::Array(slots)
+}
+
+/// What a live kind's array means (its schema version), then the paint the
+/// element holds itself, AFTER the gradient pair on every live kind. Session
+/// restore is binary in both apps, so before these slots a compound shape lost
+/// its colour at every relaunch. Mirrors the reference's `_pack_element` and
+/// JasSwift's `liveSlots`.
+fn live_slots(v: &crate::geometry::live::LiveVariant) -> [Value; 3] {
+    use crate::geometry::live::LiveElement;
+    let (fill, stroke) = v.own_paint();
+    [vint(v.kind_schema_version() as i64), pack_fill(&fill.cloned()), pack_stroke(&stroke.cloned())]
+}
+
+/// Applies the [`live_slots`] an array carries, read TOLERANTLY: absent, nil or
+/// malformed paint is none, and an array that does not say its schema was
+/// written before it was said.
+fn with_live_slots(v: &mut crate::geometry::live::LiveVariant, arr: &[Value], at: usize) {
+    use crate::geometry::live::LiveVariant;
+    let fill = arr.get(at + 1).and_then(|f| unpack_fill(f).ok()).flatten();
+    let stroke = arr.get(at + 2).and_then(|s| unpack_stroke(s).ok()).flatten();
+    match v {
+        LiveVariant::CompoundShape(cs) => {
+            (cs.fill, cs.stroke) = (fill, stroke);
+            let schema = arr.get(at).and_then(|s| s.as_i64()).unwrap_or(1);
+            if schema < crate::geometry::live::COMPOUND_SCHEMA as i64 {
+                // The operands' transforms as SAVED, off the arrays: an operand
+                // that is itself an old compound shape has had its own
+                // rewritten.
+                let worn: Vec<Option<Transform>> = arr[9].as_array().into_iter().flatten()
+                    .map(|c| c.as_array().and_then(|c| c.get(4)).and_then(|t| unpack_transform(t).ok()).flatten())
+                    .collect();
+                cs.common.transform =
+                    crate::geometry::live::without_carried_transform(cs.common.transform, &worn);
+            }
+        }
+        LiveVariant::Reference(r) => (r.fill, r.stroke) = (fill, stroke),
+        LiveVariant::Recorded(r) => (r.fill, r.stroke) = (fill, stroke),
+        LiveVariant::Generated(g) => (g.fill, g.stroke) = (fill, stroke),
+        LiveVariant::Transformed(_) => {}
+    }
 }
 
 /// The fill and stroke gradients as the canonical test-JSON gradient TEXT
@@ -672,6 +715,9 @@ fn with_gradient_slots(elem: Element, arr: &[Value], tag: i64) -> Element {
     // reads as no colour.
     if let Element::Layer(le) = &mut out {
         le.color = normalize_layer_color(arr.get(gi + 2).and_then(|v| v.as_str()));
+    }
+    if let Element::Live(v) = &mut out {
+        with_live_slots(v, arr, gi + 2);
     }
     out
 }

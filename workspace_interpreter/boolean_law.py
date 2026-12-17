@@ -374,7 +374,7 @@ def apply_destructive_boolean(
     )
     from geometry.live import (
         element_to_placed_polygon_set,
-        element_to_polygon_set,
+        leaves_polygon_set,
         map_polygon_set,
         wear_one_frame,
     )
@@ -413,7 +413,7 @@ def apply_destructive_boolean(
 
     def operand_set(e):
         if one_frame:
-            return element_to_polygon_set(e, precision)
+            return leaves_polygon_set(e, precision)
         return element_to_placed_polygon_set(e, precision)
 
     if op_name in ("union", "intersection", "exclude"):
@@ -819,158 +819,98 @@ def make_compound_shape(model, operation=None) -> None:
     model.edit_document(new_doc)
 
 
-def release_compound_shape(model) -> None:
-    """Release every compound shape reached by ``model``'s selection (through
-    groups and layers, never into a compound), replacing each in its own parent
-    at its own index with its operands and selecting the released operands.
+def _selected_compounds(doc) -> list[tuple[int, ...]]:
+    """Every compound shape the selection holds, THROUGH groups and layers and
+    never into a compound, once each, in document order."""
+    from geometry.element import CompoundShape, Group, Layer
 
-    Mirrors Rust's ``Controller::release_compound_shape`` in
-    ``jas_dioxus/src/document/controller.rs`` line for line.
+    out: set[tuple[int, ...]] = set()
+
+    def collect(elem, path: tuple[int, ...]) -> None:
+        if isinstance(elem, CompoundShape):
+            out.add(path)
+        elif isinstance(elem, (Group, Layer)):
+            for i, child in enumerate(elem.children):
+                collect(child, path + (i,))
+
+    for es in doc.selection:
+        collect(doc.get_element_opt(tuple(es.path)), tuple(es.path))
+    return sorted(out)
+
+
+def _replace_selected_compounds(model, parts_of) -> None:
+    """Put ``parts_of(compound)`` in place of every compound shape the selection
+    holds, each in the compound's OWN parent at its own place, at any depth, and
+    select the parts. ``parts_of`` answering ``None`` abandons the whole edit.
+    Mirrors Rust's ``Controller::replace_selected_compounds``.
     """
     from document.controller import _insert_element_at
     from document.document import ElementSelection, Selection
-    from geometry.element import CompoundShape, Group, Layer
+    from geometry.element import CompoundShape
 
     doc = model.document
-    if not doc.selection:
+    paths = _selected_compounds(doc)
+    if not paths:
         return
+    counts: dict[tuple[int, ...], int] = {}
+    # In reverse, so an earlier sibling's index stands.
+    for path in reversed(paths):
+        compound = doc.get_element_opt(path)
+        parts = parts_of(compound) if isinstance(compound, CompoundShape) else None
+        if parts is None:
+            return
+        counts[path] = len(parts)
+        doc = doc.delete_element(path)
+        for j, part in enumerate(parts):
+            doc = _insert_element_at(doc, path[:-1] + (path[-1] + j,), part)
 
-    def _collect_compounds(
-        elem, path: tuple[int, ...], out: list[tuple[int, ...]]
-    ) -> None:
-        if isinstance(elem, CompoundShape):
-            out.append(path)
-        elif isinstance(elem, (Group, Layer)):
-            for i, child in enumerate(elem.children):
-                _collect_compounds(child, path + (i,), out)
+    # Each earlier compound IN THE SAME PARENT shifted this one by (its part
+    # count - 1); one in another parent did not.
+    selected: list[ElementSelection] = []
+    for k, path in enumerate(paths):
+        first = path[-1] + sum(
+            counts[p] - 1 for p in paths[:k] if p[:-1] == path[:-1])
+        for j in range(counts[path]):
+            at = path[:-1] + (first + j,)
+            if doc.get_element_opt(at) is not None:
+                selected.append(ElementSelection.all(at))
+    model.edit_document(
+        dataclasses.replace(doc, selection=Selection.of(selected)))
 
-    cs_paths: list[tuple[int, ...]] = []
-    for es in doc.selection:
-        p = tuple(es.path)
-        elem = doc.get_element_opt(p)
-        if elem is not None:
-            _collect_compounds(elem, p, cs_paths)
-    if not cs_paths:
-        return
-    cs_paths = sorted(set(cs_paths))
 
-    orig_doc = doc
-    new_doc = doc
-    for cs_path in reversed(cs_paths):
-        cs_elem = new_doc.get_element_opt(cs_path)
-        if not isinstance(cs_elem, CompoundShape):
-            continue
-        operands = cs_elem.release()
-        new_doc = new_doc.delete_element(cs_path)
-        if len(cs_path) >= 2:
-            parent = cs_path[:-1]
-            last = cs_path[-1]
-            for j, op in enumerate(operands):
-                new_doc = _insert_element_at(new_doc, parent + (last + j,), op)
-
-    def _operand_count(p: tuple[int, ...]) -> int | None:
-        elem = orig_doc.get_element_opt(p)
-        if isinstance(elem, CompoundShape):
-            return len(elem.operands)
-        return None
-
-    new_selection: list[ElementSelection] = []
-    for k, cs_path in enumerate(cs_paths):
-        n = _operand_count(cs_path)
-        if n is None or len(cs_path) < 2:
-            continue
-        parent = cs_path[:-1]
-        last = cs_path[-1]
-        offset = sum(
-            m - 1
-            for p in cs_paths[:k]
-            if len(p) == len(cs_path) and p[:-1] == parent
-            for m in (_operand_count(p),)
-            if m is not None
-        )
-        first = last + offset
-        for j in range(n):
-            path = parent + (first + j,)
-            if new_doc.get_element_opt(path) is not None:
-                new_selection.append(ElementSelection.all(path))
-    new_doc = dataclasses.replace(new_doc, selection=Selection.of(new_selection))
-    model.edit_document(new_doc)
+def release_compound_shape(model) -> None:
+    """Release every compound shape ``model``'s selection holds: its operands,
+    where the compound showed them, take its place and are selected. Mirrors
+    Rust's ``Controller::release_compound_shape``."""
+    _replace_selected_compounds(model, lambda compound: compound.release())
 
 
 def expand_compound_shape(model, mint: Callable[[], str] | None = None) -> None:
-    """Expand every selected compound shape into static ``Polygon`` element(s)
-    derived from its evaluated geometry, minting fresh unique ids when an
-    expansion splits into two or more rings (aborting the whole edit on a
-    failed mint).
-
-    Mirrors Rust's ``Controller::expand_compound_shape_minting`` in
-    ``jas_dioxus/src/document/controller.rs`` line for line: the polygons go
-    into the compound's OWN parent, at its place, at any depth. Another live
-    kind in the selection is passed over.
-    """
+    """Expand every compound shape ``model``'s selection holds into static
+    ``Polygon`` element(s) derived from its evaluated geometry, minting fresh
+    unique ids when an expansion splits into two or more rings (a failed mint
+    abandons the whole edit). Mirrors Rust's
+    ``Controller::expand_compound_shape_minting``."""
     from document.artboard import generate_element_id
-    from document.controller import _insert_element_at, element_ids
-    from document.document import ElementSelection, Selection
-    from geometry.element import CompoundShape
+    from document.controller import element_ids
     from geometry.live import DEFAULT_PRECISION as LIVE_DEFAULT_PRECISION
 
     id_mint = mint if mint is not None else generate_element_id
+    existing_ids = element_ids(model.document)
 
-    doc = model.document
-    if not doc.selection:
-        return
-    cs_paths: list[tuple[int, ...]] = []
-    for es in doc.selection:
-        p = tuple(es.path)
-        elem = doc.get_element_opt(p)
-        if isinstance(elem, CompoundShape) and len(p) >= 2:
-            cs_paths.append(p)
-    if not cs_paths:
-        return
-    cs_paths = sorted(set(cs_paths))
-
-    orig_doc = doc
-    new_doc = doc
-    expanded_counts: list[int] = []
-    existing_ids = element_ids(orig_doc)
-
-    for cs_path in reversed(cs_paths):
-        expanded = new_doc.get_element_opt(cs_path).expand(LIVE_DEFAULT_PRECISION)
+    def parts_of(compound):
+        expanded = compound.expand(LIVE_DEFAULT_PRECISION)
         if len(expanded) > 1:
-            ids: list[str] = []
-            for _ in range(len(expanded)):
-                minted = _mint_one_unique_id(existing_ids, id_mint)
-                if minted is None:
-                    return
-                ids.append(minted)
+            ids = [_mint_one_unique_id(existing_ids, id_mint) for _ in expanded]
+            if None in ids:
+                return None
             expanded = [
                 dataclasses.replace(frag, id=fid)
                 for frag, fid in zip(expanded, ids)
             ]
-        expanded_counts.append(len(expanded))
-        new_doc = new_doc.delete_element(cs_path)
-        parent, last = cs_path[:-1], cs_path[-1]
-        for j, poly in enumerate(expanded):
-            new_doc = _insert_element_at(new_doc, parent + (last + j,), poly)
+        return expanded
 
-    expanded_counts.reverse()
-
-    # Each earlier expanded compound IN THE SAME PARENT shifted this one by
-    # (its polygon count - 1); one in another parent did not.
-    new_selection: list[ElementSelection] = []
-    for k, (cs_path, n) in enumerate(zip(cs_paths, expanded_counts)):
-        parent = cs_path[:-1]
-        first = cs_path[-1] + sum(
-            m - 1
-            for p, m in zip(cs_paths[:k], expanded_counts)
-            if p[:-1] == parent
-        )
-        for j in range(n):
-            path = parent + (first + j,)
-            if new_doc.get_element_opt(path) is not None:
-                new_selection.append(ElementSelection.all(path))
-    new_doc = dataclasses.replace(new_doc, selection=Selection.of(new_selection))
-    model.edit_document(new_doc)
+    _replace_selected_compounds(model, parts_of)
 
 
 def run_boolean(
