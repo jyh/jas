@@ -13,7 +13,7 @@
     "direction, one-ring-versus-two at a pinch and retained collinear vertices",
     "are all free, and this very fixture now contains a worked example:",
     "`intersect_edge_shared_ring_pair_evenodd` denotes the single rectangle",
-    "[8,12]x[2,8] and both ports encode it as TWO abutting rings split at",
+    "[8,12]x[2,8], which both ports encoded until 2026-12-16 as TWO abutting rings split at",
     "x=10. Nothing is wrong. A comparison that pins that encoding is an",
     "ADMISSION BARRIER -- it would red a third port, a Skia or Vello rewrite,",
     "or any snap_grid change that moved a coordinate by an ulp -- while still",
@@ -48,10 +48,15 @@
     "ONE BYTE of the output on five such vectors.",
     "",
     "WHAT DOES REACH IT is a PARTIAL edge share that ends at a shared vertex:",
-    "`subtract_across_a_partial_edge_share_tie`, the last vector below, whose",
+    "`subtract_across_a_partial_edge_share_tie`, one of the vectors below, whose",
     "operands are STABLETIE's own. Inverting the tie-break turns its answer",
     "from two unit squares (area 2) into a square and a TRIANGLE (area 1.5) --",
     "the exact symptom that commit names -- and the region law refuses it.",
+    "",
+    "SINCE 2026-12-16 NOTHING REACHES THE TIE. The operands are conformed before",
+    "the sweep and an edge an operand holds twice is cancelled, so no two events",
+    "share all four of those things; both ports have a test that says so",
+    "(`conformed_edges_never_tie_in_the_queue`). The vector stays for its region.",
     "",
     "The five vectors before it stay, for a different reason than the one they",
     "were added for: each puts two rings of ONE operand in contact under a",
@@ -77,26 +82,26 @@
     "min_inside_probes_per_vector": {
       "anchor": 3
     },
-    "_min_inside_probes_per_vector_why": "THE INFORMATION FLOOR, and it exists because min_accepted_per_vector cannot tell a lane that sampled its subject from one that sampled empty plane -- both report a full accept. This one counts the accepted probes that land INSIDE the region being adjudicated, by the SPEC's reading of the operands and not the result's, which is the quantity that actually collapses when the instrument goes blind: 31 to ZERO on union_overlapping_squares with a 1pt spurious ring 100pt away, and 0 of 19 vectors keeping 3 at 10000pt. IT IS CHARGED TO THE ANCHOR LANE, WHICH IS THE LANE IT WAS DERIVED FROM. 3 is the CORPUS MINIMUM over the seedless lattice, set by intersect_edge_shared_ring_pair_evenodd, whose result is the small rectangle [8,12]x[2,8] inside a 20x14 sampling box and which additionally refuses the probes near the internal x=10 edge of its two-ring encoding; the next three are intersect_inner_is_inner and intersect_overlapping_squares at 4 and subtract_across_a_partial_edge_share_tie at 5, the median over the 17 non-empty vectors is 17 and the maximum is 27. The old justification -- `derived from the anchor lane, so the generative lane's 24 draws can only add to it and the floor cannot go flaky` -- was true about the floor's STABILITY and false about what the floor then measured: draws that can only add can also be the only thing there, and the union comparison let them be. A legal re-encoding moves this number UPWARD, not down: fusing those two abutting rings into one deletes the internal edge and returns the probes it was refusing. Note what the floor is NOT: it is not the leak detector. A leak is caught exactly by the containment clause, which needs no probe at all; this floor catches the SECOND thing a leak does, and catches it for any other cause of blindness too.",
+    "_min_inside_probes_per_vector_why": "THE INFORMATION FLOOR, and it exists because min_accepted_per_vector cannot tell a lane that sampled its subject from one that sampled empty plane -- both report a full accept. This one counts the accepted probes that land INSIDE the region being adjudicated, by the SPEC's reading of the operands and not the result's, which is the quantity that actually collapses when the instrument goes blind: 31 to ZERO on union_overlapping_squares with a 1pt spurious ring 100pt away, and 0 of 19 vectors keeping 3 at 10000pt. IT IS CHARGED TO THE ANCHOR LANE, WHICH IS THE LANE IT WAS DERIVED FROM. 3 is the CORPUS MINIMUM over the seedless lattice, set by intersect_edge_shared_ring_pair_evenodd, whose result is the small rectangle [8,12]x[2,8] inside a 20x14 sampling box and which additionally refuses the probes near the x=10 edge its first operand holds twice; the next are intersect_inner_is_inner, intersect_overlapping_squares and intersect_turned_strip_end at 4 and subtract_across_a_partial_edge_share_tie at 5, the median over the 22 non-empty vectors is 15 and the maximum is 27 (2026-12-16). The old justification -- `derived from the anchor lane, so the generative lane's 24 draws can only add to it and the floor cannot go flaky` -- was true about the floor's STABILITY and false about what the floor then measured: draws that can only add can also be the only thing there, and the union comparison let them be. This field used to predict that fusing that vector's two abutting result rings into one would move the number UP, by returning the probes near x=10. They were fused on 2026-12-16 and it stayed 3: the operand has the same edge, and the refusal test reads the operands too. Note what the floor is NOT: it is not the leak detector. A leak is caught exactly by the containment clause, which needs no probe at all; this floor catches the SECOND thing a leak does, and catches it for any other cause of blindness too.",
     "no_information_floor": {
-      "generative": "THE GENERATIVE LANE CARRIES NO PER-VECTOR INFORMATION FLOOR, AND THE REASON IS MEASURED, NOT CONVENIENT. 24 uniform draws over a box the region fills 3/64 of put ZERO probes inside about a third of the time; over 300 seeds, SIX of this family's non-empty vectors each reached 0 at least once -- intersect_overlapping_squares, intersect_inner_is_inner, intersect_edge_shared_ring_pair_evenodd, subtract_overlapping_squares, subtract_from_nonzero_edge_shared_ring_pair and subtract_across_a_partial_edge_share_tie. Any floor of 1 or more on this lane would therefore be FLAKY, and a flaky floor gets lowered until it is vacuous -- the failure this whole block exists to prevent. The information guarantee is the ANCHOR lane's job precisely because that lane is deterministic: it is 64 of the 88 probes and it is floored at 3 above. This lane's job is DISCOVERY, and it is still held to a POPULATION floor (min_accepted_per_vector.generative = 18) and to a fixture-wide total (min_checks_per_probe_lane.generative = 342), so a generative lane that stopped running reds. What is NOT claimed: that this lane could not go blind while the anchor lane stays informative. The two draw from the SAME box, so a blindness that reaches one reaches the other; a defect that hits the stream alone shows up as a population red, not an information red."
+      "generative": "THE GENERATIVE LANE CARRIES NO PER-VECTOR INFORMATION FLOOR, AND THE REASON IS MEASURED, NOT CONVENIENT. 24 uniform draws over a box the region fills 3/64 of put ZERO probes inside about a third of the time; over 300 seeds, SIX of this family's non-empty vectors each reached 0 at least once -- intersect_overlapping_squares, intersect_inner_is_inner, intersect_edge_shared_ring_pair_evenodd, subtract_overlapping_squares, subtract_from_nonzero_edge_shared_ring_pair and subtract_across_a_partial_edge_share_tie. Any floor of 1 or more on this lane would therefore be FLAKY, and a flaky floor gets lowered until it is vacuous -- the failure this whole block exists to prevent. The information guarantee is the ANCHOR lane's job precisely because that lane is deterministic: it is 64 of the 88 probes and it is floored at 3 above. This lane's job is DISCOVERY, and it is still held to a POPULATION floor (min_accepted_per_vector.generative = 18) and to a fixture-wide total (min_checks_per_probe_lane.generative = 432), so a generative lane that stopped running reds. What is NOT claimed: that this lane could not go blind while the anchor lane stays informative. The two draw from the SAME box, so a blindness that reaches one reaches the other; a defect that hits the stream alone shows up as a population red, not an information red."
     },
-    "min_rulable_vectors": 19,
+    "min_rulable_vectors": 24,
     "min_checks_per_probe_lane": {
-      "anchor": 1216,
-      "generative": 342
+      "anchor": 1536,
+      "generative": 432
     },
-    "_min_checks_per_probe_lane_why": "THE FIXTURE-WIDE HALF OF THE SAME REPAIR, and it is not redundant with min_checks_per_lane below: that one is the SUM, and a sum is paid by whichever half has it -- an anchor lane that halved reconciles green behind a generative lane that did not. DERIVED, and the derivation is machine-checked in _checker_config so the two numbers cannot drift apart in this file: min_accepted_per_vector[lane] x min_rulable_vectors, so 64 x 19 = 1216 and 18 x 19 = 342. Measured totals for scale: the anchor lane performs exactly 1216 (it is deterministic and accepts everything), the generative lane 453 to 456 across 300 seeds.",
-    "min_checks_per_lane": 1558,
-    "_min_checks_per_lane_why": "DERIVED, not observed: the sum of min_checks_per_probe_lane, 1216 + 342. Deriving it rather than pinning the measured total (about 1670) is what keeps the generative lane's run-to-run variation from making the floor flaky, while still redding on a vector that went quiet. Kept alongside the per-probe-lane block because the LANGUAGE lane (rust, swift) is the thing --reconcile iterates, and because R5's `every declared floor` reads it; the two are asserted together and a disagreement between them is refused.",
+    "_min_checks_per_probe_lane_why": "THE FIXTURE-WIDE HALF OF THE SAME REPAIR, and it is not redundant with min_checks_per_lane below: that one is the SUM, and a sum is paid by whichever half has it -- an anchor lane that halved reconciles green behind a generative lane that did not. DERIVED, and the derivation is machine-checked in _checker_config so the two numbers cannot drift apart in this file: min_accepted_per_vector[lane] x min_rulable_vectors, so 64 x 24 = 1536 and 18 x 24 = 432. Measured totals for scale: the anchor lane performs exactly 1536 (it is deterministic and accepts everything); at 19 vectors (2026-08-01) the generative lane did 453 to 456 across 300 seeds.",
+    "min_checks_per_lane": 1968,
+    "_min_checks_per_lane_why": "DERIVED, not observed: the sum of min_checks_per_probe_lane, 1536 + 432. Deriving it rather than pinning the measured total (about 2110) is what keeps the generative lane's run-to-run variation from making the floor flaky, while still redding on a vector that went quiet. Kept alongside the per-probe-lane block because the LANGUAGE lane (rust, swift) is the thing --reconcile iterates, and because R5's `every declared floor` reads it; the two are asserted together and a disagreement between them is refused.",
     "min_witnesses": {
-      "union_vectors": 5,
-      "intersect_vectors": 4,
-      "subtract_vectors": 7,
-      "exclude_vectors": 3,
+      "union_vectors": 7,
+      "intersect_vectors": 5,
+      "subtract_vectors": 8,
+      "exclude_vectors": 4,
       "operand_declares_nonzero": 3,
-      "operand_with_multiple_rings": 8,
-      "operands_overlap_in_area": 16
+      "operand_with_multiple_rings": 9,
+      "operands_overlap_in_area": 21
     },
     "_min_witnesses_why": "COUNTING CANNOT SEE COLLINEARITY. This law's denotation has two independent axes -- the four combination clauses, and the fill rule each operand is read under -- and a corpus of any size can exercise one value of each and stay green. The four function floors keep all four clauses run. `operand_declares_nonzero` keeps the non-zero half of `contains` alive: without it the pre-ruling defect (a declared rule silently discarded, so the artist gets a hole they never drew) would be reintroducible with every count healthy. `operand_with_multiple_rings` is the witness for `the rule reads the WHOLE SET at once, not ring by ring`, which is only a claim about sets with more than one ring. `operands_overlap_in_area` keeps disjoint operands from being the whole corpus, which would make intersect and subtract trivially empty and union a concatenation. Each floor equals the authored count, so adding a vector stays green and deleting one reds.",
     "unrulable": {},
@@ -109,7 +114,7 @@
       "provenance": "THE PRE-2026-07-26 SHIPPING BEHAVIOUR, named in this fixture's own _derivation for exclude_overlapping_squares: 'both ports emitting ONE self-touching twelve-vertex ring, because connect_edges cannot tell which of two regions touching at a pinch vertex it is on'. Repaired by the split-at-repeated-vertex post-pass (boolean.rs split_pinched_rings / Boolean.swift splitPinchedRings) and recorded in transcripts/BOOLEAN.md as 'Multi-ring results: FIXED 2026-07-26'. The mutant concatenates every result ring into one, which is that emission. It is a historical wrong answer, not an invented one.",
       "_why_this_one": "It is a bug of ENCODING, and it is the reason the law has a STRUCTURAL half at all: on several of these vectors the concatenated ring SAMPLES CORRECTLY -- even-odd membership over it agrees with the region everywhere -- so the membership clause alone would swallow it. Only `every result ring is simple` refuses it. It is also why the mutant is derived from the OUTPUT: an encoding bug has no expression that does not mention the encoding it corrupts. PER-CLAUSE TEETH, RE-MEASURED 2026-08-01 AFTER F1 (the law has FOUR clauses now and a single count cannot say which are watched): this mutant is rejected 8 times by `every result ring is simple` and ZERO times by membership, by laminarity or by containment. That is honest and it is the point of pairing it with boolean_normalize's, which is rejected 11 / 1 / 1 / 0 across the same four. The membership clause's real teeth in this family are the PORT mutation recorded in subtract_across_a_partial_edge_share_tie's _derivation, and the CONTAINMENT clause's are the F1 speck -- a spurious ring appended to the Rust port's output, which reds all 19 vectors at 0.1pt and 1.0pt, at 100pt, 1000pt and 10000pt. Neither is re-run on every CI pass; extending the registered mutant set to one per clause is docs/CHECKERS.md section 8's open item, and containment is now the clearest candidate because its mutant is two lines and needs no encoding knowledge at all.",
       "min_discriminating": 8,
-      "_min_discriminating_why": "MEASURED on this corpus, 2026-08-01: 8 of 19 rulable vectors. Exactly the vectors whose correct result carries more than one ring -- union_disjoint_squares, exclude_overlapping_squares, subtract_inner_creates_hole, subtract_from_evenodd_declared_donut, intersect_edge_shared_ring_pair_evenodd, exclude_edge_shared_ring_pair_against_inner_square, exclude_from_nonzero_declared_solid_bar and subtract_across_a_partial_edge_share_tie. On the other 11 the concatenation is the identity, and the mutant is honestly toothless there rather than pretended otherwise."
+      "_min_discriminating_why": "MEASURED on this corpus, 2026-12-16: 8 of 24 rulable vectors. Exactly the vectors whose correct result carries more than one ring -- union_disjoint_squares, exclude_overlapping_squares, subtract_inner_creates_hole, subtract_from_evenodd_declared_donut, exclude_edge_shared_ring_pair_against_inner_square, exclude_from_nonzero_declared_solid_bar, subtract_across_a_partial_edge_share_tie and exclude_turned_column_and_row. On the other 16 the concatenation is the identity, and the mutant is honestly toothless there rather than pretended otherwise."
     }
   },
   "vectors": [
@@ -332,7 +337,7 @@
     },
     {
       "name": "intersect_edge_shared_ring_pair_evenodd",
-      "_derivation": "THE WORKED EXAMPLE of why the region and its encoding are different things, and the intersect arm of the same-operand-contact class. The same edge-sharing pair as the vector above, declared nothing and therefore read EVEN-ODD: a ray from (5,5) crosses x=10 twice and x=20 once, three crossings, odd, so the pair still denotes the union [0,20]x[0,10]. B is [8,12]x[2,8], wholly inside it, so A n B IS B: a single 4x6 rectangle of area 24. BOTH PORTS EMIT IT AS TWO RINGS, [8,10]x[2,8] and [10,12]x[2,8], split along the operands' shared edge. That is not a defect and this fixture does not ask them to stop: it is exactly the encoding freedom that makes elementwise ring equality an admission barrier, and the region checker is blind to it while `ring_count: 2` below pins it.",
+      "_derivation": "THE WORKED EXAMPLE of why the region and its encoding are different things, and the intersect arm of the same-operand-contact class. The same edge-sharing pair as the vector above, declared nothing and therefore read EVEN-ODD: a ray from (5,5) crosses x=10 twice and x=20 once, three crossings, odd, so the pair still denotes the union [0,20]x[0,10]. B is [8,12]x[2,8], wholly inside it, so A n B IS B: a single 4x6 rectangle of area 24. UNTIL 2026-12-16 THE PORTS EMITTED IT AS TWO RINGS, [8,10]x[2,8] and [10,12]x[2,8], split along the operand's own shared edge; now the operand's doubled edge is cancelled before the sweep and the answer is the one rectangle. Neither encoding is wrong: the region checker read both as green, and `ring_count` below is what pins the choice.",
       "function": "intersect",
       "a": [
         [[0,0],[10,0],[10,10],[0,10]],
@@ -341,7 +346,7 @@
       "b": [[[8,2],[12,2],[12,8],[8,8]]],
       "expected": {
         "area": 24.0,
-        "ring_count": 2,
+        "ring_count": 1,
         "sample_points": [
           {"point": [9.0,5.0], "inside": true},
           {"point": [11.0,5.0], "inside": true},
@@ -351,7 +356,7 @@
     },
     {
       "name": "exclude_edge_shared_ring_pair_against_inner_square",
-      "_derivation": "The exclude arm of the same-operand-contact class. The same even-odd edge-sharing pair, region [0,20]x[0,10] of area 200, exclusive-or'd with B = [8,12]x[2,8] of area 24, which lies wholly inside it -- so the answer is A minus B, a rectangle with a rectangular hole: 200 - 24 = 176. The ports emit THREE rings: the outer boundary FUSED across the operands' shared edge, and the hole SPLIT along it into [8,10]x[2,8] and [10,12]x[2,8]. Two encoding choices in opposite directions in one answer, and the region is the same either way.",
+      "_derivation": "The exclude arm of the same-operand-contact class. The same even-odd edge-sharing pair, region [0,20]x[0,10] of area 200, exclusive-or'd with B = [8,12]x[2,8] of area 24, which lies wholly inside it -- so the answer is A minus B, a rectangle with a rectangular hole: 200 - 24 = 176. The ports emit TWO rings, the outer boundary and the hole, each FUSED across the operand's own shared edge. Until 2026-12-16 they emitted three: the hole was SPLIT along that edge into [8,10]x[2,8] and [10,12]x[2,8] while the outer boundary was fused. The region is the same either way.",
       "function": "exclude",
       "a": [
         [[0,0],[10,0],[10,10],[0,10]],
@@ -360,7 +365,7 @@
       "b": [[[8,2],[12,2],[12,8],[8,8]]],
       "expected": {
         "area": 176.0,
-        "ring_count": 3,
+        "ring_count": 2,
         "sample_points": [
           {"point": [2.0,5.0], "inside": true},
           {"point": [15.0,5.0], "inside": true},
@@ -413,7 +418,7 @@
     },
     {
       "name": "subtract_across_a_partial_edge_share_tie",
-      "_derivation": "CENSUS ROW 35, THE VECTOR THAT ACTUALLY REACHES IT, and it is the one shape five plausible guesses missed. The operands are STABLETIE's own (`tieSubject` / `tieClipping` in JasSwift/Tests/Algorithms/BooleanTests.swift). A is two rings of ONE operand whose boundaries share the span x=3, y in [2,3] and END AT A SHARED VERTEX (3,3) with collinear edges arriving at it from (3,1) and (3,2) -- a PARTIAL share, which canonicalisation leaves standing, where a FULL shared edge or a bare touching vertex is fused or separated away along with the tie. A is therefore [2,3]x[1,3] (area 2) plus [3,4]x[2,3] (area 1) = 3 under either rule. B is [1,3]x[2,5], area 6. A - B removes y >= 2 from the first ring, leaving [2,3]x[1,2]; the second ring is at x >= 3 and B stops at x = 3, so it survives whole. Two unit squares meeting at the single point (3,2): area 2, ring_count 2. THE MEASUREMENT, 2026-08-01: inverting the sweep queue's tie-break in Boolean.swift (`return a < b` -> `return a > b`, the mutation STABLETIE measured as producing 11,365 area-changing divergences) turns the second ring into the TRIANGLE (2,1) (3,1) (3,2) and the answer into area 1.5 -- 'a triangle where a square belongs', in that commit's words. The region law rejects it at the first probe. So does elementwise ring equality, WHEN AND ONLY WHEN exactly one port is mutated; mutate both and the ring comparison goes green while the region law still reds. See transcripts/CHECKER_RESIDUAL notes and docs/CHECKERS.md.",
+      "_derivation": "CENSUS ROW 35, THE VECTOR THAT ACTUALLY REACHES IT, and it is the one shape five plausible guesses missed. The operands are STABLETIE's own (`tieSubject` / `tieClipping` in JasSwift/Tests/Algorithms/BooleanTests.swift). A is two rings of ONE operand whose boundaries share the span x=3, y in [2,3] and END AT A SHARED VERTEX (3,3) with collinear edges arriving at it from (3,1) and (3,2) -- a PARTIAL share, which canonicalisation leaves standing, where a FULL shared edge or a bare touching vertex is fused or separated away along with the tie. A is therefore [2,3]x[1,3] (area 2) plus [3,4]x[2,3] (area 1) = 3 under either rule. B is [1,3]x[2,5], area 6. A - B removes y >= 2 from the first ring, leaving [2,3]x[1,2]; the second ring is at x >= 3 and B stops at x = 3, so it survives whole. Two unit squares meeting at the single point (3,2): area 2, ring_count 2. THE MEASUREMENT, 2026-08-01: inverting the sweep queue's tie-break in Boolean.swift (`return a < b` -> `return a > b`, the mutation STABLETIE measured as producing 11,365 area-changing divergences) turns the second ring into the TRIANGLE (2,1) (3,1) (3,2) and the answer into area 1.5 -- 'a triangle where a square belongs', in that commit's words. The region law rejects it at the first probe. So does elementwise ring equality, WHEN AND ONLY WHEN exactly one port is mutated; mutate both and the ring comparison goes green while the region law still reds. Since 2026-12-16 the sweep's events never tie (see `_checker_doc`), so that mutation no longer changes anything. See transcripts/CHECKER_RESIDUAL notes and docs/CHECKERS.md.",
       "function": "subtract",
       "a": [
         [[2,1],[3,1],[3,3],[2,3]],
@@ -428,6 +433,122 @@
           {"point": [3.5,2.5], "inside": true},
           {"point": [2.5,2.5], "inside": false},
           {"point": [1.5,4.0], "inside": false}
+        ]
+      }
+    },
+    {
+      "name": "union_turned_strips_sharing_a_base_line",
+      "_derivation": "Every operand is a set of whole cells of a square grid, turned 30 degrees, so the answer is a count of cells. Its edges lie on one line with the other operand's only up to rounding, which is the condition under test: unturned, the same shapes were always right. Three strips 1 high and 1, 2 and 3 wide end at the same corner. A is the union of the first two, as the engine itself returned it (its middle vertices sit a rounding off the line); B is the third, which covers both, so the union is B: 3 cells of 100. Before 2026-12-16 this call never returned, in Rust and in Swift: each split of an edge made another edge to split.",
+      "function": "union",
+      "a": [
+        [[103.66025403141975,113.66025403141975],[108.66025403141975,105.0],[117.3205080665648,109.9999999935476],[125.98076191880037,114.99999988149239]],
+        [[103.66025403141975,113.66025403141975],[112.3205080665648,118.66025402496736],[112.32050806283951,118.66025403141975]]
+      ],
+      "b": [
+        [[100.0,100.0],[125.98076211353316,115.0],[120.98076211353316,123.66025403784438],[95.0,108.66025403784438]]
+      ],
+      "expected": {
+        "area": 300.0,
+        "ring_count": 1,
+        "sample_points": [
+          {"point": [101.8301270189222,106.8301270189222], "inside": true},
+          {"point": [110.49038105676658,111.8301270189222], "inside": true},
+          {"point": [119.15063509461098,116.83012701892218], "inside": true},
+          {"point": [96.8301270189222,115.49038105676658], "inside": false},
+          {"point": [91.8301270189222,124.15063509461098], "inside": false},
+          {"point": [86.8301270189222,132.81088913245534], "inside": false}
+        ]
+      }
+    },
+    {
+      "name": "union_turned_square_in_a_rectangles_corner",
+      "_derivation": "Every operand is a set of whole cells of a square grid, turned 30 degrees, so the answer is a count of cells. Its edges lie on one line with the other operand's only up to rounding, which is the condition under test: unturned, the same shapes were always right. A 1x1 square in the corner of a 2x3 rectangle: the union is the rectangle, 6 cells.",
+      "function": "union",
+      "a": [
+        [[0.0,0.0],[8.660254037844387,4.999999999999999],[3.660254037844388,13.660254037844386],[-4.999999999999999,8.660254037844387]]
+      ],
+      "b": [
+        [[0.0,0.0],[17.320508075688775,9.999999999999998],[2.3205080756887764,35.98076211353316],[-14.999999999999998,25.98076211353316]]
+      ],
+      "expected": {
+        "area": 600.0,
+        "ring_count": 1,
+        "sample_points": [
+          {"point": [1.830127018922194,6.830127018922193], "inside": true},
+          {"point": [-3.1698729810778055,15.49038105676658], "inside": true},
+          {"point": [-8.169872981077805,24.15063509461097], "inside": true},
+          {"point": [10.49038105676658,11.830127018922193], "inside": true},
+          {"point": [-13.169872981077802,32.81088913245535], "inside": false},
+          {"point": [-4.509618943233416,37.81088913245535], "inside": false},
+          {"point": [19.15063509461097,16.83012701892219], "inside": false}
+        ]
+      }
+    },
+    {
+      "name": "intersect_turned_strip_end",
+      "_derivation": "Every operand is a set of whole cells of a square grid, turned 30 degrees, so the answer is a count of cells. Its edges lie on one line with the other operand's only up to rounding, which is the condition under test: unturned, the same shapes were always right. The last cell of a 3x1 strip: the intersection is that cell.",
+      "function": "intersect",
+      "a": [
+        [[100.0,100.0],[125.98076211353316,115.0],[120.98076211353316,123.66025403784438],[95.0,108.66025403784438]]
+      ],
+      "b": [
+        [[117.32050807568878,110.0],[125.98076211353316,115.0],[120.98076211353316,123.66025403784438],[112.32050807568878,118.66025403784438]]
+      ],
+      "expected": {
+        "area": 100.0,
+        "ring_count": 1,
+        "sample_points": [
+          {"point": [119.15063509461098,116.83012701892218], "inside": true},
+          {"point": [101.8301270189222,106.8301270189222], "inside": false},
+          {"point": [96.8301270189222,115.49038105676658], "inside": false},
+          {"point": [91.8301270189222,124.15063509461098], "inside": false}
+        ]
+      }
+    },
+    {
+      "name": "subtract_turned_square_from_a_rectangles_corner",
+      "_derivation": "Every operand is a set of whole cells of a square grid, turned 30 degrees, so the answer is a count of cells. Its edges lie on one line with the other operand's only up to rounding, which is the condition under test: unturned, the same shapes were always right. A 1x1 square cut from the corner of a 2x3 rectangle leaves 5 cells.",
+      "function": "subtract",
+      "a": [
+        [[100.0,100.0],[117.32050807568878,110.0],[102.32050807568878,135.98076211353316],[85.0,125.98076211353316]]
+      ],
+      "b": [
+        [[100.0,100.0],[108.66025403784438,105.0],[103.66025403784438,113.66025403784438],[95.0,108.66025403784438]]
+      ],
+      "expected": {
+        "area": 500.0,
+        "ring_count": 1,
+        "sample_points": [
+          {"point": [96.8301270189222,115.49038105676658], "inside": true},
+          {"point": [91.8301270189222,124.15063509461098], "inside": true},
+          {"point": [110.49038105676658,111.8301270189222], "inside": true},
+          {"point": [105.49038105676658,120.49038105676658], "inside": true},
+          {"point": [101.8301270189222,106.8301270189222], "inside": false},
+          {"point": [86.8301270189222,132.81088913245534], "inside": false},
+          {"point": [95.49038105676658,137.81088913245534], "inside": false}
+        ]
+      }
+    },
+    {
+      "name": "exclude_turned_column_and_row",
+      "_derivation": "Every operand is a set of whole cells of a square grid, turned 30 degrees, so the answer is a count of cells. Its edges lie on one line with the other operand's only up to rounding, which is the condition under test: unturned, the same shapes were always right. A 1x3 column and a 2x1 row share their corner cell: the exclusive-or is the 3 cells held once, two of the column and one of the row, meeting at one point.",
+      "function": "exclude",
+      "a": [
+        [[0.0,0.0],[8.660254037844387,4.999999999999999],[-6.339745962155611,30.98076211353316],[-14.999999999999998,25.98076211353316]]
+      ],
+      "b": [
+        [[0.0,0.0],[17.320508075688775,9.999999999999998],[12.320508075688775,18.660254037844386],[-4.999999999999999,8.660254037844387]]
+      ],
+      "expected": {
+        "area": 300.0,
+        "ring_count": 2,
+        "sample_points": [
+          {"point": [-3.1698729810778055,15.49038105676658], "inside": true},
+          {"point": [-8.169872981077805,24.15063509461097], "inside": true},
+          {"point": [10.49038105676658,11.830127018922193], "inside": true},
+          {"point": [1.830127018922194,6.830127018922193], "inside": false},
+          {"point": [-13.169872981077802,32.81088913245535], "inside": false},
+          {"point": [5.490381056766581,20.49038105676658], "inside": false}
         ]
       }
     }

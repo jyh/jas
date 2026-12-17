@@ -275,6 +275,29 @@
         "indices": [0, 0, 1],
         "vertices": [[0.0, 0.0], [0.0, 1.2e-9]]
       }
+    },
+    {
+      "name": "turned_collinear_spans_apart_have_no_meeting",
+      "function": "split_points",
+      "derivation": "Both spans lie on one line, 30 degrees through (100,100): a from 140 to 150 along it, b from 10 to 130, so 10 lies between them and they do not meet. In exact arithmetic denom is 0; rounded it is about 1e-13 of the product of the lengths and over DENOM_EPS, so s and t are rounding over rounding. A pair is collinear when both ends of one are within COLLINEAR_EPS of the other's line, whatever denom says.",
+      "a": [[221.24355652982143,170.0],[229.9038105676658,175.0]],
+      "b": [[108.66025403784438,105.0],[212.58330249197704,165.0]],
+      "expected": {
+        "points": []
+      }
+    },
+    {
+      "name": "turned_span_inside_another_reports_both_its_ends",
+      "function": "split_points",
+      "derivation": "The same line: a from 10 to 50, b from 90 down to 0. a is inside b, so the overlap is all of a and its ends are a1 (s = 0, t = (90 - 10)/90 = 8/9) and a2 (s = 1, t = (90 - 50)/90 = 4/9). Read as a crossing it gives one point, and the second end of the overlap is never split.",
+      "a": [[108.66025403784438,105.0],[143.30127018922195,125.0]],
+      "b": [[177.94228634059948,145.0],[100.0,100.0]],
+      "expected": {
+        "points": [
+          {"p": [108.66025403784438,105.0], "s": 0.0, "t": 0.8888888888888888, "endpoint": "a1"},
+          {"p": [143.30127018922195,125.0], "s": 1.0, "t": 0.4444444444444444, "endpoint": "a2"}
+        ]
+      }
     }
   ]
 }
