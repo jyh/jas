@@ -15,7 +15,9 @@ use serde_json::Value;
 /// Build a fitted-viewBox SVG thumbnail for a single element.
 /// Returns an empty string for zero-extent or degenerate bounds.
 pub fn preview_svg(elem: &Element) -> String {
-    let (x, y, w, h) = elem.bounds();
+    // Where the element is DRAWN: the body carries its own `transform`, so
+    // the stored box alone frames a turned shape's unturned place (row 521).
+    let (x, y, w, h) = crate::geometry::element::box_in_parent(elem, elem.bounds());
     if !(w.is_finite() && h.is_finite()) || w <= 0.0 || h <= 0.0 {
         return String::new();
     }
@@ -176,6 +178,37 @@ mod tests {
         assert_eq!(path_of(&Value::String("[12, 3]".into())), Some(vec![12, 3]));
         assert_eq!(path_of(&Value::String("[]".into())), None);
         assert_eq!(path_of(&Value::Null), None);
+    }
+
+    /// A turned shape's thumbnail frames it where it is DRAWN (row 521): the
+    /// body carries the element's own `transform`, so a viewBox taken from the
+    /// stored box frames the shape's unturned place. A 100 by 10 bar turned
+    /// 90 degrees about the origin is drawn over x -10..0 and y 0..100 (pt),
+    /// and the stored box (0, 0, 100, 10) holds none of it but the corner.
+    /// Both sides are read from the emitted SVG's viewBox. Twin of the Mac's
+    /// `aTurnedShapesThumbnailFramesItWhereItIsDrawn`.
+    #[test]
+    fn a_turned_shapes_thumbnail_frames_it_where_it_is_drawn() {
+        use crate::geometry::element::{CommonProps, RectElem, Transform};
+        let bar = Element::Rect(RectElem {
+            x: 0.0, y: 0.0, width: 100.0, height: 10.0, rx: 0.0, ry: 0.0,
+            fill: None, stroke: None,
+            common: CommonProps { transform: Some(Transform::rotate(90.0)), ..CommonProps::default() },
+            fill_gradient: None, stroke_gradient: None,
+        });
+        let svg = preview_svg(&bar);
+        let vb: Vec<f64> = between(&svg, "viewBox=\"", '"')[0]
+            .split(' ')
+            .map(|v| v.parse().unwrap())
+            .collect();
+        let px = 96.0 / 72.0;
+        for (x, y) in [(-10.0, 0.0), (0.0, 0.0), (0.0, 100.0), (-10.0, 100.0)] {
+            let (x, y) = (x * px, y * px);
+            assert!(
+                vb[0] <= x + 1e-9 && x <= vb[0] + vb[2] + 1e-9 && vb[1] <= y + 1e-9 && y <= vb[1] + vb[3] + 1e-9,
+                "the drawn corner ({x}, {y}) px is outside viewBox {vb:?}: {svg}"
+            );
+        }
     }
 
     /// This module's own lane-independent arm (the renderer's thumbnail arms

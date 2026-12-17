@@ -107,4 +107,24 @@ import Testing
         #expect(x0 + w0 <= vb[0] + vb[2] + 1e-9 && y0 + h0 <= vb[1] + vb[3] + 1e-9,
                 "content ends inside the box: \(svg)")
     }
+
+    /// A turned shape's thumbnail frames it where it is DRAWN (row 521): the
+    /// body carries the element's own `transform`, so a viewBox taken from the
+    /// stored box frames the shape's unturned place. A 100 by 10 bar turned 90
+    /// degrees about the origin is drawn over x -10..0 and y 0..100 (pt). Twin
+    /// of jas_dioxus's `a_turned_shapes_thumbnail_frames_it_where_it_is_drawn`.
+    @Test func aTurnedShapesThumbnailFramesItWhereItIsDrawn() {
+        let bar = Element.rect(Rect(x: 0, y: 0, width: 100, height: 10, transform: .rotate(90)))
+        let svg = buildPreviewSvg(bar)
+        let vb = numbers(svg, #"viewBox="([-0-9.e]+) ([-0-9.e]+) ([-0-9.e]+) ([-0-9.e]+)""#)
+        #expect(vb.count == 4, "a viewBox is read: \(svg)")
+        guard vb.count == 4 else { return }
+        let px = 96.0 / 72.0
+        for (x, y) in [(-10.0, 0.0), (0.0, 0.0), (0.0, 100.0), (-10.0, 100.0)] {
+            let (x, y) = (x * px, y * px)
+            #expect(vb[0] <= x + 1e-9 && x <= vb[0] + vb[2] + 1e-9
+                        && vb[1] <= y + 1e-9 && y <= vb[1] + vb[3] + 1e-9,
+                    "the drawn corner (\(x), \(y)) px is outside viewBox \(vb): \(svg)")
+        }
+    }
 }
