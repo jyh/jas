@@ -638,18 +638,18 @@ def _moves_in_parent_space(elem, kind) -> bool:
     translating the element's OWN ``transform`` rather than its local
     control points.
 
-    A ``ReferenceElem`` has no geometry of its own, so a whole-element move
-    adds the delta to its transform's ``e``/``f``. That lands the element in
+    A live element with no coordinates of its own (``moves_by_its_transform``)
+    is moved whole by adding the delta to its transform's ``e``/``f``. That lands the element in
     its PARENT's space already, so the element's own transform must be left
     OUT of the conversion — while every ancestor's is still applied.
-    Converting a reference by the full chain moves it along its own rotated
+    Converting it by the full chain moves it along its own rotated
     axes: the exact defect this repair exists to remove, reintroduced one
-    level down. The mover moves a reference whole for ``all`` AND for its
+    level down. The mover moves one whole for ``all`` AND for its
     four bbox corners ``partial([0, 1, 2, 3])``, so the predicate reads the
     element's own control-point count, as in both active ports.
     """
-    from geometry.element import ReferenceElem, control_point_count
-    return (isinstance(elem, ReferenceElem)
+    from geometry.element import control_point_count, moves_by_its_transform
+    return (moves_by_its_transform(elem)
             and selection_kind_is_all(kind, control_point_count(elem)))
 
 

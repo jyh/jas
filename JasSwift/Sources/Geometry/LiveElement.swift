@@ -601,7 +601,7 @@ public struct RecordedElem: Equatable {
                     if let el = working[src] {
                         let derivedId = "$\(counter)"
                         counter += 1
-                        let copy = el.translated(dx: dx, dy: dy)
+                        let copy = el.ownPointsTranslated(dx: dx, dy: dy)
                         working[derivedId] = copy
                         outputIds.append(derivedId)
                     }
@@ -611,7 +611,7 @@ public struct RecordedElem: Equatable {
                 let dy = recordedNum(op.params, "dy")
                 for elemId in recordedStrIds(op.params, "ids") {
                     if let el = working[elemId] {
-                        working[elemId] = el.translated(dx: dx, dy: dy)
+                        working[elemId] = el.ownPointsTranslated(dx: dx, dy: dy)
                     }
                 }
             default:

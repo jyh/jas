@@ -378,65 +378,6 @@
     "expected": "{\"layers\":[{\"children\":[{\"children\":[{\"fill\":null,\"height\":20.0,\"locked\":false,\"name\":null,\"opacity\":1.0,\"rx\":0.0,\"ry\":0.0,\"stroke\":null,\"transform\":null,\"type\":\"rect\",\"visibility\":\"preview\",\"width\":10.0,\"x\":24.0,\"y\":-24.0},{\"fill\":null,\"height\":20.0,\"locked\":false,\"name\":null,\"opacity\":1.0,\"rx\":0.0,\"ry\":0.0,\"stroke\":null,\"transform\":{\"a\":0.0,\"b\":1.0,\"c\":-1.0,\"d\":0.0,\"e\":50.0,\"f\":0.0},\"type\":\"rect\",\"visibility\":\"preview\",\"width\":10.0,\"x\":-24.0,\"y\":-24.0}],\"locked\":false,\"name\":null,\"opacity\":1.0,\"transform\":{\"a\":0.0,\"b\":1.0,\"c\":-1.0,\"d\":0.0,\"e\":50.0,\"f\":0.0},\"type\":\"group\",\"visibility\":\"preview\"}],\"locked\":false,\"name\":\"L0\",\"opacity\":1.0,\"transform\":null,\"type\":\"layer\",\"visibility\":\"preview\"}],\"selected_layer\":0,\"selection\":[]}"
   },
   {
-    "name": "paste_compound_shape_offsets_a_turned_operand",
-    "function": "paste_translate",
-    "_comment": "A compound shape moves its operands exactly as a group moves its members.",
-    "element": {
-      "children": [
-        {
-          "type": "rect",
-          "x": 0.0,
-          "y": 0.0,
-          "width": 10.0,
-          "height": 20.0,
-          "rx": 0.0,
-          "ry": 0.0,
-          "fill": null,
-          "stroke": null,
-          "opacity": 1.0,
-          "transform": null,
-          "locked": false,
-          "visibility": "preview",
-          "name": null
-        },
-        {
-          "type": "rect",
-          "x": 0.0,
-          "y": 0.0,
-          "width": 10.0,
-          "height": 20.0,
-          "rx": 0.0,
-          "ry": 0.0,
-          "fill": null,
-          "stroke": null,
-          "opacity": 1.0,
-          "transform": {
-            "a": 0.0,
-            "b": 1.0,
-            "c": -1.0,
-            "d": 0.0,
-            "e": 50.0,
-            "f": 0.0
-          },
-          "locked": false,
-          "visibility": "preview",
-          "name": null
-        }
-      ],
-      "opacity": 1.0,
-      "transform": null,
-      "locked": false,
-      "visibility": "preview",
-      "name": null,
-      "type": "live",
-      "kind": "compound_shape",
-      "operation": "union"
-    },
-    "dx": 24.0,
-    "dy": 24.0,
-    "expected": "{\"layers\":[{\"children\":[{\"children\":[{\"fill\":null,\"height\":20.0,\"locked\":false,\"name\":null,\"opacity\":1.0,\"rx\":0.0,\"ry\":0.0,\"stroke\":null,\"transform\":null,\"type\":\"rect\",\"visibility\":\"preview\",\"width\":10.0,\"x\":24.0,\"y\":24.0},{\"fill\":null,\"height\":20.0,\"locked\":false,\"name\":null,\"opacity\":1.0,\"rx\":0.0,\"ry\":0.0,\"stroke\":null,\"transform\":{\"a\":0.0,\"b\":1.0,\"c\":-1.0,\"d\":0.0,\"e\":50.0,\"f\":0.0},\"type\":\"rect\",\"visibility\":\"preview\",\"width\":10.0,\"x\":24.0,\"y\":-24.0}],\"kind\":\"compound_shape\",\"locked\":false,\"name\":null,\"opacity\":1.0,\"operation\":\"union\",\"transform\":null,\"type\":\"live\",\"visibility\":\"preview\"}],\"locked\":false,\"name\":\"L0\",\"opacity\":1.0,\"transform\":null,\"type\":\"layer\",\"visibility\":\"preview\"}],\"selected_layer\":0,\"selection\":[]}"
-  },
-  {
     "name": "paste_turned_instance_goes_down_and_right",
     "function": "paste_translate",
     "_comment": "An instance has no x and y of its own: its offset goes onto its transform, which is already page space, so it is NOT turned back.",

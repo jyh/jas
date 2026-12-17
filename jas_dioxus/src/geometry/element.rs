@@ -2758,7 +2758,7 @@ pub fn move_control_points(
         Element::Group(_)
         | Element::Layer(_)
         | Element::Live(_) if kind.is_all(control_point_count(elem)) => {
-            translate_element(elem, dx, dy)
+            translate_own_points(elem, dx, dy)
         }
         _ => elem.clone(),
     }
@@ -3269,8 +3269,44 @@ fn translate_path_commands(d: &[PathCommand], dx: f64, dy: f64) -> Vec<PathComma
         .collect()
 }
 
-/// Translate an element by (dx, dy), recursing into groups.
+/// Whether a move of the whole element is written onto its `transform`: the
+/// live kinds with no coordinates of their own.
+pub fn moves_by_its_transform(elem: &Element) -> bool {
+    use super::live::LiveVariant::*;
+    match elem {
+        Element::Live(v) => match v {
+            Reference(_) | Recorded(_) | Generated(_) | Transformed(_) => true,
+            CompoundShape(_) => false,
+        },
+        _ => false,
+    }
+}
+
+/// Move the element by (dx, dy) as its PARENT sees it.
+///
+/// An element wearing a transform stores points that the transform then maps,
+/// so the offset is turned back through it first. A transform with no inverse
+/// squashes the element onto a line; its points take the offset unchanged, as
+/// a drag's do.
 pub fn translate_element(elem: &Element, dx: f64, dy: f64) -> Element {
+    let inverse = match elem.transform() {
+        Some(t) if !moves_by_its_transform(elem) => t.inverse(),
+        _ => None,
+    };
+    match inverse {
+        Some(inv) => translate_own_points(
+            elem, inv.a * dx + inv.c * dy, inv.b * dx + inv.d * dy),
+        None => translate_own_points(elem, dx, dy),
+    }
+}
+
+/// Add (dx, dy) to the element's own coordinates, INSIDE its transform.
+///
+/// A container's members move by it as their parent's offset, so a turned
+/// member goes the same way as a flat one. A compound shape's operands take it
+/// unturned, because its evaluator reads their points without their
+/// transforms. A live element with no coordinates moves on its `transform`.
+pub fn translate_own_points(elem: &Element, dx: f64, dy: f64) -> Element {
     match elem {
         Element::Line(e) => Element::Line(LineElem {
             x1: e.x1 + dx, y1: e.y1 + dy, x2: e.x2 + dx, y2: e.y2 + dy, ..e.clone()
@@ -3308,7 +3344,7 @@ pub fn translate_element(elem: &Element, dx: f64, dy: f64) -> Element {
             super::live::LiveVariant::CompoundShape(cs) => Element::Live(
                 super::live::LiveVariant::CompoundShape(super::live::CompoundShape {
                     operands: cs.operands.iter()
-                        .map(|c| Rc::new(translate_element(c, dx, dy)))
+                        .map(|c| Rc::new(translate_own_points(c, dx, dy)))
                         .collect(),
                     ..cs.clone()
                 }),

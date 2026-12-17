@@ -20,7 +20,7 @@ use crate::algorithms::boolean::{
     self, canonicalize, PolygonSet, RuledPolygonSet,
 };
 
-use super::element::{translate_element, Bounds, CommonProps, Element, Fill, Stroke, Transform};
+use super::element::{translate_own_points, Bounds, CommonProps, Element, Fill, Stroke, Transform};
 // RECORDED_ELEMENTS.md: the recipe is a normalized op-segment from the journal.
 use crate::document::op_log::PrimitiveOp;
 
@@ -792,7 +792,7 @@ impl RecordedElem {
                         if let Some(el) = working.get(&src) {
                             let derived_id = format!("${counter}");
                             counter += 1;
-                            let copy = translate_element(el, dx, dy);
+                            let copy = translate_own_points(el, dx, dy);
                             working.insert(derived_id.clone(), copy);
                             output_ids.push(derived_id);
                         }
@@ -802,7 +802,7 @@ impl RecordedElem {
                     let (dx, dy) = (num(&op.params, "dx"), num(&op.params, "dy"));
                     for id in str_ids(op.params.get("ids")) {
                         if let Some(el) = working.get(&id) {
-                            let moved = translate_element(el, dx, dy);
+                            let moved = translate_own_points(el, dx, dy);
                             working.insert(id, moved);
                         }
                     }

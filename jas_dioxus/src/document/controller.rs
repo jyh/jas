@@ -1214,12 +1214,12 @@ impl Controller {
     /// True when `move_control_points` implements this move by translating
     /// the element's OWN `transform` rather than its local control points.
     ///
-    /// A reference has no geometry of its own, so a whole-element move adds
-    /// the delta to its `common.transform`'s `e`/`f` (see the Reference arm of
-    /// `translate_element`). That lands the element in its PARENT's space
+    /// A live element with no coordinates of its own (`moves_by_its_transform`)
+    /// moves whole by adding the delta to its `common.transform`'s `e`/`f` (see
+    /// `translate_own_points`). That lands the element in its PARENT's space
     /// already, so the element's own transform must be left OUT of the
-    /// conversion — while every ancestor's is still applied. Converting a
-    /// reference by the full chain moves it along its own rotated axes: the
+    /// conversion — while every ancestor's is still applied. Converting it
+    /// by the full chain moves it along its own rotated axes: the
     /// exact defect this repair exists to remove, reintroduced one level down.
     ///
     /// The `is_all` total is read from `control_point_count` rather than
@@ -1228,9 +1228,8 @@ impl Controller {
     /// comment already records. Twin: the reference's
     /// `_moves_in_parent_space`.
     fn moves_in_parent_space(elem: &Element, kind: &SelectionKind) -> bool {
-        use crate::geometry::element::control_point_count;
-        matches!(elem, Element::Live(crate::geometry::live::LiveVariant::Reference(_)))
-            && kind.is_all(control_point_count(elem))
+        use crate::geometry::element::{control_point_count, moves_by_its_transform};
+        moves_by_its_transform(elem) && kind.is_all(control_point_count(elem))
     }
 
     /// Map a DOCUMENT-space delta to `path`'s LOCAL space.
