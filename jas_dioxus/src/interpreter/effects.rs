@@ -4768,18 +4768,21 @@ fn artboard_translate_from_preview(
     // recursion into nested groups for the layer-spans-multiple-
     // artboards case is a refinement.
     if dx != 0.0 || dy != 0.0 {
-        use crate::geometry::element::{translate_element, Element, LayerElem};
+        use crate::geometry::element::{Element, LayerElem};
         use std::rc::Rc;
-        let new_layers: Vec<Element> = new_doc
+        let doc = &new_doc;
+        let new_layers: Vec<Element> = doc
             .layers
             .iter()
-            .map(|layer| match layer {
+            .enumerate()
+            .map(|(li, layer)| match layer {
                 Element::Layer(le) => {
                     let new_children: Vec<Rc<Element>> = le
                         .children
                         .iter()
-                        .map(|child| {
-                            let bounds = crate::geometry::element::box_in_parent(child, child.bounds());
+                        .enumerate()
+                        .map(|(ci, child)| {
+                            let bounds = member_box_on_page(doc, li, ci, child);
                             let mut containers: Vec<&str> = Vec::new();
                             for (id, ab) in &artboard_bounds {
                                 if artboard_contains_element_bounds(*ab, bounds) {
@@ -4789,7 +4792,7 @@ fn artboard_translate_from_preview(
                             if containers.len() == 1
                                 && target_ids.iter().any(|id| id == containers[0])
                             {
-                                Rc::new(translate_element(child, dx, dy))
+                                Rc::new(member_moved_on_page(doc, li, ci, child, dx, dy))
                             } else {
                                 Rc::clone(child)
                             }
@@ -4821,7 +4824,7 @@ fn artboard_translate_from_preview(
     // in BOTH source and duplicate at the start of drag (overlap),
     // so the "exactly one" check fails. Explicit paths bypass that.
     if dx != 0.0 || dy != 0.0 {
-        use crate::geometry::element::{translate_element, Element, LayerElem};
+        use crate::geometry::element::{Element, LayerElem};
         use std::rc::Rc;
         let dup_paths: Vec<Vec<usize>> = store
             .eval_context()
@@ -4866,7 +4869,7 @@ fn artboard_translate_from_preview(
                             .enumerate()
                             .map(|(ci, child)| {
                                 if layer_dup_paths.iter().any(|&i| i == ci) {
-                                    Rc::new(translate_element(child, dx, dy))
+                                    Rc::new(member_moved_on_page(&new_doc, li, ci, child, dx, dy))
                                 } else {
                                     Rc::clone(child)
                                 }
@@ -4886,6 +4889,44 @@ fn artboard_translate_from_preview(
     }
 
     model.set_document_unbracketed(new_doc, NonUndoableIntent::LiveDrag);
+}
+
+/// The box of the layer member at `[li, ci]` ON THE PAGE, where the artboards
+/// are: its corners through its own transform and its layer's
+/// ([`accumulated_transform`]), boxed. The leaf is `bounds()`, as before; only
+/// the frame changed (a turned layer's member used to be judged by its box in
+/// the LAYER's frame).
+///
+/// [`accumulated_transform`]: crate::document::evaluated_bounds::accumulated_transform
+fn member_box_on_page(
+    doc: &crate::document::document::Document,
+    li: usize,
+    ci: usize,
+    child: &crate::geometry::element::Element,
+) -> (f64, f64, f64, f64) {
+    let own = child.bounds();
+    match crate::document::evaluated_bounds::accumulated_transform(doc, &[li, ci], true) {
+        Some(t) => crate::geometry::element::aabb_through(own, &t),
+        None => own,
+    }
+}
+
+/// The layer member at `[li, ci]` moved by (dx, dy) ON THE PAGE, the
+/// artboard's displacement: the offset is turned back through its layer
+/// ([`element_moved_on_page`]). `child` answers a path that does not resolve,
+/// which these callers never pass.
+///
+/// [`element_moved_on_page`]: crate::document::evaluated_bounds::element_moved_on_page
+fn member_moved_on_page(
+    doc: &crate::document::document::Document,
+    li: usize,
+    ci: usize,
+    child: &crate::geometry::element::Element,
+    dx: f64,
+    dy: f64,
+) -> crate::geometry::element::Element {
+    crate::document::evaluated_bounds::element_moved_on_page(doc, &[li, ci], dx, dy)
+        .unwrap_or_else(|| crate::geometry::element::translate_element(child, dx, dy))
 }
 
 /// True iff `inner` (an element's axis-aligned bounding box) is
@@ -5191,8 +5232,8 @@ fn artboard_duplicate_init(model: &mut Model, store: &mut StateStore) {
                 let mut new_children: Vec<Rc<Element>> = le.children.clone();
                 let original_count = le.children.len();
                 let mut appended = 0usize;
-                for child in &le.children {
-                    let bounds = crate::geometry::element::box_in_parent(child, child.bounds());
+                for (ci, child) in le.children.iter().enumerate() {
+                    let bounds = member_box_on_page(&new_doc, layer_idx, ci, child);
                     let mut containers: Vec<&str> = Vec::new();
                     for (id, ab) in &artboard_bounds {
                         if artboard_contains_element_bounds(*ab, bounds) {
