@@ -54,7 +54,6 @@ private func run(_ what: String, again: (x: Double, y: Double), tool: @autoclosu
         for door in ["key", "menu"] {
             let tool = tool(), model = Model(), ctx = context(model)
             let pb = NSPasteboard(name: NSPasteboard.Name(rawValue: "jas.tests.typing.\(UUID().uuidString)"))
-            defer { pb.releaseGlobally() }
             pasteboard(tool, pb)
             open(tool, ctx)
             #expect(tool.isEditing(), "\(what): the gesture opened a session")
@@ -126,7 +125,6 @@ private func run(_ what: String, again: (x: Double, y: Double), tool: @autoclosu
     ]
     for c in cases {
         let pb = NSPasteboard(name: NSPasteboard.Name(rawValue: "jas.tests.ctx.\(UUID().uuidString)"))
-        defer { pb.releaseGlobally() }
         pb.clearContents()
         let model = Model(), ctx = context(model), tool = TypeTool(), view = CanvasNSView()
         tool.pasteboard = pb; view.pasteboard = pb; view.controller = Controller(model: model)
@@ -153,7 +151,6 @@ private func run(_ what: String, again: (x: Double, y: Double), tool: @autoclosu
     for action in ["paste", "paste_in_place", "paste_preserving_layers"] {
         let (tool, model, _) = typingOnEmptyCanvas("abc")
         let pb = NSPasteboard(name: NSPasteboard.Name(rawValue: "jas.tests.typing.\(UUID().uuidString)"))
-        defer { pb.releaseGlobally() }
         pb.clearContents(); pb.setString("XY", forType: .string)
         tool.pasteboard = pb
         #expect(MenuActions.runInTextSession(action, model: model), "\(action)")

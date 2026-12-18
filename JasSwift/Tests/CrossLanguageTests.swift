@@ -4882,8 +4882,9 @@ private func runGestureModel(_ tc: [String: Any], opening: Bool = false,
     guard let ws = WorkspaceData.load() else {
         fatalError("workspace.json failed to load")
     }
+    // Never `releaseGlobally()` a test's pasteboard: the suite hangs on CI when
+    // tests do (BareVerbLawTests says how that was found, 2026-12-02).
     let pasteboard = NSPasteboard.withUniqueName()
-    defer { pasteboard.releaseGlobally() }
     guard var tool = scriptTool(toolId, in: ws, pasteboard: pasteboard) else {
         fatalError("workspace declares no tool '\(toolId)' (or it failed to parse)")
     }
