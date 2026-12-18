@@ -640,14 +640,14 @@ mod tests {
         let base = styled_area(200.0);
         let set = |f: &dyn Fn(&mut TextElem)| { let mut e = base.clone(); f(&mut e); e };
         let mut starts = std::collections::BTreeSet::new();
-        for (name, e) in [
-            ("styled", set(&|_| {})),
-            ("a set leading", set(&|e| e.line_height = "31pt".into())),
-            ("an auto leading", set(&|e| e.tspans[0].jas_auto_leading = Some(150.0))),
-            ("tracked", set(&|e| e.letter_spacing = "0.2em".into())),
-            ("raised and smaller", set(&|e| e.baseline_shift = "super".into())),
-            ("indented and centred", set(&|e| { e.tspans[0].jas_left_indent = Some(30.0); e.tspans[0].text_align = Some("center".into()); })),
-            ("flat and tracked", set(&|e| { e.tspans[2].font_weight = None; e.letter_spacing = "0.2em".into(); })),
+        for (name, pitch, e) in [
+            ("styled", 20.0, set(&|_| {})),
+            ("a set leading", 31.0, set(&|e| e.line_height = "31pt".into())),
+            ("an auto leading", 30.0, set(&|e| e.tspans[0].jas_auto_leading = Some(150.0))),
+            ("tracked", 20.0, set(&|e| e.letter_spacing = "0.2em".into())),
+            ("raised and smaller", 14.0, set(&|e| e.baseline_shift = "super".into())),
+            ("indented and centred", 20.0, set(&|e| { e.tspans[0].jas_left_indent = Some(30.0); e.tspans[0].text_align = Some("center".into()); })),
+            ("flat and tracked", 20.0, set(&|e| { e.tspans[2].font_weight = None; e.letter_spacing = "0.2em".into(); })),
         ] {
             let seen = std::cell::RefCell::new(Vec::new());
             let m = faces(&seen);
@@ -655,6 +655,8 @@ mod tests {
             let layout = layout_as_drawn(&e, &|f| m(f).expect("a measurer"));
             let dy = baseline_shift(&e).unwrap().1;
             assert_eq!(layout.lines.len(), plan.lines.len(), "{name}");
+            let step = plan.lines[1].baseline_y - plan.lines[0].baseline_y;
+            assert!((step - pitch).abs() < 1e-9, "{name}: {step}");
             for (l, p) in layout.lines.iter().zip(&plan.lines) {
                 assert_eq!((l.start, layout.glyphs[l.glyph_start].x, l.baseline_y + dy), (p.runs[0].start, p.runs[0].x, p.baseline_y), "{name}");
             }

@@ -189,6 +189,16 @@ mod tests {
         assert_eq!(again.len(), 3);
     }
 
+    /// Tracked letters wrap at the width they are drawn at: the same words on
+    /// one line without it.
+    #[test]
+    fn tracked_letters_wrap_where_they_are_drawn() {
+        let lines = |d: &Document| saved(d).matches("<tspan x=").count();
+        assert_eq!(saved(&area("ii ii")), "ii ii");
+        let tracked = document_to_svg(&area("ii ii")).replace(r#" style="inline"#, r#" letter-spacing="1em" style="inline"#);
+        assert_eq!(lines(&svg_to_document(&tracked)), 2);
+    }
+
     /// A line is written where the paragraph's alignment puts it.
     #[test]
     fn an_aligned_line_is_saved_at_its_own_place() {
@@ -208,6 +218,9 @@ mod tests {
         let two = r#"<tspan x="10" y="50">one</tspan><tspan x="10" dy="24">two</tspan>"#;
         assert_eq!(all(&theirs(two)), "one\ntwo");
         assert_eq!(all(&theirs(&format!(r#"<tspan font-weight="bold">{two}</tspan>"#))), "one\ntwo", "one level down");
+        // Two columns, named by their `x` alone, are two texts.
+        let columns = theirs(r#"<tspan x="10">one</tspan><tspan x="60">two</tspan>"#);
+        assert_eq!(columns.layers[0].children().unwrap().len(), 2);
         // Letters a file raises with no `x` are raised.
         for up in [r#"dy="-8""#, r#"y="42""#] {
             match &**theirs(&format!("<tspan>x</tspan><tspan {up}>2</tspan>")).layers[0].children().unwrap().first().unwrap() {

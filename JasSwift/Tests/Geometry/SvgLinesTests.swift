@@ -50,6 +50,14 @@ private func area(_ words: String) -> Document {
     #expect(again(d) == ["wwww ", "bold wwww wwww", " wwww"])
 }
 
+/// Tracked letters wrap at the width they are drawn at: the same words on one
+/// line without it.
+@Test func trackedLettersWrapWhereTheyAreDrawn() {
+    #expect(saved(area("ii ii")) == "ii ii")
+    let tracked = documentToSvg(area("ii ii")).replacingOccurrences(of: #" style="inline"#, with: #" letter-spacing="1em" style="inline"#)
+    #expect(saved(svgToDocument(tracked)).components(separatedBy: "<tspan x=").count == 3)
+}
+
 /// A line is written where the paragraph's alignment puts it.
 @Test func anAlignedLineIsSavedAtItsOwnPlace() {
     let d = area(#"<tspan jas:role="paragraph" text-align="right"></tspan><tspan>w</tspan>"#)
@@ -69,6 +77,8 @@ private func area(_ words: String) -> Document {
     let two = #"<tspan x="10" y="50">one</tspan><tspan x="10" dy="24">two</tspan>"#
     #expect(all(theirs(two)) == "one\ntwo")
     #expect(all(theirs(#"<tspan font-weight="bold">"# + two + "</tspan>")) == "one\ntwo", "one level down")
+    // Two columns, named by their `x` alone, are two texts.
+    #expect(theirs(#"<tspan x="10">one</tspan><tspan x="60">two</tspan>"#).layers[0].children.count == 2)
     // Letters a file raises with no `x` are raised.
     for up in [#"dy="-8""#, #"y="42""#] {
         guard case .text(let t)? = theirs("<tspan>x</tspan><tspan \(up)>2</tspan>").layers[0].children.first else { Issue.record("expected a text"); continue }
