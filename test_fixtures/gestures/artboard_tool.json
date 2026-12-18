@@ -108,8 +108,8 @@
   },
   {
     "_doc": [
-      "A resize from a corner at 200 %, to an odd pixel: the dragged edges land on whole points (10.5",
-      "is 11) and the edges opposite do not move, though the sides are 169.5 and 139.5 long."
+      "A resize from a corner at 200 %, to an odd pixel: the sides, 169.5 and 139.5 long, land on whole",
+      "points (170 and 140) and the edges opposite do not move."
     ],
     "name": "artboard_resize_keeps_the_far_edges",
     "setup_svg": "turned_layer_on_an_artboard.svg",
@@ -157,6 +157,158 @@
     ],
     "expected_json": "artboard_resize_keeps_the_far_edges_expected.json",
     "expected_can_undo": true
+  },
+  {
+    "_doc": [
+      "The same with Shift: 169.5 by 141.25 is 170 by 141, as near to 180 by 150 as whole points go, and",
+      "the far edges stay."
+    ],
+    "name": "artboard_resize_shift_keeps_the_proportion",
+    "setup_svg": "turned_layer_on_an_artboard.svg",
+    "tool": "artboard",
+    "view": {
+      "zoom_level": 2.0,
+      "view_offset_x": 100.0,
+      "view_offset_y": 50.0,
+      "viewport_w": 800.0,
+      "viewport_h": 600.0
+    },
+    "events": [
+      {
+        "kind": "press",
+        "x": 400,
+        "y": 300
+      },
+      {
+        "kind": "release",
+        "x": 400,
+        "y": 300
+      },
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 50,
+        "shift": true
+      },
+      {
+        "kind": "move",
+        "x": 110,
+        "y": 60,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "move",
+        "x": 121,
+        "y": 71,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 121,
+        "y": 71,
+        "shift": true
+      }
+    ],
+    "expected_json": "artboard_resize_shift_keeps_the_proportion_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "_doc": [
+      "The left edge with Alt, to 10.5: it lands on 11 and the right one on 169, so the centre stays at 90."
+    ],
+    "name": "artboard_resize_alt_keeps_the_centre",
+    "setup_svg": "turned_layer_on_an_artboard.svg",
+    "tool": "artboard",
+    "view": {
+      "zoom_level": 2.0,
+      "view_offset_x": 100.0,
+      "view_offset_y": 50.0,
+      "viewport_w": 800.0,
+      "viewport_h": 600.0
+    },
+    "events": [
+      {
+        "kind": "press",
+        "x": 400,
+        "y": 300
+      },
+      {
+        "kind": "release",
+        "x": 400,
+        "y": 300
+      },
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 200,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 110,
+        "y": 200,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 121,
+        "y": 200,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 121,
+        "y": 200,
+        "alt": true
+      }
+    ],
+    "expected_json": "artboard_resize_alt_keeps_the_centre_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "_doc": [
+      "A drag whose release never came (the button went up outside the window), then a click: nothing is",
+      "made, and the document the drag kept is let go."
+    ],
+    "name": "artboard_create_lost_release",
+    "setup_svg": "turned_layer_on_an_artboard.svg",
+    "tool": "artboard",
+    "view": {
+      "zoom_level": 2.0,
+      "view_offset_x": 100.0,
+      "view_offset_y": 50.0,
+      "viewport_w": 800.0,
+      "viewport_h": 600.0
+    },
+    "events": [
+      {
+        "kind": "press",
+        "x": 600,
+        "y": 500
+      },
+      {
+        "kind": "move",
+        "x": 640,
+        "y": 540,
+        "dragging": true
+      },
+      {
+        "kind": "press",
+        "x": 600,
+        "y": 500
+      },
+      {
+        "kind": "release",
+        "x": 600,
+        "y": 500
+      }
+    ],
+    "expected_json": "artboard_create_lost_release_expected.json",
+    "expected_can_undo": false
   },
   {
     "_doc": [

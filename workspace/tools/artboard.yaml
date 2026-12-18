@@ -245,10 +245,9 @@ handlers:
             cursor_x: "event.doc_x"
             cursor_y: "event.doc_y"
     # Whatever the drag was, it is over, and so is the document kept to go
-    # back to: the next dialog to close would go back to it.
-    - if: "tool.artboard.moved"
-      then:
-        - "doc.preview.clear": {}
+    # back to: the next dialog to close would go back to it. At every
+    # release, so one kept by a drag whose release never came goes too.
+    - "doc.preview.clear": {}
     # A plain click (no drag) on an artboard that was already selected:
     # the selection narrows to it now, at mouseup. A press on an unselected
     # artboard selected it at mousedown, so click_narrows is null there.
