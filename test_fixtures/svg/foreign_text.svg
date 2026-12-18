@@ -64,6 +64,31 @@
     <text x="110" y="200" font-size="12">H<tspan baseline-shift="sub">2</tspan>O<tspan style="baseline-shift:super;font-size:50%">+</tspan></text>
     <!-- a step to the side, and a step for the whole -->
     <text x="110" y="220" dx="5" dy=".5em" font-size="10">a<tspan dx="2">b</tspan></text>
+    <!-- a line end the file has already -->
+    <text font-size="10" xml:space="preserve"><tspan x="160" y="20">one&#10;</tspan><tspan x="160" y="32">two</tspan></text>
+    <!-- one under the other, but not at one place -->
+    <text font-size="10"><tspan x="160" y="50">here</tspan><tspan x="170" y="62">there</tspan></text>
+    <!-- a step is the first letters', not the indentation's -->
+    <text x="160" y="80" dx="5" font-size="10">
+      <tspan>a</tspan>
+    </text>
+    <!-- a tspan that holds only indentation -->
+    <text x="160" y="100" font-size="10"><tspan font-weight="bold"> </tspan>ab</text>
+    <!-- a tspan turned, and one inside it -->
+    <text x="160" y="140" font-size="10"><tspan rotate="45">a<tspan font-weight="bold">b</tspan></tspan></text>
+    <!-- places along a path are the path's -->
+    <text font-size="10"><textPath path="M10 398 L190 398"><tspan x="5">one</tspan> <tspan x="50">two</tspan></textPath></text>
+    <!-- columns that have a name -->
+    <text font-size="10"><title>pair</title><tspan x="160" y="160">a</tspan><tspan x="180" y="160">b</tspan></text>
+    <!-- a style that keeps lines folds spaces; a sheet or a style is not this app's spelling -->
+    <text x="160" y="180" font-size="10" style="white-space: pre-line">a  b</text>
+    <text x="160" y="200" font-family="sans-serif" font-size="10" fill="#000" stroke="none" class="x">a  b</text>
+    <text x="160" y="220" font-family="sans-serif" font-size="10" fill="#000" stroke="none" style="kerning:auto">a  b</text>
+    <!-- this app's own words, laid out by another hand -->
+    <text x="160" y="240" font-family="sans-serif" font-size="10" fill="#000" stroke="none">
+      <tspan>a  </tspan>
+      <tspan font-weight="bold">b</tspan>
+    </text>
     <!-- centred on its place, up and down -->
     <text x="110" y="240" font-size="100" dominant-baseline="central">c</text>
   </g>

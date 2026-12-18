@@ -4,6 +4,7 @@
        writes one. The two must import identically. -->
   <defs>
     <g id="logo"><rect x="0" y="0" width="9" height="9" fill="rgb(0,255,0)" stroke="none"/></g>
+    <linearGradient id="fade"><stop offset="0" stop-color="rgb(255,0,0)"/><stop offset="1" stop-color="rgb(0,0,255)"/></linearGradient>
   </defs>
   <g inkscape:groupmode="layer" inkscape:label="Salt &amp; &quot;Pepper&quot; — &amp;lt;">
     <rect x="10" y="0" width="30" height="12" fill="rgb(255,0,0)"/>
@@ -42,5 +43,11 @@
     <circle cx="0" cy="0" r="5" fill="rgb(0,0,0)" transform="translate(130,100)"/>
     <g transform="translate(0,120)"><circle cx="0" cy="0" r="5" fill="rgb(0,0,255)" transform="translate(110,0)"/><circle cx="0" cy="0" r="5" fill="rgb(0,0,255)" transform="translate(130,0)"/></g>
     <use href="#logo" transform="translate(110,140)"/>
+    <g><rect x="0" y="0" width="9" height="9" fill="rgb(255,0,0)" stroke="none" transform="translate(150,20)"/></g>
+    <g><text x="0" y="0" font-family="sans-serif" font-size="10" fill="rgb(0,0,0)" stroke="none" transform="translate(150,50)">ab</text></g>
+    <rect x="0" y="0" width="9" height="9" fill="rgb(0,255,0)" stroke="none" transform="translate(150,60)"/>
+    <g opacity="0.5" transform="translate(150,80)"><rect x="0" y="0" width="9" height="9" fill="rgb(0,0,0)" opacity="0.5"/></g>
+    <g><g transform="translate(150,100)"><g data-jas-live="transformed" data-jas-scale-strokes="false" data-jas-matrix="matrix(2,0,0,1,0,0)" transform="matrix(2,0,0,1,0,0)"><rect x="0" y="0" width="9" height="9" fill="rgb(0,0,255)" stroke="none"/></g></g></g>
+    <rect x="150" y="120" width="30" height="12" fill="url(#fade)"/>
   </g>
 </svg>

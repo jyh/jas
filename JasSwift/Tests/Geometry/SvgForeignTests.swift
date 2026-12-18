@@ -90,6 +90,17 @@ private let svgFixtures = URL(fileURLWithPath: #filePath)
     #expect(doc.layers.map { $0.children.compactMap(\.id) } == [["a", "b"], ["c"], ["d", "e"]])
 }
 
+/// Ten uses of ten uses, ten deep, are ten thousand million shapes. The file
+/// opens with those there is room for.
+@Test func usesOfUsesStopAtTheRoom() throws {
+    var defs = #"<rect id="u0" width="1" height="1"/>"#
+    for i in 1..<11 { defs += "<g id=\"u\(i)\">" + String(repeating: "<use href=\"#u\(i - 1)\"/>", count: 10) + "</g>" }
+    let root = try #require(svgRootElement("<svg xmlns=\"x\"><defs>\(defs)</defs><use href=\"#u10\"/></svg>"))
+    settleForeignSvg(root, unit: 0.75)
+    func count(_ e: XMLElement) -> Int { 1 + (e.children ?? []).compactMap { $0 as? XMLElement }.reduce(0) { $0 + count($1) } }
+    #expect((1000..<800_000).contains(count(root)))
+}
+
 /// The spaces of a flat text this app wrote are its own, however many.
 @Test func aSavedTextsSpacesAndLinesAreKept() {
     let flat = #"<text x="1" y="2" font-family="Arial" font-size="12" fill="none" stroke="none">"#

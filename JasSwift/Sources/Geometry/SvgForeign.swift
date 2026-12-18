@@ -20,8 +20,6 @@ private let fontNames = ["font-family", "font-size", "font-weight", "font-style"
                          "text-anchor", "text-decoration", "letter-spacing", "line-height", "dominant-baseline"]
 /// The shapes a reader reads, text aside.
 private let shapeTags: Set<String> = ["rect", "circle", "ellipse", "line", "polyline", "polygon", "path"]
-/// What a tspan says of its own place, which nothing inside it repeats.
-private let placeNames: Set<String> = ["x", "y", "dx", "dy", "rotate", "transform", "id", "class", "style", "textLength"]
 
 private extension XMLElement {
     func said(_ p: String) -> String? { attribute(forName: p)?.stringValue }
@@ -300,8 +298,6 @@ private func openFont(_ node: XMLElement) {
 
 // MARK: - Uses
 
-/// What a file may hold its drawing in without drawing it there.
-private let notDrawn: Set<String> = ["defs", "symbol", "clipPath", "mask", "pattern", "marker"]
 /// The most elements the uses of one file may open into.
 private let useRoom = 400_000
 
@@ -360,8 +356,6 @@ private final class Opening {
     func walk(_ node: XMLElement) {
         for child in elements(node) {
             switch child.tag {
-            // Their contents are drawn by the uses alone.
-            case let t where notDrawn.contains(t): break
             case "use": settleUse(child)
             case "textPath": bringPath(child)
             default: walk(child)
@@ -886,7 +880,6 @@ private func paintOf(_ named: [String: String]) -> [String: String] {
 /// they are in says; `nil` for the text itself. `next` is the place waiting for
 /// the next letters.
 private func gather(_ node: XMLElement, _ outer: [String: String]?, _ here: Above, _ ours: Bool, _ next: inout Place, _ out: inout [Run]) {
-    var own = outer
     var pieces: [XMLNode] = []
     // Letters a comment splits are one piece, as Rust reads them.
     for child in node.children ?? [] {
@@ -907,11 +900,9 @@ private func gather(_ node: XMLElement, _ outer: [String: String]?, _ here: Abov
             if text.isEmpty { continue }
             // The file's indentation is no letter, and takes no place.
             let letters = !trimmed(text).isEmpty || (here.keepSpaces && !text.contains("\n"))
-            out.append(Run(attrs: own ?? [:], named: here.named, text: text, bare: own == nil, keepSpaces: here.keepSpaces,
+            out.append(Run(attrs: outer ?? [:], named: here.named, text: text, bare: outer == nil, keepSpaces: here.keepSpaces,
                            font: here.font, at: letters ? next : Place()))
             if letters { next = Place() }
-            // What a tspan says of its own place is the first letters' alone.
-            own = own?.filter { !placeNames.contains($0.key) }
         } else if let e = child as? XMLElement {
             let link = e.tag == "a"
             guard link || e.tag == "tspan" else { continue }
@@ -925,11 +916,11 @@ private func gather(_ node: XMLElement, _ outer: [String: String]?, _ here: Abov
             }
             var says: [String: String] = [:]
             if !link { for a in e.attributes ?? [] { if let n = a.name { says[n] = a.stringValue ?? "" } } }
-            for (p, v) in own ?? [:] where !placeNames.contains(p) && says[p] == nil { says[p] = v }
+            for (p, v) in outer ?? [:] where says[p] == nil { says[p] = v }
             let before = out.count
-            gather(e, !link || own != nil ? says : nil, inner, ours, &next, &out)
+            gather(e, !link || outer != nil ? says : nil, inner, ours, &next, &out)
             // An empty tspan of the text's own: a paragraph mark.
-            if out.count == before, own == nil, !link {
+            if out.count == before, outer == nil, !link {
                 out.append(Run(attrs: says, named: inner.named, text: "", bare: false, keepSpaces: inner.keepSpaces, font: inner.font))
             }
         }

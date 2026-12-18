@@ -38,8 +38,6 @@ const FONT: &[&str] = &[
 ];
 /// The shapes a reader reads, text aside.
 const SHAPES: &[&str] = &["rect", "circle", "ellipse", "line", "polyline", "polygon", "path"];
-/// What a tspan says of its own place, which nothing inside it repeats.
-const PLACE: &[&str] = &["x", "y", "dx", "dy", "rotate", "transform", "id", "class", "style", "textLength"];
 
 // ---------------------------------------------------------------------------
 // Numbers
@@ -190,8 +188,6 @@ fn open_font(node: &mut XmlNode) {
 // Uses
 // ---------------------------------------------------------------------------
 
-/// What a file may hold its drawing in without drawing it there.
-const NOT_DRAWN: &[&str] = &["defs", "symbol", "clipPath", "mask", "pattern", "marker"];
 /// The most elements the uses of one file may open into.
 const USE_ROOM: usize = 400_000;
 
@@ -260,8 +256,6 @@ impl<'a> Opening<'a> {
     fn walk(&mut self, node: &mut XmlNode) {
         for child in &mut node.children {
             match strip_ns(&child.tag) {
-                // Their contents are drawn by the uses alone.
-                t if NOT_DRAWN.contains(&t) => {}
                 "use" => self.settle_use(child),
                 "textPath" => self.bring_path(child),
                 _ => self.walk(child),
@@ -799,7 +793,6 @@ fn paint_of(named: &HashMap<&'static str, String>) -> HashMap<&'static str, Stri
 /// are in says; `None` for the text itself. `next` is the place waiting for the
 /// next letters.
 fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Above, ours: bool, next: &mut Place, out: &mut Vec<Run>) {
-    let mut own = outer.cloned();
     for mut child in std::mem::take(&mut node.children) {
         match strip_ns(&child.tag) {
             TEXT => {
@@ -807,12 +800,10 @@ fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Ab
                 // The file's indentation is no letter, and takes no place.
                 let letters = !text.trim().is_empty() || (here.keep_spaces && !text.contains('\n'));
                 out.push(Run {
-                    attrs: own.clone().unwrap_or_default(), named: here.named.clone(), text,
-                    bare: own.is_none(), keep_spaces: here.keep_spaces, font: here.font,
+                    attrs: outer.cloned().unwrap_or_default(), named: here.named.clone(), text,
+                    bare: outer.is_none(), keep_spaces: here.keep_spaces, font: here.font,
                     at: if letters { std::mem::take(next) } else { Place::default() },
                 });
-                // What a tspan says of its own place is the first letters' alone.
-                if let Some(own) = &mut own { for p in PLACE { own.remove(*p); } }
             }
             "tspan" | "a" => {
                 let link = strip_ns(&child.tag) == "a";
@@ -824,13 +815,13 @@ fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Ab
                     *next = take_place(&mut child, &inner, *next);
                 }
                 let mut says = if link { HashMap::new() } else { child.attrs.clone() };
-                for (p, v) in own.iter().flatten().filter(|(p, _)| !PLACE.contains(&p.as_str())) {
+                for (p, v) in outer.iter().copied().flatten() {
                     says.entry(p.clone()).or_insert_with(|| v.clone());
                 }
                 let before = out.len();
-                gather(&mut child, (!link || own.is_some()).then_some(&says), &inner, ours, next, out);
+                gather(&mut child, (!link || outer.is_some()).then_some(&says), &inner, ours, next, out);
                 // An empty tspan of the text's own: a paragraph mark.
-                if out.len() == before && own.is_none() && !link {
+                if out.len() == before && outer.is_none() && !link {
                     out.push(Run {
                         attrs: says, named: inner.named, text: String::new(), bare: false, keep_spaces: inner.keep_spaces,
                         font: inner.font, at: Place::default(),
@@ -981,6 +972,19 @@ mod tests {
             (l.common().transform.is_some() || l.common().opacity != 1.0, l.children().unwrap().iter().filter_map(|c| c.common().id.as_deref()).collect())
         }).collect();
         assert_eq!(layers, [(false, vec!["a", "b"]), (true, vec!["c"]), (false, vec!["d", "e"])]);
+    }
+
+    /// Ten uses of ten uses, ten deep, are ten thousand million shapes. The
+    /// file opens with those there is room for.
+    #[test]
+    fn uses_of_uses_stop_at_the_room() {
+        let mut defs = String::from(r#"<rect id="u0" width="1" height="1"/>"#);
+        for i in 1..11 { defs += &format!(r##"<g id="u{i}">{}</g>"##, format!(r##"<use href="#u{}"/>"##, i - 1).repeat(10)); }
+        let mut tree = parse_xml(&format!(r##"<svg xmlns="x"><defs>{defs}</defs><use href="#u10"/></svg>"##)).unwrap();
+        open_uses(&mut tree);
+        fn count(n: &XmlNode) -> usize { 1 + n.children.iter().map(count).sum::<usize>() }
+        let n = count(&tree);
+        assert!((1000..2 * USE_ROOM).contains(&n), "{n} elements");
     }
 
     /// The spaces of a flat text this app wrote are its own, however many.

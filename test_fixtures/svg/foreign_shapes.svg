@@ -16,6 +16,11 @@
     <circle id="dot" r="5"/>
     <g id="pair"><use href="#dot" x="110"/><use href="#dot" x="130"/></g>
     <g id="logo"><rect width="9" height="9" fill="#0f0" stroke="none"/></g>
+    <rect id="tinted" width="9" height="9" fill="currentColor" stroke="none"/>
+    <text id="word" fill="#000" stroke="none">ab</text>
+    <symbol><rect id="inner" width="9" height="9" fill="#0f0" stroke="none"/></symbol>
+    <rect id="faint" width="9" height="9" opacity="0.5"/>
+    <linearGradient id="fade"><stop offset="0" stop-color="#f00"/><stop offset="1" stop-color="#00f"/></linearGradient>
     <g id="loop"><use href="#loop"/></g>
   </defs>
   <g inkscape:groupmode="layer" inkscape:label="Salt &amp; &quot;Pepper&quot; &#8212; &amp;lt;">
@@ -80,6 +85,17 @@
     <use href="#pair" y="120" fill="#00f"/>
     <!-- a definition that says all its own paint is drawn by reference -->
     <use href="#logo" x="110" y="140"/>
+    <!-- paint by the colour where it stands, and a word in the font there -->
+    <g color="#f00"><use href="#tinted" x="150" y="20"/></g>
+    <g font-size="10"><use href="#word" x="150" y="50"/></g>
+    <!-- a shape in a symbol, which no document holds -->
+    <use href="#inner" x="150" y="60"/>
+    <!-- two opacities -->
+    <use href="#faint" x="150" y="80" opacity="0.5"/>
+    <!-- a stretched shape of this app's, in a group's own definitions -->
+    <g><defs><g id="wide" data-jas-live="transformed" data-jas-scale-strokes="false" data-jas-matrix="matrix(2,0,0,1,0,0)" transform="matrix(2,0,0,1,0,0)"><rect width="9" height="9" fill="#00f" stroke="none"/></g></defs><use href="#wide" x="150" y="100"/></g>
+    <!-- a gradient named in quotes -->
+    <rect x="150" y="120" width="30" height="12" fill="url('#fade')"/>
     <!-- one that draws itself, and one of nothing -->
     <use href="#loop"/>
   </g>
