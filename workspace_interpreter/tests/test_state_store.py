@@ -578,6 +578,24 @@ class TestActiveDocumentIsModified:
         assert view_with_model["is_modified"] is False
         assert view_with_model["any_modified"] is False
 
+    def test_an_edit_counts_before_its_transaction_is_committed(self):
+        # The layer holds the last op's transaction open (row 531): until
+        # 2026-12-18 the document read unmodified until the next snapshot.
+        store = self._rect_store()
+        store.apply_op({"op": "select_element", "path": [0, 0]})
+        assert store._active_document_view()["is_modified"] is False, "a selection is no edit"
+        store.apply_op({"op": "set_document_setup_field", "field": "bleed_top", "value": 12.0})
+        assert store._held_model().in_txn, "CONTROL: the edit's transaction is still open"
+        view = store._active_document_view()
+        assert (view["is_modified"], view["any_modified"]) == (True, True)
+        # Undone with nothing committed, and then another selection: no edit is left.
+        store.apply_op({"op": "undo"})
+        assert store._held_model().in_txn, "CONTROL: undo leaves it open here"
+        assert store._active_document_view()["is_modified"] is False
+        store.apply_op({"op": "select_rect", "x": 90, "y": 90, "width": 1, "height": 1, "extend": False})
+        assert store._active_document_view()["selection_count"] == 0, "CONTROL: the selection moved"
+        assert store._active_document_view()["is_modified"] is False
+
     def test_edited_document_reads_true_and_undo_to_saved_point_reads_false(self):
         store = self._rect_store()
         store._held_model()

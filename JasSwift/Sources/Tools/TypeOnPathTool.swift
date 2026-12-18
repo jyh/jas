@@ -32,7 +32,6 @@ class TypeOnPathTool: CanvasTool {
     var offsetPreview: Double?
     // Editing session
     private var session: TextEditSession?
-    private var didSnapshot = false
 
     var currentSession: TextEditSession? { session }
 
@@ -56,12 +55,11 @@ class TypeOnPathTool: CanvasTool {
     }
 
     private func ensureSnapshot(_ ctx: ToolContext) {
-        if !didSnapshot {
-            // Open ONE session transaction lazily; endSession commits it
-            // (OP_LOG.md Increment 1). Mirrors Rust ensure_snapshot's begin_txn.
-            ctx.model.beginTxn()
-            didSnapshot = true
-        }
+        // The session is one undo transaction, opened by its first content change
+        // and committed by endSession (OP_LOG.md Increment 1). Asked for at every
+        // change, because a save or an undo in the middle commits what there is;
+        // while one is open this does nothing. Mirrors Rust ensure_snapshot.
+        ctx.model.beginTxn()
     }
 
     private func syncToModel(_ ctx: ToolContext) {
@@ -78,7 +76,6 @@ class TypeOnPathTool: CanvasTool {
         s.blinkEpochMs = nowMs()
         session = s
         ctx.model.currentEditSession = s
-        didSnapshot = false
         ctx.controller.selectElement(path)
     }
 
@@ -87,7 +84,6 @@ class TypeOnPathTool: CanvasTool {
         // type_on_path end_session's commit_txn.
         ctx?.model.commitTxn()
         session = nil
-        didSnapshot = false
         dragStart = nil
         dragEnd = nil
         controlPt = nil
@@ -162,7 +158,6 @@ class TypeOnPathTool: CanvasTool {
                 // Open the session txn; setDocument below joins it, endSession
                 // commits. Mirrors Rust begin_session_convert_path's begin_txn.
                 ctx.model.beginTxn()
-                didSnapshot = true
                 let startOff = pathClosestOffset(v.d, px: x, py: y)
                 let tp = TextPath(d: v.d, content: "", startOffset: startOff,
                                   fontSize: 16.0,
@@ -263,7 +258,6 @@ class TypeOnPathTool: CanvasTool {
         // Open the session txn; addElement joins it, endSession commits (one
         // undo step for create + typing). Mirrors Rust begin_session's begin_txn.
         ctx.model.beginTxn()
-        didSnapshot = true
         let d: [PathCommand]
         if let (cx, cy) = controlPt {
             d = [.moveTo(sx, sy), .curveTo(x1: cx, y1: cy, x2: cx, y2: cy, x: x, y: y)]

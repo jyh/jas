@@ -84,7 +84,6 @@ private enum DragState {
 class TypeTool: CanvasTool {
     private var state: DragState = .idle
     private var session: TextEditSession?
-    private var didSnapshot = false
     private var hoverText = false
 
     /// Public test accessor.
@@ -129,15 +128,11 @@ class TypeTool: CanvasTool {
     }
 
     private func ensureSnapshot(_ ctx: ToolContext) {
-        if !didSnapshot {
-            // OP_LOG.md Increment 1: open ONE transaction for the whole edit
-            // session (lazily, on the first content-modifying op). beginTxn is
-            // idempotent while open; the session's writes join it via
-            // editDocument/setDocument and endSession commits it once (one undo
-            // step). Mirrors the Rust TypeTool ensure_snapshot's begin_txn.
-            ctx.model.beginTxn()
-            didSnapshot = true
-        }
+        // The session is one undo transaction, opened by its first content change
+        // and committed by endSession (OP_LOG.md Increment 1). Asked for at every
+        // change, because a save or an undo in the middle commits what there is;
+        // while one is open this does nothing. Mirrors Rust ensure_snapshot.
+        ctx.model.beginTxn()
     }
 
     private func syncToModel(_ ctx: ToolContext) {
@@ -164,7 +159,6 @@ class TypeTool: CanvasTool {
         s.blinkEpochMs = nowMs()
         session = s
         ctx.model.currentEditSession = s
-        didSnapshot = false
         ctx.controller.selectElement(path)
     }
 
@@ -172,7 +166,6 @@ class TypeTool: CanvasTool {
         // Open the session's transaction; addElement joins it via editDocument
         // (one undo step for the whole placement+typing session). Mirrors Rust.
         ctx.model.beginTxn()
-        didSnapshot = true
         let elem = Element.text(emptyTextElem(x: x, y: y, width: w, height: h))
         ctx.controller.addElement(elem)
         let doc = ctx.document
@@ -192,7 +185,6 @@ class TypeTool: CanvasTool {
         // nothing). Mirrors the Rust TypeTool end_session's commit_txn.
         ctx?.model.commitTxn()
         session = nil
-        didSnapshot = false
         state = .idle
         ctx?.model.currentEditSession = nil
     }

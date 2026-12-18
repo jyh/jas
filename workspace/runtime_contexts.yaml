@@ -58,7 +58,10 @@ runtime_contexts:
           dropped it.
       is_modified:
         type: bool
-        description: "The active document has unsaved changes"
+        description: >
+          The active document has unsaved changes. What an unfinished drag or
+          text being typed has changed already counts, so closing the document
+          in the middle of either asks first (close_tab, actions.yaml).
       has_filename:
         type: bool
         description: "The active document has been saved to a file at least once"

@@ -16397,9 +16397,8 @@ mod revert_document_tests {
 
     /// THE ORDER of the one law (row 374; Swift `MenuActions.revertDocument`,
     /// the reference's `StateStore.revert_document`): an edit whose transaction
-    /// is still OPEN is committed first, as its own step. Joined, the document
-    /// reads unmodified (the cursor moves at a commit), so nothing would run; or
-    /// one undo would take back the edit and the revert together. The engine's
+    /// is still OPEN is committed first, as its own step. Joined, one undo
+    /// would take back the edit and the revert together. The engine's
     /// and the web's runners commit each action's batch, so no corpus case can
     /// reach this; the arm drives the law directly.
     #[test]
@@ -16411,7 +16410,7 @@ mod revert_document_tests {
         m.set_document(crate::document::document::Document::default());
         let edited = document_to_test_json(m.document());
         assert_ne!(edited, opened, "CONTROL: the write is an edit");
-        assert!(m.in_txn() && !m.is_modified(), "CONTROL: the edit's transaction is open, the cursor unmoved");
+        assert!(m.in_txn() && m.journal().is_empty(), "CONTROL: the edit's transaction is open, the cursor unmoved");
         assert!(revert_document(&mut m, Some(&svg)));
         assert!(!m.in_txn());
         assert!(!m.is_modified(), "reverted: clean");

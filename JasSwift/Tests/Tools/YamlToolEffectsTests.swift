@@ -25,13 +25,15 @@ private func twoRectModel() -> Model {
 
 // MARK: - doc.snapshot
 
-@Test func docSnapshotPushesUndo() {
+@Test func docSnapshotOpensTheUndoStep() {
     let model = Model()
     let store = StateStore()
     let effects = buildYamlToolEffects(model: model)
     #expect(!model.canUndo)
     runEffects([["doc.snapshot": NSNull()]], ctx: [:], store: store,
                platformEffects: effects)
+    #expect(model.isInTxn && !model.canUndo, "opened, with nothing to undo yet")
+    model.setDocument(Document(layers: []))
     #expect(model.canUndo)
 }
 

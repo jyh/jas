@@ -71,6 +71,47 @@ private func midDrag(still: Bool = false) -> Model {
     #expect(m.journal.first?.label == "v" && m.versions.first?.journalHead == 1)
 }
 
+// A transaction still open, as a typing session's is until it ends (row 531).
+
+@Test func anOpenEditCountsAsUnsaved() {
+    let m = Model()
+    m.beginTxn()
+    #expect(!m.isModified && !m.canUndo, "opened, nothing written")
+    m.setDocument(layers(2))
+    #expect(m.isModified && m.canUndo)
+    m.commitTxn()
+    #expect(m.isModified && m.canUndo)
+}
+
+@Test func savingSavesWhatAnOpenTransactionHolds() {
+    let m = Model()
+    m.beginTxn()
+    m.setDocument(layers(2))
+    m.markSaved()
+    #expect(!m.isModified, "it is in the file")
+    m.beginTxn()
+    m.setDocument(layers(3))
+    m.commitTxn()
+    #expect(m.isModified)
+    m.undo()
+    #expect(m.document.layers.count == 2 && !m.isModified, "one Undo: the saved document")
+}
+
+@Test func undoTakesBackAnOpenEditAndNoMore() {
+    let m = Model()
+    m.editDocument(layers(2))
+    m.markSaved()
+    m.beginTxn()
+    m.setDocument(layers(3))
+    m.undo()
+    #expect(m.document.layers.count == 2 && !m.isModified && !m.isInTxn, "the saved document")
+    m.redo()
+    #expect(m.document.layers.count == 3 && m.isModified)
+    m.undo()
+    m.undo()
+    #expect(m.document.layers.count == 1 && m.isModified && !m.canUndo)
+}
+
 @Test func aProposalWaitsForTheRelease() {
     let m = midDrag()
     #expect(m.propose(id: "p", actor: "agent", name: "n", ops: []) == .transactionOpen)
