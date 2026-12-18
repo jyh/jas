@@ -437,7 +437,7 @@ private func pressedOnHello(_ before: (Model) -> Void = { _ in }) -> (TypeTool, 
 /// Rust `the_caret_stands_by_its_letter`.
 @Test func theCaretStandsByItsLetter() throws {
     let cases = try #require(try readFixture("text_session/lines.json")["cases"] as? [[String: Any]])
-    #expect(cases.count >= 19, "the corpus shrank")
+    #expect(cases.count >= 23, "the corpus shrank")
     for c in cases {
         let name = try #require(c["name"] as? String)
         let svg = #"<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 400 400" width="400" height="400"><g>"#
@@ -446,7 +446,7 @@ private func pressedOnHello(_ before: (Model) -> Void = { _ in }) -> (TypeTool, 
         guard case .text(let t) = model.document.getElement([0, 0]) else { Issue.record("\(name): no text"); continue }
         let size = (c["size"] as? Double) ?? 30
         // Each letter's width, in its own tspan's face.
-        let spacing = (Double(t.letterSpacing.dropLast(2)) ?? 0) * size
+        let spacing = ((Double(t.letterSpacing.dropLast(2)) ?? 0) + (Double(t.kerning.dropLast(2)) ?? 0)) * size
         let widths = t.tspans.flatMap { r -> [Double] in
             let m = makeMeasurer(family: r.fontFamily ?? t.fontFamily, weight: r.fontWeight ?? t.fontWeight,
                                  style: r.fontStyle ?? t.fontStyle, size: r.fontSize ?? size)
@@ -471,6 +471,9 @@ private func pressedOnHello(_ before: (Model) -> Void = { _ in }) -> (TypeTool, 
         for (k, line) in lines.enumerated() {
             let start = indents[k] + anchor * widths[line[0]..<line[1]].reduce(0, +)
             let wraps = k + 1 < lines.count && lines[k + 1][0] == line[1]
+            // Where the highlight of a whole line ends.
+            let right = anchored(t, textAsDrawn(t).layout).lines[k].width, end = start + widths[line[0]..<line[1]].reduce(0, +)
+            #expect(wraps || abs(right - end) < 1e-6, "\(name): line \(k) ends at \(right), not \(end)")
             for i in line[0]...(line[1] - (wraps ? 1 : 0)) {
                 let x = 75 + (start + widths[line[0]..<i].reduce(0, +)) * h
                 session.setInsertion(i, extend: false)

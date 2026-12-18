@@ -838,10 +838,24 @@ fn emit_laid_out_text(
     brush: &Brush,
     alpha: f64,
 ) {
+    let size = e.font_size * baseline_shift_of(e).map_or(1.0, |s| s.0);
+    if let Some(measure) = crate::text_measure::try_make_measurer(font, size) {
+        emit_measured_lines(p, e, font, brush, alpha, &*measure);
+    }
+}
+
+/// [`emit_laid_out_text`] with the text's measurer in hand.
+fn emit_measured_lines(
+    p: &mut dyn Painter,
+    e: &crate::geometry::element::TextElem,
+    font: &str,
+    brush: &Brush,
+    alpha: f64,
+    measure: &dyn Fn(&str) -> f64,
+) {
     // The router admits only a readable shift (`baseline_shift_of`).
     let (size_scale, y_shift) = baseline_shift_of(e).unwrap_or((1.0, 0.0));
     let size = e.font_size * size_scale;
-    let Some(measure) = crate::text_measure::try_make_measurer(font, size) else { return };
     let raw = e.content();
     let content = if e.text_transform == "uppercase" || e.font_variant == "small-caps" {
         raw.to_uppercase()
@@ -855,7 +869,7 @@ fn emit_laid_out_text(
     let segments = crate::algorithms::text_layout_paragraph::build_segments_from_text(
         &e.tspans, &content, e.is_area_text());
     let mut layout = crate::algorithms::text_layout::layout_with_paragraphs(
-        &content, max_w, leading, &segments, &*measure);
+        &content, max_w, leading, &segments, measure);
     crate::algorithms::text_runs::settle(e, &mut layout, y_shift);
     let chars: Vec<char> = content.chars().collect();
     let run = |p: &mut dyn Painter, text: &str, x: f64, y: f64| {

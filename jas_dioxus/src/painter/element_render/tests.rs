@@ -3938,6 +3938,27 @@ fn runs_of(t: crate::geometry::element::TextElem) -> Vec<(String, f64, f64)> {
     text_runs(rec.commands())
 }
 
+/// The flat lines are drawn where the plan puts a styled text's (TYPE_TOOL.md,
+/// Where the lines and the caret are): the first 0.8 of the size down, whatever
+/// the leading and the small letters of a superscript.
+#[test]
+fn flat_lines_are_drawn_on_the_layouts_baselines() {
+    use crate::geometry::element::{CommonProps, TextElem};
+    use crate::painter::element_render::emit_measured_lines;
+    let text = |leading: &str, shift: &str| {
+        let mut t = TextElem::from_string(1.0, 2.0, "ab\ncd", "Arial", 20.0, "normal", "normal", "none", 0.0, 0.0, None, None, CommonProps::default());
+        t.line_height = leading.into();
+        t.baseline_shift = shift.into();
+        let mut rec = RecordingPainter::new();
+        emit_measured_lines(&mut rec, &t, "Arial", &crate::painter::Brush::Solid(crate::geometry::element::Color::BLACK), 1.0, &|s| s.len() as f64);
+        text_runs(rec.commands()).into_iter().map(|(_, _, y)| y).collect::<Vec<_>>()
+    };
+    for (leading, shift, want) in [("", "", [18.0, 42.0]), ("50pt", "", [18.0, 68.0]), ("10pt", "", [18.0, 28.0]), ("50pt", "super", [11.0, 61.0])] {
+        let got = text(leading, shift);
+        assert!(got.len() == 2 && got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-9), "leading {leading:?} {shift}: {got:?}, not {want:?}");
+    }
+}
+
 /// ⛔ THE DEFECT: `render_is_flat` counts an empty paragraph wrapper as flat
 /// whatever it carries, and the flat arm drew ONE line at `y + 0.8 x size`, so
 /// ten area-text scripts with ten paragraph settings drew ONE frame on the box,
