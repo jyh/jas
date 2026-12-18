@@ -85,6 +85,12 @@ highlights are drawn on the letters, turned and scaled with
 them, and the start handle is drawn, pressed and dragged on its
 curve. The caret's line alone keeps its width on screen.
 
+A path that becomes a text on a path keeps its place and all that
+it wears: its transform, opacity, blend, mask, name and id. How near
+a press must be is measured on the page: within 10 points of the
+curve as it is drawn, at any scale the curve itself wears, and the
+same for the start handle.
+
 While a text on a path is open, a press within 20 points of its
 curve stays in it; for the Type tool, a press in the text's box.
 

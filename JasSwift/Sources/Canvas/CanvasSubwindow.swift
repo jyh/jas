@@ -4463,10 +4463,10 @@ class CanvasNSView: NSView {
 /// `hitTestPathCurve` closure; it is a free function so a test binds the
 /// production walk, not one of its own. Rust `hit_test_path_curve`.
 func hitTestPathCurve(in document: Document, x: Double, y: Double) -> (ElementPath, Element)? {
-    topElementToOpen(document, x, y) { e, x, y in
+    topElementToOpen(document, x, y) { e, path, _, _ in
         switch e {
-        case .path(let v): return pathDistanceToPoint(v.d, px: x, py: y) <= hitRadius + 2
-        case .textPath(let v): return pathDistanceToPoint(v.d, px: x, py: y) <= hitRadius + 2
+        case .path(let v): return distanceToCurve(document, path, v.d, x, y) <= hitRadius + 2
+        case .textPath(let v): return distanceToCurve(document, path, v.d, x, y) <= hitRadius + 2
         default: return false
         }
     }

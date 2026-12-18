@@ -194,7 +194,7 @@ private func describe(_ doc: Document) throws -> [String] {
 /// are in `ffi.rs` and `menu_bar.rs`.
 @Test func anotherCommandWhileTypingIsItsOwnStep() throws {
     let cases = try #require(try readFixture("text_session/other_commands.json")["cases"] as? [[String: Any]])
-    #expect(cases.count >= 13, "the corpus shrank")
+    #expect(cases.count >= 15, "the corpus shrank")
     let svg = try String(contentsOfFile: fixturePath("svg/rect_with_stroke.svg"), encoding: .utf8)
     for c in cases {
         for onPath in [false, true] {
@@ -400,7 +400,7 @@ private func pressedOnHello(_ before: (Model) -> Void = { _ in }) -> (TypeTool, 
 /// `type_tool.rs`.
 @Test func aClickOpensTheTextItCanTypeIn() throws {
     let cases = try #require(try readFixture("text_session/opening.json")["cases"] as? [[String: Any]])
-    #expect(cases.count >= 33, "the corpus shrank")
+    #expect(cases.count >= 42, "the corpus shrank")
     func letters(_ e: Element) -> [String] {
         switch e {
         case .text(let t): return [t.content]
@@ -419,6 +419,14 @@ private func pressedOnHello(_ before: (Model) -> Void = { _ in }) -> (TypeTool, 
         view.set(model)
         click(tool, ctx, view.at((at[0], at[1])))
         for k in ["Home", "Z"] { _ = tool.onKeyEvent(ctx, k, KeyMods()) }
+        // What each element that was there wears, whatever it became.
+        func wears(_ e: Element) -> [String] {
+            let own = "\(e.id ?? "-") \(e.name ?? "-") \(e.opacity) \(String(describing: e.transform))"
+            if case .group(let g) = e { return [own] + g.children.flatMap(wears) }
+            return [own]
+        }
+        let was = doc.layers.flatMap { $0.children.flatMap(wears) }, now = model.document.layers.flatMap { $0.children.flatMap(wears) }
+        #expect(now.starts(with: was), "\(c["name"] ?? ""): wore \(was), wears \(now)")
         #expect(model.document.layers.flatMap { $0.children.flatMap(letters) } == (c["after"] as? [String]),
                 "\(c["tool"] ?? "") \(c["name"] ?? "") at \(view.zoom)")
     }
@@ -473,6 +481,27 @@ private func pressedOnHello(_ before: (Model) -> Void = { _ in }) -> (TypeTool, 
             }
         }
     }
+}
+
+/// Dragging the start handle of a text on a path moves where its letters start
+/// and nothing else it is: its name, id and styled runs were dropped. The handle
+/// is pressed where it is drawn, at one size on the page whatever the scale.
+@Test func theStartHandleMovesOnlyTheStart() throws {
+    let tspans = [Tspan(id: 0, content: "ab", fontWeight: "bold"), Tspan(id: 1, content: "cd")]
+    let t = TextPath(d: [.moveTo(100, 200), .lineTo(300, 200)], tspans: tspans, startOffset: 0, fontSize: 16,
+                     fill: Fill(color: Color(r: 0, g: 0, b: 0)), transform: Transform(a: 0.25, b: 0, c: 0, d: 0.25, e: 0, f: 0),
+                     name: "curve", id: "c")
+    let model = Model(document: Document(layers: [Layer(children: [.textPath(t)])])), ctx = context(model)
+    ctx.controller.selectElement([0, 0])
+    // The handle is at (25, 50) on the page, 5 around; the curve goes to 75.
+    let tool = TypeOnPathTool()
+    tool.onPress(ctx, x: 29, y: 54, shift: false, alt: false)
+    tool.onMove(ctx, x: 50, y: 50, shift: false, alt: false, dragging: true)
+    tool.onRelease(ctx, x: 50, y: 50, shift: false, alt: false)
+    guard case .textPath(let after) = model.document.getElement([0, 0]) else { Issue.record("no text on a path"); return }
+    var want = t
+    want.startOffset = 0.5
+    #expect(after == want)
 }
 
 /// A pan and zoom of the canvas.

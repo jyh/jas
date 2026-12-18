@@ -29,7 +29,7 @@ private func inBox(_ b: (Double, Double, Double, Double), _ x: Double, _ y: Doub
 /// The text a press at (x, y) opens (``topElementToOpen(_:_:)``), by its draw
 /// bounds.
 private func hitTestText(_ doc: Document, _ x: Double, _ y: Double) -> (ElementPath, Element)? {
-    topElementToOpen(doc, x, y) { e, x, y in
+    topElementToOpen(doc, x, y) { e, _, x, y in
         guard case .text = e else { return false }
         return inBox(textDrawBounds(e), x, y)
     }

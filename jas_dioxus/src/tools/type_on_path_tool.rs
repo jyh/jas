@@ -20,12 +20,12 @@ use crate::document::model::Model;
 use crate::geometry::element::{
     Color, Element, PathCommand, PathElem, TextPathElem,
 };
-use crate::geometry::measure::{path_closest_offset, path_distance_to_point, path_point_at_offset};
+use crate::geometry::measure::{path_closest_offset, path_point_at_offset};
 use crate::algorithms::path_text_layout::{layout_path_text, PathTextLayout};
 
 use super::tool::{CanvasTool, KeyMods, DRAG_THRESHOLD, HIT_RADIUS};
 use super::text_edit::{
-    caret_width, empty_text_path_elem, point_in_element, to_page, top_element_to_open, EditTarget, SessionSlot, TextEditSession, BLINK_HALF_PERIOD_MS,
+    caret_width, distance_to_curve, empty_text_path_elem, point_in_element, to_page, top_element_to_open, EditTarget, SessionSlot, TextEditSession, BLINK_HALF_PERIOD_MS,
 };
 use super::text_measure::{font_string, make_measurer};
 
@@ -102,9 +102,10 @@ impl TypeOnPathTool {
     /// LOCK IS IMMUTABLE (transcripts/LAYER_STRUCTURE.md §13, §15.1), and a
     /// hidden path would be converted unseen. Swift `hitTestPathCurve(in:x:y:)`.
     fn hit_test_path_curve(model: &Model, x: f64, y: f64) -> Option<(Vec<usize>, Element)> {
-        top_element_to_open(model.document(), x, y, &|e, x, y| {
+        let doc = model.document();
+        top_element_to_open(doc, x, y, &|e, path, _, _| {
             let (Element::Path(PathElem { d, .. }) | Element::TextPath(TextPathElem { d, .. })) = e else { return None };
-            (path_distance_to_point(d, x, y) <= HIT_RADIUS + 2.0).then(|| e.clone())
+            (distance_to_curve(doc, path, d, x, y) <= HIT_RADIUS + 2.0).then(|| e.clone())
         })
     }
 
@@ -141,9 +142,11 @@ impl TypeOnPathTool {
 
     /// Replace a Path element with an empty TextPath using the same `d`,
     /// then start an editing session.
-    fn begin_session_convert_path(&mut self, model: &mut Model, path: Vec<usize>, d: Vec<PathCommand>, click_offset: f64) {
-        let mut new_tp = empty_text_path_elem(d);
+    fn begin_session_convert_path(&mut self, model: &mut Model, path: Vec<usize>, pe: &PathElem, click_offset: f64) {
+        let mut new_tp = empty_text_path_elem(pe.d.clone());
         new_tp.start_offset = click_offset;
+        // Its place and all that it wears: it is the same thing on the page.
+        new_tp.common = crate::geometry::element::CommonProps { tool_origin: None, ..pe.common.clone() };
         Controller::select_element(model, &path);
         self.open_session(model, path.clone(), String::new(), 0);
         model.write_typing(model.document().replace_element(&path, Element::TextPath(new_tp)));
@@ -241,9 +244,10 @@ impl TypeOnPathTool {
         let doc = model.document();
         for es in &doc.selection {
             if let Some(Element::TextPath(e)) = doc.get_element(&es.path)
-                && !e.d.is_empty()
-                && let Some((x, y)) = point_in_element(doc, &es.path, x, y) {
+                && !e.d.is_empty() {
+                    // Drawn at one size on the page, and pressed there.
                     let (hx, hy) = path_point_at_offset(&e.d, e.start_offset);
+                    let (hx, hy) = accumulated_transform(doc, &es.path, true).map_or((hx, hy), |m| m.apply_point(hx, hy));
                     if (x - hx).abs() <= OFFSET_HANDLE_RADIUS + 2.0
                         && (y - hy).abs() <= OFFSET_HANDLE_RADIUS + 2.0
                     {
@@ -319,12 +323,8 @@ impl CanvasTool for TypeOnPathTool {
         // click outside ends the session and re-processes the press.
         if let Some(session) = self.session.as_ref() {
             let path = session.path.clone();
-            let near_elem = if let Some(Element::TextPath(tp)) = model.document().get_element(&path)
-                && let Some((x, y)) = point_in_element(model.document(), &path, x, y) {
-                path_distance_to_point(&tp.d, x, y) <= 20.0
-            } else {
-                false
-            };
+            let near_elem = matches!(model.document().get_element(&path),
+                Some(Element::TextPath(tp)) if distance_to_curve(model.document(), &path, &tp.d, x, y) <= 20.0);
             if near_elem {
                 let cursor = self.cursor_at(model, x, y);
                 let s = self.session.as_mut().unwrap();
@@ -356,7 +356,7 @@ impl CanvasTool for TypeOnPathTool {
                 Element::Path(pe) => {
                     let (lx, ly) = point_in_element(model.document(), &path, x, y).unwrap_or((x, y));
                     let click_offset = path_closest_offset(&pe.d, lx, ly);
-                    self.begin_session_convert_path(model, path, pe.d.clone(), click_offset);
+                    self.begin_session_convert_path(model, path, &pe, click_offset);
                 }
                 _ => {}
             }
@@ -768,7 +768,7 @@ impl CanvasTool for TypeOnPathTool {
                 ctx.translate(cx, cy);
                 ctx.rotate(angle);
                 ctx.set_stroke_style_str(&caret_color);
-                ctx.set_line_width(caret_width(model, frame.as_ref()));
+                ctx.set_line_width(caret_width(model, frame.as_ref(), angle));
                 ctx.begin_path();
                 ctx.move_to(0.0, -tp.font_size * 0.8);
                 ctx.line_to(0.0, tp.font_size * 0.2);

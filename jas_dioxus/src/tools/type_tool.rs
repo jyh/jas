@@ -105,7 +105,7 @@ impl TypeTool {
     /// The Text a press at (x, y) opens ([`top_element_to_open`]), by its draw
     /// bounds.
     fn hit_test_text(model: &Model, x: f64, y: f64) -> Option<(Vec<usize>, TextElem)> {
-        top_element_to_open(model.document(), x, y, &|e, x, y| {
+        top_element_to_open(model.document(), x, y, &|e, _, x, y| {
             let Element::Text(t) = e else { return None };
             let (tx, ty, tw, th) = text_draw_bounds(t);
             (x >= tx && x <= tx + tw && y >= ty && y <= ty + th).then(|| t.clone())
@@ -773,7 +773,7 @@ impl CanvasTool for TypeTool {
         // user can see where new typing will land).
         if cursor_visible(session.blink_epoch_ms) && let Some((x, top, bottom)) = self.caret(model) {
             ctx.set_stroke_style_str(&caret_color);
-            ctx.set_line_width(caret_width(model, frame.as_ref()));
+            ctx.set_line_width(caret_width(model, frame.as_ref(), 0.0));
             ctx.begin_path();
             ctx.move_to(x, top);
             ctx.line_to(x, bottom);
@@ -1133,7 +1133,7 @@ mod tests {
         let corpus: serde_json::Value = serde_json::from_str(
             include_str!(concat!("../../../test_fixtures/", "text_session/opening.json"))).unwrap();
         let cases = corpus["cases"].as_array().unwrap();
-        assert!(cases.len() >= 33, "the corpus shrank");
+        assert!(cases.len() >= 42, "the corpus shrank");
         fn letters(e: &Element, out: &mut Vec<String>) {
             match e {
                 Element::Text(t) => out.push(t.content()),
@@ -1152,6 +1152,7 @@ mod tests {
                     doc = doc.replace_element(&p, e);
                 }
             }
+            let before = doc.clone();
             let mut model = Model::new(doc, None);
             let mut tool: Box<dyn CanvasTool> = if c["tool"] == "type" { Box::new(TypeTool::new()) }
                 else { Box::new(crate::tools::type_on_path_tool::TypeOnPathTool::new()) };
@@ -1162,6 +1163,19 @@ mod tests {
             for k in ["Home", "Z"] { tool.on_key_event(&mut model, k, KeyMods::default()); }
             let mut got = vec![];
             for l in &model.document().layers { letters(l, &mut got); }
+            // What each element that was there wears, whatever it became.
+            fn wears(doc: &crate::document::document::Document) -> Vec<String> {
+                fn walk(e: &Element, out: &mut Vec<String>) {
+                    let c = e.common();
+                    out.push(format!("{:?} {:?} {} {:?} {:?}", c.id, c.name, c.opacity, c.transform, c.mode));
+                    for c in e.children().unwrap_or(&[]) { walk(c, out); }
+                }
+                let mut out = vec![];
+                for l in &doc.layers { walk(l, &mut out); }
+                out
+            }
+            let (before, after) = (wears(&before), wears(model.document()));
+            if !after.starts_with(&before) { wrong.push(format!("{} {} at {zoom}: wore {before:?}, wears {after:?}", c["tool"], c["name"])); }
             if serde_json::json!(got) != c["after"] { wrong.push(format!("{} {} at {zoom}: {got:?} want {}", c["tool"], c["name"], c["after"])); }
         }
         assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
