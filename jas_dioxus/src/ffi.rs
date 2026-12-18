@@ -8213,7 +8213,7 @@ mod tests {
             &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"),
                 "/../test_fixtures/text_session/other_commands.json")).unwrap()).unwrap();
         let cases = corpus["cases"].as_array().unwrap();
-        assert!(cases.len() >= 12, "the corpus shrank");
+        assert!(cases.len() >= 13, "the corpus shrank");
         let mut wrong = vec![];
         for (c, tool) in cases.iter().flat_map(|c| [(c, "type"), (c, "type_on_path")]) {
             let at = format!("{tool} {}", c["name"]);

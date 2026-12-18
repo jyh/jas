@@ -312,6 +312,8 @@ class TypeOnPathTool: CanvasTool {
             ctx.requestUpdate()
             return true
         }
+        // Artwork (a copied shape) is not letters: the paste is the document's.
+        if clipboardTextIsSvg(text) { return false }
         s.insert(text)
         s.blinkEpochMs = nowMs()
         syncToModel(ctx)
@@ -380,7 +382,7 @@ class TypeOnPathTool: CanvasTool {
             if let text = pasteboard.string(forType: .string),
                !text.isEmpty
             {
-                _ = pasteText(ctx, text)
+                guard pasteText(ctx, text) else { return false }
                 bump(); ctx.requestUpdate()
             }
             return true

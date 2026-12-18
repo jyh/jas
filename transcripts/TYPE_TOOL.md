@@ -121,7 +121,10 @@ runs in the middle of it (below).
 Each port runs every case twice, by key and by menu.
 
 Every Paste item is the session's: Paste in Place and Paste,
-Preserving Layers put the text at the caret too.
+Preserving Layers put the text at the caret too. Artwork on the
+clipboard (a copied shape) is not letters, so the session declines
+it and the paste is the document's, by the rule below: the shape is
+pasted and selected, and typing ends.
 
 ## Other commands while typing
 

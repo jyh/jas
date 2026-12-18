@@ -228,9 +228,10 @@ pub(crate) fn make_keydown_handler(
                 }
             } else {
                 evt.prevent_default();
-                // Reached when the session declined the text: lands in place,
-                // as this site always has (offset 0).
-                clipboard_read_and_paste(app_for_keys.clone(), revision_for_keys, "paste_in_place");
+                // The session is asked first; what it declines (artwork) is the
+                // document's, by the same action as when nothing is typed.
+                let action = if mods.shift() { "paste_in_place" } else { "paste" };
+                clipboard_read_and_paste(app_for_keys.clone(), revision_for_keys, action);
                 return;
             }
         }

@@ -194,7 +194,7 @@ private func describe(_ doc: Document) throws -> [String] {
 /// are in `ffi.rs` and `menu_bar.rs`.
 @Test func anotherCommandWhileTypingIsItsOwnStep() throws {
     let cases = try #require(try readFixture("text_session/other_commands.json")["cases"] as? [[String: Any]])
-    #expect(cases.count >= 12, "the corpus shrank")
+    #expect(cases.count >= 13, "the corpus shrank")
     let svg = try String(contentsOfFile: fixturePath("svg/rect_with_stroke.svg"), encoding: .utf8)
     for c in cases {
         for onPath in [false, true] {
@@ -207,7 +207,16 @@ private func describe(_ doc: Document) throws -> [String] {
             tool.onRelease(ctx, x: x, y: 500, shift: false, alt: false)
             for ch in "abc" { _ = tool.onKeyEvent(ctx, String(ch), KeyMods()) }
             #expect(tool.isEditing(), "\(at): CONTROL, the gesture opened a session")
+            let pb = NSPasteboard.withUniqueName()
+            (tool as? TypeTool)?.pasteboard = pb
+            (tool as? TypeOnPathTool)?.pasteboard = pb
             for act in try #require(c["do"] as? [[String: Any]]) {
+                // As the menu: the session is asked first.
+                if let clip = act["clipboard"] as? String, let action = act["action"] as? String {
+                    pb.clearContents(); pb.setString(clip, forType: .string)
+                    if !MenuActions.runInTextSession(action, model: model) { EditClipboard.paste(action: action, model: model, pasteboard: pb) }
+                    continue
+                }
                 LayersPanel.dispatchYamlAction(try #require(act["action"] as? String), model: model,
                                                params: act["params"] as? [String: Any] ?? [:])
             }

@@ -259,6 +259,8 @@ impl TypeTool {
             return true;
         }
         // Flat paste fallback.
+        // Artwork (a copied shape) is not letters: the paste is the document's.
+        if crate::document::op_apply::clipboard_text_is_svg(text) { return false; }
         self.session.as_mut().unwrap().insert(text);
         self.session.as_mut().unwrap().blink_epoch_ms = now_ms();
         self.sync_to_model(model);
