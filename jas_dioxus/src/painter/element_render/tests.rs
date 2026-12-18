@@ -3085,19 +3085,21 @@ fn a_tspan_feature_row_dr_did_not_take_still_stays_legacy() {
         #[cfg(not(all(feature = "d2d", windows)))]
         assert!(element_needs_legacy(&elem, all_caps()), "no real measurer here, so legacy");
     }
-    for (label, mutate) in [
-        ("dx", (|t: &mut crate::geometry::tspan::Tspan| t.dx = Some(0.5))
+    // ⭐ `baseline_shift` AND `decoration` LEFT ON 2026-12-18 (row 548): the
+    // plan draws both, and a point text holding one refused the whole page.
+    let real_measurer = cfg!(all(feature = "d2d", windows));
+    for (label, stays, mutate) in [
+        ("dx", true, (|t: &mut crate::geometry::tspan::Tspan| t.dx = Some(0.5))
             as fn(&mut crate::geometry::tspan::Tspan)),
-        ("baseline_shift", |t: &mut crate::geometry::tspan::Tspan| t.baseline_shift = Some(2.0)),
-        ("decoration", |t: &mut crate::geometry::tspan::Tspan| {
+        ("baseline_shift", !real_measurer, |t: &mut crate::geometry::tspan::Tspan| t.baseline_shift = Some(2.0)),
+        ("decoration", !real_measurer, |t: &mut crate::geometry::tspan::Tspan| {
             t.text_decoration = Some(vec!["underline".to_string()])
         }),
     ] {
         let mut second = tspan("world", Some("bold"), None);
         mutate(&mut second);
         let elem = segmented(vec![tspan("Hello ", None, None), second]);
-        assert!(element_needs_legacy(&elem, all_caps()),
-                "a tspan carrying {label} is NOT in row DR and must stay legacy");
+        assert_eq!(element_needs_legacy(&elem, all_caps()), stays, "a tspan carrying {label}");
     }
     // ⛔ THE CONTROL IS PLATFORM-DEPENDENT AND SO IT IS SPLIT OUT, not deleted:
     // "a feature-free segmented text converts" is true only where a real
@@ -4409,6 +4411,26 @@ fn a_tspans_own_baseline_shift_raises_its_run() {
     for (r, p) in runs.iter().zip(&plain) {
         let want = if r.0 == "extraordinarily patiently" { p.3 - 3.0 } else { p.3 };
         assert!((r.2 - p.2).abs() < 1e-9 && (r.3 - want).abs() < 1e-9, "{r:?} vs {p:?}");
+    }
+}
+
+/// The same in a line of point text (`x²`), which the single-baseline lowering
+/// draws when nothing is raised: raising one tspan moves that run up and
+/// nothing else, so the two lowerings agree on every other run.
+#[cfg(all(feature = "d2d", windows))]
+#[test]
+fn a_raised_tspan_in_point_text_moves_up_and_nothing_else_moves() {
+    let runs = |shift: Option<f64>| {
+        let mut second = tspan("2", None, Some(6.0));
+        second.baseline_shift = shift;
+        let Element::Text(t) = segmented(vec![tspan("x", None, None), second, tspan(" + 1", None, None)]) else { panic!("a text") };
+        font_runs(t)
+    };
+    let (plain, raised) = (runs(None), runs(Some(3.0)));
+    assert_eq!(raised.len(), plain.len(), "{raised:?} vs {plain:?}");
+    for (r, p) in raised.iter().zip(&plain) {
+        let want = if r.0 == "2" { p.3 - 3.0 } else { p.3 };
+        assert!(r.0 == p.0 && (r.2 - p.2).abs() < 1e-6 && (r.3 - want).abs() < 1e-6, "{r:?} vs {p:?}");
     }
 }
 

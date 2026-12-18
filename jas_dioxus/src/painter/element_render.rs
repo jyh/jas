@@ -578,7 +578,9 @@ fn draws_decoration(t: &crate::geometry::element::TextElem) -> bool {
 ///
 /// ⭐ ROW DR, capability 1. The lowering below carries per-tspan FONT overrides
 /// (family · size · weight · style) and the measured pen advance between runs.
-/// Everything else is refused BY NAME, with the trigger that opens it:
+/// Text holding anything else takes the shared plan ([`takes_the_runs`]), which
+/// draws all of these but `transform` and `dx`; those two are refused BY NAME.
+/// What opens each here:
 ///
 /// | excluded | why it is out today | what opens it |
 /// |---|---|---|
