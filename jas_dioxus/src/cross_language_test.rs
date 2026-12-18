@@ -1868,6 +1868,7 @@ pub(crate) mod tests {
         // was a marquee that changed nothing.
         "partial_selection_drag_corner_in_scaled_group.json",
         "artboard_drag.json",
+        "artboard_tool.json",
         // YAML coverage census, NOT_YET_BUILT tools (2026-10-12): the first
         // gesture case for the last twelve tools. Most act on a selection, which
         // the case seeds (`selection`); Hand and Zoom pin `expected_view`.
@@ -2078,6 +2079,7 @@ pub(crate) mod tests {
     /// cannot replay yet is REFUSED by name, never skipped; and the script must
     /// end on `{"read": "document"}`, or it asserts nothing.
     const SCRIPT_FIXTURES: &[&str] = &["artboard.drag_carries_a_turned_layers_member.json",
+                                       "artboard.drag_then_undo.json",
                                        "selection.drag.json", "rect.draw.json", "ellipse.draw.json", "line.draw.json", "polygon.draw.json",
                                        "shortcut.delete.json", "shortcut.undo.json", "rounded_rect.draw.json", "star.draw.json", "pencil.draw.json", "rect.draw_shift.json", "partial_selection.marquee.json", "shortcut.redo.json", "ellipse.draw_shift.json", "selection.drag_alt.json", "magic_wand.click.json", "shortcut.nudge.json"];
 

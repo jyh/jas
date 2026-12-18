@@ -1656,13 +1656,16 @@ def self_test():
         fails.append("an unnamed key is refused")
     except _plan.Refused:
         pass
-    # The read-back over a REAL expected that names minted ids (boolean.divide):
-    # the app's read is that file with a fresh id at each token and the open's
-    # artboard in front, built from the file's bytes, never typed.
+    # The read-back over each REAL expected that names minted ids: the app's
+    # read is that file with a fresh id at each token, built from the file's
+    # bytes, never typed. Where the file names no artboards (boolean.divide) the
+    # read also carries the open's, in front; where it names its own
+    # (artboard.alt_drag_duplicates) the open added none.
     import re as _re
     minted_files = sorted(ef for ef in glob.glob(os.path.join(SCRIPTS, "*.expected.json"))
                           if '"id":"<minted>"' in open(ef, encoding="utf-8").read())
     check(len(minted_files) >= 1, "the corpus has an expected that names a minted id (boolean.divide)")
+    tokens = []
     for mf in minted_files:
         mwant = open(mf, encoding="utf-8").read().strip()
         k = [0]
@@ -1670,13 +1673,16 @@ def self_test():
         def fresh(_m):
             k[0] += 1
             return '"id":"%s"' % ("m%07d" % k[0])
-        app_read = '{"artboards":[{"fill":"transparent","id":"pfj2j82z","name":"Artboard 1","x":0.0}],' \
-            + _re.sub(r'"id":"<minted>"', fresh, mwant)[1:]
-        check(k[0] >= 2 and app_read != mwant, f"{os.path.basename(mf)}: the synthetic read differs from the expected")
+        app_read = _re.sub(r'"id":"<minted>"', fresh, mwant)
+        if '"artboards":' not in mwant:
+            app_read = '{"artboards":[{"fill":"transparent","id":"pfj2j82z","name":"Artboard 1","x":0.0}],' + app_read[1:]
+        tokens.append(k[0])
+        check(app_read != mwant, f"{os.path.basename(mf)}: the synthetic read differs from the expected")
         try:
             check(_plan.read_back(app_read, mwant) == mwant, f"{os.path.basename(mf)}: fresh ids read back as the expected")
         except _plan.Refused as e:
             fails.append(f"{os.path.basename(mf)}: fresh ids refused: {e}")
+    check(max(tokens, default=0) >= 2, "some expected names two minted ids, so their being distinct is read")
     D = "2026-11-06T00:00:00Z"
     names = [os.path.basename(p)[:-5] for p in paths]
     allpass = [(n, "PASS", "") for n in names]

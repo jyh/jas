@@ -1,0 +1,319 @@
+[
+  {
+    "_doc": [
+      "An artboard dragged 80 points right at 200 %, scrolled: the events are canvas pixels, so the",
+      "drag is 160 of them. It lands 80 right, its member with it, and leaves one undo step."
+    ],
+    "name": "artboard_move_zoomed",
+    "setup_svg": "turned_layer_on_an_artboard.svg",
+    "tool": "artboard",
+    "view": {"zoom_level": 2.0, "view_offset_x": -100.0, "view_offset_y": -50.0, "viewport_w": 800.0, "viewport_h": 600.0},
+    "events": [
+      {"kind": "press", "x": 200, "y": 150},
+      {"kind": "move", "x": 280, "y": 150, "dragging": true},
+      {"kind": "move", "x": 360, "y": 150, "dragging": true},
+      {"kind": "release", "x": 360, "y": 150}
+    ],
+    "expected_json": "artboard_move_zoomed_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "_doc": [
+      "The same drag, then Undo: the document as it was, and nothing left to undo."
+    ],
+    "name": "artboard_move_zoomed_undo",
+    "setup_svg": "turned_layer_on_an_artboard.svg",
+    "tool": "artboard",
+    "view": {"zoom_level": 2.0, "view_offset_x": -100.0, "view_offset_y": -50.0, "viewport_w": 800.0, "viewport_h": 600.0},
+    "events": [
+      {"kind": "press", "x": 200, "y": 150},
+      {"kind": "move", "x": 280, "y": 150, "dragging": true},
+      {"kind": "move", "x": 360, "y": 150, "dragging": true},
+      {"kind": "release", "x": 360, "y": 150},
+      {"kind": "key", "key": "Z", "ctrl": true}
+    ],
+    "expected_json": "artboard_move_zoomed_undo_expected.json",
+    "expected_can_undo": false
+  },
+  {
+    "_doc": [
+      "121 canvas pixels at 150 % are 80 2/3 points. A drag commits whole points: 81."
+    ],
+    "name": "artboard_move_whole_points",
+    "setup_svg": "turned_layer_on_an_artboard.svg",
+    "tool": "artboard",
+    "view": {"zoom_level": 1.5, "view_offset_x": -100.0, "view_offset_y": -50.0, "viewport_w": 800.0, "viewport_h": 600.0},
+    "events": [
+      {"kind": "press", "x": 125, "y": 100},
+      {"kind": "move", "x": 246, "y": 100, "dragging": true},
+      {"kind": "release", "x": 246, "y": 100}
+    ],
+    "expected_json": "artboard_move_whole_points_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "_doc": [
+      "Shift holds the drag to its longer axis: 80 right and 20 down moves 80 right."
+    ],
+    "name": "artboard_move_shift_zoomed",
+    "setup_svg": "turned_layer_on_an_artboard.svg",
+    "tool": "artboard",
+    "view": {"zoom_level": 2.0, "view_offset_x": -100.0, "view_offset_y": -50.0, "viewport_w": 800.0, "viewport_h": 600.0},
+    "events": [
+      {"kind": "press", "x": 200, "y": 150, "shift": true},
+      {"kind": "move", "x": 280, "y": 170, "dragging": true, "shift": true},
+      {"kind": "move", "x": 360, "y": 190, "dragging": true, "shift": true},
+      {"kind": "release", "x": 360, "y": 190, "shift": true}
+    ],
+    "expected_json": "artboard_move_shift_zoomed_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "_doc": [
+      "Escape during the drag puts the document back; the release after it changes nothing."
+    ],
+    "name": "artboard_move_escape",
+    "setup_svg": "turned_layer_on_an_artboard.svg",
+    "tool": "artboard",
+    "view": {"zoom_level": 2.0, "view_offset_x": -100.0, "view_offset_y": -50.0, "viewport_w": 800.0, "viewport_h": 600.0},
+    "events": [
+      {"kind": "press", "x": 200, "y": 150},
+      {"kind": "move", "x": 280, "y": 150, "dragging": true},
+      {"kind": "move", "x": 360, "y": 150, "dragging": true},
+      {"kind": "key", "key": "Escape"},
+      {"kind": "release", "x": 360, "y": 150}
+    ],
+    "expected_json": "artboard_move_escape_expected.json",
+    "expected_can_undo": false
+  },
+  {
+    "_doc": [
+      "A click selects the artboard, which shows its handles; the right edge's is dragged 20 points",
+      "right. The left edge stays, the artwork stays, and it is one undo step."
+    ],
+    "name": "artboard_resize_zoomed",
+    "setup_svg": "turned_layer_on_an_artboard.svg",
+    "tool": "artboard",
+    "view": {"zoom_level": 2.0, "view_offset_x": -100.0, "view_offset_y": -50.0, "viewport_w": 800.0, "viewport_h": 600.0},
+    "events": [
+      {"kind": "press", "x": 200, "y": 150},
+      {"kind": "release", "x": 200, "y": 150},
+      {"kind": "press", "x": 260, "y": 100},
+      {"kind": "move", "x": 280, "y": 100, "dragging": true},
+      {"kind": "move", "x": 300, "y": 100, "dragging": true},
+      {"kind": "release", "x": 300, "y": 100}
+    ],
+    "expected_json": "artboard_resize_zoomed_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "_doc": [
+      "The same with Alt: the centre stays, so both sides move 20."
+    ],
+    "name": "artboard_resize_alt_zoomed",
+    "setup_svg": "turned_layer_on_an_artboard.svg",
+    "tool": "artboard",
+    "view": {"zoom_level": 2.0, "view_offset_x": -100.0, "view_offset_y": -50.0, "viewport_w": 800.0, "viewport_h": 600.0},
+    "events": [
+      {"kind": "press", "x": 200, "y": 150},
+      {"kind": "release", "x": 200, "y": 150},
+      {"kind": "press", "x": 260, "y": 100, "alt": true},
+      {"kind": "move", "x": 280, "y": 100, "dragging": true, "alt": true},
+      {"kind": "move", "x": 300, "y": 100, "dragging": true, "alt": true},
+      {"kind": "release", "x": 300, "y": 100, "alt": true}
+    ],
+    "expected_json": "artboard_resize_alt_zoomed_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "_doc": [
+      "Shift keeps the proportion (180 to 150, 1.2) from the corner. At 150 % the cursor stands at 240 2/3",
+      "points, so the sides are 240 2/3 and 200 5/9; a resize commits whole points: 241 and 201."
+    ],
+    "name": "artboard_resize_shift_whole_points",
+    "setup_svg": "turned_layer_on_an_artboard.svg",
+    "tool": "artboard",
+    "view": {"zoom_level": 1.5, "view_offset_x": -100.0, "view_offset_y": -50.0, "viewport_w": 800.0, "viewport_h": 600.0},
+    "events": [
+      {"kind": "press", "x": 125, "y": 100},
+      {"kind": "release", "x": 125, "y": 100},
+      {"kind": "press", "x": 170, "y": 175, "shift": true},
+      {"kind": "move", "x": 220, "y": 190, "dragging": true, "shift": true},
+      {"kind": "move", "x": 261, "y": 205, "dragging": true, "shift": true},
+      {"kind": "release", "x": 261, "y": 205, "shift": true}
+    ],
+    "expected_json": "artboard_resize_shift_whole_points_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "_doc": [
+      "A handle is drawn the same size at every zoom, and is as easy to grab. At 25 % a press 5 pixels",
+      "outside the right edge is on its handle (20 points away): the drag widens the artboard by 80."
+    ],
+    "name": "artboard_handle_reach_zoomed_out",
+    "setup_svg": "turned_layer_on_an_artboard.svg",
+    "tool": "artboard",
+    "view": {"zoom_level": 0.25, "view_offset_x": 100.0, "view_offset_y": 50.0, "viewport_w": 800.0, "viewport_h": 600.0},
+    "events": [
+      {"kind": "press", "x": 137.5, "y": 75},
+      {"kind": "release", "x": 137.5, "y": 75},
+      {"kind": "press", "x": 150, "y": 68.75},
+      {"kind": "move", "x": 157.5, "y": 68.75, "dragging": true},
+      {"kind": "move", "x": 165, "y": 68.75, "dragging": true},
+      {"kind": "release", "x": 165, "y": 68.75}
+    ],
+    "expected_json": "artboard_handle_reach_zoomed_out_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "_doc": [
+      "At 400 % a press 12 pixels inside the right edge (3 points) is past the handle: it is on the",
+      "artboard, and the drag moves it."
+    ],
+    "name": "artboard_handle_reach_zoomed_in",
+    "setup_svg": "turned_layer_on_an_artboard.svg",
+    "tool": "artboard",
+    "view": {"zoom_level": 4.0, "view_offset_x": -100.0, "view_offset_y": -50.0, "viewport_w": 800.0, "viewport_h": 600.0},
+    "events": [
+      {"kind": "press", "x": 500, "y": 350},
+      {"kind": "release", "x": 500, "y": 350},
+      {"kind": "press", "x": 608, "y": 250},
+      {"kind": "move", "x": 688, "y": 250, "dragging": true},
+      {"kind": "move", "x": 768, "y": 250, "dragging": true},
+      {"kind": "release", "x": 768, "y": 250}
+    ],
+    "expected_json": "artboard_handle_reach_zoomed_in_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "_doc": [
+      "A drag on empty canvas makes the artboard it drew, in document points; the one already there",
+      "stays where it is."
+    ],
+    "name": "artboard_create_zoomed",
+    "setup_svg": "turned_layer_on_an_artboard.svg",
+    "tool": "artboard",
+    "view": {"zoom_level": 2.0, "view_offset_x": -100.0, "view_offset_y": -50.0, "viewport_w": 800.0, "viewport_h": 600.0},
+    "events": [
+      {"kind": "press", "x": 500, "y": 550},
+      {"kind": "move", "x": 580, "y": 630, "dragging": true},
+      {"kind": "move", "x": 660, "y": 670, "dragging": true},
+      {"kind": "release", "x": 660, "y": 670}
+    ],
+    "expected_json": "artboard_create_zoomed_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "_doc": [
+      "Alt-drag: the ORIGINAL stays; a copy with its own id and name lands 80 right, with a copy of",
+      "the member inside it. The click first selects the original, as a person's does."
+    ],
+    "name": "artboard_duplicate_zoomed",
+    "setup_svg": "turned_layer_on_an_artboard.svg",
+    "tool": "artboard",
+    "view": {"zoom_level": 2.0, "view_offset_x": -100.0, "view_offset_y": -50.0, "viewport_w": 800.0, "viewport_h": 600.0},
+    "events": [
+      {"kind": "press", "x": 200, "y": 150},
+      {"kind": "release", "x": 200, "y": 150},
+      {"kind": "press", "x": 200, "y": 150, "alt": true},
+      {"kind": "move", "x": 280, "y": 150, "dragging": true, "alt": true},
+      {"kind": "move", "x": 360, "y": 150, "dragging": true, "alt": true},
+      {"kind": "release", "x": 360, "y": 150, "alt": true}
+    ],
+    "expected_json": "artboard_duplicate_zoomed_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "_doc": [
+      "One Undo takes the whole duplicate back."
+    ],
+    "name": "artboard_duplicate_undo",
+    "setup_svg": "turned_layer_on_an_artboard.svg",
+    "tool": "artboard",
+    "view": {"zoom_level": 2.0, "view_offset_x": -100.0, "view_offset_y": -50.0, "viewport_w": 800.0, "viewport_h": 600.0},
+    "events": [
+      {"kind": "press", "x": 200, "y": 150, "alt": true},
+      {"kind": "move", "x": 280, "y": 150, "dragging": true, "alt": true},
+      {"kind": "move", "x": 360, "y": 150, "dragging": true, "alt": true},
+      {"kind": "release", "x": 360, "y": 150, "alt": true},
+      {"kind": "key", "key": "Z", "ctrl": true}
+    ],
+    "expected_json": "artboard_duplicate_undo_expected.json",
+    "expected_can_undo": false
+  },
+  {
+    "_doc": [
+      "Escape during the Alt-drag leaves no copy behind."
+    ],
+    "name": "artboard_duplicate_escape",
+    "setup_svg": "turned_layer_on_an_artboard.svg",
+    "tool": "artboard",
+    "view": {"zoom_level": 2.0, "view_offset_x": -100.0, "view_offset_y": -50.0, "viewport_w": 800.0, "viewport_h": 600.0},
+    "events": [
+      {"kind": "press", "x": 200, "y": 150, "alt": true},
+      {"kind": "move", "x": 280, "y": 150, "dragging": true, "alt": true},
+      {"kind": "move", "x": 360, "y": 150, "dragging": true, "alt": true},
+      {"kind": "key", "key": "Escape"},
+      {"kind": "release", "x": 360, "y": 150, "alt": true}
+    ],
+    "expected_json": "artboard_duplicate_escape_expected.json",
+    "expected_can_undo": false
+  },
+  {
+    "_doc": [
+      "Artwork that two artboards both hold belongs to neither: it stays when one of them is dragged."
+    ],
+    "name": "artboard_move_overlapping",
+    "setup_svg": "two_overlapping_artboards.svg",
+    "tool": "artboard",
+    "events": [
+      {"kind": "press", "x": 60, "y": 100},
+      {"kind": "move", "x": 70, "y": 100, "dragging": true},
+      {"kind": "move", "x": 80, "y": 100, "dragging": true},
+      {"kind": "release", "x": 80, "y": 100}
+    ],
+    "expected_json": "artboard_move_overlapping_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "_doc": [
+      "A click, then a Shift-click, select both; a drag on one moves both and what each alone holds.",
+      "What both hold stays."
+    ],
+    "name": "artboard_move_two_selected",
+    "setup_svg": "two_overlapping_artboards.svg",
+    "tool": "artboard",
+    "events": [
+      {"kind": "press", "x": 60, "y": 100},
+      {"kind": "release", "x": 60, "y": 100},
+      {"kind": "press", "x": 250, "y": 100, "shift": true},
+      {"kind": "release", "x": 250, "y": 100, "shift": true},
+      {"kind": "press", "x": 250, "y": 100},
+      {"kind": "move", "x": 260, "y": 100, "dragging": true},
+      {"kind": "move", "x": 270, "y": 100, "dragging": true},
+      {"kind": "release", "x": 270, "y": 100}
+    ],
+    "expected_json": "artboard_move_two_selected_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "_doc": [
+      "With both selected, an Alt-drag copies the one it presses, and what that one alone holds."
+    ],
+    "name": "artboard_duplicate_one_of_two_selected",
+    "setup_svg": "two_overlapping_artboards.svg",
+    "tool": "artboard",
+    "events": [
+      {"kind": "press", "x": 60, "y": 100},
+      {"kind": "release", "x": 60, "y": 100},
+      {"kind": "press", "x": 250, "y": 100, "shift": true},
+      {"kind": "release", "x": 250, "y": 100, "shift": true},
+      {"kind": "press", "x": 60, "y": 100, "alt": true},
+      {"kind": "move", "x": 60, "y": 200, "dragging": true, "alt": true},
+      {"kind": "move", "x": 60, "y": 300, "dragging": true, "alt": true},
+      {"kind": "release", "x": 60, "y": 300, "alt": true}
+    ],
+    "expected_json": "artboard_duplicate_one_of_two_selected_expected.json",
+    "expected_can_undo": true
+  }
+]

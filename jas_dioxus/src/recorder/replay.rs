@@ -157,31 +157,54 @@ pub fn run_gesture_case_on(tc: &Value, doc: crate::document::document::Document)
         })));
     }
 
+    // The Artboards panel's selection and its anchor, as the web keeps them:
+    // the canvas hands the tool both before every event and applies the tool's
+    // panel writes after it (`workspace/app.rs`). Without them a click never
+    // shows the resize handles, and an Alt-drag never meets a selected
+    // artboard (2026-12-18, rows 523-525).
+    let (mut selection, mut anchor) = (serde_json::json!([]), Value::Null);
     for ev in tc["events"].as_array().unwrap() {
-        // shift/alt default false; dragging defaults false.
-        let shift = ev.get("shift").and_then(|v| v.as_bool()).unwrap_or(false);
-        let alt = ev.get("alt").and_then(|v| v.as_bool()).unwrap_or(false);
-        if ev["kind"].as_str() == Some("key") {
-            replay_key(&mut model, &mut tool, ev);
-            continue;
-        }
-        let x = ev["x"].as_f64().unwrap();
-        let y = ev["y"].as_f64().unwrap();
-        match ev["kind"].as_str().unwrap() {
-            "press" => tool.on_press(&mut model, x, y, shift, alt),
-            "move" => {
-                let dragging = ev.get("dragging").and_then(|v| v.as_bool()).unwrap_or(false);
-                tool.on_move(&mut model, x, y, shift, alt, dragging)
+        tool.set_document_facts(&serde_json::json!({
+            "artboards_panel_selection_ids": selection, "artboards_panel_anchor": anchor,
+        }));
+        replay_event(&mut model, &mut tool, ev);
+        for (panel, key, value) in tool.drain_pending_panel_writes() {
+            match (panel.as_str(), key.as_str()) {
+                ("artboards", "artboards_panel_selection") => selection = value,
+                ("artboards", "panel_selection_anchor") => anchor = value,
+                other => panic!("a tool wrote a panel key this runner does not hold: {other:?}"),
             }
-            "release" => tool.on_release(&mut model, x, y, shift, alt),
-            // An input script's double_click step (docs/TESTING.md section 6):
-            // the tool's double-click handler only, as the web's dblclick.
-            "double_click" => tool.on_double_click(&mut model, x, y),
-            other => panic!("unknown gesture event kind: {other:?}"),
         }
     }
     crate::document::artboard::set_test_id_rng(None);
     model
+}
+
+#[cfg(feature = "web")]
+/// One event of a gesture case: a key ([`replay_key`]) or a pointer event.
+fn replay_event(model: &mut Model, tool: &mut crate::tools::yaml_tool::YamlTool, ev: &Value) {
+    use crate::tools::tool::CanvasTool;
+    // shift/alt default false; dragging defaults false.
+    let shift = ev.get("shift").and_then(|v| v.as_bool()).unwrap_or(false);
+    let alt = ev.get("alt").and_then(|v| v.as_bool()).unwrap_or(false);
+    if ev["kind"].as_str() == Some("key") {
+        replay_key(model, tool, ev);
+        return;
+    }
+    let x = ev["x"].as_f64().unwrap();
+    let y = ev["y"].as_f64().unwrap();
+    match ev["kind"].as_str().unwrap() {
+        "press" => tool.on_press(model, x, y, shift, alt),
+        "move" => {
+            let dragging = ev.get("dragging").and_then(|v| v.as_bool()).unwrap_or(false);
+            tool.on_move(model, x, y, shift, alt, dragging)
+        }
+        "release" => tool.on_release(model, x, y, shift, alt),
+        // An input script's double_click step (docs/TESTING.md section 6):
+        // the tool's double-click handler only, as the web's dblclick.
+        "double_click" => tool.on_double_click(model, x, y),
+        other => panic!("unknown gesture event kind: {other:?}"),
+    }
 }
 
 #[cfg(feature = "web")]
@@ -190,10 +213,6 @@ pub fn run_gesture_case_on(tc: &Value, doc: crate::document::document::Document)
 /// (docs/TESTING.md section 6). The key takes the ENGINE's order
 /// ([`route_key`](crate::workspace::resolve_key::route_key), the one
 /// `jas_key_event` runs), carried out on this case's model and tool.
-///
-/// ⛔ Not mirrored: a tool that CLAIMS Delete is handed the Artboards panel's
-/// selection in the engine; this runner holds no panel store, so a claimed
-/// Delete here sees none. No script does that yet.
 fn replay_key(model: &mut Model, tool: &mut crate::tools::yaml_tool::YamlTool, ev: &Value) {
     use crate::tools::tool::{CanvasTool, KeyMods};
     use crate::workspace::resolve_key::{route_key, KeyRoute};
