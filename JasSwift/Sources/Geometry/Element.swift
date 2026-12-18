@@ -17,7 +17,7 @@ func renderedTextWidth(_ s: String, family: String, weight: String, style: Strin
     // the REGULAR face (CI 4dc577dd: Georgia 14.162 pt read 79.364, the
     // regular width, where Georgia-Italic is 80.477), 2 runs in 20 locally.
     return withFontLookup {
-        let baseFont = NSFont(name: family, size: CGFloat(size)) ?? NSFont.systemFont(ofSize: CGFloat(size))
+        let baseFont = baseFace(family, size: CGFloat(size))
         let font = faceWithTraits(baseFont, traits, size: CGFloat(size))
         return Double(NSAttributedString(string: s, attributes: [.font: font]).size().width)
     }
@@ -43,6 +43,27 @@ func withFontLookup<T>(_ body: () -> T) -> T {
     fontLookupLock.lock()
     defer { fontLookupLock.unlock() }
     return body()
+}
+
+/// The regular face of a CSS `font-family`, which is a LIST (`"Open Sans",
+/// Arial`): the first of its families this machine has, the system's where it
+/// has none. Read as one name until STATUS-jas row 553, a list was the system
+/// face even where its first family was installed. `serif` and `monospace` are
+/// families here as they are in a browser and in the Windows painter
+/// (`families` in `painter/direct2d/text.rs`); `sans-serif` is the system's
+/// face. Called under ``withFontLookup``.
+func baseFace(_ css: String, size: CGFloat) -> NSFont {
+    for part in css.split(separator: ",") {
+        let family = part.trimmingCharacters(in: CharacterSet(charactersIn: "\"'").union(.whitespacesAndNewlines))
+        switch family {
+        case "": continue
+        case "sans-serif": return NSFont.systemFont(ofSize: size)
+        case "serif": if let f = NSFont(name: "Times New Roman", size: size) { return f }
+        case "monospace": if let f = NSFont(name: "Menlo", size: size) { return f }
+        default: if let f = NSFont(name: family, size: size) { return f }
+        }
+    }
+    return NSFont.systemFont(ofSize: size)
 }
 
 /// How many trait lookups found no face and measured the base face instead

@@ -64,8 +64,9 @@ func fmtFull(_ v: Double) -> String {
     return (neg ? "-" : "") + out
 }
 
-/// `fmt`, for SvgForeign.swift.
+/// `fmt` and `px`, for SvgForeign.swift and SvgLines.swift.
 func svgFmt(_ v: Double) -> String { fmt(v) }
+func svgPx(_ v: Double) -> Double { px(v) }
 
 private func fmt(_ v: Double) -> String {
     let s = String(format: "%.4f", v)
@@ -250,7 +251,7 @@ func strokeProfileAttrs(_ widthPoints: [StrokeWidthPoint],
     return s
 }
 
-private func escapeXml(_ s: String) -> String {
+func escapeXml(_ s: String) -> String {
     s.replacingOccurrences(of: "&", with: "&amp;")
      .replacingOccurrences(of: "<", with: "&lt;")
      .replacingOccurrences(of: ">", with: "&gt;")
@@ -494,7 +495,14 @@ public func tspansFromSvgFragment(_ svg: String) -> [Tspan]? {
 /// absent). Matches the Rust `tspan_svg` — the 5 attributes that
 /// round-trip via SVG natively: font-family, font-size, font-weight,
 /// font-style, text-decoration.
-func tspanSvg(_ t: Tspan) -> String {
+func tspanSvg(_ t: Tspan) -> String { tspanSvg(t, around: escapeXml(t.content)) }
+
+/// Whether a reader that keeps no spaces would draw `s` with fewer: it folds a
+/// run of them to one and drops those at either end.
+private func folds(_ s: String) -> Bool { s.hasPrefix(" ") || s.hasSuffix(" ") || s.contains("  ") }
+
+/// `tspanSvg` around its content already written as XML.
+private func tspanSvg(_ t: Tspan, around body: String) -> String {
     var attrs = ""
     if let v = t.fontFamily {
         attrs += " font-family=\"\(escapeXml(v))\""
@@ -640,7 +648,7 @@ func tspanSvg(_ t: Tspan) -> String {
     if let v = t.jasHyphenateCapitalized {
         attrs += " jas:hyphenate-capitalized=\"\(v)\""
     }
-    return "<tspan\(attrs)>\(escapeXml(t.content))</tspan>"
+    return "<tspan\(attrs)>\(body)</tspan>"
 }
 
 /// A standard `<linearGradient>` / `<radialGradient>` read from the file
@@ -1020,21 +1028,14 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
         // is the *top* of the layout box, so add the ascent (0.8 *
         // fontSize, the same value `text_layout` uses).
         let svgY = v.y + v.fontSize * 0.8
-        // Pre-Tspan-compatible emission: a single no-override tspan
-        // round-trips as a flat <text>contents</text>, no <tspan>
-        // wrapper. Multi-tspan or any override carries
-        // xml:space="preserve" and emits <tspan> children so
-        // whitespace round-trips byte-stably (TSPAN.md SVG serialization).
+        // A flat text has no tspan of its own (TSPAN.md SVG serialization).
         let isFlat = v.tspans.count == 1 && v.tspans[0].hasNoOverrides
-        let body: String
-        let spaceAttr: String
-        if isFlat {
-            body = escapeXml(v.content)
-            spaceAttr = ""
-        } else {
-            body = v.tspans.map(tspanSvg).joined()
-            spaceAttr = " xml:space=\"preserve\""
-        }
+        var placed = SvgPlacedLines(v, baseline: svgY)
+        func words(_ t: Tspan) -> String { placed?.write(t.content) ?? escapeXml(t.content) }
+        let body = isFlat ? words(v.tspans[0]) : v.tspans.map { tspanSvg($0, around: words($0)) }.joined()
+        // Spaces a reader would fold are kept by saying so.
+        let spaceAttr = (!isFlat || placed != nil || folds(v.content) ? " xml:space=\"preserve\"" : "")
+            + (placed != nil ? " \(svgLinesMark)=\"placed\"" : "")
         return "\(indent)<text x=\"\(fmt(px(v.x)))\" y=\"\(fmt(px(svgY)))\"" +
             " font-family=\"\(escapeXml(v.fontFamily))\" font-size=\"\(fmt(px(v.fontSize)))\"" +
             "\(fwAttr)\(fsAttr)\(tdAttr)\(extraAttrs)" +

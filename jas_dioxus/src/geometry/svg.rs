@@ -4,6 +4,7 @@
 //! Conversion factor: 96/72 (CSS px per pt at 96 DPI).
 
 mod foreign;
+mod lines;
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -1142,40 +1143,31 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
             };
             let svg_y = e.y + e.font_size * 0.8;
             let is_flat = e.tspans.len() == 1 && e.tspans[0].has_no_overrides();
-            if is_flat {
-                // Pre-Tspan-compatible emission: no <tspan> wrapper.
-                format!(
-                    "{}<text x=\"{}\" y=\"{}\" font-family=\"{}\" font-size=\"{}\"{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}>{}</text>\n",
-                    indent,
-                    fmt(px(e.x)), fmt(px(svg_y)),
-                    escape_xml(&e.font_family), fmt(px(e.font_size)),
-                    fw_attr, fst_attr, td_attr, tt_attr, fv_attr, bs_attr,
-                    lh_attr, ls_attr, lang_attr, aa_attr,
-                    rotate_attr, hs_attr, vs_attr, kern_attr,
-                    area_attrs,
-                    fill_attrs(&e.fill), stroke_attrs(&e.stroke),
-                    common_attrs(&e.common),
-                    escape_xml(&e.content()),
-                )
+            let mut placed = lines::place(e, svg_y);
+            let mut words = |t: &crate::geometry::tspan::Tspan| placed.as_mut().map_or_else(|| escape_xml(&t.content), |p| p.write(&t.content));
+            // A flat text has no tspan of its own (TSPAN.md SVG serialization).
+            let body = if is_flat {
+                words(&e.tspans[0])
             } else {
-                // Multi-tspan or overriding tspan: wrap children, carry
-                // xml:space="preserve" so inter-glyph whitespace is stable
-                // across round-trips (TSPAN.md SVG serialization).
-                let tspan_xml: String = e.tspans.iter().map(tspan_svg).collect();
-                format!(
-                    "{}<text x=\"{}\" y=\"{}\" font-family=\"{}\" font-size=\"{}\"{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{} xml:space=\"preserve\">{}</text>\n",
-                    indent,
-                    fmt(px(e.x)), fmt(px(svg_y)),
-                    escape_xml(&e.font_family), fmt(px(e.font_size)),
-                    fw_attr, fst_attr, td_attr, tt_attr, fv_attr, bs_attr,
-                    lh_attr, ls_attr, lang_attr, aa_attr,
-                    rotate_attr, hs_attr, vs_attr, kern_attr,
-                    area_attrs,
-                    fill_attrs(&e.fill), stroke_attrs(&e.stroke),
-                    common_attrs(&e.common),
-                    tspan_xml,
-                )
-            }
+                e.tspans.iter().map(|t| { let w = words(t); tspan_svg_around(t, &w) }).collect()
+            };
+            // Spaces a reader would fold are kept by saying so.
+            let mut space_attr = String::new();
+            if !is_flat || placed.is_some() || folds(&e.content()) { space_attr.push_str(" xml:space=\"preserve\""); }
+            if placed.is_some() { space_attr.push_str(&format!(" {}=\"placed\"", lines::MARK)); }
+            format!(
+                "{}<text x=\"{}\" y=\"{}\" font-family=\"{}\" font-size=\"{}\"{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}>{}</text>\n",
+                indent,
+                fmt(px(e.x)), fmt(px(svg_y)),
+                escape_xml(&e.font_family), fmt(px(e.font_size)),
+                fw_attr, fst_attr, td_attr, tt_attr, fv_attr, bs_attr,
+                lh_attr, ls_attr, lang_attr, aa_attr,
+                rotate_attr, hs_attr, vs_attr, kern_attr,
+                area_attrs,
+                fill_attrs(&e.fill), stroke_attrs(&e.stroke),
+                common_attrs(&e.common),
+                space_attr, body,
+            )
         }
         Element::TextPath(e) => {
             let offset_attr = if e.start_offset > 0.0 {
@@ -1520,8 +1512,18 @@ struct XmlNode {
 fn parse_xml(input: &str) -> Option<XmlNode> {
     // Every line end is one line feed (XML 1.0 §2.11).
     let one_line_end = input.contains('\r').then(|| input.replace("\r\n", "\n").replace('\r', "\n"));
-    let mut rest = one_line_end.as_deref().unwrap_or(input).trim_start_matches('\u{feff}').trim();
     let mut entities: Vec<(String, String)> = Vec::new();
+    let rest = after_prolog(one_line_end.as_deref().unwrap_or(input), &mut entities)?;
+    if entities.is_empty() {
+        return Some(parse_xml_node(rest, false)?.0);
+    }
+    let body = expand_entities(rest, &entities)?;
+    Some(parse_xml_node(&body, false)?.0)
+}
+
+/// What follows the comments, instructions and DOCTYPE before a root.
+fn after_prolog<'a>(input: &'a str, entities: &mut Vec<(String, String)>) -> Option<&'a str> {
+    let mut rest = input.trim_start_matches('\u{feff}').trim();
     loop {
         rest = rest.trim_start();
         if let Some(after) = rest.strip_prefix("<!--") {
@@ -1529,16 +1531,18 @@ fn parse_xml(input: &str) -> Option<XmlNode> {
         } else if let Some(after) = rest.strip_prefix("<?") {
             rest = &after[after.find("?>")? + 2..];
         } else if rest.starts_with("<!") {
-            rest = parse_doctype(rest, &mut entities)?;
+            rest = parse_doctype(rest, entities)?;
         } else {
-            break;
+            return Some(rest);
         }
     }
-    if entities.is_empty() {
-        return Some(parse_xml_node(rest, false)?.0);
-    }
-    let body = expand_entities(rest, &entities)?;
-    Some(parse_xml_node(&body, false)?.0)
+}
+
+/// Whether the first element of `text` is an `<svg>`, whatever a program puts
+/// before it. A web page is not one, whatever it holds.
+pub fn begins_an_svg(text: &str) -> bool {
+    after_prolog(text, &mut Vec::new()).and_then(|rest| parse_tag_name(rest.strip_prefix('<')?))
+        .is_some_and(|(tag, _)| strip_ns(&tag) == "svg")
 }
 
 /// Skip `<!DOCTYPE ... [ ... ]>`, keeping each `<!ENTITY name "value">` of its
@@ -1776,9 +1780,20 @@ fn unescape_xml(s: &str) -> String {
 // SVG element parsing
 // ---------------------------------------------------------------------------
 
+/// Whether a reader that keeps no spaces would draw `s` with fewer: it folds a
+/// run of them to one and drops those at either end.
+fn folds(s: &str) -> bool {
+    s.starts_with(' ') || s.ends_with(' ') || s.contains("  ")
+}
+
 /// Emit a single Tspan as an SVG `<tspan ...>content</tspan>` element.
 /// Only overridden attributes are emitted (inherited values are absent).
 fn tspan_svg(t: &crate::geometry::tspan::Tspan) -> String {
+    tspan_svg_around(t, &escape_xml(&t.content))
+}
+
+/// [`tspan_svg`] around its content already written as XML.
+fn tspan_svg_around(t: &crate::geometry::tspan::Tspan, body: &str) -> String {
     let mut attrs = String::new();
     if let Some(v) = &t.font_family {
         attrs.push_str(&format!(" font-family=\"{}\"", escape_xml(v)));
@@ -1932,7 +1947,7 @@ fn tspan_svg(t: &crate::geometry::tspan::Tspan) -> String {
     if let Some(v) = t.jas_hyphenate_capitalized {
         attrs.push_str(&format!(" jas:hyphenate-capitalized=\"{}\"", v));
     }
-    format!("<tspan{}>{}</tspan>", attrs, escape_xml(&t.content))
+    format!("<tspan{}>{}</tspan>", attrs, body)
 }
 
 /// The clipboard's `image/svg+xml` form of a tspan list (TSPAN.md "Cut /

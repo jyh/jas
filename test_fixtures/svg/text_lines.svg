@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:jas="urn:jas:1" viewBox="0 0 400 400" width="400" height="400">
+  <!-- Texts of several lines as this app saved them before 2026-12-18: the line
+       ends are in the words, where every other program draws a space. -->
+  <g inkscape:groupmode="layer" inkscape:label="Layer 1">
+    <text x="10" y="20" font-family="sans-serif" font-size="16" fill="rgb(0,0,0)" stroke="none">one
+two</text>
+    <text x="100" y="20" font-family="sans-serif" font-size="16" text-anchor="middle" fill="rgb(0,0,0)" stroke="none">one
+
+th  ree</text>
+    <text x="200" y="20" font-family="sans-serif" font-size="16" line-height="18pt" fill="rgb(0,0,0)" stroke="none">a
+b
+</text>
+    <text x="10" y="80" font-family="sans-serif" font-size="16" fill="rgb(0,0,0)" stroke="none" xml:space="preserve"><tspan font-weight="bold">one
+two</tspan><tspan> three
+four</tspan></text>
+    <text x="100" y="80" font-family="sans-serif" font-size="16" fill="rgb(0,0,0)" stroke="none" xml:space="preserve"><tspan>one</tspan><tspan font-weight="bold">
+two</tspan></text>
+    <text x="200" y="80" font-family="sans-serif" font-size="16" fill="rgb(0,0,0)" stroke="none" xml:space="preserve"><tspan font-style="italic">one
+</tspan><tspan>two</tspan></text>
+    <text x="10" y="140" font-family="sans-serif" font-size="16" fill="rgb(0,0,0)" stroke="none" xml:space="preserve"><tspan jas:role="paragraph" jas:left-indent="9" jas:space-before="3" jas:space-after="6"></tspan><tspan>a
+b</tspan></text>
+    <text x="100" y="140" font-family="sans-serif" font-size="16" fill="rgb(0,0,0)" stroke="none" xml:space="preserve"><tspan jas:role="paragraph"></tspan><tspan>aaa</tspan><tspan jas:role="paragraph" text-indent="9" jas:space-before="3"></tspan><tspan>bbb</tspan></text>
+    <text x="200" y="140" font-family="sans-serif" font-size="16" fill="rgb(0,0,0)" stroke="none" xml:space="preserve"><tspan jas:role="paragraph" jas:left-indent="9"></tspan><tspan>in</tspan></text>
+    <text x="10" y="200" font-family="sans-serif" font-size="16" fill="rgb(0,0,0)" stroke="none" transform="matrix(1.0,0.0,0.0,1.0,5,6)" id="moved">a &lt; b
+c &amp; d</text>
+    <text x="100" y="200" font-family="sans-serif" font-size="16" baseline-shift="super" fill="rgb(0,0,0)" stroke="none">up
+too</text>
+    <text x="200" y="200" font-family="sans-serif" font-size="16" letter-spacing="0.1em" fill="rgb(0,0,0)" stroke="none">
+one</text>
+    <text x="10" y="260" font-family="sans-serif" font-size="16" fill="rgb(0,0,0)" stroke="none">a  b</text>
+    <text x="100" y="260" font-family="sans-serif" font-size="16" fill="rgb(0,0,0)" stroke="none"> a</text>
+    <text x="200" y="260" font-family="sans-serif" font-size="16" fill="rgb(0,0,0)" stroke="none">plain words</text>
+  </g>
+</svg>

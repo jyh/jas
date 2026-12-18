@@ -1053,6 +1053,44 @@ private func letterSpacingPx(_ letterSpacing: String, _ kerning: String, fontSiz
     return (ls + k) * fontSize
 }
 
+/// A text laid out as the canvas draws it: the one layout for the drawing and
+/// for whatever else has to know where a line is (the places the file gives
+/// the lines, `SvgLines.swift`).
+struct TextAsDrawn {
+    /// The words as drawn, in the case the Character panel asks for.
+    let content: String
+    let paragraphs: [ParagraphSegment]
+    let layout: TextLayout
+    let widths: [Double]
+    let measure: (String) -> Double
+}
+
+/// `cased: false` lays out the words as they are in the document.
+func textAsDrawn(_ v: Text, cased: Bool = true) -> TextAsDrawn {
+    let (sizeScale, _) = parseBaselineShift(v.baselineShift, fontSize: v.fontSize)
+    let effectiveFs = v.fontSize * sizeScale
+    let measure = makeMeasurer(family: v.fontFamily, weight: v.fontWeight,
+                               style: v.fontStyle, size: effectiveFs)
+    // text_transform / font_variant: uppercase or lowercase the content
+    // before layout. Small-caps renders as uppercase for now.
+    let content = cased ? applyTextTransform(v.textTransform, v.fontVariant, v.content) : v.content
+    // line_height overrides the stride from line to line; empty = Auto: the
+    // first paragraph wrapper's jas:auto-leading percent of the size (one
+    // value for the element), else the size.
+    let leading = parsePt(v.lineHeight)
+        ?? v.tspans.first { $0.jasRole == "paragraph" }?.jasAutoLeading.map { effectiveFs * $0 / 100 }
+        ?? effectiveFs
+    // The paragraph wrappers' indents, spaces and alignment; none is one
+    // default paragraph.
+    let paragraphs = buildParagraphSegments(tspans: v.tspans, content: content, isArea: v.isAreaText)
+    // Each character in its own tspan's font, as it is drawn.
+    let widths = textPerCharWidths(v.tspans, element: v, sizeScale: sizeScale,
+                                   spacing: letterSpacingPx(v.letterSpacing, v.kerning, fontSize: effectiveFs))
+    let layout = layoutTextWithParagraphs(content, maxWidth: v.isAreaText ? v.width : 0, fontSize: leading,
+                                          paragraphs: paragraphs, measure: measure, perCharWidths: widths)
+    return TextAsDrawn(content: content, paragraphs: paragraphs, layout: layout, widths: widths, measure: measure)
+}
+
 /// Draw a Text element's tspans in sequence on a shared baseline,
 /// each using its effective font (override || parent-element
 /// fallback) and effective text-decoration. Mirrors Rust's
@@ -1737,46 +1775,9 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
         // (x, y) is the *top* of the layout box; the baseline is
         // `y + 0.8 * fontSize` (the same ascent the editor uses).
         ctx.textMatrix = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 0)
-        let measure = makeMeasurer(family: v.fontFamily, weight: v.fontWeight,
-                                   style: v.fontStyle, size: effectiveFs)
-        let maxW = v.isAreaText ? v.width : 0.0
-        // text_transform / font_variant: uppercase or lowercase the
-        // content before CTLine layout. Small-caps renders as
-        // uppercase for now (same placeholder as Rust / OCaml canvas).
-        let drawContent = applyTextTransform(v.textTransform, v.fontVariant, v.content)
-        // line_height overrides the per-line stride in text_layout when
-        // non-empty; empty = Auto = fontSize.
-        //
-        // Phase 8: when line_height is empty (Character Auto) and the
-        // first paragraph wrapper carries jas:auto-leading, override
-        // the Auto default with `auto_leading%` of the font size.
-        // V1 applies one Auto override element-wide using the first
-        // wrapper's value (per-paragraph leading would need
-        // layoutText to take per-segment fontSize).
-        let layoutFs: Double = {
-            if let lh = parsePt(v.lineHeight) { return lh }
-            let auto = v.tspans.first(where: { $0.jasRole == "paragraph" })?
-                .jasAutoLeading
-            if let pct = auto { return effectiveFs * pct / 100.0 }
-            return effectiveFs
-        }()
-        // Phase 5: build paragraph segments from the wrapper tspans
-        // (jas_role == "paragraph"). Each wrapper carries its
-        // [left/right/first-line] indent and [space-before/after]
-        // attributes plus alignment. Empty list → falls through to
-        // a single default segment, equivalent to plain layoutText.
-        let pSegs = buildParagraphSegments(
-            tspans: v.tspans, content: drawContent, isArea: v.isAreaText)
-        // Per-character widths from per-tspan effective fonts so the
-        // layout matches what the renderer below actually draws — the
-        // selection-highlight rectangles in TypeTool index into this
-        // same layout, so layout-vs-render width drift would surface
-        // as misaligned highlights inside an edit session.
-        let perCharW = textPerCharWidths(v.tspans, element: v, sizeScale: sizeScale, spacing: kernPx)
-        let lay = layoutTextWithParagraphs(
-            drawContent, maxWidth: maxW, fontSize: layoutFs,
-            paragraphs: pSegs, measure: measure,
-            perCharWidths: perCharW)
+        let drawn = textAsDrawn(v)
+        let (measure, drawContent, perCharW) = (drawn.measure, drawn.content, drawn.widths)
+        let (pSegs, lay) = (drawn.paragraphs, drawn.layout)
         let chars = Array(drawContent)
         let parentBoldFlag = v.fontWeight == "bold"
         let parentItalicFlag = v.fontStyle == "italic" || v.fontStyle == "oblique"

@@ -21,7 +21,7 @@ private let fontNames = ["font-family", "font-size", "font-weight", "font-style"
 /// The shapes a reader reads, text aside.
 private let shapeTags: Set<String> = ["rect", "circle", "ellipse", "line", "polyline", "polygon", "path"]
 
-private extension XMLElement {
+extension XMLElement {
     func said(_ p: String) -> String? { attribute(forName: p)?.stringValue }
     func say(_ p: String, _ v: String?) {
         removeAttribute(forName: p)
@@ -34,9 +34,10 @@ private func trimmed(_ s: String) -> String { s.trimmingCharacters(in: .whitespa
 
 // MARK: - The file, before its tree
 
-/// Stands before a run of spaces that is all there is between two tags inside a
-/// text: Foundation's parser throws such a run away, and it is the space
-/// between two words. No script writes this character (U+FFFB).
+/// Stands before a run of spaces, however each is written (`&#10;`), that is all
+/// there is between two tags inside a text: Foundation's parser throws such a
+/// run away, and it is the space between two words. No script writes this
+/// character (U+FFFB).
 let svgGapMark = "\u{FFFB}"
 
 /// The file as Foundation's parser must be given it: no DOCTYPE, its own
@@ -47,9 +48,25 @@ let svgGapMark = "\u{FFFB}"
 func svgForParser(_ svg: String) -> String? {
     // Every line end is one line feed (XML 1.0 §2.11).
     let svg = svg.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+    var entities: [(String, String)] = []
+    guard let rest = afterProlog(svg, &entities),
+          let body = entities.isEmpty ? String(rest) : expandEntities(String(rest), entities) else { return nil }
+    return markTextGaps(body)
+}
+
+/// Whether the first element of `text` is an `<svg>`, whatever a program puts
+/// before it. A web page is not one, whatever it holds. Mirrors Rust.
+func beginsAnSvg(_ text: String) -> Bool {
+    var entities: [(String, String)] = []
+    guard let rest = afterProlog(text, &entities), rest.first == "<" else { return false }
+    let tag = rest.dropFirst().prefix { !$0.isWhitespace && $0 != "/" && $0 != ">" }
+    return tag.split(separator: ":").last == "svg"
+}
+
+/// What follows the comments, instructions and DOCTYPE before a root.
+private func afterProlog(_ svg: String, _ entities: inout [(String, String)]) -> Substring? {
     var rest = Substring(svg)
     if rest.hasPrefix("\u{FEFF}") { rest = rest.dropFirst() }
-    var entities: [(String, String)] = []
     while true {
         rest = rest.drop(while: \.isWhitespace)
         if rest.hasPrefix("<!--") {
@@ -62,11 +79,9 @@ func svgForParser(_ svg: String) -> String? {
             guard let after = skipDoctype(rest, &entities) else { return nil }
             rest = after
         } else {
-            break
+            return rest
         }
     }
-    guard let body = entities.isEmpty ? String(rest) : expandEntities(String(rest), entities) else { return nil }
-    return markTextGaps(body)
 }
 
 /// Skip `<!DOCTYPE ... [ ... ]>`, keeping each `<!ENTITY name "value">` of its
@@ -131,7 +146,7 @@ private func expandEntities(_ body: String, _ entities: [(String, String)]) -> S
 func markTextGaps(_ svg: String) -> String {
     guard svg.contains("text") else { return svg }
     let texts = try! NSRegularExpression(pattern: #"<((?:[\w.-]+:)?text)(?=[\s>])[^>]*(?<!/)>.*?</\1\s*>"#, options: .dotMatchesLineSeparators)
-    let gap = try! NSRegularExpression(pattern: #"(?<=>)(?=\s+<)"#)
+    let gap = try! NSRegularExpression(pattern: #"(?<=>)(?=(?:\s|&#(?:0*(?:9|10|13|32)|x0*(?:9|[aA]|[dD]|20));)+<)"#)
     let source = svg as NSString
     var out = "", at = 0
     for m in texts.matches(in: svg, range: NSRange(location: 0, length: source.length)) {
@@ -693,7 +708,11 @@ private func isOurs(_ node: XMLElement) -> Bool {
 
 private func settleText(_ node: XMLElement, _ above: Above) {
     var here = above
-    let ours = isOurs(node)
+    let placed = node.said(svgLinesMark) != nil
+    node.say(svgLinesMark, nil)
+    // This app gives letters a place only under its mark.
+    let ours = isOurs(node) && (placed || !hasPlaces(node))
+    if ours && placed { takePlacesAway(node) }
     here.keepSpaces = here.keepSpaces || ours
     var start = Place()
     if !ours {

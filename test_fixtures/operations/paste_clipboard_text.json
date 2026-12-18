@@ -239,5 +239,27 @@
       }
     ],
     "expected_json": "paste_single_unnamed_layer_flattens_into_active_expected.json"
+  },
+  {
+    "_doc": [
+      "Most programs write a comment or a DOCTYPE before the root. Until",
+      "2026-12-18 such a drawing was pasted as a text holding its markup.",
+      "Same shared golden: the document must be identical."
+    ],
+    "name": "paste_clipboard_a_comment_and_a_doctype_take_the_svg_branch",
+    "setup_svg": "multi_layer.svg",
+    "txns": [
+      {
+        "name": "paste",
+        "ops": [
+          {
+            "op": "paste",
+            "text": "<!-- Generator: another program -->\n<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\">\n<svg xmlns=\"http://www.w3.org/2000/svg\"><rect x=\"16\" y=\"16\" width=\"16\" height=\"16\" fill=\"rgb(0,0,255)\" stroke=\"none\"/></svg>",
+            "offset": 24.0
+          }
+        ]
+      }
+    ],
+    "expected_json": "paste_single_unnamed_layer_flattens_into_active_expected.json"
   }
 ]

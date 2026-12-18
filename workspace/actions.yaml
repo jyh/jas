@@ -225,7 +225,8 @@ actions:
       Every pasted object lands in the ACTIVE layer, no matter what layer it
       came from. If the clipboard holds a fragment whose own layers are named,
       those names are ignored and the fragment is flattened into the one active
-      layer: where artwork lands must never depend on an invisible property of
+      layer (a layer that is turned, scaled, faded, blended or masked arrives as
+      a group, so that its artwork looks as it did): where artwork lands must never depend on an invisible property of
       where it came from, and renaming a layer must never change where a paste
       lands. To bring a fragment's layer structure across instead, use "Paste,
       Preserving Layers", which is a separate command precisely so that the
@@ -254,8 +255,8 @@ actions:
       kinds of clipboard content, decided in this order:
 
       A drawing — content that begins with an SVG document or an XML declaration,
-      after any leading blank space — is read as artwork and pasted as described
-      above. This is what an in-application Copy puts on the clipboard, so
+      after any leading blank space, comment or document type — is read as
+      artwork and pasted as described above. This is what an in-application Copy puts on the clipboard, so
       copying and pasting inside the application takes this route.
 
       Any other text — a sentence copied from a word processor, a snippet of web

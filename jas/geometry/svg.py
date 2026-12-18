@@ -1313,6 +1313,28 @@ def _parse_tspan(node) -> list:
     return out
 
 
+def _take_places_away(node) -> None:
+    """Take the places out of a ``<text jas:lines="placed">``: a tspan that
+    says only ``x`` and ``y``, or only ``display``, is where a line is or a line
+    end nobody draws (TSPAN.md "SVG serialization"), and its words are those of
+    the text or the tspan it is in. Mirrors Rust ``svg/lines.rs`` ``take_away``;
+    this writer, which no person saves with, places no lines."""
+    before = None
+    for child in list(node):
+        if _strip_ns(child.tag) != "tspan":
+            before = child
+        elif child.attrib and set(child.attrib) <= {"x", "y", "display"}:
+            words = (child.text or "") + (child.tail or "")
+            if before is None:
+                node.text = (node.text or "") + words
+            else:
+                before.tail = (before.tail or "") + words
+            node.remove(child)
+        else:
+            _take_places_away(child)
+            before = child
+
+
 def _collect_tspan_children(node):
     """Collect ``<tspan>`` children from an ElementTree node, in
     document order. Returns an empty tuple when none are present —
@@ -1471,6 +1493,8 @@ def _parse_element(node: ET.Element) -> Element | None:
         hs = node.get("horizontal-scale", "")
         vs = node.get("vertical-scale", "")
         kern = _jas_get(node, "kerning-mode") or ""
+        if _jas_get(node, "lines") is not None:
+            _take_places_away(node)
         # Check for <textPath> child
         for child in node:
             ctag = _strip_ns(child.tag)

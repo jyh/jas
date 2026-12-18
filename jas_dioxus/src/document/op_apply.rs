@@ -854,13 +854,32 @@ pub fn apply_wrap_in_layer(
 /// sources. `svg_to_document(text).layers` yields `Element::Layer` entries
 /// (named or not); `TabState.clipboard` yields bare elements. Both become the
 /// same shape here, so R2/R3 cannot diverge between the two paths.
+///
+/// **What a layer WEARS comes with what it held.** Flattening drops a layer's
+/// name and its place in the stack; its transform, opacity, blend and mask are
+/// how its elements look. Another program's turned or scaled group is a layer
+/// here (the reader promotes it), and landed without its turn. Such a layer's
+/// elements arrive in one group that wears what the layer wore. Its lock is
+/// not worn: a paste locks nothing.
 fn split_fragment_entry(
     entry: &crate::geometry::element::Element,
 ) -> (Option<String>, Vec<crate::geometry::element::Element>) {
-    use crate::geometry::element::Element;
+    use crate::geometry::element::{BlendMode, CommonProps, Element, GroupElem, Transform};
     match entry {
         Element::Layer(l) => {
             let name = l.common.name.as_deref().filter(|n| !n.is_empty()).map(String::from);
+            let c = &l.common;
+            let wears = c.transform.is_some_and(|t| t != Transform::IDENTITY) || c.opacity != 1.0 || c.mode != BlendMode::default()
+                || c.mask.is_some() || l.isolated_blending || l.knockout_group;
+            if wears && !l.children.is_empty() {
+                let group = GroupElem {
+                    children: l.children.clone(),
+                    common: CommonProps { locked: false, ..c.clone() },
+                    isolated_blending: l.isolated_blending,
+                    knockout_group: l.knockout_group,
+                };
+                return (name, vec![Element::Group(group)]);
+            }
             (name, l.children.iter().map(|rc| (**rc).clone()).collect())
         }
         other => (None, vec![other.clone()]),
@@ -1218,15 +1237,15 @@ pub fn selection_clipboard_svg(doc: &crate::document::document::Document) -> Opt
 
 /// Does this clipboard payload announce itself as SVG?
 ///
-/// Deliberately a PREFIX test on the trimmed payload rather than a parse
+/// Deliberately a test of how the payload BEGINS (its first element, past the
+/// comments and the DOCTYPE other programs write first) rather than a parse
 /// attempt: markup copied from a browser (`<b>…</b>`, an HTML fragment) is
 /// text the artist wants as text, and handing it to `svg_to_document` would
 /// silently yield an empty fragment — a paste that looks like it did nothing.
 /// The mirror is Swift `clipboardTextIsSvg`; the corpus pins BOTH accepted
 /// prefixes and a rejected-markup case so neither arm can be dropped unseen.
 pub fn clipboard_text_is_svg(text: &str) -> bool {
-    let trimmed = text.trim();
-    trimmed.starts_with("<?xml") || trimmed.starts_with("<svg")
+    text.trim().starts_with("<?xml") || crate::geometry::svg::begins_an_svg(text)
 }
 
 /// Paste a non-SVG clipboard payload as a Text element in the ACTIVE layer.
