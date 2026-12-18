@@ -1604,7 +1604,6 @@ fn expand_entities(body: &str, entities: &[(String, String)]) -> Option<String> 
 /// is the reading order: each piece of text there is also a child, tagged
 /// [`foreign::TEXT`], in its place.
 fn parse_xml_node(input: &str, in_text: bool) -> Option<(XmlNode, &str)> {
-    let input = input.trim_start();
     if !input.starts_with('<') {
         return None;
     }

@@ -23,7 +23,8 @@
     <linearGradient id="fade"><stop offset="0" stop-color="#f00"/><stop offset="1" stop-color="#00f"/></linearGradient>
     <g id="loop"><use href="#loop"/></g>
   </defs>
-  <g inkscape:groupmode="layer" inkscape:label="Salt &amp; &quot;Pepper&quot; &#8212; &amp;lt;">
+  <g inkscape:groupmode="layer" inkscape:label="Salt
+&amp; &quot;Pepper&quot; &#8212; &amp;lt;">
     <!-- an entity the file declares -->
     <rect x="10" y="0" width="30" height="12" fill="&red;"/>
     <!-- points with no commas, and with nothing but commas -->
@@ -53,7 +54,7 @@
     <rect x="10" y="260" width="30" height="12" fill="rgb(100%, 0%, 20%)"/>
     <rect x="60" y="260" width="30" height="12" fill="rgb(255 128 0)"/>
     <rect x="110" y="260" width="30" height="12" fill="rgb(255 128 0 / 50%)"/>
-    <rect x="10" y="280" width="30" height="12" fill="hsl(120, 100%, 50%)"/>
+    <rect x="10" y="280" width="30" height="12" fill="hsl(-240, 100%, 50%)"/>
     <rect x="60" y="280" width="30" height="12" fill="hsla(240deg 100% 50% / 0.5)"/>
     <g fill="#f00"><rect x="110" y="280" width="30" height="12" fill="initial"/><rect x="150" y="280" width="30" height="12" fill="unset"/></g>
     <!-- a transform with no spaces it can do without -->

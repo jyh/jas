@@ -974,6 +974,37 @@ mod tests {
         assert_eq!(layers, [(false, vec!["a", "b"]), (true, vec!["c"]), (false, vec!["d", "e"])]);
     }
 
+    /// What another program keeps in `<defs>` with no name, nothing can draw: it
+    /// is no master, in a file with uses or without.
+    #[test]
+    fn a_definition_with_no_name_is_no_master() {
+        let doc = svg_to_document(r#"<svg xmlns="x"><defs><g><symbol id="s"><path d="M0 0L9 9"/></symbol></g><rect id="m" width="1" height="1" fill="none" stroke="none"/></defs><rect width="1" height="1"/></svg>"#);
+        assert_eq!(doc.symbols.iter().map(|m| m.common().id.as_deref()).collect::<Vec<_>>(), [Some("m")]);
+    }
+
+    /// The same file with another system's line ends is the same drawing.
+    #[test]
+    fn line_ends_are_one_line_end() {
+        let svg = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../test_fixtures/svg/foreign_text.svg")).unwrap();
+        let svg = svg.replace("\r\n", "\n").replace("a  b <tspan", "a\nb <tspan");
+        let read = |s: &str| crate::geometry::test_json::document_to_test_json(&svg_to_document(s));
+        assert_eq!(read(&svg.replace('\n', "\r\n")), read(&svg));
+        assert_eq!(read(&svg.replace('\n', "\r")), read(&svg));
+    }
+
+    /// A corner round one way and square the other is saved as it is: one
+    /// radius alone in a file stands for both.
+    #[test]
+    fn one_corner_radius_is_saved_with_the_other() {
+        let Element::Rect(mut r) = one(r#"<rect width="9" height="9" rx="4" ry="0" fill="none" stroke="none"/>"#) else { panic!("expected a rect") };
+        assert_eq!((r.rx, r.ry), (3.0, 0.0));
+        (r.rx, r.ry) = (0.0, 3.0);
+        let mut doc = svg_to_document("<svg xmlns=\"x\"><rect/></svg>");
+        doc.layers[0].children_mut().unwrap()[0] = std::rc::Rc::new(Element::Rect(r));
+        let Element::Rect(back) = &*svg_to_document(&document_to_svg(&doc)).layers[0].children().unwrap()[0].clone() else { panic!("expected a rect") };
+        assert_eq!((back.rx, back.ry), (0.0, 3.0));
+    }
+
     /// Ten uses of ten uses, ten deep, are ten thousand million shapes. The
     /// file opens with those there is room for.
     #[test]

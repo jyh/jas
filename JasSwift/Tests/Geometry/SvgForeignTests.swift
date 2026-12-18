@@ -90,6 +90,30 @@ private let svgFixtures = URL(fileURLWithPath: #filePath)
     #expect(doc.layers.map { $0.children.compactMap(\.id) } == [["a", "b"], ["c"], ["d", "e"]])
 }
 
+/// What another program keeps in `<defs>` with no name, nothing can draw: it is
+/// no master, in a file with uses or without.
+@Test func aDefinitionWithNoNameIsNoMaster() {
+    let doc = svgToDocument(#"<svg xmlns="x"><defs><g><symbol id="s"><path d="M0 0L9 9"/></symbol></g><rect id="m" width="1" height="1" fill="none" stroke="none"/></defs><rect width="1" height="1"/></svg>"#)
+    #expect(doc.symbols.map(\.id) == ["m"])
+}
+
+/// The same file with another system's line ends is the same drawing.
+@Test func lineEndsAreOneLineEnd() throws {
+    let svg = try String(contentsOf: svgFixtures.appendingPathComponent("foreign_text.svg"), encoding: .utf8)
+        .replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "a  b <tspan", with: "a\nb <tspan")
+    let read = { (s: String) in documentToTestJson(svgToDocument(s)) }
+    #expect(read(svg.replacingOccurrences(of: "\n", with: "\r\n")) == read(svg))
+    #expect(read(svg.replacingOccurrences(of: "\n", with: "\r")) == read(svg))
+}
+
+/// A corner round one way and square the other is saved as it is: one radius
+/// alone in a file stands for both.
+@Test func oneCornerRadiusIsSavedWithTheOther() {
+    let doc = Document(layers: [Layer(children: [.rect(Rect(x: 0, y: 0, width: 9, height: 9, rx: 0, ry: 3))])])
+    guard case .rect(let r) = svgToDocument(documentToSvg(doc)).layers[0].children[0] else { Issue.record("expected a rect"); return }
+    #expect(r.rx == 0 && r.ry == 3)
+}
+
 /// Ten uses of ten uses, ten deep, are ten thousand million shapes. The file
 /// opens with those there is room for.
 @Test func usesOfUsesStopAtTheRoom() throws {
