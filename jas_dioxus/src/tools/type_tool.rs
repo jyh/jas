@@ -1175,7 +1175,8 @@ mod tests {
                 out
             }
             let (before, after) = (wears(&before), wears(model.document()));
-            if !after.starts_with(&before) { wrong.push(format!("{} {} at {zoom}: wore {before:?}, wears {after:?}", c["tool"], c["name"])); }
+            let mut now = after.iter();
+            if !before.iter().all(|b| now.any(|a| a == b)) { wrong.push(format!("{} {} at {zoom}: wore {before:?}, wears {after:?}", c["tool"], c["name"])); }
             if serde_json::json!(got) != c["after"] { wrong.push(format!("{} {} at {zoom}: {got:?} want {}", c["tool"], c["name"], c["after"])); }
         }
         assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));

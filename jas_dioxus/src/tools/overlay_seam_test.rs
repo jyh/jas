@@ -291,7 +291,14 @@ fn the_type_tools_draw_on_the_letters_and_press_the_letter_under_the_pointer() {
         }
         let mut cases = vec![("plain", svg(tool, "", ""), &here as &dyn Fn((f64, f64)) -> (f64, f64)), ("turned", svg(tool, turned, ""), &quarter),
                              ("in a turned layer", svg(tool, "", turned), &quarter), ("twice as big", svg(tool, " transform=\"scale(2)\"", ""), &double)];
-        if tool == "type_on_path" { cases.push(("on a path that runs down", svg(tool, "", "").replace("L300,200", "L100,400"), &quarter)); }
+        let wide = |(x, y): (f64, f64)| (3.0 * x, y);
+        cases.push(("three times as wide", svg(tool, " transform=\"scale(3,1)\"", ""), &wide));
+        let down = svg(tool, "", "").replace("L300,200", "L100,400");
+        let wide_down = |p: (f64, f64)| wide(quarter(p));
+        if tool == "type_on_path" {
+            cases.push(("on a path that runs down", down.clone(), &quarter));
+            cases.push(("on one three times as wide", down.replace("<g>", "<g transform=\"scale(3,1)\">"), &wide_down));
+        }
         for (what, doc, place) in cases {
             for view in [(1.0, 0.0, 0.0), (2.0, 100.0, 50.0)] {
                 let got = open(&doc, place, view, (75.0 + 115.0, y));
