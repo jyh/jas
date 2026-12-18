@@ -1505,7 +1505,7 @@ pub fn document_to_svg(doc: &Document) -> String {
 // ---------------------------------------------------------------------------
 
 /// Minimal XML element for SVG parsing.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct XmlNode {
     tag: String,
     attrs: HashMap<String, String>,
@@ -2812,11 +2812,16 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                         .map(|s| s.as_str())
                         .unwrap_or("");
                     let d = parse_path_d(d_str);
-                    let offset_str = get_s(child, "startOffset", "0");
-                    let start_offset = if offset_str.ends_with('%') {
-                        offset_str.trim_end_matches('%').parse::<f64>().unwrap_or(0.0) / 100.0
-                    } else {
-                        offset_str.parse::<f64>().unwrap_or(0.0)
+                    // A share of the path's length. This app writes a percentage;
+                    // a file may say how far along, in user units.
+                    let offset_str = get_s(child, "startOffset", "0").trim();
+                    let start_offset = match offset_str.strip_suffix('%') {
+                        Some(share) => share.trim().parse::<f64>().unwrap_or(0.0) / 100.0,
+                        None => {
+                            let along = pt(absolute_length_px(offset_str).unwrap_or(0.0));
+                            let all = crate::geometry::measure::arc_lengths(&flatten_path_commands(&d)).last().copied().unwrap_or(0.0);
+                            if all > 0.0 { along / all } else { 0.0 }
+                        }
                     };
                     // TextPath can host tspan children; if any are present,
                     // build the tspan list from them. Otherwise fall back to
@@ -3308,6 +3313,9 @@ pub fn try_svg_to_document(svg: &str) -> Option<Document> {
     // document order. Each <defs> child is its normal element (carrying its
     // id); instances ride the existing <use href="#id"> path in the layers.
     let mut symbols: Vec<Element> = Vec::new();
+    // How many layers there were when the last of them was made, here, round an
+    // element that had none.
+    let mut wrapped_at = None;
     for child in &root.children {
         // Skip Inkscape's namedview block — it carries artboard
         // (page) metadata which has been pulled out above by
@@ -3320,7 +3328,9 @@ pub fn try_svg_to_document(svg: &str) -> Option<Document> {
         // doc.symbols, never layers.
         if strip_ns(&child.tag) == "defs" {
             for def in &child.children {
-                if let Some(master) = parse_element(def) {
+                // A master is named by its id. What another program keeps in
+                // `<defs>` without one nothing can draw.
+                if let Some(master) = parse_element(def).filter(|m| m.common().id.is_some()) {
                     symbols.push(master);
                 }
             }
@@ -3346,10 +3356,11 @@ pub fn try_svg_to_document(svg: &str) -> Option<Document> {
                 }));
             }
             _ => {
-                // Wrap standalone elements in a default layer
-                if layers.is_empty() || !layers.last().is_some_and(|l| {
-                    if let Element::Layer(le) = l { le.name().is_empty() } else { false }
-                }) {
+                // Wrap standalone elements in a default layer, those in a row
+                // in one. A promoted group is not one: an element after it is
+                // not in it, and wears none of its transform or opacity.
+                if wrapped_at != Some(layers.len()) {
+                    wrapped_at = Some(layers.len() + 1);
                     layers.push(Element::Layer(LayerElem {
                         children: vec![Rc::new(elem)],
                         common: CommonProps::default(),

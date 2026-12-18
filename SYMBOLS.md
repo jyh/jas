@@ -97,7 +97,14 @@ store is non-empty (mirroring `print_preferences`):
   instances are the native `<use href="#id">` already shipped. This is the
   standard SVG mechanism for non-rendered reusable definitions and composes with
   the existing F-svg-use decision (import any `<use>` as a live reference). On
-  import, `<defs>` children become `doc.symbols`.
+  import, `<defs>` children with an `id` become `doc.symbols`.
+  **A foreign `<use>` is a live reference only where that draws what the file
+  draws:** the document holds the target, and the target says all its own paint
+  (this app's masters always do). A target that takes its paint from each use, a
+  `<symbol>`, or one in a `<defs>` below the root is opened at import as the
+  shapes it draws, each wearing what its use wears; a definition only such uses
+  name is not a master. `x` and `y` on a `<use>` are the innermost step of its
+  transform.
 - **binary:** `doc.symbols` is added to the positional document array (after the
   existing fields), emitted as a (possibly empty) element array.
 

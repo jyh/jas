@@ -2,6 +2,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 200 400" width="200" height="400">
   <!-- The twin of foreign_shapes.svg: the same document, written as this app
        writes one. The two must import identically. -->
+  <defs>
+    <g id="logo"><rect x="0" y="0" width="9" height="9" fill="rgb(0,255,0)" stroke="none"/></g>
+  </defs>
   <g inkscape:groupmode="layer" inkscape:label="Salt &amp; &quot;Pepper&quot; — &amp;lt;">
     <rect x="10" y="0" width="30" height="12" fill="rgb(255,0,0)"/>
     <polygon points="10,20 40,20 40,32" fill="rgb(0,0,0)"/>
@@ -32,5 +35,12 @@
     <g transform="matrix(4,0,0,2,60,360)"><rect x="0" y="0" width="10" height="10" fill="rgb(0,0,0)"/></g>
     <g transform="matrix(4,0,0,4,110,360)"><rect x="0" y="0" width="10" height="10" fill="rgb(0,0,0)"/></g>
     <g><rect x="160" y="360" width="30" height="12" fill="rgb(0,0,0)"/></g>
+    <g><path d="M0,0 L9,0 L9,9 Z" fill="rgb(255,0,0)" transform="translate(110,20)"/><path d="M0,0 L9,0 L9,9 Z" fill="rgb(0,0,255)" transform="translate(130,20)"/></g>
+    <g transform="matrix(2,0,0,2,110,40)"><rect x="0" y="0" width="10" height="10" fill="rgb(0,0,0)"/><rect x="2" y="2" width="4" height="4" fill="rgb(255,255,255)"/></g>
+    <g><path d="M0,0 L0,7" fill="rgb(0,0,0)" stroke="rgb(0,0,0)" stroke-width="3" transform="matrix(2,0,0,2,110,70)"/></g>
+    <circle cx="0" cy="0" r="5" fill="rgb(255,0,0)" opacity="0.5" transform="translate(110,100)"/>
+    <circle cx="0" cy="0" r="5" fill="rgb(0,0,0)" transform="translate(130,100)"/>
+    <g transform="translate(0,120)"><circle cx="0" cy="0" r="5" fill="rgb(0,0,255)" transform="translate(110,0)"/><circle cx="0" cy="0" r="5" fill="rgb(0,0,255)" transform="translate(130,0)"/></g>
+    <use href="#logo" transform="translate(110,140)"/>
   </g>
 </svg>

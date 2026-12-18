@@ -82,6 +82,14 @@ private let svgFixtures = URL(fileURLWithPath: #filePath)
     #expect(!documentToSvg(svgToDocument(svg)).contains("PRIVATE"))
 }
 
+/// A shape beside a group is in no group: it wears none of what the group before
+/// it wears, and it stands above it.
+@Test func aShapeAfterAGroupIsNotInIt() {
+    let doc = svgToDocument(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect id="a" width="1" height="1"/><rect id="b" width="1" height="1"/><g transform="rotate(90)" opacity="0.5"><rect id="c" width="1" height="1"/></g><rect id="d" width="1" height="1"/><rect id="e" width="1" height="1"/></svg>"#)
+    #expect(doc.layers.map { $0.transform != nil || $0.opacity != 1 } == [false, true, false])
+    #expect(doc.layers.map { $0.children.compactMap(\.id) } == [["a", "b"], ["c"], ["d", "e"]])
+}
+
 /// The spaces of a flat text this app wrote are its own, however many.
 @Test func aSavedTextsSpacesAndLinesAreKept() {
     let flat = #"<text x="1" y="2" font-family="Arial" font-size="12" fill="none" stroke="none">"#

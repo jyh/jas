@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 200 400" width="200" height="400">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 200 400" width="200" height="400">
   <!-- The words other programs write in ways this app does not. Its twin,
        foreign_text_plain.svg, is the same document as this app would write it,
        and the two must import identically. -->
@@ -49,5 +49,22 @@
     <text><textPath path="M10 360 L190 360">Total <tspan font-weight="bold">42</tspan> items</textPath></text>
     <text><textPath path="M10 380 L190 380" fill="#f00"> red
       words </textPath></text>
+    <!-- on a path named, from halfway along, raised off it -->
+    <defs><path id="curve" d="M10 390 L110 390"/></defs>
+    <text><textPath xlink:href="#curve" startOffset="50"><tspan dy="-4">up</tspan></textPath></text>
+    <!-- lines, each placed by its tspan -->
+    <text font-size="10"><tspan x="110" y="20">one</tspan> <tspan x="110" y="32">two</tspan><tspan x="110" y="56">four</tspan></text>
+    <text x="110" y="80" font-size="10"><tspan x="110">one</tspan><tspan x="110" dy="1.2em" font-weight="bold">two</tspan></text>
+    <!-- columns: a text for each place -->
+    <text id="row" transform="translate(1,2)" font-size="10"><tspan x="110" y="120">name</tspan><tspan x="160" y="120" fill="#f00">value</tspan></text>
+    <!-- lines in two colours -->
+    <text font-size="10"><tspan x="110" y="140" fill="#f00">red</tspan><tspan x="110" y="152">black</tspan></text>
+    <!-- raised, and back -->
+    <text x="110" y="180" font-size="10">x<tspan dy="-4" font-size="5">2</tspan><tspan dy="4">+1</tspan></text>
+    <text x="110" y="200" font-size="12">H<tspan baseline-shift="sub">2</tspan>O<tspan style="baseline-shift:super;font-size:50%">+</tspan></text>
+    <!-- a step to the side, and a step for the whole -->
+    <text x="110" y="220" dx="5" dy=".5em" font-size="10">a<tspan dx="2">b</tspan></text>
+    <!-- centred on its place, up and down -->
+    <text x="110" y="240" font-size="100" dominant-baseline="central">c</text>
   </g>
 </svg>

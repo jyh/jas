@@ -2316,12 +2316,15 @@ private func parseElementBody(_ node: XMLNode) -> Element? {
                 let dStr = tpElem.attribute(forName: "path")?.stringValue
                         ?? tpElem.attribute(forName: "d")?.stringValue ?? ""
                 let d = parsePathD(dStr)
+                // A share of the path's length. This app writes a percentage; a
+                // file may say how far along, in user units.
                 var startOffset = 0.0
-                let offsetStr = tpElem.attribute(forName: "startOffset")?.stringValue ?? "0"
+                let offsetStr = (tpElem.attribute(forName: "startOffset")?.stringValue ?? "0").trimmingCharacters(in: .whitespacesAndNewlines)
                 if offsetStr.hasSuffix("%") {
-                    startOffset = (Double(String(offsetStr.dropLast())) ?? 0) / 100.0
+                    startOffset = (Double(offsetStr.dropLast().trimmingCharacters(in: .whitespaces)) ?? 0) / 100.0
                 } else {
-                    startOffset = Double(offsetStr) ?? 0
+                    let along = toPt(absoluteLengthPx(offsetStr) ?? 0), all = pathLength(d)
+                    startOffset = all > 0 ? along / all : 0
                 }
                 // Prefer <tspan> children inside the <textPath>; fall
                 // back to flat string content when none are present.
@@ -2784,6 +2787,9 @@ private func svgRootToDocument(_ root: XMLElement) -> Document {
     // document order. Each <defs> child is its normal element (carrying its
     // id); instances ride the existing <use href="#id"> path in the layers.
     var symbols: [Element] = []
+    // How many layers there were when the last of them was made, here, round an
+    // element that had none.
+    var wrappedAt = -1
     if let childNodes = root.children {
         for child in childNodes {
             // Skip the namedview wrapper — it carries
@@ -2797,7 +2803,9 @@ private func svgRootToDocument(_ root: XMLElement) -> Document {
             if let defs = child as? XMLElement, defs.localName == "defs" {
                 if let defChildren = defs.children {
                     for def in defChildren {
-                        if let master = parseElement(def) {
+                        // A master is named by its id. What another program
+                        // keeps in `<defs>` without one nothing can draw.
+                        if let master = parseElement(def), master.id != nil {
                             symbols.append(master)
                         }
                     }
@@ -2846,11 +2854,14 @@ private func svgRootToDocument(_ root: XMLElement) -> Document {
                                     knockoutGroup: g.knockoutGroup,
                                     mask: g.mask, id: g.id, color: nil))
             default:
-                // If the last layer is a nameless wrapper (created by
-                // this same loop on a previous bare element), append
-                // to it; otherwise start a fresh wrapper layer.
-                if layers.isEmpty || layers.last!.name != nil {
+                // If the last layer is a wrapper this same loop made on a
+                // previous bare element, append to it; otherwise start a fresh
+                // one. A promoted group is not one, nameless or not: an element
+                // after it is not in it, and wears none of its transform or
+                // opacity.
+                if wrappedAt != layers.count {
                     layers.append(Layer(children: [elem]))
+                    wrappedAt = layers.count
                 } else {
                     // Clone-then-mutate, mirroring Rust's `le.children.push`.
                     // The remove/rebuild this replaced named 4 of Layer's 11

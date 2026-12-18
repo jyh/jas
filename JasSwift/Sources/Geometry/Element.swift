@@ -4035,6 +4035,12 @@ public func flattenPathCommands(_ d: [PathCommand]) -> [(Double, Double)] {
     return pts
 }
 
+/// How long a path is, along its flattened line.
+func pathLength(_ d: [PathCommand]) -> Double {
+    let pts = flattenPathCommands(d)
+    return pts.count < 2 ? 0 : arcLengths(pts).last!
+}
+
 /// Compute cumulative arc lengths for a polyline.
 private func arcLengths(_ pts: [(Double, Double)]) -> [Double] {
     var lengths = [0.0]

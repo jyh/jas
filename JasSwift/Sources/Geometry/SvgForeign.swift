@@ -17,7 +17,7 @@ private let paintNames = ["fill", "fill-opacity", "fill-rule", "stroke", "stroke
 /// The font and layout a text takes from above it. (A decoration is not
 /// inherited, it is drawn across everything inside: the same thing here.)
 private let fontNames = ["font-family", "font-size", "font-weight", "font-style", "font-variant", "text-transform",
-                         "text-anchor", "text-decoration", "letter-spacing", "line-height"]
+                         "text-anchor", "text-decoration", "letter-spacing", "line-height", "dominant-baseline"]
 /// The shapes a reader reads, text aside.
 private let shapeTags: Set<String> = ["rect", "circle", "ellipse", "line", "polyline", "polygon", "path"]
 /// What a tspan says of its own place, which nothing inside it repeats.
@@ -298,6 +298,197 @@ private func openFont(_ node: XMLElement) {
     for (p, v) in parts where node.said(p) == nil { node.say(p, v) }
 }
 
+// MARK: - Uses
+
+/// What a file may hold its drawing in without drawing it there.
+private let notDrawn: Set<String> = ["defs", "symbol", "clipPath", "mask", "pattern", "marker"]
+/// The most elements the uses of one file may open into.
+private let useRoom = 400_000
+
+private func elements(_ e: XMLElement) -> [XMLElement] { (e.children ?? []).compactMap { $0 as? XMLElement } }
+
+/// Whether a reader makes an element of this one.
+private func isRead(_ n: XMLElement) -> Bool {
+    shapeTags.contains(n.tag) || ["g", "a", "switch", "svg", "use", "text"].contains(n.tag)
+}
+
+/// A `<use>` is this app's live reference when its target will look the same
+/// there (SYMBOLS.md, F-svg-use): the document holds the target, and the target
+/// says all its own paint. Any other one is opened here, before any paint is
+/// handed down, as the shapes it draws. Mirrors Rust `open_uses`, which says
+/// why.
+private func openUses(_ root: XMLElement) {
+    func any(_ n: XMLElement) -> Bool { elements(n).contains { $0.tag == "use" || $0.tag == "textPath" || any($0) } }
+    guard any(root) else { return }
+    let source = root.copy() as! XMLElement
+    let opening = Opening()
+    for child in elements(source) {
+        if child.tag == "defs" {
+            for master in elements(child) { opening.nameAll(master, true) }
+        } else {
+            opening.nameAll(child, true)
+        }
+    }
+    for child in elements(root) where child.tag == "defs" {
+        // A master every use of which is opened is no master.
+        for m in elements(child) where isRead(m) && !(m.said("id") != nil && opening.paintsItself(m)) { m.detach() }
+        for master in elements(child) { opening.walk(master) }
+    }
+    opening.walk(root)
+}
+
+private final class Opening {
+    /// An element a `<use>` can name, and whether the document will hold it
+    /// under this id: it is drawn, or it is a master (a child of the root's
+    /// `<defs>`, SYMBOLS.md §5).
+    var named: [String: (node: XMLElement, held: Bool)] = [:]
+    /// The ids being opened, so one that draws itself stops.
+    var inside: [String] = []
+    var room = useRoom
+
+    func nameAll(_ node: XMLElement, _ above: Bool) {
+        let held = above && isRead(node)
+        if let id = node.said("id"), named[id] == nil { named[id] = (node, held) }
+        for c in elements(node) { nameAll(c, held) }
+    }
+
+    func target(_ node: XMLElement) -> (node: XMLElement, held: Bool)? {
+        guard let href = (node.said("href") ?? node.said("xlink:href")).map(trimmed), href.hasPrefix("#") else { return nil }
+        return named[String(href.dropFirst())]
+    }
+
+    func walk(_ node: XMLElement) {
+        for child in elements(node) {
+            switch child.tag {
+            // Their contents are drawn by the uses alone.
+            case let t where notDrawn.contains(t): break
+            case "use": settleUse(child)
+            case "textPath": bringPath(child)
+            default: walk(child)
+            }
+        }
+        for child in elements(node) where child.tag == nothingTag { child.detach() }
+    }
+
+    /// Text on a path may name the path instead of holding it.
+    func bringPath(_ node: XMLElement) {
+        if node.said("path") != nil || node.said("d") != nil { return }
+        if let d = target(node)?.node.said("d") { node.say("path", d) }
+    }
+
+    /// Whether every shape under `node` says its own paint (and a text its
+    /// font), so that nothing it is drawn with comes from where it stands.
+    func paintsItself(_ node: XMLElement) -> Bool { allPainted(node, [], 0) }
+
+    private func allPainted(_ node: XMLElement, _ above: Set<String>, _ depth: Int) -> Bool {
+        func says(_ p: String) -> Bool {
+            above.contains(p) || node.said(p).map { !["inherit", "unset", "revert", "currentcolor"].contains(trimmed($0).lowercased()) } ?? false
+        }
+        let four = ["fill", "stroke", "font-family", "font-size"]
+        switch node.tag {
+        case "line": return says("stroke")
+        case "text": return four.allSatisfy(says)
+        case let t where shapeTags.contains(t): return says("fill") && says("stroke")
+        case "use":
+            guard depth < 32 else { return false }
+            guard let t = target(node) else { return true }
+            return t.held && allPainted(t.node, above, depth + 1)
+        default:
+            let said = Set(four.filter(says))
+            return elements(node).allSatisfy { allPainted($0, said, depth) }
+        }
+    }
+
+    func settleUse(_ node: XMLElement) {
+        guard let (target, held) = target(node) else { return }
+        if held, paintsItself(target) { moveToPlace(node); return }
+        let id = target.said("id") ?? ""
+        guard !inside.contains(id), takeRoom(target) else { become(node, nil); return }
+        let copy = target.copy() as! XMLElement
+        dropIds(copy)
+        inside.append(id)
+        if copy.tag == "use" { settleUse(copy) } else { walk(copy) }
+        inside.removeLast()
+        if elements(copy).isEmpty, !shapeTags.contains(copy.tag), copy.tag != "text" || svgOwnText(copy).isEmpty { become(node, nil); return }
+        for p in ["href", "xlink:href"] { node.removeAttribute(forName: p) }
+        // A symbol is a drawing in a drawing, where and as large as the use says.
+        if copy.tag == "svg" || (copy.tag == "symbol" && copy.said("viewBox") != nil) {
+            node.name = "svg"
+            wear(node, copy)
+            move(copy.children ?? [], to: node)
+            return
+        }
+        if copy.tag == "symbol" { copy.name = "g" }
+        moveToPlace(node)
+        node.name = "g"
+        for p in ["width", "height"] { node.removeAttribute(forName: p) }
+        move([copy], to: node)
+        while foldIntoOnlyChild(node) {}
+    }
+
+    /// Count what a copy will hold against the room; `false` past it.
+    private func takeRoom(_ node: XMLElement) -> Bool {
+        room -= 1
+        return room >= 0 && elements(node).allSatisfy(takeRoom)
+    }
+
+    /// The target keeps its own ids.
+    private func dropIds(_ node: XMLElement) {
+        node.removeAttribute(forName: "id")
+        elements(node).forEach(dropIds)
+    }
+}
+
+/// An element that draws nothing and is not read.
+private let nothingTag = "nothing"
+
+/// Make `node` the element `other` is, or nothing.
+private func become(_ node: XMLElement, _ other: XMLElement?) {
+    for a in node.attributes ?? [] { if let n = a.name { node.removeAttribute(forName: n) } }
+    node.setChildren(nil)
+    node.name = other?.name ?? nothingTag
+    if let other {
+        wear(node, other)
+        move(other.children ?? [], to: node)
+    }
+}
+
+/// Give `node` what `other` says and it does not.
+private func wear(_ node: XMLElement, _ other: XMLElement) {
+    for a in other.attributes ?? [] { if let n = a.name, node.said(n) == nil { node.say(n, a.stringValue ?? "") } }
+}
+
+private func move(_ children: [XMLNode], to node: XMLElement) {
+    node.setChildren(nil)
+    for c in children { c.detach(); node.addChild(c) }
+}
+
+/// A use's `x` and `y` are one more step of its transform, the innermost.
+private func moveToPlace(_ node: XMLElement) {
+    let (x, y) = (node.said("x").flatMap { length($0, 0, 16) } ?? 0, node.said("y").flatMap { length($0, 0, 16) } ?? 0)
+    node.say("x", nil)
+    node.say("y", nil)
+    if (x, y) != (0, 0) {
+        node.say("transform", (node.said("transform").map { $0 + " " } ?? "") + "translate(\(fmtFull(x)),\(fmtFull(y)))")
+    }
+}
+
+/// A group round one element is that element, wearing what the group wore: a
+/// letter of a chart is a shape, not a shape in two groups. Says whether it was.
+private func foldIntoOnlyChild(_ node: XMLElement) -> Bool {
+    let inside = elements(node)
+    guard node.tag == "g", inside.count == 1, let only = inside.first, isRead(only), only.tag != "svg",
+          // Two opacities multiply, and a live shape's attributes are its own.
+          only.said("data-jas-live") == nil, node.said("opacity") == nil || only.said("opacity") == nil else { return false }
+    let moved = [node.said("transform"), only.said("transform")].compactMap { $0 }
+    only.say("transform", moved.isEmpty ? nil : moved.joined(separator: " "))
+    node.say("transform", nil)
+    wear(only, node)
+    only.detach()
+    become(node, only)
+    return true
+}
+
 // MARK: - The walk
 
 /// What a node takes from the ones above it.
@@ -324,6 +515,7 @@ func settleForeignSvg(_ root: XMLElement, unit: Double) {
         here.wide = root.said("width").flatMap { length($0, 300, 16) } ?? 300
         here.tall = root.said("height").flatMap { length($0, 150, 16) } ?? 150
     }
+    openUses(root)
     settleNode(root, here, root: true)
 }
 
@@ -477,6 +669,24 @@ private struct Run {
     var text: String
     var bare: Bool
     var keepSpaces: Bool
+    var font: Double
+    var at = Place()
+}
+
+/// Where a file puts the first letter after it: at a place, or a step from
+/// where the letters before it end.
+private struct Place {
+    var x: Double?
+    var y: Double?
+    var dx = 0.0
+    var dy = 0.0
+}
+
+/// Letters from one place on.
+private struct PlacedRuns {
+    var x: Double
+    var y: Double
+    var runs: [Run]
 }
 
 /// Whether a text is spelled as this app spells one, letters and all. Its words
@@ -492,33 +702,163 @@ private func settleText(_ node: XMLElement, _ above: Above) {
     var here = above
     let ours = isOurs(node)
     here.keepSpaces = here.keepSpaces || ours
+    var start = Place()
     if !ours {
-        for (p, whole) in [("x", here.wide), ("y", here.tall)] {
-            if let v = node.said(p).flatMap({ firstLength($0, whole, here.font) }) { node.say(p, v) }
-        }
+        start = takePlace(node, here, start)
         if let v = here.named["letter-spacing"] {
             let em = length(v, 0, here.font).flatMap { $0 != 0 && here.font > 0 ? svgFmt($0 / here.font) + "em" : nil }
             here.named["letter-spacing"] = em ?? ""
         }
         if let v = here.named["line-height"] {
             let px = Double(v).map { $0 * here.font } ?? length(v, here.font, here.font)
-            here.named["line-height"] = px.map { svgFmt($0 * here.unit) + "pt" } ?? ""
+            here.named["line-height"] = px.map { points($0, here) } ?? ""
         }
+        start.dy += (here.named.removeValue(forKey: "dominant-baseline").map(belowBaseline) ?? 0) * here.font
     }
     // Text on a path holds its letters one level down, and may be painted there.
-    let path = (node.children ?? []).compactMap { $0 as? XMLElement }.first { $0.tag == "textPath" }
+    let path = elements(node).first { $0.tag == "textPath" }
     if let path { takeNamed(path, &here) }
-    let holder = path ?? node
+    let (x, y) = (start.x ?? 0, start.y ?? 0)
+    (start.x, start.y) = (nil, nil)
     var runs: [Run] = []
-    gather(holder, nil, here, ours, &runs)
+    gather(path ?? node, nil, here, ours, &start, &runs)
     foldSpaces(&runs)
     runs.removeAll { $0.bare && $0.text.isEmpty }
+    if ours { writeText(node, path, here, runs); return }
+    if path != nil {
+        // A step up or down is off the path, for the first letters too.
+        for i in runs.indices { (runs[i].at.x, runs[i].at.y) = (nil, nil) }
+        runs.insert(Run(attrs: [:], named: here.named, text: "", bare: true, keepSpaces: false, font: here.font), at: 0)
+        writeText(node, path, here, Array(linesOf(runs, x, y)[0].runs.dropFirst()))
+        return
+    }
+    var lines = linesOf(runs, x, y)
+    if let pitch = joinLines(&lines) { here.named["line-height"] = points(pitch, here) }
+    if lines.count <= 1 {
+        let line = lines.first ?? PlacedRuns(x: x, y: y, runs: [])
+        node.say("x", fmtFull(line.x))
+        node.say("y", fmtFull(line.y))
+        writeText(node, nil, here, line.runs)
+        return
+    }
+    // Letters in places no one text has are a text for each place.
+    let rest = node.children ?? []
+    let each = (node.attributes ?? []).compactMap { a in a.name.map { ($0, a.stringValue ?? "") } }.filter { !groupsOwn.contains($0.0) }
+    for (p, _) in each { node.removeAttribute(forName: p) }
+    node.name = "g"
+    node.setChildren(nil)
+    for line in lines {
+        let t = XMLElement(name: "text")
+        for (p, v) in each { t.say(p, v) }
+        t.say("x", fmtFull(line.x))
+        t.say("y", fmtFull(line.y))
+        writeText(t, nil, here, line.runs)
+        node.addChild(t)
+    }
+    for c in rest { c.detach(); node.addChild(c) }
+}
+
+/// What a text says as an element, and not of its letters.
+private let groupsOwn: Set<String> = ["id", "transform", "opacity", "inkscape:label", "jas:locked"]
+
+/// A length as this app writes a line height.
+private func points(_ v: Double, _ here: Above) -> String { svgFmt(v * here.unit) + "pt" }
+
+/// How far under a text's `y` its baseline is, in its own size. Fonts differ;
+/// these are the common ones'.
+private func belowBaseline(_ name: String) -> Double {
+    switch name {
+    case "middle": return 0.27
+    case "central": return 0.35
+    case "mathematical": return 0.5
+    case "hanging": return 0.75
+    case "text-before-edge", "text-top": return 0.9
+    case "text-after-edge", "text-bottom", "ideographic": return -0.2
+    default: return 0
+    }
+}
+
+/// Take the place a text or a tspan names off it, over the one `before` it.
+private func takePlace(_ node: XMLElement, _ here: Above, _ before: Place) -> Place {
+    func read(_ p: String, _ whole: Double) -> Double? {
+        guard let s = node.said(p) else { return nil }
+        node.say(p, nil)
+        // One for each letter: the first letter's is the run's.
+        return s.split(whereSeparator: { $0 == "," || $0.isWhitespace }).first.flatMap { length(String($0), whole, here.font) }
+    }
+    return Place(x: read("x", here.wide) ?? before.x, y: read("y", here.tall) ?? before.y,
+                 dx: before.dx + (read("dx", here.wide) ?? 0), dy: before.dy + (read("dy", here.tall) ?? 0))
+}
+
+/// Part the runs wherever the file names a new `x`. A step up or down with no
+/// new `x` raises or lowers the letters, as a superscript written that way.
+private func linesOf(_ runs: [Run], _ x: Double, _ y: Double) -> [PlacedRuns] {
+    var lines: [PlacedRuns] = []
+    var now = y
+    for run in runs {
+        var r = run
+        now = (r.at.y ?? now) + r.at.dy
+        let dx = r.at.dx
+        if r.at.x == nil, let line = lines.last {
+            let up = line.y - now
+            if abs(up) > 1e-6, !r.text.isEmpty {
+                if r.attrs["baseline-shift"] == nil { r.attrs["baseline-shift"] = fmtFull(up) }
+                r.bare = false
+            }
+            if dx != 0, r.font > 0 {
+                r.attrs["dx"] = svgFmt(dx / r.font) + "em"
+                r.bare = false
+            }
+            lines[lines.count - 1].runs.append(r)
+        } else {
+            lines.append(PlacedRuns(x: (r.at.x ?? x) + dx, y: now, runs: [r]))
+        }
+    }
+    // The space between one line and the next is neither's.
+    for i in lines.indices {
+        while let last = lines[i].runs.last, !last.keepSpaces {
+            var text = Substring(last.text)
+            while text.hasSuffix(" ") { text = text.dropLast() }
+            lines[i].runs[lines[i].runs.count - 1].text = String(text)
+            if !text.isEmpty || lines[i].runs.count == 1 { break }
+            lines[i].runs.removeLast()
+        }
+    }
+    return lines
+}
+
+/// Lines under one another, evenly apart and in one paint, are one text with
+/// line ends in it. Answers the distance from one to the next.
+private func joinLines(_ lines: inout [PlacedRuns]) -> Double? {
+    let steps = zip(lines.dropFirst(), lines).map { $0.y - $1.y }
+    guard let pitch = steps.min(), pitch > 0,
+          steps.allSatisfy({ let n = ($0 / pitch).rounded(); return abs($0 - n * pitch) <= 0.02 * pitch + 0.01 }),
+          zip(lines.dropFirst(), lines).allSatisfy({ abs($0.x - $1.x) <= 0.5 }) else { return nil }
+    let paints = lines.flatMap(\.runs).filter { !trimmed($0.text).isEmpty }.map { paintOf($0.named) }
+    guard paints.allSatisfy({ $0 == paints[0] }) else { return nil }
+    var all = lines[0]
+    for (next, step) in zip(lines.dropFirst(), steps) {
+        if let last = all.runs.indices.last {
+            let ends = Int((step / pitch).rounded())
+            let has = all.runs[last].text.unicodeScalars.reversed().prefix { $0 == "\n" }.count
+            all.runs[last].text += String(repeating: "\n", count: max(0, ends - has))
+        }
+        all.runs += next.runs
+    }
+    lines = [all]
+    return pitch
+}
+
+/// Write the runs and everything they take from above as this app writes a text.
+private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _ runs: [Run]) {
+    var named = here.named
     // The model keeps one paint for a whole text. Where every letter wears the
     // same, that is the text's, whichever element said it.
     let paints = runs.filter { !trimmed($0.text).isEmpty }.map { paintOf($0.named) }
     if let first = paints.first, paints.allSatisfy({ $0 == first }) {
-        for p in paintNames + ["color"] { here.named[p] = first[p] }
+        for p in paintNames + ["color"] { named[p] = first[p] }
     }
+    let holder = path ?? node
     if runs.contains(where: { !$0.bare }) {
         for r in runs {
             let t = XMLElement(name: "tspan", stringValue: r.text)
@@ -528,15 +868,8 @@ private func settleText(_ node: XMLElement, _ above: Above) {
     } else {
         holder.addChild(XMLNode.text(withStringValue: runs.map(\.text).joined()) as! XMLNode)
     }
-    if here.named["fill"] == nil { here.named["fill"] = black }
-    writeNamed(node, here.named, paintNames + fontNames)
-}
-
-/// The first of a list of places, one for each letter.
-private func firstLength(_ s: String, _ whole: Double, _ font: Double) -> String? {
-    if Double(trimmed(s)) != nil { return nil }
-    return s.split(whereSeparator: { $0 == "," || $0.isWhitespace }).first
-        .flatMap { length(String($0), whole, font) }.map(fmtFull)
+    if named["fill"] == nil { named["fill"] = black }
+    writeNamed(node, named, paintNames + fontNames)
 }
 
 /// The paint a run of letters is drawn with, `currentColor` settled.
@@ -550,53 +883,75 @@ private func paintOf(_ named: [String: String]) -> [String: String] {
 }
 
 /// Take every run of letters out of `node`, in order. `outer` is what the tspan
-/// they are in says; `nil` for the text itself.
-private func gather(_ node: XMLElement, _ outer: [String: String]?, _ here: Above, _ ours: Bool, _ out: inout [Run]) {
+/// they are in says; `nil` for the text itself. `next` is the place waiting for
+/// the next letters.
+private func gather(_ node: XMLElement, _ outer: [String: String]?, _ here: Above, _ ours: Bool, _ next: inout Place, _ out: inout [Run]) {
     var own = outer
+    var pieces: [XMLNode] = []
     // Letters a comment splits are one piece, as Rust reads them.
-    var joins = false
     for child in node.children ?? [] {
         if child.kind == .text {
-            let text = (child.stringValue ?? "").replacingOccurrences(of: svgGapMark, with: "")
             child.detach()
-            if joins {
-                out[out.count - 1].text += text
+            if let last = pieces.last, last.kind == .text {
+                last.stringValue = (last.stringValue ?? "") + (child.stringValue ?? "")
             } else {
-                out.append(Run(attrs: own ?? [:], named: here.named, text: text, bare: own == nil, keepSpaces: here.keepSpaces))
+                pieces.append(child)
             }
-            joins = true
-            // A place is the first letters' alone.
+        } else if child is XMLElement {
+            pieces.append(child)
+        }
+    }
+    for child in pieces {
+        if child.kind == .text {
+            let text = (child.stringValue ?? "").replacingOccurrences(of: svgGapMark, with: "")
+            if text.isEmpty { continue }
+            // The file's indentation is no letter, and takes no place.
+            let letters = !trimmed(text).isEmpty || (here.keepSpaces && !text.contains("\n"))
+            out.append(Run(attrs: own ?? [:], named: here.named, text: text, bare: own == nil, keepSpaces: here.keepSpaces,
+                           font: here.font, at: letters ? next : Place()))
+            if letters { next = Place() }
+            // What a tspan says of its own place is the first letters' alone.
             own = own?.filter { !placeNames.contains($0.key) }
         } else if let e = child as? XMLElement {
-            joins = false
             let link = e.tag == "a"
             guard link || e.tag == "tspan" else { continue }
             e.detach()
             var inner = here
             openFont(e)
             takeNamed(e, &inner)
-            if !ours { tspanSpacing(e, inner) }
+            if !ours {
+                tspanSpacing(e, inner, here.font)
+                next = takePlace(e, inner, next)
+            }
             var says: [String: String] = [:]
             if !link { for a in e.attributes ?? [] { if let n = a.name { says[n] = a.stringValue ?? "" } } }
             for (p, v) in own ?? [:] where !placeNames.contains(p) && says[p] == nil { says[p] = v }
             let before = out.count
-            gather(e, !link || own != nil ? says : nil, inner, ours, &out)
+            gather(e, !link || own != nil ? says : nil, inner, ours, &next, &out)
             // An empty tspan of the text's own: a paragraph mark.
             if out.count == before, own == nil, !link {
-                out.append(Run(attrs: says, named: inner.named, text: "", bare: false, keepSpaces: inner.keepSpaces))
+                out.append(Run(attrs: says, named: inner.named, text: "", bare: false, keepSpaces: inner.keepSpaces, font: inner.font))
             }
         }
     }
 }
 
-/// A tspan's letter spacing is in em here, and its line height a multiple of
-/// its size (TSPAN.md); a file may say either in any unit.
-private func tspanSpacing(_ node: XMLElement, _ here: Above) {
+/// A tspan's letter spacing is in em here, its line height a multiple of its
+/// size and its shift a number (TSPAN.md); a file may say each in any unit, and
+/// a shift in a word.
+private func tspanSpacing(_ node: XMLElement, _ here: Above, _ around: Double) {
     if let v = node.said("letter-spacing") {
         let em = length(v, 0, here.font).flatMap { here.font > 0 ? svgFmt($0 / here.font) + "em" : nil }
         node.say("letter-spacing", em)
     }
     remake(node, "line-height") { length($0, here.font, here.font).flatMap { here.font > 0 ? $0 / here.font : nil } }
+    remake(node, "baseline-shift") {
+        switch $0 {
+        case "super": return around / 3
+        case "sub": return -around / 5
+        default: return length($0, around, here.font).flatMap { $0 != 0 ? $0 : nil }
+        }
+    }
 }
 
 /// Fold the file's own layout: a run of spaces, tabs and line ends is one
