@@ -225,6 +225,14 @@ fn the_hand_written_overlay_leaves_no_frame_open() {
 // over a text, and which letter a press reaches, whatever view and transforms
 // the text is under.
 
+/// Just inside the right end of the one text in `svg`, from its own left end, in
+/// the font this platform measures it by; on a path the tool counts letters by
+/// the fixed-width measurer everywhere.
+fn right_end(tool: &str, svg: &str) -> f64 {
+    let doc = crate::geometry::svg::svg_to_document(svg);
+    if tool == "type" { doc.get_element(&vec![0, 0]).unwrap().bounds().2 - 0.5 } else { 115.0 }
+}
+
 /// Where on the canvas the selection's boxes are (their centres) and the caret
 /// (its two ends), and how wide its line is there.
 fn marks(t: &dyn CanvasTool, m: &Model) -> (Vec<(f64, f64)>, Vec<(f64, f64)>, f64) {
@@ -260,6 +268,7 @@ fn the_type_tools_draw_on_the_letters_and_press_the_letter_under_the_pointer() {
     let here = |p: (f64, f64)| p;
     let near = |a: &[(f64, f64)], b: &[(f64, f64)]| a.len() == b.len() && a.iter().zip(b).all(|(p, q)| (p.0 - q.0).hypot(p.1 - q.1) < 1e-6);
     for tool in ["type", "type_on_path"] {
+        let right = 75.0 + right_end(tool, &svg(tool, "", ""));
         // One press on the text at `local` in its own space, seen through the view.
         let open = |doc: &str, place: &dyn Fn((f64, f64)) -> (f64, f64), (zoom, ox, oy): (f64, f64, f64), local: (f64, f64)| {
             let mut m = Model::new(crate::geometry::svg::svg_to_document(doc), None);
@@ -275,12 +284,12 @@ fn the_type_tools_draw_on_the_letters_and_press_the_letter_under_the_pointer() {
             let first = press(&mut t, &mut m, local);
             // Again, on the text already open, at each end.
             let y = if tool == "type" { 140.0 } else { 150.0 };
-            let ends = (press(&mut t, &mut m, (75.5, y)), press(&mut t, &mut m, (75.0 + 115.0, y)));
+            let ends = (press(&mut t, &mut m, (75.5, y)), press(&mut t, &mut m, (right, y)));
             t.edit_session_mut().expect("still open").select_all();
             (first, ends, marks(t.as_ref(), &m))
         };
         let y = if tool == "type" { 140.0 } else { 150.0 };
-        let (first, ends, (boxes, caret, width)) = open(&svg(tool, "", ""), &here, (1.0, 0.0, 0.0), (75.0 + 115.0, y));
+        let (first, ends, (boxes, caret, width)) = open(&svg(tool, "", ""), &here, (1.0, 0.0, 0.0), (right, y));
         assert_eq!((first, ends), (Some(7), (Some(0), Some(7))), "{tool}: the last letter's end, then both ends");
         assert!((width - 1.5).abs() < 1e-9 && caret.len() == 2);
         if tool == "type_on_path" {
@@ -301,7 +310,7 @@ fn the_type_tools_draw_on_the_letters_and_press_the_letter_under_the_pointer() {
         }
         for (what, doc, place) in cases {
             for view in [(1.0, 0.0, 0.0), (2.0, 100.0, 50.0)] {
-                let got = open(&doc, place, view, (75.0 + 115.0, y));
+                let got = open(&doc, place, view, (right, y));
                 let on = |ps: &[(f64, f64)]| ps.iter().map(|p| { let (x, y) = place(*p);
                     (x * view.0 + view.1, y * view.0 + view.2) }).collect::<Vec<_>>();
                 assert_eq!((got.0, got.1), (first, ends), "{tool} {what} {view:?}: the letters pressed");
@@ -354,11 +363,12 @@ fn a_turned_text_is_one_session_with_its_handle_in_place() {
     let plain = doc(&format!("<text font-size=\"40\" x=\"100\" y=\"200\"{turned}>letters</text>"));
     for (svg, x, mut t) in [(plain, 85.0, Box::new(crate::tools::type_tool::TypeTool::new()) as Box<dyn CanvasTool>),
                             (on_path(turned), 75.0, Box::new(crate::tools::type_on_path_tool::TypeOnPathTool::new()))] {
+        let far = 150.0 + right_end(if x == 85.0 { "type" } else { "type_on_path" }, &svg) - 1.0;
         let mut m = model(svg);
         let before = m.document().get_element(&vec![0, 0]).unwrap().clone();
         click(t.as_mut(), &mut m, (x, 150.5));
         t.on_key_event(&mut m, "X", KeyMods::default());
-        click(t.as_mut(), &mut m, (x, 264.0));
+        click(t.as_mut(), &mut m, (x, far));
         t.on_key_event(&mut m, "Y", KeyMods::default());
         t.on_key_event(&mut m, "Escape", KeyMods::default());
         assert_eq!(m.journal_head(), 1, "one session, one step");
