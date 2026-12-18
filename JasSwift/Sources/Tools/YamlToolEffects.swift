@@ -4772,7 +4772,7 @@ private func artboardResizeCompute(
 
 /// §Drag-to-resize, one frame: the handle's artboard takes the bounds the
 /// cursor gives it (`artboardResizeCompute` keeps each side at 1 or more). A
-/// commit rounds the BOUNDS to whole points.
+/// commit rounds the EDGES to whole points, so one that did not move stays.
 /// Twin of Rust `artboard_resize`.
 private func artboardResize(model: Model, store: StateStore, handle: String, drag: ArtboardDrag, commit: Bool) {
     guard let id = artboardToolId(store, "hit_artboard_id") else { return }
@@ -4784,9 +4784,9 @@ private func artboardResize(model: Model, store: StateStore, handle: String, dra
                 origX: ab.x, origY: ab.y, origW: ab.width, origH: ab.height,
                 cursorX: drag.cursorX, cursorY: drag.cursorY,
                 shiftHeld: drag.shift, altHeld: drag.alt)
-            return commit
-                ? ab.with(x: x.rounded(), y: y.rounded(), width: w.rounded(), height: h.rounded())
-                : ab.with(x: x, y: y, width: w, height: h)
+            if !commit { return ab.with(x: x, y: y, width: w, height: h) }
+            let (left, top) = (x.rounded(), y.rounded())
+            return ab.with(x: left, y: top, width: (x + w).rounded() - left, height: (y + h).rounded() - top)
         })
     }
 }

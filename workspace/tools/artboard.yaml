@@ -227,7 +227,6 @@ handlers:
             cursor_x:   "event.doc_x"
             cursor_y:   "event.doc_y"
             shift_held: "event.modifiers.shift"
-        - "doc.preview.clear": {}
     - if: "tool.artboard.mode == 'resizing' && tool.artboard.moved"
       then:
         - "doc.artboard.resize_commit":
@@ -238,7 +237,6 @@ handlers:
             cursor_y:   "event.doc_y"
             shift_held: "event.modifiers.shift"
             alt_held:   "event.modifiers.alt"
-        - "doc.preview.clear": {}
     - if: "tool.artboard.mode == 'duplicating' && tool.artboard.moved"
       then:
         - "doc.artboard.duplicate_commit":
@@ -246,6 +244,10 @@ handlers:
             press_y:  "tool.artboard.doc_press_y"
             cursor_x: "event.doc_x"
             cursor_y: "event.doc_y"
+    # Whatever the drag was, it is over, and so is the document kept to go
+    # back to: the next dialog to close would go back to it.
+    - if: "tool.artboard.moved"
+      then:
         - "doc.preview.clear": {}
     # A plain click (no drag) on an artboard that was already selected:
     # the selection narrows to it now, at mouseup. A press on an unselected

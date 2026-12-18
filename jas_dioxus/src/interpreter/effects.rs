@@ -5157,7 +5157,7 @@ fn artboard_resize_compute(
 
 /// §Drag-to-resize, one frame: the handle's artboard takes the bounds the
 /// cursor gives it ([`artboard_resize_compute`] keeps each side at 1 or more).
-/// A commit rounds the BOUNDS to whole points.
+/// A commit rounds the EDGES to whole points, so one that did not move stays.
 fn artboard_resize(model: &mut Model, store: &StateStore, handle: &str, drag: &ArtboardDrag, commit: bool) {
     let Some(id) = artboard_tool_id(store, "hit_artboard_id") else { return };
     artboard_drag_write(model, commit, |doc| {
@@ -5167,7 +5167,8 @@ fn artboard_resize(model: &mut Model, store: &StateStore, handle: &str, drag: &A
             drag.cursor.0, drag.cursor.1, drag.shift, drag.alt,
         );
         (ab.x, ab.y, ab.width, ab.height) = if commit {
-            (x.round(), y.round(), w.round(), h.round())
+            let (left, top) = (x.round(), y.round());
+            (left, top, (x + w).round() - left, (y + h).round() - top)
         } else {
             (x, y, w, h)
         };

@@ -184,8 +184,9 @@ duplicate — handles win against interior regardless of modifier.
   and may stick out of shrunken bounds (per ARTBOARDS.md "artboards
   are boundaries, not containers").
 - **Cancel:** Escape reverts to mousedown values.
-- **Mouseup:** commits as a single undoable op. Final bounds are
-  rounded to integer pt.
+- **Mouseup:** commits as a single undoable op. The edges are
+  rounded to integer pt, each by itself, so the sides opposite the
+  handle stay where they were.
 
 ### Alt-drag duplicate
 
