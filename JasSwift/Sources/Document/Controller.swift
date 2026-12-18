@@ -3229,10 +3229,10 @@ public func selectionStrokeSummary(_ doc: Document) -> StrokeSummary {
 /// (sorted-by-id for determinism, matching every order-dependent symbols site)
 /// then `doc.layers` in pre-order. A pure lookup — no entropy — used by
 /// ``Controller/detach(_:)`` to resolve an instance's target across both the
-/// off-canvas master store and the canvas tree (SYMBOLS.md §7). Returns an
-/// owned copy so callers can mutate it independently. Mirrors Rust
-/// `find_element_by_id`.
-private func findElementById(_ doc: Document, _ id: String) -> Element? {
+/// off-canvas master store and the canvas tree (SYMBOLS.md §7), and by Copy and
+/// Paste. Returns an owned copy so callers can mutate it independently. Mirrors
+/// Rust `find_element_by_id`.
+func findElementById(_ doc: Document, _ id: String) -> Element? {
     func walk(_ elem: Element) -> Element? {
         if elem.id == id { return elem }
         // Recurse into Group / Layer children only, mirroring the reference's

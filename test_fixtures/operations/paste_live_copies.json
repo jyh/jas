@@ -1,0 +1,340 @@
+[
+  {
+    "name": "a_pasted_live_copy_brings_its_original",
+    "_doc": [
+      "A LIVE COPY IS PASTED WITH ITS ORIGINAL, AND NO PASTE GIVES TWO THINGS ONE ID",
+      "(SYMBOLS.md section 7, Copy and paste).",
+      "",
+      "Every golden is a hand-written document put into test JSON by the codec; none was taken from a port.",
+      "",
+      "A `<use>` alone names something this document does not hold. The payload's definition comes with it."
+    ],
+    "setup_svg": "rect_with_id.svg",
+    "txns": [
+      {
+        "name": "paste",
+        "ops": [
+          {
+            "op": "paste",
+            "text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 96 96\" width=\"96\" height=\"96\"><defs><rect x=\"16\" y=\"16\" width=\"16\" height=\"16\" fill=\"rgb(0,0,255)\" stroke=\"none\" id=\"logo\"/></defs><g inkscape:groupmode=\"layer\"><use href=\"#logo\" id=\"copy-1\"/></g></svg>",
+            "offset": 24.0
+          }
+        ]
+      }
+    ],
+    "expected_json": "paste_a_pasted_live_copy_brings_its_original_expected.json"
+  },
+  {
+    "name": "a_live_copy_pasted_twice_brings_its_original_once",
+    "_doc": [
+      "The second paste finds the original it brought the first time. The copy itself is a second one, so it gets a number."
+    ],
+    "setup_svg": "rect_with_id.svg",
+    "txns": [
+      {
+        "name": "paste",
+        "ops": [
+          {
+            "op": "paste",
+            "text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 96 96\" width=\"96\" height=\"96\"><defs><rect x=\"16\" y=\"16\" width=\"16\" height=\"16\" fill=\"rgb(0,0,255)\" stroke=\"none\" id=\"logo\"/></defs><g inkscape:groupmode=\"layer\"><use href=\"#logo\" id=\"copy-1\"/></g></svg>",
+            "offset": 24.0
+          }
+        ]
+      },
+      {
+        "name": "paste",
+        "ops": [
+          {
+            "op": "paste",
+            "text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 96 96\" width=\"96\" height=\"96\"><defs><rect x=\"16\" y=\"16\" width=\"16\" height=\"16\" fill=\"rgb(0,0,255)\" stroke=\"none\" id=\"logo\"/></defs><g inkscape:groupmode=\"layer\"><use href=\"#logo\" id=\"copy-1\"/></g></svg>",
+            "offset": 24.0
+          }
+        ]
+      }
+    ],
+    "expected_json": "paste_a_live_copy_pasted_twice_brings_its_original_once_expected.json"
+  },
+  {
+    "name": "another_original_of_the_same_name_gets_a_number",
+    "_doc": [
+      "Two files name two different things alike. The live copy draws what it drew where it was copied."
+    ],
+    "setup_svg": "rect_with_id.svg",
+    "txns": [
+      {
+        "name": "paste",
+        "ops": [
+          {
+            "op": "paste",
+            "text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 96 96\" width=\"96\" height=\"96\"><defs><rect x=\"16\" y=\"16\" width=\"16\" height=\"16\" fill=\"rgb(0,0,255)\" stroke=\"none\" id=\"rect-1\"/></defs><g inkscape:groupmode=\"layer\"><use href=\"#rect-1\" id=\"copy-1\"/></g></svg>",
+            "offset": 24.0
+          }
+        ]
+      }
+    ],
+    "expected_json": "paste_another_original_of_the_same_name_gets_a_number_expected.json"
+  },
+  {
+    "name": "in_its_own_document_a_live_copy_follows_the_original_there",
+    "_doc": [
+      "The page says the payload came from this document, where the original was recoloured since: a live copy of it is red."
+    ],
+    "setup_svg": "live_copy_own_document.svg",
+    "txns": [
+      {
+        "name": "paste",
+        "ops": [
+          {
+            "op": "paste",
+            "text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 96 96\" width=\"96\" height=\"96\"><sodipodi:namedview id=\"namedview1\"><inkscape:page x=\"0\" y=\"0\" width=\"816\" height=\"1056\" id=\"page0001\" inkscape:label=\"Artboard 1\"/></sodipodi:namedview><defs><rect x=\"16\" y=\"16\" width=\"16\" height=\"16\" fill=\"rgb(0,0,255)\" stroke=\"none\" id=\"logo\"/></defs><g inkscape:groupmode=\"layer\"><use href=\"#logo\" id=\"copy-1\"/></g></svg>",
+            "offset": 24.0
+          }
+        ]
+      }
+    ],
+    "expected_json": "paste_in_its_own_document_a_live_copy_follows_the_original_there_expected.json"
+  },
+  {
+    "name": "an_original_comes_with_what_it_draws_and_nothing_else",
+    "_doc": [
+      "`pair` draws `dot`, so both come. Nothing pasted draws `spare`."
+    ],
+    "setup_svg": "rect_with_id.svg",
+    "txns": [
+      {
+        "name": "paste",
+        "ops": [
+          {
+            "op": "paste",
+            "text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 96 96\" width=\"96\" height=\"96\"><defs><g id=\"pair\"><rect x=\"16\" y=\"0\" width=\"8\" height=\"8\" fill=\"rgb(255,0,0)\" stroke=\"none\"/><use href=\"#dot\"/></g><rect x=\"0\" y=\"0\" width=\"8\" height=\"8\" fill=\"rgb(0,0,255)\" stroke=\"none\" id=\"dot\"/><rect x=\"0\" y=\"0\" width=\"4\" height=\"4\" fill=\"rgb(0,128,0)\" stroke=\"none\" id=\"spare\"/></defs><g inkscape:groupmode=\"layer\"><use href=\"#pair\" id=\"copy-1\"/></g></svg>",
+            "offset": 24.0
+          }
+        ]
+      }
+    ],
+    "expected_json": "paste_an_original_comes_with_what_it_draws_and_nothing_else_expected.json"
+  },
+  {
+    "name": "an_original_the_document_has_already_is_shared",
+    "_doc": [
+      "From another document, but the same down to what it draws."
+    ],
+    "setup_svg": "live_copy_two_originals.svg",
+    "txns": [
+      {
+        "name": "paste",
+        "ops": [
+          {
+            "op": "paste",
+            "text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 96 96\" width=\"96\" height=\"96\"><defs><g id=\"pair\"><rect x=\"16\" y=\"0\" width=\"8\" height=\"8\" fill=\"rgb(255,0,0)\" stroke=\"none\"/><use href=\"#dot\"/></g><rect x=\"0\" y=\"0\" width=\"8\" height=\"8\" fill=\"rgb(0,0,255)\" stroke=\"none\" id=\"dot\"/></defs><g inkscape:groupmode=\"layer\"><use href=\"#pair\" id=\"copy-1\"/></g></svg>",
+            "offset": 24.0
+          }
+        ]
+      }
+    ],
+    "expected_json": "paste_an_original_the_document_has_already_is_shared_expected.json"
+  },
+  {
+    "name": "an_original_that_draws_something_else_by_that_name_is_another",
+    "_doc": [
+      "`pair` is word for word the document's, and its dot is green here: sharing it would paste a blue dot."
+    ],
+    "setup_svg": "live_copy_two_originals.svg",
+    "txns": [
+      {
+        "name": "paste",
+        "ops": [
+          {
+            "op": "paste",
+            "text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 96 96\" width=\"96\" height=\"96\"><defs><g id=\"pair\"><rect x=\"16\" y=\"0\" width=\"8\" height=\"8\" fill=\"rgb(255,0,0)\" stroke=\"none\"/><use href=\"#dot\"/></g><rect x=\"0\" y=\"0\" width=\"8\" height=\"8\" fill=\"rgb(0,128,0)\" stroke=\"none\" id=\"dot\"/></defs><g inkscape:groupmode=\"layer\"><use href=\"#pair\" id=\"copy-1\"/></g></svg>",
+            "offset": 24.0
+          }
+        ]
+      }
+    ],
+    "expected_json": "paste_an_original_that_draws_something_else_by_that_name_is_another_expected.json"
+  },
+  {
+    "name": "what_was_copied_together_stays_together",
+    "_doc": [
+      "An original and its live copy, copied as a pair: the pasted copy follows the pasted original."
+    ],
+    "setup_svg": "rect_with_id.svg",
+    "txns": [
+      {
+        "name": "paste",
+        "ops": [
+          {
+            "op": "paste",
+            "text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 96 96\" width=\"96\" height=\"96\"><g inkscape:groupmode=\"layer\"><rect x=\"0\" y=\"0\" width=\"16\" height=\"16\" fill=\"rgb(0,0,255)\" stroke=\"none\" id=\"rect-1\"/><use href=\"#rect-1\" id=\"copy-1\"/></g></svg>",
+            "offset": 24.0
+          }
+        ]
+      }
+    ],
+    "expected_json": "paste_what_was_copied_together_stays_together_expected.json"
+  },
+  {
+    "name": "a_layer_a_live_copy_names_arrives_as_a_group",
+    "_doc": [
+      "Plain Paste drops a file's layers and keeps what they hold. One that a live copy draws has to stay one thing."
+    ],
+    "setup_svg": "rect_with_id.svg",
+    "txns": [
+      {
+        "name": "paste",
+        "ops": [
+          {
+            "op": "paste",
+            "text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 96 96\" width=\"96\" height=\"96\"><g inkscape:groupmode=\"layer\" id=\"leaf\"><rect x=\"0\" y=\"0\" width=\"8\" height=\"8\" fill=\"rgb(0,0,255)\" stroke=\"none\"/><rect x=\"8\" y=\"8\" width=\"8\" height=\"8\" fill=\"rgb(0,128,0)\" stroke=\"none\"/></g><g inkscape:groupmode=\"layer\"><use href=\"#leaf\" transform=\"translate(32,32)\"/></g></svg>",
+            "offset": 24.0
+          }
+        ]
+      }
+    ],
+    "expected_json": "paste_a_layer_a_live_copy_names_arrives_as_a_group_expected.json"
+  },
+  {
+    "name": "preserving_layers_a_live_copy_brings_its_original",
+    "_doc": [
+      "The two commands differ in the layer a thing lands in, and in nothing else."
+    ],
+    "setup_svg": "rect_with_id.svg",
+    "txns": [
+      {
+        "name": "paste",
+        "ops": [
+          {
+            "op": "paste",
+            "text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 96 96\" width=\"96\" height=\"96\"><defs><rect x=\"16\" y=\"16\" width=\"16\" height=\"16\" fill=\"rgb(0,0,255)\" stroke=\"none\" id=\"logo\"/></defs><g inkscape:groupmode=\"layer\" inkscape:label=\"Art\"><use href=\"#logo\" id=\"copy-1\"/></g></svg>",
+            "offset": 24.0,
+            "preserve_layers": true
+          }
+        ]
+      }
+    ],
+    "expected_json": "paste_preserving_layers_a_live_copy_brings_its_original_expected.json"
+  },
+  {
+    "name": "a_number_is_one_nothing_here_or_there_has",
+    "_doc": [
+      "`rect-2` is free in the document and taken in the payload, so `rect-1` becomes `rect-3`. A free id is kept as it is."
+    ],
+    "setup_svg": "rect_with_id.svg",
+    "txns": [
+      {
+        "name": "paste",
+        "ops": [
+          {
+            "op": "paste",
+            "text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 96 96\" width=\"96\" height=\"96\"><g inkscape:groupmode=\"layer\"><rect x=\"0\" y=\"0\" width=\"16\" height=\"16\" fill=\"rgb(0,0,255)\" stroke=\"none\" id=\"rect-1\"/><rect x=\"16\" y=\"0\" width=\"16\" height=\"16\" fill=\"rgb(0,128,0)\" stroke=\"none\" id=\"rect-2\"/><rect x=\"32\" y=\"0\" width=\"16\" height=\"16\" fill=\"rgb(255,0,0)\" stroke=\"none\" id=\"rect-1-a\"/></g></svg>",
+            "offset": 24.0
+          }
+        ]
+      }
+    ],
+    "expected_json": "paste_a_number_is_one_nothing_here_or_there_has_expected.json"
+  },
+  {
+    "name": "two_ids_never_get_one_number",
+    "_doc": [
+      "At the second paste `rect-1` and `rect-2` are both taken and `rect-4` is the next number for either."
+    ],
+    "setup_svg": "rect_with_id.svg",
+    "txns": [
+      {
+        "name": "paste",
+        "ops": [
+          {
+            "op": "paste",
+            "text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 96 96\" width=\"96\" height=\"96\"><g inkscape:groupmode=\"layer\"><rect x=\"0\" y=\"0\" width=\"16\" height=\"16\" fill=\"rgb(0,0,255)\" stroke=\"none\" id=\"rect-1\"/><rect x=\"16\" y=\"0\" width=\"16\" height=\"16\" fill=\"rgb(0,128,0)\" stroke=\"none\" id=\"rect-2\"/></g></svg>",
+            "offset": 24.0
+          }
+        ]
+      },
+      {
+        "name": "paste",
+        "ops": [
+          {
+            "op": "paste",
+            "text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 96 96\" width=\"96\" height=\"96\"><g inkscape:groupmode=\"layer\"><rect x=\"0\" y=\"0\" width=\"16\" height=\"16\" fill=\"rgb(0,0,255)\" stroke=\"none\" id=\"rect-1\"/><rect x=\"16\" y=\"0\" width=\"16\" height=\"16\" fill=\"rgb(0,128,0)\" stroke=\"none\" id=\"rect-2\"/></g></svg>",
+            "offset": 24.0
+          }
+        ]
+      }
+    ],
+    "expected_json": "paste_two_ids_never_get_one_number_expected.json"
+  },
+  {
+    "name": "a_compound_shapes_parts_get_numbers_too",
+    "_doc": [
+      "Its parts are elements of the document, with ids of their own."
+    ],
+    "setup_svg": "rect_with_id.svg",
+    "txns": [
+      {
+        "name": "paste",
+        "ops": [
+          {
+            "op": "paste",
+            "text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 96 96\" width=\"96\" height=\"96\"><g inkscape:groupmode=\"layer\"><g data-jas-live=\"compound_shape\" data-jas-operation=\"union\" id=\"both\"><rect x=\"0\" y=\"0\" width=\"16\" height=\"16\" fill=\"rgb(0,0,255)\" stroke=\"none\" id=\"rect-1\"/><rect x=\"8\" y=\"8\" width=\"16\" height=\"16\" fill=\"rgb(0,0,255)\" stroke=\"none\" id=\"part\"/></g></g></svg>",
+            "offset": 0.0
+          }
+        ]
+      }
+    ],
+    "expected_json": "paste_a_compound_shapes_parts_get_numbers_too_expected.json"
+  },
+  {
+    "name": "a_cut_element_comes_back_with_its_id",
+    "_doc": [
+      "Its id is free once it is cut, so every live copy of it draws again."
+    ],
+    "setup_svg": "rect_with_id.svg",
+    "txns": [
+      {
+        "name": "paste",
+        "ops": [
+          {
+            "op": "delete_at",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      {
+        "name": "paste",
+        "ops": [
+          {
+            "op": "paste",
+            "text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 96 96\" width=\"96\" height=\"96\"><g inkscape:groupmode=\"layer\"><rect x=\"0\" y=\"0\" width=\"16\" height=\"16\" fill=\"rgb(0,0,255)\" stroke=\"none\" id=\"rect-1\"/></g></svg>",
+            "offset": 24.0
+          }
+        ]
+      }
+    ],
+    "expected_json": "paste_a_cut_element_comes_back_with_its_id_expected.json"
+  },
+  {
+    "name": "originals_alone_paste_nothing",
+    "_doc": [
+      "A payload that draws nothing leaves the document as it was, its originals too."
+    ],
+    "setup_svg": "rect_with_id.svg",
+    "txns": [
+      {
+        "name": "paste",
+        "ops": [
+          {
+            "op": "paste",
+            "text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 96 96\" width=\"96\" height=\"96\"><defs><rect x=\"16\" y=\"16\" width=\"16\" height=\"16\" fill=\"rgb(0,0,255)\" stroke=\"none\" id=\"logo\"/></defs></svg>",
+            "offset": 24.0
+          }
+        ]
+      }
+    ],
+    "expected_json": "paste_originals_alone_paste_nothing_expected.json"
+  }
+]

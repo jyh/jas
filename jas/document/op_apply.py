@@ -1245,17 +1245,121 @@ def apply_select_by_ids(model: Model, ctrl: Controller, ids: list[str]) -> list[
 # only place the run moves. Until 2026-09-22 the reference had no paste body
 # in its shared layer, so the four paste families never ran here.
 
-def _split_fragment_entry(entry):
+def _parts(elem):
+    """``elem`` and every element it is made of: a group's children, a compound
+    shape's operands, a transformed element's child. Mirrors Rust
+    ``Element::for_each_part``."""
+    yield elem
+    for c in (*(getattr(elem, "children", None) or ()), *(getattr(elem, "operands", None) or ())):
+        yield from _parts(c)
+    if getattr(elem, "child", None) is not None:
+        yield from _parts(elem.child)
+
+
+def _originals_named(elems) -> list[str]:
+    """The ids the live copies in ``elems`` name, in order."""
+    from geometry.element import ReferenceElem
+    return [e.target for top in elems for e in _parts(top) if isinstance(e, ReferenceElem)]
+
+
+def _renamed(elem, names: dict[str, str]):
+    """``elem`` with every id, and every live copy's original, that ``names``
+    holds put to its new one."""
+    from geometry.element import ReferenceElem
+    change = {}
+    if getattr(elem, "id", None) in names:
+        change["id"] = names[elem.id]
+    if isinstance(elem, ReferenceElem) and elem.target in names:
+        change["target"] = names[elem.target]
+    for field in ("children", "operands"):
+        if getattr(elem, field, None):
+            change[field] = tuple(_renamed(c, names) for c in getattr(elem, field))
+    if getattr(elem, "child", None) is not None:
+        change["child"] = _renamed(elem.child, names)
+    return dataclasses.replace(elem, **change) if change else elem
+
+
+def _settle_names(doc, drawing):
+    """A pasted ``drawing`` fitted to ``doc`` (SYMBOLS.md section 7, Copy and
+    paste): its layers, and the originals the document has to be given with
+    them, every id in both free in the document. Mirrors Rust
+    ``settle_names``."""
+    from document.controller import _find_element_by_id, element_ids
+    here = element_ids(doc)
+    # The payload's pages say which document it was copied from.
+    ours = bool({a.id for a in doc.artboards} & {a.id for a in drawing.artboards})
+
+    def is_the_documents(name: str) -> bool:
+        """Whether ``name`` draws the same here as in the drawing, down to
+        every original it draws in turn."""
+        seen, waiting = set(), [name]
+        while waiting:
+            n = waiting.pop()
+            if n in seen:
+                continue
+            seen.add(n)
+            theirs = _find_element_by_id(drawing, n)
+            if theirs != _find_element_by_id(doc, n):
+                return False
+            if theirs is not None:
+                waiting += _originals_named([theirs])
+        return True
+
+    held = {e.id for layer in drawing.layers for e in _parts(layer) if getattr(e, "id", None) is not None}
+    brought, seen, waiting = set(), set(held), _originals_named(drawing.layers)
+    while waiting:
+        name = waiting.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        if name in here and (ours or is_the_documents(name)):
+            continue
+        for i, original in enumerate(drawing.symbols):
+            if i not in brought and any(getattr(e, "id", None) == name for e in _parts(original)):
+                brought.add(i)
+                waiting += _originals_named([original])
+    pasted = [*drawing.layers, *(drawing.symbols[i] for i in sorted(brought))]
+    taken = here | element_ids(drawing)
+    names: dict[str, str] = {}
+    last: dict[str, int] = {}
+    for elem in (e for top in pasted for e in _parts(top)):
+        old = getattr(elem, "id", None)
+        if old in here and old not in names:
+            m = re.fullmatch(r"(.+)-([0-9]{1,6})", old, re.DOTALL)
+            base, n = (m[1], int(m[2])) if m else (old, 1)
+            n = max(n, last.get(base, 1)) + 1
+            while f"{base}-{n}" in taken:
+                n += 1
+            last[base] = n
+            names[old] = f"{base}-{n}"
+    if names:
+        pasted = [_renamed(e, names) for e in pasted]
+    return pasted[:len(drawing.layers)], tuple(pasted[len(drawing.layers):])
+
+
+def _paste_drawing_into(doc, svg: str, offset: float, preserve_layers: bool):
+    """The pasted document for a drawing's markup, or None when nothing lands.
+    Mirrors Rust ``paste_drawing_into``."""
+    from geometry.svg import svg_to_document
+    layers, originals = _settle_names(doc, svg_to_document(svg))
+    new_doc = paste_fragment_into(doc, layers, offset, preserve_layers)
+    if new_doc is None or not originals:
+        return new_doc
+    return dataclasses.replace(new_doc, symbols=new_doc.symbols + originals)
+
+
+def _split_fragment_entry(entry, drawn=()):
     """A fragment's top-level entry as ``(layer name or None, children)``. A
     Layer contributes its non-empty name and its children; anything else is an
     unnamed entry of one. What a layer WEARS (transform, opacity, blend, mask)
     is how its children look, so they arrive in one group that wears it; its
-    lock is not worn. Mirrors Rust ``split_fragment_entry``."""
+    lock is not worn. So does a layer a live copy draws (its id in ``drawn``),
+    which has to stay one thing. Mirrors Rust ``split_fragment_entry``."""
     from geometry.element import BlendMode, Group, Layer, Transform
     if isinstance(entry, Layer):
         wears = (entry.transform not in (None, Transform()) or entry.opacity != 1.0
                  or entry.blend_mode != BlendMode.NORMAL or entry.mask is not None
-                 or entry.isolated_blending or entry.knockout_group)
+                 or entry.isolated_blending or entry.knockout_group or entry.id in drawn)
         if wears and entry.children:
             worn = {f.name: getattr(entry, f.name) for f in dataclasses.fields(Group) if f.init}
             return (entry.name or None, [Group(**{**worn, "locked": False, "name": entry.name or None})])
@@ -1301,7 +1405,9 @@ def paste_fragment_into(doc, fragment, offset: float, preserve_layers: bool):
     refuses the WHOLE paste (the working copy is discarded, including any
     sibling an earlier entry created). Preserving Paste (R3) lands a NAMED
     fragment layer in the layer it names. Every pasted element is translated
-    by ``offset`` and selected whole. Mirrors Rust ``paste_fragment_into``."""
+    by ``offset`` and selected whole. Its ids are taken as they are: a drawing
+    comes here through :func:`_settle_names`. Mirrors Rust
+    ``paste_fragment_into``."""
     from document.document import ElementSelection
     from geometry.element import translate_element
     if not doc.layers:
@@ -1309,8 +1415,9 @@ def paste_fragment_into(doc, fragment, offset: float, preserve_layers: bool):
     active = _active_paste_target(doc)
     new_doc = doc
     new_selection: list = []
+    drawn = set(_originals_named(fragment))
     for entry in fragment:
-        name, children = _split_fragment_entry(entry)
+        name, children = _split_fragment_entry(entry, drawn)
         if not children:
             continue
         if preserve_layers and name is not None:
@@ -1368,12 +1475,8 @@ def _paste_run_apply(model: Model, payload: str, base: float, body) -> bool:
 def apply_paste(model: Model, svg: str, offset: float, preserve_layers: bool) -> bool:
     """``paste_fragment_into`` against a Model, under the run, from the
     fragment MARKUP (what the run is keyed to). Mirrors Rust ``apply_paste``."""
-    from geometry.svg import svg_to_document
-
-    def body(doc, effective):
-        return paste_fragment_into(
-            doc, svg_to_document(svg).layers, effective, preserve_layers)
-    return _paste_run_apply(model, svg, offset, body)
+    return _paste_run_apply(
+        model, svg, offset, lambda doc, eff: _paste_drawing_into(doc, svg, eff, preserve_layers))
 
 
 #: What a program may write before the root: an instruction, a comment, or a
@@ -1419,12 +1522,10 @@ def paste_clipboard_text_into(doc, text, offset: float, preserve_layers: bool):
     takes the fragment path; anything else is pasted as text, where
     ``preserve_layers`` has nothing to bite on. Mirrors Rust
     ``paste_clipboard_text_into``."""
-    from geometry.svg import svg_to_document
     if not text:
         return None
     if clipboard_text_is_svg(text):
-        return paste_fragment_into(
-            doc, svg_to_document(text).layers, offset, preserve_layers)
+        return _paste_drawing_into(doc, text, offset, preserve_layers)
     return _paste_text_element_into(doc, text, offset)
 
 

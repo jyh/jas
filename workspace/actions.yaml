@@ -183,7 +183,10 @@ actions:
     description: >
       Copy the selected objects to the clipboard as SVG markup, preserving
       their positions, styles, and grouping. The original objects remain on
-      the canvas. Disabled when nothing is selected.
+      the canvas. A live copy, which draws another object rather than holding
+      artwork of its own, takes that object with it: pasted into another
+      document, or into another program, it still draws. Disabled when nothing
+      is selected.
     category: edit
     tier: 3
     enabled_when: "active_document.has_selection"
@@ -246,8 +249,20 @@ actions:
       hidden active layer is pasted into normally; the artwork simply will not
       appear until the layer is shown. Pasting leaves the target layer itself
       exactly as it was in either case — its lock, its visibility, its name and
-      its identity are none of a paste's business. Pasted objects keep the ids
-      they were copied with. Disabled when no document is open.
+      its identity are none of a paste's business. Disabled when no document is
+      open.
+
+      NO PASTE GIVES TWO OBJECTS ONE ID. An id that is free in the document is
+      kept, so an object that was cut comes back as itself, and whatever drew it
+      draws again. An id that is taken gets the next free number: "logo" becomes
+      "logo-2", and "logo-2" becomes "logo-3".
+
+      A LIVE COPY IS PASTED WITH ITS ORIGINAL. In another document the original
+      arrives as a symbol, unless the same one is there already; if a different
+      object there has its id, the original gets a number, so the copy draws what
+      it drew before. In the document it was copied from, the pasted copy follows
+      the original as it is now. Objects copied together stay together: paste an
+      original and its live copy, and the new copy follows the new original.
 
       WHAT PASTE ACTS ON is whatever the system clipboard holds at the moment
       the command runs, and nothing else. There is no hidden second clipboard
@@ -334,7 +349,7 @@ actions:
       paste that quietly dropped half of what was on the clipboard would be
       worse than one that declines and lets the artist unlock and repeat.
 
-      Pasted objects keep the ids they were copied with.
+      Ids and live copies are treated exactly as plain Paste treats them.
 
       This command reads the same three kinds of clipboard content plain Paste
       reads, and treats the last two identically to it: plain text becomes a text

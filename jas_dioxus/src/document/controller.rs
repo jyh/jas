@@ -344,9 +344,9 @@ impl Default for BooleanOptions {
 /// (sorted-by-id for determinism, matching every order-dependent symbols site)
 /// then `doc.layers` in pre-order. A pure lookup — no entropy — used by
 /// `Controller::detach` to resolve an instance's target across both the
-/// off-canvas master store and the canvas tree (SYMBOLS.md §7). Returns an
-/// owned clone so callers can mutate it independently.
-fn find_element_by_id(doc: &Document, id: &str) -> Option<Element> {
+/// off-canvas master store and the canvas tree (SYMBOLS.md §7), and by Copy and
+/// Paste. Returns an owned clone so callers can mutate it independently.
+pub(crate) fn find_element_by_id(doc: &Document, id: &str) -> Option<Element> {
     fn walk(elem: &Element, id: &str) -> Option<Element> {
         if elem.common().id.as_deref() == Some(id) {
             return Some(elem.clone());

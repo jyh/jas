@@ -424,14 +424,6 @@ public struct Document: Equatable {
     /// target by name, so a canvas element must not be minted onto it. Rust's
     /// `Document::element_ids` is the twin.
     ///
-    /// A compound's operands are NOT path-addressable tree children (they are
-    /// not reported by `childrenOf`), so the walk matches the live payload
-    /// itself. Of the four `LiveVariant` arms only `compoundShape` owns child
-    /// `Element`s; `reference`, `recorded` and `generated` name their inputs
-    /// by id and own none. The inner switch is exhaustive so a future payload
-    /// that gains owned children forces this decision to be made again rather
-    /// than silently going unwalked.
-    ///
     /// Deliberately UNLIKE `rebuildIdIndex`, which is operands-opaque on
     /// purpose (an operand is not a reference resolution target). The two
     /// walks answer different questions: "what may a reference name?" vs
@@ -439,23 +431,9 @@ public struct Document: Equatable {
     /// (REFERENCE_GRAPH.md §2.5), so this one must be wider.
     public var elementIds: Set<String> {
         var out: Set<String> = []
-        func walk(_ elem: Element) {
-            if let id = elem.id { out.insert(id) }
-            switch elem {
-            case .group(let g): for c in g.children { walk(c) }
-            case .layer(let l): for c in l.children { walk(c) }
-            case .live(let variant):
-                switch variant {
-                case .compoundShape(let cs): for operand in cs.operands { walk(operand) }
-                // The wrapped child is owned and keeps its own id.
-                case .transformed(let t): walk(t.child)
-                case .reference, .recorded, .generated: break
-                }
-            default: break
-            }
+        for top in layers.map(Element.layer) + symbols {
+            top.forEachPart { if let id = $0.id { out.insert(id) } }
         }
-        for layer in layers { walk(.layer(layer)) }
-        for master in symbols { walk(master) }
         return out
     }
 

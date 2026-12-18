@@ -1116,7 +1116,8 @@ four adversarial passes is stronger evidence than a law nobody attacked:
   yet supplied; `scripts/corpus_manifest.json` gap
   `clear-ids-blind-to-compound-operands` carries the state), and PASTE is
   not one of these paths in either port (`clipboard_read_and_paste` /
-  `EditClipboard.translateElement` copy the id verbatim) — both ports'
+  `EditClipboard.translateElement` copy the id verbatim; since 2026-12-18 a
+  paste numbers an id that is taken, SYMBOLS.md §7) — both ports'
   doc comments used to claim it was, and both have been struck.
   **THE WALK IS NOW SYMMETRIC AND RE-DERIVED**, arm for arm, against the
   document's own id walk on this commit: `Document::element_ids` (Rust)

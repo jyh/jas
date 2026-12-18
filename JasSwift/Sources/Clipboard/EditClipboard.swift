@@ -25,13 +25,17 @@ public enum EditClipboard {
     }
 
     /// The copy payload: the selection's elements, in selection order, in one
-    /// unnamed layer with no artboard, as SVG; nil for an empty selection.
+    /// unnamed layer, as SVG; nil for an empty selection. The originals its live
+    /// copies need come with them, and then the document's pages do too: they
+    /// are how a paste knows its own document (`settleNames`).
     /// Pinned byte for byte against Rust's `selection_clipboard_svg` by the
     /// shared corpus `test_fixtures/clipboard/copy_payload.json`.
     static func selectionPayload(_ doc: Document) -> String? {
         guard !doc.selection.isEmpty else { return nil }
         let elements = doc.selection.map { doc.getElement($0.path) }
-        return documentToSvg(Document(layers: [Layer(children: elements)]))
+        let symbols = originalsNeeded(doc, elements)
+        return documentToSvg(Document(layers: [Layer(children: elements)], symbols: symbols,
+                                      artboards: symbols.isEmpty ? [] : doc.artboards))
     }
 
     /// Paste pasteboard contents into the document, translated by `offset` in

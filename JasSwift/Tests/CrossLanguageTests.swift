@@ -1187,6 +1187,13 @@ private func transformedCanonicalDocument() -> Document {
     try runOperationFixture("paste_clipboard_text.json")
 }
 
+/// A LIVE COPY IS PASTED WITH ITS ORIGINAL, AND NO PASTE GIVES TWO THINGS ONE
+/// ID (SYMBOLS.md §7, Copy and paste). Every golden is a hand-written document,
+/// none taken from a port.
+@Test func operationPasteLiveCopies() throws {
+    try runOperationFixture("paste_live_copies.json")
+}
+
 /// REPEATED PASTES STACK WITH CUMULATIVE OFFSETS — `workspace/actions.yaml`
 /// paste, a sentence the spec has carried since it was written and which
 /// NEITHER active port implemented: the second paste landed exactly on the
@@ -5290,12 +5297,12 @@ private func payloadContent(_ svg: String) -> String {
 @Test func copyPayloadCorpus() throws {
     let cases = try JSONSerialization.jsonObject(
         with: readFixture("clipboard/copy_payload.json").data(using: .utf8)!) as! [[String: Any]]
-    #expect(cases.count >= 3, "the copy-payload corpus lost cases: \(cases.count)")
+    #expect(cases.count >= 7, "the copy-payload corpus lost cases: \(cases.count)")
     for c in cases {
         let name = c["name"] as! String
-        let parsed = svgToDocument(readFixture("svg/\(c["setup_svg"] as! String)"))
-        let doc = Document(layers: parsed.layers, selectedLayer: parsed.selectedLayer,
-                           selection: (c["select"] as! [[Int]]).map { ElementSelection.all($0) })
+        // The whole parsed document: its originals and its pages are copied too.
+        let doc = svgToDocument(readFixture("svg/\(c["setup_svg"] as! String)"))
+            .replacing(selection: (c["select"] as! [[Int]]).map { ElementSelection.all($0) })
         let expected = (c["expected_svg"] as? String).map { readFixture("clipboard/\($0)") }
         let got = EditClipboard.selectionPayload(doc)
         if let e = expected {

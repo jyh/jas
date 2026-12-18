@@ -138,6 +138,35 @@ All ids are minted by the initiator and carried verbatim in the op payload
 - **Redefine:** replace a master's element in `doc.symbols` with the current
   selection; all instances re-resolve next paint.
 
+**Copy and paste.** An instance alone names something another document does not
+hold, and draws nothing there. So Copy writes the masters its instances need into
+the payload's `<defs>`, each with the masters it draws in turn. A live copy of an
+object on the canvas brings that object the same way, and where it lands the
+object is a master. An original that is itself among the copied objects is not
+written twice. With a master the payload also carries the document's pages: their
+ids are how a paste knows the document it came from.
+
+Paste adds the masters the pasted objects draw, and no others, to `doc.symbols`:
+
+- **Pasted into the document it was copied from** (the two share a page), an
+  instance follows the master that is there now. Change the master between the
+  copy and the paste, and the pasted instance shows the change, as every instance
+  does.
+- **Pasted into another document,** an instance uses a master there of the same
+  id if it is the same, down to all it draws in turn. Otherwise it keeps its own.
+  Two files can give two different things one name, and an instance must draw what
+  it drew where it was copied.
+- **No paste gives two things one id** (ruled 2026-07-28). An id that is free
+  where it lands stays, so an object that was cut comes back as itself and its
+  instances draw again. One that is taken gets the next number that neither the
+  document nor the payload has: `a` becomes `a-2`, and `a-2` becomes `a-3`. The
+  instances that came with it follow, so what was copied together stays together.
+- A layer of the payload that an instance draws arrives as a group. Plain Paste
+  otherwise drops layers and keeps what they hold.
+
+Pinned by `test_fixtures/operations/paste_live_copies.json` and
+`test_fixtures/clipboard/copy_payload.json`.
+
 Reference-aware delete of a master reuses the existing warn-then-orphan flow
 (`orphaned_references` already sees masters once they're in the targetable set):
 deleting a master warns "N live instance(s) …", and on confirm the instances

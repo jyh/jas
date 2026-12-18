@@ -2239,7 +2239,7 @@ pub(crate) mod tests {
         let cases: serde_json::Value =
             serde_json::from_str(&read_fixture("clipboard/copy_payload.json")).unwrap();
         let cases = cases.as_array().unwrap();
-        assert!(cases.len() >= 3, "the copy-payload corpus lost cases: {}", cases.len());
+        assert!(cases.len() >= 7, "the copy-payload corpus lost cases: {}", cases.len());
         for case in cases {
             let name = case["name"].as_str().unwrap();
             let expected = case["expected_svg"].as_str()
@@ -6089,6 +6089,14 @@ pub(crate) mod tests {
     #[test]
     fn operation_paste_clipboard_text() {
         run_operation_fixture("operations/paste_clipboard_text.json");
+    }
+
+    /// A LIVE COPY IS PASTED WITH ITS ORIGINAL, AND NO PASTE GIVES TWO THINGS
+    /// ONE ID (SYMBOLS.md §7, Copy and paste). Every golden is a hand-written
+    /// document, none taken from a port.
+    #[test]
+    fn operation_paste_live_copies() {
+        run_operation_fixture("operations/paste_live_copies.json");
     }
 
     /// REPEATED PASTES STACK WITH CUMULATIVE OFFSETS — `workspace/actions.yaml`

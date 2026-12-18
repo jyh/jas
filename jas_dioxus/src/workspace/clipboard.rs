@@ -369,28 +369,28 @@ mod copy_payload_tests {
         }
     }
 
-    /// Q5. The paste body applies `translate_element(elem, offset, offset)`, and
-    /// `translate_element` is `..e.clone()` — id included. `clear_ids` exists
-    /// and is deliberately NOT called there (`element.rs:2247`), so after
-    /// copy+paste two live elements claim one id. Under the cardinality law a
-    /// paste is 0 -> N and should mint. When that fix lands, invert this probe.
+    /// Q5. A paste is 0 -> N under the cardinality law, so it never duplicates
+    /// an id (ruled 2026-07-28): what the production copy put on the clipboard
+    /// lands with the next free number. Until 2026-12-18 both kept the one id.
     #[test]
-    fn paste_keeps_the_source_id_so_identity_is_duplicated() {
-        let src = rect(0.0, 0.0, "keel-1");
-        let pasted = translate_element(&src, 24.0, 24.0);
-        assert_eq!(
-            pasted.common().id.as_deref(),
-            Some("keel-1"),
-            "the paste minted or dropped an id; TODAY it copies verbatim"
-        );
-        // MANDATORY VALUE ASSERTION: it is a genuinely different element in a
-        // different place sharing one identity — which is why it matters.
-        match pasted {
-            Element::Rect(r) => {
-                assert_eq!((r.x, r.y), (24.0, 24.0), "the paste did not move");
-            }
-            other => panic!("expected a Rect back, got {other:?}"),
-        }
+    fn a_paste_gives_a_taken_id_a_number() {
+        let doc = Document {
+            layers: vec![Element::Layer(LayerElem {
+                children: vec![std::rc::Rc::new(rect(0.0, 0.0, "keel-1"))],
+                ..LayerElem::default()
+            })],
+            selection: vec![ElementSelection::all(vec![0, 0])],
+            ..Document::default()
+        };
+        let mut st = AppState::new();
+        st.tabs = vec![TabState::with_model(Model::new(doc, None))];
+        st.active_tab = 0;
+        let payload = selection_to_svg(&st).expect("a selection copies");
+        let params = serde_json::Map::from_iter([("clipboard".to_string(), payload.into())]);
+        crate::interpreter::renderer::dispatch_action("paste", &params, &mut st);
+        let kids: Vec<(Option<&str>, f64)> = st.tab().unwrap().model.document().layers[0].children().unwrap().iter()
+            .map(|e| (e.common().id.as_deref(), e.bounds().0)).collect();
+        assert_eq!(kids, [(Some("keel-1"), 0.0), (Some("keel-2"), 24.0)]);
     }
 
     /// Q6. The offset the paste body applies, and `paste_in_place`'s explicit

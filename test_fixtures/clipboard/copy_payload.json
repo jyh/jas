@@ -3,6 +3,14 @@
    "expected_svg": "one_rect.svg"},
   {"name": "across_layers_in_selection_order", "setup_svg": "complex_document.svg",
    "select": [[1, 0], [0, 0], [0, 2]], "expected_svg": "across_layers_in_selection_order.svg"},
+  {"name": "a_live_copy_with_its_original", "setup_svg": "live_copies_on_a_page.svg", "select": [[0, 1]],
+   "expected_svg": "a_live_copy_with_its_original.svg"},
+  {"name": "a_live_copy_with_all_its_original_draws", "setup_svg": "live_copies_on_a_page.svg", "select": [[0, 2]],
+   "expected_svg": "a_live_copy_with_all_its_original_draws.svg"},
+  {"name": "a_live_copy_of_a_part_comes_with_the_whole", "setup_svg": "live_copies_on_a_page.svg", "select": [[0, 2], [0, 3]],
+   "expected_svg": "a_live_copy_of_a_part_comes_with_the_whole.svg"},
+  {"name": "a_live_copy_beside_its_original", "setup_svg": "live_copies_on_a_page.svg", "select": [[0, 0], [0, 1]],
+   "expected_svg": "a_live_copy_beside_its_original.svg"},
   {"name": "nothing_selected", "setup_svg": "three_rects.svg", "select": [],
    "expected_svg": null}
 ]

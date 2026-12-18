@@ -51,45 +51,12 @@ public func dedupeElementIds(_ doc: Document) -> Document {
     return doc.replacing(layers: layers, symbols: symbols)
 }
 
-/// Pre-order id-dedupe visitor: visit `elem` (parent) before its children,
-/// depth-first, children in order. The first element to use an id keeps it;
-/// a later element carrying an already-seen id has its id cleared to nil.
-/// Recurses into Group/Layer children, and into the operands a live
-/// `CompoundShape` OWNS — an operand is a real element carrying its own
-/// `common.id`, so it is part of the one document-wide id space the invariant
-/// speaks about. The live switch is EXHAUSTIVE over all four `LiveVariant`
-/// arms: only `compoundShape` owns child elements; `reference`, `recorded`
-/// and `generated` name their inputs by id and own none. Written exhaustively
-/// so a future payload that gains owned children forces the decision again
-/// rather than silently going unwalked. Twin of Rust `dedupe_ids_walk`.
+/// The first element to use an id keeps it; a later one carrying it has its own
+/// cleared. Twin of Rust `dedupe_ids_walk`.
 private func dedupeIdsWalk(_ elem: Element, _ seen: inout Set<String>) -> Element {
-    var out = elem
-    if let id = elem.id {
-        // `insert` returns inserted=false when the id was already present —
-        // that marks this as a later duplicate, so clear it.
-        if !seen.insert(id).inserted {
-            out = elem.withId(nil)
-        }
-    }
-    switch out {
-    case .group(let g):
-        return .group(g.withChildren(g.children.map { dedupeIdsWalk($0, &seen) }))
-    case .layer(let l):
-        return .layer(l.withChildren(l.children.map { dedupeIdsWalk($0, &seen) }))
-    case .live(let v):
-        switch v {
-        case .compoundShape(var cs):
-            cs.operands = cs.operands.map { dedupeIdsWalk($0, &seen) }
-            return .live(.compoundShape(cs))
-        // The wrapped child is owned, so its ids are walked too.
-        case .transformed(var t):
-            t.child = dedupeIdsWalk(t.child, &seen)
-            return .live(.transformed(t))
-        case .reference, .recorded, .generated:
-            return out
-        }
-    default:
-        return out
+    elem.mapParts { e in
+        guard let id = e.id, !seen.insert(id).inserted else { return e }
+        return e.withId(nil)
     }
 }
 
