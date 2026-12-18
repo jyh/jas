@@ -1881,14 +1881,14 @@ private func firstLayerRectOrigins(_ model: Model) -> [[Double]] {
     let store = StateStore()
     store.setTool("artboard", "hit_artboard_id", "aaa00001")
     let effects = buildYamlToolEffects(model: model)
-    runEffects([["doc.artboard.duplicate_init": [:]]],
+    let drag = ["press_x": "150", "press_y": "100", "cursor_x": "350.4", "cursor_y": "100"]
+    runEffects([["doc.preview.capture": [:]],
+                ["doc.artboard.duplicate_init": [:]],
+                ["doc.artboard.duplicate_apply": drag]],
                ctx: [:], store: store, platformEffects: effects)
-    model.capturePreviewSnapshot()
-    runEffects([["doc.artboard.move_apply": [
-        "press_x": "150", "press_y": "100",
-        "cursor_x": "350", "cursor_y": "100",
-        "shift_held": "false"
-    ]]], ctx: [:], store: store, platformEffects: effects)
+    // A live frame follows the cursor and is not undoable; only the commit rounds to whole points.
+    #expect(abs((model.document.artboards.last?.x ?? 0) - 200.4) < 1e-9 && !model.canUndo)
+    runEffects([["doc.artboard.duplicate_commit": drag]], ctx: [:], store: store, platformEffects: effects)
     #expect(model.document.artboards.count == 2)
     #expect(model.document.artboards.count == 2 && model.document.artboards[1].x == 200.0)
     #expect(firstLayerRectOrigins(model) == [[0, 0], [112.5, 0], [0, -200]])

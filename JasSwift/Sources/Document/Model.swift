@@ -74,15 +74,16 @@ func advanceNextUntitledPast(_ filenames: [String]) {
 ///   transform applies (`scaleApply` / `rotateApply` / `shearApply` in
 ///   `YamlToolEffects`), written out-of-band off the preview snapshot; only
 ///   the CONFIRM path journals (OP_LOG.md §8.4).
-/// - ``liveDrag`` — 4 Swift / 4 Rust sites: per-tick writes inside a drag —
-///   artboard move/resize live-drag (`artboardTranslateFromPreview` /
-///   `artboardResizeApply`, idempotent restore+re-apply per mousemove) and
+/// - ``liveDrag`` — 3 Swift / 3 Rust sites: per-tick writes inside a drag —
+///   the artboard tool's live frames (`artboardDragWrite`, each on the
+///   document restored from before the drag) and
 ///   the per-tick color apply during a picker drag (`mapSelectionFillLive` /
 ///   `mapSelectionStrokeLive`). The colour ticks take no checkpoint at their
 ///   start, so their first tick keeps the pre-drag document
-///   (`beginLiveGesture`) and the release's commit checkpoints THAT; the
-///   artboard drags `snapshot` at their threshold instead. Either way the
-///   whole drag is one undo step back to before it.
+///   (`beginLiveGesture`) and the release's commit checkpoints THAT; an
+///   artboard drag's commit restores that document first, so its own
+///   checkpoint is it. Either way the whole drag is one undo step back to
+///   before it.
 /// - ``testOnly`` — test-fixture seeding, routed via the test-target-only
 ///   `setDocumentForTest` extension (so production code cannot reach it; the
 ///   Rust twin additionally debug-asserts `cfg!(test)`).
@@ -859,11 +860,11 @@ public class Model: ObservableObject {
     /// Begin (or continue) a live drag that takes no checkpoint of its own at
     /// its start: keep the document as it is now, unless a baseline is
     /// already pending, so the drag's commit undoes to here. The colour
-    /// picker's per-tick writes call it (`mapSelectionFillLive`). A drag that
-    /// snapshots at its start, as the artboard tool does, must NOT: its undo
-    /// step is already taken, and a baseline left pending would be spent by
-    /// the NEXT edit, undoing that edit back past the drag. Mirrors Rust
-    /// `begin_live_gesture`.
+    /// picker's per-tick writes call it (`mapSelectionFillLive`). A drag whose
+    /// commit first restores the document it started from, as the artboard
+    /// tool's does, must NOT: its undo step is already the right one, and a
+    /// baseline left pending would be spent by the NEXT edit, undoing that
+    /// edit back past the drag. Mirrors Rust `begin_live_gesture`.
     public func beginLiveGesture() {
         if liveBaseline == nil { liveBaseline = checkpoint() }
     }

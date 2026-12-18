@@ -145,3 +145,48 @@ private func hostGesture(_ tool: YamlTool, _ m: Model, from: (Double, Double), t
     #expect(bounds(m, 2) == [1450, 0, 612, 792], "it moves")
     #expect(bounds(m, 0) == [0, 0, 612, 792], "the previously selected artboard stays")
 }
+
+// ANOTHER TOOL CHOSEN MID-DRAG puts the document back, as Escape does. Until
+// 2026-12-18 the half-finished move, resize or copy stayed, with no undo step.
+// As Rust's leaving_the_artboard_tool_mid_drag_puts_the_document_back.
+@Test func leavingTheArtboardToolMidDragPutsTheDocumentBack() throws {
+    let drags: [(String, (Double, Double), Bool)] = [
+        ("move", (1000, 400), false), ("resize", (1312, 792), false), ("duplicate", (1000, 400), true)]
+    for (what, from, alt) in drags {
+        let tool = try artboardTool()
+        let m = model()
+        let before = documentToTestJson(m.document)
+        let c = ctx(m)
+        tool.activate(c)
+        tool.setDocumentFacts(["artboards_panel_selection_ids": ["ab0001"]])
+        tool.onPress(c, x: from.0, y: from.1, shift: false, alt: alt)
+        tool.onMove(c, x: from.0 + 50, y: from.1 + 30, shift: false, alt: alt, dragging: true)
+        #expect(documentToTestJson(m.document) != before, "\(what): the control, the drag was live")
+        tool.deactivate(c)
+        #expect(documentToTestJson(m.document) == before, "\(what): put back")
+        #expect(!m.canUndo && !m.isModified, "\(what): and no undo step")
+    }
+}
+
+// §Cursor states: the hover finds the handle a press would, by the panel's
+// selection, and a hover keeps no copy of the document.
+@Test func aHoverFindsTheHandleOfThePanelSelectedArtboard() throws {
+    let m = model()
+    let store = StateStore()
+    let effects = buildYamlToolEffects(model: m)
+    func hover(_ ids: [String], _ x: Double, _ y: Double) -> String? {
+        runEffects([["doc.artboard.probe_hover": ["x": "\(x)", "y": "\(y)"]]],
+                   ctx: ["active_document": ["artboards_panel_selection_ids": ids]],
+                   store: store, platformEffects: effects)
+        return ((store.evalContext()["tool"] as? [String: Any])?["artboard"] as? [String: Any])?["hover_kind"] as? String
+    }
+    #expect(hover(["ab0001"], 1312, 792) == "handle:se")
+    #expect(hover(["ab0001"], 1312, 396) == "handle:e")
+    #expect(hover(["ab0001"], 1000, 400) == "interior")
+    #expect(hover(["ab0000", "ab0001"], 1312, 792) == "interior", "two selected: no handles")
+
+    let tool = try artboardTool()
+    tool.setDocumentFacts(["artboards_panel_selection_ids": ["ab0001"]])
+    tool.onMove(ctx(m), x: 1000, y: 400, shift: false, alt: false, dragging: false)
+    #expect(!m.hasPreviewSnapshot, "a hover keeps nothing")
+}

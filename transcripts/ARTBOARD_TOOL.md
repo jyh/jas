@@ -50,7 +50,10 @@ All artboard-tool gestures share these conventions:
 - **Coordinate convention:** the cursor's document point is captured
   at mousedown and held invariant for the gesture (the document point
   under the cursor at mousedown stays under the cursor for the entire
-  drag), same model Hand and Zoom-scrubby use.
+  drag), same model Hand and Zoom-scrubby use. Every gesture works in
+  document points: the press, the live drag and the commit take the
+  event's document point, so a drag covers the same ground at every
+  zoom and scroll position, and lands where it was shown.
 - **Integer-pt rounding at commit:** all gesture commits round
   bounds to the nearest integer pt. Multi-select drag-to-move rounds
   the displacement vector once and applies it uniformly (preserves
@@ -58,7 +61,13 @@ All artboard-tool gestures share these conventions:
   The Dialogue (`X_INPUT`/`Y_INPUT`/`WIDTH_INPUT`/`HEIGHT_INPUT`)
   still accepts fractional pt values; drag is the lossy path.
 - **Cancel:** Escape during any drag aborts. Bounds revert to their
-  mousedown values; nothing is committed.
+  mousedown values; nothing is committed. Choosing another tool during
+  a drag aborts it the same way.
+- **One undo step:** each live frame starts again from the document as
+  it was before the drag, and is not undoable; the commit is one
+  undoable edit of that same document. So Undo after any gesture puts
+  back everything the drag did (the artwork it carried and the copies
+  it made included), and the document reads as modified until then.
 
 ### Mousedown disambiguation order
 
@@ -149,7 +158,9 @@ duplicate — handles win against interior regardless of modifier.
 - **Handles:** 8 handles total — 4 corners (NW, NE, SE, SW) and 4
   edge midpoints (N, E, S, W). Rendered in the tool-overlay Z-band
   (above all artboard fills), only when exactly one artboard is
-  panel-selected. Multi-select shows no handles; resize is
+  panel-selected. A handle is drawn 8 px square on screen at every
+  zoom, and a press (or a hover) within 8 px of its centre in both
+  dimensions is on it, again on screen. Multi-select shows no handles; resize is
   single-target only in phase 1.
 - **Anchor:** the opposite handle stays fixed by default. Drag the
   right edge → the left edge stays put. Drag the NE corner → the SW

@@ -2305,63 +2305,34 @@ fn run_doc_effect(
                 path_commit_anchor_edit(model, store, origin_x, origin_y, target_x, target_y);
             }
         }
-        "doc.artboard.resize_apply" => {
-            // Live drag-to-resize per ARTBOARD_TOOL.md §Drag-to-resize.
-            // artboard.yaml feeds raw event.x / event.y (viewport
-            // pixels); convert to doc coords here so the resize math
-            // matches the doc-space artboard rect. Same conversion
-            // applies to every doc.artboard.* arm below; once
-            // artboard.yaml migrates to the rect.yaml pattern of
-            // emitting event.doc_x/y, these conversions fold away.
+        // The artboard drags (ARTBOARD_TOOL.md): each `_apply` draws a live
+        // frame and each `_commit` writes the same frame in whole points as one
+        // undoable edit. `artboard.yaml` passes DOCUMENT points
+        // (`event.doc_x`), so nothing here converts them. Until 2026-12-18 the
+        // live arms converted them a second time, so away from 100 % at the
+        // origin the drag ran at the wrong speed and hit the wrong artboard,
+        // and the commits read the tool's canvas pixels.
+        "doc.artboard.resize_apply" | "doc.artboard.resize_commit" => {
             if let serde_json::Value::Object(args) = spec {
-                let handle_pos = args
-                    .get("handle_pos")
-                    .and_then(|v| {
-                        if let Some(s) = v.as_str() {
-                            // Literal string → look up in tool state
-                            // unless it already names a handle.
-                            if matches!(
-                                s,
-                                "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w"
-                            ) {
-                                Some(s.to_string())
-                            } else {
-                                let val = eval_expr(s, store, ctx);
-                                match val {
-                                    Value::Str(t) => Some(t),
-                                    _ => None,
-                                }
-                            }
-                        } else {
-                            None
-                        }
-                    })
-                    .unwrap_or_default();
-                let vp_cursor_x = eval_number(args.get("cursor_x"), store, ctx);
-                let vp_cursor_y = eval_number(args.get("cursor_y"), store, ctx);
-                let (cursor_x, cursor_y) = viewport_to_doc(model, vp_cursor_x, vp_cursor_y);
-                let shift_held = eval_bool(args.get("shift_held"), store, ctx);
-                let alt_held = eval_bool(args.get("alt_held"), store, ctx);
-                artboard_resize_apply(model, store, &handle_pos,
-                    cursor_x, cursor_y, shift_held, alt_held);
+                let handle = match args.get("handle_pos").and_then(|v| v.as_str()) {
+                    // A literal handle name, else an expression that names one.
+                    Some(s) if ARTBOARD_HANDLES.contains(&s) => s.to_string(),
+                    Some(expr) => match eval_expr(expr, store, ctx) {
+                        Value::Str(t) => t,
+                        _ => return,
+                    },
+                    None => return,
+                };
+                let drag = ArtboardDrag::read(args, store, ctx);
+                artboard_resize(model, store, &handle, &drag, name == "doc.artboard.resize_commit");
             }
         }
-        "doc.artboard.resize_commit" => {
-            // Drag-to-resize commit. Re-applies the resize with
-            // integer-pt rounding on the final bounds per
-            // ARTBOARD_TOOL.md §Common rules. The dragged handle's
-            // anchor mapping is preserved so the resize anchor
-            // doesn't shift on rounding.
-            artboard_resize_commit(model, store);
-        }
         "doc.artboard.probe_hover" => {
-            // Read-only hit-test for cursor-state classification. See
-            // resize_apply for the viewport→doc rationale.
+            // Read-only hit-test for cursor-state classification.
             if let serde_json::Value::Object(args) = spec {
-                let vp_x = eval_number(args.get("x"), store, ctx);
-                let vp_y = eval_number(args.get("y"), store, ctx);
-                let (x, y) = viewport_to_doc(model, vp_x, vp_y);
-                artboard_probe_hover(model, store, x, y);
+                let x = eval_number(args.get("x"), store, ctx);
+                let y = eval_number(args.get("y"), store, ctx);
+                artboard_probe_hover(model, store, ctx, x, y);
             }
         }
         "doc.artboard.delete_panel_selected" => {
@@ -2382,52 +2353,21 @@ fn run_doc_effect(
             artboard_delete_panel_selected(model, store, ctx);
         }
         "doc.artboard.duplicate_init" => {
-            // Create the duplicate-in-progress at the source artboard's
-            // current position. Called once at the threshold latch in
-            // the YAML's on_mousemove handler (right before
-            // doc.preview.capture so the preview baseline includes
-            // the new artboard). Subsequent doc.artboard.duplicate_apply
-            // calls translate the duplicate via the move-translation
-            // path; doc.artboard.duplicate_commit rounds and
-            // finalizes. Per ARTBOARD_TOOL.md §Alt-drag duplicate.
-            //
-            // Move/Copy Artwork element copy is hard-coded on per
-            // spec; element deep-copy lands in P1.3c. Today: only
-            // the artboard rect is duplicated.
+            // Once, as an Alt-drag passes the threshold: mint the copy's id and
+            // latch which artboard it copies. The document is not touched; each
+            // frame draws the copy (§Alt-drag duplicate).
             artboard_duplicate_init(model, store);
         }
-        "doc.artboard.duplicate_apply" => {
-            // Translate the duplicate-in-progress by (cursor - press).
-            // See resize_apply for the viewport→doc rationale.
+        "doc.artboard.duplicate_apply" | "doc.artboard.duplicate_commit" => {
             if let serde_json::Value::Object(args) = spec {
-                let vp_press_x = eval_number(args.get("press_x"), store, ctx);
-                let vp_press_y = eval_number(args.get("press_y"), store, ctx);
-                let vp_cursor_x = eval_number(args.get("cursor_x"), store, ctx);
-                let vp_cursor_y = eval_number(args.get("cursor_y"), store, ctx);
-                let (press_x, press_y) = viewport_to_doc(model, vp_press_x, vp_press_y);
-                let (cursor_x, cursor_y) = viewport_to_doc(model, vp_cursor_x, vp_cursor_y);
-                artboard_move_apply(model, store, ctx, press_x, press_y,
-                    cursor_x, cursor_y, false);
+                let drag = ArtboardDrag::read(args, store, ctx);
+                artboard_duplicate(model, store, &drag, name == "doc.artboard.duplicate_commit");
             }
         }
-        "doc.artboard.duplicate_commit" => {
-            // Re-applies translate with integer-pt rounded
-            // displacement; same path as move_commit.
-            artboard_move_commit(model, store, ctx);
-        }
-        "doc.artboard.move_apply" => {
-            // Live drag-to-move per ARTBOARD_TOOL.md §Drag-to-move.
-            // See resize_apply for the viewport→doc rationale.
+        "doc.artboard.move_apply" | "doc.artboard.move_commit" => {
             if let serde_json::Value::Object(args) = spec {
-                let vp_press_x = eval_number(args.get("press_x"), store, ctx);
-                let vp_press_y = eval_number(args.get("press_y"), store, ctx);
-                let vp_cursor_x = eval_number(args.get("cursor_x"), store, ctx);
-                let vp_cursor_y = eval_number(args.get("cursor_y"), store, ctx);
-                let (press_x, press_y) = viewport_to_doc(model, vp_press_x, vp_press_y);
-                let (cursor_x, cursor_y) = viewport_to_doc(model, vp_cursor_x, vp_cursor_y);
-                let shift_held = eval_bool(args.get("shift_held"), store, ctx);
-                artboard_move_apply(model, store, ctx, press_x, press_y,
-                    cursor_x, cursor_y, shift_held);
+                let drag = ArtboardDrag::read(args, store, ctx);
+                artboard_move(model, store, ctx, &drag, name == "doc.artboard.move_commit");
             }
         }
         "doc.artboard.click_narrow" => {
@@ -2435,26 +2375,13 @@ fn run_doc_effect(
             // already selected (ARTBOARD_TOOL.md §Click-to-activate).
             artboard_click_narrow(store);
         }
-        "doc.artboard.move_commit" => {
-            // Drag-to-move commit. The live-update path has already
-            // written final positions to model; this effect rounds
-            // the displacement vector once more to integer pt to
-            // pin the commit to whole-pt coords (per
-            // ARTBOARD_TOOL.md §Common rules — multi-select rounds
-            // the displacement vector ONCE so relative spacing is
-            // preserved). Tool state cleanup happens in YAML.
-            artboard_move_commit(model, store, ctx);
-        }
         "doc.artboard.create_commit" => {
             // Drag-to-create commit per ARTBOARD_TOOL.md §Drag-to-create.
-            // See resize_apply for the viewport→doc rationale.
             if let serde_json::Value::Object(args) = spec {
-                let vp_x1 = eval_number(args.get("x1"), store, ctx);
-                let vp_y1 = eval_number(args.get("y1"), store, ctx);
-                let vp_x2 = eval_number(args.get("x2"), store, ctx);
-                let vp_y2 = eval_number(args.get("y2"), store, ctx);
-                let (x1, y1) = viewport_to_doc(model, vp_x1, vp_y1);
-                let (x2, y2) = viewport_to_doc(model, vp_x2, vp_y2);
+                let x1 = eval_number(args.get("x1"), store, ctx);
+                let y1 = eval_number(args.get("y1"), store, ctx);
+                let x2 = eval_number(args.get("x2"), store, ctx);
+                let y2 = eval_number(args.get("y2"), store, ctx);
                 artboard_create_commit(model, x1, y1, x2, y2);
             }
         }
@@ -2473,8 +2400,7 @@ fn run_doc_effect(
             //   3. Empty canvas → clears panel-selection, sets
             //      mode = "creating".
             //
-            // x, y are the mousedown coords in viewport-local pixels;
-            // converted to document coords via the canvas zoom + pan.
+            // x, y are the press in DOCUMENT points (`event.doc_x`);
             // shift / cmd / alt are the modifier state at mousedown.
             //
             // The panel-selection writes are QUEUED on the tool's store
@@ -2484,13 +2410,12 @@ fn run_doc_effect(
             // Artboards panel. The selection it reads arrives the other way,
             // in the call's `active_document` (`artboard_panel_selection`).
             if let serde_json::Value::Object(args) = spec {
-                let vp_x = eval_number(args.get("x"), store, ctx);
-                let vp_y = eval_number(args.get("y"), store, ctx);
-                let (doc_x, doc_y) = viewport_to_doc(model, vp_x, vp_y);
+                let x = eval_number(args.get("x"), store, ctx);
+                let y = eval_number(args.get("y"), store, ctx);
                 let shift = eval_bool(args.get("shift"), store, ctx);
                 let cmd = eval_bool(args.get("cmd"), store, ctx);
                 let alt = eval_bool(args.get("alt"), store, ctx);
-                artboard_probe_hit(model, store, ctx, doc_x, doc_y, shift, cmd, alt);
+                artboard_probe_hit(model, store, ctx, x, y, shift, cmd, alt);
             }
         }
         "doc.path.probe_partial_hit" => {
@@ -4065,22 +3990,6 @@ impl Drop for ViewportPrefOverride {
     }
 }
 
-/// Convert viewport-pixel coordinates to document-pixel coordinates
-/// using the model's current zoom + view-offset. Used by every
-/// `doc.artboard.*` effect dispatch site -- artboard.yaml feeds
-/// `event.x` / `event.y` (viewport space) but the artboard_*
-/// helpers compare against doc.artboards' .x / .y / .width /
-/// .height (document space). Falls through to the input pair when
-/// zoom is zero (defensive; the model never persists zoom = 0 but
-/// a degenerate Document::default() could).
-fn viewport_to_doc(model: &Model, x: f64, y: f64) -> (f64, f64) {
-    let z = model.zoom_level;
-    if z == 0.0 {
-        return (x, y);
-    }
-    ((x - model.view_offset_x) / z, (y - model.view_offset_y) / z)
-}
-
 /// Read a numeric tool.zoom.<key> from the StateStore. Used by
 /// doc.zoom.scrubby to recover the zoom + offset snapshot taken at
 /// mousedown so the continuous-drag zoom is computed idempotently
@@ -4716,179 +4625,119 @@ fn artboard_panel_selection(store: &StateStore, ctx: &serde_json::Value) -> Vec<
         .unwrap_or_default()
 }
 
-/// Apply a (dx, dy) displacement to every artboard in `target_ids`,
-/// using `restore_preview_snapshot` as the idempotent base. Live-
-/// drag effects call this on every mousemove; commit effects call
-/// once with the final (rounded) delta and then drop the preview
-/// snapshot.
-///
-/// Move/Copy Artwork (per ARTBOARD_TOOL.md §Move/Copy Artwork,
-/// hard-coded on in phase 1) also translates contained elements:
-/// for each top-level element fully contained in exactly one
-/// artboard's pre-op bounds, translate by the same delta when that
-/// artboard is in target_ids. The pre-op containment is computed
-/// against the snapshot just restored, so the rule sees the
-/// artboard layout as it existed at mousedown — not the in-flight
-/// post-translate state.
-///
-/// Phase 1.3c implementation: top-level elements only. Groups and
-/// Layers are treated as a whole — their combined bounds are
-/// checked against artboards (per spec). Recursion-into-leaves for
-/// groups that span multiple artboards is a refinement.
-fn artboard_translate_from_preview(
-    model: &mut Model,
-    store: &StateStore,
-    target_ids: &[String],
-    dx: f64,
-    dy: f64,
-) {
+/// The resize handles, by the names `tool.artboard.hit_handle_pos` takes.
+const ARTBOARD_HANDLES: [&str; 8] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
+
+/// One artboard drag's pointer, as `artboard.yaml` passes it to a live effect
+/// and to its commit alike: the press and the cursor in DOCUMENT points, and
+/// the modifiers (absent reads as not held).
+struct ArtboardDrag {
+    press: (f64, f64),
+    cursor: (f64, f64),
+    shift: bool,
+    alt: bool,
+}
+
+impl ArtboardDrag {
+    fn read(args: &serde_json::Map<String, serde_json::Value>, store: &StateStore, ctx: &serde_json::Value) -> Self {
+        let num = |k: &str| eval_number(args.get(k), store, ctx);
+        Self {
+            press: (num("press_x"), num("press_y")),
+            cursor: (num("cursor_x"), num("cursor_y")),
+            shift: eval_bool(args.get("shift_held"), store, ctx),
+            alt: eval_bool(args.get("alt_held"), store, ctx),
+        }
+    }
+
+    /// Cursor minus press; Shift keeps the longer axis only. A commit rounds
+    /// the DISPLACEMENT to whole points, once, so artboards moved together
+    /// keep their spacing (ARTBOARD_TOOL.md §Common rules).
+    fn displacement(&self, commit: bool) -> (f64, f64) {
+        let (mut dx, mut dy) = (self.cursor.0 - self.press.0, self.cursor.1 - self.press.1);
+        if self.shift {
+            if dx.abs() > dy.abs() { dy = 0.0 } else { dx = 0.0 }
+        }
+        if commit { (dx.round(), dy.round()) } else { (dx, dy) }
+    }
+}
+
+/// Write one frame of an artboard drag: `edit` on the document as it was
+/// before the drag (`doc.preview.capture`, at the threshold), never on the
+/// last frame. A live frame is not undoable. The commit is one edit whose undo
+/// step is that same pre-drag document, so Undo takes the whole drag back.
+/// Without a captured document there is no drag, and nothing is written.
+fn artboard_drag_write(model: &mut Model, commit: bool, edit: impl FnOnce(&mut crate::document::document::Document)) {
     if !model.has_preview_snapshot() {
-        // Defensive: if the threshold-latch handler missed capturing,
-        // skip rather than apply against a moving target. The drag
-        // will have no visible effect; mouseup commits whatever the
-        // model currently is.
         return;
     }
     model.restore_preview_snapshot();
-    let mut new_doc = model.document().clone();
-
-    // Pre-op artboard bounds (read before any translation so the
-    // containment rule sees the mousedown-time layout).
-    let artboard_bounds: Vec<(String, (f64, f64, f64, f64))> = new_doc
-        .artboards
-        .iter()
-        .map(|a| (a.id.clone(), (a.x, a.y, a.width, a.height)))
-        .collect();
-
-    // Translate elements per the containment rule. The document
-    // root is `layers: Vec<Element>` where each layer is an
-    // Element::Layer wrapping a Vec<Rc<Element>> of children. Phase
-    // 1.3c iterates each layer's direct children (treating each
-    // child as a "top-level element" for the containment check);
-    // recursion into nested groups for the layer-spans-multiple-
-    // artboards case is a refinement.
-    if dx != 0.0 || dy != 0.0 {
-        use crate::geometry::element::{Element, LayerElem};
-        use std::rc::Rc;
-        let doc = &new_doc;
-        let new_layers: Vec<Element> = doc
-            .layers
-            .iter()
-            .enumerate()
-            .map(|(li, layer)| match layer {
-                Element::Layer(le) => {
-                    let new_children: Vec<Rc<Element>> = le
-                        .children
-                        .iter()
-                        .enumerate()
-                        .map(|(ci, child)| {
-                            let bounds = member_box_on_page(doc, li, ci, child);
-                            let mut containers: Vec<&str> = Vec::new();
-                            for (id, ab) in &artboard_bounds {
-                                if artboard_contains_element_bounds(*ab, bounds) {
-                                    containers.push(id);
-                                }
-                            }
-                            if containers.len() == 1
-                                && target_ids.iter().any(|id| id == containers[0])
-                            {
-                                Rc::new(member_moved_on_page(doc, li, ci, child, dx, dy))
-                            } else {
-                                Rc::clone(child)
-                            }
-                        })
-                        .collect();
-                    Element::Layer(LayerElem {
-                        children: new_children,
-                        ..le.clone()
-                    })
-                }
-                other => other.clone(),
-            })
-            .collect();
-        new_doc.layers = new_layers;
+    let mut doc = model.document().clone();
+    edit(&mut doc);
+    if commit {
+        model.edit_document(doc);
+    } else {
+        model.set_document_unbracketed(doc, NonUndoableIntent::LiveDrag);
     }
+}
 
-    // Translate the moving artboards.
-    for ab in new_doc.artboards.iter_mut() {
-        if target_ids.iter().any(|id| id == &ab.id) {
+/// An id the artboard tool latched in its own state, when there is one.
+fn artboard_tool_id(store: &StateStore, key: &str) -> Option<String> {
+    store.eval_context().get("tool").and_then(|t| t.get("artboard"))
+        .and_then(|a| a.get(key)).and_then(|v| v.as_str()).map(String::from)
+}
+
+/// The ONE artboard that wholly contains the layer member at `[li, ci]` as it
+/// is drawn on the page; `None` when none does, or more than one
+/// (ARTBOARD_TOOL.md §Move/Copy Artwork). A group or layer is judged whole, by
+/// its combined box.
+fn artboard_sole_container(
+    doc: &crate::document::document::Document,
+    li: usize,
+    ci: usize,
+    child: &crate::geometry::element::Element,
+) -> Option<String> {
+    let bounds = member_box_on_page(doc, li, ci, child);
+    let mut holds = doc.artboards.iter()
+        .filter(|a| artboard_contains_element_bounds((a.x, a.y, a.width, a.height), bounds));
+    let first = holds.next()?;
+    holds.next().is_none().then(|| first.id.clone())
+}
+
+/// §Drag-to-move: the panel-selected artboards (the one pressed when none is)
+/// and the artwork each wholly contains, moved together.
+fn artboard_move(model: &mut Model, store: &StateStore, ctx: &serde_json::Value, drag: &ArtboardDrag, commit: bool) {
+    use crate::geometry::element::{Element, LayerElem};
+    use std::rc::Rc;
+    let mut ids = artboard_panel_selection(store, ctx);
+    if ids.is_empty() {
+        ids.extend(artboard_tool_id(store, "hit_artboard_id"));
+    }
+    let (dx, dy) = drag.displacement(commit);
+    if ids.is_empty() {
+        return;
+    }
+    artboard_drag_write(model, commit, |doc| {
+        if dx == 0.0 && dy == 0.0 {
+            return;
+        }
+        // The artwork first: containment is judged before any artboard moves.
+        doc.layers = doc.layers.iter().enumerate().map(|(li, layer)| match layer {
+            Element::Layer(le) => Element::Layer(LayerElem {
+                children: le.children.iter().enumerate().map(|(ci, child)| {
+                    match artboard_sole_container(doc, li, ci, child) {
+                        Some(id) if ids.contains(&id) => Rc::new(member_moved_on_page(doc, li, ci, child, dx, dy)),
+                        _ => Rc::clone(child),
+                    }
+                }).collect(),
+                ..le.clone()
+            }),
+            other => other.clone(),
+        }).collect();
+        for ab in doc.artboards.iter_mut().filter(|a| ids.contains(&a.id)) {
             ab.x += dx;
             ab.y += dy;
         }
-    }
-
-    // Translate explicit-path elements (set by duplicate_init for
-    // Alt-drag duplicates). These deep-copies of the source's
-    // contained elements need to follow the duplicate, but the
-    // containment rule above can't reach them — they're contained
-    // in BOTH source and duplicate at the start of drag (overlap),
-    // so the "exactly one" check fails. Explicit paths bypass that.
-    if dx != 0.0 || dy != 0.0 {
-        use crate::geometry::element::{Element, LayerElem};
-        use std::rc::Rc;
-        let dup_paths: Vec<Vec<usize>> = store
-            .eval_context()
-            .get("tool")
-            .and_then(|t| t.get("artboard"))
-            .and_then(|a| a.get("duplicated_paths"))
-            .and_then(|v| v.as_array().cloned())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|p| {
-                        p.as_array().map(|inner| {
-                            inner
-                                .iter()
-                                .filter_map(|n| n.as_u64().map(|n| n as usize))
-                                .collect()
-                        })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        if !dup_paths.is_empty() {
-            // Group paths by layer index for efficient per-layer
-            // mutation. Re-build affected layers with translated
-            // children.
-            let new_layers: Vec<Element> = new_doc
-                .layers
-                .iter()
-                .enumerate()
-                .map(|(li, layer)| {
-                    let layer_dup_paths: Vec<usize> = dup_paths
-                        .iter()
-                        .filter(|p| p.first().copied() == Some(li) && p.len() == 2)
-                        .map(|p| p[1])
-                        .collect();
-                    if layer_dup_paths.is_empty() {
-                        return layer.clone();
-                    }
-                    if let Element::Layer(le) = layer {
-                        let new_children: Vec<Rc<Element>> = le
-                            .children
-                            .iter()
-                            .enumerate()
-                            .map(|(ci, child)| {
-                                if layer_dup_paths.iter().any(|&i| i == ci) {
-                                    Rc::new(member_moved_on_page(&new_doc, li, ci, child, dx, dy))
-                                } else {
-                                    Rc::clone(child)
-                                }
-                            })
-                            .collect();
-                        Element::Layer(LayerElem {
-                            children: new_children,
-                            ..le.clone()
-                        })
-                    } else {
-                        layer.clone()
-                    }
-                })
-                .collect();
-            new_doc.layers = new_layers;
-        }
-    }
-
-    model.set_document_unbracketed(new_doc, NonUndoableIntent::LiveDrag);
+    });
 }
 
 /// The box of the layer member at `[li, ci]` ON THE PAGE, where the artboards
@@ -4941,105 +4790,25 @@ fn artboard_contains_element_bounds(
     ix >= ox && iy >= oy && ix + iw <= ox + ow && iy + ih <= oy + oh
 }
 
-/// Implementation of doc.artboard.move_apply per ARTBOARD_TOOL.md
-/// §Drag-to-move. Translates panel-selected artboards by the
-/// cumulative (cursor - press) displacement. Shift constrains to the
-/// dominant axis. Idempotent — restores the preview snapshot first
-/// so repeated calls with the same press / cursor produce the same
-/// result.
-fn artboard_move_apply(
-    model: &mut Model,
-    store: &mut StateStore,
-    ctx: &serde_json::Value,
-    press_x: f64,
-    press_y: f64,
-    cursor_x: f64,
-    cursor_y: f64,
-    shift_held: bool,
-) {
-    let mut dx = cursor_x - press_x;
-    let mut dy = cursor_y - press_y;
-    if shift_held {
-        if dx.abs() > dy.abs() {
-            dy = 0.0;
-        } else {
-            dx = 0.0;
-        }
-    }
-    let target_ids = artboard_panel_selection(store, ctx);
-    if target_ids.is_empty() {
-        // Click-to-activate hadn't established a selection yet (the
-        // panel-selection write path lands in a follow-up phase). Use
-        // the hit_artboard_id from probe_hit as a single-target
-        // fallback so single-artboard drags work end-to-end.
-        let hit_id = store
-            .eval_context()
-            .get("tool")
-            .and_then(|t| t.get("artboard"))
-            .and_then(|a| a.get("hit_artboard_id"))
-            .and_then(|v| v.as_str())
-            .map(String::from);
-        if let Some(id) = hit_id {
-            artboard_translate_from_preview(model, store, &[id], dx, dy);
-        }
-        return;
-    }
-    artboard_translate_from_preview(model, store, &target_ids, dx, dy);
-}
-
-/// Implementation of doc.artboard.move_commit. Re-applies the final
-/// displacement with integer-pt rounding so the committed state has
-/// whole-pt artboard positions. Multi-select rounds the displacement
-/// vector ONCE before applying so relative spacing between selected
-/// artboards is preserved per ARTBOARD_TOOL.md §Common rules.
-fn artboard_move_commit(model: &mut Model, store: &mut StateStore, ctx: &serde_json::Value) {
-    // Read press / cursor from tool state to compute the final
-    // displacement; the YAML state machine doesn't pass them to
-    // commit because the live-update path already wrote them.
-    let store_ctx = store.eval_context();
-    let tool = store_ctx.get("tool").and_then(|t| t.get("artboard"));
-    let Some(t) = tool else { return; };
-    let read_num = |k: &str| -> f64 {
-        t.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0)
-    };
-    let read_bool = |k: &str| -> bool {
-        t.get(k).and_then(|v| v.as_bool()).unwrap_or(false)
-    };
-    let press_x = read_num("press_x");
-    let press_y = read_num("press_y");
-    let cursor_x = read_num("cursor_x");
-    let cursor_y = read_num("cursor_y");
-    let shift_held = read_bool("shift_held");
-
-    let mut dx = cursor_x - press_x;
-    let mut dy = cursor_y - press_y;
-    if shift_held {
-        if dx.abs() > dy.abs() {
-            dy = 0.0;
-        } else {
-            dx = 0.0;
-        }
-    }
-    // Round the displacement vector once — preserves relative
-    // spacing for multi-select per the spec.
-    dx = dx.round();
-    dy = dy.round();
-
-    let mut target_ids = artboard_panel_selection(store, ctx);
-    if target_ids.is_empty() {
-        // Same single-artboard fallback as move_apply.
-        let hit_id = t
-            .get("hit_artboard_id")
-            .and_then(|v| v.as_str())
-            .map(String::from);
-        if let Some(id) = hit_id {
-            target_ids.push(id);
-        }
-    }
-    if target_ids.is_empty() {
-        return;
-    }
-    artboard_translate_from_preview(model, store, &target_ids, dx, dy);
+/// The resize handle at `(x, y)` (document points), with its artboard's id:
+/// the single panel-selected artboard's corners and edge midpoints
+/// (ARTBOARD_TOOL.md §Drag-to-resize, Handles). A handle is drawn the same size
+/// on screen at every zoom, so its reach is in SCREEN pixels too.
+fn artboard_handle_at(
+    model: &Model, store: &StateStore, ctx: &serde_json::Value, x: f64, y: f64,
+) -> Option<(String, &'static str)> {
+    const HANDLE_REACH_PX: f64 = 8.0;
+    let sel = artboard_panel_selection(store, ctx);
+    let [id] = sel.as_slice() else { return None };
+    let ab = model.document().artboards.iter().find(|a| &a.id == id)?;
+    let zoom = if model.zoom_level > 0.0 { model.zoom_level } else { 1.0 };
+    let reach = HANDLE_REACH_PX / zoom;
+    let (l, t, r, b) = (ab.x, ab.y, ab.x + ab.width, ab.y + ab.height);
+    let (cx, cy) = (ab.x + ab.width / 2.0, ab.y + ab.height / 2.0);
+    let at = [(l, t), (cx, t), (r, t), (r, cy), (r, b), (cx, b), (l, b), (l, cy)];
+    ARTBOARD_HANDLES.into_iter().zip(at)
+        .find(|(_, (hx, hy))| (x - hx).abs() <= reach && (y - hy).abs() <= reach)
+        .map(|(pos, _)| (id.clone(), pos))
 }
 
 /// Read-only hover classification per ARTBOARD_TOOL.md §Cursor states.
@@ -5048,52 +4817,15 @@ fn artboard_move_commit(model: &mut Model, store: &mut StateStore, ctx: &serde_j
 /// any document state. Called on every mousemove so the dynamic
 /// cursor in cursor_css_override reflects what's currently under the
 /// cursor.
-fn artboard_probe_hover(model: &mut Model, store: &mut StateStore, x: f64, y: f64) {
+fn artboard_probe_hover(model: &mut Model, store: &mut StateStore, ctx: &serde_json::Value, x: f64, y: f64) {
     let doc = model.document();
 
-    // 1. Resize handle of the single panel-selected artboard.
-    let sel = store
-        .eval_context()
-        .get("active_document")
-        .and_then(|d| d.get("artboards_panel_selection_ids"))
-        .cloned()
-        .unwrap_or(serde_json::Value::Array(vec![]));
-    let sel_ids: Vec<String> = sel
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|v| v.as_str().map(String::from))
-                .collect()
-        })
-        .unwrap_or_default();
-    if sel_ids.len() == 1 {
-        if let Some(ab) = doc.artboards.iter().find(|a| a.id == sel_ids[0]) {
-            const HANDLE_HIT_RADIUS_DOC: f64 = 8.0;
-            let cx = ab.x + ab.width / 2.0;
-            let cy = ab.y + ab.height / 2.0;
-            let candidates = [
-                ("nw", ab.x, ab.y),
-                ("n", cx, ab.y),
-                ("ne", ab.x + ab.width, ab.y),
-                ("e", ab.x + ab.width, cy),
-                ("se", ab.x + ab.width, ab.y + ab.height),
-                ("s", cx, ab.y + ab.height),
-                ("sw", ab.x, ab.y + ab.height),
-                ("w", ab.x, cy),
-            ];
-            for (pos, hx, hy) in candidates {
-                if (x - hx).abs() <= HANDLE_HIT_RADIUS_DOC
-                    && (y - hy).abs() <= HANDLE_HIT_RADIUS_DOC
-                {
-                    store.set_tool(
-                        "artboard",
-                        "hover_kind",
-                        serde_json::Value::String(format!("handle:{}", pos)),
-                    );
-                    return;
-                }
-            }
-        }
+    // 1. Resize handle of the single panel-selected artboard, as a press
+    //    finds it. Until 2026-12-18 this read the selection from the tool's
+    //    own store, which never holds it, so the resize cursors never showed.
+    if let Some((_, pos)) = artboard_handle_at(model, store, ctx, x, y) {
+        store.set_tool("artboard", "hover_kind", serde_json::Value::String(format!("handle:{pos}")));
+        return;
     }
 
     // 2. Artboard interior (highest position wins on overlap).
@@ -5146,67 +4878,44 @@ fn artboard_delete_panel_selected(model: &mut Model, store: &mut StateStore, ctx
     artboard_delete_panel_selected_with_ids(model, &target_ids);
 }
 
-/// Implementation of doc.artboard.duplicate_init per ARTBOARD_TOOL.md
-/// §Alt-drag duplicate. Reads the source artboard from
-/// tool.artboard.hit_artboard_id, deep-copies it (fresh id, fresh
-/// "Artboard N" name) at the source's current position, appends the
-/// duplicate to document.artboards, and updates hit_artboard_id to
-/// point to the new artboard so subsequent translate ops target the
-/// duplicate (not the source). The source artboard remains unchanged.
-///
-/// Move/Copy Artwork (per ARTBOARDS.md Rearrange Dialogue Move-
-/// artwork semantics, hard-coded on in phase 1): also deep-copies
-/// every top-level element fully contained in exactly one artboard
-/// (which must be the source) and appends the copies to the same
-/// layer. The new copies' paths are stored in
-/// tool.artboard.duplicated_paths so doc.artboard.move_apply can
-/// translate them in lockstep with the duplicate artboard. Without
-/// this explicit path tracking, the containment rule would skip the
-/// copies (they're contained in BOTH source and duplicate at start
-/// of drag, since the duplicate sits at source's position).
+/// The start of an Alt-drag duplicate (ARTBOARD_TOOL.md §Alt-drag duplicate):
+/// mint the copy's id, once for the whole drag, and latch which artboard it
+/// copies. From here `tool.artboard.hit_artboard_id` names the COPY. The
+/// document is not touched: every frame draws the copy on the pre-drag one
+/// ([`artboard_duplicate`]), so Escape leaves nothing behind.
 fn artboard_duplicate_init(model: &mut Model, store: &mut StateStore) {
-    use crate::document::artboard::{
-        generate_artboard_id, mint_unique_ids, next_artboard_name, Artboard,
-    };
+    use crate::document::artboard::{generate_artboard_id, mint_unique_ids};
+    let Some(source) = artboard_tool_id(store, "hit_artboard_id") else { return };
+    // Through THE ONE MINT LOOP.
+    let mut taken: std::collections::HashSet<String> =
+        model.document().artboards.iter().map(|a| a.id.clone()).collect();
+    if !taken.contains(&source) {
+        return;
+    }
+    let Some(ids) = mint_unique_ids(1, &mut taken, &mut || generate_artboard_id(None)) else { return };
+    store.set_tool("artboard", "duplicate_source_id", serde_json::json!(source));
+    store.set_tool("artboard", "hit_artboard_id", serde_json::json!(ids[0]));
+}
+
+/// §Alt-drag duplicate, one frame: the original stays where it is; its copy,
+/// and a copy of each element it alone contains, stand at the drag's
+/// displacement. Only the pressed artboard is copied, whatever else is
+/// panel-selected. Until 2026-12-18 the drag moved the panel-selected
+/// artboards, which the press had just made the ORIGINAL, and left the copy
+/// where the original had been.
+fn artboard_duplicate(model: &mut Model, store: &StateStore, drag: &ArtboardDrag, commit: bool) {
+    use crate::document::artboard::{next_artboard_name, Artboard};
     use crate::geometry::element::{clear_ids, Element, LayerElem};
     use std::rc::Rc;
-
-    let source_id = store
-        .eval_context()
-        .get("tool")
-        .and_then(|t| t.get("artboard"))
-        .and_then(|a| a.get("hit_artboard_id"))
-        .and_then(|v| v.as_str())
-        .map(String::from);
-    let Some(source_id) = source_id else { return; };
-
-    let source = model
-        .document()
-        .artboards
-        .iter()
-        .find(|a| a.id == source_id)
-        .cloned();
-    let Some(source) = source else { return; };
-
-    let mut new_doc = model.document().clone();
-
-    // Pre-op artboard bounds — used for the containment rule below.
-    let artboard_bounds: Vec<(String, (f64, f64, f64, f64))> = new_doc
-        .artboards
-        .iter()
-        .map(|a| (a.id.clone(), (a.x, a.y, a.width, a.height)))
-        .collect();
-
-    // Deep-copy source-contained elements. Walk each top-level
-    // layer's children; for each child fully contained in exactly
-    // one artboard (which must be the source for it to copy), clone
-    // and append to the same layer. Track each new copy's path so
-    // move_apply can translate it.
-    let mut duplicated_paths: Vec<Vec<usize>> = Vec::new();
+    let (Some(source_id), Some(copy_id)) =
+        (artboard_tool_id(store, "duplicate_source_id"), artboard_tool_id(store, "hit_artboard_id"))
+    else { return };
+    let Some(source) = model.document().artboards.iter().find(|a| a.id == source_id).cloned() else { return };
+    let (dx, dy) = drag.displacement(commit);
     // A COPY IS A NEW ELEMENT, so it may not wear the identity that is still
     // live on the original (REFERENCE_GRAPH.md §2.5 uniqueness; the
     // silent-rebinding hazard of transcripts/EDIT_SEMANTICS_FREEZE.md §3.7).
-    // This loop used to push `Rc::new((**child).clone())` verbatim, so
+    // A plain deep clone here once carried every id over, so
     // duplicating an artboard's contents left two live elements wearing each
     // id — at EVERY depth, since the clone is deep.
     //
@@ -5223,82 +4932,24 @@ fn artboard_duplicate_init(model: &mut Model, store: &mut StateStore) {
     // Everything else — appearance, `transform`, `mask`, `name`,
     // `tool_origin` — copies verbatim, and the ORIGINAL is a bystander (T4):
     // untouched, id included.
-    let new_layers: Vec<Element> = new_doc
-        .layers
-        .iter()
-        .enumerate()
-        .map(|(layer_idx, layer)| match layer {
+    artboard_drag_write(model, commit, |doc| {
+        doc.layers = doc.layers.iter().enumerate().map(|(li, layer)| match layer {
             Element::Layer(le) => {
-                let mut new_children: Vec<Rc<Element>> = le.children.clone();
-                let original_count = le.children.len();
-                let mut appended = 0usize;
-                for (ci, child) in le.children.iter().enumerate() {
-                    let bounds = member_box_on_page(&new_doc, layer_idx, ci, child);
-                    let mut containers: Vec<&str> = Vec::new();
-                    for (id, ab) in &artboard_bounds {
-                        if artboard_contains_element_bounds(*ab, bounds) {
-                            containers.push(id);
-                        }
-                    }
-                    if containers.len() == 1 && containers[0] == source_id {
-                        // Deep-clone the element. Element's Clone is
-                        // derived; Rc::new wraps a fresh allocation
-                        // so the deep copy is independent of the
-                        // original.
-                        let mut copy = (**child).clone();
+                let copies = le.children.iter().enumerate()
+                    .filter(|(ci, child)| artboard_sole_container(doc, li, *ci, child).as_ref() == Some(&source_id))
+                    .map(|(ci, child)| {
+                        let mut copy = if dx == 0.0 && dy == 0.0 { (**child).clone() }
+                            else { member_moved_on_page(doc, li, ci, child, dx, dy) };
                         clear_ids(&mut copy);
-                        new_children.push(Rc::new(copy));
-                        duplicated_paths.push(vec![
-                            layer_idx,
-                            original_count + appended,
-                        ]);
-                        appended += 1;
-                    }
-                }
-                Element::Layer(LayerElem {
-                    children: new_children,
-                    ..le.clone()
-                })
+                        Rc::new(copy)
+                    });
+                Element::Layer(LayerElem { children: le.children.iter().cloned().chain(copies).collect(), ..le.clone() })
             }
             other => other.clone(),
-        })
-        .collect();
-    new_doc.layers = new_layers;
-
-    // Mint the duplicate artboard's id through THE ONE MINT LOOP.
-    let mut existing_ids: std::collections::HashSet<String> =
-        new_doc.artboards.iter().map(|a| a.id.clone()).collect();
-    let Some(ids) = mint_unique_ids(1, &mut existing_ids, &mut || {
-        generate_artboard_id(None)
-    }) else {
-        return;
-    };
-    let new_id = ids[0].clone();
-
-    let dup = Artboard {
-        id: new_id.clone(),
-        name: next_artboard_name(&new_doc.artboards),
-        ..source
-    };
-    new_doc.artboards.push(dup);
-    model.edit_document(new_doc);
-
-    // Retarget translate ops at the duplicate, and stash the
-    // duplicated element paths for the move-translation path.
-    store.set_tool("artboard", "hit_artboard_id", serde_json::json!(new_id));
-    let paths_json: Vec<serde_json::Value> = duplicated_paths
-        .iter()
-        .map(|p| {
-            serde_json::Value::Array(
-                p.iter().map(|&i| serde_json::json!(i as u64)).collect(),
-            )
-        })
-        .collect();
-    store.set_tool(
-        "artboard",
-        "duplicated_paths",
-        serde_json::Value::Array(paths_json),
-    );
+        }).collect();
+        let name = next_artboard_name(&doc.artboards);
+        doc.artboards.push(Artboard { id: copy_id, name, x: source.x + dx, y: source.y + dy, ..source });
+    });
 }
 
 /// Compute new (x, y, w, h) for a resize gesture given the handle
@@ -5505,89 +5156,23 @@ fn artboard_resize_compute(
     (new_x, new_y, new_w, new_h)
 }
 
-/// Apply a resize to the single target artboard, restoring from the
-/// preview snapshot first so repeated calls are idempotent.
-fn artboard_resize_apply(
-    model: &mut Model,
-    store: &mut StateStore,
-    handle_pos: &str,
-    cursor_x: f64,
-    cursor_y: f64,
-    shift_held: bool,
-    alt_held: bool,
-) {
-    if !model.has_preview_snapshot() {
-        return;
-    }
-    let target = store
-        .eval_context()
-        .get("tool")
-        .and_then(|t| t.get("artboard"))
-        .and_then(|a| a.get("hit_artboard_id"))
-        .and_then(|v| v.as_str())
-        .map(String::from);
-    let Some(target_id) = target else { return; };
-
-    model.restore_preview_snapshot();
-    let mut new_doc = model.document().clone();
-    if let Some(ab) = new_doc.artboards.iter_mut().find(|a| a.id == target_id) {
-        let (nx, ny, nw, nh) = artboard_resize_compute(
-            handle_pos, ab.x, ab.y, ab.width, ab.height,
-            cursor_x, cursor_y, shift_held, alt_held,
+/// §Drag-to-resize, one frame: the handle's artboard takes the bounds the
+/// cursor gives it ([`artboard_resize_compute`] keeps each side at 1 or more).
+/// A commit rounds the BOUNDS to whole points.
+fn artboard_resize(model: &mut Model, store: &StateStore, handle: &str, drag: &ArtboardDrag, commit: bool) {
+    let Some(id) = artboard_tool_id(store, "hit_artboard_id") else { return };
+    artboard_drag_write(model, commit, |doc| {
+        let Some(ab) = doc.artboards.iter_mut().find(|a| a.id == id) else { return };
+        let (x, y, w, h) = artboard_resize_compute(
+            handle, ab.x, ab.y, ab.width, ab.height,
+            drag.cursor.0, drag.cursor.1, drag.shift, drag.alt,
         );
-        ab.x = nx;
-        ab.y = ny;
-        ab.width = nw;
-        ab.height = nh;
-    }
-    model.set_document_unbracketed(new_doc, NonUndoableIntent::LiveDrag);
-}
-
-/// Drag-to-resize commit. Re-applies the resize with integer-pt
-/// rounding on the final bounds.
-fn artboard_resize_commit(model: &mut Model, store: &mut StateStore) {
-    let ctx = store.eval_context();
-    let tool = ctx.get("tool").and_then(|t| t.get("artboard"));
-    let Some(t) = tool else { return; };
-    let read_num = |k: &str| -> f64 {
-        t.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0)
-    };
-    let read_bool = |k: &str| -> bool {
-        t.get(k).and_then(|v| v.as_bool()).unwrap_or(false)
-    };
-    let cursor_x = read_num("cursor_x");
-    let cursor_y = read_num("cursor_y");
-    let shift_held = read_bool("shift_held");
-    let alt_held = read_bool("alt_held");
-    let handle_pos = t
-        .get("hit_handle_pos")
-        .and_then(|v| v.as_str())
-        .map(String::from)
-        .unwrap_or_default();
-    let target_id = t
-        .get("hit_artboard_id")
-        .and_then(|v| v.as_str())
-        .map(String::from);
-    let Some(target_id) = target_id else { return; };
-    if handle_pos.is_empty() {
-        return;
-    }
-    if !model.has_preview_snapshot() {
-        return;
-    }
-    model.restore_preview_snapshot();
-    let mut new_doc = model.document().clone();
-    if let Some(ab) = new_doc.artboards.iter_mut().find(|a| a.id == target_id) {
-        let (nx, ny, nw, nh) = artboard_resize_compute(
-            &handle_pos, ab.x, ab.y, ab.width, ab.height,
-            cursor_x, cursor_y, shift_held, alt_held,
-        );
-        ab.x = nx.round();
-        ab.y = ny.round();
-        ab.width = nw.round().max(1.0);
-        ab.height = nh.round().max(1.0);
-    }
-    model.edit_document(new_doc);
+        (ab.x, ab.y, ab.width, ab.height) = if commit {
+            (x.round(), y.round(), w.round(), h.round())
+        } else {
+            (x, y, w, h)
+        };
+    });
 }
 
 /// Implementation of doc.artboard.create_commit per ARTBOARD_TOOL.md
@@ -5663,48 +5248,11 @@ fn artboard_probe_hit(
     //
     //    The selection is the CALL's `active_document` first (the host
     //    hands the tool the panel's facts), then the store's context.
-    let sel_ids = artboard_panel_selection(store, ctx);
-    if sel_ids.len() == 1 {
-        if let Some(ab) = doc.artboards.iter().find(|a| a.id == sel_ids[0]) {
-            // Handle hit radius — viewport pixels divided by zoom for
-            // document-space comparison. Phase 1.2 uses a constant
-            // (no live zoom plumbing yet); refined in Phase 1.3.
-            const HANDLE_HIT_RADIUS_DOC: f64 = 8.0;
-            let cx = ab.x + ab.width / 2.0;
-            let cy = ab.y + ab.height / 2.0;
-            let candidates = [
-                ("nw", ab.x, ab.y),
-                ("n", cx, ab.y),
-                ("ne", ab.x + ab.width, ab.y),
-                ("e", ab.x + ab.width, cy),
-                ("se", ab.x + ab.width, ab.y + ab.height),
-                ("s", cx, ab.y + ab.height),
-                ("sw", ab.x, ab.y + ab.height),
-                ("w", ab.x, cy),
-            ];
-            for (pos, hx, hy) in candidates {
-                if (x - hx).abs() <= HANDLE_HIT_RADIUS_DOC
-                    && (y - hy).abs() <= HANDLE_HIT_RADIUS_DOC
-                {
-                    store.set_tool(
-                        "artboard",
-                        "mode",
-                        serde_json::Value::String("resizing".into()),
-                    );
-                    store.set_tool(
-                        "artboard",
-                        "hit_artboard_id",
-                        serde_json::Value::String(ab.id.clone()),
-                    );
-                    store.set_tool(
-                        "artboard",
-                        "hit_handle_pos",
-                        serde_json::Value::String(pos.into()),
-                    );
-                    return;
-                }
-            }
-        }
+    if let Some((id, pos)) = artboard_handle_at(model, store, ctx, x, y) {
+        store.set_tool("artboard", "mode", serde_json::json!("resizing"));
+        store.set_tool("artboard", "hit_artboard_id", serde_json::json!(id));
+        store.set_tool("artboard", "hit_handle_pos", serde_json::json!(pos));
+        return;
     }
 
     // 2. Artboard interior — highest position in document.artboards
@@ -11315,112 +10863,66 @@ mod tests {
         assert_eq!(model.document().artboards.len(), 2);
     }
 
+    /// One frame of an Alt-drag: the copy and its artwork stand at the
+    /// displacement, the originals are untouched, and the ids are the copy's
+    /// own. `duplicate_init` alone changes no document: it mints the copy's id
+    /// and latches the source.
     #[test]
-    fn test_doc_artboard_duplicate_init_deep_copies_contained_elements() {
-        // Source artboard contains one rect. duplicate_init creates
-        // the duplicate AND deep-copies the rect, tracking its new
-        // path in tool.artboard.duplicated_paths.
+    fn an_alt_drag_copies_the_source_artboard_and_what_it_holds() {
         use crate::document::artboard::Artboard;
         use crate::document::document::Document;
         use crate::geometry::element::{CommonProps, Element, LayerElem, RectElem};
         use std::rc::Rc;
 
-        let mut store = StateStore::new();
-        let mut doc = Document::default();
-        doc.artboards.clear();
-        let mut a = Artboard::default_with_id("src00001".into());
-        a.x = 0.0; a.y = 0.0; a.width = 100.0; a.height = 100.0;
-        doc.artboards.push(a);
-        let make_rect = |x: f64, y: f64| RectElem {
-            x, y, width: 20.0, height: 20.0,
+        let rect = |x: f64, id: &str| Rc::new(Element::Rect(RectElem {
+            x, y: 10.0, width: 20.0, height: 20.0,
             rx: 0.0, ry: 0.0, fill: None, stroke: None,
-            common: CommonProps::default(),
+            common: CommonProps { id: Some(id.into()), ..CommonProps::default() },
             fill_gradient: None, stroke_gradient: None,
-        };
-        let layer = LayerElem {
-            children: vec![Rc::new(Element::Rect(make_rect(10.0, 10.0)))],
-            ..LayerElem::default()
-        };
-        doc.layers = vec![Element::Layer(layer)];
-        let mut model = Model::new(doc, None);
-        store.set_tool("artboard", "hit_artboard_id",
-            serde_json::json!("src00001"));
-        let effects = vec![serde_json::json!({
-            "doc.artboard.duplicate_init": {}
-        })];
-        run_effects(&effects, &serde_json::json!({}), &mut store,
-            Some(&mut model), None, None, None);
-        // Two artboards now (source + duplicate).
-        assert_eq!(model.document().artboards.len(), 2);
-        // Layer's children grew from 1 to 2 (deep-copy appended).
-        if let Element::Layer(le) = &model.document().layers[0] {
-            assert_eq!(le.children.len(), 2);
-            // Both rects have the same bounds (deep-copy at source pos).
-            if let (Element::Rect(r0), Element::Rect(r1)) =
-                (le.children[0].as_ref(), le.children[1].as_ref())
-            {
-                assert_eq!(r0.x, r1.x);
-                assert_eq!(r0.y, r1.y);
-            } else {
-                panic!("expected two rects");
-            }
-        } else {
-            panic!("expected layer");
-        }
-        // duplicated_paths records [layer_idx=0, child_idx=1].
-        let paths_json = store.eval_context()
-            .get("tool").unwrap()
-            .get("artboard").unwrap()
-            .get("duplicated_paths").unwrap()
-            .clone();
-        assert_eq!(paths_json, serde_json::json!([[0, 1]]));
-    }
-
-    #[test]
-    fn test_doc_artboard_duplicate_init_creates_at_source() {
-        // duplicate_init creates a new artboard cloned from
-        // tool.artboard.hit_artboard_id at the source's bounds, with
-        // a fresh id and "Artboard N" name. hit_artboard_id is
-        // updated to point to the new duplicate so subsequent
-        // translate ops target it (not the source).
-        use crate::document::artboard::Artboard;
-        use crate::document::document::Document;
+        }));
         let mut store = StateStore::new();
         let mut doc = Document::default();
-        doc.artboards.clear();
         let mut a = Artboard::default_with_id("src00001".into());
-        a.name = "Artboard 1".into();
-        a.x = 100.0; a.y = 200.0;
-        a.width = 50.0; a.height = 80.0;
-        doc.artboards.push(a);
-        let mut model = Model::new(doc, None);
-        store.set_tool("artboard", "hit_artboard_id",
-            serde_json::json!("src00001"));
-        let effects = vec![serde_json::json!({
-            "doc.artboard.duplicate_init": {}
+        (a.x, a.y, a.width, a.height) = (0.0, 0.0, 100.0, 100.0);
+        doc.artboards = vec![a];
+        // One member inside, one across the right edge.
+        doc.layers = vec![Element::Layer(LayerElem {
+            children: vec![rect(10.0, "in"), rect(90.0, "across")],
+            ..LayerElem::default()
         })];
-        run_effects(&effects, &serde_json::json!({}), &mut store,
-            Some(&mut model), None, None, None);
-        let abs = &model.document().artboards;
-        assert_eq!(abs.len(), 2);
-        assert_eq!(abs[0].id, "src00001");  // source unchanged
-        let dup = &abs[1];
-        assert_ne!(dup.id, "src00001");  // fresh id
-        assert_eq!(dup.x, 100.0);  // same position as source
-        assert_eq!(dup.y, 200.0);
-        assert_eq!(dup.width, 50.0);
-        assert_eq!(dup.height, 80.0);
-        assert_eq!(dup.name, "Artboard 2");  // next-name-rule
-        // hit_artboard_id retargeted to the duplicate
-        let new_hit = store.eval_context()
-            .get("tool").unwrap()
-            .get("artboard").unwrap()
-            .get("hit_artboard_id").unwrap()
-            .as_str().unwrap().to_string();
-        assert_eq!(new_hit, dup.id);
+        let mut model = Model::new(doc.clone(), None);
+        store.set_tool("artboard", "hit_artboard_id", serde_json::json!("src00001"));
+        let json = crate::geometry::test_json::document_to_test_json;
+        let mut run = |model: &mut Model, e: serde_json::Value| run_effects(
+            &[e], &serde_json::json!({}), &mut store, Some(model), None, None, None);
+
+        run(&mut model, serde_json::json!({"doc.preview.capture": {}}));
+        run(&mut model, serde_json::json!({"doc.artboard.duplicate_init": {}}));
+        assert_eq!(json(model.document()), json(&doc), "init draws nothing");
+
+        let spec = serde_json::json!({"press_x": "50", "press_y": "50", "cursor_x": "250.4", "cursor_y": "50"});
+        for (effect, x) in [("doc.artboard.duplicate_apply", 200.4), ("doc.artboard.duplicate_commit", 200.0)] {
+            run(&mut model, serde_json::json!({ effect: spec }));
+            let d = model.document();
+            assert_eq!(d.artboards.len(), 2, "{effect}");
+            assert_eq!(d.artboards[0], doc.artboards[0], "{effect}: the original stays");
+            let copy = &d.artboards[1];
+            assert_ne!(copy.id, "src00001", "{effect}: its own id");
+            assert_eq!((copy.name.as_str(), copy.width, copy.height), ("Artboard 2", 100.0, 100.0), "{effect}");
+            assert!((copy.x - x).abs() < 1e-9 && copy.y == 0.0, "{effect}: {} {}", copy.x, copy.y);
+            let kids = d.layers[0].children().unwrap();
+            assert_eq!(kids.len(), 3, "{effect}: only the member inside is copied");
+            let Element::Rect(r) = kids[2].as_ref() else { panic!("a rect") };
+            assert!((r.x - 10.0 - x).abs() < 1e-9, "{effect}: {}", r.x);
+            assert_eq!(r.common.id, None, "{effect}: a copy is born id-less");
+        }
+        assert!(model.can_undo(), "the commit is undoable");
+        model.undo();
+        assert_eq!(json(model.document()), json(&doc), "and one Undo takes it all back");
+        assert!(!model.can_undo());
     }
 
-    // ── THE PRESERVATION LAW at `artboard_duplicate_init` ─────────────────
+    // ── THE PRESERVATION LAW at `artboard_duplicate` ──────────────────────
     //
     // The same 1 -> N identity defect as `CompoundShape::expand` and the
     // boolean DIVIDE arm, in a third place: the deep-copy loop pushes
@@ -11514,10 +11016,15 @@ mod tests {
     }
 
     #[cfg(test)]
-    fn run_duplicate_init(store: &mut StateStore, model: &mut Model) {
-        let effects = vec![serde_json::json!({
-            "doc.artboard.duplicate_init": {}
-        })];
+    fn run_duplicate(store: &mut StateStore, model: &mut Model, dx: f64) {
+        // The whole gesture as `artboard.yaml` runs it, released `dx` to the
+        // right of the press (0: the copy stands on its source).
+        let effects = vec![
+            serde_json::json!({"doc.preview.capture": {}}),
+            serde_json::json!({"doc.artboard.duplicate_init": {}}),
+            serde_json::json!({"doc.artboard.duplicate_commit": {
+                "press_x": "50", "press_y": "50", "cursor_x": format!("{}", 50.0 + dx), "cursor_y": "50"}}),
+        ];
         run_effects(&effects, &serde_json::json!({}), store,
             Some(model), None, None, None);
     }
@@ -11546,16 +11053,16 @@ mod tests {
     fn artboard_duplicate_leaves_no_duplicate_id_in_the_document() {
         use crate::geometry::element::Element;
         let (mut store, mut model) = duplicate_fixture();
-        run_duplicate_init(&mut store, &mut model);
+        run_duplicate(&mut store, &mut model, 0.0);
         // MANDATORY GEOMETRY PAIRING: the copy really landed, at the source
-        // position (the translate op moves it afterwards, not here).
+        // position (the drag was released where it was pressed).
         let Element::Layer(le) = &model.document().layers[0] else { panic!("layer") };
         assert_eq!(le.children.len(), 2, "the deep copy was appended");
         for child in &le.children {
             let Element::Group(g) = child.as_ref() else { panic!("group") };
             let Element::Rect(r) = g.children[0].as_ref() else { panic!("rect") };
             assert!((r.x - 10.0).abs() < 1e-9 && (r.y - 10.0).abs() < 1e-9,
-                    "duplicate_init copies at the source position, got {},{}", r.x, r.y);
+                    "the copy stands on its source, got {},{}", r.x, r.y);
         }
         let seen = dup_ids_with_repeats(&model);
         let mut sorted = seen.clone();
@@ -11575,7 +11082,7 @@ mod tests {
         let before: std::collections::HashSet<String> =
             model.document().element_ids();
         assert!(before.contains("g-outer") && before.contains("r-inner"));
-        run_duplicate_init(&mut store, &mut model);
+        run_duplicate(&mut store, &mut model, 0.0);
         let Element::Layer(le) = &model.document().layers[0] else { panic!("layer") };
         let Element::Group(copy) = le.children[1].as_ref() else { panic!("group") };
         assert!(copy.common.id.is_none(),
@@ -11592,7 +11099,7 @@ mod tests {
     fn artboard_duplicate_copies_every_other_field_and_leaves_the_source_alone() {
         use crate::geometry::element::{BlendMode, Element, Visibility};
         let (mut store, mut model) = duplicate_fixture();
-        run_duplicate_init(&mut store, &mut model);
+        run_duplicate(&mut store, &mut model, 0.0);
         let Element::Layer(le) = &model.document().layers[0] else { panic!("layer") };
         let Element::Group(src) = le.children[0].as_ref() else { panic!("group") };
         assert_eq!(src.common.id.as_deref(), Some("g-outer"),
@@ -11639,7 +11146,7 @@ mod tests {
         let mut model = Model::new(doc, None);
         store.set_tool("artboard", "hit_artboard_id",
             serde_json::json!("src00001"));
-        run_duplicate_init(&mut store, &mut model);
+        run_duplicate(&mut store, &mut model, 0.0);
         let Element::Layer(le) = &model.document().layers[0] else { panic!("layer") };
         assert_eq!(le.children.len(), 2, "the copy landed");
         // MANDATORY GEOMETRY PAIRING: the copy really is the source rect.
@@ -11864,17 +11371,7 @@ mod tests {
         let mut store = StateStore::new();
         let mut model = turned_layer_artboard_model();
         store.set_tool("artboard", "hit_artboard_id", serde_json::json!("aaa00001"));
-        run_duplicate_init(&mut store, &mut model);
-        model.capture_preview_snapshot();
-        let effects = vec![serde_json::json!({
-            "doc.artboard.move_apply": {
-                "press_x": "150", "press_y": "100",
-                "cursor_x": "350", "cursor_y": "100",
-                "shift_held": "false",
-            }
-        })];
-        run_effects(&effects, &serde_json::json!({}), &mut store,
-            Some(&mut model), None, None, None);
+        run_duplicate(&mut store, &mut model, 200.0);
         assert_eq!(model.document().artboards.len(), 2);
         assert_eq!((model.document().artboards[1].x, model.document().artboards[1].y), (200.0, 0.0));
         assert_eq!(first_layer_rect_origins(&model), vec![(0.0, 0.0), (112.5, 0.0), (0.0, -200.0)],
