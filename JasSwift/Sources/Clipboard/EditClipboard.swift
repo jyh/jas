@@ -34,8 +34,8 @@ public enum EditClipboard {
         guard !doc.selection.isEmpty else { return nil }
         let elements = doc.selection.map { doc.getElement($0.path) }
         let symbols = originalsNeeded(doc, elements)
-        return documentToSvg(Document(layers: [Layer(children: elements)], symbols: symbols,
-                                      artboards: symbols.isEmpty ? [] : doc.artboards))
+        return documentToSvg(Document(layers: [Layer(children: elements)], symbols: symbols)
+            .replacing(artboards: symbols.isEmpty ? [] : doc.artboards))
     }
 
     /// Paste pasteboard contents into the document, translated by `offset` in

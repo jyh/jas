@@ -389,7 +389,10 @@ mod copy_payload_tests {
         let params = serde_json::Map::from_iter([("clipboard".to_string(), payload.into())]);
         crate::interpreter::renderer::dispatch_action("paste", &params, &mut st);
         let kids: Vec<(Option<&str>, f64)> = st.tab().unwrap().model.document().layers[0].children().unwrap().iter()
-            .map(|e| (e.common().id.as_deref(), e.bounds().0)).collect();
+            .map(|e| match &**e {
+                Element::Rect(r) => (r.common.id.as_deref(), r.x),
+                other => panic!("expected a Rect, got {other:?}"),
+            }).collect();
         assert_eq!(kids, [(Some("keel-1"), 0.0), (Some("keel-2"), 24.0)]);
     }
 
