@@ -2551,34 +2551,51 @@ pub fn remap_cp_selection_after_move(
 /// mint; the SPLIT arms mint instead, because there the source's identity
 /// died and something has to stand in its place.
 ///
-/// The walk mirrors `Document::element_ids`: it descends `children()` AND a
-/// compound shape's owned `operands`, which `Element::children()` does not
-/// expose. It used to walk `children()` alone, so copying a compound shape
-/// cleared the compound's own id and left every OPERAND id duplicated, one
-/// level below the id this helper exists to clear.
-///
 /// Callers: `Controller::copy_selection` and `artboard_duplicate_init`. NOT
-/// the clipboard paste path (`workspace::clipboard::clipboard_read_and_paste`
-/// pastes `translate_element(...)`, which is `..e.clone()`, id included) —
-/// this doc comment used to claim "every duplication path (copy, paste,
-/// duplicate)", which was never true of paste. See the stable-identity
+/// the clipboard: a paste keeps an id that is free where it lands and numbers
+/// one that is taken (`op_apply::settle_names`). See the stable-identity
 /// initiative (VISION.md §6.2).
 pub fn clear_ids(elem: &mut Element) {
-    elem.common_mut().id = None;
-    if let Some(children) = elem.children_mut() {
-        for child in children.iter_mut() {
-            clear_ids(Rc::make_mut(child));
+    for_each_part_mut(elem, &mut |e| e.common_mut().id = None);
+}
+
+/// Call `f` on `elem` and on every element it is made of, each before its own
+/// parts: a container's children, a compound shape's operands, a transformed
+/// element's child. This is the walk of the document's one id space
+/// (REFERENCE_GRAPH.md §2.5). `children()` alone is not: it does not report
+/// what a live element owns, and each walk that used it left ids behind.
+/// The match is exhaustive, so a new live kind has to say what it owns.
+pub fn for_each_part(elem: &Element, f: &mut dyn FnMut(&Element)) {
+    f(elem);
+    for child in elem.children().into_iter().flatten() {
+        for_each_part(child, f);
+    }
+    if let Element::Live(variant) = elem {
+        match variant {
+            super::live::LiveVariant::CompoundShape(cs) => cs.operands.iter().for_each(|o| for_each_part(o, f)),
+            super::live::LiveVariant::Transformed(t) => for_each_part(&t.child, f),
+            // These name what they draw by its id, and own none of it.
+            super::live::LiveVariant::Reference(_) | super::live::LiveVariant::Recorded(_)
+            | super::live::LiveVariant::Generated(_) => {}
         }
     }
-    if let Element::Live(super::live::LiveVariant::CompoundShape(cs)) = elem {
-        for operand in cs.operands.iter_mut() {
-            clear_ids(Rc::make_mut(operand));
-        }
+}
+
+/// [`for_each_part`], to change them.
+pub fn for_each_part_mut(elem: &mut Element, f: &mut dyn FnMut(&mut Element)) {
+    f(elem);
+    for child in elem.children_mut().into_iter().flatten() {
+        for_each_part_mut(Rc::make_mut(child), f);
     }
-    // The live transform operation OWNS its child (`children_mut` is `None`
-    // until editing through the wrapper lands), so it is walked here too.
-    if let Element::Live(super::live::LiveVariant::Transformed(t)) = elem {
-        clear_ids(Rc::make_mut(&mut t.child));
+    if let Element::Live(variant) = elem {
+        match variant {
+            super::live::LiveVariant::CompoundShape(cs) => {
+                cs.operands.iter_mut().for_each(|o| for_each_part_mut(Rc::make_mut(o), f));
+            }
+            super::live::LiveVariant::Transformed(t) => for_each_part_mut(Rc::make_mut(&mut t.child), f),
+            super::live::LiveVariant::Reference(_) | super::live::LiveVariant::Recorded(_)
+            | super::live::LiveVariant::Generated(_) => {}
+        }
     }
 }
 

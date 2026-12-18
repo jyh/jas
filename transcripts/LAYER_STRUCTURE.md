@@ -675,7 +675,8 @@ then verified mechanically to be exactly one new row per vector plus
 
 ### 9.9 BANKED — no ruling invented
 
-1. **IDS. The verb DOES expose it.** `paste_duplicates_the_source_id_verbatim` is
+1. **IDS. The verb DOES expose it.** (Landed 2026-12-18, section 11; the golden is now
+   `paste_gives_a_taken_id_a_number`.) `paste_duplicates_the_source_id_verbatim` was
    a cross-language golden in which **two live elements carry the id `rect-1`** —
    the source and its paste. Under the cardinality law a paste is 0→N and should
    mint fresh; it does not, in either port. Deliberately unchanged: a separate
@@ -841,6 +842,12 @@ Both ports currently copy ids verbatim.
 with"* in BOTH paste descriptions, and that text is on public `main`. It was the
 lane's provisional reading, written before the ruling existed. Code and spec both
 change.
+
+**LANDED 2026-12-18, in both ports and the reference.** A pasted id that is taken
+gets the next free number; one that is free is kept, so what was cut comes back as
+itself. The rule is SYMBOLS.md §7, "Copy and paste"; the family is
+`operations/paste_live_copies.json`. Where this document says elsewhere that paste
+copies ids verbatim, it records what was measured before this date.
 
 ### Locked layers — the question was reframed by measurement, then RULED.
 > JYH: *"the artist will assume locked means locked, no changes, but if we

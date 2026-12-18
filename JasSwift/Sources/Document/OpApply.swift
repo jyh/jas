@@ -892,11 +892,11 @@ func applyWrapInLayer(_ model: Model, _ paths: [ElementPath], _ name: String, _ 
 /// **What a layer WEARS comes with what it held:** its transform, opacity, blend
 /// and mask are how its elements look, so they arrive in one group that wears
 /// them. Its lock is not worn. Mirrors Rust, which says why.
-private func splitFragmentEntry(_ entry: Element) -> (String?, [Element]) {
+private func splitFragmentEntry(_ entry: Element, drawn: [String]) -> (String?, [Element]) {
     if case .layer(let l) = entry {
         let name = (l.name?.isEmpty == false) ? l.name : nil
         let wears = (l.transform.map { $0 != .identity } ?? false) || l.opacity != 1 || l.blendMode != .normal
-            || l.mask != nil || l.isolatedBlending || l.knockoutGroup
+            || l.mask != nil || l.isolatedBlending || l.knockoutGroup || l.id.map(drawn.contains) ?? false
         if wears, !l.children.isEmpty {
             return (name, [.group(Group(children: l.children, opacity: l.opacity, transform: l.transform, locked: false,
                                         visibility: l.visibility, blendMode: l.blendMode,
@@ -1051,11 +1051,8 @@ func preservingLayerTarget(_ layers: inout [Layer], name: String) -> Int {
 /// paste. The append below mutates the layer VALUE in place, so there is no
 /// field list to fall behind.
 ///
-/// **IDS ARE COPIED VERBATIM** — this body does not mint, matching Rust. Under
-/// the cardinality law a paste is 0→N and should mint fresh; it does not, in
-/// either port, so a pasted element can duplicate a live identity. Deliberately
-/// unchanged here: it is a separate ruling, and `paste_layers.json`'s id case
-/// pins the duplicate into a golden so the day the ruling lands moves a byte.
+/// **IDS ARE TAKEN AS THEY ARE** here. A drawing comes through
+/// `pasteDrawingInto`, which has made every one of them free in `doc`.
 public func pasteFragmentInto(
     _ doc: Document, fragment: [Element], offset: Double, preserveLayers: Bool
 ) -> Document? {
@@ -1063,9 +1060,10 @@ public func pasteFragmentInto(
     let active = activePasteTarget(doc)
     var layers = doc.layers
     var newSelection: Selection = []
+    let drawn = originalsNamed(fragment)
 
     for entry in fragment {
-        let (name, children) = splitFragmentEntry(entry)
+        let (name, children) = splitFragmentEntry(entry, drawn: drawn)
         if children.isEmpty { continue }
         let idx: Int
         if preserveLayers, let n = name {
@@ -1093,6 +1091,119 @@ public func pasteFragmentInto(
     // printPreferences survive — the designated initializer's empty defaults
     // silently drop unset fields.
     return doc.replacing(layers: layers, selection: newSelection)
+}
+
+// ── A LIVE COPY COMES WITH ITS ORIGINAL, AND NO TWO THINGS SHARE AN ID ──────
+// SYMBOLS.md §7, Copy and paste. The family is operations/paste_live_copies.json.
+
+/// The ids the live copies in `elems` name, in order. A recording names its
+/// sources too, but no file holds its recipe, so none is ever pasted.
+private func originalsNamed(_ elems: [Element]) -> [String] {
+    var out: [String] = []
+    for top in elems {
+        top.forEachPart { if case .live(.reference(let r)) = $0 { out.append(r.target.id) } }
+    }
+    return out
+}
+
+private func idsIn(_ elems: [Element]) -> Set<String> {
+    var out: Set<String> = []
+    for top in elems { top.forEachPart { if let id = $0.id { out.insert(id) } } }
+    return out
+}
+
+/// The originals the live copies in `elems` need that are not among them, each
+/// with those it draws in turn: what a payload has to carry beside `elems` to
+/// draw what they draw. Mirrors Rust `originals_needed`.
+func originalsNeeded(_ doc: Document, _ elems: [Element]) -> [Element] {
+    var held = idsIn(elems)
+    var waiting = originalsNamed(elems)
+    var out: [Element] = []
+    while let id = waiting.popLast() {
+        if held.contains(id) { continue }
+        guard let original = findElementById(doc, id) else { continue }
+        waiting += originalsNamed([original])
+        let its = idsIn([original])
+        // One found before inside this one comes with this one.
+        out.removeAll { $0.id.map(its.contains) ?? false }
+        held.formUnion(its)
+        out.append(original)
+    }
+    return out
+}
+
+/// A pasted `drawing` fitted to `doc`: its layers, and the originals the
+/// document has to be given with them, every id in both free in the document.
+/// Mirrors Rust `settle_names`, which says why each choice is what it is.
+private func settleNames(_ doc: Document, _ drawing: Document) -> (layers: [Element], originals: [Element]) {
+    let here = doc.elementIds
+    let ours = !Set(drawing.artboards.map(\.id)).isDisjoint(with: doc.artboards.map(\.id))
+    /// Whether `id` draws the same here as in the drawing, down to every
+    /// original it draws in turn.
+    func isTheDocuments(_ id: String) -> Bool {
+        var seen: Set<String> = [], waiting = [id]
+        while let id = waiting.popLast() {
+            guard seen.insert(id).inserted else { continue }
+            let theirs = findElementById(drawing, id)
+            if theirs != findElementById(doc, id) { return false }
+            if let theirs { waiting += originalsNamed([theirs]) }
+        }
+        return true
+    }
+    let layers = drawing.layers.map(Element.layer)
+    var seen = idsIn(layers)
+    var brought: Set<Int> = []
+    var waiting = originalsNamed(layers)
+    while let id = waiting.popLast() {
+        guard seen.insert(id).inserted, !(here.contains(id) && (ours || isTheDocuments(id))) else { continue }
+        for (i, original) in drawing.symbols.enumerated() where !brought.contains(i) && idsIn([original]).contains(id) {
+            brought.insert(i)
+            waiting += originalsNamed([original])
+        }
+    }
+    let originals = brought.sorted().map { drawing.symbols[$0] }
+
+    let taken = here.union(drawing.elementIds)
+    var names: [String: String] = [:]
+    var last: [String: Int] = [:]
+    for top in layers + originals {
+        top.forEachPart { e in
+            guard let old = e.id, here.contains(old), names[old] == nil else { return }
+            var (base, n) = (old, 1)
+            if let dash = old.lastIndex(of: "-"), dash != old.startIndex {
+                let digits = old[old.index(after: dash)...]
+                if (1...6).contains(digits.utf8.count), digits.utf8.allSatisfy({ (48...57).contains($0) }) {
+                    (base, n) = (String(old[..<dash]), Int(digits) ?? 1)
+                }
+            }
+            n = max(n, last[base] ?? 1) + 1
+            while taken.contains("\(base)-\(n)") { n += 1 }
+            last[base] = n
+            names[old] = "\(base)-\(n)"
+        }
+    }
+    guard !names.isEmpty else { return (layers, originals) }
+    func renamed(_ top: Element) -> Element {
+        top.mapParts { e in
+            var e = e
+            if let new = e.id.flatMap({ names[$0] }) { e = e.withId(new) }
+            if case .live(.reference(var r)) = e, let new = names[r.target.id] {
+                r.target = ElementRef(new)
+                e = .live(.reference(r))
+            }
+            return e
+        }
+    }
+    return (layers.map(renamed), originals.map(renamed))
+}
+
+/// The pasted document for a drawing's markup, or nil when nothing lands:
+/// `settleNames`, then ``pasteFragmentInto(_:fragment:offset:preserveLayers:)``.
+/// Mirrors Rust `paste_drawing_into`.
+private func pasteDrawingInto(_ doc: Document, svg: String, offset: Double, preserveLayers: Bool) -> Document? {
+    let (layers, originals) = settleNames(doc, svgToDocument(svg))
+    guard let pasted = pasteFragmentInto(doc, fragment: layers, offset: offset, preserveLayers: preserveLayers) else { return nil }
+    return originals.isEmpty ? pasted : pasted.replacing(symbols: pasted.symbols + originals)
 }
 
 // ── THE PASTE RUN — "Repeated pastes stack with cumulative offsets" ─────────
@@ -1172,9 +1283,7 @@ public func applyPaste(
     _ model: Model, svg: String, offset: Double, preserveLayers: Bool
 ) -> Bool {
     pasteRunApply(model, payload: svg, base: offset) { doc, effective in
-        let fragment = svgToDocument(svg).layers.map { Element.layer($0) }
-        return pasteFragmentInto(doc, fragment: fragment, offset: effective,
-                                 preserveLayers: preserveLayers)
+        pasteDrawingInto(doc, svg: svg, offset: effective, preserveLayers: preserveLayers)
     }
 }
 
@@ -1258,13 +1367,9 @@ public func pasteClipboardTextInto(
     // D5 — unreadable, and readable-but-empty.
     guard let text, !text.isEmpty else { return nil }
     if clipboardTextIsSvg(text) {
-        // The SVG branch is UNCHANGED and routes into the same
-        // `pasteFragmentInto` R2/R3 body the `svg` op param reaches. The corpus
-        // pins that by file identity: the `text` case and the `svg` case share
-        // one golden.
-        let fragment = svgToDocument(text).layers.map { Element.layer($0) }
-        return pasteFragmentInto(doc, fragment: fragment, offset: offset,
-                                 preserveLayers: preserveLayers)
+        // The same body the `svg` op param reaches. The corpus pins that by
+        // file identity: the `text` case and the `svg` case share one golden.
+        return pasteDrawingInto(doc, svg: text, offset: offset, preserveLayers: preserveLayers)
     }
     // D4. `preserveLayers` has nothing to bite on — there is no fragment layer,
     // therefore no name to preserve — so it degenerates to plain Paste, exactly
@@ -2086,9 +2191,7 @@ public func opApply(
             return nil
         }
         // `targets` stays EMPTY, matching Rust: paste is not one of the
-        // replay-safe verbs `captureRecipe` consumes, and the ids it would
-        // report are the SOURCE ids copied verbatim. The duplicate is exposed
-        // in the corpus GOLDEN instead.
+        // replay-safe verbs `captureRecipe` consumes.
     case "unpack_group_at":
         guard let path = parsePath(op["path"]) else { return reqErr(op, "path") }
         let (changed, t) = applyUnpackGroupAt(model, path)

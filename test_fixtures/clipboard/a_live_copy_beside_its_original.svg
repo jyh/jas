@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="16 16 48 48" width="48" height="48">
+  <g inkscape:groupmode="layer">
+    <rect x="16" y="16" width="16" height="16" fill="rgb(255,0,0)" stroke="none" id="logo"/>
+    <use href="#logo" transform="matrix(1.0,0.0,0.0,1.0,32,32)" id="copy-1"/>
+  </g>
+</svg>

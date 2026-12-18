@@ -65,42 +65,13 @@ pub fn dedupe_element_ids(doc: &Document) -> Document {
 }
 
 fn dedupe_ids_walk(elem: &mut Element, seen: &mut std::collections::HashSet<String>) {
-    if let Some(id) = elem.common().id.clone() {
-        // `insert` returns false when the id was already present — that
-        // marks this as a later duplicate, so clear it.
-        if !seen.insert(id) {
-            elem.common_mut().id = None;
+    for_each_part_mut(elem, &mut |e| {
+        // `insert` returns false when the id was already present: a later
+        // duplicate, so it is cleared.
+        if let Some(id) = e.common().id.clone() && !seen.insert(id) {
+            e.common_mut().id = None;
         }
-    }
-    if let Some(children) = elem.children_mut() {
-        for child in children.iter_mut() {
-            dedupe_ids_walk(Rc::make_mut(child), seen);
-        }
-    }
-    // `children_mut()` deliberately does NOT report a compound shape's
-    // operands — they are not path-addressable tree children — so this walk
-    // matches the live payload itself, exactly as `Document::element_ids`
-    // does. Of the five `LiveVariant` arms `CompoundShape` and `Transformed` own
-    // child `Element`s; `Reference`, `Recorded` and `Generated` name their inputs
-    // by id and own none. The match is exhaustive so a future payload that
-    // gains owned children forces this decision to be made again rather than
-    // silently going unwalked.
-    if let Element::Live(variant) = elem {
-        match variant {
-            crate::geometry::live::LiveVariant::CompoundShape(cs) => {
-                for operand in cs.operands.iter_mut() {
-                    dedupe_ids_walk(Rc::make_mut(operand), seen);
-                }
-            }
-            // Transformed OWNS its child, so the child's id is walked too.
-            crate::geometry::live::LiveVariant::Transformed(t) => {
-                dedupe_ids_walk(Rc::make_mut(&mut t.child), seen);
-            }
-            crate::geometry::live::LiveVariant::Reference(_)
-            | crate::geometry::live::LiveVariant::Recorded(_)
-            | crate::geometry::live::LiveVariant::Generated(_) => {}
-        }
-    }
+    });
 }
 
 fn normalize_fill(fill: &Fill) -> Fill {

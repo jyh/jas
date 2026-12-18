@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd" xmlns:jas="urn:jas:1" viewBox="0 0 64 64" width="64" height="64">
+  <sodipodi:namedview id="namedview1">
+    <inkscape:page x="0" y="0" width="816" height="1056" id="page0001" inkscape:label="Artboard 1"/>
+  </sodipodi:namedview>
+  <defs>
+    <rect x="0" y="0" width="8" height="8" fill="rgb(0,0,255)" stroke="none" id="dot"/>
+    <g id="pair">
+      <rect x="16" y="0" width="8" height="8" fill="rgb(255,0,0)" stroke="none" id="bar"/>
+      <use href="#dot"/>
+    </g>
+  </defs>
+  <g inkscape:groupmode="layer" inkscape:label="Layer 1">
+    <rect x="16" y="16" width="16" height="16" fill="rgb(255,0,0)" stroke="none" id="logo"/>
+    <use href="#logo" transform="matrix(1.0,0.0,0.0,1.0,32,32)" id="copy-1"/>
+    <use href="#pair" id="copy-2"/>
+    <use href="#bar" id="copy-3"/>
+  </g>
+</svg>

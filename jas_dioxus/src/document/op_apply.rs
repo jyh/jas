@@ -860,9 +860,11 @@ pub fn apply_wrap_in_layer(
 /// how its elements look. Another program's turned or scaled group is a layer
 /// here (the reader promotes it), and landed without its turn. Such a layer's
 /// elements arrive in one group that wears what the layer wore. Its lock is
-/// not worn: a paste locks nothing.
+/// not worn: a paste locks nothing. A layer a live copy draws (its id is in
+/// `drawn`) comes as a group too: it has to stay the one thing the copy names.
 fn split_fragment_entry(
     entry: &crate::geometry::element::Element,
+    drawn: &[String],
 ) -> (Option<String>, Vec<crate::geometry::element::Element>) {
     use crate::geometry::element::{BlendMode, CommonProps, Element, GroupElem, Transform};
     match entry {
@@ -870,7 +872,8 @@ fn split_fragment_entry(
             let name = l.common.name.as_deref().filter(|n| !n.is_empty()).map(String::from);
             let c = &l.common;
             let wears = c.transform.is_some_and(|t| t != Transform::IDENTITY) || c.opacity != 1.0 || c.mode != BlendMode::default()
-                || c.mask.is_some() || l.isolated_blending || l.knockout_group;
+                || c.mask.is_some() || l.isolated_blending || l.knockout_group
+                || c.id.as_ref().is_some_and(|id| drawn.contains(id));
             if wears && !l.children.is_empty() {
                 let group = GroupElem {
                     children: l.children.clone(),
@@ -1045,12 +1048,8 @@ fn preserving_layer_target(
 /// half of one, and a partial paste that silently drops content is the failure
 /// mode the whole ruling is written against. Banked in §15 for JYH.
 ///
-/// **IDS ARE COPIED VERBATIM** — this body does not mint. Under the cardinality
-/// law a paste is 0→N and should mint fresh; it does not, in either port, so a
-/// pasted element can duplicate a live identity. Deliberately unchanged here:
-/// it is a separate ruling. The `paste` op verb makes it GATEABLE for the first
-/// time — `paste_layers.json`'s id case pins the duplicate into a golden, so
-/// the day the ruling lands the byte moves.
+/// **IDS ARE TAKEN AS THEY ARE** here. A drawing comes through
+/// [`paste_drawing_into`], which has made every one of them free in `doc`.
 pub fn paste_fragment_into(
     doc: &crate::document::document::Document,
     fragment: &[crate::geometry::element::Element],
@@ -1065,9 +1064,10 @@ pub fn paste_fragment_into(
     let active = active_paste_target(doc);
     let mut new_doc = doc.clone();
     let mut new_selection: Vec<ElementSelection> = Vec::new();
+    let drawn = originals_named(fragment);
 
     for entry in fragment {
-        let (name, children) = split_fragment_entry(entry);
+        let (name, children) = split_fragment_entry(entry, &drawn);
         if children.is_empty() {
             continue;
         }
@@ -1093,6 +1093,166 @@ pub fn paste_fragment_into(
         return None;
     }
     new_doc.selection = new_selection;
+    Some(new_doc)
+}
+
+// ── A LIVE COPY COMES WITH ITS ORIGINAL, AND NO TWO THINGS SHARE AN ID ──────
+// SYMBOLS.md §7, Copy and paste. The family is operations/paste_live_copies.json.
+
+/// The ids the live copies in `elems` name, in order. A recording names its
+/// sources too, but no file holds its recipe, so none is ever pasted.
+fn originals_named<'a>(elems: impl IntoIterator<Item = &'a crate::geometry::element::Element>) -> Vec<String> {
+    use crate::geometry::element::{for_each_part, Element};
+    let mut out = Vec::new();
+    for top in elems {
+        for_each_part(top, &mut |e| {
+            if let Element::Live(crate::geometry::live::LiveVariant::Reference(r)) = e {
+                out.push(r.target.0.clone());
+            }
+        });
+    }
+    out
+}
+
+/// The originals the live copies in `elems` need that are not among them, each
+/// with those it draws in turn: what a payload has to carry beside `elems` to
+/// draw what they draw.
+fn originals_needed(
+    doc: &crate::document::document::Document,
+    elems: &[std::rc::Rc<crate::geometry::element::Element>],
+) -> Vec<crate::geometry::element::Element> {
+    use crate::geometry::element::{for_each_part, Element};
+    let ids = |e: &Element| {
+        let mut out = std::collections::HashSet::new();
+        for_each_part(e, &mut |p| out.extend(p.common().id.clone()));
+        out
+    };
+    let mut held: std::collections::HashSet<String> = elems.iter().flat_map(|e| ids(e)).collect();
+    let mut waiting = originals_named(elems.iter().map(|e| &**e));
+    let mut out: Vec<Element> = Vec::new();
+    while let Some(id) = waiting.pop() {
+        if held.contains(&id) {
+            continue;
+        }
+        let Some(original) = crate::document::controller::find_element_by_id(doc, &id) else { continue };
+        waiting.extend(originals_named([&original]));
+        let its = ids(&original);
+        // One found before inside this one comes with this one.
+        out.retain(|o| !o.common().id.as_ref().is_some_and(|o| its.contains(o)));
+        held.extend(its);
+        out.push(original);
+    }
+    out
+}
+
+/// A pasted `drawing` fitted to `doc`: its layers, and the originals the
+/// document has to be given with them, every id in both free in the document.
+///
+/// * **Only what is drawn comes.** An original nothing pasted draws is left.
+/// * **One the document has is used, not brought:** when the payload was copied
+///   from this document (they share a page), whatever was done to the original
+///   since; else when it is the same here, down to all it draws in turn. Two
+///   files can name two different things alike.
+/// * **An id that is taken gets a number** (ruled 2026-07-28: a paste never
+///   duplicates an id), the next one nothing here or in the drawing has: `a`
+///   becomes `a-2`, `a-2` becomes `a-3`. The live copies that came with it
+///   follow. An id that is free stays, so what was cut comes back as itself.
+///
+/// Swift's twin is `settleNames`.
+fn settle_names(
+    doc: &crate::document::document::Document,
+    drawing: crate::document::document::Document,
+) -> (Vec<crate::geometry::element::Element>, Vec<crate::geometry::element::Element>) {
+    use crate::document::controller::find_element_by_id;
+    use crate::geometry::element::{for_each_part, for_each_part_mut, Element};
+    use std::collections::{HashMap, HashSet};
+    let here = doc.element_ids();
+    let ours = drawing.artboards.iter().any(|a| doc.artboards.iter().any(|b| a.id == b.id));
+    let is_the_documents = |id: &str| {
+        let (mut seen, mut waiting) = (HashSet::new(), vec![id.to_string()]);
+        while let Some(id) = waiting.pop() {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            let theirs = find_element_by_id(&drawing, &id);
+            if theirs != find_element_by_id(doc, &id) {
+                return false;
+            }
+            waiting.extend(originals_named(&theirs));
+        }
+        true
+    };
+    let mut seen: HashSet<String> = HashSet::new();
+    for layer in &drawing.layers {
+        for_each_part(layer, &mut |e| seen.extend(e.common().id.clone()));
+    }
+    let mut brought = vec![false; drawing.symbols.len()];
+    let mut waiting = originals_named(&drawing.layers);
+    while let Some(id) = waiting.pop() {
+        if !seen.insert(id.clone()) || (here.contains(&id) && (ours || is_the_documents(&id))) {
+            continue;
+        }
+        for (original, brought) in drawing.symbols.iter().zip(&mut brought) {
+            let mut holds = false;
+            for_each_part(original, &mut |e| holds |= e.common().id.as_ref() == Some(&id));
+            if holds && !*brought {
+                *brought = true;
+                waiting.extend(originals_named([original]));
+            }
+        }
+    }
+
+    let mut taken = drawing.element_ids();
+    taken.extend(here.iter().cloned());
+    let mut names: HashMap<String, String> = HashMap::new();
+    let mut last: HashMap<String, u32> = HashMap::new();
+    let mut layers = drawing.layers;
+    let mut originals: Vec<Element> = drawing.symbols.into_iter().zip(brought)
+        .filter_map(|(original, brought)| brought.then_some(original)).collect();
+    for top in layers.iter().chain(&originals) {
+        for_each_part(top, &mut |e| {
+            let Some(old) = e.common().id.as_ref().filter(|id| here.contains(*id) && !names.contains_key(*id)) else { return };
+            let (base, n) = match old.rsplit_once('-') {
+                Some((base, n)) if !base.is_empty() && (1..=6).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()) =>
+                    (base, n.parse().unwrap_or(1)),
+                _ => (old.as_str(), 1),
+            };
+            let last = last.entry(base.to_string()).or_insert(1);
+            *last = (*last).max(n) + 1;
+            while taken.contains(&format!("{base}-{last}")) {
+                *last += 1;
+            }
+            names.insert(old.clone(), format!("{base}-{last}"));
+        });
+    }
+    if !names.is_empty() {
+        for top in layers.iter_mut().chain(&mut originals) {
+            for_each_part_mut(top, &mut |e| {
+                if let Some(new) = e.common().id.as_ref().and_then(|id| names.get(id)) {
+                    e.common_mut().id = Some(new.clone());
+                }
+                if let Element::Live(crate::geometry::live::LiveVariant::Reference(r)) = e
+                    && let Some(new) = names.get(&r.target.0)
+                {
+                    r.target.0 = new.clone();
+                }
+            });
+        }
+    }
+    (layers, originals)
+}
+
+/// The pasted document for a drawing's markup, or `None` when nothing lands:
+/// [`settle_names`], then [`paste_fragment_into`].
+fn paste_drawing_into(
+    doc: &crate::document::document::Document,
+    svg: &str,
+    offset: f64,
+    preserve_layers: bool,
+) -> Option<crate::document::document::Document> {
+    let (layers, originals) = settle_names(doc, crate::geometry::svg::svg_to_document(svg));
+    let mut new_doc = paste_fragment_into(doc, &layers, offset, preserve_layers)?;
+    new_doc.symbols.extend(originals);
     Some(new_doc)
 }
 
@@ -1179,10 +1339,7 @@ pub fn apply_paste(
     offset: f64,
     preserve_layers: bool,
 ) -> bool {
-    paste_run_apply(model, svg, offset, |doc, effective| {
-        let fragment = crate::geometry::svg::svg_to_document(svg).layers;
-        paste_fragment_into(doc, &fragment, effective, preserve_layers)
-    })
+    paste_run_apply(model, svg, offset, |doc, effective| paste_drawing_into(doc, svg, effective, preserve_layers))
 }
 
 // ── WHAT THE CLIPBOARD HOLDS DECIDES WHAT PASTE DOES ────────────────────────
@@ -1204,7 +1361,9 @@ pub fn apply_paste(
 
 /// The clipboard COPY payload: the selected elements, in SELECTION order, as
 /// the children of ONE unnamed layer, serialised as SVG. `None` when nothing
-/// is selected (or nothing selected resolves). This is the one definition the
+/// is selected (or nothing selected resolves). The originals its live copies
+/// need come with them in `<defs>`, and then the document's pages do too: they
+/// are how a paste knows its own document ([`settle_names`]). This is the one definition the
 /// web app's `selection_to_svg` and the engine's copy reply both use, and it
 /// is the shape JasSwift's `copySelection` writes. Not web-gated, so the
 /// engine build (the Windows shell's clipboard channel) has it.
@@ -1216,7 +1375,13 @@ pub fn selection_clipboard_svg(doc: &crate::document::document::Document) -> Opt
     if elements.is_empty() {
         return None;
     }
+    let symbols = originals_needed(doc, &elements);
     let temp = crate::document::document::Document {
+        // NO artboard without an original: `Document::default()` mints one with
+        // a fresh id, which made two copies of one selection differ and
+        // restarted the paste run on a re-copy. JasSwift's carries none either.
+        artboards: if symbols.is_empty() { Vec::new() } else { doc.artboards.clone() },
+        symbols,
         layers: vec![Element::Layer(LayerElem {
             children: elements,
             common: CommonProps::default(),
@@ -1226,10 +1391,6 @@ pub fn selection_clipboard_svg(doc: &crate::document::document::Document) -> Opt
         })],
         selected_layer: 0,
         selection: Vec::new(),
-        // NO artboard: `Document::default()` mints one with a fresh id, which
-        // made two copies of one selection differ and restarted the paste
-        // run on a re-copy. JasSwift's `copySelection` carries none either.
-        artboards: Vec::new(),
         ..crate::document::document::Document::default()
     };
     Some(crate::geometry::svg::document_to_svg(&temp))
@@ -1321,12 +1482,9 @@ pub fn paste_clipboard_text_into(
         return None;
     }
     if clipboard_text_is_svg(text) {
-        // The SVG branch is UNCHANGED and routes into the same
-        // `paste_fragment_into` R2/R3 body the `svg` op param reaches. The
-        // corpus pins that by file identity: the `text` case and the `svg`
-        // case share one golden.
-        let fragment = crate::geometry::svg::svg_to_document(text).layers;
-        paste_fragment_into(doc, &fragment, offset, preserve_layers)
+        // The same body the `svg` op param reaches. The corpus pins that by
+        // file identity: the `text` case and the `svg` case share one golden.
+        paste_drawing_into(doc, text, offset, preserve_layers)
     } else {
         // D4. `preserve_layers` has nothing to bite on — there is no fragment
         // layer, therefore no name to preserve — so it degenerates to plain
@@ -2570,12 +2728,8 @@ pub fn op_apply(model: &mut Model, op: &serde_json::Value) -> Result<(), OpError
                 // missing target.
                 return Ok(());
             }
-            // `targets` stays EMPTY. Paste is not one of the replay-safe verbs
-            // `capture_recipe` consumes, and the ids it would report are the
-            // SOURCE ids copied verbatim (see `paste_fragment_into`) — reporting
-            // duplicated identities as this op's targets would bake the id defect
-            // into the recipe layer. The duplicate is exposed in the corpus
-            // GOLDEN instead, where a ruling can move a visible byte.
+            // `targets` stays EMPTY: paste is not one of the replay-safe verbs
+            // `capture_recipe` consumes.
         }
         "unpack_group_at" => {
             let Some(path) = parse_path(op.get("path")) else {

@@ -2393,7 +2393,10 @@ mod tests {
         // PREDICTED to present; the Windows lane measures it. Both pins bumped in the same edit.
         // ⛔ 134 → 135 (jas, 2026-12-18, row 556): `text_area_height`, three flat area texts like `text_area_basic`'s.
         // PREDICTED to present; the Windows lane measures it. Both pins bumped in the same edit.
-        assert_eq!(total, 135, "the fixture corpus changed size");
+        // ⛔ 135 → 138 (jas, 2026-12-18, row 549): `live_copies_on_a_page`, `live_copy_own_document` and
+        // `live_copy_two_originals` (solid rects, a group, live copies of both). PREDICTED to present; the Windows lane
+        // measures it. Both pins bumped in the same edit.
+        assert_eq!(total, 138, "the fixture corpus changed size");
         // ⛔ 105 → 106 (jas, 2026-12-05, row 438): `paragraph_every_field.svg`,
         // paragraph_justified.svg's one text with all nineteen Justification and
         // Hyphenation attributes on its paragraph wrapper, for the two
@@ -2605,6 +2608,6 @@ mod tests {
             Vec::<(String, &'static str)>::new(),
             "a document left the presentable set. The Windows app drew EVERY one              of the 70 SVG fixtures as of row DR capability 2; an entry here              names the document and the capability it regressed on."
         );
-        assert_eq!(total - refusing.len(), 135, "the whole corpus presents");
+        assert_eq!(total - refusing.len(), 138, "the whole corpus presents");
     }
 }

@@ -1795,52 +1795,52 @@ public enum Element: Equatable {
     /// mint. Mirrors the reference implementation's `clear_ids`. See the
     /// stable-identity initiative (VISION.md §6.2).
     ///
-    /// The walk mirrors ``Document/elementIds``: it descends `children` AND a
-    /// compound shape's owned `operands`, which are not `children` at all —
-    /// exactly why that walk carries a separate arm for them. It used to stop
-    /// at a live element's own inline id, so copying a compound shape cleared
-    /// the compound's id and left EVERY OPERAND id duplicated, one level below
-    /// the id this helper exists to clear.
-    ///
     /// Callers: ``Controller/copySelection(dx:dy:)`` and
-    /// ``Controller/detach(_:)``. NOT the clipboard paste path
-    /// (`EditClipboard.translateElement` is a field-preserving copy, id
-    /// included) — this comment used to claim "every duplication path
-    /// (copy/paste/duplicate)", which was never true of paste.
-    public func clearingIds() -> Element {
+    /// ``Controller/detach(_:)``. NOT the clipboard: a paste keeps an id that
+    /// is free where it lands and numbers one that is taken (`settleNames`).
+    public func clearingIds() -> Element { mapParts { $0.withId(nil) } }
+
+    /// Call `f` on this element and on every element it is made of, each before
+    /// its own parts: a container's children, a compound shape's operands, a
+    /// transformed element's child. This is the walk of the document's one id
+    /// space (REFERENCE_GRAPH.md §2.5). The children alone are not: they leave
+    /// out what a live element owns, and each walk that used them left ids
+    /// behind. The inner switch is exhaustive, so a new live kind has to say
+    /// what it owns. Mirrors Rust `for_each_part`.
+    public func forEachPart(_ f: (Element) -> Void) {
+        f(self)
         switch self {
-        case .line(let v): return .line(v.withId(nil))
-        case .rect(let v): return .rect(v.withId(nil))
-        case .ellipse(let v): return .ellipse(v.withId(nil))
-        case .polyline(let v): return .polyline(v.withId(nil))
-        case .polygon(let v): return .polygon(v.withId(nil))
-        case .path(let v): return .path(v.withId(nil))
-        case .text(let v): return .text(v.withId(nil))
-        case .textPath(let v): return .textPath(v.withId(nil))
-        case .group(let v):
-            return .group(v.withId(nil).withChildren(v.children.map { $0.clearingIds() }))
-        case .layer(let v):
-            return .layer(v.withId(nil).withChildren(v.children.map { $0.clearingIds() }))
-        case .live(let v):
-            // Live elements carry their id inline on each conformer; clear it
-            // like any other element. A compound shape ALSO owns its
-            // `operands`, which are not `children`, so they must be walked
-            // here or they keep the source's ids. The inner switch is
-            // exhaustive so a future payload that gains owned children forces
-            // this decision to be made again rather than silently going
-            // unwalked — the same discipline ``Document/elementIds`` uses.
-            let cleared = v.withId(nil)
-            switch cleared {
-            case .compoundShape(var cs):
-                cs.operands = cs.operands.map { $0.clearingIds() }
-                return .live(.compoundShape(cs))
-            // The wrapped child is owned, so its ids are cleared too.
-            case .transformed(var t):
-                t.child = t.child.clearingIds()
-                return .live(.transformed(t))
-            case .reference, .recorded, .generated:
-                return .live(cleared)
+        case .group(let g): g.children.forEach { $0.forEachPart(f) }
+        case .layer(let l): l.children.forEach { $0.forEachPart(f) }
+        case .live(let variant):
+            switch variant {
+            case .compoundShape(let cs): cs.operands.forEach { $0.forEachPart(f) }
+            case .transformed(let t): t.child.forEachPart(f)
+            // These name what they draw by its id, and own none of it.
+            case .reference, .recorded, .generated: break
             }
+        default: break
+        }
+    }
+
+    /// ``forEachPart(_:)``, to change them: `f` answers each part's new self,
+    /// whose own parts are walked next. Mirrors Rust `for_each_part_mut`.
+    public func mapParts(_ f: (Element) -> Element) -> Element {
+        let out = f(self)
+        switch out {
+        case .group(let g): return .group(g.withChildren(g.children.map { $0.mapParts(f) }))
+        case .layer(let l): return .layer(l.withChildren(l.children.map { $0.mapParts(f) }))
+        case .live(let variant):
+            switch variant {
+            case .compoundShape(var cs):
+                cs.operands = cs.operands.map { $0.mapParts(f) }
+                return .live(.compoundShape(cs))
+            case .transformed(var t):
+                t.child = t.child.mapParts(f)
+                return .live(.transformed(t))
+            case .reference, .recorded, .generated: return out
+            }
+        default: return out
         }
     }
 

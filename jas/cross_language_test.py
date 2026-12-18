@@ -1012,6 +1012,11 @@ class CrossLanguageTest(absltest.TestCase):
         # empty or unreadable clipboard is a no-op.
         self._run_operation_fixture("paste_clipboard_text.json")
 
+    def test_operation_paste_live_copies(self):
+        # A live copy is pasted with its original, and no paste gives two
+        # things one id (SYMBOLS.md section 7, Copy and paste).
+        self._run_operation_fixture("paste_live_copies.json")
+
     def test_operation_bystander_containers(self):
         # An edit to one element preserves the containers it does not speak
         # to (T4): replace, delete and insert_after leave an emptied layer or

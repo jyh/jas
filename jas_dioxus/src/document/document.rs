@@ -288,50 +288,15 @@ impl Document {
     /// element id that instances target by name, so a canvas element must not
     /// be minted onto it. Swift's `Document.elementIds` is the twin.
     ///
-    /// `Element::children()` deliberately does NOT report a compound's
-    /// operands — they are not path-addressable tree children — so the walk
-    /// matches the live payloads itself. Of the four `LiveVariant` arms only
-    /// `CompoundShape` owns child `Element`s; `Reference`, `Recorded` and
-    /// `Generated` name their inputs by id and own none. The match is
-    /// exhaustive so a future payload that gains owned children forces this
-    /// decision to be made again rather than silently going unwalked.
-    ///
     /// Deliberately UNLIKE [`crate::document::id_index::rebuild_id_index`],
     /// which is operands-opaque on purpose (an operand is not a reference
     /// resolution target). The two walks answer different questions: "what may
     /// a reference name?" vs "what id is already taken?". Uniqueness spans the
     /// whole document (REFERENCE_GRAPH.md §2.5), so this one must be wider.
     pub fn element_ids(&self) -> HashSet<String> {
-        fn walk(elem: &Element, out: &mut HashSet<String>) {
-            if let Some(id) = elem.common().id.as_deref() {
-                out.insert(id.to_string());
-            }
-            if let Some(children) = elem.children() {
-                for c in children {
-                    walk(c, out);
-                }
-            }
-            if let Element::Live(variant) = elem {
-                match variant {
-                    crate::geometry::live::LiveVariant::CompoundShape(cs) => {
-                        for operand in &cs.operands {
-                            walk(operand, out);
-                        }
-                    }
-                    // The wrapped child is owned and keeps its own id.
-                    crate::geometry::live::LiveVariant::Transformed(t) => walk(&t.child, out),
-                    crate::geometry::live::LiveVariant::Reference(_)
-                    | crate::geometry::live::LiveVariant::Recorded(_)
-                    | crate::geometry::live::LiveVariant::Generated(_) => {}
-                }
-            }
-        }
         let mut out = HashSet::new();
-        for layer in &self.layers {
-            walk(layer, &mut out);
-        }
-        for master in &self.symbols {
-            walk(master, &mut out);
+        for top in self.layers.iter().chain(&self.symbols) {
+            crate::geometry::element::for_each_part(top, &mut |e| out.extend(e.common().id.clone()));
         }
         out
     }

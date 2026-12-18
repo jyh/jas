@@ -148,8 +148,8 @@ the persistent index is for.
 ### 2.5 Uniqueness invariant (Fork F-dup-id)
 
 **Element ids are unique within a document — an enforced internal invariant.**
-Authoring preserves it (`clear_ids` on copy; `assign_id`/`create_reference` mint
-fresh). The only entry point for duplicates is **import of ill-formed input**, so
+Authoring preserves it (`clear_ids` on duplicate; `assign_id`/`create_reference` mint
+fresh; a paste numbers an id that is taken, SYMBOLS.md §7). The only entry point for duplicates is **import of ill-formed input**, so
 the SVG/JSON/binary readers enforce uniqueness: during the parse walk, the **first
 occurrence in canonical pre-order keeps its id; every later occurrence is cleared
 to `None`.** Pre-order is identical across apps, so all five normalize identically.

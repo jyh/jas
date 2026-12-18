@@ -214,10 +214,10 @@ import Foundation
 
     // MARK: - Q5: ids
 
-    /// Q5. A paste is 0 -> N under the cardinality law and should mint fresh ids.
-    /// It does not: the id rides through the SVG round trip verbatim, so after
-    /// copy+paste the document holds TWO live elements claiming one identity.
-    @Test func pasteCopiesElementIdsVerbatimSoIdentityIsDuplicated() {
+    /// Q5. A paste is 0 -> N under the cardinality law, so it never duplicates
+    /// an id (ruled 2026-07-28): the copy of an element still here gets the next
+    /// free number. Until 2026-12-18 both kept the one id.
+    @Test func aPasteGivesATakenIdANumber() {
         let pb = Self.privatePasteboard()
         let doc0 = Document(layers: [Layer(children: [Self.rect(0, 0, id: "keel-1")])],
                             selectedLayer: 0, selection: [ElementSelection.all([0, 0])])
@@ -229,10 +229,8 @@ import Foundation
         #expect(kids.count == 2, "expected the original plus the paste, got \(kids.count)")
         guard kids.count == 2 else { return }
         #expect(kids[0].id == "keel-1")
-        #expect(kids[1].id == "keel-1",
-                "pasted id is \(kids[1].id ?? "nil"); TODAY it duplicates the source id verbatim. When the cardinality-law fix lands this probe must be inverted, not deleted.")
-        // MANDATORY GEOMETRY PAIRING: they are two distinct elements at distinct
-        // places sharing one id — which is exactly why the duplication matters.
+        #expect(kids[1].id == "keel-2", "pasted id is \(kids[1].id ?? "nil")")
+        // MANDATORY GEOMETRY PAIRING: two distinct elements at distinct places.
         guard case .rect(let orig) = kids[0], case .rect(let copy) = kids[1] else {
             Issue.record("expected rects"); return
         }
