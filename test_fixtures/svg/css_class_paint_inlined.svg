@@ -14,12 +14,20 @@
     <rect x="120" y="0" width="10" height="10" fill="#ff00ff"/>
     <rect x="140" y="0" width="10" height="10" stroke="#222222" stroke-width="4"/>
     <rect x="160" y="0" width="10" height="10" fill="#333333"/>
-    <rect id="r9" x="180" y="0" width="10" height="10" fill="#444444"/>
+    <rect id="r9" x="180" y="0" width="10" height="10" fill="#654321"/>
     <rect x="200" y="0" width="10" height="10" fill="#555555" stroke="#00ff00" stroke-width="2"/>
     <rect x="220" y="0" width="10" height="10" fill="#666666"/>
     <rect x="0" y="40" width="10" height="10" fill="#ff0000" stroke="#0000ff" stroke-width="3"/>
     <rect x="20" y="40" width="10" height="10" fill="#777777"/>
     <rect x="40" y="40" width="10" height="10" fill="#888888"/>
     <rect x="60" y="40" width="10" height="10" fill="#0f0f0f"/>
+    <circle cx="5" cy="65" r="5" fill="#123456"/>
+    <circle cx="25" cy="65" r="5" fill="#00ffff"/>
+    <circle cx="45" cy="65" r="5" fill="#a1b2c3"/>
+    <g>
+      <rect x="60" y="60" width="10" height="10" fill="#fedcba"/>
+      <g><rect x="80" y="60" width="10" height="10" fill="#999999"/><rect x="100" y="60" width="10" height="10" fill="#abcabc"/><ellipse cx="125" cy="65" rx="5" ry="4" fill="#abcabc"/></g>
+    </g>
+    <g><g><rect x="140" y="60" width="10" height="10" fill="#0a0b0c"/></g></g>
   </g>
 </svg>

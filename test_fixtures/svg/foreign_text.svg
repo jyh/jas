@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 200 400" width="200" height="400">
+  <!-- The words other programs write in ways this app does not. Its twin,
+       foreign_text_plain.svg, is the same document as this app would write it,
+       and the two must import identically. -->
+  <g inkscape:groupmode="layer" inkscape:label="Layer 1">
+    <!-- letters beside a tspan -->
+    <text x="10" y="20">Total <tspan font-weight="bold">42</tspan> items</text>
+    <!-- a tspan in a tspan, which keeps what the outer one says -->
+    <text x="10" y="40"><tspan font-style="italic">Total <tspan font-weight="bold">42</tspan> items</tspan></text>
+    <!-- a gap between two tspans is a space; indentation is not a line -->
+    <text x="10" y="60">
+      <tspan font-weight="bold">one</tspan> <tspan font-style="italic">two</tspan>
+      three
+    </text>
+    <!-- a space that is all one tspan holds -->
+    <text x="10" y="80"><tspan font-weight="bold">one</tspan><tspan> </tspan><tspan font-style="italic">two</tspan></text>
+    <!-- plain words over two lines of the file -->
+    <text x="10" y="100">
+      plain   words
+      here
+    </text>
+    <!-- spaces the file says to keep -->
+    <text x="10" y="120" xml:space="preserve">a  b <tspan font-weight="bold"> c</tspan></text>
+    <!-- a link among the words -->
+    <text x="10" y="140">See <a href="https://example.org"><tspan font-weight="bold">here</tspan></a>.</text>
+    <!-- characters by number -->
+    <text x="10" y="160">it&#8217;s &#x2014; &amp;lt; <![CDATA[a < b]]></text>
+    <!-- every letter in one colour, said on the tspan -->
+    <text x="10" y="180"><tspan fill="#f00">red</tspan></text>
+    <text x="10" y="200" fill="#00f"><tspan style="fill:#f00">red </tspan><tspan fill="#f00" font-weight="bold">too</tspan></text>
+    <!-- two colours: the text's own is kept -->
+    <text x="10" y="220" fill="#00f">blue <tspan fill="#f00">red</tspan></text>
+    <!-- a name is not among the words -->
+    <text x="10" y="240"><title>A note</title>words</text>
+    <!-- the font is the group's -->
+    <g font-family="Arial" font-size="10px" font-weight="bold" font-style="italic" text-anchor="middle">
+      <text x="10" y="260">ab</text>
+      <text x="10" y="280" font-size="200%" font-weight="normal">ab</text>
+      <text x="10" y="300" style="font-size:1.5em">ab <tspan font-size="50%">cd</tspan></text>
+    </g>
+    <!-- the font in one word -->
+    <text x="10" y="320" style="font: italic bold 12px/14px &quot;Open Sans&quot;, Arial">ab</text>
+    <!-- lines and letters spaced as a program writes them -->
+    <text x="110" y="320" style="font-size:16px;line-height:1.25;letter-spacing:4px">ab</text>
+    <!-- a place said once for each letter -->
+    <text x="10 17 24" y="340">abc</text>
+    <!-- on a path -->
+    <text><textPath path="M10 360 L190 360">Total <tspan font-weight="bold">42</tspan> items</textPath></text>
+    <text><textPath path="M10 380 L190 380" fill="#f00"> red
+      words </textPath></text>
+    <!-- on a path named, from halfway along -->
+    <defs><path id="curve" d="M10 390 L110 390"/></defs>
+    <text><textPath xlink:href="#curve" startOffset="50"><tspan dy="-4">up</tspan></textPath></text>
+    <!-- lines, each placed by its tspan -->
+    <text font-size="10"><tspan x="110" y="20">one</tspan> <tspan x="110" y="32">two</tspan><tspan x="110" y="56">four</tspan></text>
+    <text x="110" y="80" font-size="10"><tspan x="110">one</tspan><tspan x="110" dy="1.2em" font-weight="bold">two</tspan></text>
+    <!-- columns: a text for each place -->
+    <text id="row" transform="translate(1,2)" font-size="10"><tspan x="110" y="120">name</tspan><tspan x="160" y="120" fill="#f00">value</tspan></text>
+    <!-- lines in two colours -->
+    <text font-size="10"><tspan x="110" y="140" fill="#f00">red</tspan><tspan x="110" y="152">black</tspan></text>
+    <!-- raised, and back -->
+    <text x="110" y="180" font-size="10">x<tspan dy="-4" font-size="5">2</tspan><tspan dy="4">+1</tspan></text>
+    <text x="110" y="200" font-size="12">H<tspan baseline-shift="sub">2</tspan>O<tspan style="baseline-shift:super;font-size:50%">+</tspan></text>
+    <!-- a step to the side, and a step for the whole -->
+    <text x="110" y="220" dx="5" dy=".5em" font-size="10">a<tspan dx="2">b</tspan></text>
+    <!-- a line end the file has already -->
+    <text font-size="10" xml:space="preserve"><tspan x="160" y="20">one&#10;</tspan><tspan x="160" y="32">two</tspan></text>
+    <!-- one under the other, but not at one place -->
+    <text font-size="10"><tspan x="160" y="50">here</tspan><tspan x="170" y="62">there</tspan></text>
+    <!-- a step is the first letters', not the indentation's -->
+    <text x="160" y="80" dx="5" font-size="10">
+      <tspan>a</tspan>
+    </text>
+    <!-- a tspan that holds only indentation -->
+    <text x="160" y="100" font-size="10"><tspan font-weight="bold"> </tspan>ab</text>
+    <!-- a tspan turned, and one inside it -->
+    <text x="160" y="140" font-size="10"><tspan rotate="45">a<tspan font-weight="bold">b</tspan></tspan></text>
+    <!-- places along a path are the path's -->
+    <text font-size="10"><textPath path="M10 398 L190 398"><tspan x="5">one</tspan> <tspan x="50">two</tspan></textPath></text>
+    <!-- columns that have a name -->
+    <text font-size="10"><title>pair</title><tspan x="160" y="160">a</tspan><tspan x="180" y="160">b</tspan></text>
+    <!-- a style that keeps lines folds spaces; a sheet or a style is not this app's spelling -->
+    <text x="160" y="180" font-size="10" style="white-space: pre-line">a  b</text>
+    <text x="160" y="200" font-family="sans-serif" font-size="10" fill="#000" stroke="none" class="x">a  b</text>
+    <text x="160" y="220" font-family="sans-serif" font-size="10" fill="#000" stroke="none" style="kerning:auto">a  b</text>
+    <!-- this app's own words, laid out by another hand -->
+    <text x="160" y="240" font-family="sans-serif" font-size="10" fill="#000" stroke="none">
+      <tspan>a  </tspan>
+      <tspan font-weight="bold">b</tspan>
+    </text>
+    <!-- centred on its place, up and down -->
+    <text x="110" y="240" font-size="100" dominant-baseline="central">c</text>
+  </g>
+</svg>

@@ -1,0 +1,163 @@
+import Testing
+import Foundation
+@testable import JasLib
+
+// SvgForeign.swift, the twin of Rust `svg/foreign.rs`'s own arms. The shared
+// vectors are in CrossLanguageTests (`svgParseForeignShapes`, `...Text`).
+
+private func one(_ body: String) -> Element {
+    svgToDocument(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">"# + body + "</svg>").layers[0].children[0]
+}
+
+private func text(_ body: String) -> Text? {
+    if case .text(let t) = one(body) { return t }
+    Issue.record("expected a text"); return nil
+}
+
+/// A tree as a list of lines: each element, what it says and its own letters.
+private func lines(_ n: XMLElement) -> [String] {
+    let says = (n.attributes ?? []).map { "\($0.name ?? "")=\($0.stringValue ?? "")" }.sorted()
+    return ["\(n.name ?? "") \(says) \(svgOwnText(n).debugDescription)"]
+        + (n.children ?? []).compactMap { $0 as? XMLElement }.flatMap(lines)
+}
+
+private let svgFixtures = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    .appendingPathComponent("test_fixtures/svg")
+
+/// A file this app wrote passes through unchanged, node by node: every fixture,
+/// as Save writes it.
+@Test func aFileThisAppWroteIsNotTouched() throws {
+    var seen = 0
+    for f in try FileManager.default.contentsOfDirectory(at: svgFixtures, includingPropertiesForKeys: nil) where f.pathExtension == "svg" {
+        let saved = documentToSvg(svgToDocument(try String(contentsOf: f, encoding: .utf8)))
+        guard let tree = svgRootElement(saved) else { Issue.record("\(f.lastPathComponent) does not reopen"); continue }
+        let before = lines(tree)
+        settleForeignSvg(tree, unit: 0.75)
+        #expect(lines(tree) == before, "\(f.lastPathComponent)")
+        seen += before.count
+    }
+    #expect(seen > 500)
+    // The control: a file from another program is changed.
+    let foreign = try #require(svgRootElement(try String(contentsOf: svgFixtures.appendingPathComponent("foreign_text.svg"), encoding: .utf8)))
+    let before = lines(foreign)
+    settleForeignSvg(foreign, unit: 0.75)
+    #expect(lines(foreign) != before)
+}
+
+@Test func aNumberEndsWhereTheNextCanOnlyBegin() {
+    #expect(SvgNumbers("1-2.5.5,+3e1 4e-1").all() == [1, -2.5, 0.5, 30, 0.4])
+    #expect(SvgNumbers(" 5. .5 ").all() == [5, 0.5])
+    #expect(SvgNumbers("").all() == [])
+    #expect(SvgNumbers("1 2px").all() == nil)
+    #expect(SvgNumbers("1 2 x 3").list() == [1, 2])
+}
+
+/// Numbers after a close belong to no command: the reader passes them over.
+@Test func numbersAfterACloseArePassedOver() {
+    guard case .path(let p) = one(#"<path d="M0 0L9 9z5 6L3 3"/>"#) else { Issue.record("expected a path"); return }
+    #expect(p.d.count == 4)
+    #expect(p.d[2] == .closePath)
+}
+
+/// A few lines of entities can ask for gigabytes; such a file is refused.
+@Test func entitiesThatWouldFillTheMemoryAreRefused() {
+    let dtd = "<!ENTITY a0 \"aaaaaaaaaaaaaaaa\">" + (1..<12).map {
+        "<!ENTITY a\($0) \"\(String(repeating: "&a\($0 - 1);", count: 16))\">"
+    }.joined()
+    #expect(svgRootElement("<!DOCTYPE svg [\(dtd)]><svg xmlns=\"x\"><text>&a11;</text></svg>") == nil)
+    let small = "<!DOCTYPE svg [<!ENTITY a0 \"ab\"><!ENTITY a1 \"&a0;&a0;\">]><svg xmlns=\"x\"><text>&a1;</text></svg>"
+    #expect(svgRootElement(small)?.stringValue == "abab")
+}
+
+/// A drawing may name any file of the person's as an entity. None is read.
+/// (Foundation's parser reads it unless it is kept from the DOCTYPE.)
+@Test func aFileNamedByAnEntityIsNotRead() throws {
+    let f = FileManager.default.temporaryDirectory.appendingPathComponent("svg-entity-\(UUID().uuidString).txt")
+    try "PRIVATE".write(to: f, atomically: true, encoding: .utf8)
+    defer { try? FileManager.default.removeItem(at: f) }
+    let svg = "<!DOCTYPE svg [<!ENTITY x SYSTEM \"\(f.absoluteString)\">]><svg xmlns=\"http://www.w3.org/2000/svg\"><text>[&x;]</text></svg>"
+    // The control: the parser alone does read it, so the arm can fail.
+    #expect((try? XMLDocument(data: Data(svg.utf8), options: []))?.rootElement()?.stringValue?.contains("PRIVATE") == true)
+    #expect(!documentToSvg(svgToDocument(svg)).contains("PRIVATE"))
+}
+
+/// A shape beside a group is in no group: it wears none of what the group before
+/// it wears, and it stands above it.
+@Test func aShapeAfterAGroupIsNotInIt() {
+    let doc = svgToDocument(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect id="a" width="1" height="1"/><rect id="b" width="1" height="1"/><g transform="rotate(90)" opacity="0.5"><rect id="c" width="1" height="1"/></g><rect id="d" width="1" height="1"/><rect id="e" width="1" height="1"/></svg>"#)
+    #expect(doc.layers.map { $0.transform != nil || $0.opacity != 1 } == [false, true, false])
+    #expect(doc.layers.map { $0.children.compactMap(\.id) } == [["a", "b"], ["c"], ["d", "e"]])
+}
+
+/// What another program keeps in `<defs>` with no name, nothing can draw: it is
+/// no master, in a file with uses or without.
+@Test func aDefinitionWithNoNameIsNoMaster() {
+    let doc = svgToDocument(#"<svg xmlns="x"><defs><g><symbol id="s"><path d="M0 0L9 9"/></symbol></g><rect id="m" width="1" height="1" fill="none" stroke="none"/></defs><rect width="1" height="1"/></svg>"#)
+    #expect(doc.symbols.map(\.id) == ["m"])
+}
+
+/// The same file with another system's line ends is the same drawing.
+@Test func lineEndsAreOneLineEnd() throws {
+    let svg = try String(contentsOf: svgFixtures.appendingPathComponent("foreign_text.svg"), encoding: .utf8)
+        .replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "a  b <tspan", with: "a\nb <tspan")
+    let read = { (s: String) in documentToTestJson(svgToDocument(s)) }
+    #expect(read(svg.replacingOccurrences(of: "\n", with: "\r\n")) == read(svg))
+    #expect(read(svg.replacingOccurrences(of: "\n", with: "\r")) == read(svg))
+}
+
+/// A corner round one way and square the other is saved as it is: one radius
+/// alone in a file stands for both.
+@Test func oneCornerRadiusIsSavedWithTheOther() {
+    let doc = Document(layers: [Layer(children: [.rect(Rect(x: 0, y: 0, width: 9, height: 9, rx: 0, ry: 3))])])
+    guard case .rect(let r) = svgToDocument(documentToSvg(doc)).layers[0].children[0] else { Issue.record("expected a rect"); return }
+    #expect(r.rx == 0 && r.ry == 3)
+}
+
+/// Ten uses of ten uses, ten deep, are ten thousand million shapes. The file
+/// opens with those there is room for.
+@Test func usesOfUsesStopAtTheRoom() throws {
+    var defs = #"<rect id="u0" width="1" height="1"/>"#
+    for i in 1..<11 { defs += "<g id=\"u\(i)\">" + String(repeating: "<use href=\"#u\(i - 1)\"/>", count: 10) + "</g>" }
+    let root = try #require(svgRootElement("<svg xmlns=\"x\"><defs>\(defs)</defs><use href=\"#u10\"/></svg>"))
+    settleForeignSvg(root, unit: 0.75)
+    func count(_ e: XMLElement) -> Int { 1 + (e.children ?? []).compactMap { $0 as? XMLElement }.reduce(0) { $0 + count($1) } }
+    #expect((1000..<200_000).contains(count(root)))
+}
+
+/// The spaces of a flat text this app wrote are its own, however many.
+@Test func aSavedTextsSpacesAndLinesAreKept() {
+    let flat = #"<text x="1" y="2" font-family="Arial" font-size="12" fill="none" stroke="none">"#
+    #expect(text(flat + " a  b\n\nc </text>")?.content == " a  b\n\nc ")
+    #expect(text(flat + " </text>")?.content == " ")
+    // The same words in a file that is not ours are laid out by the file.
+    #expect(text("<text x=\"1\" y=\"2\"> a  b\n\nc </text>")?.content == "a b c")
+}
+
+/// A word that is only a space between two styled words is kept by Save and by
+/// Copy: Foundation's parser drops a tspan's lone space.
+@Test func aLoneSpaceInATspanSurvives() {
+    let tspans = [Tspan(id: 0, content: "one", fontWeight: "bold"), Tspan(id: 1, content: " "), Tspan(id: 2, content: "two", fontStyle: "italic")]
+    #expect(tspansFromSvgFragment(tspansToSvgFragment(tspans))?.map(\.content) == ["one", " ", "two"])
+    let doc = Document(layers: [Layer(children: [.text(Text(x: 0, y: 0, tspans: tspans))])])
+    guard case .text(let t) = svgToDocument(documentToSvg(doc)).layers[0].children[0] else { Issue.record("expected a text"); return }
+    #expect(t.tspans.map(\.content) == ["one", " ", "two"])
+}
+
+@Test func aStyleMayKeepTheSpaces() {
+    #expect(text(#"<text style="white-space: pre">a  b</text>"#)?.content == "a  b")
+    #expect(text(#"<text style="white-space:normal">a  b</text>"#)?.content == "a b")
+    guard case .group(let g) = one(#"<g><g xml:space="preserve"><text>a  b</text></g></g>"#),
+          case .text(let t) = g.children[0] else { Issue.record("expected a text in a group"); return }
+    #expect(t.content == "a  b")
+}
+
+@Test func aFontInOneWord() {
+    let t = text(#"<text style="font: 300 italic 20px/1.5 'A B', serif" font-weight="bold">a</text>"#)
+    #expect(t?.fontSize == 15)
+    #expect(t?.fontFamily == "'A B', serif")
+    #expect(t?.fontStyle == "italic")
+    #expect(t?.lineHeight == "22.5pt")
+    #expect(text(#"<text style="font: inherit">a</text>"#)?.fontSize == 12)
+    #expect(text(#"<text style="font: bold">a</text>"#)?.fontWeight == "normal")
+}

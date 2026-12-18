@@ -203,7 +203,19 @@ so round-trips are byte-stable:
   value is respected: when `"preserve"`, every character-data
   node is part of the content; when `"default"` (the SVG default),
   consecutive whitespace between tspans is collapsed per SVG
-  rules. jas-written SVG is always the former case.
+  rules. jas-written SVG is always the former case. (Indentation
+  between two tspans, a line end and what follows it, is never
+  content.) A flat `<text>` is written without `xml:space`, so one
+  that carries the four attributes jas always writes there
+  (`font-family`, `font-size`, `fill`, `stroke`) is read as if it
+  said `"preserve"`.
+- The letters beside a tspan are content too: `Total <tspan
+  font-weight="bold">42</tspan> items` imports as three tspans, the
+  first and last overriding nothing. A link (`<a>`) among the
+  letters is not an element of its own.
+- A tspan holds no paint. When every letter of a `<text>` wears the
+  same fill and stroke, the element takes them, whichever tspan said
+  them; when they differ, it keeps its own.
 - Custom attributes use the `jas:` namespace declared on the root
   `<svg>` as `xmlns:jas="urn:jas:1"`. The URN is non-resolving and
   versioned; bumping the trailing digit would signal a breaking
@@ -237,22 +249,6 @@ so round-trips are byte-stable:
   names every field, so a new field does not compile until it
   round-trips), its Swift twin, and the cross-port cell
   `text_tspan_character_attrs` in `cross_language_commutativity.py`.
-
-### Known limitation (2026-07-22)
-
-Nested-tspan flattening on import is specified above but is not
-implemented in the active ports, and their current behavior
-diverges: the Rust parser drops a nested tspan's content, while
-the Swift parser concatenates it into the enclosing tspan. The
-divergence is pinned by per-port probes —
-`nested_tspan_current_behavior_probe` in
-`jas_dioxus/src/geometry/svg.rs` and
-`nestedTspanCurrentBehaviorProbe` in
-`JasSwift/Tests/Geometry/SvgTests.swift`. Leading whitespace
-inside a tspan also diverges (Rust trims, Swift preserves) and is
-not exercised by the conformance corpus. Implementation is
-deferred to the Paragraph-panel phase; until then no
-cross-language fixture carries a nested tspan.
 
 ## Primitives
 

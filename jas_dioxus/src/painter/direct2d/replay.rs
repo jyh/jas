@@ -685,35 +685,19 @@ mod text_refusal_tests {
         }
     }
 
-    /// ⛔ A FONT THAT CANNOT BE RESOLVED MUST REACH THE REPORT, NOT VANISH.
-    ///
-    /// `draw_fast_run` has always returned `bool` and `draw_text_run` has always
-    /// DISCARDED it, so a text run whose family DirectWrite cannot find drew
-    /// nothing and said nothing: no gap, no error, no log. Measured 2026-09-01 —
-    /// the seam sends a CSS shorthand (`"normal normal sans-serif"`) that
-    /// `resolve_family` could not parse, so **every** production text run would
-    /// have taken this path the moment the router opened: a document presenting
-    /// with its text missing, at `JAS_PAINT_OK`.
-    ///
-    /// ⭐ AND THE RECORDED CORPUS COULD NEVER HAVE CAUGHT IT. `scene_golden.json`
-    /// carries `"font": "sans-serif"` — the BARE form, which happens to be the
-    /// one this backend wanted — while the live seam builds the shorthand. The
-    /// replay lane was green on a string the seam does not send.
+    /// A font the machine lacks is drawn in the default face, and counted drawn
+    /// (row 548; `font_face` says why). A run DirectWrite cannot draw at all is
+    /// still a gap in the report (`take_text_refusal`): until 2026-09-01 the
+    /// seam's own shorthand resolved to no face, and a document presented with
+    /// its text missing at `JAS_PAINT_OK`.
     #[test]
-    fn an_unresolvable_font_is_reported_as_a_gap_not_drawn_silently() {
+    fn a_font_the_machine_lacks_replays_as_drawn() {
         let r = run_scene("No Such Family At All 12345");
-        assert_eq!(r.drawn, 0, "nothing was drawn, so nothing may be counted drawn");
-        assert_eq!(r.unsupported.len(), 1, "the refusal must reach the report: {r:?}");
-        assert!(r.unsupported[0].1.contains("font"),
-                "the reason must name the font: {:?}", r.unsupported[0]);
-        assert!(!r.is_complete(),
-                "an incomplete report is what becomes JAS_PAINT_SCENE_INCOMPLETE -- \
-                 without it the host presents a document with its text missing at OK");
+        assert_eq!(r.drawn, 1, "{r:?}");
+        assert!(r.is_complete());
     }
 
-    /// ⛔ THE CONTROL, and it is what keeps the arm above honest: a font that
-    /// DOES resolve must still be counted DRAWN. A backend that reported every
-    /// text run as a gap would satisfy the assertion above and be useless.
+    /// A font the machine has is drawn, and reports nothing.
     #[test]
     fn a_resolvable_font_still_draws_and_is_not_reported() {
         let r = run_scene("sans-serif");

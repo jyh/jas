@@ -143,24 +143,40 @@ fn factory() -> Result<IDWriteFactory> {
     unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }
 }
 
-/// Resolve a family name to a font face via the system collection.
+/// The families a CSS `font-family` asks for, in order: `"Open Sans", Arial`.
+fn families(css: &str) -> impl Iterator<Item = &str> {
+    css.split(',').map(|f| resolve_family(f.trim().trim_matches(['"', '\'']).trim())).filter(|f| !f.is_empty())
+}
+
+/// Resolve a `font-family` to a font face via the system collection: the first
+/// of its families this machine has, else the default one.
+///
+/// ⚖️ THE DEFAULT IS ROW 548'S, AND IT REVERSES A RULE THIS FILE KEPT. A family
+/// the machine lacks was an error here, so that no document would be drawn in
+/// the wrong typeface on one platform only. The other two apps draw one in
+/// their default face (a browser's rule; `TextMeasure.swift`'s `systemFont`),
+/// so refusing WAS the difference, and what it cost was the text, or the whole
+/// page where the text is measured: a file from a Mac that names Helvetica
+/// opened as a blank window. The document keeps the name it was given.
 fn font_face(spec: &FontSpec) -> Result<IDWriteFontFace> {
-    let family = spec.family;
     let f = factory()?;
     unsafe {
         // windows-rs 0.62 uses the out-param form here, not a return value.
         let mut coll_opt = None;
         f.GetSystemFontCollection(&mut coll_opt, false)?;
         let coll = coll_opt.ok_or_else(|| windows::core::Error::from_hresult(E_FAIL))?;
-        let mut idx = 0u32;
-        let mut exists = windows::core::BOOL(0);
-        let name = utf16(family);
-        coll.FindFamilyName(PCWSTR(name.as_ptr()), &mut idx, &mut exists)?;
-        // A missing family is not an error to swallow: falling back silently is
-        // how a document renders in the wrong typeface on one platform only.
-        if !exists.as_bool() {
-            return Err(windows::core::Error::from_hresult(E_FAIL));
+        let mut found = None;
+        for family in families(spec.family).chain([resolve_family("sans-serif")]) {
+            let mut idx = 0u32;
+            let mut exists = windows::core::BOOL(0);
+            let name = utf16(family);
+            coll.FindFamilyName(PCWSTR(name.as_ptr()), &mut idx, &mut exists)?;
+            if exists.as_bool() {
+                found = Some(idx);
+                break;
+            }
         }
+        let idx = found.ok_or_else(|| windows::core::Error::from_hresult(E_FAIL))?;
         let fam = coll.GetFontFamily(idx)?;
         // ⇒ THE PARSED WEIGHT AND STYLE, not three hardcoded NORMALs. Dropping
         // them is why `<text font-weight="bold">` rendered regular here while
@@ -263,11 +279,22 @@ mod tests {
         }
     }
 
-    /// A missing family must FAIL rather than silently substituting. A silent
-    /// fallback renders the document in the wrong typeface on one platform only.
+    /// A list is asked for in order, its quotes aside, and a generic is one of
+    /// its families; a machine with none of them draws its default face, as the
+    /// other two apps do. The widths say which face was found.
     #[test]
-    fn a_missing_family_is_an_error_not_a_substitution() {
-        assert!(font_face(&parse_font_spec("NoSuchFamily-jas-b1")).is_err());
+    fn a_family_list_is_the_first_the_machine_has_else_the_default() {
+        let width = |font: &str| try_advance_of(font, 100.0).expect("a face")("Hamburgefons");
+        let (times, consolas, default) = (width("Times New Roman"), width("Consolas"), width("sans-serif"));
+        assert!(times != consolas && times != default && consolas != default, "the faces must differ for this to tell");
+        for (font, want) in [
+            ("NoSuchFamily-jas-b1, 'Times New Roman', Consolas", times),
+            ("normal normal \"NoSuchFamily-jas-b1\", monospace", consolas),
+            ("Consolas,serif", consolas),
+            ("serif", times),
+            ("NoSuchFamily-jas-b1", default),
+            ("normal bold NoSuchFamily-jas-b1, AlsoNone", width("normal bold sans-serif")),
+        ] { assert_eq!(width(font), want, "{font}"); }
     }
 
     /// Advances must scale with size and respond to letter spacing. This does
@@ -405,14 +432,14 @@ mod pixel_tests {
                  family did not resolve and text is silently absent");
     }
 
-    /// ⛔ THE CONTROL IN THE OTHER DIRECTION. A family that genuinely does not
-    /// exist must still ink NOTHING — otherwise the arm above would pass on a
-    /// backend that fell back to a default font, which is the "wrong typeface on
-    /// one platform only" failure `font_face` already refuses by name.
+    /// A family the machine does not have inks what the default face inks, and
+    /// a family it has inks something else: the control that the first is not
+    /// every family's answer.
     #[test]
-    fn an_unresolvable_family_still_inks_nothing() {
-        assert_eq!(ink("No Such Family At All 12345", "Hello"), 0,
-                   "a missing family must fail closed, never fall back silently");
+    fn a_family_the_machine_lacks_inks_in_the_default_face() {
+        let default = ink("sans-serif", "Hello");
+        assert_eq!(ink("No Such Family At All 12345", "Hello"), default);
+        assert_ne!(ink("Times New Roman", "Hello"), default);
     }
 
     /// WEIGHT REACHES THE GLYPHS. Bold is not merely parsed — it is a different
@@ -468,7 +495,7 @@ mod pixel_tests {
 /// ⛔ THE FACE IS RESOLVED ONCE, NOT PER CALL. A measurer is asked for every
 /// tspan and, on a path, for every GLYPH; resolving the family inside the
 /// closure would put a system-font-collection lookup in that loop. It also
-/// makes the failure happen at the right moment: an unresolvable family is
+/// makes the failure happen at the right moment: a face that cannot be made is
 /// `None` HERE, before a caller has committed to laying anything out.
 pub fn try_advance_of(font: &str, size: f64) -> Option<impl Fn(&str) -> f64 + 'static> {
     let face = font_face(&parse_font_spec(font)).ok()?;
@@ -555,20 +582,13 @@ mod measurer_tests {
                  or close means the measurer is counting characters, not glyphs");
     }
 
-    /// ⛔ FAIL CLOSED. An unresolvable family yields NO measurer, rather than a
-    /// confident wrong number.
-    ///
-    /// `make_measurer` answers 0.55-per-char for a font that does not exist; a
-    /// caller that POSITIONS by that lays text out against metrics belonging to
-    /// no font at all. `None` lets the caller refuse the element instead, which
-    /// is what every other seam in this lane does with a capability it cannot
-    /// honour.
+    /// A family the machine lacks is measured by the face it is DRAWN in, the
+    /// default one, never by the 0.55-per-char stub (`make_measurer`), which
+    /// lays text out against metrics belonging to no font at all.
     #[test]
-    fn an_unresolvable_family_yields_no_measurer_at_all() {
-        assert!(try_make_measurer("No Such Family At All 12345", 16.0).is_none(),
-                "an unresolvable face must fail closed");
-        // The control in the other direction: a real family DOES yield one, or
-        // the arm above passes on a function that always refuses.
+    fn a_family_the_machine_lacks_is_measured_by_the_default_face() {
+        let width = |font: &str| try_make_measurer(font, 16.0).expect("a measurer")("iiiiMMMM");
+        assert_eq!(width("No Such Family At All 12345"), width("sans-serif"));
         assert!(try_make_measurer("normal normal sans-serif", 16.0).is_some(),
                 "the seam's own CSS shorthand must resolve (row DA)");
         assert!(try_make_measurer("serif", 16.0).is_some(), "a bare generic too");

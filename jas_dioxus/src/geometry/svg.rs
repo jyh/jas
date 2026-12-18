@@ -3,6 +3,8 @@
 //! Internal coordinates are in points (pt). SVG coordinates are in pixels (px).
 //! Conversion factor: 96/72 (CSS px per pt at 96 DPI).
 
+mod foreign;
+
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -436,7 +438,7 @@ fn tool_origin_attr(origin: &Option<String>) -> String {
 /// WHY THE TWO FIELDS SHARE ONE HELPER, and it is not tidiness. `element_svg`
 /// hand-inlines its attribute lists in sixteen arms, so an attribute added
 /// per-arm is added SIXTEEN TIMES and a missed arm is a silent drop that no
-/// compiler can see — the omission class `common_attrs_no_name` was created to
+/// compiler can see — the omission class `common_attrs` was created to
 /// close for opacity/transform/id, and the one JasSwift keeps re-learning
 /// (`project_swift_copy_site_omission_class`). `id_attr` was already called by
 /// EVERY arm, so widening its signature makes the COMPILER enumerate the
@@ -509,33 +511,18 @@ fn id_lock_attrs(id: &Option<String>, locked: bool) -> String {
 /// sub-helper emits nothing for an unset value, so id-/transform-less elements
 /// stay byte-identical to the pre-helper output and the fixtures remain green.
 ///
-/// `name` is excluded, and as of 2026-07-27 the only remaining callers are the
-/// TEXT FAMILY (Text / TextPath). That omission is a BANKED GAP, not a rule: a
-/// `<text>` the artist has named exports with no `inkscape:label` and comes
-/// back unnamed, in BOTH active ports (JasSwift's SVG writer calls `nameAttr`
-/// at exactly nine arms — the seven shapes plus group and layer — and text is
-/// not among them). Symmetric, so no port-vs-port gate can see it; see the
-/// `svg-text-family-drops-inkscape-label` row in scripts/corpus_manifest.json.
-///
-/// The LIVE arms used to route through here too, which is why a named compound
-/// survived a save/load in neither port. They now use [`common_attrs`].
-fn common_attrs_no_name(c: &CommonProps) -> String {
+/// The name is in it: ANY ELEMENT CARRIES A NAME. The text family and the live
+/// arms each wrote this tail without one, in both active ports alike, so a
+/// named text or compound came back from a save unnamed. `name_attr` emits
+/// nothing for `None`.
+fn common_attrs(c: &CommonProps) -> String {
     format!(
-        "{}{}{}",
+        "{}{}{}{}",
         opacity_attr(c.opacity),
         transform_attr(&c.transform),
         id_lock_attrs(&c.id, c.locked),
+        name_attr(&c.name),
     )
-}
-
-/// [`common_attrs_no_name`] plus the `inkscape:label` name, for the LIVE
-/// element arms. ANY ELEMENT CARRIES A NAME; a compound / reference /
-/// recorded / generated element is no exception, and this port's SVG READER
-/// already lifted the label into `common.name` generically — only the writer
-/// dropped it. `name_attr` emits nothing for `None`, so an unnamed live
-/// element serializes byte-identically to before and no existing golden moves.
-fn common_attrs(c: &CommonProps) -> String {
-    format!("{}{}", common_attrs_no_name(c), name_attr(&c.name))
 }
 
 fn path_data(commands: &[PathCommand]) -> String {
@@ -908,7 +895,7 @@ fn gradient_attrs(elem: &Element) -> String {
 fn apply_gradient_attrs(node: &XmlNode, elem: Element) -> Element {
     let read = |key: &str| {
         node.attrs.get(key)
-            .and_then(|v| serde_json::from_str::<serde_json::Value>(&unescape_xml(v)).ok())
+            .and_then(|v| serde_json::from_str::<serde_json::Value>(v).ok())
             .and_then(|v| crate::geometry::test_json::parse_gradient(&v))
     };
     // A standard `url(#id)` paint (I1b-2), used only when the element carries
@@ -979,13 +966,12 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
             )
         }
         Element::Rect(e) => {
-            let mut rxy = String::new();
-            if e.rx > 0.0 {
-                rxy.push_str(&format!(" rx=\"{}\"", fmt(px(e.rx))));
-            }
-            if e.ry > 0.0 {
-                rxy.push_str(&format!(" ry=\"{}\"", fmt(px(e.ry))));
-            }
+            // Both or neither: a reader takes one alone for both.
+            let rxy = if e.rx > 0.0 || e.ry > 0.0 {
+                format!(" rx=\"{}\" ry=\"{}\"", fmt(px(e.rx)), fmt(px(e.ry)))
+            } else {
+                String::new()
+            };
             format!(
                 "{}<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"{}{}{}{}{}{}{}/>\n",
                 indent,
@@ -1168,7 +1154,7 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
                     rotate_attr, hs_attr, vs_attr, kern_attr,
                     area_attrs,
                     fill_attrs(&e.fill), stroke_attrs(&e.stroke),
-                    common_attrs_no_name(&e.common),
+                    common_attrs(&e.common),
                     escape_xml(&e.content()),
                 )
             } else {
@@ -1186,7 +1172,7 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
                     rotate_attr, hs_attr, vs_attr, kern_attr,
                     area_attrs,
                     fill_attrs(&e.fill), stroke_attrs(&e.stroke),
-                    common_attrs_no_name(&e.common),
+                    common_attrs(&e.common),
                     tspan_xml,
                 )
             }
@@ -1254,7 +1240,7 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
                 fw_attr, fst_attr, td_attr, tt_attr, fv_attr, bs_attr,
                 lh_attr, ls_attr, lang_attr, aa_attr,
                 rotate_attr, hs_attr, vs_attr, kern_attr,
-                common_attrs_no_name(&e.common),
+                common_attrs(&e.common),
                 path_data(&e.d), offset_attr, space_attr,
                 body,
             )
@@ -1519,7 +1505,7 @@ pub fn document_to_svg(doc: &Document) -> String {
 // ---------------------------------------------------------------------------
 
 /// Minimal XML element for SVG parsing.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct XmlNode {
     tag: String,
     attrs: HashMap<String, String>,
@@ -1528,35 +1514,96 @@ struct XmlNode {
 }
 
 /// Parse a minimal subset of XML sufficient for SVG import.
-/// Not a full XML parser — handles elements, attributes, text, self-closing tags.
+/// Not a full XML parser — handles elements, attributes, text, self-closing tags,
+/// and what may stand before the root: comments, processing instructions and a
+/// DOCTYPE, whose own entities are put in place of their names.
 fn parse_xml(input: &str) -> Option<XmlNode> {
-    let input = input.trim();
-    // Skip XML declaration
-    let input = if input.starts_with("<?xml") {
-        if let Some(pos) = input.find("?>") {
-            input[pos + 2..].trim()
+    // Every line end is one line feed (XML 1.0 §2.11).
+    let one_line_end = input.contains('\r').then(|| input.replace("\r\n", "\n").replace('\r', "\n"));
+    let mut rest = one_line_end.as_deref().unwrap_or(input).trim_start_matches('\u{feff}').trim();
+    let mut entities: Vec<(String, String)> = Vec::new();
+    loop {
+        rest = rest.trim_start();
+        if let Some(after) = rest.strip_prefix("<!--") {
+            rest = &after[after.find("-->")? + 3..];
+        } else if let Some(after) = rest.strip_prefix("<?") {
+            rest = &after[after.find("?>")? + 2..];
+        } else if rest.starts_with("<!") {
+            rest = parse_doctype(rest, &mut entities)?;
         } else {
-            input
+            break;
         }
-    } else {
-        input
-    };
-    // Skip DOCTYPE
-    let input = if input.starts_with("<!DOCTYPE") {
-        if let Some(pos) = input.find('>') {
-            input[pos + 1..].trim()
-        } else {
-            input
-        }
-    } else {
-        input
-    };
-    let (node, _) = parse_xml_node(input)?;
-    Some(node)
+    }
+    if entities.is_empty() {
+        return Some(parse_xml_node(rest, false)?.0);
+    }
+    let body = expand_entities(rest, &entities)?;
+    Some(parse_xml_node(&body, false)?.0)
 }
 
-fn parse_xml_node(input: &str) -> Option<(XmlNode, &str)> {
-    let input = input.trim();
+/// Skip `<!DOCTYPE ... [ ... ]>`, keeping each `<!ENTITY name "value">` of its
+/// internal subset. A quoted `>` or `]`, and one in a comment, ends nothing.
+fn parse_doctype<'a>(input: &'a str, entities: &mut Vec<(String, String)>) -> Option<&'a str> {
+    let mut rest = &input[2..];
+    let mut inside = false;
+    loop {
+        let at = rest.find(['"', '\'', '<', '>', '[', ']'])?;
+        let here = &rest[at..];
+        rest = &here[1..];
+        match here.as_bytes()[0] {
+            q @ (b'"' | b'\'') => rest = &rest[rest.find(q as char)? + 1..],
+            b'[' => inside = true,
+            b']' => inside = false,
+            b'>' if !inside => return Some(rest),
+            b'<' => {
+                if let Some(after) = here.strip_prefix("<!--") {
+                    rest = &after[after.find("-->")? + 3..];
+                } else if let Some(after) = here.strip_prefix("<!ENTITY") {
+                    let after = after.trim_start();
+                    let end = after.find(char::is_whitespace)?;
+                    let value = after[end..].trim_start();
+                    // A parameter entity (`%`) and an external one (`SYSTEM`)
+                    // put nothing in the document.
+                    if let Some(q) = value.chars().next().filter(|c| matches!(c, '"' | '\'')) {
+                        let close = value[1..].find(q)? + 1;
+                        entities.push((after[..end].to_string(), value[1..close].to_string()));
+                        rest = &value[close + 1..];
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `&name;` as the DOCTYPE defines it. An entity may use one defined before it.
+/// `None` when the whole would grow past any drawing's size: a few lines can
+/// ask for gigabytes.
+fn expand_entities(body: &str, entities: &[(String, String)]) -> Option<String> {
+    const ROOM: usize = 16 << 20;
+    let put = |text: &str, known: &[(String, String)]| -> Option<String> {
+        let mut out = text.to_string();
+        for (name, value) in known {
+            let needle = format!("&{name};");
+            let times = out.matches(&needle).count();
+            if times.checked_mul(value.len())? > ROOM { return None; }
+            if times > 0 { out = out.replace(&needle, value); }
+        }
+        Some(out)
+    };
+    let mut known: Vec<(String, String)> = Vec::new();
+    for (name, value) in entities {
+        let value = put(value, &known)?;
+        known.push((name.clone(), value));
+    }
+    put(body, &known)
+}
+
+/// One element, and what follows it. `in_text` inside a `<text>`, where the
+/// spaces between elements are letters and the order of letters and elements
+/// is the reading order: each piece of text there is also a child, tagged
+/// [`foreign::TEXT`], in its place.
+fn parse_xml_node(input: &str, in_text: bool) -> Option<(XmlNode, &str)> {
     if !input.starts_with('<') {
         return None;
     }
@@ -1568,23 +1615,33 @@ fn parse_xml_node(input: &str) -> Option<(XmlNode, &str)> {
     // Parse attributes
     let (attrs, rest, self_closing) = parse_attributes(rest)?;
 
+    let mut node = XmlNode { tag, attrs, children: Vec::new(), text: String::new() };
     if self_closing {
-        return Some((XmlNode { tag, attrs, children: Vec::new(), text: String::new() }, rest));
+        return Some((node, rest));
     }
+    let in_text = in_text || strip_ns(&node.tag) == "text";
 
     // Parse children and text until closing tag
-    let mut children = Vec::new();
-    let mut text = String::new();
     let mut rest = rest;
-    let _close_tag = format!("</{}", tag.split(':').next_back().unwrap_or(&tag));
-    // Also handle namespaced close tags
+    let mut say = |node: &mut XmlNode, text: &str| {
+        node.text.push_str(text);
+        if !in_text || text.is_empty() { return; }
+        match node.children.last_mut() {
+            Some(last) if last.tag == foreign::TEXT => last.text.push_str(text),
+            _ => node.children.push(XmlNode {
+                tag: foreign::TEXT.to_string(), attrs: HashMap::new(), children: Vec::new(), text: text.to_string(),
+            }),
+        }
+    };
     loop {
         // Skip a run of only whitespace before a tag (indentation), but keep
         // it when text follows: it is the start of the text, and a tspan's
         // leading space is content (`<tspan> world</tspan>`). Trimming it
-        // here made a range-styled word lose the space before it.
+        // here made a range-styled word lose the space before it. Inside a
+        // text it is kept always: the space between two tspans, or all of one,
+        // is the space between two words.
         let trimmed = rest.trim_start();
-        if trimmed.is_empty() || trimmed.starts_with('<') {
+        if trimmed.is_empty() || (trimmed.starts_with('<') && !in_text) {
             rest = trimmed;
         }
         if rest.is_empty() {
@@ -1613,33 +1670,36 @@ fn parse_xml_node(input: &str) -> Option<(XmlNode, &str)> {
         // document imported as nothing at all.
         if let Some(after) = rest.strip_prefix("<![CDATA[") {
             if let Some(pos) = after.find("]]>") {
-                text.push_str(&after[..pos]);
+                say(&mut node, &after[..pos]);
                 rest = &after[pos + 3..];
+                continue;
+            }
+            break;
+        }
+        // A processing instruction says nothing to a drawing.
+        if let Some(after) = rest.strip_prefix("<?") {
+            if let Some(pos) = after.find("?>") {
+                rest = &after[pos + 2..];
                 continue;
             }
             break;
         }
         // Try to parse child element
         if rest.starts_with('<') {
-            if let Some((child, new_rest)) = parse_xml_node(rest) {
-                children.push(child);
+            if let Some((child, new_rest)) = parse_xml_node(rest, in_text) {
+                node.children.push(child);
                 rest = new_rest;
                 continue;
             }
             break;
         }
         // Text content
-        if let Some(pos) = rest.find('<') {
-            text.push_str(&unescape_xml(&rest[..pos]));
-            rest = &rest[pos..];
-        } else {
-            text.push_str(&unescape_xml(rest));
-            rest = "";
-            break;
-        }
+        let end = rest.find('<').unwrap_or(rest.len());
+        say(&mut node, &unescape_xml(&rest[..end]));
+        rest = &rest[end..];
     }
 
-    Some((XmlNode { tag, attrs, children, text }, rest))
+    Some((node, rest))
 }
 
 fn parse_tag_name(input: &str) -> Option<(String, &str)> {
@@ -1670,18 +1730,46 @@ fn parse_attributes(mut input: &str) -> Option<(HashMap<String, String>, &str, b
         let q = *quote as char;
         input = &input[1..];
         let end = input.find(q)?;
-        let value = input[..end].to_string();
+        // A line end in a value is a space (XML 1.0 §3.3.3).
+        let value = unescape_xml(&input[..end].replace(['\n', '\t', '\r'], " "));
         input = &input[end + 1..];
         attrs.insert(name, value);
     }
 }
 
+/// Each `&...;` once, left to right: a name XML defines, or a character by its
+/// number. What it puts in is never read again (`&amp;lt;` is `&lt;`, four
+/// letters a person typed).
 fn unescape_xml(s: &str) -> String {
-    s.replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let known = rest.find(';').and_then(|end| {
+            let c = match &rest[1..end] {
+                "amp" => '&',
+                "lt" => '<',
+                "gt" => '>',
+                "quot" => '"',
+                "apos" => '\'',
+                n => {
+                    let n = n.strip_prefix('#')?;
+                    let code = match n.strip_prefix(['x', 'X']) {
+                        Some(hex) => u32::from_str_radix(hex, 16),
+                        None => n.parse(),
+                    };
+                    char::from_u32(code.ok()?)?
+                }
+            };
+            Some((c, end + 1))
+        });
+        let (c, taken) = known.unwrap_or(('&', 1));
+        out.push(c);
+        rest = &rest[taken..];
+    }
+    out.push_str(rest);
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -2113,19 +2201,32 @@ fn parse_color(s: &str) -> Option<Color> {
         }
         return None;
     }
-    // rgb()/rgba()
-    if s.starts_with("rgb") {
-        let inner = s.split('(').nth(1)?.trim_end_matches(')');
-        let parts: Vec<&str> = inner.split(',').collect();
-        if parts.len() >= 3 {
-            let r = parts[0].trim().parse::<f64>().ok()? / 255.0;
-            let g = parts[1].trim().parse::<f64>().ok()? / 255.0;
-            let b = parts[2].trim().parse::<f64>().ok()? / 255.0;
-            let a = if parts.len() > 3 { parts[3].trim().parse::<f64>().ok()? } else { 1.0 };
-            return Some(Color::Rgb { r, g, b, a });
+    // rgb(), rgba(), hsl(), hsla(): commas or spaces, and any part by percent.
+    let (kind, inner) = s.split_once('(')?;
+    let parts: Vec<&str> = inner.trim_end_matches(')')
+        .split([',', ' ', '\t', '/']).filter(|p| !p.is_empty()).collect();
+    if parts.len() < 3 { return None; }
+    let part = |i: usize, whole: f64| -> Option<f64> {
+        match parts[i].strip_suffix('%') {
+            Some(p) => Some(p.parse::<f64>().ok()? / 100.0),
+            None => Some(parts[i].parse::<f64>().ok()? / whole),
         }
+    };
+    let a = if parts.len() > 3 { part(3, 1.0)? } else { 1.0 };
+    match kind.trim_end().to_ascii_lowercase().as_str() {
+        "rgb" | "rgba" => Some(Color::Rgb { r: part(0, 255.0)?, g: part(1, 255.0)?, b: part(2, 255.0)?, a }),
+        "hsl" | "hsla" => {
+            let hue = parts[0].strip_suffix("deg").unwrap_or(parts[0]).parse::<f64>().ok()?.rem_euclid(360.0);
+            let (sat, light) = (part(1, 100.0)?.clamp(0.0, 1.0), part(2, 100.0)?.clamp(0.0, 1.0));
+            // CSS Color 4, 7.1.
+            let at = |n: f64| {
+                let k = (n + hue / 30.0) % 12.0;
+                light - sat * light.min(1.0 - light) * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)
+            };
+            Some(Color::Rgb { r: at(0.0), g: at(8.0), b: at(4.0), a })
+        }
+        _ => None,
     }
-    None
 }
 
 fn parse_fill(node: &XmlNode) -> Option<Fill> {
@@ -2226,12 +2327,7 @@ fn parse_transform(node: &XmlNode) -> Option<Transform> {
         let open = rest.find('(')?;
         let name = rest[..open].trim().trim_start_matches(',').trim();
         let close = rest[open..].find(')')? + open;
-        let args: Vec<f64> = rest[open + 1..close]
-            .split([',', ' ', '\t', '\n'])
-            .filter(|t| !t.is_empty())
-            .map(|t| t.parse::<f64>())
-            .collect::<Result<_, _>>()
-            .ok()?;
+        let args = foreign::Numbers::new(&rest[open + 1..close]).all()?;
         let f = match (name, args.as_slice()) {
             ("matrix", [a, b, c, d, e, f]) => Transform { a: *a, b: *b, c: *c, d: *d, e: pt(*e), f: pt(*f) },
             ("translate", [tx]) => Transform::translate(pt(*tx), 0.0),
@@ -2323,15 +2419,7 @@ fn parse_common(node: &XmlNode) -> CommonProps {
 }
 
 fn parse_points(s: &str) -> Vec<(f64, f64)> {
-    let mut result = Vec::new();
-    for pair in s.split_whitespace() {
-        let parts: Vec<&str> = pair.split(',').collect();
-        if parts.len() == 2
-            && let (Ok(x), Ok(y)) = (parts[0].parse::<f64>(), parts[1].parse::<f64>()) {
-                result.push((pt(x), pt(y)));
-            }
-    }
-    result
+    foreign::Numbers::new(s).list().chunks_exact(2).map(|p| (pt(p[0]), pt(p[1]))).collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -2349,14 +2437,10 @@ fn parse_path_d(d: &str) -> Vec<PathCommand> {
     let mut cmd = ' ';
 
     let next_num = |i: &mut usize, tokens: &[PathToken]| -> f64 {
-        while *i < tokens.len() {
-            if let PathToken::Num(v) = tokens[*i] {
-                *i += 1;
-                return v;
-            }
-            *i += 1;
+        match tokens.get(*i) {
+            Some(PathToken::Num(v)) => { *i += 1; *v }
+            _ => 0.0,
         }
-        0.0
     };
 
     while i < tokens.len() {
@@ -2365,6 +2449,8 @@ fn parse_path_d(d: &str) -> Vec<PathCommand> {
                 cmd = *c;
                 i += 1;
             }
+            // A number after a close belongs to nothing.
+            PathToken::Num(_) if matches!(cmd, 'Z' | 'z') => { i += 1; continue; }
             PathToken::Num(_) => {
                 // implicit repeat of previous command
             }
@@ -2540,47 +2626,24 @@ enum PathToken {
     Num(f64),
 }
 
+/// The letters and numbers of a path. Seven numbers make an arc, and the
+/// fourth and fifth are flags of one digit each (`a2 2 0 012 2`).
 fn tokenize_path(d: &str) -> Vec<PathToken> {
     let mut tokens = Vec::new();
-    let mut chars = d.chars().peekable();
-    while let Some(&c) = chars.peek() {
-        if c.is_whitespace() || c == ',' {
-            chars.next();
-            continue;
-        }
+    let mut n = foreign::Numbers::new(d);
+    let (mut arc, mut since) = (false, 0usize);
+    while let Some(c) = n.rest().chars().next() {
         if "MmLlHhVvCcSsQqTtAaZz".contains(c) {
             tokens.push(PathToken::Cmd(c));
-            chars.next();
+            (arc, since) = (matches!(c, 'A' | 'a'), 0);
+            n.skip(c);
             continue;
         }
-        // Number
-        let mut num = String::new();
-        if c == '-' || c == '+' {
-            num.push(c);
-            chars.next();
-        }
-        while let Some(&c) = chars.peek() {
-            if c.is_ascii_digit() || c == '.' {
-                num.push(c);
-                chars.next();
-            } else if (c == 'e' || c == 'E') && !num.is_empty() {
-                num.push(c);
-                chars.next();
-                if let Some(&c2) = chars.peek()
-                    && (c2 == '+' || c2 == '-') {
-                        num.push(c2);
-                        chars.next();
-                    }
-            } else {
-                break;
-            }
-        }
-        if !num.is_empty() {
-            if let Ok(v) = num.parse::<f64>() {
-                tokens.push(PathToken::Num(v));
-            }
-        } else {
-            chars.next(); // skip unrecognized
+        let v = if arc && matches!(since % 7, 3 | 4) { n.flag() } else { n.next() };
+        since += 1;
+        match v {
+            Some(v) => tokens.push(PathToken::Num(v)),
+            None => n.skip(c), // skip unrecognized
         }
     }
     tokens
@@ -2696,17 +2759,13 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                 common,
                             fill_gradient: None,
                 stroke_gradient: None,
-                // Unescaped on the way in: the OVERRIDES are a JSON object,
-                // so the value is full of quotes the writer must escape. The
-                // brush read here predates the writer and never unescaped —
-                // latent until something with a special character rode it.
                 stroke_brush: {
                     let s = get_s(node, "jas:stroke-brush", "");
-                    if s.is_empty() { None } else { Some(unescape_xml(s)) }
+                    if s.is_empty() { None } else { Some(s.to_string()) }
                 },
                 stroke_brush_overrides: {
                     let s = get_s(node, "jas:stroke-brush-overrides", "");
-                    if s.is_empty() { None } else { Some(unescape_xml(s)) }
+                    if s.is_empty() { None } else { Some(s.to_string()) }
                 },
                 fill_rule: {
                     match get_s(node, "fill-rule", "") {
@@ -2752,11 +2811,16 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                         .map(|s| s.as_str())
                         .unwrap_or("");
                     let d = parse_path_d(d_str);
-                    let offset_str = get_s(child, "startOffset", "0");
-                    let start_offset = if offset_str.ends_with('%') {
-                        offset_str.trim_end_matches('%').parse::<f64>().unwrap_or(0.0) / 100.0
-                    } else {
-                        offset_str.parse::<f64>().unwrap_or(0.0)
+                    // A share of the path's length. This app writes a percentage;
+                    // a file may say how far along, in user units.
+                    let offset_str = get_s(child, "startOffset", "0").trim();
+                    let start_offset = match offset_str.strip_suffix('%') {
+                        Some(share) => share.trim().parse::<f64>().unwrap_or(0.0) / 100.0,
+                        None => {
+                            let along = pt(absolute_length_px(offset_str).unwrap_or(0.0));
+                            let all = crate::geometry::measure::arc_lengths(&flatten_path_commands(&d)).last().copied().unwrap_or(0.0);
+                            if all > 0.0 { along / all } else { 0.0 }
+                        }
                     };
                     // TextPath can host tspan children; if any are present,
                     // build the tspan list from them. Otherwise fall back to
@@ -2988,7 +3052,7 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
 /// is blank" are different things to tell a user. Use
 /// [`try_svg_to_document`] where the difference matters.
 // ---------------------------------------------------------------------------
-// CSS at import (G1): class selectors and inline `style`
+// CSS at import (G1): a style sheet and inline `style`
 // ---------------------------------------------------------------------------
 //
 // The cascade runs ONCE, on the XML tree, before any element is read: every
@@ -3001,8 +3065,10 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
 // WHAT IS HONOURED
 // * The text of every `<style>` element, anywhere in the file, in document
 //   order (CDATA or not). `/* comments */` are removed first.
-// * A selector made only of CLASSES: `.a`, or the compound `.a.b`, alone or in
-//   a comma list. Its specificity is its class count.
+// * A selector of type names (`rect`), classes (`.a`), ids (`#a`) and `*`, alone
+//   or together (`g.a.b`), inside one another (`.a rect`) or directly inside
+//   (`.a > rect`), alone or in a comma list. Its specificity is CSS's: ids, then
+//   classes, then types.
 // * The inline `style` attribute.
 // * Precedence, lowest first: presentation attribute < sheet rule < inline
 //   style < sheet `!important` < inline `!important`. Within a tier the higher
@@ -3010,12 +3076,12 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
 // * Only PRESENTATION properties (`PRESENTATION_PROPERTIES`): a stylesheet
 //   cannot move geometry or set a `transform`.
 //
-// WHAT IS NOT, deliberately, and silently skipped rule by rule:
-// type (`rect`), id (`#a`), universal, attribute, pseudo-class and combinator
-// selectors; at-rules (`@media`, `@import`, `@font-face`, their blocks
-// included). A skipped selector in a comma list does not void its siblings.
+// WHAT IS NOT, deliberately, and silently skipped rule by rule: a selector by
+// attribute, state (`:hover`), sibling (`+`, `~`) or namespace; at-rules
+// (`@media`, `@import`, `@font-face`, their blocks included). A skipped selector
+// in a comma list does not void its siblings.
 // A class on a `<g>` reaches the `<g>`'s own attributes, exactly as an
-// attribute on the `<g>` would; `inherit_paint` then takes it to the shapes.
+// attribute on the `<g>` would; [`foreign::settle`] then takes it to the shapes.
 
 /// SVG 1.1's presentation attributes (§M.2), plus the CSS text properties this
 /// codec reads as attributes on text (`text-align`, `text-align-last`,
@@ -3047,12 +3113,48 @@ struct CssDecl {
     important: bool,
 }
 
-/// One class-only selector with its rule's declarations. `order` is the
-/// rule's position in the concatenated sheet.
+/// One selector with its rule's declarations. `order` is the rule's position in
+/// the concatenated sheet.
 struct CssRule {
-    classes: Vec<String>,
+    steps: Vec<CssStep>,
+    /// CSS's specificity: ids, then classes, then types.
+    weight: usize,
     decls: std::rc::Rc<Vec<CssDecl>>,
     order: usize,
+}
+
+/// What an element must be: `g.a#b`. `*` asks nothing.
+#[derive(Default)]
+struct CssStep {
+    tag: Option<String>,
+    id: Option<String>,
+    classes: Vec<String>,
+    /// DIRECTLY inside the step before it (`>`), not anywhere inside.
+    child: bool,
+}
+
+/// What a selector can ask of an element.
+struct CssElement {
+    tag: String,
+    id: Option<String>,
+    classes: Vec<String>,
+}
+
+impl CssStep {
+    fn is(&self, e: &CssElement) -> bool {
+        self.tag.as_ref().is_none_or(|t| *t == e.tag) && self.id.as_ref().is_none_or(|i| Some(i) == e.id.as_ref())
+            && self.classes.iter().all(|c| e.classes.contains(c))
+    }
+}
+
+/// Whether the steps lead to `e`, inside the elements `above` it, outermost
+/// first.
+fn css_selects(steps: &[CssStep], e: &CssElement, above: &[CssElement]) -> bool {
+    let Some((last, rest)) = steps.split_last() else { return true };
+    if !last.is(e) { return false; }
+    if rest.is_empty() { return true; }
+    let nearest = if last.child { above.len().saturating_sub(1) } else { 0 };
+    (nearest..above.len()).rev().any(|i| css_selects(rest, &above[i], &above[..i]))
 }
 
 fn strip_css_comments(s: &str) -> String {
@@ -3092,21 +3194,50 @@ fn parse_css_declarations(body: &str) -> Vec<CssDecl> {
     out
 }
 
-/// `.a` or `.a.b` → the class names; anything else → `None`.
-fn parse_class_selector(sel: &str) -> Option<Vec<String>> {
-    let sel = sel.trim();
-    let rest = sel.strip_prefix('.')?;
-    let mut classes = Vec::new();
-    for name in rest.split('.') {
-        let first = name.chars().next()?;
-        if first.is_ascii_digit()
-            || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        {
-            return None;
-        }
-        classes.push(name.to_string());
+/// A selector's steps, and its weight; `None` for one that asks anything else.
+fn parse_selector(sel: &str) -> Option<(Vec<CssStep>, usize)> {
+    fn name(s: &str) -> Option<(String, &str)> {
+        let end = s.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_')).unwrap_or(s.len());
+        let first = s[..end].chars().next()?;
+        (!first.is_ascii_digit()).then(|| (s[..end].to_string(), &s[end..]))
     }
-    Some(classes)
+    let (mut steps, mut weight) = (Vec::new(), 0);
+    let mut rest = sel.trim();
+    loop {
+        let mut step = CssStep::default();
+        if let Some(inside) = rest.strip_prefix('>').filter(|_| !steps.is_empty()) {
+            step.child = true;
+            rest = inside.trim_start();
+        }
+        let start = rest.len();
+        if let Some(any) = rest.strip_prefix('*') {
+            rest = any;
+        } else if let Some((tag, after)) = name(rest) {
+            (step.tag, rest) = (Some(tag), after);
+            weight += 1;
+        }
+        loop {
+            if let Some(after) = rest.strip_prefix('.') {
+                let (class, after) = name(after)?;
+                step.classes.push(class);
+                weight += 1_000;
+                rest = after;
+            } else if let Some(after) = rest.strip_prefix('#') {
+                let (id, after) = name(after)?;
+                step.id = Some(id);
+                weight += 1_000_000;
+                rest = after;
+            } else {
+                break;
+            }
+        }
+        if rest.len() == start { return None; }
+        steps.push(step);
+        let gap = rest.trim_start();
+        if gap.is_empty() { return Some((steps, weight)); }
+        if gap.len() == rest.len() && !gap.starts_with('>') { return None; }
+        rest = gap;
+    }
 }
 
 /// Skip one at-rule starting at `s[0] == '@'`: through its `;`, or through its
@@ -3156,8 +3287,8 @@ fn parse_stylesheet(text: &str) -> Vec<CssRule> {
         let selectors = &rest[..open];
         let decls = std::rc::Rc::new(parse_css_declarations(&rest[open + 1..open + close]));
         for sel in selectors.split(',') {
-            if let Some(classes) = parse_class_selector(sel) {
-                rules.push(CssRule { classes, decls: decls.clone(), order });
+            if let Some((steps, weight)) = parse_selector(sel) {
+                rules.push(CssRule { steps, weight, decls: decls.clone(), order });
             }
         }
         order += 1;
@@ -3176,7 +3307,7 @@ fn collect_style_text(node: &XmlNode, out: &mut String) {
     }
 }
 
-fn apply_css(node: &mut XmlNode, rules: &[CssRule]) {
+fn apply_css(node: &mut XmlNode, rules: &[CssRule], above: &mut Vec<CssElement>) {
     // (tier, specificity, rule order, declaration index) — the largest wins.
     let mut winners: HashMap<String, ((u8, usize, usize, usize), String)> = HashMap::new();
     let mut offer = |prop: &str, key: (u8, usize, usize, usize), value: &str| {
@@ -3185,15 +3316,15 @@ fn apply_css(node: &mut XmlNode, rules: &[CssRule]) {
             winners.insert(prop.to_string(), (key, value.to_string()));
         }
     };
-    if let Some(class_attr) = node.attrs.get("class") {
-        let classes: Vec<&str> = class_attr.split_whitespace().collect();
-        for rule in rules {
-            if rule.classes.iter().all(|c| classes.contains(&c.as_str())) {
-                for (i, d) in rule.decls.iter().enumerate() {
-                    let tier = if d.important { 3 } else { 1 };
-                    offer(&d.prop, (tier, rule.classes.len(), rule.order, i), &d.value);
-                }
-            }
+    let me = CssElement {
+        tag: strip_ns(&node.tag).to_string(),
+        id: node.attrs.get("id").cloned(),
+        classes: node.attrs.get("class").map(|c| c.split_whitespace().map(String::from).collect()).unwrap_or_default(),
+    };
+    for rule in rules.iter().filter(|r| css_selects(&r.steps, &me, above)) {
+        for (i, d) in rule.decls.iter().enumerate() {
+            let tier = if d.important { 3 } else { 1 };
+            offer(&d.prop, (tier, rule.weight, rule.order, i), &d.value);
         }
     }
     if let Some(style) = node.attrs.get("style") {
@@ -3205,53 +3336,21 @@ fn apply_css(node: &mut XmlNode, rules: &[CssRule]) {
     for (prop, (_, value)) in winners {
         node.attrs.insert(prop, value);
     }
+    above.push(me);
     for child in &mut node.children {
-        apply_css(child, rules);
+        apply_css(child, rules, above);
     }
+    above.pop();
 }
 
-/// The paint SVG hands down: what a shape does not name is its parent's.
-const INHERITED_PAINT: &[&str] = &[
-    "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
-    "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray",
-];
-
-/// Write on every shape the paint it takes from above it, as the file's own
-/// viewer would: an attribute it does not name is its nearest ancestor's, a
-/// fill nobody names is black, and `currentColor` is the nearest `color`.
-/// Files this app writes name every shape's fill and stroke and put none on a
-/// group, so they read as before; a live shape's paint is its wrapper's and
-/// goes no further. `test_fixtures/svg/inherited_paint.svg` against its twin
-/// with everything written out.
-fn inherit_paint(node: &mut XmlNode, above: &std::collections::HashMap<&'static str, String>) {
-    let mut paint = above.clone();
-    for p in INHERITED_PAINT.iter().copied().chain(["color"]) {
-        if let Some(v) = node.attrs.get(p).filter(|v| v.trim() != "inherit") { paint.insert(p, v.clone()); }
-    }
-    let tag = strip_ns(&node.tag).to_string();
-    if matches!(tag.as_str(), "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" | "path" | "text") {
-        if tag != "line" { paint.entry("fill").or_insert_with(|| "rgb(0,0,0)".into()); }
-        let current = paint.get("color").cloned().unwrap_or_else(|| "rgb(0,0,0)".into());
-        for p in INHERITED_PAINT.iter().copied() {
-            match paint.get(p) {
-                Some(v) if v.trim().eq_ignore_ascii_case("currentcolor") => { node.attrs.insert(p.to_string(), current.clone()); }
-                Some(v) => { node.attrs.insert(p.to_string(), v.clone()); }
-                None => { node.attrs.remove(p); }
-            }
-        }
-        return;
-    }
-    if node.attrs.contains_key("data-jas-live") { paint.clear(); }
-    for child in &mut node.children { inherit_paint(child, &paint); }
-}
-
-/// Run the cascade over the whole tree (see the block comment above).
+/// Run the cascade over the whole tree (see the block comment above), then
+/// settle what is another program's way of saying it ([`foreign`]).
 fn apply_style_sheet(root: &mut XmlNode) {
     let mut sheet = String::new();
     collect_style_text(root, &mut sheet);
     let rules = parse_stylesheet(&sheet);
-    apply_css(root, &rules);
-    inherit_paint(root, &Default::default());
+    apply_css(root, &rules, &mut Vec::new());
+    foreign::settle(root, root_user_unit_pt(root));
 }
 
 pub fn svg_to_document(svg: &str) -> Document {
@@ -3282,6 +3381,9 @@ pub fn try_svg_to_document(svg: &str) -> Option<Document> {
     // document order. Each <defs> child is its normal element (carrying its
     // id); instances ride the existing <use href="#id"> path in the layers.
     let mut symbols: Vec<Element> = Vec::new();
+    // How many layers there were when the last of them was made, here, round an
+    // element that had none.
+    let mut wrapped_at = None;
     for child in &root.children {
         // Skip Inkscape's namedview block — it carries artboard
         // (page) metadata which has been pulled out above by
@@ -3294,7 +3396,9 @@ pub fn try_svg_to_document(svg: &str) -> Option<Document> {
         // doc.symbols, never layers.
         if strip_ns(&child.tag) == "defs" {
             for def in &child.children {
-                if let Some(master) = parse_element(def) {
+                // A master is named by its id. What another program keeps in
+                // `<defs>` without one nothing can draw.
+                if let Some(master) = parse_element(def).filter(|m| m.common().id.is_some()) {
                     symbols.push(master);
                 }
             }
@@ -3320,10 +3424,11 @@ pub fn try_svg_to_document(svg: &str) -> Option<Document> {
                 }));
             }
             _ => {
-                // Wrap standalone elements in a default layer
-                if layers.is_empty() || !layers.last().is_some_and(|l| {
-                    if let Element::Layer(le) = l { le.name().is_empty() } else { false }
-                }) {
+                // Wrap standalone elements in a default layer, those in a row
+                // in one. A promoted group is not one: an element after it is
+                // not in it, and wears none of its transform or opacity.
+                if wrapped_at != Some(layers.len()) {
+                    wrapped_at = Some(layers.len() + 1);
                     layers.push(Element::Layer(LayerElem {
                         children: vec![Rc::new(elem)],
                         common: CommonProps::default(),
@@ -5375,9 +5480,11 @@ mod tests {
         // Off the element's 16 default, which a dropped unit falls back to.
         assert_eq!(text("12px", "12px"), text("12", "12"), "px off the default");
         assert_eq!(text("9pt", "9pt"), text("12", "12"), "9pt is 12px, off the default");
-        // A relative size says nothing absolute: the element keeps its default,
-        // the tspan reads none, as before.
-        assert_eq!(text("1.2em", "1.2em"), (bare.0, None));
+        // A relative size is the parent's, scaled: the text's is the default 16,
+        // the tspan's is the text's.
+        assert_eq!(text("1.5em", "200%"), text("24", "48"));
+        // A word that is no size leaves the default, and the tspan none.
+        assert_eq!(text("auto", "auto"), (bare.0, None));
     }
 
     // ── tspan rotate roundtrip ───────────────────────────────────────
@@ -5386,7 +5493,7 @@ mod tests {
     /// wrapping a single `<text>` with the given tspan children.
     fn tspan_svg_doc(tspan_markup: &str) -> String {
         format!(
-            r#"<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><text x="0" y="20" font-size="12">{}</text></svg>"#,
+            r#"<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><text x="0" y="20" font-family="sans-serif" font-size="12" fill="none" stroke="none" xml:space="preserve">{}</text></svg>"#,
             tspan_markup
         )
     }
@@ -5604,28 +5711,18 @@ mod tests {
         assert_eq!(t.tspans[3].rotate, Some(90.0));
     }
 
-    /// TSPAN.md specifies nested-tspan flattening on import (unimplemented
-    /// in the active ports); leading-whitespace-in-tspan also diverges
-    /// (Rust trims, Swift preserves) and is corpus-unexercised;
-    /// implementation deferred to the Paragraph-panel phase.
-    ///
-    /// This probe pins CURRENT behavior, not the spec: the Rust parser
-    /// reads only the direct character data of the outer <tspan> and DROPS
-    /// the nested <tspan>'s content ("b"), yielding one tspan "a". Swift's
-    /// mirror probe (SvgTests.swift `nestedTspanCurrentBehaviorProbe`)
-    /// observes "ab" — the active ports diverge on nested-tspan input
-    /// today, which is why no cross-language fixture carries one.
+    /// TSPAN.md, SVG serialization: a nested tspan is flattened into the text's
+    /// list, and says what the one around it says unless it says otherwise.
+    /// Until 2026-12-18 its letters were dropped here and run into the outer
+    /// tspan in JasSwift. The shared vector is `foreign_text.svg`.
     #[test]
-    fn nested_tspan_current_behavior_probe() {
-        let svg = r#"<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><text y="20" font-size="10"><tspan>a<tspan>b</tspan></tspan></text></svg>"#;
-        let doc = svg_to_document(svg);
-        let children = doc.layers[0].children().unwrap();
-        let Element::Text(t) = &*children[0] else { panic!("expected Text"); };
-        assert_eq!(t.tspans.len(), 1);
-        assert_eq!(
-            t.tspans[0].content, "a",
-            "current Rust behavior: the nested tspan's content is dropped"
-        );
+    fn a_nested_tspan_is_flattened_into_the_texts_list() {
+        let svg = tspan_svg_doc(r#"<tspan font-weight="bold">a<tspan font-style="italic">b</tspan>c</tspan>"#);
+        let doc = svg_to_document(&svg);
+        let Element::Text(t) = &*doc.layers[0].children().unwrap()[0] else { panic!("expected Text"); };
+        let got: Vec<_> = t.tspans.iter()
+            .map(|t| (t.id, t.content.as_str(), t.font_weight.as_deref(), t.font_style.as_deref())).collect();
+        assert_eq!(got, [(0, "a", Some("bold"), None), (1, "b", Some("bold"), Some("italic")), (2, "c", Some("bold"), None)]);
     }
 
     #[test]

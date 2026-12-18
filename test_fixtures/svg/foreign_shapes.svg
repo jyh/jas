@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Generator: another program, export="1", shapes="all" -->
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [
+  <!-- a > in a comment ends nothing -->
+  <!ENTITY ns_svg "http://www.w3.org/2000/svg">
+  <!ENTITY red "#f00">
+]>
+<?xml-stylesheet href="none.css"?>
+<svg xmlns="&ns_svg;" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 200 400" width="200" height="400">
+  <!-- What other programs write that this app does not. Its twin,
+       foreign_shapes_plain.svg, is the same document as this app would write
+       it, and the two must import identically. -->
+  <defs>
+    <g><symbol id="glyph" overflow="visible"><path style="stroke:none" d="M0 0L9 0L9 9z"/></symbol></g>
+    <symbol id="icon" viewBox="0 0 10 10"><rect width="10" height="10"/><rect x="2" y="2" width="4" height="4" fill="#fff"/></symbol>
+    <circle id="dot" r="5"/>
+    <g id="pair"><use href="#dot" x="110"/><use href="#dot" x="130"/></g>
+    <g id="logo"><rect width="9" height="9" fill="#0f0" stroke="none"/></g>
+    <rect id="tinted" width="9" height="9" fill="currentColor" stroke="none"/>
+    <text id="word" fill="#000" stroke="none">ab</text>
+    <symbol><rect id="inner" width="9" height="9" fill="#0f0" stroke="none"/></symbol>
+    <rect id="faint" width="9" height="9" opacity="0.5"/>
+    <linearGradient id="fade"><stop offset="0" stop-color="#f00"/><stop offset="1" stop-color="#00f"/></linearGradient>
+    <g id="loop"><use href="#loop"/></g>
+  </defs>
+  <g inkscape:groupmode="layer" inkscape:label="Salt
+&amp; &quot;Pepper&quot; &#8212; &amp;lt;">
+    <!-- an entity the file declares -->
+    <rect x="10" y="0" width="30" height="12" fill="&red;"/>
+    <!-- points with no commas, and with nothing but commas -->
+    <polygon points="10 20 40 20 40 32"/>
+    <polygon points="10,40,40,40,40,52"/>
+    <polyline points="10, 60 40, 60 40, 72"/>
+    <polygon points="10,80-40,80-40-92"/>
+    <!-- a path with no spaces it can do without -->
+    <path d="M.5.5 10-5l.5.5-1e1-.5zM10 100H40V112z"/>
+    <!-- an arc whose flags run into the next number -->
+    <path d="M10 120a15 6 0 0130 0 15 6 0 1130 0"/>
+    <!-- a command said once for several segments -->
+    <path d="M10 140 40 140 40 152C40 150 30 150 25 152 20 154 15 154 10 152Q12 148 14 150 16 152 18 150"/>
+    <path d="m10 160 30 0 0 12c0 -2 -10 -2 -15 0 -5 2 -10 2 -15 0z"/>
+    <!-- lengths with units -->
+    <rect x="10px" y="180" width="1in" height="12pt" fill="none" stroke="#00f" stroke-width="3px" stroke-dasharray="4px, 2px"/>
+    <g fill="none" stroke="#00f" stroke-width="1pc"><line x1="10" y1="200" x2="1in" y2="200"/></g>
+    <!-- a page-wide rectangle, and parts of the page -->
+    <rect width="100%" height="5%" fill="white"/>
+    <ellipse cx="50%" cy="50%" rx="10%" ry="5%"/>
+    <!-- opacity by percent -->
+    <rect x="10" y="220" width="30" height="12" opacity="50%" fill-opacity="25%"/>
+    <!-- one corner radius is both -->
+    <rect x="10" y="240" width="30" height="12" rx="4"/>
+    <rect x="60" y="240" width="30" height="12" rx="auto" ry="4"/>
+    <!-- colours -->
+    <rect x="10" y="260" width="30" height="12" fill="rgb(100%, 0%, 20%)"/>
+    <rect x="60" y="260" width="30" height="12" fill="rgb(255 128 0)"/>
+    <rect x="110" y="260" width="30" height="12" fill="rgb(255 128 0 / 50%)"/>
+    <rect x="10" y="280" width="30" height="12" fill="hsl(-240, 100%, 50%)"/>
+    <rect x="60" y="280" width="30" height="12" fill="hsla(240deg 100% 50% / 0.5)"/>
+    <g fill="#f00"><rect x="110" y="280" width="30" height="12" fill="initial"/><rect x="150" y="280" width="30" height="12" fill="unset"/></g>
+    <!-- a transform with no spaces it can do without -->
+    <g transform="translate(5-5)scale(.5.25)"><rect x="10" y="300" width="30" height="12"/></g>
+    <!-- a link is a group -->
+    <a href="https://example.org" transform="translate(2,3)" opacity="0.5"><rect x="10" y="320" width="30" height="12"/></a>
+    <!-- a switch draws the first it can: not the extension, not the other language -->
+    <switch>
+      <foreignObject requiredExtensions="http://example.org/private" width="1" height="1"/>
+      <g requiredExtensions="http://example.org/private"><rect width="1" height="1"/></g>
+      <rect systemLanguage="xx" width="2" height="2"/>
+      <g><rect x="10" y="340" width="30" height="12"/></g>
+      <rect width="3" height="3"/>
+    </switch>
+    <!-- a drawing in a drawing: moved, and scaled to fit, centred -->
+    <svg x="10" y="360" width="40" height="20" viewBox="5 5 10 10" fill="#f00"><rect x="5" y="5" width="50%" height="10"/></svg>
+    <svg x="60" y="360" width="40" height="20" viewBox="0 0 10 10" preserveAspectRatio="none"><rect width="10" height="10"/></svg>
+    <svg x="110" y="360" width="40" height="20" viewBox="0 0 10 10" preserveAspectRatio="xMaxYMin slice"><rect width="10" height="10"/></svg>
+    <svg><rect x="160" y="360" width="30" height="12"/></svg>
+    <!-- a letter of a chart: a symbol, painted where it is used -->
+    <g fill="#f00"><use xlink:href="#glyph" x="110" y="20"/><use xlink:href="#glyph" x="130" y="20" fill="#00f"/></g>
+    <!-- a symbol as large as its use says -->
+    <use href="#icon" x="110" y="40" width="20" height="20"/>
+    <!-- a shape kept in a group's own definitions, with a transform of its own -->
+    <g><defs><path id="tick" d="M0 0L0 7" style="stroke:#000" transform="scale(2)"/></defs><use href="#tick" x="110" y="70" style="stroke-width:3"/></g>
+    <!-- a definition that says no paint takes it from each use -->
+    <use href="#dot" x="110" y="100" fill="#f00" opacity="0.5"/><use href="#dot" transform="translate(130,100)"/>
+    <!-- a use of a use -->
+    <use href="#pair" y="120" fill="#00f"/>
+    <!-- a definition that says all its own paint is drawn by reference -->
+    <use href="#logo" x="110" y="140"/>
+    <!-- paint by the colour where it stands, and a word in the font there -->
+    <g color="#f00"><use href="#tinted" x="150" y="20"/></g>
+    <g font-size="10"><use href="#word" x="150" y="50"/></g>
+    <!-- a shape in a symbol, which no document holds -->
+    <use href="#inner" x="150" y="60"/>
+    <!-- two opacities -->
+    <use href="#faint" x="150" y="80" opacity="0.5"/>
+    <!-- a stretched shape of this app's, in a group's own definitions -->
+    <g><defs><g id="wide" data-jas-live="transformed" data-jas-scale-strokes="false" data-jas-matrix="matrix(2,0,0,1,0,0)" transform="matrix(2,0,0,1,0,0)"><rect width="9" height="9" fill="#00f" stroke="none"/></g></defs><use href="#wide" x="150" y="100"/></g>
+    <!-- a gradient named in quotes -->
+    <rect x="150" y="120" width="30" height="12" fill="url('#fade')"/>
+    <!-- one that draws itself, and one of nothing -->
+    <use href="#loop"/>
+  </g>
+</svg>

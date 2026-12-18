@@ -346,6 +346,9 @@ pub(crate) mod tests {
             // Row 541: the twin of inherited_paint.svg, whose golden is a COPY
             // of this one, as the pair above.
             "inherited_paint_inlined",
+            // Row 548: the twins of foreign_shapes.svg and foreign_text.svg,
+            // as the pair above.
+            "foreign_shapes_plain", "foreign_text_plain",
             // Symbols P1 (SYMBOLS.md §10): a <defs> master (m1) + an instance
             // (<use> -> i1) parses to the canonical `symbols` array + the
             // layer's reference. Rust is the canonical generator.
@@ -419,6 +422,7 @@ pub(crate) mod tests {
             // attributes, and that export reads back to the same document.
             "css_class_paint", "css_class_paint_inlined",
             "inherited_paint", "inherited_paint_inlined",
+            "foreign_shapes", "foreign_shapes_plain", "foreign_text", "foreign_text_plain",
         ];
         for name in &names {
             assert_svg_roundtrip(name);
@@ -462,6 +466,24 @@ pub(crate) mod tests {
         assert_svg_parse("inherited_paint_inlined");
         assert_svg_parse("inherited_paint");
         assert_eq!(read_fixture("expected/inherited_paint.json"), read_fixture("expected/inherited_paint_inlined.json"));
+    }
+
+    /// Row 548: every shape and every word another program writes is in the
+    /// import, where and as large as any viewer draws it. Each twin is the same
+    /// document written as this app writes one, so its golden is the expected
+    /// import of the foreign file.
+    #[test]
+    fn svg_parse_foreign_shapes() {
+        assert_svg_parse("foreign_shapes_plain");
+        assert_svg_parse("foreign_shapes");
+        assert_eq!(read_fixture("expected/foreign_shapes.json"), read_fixture("expected/foreign_shapes_plain.json"));
+    }
+
+    #[test]
+    fn svg_parse_foreign_text() {
+        assert_svg_parse("foreign_text_plain");
+        assert_svg_parse("foreign_text");
+        assert_eq!(read_fixture("expected/foreign_text.json"), read_fixture("expected/foreign_text_plain.json"));
     }
 
     #[test]
