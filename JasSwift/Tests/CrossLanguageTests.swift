@@ -109,6 +109,7 @@ private func assertSvgRoundtrip(_ name: String) {
         // back to the same document. Mirrors the Rust registration.
         "css_class_paint", "css_class_paint_inlined",
         "inherited_paint", "inherited_paint_inlined",
+        "foreign_shapes", "foreign_shapes_plain", "foreign_text", "foreign_text_plain",
     ]
     for name in names { assertSvgRoundtrip(name) }
 }
@@ -272,6 +273,17 @@ private func hrefRectFillGradient(_ defs: String, _ fill: String = "g") -> Gradi
 @Test func svgParseInheritedPaint() {
     assertSvgParse("inherited_paint_inlined")
     assertSvgParse("inherited_paint")
+}
+/// Row 548: every shape and every word another program writes is in the import,
+/// where and as large as any viewer draws it. Each twin is the same document
+/// written as this app writes one. Mirrors the Rust arms.
+@Test func svgParseForeignShapes() {
+    assertSvgParse("foreign_shapes_plain")
+    assertSvgParse("foreign_shapes")
+}
+@Test func svgParseForeignText() {
+    assertSvgParse("foreign_text_plain")
+    assertSvgParse("foreign_text")
 }
 @Test func cssClassPaintGoldensAreOneDocument() {
     #expect(readFixture("expected/css_class_paint.json")

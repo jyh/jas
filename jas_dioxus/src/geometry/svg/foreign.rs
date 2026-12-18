@@ -1,0 +1,665 @@
+//! An SVG from another program, settled into the SVG this app writes.
+//!
+//! The element readers in the parent module read one dialect: a plain number
+//! for a length, a shape's paint written on the shape, a text as a flat list
+//! of tspans. Other programs write the rest of SVG, and what a reader does not
+//! know it drops without a word. So the whole difference is settled HERE, once,
+//! on the XML tree, before any element is read, and no reader has to know
+//! where a value came from:
+//!
+//! * a link (`<a>`), a `<switch>` and a drawing inside a drawing are groups;
+//! * a length with a unit or a percentage is a number of user units, an
+//!   opacity by percent a fraction, and one corner radius is both;
+//! * a shape wears the paint, and a text the font, that it takes from above;
+//! * the letters of a text are a flat list of tspans, those beside a tspan and
+//!   those inside a nested one included, with the file's own layout (its
+//!   indentation and line ends) folded as any viewer folds it.
+//!
+//! A file this app wrote comes out as it went in. Mirrored in JasSwift's
+//! `SvgForeign.swift`; the shared vectors are `test_fixtures/svg/foreign_shapes.svg`,
+//! `foreign_text.svg` and `inherited_paint.svg`, each against a twin written
+//! as this app writes.
+
+use super::{fmt, strip_ns, XmlNode};
+use std::collections::HashMap;
+
+/// The paint SVG hands down: what a shape does not name is its parent's.
+const PAINT: &[&str] = &[
+    "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
+    "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray",
+];
+/// The font and layout a text takes from above it. (A decoration is not
+/// inherited, it is drawn across everything inside: the same thing here.)
+const FONT: &[&str] = &[
+    "font-family", "font-size", "font-weight", "font-style", "font-variant", "text-transform", "text-anchor",
+    "text-decoration", "letter-spacing", "line-height",
+];
+/// The shapes a reader reads, text aside.
+const SHAPES: &[&str] = &["rect", "circle", "ellipse", "line", "polyline", "polygon", "path"];
+/// What a tspan says of its own place, which nothing inside it repeats.
+const PLACE: &[&str] = &["x", "y", "dx", "dy", "rotate", "transform", "id", "class", "style", "textLength"];
+
+// ---------------------------------------------------------------------------
+// Numbers
+// ---------------------------------------------------------------------------
+
+/// The numbers of an SVG list. Commas and spaces between them are optional
+/// wherever the next number can only be the next number (`1-2`, `.5.5`), which
+/// is how every program that makes files small writes them.
+pub(super) struct Numbers<'a> {
+    s: &'a str,
+}
+
+impl<'a> Numbers<'a> {
+    pub(super) fn new(s: &'a str) -> Self {
+        Numbers { s }
+    }
+
+    /// What is left after the separators.
+    pub(super) fn rest(&mut self) -> &'a str {
+        self.s = self.s.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == ',');
+        self.s
+    }
+
+    /// The next number; `None`, with nothing taken, when there is none.
+    pub(super) fn next(&mut self) -> Option<f64> {
+        let b = self.rest().as_bytes();
+        let digits = |mut i: usize| { while b.get(i).is_some_and(u8::is_ascii_digit) { i += 1; } i };
+        let start = usize::from(matches!(b.first(), Some(b'-' | b'+')));
+        let mut end = digits(start);
+        let mut any = end > start;
+        if b.get(end) == Some(&b'.') {
+            let after = digits(end + 1);
+            any |= after > end + 1;
+            end = after;
+        }
+        if !any {
+            return None;
+        }
+        if matches!(b.get(end), Some(b'e' | b'E')) {
+            let sign = end + 1 + usize::from(matches!(b.get(end + 1), Some(b'-' | b'+')));
+            let after = digits(sign);
+            if after > sign { end = after; }
+        }
+        let v = self.s[..end].parse().ok()?;
+        self.s = &self.s[end..];
+        Some(v)
+    }
+
+    /// An arc's flag: ONE digit, 0 or 1, which may run into the next number.
+    pub(super) fn flag(&mut self) -> Option<f64> {
+        let v = match self.rest().as_bytes().first() {
+            Some(b'0') => 0.0,
+            Some(b'1') => 1.0,
+            _ => return None,
+        };
+        self.s = &self.s[1..];
+        Some(v)
+    }
+
+    /// Pass over one character.
+    pub(super) fn skip(&mut self, c: char) {
+        self.s = &self.s[c.len_utf8()..];
+    }
+
+    /// Every number up to the first thing that is not one.
+    pub(super) fn list(mut self) -> Vec<f64> {
+        std::iter::from_fn(|| self.next()).collect()
+    }
+
+    /// Every number, or `None` when anything else is there.
+    pub(super) fn all(mut self) -> Option<Vec<f64>> {
+        let v: Vec<f64> = std::iter::from_fn(|| self.next()).collect();
+        self.rest().is_empty().then_some(v)
+    }
+}
+
+/// A length in user units: a number, one with a unit, or a percentage of
+/// `whole`. `None` for a word (`auto`) and for a unit this cannot read.
+fn length(s: &str, whole: f64, font: f64) -> Option<f64> {
+    let mut n = Numbers::new(s);
+    let v = n.next()?;
+    let per = match n.rest().trim().to_ascii_lowercase().as_str() {
+        "" | "px" => 1.0,
+        "in" => 96.0,
+        "cm" => 96.0 / 2.54,
+        "mm" => 96.0 / 25.4,
+        "pt" => 96.0 / 72.0,
+        "pc" => 16.0,
+        "em" | "rem" => font,
+        "ex" | "ch" => font / 2.0,
+        "%" => return Some(v * whole / 100.0),
+        _ => return None,
+    };
+    Some(v * per)
+}
+
+/// A font size, in user units, inside a parent's.
+fn font_size(s: &str, parent: f64) -> Option<f64> {
+    match s.trim() {
+        "xx-small" => Some(9.0),
+        "x-small" => Some(10.0),
+        "small" => Some(13.0),
+        "medium" => Some(16.0),
+        "large" => Some(18.0),
+        "x-large" => Some(24.0),
+        "xx-large" => Some(32.0),
+        "smaller" => Some(parent / 1.2),
+        "larger" => Some(parent * 1.2),
+        s => length(s, parent, parent),
+    }
+}
+
+/// A `font` in one word: `[style] [variant] [weight] size[/line] family`. Each
+/// part it holds, or resets by leaving out, is written on the node unless the
+/// node says that part itself.
+fn open_font(node: &mut XmlNode) {
+    let Some(font) = node.attrs.remove("font") else { return };
+    let mut parts: HashMap<&str, String> = HashMap::from([
+        ("font-style", "normal".into()), ("font-weight", "normal".into()), ("font-variant", "".into()), ("line-height", "".into()),
+    ]);
+    let mut rest = font.trim();
+    let size = loop {
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let word = &rest[..end];
+        if word.is_empty() { return; }
+        rest = rest[end..].trim_start();
+        match word {
+            "normal" => {}
+            "italic" | "oblique" => { parts.insert("font-style", word.into()); }
+            "small-caps" => { parts.insert("font-variant", word.into()); }
+            "bold" | "bolder" | "lighter" => { parts.insert("font-weight", word.into()); }
+            w if w.parse::<f64>().is_ok() => { parts.insert("font-weight", word.into()); }
+            w if w.ends_with("condensed") || w.ends_with("expanded") => {}
+            _ => break word,
+        }
+    };
+    let (size, line) = size.split_once('/').unwrap_or((size, ""));
+    if rest.is_empty() || font_size(size, 16.0).is_none() { return; }
+    parts.insert("font-size", size.into());
+    parts.insert("line-height", line.into());
+    parts.insert("font-family", rest.into());
+    for (p, v) in parts {
+        node.attrs.entry(p.to_string()).or_insert(v);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The walk
+// ---------------------------------------------------------------------------
+
+/// What a node takes from the ones above it.
+#[derive(Clone)]
+struct Above {
+    named: HashMap<&'static str, String>,
+    /// The nearest drawing's own size, which a percentage is a part of.
+    wide: f64,
+    tall: f64,
+    font: f64,
+    /// `xml:space="preserve"`, or a style that says the same.
+    keep_spaces: bool,
+    /// Points in a user unit.
+    unit: f64,
+}
+
+/// Settle a whole file, its style sheet already applied.
+pub(super) fn settle(root: &mut XmlNode, unit: f64) {
+    let (wide, tall) = match view_box(root) {
+        Some([_, _, w, h]) => (w, h),
+        None => {
+            let side = |p, or| root.attrs.get(p).and_then(|v| length(v, or, 16.0)).unwrap_or(or);
+            (side("width", 300.0), side("height", 150.0))
+        }
+    };
+    settle_node(root, &Above { named: HashMap::new(), wide, tall, font: 16.0, keep_spaces: false, unit }, true);
+}
+
+fn view_box(node: &XmlNode) -> Option<[f64; 4]> {
+    let v: [f64; 4] = Numbers::new(node.attrs.get("viewBox")?).list().try_into().ok()?;
+    (v[2] > 0.0 && v[3] > 0.0).then_some(v)
+}
+
+fn settle_node(node: &mut XmlNode, above: &Above, root: bool) {
+    let mut here = above.clone();
+    open_font(node);
+    take_named(node, &mut here);
+    let tag = strip_ns(&node.tag).to_string();
+    match tag.as_str() {
+        "a" => node.tag = "g".into(),
+        "switch" => {
+            node.tag = "g".into();
+            let chosen = first_drawn(&node.children).map(|i| node.children.swap_remove(i));
+            node.children = chosen.into_iter().collect();
+        }
+        "svg" if !root => open_inner_drawing(node, &mut here),
+        "text" => return settle_text(node, here),
+        t if SHAPES.contains(&t) => {
+            plain_lengths(node, &here);
+            if t == "rect" { both_corners(node); }
+            if t != "line" { here.named.entry("fill").or_insert_with(|| BLACK.into()); }
+            write_named(node, &here.named, PAINT);
+            return;
+        }
+        _ => {}
+    }
+    // A live shape's paint is its wrapper's and goes no further.
+    if node.attrs.contains_key("data-jas-live") { here.named.clear(); }
+    for child in &mut node.children { settle_node(child, &here, false); }
+}
+
+const BLACK: &str = "rgb(0,0,0)";
+
+/// Take what this node says over what is above it, each value made plain.
+fn take_named(node: &mut XmlNode, here: &mut Above) {
+    if let Some(s) = node.attrs.get("font-size").map(|v| v.trim().to_string()) {
+        match font_size(&s, here.font) {
+            Some(v) => { here.font = v; node.attrs.insert("font-size".into(), plain(&s, v)); }
+            None => { node.attrs.remove("font-size"); }
+        }
+    }
+    match node.attrs.get("xml:space").map(String::as_str) {
+        Some("preserve") => here.keep_spaces = true,
+        Some("default") => here.keep_spaces = false,
+        _ => {}
+    }
+    if let Some(style) = node.attrs.get("style")
+        && let Some(at) = style.find("white-space") {
+            let v = style[at + 11..].trim_start_matches([' ', ':']);
+            here.keep_spaces = v.starts_with("pre") && !v.starts_with("pre-line");
+        }
+    let diagonal = ((here.wide * here.wide + here.tall * here.tall) / 2.0).sqrt();
+    let font = here.font;
+    for p in ["opacity", "fill-opacity", "stroke-opacity"] { remake(node, p, |s| length(s, 1.0, 1.0)); }
+    remake(node, "stroke-width", |s| length(s, diagonal, font));
+    if let Some(list) = node.attrs.get("stroke-dasharray").filter(|s| s.contains(|c: char| c == '%' || c.is_ascii_alphabetic())) {
+        let each: Option<Vec<String>> = list.split(|c: char| c == ',' || c.is_ascii_whitespace())
+            .filter(|t| !t.is_empty()).map(|t| length(t, diagonal, font).map(|v| v.to_string())).collect();
+        if let Some(each) = each { node.attrs.insert("stroke-dasharray".into(), each.join(" ")); }
+    }
+    for p in PAINT.iter().chain(FONT).copied().chain(["color"]) {
+        let Some(v) = node.attrs.get(p).map(|v| v.trim()) else { continue };
+        match v {
+            "inherit" | "unset" | "revert" => {}
+            "initial" => { here.named.remove(p); }
+            // `url("#g")` is `url(#g)`.
+            _ if v.starts_with("url(") => { here.named.insert(p, v.replace(['"', '\''], "")); }
+            _ => { here.named.insert(p, v.to_string()); }
+        }
+    }
+}
+
+/// The spelling of a value: the file's own when it was a number already.
+fn plain(said: &str, v: f64) -> String {
+    if said.parse::<f64>().is_ok() { said.to_string() } else { v.to_string() }
+}
+
+/// Make one attribute a number; a word in its place leaves the default.
+fn remake(node: &mut XmlNode, p: &str, read: impl Fn(&str) -> Option<f64>) {
+    let Some(s) = node.attrs.get(p).map(|s| s.trim().to_string()) else { return };
+    if s.parse::<f64>().is_ok() || matches!(s.as_str(), "inherit" | "unset" | "revert" | "initial") { return; }
+    match read(&s) {
+        Some(v) => { node.attrs.insert(p.to_string(), v.to_string()); }
+        None => { node.attrs.remove(p); }
+    }
+}
+
+/// Every length a shape is placed by, in user units.
+fn plain_lengths(node: &mut XmlNode, here: &Above) {
+    let diagonal = ((here.wide * here.wide + here.tall * here.tall) / 2.0).sqrt();
+    for p in ["x", "width", "cx", "rx", "x1", "x2"] { remake(node, p, |s| length(s, here.wide, here.font)); }
+    for p in ["y", "height", "cy", "ry", "y1", "y2"] { remake(node, p, |s| length(s, here.tall, here.font)); }
+    remake(node, "r", |s| length(s, diagonal, here.font));
+}
+
+/// A rectangle that names one corner radius has both.
+fn both_corners(node: &mut XmlNode) {
+    match (node.attrs.get("rx").cloned(), node.attrs.get("ry").cloned()) {
+        (Some(v), None) => { node.attrs.insert("ry".into(), v); }
+        (None, Some(v)) => { node.attrs.insert("rx".into(), v); }
+        _ => {}
+    }
+}
+
+/// Write on a node what it takes from above, for the properties it reads.
+fn write_named(node: &mut XmlNode, named: &HashMap<&'static str, String>, which: &[&str]) {
+    let current = named.get("color").map(String::as_str).unwrap_or(BLACK);
+    for p in which {
+        match named.get(p) {
+            Some(v) if v.eq_ignore_ascii_case("currentcolor") => { node.attrs.insert(p.to_string(), current.to_string()); }
+            Some(v) => { node.attrs.insert(p.to_string(), v.clone()); }
+            None => { node.attrs.remove(*p); }
+        }
+    }
+}
+
+/// The child a `<switch>` draws: the first this app can read that asks for no
+/// private extension and no language, else the first that asks for no extension.
+fn first_drawn(children: &[XmlNode]) -> Option<usize> {
+    let can = |c: &XmlNode| {
+        let t = strip_ns(&c.tag);
+        (SHAPES.contains(&t) || ["g", "a", "switch", "svg", "use", "text"].contains(&t))
+            && !c.attrs.contains_key("requiredExtensions")
+    };
+    children.iter().position(|c| can(c) && !c.attrs.contains_key("systemLanguage"))
+        .or_else(|| children.iter().position(can))
+}
+
+/// A drawing in a drawing is a group, moved to its place and scaled so its
+/// `viewBox` fits (SVG 1.1 §7.8). What it would clip is kept.
+fn open_inner_drawing(node: &mut XmlNode, here: &mut Above) {
+    let side = |p: &str, whole: f64, or: f64| node.attrs.get(p).and_then(|v| length(v, whole, here.font)).unwrap_or(or);
+    let (x, y) = (side("x", here.wide, 0.0), side("y", here.tall, 0.0));
+    let (w, h) = (side("width", here.wide, here.wide), side("height", here.tall, here.tall));
+    node.tag = "g".into();
+    let (mut sx, mut sy, mut tx, mut ty) = (1.0, 1.0, x, y);
+    (here.wide, here.tall) = (w, h);
+    if let Some([bx, by, bw, bh]) = view_box(node) {
+        (sx, sy) = (w / bw, h / bh);
+        let fit = node.attrs.get("preserveAspectRatio").map(String::as_str).unwrap_or("xMidYMid");
+        if !fit.contains("none") {
+            let s = if fit.contains("slice") { sx.max(sy) } else { sx.min(sy) };
+            (sx, sy) = (s, s);
+        }
+        let share = |min: &str, max: &str| if fit.contains(min) { 0.0 } else if fit.contains(max) { 1.0 } else { 0.5 };
+        tx = x - bx * sx + (w - bw * sx) * share("xMin", "xMax");
+        ty = y - by * sy + (h - bh * sy) * share("YMin", "YMax");
+        (here.wide, here.tall) = (bw, bh);
+    }
+    if (sx, sy, tx, ty) != (1.0, 1.0, 0.0, 0.0) {
+        let outer = node.attrs.get("transform").map(|t| format!("{t} ")).unwrap_or_default();
+        node.attrs.insert("transform".into(), format!("{outer}matrix({sx},0,0,{sy},{tx},{ty})"));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Text
+// ---------------------------------------------------------------------------
+
+/// Letters in a row that say the same things. `bare` letters stand beside the
+/// tspans, in none.
+struct Run {
+    attrs: HashMap<String, String>,
+    named: HashMap<&'static str, String>,
+    text: String,
+    bare: bool,
+    keep_spaces: bool,
+}
+
+/// Whether a text is spelled as this app spells one, letters and all. Its
+/// words are then taken as they are: the flat text of an old file does not say
+/// that its double spaces and its line ends are meant.
+fn is_ours(node: &XmlNode) -> bool {
+    ["font-family", "font-size", "fill", "stroke"].iter().all(|p| node.attrs.contains_key(*p))
+        && !node.attrs.contains_key("class")
+        && node.attrs.get("style").is_none_or(|s| s.starts_with("inline-size"))
+}
+
+fn settle_text(node: &mut XmlNode, mut here: Above) {
+    let ours = is_ours(node);
+    here.keep_spaces |= ours;
+    if !ours {
+        for p in ["x", "y"] {
+            if let Some(v) = node.attrs.get(p).and_then(|s| first_length(s, if p == "x" { here.wide } else { here.tall }, here.font)) {
+                node.attrs.insert(p.into(), v);
+            }
+        }
+        if let Some(v) = here.named.get("letter-spacing") {
+            let em = length(v, 0.0, here.font).filter(|v| *v != 0.0 && here.font > 0.0).map(|v| format!("{}em", fmt(v / here.font)));
+            here.named.insert("letter-spacing", em.unwrap_or_default());
+        }
+        if let Some(v) = here.named.get("line-height") {
+            let px = v.parse::<f64>().ok().map(|n| n * here.font).or_else(|| length(v, here.font, here.font));
+            here.named.insert("line-height", px.map(|v| format!("{}pt", fmt(v * here.unit))).unwrap_or_default());
+        }
+    }
+    // Text on a path holds its letters one level down, and may be painted there.
+    let path = node.children.iter().position(|c| strip_ns(&c.tag) == "textPath");
+    if let Some(i) = path { take_named(&mut node.children[i], &mut here); }
+    let holder = match path { Some(i) => &mut node.children[i], None => &mut *node };
+    let mut runs = Vec::new();
+    gather(holder, None, &here, ours, &mut runs);
+    fold_spaces(&mut runs);
+    runs.retain(|r| !(r.bare && r.text.is_empty()));
+    let has_tspans = runs.iter().any(|r| !r.bare);
+    // The model keeps one paint for a whole text. Where every letter wears the
+    // same, that is the text's, whichever element said it.
+    let mut paints = runs.iter().filter(|r| !r.text.trim().is_empty()).map(|r| paint_of(&r.named));
+    if let Some(first) = paints.next() && paints.all(|p| p == first) {
+        for p in PAINT.iter().copied().chain(["color"]) {
+            match first.get(p) { Some(v) => here.named.insert(p, v.clone()), None => here.named.remove(p) };
+        }
+    }
+    holder.children.retain(|c| !matches!(strip_ns(&c.tag), TEXT | "tspan" | "a"));
+    if has_tspans {
+        holder.text = String::new();
+        holder.children.extend(runs.into_iter().map(|r| XmlNode { tag: "tspan".into(), attrs: r.attrs, children: Vec::new(), text: r.text }));
+    } else {
+        holder.text = runs.into_iter().map(|r| r.text).collect();
+    }
+    here.named.entry("fill").or_insert_with(|| BLACK.into());
+    write_named(node, &here.named, PAINT);
+    write_named(node, &here.named, FONT);
+}
+
+/// The tag of a piece of text between elements, in the order the file has it.
+pub(super) const TEXT: &str = "#text";
+
+/// The first of a list of places, one for each letter.
+fn first_length(s: &str, whole: f64, font: f64) -> Option<String> {
+    if s.trim().parse::<f64>().is_ok() { return None; }
+    let first = s.split(|c: char| c == ',' || c.is_ascii_whitespace()).find(|t| !t.is_empty())?;
+    length(first, whole, font).map(|v| v.to_string())
+}
+
+/// The paint a run of letters is drawn with, `currentColor` settled.
+fn paint_of(named: &HashMap<&'static str, String>) -> HashMap<&'static str, String> {
+    let color = named.get("color").cloned().unwrap_or_else(|| BLACK.into());
+    let mut paint: HashMap<_, _> = PAINT.iter().copied().filter_map(|p| named.get(p).map(|v| {
+        (p, if v.eq_ignore_ascii_case("currentcolor") { color.clone() } else { v.clone() })
+    })).collect();
+    paint.entry("fill").or_insert_with(|| BLACK.into());
+    paint
+}
+
+/// Every run of letters under `node`, in order. `outer` is the tspan they are
+/// in, as a list of what it says; `None` for the text itself.
+fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Above, ours: bool, out: &mut Vec<Run>) {
+    let mut own = outer.cloned();
+    for mut child in std::mem::take(&mut node.children) {
+        match strip_ns(&child.tag) {
+            TEXT => {
+                out.push(Run {
+                    attrs: own.clone().unwrap_or_default(), named: here.named.clone(), text: std::mem::take(&mut child.text),
+                    bare: own.is_none(), keep_spaces: here.keep_spaces,
+                });
+                // A place is the first letters' alone.
+                if let Some(own) = &mut own { for p in PLACE { own.remove(*p); } }
+            }
+            "tspan" | "a" => {
+                let link = strip_ns(&child.tag) == "a";
+                let mut inner = here.clone();
+                open_font(&mut child);
+                take_named(&mut child, &mut inner);
+                if !ours { tspan_spacing(&mut child, &inner); }
+                let mut says = if link { HashMap::new() } else { child.attrs.clone() };
+                for (p, v) in own.iter().flatten().filter(|(p, _)| !PLACE.contains(&p.as_str())) {
+                    says.entry(p.clone()).or_insert_with(|| v.clone());
+                }
+                let before = out.len();
+                gather(&mut child, (!link || own.is_some()).then_some(&says), &inner, ours, out);
+                // An empty tspan of the text's own: a paragraph mark.
+                if out.len() == before && own.is_none() && !link {
+                    out.push(Run { attrs: says, named: inner.named, text: String::new(), bare: false, keep_spaces: inner.keep_spaces });
+                }
+            }
+            _ => node.children.push(child),
+        }
+    }
+}
+
+/// A tspan's letter spacing is in em here, and its line height a multiple of
+/// its size (TSPAN.md); a file may say either in any unit.
+fn tspan_spacing(node: &mut XmlNode, here: &Above) {
+    if let Some(v) = node.attrs.remove("letter-spacing")
+        && let Some(v) = length(&v, 0.0, here.font).filter(|_| here.font > 0.0) {
+            node.attrs.insert("letter-spacing".into(), format!("{}em", fmt(v / here.font)));
+        }
+    remake(node, "line-height", |s| length(s, here.font, here.font).filter(|_| here.font > 0.0).map(|v| v / here.font));
+}
+
+/// Fold the file's own layout: a run of spaces, tabs and line ends is one
+/// space, and none at either end of the text. A run that was all layout is left
+/// empty and `bare`, which is to say gone. Where the file says to keep its
+/// spaces they are kept, but for the indentation between two tspans.
+fn fold_spaces(runs: &mut [Run]) {
+    let mut after_space = true;
+    let alone = runs.len() == 1;
+    for r in runs.iter_mut() {
+        if r.keep_spaces {
+            if r.bare && !alone && r.text.contains('\n') && r.text.trim().is_empty() { r.text.clear(); }
+            if let Some(last) = r.text.chars().last() { after_space = last == ' '; }
+            continue;
+        }
+        let mut folded = String::with_capacity(r.text.len());
+        for c in r.text.chars() {
+            let space = matches!(c, ' ' | '\t' | '\n' | '\r');
+            if !(space && after_space) { folded.push(if space { ' ' } else { c }); }
+            after_space = space;
+        }
+        r.bare |= folded.is_empty() && !r.text.is_empty();
+        r.text = folded;
+    }
+    if let Some(last) = runs.iter_mut().rev().find(|r| !r.text.is_empty())
+        && !last.keep_spaces && last.text.ends_with(' ') {
+            last.text.pop();
+            last.bare |= last.text.is_empty();
+        }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::{document_to_svg, parse_xml, svg_to_document, try_svg_to_document};
+    use crate::geometry::element::{Element, PathCommand, TextElem};
+
+    fn one(body: &str) -> Element {
+        let doc = svg_to_document(&format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">{body}</svg>"#));
+        (*doc.layers[0].children().unwrap()[0]).clone()
+    }
+    fn text(body: &str) -> TextElem {
+        let Element::Text(t) = one(body) else { panic!("expected a text") };
+        t
+    }
+
+    /// A tree as a list of lines, the pieces of text aside: they are the
+    /// node's own `text` a second time.
+    fn lines(n: &XmlNode, out: &mut Vec<String>) {
+        let mut attrs: Vec<_> = n.attrs.iter().collect();
+        attrs.sort();
+        out.push(format!("{} {attrs:?} {:?}", n.tag, n.text));
+        for c in n.children.iter().filter(|c| c.tag != TEXT) { lines(c, out); }
+    }
+
+    /// A file this app wrote passes through unchanged, node by node: every
+    /// fixture, as Save writes it.
+    #[test]
+    fn a_file_this_app_wrote_is_not_touched() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../test_fixtures/svg");
+        let mut seen = 0;
+        for f in std::fs::read_dir(dir).unwrap() {
+            let f = f.unwrap().path();
+            if f.extension().is_none_or(|e| e != "svg") { continue; }
+            let saved = document_to_svg(&svg_to_document(&std::fs::read_to_string(&f).unwrap()));
+            let (mut before, mut after) = (Vec::new(), Vec::new());
+            let mut tree = parse_xml(&saved).unwrap();
+            lines(&tree, &mut before);
+            settle(&mut tree, 0.75);
+            lines(&tree, &mut after);
+            assert_eq!(after, before, "{}", f.display());
+            seen += before.len();
+        }
+        assert!(seen > 500, "the saved fixtures hold {seen} nodes");
+        // The control: a file from another program is changed.
+        let mut tree = parse_xml(&std::fs::read_to_string(format!("{dir}/foreign_text.svg")).unwrap()).unwrap();
+        let (mut before, mut after) = (Vec::new(), Vec::new());
+        lines(&tree, &mut before);
+        settle(&mut tree, 0.75);
+        lines(&tree, &mut after);
+        assert_ne!(after, before);
+    }
+
+    #[test]
+    fn a_number_ends_where_the_next_can_only_begin() {
+        let all = |s| Numbers::new(s).all();
+        assert_eq!(all("1-2.5.5,+3e1 4e-1"), Some(vec![1.0, -2.5, 0.5, 30.0, 0.4]));
+        assert_eq!(all(" 5. .5 "), Some(vec![5.0, 0.5]));
+        assert_eq!(all(""), Some(vec![]));
+        assert_eq!(all("1 2px"), None);
+        assert_eq!(Numbers::new("1 2 x 3").list(), [1.0, 2.0]);
+        // An `e` with no number after it is a unit's.
+        assert_eq!(length("2em", 0.0, 10.0), Some(20.0));
+        assert_eq!(length("auto", 0.0, 10.0), None);
+    }
+
+    /// Numbers after a close belong to no command: the file is malformed, and
+    /// the reader passes them over (it once closed the path for ever).
+    #[test]
+    fn numbers_after_a_close_are_passed_over() {
+        let Element::Path(p) = one(r#"<path d="M0 0L9 9z5 6L3 3"/>"#) else { panic!("expected a path") };
+        assert_eq!(p.d.len(), 4);
+        assert_eq!(p.d[2], PathCommand::ClosePath);
+    }
+
+    /// A few lines of entities can ask for gigabytes; such a file is refused.
+    #[test]
+    fn entities_that_would_fill_the_memory_are_refused() {
+        let mut dtd = String::from("<!ENTITY a0 \"aaaaaaaaaaaaaaaa\">");
+        for i in 1..12 { dtd += &format!("<!ENTITY a{i} \"{}\">", format!("&a{};", i - 1).repeat(16)); }
+        let file = |name: &str| format!(r#"<!DOCTYPE svg [{dtd}]><svg xmlns="x"><text>&{name};</text></svg>"#);
+        assert!(try_svg_to_document(&file("a11")).is_none());
+        let small = file("a1").replace(&dtd, "<!ENTITY a0 \"ab\"><!ENTITY a1 \"&a0;&a0;\">");
+        assert!(document_to_svg(&try_svg_to_document(&small).unwrap()).contains(">abab<"));
+    }
+
+    /// The spaces of a flat text this app wrote are its own, however many.
+    #[test]
+    fn a_saved_texts_spaces_and_lines_are_kept() {
+        let flat = r#"<text x="1" y="2" font-family="Arial" font-size="12" fill="none" stroke="none">"#;
+        assert_eq!(text(&format!("{flat} a  b\n\nc </text>")).content(), " a  b\n\nc ");
+        assert_eq!(text(&format!("{flat} </text>")).content(), " ");
+        // The same words in a file that is not ours are laid out by the file.
+        assert_eq!(text("<text x=\"1\" y=\"2\"> a  b\n\nc </text>").content(), "a b c");
+    }
+
+    /// A word that is only a space between two styled words is kept by Save and
+    /// by Copy.
+    #[test]
+    fn a_lone_space_in_a_tspan_survives() {
+        use super::super::{tspans_from_svg_fragment, tspans_to_svg_fragment};
+        let svg = r#"<text font-family="Arial" font-size="12" fill="none" stroke="none" xml:space="preserve"><tspan font-weight="bold">one</tspan><tspan> </tspan><tspan font-style="italic">two</tspan></text>"#;
+        let words = |t: &[crate::geometry::tspan::Tspan]| t.iter().map(|t| t.content.clone()).collect::<Vec<_>>();
+        let t = text(svg);
+        assert_eq!(words(&t.tspans), ["one", " ", "two"]);
+        assert_eq!(words(&tspans_from_svg_fragment(&tspans_to_svg_fragment(&t.tspans)).unwrap()), ["one", " ", "two"]);
+    }
+
+    /// A style may say to keep the spaces, or a group above.
+    #[test]
+    fn a_style_may_keep_the_spaces() {
+        assert_eq!(text(r#"<text style="white-space: pre">a  b</text>"#).content(), "a  b");
+        assert_eq!(text(r#"<text style="white-space:normal">a  b</text>"#).content(), "a b");
+        let Element::Group(g) = one(r#"<g><g xml:space="preserve"><text>a  b</text></g></g>"#) else { panic!("expected a group") };
+        let Element::Text(t) = &*g.children[0] else { panic!("expected a text") };
+        assert_eq!(t.content(), "a  b", "said on the group above");
+    }
+
+    /// A font in one word resets what it does not say; a word that is no font
+    /// changes nothing.
+    #[test]
+    fn a_font_in_one_word() {
+        let t = text(r#"<text style="font: 300 italic 20px/1.5 'A B', serif" font-weight="bold">a</text>"#);
+        assert_eq!((t.font_size, t.font_family.as_str(), t.font_style.as_str(), t.line_height.as_str()), (15.0, "'A B', serif", "italic", "22.5pt"));
+        assert_eq!(text(r#"<text style="font: inherit">a</text>"#).font_size, 12.0);
+        assert_eq!(text(r#"<text style="font: bold">a</text>"#).font_weight, "normal");
+    }
+}

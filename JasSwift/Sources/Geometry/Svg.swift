@@ -64,6 +64,9 @@ func fmtFull(_ v: Double) -> String {
     return (neg ? "-" : "") + out
 }
 
+/// `fmt`, for SvgForeign.swift.
+func svgFmt(_ v: Double) -> String { fmt(v) }
+
 private func fmt(_ v: Double) -> String {
     let s = String(format: "%.4f", v)
     // Strip trailing zeros and dot
@@ -481,9 +484,7 @@ public func tspansFromSvgFragment(_ svg: String) -> [Tspan]? {
         }
         return nil
     }
-    guard let data = normalizeLegacyJasAttributes(svg).data(using: .utf8),
-          let root = (try? XMLDocument(data: data, options: []))?.rootElement(),
-          let text = findText(root) else { return nil }
+    guard let root = svgRootElement(svg), let text = findText(root) else { return nil }
     let tspans = collectTspanChildren(text)
     return tspans.isEmpty ? nil : tspans
 }
@@ -933,9 +934,8 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
             "\(strokeProfileAttrs(v.widthPoints, nil, nil))/>"
 
     case .rect(let v):
-        var rxy = ""
-        if v.rx > 0 { rxy += " rx=\"\(fmt(px(v.rx)))\"" }
-        if v.ry > 0 { rxy += " ry=\"\(fmt(px(v.ry)))\"" }
+        // Both or neither: a reader takes one alone for both.
+        let rxy = v.rx > 0 || v.ry > 0 ? " rx=\"\(fmt(px(v.rx)))\" ry=\"\(fmt(px(v.ry)))\"" : ""
         return "\(indent)<rect x=\"\(fmt(px(v.x)))\" y=\"\(fmt(px(v.y)))\"" +
             " width=\"\(fmt(px(v.width)))\" height=\"\(fmt(px(v.height)))\"" +
             "\(rxy)\(fillAttrs(v.fill))\(strokeAttrs(v.stroke))" +
@@ -1040,7 +1040,7 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
             "\(fwAttr)\(fsAttr)\(tdAttr)\(extraAttrs)" +
             "\(areaAttrs)" +
             "\(fillAttrs(v.fill))\(strokeAttrs(v.stroke))" +
-            "\(opacityAttr(v.opacity))\(transformAttr(v.transform))\(idLockAttrs(v.id, locked: v.locked))\(spaceAttr)>" +
+            "\(opacityAttr(v.opacity))\(transformAttr(v.transform))\(idLockAttrs(v.id, locked: v.locked))\(nameAttr(v.name))\(spaceAttr)>" +
             "\(body)</text>"
 
     case .textPath(let v):
@@ -1069,7 +1069,7 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
         return "\(indent)<text\(fillAttrs(v.fill))\(strokeAttrs(v.stroke))" +
             " font-family=\"\(escapeXml(v.fontFamily))\" font-size=\"\(fmt(px(v.fontSize)))\"" +
             "\(fwAttr)\(fsAttr)\(tdAttr)\(extraAttrs)" +
-            "\(opacityAttr(v.opacity))\(transformAttr(v.transform))\(idLockAttrs(v.id, locked: v.locked))>" +
+            "\(opacityAttr(v.opacity))\(transformAttr(v.transform))\(idLockAttrs(v.id, locked: v.locked))\(nameAttr(v.name))>" +
             "<textPath path=\"\(d)\"" +
             (v.startOffset > 0 ? " startOffset=\"\(fmt(v.startOffset * 100))%\"" : "") +
             "\(tpSpaceAttr)>\(tpBody)</textPath></text>"
@@ -1507,6 +1507,37 @@ func svgNamedColor(_ name: String) -> Color? {
     return Color(r: Double(r) / 255.0, g: Double(g) / 255.0, b: Double(b) / 255.0)
 }
 
+/// rgb(), rgba(), hsl(), hsla(): commas or spaces, and any part by percent.
+private func colorFunction(_ s: String) -> Color? {
+    guard let open = s.firstIndex(of: "(") else { return nil }
+    var inner = s[s.index(after: open)...]
+    while inner.hasSuffix(")") { inner = inner.dropLast() }
+    let parts = inner.split(whereSeparator: { $0 == "," || $0 == " " || $0 == "\t" || $0 == "/" }).map(String.init)
+    guard parts.count >= 3 else { return nil }
+    func part(_ i: Int, _ whole: Double) -> Double? {
+        parts[i].hasSuffix("%") ? Double(parts[i].dropLast()).map { $0 / 100 } : Double(parts[i]).map { $0 / whole }
+    }
+    guard let a = parts.count > 3 ? part(3, 1) : 1 else { return nil }
+    switch s[..<open].trimmingCharacters(in: .whitespaces).lowercased() {
+    case "rgb", "rgba":
+        guard let r = part(0, 255), let g = part(1, 255), let b = part(2, 255) else { return nil }
+        return Color(r: r, g: g, b: b, a: a)
+    case "hsl", "hsla":
+        guard let turn = Double(parts[0].hasSuffix("deg") ? String(parts[0].dropLast(3)) : parts[0]),
+              let sat = part(1, 100).map({ min(max($0, 0), 1) }), let light = part(2, 100).map({ min(max($0, 0), 1) })
+        else { return nil }
+        let rest = turn.truncatingRemainder(dividingBy: 360)
+        let hue = rest < 0 ? rest + 360 : rest
+        // CSS Color 4, 7.1.
+        func at(_ n: Double) -> Double {
+            let k = (n + hue / 30).truncatingRemainder(dividingBy: 12)
+            return light - sat * min(light, 1 - light) * min(max(min(k - 3, 9 - k), -1), 1)
+        }
+        return Color(r: at(0), g: at(8), b: at(4), a: a)
+    default: return nil
+    }
+}
+
 private func parseColor(_ s: String) -> Color? {
     let s = s.trimmingCharacters(in: .whitespaces)
     if s == "none" { return nil }
@@ -1547,22 +1578,7 @@ private func parseColor(_ s: String) -> Color? {
         }
         return nil
     }
-    // rgba()/rgb() functional notation
-    if s.hasPrefix("rgba(") {
-        let inner = s.dropFirst(5).dropLast(1)
-        let parts = inner.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-        guard parts.count >= 4,
-              let r = Int(parts[0]), let g = Int(parts[1]),
-              let b = Int(parts[2]), let a = Double(parts[3]) else { return nil }
-        return Color(r: Double(r) / 255.0, g: Double(g) / 255.0, b: Double(b) / 255.0, a: a)
-    }
-    if s.hasPrefix("rgb(") {
-        let inner = s.dropFirst(4).dropLast(1)
-        let parts = inner.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-        guard parts.count >= 3,
-              let r = Int(parts[0]), let g = Int(parts[1]), let b = Int(parts[2]) else { return nil }
-        return Color(r: Double(r) / 255.0, g: Double(g) / 255.0, b: Double(b) / 255.0)
-    }
+    if let c = colorFunction(s) { return c }
     print("Warning: unrecognized SVG color value: \(s)")
     return nil
 }
@@ -1617,7 +1633,7 @@ private func parseTspan(_ node: XMLElement) -> [Tspan] {
 }
 
 private func parseTspanLayout(_ node: XMLElement) -> [Tspan] {
-    let content = node.stringValue ?? ""
+    let content = svgOwnText(node)
     let fontFamily = node.attribute(forName: "font-family")?.stringValue
     let fontSize = (node.attribute(forName: "font-size")?.stringValue)
         .flatMap(absoluteLengthPx).map(toPt)
@@ -1944,12 +1960,7 @@ private func parseTransform(_ node: XMLElement) -> Transform? {
               let close = rest[open...].firstIndex(of: ")") else { return nil }
         let name = rest[..<open].trimmingCharacters(in: .whitespacesAndNewlines)
             .drop(while: { $0 == "," }).trimmingCharacters(in: .whitespacesAndNewlines)
-        var args: [Double] = []
-        for tok in rest[rest.index(after: open)..<close]
-            .split(whereSeparator: { $0 == "," || $0 == " " || $0 == "\t" || $0 == "\n" }) {
-            guard let v = Double(tok) else { return nil }
-            args.append(v)
-        }
+        guard let args = SvgNumbers(rest[rest.index(after: open)..<close]).all() else { return nil }
         let f: Transform
         switch (name, args.count) {
         case ("matrix", 6):
@@ -2000,147 +2011,133 @@ private func parseOpacity(_ node: XMLElement) -> Double {
 }
 
 private func parsePoints(_ s: String) -> [(Double, Double)] {
-    s.trimmingCharacters(in: .whitespaces).split(separator: " ").compactMap { pair in
-        let parts = pair.split(separator: ",")
-        guard parts.count == 2, let x = Double(parts[0]), let y = Double(parts[1]) else { return nil }
-        return (toPt(x), toPt(y))
-    }
+    let v = SvgNumbers(s).list()
+    return stride(from: 0, to: v.count - 1, by: 2).map { (toPt(v[$0]), toPt(v[$0 + 1])) }
+}
+
+private func startsNumber(_ n: SvgNumbers) -> Bool {
+    var n = n
+    return n.next() != nil
 }
 
 private func parsePathD(_ d: String) -> [PathCommand] {
     var commands: [PathCommand] = []
-    let chars = Array(d)
-    let len = chars.count
-    var pos = 0
+    var numbers = SvgNumbers(d)
     var curX = 0.0, curY = 0.0
     var startX = 0.0, startY = 0.0
 
-    func skipWs() {
-        while pos < len && (chars[pos] == " " || chars[pos] == "," || chars[pos] == "\n" || chars[pos] == "\r" || chars[pos] == "\t") {
-            pos += 1
-        }
-    }
-
-    func readNum() -> Double {
-        skipWs()
-        let start = pos
-        if pos < len && (chars[pos] == "-" || chars[pos] == "+") { pos += 1 }
-        while pos < len && (chars[pos] >= "0" && chars[pos] <= "9" || chars[pos] == ".") { pos += 1 }
-        if pos < len && (chars[pos] == "e" || chars[pos] == "E") {
-            pos += 1
-            if pos < len && (chars[pos] == "-" || chars[pos] == "+") { pos += 1 }
-            while pos < len && chars[pos] >= "0" && chars[pos] <= "9" { pos += 1 }
-        }
-        return Double(String(chars[start..<pos])) ?? 0
-    }
+    func readNum() -> Double { numbers.next() ?? 0 }
+    /// An arc's flag is one digit (`a2 2 0 012 2`).
+    func readFlag() -> Bool { numbers.flag() == 1 }
 
     func update(_ x: Double, _ y: Double) { curX = x; curY = y }
 
-    while pos < len {
-        skipWs()
-        guard pos < len else { break }
-        let c = chars[pos]
-        switch c {
+    // A command is said once for all the segments that follow it, and the
+    // numbers after a move draw lines.
+    var command: Character = " "
+    while let c = numbers.peek {
+        if "MmLlHhVvCcSsQqTtAaZz".utf8.contains(c) {
+            command = Character(UnicodeScalar(c))
+            numbers.skip()
+        } else if command == " " || command == "Z" || command == "z" || !startsNumber(numbers) {
+            numbers.skip() // a number after a close, or nothing known
+            continue
+        }
+        switch command {
         case "M":
-            pos += 1; let x = readNum(), y = readNum()
+            let x = readNum(), y = readNum()
             commands.append(.moveTo(toPt(x), toPt(y)))
             update(x, y); startX = x; startY = y
+            command = "L"
         case "m":
-            pos += 1; let x = curX + readNum(), y = curY + readNum()
+            let x = curX + readNum(), y = curY + readNum()
             commands.append(.moveTo(toPt(x), toPt(y)))
             update(x, y); startX = x; startY = y
+            command = "l"
         case "L":
-            pos += 1; let x = readNum(), y = readNum()
+            let x = readNum(), y = readNum()
             commands.append(.lineTo(toPt(x), toPt(y)))
             update(x, y)
         case "l":
-            pos += 1; let x = curX + readNum(), y = curY + readNum()
+            let x = curX + readNum(), y = curY + readNum()
             commands.append(.lineTo(toPt(x), toPt(y)))
             update(x, y)
         case "H":
-            pos += 1; let x = readNum()
+            let x = readNum()
             commands.append(.lineTo(toPt(x), toPt(curY)))
             curX = x
         case "h":
-            pos += 1; let x = curX + readNum()
+            let x = curX + readNum()
             commands.append(.lineTo(toPt(x), toPt(curY)))
             curX = x
         case "V":
-            pos += 1; let y = readNum()
+            let y = readNum()
             commands.append(.lineTo(toPt(curX), toPt(y)))
             curY = y
         case "v":
-            pos += 1; let y = curY + readNum()
+            let y = curY + readNum()
             commands.append(.lineTo(toPt(curX), toPt(y)))
             curY = y
         case "C":
-            pos += 1
             let x1 = readNum(), y1 = readNum()
             let x2 = readNum(), y2 = readNum()
             let x = readNum(), y = readNum()
             commands.append(.curveTo(x1: toPt(x1), y1: toPt(y1), x2: toPt(x2), y2: toPt(y2), x: toPt(x), y: toPt(y)))
             update(x, y)
         case "c":
-            pos += 1
             let x1 = curX + readNum(), y1 = curY + readNum()
             let x2 = curX + readNum(), y2 = curY + readNum()
             let x = curX + readNum(), y = curY + readNum()
             commands.append(.curveTo(x1: toPt(x1), y1: toPt(y1), x2: toPt(x2), y2: toPt(y2), x: toPt(x), y: toPt(y)))
             update(x, y)
         case "S":
-            pos += 1
             let x2 = readNum(), y2 = readNum()
             let x = readNum(), y = readNum()
             commands.append(.smoothCurveTo(x2: toPt(x2), y2: toPt(y2), x: toPt(x), y: toPt(y)))
             update(x, y)
         case "s":
-            pos += 1
             let x2 = curX + readNum(), y2 = curY + readNum()
             let x = curX + readNum(), y = curY + readNum()
             commands.append(.smoothCurveTo(x2: toPt(x2), y2: toPt(y2), x: toPt(x), y: toPt(y)))
             update(x, y)
         case "Q":
-            pos += 1
             let x1 = readNum(), y1 = readNum()
             let x = readNum(), y = readNum()
             commands.append(.quadTo(x1: toPt(x1), y1: toPt(y1), x: toPt(x), y: toPt(y)))
             update(x, y)
         case "q":
-            pos += 1
             let x1 = curX + readNum(), y1 = curY + readNum()
             let x = curX + readNum(), y = curY + readNum()
             commands.append(.quadTo(x1: toPt(x1), y1: toPt(y1), x: toPt(x), y: toPt(y)))
             update(x, y)
         case "T":
-            pos += 1; let x = readNum(), y = readNum()
+            let x = readNum(), y = readNum()
             commands.append(.smoothQuadTo(toPt(x), toPt(y)))
             update(x, y)
         case "t":
-            pos += 1; let x = curX + readNum(), y = curY + readNum()
+            let x = curX + readNum(), y = curY + readNum()
             commands.append(.smoothQuadTo(toPt(x), toPt(y)))
             update(x, y)
         case "A":
-            pos += 1
             let rx = readNum(), ry = readNum()
             let rot = readNum()
-            let large = readNum() != 0
-            let sweep = readNum() != 0
+            let large = readFlag()
+            let sweep = readFlag()
             let x = readNum(), y = readNum()
             commands.append(.arcTo(rx: toPt(rx), ry: toPt(ry), rotation: rot, largeArc: large, sweep: sweep, x: toPt(x), y: toPt(y)))
             update(x, y)
         case "a":
-            pos += 1
             let rx = readNum(), ry = readNum()
             let rot = readNum()
-            let large = readNum() != 0
-            let sweep = readNum() != 0
+            let large = readFlag()
+            let sweep = readFlag()
             let x = curX + readNum(), y = curY + readNum()
             commands.append(.arcTo(rx: toPt(rx), ry: toPt(ry), rotation: rot, largeArc: large, sweep: sweep, x: toPt(x), y: toPt(y)))
             update(x, y)
         case "Z", "z":
-            pos += 1; commands.append(.closePath)
+            commands.append(.closePath)
             curX = startX; curY = startY
-        default: pos += 1
+        default: break
         }
     }
     return commands
@@ -2341,7 +2338,7 @@ private func parseElementBody(_ node: XMLNode) -> Element? {
                         fill: fill, stroke: stroke, opacity: opacity, transform: transform,
                         name: name, id: id))
                 }
-                let tpContent = tpElem.stringValue ?? ""
+                let tpContent = svgOwnText(tpElem)
                 return .textPath(TextPath(
                     d: d, content: tpContent, startOffset: startOffset,
                     fontFamily: ff, fontSize: fs,
@@ -2356,7 +2353,7 @@ private func parseElementBody(_ node: XMLNode) -> Element? {
         }
         let tspanChildren = collectTspanChildren(elem)
         let content = tspanChildren.isEmpty
-            ? (elem.stringValue ?? "")
+            ? svgOwnText(elem)
             : tspanChildren.map(\.content).joined()
         var tw = 0.0
         if let style = elem.attribute(forName: "style")?.stringValue {
@@ -2533,23 +2530,18 @@ func normalizeLegacyJasAttributes(_ svg: String) -> String {
     return out
 }
 
+/// The root of a file's tree, or `nil` when it cannot be read. EVERY reader of
+/// SVG text goes through here: what Foundation's parser must not be shown, and
+/// what it would lose, is settled by `svgForParser`. It is told to load no
+/// external entity as well, since it would read any file one names.
+func svgRootElement(_ svg: String) -> XMLElement? {
+    guard let data = svgForParser(normalizeLegacyJasAttributes(svg))?.data(using: .utf8) else { return nil }
+    return (try? XMLDocument(data: data, options: .nodeLoadExternalEntitiesNever))?.rootElement()
+}
+
 public func svgToDocument(_ svg: String) -> Document {
-    let svg = normalizeLegacyJasAttributes(svg)
-    guard let data = svg.data(using: .utf8) else {
-        print("Warning: SVG string is not valid UTF-8")
-        // SVG has no artboards concept — return with empty artboards
-        // so the load-time invariant repair (at the app layer) can
-        // seed a default on actual file open.
-        return Document(layers: [Layer(children: [])], artboards: [])
-    }
-    guard let xmlDoc = try? XMLDocument(data: data, options: []) else {
+    guard let root = svgRootElement(svg) else {
         print("Warning: Failed to parse SVG XML")
-        // SVG has no artboards concept — return with empty artboards
-        // so the load-time invariant repair (at the app layer) can
-        // seed a default on actual file open.
-        return Document(layers: [Layer(children: [])], artboards: [])
-    }
-    guard let root = xmlDoc.rootElement() else {
         // SVG has no artboards concept — return with empty artboards
         // so the load-time invariant repair (at the app layer) can
         // seed a default on actual file open.
@@ -2584,7 +2576,7 @@ public func svgToDocument(_ svg: String) -> Document {
 // specificity, then the later rule, then the later declaration. Presentation
 // properties only. NOT honoured, skipped rule by rule: type, id, universal,
 // attribute, pseudo-class and combinator selectors; at-rules with their blocks.
-// A class on a group reaches the group; `inheritPaint` takes it to the shapes.
+// A class on a group reaches the group; `settleForeignSvg` takes it to the shapes.
 
 /// SVG 1.1's presentation attributes (§M.2), plus the CSS text properties this
 /// codec reads as attributes on text. Mirrors Rust `PRESENTATION_PROPERTIES`.
@@ -2769,47 +2761,13 @@ private func applyCss(_ node: XMLElement, _ rules: [CssRule]) {
     }
 }
 
-/// The paint SVG hands down: what a shape does not name is its parent's.
-private let inheritedPaint = ["fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity",
-                              "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray"]
-
-/// Write on every shape the paint it takes from above it, as the file's own
-/// viewer would: an attribute it does not name is its nearest ancestor's, a
-/// fill nobody names is black, and `currentColor` is the nearest `color`.
-/// Files this app writes name every shape's fill and stroke and put none on a
-/// group, so they read as before; a live shape's paint is its wrapper's and
-/// goes no further. Mirrors Rust `inherit_paint`.
-private func inheritPaint(_ node: XMLElement, _ above: [String: String]) {
-    func said(_ p: String) -> String? { node.attribute(forName: p)?.stringValue }
-    func write(_ p: String, _ v: String) {
-        node.removeAttribute(forName: p)
-        node.addAttribute(XMLNode.attribute(withName: p, stringValue: v) as! XMLNode)
-    }
-    var paint = above
-    for p in inheritedPaint + ["color"] {
-        if let v = said(p), v.trimmingCharacters(in: .whitespaces) != "inherit" { paint[p] = v }
-    }
-    let tag = node.localName ?? node.name ?? ""
-    if ["rect", "circle", "ellipse", "line", "polyline", "polygon", "path", "text"].contains(tag) {
-        if tag != "line", paint["fill"] == nil { paint["fill"] = "rgb(0,0,0)" }
-        for p in inheritedPaint {
-            guard let v = paint[p] else { node.removeAttribute(forName: p); continue }
-            write(p, v.trimmingCharacters(in: .whitespaces).lowercased() == "currentcolor" ? paint["color"] ?? "rgb(0,0,0)" : v)
-        }
-        return
-    }
-    if said("data-jas-live") != nil { paint = [:] }
-    for child in node.children ?? [] {
-        if let e = child as? XMLElement { inheritPaint(e, paint) }
-    }
-}
-
-/// Run the cascade over the whole tree (see the MARK block above).
+/// Run the cascade over the whole tree (see the MARK block above), then settle
+/// what is another program's way of saying it (SvgForeign.swift).
 private func applyStyleSheet(_ root: XMLElement) {
     var sheet = ""
     collectStyleText(root, into: &sheet)
     applyCss(root, parseStyleSheet(sheet))
-    inheritPaint(root, [:])
+    settleForeignSvg(root, unit: rootUserUnitPt(root))
 }
 
 /// The import proper, run with the root's user unit bound (`svgToDocument`).
@@ -3206,8 +3164,7 @@ private func rootSheet(_ root: XMLElement) -> Artboard? {
 func documentForOpen(_ svgText: String) -> Document {
     var doc = svgToDocument(svgText)
     if doc.artboards.isEmpty,
-       let data = svgText.data(using: .utf8),
-       let root = (try? XMLDocument(data: data, options: []))?.rootElement(),
+       let root = svgRootElement(svgText),
        let sheet = SvgImportUnit.$ptPerUnit.withValue(rootUserUnitPt(root), operation: { rootSheet(root) }) {
         doc = doc.replacing(artboards: [sheet])
     }

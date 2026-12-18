@@ -1031,7 +1031,11 @@ private func svgWithTspanMarkup(_ markup: String) -> String {
     #expect(sizes(" 16px ", "16 px") == bare, "whitespace around and inside")
     #expect(sizes("12px", "12px") == sizes("12", "12"), "px off the default")
     #expect(sizes("9pt", "9pt") == sizes("12", "12"), "9pt is 12px, off the default")
-    #expect(sizes("1.2em", "1.2em") == Sizes(element: bare!.element, tspan: nil))
+    // A relative size is the parent's, scaled: the text's is the default 16, the
+    // tspan's is the text's.
+    #expect(sizes("1.5em", "200%") == sizes("24", "48"))
+    // A word that is no size leaves the default, and the tspan none.
+    #expect(sizes("auto", "auto") == Sizes(element: bare!.element, tspan: nil))
 }
 
 @Test func svgSingleValueTspanRotateRoundtrip() {
@@ -1076,31 +1080,24 @@ private func svgWithTspanMarkup(_ markup: String) -> String {
     #expect(t.tspans[3].rotate == 90.0)
 }
 
-/// TSPAN.md specifies nested-tspan flattening on import (unimplemented in
-/// the active ports); leading-whitespace-in-tspan also diverges (Rust
-/// trims, Swift preserves) and is corpus-unexercised; implementation
-/// deferred to the Paragraph-panel phase.
-///
-/// This probe pins CURRENT behavior, not the spec: the Swift parser reads
-/// the outer <tspan>'s stringValue, which CONCATENATES the nested
-/// <tspan>'s content, yielding one tspan "ab". Rust's mirror probe
-/// (svg.rs `nested_tspan_current_behavior_probe`) observes "a" — the
-/// active ports diverge on nested-tspan input today, which is why no
-/// cross-language fixture carries one.
-@Test func nestedTspanCurrentBehaviorProbe() {
+/// TSPAN.md, SVG serialization: a nested tspan is flattened into the text's
+/// list, and says what the one around it says unless it says otherwise. Until
+/// 2026-12-18 its letters ran into the outer tspan here and were dropped in
+/// Rust. The shared vector is `foreign_text.svg`.
+@Test func aNestedTspanIsFlattenedIntoTheTextsList() {
     let svg = """
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
-<text y="20" font-size="10"><tspan>a<tspan>b</tspan></tspan></text>
+<text y="20" font-size="10"><tspan font-weight="bold">a<tspan font-style="italic">b</tspan>c</tspan></text>
 </svg>
 """
-    let doc = svgToDocument(svg)
-    guard case .text(let t) = doc.layers[0].children[0] else {
+    guard case .text(let t) = svgToDocument(svg).layers[0].children[0] else {
         Issue.record("expected Text"); return
     }
-    #expect(t.tspans.count == 1)
-    #expect(t.tspans[0].content == "ab",
-            "current Swift behavior: the nested tspan's content concatenates via stringValue")
+    #expect(t.tspans.map(\.id) == [0, 1, 2])
+    #expect(t.tspans.map(\.content) == ["a", "b", "c"])
+    #expect(t.tspans.map(\.fontWeight) == ["bold", "bold", "bold"])
+    #expect(t.tspans.map(\.fontStyle) == [nil, "italic", nil])
 }
 
 @Test func svgPerGlyphTspanRotateFullRoundtrip() {

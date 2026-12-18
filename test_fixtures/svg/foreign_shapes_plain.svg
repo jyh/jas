@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 200 400" width="200" height="400">
+  <!-- The twin of foreign_shapes.svg: the same document, written as this app
+       writes one. The two must import identically. -->
+  <g inkscape:groupmode="layer" inkscape:label="Salt &amp; &quot;Pepper&quot; — &amp;lt;">
+    <rect x="10" y="0" width="30" height="12" fill="rgb(255,0,0)"/>
+    <polygon points="10,20 40,20 40,32" fill="rgb(0,0,0)"/>
+    <polygon points="10,40 40,40 40,52" fill="rgb(0,0,0)"/>
+    <polyline points="10,60 40,60 40,72" fill="rgb(0,0,0)"/>
+    <polygon points="10,80 -40,80 -40,-92" fill="rgb(0,0,0)"/>
+    <path d="M0.5,0.5 L10,-5 L10.5,-4.5 L0.5,-5 Z M10,100 L40,100 L40,112 Z" fill="rgb(0,0,0)"/>
+    <path d="M10,120 A15,6 0 0,1 40,120 A15,6 0 1,1 70,120" fill="rgb(0,0,0)"/>
+    <path d="M10,140 L40,140 L40,152 C40,150 30,150 25,152 C20,154 15,154 10,152 Q12,148 14,150 Q16,152 18,150" fill="rgb(0,0,0)"/>
+    <path d="M10,160 L40,160 L40,172 C40,170 30,170 25,172 C20,174 15,174 10,172 Z" fill="rgb(0,0,0)"/>
+    <rect x="10" y="180" width="96" height="16" fill="none" stroke="rgb(0,0,255)" stroke-width="3" stroke-dasharray="4 2"/>
+    <g><line x1="10" y1="200" x2="96" y2="200" stroke="rgb(0,0,255)" stroke-width="16"/></g>
+    <rect x="0" y="0" width="200" height="20" fill="rgb(255,255,255)"/>
+    <ellipse cx="100" cy="200" rx="20" ry="20" fill="rgb(0,0,0)"/>
+    <rect x="10" y="220" width="30" height="12" opacity="0.5" fill="rgb(0,0,0)" fill-opacity="0.25"/>
+    <rect x="10" y="240" width="30" height="12" rx="4" ry="4" fill="rgb(0,0,0)"/>
+    <rect x="60" y="240" width="30" height="12" rx="4" ry="4" fill="rgb(0,0,0)"/>
+    <rect x="10" y="260" width="30" height="12" fill="rgb(255,0,51)"/>
+    <rect x="60" y="260" width="30" height="12" fill="rgb(255,128,0)"/>
+    <rect x="110" y="260" width="30" height="12" fill="rgba(255,128,0,0.5)"/>
+    <rect x="10" y="280" width="30" height="12" fill="rgb(0,255,0)"/>
+    <rect x="60" y="280" width="30" height="12" fill="rgba(0,0,255,0.5)"/>
+    <g><rect x="110" y="280" width="30" height="12" fill="rgb(0,0,0)"/><rect x="150" y="280" width="30" height="12" fill="rgb(255,0,0)"/></g>
+    <g transform="matrix(0.5,0,0,0.25,5,-5)"><rect x="10" y="300" width="30" height="12" fill="rgb(0,0,0)"/></g>
+    <g transform="translate(2,3)" opacity="0.5"><rect x="10" y="320" width="30" height="12" fill="rgb(0,0,0)"/></g>
+    <g><g><rect x="10" y="340" width="30" height="12" fill="rgb(0,0,0)"/></g></g>
+    <g transform="matrix(2,0,0,2,10,350)"><rect x="5" y="5" width="5" height="10" fill="rgb(255,0,0)"/></g>
+    <g transform="matrix(4,0,0,2,60,360)"><rect x="0" y="0" width="10" height="10" fill="rgb(0,0,0)"/></g>
+    <g transform="matrix(4,0,0,4,110,360)"><rect x="0" y="0" width="10" height="10" fill="rgb(0,0,0)"/></g>
+    <g><rect x="160" y="360" width="30" height="12" fill="rgb(0,0,0)"/></g>
+  </g>
+</svg>

@@ -439,6 +439,14 @@ The `geometry/svg` module handles reading and writing SVG files:
 - **Import**: parses SVG XML, reconstructing the element tree. Path `d`
   attributes are parsed into PathCommand sequences. Numeric values are
   validated with safe parsing (non-finite values replaced with 0.0).
+  Before any element is read, one pass settles what another program says in
+  a way this app does not (`svg/foreign.rs`, `SvgForeign.swift`): a link, a
+  `<switch>` and an inner `<svg>` become groups, units and percentages become
+  numbers, inherited paint and fonts are written on the shape or text that
+  takes them, and a text's letters become a flat list of tspans. A file this
+  app wrote passes through it unchanged. Not read, and dropped without a
+  word: images, clip paths, masks, filters, patterns, markers, and style
+  rules that select by anything but a class.
 - **Unit conversion**: `PT_TO_PX = 96/72` (CSS pixels per point at 96 DPI).
 
 ---

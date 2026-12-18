@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 200 400" width="200" height="400">
+  <!-- The words other programs write in ways this app does not. Its twin,
+       foreign_text_plain.svg, is the same document as this app would write it,
+       and the two must import identically. -->
+  <g inkscape:groupmode="layer" inkscape:label="Layer 1">
+    <!-- letters beside a tspan -->
+    <text x="10" y="20">Total <tspan font-weight="bold">42</tspan> items</text>
+    <!-- a tspan in a tspan, which keeps what the outer one says -->
+    <text x="10" y="40"><tspan font-style="italic">Total <tspan font-weight="bold">42</tspan> items</tspan></text>
+    <!-- a gap between two tspans is a space; indentation is not a line -->
+    <text x="10" y="60">
+      <tspan font-weight="bold">one</tspan> <tspan font-style="italic">two</tspan>
+      three
+    </text>
+    <!-- a space that is all one tspan holds -->
+    <text x="10" y="80"><tspan font-weight="bold">one</tspan><tspan> </tspan><tspan font-style="italic">two</tspan></text>
+    <!-- plain words over two lines of the file -->
+    <text x="10" y="100">
+      plain   words
+      here
+    </text>
+    <!-- spaces the file says to keep -->
+    <text x="10" y="120" xml:space="preserve">a  b <tspan font-weight="bold"> c</tspan></text>
+    <!-- a link among the words -->
+    <text x="10" y="140">See <a href="https://example.org"><tspan font-weight="bold">here</tspan></a>.</text>
+    <!-- characters by number -->
+    <text x="10" y="160">it&#8217;s &#x2014; &amp;lt; <![CDATA[a < b]]></text>
+    <!-- every letter in one colour, said on the tspan -->
+    <text x="10" y="180"><tspan fill="#f00">red</tspan></text>
+    <text x="10" y="200" fill="#00f"><tspan style="fill:#f00">red </tspan><tspan fill="#f00" font-weight="bold">too</tspan></text>
+    <!-- two colours: the text's own is kept -->
+    <text x="10" y="220" fill="#00f">blue <tspan fill="#f00">red</tspan></text>
+    <!-- a name is not among the words -->
+    <text x="10" y="240"><title>A note</title>words</text>
+    <!-- the font is the group's -->
+    <g font-family="Arial" font-size="10px" font-weight="bold" font-style="italic" text-anchor="middle">
+      <text x="10" y="260">ab</text>
+      <text x="10" y="280" font-size="200%" font-weight="normal">ab</text>
+      <text x="10" y="300" style="font-size:1.5em">ab <tspan font-size="50%">cd</tspan></text>
+    </g>
+    <!-- the font in one word -->
+    <text x="10" y="320" style="font: italic bold 12px/14px &quot;Open Sans&quot;, Arial">ab</text>
+    <!-- lines and letters spaced as a program writes them -->
+    <text x="110" y="320" style="font-size:16px;line-height:1.25;letter-spacing:4px">ab</text>
+    <!-- a place said once for each letter -->
+    <text x="10 17 24" y="340">abc</text>
+    <!-- on a path -->
+    <text><textPath path="M10 360 L190 360">Total <tspan font-weight="bold">42</tspan> items</textPath></text>
+    <text><textPath path="M10 380 L190 380" fill="#f00"> red
+      words </textPath></text>
+  </g>
+</svg>

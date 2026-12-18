@@ -1120,10 +1120,10 @@
     },
     {
       "id": "svg-text-family-drops-inkscape-label",
-      "title": "A NAMED <text> or <textPath> exports with no inkscape:label and comes back unnamed -- in BOTH active ports, so no port-vs-port gate can see it",
+      "title": "RESOLVED 2026-12-18: the text arms of both writers carry the name, and test_fixtures/svg/foreign_text.svg (a text named by its <title>) round-trips in both ports. It was: a NAMED <text> or <textPath> exports with no inkscape:label and comes back unnamed -- in BOTH active ports, so no port-vs-port gate can see it",
       "evidence": "MEASURED by reading both writers on this commit, after the live arms were repaired out of the same helper. jas_dioxus/src/geometry/svg.rs: after this wave `common_attrs_no_name` has exactly two remaining callers, the Text and TextPath arms, and it emits opacity + transform + id and no name. JasSwift/Sources/Geometry/Svg.swift calls `nameAttr` at exactly NINE arms -- line, rect, circle, ellipse, polyline, polygon, path, group, layer -- and text / textPath are not among them. The two READERS are generic (`parse_common` lifts inkscape:label into common.name for every node), so this is a WRITE-side loss only, exactly as the live arms were. Symmetric across the two ports, which is precisely why every cross-language gate is blind to it: commutativity compares port against port, and both drop it.",
-      "blocks": "The house rule is that any element carries a name and that the name maps to SVG inkscape:label. For the text family that rule is false at the file boundary today: name a text object, save, reopen, and the name is gone. It is invisible to the corpus because no test_fixtures/svg/*.svg names a <text>, and adding one would red the round trip rather than pass -- which is the point.",
-      "unblock": "The same three-line shape this wave used for the live arms: give the Text and TextPath writers the name-carrying attribute tail (`common_attrs` in Rust, `nameAttr` in Swift), then add one svg/ + expected/ pair with a NAMED text and register it in both ports' SVG round-trip and parse lists. `name_attr` / `nameAttr` emit nothing for an unset name, so no existing golden moves -- verified for the live arms this wave, where the identical change moved zero bytes. Not done here because the text family is a different element family with its own tspan/xml:space round-trip surface, and this wave's charter was the live kinds.",
+      "blocks": "Nothing any more.",
+      "unblock": "Done for this row.",
       "census": "new (LIVENAME)"
     },
     {
