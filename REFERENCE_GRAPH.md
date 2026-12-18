@@ -351,7 +351,7 @@ before propagating.
 | F-index-home | index home | derived, serde-skipped, paired with snapshot (not in `Document`) | keeps `Document` pure canonical; equivalence on outputs |
 | F-staging | index strategy | rebuild-first (Phases 1–3, presence-gated); persistent-incremental per-app in Phase 4; Python = rebuild oracle | start-small + no synchronized retrofit |
 | F-dup-id | duplicate ids | unique-id invariant; normalize at import (first-pre-order-wins, later cleared) | keeps the index a plain map; invariant-safe |
-| F-svg-use (open) | importing foreign `<use>` | **deferred to Phase 2** | decide then: import foreign `<use>` as live references vs flatten; only jas-authored refs stay live |
+| F-svg-use | importing foreign `<use>` | **a live reference where it draws the same, else the shapes it draws** (2026-12-18; SYMBOLS.md §5) | from Phase 2 until then every `<use>` was a reference, and one of a `<symbol>`, or of a target painted by its use, drew nothing or the wrong paint |
 
 ---
 
