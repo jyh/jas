@@ -343,6 +343,9 @@ pub(crate) mod tests {
             // regenerated here; css_class_paint.json is a COPY of it, never a
             // regeneration (see `css_class_paint_goldens_are_one_document`).
             "css_class_paint_inlined",
+            // Row 541: the twin of inherited_paint.svg, whose golden is a COPY
+            // of this one, as the pair above.
+            "inherited_paint_inlined",
             // Symbols P1 (SYMBOLS.md §10): a <defs> master (m1) + an instance
             // (<use> -> i1) parses to the canonical `symbols` array + the
             // layer's reference. Rust is the canonical generator.
@@ -415,6 +418,7 @@ pub(crate) mod tests {
             // G1: a document whose paint arrives by CSS class re-exports it as
             // attributes, and that export reads back to the same document.
             "css_class_paint", "css_class_paint_inlined",
+            "inherited_paint", "inherited_paint_inlined",
         ];
         for name in &names {
             assert_svg_roundtrip(name);
@@ -448,6 +452,16 @@ pub(crate) mod tests {
             read_fixture("expected/css_class_paint.json"),
             read_fixture("expected/css_class_paint_inlined.json"),
         );
+    }
+
+    /// Row 541: paint a shape does not name is its group's, and a fill nobody
+    /// names is black, as any viewer of the file draws it. The twin has each
+    /// shape's paint written on it, so its golden is the expected import.
+    #[test]
+    fn svg_parse_inherited_paint() {
+        assert_svg_parse("inherited_paint_inlined");
+        assert_svg_parse("inherited_paint");
+        assert_eq!(read_fixture("expected/inherited_paint.json"), read_fixture("expected/inherited_paint_inlined.json"));
     }
 
     #[test]

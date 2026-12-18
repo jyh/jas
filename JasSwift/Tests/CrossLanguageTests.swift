@@ -108,6 +108,7 @@ private func assertSvgRoundtrip(_ name: String) {
         // G1: paint arriving by CSS class re-exports as attributes and reads
         // back to the same document. Mirrors the Rust registration.
         "css_class_paint", "css_class_paint_inlined",
+        "inherited_paint", "inherited_paint_inlined",
     ]
     for name in names { assertSvgRoundtrip(name) }
 }
@@ -266,6 +267,12 @@ private func hrefRectFillGradient(_ defs: String, _ fill: String = "g") -> Gradi
 // expected import; both parse to that one golden. Mirrors the Rust arms.
 @Test func svgParseCssClassPaintInlined() { assertSvgParse("css_class_paint_inlined") }
 @Test func svgParseCssClassPaint() { assertSvgParse("css_class_paint") }
+/// Row 541: paint a shape does not name is its group's, and a fill nobody
+/// names is black. Mirrors the Rust arm.
+@Test func svgParseInheritedPaint() {
+    assertSvgParse("inherited_paint_inlined")
+    assertSvgParse("inherited_paint")
+}
 @Test func cssClassPaintGoldensAreOneDocument() {
     #expect(readFixture("expected/css_class_paint.json")
             == readFixture("expected/css_class_paint_inlined.json"))

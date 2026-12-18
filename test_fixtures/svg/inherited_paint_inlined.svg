@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 120 320" width="120" height="320">
+  <!-- The twin of inherited_paint.svg: the same document with each shape's
+       paint written on the shape. The two must import identically. -->
+  <g inkscape:groupmode="layer" inkscape:label="Layer 1">
+    <!-- no fill anywhere: black -->
+    <g><rect x="10" y="0" width="30" height="12" fill="rgb(0,0,0)"/></g>
+    <!-- the group's fill -->
+    <g><rect x="10" y="20" width="30" height="12" fill="rgb(255,0,0)"/></g>
+    <!-- its own fill over the group's -->
+    <g><rect x="10" y="40" width="30" height="12" fill="rgb(0,0,255)"/></g>
+    <!-- no fill, said by the group: an icon -->
+    <g><path d="M10,60 L40,60 L40,72 Z" fill="none" stroke="rgb(0,0,0)" stroke-width="4" stroke-linecap="round" stroke-linejoin="bevel"/></g>
+    <!-- two groups, each with a part -->
+    <g><g><rect x="10" y="80" width="30" height="12" fill="rgb(255,0,0)" fill-opacity="0.5" stroke="rgb(0,128,0)" stroke-width="2"/></g></g>
+    <!-- inherit, said outright -->
+    <g><rect x="10" y="100" width="30" height="12" fill="rgb(0,255,0)"/></g>
+    <!-- currentColor is the group's color -->
+    <g><rect x="10" y="120" width="30" height="12" fill="rgb(128,0,128)"/></g>
+    <!-- currentColor with no color: black -->
+    <g><rect x="10" y="140" width="30" height="12" fill="rgb(0,0,0)"/></g>
+    <!-- a class on the group -->
+    <g><rect x="10" y="160" width="30" height="12" fill="rgb(255,128,0)"/></g>
+    <!-- a hole: the group's rule -->
+    <g><path d="M10,180 L40,180 L40,192 Z" fill="rgb(0,0,0)" fill-rule="evenodd"/></g>
+    <!-- a line takes the stroke -->
+    <g><line x1="10" y1="200" x2="40" y2="200" stroke="rgb(255,0,0)" stroke-width="3" stroke-opacity="0.5"/></g>
+    <!-- text with no fill -->
+    <g><text x="10" y="232" font-size="12" fill="rgb(0,0,0)">ab</text></g>
+    <!-- text in a filled group -->
+    <g><text x="10" y="252" font-size="12" fill="rgb(0,0,255)">ab</text></g>
+    <!-- dashes -->
+    <g><path d="M10,260 L40,260 L40,272 Z" fill="none" stroke="rgb(0,0,0)" stroke-dasharray="8,4" stroke-miterlimit="3"/></g>
+    <!-- a live shape's paint is its own: no operand takes its round ends -->
+    <g data-jas-live="compound_shape" data-jas-operation="union" data-jas-schema="2" fill="rgb(255,0,0)" stroke="rgb(0,0,255)" stroke-width="5" stroke-linecap="round"><rect x="60" y="0" width="30" height="12" fill="none" stroke="rgb(0,0,0)"/><rect x="70" y="4" width="30" height="12" fill="none" stroke="none"/></g>
+  </g>
+</svg>

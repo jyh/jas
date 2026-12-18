@@ -3014,9 +3014,8 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
 // type (`rect`), id (`#a`), universal, attribute, pseudo-class and combinator
 // selectors; at-rules (`@media`, `@import`, `@font-face`, their blocks
 // included). A skipped selector in a comma list does not void its siblings.
-// Nothing INHERITS through a class: a class on a `<g>` reaches the `<g>`'s own
-// attributes, exactly as an attribute on the `<g>` would, and the codec does
-// not inherit presentation attributes into children either.
+// A class on a `<g>` reaches the `<g>`'s own attributes, exactly as an
+// attribute on the `<g>` would; `inherit_paint` then takes it to the shapes.
 
 /// SVG 1.1's presentation attributes (§M.2), plus the CSS text properties this
 /// codec reads as attributes on text (`text-align`, `text-align-last`,
@@ -3211,12 +3210,48 @@ fn apply_css(node: &mut XmlNode, rules: &[CssRule]) {
     }
 }
 
+/// The paint SVG hands down: what a shape does not name is its parent's.
+const INHERITED_PAINT: &[&str] = &[
+    "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
+    "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray",
+];
+
+/// Write on every shape the paint it takes from above it, as the file's own
+/// viewer would: an attribute it does not name is its nearest ancestor's, a
+/// fill nobody names is black, and `currentColor` is the nearest `color`.
+/// Files this app writes name every shape's fill and stroke and put none on a
+/// group, so they read as before; a live shape's paint is its wrapper's and
+/// goes no further. `test_fixtures/svg/inherited_paint.svg` against its twin
+/// with everything written out.
+fn inherit_paint(node: &mut XmlNode, above: &std::collections::HashMap<&'static str, String>) {
+    let mut paint = above.clone();
+    for p in INHERITED_PAINT.iter().copied().chain(["color"]) {
+        if let Some(v) = node.attrs.get(p).filter(|v| v.trim() != "inherit") { paint.insert(p, v.clone()); }
+    }
+    let tag = strip_ns(&node.tag).to_string();
+    if matches!(tag.as_str(), "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" | "path" | "text") {
+        if tag != "line" { paint.entry("fill").or_insert_with(|| "rgb(0,0,0)".into()); }
+        let current = paint.get("color").cloned().unwrap_or_else(|| "rgb(0,0,0)".into());
+        for p in INHERITED_PAINT.iter().copied() {
+            match paint.get(p) {
+                Some(v) if v.trim().eq_ignore_ascii_case("currentcolor") => { node.attrs.insert(p.to_string(), current.clone()); }
+                Some(v) => { node.attrs.insert(p.to_string(), v.clone()); }
+                None => { node.attrs.remove(p); }
+            }
+        }
+        return;
+    }
+    if node.attrs.contains_key("data-jas-live") { paint.clear(); }
+    for child in &mut node.children { inherit_paint(child, &paint); }
+}
+
 /// Run the cascade over the whole tree (see the block comment above).
 fn apply_style_sheet(root: &mut XmlNode) {
     let mut sheet = String::new();
     collect_style_text(root, &mut sheet);
     let rules = parse_stylesheet(&sheet);
     apply_css(root, &rules);
+    inherit_paint(root, &Default::default());
 }
 
 pub fn svg_to_document(svg: &str) -> Document {
