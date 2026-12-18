@@ -632,6 +632,37 @@ mod tests {
         }
     }
 
+    /// What the file's placed lines ask ([`layout_as_drawn`]) is where the plan
+    /// draws each line: its first letter, its place and its baseline, whatever
+    /// moves them.
+    #[test]
+    fn the_layout_as_drawn_is_the_plans() {
+        let base = styled_area(200.0);
+        let set = |f: &dyn Fn(&mut TextElem)| { let mut e = base.clone(); f(&mut e); e };
+        let mut starts = std::collections::BTreeSet::new();
+        for (name, e) in [
+            ("styled", set(&|_| {})),
+            ("a set leading", set(&|e| e.line_height = "31pt".into())),
+            ("an auto leading", set(&|e| e.tspans[0].jas_auto_leading = Some(150.0))),
+            ("tracked", set(&|e| e.letter_spacing = "0.2em".into())),
+            ("raised and smaller", set(&|e| e.baseline_shift = "super".into())),
+            ("indented and centred", set(&|e| { e.tspans[0].jas_left_indent = Some(30.0); e.tspans[0].text_align = Some("center".into()); })),
+            ("flat and tracked", set(&|e| { e.tspans[2].font_weight = None; e.letter_spacing = "0.2em".into(); })),
+        ] {
+            let seen = std::cell::RefCell::new(Vec::new());
+            let m = faces(&seen);
+            let plan = plan(&e, &m).expect("a plan");
+            let layout = layout_as_drawn(&e, &|f| m(f).expect("a measurer"));
+            let dy = baseline_shift(&e).unwrap().1;
+            assert_eq!(layout.lines.len(), plan.lines.len(), "{name}");
+            for (l, p) in layout.lines.iter().zip(&plan.lines) {
+                assert_eq!((l.start, layout.glyphs[l.glyph_start].x, l.baseline_y + dy), (p.runs[0].start, p.runs[0].x, p.baseline_y), "{name}");
+            }
+            starts.insert(layout.lines.iter().map(|l| l.start).collect::<Vec<_>>());
+        }
+        assert!(starts.len() >= 3, "the cases wrap in different places: {starts:?}");
+    }
+
     fn shape(p: &RunsPlan) -> Vec<Vec<(String, f64, usize)>> {
         p.lines.iter().map(|l| l.runs.iter().map(|r| (r.text.clone(), r.x, r.tspan)).collect()).collect()
     }
