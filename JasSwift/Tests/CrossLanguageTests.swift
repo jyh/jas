@@ -110,6 +110,7 @@ private func assertSvgRoundtrip(_ name: String) {
         "css_class_paint", "css_class_paint_inlined",
         "inherited_paint", "inherited_paint_inlined",
         "foreign_shapes", "foreign_shapes_plain", "foreign_text", "foreign_text_plain",
+        "text_lines", "text_lines_placed",
     ]
     for name in names { assertSvgRoundtrip(name) }
 }
@@ -284,6 +285,21 @@ private func hrefRectFillGradient(_ defs: String, _ fill: String = "g") -> Gradi
 @Test func svgParseForeignText() {
     assertSvgParse("foreign_text_plain")
     assertSvgParse("foreign_text")
+}
+/// Row 550: a text of several lines is saved with each line at its own place, as
+/// every program draws it, and opens as the text it was. The `<text>`s of
+/// text_lines_placed.svg are the bytes both ports write. Mirrors the Rust arm.
+@Test func aTextOfSeveralLinesIsSavedLineByLine() {
+    assertSvgParse("text_lines")
+    assertSvgParse("text_lines_placed")
+    func texts(_ svg: String) -> [String] {
+        svg.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { $0.hasPrefix("<text") }
+    }
+    let got = texts(documentToSvg(svgToDocument(readFixture("svg/text_lines.svg"))))
+    let want = texts(readFixture("svg/text_lines_placed.svg"))
+    #expect(want.count == 15)
+    #expect(got.count == want.count)
+    for (g, w) in zip(got, want) { #expect(g == w) }
 }
 @Test func cssClassPaintGoldensAreOneDocument() {
     #expect(readFixture("expected/css_class_paint.json")

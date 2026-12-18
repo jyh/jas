@@ -676,6 +676,12 @@ class CrossLanguageTest(absltest.TestCase):
     def test_svg_parse_text_basic(self):
         _assert_svg_parse(self, "text_basic")
 
+    def test_svg_parse_text_lines(self):
+        """Row 550: a text of several lines, as the apps saved it before and as
+        they save it now (each line placed, each line end in a hidden tspan)."""
+        _assert_svg_parse(self, "text_lines")
+        _assert_svg_parse(self, "text_lines_placed")
+
     def test_svg_parse_text_path_basic(self):
         _assert_svg_parse(self, "text_path_basic")
 
