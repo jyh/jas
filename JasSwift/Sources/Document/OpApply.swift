@@ -888,9 +888,21 @@ func applyWrapInLayer(_ model: Model, _ paths: [ElementPath], _ name: String, _ 
 /// point; `TabState.clipboard` is Rust-only). The bare-element arm exists so
 /// the two ports' bodies stay line-for-line comparable and so a future Swift
 /// element clipboard cannot silently take a different path.
+///
+/// **What a layer WEARS comes with what it held:** its transform, opacity, blend
+/// and mask are how its elements look, so they arrive in one group that wears
+/// them. Its lock is not worn. Mirrors Rust, which says why.
 private func splitFragmentEntry(_ entry: Element) -> (String?, [Element]) {
     if case .layer(let l) = entry {
         let name = (l.name?.isEmpty == false) ? l.name : nil
+        let wears = (l.transform.map { $0 != .identity } ?? false) || l.opacity != 1 || l.blendMode != .normal
+            || l.mask != nil || l.isolatedBlending || l.knockoutGroup
+        if wears, !l.children.isEmpty {
+            return (name, [.group(Group(children: l.children, opacity: l.opacity, transform: l.transform, locked: false,
+                                        visibility: l.visibility, blendMode: l.blendMode,
+                                        isolatedBlending: l.isolatedBlending, knockoutGroup: l.knockoutGroup,
+                                        mask: l.mask, name: l.name, id: l.id))])
+        }
         return (name, l.children)
     }
     return (nil, [entry])
@@ -1181,15 +1193,15 @@ public func applyPaste(
 
 /// Does this clipboard payload announce itself as SVG?
 ///
-/// Deliberately a PREFIX test on the trimmed payload rather than a parse
+/// Deliberately a test of how the payload BEGINS (its first element, past the
+/// comments and the DOCTYPE other programs write first) rather than a parse
 /// attempt: markup copied from a browser (`<b>…</b>`, an HTML fragment) is text
 /// the artist wants as text, and handing it to `svgToDocument` would silently
 /// yield an empty fragment — a paste that looks like it did nothing. The mirror
 /// is Rust `clipboard_text_is_svg`; the corpus pins BOTH accepted prefixes and a
 /// rejected-markup case so neither arm can be dropped unseen.
 public func clipboardTextIsSvg(_ text: String) -> Bool {
-    let s = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    return s.hasPrefix("<?xml") || s.hasPrefix("<svg")
+    text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<?xml") || beginsAnSvg(text)
 }
 
 /// Paste a non-SVG clipboard payload as a Text element in the ACTIVE layer.

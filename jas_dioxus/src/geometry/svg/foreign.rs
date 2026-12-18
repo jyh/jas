@@ -891,6 +891,17 @@ mod tests {
         for c in n.children.iter().filter(|c| c.tag != TEXT) { lines(c, out); }
     }
 
+    /// What a program writes before the root does not hide it, and a web page
+    /// that holds a drawing is a page.
+    #[test]
+    fn a_drawing_is_known_by_its_first_element() {
+        for (text, is) in [
+            ("<svg/>", true), ("  <svg>", true), ("<svg:svg xmlns:svg='x'/>", true),
+            ("<!-- made by <svg> --><svg/>", true), ("<!DOCTYPE svg [<!ENTITY a '<b>'>]>\n<svg/>", true),
+            ("<!DOCTYPE html><html><svg/></html>", false), ("<!-- <svg/> -->", false), ("<svgs/>", false), ("<b>a</b><svg/>", false), ("svg", false), ("", false),
+        ] { assert_eq!(super::super::begins_an_svg(text), is, "{text}"); }
+    }
+
     /// A file this app wrote passes through unchanged, node by node: every
     /// fixture, as Save writes it.
     #[test]

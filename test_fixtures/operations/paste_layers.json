@@ -236,5 +236,92 @@
       }
     ],
     "expected_json": "paste_duplicates_the_source_id_verbatim_expected.json"
+  },
+  {
+    "_doc": [
+      "The reference for the next case: the group is a group, and always was."
+    ],
+    "name": "paste_a_group_in_a_plain_layer_keeps_its_scale",
+    "setup_svg": "multi_layer.svg",
+    "txns": [
+      {
+        "name": "paste",
+        "ops": [
+          {
+            "op": "paste",
+            "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\"><g inkscape:groupmode=\"layer\"><g transform=\"matrix(2,0,0,2,8,8)\" opacity=\"0.5\"><rect x=\"16\" y=\"16\" width=\"16\" height=\"16\" fill=\"rgb(0,0,255)\" stroke=\"none\"/></g></g></svg>",
+            "offset": 24.0
+          }
+        ]
+      }
+    ],
+    "expected_json": "paste_a_scaled_layer_keeps_its_scale_expected.json"
+  },
+  {
+    "_doc": [
+      "A top-level group of another program is a LAYER here, and what a layer",
+      "wears (transform, opacity, blend, mask) is how its elements look. Plain",
+      "Paste drops the layer's name, not its scale. One golden with the case",
+      "above: the same drawing, the group said at the top level."
+    ],
+    "name": "paste_a_scaled_layer_keeps_its_scale",
+    "setup_svg": "multi_layer.svg",
+    "txns": [
+      {
+        "name": "paste",
+        "ops": [
+          {
+            "op": "paste",
+            "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\"><g transform=\"matrix(2,0,0,2,8,8)\" opacity=\"0.5\"><rect x=\"16\" y=\"16\" width=\"16\" height=\"16\" fill=\"rgb(0,0,255)\" stroke=\"none\"/></g></svg>",
+            "offset": 24.0
+          }
+        ]
+      }
+    ],
+    "expected_json": "paste_a_scaled_layer_keeps_its_scale_expected.json"
+  },
+  {
+    "_doc": [
+      "The reference for the next case."
+    ],
+    "name": "paste_preserving_a_group_in_a_named_layer_keeps_its_scale",
+    "setup_svg": "multi_layer.svg",
+    "txns": [
+      {
+        "name": "paste",
+        "ops": [
+          {
+            "op": "paste",
+            "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\"><g inkscape:groupmode=\"layer\" inkscape:label=\"Sky\"><g inkscape:label=\"Sky\" transform=\"matrix(2,0,0,2,8,8)\" opacity=\"0.5\"><rect x=\"16\" y=\"16\" width=\"16\" height=\"16\" fill=\"rgb(0,0,255)\" stroke=\"none\"/></g></g></svg>",
+            "offset": 24.0,
+            "preserve_layers": true
+          }
+        ]
+      }
+    ],
+    "expected_json": "paste_preserving_a_scaled_layer_keeps_its_scale_expected.json"
+  },
+  {
+    "_doc": [
+      "The created layer takes the fragment layer's name, and its elements come",
+      "in a group that wears its scale: a layer that was already there has its",
+      "own, or none."
+    ],
+    "name": "paste_preserving_a_scaled_named_layer_keeps_its_scale",
+    "setup_svg": "multi_layer.svg",
+    "txns": [
+      {
+        "name": "paste",
+        "ops": [
+          {
+            "op": "paste",
+            "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\"><g inkscape:groupmode=\"layer\" inkscape:label=\"Sky\" transform=\"matrix(2,0,0,2,8,8)\" opacity=\"0.5\"><rect x=\"16\" y=\"16\" width=\"16\" height=\"16\" fill=\"rgb(0,0,255)\" stroke=\"none\"/></g></svg>",
+            "offset": 24.0,
+            "preserve_layers": true
+          }
+        ]
+      }
+    ],
+    "expected_json": "paste_preserving_a_scaled_layer_keeps_its_scale_expected.json"
   }
 ]

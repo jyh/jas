@@ -47,9 +47,25 @@ let svgGapMark = "\u{FFFB}"
 func svgForParser(_ svg: String) -> String? {
     // Every line end is one line feed (XML 1.0 §2.11).
     let svg = svg.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+    var entities: [(String, String)] = []
+    guard let rest = afterProlog(svg, &entities),
+          let body = entities.isEmpty ? String(rest) : expandEntities(String(rest), entities) else { return nil }
+    return markTextGaps(body)
+}
+
+/// Whether the first element of `text` is an `<svg>`, whatever a program puts
+/// before it. A web page is not one, whatever it holds. Mirrors Rust.
+func beginsAnSvg(_ text: String) -> Bool {
+    var entities: [(String, String)] = []
+    guard let rest = afterProlog(text, &entities), rest.first == "<" else { return false }
+    let tag = rest.dropFirst().prefix { !$0.isWhitespace && $0 != "/" && $0 != ">" }
+    return tag.split(separator: ":").last == "svg"
+}
+
+/// What follows the comments, instructions and DOCTYPE before a root.
+private func afterProlog(_ svg: String, _ entities: inout [(String, String)]) -> Substring? {
     var rest = Substring(svg)
     if rest.hasPrefix("\u{FEFF}") { rest = rest.dropFirst() }
-    var entities: [(String, String)] = []
     while true {
         rest = rest.drop(while: \.isWhitespace)
         if rest.hasPrefix("<!--") {
@@ -62,11 +78,9 @@ func svgForParser(_ svg: String) -> String? {
             guard let after = skipDoctype(rest, &entities) else { return nil }
             rest = after
         } else {
-            break
+            return rest
         }
     }
-    guard let body = entities.isEmpty ? String(rest) : expandEntities(String(rest), entities) else { return nil }
-    return markTextGaps(body)
 }
 
 /// Skip `<!DOCTYPE ... [ ... ]>`, keeping each `<!ENTITY name "value">` of its
