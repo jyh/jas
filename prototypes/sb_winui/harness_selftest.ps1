@@ -2994,13 +2994,13 @@ Test-Case 'is: a commit value with a quote and a semicolon survives the crossing
 Test-Case 'is: a panel step BEFORE the gesture ends is refused by name' {
     Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $pAlign, $sMove, $sRelease, $sRead)))
 } 'REFUSED: step 1 panel align_panel_content/align_left_button comes before the gesture ends: send_hand.ps1 delivers panel steps only after the release'
-Test-Case 'is: a key AFTER a panel step is refused by name: panel steps are delivered last' {
+Test-Case 'is: a key right AFTER a panel step is refused by name: the focus a panel step leaves is not the canvas''s' {
     $k = [ordered]@{ key = 'Delete' }
     Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $pAlign, $k, $sRead)))
-} 'REFUSED: step 4 key Delete comes after a panel or menu step: send_hand.ps1 delivers keys, then panel and menu steps'
+} 'REFUSED: step 4 key Delete comes right after a panel, menu or dialog step, which may leave the keyboard focus off the canvas: send_hand.ps1 sends a key only after a gesture or another key'
 Test-Case 'is: a late press with no release is refused by name' {
     Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $pAlign, $sPress, $sRead)))
-} 'REFUSED: step 4 is a pointer step after a panel or menu step that is not a click: send_hand.ps1 delivers only a click there (a press and a release at one point, no move, no modifier)'
+} 'REFUSED: the gesture that starts at step 4 is not one press, its moves, one release: step 5 is not a move or a release'
 # NODE 29 (flask section 443): a CLICK after a panel or menu step, the shape the
 # key-object scripts need (marquee, `align to key object`, click the key, Align).
 # It rides the late list in script order and the hand delivers it there.
@@ -3015,24 +3015,176 @@ Test-Case 'is: a late click crosses -File with its point' {
     $s = Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $pKey, $cPress, $cRelease, $pAlign, $sRead))
     @(ConvertFrom-SbPanelText $s.PanelText | ForEach-Object { if ($_.click) { "click($($_.x),$($_.y))" } else { $_.widget } }) -join ';'
 } 'align_to_key_object_button;click(50,34);align_left_button'
-Test-Case 'is: a late DRAG is refused by name: only a click is delivered after a panel step' {
+Test-Case 'is: a late DRAG after a panel step rides the late list with every point of its path' {
     $m = [ordered]@{ kind = 'move'; x = 60; y = 40; dragging = $true }
     $r = [ordered]@{ kind = 'release'; x = 60; y = 40 }
     Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $pKey, $cPress, $m, $r, $sRead)))
-} 'REFUSED: step 4 is a pointer step after a panel or menu step that is not a click: send_hand.ps1 delivers only a click there (a press and a release at one point, no move, no modifier)'
+} 'selection.drag svg=complex_document.svg tool=selection at=(36,36) by=(36,24) k=1 read=document expected=selection.drag.expected.json panels=align_panel_content/align_to_key_object_button:click;drag@(50,34)(60,40)'
 Test-Case 'is: a late press and release at different points is refused by name' {
     $r = [ordered]@{ kind = 'release'; x = 51; y = 34 }
     Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $pKey, $cPress, $r, $sRead)))
-} 'REFUSED: step 4 is a pointer step after a panel or menu step that is not a click: send_hand.ps1 delivers only a click there (a press and a release at one point, no move, no modifier)'
+} 'REFUSED: a press at (50,34) and a release at (51,34) with no move is a drag, not a click: a drag needs at least one move'
 Test-Case 'is: a late click carrying shift is refused by name' {
     $p = [ordered]@{ kind = 'press'; x = 50; y = 34; shift = $true }
     $r = [ordered]@{ kind = 'release'; x = 50; y = 34; shift = $true }
     Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $pKey, $p, $r, $sRead)))
-} 'REFUSED: step 4 is a pointer step after a panel or menu step that is not a click: send_hand.ps1 delivers only a click there (a press and a release at one point, no move, no modifier)'
-Test-Case 'is: a key after a late click is still refused by name' {
+} 'REFUSED: step 4 holds shift in a later gesture: send_hand.ps1 holds shift and alt only in the first one'
+Test-Case 'is: a key after a late click rides the late list: the click put the focus on the canvas' {
     $k = [ordered]@{ key = 'Delete' }
     Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $pKey, $cPress, $cRelease, $k, $sRead)))
-} 'REFUSED: step 6 key Delete comes after a panel or menu step: send_hand.ps1 delivers keys, then panel and menu steps'
+} 'selection.drag svg=complex_document.svg tool=selection at=(36,36) by=(36,24) k=1 read=document expected=selection.drag.expected.json panels=align_panel_content/align_to_key_object_button:click;click@(50,34);key:Delete'
+
+# ROW 518: A SCRIPT WHOSE GESTURES AND KEYS ALTERNATE (turn, move, turn again;
+# drag one shape, drag another, undo). The first gesture and the keys right
+# after it go as they always did; every later gesture and every key after one
+# rides the late list, so the list stays the script's one order. A later
+# gesture carries its own points, so its path need not be straight or evenly
+# spaced. It holds no modifier, and its press is never sent inside the system
+# double-click time (Get-SbTapGapMs), so two clicks stay two clicks.
+$gPress = [ordered]@{ kind = 'press'; x = 110; y = 36 }
+$dPress2 = [ordered]@{ kind = 'press'; x = 36; y = 36 }
+$dRelease2 = [ordered]@{ kind = 'release'; x = 36; y = 36 }
+$dDouble2 = [ordered]@{ kind = 'double_click'; x = 36; y = 36 }
+$mGroup2 = [ordered]@{ menu = 'menu_group' }
+$gMove1 = [ordered]@{ kind = 'move'; x = 102; y = 50; dragging = $true }
+$gMove2 = [ordered]@{ kind = 'move'; x = 80; y = 56.5; dragging = $true }
+$gRelease = [ordered]@{ kind = 'release'; x = 80; y = 56.5 }
+$kR = [ordered]@{ key = 'r' }; $kV = [ordered]@{ key = 'v' }
+$kUndo = [ordered]@{ key = 'Z'; ctrl = $true }
+$g518c = 'selection.drag svg=complex_document.svg tool=selection at=(36,36) by=(0,0) k=0 read=document expected=selection.drag.expected.json'
+$g518 = 'selection.drag svg=complex_document.svg tool=selection at=(36,36) by=(36,24) k=1 read=document expected=selection.drag.expected.json'
+Test-Case 'alt: two drags and then a key are carried in the script''s order' {
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $gPress, $gMove1, $gMove2, $gRelease, $kUndo, $sRead)))
+} "$g518 panels=drag@(110,36)(102,50)(80,56.5);key:ctrl+Z"
+Test-Case 'alt: gesture, key, gesture, key, gesture keeps its order: the first keys are keys, the rest are late' {
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $kR, $gPress, $gMove1, $gMove2, $gRelease, $kV, $cPress, $cRelease, $kR, $kUndo, $sRead)))
+} "$g518 keys=r panels=drag@(110,36)(102,50)(80,56.5);key:v;click@(50,34);key:r;key:ctrl+Z"
+Test-Case 'alt: two clicks at one point with no double_click step are two clicks, the second one late' {
+    Show-SbScript (Read-SbInputScript (New-SbScript @($dPress2, $dRelease2, $dPress2, $dRelease2, $sRead)))
+} 'selection.drag svg=complex_document.svg tool=selection at=(36,36) by=(0,0) k=0 read=document expected=selection.drag.expected.json panels=click@(36,36)'
+Test-Case 'alt: the late gestures and keys cross -File with their points and chords' {
+    $s = Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $gPress, $gMove1, $gMove2, $gRelease, $kUndo, $cPress, $cRelease, $sRead))
+    @(ConvertFrom-SbPanelText $s.PanelText | ForEach-Object {
+        if ($_.drag) { "drag($($_.x),$($_.y)) xs=$(@($_.xs) -join '/') ys=$(@($_.ys) -join '/')" }
+        elseif ($_.click) { "click($($_.x),$($_.y))" } elseif ($_.key) { "key=$($_.key)" } else { 'OTHER' } }) -join ';'
+} 'drag(110,36) xs=102/80 ys=50/56.5;key=ctrl+Z;click(50,34)'
+Test-Case 'alt: a late drag of ONE move crosses -File with its one point' {
+    $r = [ordered]@{ kind = 'release'; x = 102; y = 50 }
+    $s = Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $gPress, $gMove1, $r, $sRead))
+    $d = @(ConvertFrom-SbPanelText $s.PanelText)
+    "n=$($d.Count) k=$(@($d[0].xs).Count) to=($(@($d[0].xs)[0]),$(@($d[0].ys)[0]))"
+} 'n=1 k=1 to=(102,50)'
+Test-Case 'alt: a menu step then a drag then a key are carried in order, and each kind is counted' {
+    $s = Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $mGroup2, $gPress, $gMove1, $gMove2, $gRelease, $kUndo, $sRead))
+    "$($s.PanelShow) menus=$($s.Menus) panels=$($s.Panels) clicks=$($s.Clicks) keys=$($s.Keys) late=$(@(ConvertFrom-SbPanelText $s.PanelText).Count)"
+} 'menu:menu_group;drag@(110,36)(102,50)(80,56.5);key:ctrl+Z menus=1 panels=0 clicks=0 keys=0 late=3'
+Test-Case 'alt: a dialog read counts every probing act before it, the late ones too' {
+    $o = New-SbScript @($sPress, $sMove, $sRelease, $kR, $gPress, $gMove1, $gMove2, $gRelease, $kV, [ordered]@{ read = 'dialog' }, $sRead) | ConvertFrom-Json
+    $o | Add-Member -NotePropertyName expected_dialog -NotePropertyValue $null
+    $s = Read-SbInputScript ($o | ConvertTo-Json -Depth 8)
+    if ($s.Refusal) { "REFUSED: $($s.Refusal)" } else { "reads-after=$(@($s.DialogReads) -join ',')" }
+} 'reads-after=3'
+Test-Case 'alt: a late paste key the shell may defer refuses a dialog read after it, by its own step' {
+    $paste = [ordered]@{ key = 'V'; ctrl = $true }
+    $o = New-SbScript @($sPress, $sMove, $sRelease, $cPress, $cRelease, $paste, [ordered]@{ read = 'dialog' }, $sRead) | ConvertFrom-Json
+    $o | Add-Member -NotePropertyName expected_dialog -NotePropertyValue $null
+    Show-SbScript (Read-SbInputScript ($o | ConvertTo-Json -Depth 8))
+} 'REFUSED: step 6 read dialog comes after step 5 (key ctrl+V), which the shell may defer for the clipboard: this driver pairs dialog reads with probes by count, so it refuses that shape'
+Test-Case 'alt: a key INSIDE a later gesture is refused by name' {
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $gPress, $kV, $gMove1, $gMove2, $gRelease, $sRead)))
+} 'REFUSED: the gesture that starts at step 3 is not one press, its moves, one release: step 4 is not a move or a release'
+Test-Case 'alt: a later gesture the script never releases is refused by name' {
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $sRead, $gPress, $gMove1)))
+} 'REFUSED: the gesture that starts at step 4 is not one press, its moves, one release: the script ends before its release'
+Test-Case 'alt: a move with no press after the first gesture is refused by name' {
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $gMove1, $gRelease, $sRead)))
+} 'REFUSED: the gesture that starts at step 3 is not one press, its moves, one release: step 3 is not a press'
+Test-Case 'alt: a double_click in a later gesture is refused by name, never sent as a click' {
+    $dbl = [ordered]@{ kind = 'double_click'; x = 50; y = 34 }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $kV, $cPress, $cRelease, $cPress, $cRelease, $dbl, $sRead)))
+} 'REFUSED: the gesture that starts at step 8 is not one press, its moves, one release: step 8 is not a press'
+Test-Case 'alt: a double_click after two plain gestures and a key is refused at its own step: the first gesture is not a double''s' {
+    $dbl = [ordered]@{ kind = 'double_click'; x = 50; y = 34 }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $cPress, $cRelease, $kV, $cPress, $cRelease, $cPress, $cRelease, $dbl, $sRead)))
+} 'REFUSED: the gesture that starts at step 10 is not one press, its moves, one release: step 10 is not a press'
+Test-Case 'alt: a script that opens with a double_click and its click alternates too, after a key and after a menu step' {
+    $open = @($dPress2, $dRelease2, $dPress2, $dRelease2, $dDouble2, $dPress2, $dRelease2)
+    @((Show-SbScript (Read-SbInputScript (New-SbScript ($open + @($kV, $cPress, $cRelease, $sRead))))),
+      (Show-SbScript (Read-SbInputScript (New-SbScript ($open + @($mGroup2, $cPress, $cRelease, $sRead)))))) -join ' | '
+} "$g518c keys=v panels=click@(50,34) double=then-click | $g518c panels=menu:menu_group;click@(50,34) double=then-click"
+Test-Case 'alt: a read between the double''s clicks does not end its gesture' {
+    Show-SbScript (Read-SbInputScript (New-SbScript @($dPress2, $dRelease2, $sRead, $dPress2, $dRelease2, $dDouble2, $sRead)))
+} "$g518c double=double"
+Test-Case 'alt: a later release away from its last move is refused by name, along x or along y' {
+    @(@(81, 56.5), @(80, 57) | ForEach-Object {
+        $r = [ordered]@{ kind = 'release'; x = $_[0]; y = $_[1] }
+        Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $gPress, $gMove1, $gMove2, $r, $sRead)))
+    }) -join ' | '
+} 'REFUSED: release at (81,56.5) is not where the last move ended (80,56.5) | REFUSED: release at (80,57) is not where the last move ended (80,56.5)'
+Test-Case 'alt: a later move to the point before it is refused by name: SendInput delivers no motion for it' {
+    $still = [ordered]@{ kind = 'move'; x = 110; y = 36; dragging = $true }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $gPress, $still, $gMove2, $gRelease, $sRead)))
+} 'REFUSED: step 4 moves to (110,36), where the pointer already is: send_hand.ps1 cannot deliver a move that does not move'
+Test-Case 'alt: alt held in a later drag is refused by name, never dropped' {
+    $m = [ordered]@{ kind = 'move'; x = 102; y = 50; dragging = $true; alt = $true }
+    Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $gPress, $m, $gMove2, $gRelease, $sRead)))
+} 'REFUSED: step 4 holds alt in a later gesture: send_hand.ps1 holds shift and alt only in the first one'
+Test-Case 'alt: ctrl, a mods list and a modifier that is not a boolean in a later gesture are refused as in the first' {
+    $c = [ordered]@{ kind = 'move'; x = 102; y = 50; dragging = $true; ctrl = $true }
+    $m = [ordered]@{ kind = 'press'; x = 110; y = 36; mods = @('shift') }
+    $n = [ordered]@{ kind = 'release'; x = 80; y = 56.5; shift = 1 }
+    @((Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $gPress, $c, $gMove2, $gRelease, $sRead)))),
+      (Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $m, $gMove1, $gMove2, $gRelease, $sRead)))),
+      (Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $gPress, $gMove1, $gMove2, $n, $sRead))))) -join ' | '
+} 'REFUSED: step 4 carries modifiers (ctrl): send_hand.ps1 injects none | REFUSED: step 3 carries modifiers (shift): send_hand.ps1 injects none | REFUSED: step 6 shift is not a boolean'
+Test-Case 'alt: a late key with meta, and one with no virtual key, are refused as a first key is' {
+    $k1 = [ordered]@{ key = 'Z'; meta = $true }; $k2 = [ordered]@{ key = 'F13' }
+    @((Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $cPress, $cRelease, $k1, $sRead)))),
+      (Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $cPress, $cRelease, $k2, $sRead))))) -join ' | '
+} 'REFUSED: step 5 key Z carries meta: level 1 refuses meta, and so does this driver | REFUSED: step 5 key F13: the key injector has no virtual key for it'
+# The wait before a later press: the system double-click time and a margin,
+# less what has already passed since the button last came up, never negative.
+Test-Case 'alt: the tap gap is what is left of the double-click time and its margin' {
+    "$(Get-SbTapGapMs -SinceUpMs 0 -DoubleClickMs 500) $(Get-SbTapGapMs -SinceUpMs 400 -DoubleClickMs 500) $(Get-SbTapGapMs -SinceUpMs 650 -DoubleClickMs 500) $(Get-SbTapGapMs -SinceUpMs 9000 -DoubleClickMs 500)"
+} '650 250 0 0'
+# The drive check of a later gesture, over the shell's own POINTER rows (copied
+# from the Windows box's log, 1.5x): the first gesture's, then the later one's.
+$rowFirst = 'POINTER REAL press=1 move=1 release=1 double=0 dup-frames=0 raised=1 id=1 device=Mouse hit=PANEL tool=0 pointer=REAL doc=HELD loads(shell)=1 press@=(54.0,54.0) release@=(108.0,90.0) selected=1 surface=2379x1333 scale=1.5 ui-tid=2'
+$rowDrag = 'POINTER REAL press=1 move=2 release=1 double=0 dup-frames=0 raised=2 id=1 device=Mouse hit=PANEL tool=0 pointer=REAL doc=HELD loads(shell)=1 press@=(225.0,150.0) release@=(345.0,150.0) selected=0 surface=2379x1333 scale=1.5 ui-tid=2'
+$rowClick = 'POINTER REAL press=1 move=0 release=1 double=0 dup-frames=0 raised=0 id=1 device=Mouse hit=PANEL tool=0 pointer=REAL doc=HELD loads(shell)=1 press@=(75.0,51.0) release@=(75.0,51.0) selected=1 surface=2379x1333 scale=1.5 ui-tid=2'
+$lateDrag = [pscustomobject]@{ drag = $true; x = 150; y = 100; xs = @(190, 230); ys = @(130, 100) }
+$lateClick = [pscustomobject]@{ click = $true; x = 50; y = 34 }
+function Show-SbLateRow($Row, $Step) { $w = Test-SbLateGestureRow -First $rowFirst -Row $Row -Step $Step -DocX 36 -DocY 36; if ($null -eq $w) { 'PASS' } else { $w } }
+Test-Case 'alt row: a drag''s row with its moves, its place and its travel passes, and so does a click''s' {
+    "$(Show-SbLateRow $rowDrag $lateDrag) $(Show-SbLateRow $rowClick $lateClick)"
+} 'PASS PASS'
+Test-Case 'alt row: a move too many, a press elsewhere, a travel too short are each named' {
+    @((Show-SbLateRow ($rowDrag -replace ' move=2 ', ' move=3 ') $lateDrag),
+      (Show-SbLateRow ($rowDrag.Replace('press@=(225.0,150.0) release@=(345.0,150.0)', 'press@=(240.0,150.0) release@=(360.0,150.0)')) $lateDrag),
+      (Show-SbLateRow ($rowDrag.Replace('release@=(345.0,150.0)', 'release@=(345.0,135.0)')) $lateDrag)) -join ' | '
+} 'move=3 offset=(114,64) by=(80,0) double=0 want move=2 offset=(114,64) by=(80,0) double=0 | move=2 offset=(124,64) by=(80,0) double=0 want move=2 offset=(114,64) by=(80,0) double=0 | move=2 offset=(114,64) by=(80,-10) double=0 want move=2 offset=(114,64) by=(80,0) double=0'
+Test-Case 'alt row: a press elsewhere along y alone, and a travel short along x alone, are each named' {
+    @((Show-SbLateRow ($rowDrag.Replace('press@=(225.0,150.0) release@=(345.0,150.0)', 'press@=(225.0,165.0) release@=(345.0,165.0)')) $lateDrag),
+      (Show-SbLateRow ($rowDrag.Replace('release@=(345.0,150.0)', 'release@=(330.0,150.0)')) $lateDrag)) -join ' | '
+} 'move=2 offset=(114,74) by=(80,0) double=0 want move=2 offset=(114,64) by=(80,0) double=0 | move=2 offset=(114,64) by=(70,0) double=0 want move=2 offset=(114,64) by=(80,0) double=0'
+Test-Case 'alt row: a later click that moved, or that the shell took as a double, is named' {
+    @((Show-SbLateRow ($rowClick -replace ' move=0 ', ' move=1 ') $lateClick),
+      (Show-SbLateRow ($rowClick -replace ' double=0 ', ' double=1 ') $lateClick)) -join ' | '
+} 'move=1 offset=(14,-2) by=(0,0) double=0 want move=0 offset=(14,-2) by=(0,0) double=0 | move=0 offset=(14,-2) by=(0,0) double=1 want move=0 offset=(14,-2) by=(0,0) double=0'
+Test-Case 'alt row: one device pixel of rounding passes and two do not' {
+    @((Show-SbLateRow ($rowDrag.Replace('press@=(225.0,150.0)', 'press@=(226.0,150.0)')) $lateDrag),
+      (Show-SbLateRow ($rowDrag.Replace('press@=(225.0,150.0)', 'press@=(227.0,150.0)')) $lateDrag).Split(' ')[1]) -join ' '
+} 'PASS offset=(115.33,64)'
+Test-Case 'alt row: a row with no readable point is named, never a pass' {
+    Show-SbLateRow ($rowDrag.Replace('press@=(225.0,150.0) ', '')) $lateDrag
+} 'the POINTER row carries no readable press@, release@ or scale'
+Test-Case 'alt: the two scripts this form was built for read whole' {
+    $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+    @('rotate.turn_move_turn', 'selection.drag_two_shapes_then_undo' | ForEach-Object {
+        $s = Read-SbInputScript ([System.IO.File]::ReadAllText((Join-Path $root "test_fixtures\input_scripts\$_.json"), [System.Text.Encoding]::UTF8))
+        if ($null -ne $s.Refusal) { "$_ REFUSED: $($s.Refusal)" } else { "$_ k=$($s.Moves) keys=$($s.KeyText) late=$($s.PanelShow)" }
+    }) -join ' | '
+} 'rotate.turn_move_turn k=0 keys=r late=drag@(180,126)(172,146)(150,156);key:v;drag@(150,126)(180,126)(210,126);key:r;drag@(240,126)(232,146)(210,156) | selection.drag_two_shapes_then_undo k=2 keys= late=drag@(110,36)(110,46)(110,56);key:ctrl+Z'
 Test-Case 'is: the two key-object corpus scripts read, one late click each' {
     $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
     @('align.left_to_key_object', 'distribute.horizontal_spacing_key_object' | ForEach-Object {
@@ -3075,13 +3227,13 @@ Test-Case 'is: a menu step crosses -File in the same string as the panel steps' 
 Test-Case 'is: a menu step BEFORE the gesture ends is refused by name' {
     Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $mGroup, $sMove, $sRelease, $sRead)))
 } 'REFUSED: step 1 menu menu_group comes before the gesture ends: send_hand.ps1 delivers menu steps only after the release'
-Test-Case 'is: a key AFTER a menu step is refused by name' {
+Test-Case 'is: a key right AFTER a menu step is refused by name' {
     $k = [ordered]@{ key = 'Delete' }
     Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $mGroup, $k, $sRead)))
-} 'REFUSED: step 4 key Delete comes after a panel or menu step: send_hand.ps1 delivers keys, then panel and menu steps'
-Test-Case 'is: a pointer step after a menu step is refused by name' {
+} 'REFUSED: step 4 key Delete comes right after a panel, menu or dialog step, which may leave the keyboard focus off the canvas: send_hand.ps1 sends a key only after a gesture or another key'
+Test-Case 'is: a press after a menu step that is never released is refused by name' {
     Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, $mGroup, $sPress, $sRead)))
-} 'REFUSED: step 4 is a pointer step after a panel or menu step that is not a click: send_hand.ps1 delivers only a click there (a press and a release at one point, no move, no modifier)'
+} 'REFUSED: the gesture that starts at step 4 is not one press, its moves, one release: step 5 is not a move or a release'
 Test-Case 'is: a menu step that names no item is refused' {
     Show-SbScript (Read-SbInputScript (New-SbScript @($sPress, $sMove, $sRelease, [ordered]@{ menu = '' }, $sRead)))
 } 'REFUSED: step 3 menu step names no item'

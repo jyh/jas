@@ -1,0 +1,28 @@
+{
+  "item": "rotate.turn_move_turn",
+  "spec": "workspace/tools/rotate.yaml",
+  "setup_svg": "one_bar.svg",
+  "tool": "selection",
+  "app_state": {},
+  "steps": [
+    {"kind": "press", "x": 150, "y": 126},
+    {"kind": "release", "x": 150, "y": 126},
+    {"key": "r"},
+    {"kind": "press", "x": 180, "y": 126},
+    {"kind": "move", "x": 172, "y": 146, "dragging": true},
+    {"kind": "move", "x": 150, "y": 156, "dragging": true},
+    {"kind": "release", "x": 150, "y": 156},
+    {"key": "v"},
+    {"kind": "press", "x": 150, "y": 126},
+    {"kind": "move", "x": 180, "y": 126, "dragging": true},
+    {"kind": "move", "x": 210, "y": 126, "dragging": true},
+    {"kind": "release", "x": 210, "y": 126},
+    {"key": "r"},
+    {"kind": "press", "x": 240, "y": 126},
+    {"kind": "move", "x": 232, "y": 146, "dragging": true},
+    {"kind": "move", "x": 210, "y": 156, "dragging": true},
+    {"kind": "release", "x": 210, "y": 156},
+    {"read": "document"}
+  ],
+  "expected_json": "rotate.turn_move_turn.expected.json"
+}

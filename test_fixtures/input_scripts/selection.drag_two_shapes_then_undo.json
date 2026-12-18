@@ -1,0 +1,20 @@
+{
+  "item": "selection.drag_two_shapes_then_undo",
+  "spec": "workspace/tools/selection.yaml",
+  "setup_svg": "two_rects.svg",
+  "tool": "selection",
+  "app_state": {},
+  "steps": [
+    {"kind": "press", "x": 36, "y": 36},
+    {"kind": "move", "x": 42, "y": 36, "dragging": true},
+    {"kind": "move", "x": 48, "y": 36, "dragging": true},
+    {"kind": "release", "x": 48, "y": 36},
+    {"kind": "press", "x": 110, "y": 36},
+    {"kind": "move", "x": 110, "y": 46, "dragging": true},
+    {"kind": "move", "x": 110, "y": 56, "dragging": true},
+    {"kind": "release", "x": 110, "y": 56},
+    {"key": "Z", "ctrl": true},
+    {"read": "document"}
+  ],
+  "expected_json": "selection.drag_two_shapes_then_undo.expected.json"
+}

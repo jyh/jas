@@ -3580,7 +3580,9 @@ function Get-SbKeyVk([string]$Name) {
 # ---------------------------------------------------------------------------
 # docs/TESTING.md section 6: an INPUT SCRIPT, mapped onto what send_hand.ps1
 # can deliver EXACTLY -- one press, k post-press moves at i/k of the
-# press->release line, one release -- or REFUSED BY NAME. A gesture this
+# press->release line, one release; then keys; then the LATE LIST, in script
+# order (panel, menu and dialog steps, and from row 518 any later gesture and
+# any key after one) -- or REFUSED BY NAME. A gesture this
 # driver cannot deliver is never approximated: its read-back would be compared
 # against an expected one it did not earn. Returns { Refusal; Item; Svg; Tool;
 # DocX; DocY; Dx; Dy; Moves; Read; Expected }.
@@ -3593,6 +3595,106 @@ function Get-SbKeyVk([string]$Name) {
 # workspace/actions.yaml, menubar.yaml and shortcuts.yaml.
 $SbClipboardMenus = @('menu_paste', 'menu_paste_in_place', 'menu_paste_preserving_layers')
 $SbClipboardKeyChords = @('ctrl+V', 'ctrl+shift+V')
+
+# What no pointer step may carry, in the first gesture or a later one: an
+# unknown kind, a `mods` list, a modifier that is not a boolean, ctrl or meta.
+# Returns the refusal, or $null. The script form names each modifier as a
+# boolean on the step (`"shift": true`, TESTING.md section 6), so a reader that
+# looked only at `mods` DROPPED it and the gesture ran unmodified.
+function Get-SbPointerStepRefusal($Step, [int]$At) {
+    $names = @($Step.PSObject.Properties | ForEach-Object { $_.Name })
+    if (@('press', 'move', 'release', 'double_click') -notcontains "$($Step.kind)") {
+        return "step $At kind '$($Step.kind)': this driver delivers only press, move, release, double_click"
+    }
+    if ($names -contains 'mods' -and @($Step.mods).Count -gt 0) {
+        return "step $At carries modifiers ($(@($Step.mods) -join ',')): send_hand.ps1 injects none"
+    }
+    foreach ($mod in @('shift', 'alt', 'ctrl', 'meta')) {
+        if ($names -contains $mod -and $Step.$mod -isnot [bool]) { return "step $At $mod is not a boolean" }
+    }
+    $named = @(@('ctrl', 'meta') | Where-Object { $names -contains $_ -and $Step.$_ })
+    if ($named.Count -gt 0) { return "step $At carries modifiers ($($named -join ',')): send_hand.ps1 injects none" }
+    return $null
+}
+
+# ROW 518: A LATER GESTURE, the one that starts at step $At after the first has
+# ended: one press, its moves, one release. It carries its own POINTS, so the
+# hand delivers the path the script states, bent or uneven; the first gesture's
+# even-spacing law is its parameters' (a start, a delta, a count), not the
+# pointer's. A press and a release at one point with no move is the late CLICK
+# (flask section 443, node 29). No modifier is held in one, and no double_click
+# is one. Returns { Refusal; Last; Step }.
+function Read-SbLateGesture([object[]]$Steps, [int]$At) {
+    $no = { param($why) [pscustomobject]@{ Refusal = $why } }
+    $form = "the gesture that starts at step $At is not one press, its moves, one release"
+    if ("$($Steps[$At].kind)" -ne 'press') { return (& $no "${form}: step $At is not a press") }
+    $x = [double]$Steps[$At].x; $y = [double]$Steps[$At].y
+    $xs = New-Object System.Collections.Generic.List[double]
+    $ys = New-Object System.Collections.Generic.List[double]
+    $atX = $x; $atY = $y
+    for ($j = $At; $j -lt $Steps.Count; $j++) {
+        $e = $Steps[$j]
+        if ($j -gt $At -and @('move', 'release') -notcontains "$($e.kind)") { return (& $no "${form}: step $j is not a move or a release") }
+        $why = Get-SbPointerStepRefusal $e $j
+        if ($null -ne $why) { return (& $no $why) }
+        foreach ($mod in @('shift', 'alt')) {
+            if ($e.$mod) { return (& $no "step $j holds $mod in a later gesture: send_hand.ps1 holds shift and alt only in the first one") }
+        }
+        if ("$($e.kind)" -eq 'move') {
+            if ([double]$e.x -eq $atX -and [double]$e.y -eq $atY) {
+                return (& $no "step $j moves to ($($e.x),$($e.y)), where the pointer already is: send_hand.ps1 cannot deliver a move that does not move")
+            }
+            $atX = [double]$e.x; $atY = [double]$e.y
+            $xs.Add($atX); $ys.Add($atY)
+        }
+        if ("$($e.kind)" -eq 'release') {
+            if ([double]$e.x -ne $atX -or [double]$e.y -ne $atY) {
+                if ($xs.Count -eq 0) { return (& $no "a press at ($($Steps[$At].x),$($Steps[$At].y)) and a release at ($($e.x),$($e.y)) with no move is a drag, not a click: a drag needs at least one move") }
+                return (& $no "release at ($($e.x),$($e.y)) is not where the last move ended ($atX,$atY)")
+            }
+            $step = if ($xs.Count -eq 0) { [ordered]@{ click = $true; x = $x; y = $y } }
+                    else { [ordered]@{ drag = $true; x = $x; y = $y; xs = $xs.ToArray(); ys = $ys.ToArray() } }
+            return [pscustomobject]@{ Refusal = $null; Last = $j; Step = $step }
+        }
+    }
+    return (& $no "${form}: the script ends before its release")
+}
+
+# How long the hand waits before a later gesture's press: what is left of the
+# system double-click time, and a margin, since the button last came up. Without
+# it a later press near the last one is the SECOND TAP of a double, which
+# is a gesture the script did not write.
+function Get-SbTapGapMs([int]$SinceUpMs, [int]$DoubleClickMs) {
+    return [math]::Max(0, $DoubleClickMs + 150 - $SinceUpMs)
+}
+
+# One later gesture (a late list step, `click` or `drag`) against the shell's
+# own POINTER REAL row for it: its move count, its press's offset from the
+# first gesture's press (which the script put at DocX,DocY), its travel, and
+# that the shell took no double from it. Each distance within one device pixel.
+# Returns $null, or what was read and what was wanted.
+function Test-SbLateGestureRow([string]$First, [string]$Row, $Step, [double]$DocX, [double]$DocY) {
+    $n = @(foreach ($f in @(@($First, 'press@'), @($Row, 'press@'), @($Row, 'release@'))) {
+        if ("$(Get-SbField $f[0] $f[1])" -match '^\(([-0-9.]+),([-0-9.]+)\)$') { [double]$Matches[1]; [double]$Matches[2] }
+    })
+    $scale = "$(Get-SbField $Row 'scale')" -as [double]
+    if ($n.Count -ne 6 -or -not $scale) { return 'the POINTER row carries no readable press@, release@ or scale' }
+    $ox = ($n[2] - $n[0]) / $scale; $oy = ($n[3] - $n[1]) / $scale
+    $bx = ($n[4] - $n[2]) / $scale; $by = ($n[5] - $n[3]) / $scale
+    $wm = 0; $wx = 0.0; $wy = 0.0
+    if ($Step.drag) {
+        $xs = @($Step.xs); $ys = @($Step.ys)
+        $wm = $xs.Count; $wx = [double]$xs[$wm - 1] - [double]$Step.x; $wy = [double]$ys[$wm - 1] - [double]$Step.y
+    }
+    $wox = [double]$Step.x - $DocX; $woy = [double]$Step.y - $DocY
+    $show = { param($m, $a, $b, $c, $d, $dbl) "move=$m offset=($([math]::Round($a, 2)),$([math]::Round($b, 2))) by=($([math]::Round($c, 2)),$([math]::Round($d, 2))) double=$dbl" }
+    $got = & $show (Get-SbField $Row 'move') $ox $oy $bx $by (Get-SbField $Row 'double')
+    $want = & $show $wm $wox $woy $wx $wy 0
+    $tol = 1.0 / $scale + 1e-6
+    $off = [math]::Max([math]::Max([math]::Abs($ox - $wox), [math]::Abs($oy - $woy)), [math]::Max([math]::Abs($bx - $wx), [math]::Abs($by - $wy)))
+    if ("$(Get-SbField $Row 'move')" -eq "$wm" -and "$(Get-SbField $Row 'double')" -eq '0' -and $off -le $tol) { return $null }
+    return "$got want $want"
+}
 
 function Read-SbInputScript([string]$Json) {
     $no = { param($why) [pscustomobject]@{ Refusal = $why } }
@@ -3688,6 +3790,10 @@ function Read-SbInputScript([string]$Json) {
     $panelMenus = 0; $rowAtStep = $null
     # The first step the shell may defer for the clipboard, if any (C3).
     $deferrable = $null
+    # The first gesture ends at its release (row 518), but a double's two
+    # clicks are ONE gesture, whose form is checked below. Asked of the whole
+    # script: a double_click in a later gesture is refused at its own step.
+    $doubleRun = @($steps | Where-Object { "$($_.kind)" -eq 'double_click' }).Count -gt 0
     for ($i = 0; $i -lt $steps.Count; $i++) {
         $st = $steps[$i]
         $names = @($st.PSObject.Properties | ForEach-Object { $_.Name })
@@ -3822,11 +3928,15 @@ function Read-SbInputScript([string]$Json) {
         # KEY STEPS (§333), the key corpus's chord form: `key` plus ctrl/shift/alt
         # booleans. send_hand.ps1 delivers them as real key events AFTER the
         # release, so a key inside the gesture cannot be delivered and is refused
-        # by name; meta is refused as level 1 refuses it.
+        # by name; meta is refused as level 1 refuses it. ROW 518: a key after a
+        # later gesture rides the late list. A key right after a panel, menu or
+        # dialog step is refused: real keys go where the focus is, and that step
+        # may have left it off the canvas (a committed field keeps it).
         if ($names -contains 'key') {
             $kn = "$($st.key)"
-            if ($panels.Count -gt 0) {
-                return (& $no "step $i key $kn comes after a panel or menu step: send_hand.ps1 delivers keys, then panel and menu steps")
+            $prev = if ($panels.Count -gt 0) { $panels[$panels.Count - 1] } else { $null }
+            if ($null -ne $prev -and -not ($prev.click -or $prev.drag -or $prev.key)) {
+                return (& $no "step $i key $kn comes right after a panel, menu or dialog step, which may leave the keyboard focus off the canvas: send_hand.ps1 sends a key only after a gesture or another key")
             }
             if (-not $noGesture -and ($acts.Count -eq 0 -or "$($acts[$acts.Count - 1].kind)" -ne 'release')) {
                 return (& $no "step $i key $kn comes before the gesture ends: send_hand.ps1 delivers keys only after the release")
@@ -3841,59 +3951,23 @@ function Read-SbInputScript([string]$Json) {
                 return (& $no "step $i key ${kn}: the key injector has no virtual key for it")
             }
             $chord = @(@('ctrl', 'shift', 'alt') | Where-Object { $names -contains $_ -and $st.$_ }) + @($kn)
-            $keys.Add($chord -join '+')
+            if ($null -eq $prev) { $keys.Add($chord -join '+') } else { $panels.Add([ordered]@{ key = ($chord -join '+') }) }
             if ($null -eq $deferrable -and $SbClipboardKeyChords -contains ($chord -join '+')) { $deferrable = "step $i (key $($chord -join '+'))" }
             continue
         }
-        # A LATE CLICK (flask section 443, node 29): after a panel or menu
-        # step the hand delivers one shape of pointer input, a click -- a press
-        # and a release at ONE point, no move, no modifier -- in script order
-        # with the panel and menu steps (the key-object scripts: marquee, `align
-        # to key object`, click the key, Align). Any other pointer shape there
-        # is refused by name, never delivered as something it is not.
-        if ($panels.Count -gt 0) {
-            $nx = if ($i + 1 -lt $steps.Count) { $steps[$i + 1] } else { $null }
-            $plain = {
-                param($e)
-                $en = @($e.PSObject.Properties | ForEach-Object { $_.Name })
-                if ($en -contains 'mods' -and @($e.mods).Count -gt 0) { return $false }
-                foreach ($mod in @('shift', 'alt', 'ctrl', 'meta')) {
-                    if ($en -contains $mod -and $e.$mod -ne $false) { return $false }
-                }
-                $true
-            }
-            $isClick = "$($st.kind)" -eq 'press' -and $null -ne $nx -and "$($nx.kind)" -eq 'release' -and
-                [double]$nx.x -eq [double]$st.x -and [double]$nx.y -eq [double]$st.y -and
-                (& $plain $st) -and (& $plain $nx)
-            if (-not $isClick) {
-                return (& $no "step $i is a pointer step after a panel or menu step that is not a click: send_hand.ps1 delivers only a click there (a press and a release at one point, no move, no modifier)")
-            }
-            $panels.Add([ordered]@{ click = $true; x = [double]$st.x; y = [double]$st.y })
-            $i++
+        # A POINTER STEP. The first gesture ends at its release (a double's run
+        # aside); one that starts after it, after a key or after a panel, menu
+        # or dialog step is a LATER GESTURE and rides the late list in script
+        # order (row 518; the late click since flask section 443, node 29).
+        $why = Get-SbPointerStepRefusal $st $i
+        if ($null -ne $why) { return (& $no $why) }
+        $ended = $acts.Count -gt 0 -and "$($acts[$acts.Count - 1].kind)" -eq 'release'
+        if ($panels.Count -gt 0 -or $keys.Count -gt 0 -or ($ended -and -not $doubleRun)) {
+            $late = Read-SbLateGesture $steps $i
+            if ($null -ne $late.Refusal) { return (& $no $late.Refusal) }
+            $panels.Add($late.Step)
+            $i = $late.Last
             continue
-        }
-        if ($keys.Count -gt 0) {
-            return (& $no "step $i is a pointer step after a key: send_hand.ps1 delivers keys only after the gesture")
-        }
-        if (@('press', 'move', 'release', 'double_click') -notcontains "$($st.kind)") {
-            return (& $no "step $i kind '$($st.kind)': this driver delivers only press, move, release, double_click")
-        }
-        if ($names -contains 'mods' -and @($st.mods).Count -gt 0) {
-            return (& $no "step $i carries modifiers ($(@($st.mods) -join ',')): send_hand.ps1 injects none")
-        }
-        # The script form names each modifier as a boolean on the step
-        # (`"shift": true`, TESTING.md section 6), so a reader that looked only
-        # at `mods` DROPPED it and the gesture ran unmodified. A value that is
-        # not a boolean is refused; alt, ctrl and meta set true are modifiers
-        # this driver cannot inject. Shift and alt are delivered (below).
-        foreach ($mod in @('shift', 'alt', 'ctrl', 'meta')) {
-            if ($names -contains $mod -and $st.$mod -isnot [bool]) {
-                return (& $no "step $i $mod is not a boolean")
-            }
-        }
-        $named = @(@('ctrl', 'meta') | Where-Object { $names -contains $_ -and $st.$_ })
-        if ($named.Count -gt 0) {
-            return (& $no "step $i carries modifiers ($($named -join ',')): send_hand.ps1 injects none")
         }
         $acts.Add($st)
     }
@@ -4306,6 +4380,11 @@ function Format-SbPanelSteps($Panels) {
     @($Panels | ForEach-Object {
         if ($_.menu) { "menu:$($_.menu)" }
         elseif ($_.click) { "click@($($_.x),$($_.y))" }
+        elseif ($_.drag) {
+            $sx = @($_.xs); $sy = @($_.ys)
+            "drag@($($_.x),$($_.y))" + (@(for ($q = 0; $q -lt $sx.Count; $q++) { "($($sx[$q]),$($sy[$q]))" }) -join '')
+        }
+        elseif ($_.key) { "key:$($_.key)" }
         elseif ($_.panel_menu) { "panel_menu:$($_.panel_menu)/$($_.action)" }
         elseif ($_.dialog) { "dialog:$($_.dialog)/$($_.widget):$($_.event)" + $(if ($_.event -eq 'commit') { "=$($_.value)" } else { '' }) }
         else { "$($_.panel)/$($_.widget)$(if ($null -ne $_.row) { '@[' + (@($_.row) -join ',') + ']' })$(if ($null -ne $_.at) { '#[' + (@($_.at) -join ',') + ']' }):$($_.event)" + $(if ($_.event -eq 'commit') { "=$($_.value)" } else { '' }) }

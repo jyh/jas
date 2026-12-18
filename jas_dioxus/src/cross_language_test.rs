@@ -2195,6 +2195,8 @@ pub(crate) mod tests {
     /// end on `{"read": "document"}`, or it asserts nothing.
     const SCRIPT_FIXTURES: &[&str] = &["artboard.drag_carries_a_turned_layers_member.json",
                                        "artboard.drag_then_undo.json", "path_eraser.drag_then_undo.json",
+                                       // Row 518: gestures and keys that alternate.
+                                       "rotate.turn_move_turn.json", "selection.drag_two_shapes_then_undo.json",
                                        "selection.drag.json", "rect.draw.json", "ellipse.draw.json", "line.draw.json", "polygon.draw.json",
                                        "shortcut.delete.json", "shortcut.undo.json", "rounded_rect.draw.json", "star.draw.json", "pencil.draw.json", "rect.draw_shift.json", "partial_selection.marquee.json", "shortcut.redo.json", "ellipse.draw_shift.json", "selection.drag_alt.json", "magic_wand.click.json", "shortcut.nudge.json"];
 
