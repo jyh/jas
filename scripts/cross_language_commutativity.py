@@ -239,7 +239,7 @@ def main():
             for par_lang, par_runner in LANGUAGES.items():
                 # Write serializer's SVG to a temp file.
                 with tempfile.NamedTemporaryFile(
-                    mode="w", suffix=".svg", delete=False
+                    mode="w", suffix=".svg", delete=False, encoding="utf-8", newline=""
                 ) as tmp:
                     tmp.write(svg_out)
                     tmp_path = tmp.name
@@ -255,7 +255,7 @@ def main():
                             if lane in per_lane:
                                 per_lane[lane] += 1
                     if json_out != expected_json:
-                        print(f"  FAIL: {name} [{ser_lang}→svg→{par_lang}] "
+                        print(f"  FAIL: {name} [{ser_lang}->svg->{par_lang}] "
                               f"canonical JSON mismatch")
                         if cross:
                             compare_failed += 1
@@ -266,7 +266,7 @@ def main():
                     else:
                         oracle_passed += 1
                 except Exception as e:
-                    print(f"  ERROR: {name} [{ser_lang}→svg→{par_lang}]: {e}")
+                    print(f"  ERROR: {name} [{ser_lang}->svg->{par_lang}]: {e}")
                     errors += 1
                 finally:
                     os.unlink(tmp_path)
