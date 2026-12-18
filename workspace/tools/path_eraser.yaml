@@ -33,6 +33,10 @@ handlers:
     - set: { tool.path_eraser.erasing: false }
 
   on_leave:
+    # Another tool chosen during the drag cancels it, as Escape does.
+    - if: "tool.path_eraser.erasing"
+      then:
+        - "doc.snapshot.restore": {}
     - set: { tool.path_eraser.erasing: false }
 
   on_mousedown:
@@ -59,3 +63,12 @@ handlers:
 
   on_mouseup:
     - set: { tool.path_eraser.erasing: false }
+
+  on_keydown:
+    # Escape cancels the drag: every path is back as it was at the press.
+    - if: "event.key == 'Escape'"
+      then:
+        - if: "tool.path_eraser.erasing"
+          then:
+            - "doc.snapshot.restore": {}
+        - set: { tool.path_eraser.erasing: false }

@@ -43,3 +43,10 @@ handlers:
 
   on_mouseup:
     - set: { tool.smooth.smoothing: false }
+
+  on_keydown:
+    # Escape ends the gesture without undoing it: what is smoothed stays, as
+    # one undo step (SMOOTH_TOOL.md, "Gestures"). Leaving the tool does too.
+    - if: "event.key == 'Escape'"
+      then:
+        - set: { tool.smooth.smoothing: false }

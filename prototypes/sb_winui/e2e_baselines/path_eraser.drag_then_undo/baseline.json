@@ -1,0 +1,10 @@
+{
+    "item":  "path_eraser.drag_then_undo",
+    "surface":  "2379x1333",
+    "frame_hash":  "ede02585c2871756f3bd55f6cb7b7bd28a354f5b2c4222a8a7ac4db66c0b2e41",
+    "plan_panel":  "align_panel_content",
+    "plan_sha":  "e2012567f7d70481",
+    "tab":  "[0,0]=on:\"zigzag_path.svg\"",
+    "tab_sha":  "eb0ad3dcd7ac5783",
+    "selection_count":  0
+}

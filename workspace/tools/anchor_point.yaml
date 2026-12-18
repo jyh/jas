@@ -74,3 +74,9 @@ handlers:
             target_x: "event.doc_x"
             target_y: "event.doc_y"
     - set: { tool.anchor_point.mode: "'idle'" }
+
+  on_keydown:
+    # Escape cancels: the release that follows converts nothing.
+    - if: "event.key == 'Escape'"
+      then:
+        - set: { tool.anchor_point.mode: "'idle'" }

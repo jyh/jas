@@ -369,7 +369,11 @@ premise was wrong); the **full 33-verb `actions.yaml`↔`op_apply` unification**
 journaling verbs, the rest correctly non-journaling) across all 4 native apps; the
 **`set_document` mutation-path consolidation** (the enforced `in_txn` chokepoint) in
 all 4 apps; **per-frame drag coalescing** (`commit_txn` merges adjacent same-gesture
-move txns → one journal entry + one undo step) in all 4 apps; the **3c-1 id-primary
+move txns → one journal entry + one undo step) in all 4 apps (since 2026-12-18 the two
+active ports hold a pointer gesture's transaction open to its release instead,
+`workspace/tools/README.md`, "A pointer gesture is one transaction"; what is still merged
+at the commit is a run of nudges of one selection, and selecting anything else ends the
+run); the **3c-1 id-primary
 op-addressing flip** (move/copy/select by id) in all 4 apps; and **3d** (the shared
 `OpWorld` trait + a runtime `layout_apply` dispatcher) in all 4 apps; and
 **sibling-app panel/menu production routing** — every panel/menu production handler
@@ -555,7 +559,8 @@ transaction, and none goes through `op_apply`.
 - **The readers of `ops` today, and how each treats `[]`,** are listed in
   `scripts/check_ops_readers.py`, which fails on any reader it does not name.
   - Coalescing (both ports) declines unless there is exactly one op, so a
-    host-key edit never merges.
+    host-key edit never merges. Inside a gesture a move is added to the move
+    before it (`record_op`), which reads no list that could be empty.
   - The recorder replays ops into a fixture and flags an empty transaction as
     `opaque_transaction_without_ops`, so a recorded host-key edit replays to
     nothing, loudly.

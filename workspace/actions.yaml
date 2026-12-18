@@ -457,10 +457,9 @@ actions:
       (doc.translate_selection, journaled as the op move_selection), so
       a nudge moves exactly what a drag of the same distance moves.
       Undo follows the drag too: consecutive nudges of the SAME selection
-      coalesce into ONE undo step, as the frames of one drag do (the
-      journal's drag coalescing, OP_LOG.md §9), so pressing an arrow ten
-      times and undoing once puts the selection back where the first
-      press found it. Any other edit, or a different selection, between
+      are ONE undo step, as the frames of one drag are (OP_LOG.md §9,
+      coalescing), so pressing an arrow ten times and undoing once puts
+      the selection back where the first press found it. Any other edit, or a different selection, between
       two nudges starts a new step.
 
       It does nothing when nothing is selected, and that is not an edit:

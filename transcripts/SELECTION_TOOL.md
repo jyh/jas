@@ -88,13 +88,15 @@ translate.
   a hidden member does not answer for its group. An
   element whose frame is singular is never selected.
 - **Drag on selected element** — translates the selection. The
-  document is snapshotted once on press so the whole drag is a
-  single undoable step.
+  document is snapshotted once, at the first move, so the whole
+  drag is a single undoable step, and the next drag is another.
 - **Alt+drag on selected element** — duplicates the selection
   and translates the duplicates. The originals stay put; the
   new copies become the selection so subsequent Alt+drag gestures
   would duplicate the copies.
-- **Escape** — cancels an in-progress marquee or drag.
+- **Escape** — cancels an in-progress marquee or drag, and so
+  does choosing another tool. The shapes are back and still
+  selected, and there is nothing to undo.
 
 **State:** `idle` · `marquee` · `drag_move`. The Alt-at-press
 modifier is captured when the drag starts and frozen for the rest
@@ -159,6 +161,8 @@ element whose frame is singular is never selected by the marquee.
   opposite handle stays collinear through the anchor and keeps its
   own length, so the anchor remains a smooth point. Threshold for
   a handle drag is 0.5 px (tighter than the CP-move threshold).
+- Either drag is one undo step. Escape, or choosing another tool,
+  puts the points or the handle back; the selection stays.
 
 **Overlay:** always on while the tool is active. Shows anchor
 squares and in/out handle bars on every selected Path, plus the

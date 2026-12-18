@@ -100,6 +100,9 @@ handle independently.
    click on a corner anchor is intentionally unchanged).
 4. **Miss** → `idle`, mouseup is a no-op.
 
+**Escape** before the release cancels: back to `idle`, and the
+mouseup converts nothing.
+
 **Where a path is drawn.** The probe visits every unlocked, visible
 Path at any Group depth, in document order (the first hit is the bottom-most
 path), and compares each handle and anchor where it is DRAWN: through

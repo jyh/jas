@@ -76,6 +76,7 @@
       }
     ],
     "expected_json": "recorded_blob_separate_1_expected.json",
-    "expected_can_undo": true
+    "expected_can_undo": true,
+    "expected_undo_steps": 2
   }
 ]

@@ -381,20 +381,23 @@ final class YamlTool: CanvasTool {
         // event name alone would drop the tool-id prefix and diverge from the
         // shared goldens for every real gesture.
         let actionName = "\(spec.id) \(eventName)"
-        runEffects(handlerEffects, ctx: ctx, store: store,
-                   actions: actions,
-                   // A tool's `open_dialog` (Scale/Rotate/Shear Options, Artboard
-                   // Options) resolves against the real dialog table and opens in
-                   // this store; the host takes it with `takeOpenedDialog`.
-                   dialogs: ws?.data["dialogs"] as? [String: Any],
-                   platformEffects: effects,
-                   model: model, actionName: actionName)
+        model.gestureEvent {
+            runEffects(handlerEffects, ctx: ctx, store: store,
+                       actions: actions,
+                       // A tool's `open_dialog` (Scale/Rotate/Shear Options, Artboard
+                       // Options) resolves against the real dialog table and opens in
+                       // this store; the host takes it with `takeOpenedDialog`.
+                       dialogs: ws?.data["dialogs"] as? [String: Any],
+                       platformEffects: effects,
+                       model: model, actionName: actionName)
+        }
         _ = _reg
     }
 
     // MARK: - CanvasTool
 
     func onPress(_ ctx: ToolContext, x: Double, y: Double, shift: Bool, alt: Bool) {
+        ctx.model.beginGesture()
         dispatch("on_mousedown",
                  payload: pointerPayload("mousedown", x: x, y: y,
                                          shift: shift, alt: alt,
@@ -434,6 +437,7 @@ final class YamlTool: CanvasTool {
                                          shift: shift, alt: alt,
                                          model: ctx.model),
                  model: ctx.model)
+        ctx.model.endGesture()
         ctx.requestUpdate()
     }
 
@@ -458,6 +462,7 @@ final class YamlTool: CanvasTool {
 
     func deactivate(_ ctx: ToolContext) {
         dispatch("on_leave", payload: ["type": "leave"], model: ctx.model)
+        ctx.model.endGesture()
         ctx.requestUpdate()
     }
 
