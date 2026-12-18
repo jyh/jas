@@ -30,6 +30,22 @@ private let takes: (String) -> Bool = { _ in true }
     #expect(routeKey("G", m(ctrl: true), toolTakes: free) == .unhandled)
 }
 
+/// While a tool captures the keyboard (text being typed), every key goes to it
+/// first, a character and a command chord alike, except Cmd+V, which takes the
+/// clipboard path so the tool receives the clipboard's text. Mirrors Rust
+/// `a_tool_that_captures_the_keyboard_takes_characters_and_chords_but_not_paste`.
+@Test func routeKeyACapturingToolTakesCharactersAndChordsButNotPaste() {
+    #expect(routeKey("H", KeyMods(), toolTakes: { _ in true }) == .toolKey("H"))
+    #expect(routeKey("i", KeyMods(shift: true), toolTakes: { _ in true }) == .toolKey("i"))
+    #expect(routeKey("z", KeyMods(ctrl: true), toolTakes: { _ in true }) == .toolKey("z"))
+    for v in ["v", "V"] {
+        #expect(routeKey(v, KeyMods(ctrl: true), toolTakes: { _ in true })
+                == routeKey(v, KeyMods(ctrl: true), toolTakes: { _ in false }), "the clipboard path either way")
+    }
+    #expect(routeKey("v", KeyMods(), toolTakes: { _ in true }) == .toolKey("v"), "a typed v is a letter")
+    #expect(routeKey("H", KeyMods(), toolTakes: { _ in false }) == .selectTool("hand"), "control: no capturing tool")
+}
+
 @Test func routeKeyAnUnmodifiedToolLetterSelectsThatTool() {
     #expect(routeKey("V", m(), toolTakes: free) == .selectTool("selection"))
     #expect(routeKey("M", m(), toolTakes: free) == .selectTool("rect"))

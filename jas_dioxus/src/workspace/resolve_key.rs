@@ -126,6 +126,18 @@ pub fn resolve_key_in(chord: &KeyChord, shortcuts: &[Value]) -> Option<ResolvedC
     None
 }
 
+/// The COMMAND chord (`Ctrl+...`) the bundle binds to `action`, or `None`:
+/// [`resolve_key`] read the other way. An unmodified key is never
+/// one: a tool letter chosen from a menu must not type itself (row 532).
+pub fn command_chord(action: &str) -> Option<KeyChord> {
+    let ws = crate::interpreter::workspace::Workspace::load()?;
+    let shortcuts = ws.data().get("shortcuts").and_then(|s| s.as_array())?;
+    shortcuts.iter()
+        .filter(|e| e.get("action").and_then(|a| a.as_str()) == Some(action))
+        .filter_map(|e| parse_shortcut(e.get("key")?.as_str()?))
+        .find(|c| c.ctrl)
+}
+
 /// Every `keyboard:` row under `node`, at any depth, in document order: the
 /// panel's own (artboards.yaml) and any element's (layers.yaml puts its rows
 /// on the tree_view).

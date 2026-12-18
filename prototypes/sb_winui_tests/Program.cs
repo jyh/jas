@@ -1911,6 +1911,16 @@ static class Program
             "missing=|stale=",
             "missing=" + string.Join(",", cvArms.Keys.Where(k => !ProbeWire.Kinds.ContainsKey(k)).OrderBy(k => k, StringComparer.Ordinal))
             + "|stale=" + string.Join(",", ProbeWire.Kinds.Keys.Where(k => !cvArms.ContainsKey(k)).OrderBy(k => k, StringComparer.Ordinal)));
+        // ROW 532: WHICH MENU ITEMS THE SHELL RUNS ITSELF. Undo and Redo were two of
+        // them, sent as bare document ops: while text was being typed they took the
+        // whole text at once, and they wrote no probe, so no script could read one.
+        var mwSrc = cvDir is null ? "" : File.ReadAllText(Path.Combine(cvDir.FullName, "prototypes", "sb_winui", "MainWindow.xaml.cs"));
+        var mwFrom = mwSrc.IndexOf("private void Invoke(string action, string itemId", StringComparison.Ordinal);
+        var mwTo = mwFrom < 0 ? -1 : mwSrc.IndexOf("_canvas.MenuAction(new MenuActionCmd", mwFrom, StringComparison.Ordinal);
+        Eq("menu census: the shell runs only Open, Save, Save As and Quit itself; every other item is the engine's, by its id",
+            "open_file|quit|save|save_as",
+            mwTo < 0 ? "Invoke was not found" : string.Join("|", System.Text.RegularExpressions.Regex.Matches(mwSrc[mwFrom..mwTo], @"case ""(\w+)"":")
+                .Select(m => m.Groups[1].Value).OrderBy(k => k, StringComparer.Ordinal)));
         Check("probe census: every kind in the table says why", ProbeWire.Kinds.All(kv => kv.Value.Why.Length > 0), "a reason is empty");
         Eq("probe census: a drain case arms SB_PROBE exactly when ProbeWire.Kinds says it probes",
             string.Join("|", ProbeWire.Kinds.Where(kv => kv.Value.Probes).Select(kv => kv.Key).OrderBy(k => k, StringComparer.Ordinal)),

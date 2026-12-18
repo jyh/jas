@@ -1,0 +1,10 @@
+{
+    "item":  "type.undo_from_the_menu",
+    "surface":  "2379x1333",
+    "frame_hash":  "575fabddbd89bfd7cc2ed75391dd334d20f3876c5a0e4ee0a33b1d599b08c096",
+    "plan_panel":  "align_panel_content",
+    "plan_sha":  "e2012567f7d70481",
+    "tab":  "[0,0]=on:\"two_rects.svg *\"",
+    "tab_sha":  "2c5dce096a03c9cd",
+    "selection_count":  1
+}

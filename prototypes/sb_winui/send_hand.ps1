@@ -815,6 +815,12 @@ if ($panelSteps.Count -gt 0) {
         # popup, so its items are searched under the window, not the top item.
         if ($ps.menu) {
             $mtag = "step $n menu:$($ps.menu)"
+            # THE MENUBAR IS REBUILT AFTER EVERY ACT, so a menu opened on the
+            # heels of one has its items replaced under it, and the step finds
+            # none (row 532: three letters typed, then Select All). A person
+            # opens a menu well after the last key; so does the hand.
+            $quiet = [int]([DateTime]::UtcNow - $lastActUtc).TotalMilliseconds
+            if ($quiet -lt 500) { Start-Sleep -Milliseconds (500 - $quiet) }
             $byClass = New-Object System.Windows.Automation.PropertyCondition($AE::ClassNameProperty, 'Microsoft.UI.Xaml.Controls.MenuBarItem')
             $tops = $window.FindAll($tree::Descendants, $byClass)
             $hits = $null; $openTop = $null; $looked = @()

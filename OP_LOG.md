@@ -158,8 +158,8 @@ journal at `journal_head` and appends (so a new edit after undo drops the redo t
 `undo` decrements it, `redo` increments it. `saved_journal_head` is captured at save.
 The unified `is_modified` is `journal_head != saved_journal_head` — which makes
 "undo back to the saved point ⇒ not modified" true (see §9 for the per-app churn this
-implies) — or an open transaction that has written: a typing session commits when it ends,
-and a document closed before that must still ask (2026-12-18). Saving and undoing commit an
+implies) — or an open transaction that has written: a typing session commits when it ends
+or another command runs, and a document closed before that must still ask (2026-12-18). Saving and undoing commit an
 open transaction first. The journal, `journal_head`, and `saved_journal_head` are **per-document**
 (per tab), like the undo stacks today; cross-document merge therefore needs a document
 identifier, which `targets:[common.id]` does not yet carry (deferred with collaboration).

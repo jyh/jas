@@ -1226,7 +1226,7 @@ if ($Scene -eq 'stay') {
 #
 # ⚠️ AND WHAT IS **NOT** HERE IS NAMED RATHER THAN IMPLIED. Two of the design's
 # arms have no machine-drivable receipt at all: nothing in a headless run calls
-# `ApplyOp` or `ApplySave` -- both are reached from the UI (Ctrl+Z, the menu) --
+# `ApplySave` (reached from the UI), or `ApplyOp` with nothing to undo --
 # so no `UNDO` or `SAVE` row is emitted by any scene. Those arms are NOT RUN
 # below, BY NAME, with what would be needed to run them. A NOT RUN is a
 # first-class verdict here; a check that examines nothing returns success.
@@ -1551,13 +1551,13 @@ if ($menuRows.Count -eq 0) {
 }
 
 # ⛔ P2 AND P3's REMAINING ARMS HAVE NO PRODUCER, AND THAT IS A STATEMENT ABOUT
-# THE SHELL, NOT ABOUT THIS FILE. `ApplyOp` and `ApplySave` are reached from the
-# UI thread only -- Ctrl+Z, Ctrl+Y and the menu -- so no headless run emits an
-# `UNDO` or a `SAVE` row at all. Writing the assertions anyway would put two
+# THE SHELL, NOT ABOUT THIS FILE. A person's Undo is the engine's action, by key
+# or by menu item (row 532), and `ApplySave` is reached from the UI thread only,
+# so no headless run emits an `UNDO` or a `SAVE` row at all. Writing the assertions anyway would put two
 # permanently-NOT-RUN clauses in every sitting; writing them HERE, once, names
 # what is missing and what would produce it.
 Add-NotRun 'P2.3 undo on an EMPTY journal reports applied=0' `
-    'no scene drives ApplyOp: undo/redo are UI-thread commands and no headless run emits a RUSTOK UNDO row. ⭐ The shell already answers the design''s worry STRUCTURALLY -- ApplyOp derives `applied` from the CORE''s can-undo either side of the call, not from the status code, so an Ok on an empty journal reports applied=0 by construction. That is READ, not MEASURED, and this arm is what would measure it'
+    'no scene drives ApplyOp with nothing to undo, and no headless run emits a RUSTOK UNDO row. ⭐ The shell already answers the design''s worry STRUCTURALLY -- ApplyOp derives `applied` from the CORE''s can-undo either side of the call, not from the status code, so an Ok on an empty journal reports applied=0 by construction. That is READ, not MEASURED, and this arm is what would measure it'
 Add-NotRun 'P3.2 two saves either side of an edit have DIFFERENT sha' `
     'no scene drives ApplySave: save is a UI-thread command and no headless run emits a RUSTOK SAVE row, so the sha field and the file write are both unexercised. P3.1 covers the same property in byte-count form through jas_document_svg, which is what the abi probe does drive'
 Add-NotRun 'P3.3 a saved document reloads into an equal document (round trip)' `

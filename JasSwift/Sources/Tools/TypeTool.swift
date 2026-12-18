@@ -83,7 +83,11 @@ private enum DragState {
 
 class TypeTool: CanvasTool {
     private var state: DragState = .idle
-    private var session: TextEditSession?
+    /// The session, while typing goes on: one the Model has closed is none.
+    private var session: TextEditSession? { stored?.isOpen == true ? stored : nil }
+    private var stored: TextEditSession?
+    /// The clipboard this session copies to and pastes from; a test gives its own.
+    var pasteboard: NSPasteboard = .general
     private var hoverText = false
 
     /// Public test accessor.
@@ -127,18 +131,10 @@ class TypeTool: CanvasTool {
         return lay.hitTest(x - tr.x, y - tr.y)
     }
 
-    private func ensureSnapshot(_ ctx: ToolContext) {
-        // The session is one undo transaction, opened by its first content change
-        // and committed by endSession (OP_LOG.md Increment 1). Asked for at every
-        // change, because a save or an undo in the middle commits what there is;
-        // while one is open this does nothing. Mirrors Rust ensure_snapshot.
-        ctx.model.beginTxn()
-    }
-
     private func syncToModel(_ ctx: ToolContext) {
         guard let s = session else { return }
         if let newDoc = s.applyToDocument(ctx.document) {
-            ctx.controller.setDocument(newDoc)
+            ctx.model.writeTyping(newDoc)
         }
     }
 
@@ -155,38 +151,32 @@ class TypeTool: CanvasTool {
     private func beginSessionExisting(_ ctx: ToolContext, path: ElementPath, elem: Element, cursor: Int) {
         let content: String
         if case .text(let t) = elem { content = t.content } else { content = "" }
-        let s = TextEditSession(path: path, target: .text, content: content, insertion: cursor)
-        s.blinkEpochMs = nowMs()
-        session = s
-        ctx.model.currentEditSession = s
         ctx.controller.selectElement(path)
+        openSession(ctx, TextEditSession(path: path, target: .text, content: content, insertion: cursor))
+    }
+
+    private func openSession(_ ctx: ToolContext, _ s: TextEditSession) {
+        s.blinkEpochMs = nowMs()
+        s.sendKey = { [weak self] key, mods in self?.onKeyEvent(ctx, key, mods) ?? false }
+        stored = s
+        ctx.model.beginTyping(s)
     }
 
     private func beginSessionNew(_ ctx: ToolContext, x: Double, y: Double, w: Double, h: Double) {
-        // Open the session's transaction; addElement joins it via editDocument
-        // (one undo step for the whole placement+typing session). Mirrors Rust.
-        ctx.model.beginTxn()
-        let elem = Element.text(emptyTextElem(x: x, y: y, width: w, height: h))
-        ctx.controller.addElement(elem)
-        let doc = ctx.document
-        let li = doc.selectedLayer
-        let ci = doc.layers[li].children.count - 1
-        let path: ElementPath = [li, ci]
-        ctx.controller.selectElement(path)
-        let s = TextEditSession(path: path, target: .text, content: "", insertion: 0)
-        s.blinkEpochMs = nowMs()
-        session = s
-        ctx.model.currentEditSession = s
+        let li = ctx.document.selectedLayer
+        let path: ElementPath = [li, ctx.document.layers[li].children.count]
+        openSession(ctx, TextEditSession(path: path, target: .text, content: "", insertion: 0))
+        // Inserting the element is the session's first change.
+        ctx.model.typingEvent {
+            ctx.controller.addElement(.text(emptyTextElem(x: x, y: y, width: w, height: h)))
+            ctx.controller.selectElement(path)
+        }
     }
 
-    private func endSession(_ ctx: ToolContext? = nil) {
-        // Commit the session's transaction (opened by ensureSnapshot /
-        // beginSessionNew). No-op if none was opened (a click that typed
-        // nothing). Mirrors the Rust TypeTool end_session's commit_txn.
-        ctx?.model.commitTxn()
-        session = nil
+    /// What was typed is one undo step (``Model/endTyping()``).
+    private func endSession(_ ctx: ToolContext) {
+        ctx.model.endTyping()
         state = .idle
-        ctx?.model.currentEditSession = nil
     }
 
     func onPress(_ ctx: ToolContext, x screenX: Double, y screenY: Double, shift: Bool, alt: Bool) {
@@ -294,13 +284,21 @@ class TypeTool: CanvasTool {
         //   2. Rich-format pasteboard (application/x-jas-tspans, then
         //      image/svg+xml) — survives cross-app paste too.
         //   3. Flat insert.
+        let spliced = { [pasteboard] (tspans: [Tspan]) -> [Tspan]? in
+            s.tryPasteTspans(tspans, text: text)
+                ?? richClipboardReadTspans(pasteboard: pasteboard).map { insertTspansAt(tspans, charPos: s.insertion, $0) }
+        }
         let elemTspans = currentElementTspans(ctx)
-        var newTspans: [Tspan]? = s.tryPasteTspans(elemTspans, text: text)
-        if newTspans == nil, let payload = richClipboardReadTspans() {
-            newTspans = insertTspansAt(elemTspans, charPos: s.insertion, payload)
+        var newTspans: [Tspan]? = spliced(elemTspans)
+        // A tspan paste replaces the selected letters and is one undo entry of
+        // the session, as the flat insert below is: open it, put the element
+        // without those letters back in the document, then splice.
+        if newTspans != nil {
+            s.openPaste()
+            syncToModel(ctx)
+            newTspans = spliced(currentElementTspans(ctx))
         }
         if let new = newTspans {
-            ensureSnapshot(ctx)
             replaceElementTspans(ctx, path: s.path, tspans: new)
             s.setContent(concatTspanContent(new),
                          insertion: s.insertion + text.count,
@@ -309,7 +307,6 @@ class TypeTool: CanvasTool {
             ctx.requestUpdate()
             return true
         }
-        ensureSnapshot(ctx)
         s.insert(text)
         s.blinkEpochMs = nowMs()
         syncToModel(ctx)
@@ -338,8 +335,7 @@ class TypeTool: CanvasTool {
         case .textPath(let tp): newElem = .textPath(tp.withTspans(tspans))
         default: return
         }
-        // Joins the session transaction (callers ensureSnapshot first).
-        ctx.model.setDocument(ctx.model.document.replaceElement(path, with: newElem))
+        ctx.model.writeTyping(ctx.model.document.replaceElement(path, with: newElem))
     }
 
     func onKeyEvent(_ ctx: ToolContext, _ key: String, _ mods: KeyMods) -> Bool {
@@ -365,7 +361,7 @@ class TypeTool: CanvasTool {
             if let flat = s.copySelectionWithTspans(elem),
                let (_, payload) = s.tspanClipboard
             {
-                richClipboardWrite(flat: flat, tspans: payload)
+                richClipboardWrite(flat: flat, tspans: payload, pasteboard: pasteboard)
             }
             return true
         }
@@ -374,8 +370,7 @@ class TypeTool: CanvasTool {
             if let flat = s.copySelectionWithTspans(elem),
                let (_, payload) = s.tspanClipboard
             {
-                richClipboardWrite(flat: flat, tspans: payload)
-                ensureSnapshot(ctx)
+                richClipboardWrite(flat: flat, tspans: payload, pasteboard: pasteboard)
                 s.backspace()
                 bump(); syncToModel(ctx); ctx.requestUpdate()
             }
@@ -388,7 +383,7 @@ class TypeTool: CanvasTool {
             // falls through to JasCommands.pasteClipboard which
             // creates a NEW point-text element on the canvas (and
             // visually leaves the empty box the user just dragged).
-            if let text = NSPasteboard.general.string(forType: .string),
+            if let text = pasteboard.string(forType: .string),
                !text.isEmpty
             {
                 _ = pasteText(ctx, text)
@@ -400,13 +395,13 @@ class TypeTool: CanvasTool {
         case "Escape":
             endSession(ctx); ctx.requestUpdate(); return true
         case "Enter":
-            ensureSnapshot(ctx); s.insert("\n")
+            s.insert("\n")
             bump(); syncToModel(ctx); ctx.requestUpdate(); return true
         case "Backspace":
-            ensureSnapshot(ctx); s.backspace()
+            s.backspace()
             bump(); syncToModel(ctx); ctx.requestUpdate(); return true
         case "Delete":
-            ensureSnapshot(ctx); s.deleteForward()
+            s.deleteForward()
             bump(); syncToModel(ctx); ctx.requestUpdate(); return true
         case "ArrowLeft":
             s.setInsertion(s.insertion - 1, extend: mods.shift)
@@ -437,7 +432,7 @@ class TypeTool: CanvasTool {
             return true
         default:
             if key.count == 1 && !cmd {
-                ensureSnapshot(ctx); s.insert(key)
+                s.insert(key)
                 bump(); syncToModel(ctx); ctx.requestUpdate(); return true
             }
             return false

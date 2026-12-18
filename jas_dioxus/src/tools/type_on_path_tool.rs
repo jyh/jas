@@ -24,7 +24,7 @@ use crate::algorithms::path_text_layout::{layout_path_text, PathTextLayout};
 
 use super::tool::{CanvasTool, KeyMods, DRAG_THRESHOLD, HIT_RADIUS};
 use super::text_edit::{
-    empty_text_path_elem, EditTarget, TextEditSession, BLINK_HALF_PERIOD_MS,
+    empty_text_path_elem, EditTarget, SessionSlot, TextEditSession, BLINK_HALF_PERIOD_MS,
 };
 use super::text_measure::{font_string, make_measurer};
 
@@ -48,7 +48,7 @@ enum State {
 
 pub struct TypeOnPathTool {
     state: State,
-    session: Option<TextEditSession>,
+    session: SessionSlot,
     hover_textpath: bool,
     hover_path: bool,
 }
@@ -57,7 +57,7 @@ impl TypeOnPathTool {
     pub fn new() -> Self {
         Self {
             state: State::Idle,
-            session: None,
+            session: SessionSlot::default(),
             hover_textpath: false,
             hover_path: false,
         }
@@ -156,18 +156,11 @@ impl TypeOnPathTool {
         lay.hit_test(x, y)
     }
 
-    fn ensure_snapshot(&mut self, model: &mut Model) {
-        // The session is one undo transaction, opened by its first content
-        // change and committed by end_session (OP_LOG.md Increment 1). Asked
-        // for at every change, because a save or an undo in the middle commits
-        // what there is; while one is open this does nothing.
-        model.begin_txn();
-    }
-
     fn sync_to_model(&self, model: &mut Model) {
-        let Some(session) = &self.session else { return; };
+        let Some(session) = self.session.as_ref() else { return; };
+        model.set_session_history(Some(session.history()));
         if let Some(new_doc) = session.apply_to_document(model.document()) {
-            model.set_document(new_doc);
+            model.write_typing(new_doc);
         }
     }
 
@@ -178,39 +171,28 @@ impl TypeOnPathTool {
         elem: &TextPathElem,
         cursor: usize,
     ) {
-        self.session = Some(TextEditSession::new(
-            path.clone(),
-            EditTarget::TextPath,
-            elem.content(),
-            cursor,
-            now_ms(),
-        ));
         Controller::select_element(model, &path);
+        self.open_session(model, path, elem.content(), cursor);
+    }
+
+    fn open_session(&mut self, model: &mut Model, path: Vec<usize>, content: String, cursor: usize) {
+        let session = TextEditSession::new(path.clone(), EditTarget::TextPath, content, cursor, now_ms());
+        model.begin_typing(path, session.open.clone());
+        self.session.set(session);
     }
 
     /// Replace a Path element with an empty TextPath using the same `d`,
     /// then start an editing session.
     fn begin_session_convert_path(&mut self, model: &mut Model, path: Vec<usize>, d: Vec<PathCommand>, click_offset: f64) {
-        model.begin_txn();
         let mut new_tp = empty_text_path_elem(d);
         new_tp.start_offset = click_offset;
-        let new_doc = model
-            .document()
-            .replace_element(&path, Element::TextPath(new_tp.clone()));
-        model.set_document(new_doc);
         Controller::select_element(model, &path);
-        self.session = Some(TextEditSession::new(
-            path,
-            EditTarget::TextPath,
-            String::new(),
-            0,
-            now_ms(),
-        ));
+        self.open_session(model, path.clone(), String::new(), 0);
+        model.write_typing(model.document().replace_element(&path, Element::TextPath(new_tp)));
     }
 
     /// Insert a brand new empty TextPath built from a drag gesture.
     fn begin_session_new_curve(&mut self, model: &mut Model, d: Vec<PathCommand>) {
-        model.begin_txn();
         let new_tp = empty_text_path_elem(d);
         let mut doc = model.document().clone();
         let layer_idx = doc.selected_layer;
@@ -222,46 +204,45 @@ impl TypeOnPathTool {
             return;
         };
         doc.selection = vec![ElementSelection::all(path.clone())];
-        model.set_document(doc);
-        self.session = Some(TextEditSession::new(
-            path,
-            EditTarget::TextPath,
-            String::new(),
-            0,
-            now_ms(),
-        ));
+        self.open_session(model, path, String::new(), 0);
+        model.write_typing(doc);
     }
 
-    /// End the session, committing its undo transaction (no-op if no edit opened
-    /// one) so the whole session is one undo step (OP_LOG.md Increment 1).
+    /// End the session: what was typed is one undo step ([`Model::end_typing`]).
     fn end_session(&mut self, model: &mut Model) {
-        model.commit_txn();
-        self.session = None;
+        model.end_typing();
         self.state = State::Idle;
     }
 
     /// Insert clipboard text into the active session, if any.
     /// Tspan-aware when the session clipboard still matches.
     pub fn paste_text(&mut self, model: &mut Model, text: &str) -> bool {
-        let Some(session) = self.session.as_ref() else { return false };
-        let path = session.path.clone();
-        let elem_tspans: Option<Vec<crate::geometry::tspan::Tspan>> =
-            model.document().get_element(&path).and_then(|e| match e {
-                Element::TextPath(tp) => Some(tp.tspans.clone()),
-                Element::Text(t) => Some(t.tspans.clone()),
-                _ => None,
-            });
-        // Rich-paste preference: session-scoped clipboard first, then
-        // app-global rich clipboard, then flat insert.
-        let tspan_result = elem_tspans.as_ref()
-            .and_then(|tsp| session.try_paste_tspans(tsp, text))
-            .or_else(|| {
-                let tsp = elem_tspans.as_ref()?;
+        let Some(path) = self.session.as_ref().map(|s| s.path.clone()) else { return false };
+        // Rich-paste preference order:
+        //   1. Session-scoped tspan clipboard (fastest path, within-
+        //      session cut/paste of an unchanged selection).
+        //   2. App-global rich clipboard (cross-session, same-app).
+        //   3. Flat insert (cross-app or mismatched flat text).
+        let spliced = |session: &TextEditSession, model: &Model| {
+            let tspans = match model.document().get_element(&path)? {
+                Element::Text(t) => &t.tspans,
+                Element::TextPath(tp) => &tp.tspans,
+                _ => return None,
+            };
+            session.try_paste_tspans(tspans, text).or_else(|| {
                 let payload = super::rich_clipboard_read_matching(text)?;
-                Some(crate::geometry::tspan::insert_tspans_at(
-                    tsp, session.insertion, &payload))
-            });
-        self.ensure_snapshot(model);
+                Some(crate::geometry::tspan::insert_tspans_at(tspans, session.insertion, &payload))
+            })
+        };
+        // A tspan paste replaces the selected letters and is one undo entry of
+        // the session, as the flat insert below is: open it, put the element
+        // without those letters back in the document, then splice.
+        let mut tspan_result = None;
+        if spliced(self.session.as_ref().unwrap(), model).is_some() {
+            self.session.as_mut().unwrap().open_paste();
+            self.sync_to_model(model);
+            tspan_result = spliced(self.session.as_ref().unwrap(), model);
+        }
         if let Some(new_tspans) = tspan_result {
             let mut doc = model.document().clone();
             if let Some(elem) = doc.get_element(&path) {
@@ -279,7 +260,7 @@ impl TypeOnPathTool {
                     _ => return false,
                 };
                 doc = doc.replace_element(&path, new_elem);
-                model.set_document(doc);
+                model.write_typing(doc);
             }
             let session = self.session.as_mut().unwrap();
             session.content = crate::geometry::tspan::concat_content(&new_tspans);
@@ -372,7 +353,7 @@ impl CanvasTool for TypeOnPathTool {
     fn on_press(&mut self, model: &mut Model, x: f64, y: f64, _shift: bool, _alt: bool) {
         // Already editing? Click inside same element repositions cursor;
         // click outside ends the session and re-processes the press.
-        if let Some(session) = &self.session {
+        if let Some(session) = self.session.as_ref() {
             let path = session.path.clone();
             let near_elem = if let Some(Element::TextPath(tp)) = model.document().get_element(&path) {
                 path_distance_to_point(&tp.d, x, y) <= 20.0
@@ -436,7 +417,7 @@ impl CanvasTool for TypeOnPathTool {
         dragging: bool,
     ) {
 
-        if let Some(session) = &mut self.session
+        if let Some(session) = self.session.as_mut()
             && session.drag_active && dragging {
                 let cursor = self.cursor_at(model, x, y);
                 let s = self.session.as_mut().unwrap();
@@ -590,7 +571,7 @@ impl CanvasTool for TypeOnPathTool {
                         {
                             super::rich_clipboard_write(text.clone(), payload);
                         }
-                        clipboard_write(text);
+                        super::clipboard_write(text);
                     }
                     return true;
                 }
@@ -612,8 +593,7 @@ impl CanvasTool for TypeOnPathTool {
                         {
                             super::rich_clipboard_write(text.clone(), payload);
                         }
-                        clipboard_write(text);
-                        self.ensure_snapshot(model);
+                        super::clipboard_write(text);
                         self.session.as_mut().unwrap().backspace();
                         self.session.as_mut().unwrap().blink_epoch_ms = now_ms();
                         self.sync_to_model(model);
@@ -627,7 +607,6 @@ impl CanvasTool for TypeOnPathTool {
         match key {
             "Escape" => { self.end_session(model); return true; }
             "Backspace" => {
-                self.ensure_snapshot(model);
                 let s = self.session.as_mut().unwrap();
                 s.backspace();
                 s.blink_epoch_ms = now_ms();
@@ -635,7 +614,6 @@ impl CanvasTool for TypeOnPathTool {
                 return true;
             }
             "Delete" => {
-                self.ensure_snapshot(model);
                 let s = self.session.as_mut().unwrap();
                 s.delete_forward();
                 s.blink_epoch_ms = now_ms();
@@ -677,7 +655,6 @@ impl CanvasTool for TypeOnPathTool {
         }
 
         if key.chars().count() == 1 && !mods.cmd() {
-            self.ensure_snapshot(model);
             self.session.as_mut().unwrap().insert(key);
             self.session.as_mut().unwrap().blink_epoch_ms = now_ms();
             self.sync_to_model(model);
@@ -768,7 +745,7 @@ impl CanvasTool for TypeOnPathTool {
         }
 
         // Editing overlay.
-        let Some(session) = &self.session else { return; };
+        let Some(session) = self.session.as_ref() else { return; };
         let Some((tp, lay)) = self.build_layout(model) else { return; };
 
         let sel_color = selection_color_css(&tp);
@@ -813,20 +790,6 @@ impl CanvasTool for TypeOnPathTool {
                 ctx.line_to(0.0, tp.font_size * 0.2);
                 ctx.stroke();
             }
-    }
-}
-
-fn clipboard_write(text: String) {
-    #[cfg(target_arch = "wasm32")]
-    {
-        if let Some(window) = web_sys::window() {
-            let promise = window.navigator().clipboard().write_text(&text);
-            let _ = wasm_bindgen_futures::JsFuture::from(promise);
-        }
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let _ = text;
     }
 }
 

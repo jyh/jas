@@ -66,6 +66,12 @@ public final class TextEditSession {
     /// `pendingOverride` is `nil`.
     public var pendingCharStart: Int? = nil
 
+    /// Whether typing still goes on. The Model puts it out when another command
+    /// leaves nothing to type in (``Model/endTyping()``); the tool's session
+    /// then reads as nil, so the caret, the keyboard's route and the panels all
+    /// see that typing is over at the moment it is. Rust `open`.
+    public internal(set) var isOpen = true
+
     private var undoStack: [EditSnapshot] = []
     private var redoStack: [EditSnapshot] = []
 
@@ -109,6 +115,22 @@ public final class TextEditSession {
         // cap is small (200) and the cap is hit at most once per edit, so
         // this is negligible compared to one character render.
         if undoStack.count > 200 { undoStack.removeFirst() }
+    }
+
+    /// Whether ``undo()`` and ``redo()`` have something to do: what the Edit
+    /// menu's two items show while text is being typed. Rust `history`.
+    public var canUndo: Bool { !undoStack.isEmpty }
+    public var canRedo: Bool { !redoStack.isEmpty }
+
+    /// The tool's own key door, set while the session is open, so a menu item
+    /// reaches the session as its key does (``MenuActions/runInTextSession``).
+    var sendKey: ((String, KeyMods) -> Bool)?
+
+    /// Start a tspan paste as `insert` starts a flat one: one undo entry, and
+    /// the selected letters gone. Rust `open_paste`.
+    public func openPaste() {
+        snapshot()
+        if hasSelection { deleteSelectionInner() }
     }
 
     public func undo() {

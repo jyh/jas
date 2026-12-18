@@ -1,0 +1,18 @@
+{
+  "item": "type.undo_while_typing",
+  "spec": "workspace/menubar.yaml",
+  "setup_svg": "two_rects.svg",
+  "tool": "type",
+  "app_state": {},
+  "steps": [
+    {"kind": "press", "x": 200, "y": 200},
+    {"kind": "release", "x": 200, "y": 200},
+    {"key": "a"},
+    {"key": "b"},
+    {"key": "c"},
+    {"key": "Z", "ctrl": true},
+    {"key": "d"},
+    {"read": "document"}
+  ],
+  "expected_json": "type.undo_while_typing.expected.json"
+}

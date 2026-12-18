@@ -28,7 +28,7 @@ use crate::algorithms::text_layout::{layout, TextLayout};
 
 use super::tool::{CanvasTool, KeyMods, DRAG_THRESHOLD};
 use super::text_edit::{
-    empty_text_elem, EditTarget, TextEditSession, BLINK_HALF_PERIOD_MS,
+    empty_text_elem, EditTarget, SessionSlot, TextEditSession, BLINK_HALF_PERIOD_MS,
 };
 use super::text_measure::{font_string, make_measurer};
 
@@ -45,7 +45,7 @@ enum State {
 
 pub struct TypeTool {
     state: State,
-    session: Option<TextEditSession>,
+    session: SessionSlot,
     /// True iff the last pointer position is over an unlocked Text element.
     /// Drives the I-beam hover cursor when no session is active.
     hover_text: bool,
@@ -55,7 +55,7 @@ impl TypeTool {
     pub fn new() -> Self {
         Self {
             state: State::Idle,
-            session: None,
+            session: SessionSlot::default(),
             hover_text: false,
         }
     }
@@ -169,26 +169,18 @@ impl TypeTool {
         lay.hit_test(x - t.x, y - t.y)
     }
 
-    fn ensure_snapshot(&mut self, model: &mut Model) {
-        // The session is one undo transaction, opened by its first content
-        // change and committed by end_session (OP_LOG.md Increment 1). Asked
-        // for at every change, because a save or an undo in the middle commits
-        // what there is; while one is open this does nothing.
-        model.begin_txn();
-    }
-
-    /// Re-apply the session's content to the model document. Caller is
-    /// responsible for calling [`ensure_snapshot`] beforehand if the call
-    /// represents a content change.
+    /// Re-apply the session's content to the model document, as one change of
+    /// the text being typed ([`Model::write_typing`]).
     fn sync_to_model(&self, model: &mut Model) {
-        let Some(session) = &self.session else { return; };
+        let Some(session) = self.session.as_ref() else { return; };
+        model.set_session_history(Some(session.history()));
         if let Some(new_doc) = session.apply_to_document(model.document()) {
-            model.set_document(new_doc);
+            model.write_typing(new_doc);
         }
     }
 
     fn select_editing_element(&self, model: &mut Model) {
-        let Some(session) = &self.session else { return; };
+        let Some(session) = self.session.as_ref() else { return; };
         Controller::select_element(model, &session.path);
     }
 
@@ -201,14 +193,14 @@ impl TypeTool {
         elem: &TextElem,
         cursor: usize,
     ) {
-        self.session = Some(TextEditSession::new(
-            path.clone(),
-            EditTarget::Text,
-            elem.content(),
-            cursor,
-            now_ms(),
-        ));
         Controller::select_element(model, &path);
+        self.open_session(model, path, elem.content(), cursor);
+    }
+
+    fn open_session(&mut self, model: &mut Model, path: Vec<usize>, content: String, cursor: usize) {
+        let session = TextEditSession::new(path.clone(), EditTarget::Text, content, cursor, now_ms());
+        model.begin_typing(path, session.open.clone());
+        self.session.set(session);
     }
 
     /// Create a new empty text element and start editing it.
@@ -220,8 +212,6 @@ impl TypeTool {
         width: f64,
         height: f64,
     ) {
-        // Inserting an element is itself a content change, so open the txn.
-        model.begin_txn();
         let elem = empty_text_elem(x, y, width, height);
         let mut doc = model.document().clone();
         let layer_idx = doc.selected_layer;
@@ -233,22 +223,15 @@ impl TypeTool {
             return;
         };
         doc.selection = vec![ElementSelection::all(path.clone())];
-        model.set_document(doc);
-        self.session = Some(TextEditSession::new(
-            path,
-            EditTarget::Text,
-            String::new(),
-            0,
-            now_ms(),
-        ));
+        self.open_session(model, path, String::new(), 0);
+        // Inserting the element is the session's first change.
+        model.write_typing(doc);
     }
 
-    /// End the current editing session, leaving the element in place. Commits
-    /// the session's undo transaction (a no-op if no edit opened one), so the
-    /// whole session is exactly one undo step (OP_LOG.md Increment 1).
+    /// End the current editing session, leaving the element in place: what was
+    /// typed is one undo step ([`Model::end_typing`]).
     fn end_session(&mut self, model: &mut Model) {
-        model.commit_txn();
-        self.session = None;
+        model.end_typing();
         self.state = State::Idle;
     }
 
@@ -262,30 +245,32 @@ impl TypeTool {
     /// than collapsing to a plain insert. Otherwise it falls through
     /// to the flat `insert` path.
     pub fn paste_text(&mut self, model: &mut Model, text: &str) -> bool {
-        let Some(session) = self.session.as_ref() else { return false };
-        // Snapshot path + clipboard match up-front so we can borrow
-        // model mutably below.
-        let path = session.path.clone();
-        let elem_tspans: Option<Vec<crate::geometry::tspan::Tspan>> =
-            model.document().get_element(&path).and_then(|e| match e {
-                Element::Text(t) => Some(t.tspans.clone()),
-                Element::TextPath(tp) => Some(tp.tspans.clone()),
-                _ => None,
-            });
+        let Some(path) = self.session.as_ref().map(|s| s.path.clone()) else { return false };
         // Rich-paste preference order:
         //   1. Session-scoped tspan clipboard (fastest path, within-
         //      session cut/paste of an unchanged selection).
         //   2. App-global rich clipboard (cross-session, same-app).
         //   3. Flat insert (cross-app or mismatched flat text).
-        let tspan_result = elem_tspans.as_ref()
-            .and_then(|tsp| session.try_paste_tspans(tsp, text))
-            .or_else(|| {
-                let tsp = elem_tspans.as_ref()?;
+        let spliced = |session: &TextEditSession, model: &Model| {
+            let tspans = match model.document().get_element(&path)? {
+                Element::Text(t) => &t.tspans,
+                Element::TextPath(tp) => &tp.tspans,
+                _ => return None,
+            };
+            session.try_paste_tspans(tspans, text).or_else(|| {
                 let payload = super::rich_clipboard_read_matching(text)?;
-                Some(crate::geometry::tspan::insert_tspans_at(
-                    tsp, session.insertion, &payload))
-            });
-        self.ensure_snapshot(model);
+                Some(crate::geometry::tspan::insert_tspans_at(tspans, session.insertion, &payload))
+            })
+        };
+        // A tspan paste replaces the selected letters and is one undo entry of
+        // the session, as the flat insert below is: open it, put the element
+        // without those letters back in the document, then splice.
+        let mut tspan_result = None;
+        if spliced(self.session.as_ref().unwrap(), model).is_some() {
+            self.session.as_mut().unwrap().open_paste();
+            self.sync_to_model(model);
+            tspan_result = spliced(self.session.as_ref().unwrap(), model);
+        }
         if let Some(new_tspans) = tspan_result {
             // Tspan-aware paste: update the element directly.
             let mut doc = model.document().clone();
@@ -304,7 +289,7 @@ impl TypeTool {
                     _ => return false,
                 };
                 doc = doc.replace_element(&path, new_elem);
-                model.set_document(doc);
+                model.write_typing(doc);
             }
             let session = self.session.as_mut().unwrap();
             session.content = crate::geometry::tspan::concat_content(&new_tspans);
@@ -415,7 +400,7 @@ impl CanvasTool for TypeTool {
         let (x, y) = Self::to_doc(model, x, y);
         // Already editing? Either move the caret inside the same element
         // or end the session and re-process the click.
-        if let Some(session) = &self.session {
+        if let Some(session) = self.session.as_ref() {
             // Is the click inside the editing element's draw bounds?
             let same_elem_path = session.path.clone();
             let in_elem = if let Some(Element::Text(t)) = model.document().get_element(&same_elem_path) {
@@ -469,7 +454,7 @@ impl CanvasTool for TypeTool {
     ) {
         let (x, y) = Self::to_doc(model, x, y);
         // While editing and dragging: extend selection.
-        if let Some(session) = &mut self.session
+        if let Some(session) = self.session.as_mut()
             && session.drag_active && dragging {
                 let cursor = self.cursor_at(model, x, y);
                 let s = self.session.as_mut().unwrap();
@@ -526,7 +511,7 @@ impl CanvasTool for TypeTool {
     }
 
     fn on_double_click(&mut self, _model: &mut Model, _x: f64, _y: f64) {
-        if let Some(s) = &mut self.session {
+        if let Some(s) = self.session.as_mut() {
             // Select word at cursor (simple: select the entire content).
             s.select_all();
             s.blink_epoch_ms = now_ms();
@@ -582,7 +567,7 @@ impl CanvasTool for TypeTool {
                         {
                             super::rich_clipboard_write(text.clone(), payload);
                         }
-                        clipboard_write(text);
+                        super::clipboard_write(text);
                     }
                     return true;
                 }
@@ -604,8 +589,7 @@ impl CanvasTool for TypeTool {
                         {
                             super::rich_clipboard_write(text.clone(), payload);
                         }
-                        clipboard_write(text);
-                        self.ensure_snapshot(model);
+                        super::clipboard_write(text);
                         self.session.as_mut().unwrap().backspace();
                         self.session.as_mut().unwrap().blink_epoch_ms = now_ms();
                         self.sync_to_model(model);
@@ -622,7 +606,6 @@ impl CanvasTool for TypeTool {
                 return true;
             }
             "Enter" => {
-                self.ensure_snapshot(model);
                 let s = self.session.as_mut().unwrap();
                 s.insert("\n");
                 s.blink_epoch_ms = now_ms();
@@ -630,7 +613,6 @@ impl CanvasTool for TypeTool {
                 return true;
             }
             "Backspace" => {
-                self.ensure_snapshot(model);
                 let s = self.session.as_mut().unwrap();
                 s.backspace();
                 s.blink_epoch_ms = now_ms();
@@ -638,7 +620,6 @@ impl CanvasTool for TypeTool {
                 return true;
             }
             "Delete" => {
-                self.ensure_snapshot(model);
                 let s = self.session.as_mut().unwrap();
                 s.delete_forward();
                 s.blink_epoch_ms = now_ms();
@@ -695,7 +676,6 @@ impl CanvasTool for TypeTool {
         // Printable character. Filter out single-key control keys we don't
         // want to insert (anything multi-character that wasn't matched).
         if key.chars().count() == 1 && !mods.cmd() {
-            self.ensure_snapshot(model);
             self.session.as_mut().unwrap().insert(key);
             self.session.as_mut().unwrap().blink_epoch_ms = now_ms();
             self.sync_to_model(model);
@@ -790,7 +770,7 @@ impl CanvasTool for TypeTool {
             }
 
         // Editing overlay: selection highlights and caret.
-        let Some(session) = &self.session else {
+        let Some(session) = self.session.as_ref() else {
             return;
         };
         let Some((t, lay)) = self.build_layout(model) else {
@@ -854,21 +834,6 @@ impl CanvasTool for TypeTool {
         }
         // The view transform pops here via `_ctx_guard`'s Drop — the same
         // point the manual restore() stood (end of the function body).
-    }
-}
-
-/// Best-effort write to the system clipboard. Silent on failure.
-fn clipboard_write(text: String) {
-    #[cfg(target_arch = "wasm32")]
-    {
-        if let Some(window) = web_sys::window() {
-            let promise = window.navigator().clipboard().write_text(&text);
-            let _ = wasm_bindgen_futures::JsFuture::from(promise);
-        }
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let _ = text;
     }
 }
 
@@ -1030,6 +995,168 @@ mod tests {
         assert!(model.is_modified());
         model.undo();
         assert_eq!((text(&model), model.is_modified()), (saved, false), "one Undo for both letters: the saved text");
+    }
+
+    // Row 533 (TYPE_TOOL.md, Other commands while typing). The cases both ports
+    // read are in `test_fixtures/text_session/other_commands.json`; these are
+    // what no action there reaches.
+
+    /// "hello" clicked at its first letter and "X" typed into it.
+    fn typing_x_into_hello() -> (TypeTool, Model) {
+        let (mut tool, mut model) = (TypeTool::new(), model_with_text("hello", 100.0, 100.0));
+        tool.on_press(&mut model, 100.0, 105.0, false, false);
+        tool.on_release(&mut model, 100.0, 105.0, false, false);
+        tool.on_key_event(&mut model, "X", KeyMods::default());
+        assert_eq!((letters(&model), tool.is_editing()), ("Xhello".into(), true), "CONTROL");
+        (tool, model)
+    }
+
+    fn letters(m: &Model) -> String {
+        match m.document().get_element(&vec![0, 0]) { Some(Element::Text(t)) => t.content(), _ => panic!("not the text") }
+    }
+
+    fn hidden(m: &Model) -> crate::document::document::Document {
+        let mut e = m.document().get_element(&vec![0, 0]).unwrap().clone();
+        e.common_mut().visibility = crate::geometry::element::Visibility::Invisible;
+        m.document().replace_element(&vec![0, 0], e)
+    }
+
+    /// A change that changes nothing is no edit: Backspace before the first
+    /// letter, and Undo with nothing typed.
+    #[test]
+    fn a_key_that_changes_nothing_is_no_edit() {
+        let (mut tool, mut model) = (TypeTool::new(), model_with_text("hello", 100.0, 100.0));
+        tool.on_press(&mut model, 100.0, 105.0, false, false);
+        tool.on_release(&mut model, 100.0, 105.0, false, false);
+        tool.on_key_event(&mut model, "Backspace", KeyMods::default());
+        tool.on_key_event(&mut model, "z", KeyMods { ctrl: true, ..Default::default() });
+        assert!(tool.is_editing() && !model.is_modified() && !model.can_undo());
+        tool.on_key_event(&mut model, "X", KeyMods::default());
+        assert!(model.is_modified(), "CONTROL: a letter is one");
+    }
+
+    /// What is typed is held between two letters, not left open: the letters are
+    /// one step, whatever other gesture ran between them.
+    #[test]
+    fn a_gesture_between_two_letters_leaves_nothing_open() {
+        let (mut tool, mut model) = typing_x_into_hello();
+        assert!(!model.in_txn(), "between two letters no transaction is open");
+        model.begin_gesture();
+        model.end_gesture();
+        tool.on_key_event(&mut model, "Y", KeyMods::default());
+        tool.on_key_event(&mut model, "Z", KeyMods::default());
+        assert!(!model.in_txn() && tool.is_editing());
+        let steps = model.journal_head();
+        tool.deactivate(&mut model);
+        assert_eq!(model.journal_head(), steps + 1, "a step at the end of the session, not at the next command");
+        model.undo();
+        assert_eq!(letters(&model), "Xhello", "the two letters after it are one step");
+    }
+
+    /// A dry run works on a copy of the Model. What it does there is not done to
+    /// the text being typed.
+    #[test]
+    fn what_happens_in_a_copy_does_not_end_typing() {
+        let (tool, model) = typing_x_into_hello();
+        let mut copy = model.clone();
+        copy.edit_document(hidden(&copy));
+        assert!(tool.is_editing());
+        let mut model = model;
+        model.edit_document(hidden(&model));
+        assert!(!tool.is_editing(), "CONTROL: the same write to the document itself ends it");
+    }
+
+    /// Typing that ended shows everywhere at once: no caret, no session for a
+    /// panel to write into, the keyboard and the Edit menu the document's again.
+    #[test]
+    fn typing_that_ended_reads_as_no_session() {
+        let (mut tool, mut model) = typing_x_into_hello();
+        model.edit_document(hidden(&model));
+        assert!(!tool.is_editing() && !tool.captures_keyboard() && tool.edit_session_mut().is_none() && tool.is_idle());
+        assert!(!tool.on_key_event(&mut model, "Y", KeyMods::default()) && !tool.paste_text(&mut model, "Y"));
+        assert_eq!(letters(&model), "Xhello");
+        assert_eq!(model.edit_history(), (true, false));
+        // A press starts anew, and takes nothing of the old one with it.
+        tool.on_press(&mut model, 300.0, 300.0, false, false);
+        tool.on_release(&mut model, 300.0, 300.0, false, false);
+        assert!(tool.is_editing() && tool.session.as_ref().unwrap().content.is_empty());
+    }
+
+    /// Another writer changed the letters (an agent, a Revert): the session's
+    /// own would overwrite them, so it ends.
+    #[test]
+    fn letters_changed_by_another_writer_end_typing() {
+        let (mut tool, mut model) = typing_x_into_hello();
+        let other = model_with_text("other", 100.0, 100.0);
+        model.edit_document(model.document().replace_element(&vec![0, 0], other.document().get_element(&vec![0, 0]).unwrap().clone()));
+        tool.on_key_event(&mut model, "Y", KeyMods::default());
+        assert_eq!((letters(&model), tool.is_editing()), ("other".into(), false));
+        model.undo();
+        assert_eq!(letters(&model), "Xhello");
+    }
+
+    /// The document's own Undo (an agent's) takes the typing back as a step.
+    #[test]
+    fn the_documents_undo_ends_typing() {
+        let (mut tool, mut model) = typing_x_into_hello();
+        model.undo();
+        tool.on_key_event(&mut model, "Y", KeyMods::default());
+        assert_eq!((letters(&model), tool.is_editing()), ("hello".into(), false));
+        assert_eq!(model.edit_history(), (false, true));
+    }
+
+    /// And its Redo: it can change the letters under a session in which nothing
+    /// was typed yet.
+    #[test]
+    fn the_documents_redo_ends_typing() {
+        let (mut tool, mut model) = typing_x_into_hello();
+        tool.deactivate(&mut model);
+        model.undo();
+        tool.on_press(&mut model, 100.0, 105.0, false, false);
+        tool.on_release(&mut model, 100.0, 105.0, false, false);
+        assert!(tool.is_editing(), "CONTROL");
+        model.redo();
+        tool.on_key_event(&mut model, "Y", KeyMods::default());
+        assert_eq!((letters(&model), tool.is_editing()), ("Xhello".into(), false));
+    }
+
+    /// A drag whose release was lost is a step of its own, before the typing.
+    #[test]
+    fn a_lost_release_does_not_join_the_typing() {
+        let (mut tool, mut model) = (TypeTool::new(), model_with_text("hello", 100.0, 100.0));
+        model.begin_gesture();
+        model.gesture_event(|m| {
+            m.snapshot_txn();
+            let mut doc = m.document().clone();
+            doc.artboards[0].name = "Dragged".into();
+            m.edit_document(doc);
+        });
+        tool.on_press(&mut model, 100.0, 105.0, false, false);
+        tool.on_release(&mut model, 100.0, 105.0, false, false);
+        tool.on_key_event(&mut model, "X", KeyMods::default());
+        tool.deactivate(&mut model);
+        model.undo();
+        assert_eq!((letters(&model).as_str(), model.document().artboards[0].name.as_str()), ("hello", "Dragged"));
+    }
+
+    /// Text inside a group is selected as its group, and typing in it goes on
+    /// through a command that leaves both alone.
+    #[test]
+    fn typing_inside_a_group_goes_on() {
+        let (mut tool, mut model) = (TypeTool::new(), model_with_text("hello", 100.0, 100.0));
+        let text = model.document().get_element(&vec![0, 0]).unwrap().clone();
+        let group = Element::Group(crate::geometry::element::GroupElem {
+            children: vec![Rc::new(text)], common: CommonProps::default(), isolated_blending: false, knockout_group: false });
+        model.set_document_for_test(model.document().replace_element(&vec![0, 0], group));
+        tool.on_press(&mut model, 100.0, 105.0, false, false);
+        tool.on_release(&mut model, 100.0, 105.0, false, false);
+        tool.on_key_event(&mut model, "X", KeyMods::default());
+        let mut doc = model.document().clone();
+        doc.artboards[0].name = "Renamed".into();
+        model.edit_document(doc);
+        tool.on_key_event(&mut model, "Y", KeyMods::default());
+        let Some(Element::Text(t)) = model.document().get_element(&vec![0, 0, 0]) else { panic!("the text in the group") };
+        assert_eq!((t.content().as_str(), tool.is_editing()), ("XYhello", true));
     }
 
     #[test]

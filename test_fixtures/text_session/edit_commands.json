@@ -1,0 +1,59 @@
+{
+  "_comment": "Row 532 (TYPE_TOOL.md, Edit commands while typing). With the Type tool, a click on empty canvas opens a session and `typed` is typed. Each step is then an Edit command (`do`, an action id of workspace/menubar.yaml) or letters (`type`), or `save` (the document is saved, and typing goes on), or `reopen` (Escape, then a click on the text and Home). A reader runs every case TWICE, once sending each command as its key (workspace/shortcuts.yaml) and once as its menu item, and both must give `text`, the session's text, and the enabled state of Undo and Redo. `clipboard` is what a Copy or Cut put on the system clipboard (null: nothing); a paste reads the last one. The session stays open throughout, so a letter typed after a command lands at the caret the command left.",
+  "cases": [
+    {"name": "undo_takes_back_one_letter_and_typing_goes_on", "typed": "abc", "steps": [
+      {"do": "undo", "text": "ab", "can_undo": true, "can_redo": true},
+      {"type": "d", "text": "abd", "can_undo": true, "can_redo": false}]},
+    {"name": "undo_stops_at_the_first_letter", "typed": "ab", "steps": [
+      {"do": "undo", "text": "a", "can_undo": true, "can_redo": true},
+      {"do": "undo", "text": "", "can_undo": false, "can_redo": true},
+      {"do": "redo", "text": "a", "can_undo": true, "can_redo": true},
+      {"type": "c", "text": "ac", "can_undo": true, "can_redo": false}]},
+    {"name": "redo_puts_the_letter_back", "typed": "abc", "steps": [
+      {"do": "undo", "text": "ab", "can_undo": true, "can_redo": true},
+      {"do": "redo", "text": "abc", "can_undo": true, "can_redo": false},
+      {"type": "d", "text": "abcd", "can_undo": true, "can_redo": false}]},
+    {"name": "select_all_selects_the_letters", "typed": "abc", "steps": [
+      {"do": "select_all", "text": "abc", "can_undo": true, "can_redo": false},
+      {"type": "d", "text": "d", "can_undo": true, "can_redo": false},
+      {"do": "undo", "text": "abc", "can_undo": true, "can_redo": true}]},
+    {"name": "cut_takes_the_letters_not_the_object", "typed": "abc", "steps": [
+      {"do": "select_all", "text": "abc", "can_undo": true, "can_redo": false},
+      {"do": "cut", "text": "", "clipboard": "abc", "can_undo": true, "can_redo": false},
+      {"type": "d", "text": "d", "can_undo": true, "can_redo": false},
+      {"do": "paste", "text": "dabc", "can_undo": true, "can_redo": false}]},
+    {"name": "copy_then_paste_stays_in_the_text", "typed": "ab", "steps": [
+      {"do": "select_all", "text": "ab", "can_undo": true, "can_redo": false},
+      {"do": "copy", "text": "ab", "clipboard": "ab", "can_undo": true, "can_redo": false},
+      {"do": "paste", "text": "ab", "can_undo": true, "can_redo": false},
+      {"do": "paste", "text": "abab", "can_undo": true, "can_redo": false}]},
+    {"name": "a_paste_of_copied_letters_is_one_undo", "typed": "ab", "steps": [
+      {"do": "select_all", "text": "ab", "can_undo": true, "can_redo": false},
+      {"do": "cut", "text": "", "clipboard": "ab", "can_undo": true, "can_redo": false},
+      {"do": "paste", "text": "ab", "can_undo": true, "can_redo": false},
+      {"do": "paste", "text": "abab", "can_undo": true, "can_redo": false},
+      {"do": "undo", "text": "ab", "can_undo": true, "can_redo": true},
+      {"do": "undo", "text": "", "can_undo": true, "can_redo": true},
+      {"do": "redo", "text": "ab", "can_undo": true, "can_redo": true}]},
+    {"name": "cut_and_copy_with_no_letters_selected_do_nothing", "typed": "ab", "steps": [
+      {"do": "copy", "text": "ab", "clipboard": null, "can_undo": true, "can_redo": false},
+      {"do": "cut", "text": "ab", "clipboard": null, "can_undo": true, "can_redo": false},
+      {"type": "c", "text": "abc", "can_undo": true, "can_redo": false}]},
+    {"name": "a_session_with_nothing_typed_has_nothing_to_undo", "typed": "", "steps": [
+      {"do": "select_all", "text": "", "can_undo": false, "can_redo": false},
+      {"do": "undo", "text": "", "can_undo": false, "can_redo": false},
+      {"type": "a", "text": "a", "can_undo": true, "can_redo": false}]},
+    {"name": "undo_goes_on_after_a_save", "typed": "abc", "steps": [
+      {"save": true, "text": "abc", "can_undo": true, "can_redo": false},
+      {"do": "undo", "text": "ab", "can_undo": true, "can_redo": true},
+      {"do": "redo", "text": "abc", "can_undo": true, "can_redo": false},
+      {"do": "undo", "text": "ab", "can_undo": true, "can_redo": true},
+      {"type": "d", "text": "abd", "can_undo": true, "can_redo": false}]},
+    {"name": "a_text_opened_again_has_nothing_to_undo", "typed": "abc", "steps": [
+      {"reopen": true, "text": "abc", "can_undo": false, "can_redo": false},
+      {"do": "undo", "text": "abc", "can_undo": false, "can_redo": false},
+      {"do": "redo", "text": "abc", "can_undo": false, "can_redo": false},
+      {"type": "d", "text": "dabc", "can_undo": true, "can_redo": false},
+      {"do": "undo", "text": "abc", "can_undo": false, "can_redo": true}]}
+  ]
+}

@@ -243,8 +243,9 @@ internal sealed class OpenCmd : Cmd
     internal string Path = "";
 }
 
-/// <summary>One op envelope from the shell's small, explicit action table.</summary>
-internal sealed class OpCmd : Cmd
+/// <summary>One op envelope of Q6's replay, applied where it is made and never
+/// queued: no act of a person's is a bare document op.</summary>
+internal sealed class OpCmd
 {
     internal string OpJson = "";
     internal string Label = "";
@@ -1160,14 +1161,6 @@ internal sealed unsafe class Canvas : IDisposable
         _queue.Add(new SaveCmd { Path = path, ThenClose = thenClose });
 
     internal void Open(string path) => _queue.Add(new OpenCmd { Path = path });
-
-    /// <summary>
-    /// Send one op envelope. BL1: the shell sends EVENTS, never state — and the
-    /// envelope is a literal from the shell's small action table, never composed
-    /// from a workspace expression.
-    /// </summary>
-    internal void Op(string opJson, string label) =>
-        _queue.Add(new OpCmd { OpJson = opJson, Label = label });
 
     internal void Quit() => _queue.Add(new QuitCmd());
 
@@ -2136,10 +2129,6 @@ internal sealed unsafe class Canvas : IDisposable
 
                 case OpenCmd op:
                     if (ApplyOpen(op.Path)) { dirty = true; cause = "open"; _panelStale = true; }
-                    break;
-
-                case OpCmd oc:
-                    if (ApplyOpAndRefresh(oc)) { dirty = true; cause = oc.Label; }
                     break;
 
                 case PanelOpenCmd po:
@@ -4525,8 +4514,8 @@ internal sealed unsafe class Canvas : IDisposable
     /// is ever visible to a person; it is cheap, so it is done here rather than
     /// waited for.
     ///
-    /// ONE method for the queued op (Ctrl+Z, the menu) and for Q6's replay,
-    /// so the replay cannot drift from the path it stands in for.
+    /// Q6's replay only: a person's Undo is the menu item's action
+    /// (<see cref="ApplyMenuAction"/>) or the key's, never a bare op.
     /// </summary>
     private bool ApplyOpAndRefresh(OpCmd cmd)
     {

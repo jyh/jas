@@ -18,6 +18,18 @@ enum MenuActions {
                             "group", "ungroup", "ungroup_all", "make_instance", "promote_to_concept",
                             "undo", "redo"]
 
+    /// Row 532 (TYPE_TOOL.md, Edit commands while typing): run the Edit command
+    /// `action` in the typing session open on `model`, as its key does. `false`,
+    /// with nothing run, when no session is open, when no command chord is bound
+    /// to `action`, or when the tool declines that chord (a Save): the command
+    /// is then the document's, as ever. Rust `tools::run_in_text_session`.
+    static func runInTextSession(_ action: String, model: Model) -> Bool {
+        // Every Paste puts the clipboard's text at the caret, the one with no key too.
+        let action = action == "paste_preserving_layers" ? "paste" : action
+        guard let send = model.currentEditSession?.sendKey, let chord = commandChord(action) else { return false }
+        return send(chord.key, KeyMods(shift: chord.shift, ctrl: false, alt: chord.alt, cmd: true))
+    }
+
     /// Revert is offered only when there are changes AND a saved version to
     /// return to (an `Untitled-` document was never saved). Mirrors Rust
     /// `can_revert`, whose never-saved guard is "no saved SVG on the tab".

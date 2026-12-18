@@ -1815,6 +1815,23 @@ fn run_clipboard_verb(engine: &JasEngine, verb: crate::workspace::menu_native::C
     }
 }
 
+/// Row 532 (TYPE_TOOL.md, Edit commands while typing): an Edit command while
+/// text is being typed is the SESSION's, from its menu item as from its key
+/// (both come through the action door). `None` when no session took it; the
+/// command is then the document's. What a Copy or Cut took is named in
+/// `clipboard_write`, because the shell owns the clipboard.
+fn text_session_verb(engine: &JasEngine, action: &str) -> Option<(crate::panel_behavior::Ran, Named)> {
+    let mut slot = engine.tool_slot();
+    let (_, tool) = slot.as_mut().filter(|(_, t)| t.is_editing())?;
+    let generation = engine.model.borrow().generation();
+    crate::tools::take_copied_text();
+    if !engine.with_model_mut(|m| crate::tools::run_in_text_session(tool.as_mut(), m, action)) { return None; }
+    let doc_changed = engine.model.borrow().generation() != generation;
+    // The caret or the selected letters may be all that moved: the shell redraws.
+    Some((crate::panel_behavior::Ran { doc_changed, state_changed: true },
+          Named { clipboard_write: crate::tools::take_copied_text(), ..Named::default() }))
+}
+
 /// A paste's HOST half: a tool editing text takes the clipboard's TEXT at its
 /// caret (the web's `paste_clipboard`, before the element paste), so a paste
 /// into a session adds no element. `None` when no session took it; the paste
@@ -2298,7 +2315,10 @@ unsafe fn jas_dispatch_action_inner(
         Some(p) => (Some(p), true),
         None => (params, item.is_none()),
     };
-    let (ran, named) = if let Some(ran) = session {
+    let typing = if panel.is_none() { text_session_verb(engine, action) } else { None };
+    let (ran, named) = if let Some((ran, named)) = typing {
+        (Ok(ran), named)
+    } else if let Some(ran) = session {
         (Ok(ran), Named::default())
     // Copy runs its YAML too (`doc.copy_selection_to_clipboard`, which
     // [`EngineHost`] claims and NAMES as `clipboard_write`); only Cut stays
@@ -8073,6 +8093,160 @@ mod tests {
         assert_eq!(texts(), vec!["HXYi".to_string()], "the text went in at the caret");
         assert_eq!(elements(), count, "a paste into a session adds no element");
         unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 532 (TYPE_TOOL.md, Edit commands while typing): while text is being
+    /// typed an Edit command is the session's, from its key and from its menu
+    /// item alike. The key door sent Ctrl+Z, Ctrl+X and Ctrl+C to the DOCUMENT's
+    /// actions, and the menu door sent all of them there: Cut took the whole
+    /// text object and Undo took every letter at once.
+    #[test]
+    fn an_edit_command_while_typing_is_the_sessions_by_key_and_by_menu() {
+        use crate::ffi_pointer::{jas_pointer_event, jas_set_tool, KIND_PRESS, KIND_RELEASE, TOOL_IDS};
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let corpus: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"),
+                "/../test_fixtures/text_session/edit_commands.json")).unwrap()).unwrap();
+        let cases = corpus["cases"].as_array().unwrap();
+        assert!(cases.len() >= 11, "the corpus shrank");
+        let ws = Workspace::load().unwrap();
+        let chord = |action: &str| crate::workspace::resolve_key::command_chord(action).expect("the command has a chord");
+        let item = |action: &str| {
+            fn find(v: &serde_json::Value, action: &str) -> Option<String> {
+                if v["action"] == action { return v["id"].as_str().map(str::to_string); }
+                match v {
+                    serde_json::Value::Array(a) => a.iter().find_map(|x| find(x, action)),
+                    serde_json::Value::Object(m) => m.values().find_map(|x| find(x, action)),
+                    _ => None,
+                }
+            }
+            find(&ws.data()["menubar"], action).expect("the command is on the menubar")
+        };
+        let mut wrong = vec![];
+        for c in cases {
+            for door in ["key", "menu"] {
+                let e = engine_on("rect_with_stroke.svg");
+                let text = || engine_of(e).with_model(|m| {
+                    fn walk(el: &crate::geometry::element::Element, out: &mut Vec<String>) {
+                        if let crate::geometry::element::Element::Text(t) = el { out.push(t.content()); }
+                        for c in el.children().unwrap_or(&[]) { walk(c, out); }
+                    }
+                    let mut out = vec![];
+                    for l in &m.document().layers { walk(l, &mut out); }
+                    out
+                });
+                let ty = TOOL_IDS.iter().position(|t| *t == "type").expect("the Type tool");
+                unsafe {
+                    assert_eq!(jas_set_tool(e, ty), JasStatus::Ok);
+                    jas_pointer_event(e, KIND_PRESS, 500.0, 500.0, 0);
+                    jas_pointer_event(e, KIND_RELEASE, 500.0, 500.0, 0);
+                }
+                let typed = |t: &str| for ch in t.chars() { dispatch(e, &format!(r#"{{"key":"{ch}"}}"#)); };
+                typed(c["typed"].as_str().unwrap());
+                let mut clipboard = serde_json::Value::Null;
+                for (i, st) in c["steps"].as_array().unwrap().iter().enumerate() {
+                    let at = format!("{} by {door}, step {i}", c["name"]);
+                    if st["save"] == true { assert_eq!(unsafe { jas_document_mark_saved(e) }, 1); }
+                    if st["reopen"] == true {
+                        dispatch(e, r#"{"key":"Escape"}"#);
+                        unsafe {
+                            jas_pointer_event(e, KIND_PRESS, 510.0, 504.0, 0);
+                            jas_pointer_event(e, KIND_RELEASE, 510.0, 504.0, 0);
+                        }
+                        dispatch(e, r#"{"key":"Home"}"#);
+                    }
+                    if let Some(t) = st["type"].as_str() { typed(t); }
+                    if let Some(action) = st["do"].as_str() {
+                        let mut req = if door == "key" {
+                            let k = chord(action);
+                            serde_json::json!({"key": k.key.to_lowercase(), "mods": {"ctrl": k.ctrl, "shift": k.shift}})
+                        } else {
+                            serde_json::json!({"menu_item": item(action)})
+                        };
+                        if action == "paste" { req["clipboard"] = clipboard.clone(); }
+                        let (reply, err) = dispatch(e, &req.to_string());
+                        if err.contains("KeyUnhandled") || err.contains("NeedsClipboard") || err.contains("Unchanged") { wrong.push(format!("{at}: {err}")); }
+                        if let Some(want) = st.get("clipboard") {
+                            let r: serde_json::Value = serde_json::from_str(&reply).unwrap_or_default();
+                            if &r["clipboard_write"] != want { wrong.push(format!("{at}: clipboard {} want {want}", r["clipboard_write"])); }
+                            if !want.is_null() { clipboard = want.clone(); }
+                        }
+                    }
+                    if text() != vec![st["text"].as_str().unwrap().to_string()] { wrong.push(format!("{at}: text {:?} want {}", text(), st["text"])); }
+                    let ctx = r#"{"state":{"tab_count":1}}"#;
+                    let rows: serde_json::Value = serde_json::from_str(&unsafe { take(jas_menu_state(e, ctx.as_ptr(), ctx.len())) }).unwrap();
+                    for (action, key) in [("undo", "can_undo"), ("redo", "can_redo")] {
+                        if action_enabled(&rows, action) != st[key].as_bool() {
+                            wrong.push(format!("{at}: {action} enabled {:?} want {}", action_enabled(&rows, action), st[key]));
+                        }
+                    }
+                }
+                unsafe { jas_engine_free(e) };
+            }
+        }
+        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+        // A copy the raw key door made, which names nothing, is not named by the next command.
+        let e = engine_on("rect_with_stroke.svg");
+        let ty = TOOL_IDS.iter().position(|t| *t == "type").expect("the Type tool");
+        unsafe {
+            jas_set_tool(e, ty);
+            jas_pointer_event(e, KIND_PRESS, 500.0, 500.0, 0);
+            jas_pointer_event(e, KIND_RELEASE, 500.0, 500.0, 0);
+            for (k, m) in [('a', 0), ('a', crate::ffi_pointer::MOD_CMD), ('c', crate::ffi_pointer::MOD_CMD)] {
+                assert_eq!(crate::ffi_pointer::jas_key_event(e, k as u32, m), JasStatus::Ok);
+            }
+        }
+        let (reply, _) = dispatch(e, r#"{"menu_item":"menu_undo"}"#);
+        let reply: serde_json::Value = serde_json::from_str(&reply).unwrap();
+        assert!(reply["clipboard_write"].is_null(), "an Undo writes no clipboard: {}", reply["clipboard_write"]);
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 533 (TYPE_TOOL.md, Other commands while typing), the engine's reader
+    /// of `text_session/other_commands.json`: through the action door, as the
+    /// shell's menu and panels come in.
+    #[test]
+    fn another_command_while_typing_is_its_own_step_at_the_door() {
+        use crate::ffi_pointer::{jas_pointer_event, jas_set_tool, KIND_MOVE, KIND_PRESS, KIND_RELEASE, TOOL_IDS};
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let corpus: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"),
+                "/../test_fixtures/text_session/other_commands.json")).unwrap()).unwrap();
+        let cases = corpus["cases"].as_array().unwrap();
+        assert!(cases.len() >= 12, "the corpus shrank");
+        let mut wrong = vec![];
+        for (c, tool) in cases.iter().flat_map(|c| [(c, "type"), (c, "type_on_path")]) {
+            let at = format!("{tool} {}", c["name"]);
+            let e = engine_on("rect_with_stroke.svg");
+            let read = || serde_json::json!(engine_of(e).with_document(crate::document::document::describe_for_test));
+            let typing = || engine_of(e).tool_slot().as_ref().is_some_and(|(_, t)| t.is_editing());
+            let x = if tool == "type" { 500.0 } else { 700.0 };
+            unsafe {
+                assert_eq!(jas_set_tool(e, TOOL_IDS.iter().position(|t| *t == tool).unwrap()), JasStatus::Ok);
+                jas_pointer_event(e, KIND_PRESS, 500.0, 500.0, 0);
+                jas_pointer_event(e, KIND_MOVE, x, 500.0, 0);
+                jas_pointer_event(e, KIND_RELEASE, x, 500.0, 0);
+            }
+            for ch in ["a", "b", "c"] { dispatch(e, &format!(r#"{{"key":"{ch}"}}"#)); }
+            assert!(typing(), "{at}: CONTROL, the gesture opened a session");
+            for act in c["do"].as_array().unwrap() {
+                let (_, err) = dispatch(e, &act.to_string());
+                if err != "{}" && !err.is_empty() && !err.contains("Unchanged") { wrong.push(format!("{at}: {} refused: {err}", act["action"])); }
+            }
+            if serde_json::json!(typing()) != c["goes_on"] { wrong.push(format!("{at}: typing {} want {}", typing(), c["goes_on"])); }
+            // The tool's own key door: after the session, "d" is a shortcut.
+            unsafe { crate::ffi_pointer::jas_key_event(e, 'd' as u32, 0); }
+            if read() != c["after"] { wrong.push(format!("{at}: after {} want {}", read(), c["after"])); }
+            dispatch(e, r#"{"key":"Escape"}"#);
+            let mut undone = vec![];
+            while engine_of(e).with_model(|m| m.can_undo()) && undone.len() < 9 {
+                dispatch(e, r#"{"action":"undo"}"#);
+                undone.push(read());
+            }
+            if serde_json::json!(undone) != c["undo"] { wrong.push(format!("{at}: undo {undone:?} want {}", c["undo"])); }
+            unsafe { jas_engine_free(e) };
+        }
+        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
     }
 
     #[test]

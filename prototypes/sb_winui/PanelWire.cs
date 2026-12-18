@@ -3799,7 +3799,6 @@ internal static class ProbeWire
             ["MenuRefreshCmd"] = (false, "a read of enablement"),
             ["SaveCmd"] = (false, "writes a file, not the document"),
             ["OpenCmd"] = (false, "a new document, not an act on one (not yet asked of a probe)"),
-            ["OpCmd"] = (false, "a scene's named op; its scene reports it (not yet asked of a probe)"),
             ["PanelOpenCmd"] = (false, "a panel's plan, not the document"),
             ["PaneOpenCmd"] = (false, "a pane's plan, not the document"),
             ["DockOpenCmd"] = (false, "the dock's layout, not the document"),

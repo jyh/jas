@@ -1680,6 +1680,20 @@ impl AppState {
         }
     }
 
+    /// Whether the active tool is typing text.
+    pub(crate) fn is_typing(&self) -> bool {
+        self.tab().and_then(|tab| tab.tools.get(&self.active_tool)).is_some_and(|t| t.is_editing())
+    }
+
+    /// Run the Edit command `action` in the typing session open in the active
+    /// tab, or answer `false` and run nothing (`tools::run_in_text_session`).
+    pub(crate) fn run_in_text_session(&mut self, action: &str) -> bool {
+        let kind = self.active_tool;
+        let Some(tab) = self.tab_mut() else { return false };
+        let Some(tool) = tab.tools.get_mut(&kind) else { return false };
+        crate::tools::run_in_text_session(tool.as_mut(), &mut tab.model, action)
+    }
+
     /// Push the Character panel state to the selected text element(s) —
     /// FIELD-SCOPED.
     ///
@@ -4497,6 +4511,34 @@ mod character_panel_apply_tests {
         // The element level is untouched either way.
         assert_eq!(t.font_family, "Georgia");
         assert_eq!(t.font_size, 30.0);
+    }
+
+    /// Row 533 (TYPE_TOOL.md, Other commands while typing): a panel's write to
+    /// the letters being edited keeps typing open and is a step of its own.
+    #[test]
+    fn a_character_write_while_typing_keeps_it_open_and_is_its_own_step() {
+        use crate::tools::tool::{KeyMods, ToolKind};
+        let mut st = state_with_text_range(text_hello_at_100(), 5, 5);
+        let key = |st: &mut AppState, k: &str, shift: bool| {
+            let tab = &mut st.tabs[0];
+            tab.tools.get_mut(&ToolKind::Type).unwrap().on_key_event(&mut tab.model, k, KeyMods { shift, ..Default::default() });
+        };
+        key(&mut st, "X", false);
+        key(&mut st, "ArrowLeft", true);
+        st.character_panel.tracking = 50.0;
+        st.apply_character_panel_to_selection("tracking");
+        assert!(st.is_typing(), "the panel wrote into the session");
+        key(&mut st, "ArrowRight", false);
+        key(&mut st, "Y", false);
+        key(&mut st, "Escape", false);
+        let tracked = |st: &AppState| get_text(st).tspans.iter().any(|s| s.letter_spacing == Some(0.05));
+        let mut steps = vec![(get_text(&st).content(), tracked(&st))];
+        while st.tabs[0].model.can_undo() {
+            st.tabs[0].model.undo();
+            steps.push((get_text(&st).content(), tracked(&st)));
+        }
+        let want = [("helloXY", true), ("helloX", true), ("helloX", false), ("hello", false)];
+        assert_eq!(steps, want.map(|(t, b)| (t.to_string(), b)));
     }
 
     #[test]

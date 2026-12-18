@@ -1,0 +1,19 @@
+{
+  "item": "type.undo_from_the_menu",
+  "spec": "workspace/menubar.yaml",
+  "setup_svg": "two_rects.svg",
+  "tool": "type",
+  "app_state": {},
+  "steps": [
+    {"kind": "press", "x": 200, "y": 200},
+    {"kind": "release", "x": 200, "y": 200},
+    {"key": "a"},
+    {"key": "b"},
+    {"key": "c"},
+    {"menu": "menu_undo"},
+    {"menu": "menu_undo"},
+    {"menu": "menu_redo"},
+    {"read": "document"}
+  ],
+  "expected_json": "type.undo_from_the_menu.expected.json"
+}

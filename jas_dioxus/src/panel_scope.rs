@@ -360,8 +360,9 @@ pub fn document_facts(model: &Model) -> Map<String, Value> {
     let mut m = Map::new();
     m.insert("has_selection".into(), (selection_count > 0).into());
     m.insert("selection_count".into(), selection_count.into());
-    m.insert("can_undo".into(), model.can_undo().into());
-    m.insert("can_redo".into(), model.can_redo().into());
+    let (can_undo, can_redo) = model.edit_history();
+    m.insert("can_undo".into(), can_undo.into());
+    m.insert("can_redo".into(), can_redo.into());
     m.insert("is_modified".into(), model.is_modified().into());
     m.insert("selection_has_compound_shape".into(),
              crate::interpreter::boolean_host::selection_has_compound_shape(model.document()).into());

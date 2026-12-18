@@ -283,6 +283,9 @@ public struct JasCommands: Commands {
     /// verbatim — only the DATA SOURCE + wiring changed. Mirrors the Rust
     /// reference `menu_bar.rs` dispatch.
     private func dispatchMenuAction(_ action: String, params: [String: Any]) {
+        // Row 532: while text is being typed an Edit command is the session's,
+        // as its key is (TYPE_TOOL.md).
+        if let model, MenuActions.runInTextSession(action, model: model) { return }
         switch action {
         // File
         case "new_document":
@@ -761,8 +764,8 @@ func buildMenuContext(model: Model?, tabCount: Int, hasSelection: Bool?,
         activeDocument = [
             "has_selection": hasSelection ?? !doc.selection.isEmpty,
             "selection_count": doc.selection.count,
-            "can_undo": canUndo ?? model.canUndo,
-            "can_redo": canRedo ?? model.canRedo,
+            "can_undo": canUndo ?? model.editHistory.canUndo,
+            "can_redo": canRedo ?? model.editHistory.canRedo,
             "is_modified": model.isModified,
             "has_filename": !model.filename.hasPrefix("Untitled-"),
             // §15's VISIBLE HALF: `paste` and `paste_in_place` grey out while

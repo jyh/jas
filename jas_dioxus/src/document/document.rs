@@ -728,6 +728,31 @@ fn remove_from_children(node: &mut Element, rest: &[usize]) {
     }
 }
 
+/// The document as `test_fixtures/text_session/other_commands.json` reads it:
+/// one word per element of each layer, a text with its letters, and whether it is
+/// hidden or locked by itself or by anything above it.
+#[cfg(test)]
+pub(crate) fn describe_for_test(doc: &Document) -> Vec<String> {
+    use crate::geometry::element::{Element, Visibility};
+    let canon: serde_json::Value = serde_json::from_str(&crate::geometry::test_json::document_to_test_json(doc)).unwrap();
+    let mut out = vec![];
+    for (li, layer) in doc.layers.iter().enumerate() {
+        for (i, e) in layer.children().unwrap_or(&[]).iter().enumerate() {
+            let path = vec![li, i];
+            let row = &canon["layers"][li]["children"][i];
+            let mut word = match &**e {
+                Element::Text(t) => format!("text:{}", t.content()),
+                Element::TextPath(t) => format!("text:{}", t.content()),
+                _ => row["kind"].as_str().or(row["type"].as_str()).unwrap().to_string(),
+            };
+            if doc.effective_visibility(&path) == Visibility::Invisible { word += " hidden"; }
+            if doc.effective_locked(&path) { word += " locked"; }
+            out.push(word);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

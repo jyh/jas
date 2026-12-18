@@ -72,6 +72,65 @@ active: writes go to `tspan` override fields on the current
 selection range, and the element's `tspans` array is updated
 on commit.
 
+## Edit commands while typing
+
+While a session is open, Undo, Redo, Cut, Copy, Paste and Select
+All act on the text being typed, not on the document's objects:
+
+- Undo and Redo step through the session's own edits, one letter
+  or one paste at a time. When there is nothing left to undo in
+  the session, Undo does nothing; it never reaches the edit made
+  before the session.
+- Select All selects the letters. Cut and Copy take the selected
+  letters, and do nothing when none are selected. Paste puts the
+  clipboard's text at the caret, in place of the selected
+  letters.
+
+It makes no difference how the command is given. An item of the
+menu bar or of the canvas's right-click menu does exactly what
+its key does: the app sends the item's
+shortcut (`workspace/shortcuts.yaml`) to the tool first, and
+only a command the tool declines (Save, Group) runs on the
+document. The session stays open, so the next letter lands at
+the caret the command left.
+
+The Edit menu's Undo and Redo are enabled by the session's
+history while it is open (`active_document.can_undo` and
+`can_redo`), and by the document's again once it ends. The whole
+session is one step of the document's undo, unless another command
+runs in the middle of it (below).
+
+`test_fixtures/text_session/edit_commands.json` holds the cases.
+Each port runs every case twice, by key and by menu.
+
+Every Paste item is the session's: Paste in Place and Paste,
+Preserving Layers put the text at the caret too.
+
+## Other commands while typing
+
+Every other command acts on the document: an Object menu item, a
+panel's button or row, a dialog's OK, a script. It is an undo step
+of its own. The text typed before it is the step before, so one
+Undo takes back the command and leaves the text, and a second one
+takes back the text.
+
+Typing then goes on if there is still something to type in. It
+ends when, after the command,
+
+- the text is gone, or its letters are no longer the ones typed;
+- something else is selected, or nothing is;
+- the text is hidden or locked, itself or with its layer.
+
+So Hide, Lock, Delete and Make Instance end it, as a click
+outside the text does. Moving the text, giving it a colour or a
+typeface, and adding an artboard do not: the caret stays, and what
+is typed next is a third step. Zoom is no document command, so the
+text typed on both sides of it stays one step. A document command
+that finds nothing to do (Ungroup, on a text) adds no step, but the
+text before it and the text after it are two.
+
+`test_fixtures/text_session/other_commands.json` holds the cases.
+
 ## Relationship to the Character / Paragraph panels
 
 - The **Character panel** (see `CHARACTER.md`) controls
