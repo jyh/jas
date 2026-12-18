@@ -285,9 +285,10 @@ def test_point_text_bounds_width_is_the_widest_line_bit_for_bit():
                         f"{c!r} x {x_f} anchor {anchor!r}: "
                         f"left {bx!r}, expected {x_f + t.anchor_shift(wmax)!r}"
                     )
-                    assert by == y and bh == len(lines) * size_f, (
+                    height = size_f + (len(lines) - 1) * (size_f * 120 / 100)
+                    assert by == y and bh == height, (
                         f"{c!r} x {x_f} size {size_f} anchor {anchor!r}: "
-                        f"y/h {(by, bh)!r}, expected {(y, len(lines) * size_f)!r}"
+                        f"y/h {(by, bh)!r}, expected {(y, height)!r}"
                     )
     assert cases == combinations, (
         f"ran {cases} of the fixture's {combinations} combinations"

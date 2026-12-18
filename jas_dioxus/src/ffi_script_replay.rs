@@ -484,11 +484,7 @@ fn the_one_text(doc: &crate::document::document::Document) -> Result<crate::geom
 fn legacy_layout_lines(t: &crate::geometry::element::TextElem) -> Vec<String> {
     let fs = t.font_size;
     let measure = move |s: &str| s.chars().count() as f64 * fs * 0.55;
-    let leading = match t.tspans.iter().find(|w| w.jas_role.as_deref() == Some("paragraph"))
-        .and_then(|w| w.jas_auto_leading) {
-        Some(pct) => fs * pct / 100.0,
-        None => fs,
-    };
+    let leading = crate::algorithms::text_runs::leading(t, fs);
     let content = t.content();
     let max_w = if t.is_area_text() { t.width } else { 0.0 };
     let segs = crate::algorithms::text_layout_paragraph::build_segments_from_text(

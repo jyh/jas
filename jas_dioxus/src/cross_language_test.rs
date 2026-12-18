@@ -10629,6 +10629,7 @@ pub(crate) mod tests {
                         let measure = crate::text_measure::make_measurer(&font, te.font_size);
                         let wmax = lines.iter().map(|l| measure(l)).fold(0.0_f64, f64::max);
                         let expected_left = x + te.anchor_shift(wmax);
+                        let height = size + (lines.len() - 1) as f64 * (size * 120.0 / 100.0);
                         let (bx, by, bw, bh) = Element::Text(te).bounds();
                         cases += 1;
                         if (x + wmax) - x != wmax {
@@ -10643,9 +10644,9 @@ pub(crate) mod tests {
                             "{c:?} x {x} anchor '{anchor}': left {bx}, expected {expected_left}"
                         );
                         assert!(
-                            by == y && bh == lines.len() as f64 * size,
+                            by == y && bh == height,
                             "{c:?} x {x} size {size} anchor '{anchor}': y/h ({by}, {bh}), expected ({y}, {})",
-                            lines.len() as f64 * size
+                            height
                         );
                     }
                 }

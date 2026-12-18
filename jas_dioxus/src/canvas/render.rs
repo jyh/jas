@@ -2124,28 +2124,9 @@ fn draw_element_body(
             } else {
                 raw
             };
-            // Leading: line_height in pt (empty = Auto = font_size).
-            // The text_layout::layout function uses its font_size
-            // argument as the line height, so pass the leading value
-            // there when set. Kept equal to font_size for Auto.
-            //
-            // Phase 8: when line_height is empty (Character Auto) and
-            // the first paragraph wrapper carries jas:auto-leading,
-            // override the Auto default with `auto_leading%` of the
-            // font size. Per-paragraph leading would need text_layout
-            // to take per-segment font_size; V1 applies one Auto
-            // override element-wide using the first wrapper's value.
-            let leading_px = if e.line_height.is_empty() {
-                let auto_leading_pct = e.tspans.iter()
-                    .find(|t| t.jas_role.as_deref() == Some("paragraph"))
-                    .and_then(|t| t.jas_auto_leading);
-                match auto_leading_pct {
-                    Some(pct) => effective_fs * pct / 100.0,
-                    None => effective_fs,  // pre-existing: Auto = 100%
-                }
-            } else {
-                crate::workspace::app_state::parse_pt(&e.line_height).unwrap_or(effective_fs)
-            };
+            // The layout takes the leading as its line height; `settle` below
+            // puts each line on its baseline.
+            let leading_px = crate::algorithms::text_runs::leading(e, effective_fs);
             // Phase 5: build paragraph segments from the wrapper
             // tspans (jas_role == "paragraph"). The wrapper's
             // [left/right/first-line] indent and [space-before/after]
@@ -2161,7 +2142,7 @@ fn draw_element_body(
             let spaced_widths: Option<Vec<f64>> = (ls_px != 0.0).then(|| {
                 content_str.chars().map(|c| measure(&c.to_string()) + ls_px).collect()
             });
-            let layout = crate::algorithms::text_layout::layout_with_paragraphs_widths(
+            let mut layout = crate::algorithms::text_layout::layout_with_paragraphs_widths(
                 &content_str,
                 max_w,
                 leading_px,
@@ -2169,6 +2150,7 @@ fn draw_element_body(
                 measure.as_ref(),
                 spaced_widths.as_deref(),
             );
+            crate::algorithms::text_runs::settle(e, &mut layout, y_shift);
             // A line's drawn width: measured, plus the advance after each
             // character when tracked.
             let natural = |s: &str| measure(s) + ls_px * s.chars().count() as f64;
@@ -2183,7 +2165,7 @@ fn draw_element_body(
                 // bounds and every other renderer share). 0 for start and for
                 // area text, so every unanchored line draws exactly as before.
                 let x0 = if e.text_anchor.is_empty() { e.x } else { e.x + e.anchor_shift(natural(s)) };
-                let baseline = e.y + line.baseline_y + y_shift;
+                let baseline = e.y + line.baseline_y;
                 // Per-line x shift comes from the first glyph's x,
                 // which the paragraph-aware layout already shifted
                 // by left_indent + first_line_indent + alignment.
@@ -2302,7 +2284,7 @@ fn draw_element_body(
             // a hard break OR at a wrapper's first line, and consecutive
             // same-style num-* paragraphs count up.
             for m in crate::algorithms::text_layout_paragraph::list_marker_paragraphs(&layout, &segments) {
-                let baseline = e.y + layout.lines[m.line].baseline_y + y_shift;
+                let baseline = e.y + layout.lines[m.line].baseline_y;
                 ctx.fill_text(&m.text, e.x + m.indent, baseline).ok();
             }
             // Reset letterSpacing so subsequent text elements without

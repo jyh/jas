@@ -91,6 +91,37 @@ curve stays in it; for the Type tool, a press in the text's box.
 `test_fixtures/text_session/opening.json` holds the clicks, and
 each port runs them at two views.
 
+## Where the lines and the caret are
+
+The canvas, the caret, a press, the element's box and the saved file
+all ask one layout, so they cannot disagree about where a letter is.
+
+- **The first baseline is 0.8 of the font size below the element's
+  `y`, whatever the leading.** It is the `y` the saved file gives the
+  text, where any program draws it. Changing the leading moves the
+  lines after the first.
+- **Each later baseline is one leading further down.** Auto is 120%
+  of the size (CHARACTER.md), or the paragraph's own Auto leading
+  percent; a paragraph's space before and after is added between
+  paragraphs. In superscript and subscript the size is the smaller
+  one the letters have.
+- **A point text's box** runs from its `y` to 0.2 of the size below
+  its last baseline, and from where its widest line begins, which its
+  anchor moves left.
+- **The caret stands at the left edge of the letter it is before,**
+  with everything that moves the letter: the line's indent and
+  alignment, the point text's anchor, the tracking and kerning of
+  the letters before it, each in its own face and size, a baseline
+  shift, and the horizontal and vertical scale. It runs from 0.8 of
+  the size above the baseline to 0.2 below. On a line with no letter
+  it stands where the first one would.
+- **A press goes to the nearest gap between two letters** of the line
+  it is on. A line reaches down to the top of the next.
+
+`test_fixtures/text_session/lines.json` holds the lines of a text in
+each of these, in points. A reader measures its own letters, puts the
+caret before each one, and presses there.
+
 ## Editing sessions
 
 Both tools delegate to the shared `TextEditSession` (native

@@ -22,7 +22,7 @@
 
 use super::foreign::TEXT;
 use super::{escape_xml, fmt, px, strip_ns, XmlNode};
-use crate::algorithms::text_runs::{layout_as_drawn, RunFace};
+use crate::algorithms::text_runs::layout_as_drawn;
 use crate::geometry::element::TextElem;
 
 /// The mark on a text whose lines are placed.
@@ -43,12 +43,6 @@ pub(super) struct Placed {
     at: usize,
 }
 
-/// The measurer a face is laid out by: the platform's, or the canvas's.
-fn measurer(f: &RunFace) -> Box<dyn Fn(&str) -> f64> {
-    crate::text_measure::try_make_measurer(&format!("{} {} {}", f.style, f.weight, f.family), f.size)
-        .unwrap_or_else(|| crate::text_measure::make_measurer(&crate::text_measure::font_string(f.style, f.weight, f.size, f.family), f.size))
-}
-
 /// The lines of `e` in places, the first on the baseline `y` the file gives
 /// the text; `None` for one line where the text itself is.
 pub(super) fn place(e: &TextElem, y: f64) -> Option<Placed> {
@@ -56,7 +50,7 @@ pub(super) fn place(e: &TextElem, y: f64) -> Option<Placed> {
     if !e.is_area_text() && !paragraphs && !e.tspans.iter().any(|t| t.content.contains('\n')) {
         return None;
     }
-    let layout = layout_as_drawn(e, &measurer);
+    let layout = layout_as_drawn(e, &crate::text_measure::face_measurer);
     let top = layout.lines.first()?.baseline_y;
     let lines: Vec<Line> = layout.lines.iter().map(|l| Line {
         start: l.start,
@@ -171,8 +165,8 @@ mod tests {
     fn an_area_text_is_saved_as_it_wraps() {
         let d = area("wwww wwww\nw");
         assert_eq!(saved(&d), concat!(
-            r#"<tspan x="10" y="50">wwww </tspan><tspan x="10" y="70">wwww</tspan>"#,
-            r#"<tspan display="none">&#10;</tspan><tspan x="10" y="90">w</tspan>"#));
+            r#"<tspan x="10" y="50">wwww </tspan><tspan x="10" y="74">wwww</tspan>"#,
+            r#"<tspan display="none">&#10;</tspan><tspan x="10" y="98">w</tspan>"#));
         assert_eq!(words(&svg_to_document(&document_to_svg(&d))), [("wwww wwww\nw".to_string(), false)]);
     }
 
@@ -182,8 +176,8 @@ mod tests {
         let d = area(r#"<tspan>wwww </tspan><tspan font-weight="bold">wwww wwww</tspan><tspan> wwww</tspan>"#);
         assert_eq!(saved(&d), concat!(
             r#"<tspan><tspan x="10" y="50">wwww </tspan></tspan>"#,
-            r#"<tspan font-weight="bold"><tspan x="10" y="70">wwww </tspan><tspan x="10" y="90">wwww</tspan></tspan>"#,
-            r#"<tspan> <tspan x="10" y="110">wwww</tspan></tspan>"#));
+            r#"<tspan font-weight="bold"><tspan x="10" y="74">wwww </tspan><tspan x="10" y="98">wwww</tspan></tspan>"#,
+            r#"<tspan> <tspan x="10" y="122">wwww</tspan></tspan>"#));
         let again = words(&svg_to_document(&document_to_svg(&d)));
         assert_eq!(again, words(&d));
         assert_eq!(again.len(), 3);
@@ -243,7 +237,7 @@ mod tests {
     #[test]
     fn a_line_an_editor_styled_keeps_its_style() {
         let saved = document_to_svg(&doc(&format!("<text x=\"10\" y=\"50\" {FOUR}>one\ntwo</text>")));
-        let edited = saved.replace(r#"y="70">two"#, r#"y="70" font-weight="bold">two"#);
+        let edited = saved.replace(r#"y="74">two"#, r#"y="74" font-weight="bold">two"#);
         assert_ne!(edited, saved);
         assert_eq!(words(&svg_to_document(&edited)), [("one\n".to_string(), false), ("two".to_string(), true)]);
     }

@@ -237,7 +237,6 @@ fn decorations(
     chars: &[char],
     ranges: &[(usize, usize)],
     scale: f64,
-    dy: f64,
     shifts: &[f64],
     element_angle: f64,
 ) -> Vec<Decoration> {
@@ -258,7 +257,7 @@ fn decorations(
             let mut span: Option<Piece> = None;
             let close = |span: &mut Option<Piece>, out: &mut Vec<Decoration>| {
                 if let Some((x0, x1, size, rdy, angle)) = span.take() {
-                    let origin_y = line.baseline_y + dy + rdy;
+                    let origin_y = line.baseline_y + rdy;
                     out.push(Decoration {
                         kind, x0: x0 + shift, x1: x1 + shift, y: origin_y + place(kind, size),
                         thickness: (size * 0.07).max(1.0), rotate: angle, origin_y,
@@ -310,29 +309,40 @@ fn cased(e: &crate::geometry::element::TextElem, t: &crate::geometry::tspan::Tsp
     if out.chars().count() == t.content.chars().count() { out } else { t.content.clone() }
 }
 
-/// The distance from one line to the next, for an element drawn at `size`: its
-/// `line_height` in pt, or Auto, the first paragraph wrapper's
-/// `jas:auto-leading` percent of the size, else the size.
-fn leading(e: &crate::geometry::element::TextElem, size: f64) -> f64 {
-    if !e.line_height.is_empty() {
-        return crate::geometry::tspan::parse_pt(&e.line_height).unwrap_or(size);
+/// The distance from one baseline to the next, for an element drawn at `size`:
+/// its `line_height` in pt, or Auto, the first paragraph wrapper's
+/// `jas:auto-leading` percent of the size, else 120 percent (CHARACTER.md).
+pub fn leading(e: &crate::geometry::element::TextElem, size: f64) -> f64 {
+    if !e.line_height.is_empty() && let Some(pt) = crate::geometry::tspan::parse_pt(&e.line_height) {
+        return pt;
     }
-    e.tspans.iter()
+    size * e.tspans.iter()
         .find(|t| t.jas_role.as_deref() == Some("paragraph"))
         .and_then(|t| t.jas_auto_leading)
-        .map_or(size, |pct| size * pct / 100.0)
+        .unwrap_or(120.0) / 100.0
 }
 
-/// The layout any text is drawn by, flat or styled: the flat path's (words
-/// measured whole) where every letter is in the element's own face with no
-/// spacing, else the plan's (each letter in its own face). A value that does
-/// not read is as if it were not there. For what has to know where each line
-/// is without drawing it (the file's placed lines).
+/// Put every line of `layout` on its baseline: 0.8 of the element's own size
+/// under the line's top, whatever the leading, moved by the baseline shift's
+/// `dy` (TYPE_TOOL.md "Where the lines and the caret are"). The layout knows
+/// one number, the leading, and sets the first line by that.
+pub fn settle(e: &crate::geometry::element::TextElem, layout: &mut TextLayout, dy: f64) {
+    let baseline = |top: f64| top + 0.8 * e.font_size + dy;
+    for l in &mut layout.lines { l.baseline_y = baseline(l.top); }
+    for g in &mut layout.glyphs { g.baseline_y = baseline(g.top); }
+}
+
+/// The layout any text is drawn by, flat or styled, for what has to know where
+/// a letter is without drawing it (the file's placed lines, the caret, a
+/// press, the box): the flat path's (words measured whole) where every letter
+/// is in the element's own face with no spacing, else the plan's (each letter
+/// in its own face). A value that does not read is as if it were not there.
+/// A point text's anchor is not in it: [`anchored`].
 pub fn layout_as_drawn(
     e: &crate::geometry::element::TextElem,
     measurer: &dyn Fn(&RunFace) -> Box<dyn Fn(&str) -> f64>,
 ) -> TextLayout {
-    let (scale, _) = baseline_shift(e).unwrap_or((1.0, 0.0));
+    let (scale, dy) = baseline_shift(e).unwrap_or((1.0, 0.0));
     let base = RunFace { size: e.font_size * scale, ..element_face(e) };
     let spacing = letter_spacing(e, base.size).unwrap_or(0.0);
     let measure = measurer(&base);
@@ -345,8 +355,35 @@ pub fn layout_as_drawn(
         }).collect()
     });
     let segments = crate::algorithms::text_layout_paragraph::build_segments_from_text(&e.tspans, &content, e.is_area_text());
-    crate::algorithms::text_layout::layout_with_paragraphs_widths(
-        &content, if e.is_area_text() { e.width } else { 0.0 }, leading(e, base.size), &segments, &*measure, widths.as_deref())
+    let mut layout = crate::algorithms::text_layout::layout_with_paragraphs_widths(
+        &content, if e.is_area_text() { e.width } else { 0.0 }, leading(e, base.size), &segments, &*measure, widths.as_deref());
+    settle(e, &mut layout, dy);
+    layout
+}
+
+/// From a point text's `y` to 0.2 of its size under the last of its `lines`.
+pub fn point_text_height(e: &crate::geometry::element::TextElem, lines: usize) -> f64 {
+    let (scale, dy) = baseline_shift(e).unwrap_or((1.0, 0.0));
+    if e.tspans.iter().any(|t| t.jas_role.as_deref() == Some("paragraph")) {
+        // Paragraphs have space between them. No line of a point text wraps,
+        // so how wide its letters are changes nothing here.
+        let layout = layout_as_drawn(e, &|_| Box::new(|_| 0.0));
+        return layout.lines.last().map_or(0.0, |l| l.baseline_y) - dy + 0.2 * e.font_size;
+    }
+    e.font_size + (lines - 1) as f64 * leading(e, e.font_size * scale)
+}
+
+/// `layout` with each line where the point text's anchor puts it: moved by the
+/// anchor's share of the width its letters have.
+pub fn anchored(e: &crate::geometry::element::TextElem, mut layout: TextLayout) -> TextLayout {
+    for line in &mut layout.lines {
+        let glyphs = &mut layout.glyphs[line.glyph_start..line.glyph_end];
+        let (Some(first), Some(last)) = (glyphs.first(), glyphs.last()) else { continue };
+        let shift = e.anchor_shift(last.right - first.x);
+        for g in glyphs { g.x += shift; g.right += shift; }
+        line.width += shift;
+    }
+    layout
 }
 
 /// The whole plan a renderer draws: the runs of every line, then the
@@ -444,9 +481,8 @@ fn push_word(out: &mut Vec<TextRun>, text: String, start: usize, tspan: usize, g
 /// that face; then there is no plan (the walk refuses rather than position
 /// text by metrics belonging to no font).
 ///
-/// The leading is the element's `line_height` in pt, or Auto: the first
-/// wrapper's `jas:auto-leading` percent of the size, else the size. What the
-/// plan does NOT draw (spacing that does not read, a scale or rotation, a baseline shift that
+/// Each line's baseline is [`leading`] and [`settle`]'s. What the plan does NOT
+/// draw (spacing that does not read, a scale or rotation, a baseline shift that
 /// does not read, a tspan's dx or transform, a shifted or rotated tspan's
 /// decoration) is the router's to keep away from it
 /// (`element_render::runs_plan_excludes`). A tspan's own size is drawn (its
@@ -485,12 +521,12 @@ pub fn plan(
         let m = measurer(&run_face(e, t, scale))?;
         widths.extend(text.chars().map(|c| m(&c.to_string()) + spacing));
     }
-    let leading = leading(e, base.size);
     let max_w = if e.is_area_text() { e.width } else { 0.0 };
     let segments = crate::algorithms::text_layout_paragraph::build_segments_from_text(
         &e.tspans, &content, e.is_area_text());
-    let layout = crate::algorithms::text_layout::layout_with_paragraphs_widths(
-        &content, max_w, leading, &segments, &*measure, Some(&widths));
+    let mut layout = crate::algorithms::text_layout::layout_with_paragraphs_widths(
+        &content, max_w, leading(e, base.size), &segments, &*measure, Some(&widths));
+    settle(e, &mut layout, dy);
     let ranges = tspan_ranges(shown.iter().map(|t| t.as_str()));
     let mut lines = line_runs(&layout, &content, &ranges);
     let chars: Vec<char> = content.chars().collect();
@@ -532,13 +568,12 @@ pub fn plan(
         if runs.runs.iter().any(|r| angle(r.tspan) != 0.0) {
             runs.runs = per_glyph(std::mem::take(&mut runs.runs), &angle, glyphs, *shift);
         }
-        runs.baseline_y += dy;
     }
     let markers = crate::algorithms::text_layout_paragraph::list_marker_paragraphs(&layout, &segments)
         .into_iter()
-        .map(|m| PlacedMarker { baseline_y: layout.lines[m.line].baseline_y + dy, text: m.text, x: m.indent, size: base.size })
+        .map(|m| PlacedMarker { baseline_y: layout.lines[m.line].baseline_y, text: m.text, x: m.indent, size: base.size })
         .collect();
-    let decorations = decorations(e, &layout, &chars, &ranges, scale, dy, &shifts, element_angle);
+    let decorations = decorations(e, &layout, &chars, &ranges, scale, &shifts, element_angle);
     Some(RunsPlan { lines, markers, decorations, letter_spacing: spacing })
 }
 
@@ -641,24 +676,23 @@ mod tests {
         let set = |f: &dyn Fn(&mut TextElem)| { let mut e = base.clone(); f(&mut e); e };
         let mut starts = std::collections::BTreeSet::new();
         for (name, pitch, e) in [
-            ("styled", 20.0, set(&|_| {})),
+            ("styled", 24.0, set(&|_| {})),
             ("a set leading", 31.0, set(&|e| e.line_height = "31pt".into())),
             ("an auto leading", 30.0, set(&|e| e.tspans[0].jas_auto_leading = Some(150.0))),
-            ("tracked", 20.0, set(&|e| e.letter_spacing = "0.2em".into())),
-            ("raised and smaller", 14.0, set(&|e| e.baseline_shift = "super".into())),
-            ("indented and centred", 20.0, set(&|e| { e.tspans[0].jas_left_indent = Some(30.0); e.tspans[0].text_align = Some("center".into()); })),
-            ("flat and tracked", 20.0, set(&|e| { e.tspans[2].font_weight = None; e.letter_spacing = "0.2em".into(); })),
+            ("tracked", 24.0, set(&|e| e.letter_spacing = "0.2em".into())),
+            ("raised and smaller", 16.8, set(&|e| e.baseline_shift = "super".into())),
+            ("indented and centred", 24.0, set(&|e| { e.tspans[0].jas_left_indent = Some(30.0); e.tspans[0].text_align = Some("center".into()); })),
+            ("flat and tracked", 24.0, set(&|e| { e.tspans[2].font_weight = None; e.letter_spacing = "0.2em".into(); })),
         ] {
             let seen = std::cell::RefCell::new(Vec::new());
             let m = faces(&seen);
             let plan = plan(&e, &m).expect("a plan");
             let layout = layout_as_drawn(&e, &|f| m(f).expect("a measurer"));
-            let dy = baseline_shift(&e).unwrap().1;
             assert_eq!(layout.lines.len(), plan.lines.len(), "{name}");
             let step = plan.lines[1].baseline_y - plan.lines[0].baseline_y;
             assert!((step - pitch).abs() < 1e-9, "{name}: {step}");
             for (l, p) in layout.lines.iter().zip(&plan.lines) {
-                assert_eq!((l.start, layout.glyphs[l.glyph_start].x, l.baseline_y + dy), (p.runs[0].start, p.runs[0].x, p.baseline_y), "{name}");
+                assert_eq!((l.start, layout.glyphs[l.glyph_start].x, l.baseline_y), (p.runs[0].start, p.runs[0].x, p.baseline_y), "{name}");
             }
             starts.insert(layout.lines.iter().map(|l| l.start).collect::<Vec<_>>());
         }
@@ -908,8 +942,8 @@ mod tests {
 
     /// An element baseline shift (Swift's and the flat path's law): super and
     /// sub draw at 0.7 x the size (a tspan's OWN size is not scaled), the
-    /// leading follows the scaled size, and every baseline moves: super up
-    /// 0.35 x size, sub down 0.2 x size, `Npt` up N at full size. Each run
+    /// leading follows the scaled size, and every baseline moves from 0.8 of the
+    /// full size: super up 0.35 x size, sub down 0.2 x size, `Npt` up N at full size. Each run
     /// carries the size it draws at.
     #[test]
     fn an_element_baseline_shift_scales_and_moves_the_plan() {
@@ -924,7 +958,7 @@ mod tests {
             (" sat".to_string(), 441.0, 3),
         ]);
         assert!(p.lines[0].runs.iter().all(|r| r.size == 14.0), "{:?}", p.lines[0].runs);
-        assert!((p.lines[0].baseline_y - (14.0 * 0.8 - 20.0 * 0.35)).abs() < 1e-9, "{}", p.lines[0].baseline_y);
+        assert!((p.lines[0].baseline_y - (20.0 * 0.8 - 20.0 * 0.35)).abs() < 1e-9, "{}", p.lines[0].baseline_y);
         // A marker and a decoration move and scale with it.
         let mut deco = e.clone();
         deco.tspans[0].jas_list_style = Some("bullet-disc".into());
@@ -940,7 +974,7 @@ mod tests {
         // Sub, and a numeric shift at full size.
         let mut sub = styled_area(2000.0);
         sub.baseline_shift = "sub".into();
-        assert!((plan(&sub, &faces(&seen)).unwrap().lines[0].baseline_y - (14.0 * 0.8 + 20.0 * 0.2)).abs() < 1e-9);
+        assert!((plan(&sub, &faces(&seen)).unwrap().lines[0].baseline_y - (20.0 * 0.8 + 20.0 * 0.2)).abs() < 1e-9);
         let mut pt = styled_area(2000.0);
         pt.baseline_shift = "3pt".into();
         let q = plan(&pt, &faces(&seen)).unwrap();

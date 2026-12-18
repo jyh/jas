@@ -52,7 +52,9 @@ When no text element is selected at all, the panel is fully disabled
   AUTO_LEADING_VALUE field (see PARAGRAPH.md §Justification
   Dialog) — when the wrapping paragraph carries `jas:auto-leading`
   and Character leading is Auto, that percentage replaces the 120%
-  default for that paragraph.
+  default for that paragraph. The leading is the distance from one
+  baseline to the next; it never moves the first line (TYPE_TOOL.md
+  §Where the lines and the caret are).
 
 - `KERNING_DROPDOWN` — `numeric_combo` with named modes `Auto`,
   `Optical`, `Metrics`, `0`. Free numeric input in 1/1000 em. When a

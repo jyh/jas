@@ -786,9 +786,7 @@ pub fn needs_layout(t: &crate::geometry::element::TextElem) -> bool {
     let is_area = t.is_area_text();
     is_area
         || t.content().contains('\n')
-        // NODE 26: the layout takes the leading as its line height and puts
-        // the first baseline at 0.8 x leading, so a set leading moves even
-        // one line of point text.
+        // NODE 26: the layout takes the leading as its line height.
         || !t.line_height.is_empty()
         // NODE 27: a baseline shift re-sizes the text the layout measures and
         // offsets every line's baseline.
@@ -852,22 +850,13 @@ fn emit_laid_out_text(
     } else {
         raw
     };
-    let leading = if e.line_height.is_empty() {
-        match e.tspans.iter()
-            .find(|t| t.jas_role.as_deref() == Some("paragraph"))
-            .and_then(|t| t.jas_auto_leading)
-        {
-            Some(pct) => size * pct / 100.0,
-            None => size,
-        }
-    } else {
-        crate::geometry::tspan::parse_pt(&e.line_height).unwrap_or(size)
-    };
+    let leading = crate::algorithms::text_runs::leading(e, size);
     let max_w = if e.is_area_text() { e.width } else { 0.0 };
     let segments = crate::algorithms::text_layout_paragraph::build_segments_from_text(
         &e.tspans, &content, e.is_area_text());
-    let layout = crate::algorithms::text_layout::layout_with_paragraphs(
+    let mut layout = crate::algorithms::text_layout::layout_with_paragraphs(
         &content, max_w, leading, &segments, &*measure);
+    crate::algorithms::text_runs::settle(e, &mut layout, y_shift);
     let chars: Vec<char> = content.chars().collect();
     let run = |p: &mut dyn Painter, text: &str, x: f64, y: f64| {
         p.draw_text_run(
@@ -883,7 +872,7 @@ fn emit_laid_out_text(
         let s: String = chars[line.start..line.end].iter().collect();
         let s = s.trim_end_matches('\n');
         let x0 = if e.text_anchor.is_empty() { e.x } else { e.x + e.anchor_shift(measure(s)) };
-        let baseline = e.y + line.baseline_y + y_shift;
+        let baseline = e.y + line.baseline_y;
         let glyphs = &layout.glyphs[line.glyph_start..line.glyph_end];
         let line_x = x0 + glyphs.first().map_or(0.0, |g| g.x);
         let visible = || glyphs.iter().filter(|g| !g.is_trailing_space);
@@ -921,7 +910,7 @@ fn emit_laid_out_text(
     // node 30: a paragraph starts after a hard break OR at a wrapper's first
     // line). Each marker at `x + left_indent` on its line's baseline.
     for m in crate::algorithms::text_layout_paragraph::list_marker_paragraphs(&layout, &segments) {
-        run(p, &m.text, e.x + m.indent, e.y + layout.lines[m.line].baseline_y + y_shift);
+        run(p, &m.text, e.x + m.indent, e.y + layout.lines[m.line].baseline_y);
     }
 }
 

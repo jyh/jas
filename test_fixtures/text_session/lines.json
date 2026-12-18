@@ -1,0 +1,30 @@
+{
+  "_comment": [
+      "Where the lines and the caret are (TYPE_TOOL.md). `text` is an SVG text at x 75, its first baseline at 150, 30 high, all in points.",
+      "`lines` are the letters each line holds, [first, past the last], its line end not counted; `baselines` are the page's; `indents` (0 where absent) is how far in each line begins.",
+      "`height` is the text's box's (null: not asked here). `size` is the letters' own where it is not 30, `scale` the horizontal and vertical scale in percent.",
+      "A reader measures each letter in its tspan's face with its own measurer. Line L begins at 75 + indent + anchor x the line's width; the caret before letter i of it is there plus the widths before i,",
+      "times the scale; it runs from baseline - 0.8 size to baseline + 0.2 size. A press on the caret's middle answers i. Both, for every i of every line, but the end of a line that wraps: that i begins the next."
+  ],
+  "cases": [
+    {"name": "auto_is_120_percent", "text": "<text x=\"100\" y=\"200\" font-family=\"Arial\" font-size=\"40\" fill=\"rgb(0,0,0)\" stroke=\"none\">ab\ncd</text>", "lines": [[0, 2], [3, 5]], "baselines": [150, 186], "height": 66},
+    {"name": "a_leading", "text": "<text x=\"100\" y=\"200\" font-family=\"Arial\" font-size=\"40\" fill=\"rgb(0,0,0)\" stroke=\"none\" line-height=\"45pt\">ab\ncd</text>", "lines": [[0, 2], [3, 5]], "baselines": [150, 195], "height": 75},
+    {"name": "a_tight_leading", "text": "<text x=\"100\" y=\"200\" font-family=\"Arial\" font-size=\"40\" fill=\"rgb(0,0,0)\" stroke=\"none\" line-height=\"20pt\">ab\ncd</text>", "lines": [[0, 2], [3, 5]], "baselines": [150, 170], "height": 50},
+    {"name": "a_leading_on_one_line", "text": "<text x=\"100\" y=\"200\" font-family=\"Arial\" font-size=\"40\" fill=\"rgb(0,0,0)\" stroke=\"none\" line-height=\"45pt\">ab</text>", "lines": [[0, 2]], "baselines": [150], "height": 30},
+    {"name": "a_blank_line", "text": "<text x=\"100\" y=\"200\" font-family=\"Arial\" font-size=\"40\" fill=\"rgb(0,0,0)\" stroke=\"none\">ab\n\ncd</text>", "lines": [[0, 2], [3, 3], [4, 6]], "baselines": [150, 186, 222], "height": 102},
+    {"name": "a_line_end_last", "text": "<text x=\"100\" y=\"200\" font-family=\"Arial\" font-size=\"40\" fill=\"rgb(0,0,0)\" stroke=\"none\">ab\n</text>", "lines": [[0, 2], [3, 3]], "baselines": [150, 186], "height": 66},
+    {"name": "centred_on_its_x", "text": "<text x=\"100\" y=\"200\" font-family=\"Arial\" font-size=\"40\" fill=\"rgb(0,0,0)\" stroke=\"none\" text-anchor=\"middle\">ab\ncdef</text>", "lines": [[0, 2], [3, 7]], "baselines": [150, 186], "height": 66, "anchor": -0.5},
+    {"name": "ending_at_its_x", "text": "<text x=\"100\" y=\"200\" font-family=\"Arial\" font-size=\"40\" fill=\"rgb(0,0,0)\" stroke=\"none\" text-anchor=\"end\">ab\ncdef</text>", "lines": [[0, 2], [3, 7]], "baselines": [150, 186], "height": 66, "anchor": -1},
+    {"name": "a_blank_line_centred", "text": "<text x=\"100\" y=\"200\" font-family=\"Arial\" font-size=\"40\" fill=\"rgb(0,0,0)\" stroke=\"none\" text-anchor=\"middle\">ab\n\ncd</text>", "lines": [[0, 2], [3, 3], [4, 6]], "baselines": [150, 186, 222], "height": 102, "anchor": -0.5},
+    {"name": "tracked", "text": "<text x=\"100\" y=\"200\" font-family=\"Arial\" font-size=\"40\" fill=\"rgb(0,0,0)\" stroke=\"none\" letter-spacing=\"0.1em\">ab\ncd</text>", "lines": [[0, 2], [3, 5]], "baselines": [150, 186], "height": 66},
+    {"name": "a_bold_run_over_the_line_end", "text": "<text x=\"100\" y=\"200\" font-family=\"Arial\" font-size=\"40\" fill=\"rgb(0,0,0)\" stroke=\"none\"><tspan>ab</tspan><tspan font-weight=\"bold\">cd\nef</tspan><tspan>gh</tspan></text>", "lines": [[0, 4], [5, 9]], "baselines": [150, 186], "height": 66},
+    {"name": "a_larger_run", "text": "<text x=\"100\" y=\"200\" font-family=\"Arial\" font-size=\"40\" fill=\"rgb(0,0,0)\" stroke=\"none\"><tspan>ab</tspan><tspan font-size=\"60\">cd</tspan><tspan>ef\ngh</tspan></text>", "lines": [[0, 6], [7, 9]], "baselines": [150, 186], "height": 66},
+    {"name": "an_indented_paragraph", "text": "<text x=\"100\" y=\"200\" font-family=\"Arial\" font-size=\"40\" fill=\"rgb(0,0,0)\" stroke=\"none\"><tspan jas:role=\"paragraph\" jas:left-indent=\"10\" jas:space-before=\"3\" jas:space-after=\"6\"></tspan><tspan>ab\ncd</tspan></text>", "lines": [[0, 2], [3, 5]], "baselines": [150, 195], "height": 75, "indents": [10, 10]},
+    {"name": "a_first_line_indent", "text": "<text x=\"100\" y=\"200\" font-family=\"Arial\" font-size=\"40\" fill=\"rgb(0,0,0)\" stroke=\"none\"><tspan jas:role=\"paragraph\" text-indent=\"8\"></tspan><tspan>ab\ncd</tspan></text>", "lines": [[0, 2], [3, 5]], "baselines": [150, 186], "height": 66, "indents": [8, 0]},
+    {"name": "a_paragraphs_auto_leading", "text": "<text x=\"100\" y=\"200\" font-family=\"Arial\" font-size=\"40\" fill=\"rgb(0,0,0)\" stroke=\"none\"><tspan jas:role=\"paragraph\" jas:auto-leading=\"150\"></tspan><tspan>ab\ncd</tspan></text>", "lines": [[0, 2], [3, 5]], "baselines": [150, 195], "height": 75},
+    {"name": "superscript", "text": "<text x=\"100\" y=\"200\" font-family=\"Arial\" font-size=\"40\" fill=\"rgb(0,0,0)\" stroke=\"none\" baseline-shift=\"super\">ab\ncd</text>", "lines": [[0, 2], [3, 5]], "baselines": [139.5, 164.7], "height": 55.2, "size": 21},
+    {"name": "raised", "text": "<text x=\"100\" y=\"200\" font-family=\"Arial\" font-size=\"40\" fill=\"rgb(0,0,0)\" stroke=\"none\" baseline-shift=\"5pt\">ab\ncd</text>", "lines": [[0, 2], [3, 5]], "baselines": [145, 181], "height": 66},
+    {"name": "scaled", "text": "<text x=\"100\" y=\"200\" font-family=\"Arial\" font-size=\"40\" fill=\"rgb(0,0,0)\" stroke=\"none\" horizontal-scale=\"200\" vertical-scale=\"50\">ab\ncd</text>", "lines": [[0, 2], [3, 5]], "baselines": [138, 156], "height": null, "scale": [200, 50]},
+    {"name": "an_area_text_that_wraps", "text": "<text x=\"100\" y=\"200\" font-family=\"Arial\" font-size=\"40\" fill=\"rgb(0,0,0)\" stroke=\"none\" style=\"inline-size: 160px; white-space: pre-wrap;\">wwww wwww</text>", "lines": [[0, 5], [5, 9]], "baselines": [150, 186], "height": null}
+  ]
+}

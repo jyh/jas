@@ -36,8 +36,8 @@ private func area(_ words: String) -> Document {
 /// drawn, and the words reopen with no line end the person did not type.
 @Test func anAreaTextIsSavedAsItWraps() {
     let d = area("wwww wwww\nw")
-    #expect(saved(d) == #"<tspan x="10" y="50">wwww </tspan><tspan x="10" y="70">wwww</tspan>"#
-        + #"<tspan display="none">&#10;</tspan><tspan x="10" y="90">w</tspan>"#)
+    #expect(saved(d) == #"<tspan x="10" y="50">wwww </tspan><tspan x="10" y="74">wwww</tspan>"#
+        + #"<tspan display="none">&#10;</tspan><tspan x="10" y="98">w</tspan>"#)
     #expect(again(d) == ["wwww wwww\nw"])
 }
 
@@ -45,8 +45,8 @@ private func area(_ words: String) -> Document {
 @Test func aRunThatWrapsIsOneRunAgain() {
     let d = area(#"<tspan>wwww </tspan><tspan font-weight="bold">wwww wwww</tspan><tspan> wwww</tspan>"#)
     #expect(saved(d) == #"<tspan><tspan x="10" y="50">wwww </tspan></tspan>"#
-        + #"<tspan font-weight="bold"><tspan x="10" y="70">wwww </tspan><tspan x="10" y="90">wwww</tspan></tspan>"#
-        + #"<tspan> <tspan x="10" y="110">wwww</tspan></tspan>"#)
+        + #"<tspan font-weight="bold"><tspan x="10" y="74">wwww </tspan><tspan x="10" y="98">wwww</tspan></tspan>"#
+        + #"<tspan> <tspan x="10" y="122">wwww</tspan></tspan>"#)
     #expect(again(d) == ["wwww ", "bold wwww wwww", " wwww"])
 }
 
@@ -98,7 +98,7 @@ private func area(_ words: String) -> Document {
 /// What an editor wrote on one line of a marked text is kept.
 @Test func aLineAnEditorStyledKeepsItsStyle() {
     let saved = documentToSvg(doc("<text x=\"10\" y=\"50\" \(four)>one\ntwo</text>"))
-    let edited = saved.replacingOccurrences(of: #"y="70">two"#, with: #"y="70" font-weight="bold">two"#)
+    let edited = saved.replacingOccurrences(of: #"y="74">two"#, with: #"y="74" font-weight="bold">two"#)
     #expect(edited != saved)
     #expect(words(svgToDocument(edited)) == ["one\n", "bold two"])
 }
@@ -120,8 +120,8 @@ private func area(_ words: String) -> Document {
 @Test func theCutCountsWhatATspanCounts() {
     let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"
     let d = doc("<text x=\"10\" y=\"50\" \(four)>\(family)e\u{301}\none</text>")
-    #expect(saved(d) == "<tspan x=\"10\" y=\"50\">\(family)e\u{301}</tspan><tspan display=\"none\">&#10;</tspan><tspan x=\"10\" y=\"70\">one</tspan>")
+    #expect(saved(d) == "<tspan x=\"10\" y=\"50\">\(family)e\u{301}</tspan><tspan display=\"none\">&#10;</tspan><tspan x=\"10\" y=\"74\">one</tspan>")
     let sharp = doc("<text x=\"10\" y=\"50\" \(four) text-transform=\"uppercase\">\u{DF}\none</text>")
-    #expect(saved(sharp) == "<tspan x=\"10\" y=\"50\">\u{DF}</tspan><tspan display=\"none\">&#10;</tspan><tspan x=\"10\" y=\"70\">one</tspan>")
+    #expect(saved(sharp) == "<tspan x=\"10\" y=\"50\">\u{DF}</tspan><tspan display=\"none\">&#10;</tspan><tspan x=\"10\" y=\"74\">one</tspan>")
     #expect(again(sharp) == ["\u{DF}\none"])
 }
