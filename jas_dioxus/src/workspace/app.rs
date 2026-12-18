@@ -104,6 +104,29 @@ const APPEARANCE_BOOTSTRAP_JS: &str = r##"
 })();
 "##;
 
+/// A key pressed while nothing has the focus is the app's. When the focused
+/// element goes away (a dialog's button, as it closes the dialog) the browser
+/// leaves the focus on the page's body, outside the root that owns the key
+/// handlers, and every shortcut was dead until the canvas was clicked. The
+/// key gives the root the focus and is sent on to it, so this holds however
+/// the focus was lost. A key with a focused field is never touched.
+pub(crate) const KEYBOARD_HOME_JS: &str = r##"
+(function () {
+  if (window.__jasKeyboardHome) return;
+  window.__jasKeyboardHome = true;
+  function home(e) {
+    if (e.target !== document.body && e.target !== document.documentElement) return;
+    var root = document.getElementById('jas-app-root');
+    if (!root) return;
+    root.focus({ preventScroll: true });
+    e.stopImmediatePropagation();
+    if (!root.dispatchEvent(new KeyboardEvent(e.type, e))) e.preventDefault();
+  }
+  document.addEventListener('keydown', home, true);
+  document.addEventListener('keyup', home, true);
+})();
+"##;
+
 /// JS installed at App mount to track the user's input MODALITY — mouse vs
 /// keyboard — as a `data-input-modality` attribute on the document root. The
 /// focus ring (`.jas-focusable:focus`, App style block) is gated on
@@ -359,6 +382,7 @@ pub fn App() -> Element {
         #[cfg(target_arch = "wasm32")]
         {
             let _ = js_sys::eval(INPUT_MODALITY_JS);
+            let _ = js_sys::eval(KEYBOARD_HOME_JS);
         }
     });
 
@@ -1989,6 +2013,14 @@ mod tests {
                 "{name}: accent ({accent}) stands well clear of pane_bg \
                  ({pane_bg}) — the checked ring reads across the room");
         }
+    }
+
+    /// The script names the root by the id the root has, and takes both halves
+    /// of a key. What it does is driven in a browser.
+    #[test]
+    fn keyboard_home_js_names_the_root() {
+        assert!(KEYBOARD_HOME_JS.contains(&format!("getElementById('{APP_ROOT_ID}')")));
+        assert!(KEYBOARD_HOME_JS.contains("'keydown'") && KEYBOARD_HOME_JS.contains("'keyup'"));
     }
 
     // ── CHAINPOLISH: input-modality logic drives the focus ring ──────────
