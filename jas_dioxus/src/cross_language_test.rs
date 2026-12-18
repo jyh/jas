@@ -10624,9 +10624,7 @@ pub(crate) mod tests {
                             CommonProps::default(),
                         );
                         te.text_anchor = anchor.to_string();
-                        let font = crate::text_measure::font_string(
-                            &te.font_style, &te.font_weight, te.font_size, &te.font_family);
-                        let measure = crate::text_measure::make_measurer(&font, te.font_size);
+                        let measure = crate::text_measure::face_measurer(&crate::algorithms::text_runs::element_face(&te));
                         let wmax = lines.iter().map(|l| measure(l)).fold(0.0_f64, f64::max);
                         let expected_left = x + te.anchor_shift(wmax);
                         let height = size + (lines.len() - 1) as f64 * (size * 120.0 / 100.0);

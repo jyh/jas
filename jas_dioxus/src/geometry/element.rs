@@ -1748,9 +1748,9 @@ pub fn point_text_box(e: &TextElem) -> Bounds {
     // this is exactly the old `(x, widest line)` box. Same
     // formula as Swift and the reference.
     let wmax = {
-        let font = crate::text_measure::font_string(
-            &e.font_style, &e.font_weight, e.font_size, &e.font_family);
-        let measure = crate::text_measure::make_measurer(&font, e.font_size);
+        // The platform's own font where there is one (Windows drew a text in
+        // DirectWrite and boxed it by the stub).
+        let measure = crate::text_measure::face_measurer(&crate::algorithms::text_runs::element_face(e));
         lines.iter().map(|l| measure(l)).fold(0.0_f64, f64::max)
     };
     let height = crate::algorithms::text_runs::point_text_height(e, lines.len());
@@ -4441,15 +4441,18 @@ mod tests {
         //
         // On host (cargo test) the measurer falls back to 0.55*font_size,
         // so we can pin the width to that value and verify it is not
-        // using the old 0.6 stub.
+        // using the old 0.6 stub; on Windows it is the font's.
         let font_size = 16.0;
         let content = "hello";
         let e = point_text(content, 0.0, 0.0, font_size);
         let (_, _, w, _) = e.bounds();
-        let expected = content.chars().count() as f64 * font_size * 0.55;
+        let Element::Text(t) = &e else { unreachable!() };
+        let expected = crate::text_measure::face_measurer(&crate::algorithms::text_runs::element_face(t))(content);
+        let real = crate::text_measure::try_make_measurer("normal normal sans-serif", font_size).is_some();
+        assert!(real || (expected - content.chars().count() as f64 * font_size * 0.55).abs() < 1e-9);
         assert!(
             (w - expected).abs() < 1e-9,
-            "expected w = {expected} (0.55*font_size per char, matching \
+            "expected w = {expected} (0.55*font_size per char on a host, matching \
              the shared measurer), got {w}"
         );
         // And it must *not* equal the old stub based on APPROX_CHAR_WIDTH_FACTOR.
