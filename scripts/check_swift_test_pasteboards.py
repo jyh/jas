@@ -21,14 +21,27 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TESTS = "JasSwift/Tests"
 FLOOR = 100
-# A comment, or a string (kept whole, so a `//` inside one opens nothing).
-TOKEN = re.compile(r'"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*.*?\*/', re.S)
+# A string (kept whole, so a `//` or `/*` inside one opens nothing): over lines,
+# raw or plain; or where a comment begins.
+TOKEN = re.compile(r'(?P<h>#*)"""(?:\\.|.)*?"""(?P=h)|(?P<r>#+)".*?"(?P=r)|"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*', re.S)
 CALL = re.compile(r"\breleaseGlobally\b")
 
 
 def code_only(text: str) -> str:
-    """`text` with comments blanked, every line still where it was."""
-    return TOKEN.sub(lambda m: m[0] if m[0][0] == '"' else re.sub(r"[^\n]", " ", m[0]), text)
+    """`text` with comments blanked, every line still where it was. A block
+    comment ends where its own begins to: Swift's nest."""
+    out, at = [], 0
+    while m := TOKEN.search(text, at):
+        end = m.end()
+        if m[0] == "/*":
+            depth = 1
+            while depth and (edge := re.compile(r"/\*|\*/").search(text, end)):
+                depth, end = depth + (1 if edge[0] == "/*" else -1), edge.end()
+            end = end if not depth else len(text)
+        comment = m[0].startswith("/")
+        out += [text[at:m.start()], re.sub(r"[^\n]", " ", text[m.start():end]) if comment else text[m.start():end]]
+        at = end
+    return "".join(out) + text[at:]
 
 
 def calls(text: str) -> list[int]:
@@ -50,6 +63,10 @@ def self_test() -> int:
         ("a line comment", "// never `releaseGlobally()` here\nlet a = 1\n", []),
         ("a block comment over lines", "/* no\n   releaseGlobally()\n*/\np.releaseGlobally()\n", [4]),
         ("a longer name", "p.releaseGloballyLater()\n", []),
+        ("a call after a string over lines holding /*", 'let s = """\n/*\n"""\np.releaseGlobally()\n/* end */\n', [4]),
+        ("a call after a raw string holding /*", 'let s = #"a " /* b"#; p.releaseGlobally()\n', [1]),
+        ("a comment in a comment", "/* a /* b */ releaseGlobally() */\np.releaseGlobally()\n", [2]),
+        ("a comment that never ends", "/* releaseGlobally()\n", []),
     ]
     bad = [f"{name}: read {calls(text)}, want {want}" for name, text, want in arms if calls(text) != want]
     for b in bad:
