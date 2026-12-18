@@ -94,9 +94,10 @@ private func tspans(_ e: XMLElement) -> [XMLElement] {
     (e.children ?? []).compactMap { $0 as? XMLElement }.filter { $0.tag == "tspan" }
 }
 
-/// Whether any letters under `node` are given a place.
+/// Whether any letters under `node` are given a place. (`dx` says none: this app
+/// writes a tspan's own.)
 func hasPlaces(_ node: XMLElement) -> Bool {
-    tspans(node).contains { $0.said("x") != nil || $0.said("y") != nil || hasPlaces($0) }
+    tspans(node).contains { t in ["x", "y", "dy"].contains { t.said($0) != nil } || hasPlaces(t) }
 }
 
 /// Take the places out of a text this app placed: its words again, in the

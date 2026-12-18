@@ -61,18 +61,47 @@ private func area(_ words: String) -> Document {
 /// Lines another program placed are lines, however much of its spelling is this
 /// app's; so are this app's own once an editor dropped the mark.
 @Test func linesWithoutTheMarkAreReadAsAnyPrograms() {
-    let theirs = doc(#"<text x="10" y="50" \#(four)><tspan x="10" y="50">one</tspan><tspan x="10" dy="24">two</tspan></text>"#)
-    #expect(words(theirs).joined() == "one\ntwo")
-    let saved = documentToSvg(doc("<text x=\"10\" y=\"50\" \(four)>one\n\nthree</text>"))
-    let dropped = saved.replacingOccurrences(of: #" jas:lines="placed""#, with: "")
-    #expect(dropped != saved)
-    #expect(words(svgToDocument(dropped)).joined() == "one\n\nthree")
+    func theirs(_ body: String) -> Document { doc("<text x=\"10\" y=\"50\" \(four)>\(body)</text>") }
+    func all(_ d: Document) -> String {
+        guard case .text(let t)? = d.layers[0].children.first else { return "" }
+        return t.content
+    }
+    let two = #"<tspan x="10" y="50">one</tspan><tspan x="10" dy="24">two</tspan>"#
+    #expect(all(theirs(two)) == "one\ntwo")
+    #expect(all(theirs(#"<tspan font-weight="bold">"# + two + "</tspan>")) == "one\ntwo", "one level down")
+    // Letters a file raises with no `x` are raised.
+    for up in [#"dy="-8""#, #"y="42""#] {
+        guard case .text(let t)? = theirs("<tspan>x</tspan><tspan \(up)>2</tspan>").layers[0].children.first else { Issue.record("expected a text"); continue }
+        #expect(t.tspans.last?.baselineShift == 6, "\(up)")
+    }
+    func saved(_ words: String, without parts: String...) -> String {
+        let svg = documentToSvg(theirs(words)), out = parts.reduce(svg) { $0.replacingOccurrences(of: $1, with: "") }
+        #expect(out != svg)
+        return out
+    }
+    for (name, svg, reads) in [
+        ("the mark dropped", saved("one\n\nthree", without: #" jas:lines="placed""#), "one\n\nthree"),
+        ("the mark kept, the spelling not", saved("one\ntwo", without: #" stroke="none""#, #" xml:space="preserve""#), "one\ntwo"),
+    ] { #expect(all(svgToDocument(svg)) == reads, "\(name)") }
+}
+
+/// What an editor wrote on one line of a marked text is kept.
+@Test func aLineAnEditorStyledKeepsItsStyle() {
+    let saved = documentToSvg(doc("<text x=\"10\" y=\"50\" \(four)>one\ntwo</text>"))
+    let edited = saved.replacingOccurrences(of: #"y="70">two"#, with: #"y="70" font-weight="bold">two"#)
+    #expect(edited != saved)
+    #expect(words(svgToDocument(edited)) == ["one\n", "bold two"])
 }
 
 /// One line where the text is, is written as it always was.
 @Test func oneLineInItsPlaceIsOnlyItsWords() {
     #expect(saved(doc(#"<text x="10" y="50" \#(four)>one two</text>"#)) == "one two")
     #expect(saved(area("w")) == "w")
+    // Its spaces are said to be kept where any would be folded.
+    for (words, said) in [("a b", false), (" a", true), ("a ", true), ("a  b", true)] {
+        let svg = documentToSvg(doc("<text x=\"10\" y=\"50\" \(four)>\(words)</text>"))
+        #expect(svg.contains(#"xml:space="preserve""#) == said, "\(words.debugDescription)")
+    }
 }
 
 /// A letter of several scalars counts once in the layout and as each of them in

@@ -99,9 +99,10 @@ fn is_place(n: &XmlNode) -> bool {
     strip_ns(&n.tag) == "tspan" && !n.attrs.is_empty() && n.attrs.keys().all(|k| matches!(k.as_str(), "x" | "y" | "display"))
 }
 
-/// Whether any letters under `node` are given a place.
+/// Whether any letters under `node` are given a place. (`dx` says none: this
+/// app writes a tspan's own.)
 pub(super) fn has_places(node: &XmlNode) -> bool {
-    node.children.iter().any(|c| strip_ns(&c.tag) == "tspan" && (c.attrs.contains_key("x") || c.attrs.contains_key("y") || has_places(c)))
+    node.children.iter().any(|c| strip_ns(&c.tag) == "tspan" && (["x", "y", "dy"].iter().any(|p| c.attrs.contains_key(*p)) || has_places(c)))
 }
 
 /// Take the places out of a text this app placed: its words again, in the
@@ -202,13 +203,36 @@ mod tests {
     /// this app's; so are this app's own once an editor dropped the mark.
     #[test]
     fn lines_without_the_mark_are_read_as_any_programs() {
-        let theirs = doc(&format!(r#"<text x="10" y="50" {FOUR}><tspan x="10" y="50">one</tspan><tspan x="10" dy="24">two</tspan></text>"#));
         let all = |d: &Document| words(d).into_iter().map(|(w, _)| w).collect::<String>();
-        assert_eq!(all(&theirs), "one\ntwo");
-        let d = doc(&format!("<text x=\"10\" y=\"50\" {FOUR}>one\n\nthree</text>"));
-        let dropped = document_to_svg(&d).replace(r#" jas:lines="placed""#, "");
-        assert_ne!(dropped, document_to_svg(&d));
-        assert_eq!(all(&svg_to_document(&dropped)), "one\n\nthree");
+        let theirs = |body: &str| doc(&format!(r#"<text x="10" y="50" {FOUR}>{body}</text>"#));
+        let two = r#"<tspan x="10" y="50">one</tspan><tspan x="10" dy="24">two</tspan>"#;
+        assert_eq!(all(&theirs(two)), "one\ntwo");
+        assert_eq!(all(&theirs(&format!(r#"<tspan font-weight="bold">{two}</tspan>"#))), "one\ntwo", "one level down");
+        // Letters a file raises with no `x` are raised.
+        for up in [r#"dy="-8""#, r#"y="42""#] {
+            match &**theirs(&format!("<tspan>x</tspan><tspan {up}>2</tspan>")).layers[0].children().unwrap().first().unwrap() {
+                Element::Text(t) => assert_eq!(t.tspans.last().unwrap().baseline_shift, Some(6.0), "{up}"),
+                _ => panic!("expected a text"),
+            }
+        }
+        let saved = |words: &str| document_to_svg(&theirs(words));
+        let (dropped, marked) = (saved("one\n\nthree"), saved("one\ntwo"));
+        for (name, svg, reads) in [
+            ("the mark dropped", dropped.replace(r#" jas:lines="placed""#, ""), "one\n\nthree"),
+            ("the mark kept, the spelling not", marked.replace(r#" stroke="none""#, "").replace(r#" xml:space="preserve""#, ""), "one\ntwo"),
+        ] {
+            assert!(svg != dropped && svg != marked, "{name}");
+            assert_eq!(all(&svg_to_document(&svg)), reads, "{name}");
+        }
+    }
+
+    /// What an editor wrote on one line of a marked text is kept.
+    #[test]
+    fn a_line_an_editor_styled_keeps_its_style() {
+        let saved = document_to_svg(&doc(&format!("<text x=\"10\" y=\"50\" {FOUR}>one\ntwo</text>")));
+        let edited = saved.replace(r#"y="70">two"#, r#"y="70" font-weight="bold">two"#);
+        assert_ne!(edited, saved);
+        assert_eq!(words(&svg_to_document(&edited)), [("one\n".to_string(), false), ("two".to_string(), true)]);
     }
 
     /// One line where the text is, is written as it always was.
@@ -216,5 +240,10 @@ mod tests {
     fn one_line_in_its_place_is_only_its_words() {
         assert_eq!(saved(&doc(&format!(r#"<text x="10" y="50" {FOUR}>one two</text>"#))), "one two");
         assert_eq!(saved(&area("w")), "w");
+        // Its spaces are said to be kept where any would be folded.
+        for (words, said) in [("a b", false), (" a", true), ("a ", true), ("a  b", true)] {
+            let svg = document_to_svg(&doc(&format!(r#"<text x="10" y="50" {FOUR}>{words}</text>"#)));
+            assert_eq!(svg.contains(r#"xml:space="preserve""#), said, "{words:?}");
+        }
     }
 }
