@@ -302,7 +302,8 @@ def test_point_text_bounds_width_is_the_widest_line_bit_for_bit():
 def test_point_text_height_is_the_lines_the_canvas_draws():
     """``text_session/lines.json`` (TYPE_TOOL.md, Where the lines and the caret
     are): the box is as high as the lines are, whatever sets them apart. The
-    caret's half of the corpus is the two apps'."""
+    caret, and how wide the box is when something moves its letters, are the two
+    apps' to read: this reference measures no letter by itself."""
     fixture_path = os.path.join(
         os.path.dirname(__file__), "..", "..", "test_fixtures", "text_session", "lines.json")
     with open(fixture_path, encoding="utf-8") as f:

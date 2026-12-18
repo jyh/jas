@@ -361,7 +361,37 @@ pub fn layout_as_drawn(
     layout
 }
 
-/// From a point text's `y` to 0.2 of its size under the last of its `lines`.
+/// The horizontal and vertical scale the canvas draws a text's letters with,
+/// about the text's own corner; 1 where there is none or it does not read.
+pub fn letter_scale(e: &crate::geometry::element::TextElem) -> (f64, f64) {
+    let read = |s: &str| if s.is_empty() { 1.0 } else { s.trim().parse::<f64>().map_or(1.0, |v| v / 100.0) };
+    (read(&e.horizontal_scale), read(&e.vertical_scale))
+}
+
+/// A point text's box in points from its own corner, where something moves its
+/// letters from where a plain line of them would be: `(left, width, height)`.
+/// `None` where nothing does, and the widest line measured whole is the box.
+pub fn moved_letters_box(
+    e: &crate::geometry::element::TextElem,
+    measurer: &dyn Fn(&RunFace) -> Box<dyn Fn(&str) -> f64>,
+) -> Option<(f64, f64, f64)> {
+    let plain = [&e.letter_spacing, &e.kerning, &e.horizontal_scale, &e.vertical_scale, &e.baseline_shift].iter().all(|s| s.is_empty());
+    if plain && e.render_is_flat() && !e.tspans.iter().any(|t| t.jas_role.as_deref() == Some("paragraph")) {
+        return None;
+    }
+    let layout = anchored(e, layout_as_drawn(e, measurer));
+    let ends = |i: usize| {
+        let l = &layout.lines[i];
+        let from = layout.line_x(i);
+        (from, layout.glyphs[l.glyph_start..l.glyph_end].last().map_or(from, |g| g.right))
+    };
+    let (left, right) = (0..layout.lines.len()).map(ends).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), (x, y)| (a.min(x), b.max(y)));
+    let (h, v) = letter_scale(e);
+    Some((left * h, (right - left) * h, point_text_height(e, layout.lines.len()) * v))
+}
+
+/// From a point text's `y` to 0.2 of its size under the last of its `lines`,
+/// its vertical scale aside.
 pub fn point_text_height(e: &crate::geometry::element::TextElem, lines: usize) -> f64 {
     let (scale, dy) = baseline_shift(e).unwrap_or((1.0, 0.0));
     if e.tspans.iter().any(|t| t.jas_role.as_deref() == Some("paragraph")) {

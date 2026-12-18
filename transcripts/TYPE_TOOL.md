@@ -105,9 +105,11 @@ all ask one layout, so they cannot disagree about where a letter is.
   percent; a paragraph's space before and after is added between
   paragraphs. In superscript and subscript the size is the smaller
   one the letters have.
-- **A point text's box** runs from its `y` to 0.2 of the size below
-  its last baseline, and from where its widest line begins, which its
-  anchor moves left.
+- **A point text's box** holds its letters where they are drawn: from
+  its `y` to 0.2 of the size below its last baseline, and from where
+  the first of its lines begins to where the last one ends, with the
+  indents, the anchor, the tracking, each letter's own face and the
+  two scales. A press anywhere in it opens the text.
 - **The caret stands at the left edge of the letter it is before,**
   with everything that moves the letter: the line's indent and
   alignment, the point text's anchor, the tracking and kerning of

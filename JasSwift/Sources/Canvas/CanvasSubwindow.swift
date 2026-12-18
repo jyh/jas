@@ -1100,7 +1100,8 @@ func textAsDrawn(_ v: Text, cased: Bool = true, measurer: ((String) -> Double)? 
     return TextAsDrawn(content: content, paragraphs: paragraphs, layout: layout, widths: widths, measure: measure)
 }
 
-/// From a point text's `y` to 0.2 of its size under the last of its `lines`.
+/// From a point text's `y` to 0.2 of its size under the last of its `lines`, its
+/// vertical scale aside.
 /// Mirrors Rust `point_text_height`.
 func pointTextHeight(_ v: Text, lines: Int) -> Double {
     if v.tspans.contains(where: { $0.jasRole == "paragraph" }) {
@@ -1128,6 +1129,23 @@ func anchored(_ v: Text, _ layout: TextLayout) -> TextLayout {
 /// The horizontal and vertical scale the canvas draws a text's letters with,
 /// about the text's own corner.
 func letterScale(_ v: Text) -> (h: Double, v: Double) { (parseScalePercent(v.horizontalScale), parseScalePercent(v.verticalScale)) }
+
+/// A point text's box in points from its own corner, where something moves its
+/// letters from where a plain line of them would be. `nil` where nothing does,
+/// and the widest line measured whole is the box. Mirrors Rust
+/// `moved_letters_box`.
+func movedLettersBox(_ v: Text) -> (left: Double, width: Double, height: Double)? {
+    let plain = [v.letterSpacing, v.kerning, v.horizontalScale, v.verticalScale, v.baselineShift].allSatisfy(\.isEmpty)
+    if plain, v.renderIsFlat, !v.tspans.contains(where: { $0.jasRole == "paragraph" }) { return nil }
+    let layout = anchored(v, textAsDrawn(v).layout), scale = letterScale(v)
+    var left = Double.infinity, right = -Double.infinity
+    for (i, l) in layout.lines.enumerated() {
+        let from = layout.lineX(i)
+        left = min(left, from)
+        right = max(right, l.glyphStart < l.glyphEnd ? layout.glyphs[l.glyphEnd - 1].right : from)
+    }
+    return (left * scale.h, (right - left) * scale.h, pointTextHeight(v, lines: layout.lines.count) * scale.v)
+}
 
 /// Where the caret is drawn in the text's own frame: its x, its top and its
 /// bottom. Mirrors Rust `TypeTool::caret`.

@@ -1162,6 +1162,14 @@ def _path_bounds(d) -> tuple[float, float, float, float]:
     return (min_x, min_y, max(xs) - min_x, max(ys) - min_y)
 
 
+def _percent(scale: str) -> float:
+    """A scale as the Character panel writes it; 1 where none is or reads."""
+    try:
+        return float(scale) / 100
+    except ValueError:
+        return 1.0
+
+
 @dataclass(frozen=True)
 class Text(Element):
     """SVG <text> element.
@@ -1329,7 +1337,7 @@ class Text(Element):
         # `(x, widest line)` box. Same formula as Rust and Swift.
         lines = self.content.split('\n') if self.content else [""]
         wmax = max(self.measure_line_widths(lines))
-        height = self._point_text_height(len(lines))
+        height = self._point_text_height(len(lines)) * _percent(self.vertical_scale)
         return (self.x + self.anchor_shift(wmax), self.y, wmax, height)
 
 

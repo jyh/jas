@@ -3609,6 +3609,7 @@ public struct Text: Equatable {
         if isAreaText {
             return (x, y, width, height)
         }
+        if let b = movedLettersBox(self) { return (x + b.left, y, b.width, b.height) }
         // Point text: `y` is the *top* of the layout box (the baseline is
         // `y + 0.8*fontSize`, matching `text_layout`'s ascent). Width is
         // the widest "\n"-separated line measured with the real font; the

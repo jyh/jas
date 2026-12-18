@@ -1707,6 +1707,9 @@ impl Element {
 
 /// A point text's box (TYPE_TOOL.md "Where the lines and the caret are").
 pub fn point_text_box(e: &TextElem) -> Bounds {
+    if let Some((left, width, height)) = crate::algorithms::text_runs::moved_letters_box(e, &crate::text_measure::face_measurer) {
+        return (e.x + left, e.y, width, height);
+    }
     // The canvas renderer treats `e.y` as the top edge of
     // the text run (baseline at e.y + 0.8*font_size). The
     // bounding box must therefore extend *downward* from

@@ -92,20 +92,13 @@ impl TypeTool {
         Some((t, layout))
     }
 
-    /// The horizontal and vertical scale the canvas draws the letters with,
-    /// about the text's own corner.
-    fn letter_scale(t: &TextElem) -> (f64, f64) {
-        let read = |s: &str| if s.is_empty() { 1.0 } else { s.trim().parse::<f64>().map_or(1.0, |v| v / 100.0) };
-        (read(&t.horizontal_scale), read(&t.vertical_scale))
-    }
-
     /// The caret's line in the text's own frame: its x, its top and its bottom
     /// (TYPE_TOOL.md "Where the lines and the caret are").
     pub(crate) fn caret(&self, model: &Model) -> Option<(f64, f64, f64)> {
         let (t, lay) = self.build_layout(model)?;
         let (x, baseline, _) = lay.cursor_xy(self.session.as_ref()?.insertion);
         let size = t.font_size * crate::algorithms::text_runs::baseline_shift(&t).map_or(1.0, |(s, _)| s);
-        let (h, v) = Self::letter_scale(&t);
+        let (h, v) = crate::algorithms::text_runs::letter_scale(&t);
         Some((t.x + x * h, t.y + (baseline - 0.8 * size) * v, t.y + (baseline + 0.2 * size) * v))
     }
 
@@ -124,7 +117,7 @@ impl TypeTool {
     fn cursor_at(&self, model: &Model, x: f64, y: f64) -> usize {
         let Some((t, lay)) = self.build_layout(model) else { return 0; };
         let Some((x, y)) = self.session.as_ref().and_then(|s| point_in_element(model.document(), &s.path, x, y)) else { return 0; };
-        let (h, v) = Self::letter_scale(&t);
+        let (h, v) = crate::algorithms::text_runs::letter_scale(&t);
         lay.hit_test((x - t.x) / h, (y - t.y) / v)
     }
 
@@ -737,7 +730,7 @@ impl CanvasTool for TypeTool {
         // Selection rectangles.
         if session.has_selection() {
             let (lo, hi) = session.selection_range();
-            let (h, v) = Self::letter_scale(&t);
+            let (h, v) = crate::algorithms::text_runs::letter_scale(&t);
             ctx.set_fill_style_str(&sel_color);
             for (line_idx, line) in lay.lines.iter().enumerate() {
                 let line_lo = line.start.max(lo);
@@ -1206,7 +1199,17 @@ mod tests {
             if let Some(want) = c["height"].as_f64() {
                 let got = text_draw_bounds(&t).3;
                 if (got - want).abs() > 1e-6 { wrong.push(format!("{name}: {got} high, not {want}")); }
-                assert_eq!(got, Element::Text(t.clone()).bounds().3, "{name}: the box a press asks is the element's");
+                let ends = lines.iter().enumerate().map(|(k, &(first, end))| {
+                    let w: f64 = widths[first..end].iter().sum();
+                    let from = c.get("indents").map_or(0.0, |v| v[k].as_f64().unwrap()) + num("anchor", 0.0) * w;
+                    (from, from + w)
+                });
+                let (left, right) = ends.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), (x, y)| (a.min(x), b.max(y)));
+                let (bx, _, bw, bh) = Element::Text(t.clone()).bounds();
+                if (bx - 75.0 - left * h).abs() > 1e-6 || (bw - (right - left) * h).abs() > 1e-6 {
+                    wrong.push(format!("{name}: the box is {bw} wide from {bx}, not {} from {}", (right - left) * h, 75.0 + left * h));
+                }
+                assert_eq!(got, bh, "{name}: the box a press asks is the element's");
             }
             for (k, &(first, end)) in lines.iter().enumerate() {
                 let baseline = c["baselines"][k].as_f64().unwrap();

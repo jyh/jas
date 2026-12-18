@@ -447,9 +447,17 @@ private func pressedOnHello(_ before: (Model) -> Void = { _ in }) -> (TypeTool, 
         let scale = (c["scale"] as? [Double]) ?? [100, 100], (h, v) = (scale[0] / 100, scale[1] / 100)
         let lines = try #require(c["lines"] as? [[Int]]), baselines = try #require(c["baselines"] as? [Double])
         let indents = (c["indents"] as? [Double]) ?? lines.map { _ in 0 }, anchor = (c["anchor"] as? Double) ?? 0
-        if let want = c["height"] as? Double { #expect(abs(t.bounds.height - want) < 1e-6, "\(name): \(t.bounds.height) high, not \(want)") }
+        if let want = c["height"] as? Double {
+            let ends = lines.enumerated().map { (k, l) -> (Double, Double) in
+                let w = widths[l[0]..<l[1]].reduce(0, +), from = indents[k] + anchor * w
+                return (from, from + w)
+            }
+            let left = ends.map(\.0).min()!, right = ends.map(\.1).max()!, b = t.bounds
+            #expect(abs(b.height - want) < 1e-6 && abs(b.x - 75 - left * h) < 1e-6 && abs(b.width - (right - left) * h) < 1e-6,
+                    "\(name): the box is \(b), not \((right - left) * h) by \(want) from \(75 + left * h)")
+        }
         let tool = TypeTool()
-        click(tool, ctx, (anchor < 0 ? 74 : 76, baselines[0] - 1))
+        click(tool, ctx, (t.bounds.x + t.bounds.width / 2, baselines[0] - 1))
         let session = try #require(tool.currentSession, "\(name): the press opened nothing")
         #expect(session.path == [0, 0], "\(name)")
         for (k, line) in lines.enumerated() {
