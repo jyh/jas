@@ -557,6 +557,12 @@ jobs:
         run: python scripts/check_no_vendored_env.py --self-test
       - name: No virtualenv is tracked in this public repo
         run: python scripts/check_no_vendored_env.py
+      # A test that releases its pasteboard hangs the Swift suite until its
+      # 30-minute timeout, on CI only (2026-12-02, and again 2026-12-18).
+      - name: Self-test the Swift test pasteboard gate
+        run: python scripts/check_swift_test_pasteboards.py --self-test
+      - name: No Swift test releases its pasteboard
+        run: python scripts/check_swift_test_pasteboards.py
       # A test without #[test] has never run. Found 2026-08-27 by mutating a
       # lowering table and watching NOTHING go red: canvas/render.rs carried a
       # mask-plan test with no attribute, so the STANDARD opacity mask had no
@@ -710,6 +716,12 @@ jobs:
         run: |
           python scripts/check_no_vendored_env.py --self-test
           python scripts/check_no_vendored_env.py
+
+      - name: No Swift test releases its pasteboard — self-test, then the gate
+        if: ${{ !cancelled() }}
+        run: |
+          python scripts/check_swift_test_pasteboards.py --self-test
+          python scripts/check_swift_test_pasteboards.py
 
       - name: Every test function carries #[test] — self-test, then the gate
         if: ${{ !cancelled() }}
