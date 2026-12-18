@@ -87,6 +87,8 @@ FIXTURE_NAMES = [
     # draws it. The places are the writer's and the words must be the reader's,
     # whichever port each is.
     "text_lines", "text_lines_placed",
+    # Row 556: a text box's height, written by one port and read by the other.
+    "text_area_height",
 ]
 
 

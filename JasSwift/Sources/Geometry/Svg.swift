@@ -1011,7 +1011,7 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
 
     case .text(let v):
         let areaAttrs = v.isAreaText
-            ? " style=\"inline-size: \(fmt(px(v.width)))px; white-space: pre-wrap;\""
+            ? " style=\"inline-size: \(fmt(px(v.width)))px; white-space: pre-wrap;\" jas:box-height=\"\(fmt(px(v.height)))\""
             : ""
         let fwAttr = v.fontWeight != "normal" ? " font-weight=\"\(v.fontWeight)\"" : ""
         let fsAttr = v.fontStyle != "normal" ? " font-style=\"\(v.fontStyle)\"" : ""
@@ -2369,7 +2369,11 @@ private func parseElementBody(_ node: XMLNode) -> Element? {
             }
         }
         var th = 0.0
-        if tw > 0 {
+        if tw > 0, let h = elem.attribute(forName: "jas:box-height")?.stringValue.flatMap({ Double($0.trimmingCharacters(in: .whitespaces)) }), h > 0 {
+            th = toPt(h)
+        } else if tw > 0 {
+            // A file that does not say it (none did before 2026-12-18, nor does
+            // another program's) gets room for its letters.
             // Kept in Double and rounded UP, exactly as Rust's
             // `.ceil().max(1.0)` does — it performs no integer conversion here
             // at all. The old `Int(x) + 1` differed from `ceil(x)` at every
@@ -2380,7 +2384,7 @@ private func parseElementBody(_ node: XMLNode) -> Element? {
             // Argument order matters: Swift's `max(x, y)` is `y >= x ? y : x`,
             // so the constant must come FIRST for NaN to yield 1.0 the way
             // Rust's `f64::max` does.
-            let lines = max(1.0, (Double(content.count) * fs * approxCharWidthFactor / tw)
+            let lines = max(1.0, (Double(content.unicodeScalars.count) * fs * approxCharWidthFactor / tw)
                                      .rounded(.up))
             th = lines * fs * 1.2
         }

@@ -351,6 +351,8 @@ pub(crate) mod tests {
             "foreign_shapes_plain", "foreign_text_plain",
             // Row 550: the old spelling of text_lines_placed.svg, as the pair above.
             "text_lines",
+            // Row 556: a text box's height, said and not said.
+            "text_area_height",
             // Symbols P1 (SYMBOLS.md §10): a <defs> master (m1) + an instance
             // (<use> -> i1) parses to the canonical `symbols` array + the
             // layer's reference. Rust is the canonical generator.
@@ -425,7 +427,7 @@ pub(crate) mod tests {
             "css_class_paint", "css_class_paint_inlined",
             "inherited_paint", "inherited_paint_inlined",
             "foreign_shapes", "foreign_shapes_plain", "foreign_text", "foreign_text_plain",
-            "text_lines", "text_lines_placed",
+            "text_lines", "text_lines_placed", "text_area_height",
         ];
         for name in &names {
             assert_svg_roundtrip(name);
@@ -487,6 +489,17 @@ pub(crate) mod tests {
         assert_svg_parse("foreign_text_plain");
         assert_svg_parse("foreign_text");
         assert_eq!(read_fixture("expected/foreign_text.json"), read_fixture("expected/foreign_text_plain.json"));
+    }
+
+    /// Row 556: a text box opens as high as it was saved, and one whose file
+    /// does not say gets room for its letters, accented or not.
+    #[test]
+    fn a_text_box_keeps_its_height() {
+        assert_svg_parse("text_area_height");
+        let doc = svg_to_document(&read_fixture("svg/text_area_height.svg"));
+        let heights: Vec<f64> = doc.layers[0].children().unwrap().iter().map(|e| e.bounds().3).collect();
+        assert_eq!(heights[0], 150.0);
+        assert!(heights[1] == heights[2] && (heights[1] - 28.8).abs() < 1e-9, "{heights:?}");
     }
 
     /// Row 550: a text of several lines is saved with each line at its own

@@ -110,7 +110,7 @@ private func assertSvgRoundtrip(_ name: String) {
         "css_class_paint", "css_class_paint_inlined",
         "inherited_paint", "inherited_paint_inlined",
         "foreign_shapes", "foreign_shapes_plain", "foreign_text", "foreign_text_plain",
-        "text_lines", "text_lines_placed",
+        "text_lines", "text_lines_placed", "text_area_height",
     ]
     for name in names { assertSvgRoundtrip(name) }
 }
@@ -286,6 +286,15 @@ private func hrefRectFillGradient(_ defs: String, _ fill: String = "g") -> Gradi
     assertSvgParse("foreign_text_plain")
     assertSvgParse("foreign_text")
 }
+/// Row 556: a text box opens as high as it was saved, and one whose file does
+/// not say gets room for its letters, accented or not. Mirrors the Rust arm.
+@Test func aTextBoxKeepsItsHeight() {
+    assertSvgParse("text_area_height")
+    let heights = svgToDocument(readFixture("svg/text_area_height.svg")).layers[0].children.map(\.bounds.height)
+    #expect(heights[0] == 150)
+    #expect(heights[1] == heights[2] && abs(heights[1] - 28.8) < 1e-9, "\(heights)")
+}
+
 /// Row 550: a text of several lines is saved with each line at its own place, as
 /// every program draws it, and opens as the text it was. The `<text>`s of
 /// text_lines_placed.svg are the bytes both ports write. Mirrors the Rust arm.
