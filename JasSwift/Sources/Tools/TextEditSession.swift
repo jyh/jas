@@ -340,6 +340,32 @@ public final class TextEditSession {
     }
 }
 
+/// What a type tool's press may open (TYPE_TOOL.md, What a click opens): the
+/// uppermost element `hit` answers for, at any depth of layers and groups, that
+/// is neither hidden nor locked, by itself or by anything above it. Both type
+/// tools come through here, so neither can reach artwork it may not edit: for
+/// Type on a Path reaching a Path already converts it. Rust
+/// `top_element_to_open`.
+func topElementToOpen(_ doc: Document, _ hit: (Element) -> Bool) -> (ElementPath, Element)? {
+    func walk(_ e: Element, _ path: ElementPath) -> (ElementPath, Element)? {
+        if e.isLocked || e.visibility == .invisible { return nil }
+        let children: [Element]
+        switch e {
+        case .layer(let l): children = l.children
+        case .group(let g): children = g.children
+        default: return hit(e) ? (path, e) : nil
+        }
+        for i in children.indices.reversed() {
+            if let found = walk(children[i], path + [i]) { return found }
+        }
+        return nil
+    }
+    for i in doc.layers.indices.reversed() {
+        if let found = walk(.layer(doc.layers[i]), [i]) { return found }
+    }
+    return nil
+}
+
 /// Returns true if `path` resolves to an element in `doc` without trapping.
 public func pathIsValid(_ doc: Document, _ path: ElementPath) -> Bool {
     if path.isEmpty { return false }

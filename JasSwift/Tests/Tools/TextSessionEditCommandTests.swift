@@ -383,3 +383,42 @@ private func pressedOnHello(_ before: (Model) -> Void = { _ in }) -> (TypeTool, 
     while model.canUndo { model.undo(); steps.append(read()) }
     #expect(steps == ["helloXY tracked", "helloX tracked", "helloX", "none"])
 }
+
+// MARK: - Row 535 (TYPE_TOOL.md, What a click opens)
+
+/// `text_session/opening.json`, for both type tools. Rust's reader is in
+/// `type_tool.rs`.
+@Test func aClickOpensTheTextItCanTypeIn() throws {
+    let cases = try #require(try readFixture("text_session/opening.json")["cases"] as? [[String: Any]])
+    #expect(cases.count >= 24, "the corpus shrank")
+    func letters(_ e: Element) -> [String] {
+        switch e {
+        case .text(let t): return [t.content]
+        case .textPath(let t): return [t.content]
+        case .group(let g): return g.children.flatMap(letters)
+        default: return []
+        }
+    }
+    for c in cases {
+        var doc = svgToDocument(try #require(c["svg"] as? String))
+        for p in try #require(c["hide"] as? [[Int]]) { doc = setting(doc, p) { $0.withVisibility(.invisible) } }
+        for p in try #require(c["lock"] as? [[Int]]) { doc = setting(doc, p) { $0.withLocked(true) } }
+        let model = Model(document: doc), ctx = context(model)
+        let tool: any CanvasTool = c["tool"] as? String == "type" ? TypeTool() : TypeOnPathTool()
+        let at = try #require(c["click"] as? [Double])
+        tool.onPress(ctx, x: at[0], y: at[1], shift: false, alt: false)
+        tool.onRelease(ctx, x: at[0], y: at[1], shift: false, alt: false)
+        for k in ["Home", "Z"] { _ = tool.onKeyEvent(ctx, k, KeyMods()) }
+        #expect(model.document.layers.flatMap { $0.children.flatMap(letters) } == (c["after"] as? [String]),
+                "\(c["tool"] ?? "") \(c["name"] ?? "")")
+    }
+}
+
+/// The element at `path`, a layer's included, changed by `f`.
+private func setting(_ doc: Document, _ path: [Int], _ f: (Element) -> Element) -> Document {
+    if path.count > 1 { return doc.replaceElement(path, with: f(doc.getElement(path))) }
+    guard case .layer(let l) = f(.layer(doc.layers[path[0]])) else { return doc }
+    var layers = doc.layers
+    layers[path[0]] = l
+    return doc.replacing(layers: layers)
+}

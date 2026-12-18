@@ -17,14 +17,14 @@ use crate::document::controller::Controller;
 use crate::document::document::ElementSelection;
 use crate::document::model::Model;
 use crate::geometry::element::{
-    Color, Element, PathCommand, TextPathElem,
+    Color, Element, PathCommand, PathElem, TextPathElem,
 };
 use crate::geometry::measure::{path_closest_offset, path_distance_to_point, path_point_at_offset};
 use crate::algorithms::path_text_layout::{layout_path_text, PathTextLayout};
 
 use super::tool::{CanvasTool, KeyMods, DRAG_THRESHOLD, HIT_RADIUS};
 use super::text_edit::{
-    empty_text_path_elem, EditTarget, SessionSlot, TextEditSession, BLINK_HALF_PERIOD_MS,
+    empty_text_path_elem, top_element_to_open, EditTarget, SessionSlot, TextEditSession, BLINK_HALF_PERIOD_MS,
 };
 use super::text_measure::{font_string, make_measurer};
 
@@ -95,60 +95,16 @@ impl TypeOnPathTool {
         }
     }
 
-    /// Find the first Path or TextPath whose curve is close to (x, y).
-    ///
-    /// This tool's ONLY route to an existing element, and the ONLY guard
-    /// between the artist's locked artwork and [`Self::begin_session_convert_path`]'s
-    /// `replace_element`: reaching a Path here IS its destruction, since the
-    /// conversion has no later refusal point.
-    ///
-    /// The twin is JasSwift `hitTestPathCurve(in:x:y:)`. The two deliberately
-    /// differ in SEARCH DEPTH — this port stops at layer children, Swift
-    /// descends one level into Groups — which is an UNRULED divergence
-    /// awaiting a ruling: no corpus reaches the Type-on-Path tool in either
-    /// port, so nothing gates which depth is canonical. Lock and depth are separate questions; only lock is
-    /// settled.
+    /// The Path or TextPath a press at (x, y) opens ([`top_element_to_open`]):
+    /// its curve is close. This tool's only route to an existing element, and
+    /// the only guard before [`Self::begin_session_convert_path`] replaces it:
+    /// LOCK IS IMMUTABLE (transcripts/LAYER_STRUCTURE.md §13, §15.1), and a
+    /// hidden path would be converted unseen. Swift `hitTestPathCurve(in:x:y:)`.
     fn hit_test_path_curve(model: &Model, x: f64, y: f64) -> Option<(Vec<usize>, Element)> {
-        let doc = model.document();
-        let threshold = HIT_RADIUS + 2.0;
-        for (li, layer) in doc.layers.iter().enumerate() {
-            if let Some(children) = layer.children() {
-                for (ci, child) in children.iter().enumerate() {
-                    // LOCK IS IMMUTABLE (transcripts/LAYER_STRUCTURE.md §15.1)
-                    // AND INHERITED (§13), both RULED by JYH 2026-07-28.
-                    //
-                    // This read was `child.common().locked` — the element's OWN
-                    // flag — and it predates §13, so a Path inside a locked
-                    // LAYER was converted and lost. ONE read, deliberately,
-                    // matching this port's own `select_all`: `effective_locked`
-                    // on the CHILD path already folds in the layer's flag, so a
-                    // layer-level short-circuit above this loop would be
-                    // redundant — and a redundant guard is one no mutation can
-                    // turn red, which is how a guard rots.
-                    //
-                    // MEASURED, both reverted individually: restoring the
-                    // own-flag read reds 2 (the inherited vectors); deleting
-                    // the guard outright reds 4.
-                    if doc.effective_locked(&vec![li, ci]) {
-                        continue;
-                    }
-                    match &**child {
-                        Element::Path(e) => {
-                            if path_distance_to_point(&e.d, x, y) <= threshold {
-                                return Some((vec![li, ci], (**child).clone()));
-                            }
-                        }
-                        Element::TextPath(e) => {
-                            if path_distance_to_point(&e.d, x, y) <= threshold {
-                                return Some((vec![li, ci], (**child).clone()));
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-        None
+        top_element_to_open(model.document(), &|e| {
+            let (Element::Path(PathElem { d, .. }) | Element::TextPath(TextPathElem { d, .. })) = e else { return None };
+            (path_distance_to_point(d, x, y) <= HIT_RADIUS + 2.0).then(|| e.clone())
+        })
     }
 
     fn cursor_at(&self, model: &Model, x: f64, y: f64) -> usize {
@@ -1195,51 +1151,7 @@ mod tests {
         assert!(tool.session.is_some());
     }
 
-    // ===================================================================
-    // SEARCH DEPTH — A PROBE OF UNRULED BEHAVIOUR
-    //
-    // This pins what this port does TODAY. It is NOT a ruling, and nothing
-    // here should be read as one. Which depth is canonical is an open
-    // question and no corpus reaches this tool in either port. Its job is to
-    // make a ruling VISIBLE: whichever way it lands, this test turns red and
-    // says the behaviour changed out loud, instead of drifting silently.
-    //
-    // Measured, both ports:
-    //   Rust  `hit_test_path_curve`  layer children only     (2-deep)
-    //   Swift `hitTestPathCurve`     one level into Groups   (3-deep, exactly)
-    // The Swift twin carries the mirror-image probes.
-    // ===================================================================
-
-    /// This port's 2-deep search does NOT reach a path inside a Group; the
-    /// Swift twin asserts the opposite for the same document. UNRULED.
-    ///
-    /// Worth a ruling because neither number is arbitrary elsewhere in the
-    /// house: `doc_primitives::hit_test` is deliberately 2-deep (it answers
-    /// "which OBJECT did I click", the shape §16 ruled for Select All) and
-    /// `hit_test_deep` recurses without limit. This tool's sibling — the Type
-    /// tool's `hit_test_text` at `type_tool.rs:123` — recurses without limit in
-    /// BOTH ports. So the two type tools disagree with each other inside this
-    /// very port, and Swift's Type-on-Path picks a third depth that no rule
-    /// names.
-    #[test]
-    fn probe_type_on_path_does_not_reach_a_path_one_group_deep_unruled() {
-        use crate::geometry::element::GroupElem;
-        let mut tool = TypeOnPathTool::new();
-        let mut model = model_with_path();
-        // Re-wrap the existing path in a Group, leaving geometry untouched.
-        let mut doc = model.document().clone();
-        if let Some(children) = doc.layers[0].children_mut() {
-            let inner = children.pop().unwrap();
-            children.push(Rc::new(Element::Group(GroupElem {
-                children: vec![inner],
-                common: CommonProps::default(),
-                isolated_blending: false,
-                knockout_group: false,
-            })));
-        }
-        model.set_document_for_test(doc);
-        let (before, after) = click_and_capture(&mut tool, &mut model, 100.0, 100.0);
-        assert_eq!(before, after, "this port's walk stops at layer children");
-        assert!(tool.session.is_none());
-    }
+    // How deep a press searches was open until row 535 (2026-12-18), and a probe
+    // here and two in Swift pinned the two ports' different depths. It is any
+    // depth now, as the Type tool's is: `test_fixtures/text_session/opening.json`.
 }

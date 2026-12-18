@@ -54,6 +54,23 @@ Single gesture:
 start-offset handle is handled by the element-level control
 points rather than the tool.
 
+## What a click opens
+
+A press with either tool opens the uppermost text it may type in
+under the pointer: the Type tool a point or area text, by its box;
+Type on Path a path or a text on a path, by its curve. Upper means
+later in the document, across layers, and groups are searched at
+every depth.
+
+Text that is hidden or locked is passed over, whether it is so by
+itself or by a group or a layer above it, and the press reaches
+what is under it. Locked is immutable (`LAYER_STRUCTURE.md` §15.1),
+and letters typed into hidden text would go in unseen. When there
+is nothing to open, the Type tool starts a new text in the active
+layer and a click with Type on Path does nothing.
+
+`test_fixtures/text_session/opening.json` holds the cases.
+
 ## Editing sessions
 
 Both tools delegate to the shared `TextEditSession` (native

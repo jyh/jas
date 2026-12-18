@@ -251,6 +251,28 @@ pub struct TextEditSession {
     pub open: std::rc::Rc<std::cell::Cell<bool>>,
 }
 
+/// What a type tool's press may open (TYPE_TOOL.md, What a click opens): the
+/// uppermost element `hit` answers for, at any depth of layers and groups,
+/// that is neither hidden nor locked, by itself or by anything above it. Both
+/// type tools come through here, so neither can reach artwork it may not edit:
+/// for Type on a Path reaching a Path already converts it.
+pub fn top_element_to_open<T>(doc: &Document, hit: &dyn Fn(&Element) -> Option<T>) -> Option<(ElementPath, T)> {
+    fn walk<T>(e: &Element, path: &mut ElementPath, hit: &dyn Fn(&Element) -> Option<T>) -> Option<T> {
+        if e.locked() || e.visibility() == crate::geometry::element::Visibility::Invisible { return None; }
+        if !matches!(e, Element::Layer(_) | Element::Group(_)) { return hit(e); }
+        for (i, child) in e.children().unwrap_or(&[]).iter().enumerate().rev() {
+            path.push(i);
+            if let Some(found) = walk(child, path, hit) { return Some(found); }
+            path.pop();
+        }
+        None
+    }
+    doc.layers.iter().enumerate().rev().find_map(|(i, layer)| {
+        let mut path = vec![i];
+        walk(layer, &mut path, hit).map(|found| (path, found))
+    })
+}
+
 /// Where a text tool keeps its session. One the Model has closed reads as none,
 /// so the caret, the keyboard's route and the panels all see that typing is over
 /// at the moment it is, with nothing to tell the tool, whoever ended it.

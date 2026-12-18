@@ -28,7 +28,7 @@ use crate::algorithms::text_layout::{layout, TextLayout};
 
 use super::tool::{CanvasTool, KeyMods, DRAG_THRESHOLD};
 use super::text_edit::{
-    empty_text_elem, EditTarget, SessionSlot, TextEditSession, BLINK_HALF_PERIOD_MS,
+    empty_text_elem, top_element_to_open, EditTarget, SessionSlot, TextEditSession, BLINK_HALF_PERIOD_MS,
 };
 use super::text_measure::{font_string, make_measurer};
 
@@ -112,54 +112,14 @@ impl TypeTool {
         }
     }
 
-    /// Locate an unlocked Text element whose draw bounds contain (x, y).
-    /// Returns (path, element clone) for the topmost match.
+    /// The Text a press at (x, y) opens ([`top_element_to_open`]), by its draw
+    /// bounds.
     fn hit_test_text(model: &Model, x: f64, y: f64) -> Option<(Vec<usize>, TextElem)> {
-        fn rec(
-            elem: &Element,
-            path: &mut Vec<usize>,
-            x: f64,
-            y: f64,
-            out: &mut Option<(Vec<usize>, TextElem)>,
-        ) {
-            match elem {
-                Element::Layer(l) => {
-                    for (i, child) in l.children.iter().enumerate() {
-                        path.push(i);
-                        rec(child, path, x, y, out);
-                        path.pop();
-                    }
-                }
-                Element::Group(g) => {
-                    if g.common.locked {
-                        return;
-                    }
-                    for (i, child) in g.children.iter().enumerate() {
-                        path.push(i);
-                        rec(child, path, x, y, out);
-                        path.pop();
-                    }
-                }
-                Element::Text(t) => {
-                    if t.common.locked {
-                        return;
-                    }
-                    let (tx, ty, tw, th) = text_draw_bounds(t);
-                    if x >= tx && x <= tx + tw && y >= ty && y <= ty + th {
-                        *out = Some((path.clone(), t.clone()));
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        let doc = model.document();
-        let mut out = None;
-        for (li, layer) in doc.layers.iter().enumerate() {
-            let mut path = vec![li];
-            rec(layer, &mut path, x, y, &mut out);
-        }
-        out
+        top_element_to_open(model.document(), &|e| {
+            let Element::Text(t) = e else { return None };
+            let (tx, ty, tw, th) = text_draw_bounds(t);
+            (x >= tx && x <= tx + tw && y >= ty && y <= ty + th).then(|| t.clone())
+        })
     }
 
     /// Convert a canvas-space click into a cursor index inside the editing
@@ -422,7 +382,7 @@ impl CanvasTool for TypeTool {
             self.end_session(model);
         }
 
-        // Not editing. Hit-test for an unlocked text element.
+        // Not editing. Open the text under the pointer, if it may be.
         if let Some((path, t)) = Self::hit_test_text(model, x, y) {
             self.begin_session_existing(model, path, &t, 0);
             // Reposition caret based on click point.
@@ -1157,6 +1117,47 @@ mod tests {
         tool.on_key_event(&mut model, "Y", KeyMods::default());
         let Some(Element::Text(t)) = model.document().get_element(&vec![0, 0, 0]) else { panic!("the text in the group") };
         assert_eq!((t.content().as_str(), tool.is_editing()), ("XYhello", true));
+    }
+
+    /// Row 535 (TYPE_TOOL.md, What a click opens): `text_session/opening.json`,
+    /// for both type tools.
+    #[test]
+    fn a_click_opens_the_text_it_can_type_in() {
+        use crate::geometry::element::Visibility;
+        let corpus: serde_json::Value = serde_json::from_str(
+            include_str!(concat!("../../../test_fixtures/", "text_session/opening.json"))).unwrap();
+        let cases = corpus["cases"].as_array().unwrap();
+        assert!(cases.len() >= 24, "the corpus shrank");
+        fn letters(e: &Element, out: &mut Vec<String>) {
+            match e {
+                Element::Text(t) => out.push(t.content()),
+                Element::TextPath(t) => out.push(t.content()),
+                _ => for c in e.children().unwrap_or(&[]) { letters(c, out); }
+            }
+        }
+        let mut wrong = vec![];
+        for c in cases {
+            let mut doc = crate::geometry::svg::svg_to_document(c["svg"].as_str().unwrap());
+            for (key, hide) in [("hide", true), ("lock", false)] {
+                for p in c[key].as_array().unwrap() {
+                    let p: Vec<usize> = serde_json::from_value(p.clone()).unwrap();
+                    let mut e = doc.get_element(&p).unwrap().clone();
+                    if hide { e.common_mut().visibility = Visibility::Invisible; } else { e.common_mut().locked = true; }
+                    doc = doc.replace_element(&p, e);
+                }
+            }
+            let mut model = Model::new(doc, None);
+            let mut tool: Box<dyn CanvasTool> = if c["tool"] == "type" { Box::new(TypeTool::new()) }
+                else { Box::new(crate::tools::type_on_path_tool::TypeOnPathTool::new()) };
+            let (x, y) = (c["click"][0].as_f64().unwrap(), c["click"][1].as_f64().unwrap());
+            tool.on_press(&mut model, x, y, false, false);
+            tool.on_release(&mut model, x, y, false, false);
+            for k in ["Home", "Z"] { tool.on_key_event(&mut model, k, KeyMods::default()); }
+            let mut got = vec![];
+            for l in &model.document().layers { letters(l, &mut got); }
+            if serde_json::json!(got) != c["after"] { wrong.push(format!("{} {}: {got:?} want {}", c["tool"], c["name"], c["after"])); }
+        }
+        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
     }
 
     #[test]

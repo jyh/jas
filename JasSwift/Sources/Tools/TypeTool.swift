@@ -48,30 +48,13 @@ private func inBox(_ b: (Double, Double, Double, Double), _ x: Double, _ y: Doub
     x >= b.0 && x <= b.0 + b.2 && y >= b.1 && y <= b.1 + b.3
 }
 
-/// Hit-test all unlocked Text elements in the document, top-down.
+/// The text a press at (x, y) opens (``topElementToOpen(_:_:)``), by its draw
+/// bounds.
 private func hitTestText(_ doc: Document, _ x: Double, _ y: Double) -> (ElementPath, Element)? {
-    var result: (ElementPath, Element)?
-    func walk(_ elem: Element, _ path: ElementPath) {
-        if result != nil { return }
-        switch elem {
-        case .layer(let l):
-            for (i, c) in l.children.enumerated() { walk(c, path + [i]) }
-        case .group(let g):
-            if !g.locked {
-                for (i, c) in g.children.enumerated() { walk(c, path + [i]) }
-            }
-        case .text:
-            if !elem.isLocked && inBox(textDrawBounds(elem), x, y) {
-                result = (path, elem)
-            }
-        default:
-            break
-        }
+    topElementToOpen(doc) { e in
+        guard case .text = e else { return false }
+        return inBox(textDrawBounds(e), x, y)
     }
-    for (li, layer) in doc.layers.enumerated() {
-        walk(.layer(layer), [li])
-    }
-    return result
 }
 
 /// Drag-to-create state machine. Sealed so "dragging without a start"
