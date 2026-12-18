@@ -84,6 +84,8 @@ private enum DragState {
 class TypeTool: CanvasTool {
     private var state: DragState = .idle
     private var session: TextEditSession?
+    /// The clipboard this session copies to and pastes from; a test gives its own.
+    var pasteboard: NSPasteboard = .general
     private var hoverText = false
 
     /// Public test accessor.
@@ -159,6 +161,7 @@ class TypeTool: CanvasTool {
         s.blinkEpochMs = nowMs()
         session = s
         ctx.model.currentEditSession = s
+        s.sendKey = { [weak self] key, mods in self?.onKeyEvent(ctx, key, mods) ?? false }
         ctx.controller.selectElement(path)
     }
 
@@ -177,6 +180,7 @@ class TypeTool: CanvasTool {
         s.blinkEpochMs = nowMs()
         session = s
         ctx.model.currentEditSession = s
+        s.sendKey = { [weak self] key, mods in self?.onKeyEvent(ctx, key, mods) ?? false }
     }
 
     private func endSession(_ ctx: ToolContext? = nil) {
@@ -184,6 +188,7 @@ class TypeTool: CanvasTool {
         // beginSessionNew). No-op if none was opened (a click that typed
         // nothing). Mirrors the Rust TypeTool end_session's commit_txn.
         ctx?.model.commitTxn()
+        session?.sendKey = nil
         session = nil
         state = .idle
         ctx?.model.currentEditSession = nil
@@ -294,13 +299,22 @@ class TypeTool: CanvasTool {
         //   2. Rich-format pasteboard (application/x-jas-tspans, then
         //      image/svg+xml) — survives cross-app paste too.
         //   3. Flat insert.
+        let spliced = { [pasteboard] (tspans: [Tspan]) -> [Tspan]? in
+            s.tryPasteTspans(tspans, text: text)
+                ?? richClipboardReadTspans(pasteboard: pasteboard).map { insertTspansAt(tspans, charPos: s.insertion, $0) }
+        }
         let elemTspans = currentElementTspans(ctx)
-        var newTspans: [Tspan]? = s.tryPasteTspans(elemTspans, text: text)
-        if newTspans == nil, let payload = richClipboardReadTspans() {
-            newTspans = insertTspansAt(elemTspans, charPos: s.insertion, payload)
+        var newTspans: [Tspan]? = spliced(elemTspans)
+        // A tspan paste replaces the selected letters and is one undo entry of
+        // the session, as the flat insert below is: open it, put the element
+        // without those letters back in the document, then splice.
+        if newTspans != nil {
+            ensureSnapshot(ctx)
+            s.openPaste()
+            syncToModel(ctx)
+            newTspans = spliced(currentElementTspans(ctx))
         }
         if let new = newTspans {
-            ensureSnapshot(ctx)
             replaceElementTspans(ctx, path: s.path, tspans: new)
             s.setContent(concatTspanContent(new),
                          insertion: s.insertion + text.count,
@@ -365,7 +379,7 @@ class TypeTool: CanvasTool {
             if let flat = s.copySelectionWithTspans(elem),
                let (_, payload) = s.tspanClipboard
             {
-                richClipboardWrite(flat: flat, tspans: payload)
+                richClipboardWrite(flat: flat, tspans: payload, pasteboard: pasteboard)
             }
             return true
         }
@@ -374,7 +388,7 @@ class TypeTool: CanvasTool {
             if let flat = s.copySelectionWithTspans(elem),
                let (_, payload) = s.tspanClipboard
             {
-                richClipboardWrite(flat: flat, tspans: payload)
+                richClipboardWrite(flat: flat, tspans: payload, pasteboard: pasteboard)
                 ensureSnapshot(ctx)
                 s.backspace()
                 bump(); syncToModel(ctx); ctx.requestUpdate()
@@ -388,7 +402,7 @@ class TypeTool: CanvasTool {
             // falls through to JasCommands.pasteClipboard which
             // creates a NEW point-text element on the canvas (and
             // visually leaves the empty box the user just dragged).
-            if let text = NSPasteboard.general.string(forType: .string),
+            if let text = pasteboard.string(forType: .string),
                !text.isEmpty
             {
                 _ = pasteText(ctx, text)

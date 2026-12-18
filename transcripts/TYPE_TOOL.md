@@ -72,6 +72,36 @@ active: writes go to `tspan` override fields on the current
 selection range, and the element's `tspans` array is updated
 on commit.
 
+## Edit commands while typing
+
+While a session is open, Undo, Redo, Cut, Copy, Paste and Select
+All act on the text being typed, not on the document's objects:
+
+- Undo and Redo step through the session's own edits, one letter
+  or one paste at a time. When there is nothing left to undo in
+  the session, Undo does nothing; it never reaches the edit made
+  before the session.
+- Select All selects the letters. Cut and Copy take the selected
+  letters, and do nothing when none are selected. Paste puts the
+  clipboard's text at the caret, in place of the selected
+  letters.
+
+It makes no difference how the command is given. An item of the
+menu bar or of the canvas's right-click menu does exactly what
+its key does: the app sends the item's
+shortcut (`workspace/shortcuts.yaml`) to the tool first, and
+only a command the tool declines (Save, Group) runs on the
+document. The session stays open, so the next letter lands at
+the caret the command left.
+
+The Edit menu's Undo and Redo are enabled by the session's
+history while it is open (`active_document.can_undo` and
+`can_redo`), and by the document's again once it ends. The whole
+session is still one step of the document's undo.
+
+`test_fixtures/text_session/edit_commands.json` holds the cases.
+Each port runs every case twice, by key and by menu.
+
 ## Relationship to the Character / Paragraph panels
 
 - The **Character panel** (see `CHARACTER.md`) controls

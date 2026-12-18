@@ -10290,11 +10290,11 @@
         },
         "can_undo": {
           "type": "bool",
-          "description": "The undo stack is non-empty"
+          "description": "There is something to undo: in the text being typed while a typing session is open, else in the document"
         },
         "can_redo": {
           "type": "bool",
-          "description": "The redo stack is non-empty"
+          "description": "There is something to redo: in the text being typed while a typing session is open, else in the document"
         },
         "zoom_level": {
           "type": "number",

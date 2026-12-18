@@ -111,6 +111,22 @@ public final class TextEditSession {
         if undoStack.count > 200 { undoStack.removeFirst() }
     }
 
+    /// Whether ``undo()`` and ``redo()`` have something to do: what the Edit
+    /// menu's two items show while text is being typed. Rust `history`.
+    public var canUndo: Bool { !undoStack.isEmpty }
+    public var canRedo: Bool { !redoStack.isEmpty }
+
+    /// The tool's own key door, set while the session is open, so a menu item
+    /// reaches the session as its key does (``MenuActions/runInTextSession``).
+    var sendKey: ((String, KeyMods) -> Bool)?
+
+    /// Start a tspan paste as `insert` starts a flat one: one undo entry, and
+    /// the selected letters gone. Rust `open_paste`.
+    public func openPaste() {
+        snapshot()
+        if hasSelection { deleteSelectionInner() }
+    }
+
     public func undo() {
         guard let prev = undoStack.popLast() else { return }
         redoStack.append(EditSnapshot(content: content, insertion: insertion, anchor: anchor))

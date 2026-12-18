@@ -520,6 +520,22 @@
       },
       "notes": "Point-text bounds bit for bit (row 414): over a grid of contents, x, font size and anchor, every port's bounds are (x + anchor_shift(wmax), y, wmax, font_size * lines) EXACTLY, wmax the port's own widest-line width, never right - left. Each port measures with its own measurer, so the fixture pins the law, not the widths; each reader asserts the grid is loaded ((x + wmax) - x != wmax somewhere)."
     },
+    "test_fixtures/text_session": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "rust",
+        "swift"
+      ],
+      "port_symmetry": true,
+      "runner_symmetry": true,
+      "checker": null,
+      "checker_gap": "the reference interpreter has no typing session; the law is who runs the command, which only a port can show",
+      "claim_style": {
+        "rust": "path literal (src/ffi.rs and src/workspace/menu_bar.rs, an_edit_command_while_typing_is_the_sessions_by_key_and_by_menu)",
+        "swift": "path literal (Tests/Tools/TextSessionEditCommandTests.swift anEditCommandWhileTypingIsTheSessionsByKeyAndByMenu)"
+      },
+      "notes": "The Edit commands while text is being typed (row 532; transcripts/TYPE_TOOL.md, Edit commands while typing). Every case runs twice, each command given by its key and by its menu item, and both must leave the same text, the same clipboard write and the same enabled Undo and Redo. Rust reads it through the engine's door and through the web menu's route, with the Type and the Type on a Path tools; Swift with both tools."
+    },
     "test_fixtures/preservation": {
       "kind": "fixtures",
       "required_consumers": [

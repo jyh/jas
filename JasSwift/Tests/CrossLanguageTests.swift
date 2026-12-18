@@ -1,3 +1,4 @@
+import AppKit
 import Testing
 import Foundation
 @testable import JasLib
@@ -4881,7 +4882,7 @@ private func runGestureModel(_ tc: [String: Any], opening: Bool = false,
     guard let ws = WorkspaceData.load() else {
         fatalError("workspace.json failed to load")
     }
-    guard var tool = loadYamlTool(toolId, in: ws) else {
+    guard var tool = scriptTool(toolId, in: ws) else {
         fatalError("workspace declares no tool '\(toolId)' (or it failed to parse)")
     }
 
@@ -4902,7 +4903,7 @@ private func runGestureModel(_ tc: [String: Any], opening: Bool = false,
     // the bridge as the single source even before the first event.
     if let appState = tc["app_state"] as? [String: Any] {
         applyGestureAppState(appState, to: model)
-        tool.syncAppState(model)
+        (tool as? YamlTool)?.syncAppState(model)
     }
 
     for ev in tc["events"] as! [[String: Any]] {
@@ -4942,7 +4943,9 @@ private func runGestureModel(_ tc: [String: Any], opening: Bool = false,
                     model.editDocument(doc.deleteSelection())
                 }
             case .toolKey(let k):
-                _ = tool.onKeyEvent(ctx, k, km)
+                // `ctrl` is the corpus's command chord: Cmd here, as the
+                // canvas reads the key for a native tool.
+                _ = tool.onKeyEvent(ctx, k, KeyMods(shift: shift, ctrl: km.ctrl, alt: alt, cmd: km.ctrl))
             case .action(let cmd):
                 // An arrow's `nudge_selection`: the action's two effects on
                 // this case's model (`doc.snapshot`, then the move op). Any
@@ -4964,7 +4967,7 @@ private func runGestureModel(_ tc: [String: Any], opening: Bool = false,
                 model.redo()
             case .selectTool(let id):
                 tool.deactivate(ctx)
-                guard let next = loadYamlTool(id, in: ws) else {
+                guard let next = scriptTool(id, in: ws) else {
                     fatalError("workspace declares no tool '\(id)'")
                 }
                 tool = next
@@ -5279,7 +5282,21 @@ private let scriptFixtures = ["paragraph.left_indent.json", "paragraph.right_ind
     "artboard.drag_then_undo.json", "artboard.alt_drag_duplicates.json",
     "path_eraser.drag_then_undo.json",
     // Row 518 (12-18): gestures and keys that alternate. Each expected is the read the web app and the Mac app gave.
-    "rotate.turn_move_turn.json", "selection.drag_two_shapes_then_undo.json"]
+    "rotate.turn_move_turn.json", "selection.drag_two_shapes_then_undo.json",
+    // Row 532 (12-18): each expected is the read the web app gave BEFORE the fix for the same letters typed with no
+    // Edit command (a b d; a b c and three Backspaces; the third is the first's with a b).
+    "type.undo_while_typing.json", "type.cut_from_the_menu.json", "type.undo_from_the_menu.json"]
+
+/// The tool an input script names: the Type tools are native, with a clipboard
+/// of their own so a test never writes the person's; every other one is a YAML tool.
+private func scriptTool(_ id: String, in ws: WorkspaceData) -> (any CanvasTool)? {
+    let own = NSPasteboard(name: NSPasteboard.Name(rawValue: "jas.tests.script.\(UUID().uuidString)"))
+    switch id {
+    case "type": let t = TypeTool(); t.pasteboard = own; return t
+    case "type_on_path": let t = TypeOnPathTool(); t.pasteboard = own; return t
+    default: return loadYamlTool(id, in: ws)
+    }
+}
 
 /// One menu step, `{"menu": <item id>}`: the menubar item's action, run as the
 /// live menu runs it (``MenuActions/run``, Rust `menu_native::run`). True when
@@ -5297,6 +5314,9 @@ private func runScriptMenuStep(_ itemId: String, model: Model) -> Bool {
     }
     guard let entry = find(WorkspaceData.load()?.menubar()),
           let action = entry["action"] as? String else { return false }
+    // While text is being typed the item is the session's first, as in the live
+    // menu (row 532).
+    if MenuActions.runInTextSession(action, model: model) { return true }
     // The verbs whose YAML is `doc.op` run the declared action, as the live
     // menu (``JasCommands``) and the engine's menu door do.
     if MenuActions.yamlVerbs.contains(action) {

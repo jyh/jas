@@ -263,6 +263,18 @@ public func resolveKeyIn(_ chord: KeyChord, shortcuts: [Any]) -> ResolvedCommand
     return nil
 }
 
+/// The COMMAND chord (`Ctrl+...`) the bundle binds to `action`, or nil:
+/// ``resolveKeyChord(_:)`` read the other way. An unmodified key is
+/// never one: a tool letter chosen from a menu must not type itself (row 532).
+/// Mirrors Rust `command_chord`.
+func commandChord(_ action: String) -> KeyChord? {
+    guard let shortcuts = WorkspaceData.load()?.data["shortcuts"] as? [Any] else { return nil }
+    for case let e as [String: Any] in shortcuts where e["action"] as? String == action {
+        if let k = e["key"] as? String, let c = parseShortcutChord(k), c.ctrl { return c }
+    }
+    return nil
+}
+
 /// Every `keyboard:` row under `node`, at any depth, in document order: the
 /// panel's own (artboards.yaml) and any element's (layers.yaml puts its rows on
 /// the tree_view). Mirrors Rust `panel_keyboard_rows`.
@@ -392,6 +404,10 @@ public func routeKey(_ name: String, _ mods: KeyMods, toolTakes: (String) -> Boo
         break
     }
     guard name.count == 1 else { return .badKey }
+    // While a tool captures the keyboard (text being typed) every character and
+    // command chord goes to it first, except Ctrl+V: the clipboard route brings
+    // that one its text. Rust `route_key`.
+    if !(mods.ctrl && name.lowercased() == "v"), toolTakes(name) { return .toolKey(name) }
     let chord = KeyChord(key: name, ctrl: mods.ctrl, shift: mods.shift, alt: mods.alt, meta: false)
     guard let cmd = resolveKeyChord(chord) else { return .unhandled }
     // A COMMAND chord acts only where the core can do the action itself.

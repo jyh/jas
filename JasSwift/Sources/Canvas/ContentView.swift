@@ -917,8 +917,8 @@ struct FocusedModelProvider: View {
         SwiftUI.Color.clear
             .focusedSceneValue(\.jasModel, model)
             .focusedSceneValue(\.hasSelection, !model.document.selection.isEmpty)
-            .focusedSceneValue(\.canUndo, model.canUndo)
-            .focusedSceneValue(\.canRedo, model.canRedo)
+            .focusedSceneValue(\.canUndo, model.editHistory.canUndo)
+            .focusedSceneValue(\.canRedo, model.editHistory.canRedo)
             .allowsHitTesting(false)
     }
 }

@@ -32,6 +32,8 @@ class TypeOnPathTool: CanvasTool {
     var offsetPreview: Double?
     // Editing session
     private var session: TextEditSession?
+    /// The clipboard this session copies to and pastes from; a test gives its own.
+    var pasteboard: NSPasteboard = .general
 
     var currentSession: TextEditSession? { session }
 
@@ -76,6 +78,7 @@ class TypeOnPathTool: CanvasTool {
         s.blinkEpochMs = nowMs()
         session = s
         ctx.model.currentEditSession = s
+        s.sendKey = { [weak self] key, mods in self?.onKeyEvent(ctx, key, mods) ?? false }
         ctx.controller.selectElement(path)
     }
 
@@ -83,6 +86,7 @@ class TypeOnPathTool: CanvasTool {
         // Commit the session's transaction (no-op if none opened). Mirrors Rust
         // type_on_path end_session's commit_txn.
         ctx?.model.commitTxn()
+        session?.sendKey = nil
         session = nil
         dragStart = nil
         dragEnd = nil
@@ -169,6 +173,7 @@ class TypeOnPathTool: CanvasTool {
                 s.blinkEpochMs = nowMs()
                 session = s
                 ctx.model.currentEditSession = s
+                s.sendKey = { [weak self] key, mods in self?.onKeyEvent(ctx, key, mods) ?? false }
                 ctx.requestUpdate()
             default:
                 break
@@ -277,6 +282,7 @@ class TypeOnPathTool: CanvasTool {
         s.blinkEpochMs = nowMs()
         session = s
         ctx.model.currentEditSession = s
+        s.sendKey = { [weak self] key, mods in self?.onKeyEvent(ctx, key, mods) ?? false }
         controlPt = nil
         ctx.requestUpdate()
     }
@@ -301,15 +307,24 @@ class TypeOnPathTool: CanvasTool {
 
     func pasteText(_ ctx: ToolContext, _ text: String) -> Bool {
         guard let s = session else { return false }
+        let spliced = { [pasteboard] (tspans: [Tspan]) -> [Tspan]? in
+            s.tryPasteTspans(tspans, text: text)
+                ?? richClipboardReadTspans(pasteboard: pasteboard).map { insertTspansAt(tspans, charPos: s.insertion, $0) }
+        }
         let elemTspans = currentElementTspans(ctx)
         // Rich-paste preference: session-scoped clipboard, then the
         // multi-format OS pasteboard, then flat insert.
-        var newTspans: [Tspan]? = s.tryPasteTspans(elemTspans, text: text)
-        if newTspans == nil, let payload = richClipboardReadTspans() {
-            newTspans = insertTspansAt(elemTspans, charPos: s.insertion, payload)
+        var newTspans: [Tspan]? = spliced(elemTspans)
+        // A tspan paste replaces the selected letters and is one undo entry of
+        // the session, as the flat insert below is: open it, put the element
+        // without those letters back in the document, then splice.
+        if newTspans != nil {
+            ensureSnapshot(ctx)
+            s.openPaste()
+            syncToModel(ctx)
+            newTspans = spliced(currentElementTspans(ctx))
         }
         if let new = newTspans {
-            ensureSnapshot(ctx)
             replaceElementTspans(ctx, path: s.path, tspans: new)
             s.setContent(concatTspanContent(new),
                          insertion: s.insertion + text.count,
@@ -366,7 +381,7 @@ class TypeOnPathTool: CanvasTool {
             if let flat = s.copySelectionWithTspans(elem),
                let (_, payload) = s.tspanClipboard
             {
-                richClipboardWrite(flat: flat, tspans: payload)
+                richClipboardWrite(flat: flat, tspans: payload, pasteboard: pasteboard)
             }
             return true
         }
@@ -375,7 +390,7 @@ class TypeOnPathTool: CanvasTool {
             if let flat = s.copySelectionWithTspans(elem),
                let (_, payload) = s.tspanClipboard
             {
-                richClipboardWrite(flat: flat, tspans: payload)
+                richClipboardWrite(flat: flat, tspans: payload, pasteboard: pasteboard)
                 ensureSnapshot(ctx)
                 s.backspace()
                 bump(); syncToModel(ctx); ctx.requestUpdate()
@@ -386,7 +401,7 @@ class TypeOnPathTool: CanvasTool {
             // Same routing as TypeTool: read the system pasteboard
             // and feed it through pasteText so the text lands at the
             // caret rather than spawning a new top-level text element.
-            if let text = NSPasteboard.general.string(forType: .string),
+            if let text = pasteboard.string(forType: .string),
                !text.isEmpty
             {
                 _ = pasteText(ctx, text)

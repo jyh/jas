@@ -3561,12 +3561,10 @@ public sealed partial class MainWindow : Window
     {
         switch (action)
         {
-            case "undo":
-                _canvas.Op("{\"op\":\"undo\"}", "undo");
-                break;
-            case "redo":
-                _canvas.Op("{\"op\":\"redo\"}", "redo");
-                break;
+            // Undo and Redo have no case here: they run in the engine by their id
+            // like every other item, which is where they are the typing session's
+            // while text is being typed (row 532). Sent as a bare document op,
+            // they took the whole text at once and wrote no probe.
             case "open_file":
                 OpenViaPicker();
                 break;

@@ -35,6 +35,14 @@ pub(crate) fn MenuBarView(
         let app_for_menu = app.clone();
         let revision_for_menu = revision;
         Rc::new(move |cmd: &str| {
+            // Row 532: while text is being typed an Edit command is the
+            // session's, as its key is (TYPE_TOOL.md).
+            if app_for_menu.borrow().is_typing() {
+                let (action, took) = (cmd.to_string(), Rc::new(std::cell::Cell::new(false)));
+                let out = took.clone();
+                (act.0.borrow_mut())(Box::new(move |st: &mut AppState| out.set(st.run_in_text_session(&action))));
+                if took.get() { return; }
+            }
             match cmd {
                 "new" => {
                     (act.0.borrow_mut())(Box::new(|st: &mut AppState| {
@@ -792,8 +800,8 @@ fn build_menu_ctx(st: &AppState) -> serde_json::Value {
             serde_json::json!({
                 "has_selection": !doc.selection.is_empty(),
                 "selection_count": doc.selection.len(),
-                "can_undo": m.can_undo(),
-                "can_redo": m.can_redo(),
+                "can_undo": m.edit_history().0,
+                "can_redo": m.edit_history().1,
                 "is_modified": m.is_modified(),
                 "has_filename": !m.filename.starts_with("Untitled-"),
                 // §15's VISIBLE HALF: `paste` and `paste_in_place` grey out
@@ -1095,6 +1103,88 @@ mod tests {
             .map(|e| match &**e { crate::geometry::element::Element::Rect(r) => r.x, o => panic!("{o:?}") })
             .collect();
         assert_eq!(xs, vec![24.0, 0.0, 48.0]);
+    }
+
+    /// Row 532 (TYPE_TOOL.md, Edit commands while typing), the web's reader of
+    /// `text_session/edit_commands.json`: the menu's route
+    /// (`AppState::run_in_text_session`) and the keyboard's (the tool's own
+    /// `on_key_event`) leave the same text and the same Undo and Redo.
+    #[test]
+    fn an_edit_command_while_typing_is_the_sessions_by_key_and_by_menu() {
+        use crate::tools::tool::KeyMods;
+        let corpus: serde_json::Value = serde_json::from_str(
+            include_str!(concat!("../../../test_fixtures/", "text_session/edit_commands.json"))).unwrap();
+        let mut wrong = vec![];
+        use crate::tools::tool::ToolKind;
+        for (c, kind) in corpus["cases"].as_array().unwrap().iter()
+            .flat_map(|c| [(c, ToolKind::Type), (c, ToolKind::TypeOnPath)]) {
+            for door in ["key", "menu"] {
+                let mut st = state_on(include_str!("../../../test_fixtures/svg/rect_with_stroke.svg"));
+                st.active_tool = kind;
+                let run = |st: &mut AppState, f: &mut dyn FnMut(&mut dyn crate::tools::tool::CanvasTool, &mut crate::document::model::Model)| {
+                    let kind = st.active_tool;
+                    let tab = st.tab_mut().unwrap();
+                    f(tab.tools.get_mut(&kind).unwrap().as_mut(), &mut tab.model);
+                };
+                run(&mut st, &mut |t, m| {
+                    t.on_press(m, 500.0, 500.0, false, false);
+                    if kind == ToolKind::TypeOnPath { t.on_move(m, 700.0, 500.0, false, false, true); }
+                    let x = if kind == ToolKind::TypeOnPath { 700.0 } else { 500.0 };
+                    t.on_release(m, x, 500.0, false, false);
+                });
+                assert!(st.is_typing(), "the click opened a session");
+                let typed = |st: &mut AppState, s: &str| for ch in s.chars() {
+                    run(st, &mut |t, m| { t.on_key_event(m, &ch.to_string(), KeyMods::default()); });
+                };
+                typed(&mut st, c["typed"].as_str().unwrap());
+                let mut clipboard = String::new();
+                for (i, step) in c["steps"].as_array().unwrap().iter().enumerate() {
+                    let at = format!("{kind:?} {} by {door}, step {i}", c["name"]);
+                    if let Some(s) = step["type"].as_str() { typed(&mut st, s); }
+                    if let Some(action) = step["do"].as_str() {
+                        crate::tools::take_copied_text();
+                        if action == "paste" {
+                            run(&mut st, &mut |t, m| assert!(t.paste_text(m, &clipboard)));
+                        } else if door == "menu" {
+                            if !st.run_in_text_session(action) { wrong.push(format!("{at}: not the session's")); }
+                        } else {
+                            let k = crate::workspace::resolve_key::command_chord(action).unwrap();
+                            run(&mut st, &mut |t, m| assert!(t.on_key_event(m, &k.key,
+                                KeyMods { shift: k.shift, ctrl: true, alt: false, meta: false })));
+                        }
+                        if let Some(want) = step.get("clipboard") {
+                            let got = crate::tools::take_copied_text();
+                            if got.as_deref() != want.as_str() { wrong.push(format!("{at}: clipboard {got:?} want {want}")); }
+                            if let Some(t) = got { clipboard = t; }
+                        }
+                    }
+                    let doc = st.tab().unwrap().model.document().clone();
+                    let text: Vec<String> = doc.layers.iter().flat_map(|l| l.children().unwrap_or(&[]).to_vec())
+                        .filter_map(|e| match &*e { crate::geometry::element::Element::Text(t) => Some(t.content()),
+                                                   crate::geometry::element::Element::TextPath(t) => Some(t.content()), _ => None }).collect();
+                    if text != vec![step["text"].as_str().unwrap().to_string()] { wrong.push(format!("{at}: text {text:?} want {}", step["text"])); }
+                    let ctx = build_menu_ctx(&st);
+                    for key in ["can_undo", "can_redo"] {
+                        if ctx["active_document"][key] != step[key] { wrong.push(format!("{at}: {key} {} want {}", ctx["active_document"][key], step[key])); }
+                    }
+                }
+                // What is not the session's stays the document's.
+                // `delete_selection` has a key and no command chord: it would delete a letter.
+                for other in ["save", "group", "paste", "select_tool", "nudge_selection", "delete_selection", ""] {
+                    assert!(!st.run_in_text_session(other), "{other:?} is not a typing session's");
+                }
+                let last = c["steps"].as_array().unwrap().last().unwrap()["text"].as_str().unwrap().to_string();
+                run(&mut st, &mut |t, _| assert_eq!(t.edit_session_mut().unwrap().content, last, "and none of them touched the text"));
+                // The session ends: the commands and the menu's facts are the document's again.
+                run(&mut st, &mut |t, m| { t.on_key_event(m, "Escape", KeyMods::default()); });
+                assert!(!st.run_in_text_session("undo"), "no session, no session's undo");
+                let m = &st.tab().unwrap().model;
+                assert_eq!(m.edit_history(), (m.can_undo(), m.can_redo()), "the document's history");
+            }
+        }
+        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+        let mut st = state_on(include_str!("../../../test_fixtures/svg/rect_with_stroke.svg"));
+        assert!(!st.is_typing() && !st.run_in_text_session("undo"), "no session: the command is the document's");
     }
 
     #[test]

@@ -1099,6 +1099,15 @@ public class Model: ObservableObject {
     public var canUndo: Bool { undoStack.count > (openTxn != nil && !hasOpenEdits ? 1 : 0) }
     public var canRedo: Bool { !redoStack.isEmpty && !hasOpenEdits }
 
+    /// What the Edit menu's Undo and Redo can do NOW, the one answer the menus
+    /// show: the typing session's history while text is being typed, because
+    /// both commands are the session's then (TYPE_TOOL.md), else the
+    /// document's. Rust `edit_history`.
+    public var editHistory: (canUndo: Bool, canRedo: Bool) {
+        if let s = currentEditSession { return (s.canUndo, s.canRedo) }
+        return (canUndo, canRedo)
+    }
+
     // MARK: - Transaction journal (OP_LOG.md Increment 2, full journal)
     //
     // beginTxn / commitTxn build the typed Transaction journal (the op-apply /

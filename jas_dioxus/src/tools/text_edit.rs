@@ -355,6 +355,12 @@ impl TextEditSession {
         }
     }
 
+    /// Whether [`undo`](Self::undo) and [`redo`](Self::redo) have something to
+    /// do: what the Edit menu's two items show while text is being typed.
+    pub fn history(&self) -> (bool, bool) {
+        (!self.undo.is_empty(), !self.redo.is_empty())
+    }
+
     pub fn undo(&mut self) {
         if let Some(prev) = self.undo.pop_back() {
             self.redo.push_back(EditSnapshot {
@@ -514,6 +520,15 @@ impl TextEditSession {
         Some(crate::geometry::tspan::insert_tspans_at(
             element_tspans, self.insertion, payload,
         ))
+    }
+
+    /// Start a tspan paste as [`insert`](Self::insert) starts a flat one: one
+    /// undo entry, and the selected letters gone.
+    pub fn open_paste(&mut self) {
+        self.snapshot();
+        if self.has_selection() {
+            self.delete_selection_inner();
+        }
     }
 
     /// Build a new Document with the session's current content applied to

@@ -182,6 +182,7 @@ impl TypeTool {
     /// represents a content change.
     fn sync_to_model(&self, model: &mut Model) {
         let Some(session) = &self.session else { return; };
+        model.set_session_history(Some(session.history()));
         if let Some(new_doc) = session.apply_to_document(model.document()) {
             model.set_document(new_doc);
         }
@@ -208,6 +209,7 @@ impl TypeTool {
             cursor,
             now_ms(),
         ));
+        model.set_session_history(Some((false, false)));
         Controller::select_element(model, &path);
     }
 
@@ -241,6 +243,7 @@ impl TypeTool {
             0,
             now_ms(),
         ));
+        model.set_session_history(Some((false, false)));
     }
 
     /// End the current editing session, leaving the element in place. Commits
@@ -248,6 +251,7 @@ impl TypeTool {
     /// whole session is exactly one undo step (OP_LOG.md Increment 1).
     fn end_session(&mut self, model: &mut Model) {
         model.commit_txn();
+        model.set_session_history(None);
         self.session = None;
         self.state = State::Idle;
     }
@@ -262,30 +266,33 @@ impl TypeTool {
     /// than collapsing to a plain insert. Otherwise it falls through
     /// to the flat `insert` path.
     pub fn paste_text(&mut self, model: &mut Model, text: &str) -> bool {
-        let Some(session) = self.session.as_ref() else { return false };
-        // Snapshot path + clipboard match up-front so we can borrow
-        // model mutably below.
-        let path = session.path.clone();
-        let elem_tspans: Option<Vec<crate::geometry::tspan::Tspan>> =
-            model.document().get_element(&path).and_then(|e| match e {
-                Element::Text(t) => Some(t.tspans.clone()),
-                Element::TextPath(tp) => Some(tp.tspans.clone()),
-                _ => None,
-            });
+        let Some(path) = self.session.as_ref().map(|s| s.path.clone()) else { return false };
         // Rich-paste preference order:
         //   1. Session-scoped tspan clipboard (fastest path, within-
         //      session cut/paste of an unchanged selection).
         //   2. App-global rich clipboard (cross-session, same-app).
         //   3. Flat insert (cross-app or mismatched flat text).
-        let tspan_result = elem_tspans.as_ref()
-            .and_then(|tsp| session.try_paste_tspans(tsp, text))
-            .or_else(|| {
-                let tsp = elem_tspans.as_ref()?;
+        let spliced = |session: &TextEditSession, model: &Model| {
+            let tspans = match model.document().get_element(&path)? {
+                Element::Text(t) => &t.tspans,
+                Element::TextPath(tp) => &tp.tspans,
+                _ => return None,
+            };
+            session.try_paste_tspans(tspans, text).or_else(|| {
                 let payload = super::rich_clipboard_read_matching(text)?;
-                Some(crate::geometry::tspan::insert_tspans_at(
-                    tsp, session.insertion, &payload))
-            });
+                Some(crate::geometry::tspan::insert_tspans_at(tspans, session.insertion, &payload))
+            })
+        };
         self.ensure_snapshot(model);
+        // A tspan paste replaces the selected letters and is one undo entry of
+        // the session, as the flat insert below is: open it, put the element
+        // without those letters back in the document, then splice.
+        let mut tspan_result = None;
+        if spliced(self.session.as_ref().unwrap(), model).is_some() {
+            self.session.as_mut().unwrap().open_paste();
+            self.sync_to_model(model);
+            tspan_result = spliced(self.session.as_ref().unwrap(), model);
+        }
         if let Some(new_tspans) = tspan_result {
             // Tspan-aware paste: update the element directly.
             let mut doc = model.document().clone();
@@ -582,7 +589,7 @@ impl CanvasTool for TypeTool {
                         {
                             super::rich_clipboard_write(text.clone(), payload);
                         }
-                        clipboard_write(text);
+                        super::clipboard_write(text);
                     }
                     return true;
                 }
@@ -604,7 +611,7 @@ impl CanvasTool for TypeTool {
                         {
                             super::rich_clipboard_write(text.clone(), payload);
                         }
-                        clipboard_write(text);
+                        super::clipboard_write(text);
                         self.ensure_snapshot(model);
                         self.session.as_mut().unwrap().backspace();
                         self.session.as_mut().unwrap().blink_epoch_ms = now_ms();
@@ -854,21 +861,6 @@ impl CanvasTool for TypeTool {
         }
         // The view transform pops here via `_ctx_guard`'s Drop — the same
         // point the manual restore() stood (end of the function body).
-    }
-}
-
-/// Best-effort write to the system clipboard. Silent on failure.
-fn clipboard_write(text: String) {
-    #[cfg(target_arch = "wasm32")]
-    {
-        if let Some(window) = web_sys::window() {
-            let promise = window.navigator().clipboard().write_text(&text);
-            let _ = wasm_bindgen_futures::JsFuture::from(promise);
-        }
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let _ = text;
     }
 }
 

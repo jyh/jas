@@ -1680,6 +1680,20 @@ impl AppState {
         }
     }
 
+    /// Whether the active tool is typing text.
+    pub(crate) fn is_typing(&self) -> bool {
+        self.tab().and_then(|tab| tab.tools.get(&self.active_tool)).is_some_and(|t| t.is_editing())
+    }
+
+    /// Run the Edit command `action` in the typing session open in the active
+    /// tab, or answer `false` and run nothing (`tools::run_in_text_session`).
+    pub(crate) fn run_in_text_session(&mut self, action: &str) -> bool {
+        let kind = self.active_tool;
+        let Some(tab) = self.tab_mut() else { return false };
+        let Some(tool) = tab.tools.get_mut(&kind) else { return false };
+        crate::tools::run_in_text_session(tool.as_mut(), &mut tab.model, action)
+    }
+
     /// Push the Character panel state to the selected text element(s) —
     /// FIELD-SCOPED.
     ///

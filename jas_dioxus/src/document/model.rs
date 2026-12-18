@@ -410,6 +410,8 @@ pub struct Model {
     /// `journal_head != saved_journal_head`, so undo back to the saved point
     /// reads as not-modified (OP_LOG.md §5/§9).
     saved_journal_head: usize,
+    /// See [`Model::edit_history`].
+    session_history: Option<(bool, bool)>,
     /// The transaction being accumulated between `begin_txn` and `commit_txn`.
     /// `gen_at_open` lets `commit_txn` cheaply detect a zero-write (no-op)
     /// transaction without serializing.
@@ -503,6 +505,7 @@ impl Default for Model {
             op_journal: Vec::new(),
             journal_head: 0,
             saved_journal_head: 0,
+            session_history: None,
             pending_txn: None,
             gesture: None,
             selected_since_commit: false,
@@ -565,6 +568,7 @@ impl Model {
             op_journal: Vec::new(),
             journal_head: 0,
             saved_journal_head: 0,
+            session_history: None,
             pending_txn: None,
             gesture: None,
             selected_since_commit: false,
@@ -1084,6 +1088,19 @@ impl Model {
                 self.journal_head += 1;
             }
         }
+    }
+
+    /// A typing session's own (can undo, can redo), set by the text tools while
+    /// one is open and `None` otherwise (row 532).
+    pub fn set_session_history(&mut self, history: Option<(bool, bool)>) {
+        self.session_history = history;
+    }
+
+    /// What the Edit menu's Undo and Redo can do NOW, the one answer every menu
+    /// shows: the typing session's history while text is being typed, because
+    /// both commands are the session's then (TYPE_TOOL.md), else the document's.
+    pub fn edit_history(&self) -> (bool, bool) {
+        self.session_history.unwrap_or((self.can_undo(), self.can_redo()))
     }
 
     /// True if there is at least one snapshot available to [`undo`]. An open

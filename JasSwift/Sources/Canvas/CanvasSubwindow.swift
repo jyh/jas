@@ -3195,6 +3195,8 @@ class CanvasNSView: NSView {
     /// by the SwiftUI wrapper / AppState.
     var artboardsPanelSelection: [String] = []
     var controller: Controller?
+    /// The clipboard the context menu uses; a test gives its own.
+    var pasteboard: NSPasteboard = .general
     var currentTool: Tool = .selection {
         didSet {
             guard oldValue != currentTool else { return }
@@ -4407,27 +4409,31 @@ class CanvasNSView: NSView {
         super.willOpenMenu(menu, with: event)
     }
 
+    // While text is being typed each of these is the session's, as its key is
+    // (row 532; TYPE_TOOL.md, Edit commands while typing).
     @objc private func contextCut(_ sender: Any?) {
-        guard let model = controller?.model else { return }
-        EditClipboard.cutSelection(model, confirmOrphaning: JasCommands.confirmOrphaningCut)
+        guard let model = controller?.model, !MenuActions.runInTextSession("cut", model: model) else { return }
+        EditClipboard.cutSelection(model, pasteboard: pasteboard, confirmOrphaning: JasCommands.confirmOrphaningCut)
     }
 
     @objc private func contextCopy(_ sender: Any?) {
-        guard let model = controller?.model else { return }
-        EditClipboard.copy(model: model)
+        guard let model = controller?.model, !MenuActions.runInTextSession("copy", model: model) else { return }
+        EditClipboard.copy(model: model, pasteboard: pasteboard)
     }
 
     @objc private func contextPaste(_ sender: Any?) {
-        guard let model = controller?.model else { return }
-        EditClipboard.paste(action: "paste", model: model)
+        guard let model = controller?.model, !MenuActions.runInTextSession("paste", model: model) else { return }
+        EditClipboard.paste(action: "paste", model: model, pasteboard: pasteboard)
     }
 
     @objc private func contextDelete(_ sender: Any?) {
+        // Delete's key is no command chord, so it is sent as itself.
+        if controller?.model.currentEditSession?.sendKey?("Delete", KeyMods()) == true { return }
         performDeleteSelection()
     }
 
     @objc private func contextSelectAll(_ sender: Any?) {
-        guard let model = controller?.model else { return }
+        guard let model = controller?.model, !MenuActions.runInTextSession("select_all", model: model) else { return }
         LayersPanel.dispatchYamlAction("select_all", model: model)
     }
 
