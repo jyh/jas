@@ -22,6 +22,7 @@ Rust ``jas_dioxus/src/document/op_apply.rs``.
 from __future__ import annotations
 
 import dataclasses
+import re
 from typing import Any
 
 from document.controller import Controller, selection_to_ids
@@ -1247,9 +1248,17 @@ def apply_select_by_ids(model: Model, ctrl: Controller, ids: list[str]) -> list[
 def _split_fragment_entry(entry):
     """A fragment's top-level entry as ``(layer name or None, children)``. A
     Layer contributes its non-empty name and its children; anything else is an
-    unnamed entry of one. Mirrors Rust ``split_fragment_entry``."""
-    from geometry.element import Layer
+    unnamed entry of one. What a layer WEARS (transform, opacity, blend, mask)
+    is how its children look, so they arrive in one group that wears it; its
+    lock is not worn. Mirrors Rust ``split_fragment_entry``."""
+    from geometry.element import BlendMode, Group, Layer, Transform
     if isinstance(entry, Layer):
+        wears = (entry.transform not in (None, Transform()) or entry.opacity != 1.0
+                 or entry.blend_mode != BlendMode.NORMAL or entry.mask is not None
+                 or entry.isolated_blending or entry.knockout_group)
+        if wears and entry.children:
+            worn = {f.name: getattr(entry, f.name) for f in dataclasses.fields(Group) if f.init}
+            return (entry.name or None, [Group(**{**worn, "locked": False, "name": entry.name or None})])
         return (entry.name or None, list(entry.children))
     return (None, [entry])
 
@@ -1367,12 +1376,23 @@ def apply_paste(model: Model, svg: str, offset: float, preserve_layers: bool) ->
     return _paste_run_apply(model, svg, offset, body)
 
 
+#: What a program may write before the root: an instruction, a comment, or a
+#: DOCTYPE, whose internal subset and quoted values may hold any ``>``.
+_BEFORE_THE_ROOT = re.compile(
+    r"""\s*(?:<\?.*?\?>|<!--.*?-->|<!(?!--)(?:"[^"]*"|'[^']*'|\[(?:"[^"]*"|'[^']*'|<!--.*?-->|[^\]"'])*\]|[^>\["'])*>)""",
+    re.DOTALL)
+
+
 def clipboard_text_is_svg(text: str) -> bool:
-    """A PREFIX test on the trimmed payload, never a parse attempt: markup
-    copied from a browser is text the artist wants as text. Mirrors Rust
-    ``clipboard_text_is_svg``."""
-    trimmed = text.strip()
-    return trimmed.startswith("<?xml") or trimmed.startswith("<svg")
+    """A test of how the payload BEGINS (its first element), never a parse
+    attempt: markup copied from a browser is text the artist wants as text.
+    Mirrors Rust ``clipboard_text_is_svg``."""
+    if text.strip().startswith("<?xml"):
+        return True
+    rest = text.lstrip("\ufeff")
+    while before := _BEFORE_THE_ROOT.match(rest):
+        rest = rest[before.end():]
+    return re.match(r"\s*<(?:[^\s:/>]+:)?svg(?=[\s/>])", rest) is not None
 
 
 def _paste_text_element_into(doc, text: str, offset: float):
