@@ -4759,6 +4759,7 @@ private let gestureFixtures = [
     "lasso_around_rect.json",
     "magic_wand_click.json",
     "partial_selection_marquee_corner.json",
+    "partial_selection_press.json",
     "partial_selection_marquee_in_scaled_group.json",
     "partial_selection_drag_corner_anchor.json",
     // A corner hit WHERE IT IS DRAWN, through a scaled group (2026-10-16);

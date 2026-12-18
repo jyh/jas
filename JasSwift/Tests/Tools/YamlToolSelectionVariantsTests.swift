@@ -124,7 +124,9 @@ private func layerRect(_ model: Model, _ idx: Int) -> Rect? {
     #expect(sel.first?.path == [0, 0])
     // The selection kind should include CP 0.
     #expect(sel.first?.kind.contains(0) == true)
-    #expect(model.canUndo)
+    // A selection is not an edit, as the lasso's and the wand's specs say.
+    // This arm asserted the opposite until 2026-12-18.
+    #expect(!model.canUndo && !model.isModified)
 }
 
 @Test func partialSelectionClickEmptyStartsMarquee() throws {

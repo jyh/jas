@@ -3273,7 +3273,9 @@ mod tests {
         assert_eq!(sel[0].path, vec![0, 0]);
         // The selection kind should include cp 0.
         assert!(sel[0].kind.contains(0));
-        assert!(model.can_undo());
+        // A selection is not an edit, as the lasso's and the wand's specs say.
+        // This arm asserted the opposite until 2026-12-18.
+        assert!(!model.can_undo() && !model.is_modified());
     }
 
     #[test]

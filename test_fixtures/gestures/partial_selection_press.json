@@ -1,0 +1,50 @@
+[
+  {
+    "_doc": [
+      "A click on a corner selects it. A selection is not an edit: nothing to undo."
+    ],
+    "name": "partial_selection_click_selects_a_point",
+    "setup_svg": "three_rects.svg",
+    "tool": "partial_selection",
+    "events": [
+      {"kind": "press", "x": 76, "y": 54},
+      {"kind": "release", "x": 76, "y": 54}
+    ],
+    "expected_json": "partial_selection_click_selects_a_point_expected.json",
+    "expected_can_undo": false
+  },
+  {
+    "_doc": [
+      "Shift adds the second corner; still nothing to undo."
+    ],
+    "name": "partial_selection_shift_click_adds_a_point",
+    "setup_svg": "three_rects.svg",
+    "tool": "partial_selection",
+    "events": [
+      {"kind": "press", "x": 76, "y": 54},
+      {"kind": "release", "x": 76, "y": 54},
+      {"kind": "press", "x": 22, "y": 12, "shift": true},
+      {"kind": "release", "x": 22, "y": 12, "shift": true}
+    ],
+    "expected_json": "partial_selection_shift_click_adds_a_point_expected.json",
+    "expected_can_undo": false
+  },
+  {
+    "_doc": [
+      "A corner dragged, then one Undo: the shape is back, its corner still selected, and nothing is",
+      "left to undo."
+    ],
+    "name": "partial_selection_drag_is_one_step",
+    "setup_svg": "three_rects.svg",
+    "tool": "partial_selection",
+    "events": [
+      {"kind": "press", "x": 76, "y": 54},
+      {"kind": "move", "x": 81, "y": 59, "dragging": true},
+      {"kind": "move", "x": 86, "y": 64, "dragging": true},
+      {"kind": "release", "x": 86, "y": 64},
+      {"kind": "key", "key": "Z", "ctrl": true}
+    ],
+    "expected_json": "partial_selection_drag_is_one_step_expected.json",
+    "expected_can_undo": false
+  }
+]
