@@ -82,9 +82,8 @@ private func artwork(_ doc: Document) -> String {
 /// THE ORDER of the one law (row 374, `MenuActions.revertDocument`; Rust
 /// `effects::revert_document`, the reference's `StateStore.revert_document`):
 /// an edit whose transaction is still OPEN is committed first, as its own
-/// step. Joined, the document reads unmodified (the cursor moves at a commit),
-/// so nothing would run; or one undo would take back the edit and the revert
-/// together. The saved version is read only once the document is modified.
+/// step. Joined, one undo would take back the edit and the revert together. The
+/// saved version is read only once the document is modified.
 @Test func revertDocumentCommitsAnOpenEditAsItsOwnStep() {
     let model = Model(document: documentForOpen(saved), filename: "/tmp/hull.svg")
     model.markSaved()
@@ -92,7 +91,7 @@ private func artwork(_ doc: Document) -> String {
     model.beginTxn()
     model.setDocument(Document(layers: [Layer(name: "L0", children: [])]))
     let edited = artwork(model.document)
-    #expect(model.isInTransaction && !model.isModified,
+    #expect(model.isInTransaction && model.journal.isEmpty,
             "control: the edit's transaction is open, so the cursor has not moved")
     #expect(MenuActions.revertDocument(model, saved: { saved }))
     #expect(!model.isInTransaction)

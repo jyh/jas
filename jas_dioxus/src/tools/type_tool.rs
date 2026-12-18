@@ -46,10 +46,6 @@ enum State {
 pub struct TypeTool {
     state: State,
     session: Option<TextEditSession>,
-    /// Whether the model has been snapshotted for the current edit session.
-    /// We snapshot lazily on the first content-modifying operation so that
-    /// merely clicking into a text element does not pollute the undo stack.
-    did_snapshot: bool,
     /// True iff the last pointer position is over an unlocked Text element.
     /// Drives the I-beam hover cursor when no session is active.
     hover_text: bool,
@@ -60,7 +56,6 @@ impl TypeTool {
         Self {
             state: State::Idle,
             session: None,
-            did_snapshot: false,
             hover_text: false,
         }
     }
@@ -175,14 +170,11 @@ impl TypeTool {
     }
 
     fn ensure_snapshot(&mut self, model: &mut Model) {
-        // Open the undo transaction lazily on the first content change of the
-        // session (OP_LOG.md Increment 1). begin_txn is idempotent while open, so
-        // every subsequent keystroke's sync_to_model rides this one checkpoint;
-        // end_session commits it. did_snapshot keeps this to a single call.
-        if !self.did_snapshot {
-            model.begin_txn();
-            self.did_snapshot = true;
-        }
+        // The session is one undo transaction, opened by its first content
+        // change and committed by end_session (OP_LOG.md Increment 1). Asked
+        // for at every change, because a save or an undo in the middle commits
+        // what there is; while one is open this does nothing.
+        model.begin_txn();
     }
 
     /// Re-apply the session's content to the model document. Caller is
@@ -216,7 +208,6 @@ impl TypeTool {
             cursor,
             now_ms(),
         ));
-        self.did_snapshot = false;
         Controller::select_element(model, &path);
     }
 
@@ -231,7 +222,6 @@ impl TypeTool {
     ) {
         // Inserting an element is itself a content change, so open the txn.
         model.begin_txn();
-        self.did_snapshot = true;
         let elem = empty_text_elem(x, y, width, height);
         let mut doc = model.document().clone();
         let layer_idx = doc.selected_layer;
@@ -259,7 +249,6 @@ impl TypeTool {
     fn end_session(&mut self, model: &mut Model) {
         model.commit_txn();
         self.session = None;
-        self.did_snapshot = false;
         self.state = State::Idle;
     }
 
@@ -1013,6 +1002,34 @@ mod tests {
                 assert_eq!(t.content(), "hello");
             }
         }
+    }
+
+    /// Text being typed is unsaved work before the session ends: until
+    /// 2026-12-18 the document read unmodified, so closing it lost the text
+    /// without asking (row 531). A save in the middle keeps what it wrote.
+    #[test]
+    fn text_being_typed_is_unsaved() {
+        let mut tool = TypeTool::new();
+        let mut model = model_with_text("hello", 100.0, 100.0);
+        tool.on_press(&mut model, 105.0, 105.0, false, false);
+        tool.on_release(&mut model, 105.0, 105.0, false, false);
+        let text = |m: &Model| match &*m.document().layers[0].children().unwrap()[0] {
+            Element::Text(t) => t.content(),
+            _ => panic!("not the text"),
+        };
+        assert!(tool.is_editing() && !model.is_modified(), "CONTROL: a session, nothing typed");
+        tool.on_key_event(&mut model, "X", KeyMods::default());
+        assert!(model.is_modified());
+        model.mark_saved();
+        let saved = text(&model);
+        assert!(!model.is_modified() && saved.contains('X'));
+        tool.on_key_event(&mut model, "Y", KeyMods::default());
+        tool.on_key_event(&mut model, "Z", KeyMods::default());
+        assert!(model.is_modified() && text(&model).contains("YZ"), "typed after the save");
+        tool.deactivate(&mut model);
+        assert!(model.is_modified());
+        model.undo();
+        assert_eq!((text(&model), model.is_modified()), (saved, false), "one Undo for both letters: the saved text");
     }
 
     #[test]

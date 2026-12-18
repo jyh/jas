@@ -18379,6 +18379,26 @@ mod tests {
         assert_eq!(open["params"]["index"], serde_json::json!(1), "{open}");
     }
 
+    /// The same while its text is still being typed (row 531): the typing is one
+    /// undo step, committed when it ends, and until 2026-12-18 nothing before
+    /// that counted as a change, so the tab closed and the text was lost.
+    #[test]
+    fn closing_a_tab_asks_while_its_text_is_being_typed() {
+        use crate::tools::tool::{KeyMods, ToolKind};
+        let mut st = three_tabs();
+        st.active_tab = 1;
+        let tab = &mut st.tabs[1];
+        let tool = tab.tools.get_mut(&ToolKind::Type).expect("the Type tool");
+        tool.on_press(&mut tab.model, 50.0, 50.0, false, false);
+        tool.on_release(&mut tab.model, 50.0, 50.0, false, false);
+        tool.on_key_event(&mut tab.model, "a", KeyMods::default());
+        assert!(tool.is_editing(), "CONTROL: the typing has not ended");
+        let deferred = request_close_tab(&mut st, 1);
+        assert_eq!(st.tabs.len(), 3);
+        let open = deferred.iter().find_map(|e| e.get("open_dialog")).expect("a dialog opens");
+        assert_eq!(open["id"], serde_json::json!("save_changes_tab"));
+    }
+
     /// `remove_tab` (actions.yaml) selects the tab to the LEFT of the one it
     /// removed, else the new first tab: `active_tab = param.index - 1` when
     /// the index is above 0, else 0. The tab removed is the active one, since

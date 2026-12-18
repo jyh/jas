@@ -172,3 +172,49 @@ private func makeCtx(_ model: Model = Model(),
     _ = tool.onKeyEvent(ctx, "Escape", KeyMods())
     #expect(!tool.isEditing())
 }
+
+// MARK: - Text being typed is unsaved work (row 531)
+
+/// Until 2026-12-18 the document read unmodified before the session ended, so
+/// closing it lost the text without asking. A save in the middle keeps what it
+/// wrote. Mirrors Rust `text_being_typed_is_unsaved` (tools/type_tool.rs).
+private func expectTypingIsUnsaved(_ tool: CanvasTool, _ ctx: ToolContext, _ content: (Element) -> String?) throws {
+    let m = ctx.model
+    func text() throws -> String { try #require(content(m.document.layers[0].children[0])) }
+    #expect(tool.isEditing() && !m.isModified, "CONTROL: a session, nothing typed")
+    _ = tool.onKeyEvent(ctx, "X", KeyMods())
+    #expect(m.isModified)
+    m.markSaved()
+    let saved = try text()
+    #expect(!m.isModified && saved.contains("X"))
+    _ = tool.onKeyEvent(ctx, "Y", KeyMods())
+    _ = tool.onKeyEvent(ctx, "Z", KeyMods())
+    let typed = try text()
+    #expect(m.isModified && typed.contains("YZ"), "typed after the save")
+    tool.deactivate(ctx)
+    #expect(m.isModified)
+    m.undo()
+    let undone = try text()
+    #expect(undone == saved && !m.isModified, "one Undo for both letters: the saved text")
+}
+
+@Test func textBeingTypedIsUnsaved() throws {
+    let existing = Text(x: 0, y: 0, content: "hello", fill: Fill(color: Color(r: 0, g: 0, b: 0)))
+    let model = Model(document: Document(layers: [Layer(name: "L", children: [.text(existing)])]))
+    let (ctx, _, _) = makeCtx(model, hitTestText: { _ in ([0, 0], existing) })
+    let tool = TypeTool()
+    tool.onPress(ctx, x: 5, y: 5, shift: false, alt: false)
+    tool.onRelease(ctx, x: 5, y: 5, shift: false, alt: false)
+    try expectTypingIsUnsaved(tool, ctx) { if case .text(let t) = $0 { return t.content } else { return nil } }
+}
+
+@Test func textBeingTypedOnAPathIsUnsaved() throws {
+    let existing = Element.textPath(TextPath(d: [.moveTo(0, 100), .lineTo(200, 100)], content: "hello", startOffset: 0,
+                                             fontSize: 16, fill: Fill(color: Color(r: 0, g: 0, b: 0))))
+    let model = Model(document: Document(layers: [Layer(name: "L", children: [existing])]))
+    let (ctx, _, _) = makeCtx(model, hitTestPathCurve: { _, _ in ([0, 0], existing) })
+    let tool = TypeOnPathTool()
+    tool.onPress(ctx, x: 50, y: 100, shift: false, alt: false)
+    tool.onRelease(ctx, x: 50, y: 100, shift: false, alt: false)
+    try expectTypingIsUnsaved(tool, ctx) { if case .textPath(let t) = $0 { return t.content } else { return nil } }
+}

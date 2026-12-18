@@ -1027,13 +1027,10 @@ impl Model {
         // proposal itself: otherwise a later accept would restore the document
         // held before the undo and silently revert it (law `undo_withdraws`).
         self.withdraw_proposal();
-        // During a drag, Undo takes back what the drag has done so far.
-        self.settle_gesture();
-        // History navigation ends any open edit context, so the next edit
-        // self-brackets fresh (OP_LOG.md Increment 1: keeps in_txn honest after
-        // undo, so a post-undo edit clears redo via its own commit).
-        self.in_txn = false;
-        self.pending_txn = None;
+        // History navigation ends any open edit context: what a drag or a
+        // typing session has done so far becomes a step, and Undo takes back
+        // that one.
+        self.settle();
         // History navigation abandons a live drag: its baseline describes a
         // document that is no longer the one being edited.
         self.live_baseline = None;
@@ -1066,9 +1063,7 @@ impl Model {
     /// empty (e.g. after any new edit, which clears redo).
     pub fn redo(&mut self) {
         self.withdraw_proposal();
-        self.settle_gesture();
-        self.in_txn = false;
-        self.pending_txn = None;
+        self.settle();
         self.live_baseline = None;
         if let Some(next) = self.redo_stack.pop() {
             self.undo_stack.push(self.checkpoint());
@@ -1091,16 +1086,16 @@ impl Model {
         }
     }
 
-    /// True if there is at least one snapshot available to [`undo`]. A gesture
-    /// that has taken its snapshot and changed nothing yet is not one.
+    /// True if there is at least one snapshot available to [`undo`]. An open
+    /// transaction that has changed nothing yet is not one.
     pub fn can_undo(&self) -> bool {
-        let idle = self.parked_txn().is_some_and(|p| p.gen_at_open == self.generation);
+        let idle = self.open_txn().is_some() && !self.has_open_edits();
         self.undo_stack.len() > usize::from(idle)
     }
 
     /// True if there is at least one undone snapshot available to [`redo`].
     pub fn can_redo(&self) -> bool {
-        !self.redo_stack.is_empty() && !self.gesture_has_edits()
+        !self.redo_stack.is_empty() && !self.has_open_edits()
     }
 
     /// True if the document has unsaved committed edits. The unified
@@ -1108,17 +1103,21 @@ impl Model {
     /// journal **cursor** rather than a monotonic counter — so an undo back to
     /// the saved point reads as not-modified, and a non-undoable write
     /// (selection / preview / live-drag, via `set_document_unbracketed`) does
-    /// not mark the document modified (it moves no transaction). A drag that has
-    /// changed the document counts before its release.
+    /// not mark the document modified (it moves no transaction). What a drag or
+    /// a typing session has changed counts before it ends: closing the document
+    /// then would lose it (row 531).
     pub fn is_modified(&self) -> bool {
-        self.journal_head != self.saved_journal_head || self.gesture_has_edits()
+        self.journal_head != self.saved_journal_head || self.has_open_edits()
     }
 
     /// Record the current journal cursor as the on-disk baseline, after which
     /// [`is_modified`] returns `false` until the next committed edit (or until
     /// undo/redo move the cursor off this point). Call after a successful save.
+    ///
+    /// The file holds what an open drag or typing session has done so far, so
+    /// that is committed first and the baseline is after it.
     pub fn mark_saved(&mut self) {
-        self.settle_gesture();
+        self.settle();
         self.saved_journal_head = self.journal_head;
     }
 
@@ -1171,7 +1170,7 @@ impl Model {
     /// Increment 2), so the label serializes into the journal artifact. Naming
     /// is idempotent: re-labeling an existing name re-points it here.
     pub fn label_version(&mut self, name: &str) {
-        self.settle_gesture();
+        self.settle();
         // Stamp the label onto the most-recent committed transaction, if any
         // (a version at the origin labels no transaction).
         if self.journal_head > 0 {
@@ -1245,7 +1244,7 @@ impl Model {
         if self.in_txn {
             return;
         }
-        self.settle_gesture();
+        self.settle();
         // An artist edit withdraws a pending proposal BEFORE its checkpoint is
         // taken, so the edit applies to the document the artist saw before the
         // preview, never on top of it (docs/AGENT_API.md §2: withdraw, never
@@ -1287,7 +1286,7 @@ impl Model {
     // Between two events it is PARKED: `in_txn` is false and the document is
     // the drag so far. Anything else that edits, undoes or saves then finds a
     // settled document: it commits the parked work as a step and goes first
-    // (`settle_gesture`), and the rest of the drag is a step after it. So a
+    // (`settle`), and the rest of the drag is a step after it. So a
     // release that never arrives cannot swallow later edits either.
 
     /// A pointer gesture begins (a press). One still in flight, its release
@@ -1300,7 +1299,7 @@ impl Model {
     /// The gesture ends (its release has run, or the tool is left): what it did
     /// is one undo step, and none when it changed nothing.
     pub fn end_gesture(&mut self) {
-        self.settle_gesture();
+        self.settle_parked();
         self.gesture = None;
     }
 
@@ -1347,17 +1346,25 @@ impl Model {
         self.pending_txn.as_ref().is_some_and(|p| p.held)
     }
 
-    fn parked_txn(&self) -> Option<&PendingTxn> {
-        self.gesture.as_ref().and_then(|g| g.parked.as_ref())
+    /// The transaction not committed yet: the open one, or a gesture's between
+    /// two of its events.
+    fn open_txn(&self) -> Option<&PendingTxn> {
+        self.pending_txn.as_ref().or_else(|| self.gesture.as_ref()?.parked.as_ref())
     }
 
-    /// Whether the gesture in flight has written since its snapshot.
-    fn gesture_has_edits(&self) -> bool {
-        self.parked_txn().is_some_and(|p| p.gen_at_open != self.generation)
+    /// Whether it has written.
+    fn has_open_edits(&self) -> bool {
+        self.open_txn().is_some_and(|p| p.gen_at_open != self.generation)
     }
 
-    /// Commit what the gesture in flight has done so far as a step of its own.
-    fn settle_gesture(&mut self) {
+    /// Commit it: what it has done so far is a step of its own.
+    fn settle(&mut self) {
+        self.commit_txn();
+        self.settle_parked();
+    }
+
+    /// Commit what the gesture in flight has done so far.
+    fn settle_parked(&mut self) {
         if let Some(parked) = self.gesture.as_mut().and_then(|g| g.parked.take()) {
             self.pending_txn = Some(parked);
             self.in_txn = true;
@@ -1537,7 +1544,7 @@ impl Model {
         if let Some(p) = &self.pending_proposal {
             return Err(ProposalRefusal::AnotherPending(p.id.clone()));
         }
-        if self.in_txn || self.parked_txn().is_some() {
+        if self.open_txn().is_some() {
             return Err(ProposalRefusal::TransactionOpen);
         }
         let held = self.document.clone();
@@ -2912,6 +2919,51 @@ mod tests {
         let mut m = mid_drag(false);
         m.label_version("v");
         assert_eq!((m.journal()[0].label.as_deref(), m.versions()[0].journal_head), (Some("v"), 1));
+    }
+
+    // --- A transaction still open, as a typing session's is until it ends
+    // (row 531). Swift: the arms of the same names.
+
+    #[test]
+    fn an_open_edit_counts_as_unsaved() {
+        let mut m = Model::default();
+        m.begin_txn();
+        assert!(!m.is_modified() && !m.can_undo(), "opened, nothing written");
+        m.set_document(layers(2));
+        assert!(m.is_modified() && m.can_undo());
+        m.commit_txn();
+        assert!(m.is_modified() && m.can_undo());
+    }
+
+    #[test]
+    fn saving_saves_what_an_open_transaction_holds() {
+        let mut m = Model::default();
+        m.begin_txn();
+        m.set_document(layers(2));
+        m.mark_saved();
+        assert!(!m.is_modified(), "it is in the file");
+        m.begin_txn();
+        m.set_document(layers(3));
+        m.commit_txn();
+        assert!(m.is_modified());
+        m.undo();
+        assert_eq!((m.document().layers.len(), m.is_modified()), (2, false), "one Undo: the saved document");
+    }
+
+    #[test]
+    fn undo_takes_back_an_open_edit_and_no_more() {
+        let mut m = Model::default();
+        m.edit_document(layers(2));
+        m.mark_saved();
+        m.begin_txn();
+        m.set_document(layers(3));
+        m.undo();
+        assert_eq!((m.document().layers.len(), m.is_modified(), m.in_txn()), (2, false, false), "the saved document");
+        m.redo();
+        assert_eq!((m.document().layers.len(), m.is_modified()), (3, true));
+        m.undo();
+        m.undo();
+        assert_eq!((m.document().layers.len(), m.is_modified(), m.can_undo()), (1, true, false));
     }
 
     #[test]

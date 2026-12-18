@@ -49,7 +49,6 @@ enum State {
 pub struct TypeOnPathTool {
     state: State,
     session: Option<TextEditSession>,
-    did_snapshot: bool,
     hover_textpath: bool,
     hover_path: bool,
 }
@@ -59,7 +58,6 @@ impl TypeOnPathTool {
         Self {
             state: State::Idle,
             session: None,
-            did_snapshot: false,
             hover_textpath: false,
             hover_path: false,
         }
@@ -159,12 +157,11 @@ impl TypeOnPathTool {
     }
 
     fn ensure_snapshot(&mut self, model: &mut Model) {
-        // Lazily open the session's undo transaction on first edit; end_session
-        // commits it (OP_LOG.md Increment 1). begin_txn is idempotent while open.
-        if !self.did_snapshot {
-            model.begin_txn();
-            self.did_snapshot = true;
-        }
+        // The session is one undo transaction, opened by its first content
+        // change and committed by end_session (OP_LOG.md Increment 1). Asked
+        // for at every change, because a save or an undo in the middle commits
+        // what there is; while one is open this does nothing.
+        model.begin_txn();
     }
 
     fn sync_to_model(&self, model: &mut Model) {
@@ -188,7 +185,6 @@ impl TypeOnPathTool {
             cursor,
             now_ms(),
         ));
-        self.did_snapshot = false;
         Controller::select_element(model, &path);
     }
 
@@ -196,7 +192,6 @@ impl TypeOnPathTool {
     /// then start an editing session.
     fn begin_session_convert_path(&mut self, model: &mut Model, path: Vec<usize>, d: Vec<PathCommand>, click_offset: f64) {
         model.begin_txn();
-        self.did_snapshot = true;
         let mut new_tp = empty_text_path_elem(d);
         new_tp.start_offset = click_offset;
         let new_doc = model
@@ -216,7 +211,6 @@ impl TypeOnPathTool {
     /// Insert a brand new empty TextPath built from a drag gesture.
     fn begin_session_new_curve(&mut self, model: &mut Model, d: Vec<PathCommand>) {
         model.begin_txn();
-        self.did_snapshot = true;
         let new_tp = empty_text_path_elem(d);
         let mut doc = model.document().clone();
         let layer_idx = doc.selected_layer;
@@ -243,7 +237,6 @@ impl TypeOnPathTool {
     fn end_session(&mut self, model: &mut Model) {
         model.commit_txn();
         self.session = None;
-        self.did_snapshot = false;
         self.state = State::Idle;
     }
 
@@ -936,6 +929,34 @@ mod tests {
         tool.on_release(&mut model, 50.0, 100.0, false, false);
         assert!(tool.session.is_some());
         assert_eq!(tool.session.as_ref().unwrap().content, "abc");
+    }
+
+    /// Text being typed is unsaved work before the session ends: until
+    /// 2026-12-18 the document read unmodified, so closing it lost the text
+    /// without asking (row 531). A save in the middle keeps what it wrote.
+    #[test]
+    fn text_being_typed_is_unsaved() {
+        let mut tool = TypeOnPathTool::new();
+        let mut model = model_with_textpath("hello");
+        tool.on_press(&mut model, 50.0, 100.0, false, false);
+        tool.on_release(&mut model, 50.0, 100.0, false, false);
+        let text = |m: &Model| match &*m.document().layers[0].children().unwrap()[0] {
+            Element::TextPath(t) => t.content(),
+            _ => panic!("not the text"),
+        };
+        assert!(tool.is_editing() && !model.is_modified(), "CONTROL: a session, nothing typed");
+        tool.on_key_event(&mut model, "X", KeyMods::default());
+        assert!(model.is_modified());
+        model.mark_saved();
+        let saved = text(&model);
+        assert!(!model.is_modified() && saved.contains('X'));
+        tool.on_key_event(&mut model, "Y", KeyMods::default());
+        tool.on_key_event(&mut model, "Z", KeyMods::default());
+        assert!(model.is_modified() && text(&model).contains("YZ"), "typed after the save");
+        tool.deactivate(&mut model);
+        assert!(model.is_modified());
+        model.undo();
+        assert_eq!((text(&model), model.is_modified()), (saved, false), "one Undo for both letters: the saved text");
     }
 
     #[test]

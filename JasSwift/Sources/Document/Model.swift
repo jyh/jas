@@ -764,10 +764,10 @@ public class Model: ObservableObject {
     /// §5/§9 semantics: `journalHead != savedJournalHead`, the journal CURSOR
     /// rather than a document-identity compare — so an undo back to the saved
     /// point reads as not-modified, and a non-undoable selection-only write that
-    /// does not snapshot does not mark the document modified. A drag that has
-    /// changed the document counts before its release. Mirrors Rust's
-    /// `is_modified`.
-    public var isModified: Bool { journalHead != savedJournalHead || gestureHasEdits }
+    /// does not snapshot does not mark the document modified. What a drag or a
+    /// typing session has changed counts before it ends: closing the document
+    /// then would lose it (row 531). Mirrors Rust's `is_modified`.
+    public var isModified: Bool { journalHead != savedJournalHead || hasOpenEdits }
 
     public init(document: Document = Document(), filename: String? = nil) {
         // Build the companion index BEFORE assigning `document`, because the
@@ -834,8 +834,11 @@ public class Model: ObservableObject {
         }
     }
 
+    /// Record the current state as the file's. The file holds what an open drag
+    /// or typing session has done so far, so that is committed first and the
+    /// baseline is after it. Mirrors Rust's `mark_saved`.
     public func markSaved() {
-        settleGesture()
+        settle()
         // OP_LOG.md §9: record the current journal cursor as the on-disk
         // baseline, after which `isModified` returns false until the next
         // committed edit (or until undo/redo move the cursor off this point).
@@ -937,7 +940,7 @@ public class Model: ObservableObject {
     public func propose(id: String, actor: String, name: String,
                         ops: [[String: Any]]) -> ProposalRefusal? {
         if let p = pendingProposal { return .anotherPending(p.id) }
-        if inTxn || gesture?.parked != nil { return .transactionOpen }
+        if openTxn != nil { return .transactionOpen }
         let held = document
         let controller = Controller(model: self)
         beginTxn()
@@ -1042,13 +1045,10 @@ public class Model: ObservableObject {
         // History navigation bypasses beginTxn, so it withdraws a pending
         // proposal itself (law `undo_withdraws`). Mirrors Rust.
         withdrawProposal()
-        // During a drag, Undo takes back what the drag has done so far.
-        settleGesture()
-        // History navigation ends any open edit context, so the next edit
-        // self-brackets fresh (OP_LOG.md Increment 1: keeps inTxn honest after
-        // undo). Mirrors Rust `undo` clearing in_txn / pending_txn.
-        inTxn = false
-        pendingTxn = nil
+        // History navigation ends any open edit context: what a drag or a
+        // typing session has done so far becomes a step, and Undo takes back
+        // that one. Mirrors Rust `undo`.
+        settle()
         // History navigation abandons a live drag: its baseline describes a
         // document that is no longer the one being edited. Mirrors Rust.
         liveBaseline = nil
@@ -1076,9 +1076,7 @@ public class Model: ObservableObject {
 
     public func redo() {
         withdrawProposal()
-        settleGesture()
-        inTxn = false
-        pendingTxn = nil
+        settle()
         liveBaseline = nil
         guard let next = redoStack.popLast() else { return }
         undoStack.append(checkpoint())
@@ -1096,13 +1094,10 @@ public class Model: ObservableObject {
         journalHead += 1
     }
 
-    /// Whether there is a step to undo. A gesture that has taken its snapshot
-    /// and changed nothing yet is not one.
-    public var canUndo: Bool {
-        let idle = gesture?.parked.map { $0.genAtBegin == generation } ?? false
-        return undoStack.count > (idle ? 1 : 0)
-    }
-    public var canRedo: Bool { !redoStack.isEmpty && !gestureHasEdits }
+    /// Whether there is a step to undo. An open transaction that has changed
+    /// nothing yet is not one.
+    public var canUndo: Bool { undoStack.count > (openTxn != nil && !hasOpenEdits ? 1 : 0) }
+    public var canRedo: Bool { !redoStack.isEmpty && !hasOpenEdits }
 
     // MARK: - Transaction journal (OP_LOG.md Increment 2, full journal)
     //
@@ -1132,7 +1127,7 @@ public class Model: ObservableObject {
     /// no-op), so many edits can ride one checkpoint. Mirrors Rust's `begin_txn`.
     public func beginTxn() {
         if inTxn { return }
-        settleGesture()
+        settle()
         // An artist edit withdraws a pending proposal BEFORE its checkpoint is
         // taken (docs/AGENT_API.md §2: withdraw, never rebase). Mirrors Rust.
         withdrawProposal()
@@ -1166,9 +1161,9 @@ public class Model: ObservableObject {
     // Between two events it is PARKED: `inTxn` is false and the document is the
     // drag so far. Anything else that edits, undoes or saves then finds a
     // settled document: it commits the parked work as a step and goes first
-    // (``settleGesture()``), and the rest of the drag is a step after it. So a
+    // (``settle()``), and the rest of the drag is a step after it. So a
     // release that never arrives cannot swallow later edits either. Mirrors
-    // Rust's `begin_gesture` .. `settle_gesture`.
+    // Rust's `begin_gesture` .. `settle`.
 
     /// A pointer gesture begins (a press). One still in flight, its release
     /// lost, ends here.
@@ -1180,7 +1175,7 @@ public class Model: ObservableObject {
     /// The gesture ends (its release has run, or the tool is left): what it did
     /// is one undo step, and none when it changed nothing.
     public func endGesture() {
-        settleGesture()
+        settleParked()
         gesture = nil
     }
 
@@ -1221,11 +1216,21 @@ public class Model: ObservableObject {
     /// batch's to commit.
     public var txnIsHeld: Bool { pendingTxn?.held ?? false }
 
-    /// Whether the gesture in flight has written since its snapshot.
-    private var gestureHasEdits: Bool { gesture?.parked.map { $0.genAtBegin != generation } ?? false }
+    /// The transaction not committed yet: the open one, or a gesture's between
+    /// two of its events.
+    private var openTxn: PendingTxn? { pendingTxn ?? gesture?.parked }
 
-    /// Commit what the gesture in flight has done so far as a step of its own.
-    private func settleGesture() {
+    /// Whether it has written.
+    private var hasOpenEdits: Bool { openTxn.map { $0.genAtBegin != generation } ?? false }
+
+    /// Commit it: what it has done so far is a step of its own.
+    private func settle() {
+        commitTxn()
+        settleParked()
+    }
+
+    /// Commit what the gesture in flight has done so far.
+    private func settleParked() {
         guard let parked = gesture?.parked else { return }
         gesture?.parked = nil
         pendingTxn = parked
@@ -1423,7 +1428,7 @@ public class Model: ObservableObject {
     /// is idempotent: re-labeling an existing name re-points it here. Mirrors
     /// Rust's `label_version`.
     public func labelVersion(_ name: String) {
-        settleGesture()
+        settle()
         // Stamp the label onto the most-recent committed transaction, if any
         // (a version at the origin labels no transaction).
         if journalHead > 0, journalHead - 1 < opJournal.count {

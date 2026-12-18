@@ -1663,6 +1663,22 @@ class StateStore:
         for key, empty in (("layers", []), ("selected_layer", 0), ("selection", [])):
             document.setdefault(key, empty)
 
+    def _is_modified(self) -> bool:
+        """Whether the held Model has changes its file does not. The layer keeps
+        the last op's transaction OPEN and the Model's own flag moves at a
+        commit, so an edit in it is asked for here: ``close_tab`` would
+        otherwise close an edited document without asking (row 531). The active
+        ports' models answer the same (Rust ``Model::is_modified``)."""
+        from dataclasses import replace
+        model = self._model
+        if model is None:
+            return False
+        if model.is_modified or not model.in_txn:
+            return model.is_modified
+        # A selection and the active layer are not edits.
+        before, now = model._pending_txn.doc_at_begin, model.document
+        return replace(before, selection=now.selection, selected_layer=now.selected_layer) != now
+
     def hold_saved_document(self, document: dict) -> None:
         """The host's report that the active document was opened from, or saved
         as, a version that OPENS to ``document`` (test JSON): File > Revert
@@ -1693,10 +1709,9 @@ class StateStore:
         modified flag, then the saved version. The layer keeps a transaction
         OPEN between ops (``apply_op``), so the edit before a revert is not yet
         journaled when it runs: it is committed first, as its own step. Joined,
-        the document would read unmodified (the cursor moves at a commit) and
-        nothing would run, or one undo would take back the edit and the revert
-        together. Keys the op bridge does not produce are the saved version's,
-        never the edited document's."""
+        one undo would take back the edit and the revert together. Keys the op
+        bridge does not produce are the saved version's, never the edited
+        document's."""
         if self._document is None:
             return False
         import json
@@ -2215,7 +2230,7 @@ class StateStore:
             bool(sel_paths)
             and all(len(p) > 1 and p[:-1] == sel_paths[0][:-1] for p in sel_paths)
         )
-        is_modified = self._model is not None and self._model.is_modified
+        is_modified = self._is_modified()
         filename = self._model.filename if self._model is not None else self._filename
         if filename is None:
             _op_layer_on_path()
