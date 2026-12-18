@@ -2238,17 +2238,15 @@ private func jsonTypeName(_ v: Any) -> String {
     }
 }
 
-// MARK: - Per-frame drag coalescing (OP_LOG.md §9 follow-up)
+// MARK: - Coalescing at the commit (OP_LOG.md §9 follow-up)
 //
-// A live drag commits ONE transaction PER FRAME (selection.yaml fires
-// doc.snapshot only on the first mousemove; each on_mousemove is its own
-// runEffects batch that beginTxns + commits), so a drag of N frames lands as N
-// consecutive single-op move transactions in the journal — and N undo steps.
-// `Model.commitTxn` coalesces ADJACENT same-gesture move transactions
-// (move_selection / move_by_ids) into ONE summed-delta translate, collapsing the
-// N undo steps into one. The txns-form below commits each frame SEPARATELY, so
-// the SECOND commit triggers coalescing into the first. Mirrors the Rust
-// cross_language_test.rs registrations.
+// `Model.commitTxn` folds ADJACENT move transactions of one selection, under one
+// name, into ONE summed-delta translate and one undo step. A run of nudges is
+// the live case; a drag's frames were too until a gesture held its transaction
+// to the release (row 526), and these fixtures still spell the frames that way.
+// The txns-form below commits each frame SEPARATELY, so the SECOND commit
+// triggers coalescing into the first. Mirrors the Rust cross_language_test.rs
+// registrations.
 
 /// The dx/dy of a journal transaction's LAST op (the move being summed).
 private func lastOpDelta(_ txn: Transaction) -> (Double, Double) {
@@ -4760,6 +4758,7 @@ private let gestureFixtures = [
     "magic_wand_click.json",
     "partial_selection_marquee_corner.json",
     "partial_selection_press.json",
+    "one_drag_one_step.json",
     "partial_selection_marquee_in_scaled_group.json",
     "partial_selection_drag_corner_anchor.json",
     // A corner hit WHERE IT IS DRAWN, through a scaled group (2026-10-16);
@@ -5107,6 +5106,97 @@ private func assertGestureTest(_ tc: [String: Any]) {
     // The shared check `assertActionCanUndo` reads the same key, and names
     // the gesture corpus in its message (row 246).
     assertActionCanUndo(tc, model, kind: "Gesture")
+    // `expected_undo_steps`: how many undo steps the gesture left, and that
+    // undoing them all gives back the artwork it started from (row 526).
+    if let want = tc["expected_undo_steps"] {
+        let start = gestureStart(tc)
+        #expect(drainUndo(model) == corpusInt(want), "Gesture test '\(name)': undo steps")
+        #expect(artwork(model) == start, "Gesture test '\(name)': every step undone")
+    }
+}
+
+/// The document without its selection: what an undo step is about.
+private func artwork(_ model: Model) -> String {
+    documentToTestJson(model.document.replacing(selection: []))
+}
+
+/// The artwork a gesture case starts from.
+private func gestureStart(_ tc: [String: Any]) -> String {
+    var tc = tc
+    tc["events"] = [[String: Any]]()
+    return artwork(runGestureModel(tc))
+}
+
+/// Undo until nothing is left; how many steps there were.
+private func drainUndo(_ model: Model) -> Int {
+    var steps = 0
+    while model.canUndo {
+        model.undo()
+        steps += 1
+    }
+    return steps
+}
+
+/// A case's events as a mouse delivers them: each dragging move in four frames.
+/// The corpus writes most drags as one move, which cannot show a step per frame
+/// (row 526). Mirrors Rust `in_frames`.
+private func inFrames(_ events: [[String: Any]]) -> [[String: Any]] {
+    var out: [[String: Any]] = []
+    for e in events {
+        if let prev = out.last, e["kind"] as? String == "move", corpusFlag(e["dragging"]) {
+            for k in 1..<4 {
+                var frame = e
+                for axis in ["x", "y"] {
+                    let (from, to) = (corpusNumber(prev[axis])!, corpusNumber(e[axis])!)
+                    frame[axis] = NSNumber(value: from + (to - from) * Double(k) / 4)
+                }
+                out.append(frame)
+            }
+        }
+        out.append(e)
+    }
+    return out
+}
+
+/// ONE DRAG, ONE UNDO STEP, over every drag of the gesture corpus, each in the
+/// frames a mouse delivers (row 526; workspace/tools/README.md, "A pointer
+/// gesture is one transaction"). One Undo gives back the artwork; so does Escape
+/// before the release, and so does choosing another tool, and those two leave no
+/// step. The Smooth tool keeps its work on both (SMOOTH_TOOL.md), as one step.
+/// Mirrors Rust `gesture_corpus_one_drag_is_one_undo_step`.
+@Test func gestureCorpusOneDragIsOneUndoStep() throws {
+    var drags = 0
+    for fixture in gestureFixtures {
+        let data = readFixture("gestures/\(fixture)").data(using: .utf8)!
+        for tc in try JSONSerialization.jsonObject(with: data) as! [[String: Any]] {
+            let events = tc["events"] as! [[String: Any]]
+            func count(_ kind: String) -> Int { events.filter { $0["kind"] as? String == kind }.count }
+            let drag = events.contains { $0["kind"] as? String == "move" && corpusFlag($0["dragging"]) }
+            if !drag || count("key") > 0 || count("double_click") > 0 { continue }
+            drags += 1
+            let (name, start, frames) = (tc["name"] as! String, gestureStart(tc), inFrames(events))
+            func run(_ events: [[String: Any]]) -> (changed: Bool, steps: Int, back: Bool) {
+                var tc = tc
+                tc["events"] = events
+                let model = runGestureModel(tc)
+                let changed = artwork(model) != start
+                let steps = drainUndo(model)
+                return (changed, steps, artwork(model) == start)
+            }
+            let whole = run(frames)
+            let want = tc["expected_undo_steps"].flatMap { corpusInt($0) } ?? (whole.changed ? 1 : 0)
+            #expect(whole.steps == want && whole.back, "\(name): \(whole), not \(want) undo steps")
+            // A case of several strokes ends more than one gesture.
+            if count("press") > 1 { continue }
+            let keeps = tc["tool"] as? String == "smooth"
+            for (what, key) in [("Escape", "Escape"), ("another tool", "V")] {
+                let cut = run(frames.dropLast() + [["kind": "key", "key": key], frames.last!])
+                #expect(cut.changed == keeps && cut.steps == (keeps ? 1 : 0) && cut.back,
+                        "\(name): \(what) before the release: \(cut)")
+            }
+        }
+    }
+    #expect(drags >= 60, "only \(drags) drags read from the corpus")
 }
 
 /// Inc-1 of the shared gesture-fixture corpus: replay each fixture's pointer
@@ -5186,7 +5276,8 @@ private let scriptFixtures = ["paragraph.left_indent.json", "paragraph.right_ind
     "boolean.union_slanted_polygons.json", "boolean.make_and_expand_compound.json",
     "artboard.drag_carries_a_turned_layers_member.json",
     // Rows 523 and 524 (12-18): worked out from ARTBOARD_TOOL.md, by no port. Each was red here first.
-    "artboard.drag_then_undo.json", "artboard.alt_drag_duplicates.json"]
+    "artboard.drag_then_undo.json", "artboard.alt_drag_duplicates.json",
+    "path_eraser.drag_then_undo.json"]
 
 /// One menu step, `{"menu": <item id>}`: the menubar item's action, run as the
 /// live menu runs it (``MenuActions/run``, Rust `menu_native::run`). True when
@@ -6020,10 +6111,9 @@ private func assertStreamPin(_ fx: [String: Any]) {
 
 // ===============================================================
 // ALT-COPY drag gesture: ONE undo step. The Selection tool's
-// alt-drag-copy lays a `copy_selection` op mid-gesture; the per-frame
-// drag coalescer (Rule 2 / drop_round_tripped_move_before_copy) refuses
-// to bridge across a copy, so the whole select->drag->alt->move->release
-// gesture must collapse to exactly ONE undo step: one undo restores the
+// alt-drag-copy lays a `copy_selection` op mid-gesture, and its post-copy
+// moves once landed as a SEPARATE undo step. The whole
+// select->drag->alt->move->release gesture must be exactly ONE: one undo restores the
 // pre-gesture document (original in place, copy gone). Drives the
 // production CanvasTool seam via `runGestureModel`, then asserts undo on
 // the Model. Mirrors Rust `gesture_alt_mid_drag_copy_is_one_undo_step`
@@ -6059,8 +6149,8 @@ private func beforeDragOracle() -> String {
 /// original, then hold Option, then keep dragging the copy, then release.
 /// Must collapse to ONE undo step. This is the end-to-end proof the MOVE
 /// seam now carries `alt` (so selection.yaml's mid-drag copy branch fires)
-/// AND that Rule 2 (drop_round_tripped_move_before_copy) collapses the
-/// gesture to a single undo step. Mirrors Rust
+/// AND that the moves the preview restore undid leave the record, so the
+/// gesture is the copy alone, one undo step. Mirrors Rust
 /// `gesture_alt_mid_drag_copy_is_one_undo_step`.
 @Test func gestureAltMidDragCopyIsOneUndoStep() {
     // two_rects.svg: rect[0] spans doc 0..72; press (36,36) hits its center.

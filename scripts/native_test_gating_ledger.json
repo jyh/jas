@@ -132,6 +132,11 @@
       "reason": "THE GESTURE CONFORMANCE CORPUS. Pure fixture replay against pinned goldens -- it drives no frontend of its own.",
       "blocked_by": "crate::recorder::replay::run_gesture_case, via run_gesture_model. replay.rs is NATIVE as of 2026-07-31; run_gesture_case itself is function-gated because it drives tools::tool::CanvasTool. It comes home with the `tools` split, not before."
     },
+    "jas_dioxus/src/cross_language_test.rs::gesture_corpus_one_drag_is_one_undo_step": {
+      "kind": "debt",
+      "reason": "ONE DRAG, ONE UNDO STEP over every drag of the gesture corpus (row 526). Pure fixture replay through the same runner as gesture_corpus; it drives no frontend of its own. The transaction it checks has native arms in document/model.rs.",
+      "blocked_by": "crate::recorder::replay::run_gesture_case, as gesture_corpus: it drives tools::tool::CanvasTool and comes home with the `tools` split."
+    },
     "jas_dioxus/src/cross_language_test.rs::generate_gesture_expected": {
       "kind": "debt",
       "reason": "The #[ignore]d bootstrap generator for the gesture goldens; shares run_gesture_model with the corpus test above.",

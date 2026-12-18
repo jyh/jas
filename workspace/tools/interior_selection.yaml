@@ -46,6 +46,10 @@ handlers:
     - set: { tool.interior_selection.mode: "'idle'" }
 
   on_leave:
+    # Another tool chosen during a drag cancels it, as Escape does.
+    - if: "tool.interior_selection.mode == 'drag_move'"
+      then:
+        - "doc.snapshot.restore": {}
     - set: { tool.interior_selection.mode: "'idle'" }
 
   on_mousedown:
@@ -128,6 +132,10 @@ handlers:
   on_keydown:
     - if: "event.key == 'Escape'"
       then:
+        # Cancel the drag: the shapes are back, and still selected.
+        - if: "tool.interior_selection.mode == 'drag_move'"
+          then:
+            - "doc.snapshot.restore": {}
         - set: { tool.interior_selection.mode: "'idle'" }
 
 overlay:

@@ -139,6 +139,44 @@ private struct PendingTxn {
     var actor: String? = nil
     var ops: [PrimitiveOp] = []
     var genAtBegin: UInt64
+    /// The gesture in flight holds it open to the gesture's end
+    /// (``Model/snapshotTxn()``).
+    var held = false
+    /// How many of `ops` had run when `doc.preview.capture` took its document
+    /// inside this transaction: a restore of that document undoes the rest.
+    var opsAtPreview: Int? = nil
+}
+
+/// A pointer gesture in flight: from a press to its release, or to the tool
+/// being left (``Model/beginGesture()``). Mirrors Rust's `Gesture`.
+private struct Gesture {
+    /// One of its events is running (``Model/gestureEvent(_:)``).
+    var inEvent = false
+    /// `doc.snapshot` has run in it, so its edits are one transaction.
+    var holds = false
+    /// That transaction, set aside between two events.
+    var parked: PendingTxn? = nil
+}
+
+/// Continue `prev` by `new` when `new` only moves further what `prev` moved:
+/// the offsets are summed into `prev` and `new` is spent. `prev` is either
+///  - a copy, whose duplicate `new` then drags. The targets are not compared: a
+///    copy records its SOURCE ids and the duplicate is born without one; or
+///  - the same move verb on the same targets, with no parameter but `dx` and
+///    `dy` differing.
+/// False, and nothing changes, for any other pair. Mirrors Rust's
+/// `continue_move`.
+private func continueMove(_ prev: inout PrimitiveOp, _ new: PrimitiveOp) -> Bool {
+    guard ["move_selection", "move_by_ids"].contains(new.op) else { return false }
+    func offset(_ op: PrimitiveOp, _ k: String) -> Double { (op.params[k] as? NSNumber)?.doubleValue ?? 0 }
+    func butOffset(_ op: PrimitiveOp) -> String {
+        canonicalRecordedValue(op.params.filter { $0.key != "dx" && $0.key != "dy" })
+    }
+    let copied = ["copy_selection", "copy_by_ids"].contains(prev.op)
+    let sameMove = prev.op == new.op && prev.targets == new.targets && butOffset(prev) == butOffset(new)
+    guard copied || sameMove else { return false }
+    for k in ["dx", "dy"] { prev.params[k] = offset(prev, k) + offset(new, k) }
+    return true
 }
 
 /// A pending agent proposal (docs/AGENT_API.md §2). Mirrors Rust's `Proposal`.
@@ -407,6 +445,7 @@ public class Model: ObservableObject {
                 "NonUndoableIntent.selection write differs from the old " +
                 "document outside selection state: reclassify the intent (or " +
                 "bracket the edit) instead of widening Selection.")
+            if !inTxn && doc.selection != document.selection { selectedSinceCommit = true }
         }
         document = doc
     }
@@ -701,6 +740,11 @@ public class Model: ObservableObject {
     private var opJournal: [Transaction] = []
     /// The transaction being accumulated between `beginTxn` and `commitTxn`.
     private var pendingTxn: PendingTxn? = nil
+    /// The pointer gesture in flight, if any.
+    private var gesture: Gesture? = nil
+    /// Another selection was made since the last commit, so the next move is not
+    /// more of the same one (`actions.yaml` `nudge_selection`).
+    private var selectedSinceCommit = false
     /// True while an undoable transaction is open (OP_LOG.md Increment 1).
     private var inTxn: Bool = false
     /// Deterministic txn-id counter: txn-0, txn-1, … (OP_LOG.md §7), the same
@@ -720,9 +764,10 @@ public class Model: ObservableObject {
     /// §5/§9 semantics: `journalHead != savedJournalHead`, the journal CURSOR
     /// rather than a document-identity compare — so an undo back to the saved
     /// point reads as not-modified, and a non-undoable selection-only write that
-    /// does not snapshot does not mark the document modified. Mirrors Rust's
+    /// does not snapshot does not mark the document modified. A drag that has
+    /// changed the document counts before its release. Mirrors Rust's
     /// `is_modified`.
-    public var isModified: Bool { journalHead != savedJournalHead }
+    public var isModified: Bool { journalHead != savedJournalHead || gestureHasEdits }
 
     public init(document: Document = Document(), filename: String? = nil) {
         // Build the companion index BEFORE assigning `document`, because the
@@ -790,6 +835,7 @@ public class Model: ObservableObject {
     }
 
     public func markSaved() {
+        settleGesture()
         // OP_LOG.md §9: record the current journal cursor as the on-disk
         // baseline, after which `isModified` returns false until the next
         // committed edit (or until undo/redo move the cursor off this point).
@@ -891,7 +937,7 @@ public class Model: ObservableObject {
     public func propose(id: String, actor: String, name: String,
                         ops: [[String: Any]]) -> ProposalRefusal? {
         if let p = pendingProposal { return .anotherPending(p.id) }
-        if inTxn { return .transactionOpen }
+        if inTxn || gesture?.parked != nil { return .transactionOpen }
         let held = document
         let controller = Controller(model: self)
         beginTxn()
@@ -971,11 +1017,16 @@ public class Model: ObservableObject {
 
     public func capturePreviewSnapshot() {
         previewDocSnapshot = document
+        if let n = pendingTxn?.ops.count { pendingTxn?.opsAtPreview = n }
     }
 
+    /// Back to the captured document. Inside the transaction that captured it,
+    /// the ops run since are undone with the document, so they leave the record
+    /// too and it still replays. Mirrors Rust's `restore_preview_snapshot`.
     public func restorePreviewSnapshot() {
         if let snap = previewDocSnapshot {
             document = snap
+            if let p = pendingTxn, let n = p.opsAtPreview { pendingTxn?.ops.removeLast(p.ops.count - n) }
             notify()
             objectWillChange.send()
         }
@@ -991,6 +1042,8 @@ public class Model: ObservableObject {
         // History navigation bypasses beginTxn, so it withdraws a pending
         // proposal itself (law `undo_withdraws`). Mirrors Rust.
         withdrawProposal()
+        // During a drag, Undo takes back what the drag has done so far.
+        settleGesture()
         // History navigation ends any open edit context, so the next edit
         // self-brackets fresh (OP_LOG.md Increment 1: keeps inTxn honest after
         // undo). Mirrors Rust `undo` clearing in_txn / pending_txn.
@@ -1023,6 +1076,7 @@ public class Model: ObservableObject {
 
     public func redo() {
         withdrawProposal()
+        settleGesture()
         inTxn = false
         pendingTxn = nil
         liveBaseline = nil
@@ -1042,8 +1096,13 @@ public class Model: ObservableObject {
         journalHead += 1
     }
 
-    public var canUndo: Bool { !undoStack.isEmpty }
-    public var canRedo: Bool { !redoStack.isEmpty }
+    /// Whether there is a step to undo. A gesture that has taken its snapshot
+    /// and changed nothing yet is not one.
+    public var canUndo: Bool {
+        let idle = gesture?.parked.map { $0.genAtBegin == generation } ?? false
+        return undoStack.count > (idle ? 1 : 0)
+    }
+    public var canRedo: Bool { !redoStack.isEmpty && !gestureHasEdits }
 
     // MARK: - Transaction journal (OP_LOG.md Increment 2, full journal)
     //
@@ -1073,6 +1132,7 @@ public class Model: ObservableObject {
     /// no-op), so many edits can ride one checkpoint. Mirrors Rust's `begin_txn`.
     public func beginTxn() {
         if inTxn { return }
+        settleGesture()
         // An artist edit withdraws a pending proposal BEFORE its checkpoint is
         // taken (docs/AGENT_API.md §2: withdraw, never rebase). Mirrors Rust.
         withdrawProposal()
@@ -1092,6 +1152,85 @@ public class Model: ObservableObject {
         // `name: nil`. Named at the open, so a body that names its transaction
         // itself (``nameTxn(_:)``) still wins.
         if let name = batchActionName { pendingTxn?.name = name }
+    }
+
+    // MARK: - Pointer gestures (row 526)
+    //
+    // ONE DRAG IS ONE UNDO STEP. A tool's handlers run one pointer event at a
+    // time and each batch of effects commits what it opened, so without this a
+    // drag that writes as it goes leaves a step per frame, and Escape has no
+    // transaction to roll back. A gesture whose handler runs `doc.snapshot`
+    // keeps that transaction to its end (workspace/tools/README.md, "A pointer
+    // gesture is one transaction").
+    //
+    // Between two events it is PARKED: `inTxn` is false and the document is the
+    // drag so far. Anything else that edits, undoes or saves then finds a
+    // settled document: it commits the parked work as a step and goes first
+    // (``settleGesture()``), and the rest of the drag is a step after it. So a
+    // release that never arrives cannot swallow later edits either. Mirrors
+    // Rust's `begin_gesture` .. `settle_gesture`.
+
+    /// A pointer gesture begins (a press). One still in flight, its release
+    /// lost, ends here.
+    public func beginGesture() {
+        endGesture()
+        gesture = Gesture()
+    }
+
+    /// The gesture ends (its release has run, or the tool is left): what it did
+    /// is one undo step, and none when it changed nothing.
+    public func endGesture() {
+        settleGesture()
+        gesture = nil
+    }
+
+    /// Run one event of the gesture in flight, inside its transaction once
+    /// `doc.snapshot` has opened one. With no gesture in flight, just `body`.
+    public func gestureEvent(_ body: () -> Void) {
+        guard let g = gesture, !inTxn else { return body() }
+        gesture?.inEvent = true
+        if let parked = g.parked {
+            gesture?.parked = nil
+            pendingTxn = parked
+            inTxn = true
+        } else if g.holds {
+            // Something else ended it in the middle of the drag.
+            snapshotTxn()
+        }
+        body()
+        guard gesture != nil else { return }
+        gesture?.inEvent = false
+        if inTxn {
+            gesture?.parked = pendingTxn
+            pendingTxn = nil
+            inTxn = false
+        }
+    }
+
+    /// The effect `doc.snapshot`: open the transaction, and in a gesture's event
+    /// hold it to the gesture's end.
+    public func snapshotTxn() {
+        beginTxn()
+        if gesture?.inEvent == true {
+            gesture?.holds = true
+            pendingTxn?.held = true
+        }
+    }
+
+    /// Whether the open transaction is a gesture's, and so not the running
+    /// batch's to commit.
+    public var txnIsHeld: Bool { pendingTxn?.held ?? false }
+
+    /// Whether the gesture in flight has written since its snapshot.
+    private var gestureHasEdits: Bool { gesture?.parked.map { $0.genAtBegin != generation } ?? false }
+
+    /// Commit what the gesture in flight has done so far as a step of its own.
+    private func settleGesture() {
+        guard let parked = gesture?.parked else { return }
+        gesture?.parked = nil
+        pendingTxn = parked
+        inTxn = true
+        commitTxn()
     }
 
     /// Finalize the open transaction. No-op rule (OP_LOG.md §5/§9): a
@@ -1153,47 +1292,9 @@ public class Model: ObservableObject {
             return
         }
 
-        // --- Per-frame drag coalescing (OP_LOG.md §9 follow-up) ------------
-        //
-        // A live drag commits ONE transaction PER FRAME: selection.yaml fires
-        // `doc.snapshot` only on the first mousemove, and each subsequent
-        // `on_mousemove` is its own `runEffects` batch that `beginTxn`s +
-        // commits. So a drag of N frames lands as N consecutive single-op move
-        // transactions in the journal — verbose, and N separate undo steps.
-        //
-        // Coalesce ADJACENT same-gesture move transactions into ONE (summed
-        // delta), which also collapses the N undo steps into one. This is the
-        // ONLY correct layer: `recordOp` only ever sees the ops WITHIN one
-        // pendingTxn (a drag puts each frame's move in a SEPARATE pendingTxn),
-        // so the two consecutive drag moves only become adjacent HERE, where the
-        // pending txn is finalized against the journal tip. The no-op rule above
-        // runs FIRST, unchanged — a zero-delta single frame is dropped before we
-        // ever reach coalescing.
-        //
-        // Coalescable verbs are EXACTLY the additive translates of the same
-        // target set via `Controller.moveSelection`: `move_selection` and its
-        // id-primary twin `move_by_ids`. A `copy_selection`/`copy_by_ids` is
-        // non-additive (two copies != one copy) so two copies never merge — but
-        // a drag-move that CONTINUES a just-laid copy DOES fold into that copy's
-        // offset (`tryCoalesceDragFrame` Branch A), so the alt-drag-copy gesture
-        // is one undo step. Selection-only verbs are run boundaries. Mirrors
-        // Rust `Model::commit_txn` -> `try_coalesce_drag_frame`.
-        //
-        // ALT-COPY PATH B (selection.yaml: Alt pressed MID-drag): the pre-copy
-        // drag moved the original, then `doc.preview.restore` reverted it
-        // OUTSIDE the journal before `doc.copy_selection` ran. That leaves the
-        // tip move dead (its target round-tripped) yet still journaled. Drop it
-        // first, so the copy lands on the pre-drag checkpoint as the sole entry
-        // — one undo step, and a journal that still replays to the live
-        // document. Mirrors Rust `drop_round_tripped_move_before_copy`.
-        _ = dropRoundTrippedMoveBeforeCopy(pending)
-
-        if tryCoalesceDragFrame(pending) {
-            // Merged into the journal tip in place; the pending txn is dropped
-            // and its redundant undo checkpoint popped, so the undo stack and
-            // the journal cursor stay in lock-step (one drag == one undo step).
-            return
-        }
+        // A run of nudges is one step (``continueTipMove(_:)``). A gesture is
+        // always a step of its own: its frames were one transaction already.
+        if !(pending?.held ?? false) && continueTipMove(pending) { return }
 
         // A real edit invalidates redo on BOTH representations: clear the redo
         // snapshot stack and truncate the journal's redo tail (the relocated
@@ -1213,240 +1314,41 @@ public class Model: ObservableObject {
         nextTxnCounter += 1
         opJournal.append(txn)
         journalHead = opJournal.count
+        selectedSinceCommit = false
     }
 
-    /// Per-frame drag coalescing (OP_LOG.md §9 follow-up). Called by
-    /// ``commitTxn()`` AFTER the no-op early-return and BEFORE the normal
-    /// truncate/append: try to merge the just-finalized pending transaction
-    /// `tNew` into the journal tip `tPrev = opJournal[journalHead - 1]` as a
-    /// summed-delta translate. Returns `true` iff it coalesced (the caller then
-    /// returns early — the pending txn was absorbed, no new journal entry, and
-    /// the redundant undo checkpoint was popped so the undo stack stays in
-    /// lock-step with the journal cursor: one continuous drag == one undo step).
+    /// Fold the transaction being committed into the journal's tip when it is
+    /// more of the same move (OP_LOG.md §9, "coalescing"): consecutive nudges of
+    /// one selection are one undo step (`actions.yaml` `nudge_selection`).
+    /// Returns whether it did; the caller then appends nothing.
     ///
-    /// PREDICATE (all must hold):
-    ///  - (guard) we are at the journal TIP: `journalHead == opJournal.count`.
-    ///    If the user undid then dragged, `journalHead < count`, and the tail
-    ///    about to be truncated is NOT a valid merge target — do not coalesce.
-    ///  - (a) `tNew` has EXACTLY ONE op whose verb is a coalescable translate
-    ///    (`move_selection` or `move_by_ids`).
-    ///  - (b) `tPrev.ops.last` exists and has the SAME verb.
-    ///  - (c) targets BYTE-EQUAL: `tPrev.ops.last.targets == tNew.ops[0].targets`
-    ///    (for `move_selection` these are the pre-mutation selection ids; for
-    ///    `move_by_ids` the params `ids` array must ALSO be byte-equal).
-    ///  - (d) SAME NAME: `tPrev.name == tNew.name` — drag-scoped, so two
-    ///    DELIBERATE separate same-target moves stay distinct undo steps rather
-    ///    than silently fusing.
-    ///  - (e) the ONLY params that differ are `dx`/`dy`.
+    /// It folds only when ALL of these hold:
+    ///  - the cursor is at the tip: after an undo the tail is about to be cut;
+    ///  - nothing else was selected since the tip was committed. The ops' own
+    ///    targets cannot say so: they are ids, and most shapes have none, so two
+    ///    shapes' moves both record an empty list (row 526);
+    ///  - the transaction is one move, under the tip's name;
+    ///  - the move continues the tip's last op (``continueMove``).
     ///
-    /// MERGE: sum `tNew`'s dx/dy into `tPrev`'s last op's params in place and
-    /// drop `tNew` entirely. NET-ZERO WHOLE-DRAG: if the merged op's net delta
-    /// is (0,0) AND the merged `tPrev` now byte-matches its ORIGIN checkpoint
-    /// (the whole drag round-tripped), drop `tPrev` too and pop its origin
-    /// checkpoint — the no-op rule extended across the coalesced run, leaving no
-    /// journal entry and no undo step. Coalescing pops the LATER checkpoint and
-    /// keeps the EARLIER/origin one, so the origin byte-compare stays valid.
-    /// Mirrors Rust's `Model::try_coalesce_drag_frame`.
-    private func tryCoalesceDragFrame(_ pending: PendingTxn?) -> Bool {
-        let coalescable: Set<String> = ["move_selection", "move_by_ids"]
-
-        // (guard) only at the journal tip; a post-undo drag must not merge into
-        // the about-to-be-truncated redo tail.
-        if journalHead != opJournal.count {
-            return false
-        }
-        // (a) tNew is exactly one coalescable move op.
-        guard let pending = pending, pending.ops.count == 1 else {
-            return false
-        }
-        let newOp = pending.ops[0]
-        if !coalescable.contains(newOp.op) {
-            return false
-        }
-        // tPrev = the journal tip; its LAST op is the merge target.
-        guard let prev = opJournal.last else {
-            return false
-        }
-        // (d) same drag-scoped name.
-        if prev.name != pending.name {
-            return false
-        }
-        guard let prevOp = prev.ops.last else {
-            return false
-        }
-
-        // --- Branch A: a drag-move that CONTINUES a just-laid copy. ---------
-        // The alt-drag-copy gesture (selection.yaml) journals `copy_selection`
-        // and then drags the new duplicate with `move_selection` frames. The
-        // copy's RESULTING selection is what each move translates, so summing
-        // the move delta into the copy op's own dx/dy reproduces the final
-        // position as ONE op / ONE undo step. We do NOT compare targets here:
-        // the copy op records the SOURCE ids (the duplicate is born id-less),
-        // while the move records the COPY's ids, so they legitimately differ
-        // for id-bearing elements — the journal-tip + same-name + single-move
-        // adjacency is the drag-continuation signal (mirrors the move+move
-        // case, where the gesture boundary is likewise the discriminator).
-        // Mirrors Rust `try_coalesce_drag_frame` Branch A.
-        let copyVerbs: Set<String> = ["copy_selection", "copy_by_ids"]
-        if copyVerbs.contains(prevOp.op) {
-            let newDx = (newOp.params["dx"] as? NSNumber)?.doubleValue ?? 0.0
-            let newDy = (newOp.params["dy"] as? NSNumber)?.doubleValue ?? 0.0
-            let tipIdx = opJournal.count - 1
-            let prevOpIdx = opJournal[tipIdx].ops.count - 1
-            let mergedDx =
-                ((opJournal[tipIdx].ops[prevOpIdx].params["dx"] as? NSNumber)?.doubleValue ?? 0.0) + newDx
-            let mergedDy =
-                ((opJournal[tipIdx].ops[prevOpIdx].params["dy"] as? NSNumber)?.doubleValue ?? 0.0) + newDy
-            opJournal[tipIdx].ops[prevOpIdx].params["dx"] = mergedDx
-            opJournal[tipIdx].ops[prevOpIdx].params["dy"] = mergedDy
-            // Drop the per-frame checkpoint — this frame adds no undo step.
-            if !undoStack.isEmpty { undoStack.removeLast() }
-            return true
-        }
-
-        // --- Branch B: the original move+move fold (same verb). ------------
-        // (b) same verb.
-        if prevOp.op != newOp.op {
-            return false
-        }
-        // (c) byte-equal targets (and, for move_by_ids, byte-equal `ids`).
-        if prevOp.targets != newOp.targets {
-            return false
-        }
-        if newOp.op == "move_by_ids" {
-            let prevIds = prevOp.params["ids"].map(canonicalRecordedValue) ?? "null"
-            let newIds = newOp.params["ids"].map(canonicalRecordedValue) ?? "null"
-            if prevIds != newIds {
-                return false
-            }
-        }
-        // (e) the only params that differ are dx/dy: strip dx/dy from both and
-        // require the remainder byte-equal (canonical JSON compare, since the
-        // `[String: Any]` params are not directly Equatable). This also catches a
-        // `move_by_ids` whose non-`ids` payload diverged, and would catch any
-        // future param a verb grows.
-        func strip(_ p: [String: Any]) -> String {
-            var p = p
-            p.removeValue(forKey: "dx")
-            p.removeValue(forKey: "dy")
-            return canonicalRecordedValue(p)
-        }
-        if strip(prevOp.params) != strip(newOp.params) {
-            return false
-        }
-
-        // --- MERGE: sum dx/dy into tPrev's last op in place. ---------------
-        let newDx = (newOp.params["dx"] as? NSNumber)?.doubleValue ?? 0.0
-        let newDy = (newOp.params["dy"] as? NSNumber)?.doubleValue ?? 0.0
-        let tipIdx = opJournal.count - 1
-        let prevOpIdx = opJournal[tipIdx].ops.count - 1
-        let mergedDx =
-            ((opJournal[tipIdx].ops[prevOpIdx].params["dx"] as? NSNumber)?.doubleValue ?? 0.0) + newDx
-        let mergedDy =
-            ((opJournal[tipIdx].ops[prevOpIdx].params["dy"] as? NSNumber)?.doubleValue ?? 0.0) + newDy
-        opJournal[tipIdx].ops[prevOpIdx].params["dx"] = mergedDx
-        opJournal[tipIdx].ops[prevOpIdx].params["dy"] = mergedDy
-
-        // Pop the redundant per-frame undo checkpoint (the same mechanism the
-        // no-op rule uses): this frame contributes no new undo step, so the undo
-        // stack stays in lock-step with the (unchanged) journal length. After
-        // this pop, `undoStack.last` is tPrev's ORIGIN checkpoint.
+    /// The tip keeps its own, earlier checkpoint. A run that comes back to it
+    /// exactly is no edit: the tip and its step go too. Mirrors Rust's
+    /// `continue_tip_move`.
+    private func continueTipMove(_ pending: PendingTxn?) -> Bool {
+        guard journalHead == opJournal.count, !selectedSinceCommit,
+              let pending, pending.ops.count == 1,
+              let tip = opJournal.last, tip.name == pending.name, !tip.ops.isEmpty else { return false }
+        let (t, o) = (opJournal.count - 1, tip.ops.count - 1)
+        guard continueMove(&opJournal[t].ops[o], pending.ops[0]) else { return false }
+        let moved = opJournal[t].ops[o].params
+        let noDistance = ["dx", "dy"].allSatisfy { ((moved[$0] as? NSNumber)?.doubleValue ?? 0) == 0 }
         if !undoStack.isEmpty { undoStack.removeLast() }
-
-        // --- NET-ZERO WHOLE-DRAG: the coalesced run round-tripped. ---------
-        // If the merged delta is exactly (0,0) AND the live document now
-        // byte-matches tPrev's origin checkpoint, the whole drag (including this
-        // frame) cancelled out: drop tPrev entirely and pop its origin
-        // checkpoint too, so a round-trip drag leaves NO journal entry and NO
-        // undo step (the no-op rule, extended across the coalesced run). Mirrors
-        // the no-op rule's checkpoint byte-compare.
-        if mergedDx == 0.0 && mergedDy == 0.0 {
-            let roundTripped = undoStack.last.map { (c: Checkpoint) -> Bool in
-                documentToTestJson(c.doc) == documentToTestJson(document)
-                    && c.doc.layers == document.layers
-                    && c.doc.symbols == document.symbols
-            } ?? false
-            if roundTripped {
-                opJournal.removeLast()
-                journalHead = opJournal.count
-                if !undoStack.isEmpty { undoStack.removeLast() }
-            }
+        if noDistance, let c = undoStack.last,
+           documentToTestJson(c.doc) == documentToTestJson(document),
+           c.doc.layers == document.layers, c.doc.symbols == document.symbols {
+            opJournal.removeLast()
+            journalHead = opJournal.count
+            undoStack.removeLast()
         }
-        return true
-    }
-
-    /// ALT-COPY PATH B cleanup (called by ``commitTxn()`` just before the
-    /// coalesce/append, when the committing transaction `tNew` is a
-    /// `copy_selection`/`copy_by_ids`). The Selection tool's mid-drag-Alt
-    /// gesture (selection.yaml PATH B) drags the original first — journaling a
-    /// `move_selection` — then on Alt-press does `doc.preview.restore` (which
-    /// reverts that move in the DOCUMENT but NOT in the journal, because the
-    /// preview restore writes outside any transaction) followed by
-    /// `doc.copy_selection`. The journal tip is therefore a move whose target
-    /// round-tripped: it leaves no net change yet still occupies an undo step,
-    /// and replaying it would move the original the copy was supposed to leave
-    /// behind. Detect that exact shape and drop the dead move, so the copy
-    /// lands on the pre-drag checkpoint as the sole entry — keeping the whole
-    /// gesture ONE undo step and the journal faithful to the live document.
-    ///
-    /// Fires ONLY when (guard) we are at the journal tip, `tNew` is a single
-    /// copy op, the tip is a single-named move with the SAME drag-scoped name,
-    /// and — the discriminating test — the copy's ORIGIN checkpoint (the
-    /// document just before the copy, i.e. after the restore) is BYTE-EQUAL to
-    /// the tip move's ORIGIN checkpoint (the pre-drag document). Those are the
-    /// top two undo checkpoints; equality means the move genuinely round-tripped
-    /// (a real, kept move would leave the copy's origin different from the
-    /// pre-move state, so the rule correctly leaves it as its own undo step).
-    /// Returns whether it fired (the caller ignores the bool; kept for symmetry
-    /// and testability). Mirrors Rust's `drop_round_tripped_move_before_copy`.
-    @discardableResult
-    private func dropRoundTrippedMoveBeforeCopy(_ pending: PendingTxn?) -> Bool {
-        let copyVerbs: Set<String> = ["copy_selection", "copy_by_ids"]
-        let moveVerbs: Set<String> = ["move_selection", "move_by_ids"]
-
-        // (guard) only at the journal tip.
-        if journalHead != opJournal.count {
-            return false
-        }
-        // tNew is exactly one copy op.
-        guard let pending = pending, pending.ops.count == 1,
-              copyVerbs.contains(pending.ops[0].op) else {
-            return false
-        }
-        // Tip is a single move with the same drag-scoped name.
-        guard let prev = opJournal.last else {
-            return false
-        }
-        if prev.name != pending.name || prev.ops.count != 1 {
-            return false
-        }
-        if !moveVerbs.contains(prev.ops[0].op) {
-            return false
-        }
-        // The move round-tripped iff the copy's origin checkpoint (top) byte-
-        // equals the move's origin checkpoint (second from top). `beginTxn`
-        // pushed the copy's origin when the copy opened; the move's origin is
-        // directly beneath it (the move already coalesced to a single entry, so
-        // it owns exactly one checkpoint). Reuse the same canonical compare the
-        // no-op rule and the net-zero whole-drag block use.
-        let n = undoStack.count
-        if n < 2 {
-            return false
-        }
-        let copyOrigin = undoStack[n - 1].doc
-        let moveOrigin = undoStack[n - 2].doc
-        let roundTripped = documentToTestJson(copyOrigin) == documentToTestJson(moveOrigin)
-            && copyOrigin.layers == moveOrigin.layers
-            && copyOrigin.symbols == moveOrigin.symbols
-        if !roundTripped {
-            return false
-        }
-        // Drop the dead move from the journal and remove the now-duplicate copy
-        // origin checkpoint (the top), leaving the move's (identical) origin as
-        // the copy's checkpoint. The caller then appends the copy at journalHead.
-        opJournal.removeLast()
-        journalHead = opJournal.count
-        undoStack.remove(at: n - 1)
         return true
     }
 
@@ -1465,6 +1367,8 @@ public class Model: ObservableObject {
             // transaction's paste, if any, never happened.
             pasteRunState = chk.pasteRun
         }
+        // A cancelled gesture holds nothing more: the rest of it is no edit.
+        if gesture?.inEvent == true { gesture?.holds = false }
     }
 
     /// Run `body` inside a transaction: ``beginTxn()``, then `body()`, then
@@ -1490,7 +1394,12 @@ public class Model: ObservableObject {
     /// checkpoint_equivalence gate (§6). No-op when no transaction is open (an
     /// op applied outside any bracket is not journaled). Mirrors Rust's
     /// `record_op`.
+    ///
+    /// In a gesture's transaction a move that goes on with the last one is added
+    /// to it, so a drag's record is one move however many frames it took.
     public func recordOp(_ op: PrimitiveOp) {
+        guard let p = pendingTxn else { return }
+        if p.held, p.ops.count > (p.opsAtPreview ?? 0), continueMove(&pendingTxn!.ops[p.ops.count - 1], op) { return }
         pendingTxn?.ops.append(op)
     }
 
@@ -1514,6 +1423,7 @@ public class Model: ObservableObject {
     /// is idempotent: re-labeling an existing name re-points it here. Mirrors
     /// Rust's `label_version`.
     public func labelVersion(_ name: String) {
+        settleGesture()
         // Stamp the label onto the most-recent committed transaction, if any
         // (a version at the origin labels no transaction).
         if journalHead > 0, journalHead - 1 < opJournal.count {

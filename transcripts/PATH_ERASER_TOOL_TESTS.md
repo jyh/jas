@@ -239,8 +239,23 @@ Full pass: ~40 min.
 - [ ] **PER-052** [wired] Sweep on empty canvas is a no-op.
       Setup: Empty canvas.
       Do: Drag anywhere.
-      Expect: No crash; no change; one undo entry (from the
-              snapshot-on-press) — or no entry.
+      Expect: No crash; no change; no undo entry.
+      — last: —
+
+- [ ] **PER-053** [wired] A long drag is one undo step.
+      Setup: Long-path fixture.
+      Do: Press on the path and drag slowly along it; release.
+          Then Ctrl/Cmd-Z once.
+      Expect: The whole path is back, and Undo is greyed.
+      — last: —
+
+- [ ] **PER-054** [wired] Escape cancels the drag.
+      Setup: Long-path fixture.
+      Do: Press on the path, drag along it, press Escape with the
+          button down, drag further, release.
+      Expect: The path is whole at Escape and stays whole; no undo
+              entry. Choosing another tool in place of Escape does
+              the same.
       — last: —
 
 ---

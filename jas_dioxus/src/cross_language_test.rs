@@ -1859,6 +1859,7 @@ pub(crate) mod tests {
         "magic_wand_click.json",
         "partial_selection_marquee_corner.json",
         "partial_selection_press.json",
+        "one_drag_one_step.json",
         "partial_selection_marquee_in_scaled_group.json",
         "partial_selection_drag_corner_anchor.json",
         // The control-point probe hits a corner WHERE IT IS DRAWN, through its
@@ -2015,6 +2016,119 @@ pub(crate) mod tests {
             assert_eq!(model.can_undo(), want,
                 "Gesture test '{name}': can_undo is {} but the corpus pins {want}", model.can_undo());
         }
+        // `expected_undo_steps`: how many undo steps the gesture left, and that
+        // undoing them all gives back the artwork it started from (row 526).
+        if let Some(want) = tc.get("expected_undo_steps") {
+            let want = want.as_u64().unwrap_or_else(|| {
+                panic!("Gesture test '{name}': expected_undo_steps is not a count: {want}")
+            });
+            let (mut model, start) = (model, gesture_start(tc));
+            assert_eq!(drain_undo(&mut model), want, "Gesture test '{name}': undo steps");
+            assert_eq!(artwork(&model), start, "Gesture test '{name}': every step undone");
+        }
+    }
+
+    #[cfg(feature = "web")]
+    /// The document without its selection: what an undo step is about.
+    fn artwork(model: &Model) -> serde_json::Value {
+        let mut v: serde_json::Value = serde_json::from_str(&document_to_test_json(model.document())).unwrap();
+        v["selection"] = serde_json::Value::Null;
+        v
+    }
+
+    #[cfg(feature = "web")]
+    /// The artwork a gesture case starts from.
+    fn gesture_start(tc: &serde_json::Value) -> serde_json::Value {
+        let mut tc = tc.clone();
+        tc["events"] = serde_json::json!([]);
+        artwork(&run_gesture_model(&tc))
+    }
+
+    #[cfg(feature = "web")]
+    /// Undo until nothing is left; how many steps there were.
+    fn drain_undo(model: &mut Model) -> u64 {
+        let mut steps = 0;
+        while model.can_undo() {
+            model.undo();
+            steps += 1;
+        }
+        steps
+    }
+
+    #[cfg(feature = "web")]
+    /// A case's events as a mouse delivers them: each dragging move in four
+    /// frames. The corpus writes most drags as one move, which cannot show a
+    /// step per frame (row 526).
+    fn in_frames(events: &[serde_json::Value]) -> Vec<serde_json::Value> {
+        let mut out: Vec<serde_json::Value> = Vec::new();
+        for e in events {
+            if let (Some(prev), true) = (out.last().cloned(), e["kind"] == "move" && e["dragging"] == true) {
+                let at = |v: &serde_json::Value, k: &str| v[k].as_f64().unwrap();
+                for k in 1..4 {
+                    let mut frame = e.clone();
+                    for axis in ["x", "y"] {
+                        frame[axis] = serde_json::json!(at(&prev, axis) + (at(e, axis) - at(&prev, axis)) * k as f64 / 4.0);
+                    }
+                    out.push(frame);
+                }
+            }
+            out.push(e.clone());
+        }
+        out
+    }
+
+    #[cfg(feature = "web")]
+    /// ONE DRAG, ONE UNDO STEP, over every drag of the gesture corpus, each in
+    /// the frames a mouse delivers (row 526; workspace/tools/README.md, "A
+    /// pointer gesture is one transaction"). One Undo gives back the artwork;
+    /// so does Escape before the release, and so does choosing another tool,
+    /// and those two leave no step. The Smooth tool keeps its work on both
+    /// (SMOOTH_TOOL.md), as one step. Swift: `gestureCorpusOneDragIsOneUndoStep`.
+    #[test]
+    fn gesture_corpus_one_drag_is_one_undo_step() {
+        let (mut wrong, mut drags): (Vec<String>, usize) = (Vec::new(), 0);
+        for fixture in GESTURE_FIXTURES {
+            let tests: serde_json::Value = serde_json::from_str(&read_fixture(&format!("gestures/{fixture}"))).unwrap();
+            for tc in tests.as_array().unwrap() {
+                let events = tc["events"].as_array().unwrap();
+                let count = |kind: &str| events.iter().filter(|e| e["kind"] == kind).count();
+                let drag = events.iter().any(|e| e["kind"] == "move" && e["dragging"] == true);
+                if !drag || count("key") > 0 || count("double_click") > 0 {
+                    continue;
+                }
+                drags += 1;
+                let (name, start, frames) = (tc["name"].as_str().unwrap(), gesture_start(tc), in_frames(events));
+                let run = |events: Vec<serde_json::Value>| {
+                    let mut tc = tc.clone();
+                    tc["events"] = serde_json::Value::Array(events);
+                    let mut model = run_gesture_model(&tc);
+                    let end = artwork(&model);
+                    (end != start, drain_undo(&mut model), artwork(&model) == start)
+                };
+                let (changed, steps, back) = run(frames.clone());
+                let want = tc["expected_undo_steps"].as_u64().unwrap_or(u64::from(changed));
+                if steps != want || !back {
+                    wrong.push(format!("{name}: {steps} undo steps, not {want} (all undone gives the start: {back})"));
+                }
+                // A case of several strokes ends more than one gesture.
+                if count("press") > 1 {
+                    continue;
+                }
+                let keeps = tc["tool"] == "smooth";
+                let (release, held) = frames.split_last().unwrap();
+                for (what, key) in [("Escape", "Escape"), ("another tool", "V")] {
+                    let mut events = held.to_vec();
+                    events.push(serde_json::json!({"kind": "key", "key": key}));
+                    events.push(release.clone());
+                    let (changed, steps, back) = run(events);
+                    if changed != keeps || steps != u64::from(keeps) || !back {
+                        wrong.push(format!("{name}: {what} before the release: changed {changed}, {steps} undo steps"));
+                    }
+                }
+            }
+        }
+        assert!(drags >= 60, "only {drags} drags read from the corpus");
+        assert!(wrong.is_empty(), "{} of {drags} drags:\n{}", wrong.len(), wrong.join("\n"));
     }
 
     #[cfg(feature = "web")]
@@ -2080,7 +2194,7 @@ pub(crate) mod tests {
     /// cannot replay yet is REFUSED by name, never skipped; and the script must
     /// end on `{"read": "document"}`, or it asserts nothing.
     const SCRIPT_FIXTURES: &[&str] = &["artboard.drag_carries_a_turned_layers_member.json",
-                                       "artboard.drag_then_undo.json",
+                                       "artboard.drag_then_undo.json", "path_eraser.drag_then_undo.json",
                                        "selection.drag.json", "rect.draw.json", "ellipse.draw.json", "line.draw.json", "polygon.draw.json",
                                        "shortcut.delete.json", "shortcut.undo.json", "rounded_rect.draw.json", "star.draw.json", "pencil.draw.json", "rect.draw_shift.json", "partial_selection.marquee.json", "shortcut.redo.json", "ellipse.draw_shift.json", "selection.drag_alt.json", "magic_wand.click.json", "shortcut.nudge.json"];
 
@@ -2904,9 +3018,8 @@ pub(crate) mod tests {
     // ALT-COPY drag gesture: ONE undo step (regression for the
     // "Ctrl+Z reverts the copy to the option-press position but does
     // not remove it" bug). The Selection tool's alt-drag-copy lays a
-    // `copy_selection` op mid-gesture; the per-frame drag coalescer
-    // (`try_coalesce_drag_frame`) refuses to bridge across a copy, so
-    // the post-copy moves land as a SEPARATE undo step. The whole
+    // `copy_selection` op mid-gesture, and its post-copy moves once landed as
+    // a SEPARATE undo step. The whole
     // select->drag->alt->move->release gesture must be exactly ONE
     // undo step: one Ctrl+Z restores the pre-gesture document
     // (original in place, copy gone). Drives the production CanvasTool
@@ -5266,15 +5379,13 @@ pub(crate) mod tests {
     }
 
     // ---------------------------------------------------------------
-    // Per-frame drag coalescing (OP_LOG.md §9 follow-up). A live drag commits
-    // ONE transaction PER FRAME (selection.yaml fires doc.snapshot only on the
-    // first mousemove; each on_mousemove is its own run_effects batch that
-    // begin_txns + commits), so a drag of N frames lands as N consecutive
-    // single-op move transactions in the journal — and N undo steps.
-    // `Model::commit_txn` coalesces ADJACENT same-gesture move transactions
-    // (move_selection / move_by_ids) into ONE summed-delta translate, collapsing
-    // the N undo steps into one. The txns-form below commits each frame
-    // SEPARATELY, so the SECOND commit triggers coalescing into the first.
+    // Coalescing at the commit (OP_LOG.md §9 follow-up): `Model::commit_txn`
+    // folds ADJACENT move transactions of one selection, under one name, into
+    // ONE summed-delta translate and one undo step. A run of nudges is the live
+    // case; a drag's frames were too until a gesture held its transaction to
+    // the release (row 526), and these fixtures still spell the frames that
+    // way. The txns-form below commits each frame SEPARATELY, so the SECOND
+    // commit triggers coalescing into the first.
     // ---------------------------------------------------------------
 
     /// The dx/dy of a journal transaction's LAST op (the move being summed).

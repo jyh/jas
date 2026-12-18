@@ -69,7 +69,8 @@ See `FLASK_PARITY.md` §4 for the full list. Tool handlers commonly use:
 ## Effects available in tool handlers
 
 Document mutations:
-- `doc.snapshot` — push undo entry
+- `doc.snapshot` — start the gesture's one undo step (below)
+- `doc.snapshot.restore` — cancel it: back to the document it started from
 - `doc.add_element`, `doc.delete_at`, `doc.replace_at`
 - `doc.set_attr`, `doc.set_fill`, `doc.set_stroke`
 - `doc.translate`, `doc.rotate`, `doc.scale`
@@ -80,6 +81,32 @@ State writes: `set:` effect targets any `$state.*`, `$panel.*.*`, or
 `$tool.*.*` path.
 
 See `FLASK_PARITY.md` §4 for the complete catalog.
+
+## A pointer gesture is one transaction
+
+A gesture runs from a press to its release. Once one of its handlers has run
+`doc.snapshot`, everything the gesture does to the document, over however many
+mousemoves, is ONE undo step, committed when the release has run. It is named
+for the handler that ran `doc.snapshot`, and it is no step at all when the
+document comes out unchanged.
+
+- **Run `doc.snapshot` before the first write**, at the press or at the first
+  move that counts as a drag. Without it each write is an undo step of its own.
+- **Cancel with `doc.snapshot.restore`**, on Escape and in `on_leave`: the
+  document is back as it was at `doc.snapshot`, selection included, and there is
+  nothing to undo. Reset the tool's own state beside it, so that the moves and
+  the release that follow do nothing. Every tool that writes during the drag
+  does this, except Smooth, whose Escape keeps the work (`SMOOTH_TOOL.md`).
+- **Leaving the tool ends the gesture** after `on_leave` has run.
+- **An edit, an undo or a save that arrives during the drag** (a key, a menu)
+  finds the drag so far committed as a step and goes after it. The rest of the
+  drag is one more step.
+- A gesture never joins the undo step before it, so two drags are two steps.
+- The journal records a drag's moves as one op, their sum.
+
+`test_fixtures/gestures/one_drag_one_step.json` has the cases, and both ports'
+gesture runners drive every drag of the gesture corpus in several frames and
+check the rule.
 
 ## `$event` scope
 

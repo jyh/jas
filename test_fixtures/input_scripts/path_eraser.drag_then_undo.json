@@ -1,0 +1,18 @@
+{
+  "item": "path_eraser.drag_then_undo",
+  "spec": "workspace/tools/path_eraser.yaml",
+  "setup_svg": "zigzag_path.svg",
+  "tool": "path_eraser",
+  "app_state": {},
+  "steps": [
+    {"kind": "press", "x": 20, "y": 26},
+    {"kind": "move", "x": 28, "y": 26, "dragging": true},
+    {"kind": "move", "x": 36, "y": 26, "dragging": true},
+    {"kind": "move", "x": 44, "y": 26, "dragging": true},
+    {"kind": "move", "x": 52, "y": 26, "dragging": true},
+    {"kind": "release", "x": 52, "y": 26},
+    {"key": "Z", "ctrl": true},
+    {"read": "document"}
+  ],
+  "expected_json": "path_eraser.drag_then_undo.expected.json"
+}

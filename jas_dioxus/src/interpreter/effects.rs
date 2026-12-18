@@ -401,7 +401,11 @@ fn run_effects_into<'h>(
             if let Some(action) = action_name {
                 m.name_txn(action);
             }
-            m.commit_txn();
+            // A pointer gesture's transaction outlives this event: the gesture
+            // commits it at its end (`Model::gesture_event`).
+            if !m.txn_is_held() {
+                m.commit_txn();
+            }
         }
     }
     if let (Some(prior), Some(m)) = (prior_batch_name, model.as_deref_mut()) {
@@ -1761,16 +1765,11 @@ fn run_doc_effect(
     }
     match name {
         "doc.snapshot" => {
-            model.begin_txn();
+            model.snapshot_txn();
         }
         "doc.snapshot.restore" => {
-            // Escape-cancel for the transform tools (Scale / Rotate / Shear):
-            // roll back the in-progress gesture's undo transaction opened by
-            // `doc.snapshot`. The live drag preview is the bbox_ghost OVERLAY
-            // (the document is only mutated on the journaled mouseup apply),
-            // so for those tools this just discards the still-open begin_txn;
-            // for any tool that edited the document mid-gesture it restores
-            // the pre-edit document and closes the transaction.
+            // Cancel the gesture (Escape, or the tool being left): back to the
+            // document `doc.snapshot` opened its transaction on, and no step.
             model.abort_txn();
         }
         "doc.preview.capture" => {

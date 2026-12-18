@@ -17,7 +17,10 @@ workspace YAML is authoritative for resolving the conflict).
 - **Drag** — each mousemove sweeps from the *previous* cursor
   position to the current one, expanded by `eraser_size` on
   all four sides.
-- **Release** — returns to idle.
+- **Release** — returns to idle. The whole drag is one undo step.
+- **Escape**, or choosing another tool, during the drag — cancels
+  it: every path is back as it was at the press, and there is
+  nothing to undo.
 
 ## Algorithm (per-frame)
 

@@ -21,7 +21,8 @@ tolerance (more forgiving than the Pencil tool's default).
   drag has been mutating the document in place).
 - **Escape** — ends the gesture without undoing. (To undo the
   smoothing, use the app's Undo command — the snapshot from
-  mousedown makes this one Undo step.)
+  mousedown makes this one Undo step.) Choosing another tool
+  during the drag does the same.
 
 ## Algorithm
 

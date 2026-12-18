@@ -1,0 +1,519 @@
+[
+  {
+    "_doc": [
+      "An erase in four frames is one undo step, however many frames the mouse delivered."
+    ],
+    "name": "path_eraser_drag_is_one_step",
+    "setup_svg": "zigzag_path.svg",
+    "tool": "path_eraser",
+    "events": [
+      {"kind": "press", "x": 20, "y": 27},
+      {"kind": "move", "x": 28, "y": 27, "dragging": true},
+      {"kind": "move", "x": 36, "y": 27, "dragging": true},
+      {"kind": "move", "x": 44, "y": 27, "dragging": true},
+      {"kind": "move", "x": 52, "y": 27, "dragging": true},
+      {"kind": "release", "x": 52, "y": 27}
+    ],
+    "expected_json": "path_eraser_drag_is_one_step_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": [
+      "One Undo puts the whole path back, and nothing is left to undo."
+    ],
+    "name": "path_eraser_drag_then_undo",
+    "setup_svg": "zigzag_path.svg",
+    "tool": "path_eraser",
+    "events": [
+      {"kind": "press", "x": 20, "y": 27},
+      {"kind": "move", "x": 28, "y": 27, "dragging": true},
+      {"kind": "move", "x": 36, "y": 27, "dragging": true},
+      {"kind": "move", "x": 44, "y": 27, "dragging": true},
+      {"kind": "move", "x": 52, "y": 27, "dragging": true},
+      {"kind": "release", "x": 52, "y": 27},
+      {"kind": "key", "key": "Z", "ctrl": true}
+    ],
+    "expected_json": "path_eraser_drag_then_undo_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": [
+      "Escape in the middle of the drag cancels it: the path is whole, the frames after it erase",
+      "nothing, and there is nothing to undo."
+    ],
+    "name": "path_eraser_escape_puts_the_path_back",
+    "setup_svg": "zigzag_path.svg",
+    "tool": "path_eraser",
+    "events": [
+      {"kind": "press", "x": 20, "y": 27},
+      {"kind": "move", "x": 28, "y": 27, "dragging": true},
+      {"kind": "move", "x": 36, "y": 27, "dragging": true},
+      {"kind": "key", "key": "Escape"},
+      {"kind": "move", "x": 44, "y": 27, "dragging": true},
+      {"kind": "move", "x": 52, "y": 27, "dragging": true},
+      {"kind": "release", "x": 52, "y": 27}
+    ],
+    "expected_json": "path_eraser_escape_puts_the_path_back_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": [
+      "Choosing another tool in the middle of the drag cancels it, as Escape does."
+    ],
+    "name": "path_eraser_tool_change_puts_the_path_back",
+    "setup_svg": "zigzag_path.svg",
+    "tool": "path_eraser",
+    "events": [
+      {"kind": "press", "x": 20, "y": 27},
+      {"kind": "move", "x": 28, "y": 27, "dragging": true},
+      {"kind": "move", "x": 36, "y": 27, "dragging": true},
+      {"kind": "key", "key": "V"},
+      {"kind": "release", "x": 44, "y": 27}
+    ],
+    "expected_json": "path_eraser_tool_change_puts_the_path_back_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": [
+      "Undo with the button still down takes back what the drag had erased so far; the rest of the drag",
+      "is then a step of its own, one step."
+    ],
+    "name": "path_eraser_undo_during_the_drag",
+    "setup_svg": "zigzag_path.svg",
+    "tool": "path_eraser",
+    "events": [
+      {"kind": "press", "x": 20, "y": 27},
+      {"kind": "move", "x": 28, "y": 27, "dragging": true},
+      {"kind": "move", "x": 36, "y": 27, "dragging": true},
+      {"kind": "key", "key": "Z", "ctrl": true},
+      {"kind": "move", "x": 44, "y": 27, "dragging": true},
+      {"kind": "move", "x": 52, "y": 27, "dragging": true},
+      {"kind": "release", "x": 52, "y": 27}
+    ],
+    "expected_json": "path_eraser_undo_during_the_drag_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": [
+      "A smoothing drag is one undo step."
+    ],
+    "name": "smooth_drag_is_one_step",
+    "setup_svg": "zigzag_path.svg",
+    "tool": "smooth",
+    "selection": [[0, 0]],
+    "events": [
+      {"kind": "press", "x": -60, "y": 27},
+      {"kind": "move", "x": -30, "y": 27, "dragging": true},
+      {"kind": "move", "x": 150, "y": 27, "dragging": true},
+      {"kind": "move", "x": 180, "y": 27, "dragging": true},
+      {"kind": "release", "x": 180, "y": 27}
+    ],
+    "expected_json": "smooth_drag_is_one_step_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": [
+      "One Undo puts the path back as it was before the press."
+    ],
+    "name": "smooth_drag_then_undo",
+    "setup_svg": "zigzag_path.svg",
+    "tool": "smooth",
+    "selection": [[0, 0]],
+    "events": [
+      {"kind": "press", "x": -60, "y": 27},
+      {"kind": "move", "x": -30, "y": 27, "dragging": true},
+      {"kind": "move", "x": 150, "y": 27, "dragging": true},
+      {"kind": "move", "x": 180, "y": 27, "dragging": true},
+      {"kind": "release", "x": 180, "y": 27},
+      {"kind": "key", "key": "Z", "ctrl": true}
+    ],
+    "expected_json": "smooth_drag_then_undo_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": [
+      "Escape ends the gesture without undoing (SMOOTH_TOOL.md): what is smoothed stays, as one step, and",
+      "the frames after it smooth nothing."
+    ],
+    "name": "smooth_escape_ends_the_drag",
+    "setup_svg": "zigzag_path.svg",
+    "tool": "smooth",
+    "selection": [[0, 0]],
+    "events": [
+      {"kind": "press", "x": -60, "y": 27},
+      {"kind": "move", "x": -30, "y": 27, "dragging": true},
+      {"kind": "key", "key": "Escape"},
+      {"kind": "move", "x": 150, "y": 27, "dragging": true},
+      {"kind": "move", "x": 180, "y": 27, "dragging": true},
+      {"kind": "release", "x": 180, "y": 27}
+    ],
+    "expected_json": "smooth_escape_ends_the_drag_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": [
+      "Escape puts a dragged point back; the point stays selected."
+    ],
+    "name": "partial_selection_point_drag_escape",
+    "setup_svg": "three_rects.svg",
+    "tool": "partial_selection",
+    "events": [
+      {"kind": "press", "x": 76, "y": 54},
+      {"kind": "move", "x": 81, "y": 59, "dragging": true},
+      {"kind": "move", "x": 86, "y": 64, "dragging": true},
+      {"kind": "key", "key": "Escape"},
+      {"kind": "move", "x": 91, "y": 69, "dragging": true},
+      {"kind": "release", "x": 91, "y": 69}
+    ],
+    "expected_json": "partial_selection_point_drag_escape_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": [
+      "Another tool chosen during the drag puts the point back, as Escape does."
+    ],
+    "name": "partial_selection_point_drag_tool_change",
+    "setup_svg": "three_rects.svg",
+    "tool": "partial_selection",
+    "events": [
+      {"kind": "press", "x": 76, "y": 54},
+      {"kind": "move", "x": 81, "y": 59, "dragging": true},
+      {"kind": "move", "x": 86, "y": 64, "dragging": true},
+      {"kind": "key", "key": "V"},
+      {"kind": "release", "x": 86, "y": 64}
+    ],
+    "expected_json": "partial_selection_point_drag_tool_change_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": [
+      "A Bezier handle dragged in three frames is one undo step."
+    ],
+    "name": "partial_selection_handle_drag_is_one_step",
+    "setup_svg": "path_all_commands.svg",
+    "tool": "partial_selection",
+    "selection": [[0, 0]],
+    "events": [
+      {"kind": "press", "x": 66.6667, "y": 0},
+      {"kind": "move", "x": 70, "y": 4, "dragging": true},
+      {"kind": "move", "x": 74, "y": 8, "dragging": true},
+      {"kind": "move", "x": 78, "y": 12, "dragging": true},
+      {"kind": "release", "x": 78, "y": 12}
+    ],
+    "expected_json": "partial_selection_handle_drag_is_one_step_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": [
+      "One Undo puts the handle back."
+    ],
+    "name": "partial_selection_handle_drag_then_undo",
+    "setup_svg": "path_all_commands.svg",
+    "tool": "partial_selection",
+    "selection": [[0, 0]],
+    "events": [
+      {"kind": "press", "x": 66.6667, "y": 0},
+      {"kind": "move", "x": 70, "y": 4, "dragging": true},
+      {"kind": "move", "x": 74, "y": 8, "dragging": true},
+      {"kind": "move", "x": 78, "y": 12, "dragging": true},
+      {"kind": "release", "x": 78, "y": 12},
+      {"kind": "key", "key": "Z", "ctrl": true}
+    ],
+    "expected_json": "partial_selection_handle_drag_then_undo_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": [
+      "Escape puts the handle back."
+    ],
+    "name": "partial_selection_handle_drag_escape",
+    "setup_svg": "path_all_commands.svg",
+    "tool": "partial_selection",
+    "selection": [[0, 0]],
+    "events": [
+      {"kind": "press", "x": 66.6667, "y": 0},
+      {"kind": "move", "x": 70, "y": 4, "dragging": true},
+      {"kind": "move", "x": 74, "y": 8, "dragging": true},
+      {"kind": "key", "key": "Escape"},
+      {"kind": "move", "x": 78, "y": 12, "dragging": true},
+      {"kind": "release", "x": 78, "y": 12}
+    ],
+    "expected_json": "partial_selection_handle_drag_escape_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": [
+      "A drag with Interior Selection is one undo step: one Undo, and nothing is left."
+    ],
+    "name": "interior_selection_drag_then_undo",
+    "setup_svg": "three_rects.svg",
+    "tool": "interior_selection",
+    "events": [
+      {"kind": "press", "x": 90, "y": 60},
+      {"kind": "move", "x": 95, "y": 62, "dragging": true},
+      {"kind": "move", "x": 100, "y": 64, "dragging": true},
+      {"kind": "move", "x": 105, "y": 66, "dragging": true},
+      {"kind": "release", "x": 105, "y": 66},
+      {"kind": "key", "key": "Z", "ctrl": true}
+    ],
+    "expected_json": "interior_selection_drag_then_undo_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": [
+      "Escape cancels the drag: the shape is back and still selected."
+    ],
+    "name": "interior_selection_drag_escape",
+    "setup_svg": "three_rects.svg",
+    "tool": "interior_selection",
+    "events": [
+      {"kind": "press", "x": 90, "y": 60},
+      {"kind": "move", "x": 95, "y": 62, "dragging": true},
+      {"kind": "move", "x": 100, "y": 64, "dragging": true},
+      {"kind": "key", "key": "Escape"},
+      {"kind": "move", "x": 105, "y": 66, "dragging": true},
+      {"kind": "release", "x": 105, "y": 66}
+    ],
+    "expected_json": "interior_selection_drag_escape_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": [
+      "Another tool chosen during the drag cancels it."
+    ],
+    "name": "interior_selection_drag_tool_change",
+    "setup_svg": "three_rects.svg",
+    "tool": "interior_selection",
+    "events": [
+      {"kind": "press", "x": 90, "y": 60},
+      {"kind": "move", "x": 95, "y": 62, "dragging": true},
+      {"kind": "move", "x": 100, "y": 64, "dragging": true},
+      {"kind": "key", "key": "V"},
+      {"kind": "release", "x": 100, "y": 64}
+    ],
+    "expected_json": "interior_selection_drag_tool_change_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": [
+      "Escape before the release: the release converts nothing."
+    ],
+    "name": "anchor_point_escape_cancels",
+    "setup_svg": "corner_path.svg",
+    "tool": "anchor_point",
+    "events": [
+      {"kind": "press", "x": 30, "y": 30},
+      {"kind": "move", "x": 40, "y": 30, "dragging": true},
+      {"kind": "key", "key": "Escape"},
+      {"kind": "release", "x": 50, "y": 30}
+    ],
+    "expected_json": "anchor_point_escape_cancels_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": [
+      "The same shape dragged twice: one Undo takes back the second drag only."
+    ],
+    "name": "selection_two_drags_are_two_steps",
+    "setup_svg": "two_rects.svg",
+    "tool": "selection",
+    "events": [
+      {"kind": "press", "x": 36, "y": 36},
+      {"kind": "move", "x": 40, "y": 36, "dragging": true},
+      {"kind": "move", "x": 46, "y": 36, "dragging": true},
+      {"kind": "release", "x": 46, "y": 36},
+      {"kind": "press", "x": 46, "y": 36},
+      {"kind": "move", "x": 46, "y": 46, "dragging": true},
+      {"kind": "move", "x": 46, "y": 56, "dragging": true},
+      {"kind": "release", "x": 46, "y": 56},
+      {"kind": "key", "key": "Z", "ctrl": true}
+    ],
+    "expected_json": "selection_two_drags_are_two_steps_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": [
+      "One shape dragged, then another: one Undo puts the second back and leaves the first where it",
+      "was dropped."
+    ],
+    "name": "selection_drags_of_two_shapes_are_two_steps",
+    "setup_svg": "two_rects.svg",
+    "tool": "selection",
+    "events": [
+      {"kind": "press", "x": 36, "y": 36},
+      {"kind": "move", "x": 40, "y": 36, "dragging": true},
+      {"kind": "move", "x": 46, "y": 36, "dragging": true},
+      {"kind": "release", "x": 46, "y": 36},
+      {"kind": "press", "x": 110, "y": 36},
+      {"kind": "move", "x": 110, "y": 46, "dragging": true},
+      {"kind": "move", "x": 110, "y": 56, "dragging": true},
+      {"kind": "release", "x": 110, "y": 56},
+      {"kind": "key", "key": "Z", "ctrl": true}
+    ],
+    "expected_json": "selection_drags_of_two_shapes_are_two_steps_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": [
+      "Consecutive nudges of one selection are one undo step (actions.yaml nudge_selection)."
+    ],
+    "name": "nudges_of_one_shape_are_one_step",
+    "setup_svg": "two_rects.svg",
+    "tool": "selection",
+    "events": [
+      {"kind": "press", "x": 36, "y": 36},
+      {"kind": "release", "x": 36, "y": 36},
+      {"kind": "key", "key": "ArrowRight"},
+      {"kind": "key", "key": "ArrowRight"},
+      {"kind": "key", "key": "ArrowRight"}
+    ],
+    "expected_json": "nudges_of_one_shape_are_one_step_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": [
+      "Another selection between two nudges starts a new step: one Undo takes back the second shape's only."
+    ],
+    "name": "nudges_of_two_shapes_are_two_steps",
+    "setup_svg": "two_rects.svg",
+    "tool": "selection",
+    "events": [
+      {"kind": "press", "x": 36, "y": 36},
+      {"kind": "release", "x": 36, "y": 36},
+      {"kind": "key", "key": "ArrowRight"},
+      {"kind": "key", "key": "ArrowRight"},
+      {"kind": "press", "x": 110, "y": 60},
+      {"kind": "release", "x": 110, "y": 60},
+      {"kind": "key", "key": "ArrowDown"},
+      {"kind": "key", "key": "ArrowDown"},
+      {"kind": "key", "key": "Z", "ctrl": true}
+    ],
+    "expected_json": "nudges_of_two_shapes_are_two_steps_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": [
+      "The same shape nudged, another selected, the first selected again and nudged: two steps."
+    ],
+    "name": "nudges_split_by_another_selection",
+    "setup_svg": "two_rects.svg",
+    "tool": "selection",
+    "events": [
+      {"kind": "press", "x": 36, "y": 36},
+      {"kind": "release", "x": 36, "y": 36},
+      {"kind": "key", "key": "ArrowRight"},
+      {"kind": "key", "key": "ArrowRight"},
+      {"kind": "press", "x": 110, "y": 60},
+      {"kind": "release", "x": 110, "y": 60},
+      {"kind": "press", "x": 36, "y": 36},
+      {"kind": "release", "x": 36, "y": 36},
+      {"kind": "key", "key": "ArrowDown"},
+      {"kind": "key", "key": "ArrowDown"},
+      {"kind": "key", "key": "Z", "ctrl": true}
+    ],
+    "expected_json": "nudges_split_by_another_selection_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": [
+      "A click that selects what is already selected is not another selection: still one step."
+    ],
+    "name": "nudges_around_a_click_on_the_same_shape_are_one_step",
+    "setup_svg": "two_rects.svg",
+    "tool": "interior_selection",
+    "events": [
+      {"kind": "press", "x": 36, "y": 36},
+      {"kind": "release", "x": 36, "y": 36},
+      {"kind": "key", "key": "ArrowRight"},
+      {"kind": "key", "key": "ArrowRight"},
+      {"kind": "press", "x": 36, "y": 36},
+      {"kind": "release", "x": 36, "y": 36},
+      {"kind": "key", "key": "ArrowRight"}
+    ],
+    "expected_json": "nudges_around_a_click_on_the_same_shape_are_one_step_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": [
+      "An edit made while the button is down is a step of its own: the drag so far, the nudge, the rest of",
+      "the drag."
+    ],
+    "name": "a_nudge_during_a_drag_is_its_own_step",
+    "setup_svg": "two_rects.svg",
+    "tool": "selection",
+    "events": [
+      {"kind": "press", "x": 36, "y": 36},
+      {"kind": "move", "x": 40, "y": 36, "dragging": true},
+      {"kind": "move", "x": 46, "y": 36, "dragging": true},
+      {"kind": "key", "key": "ArrowDown"},
+      {"kind": "move", "x": 50, "y": 36, "dragging": true},
+      {"kind": "move", "x": 56, "y": 36, "dragging": true},
+      {"kind": "release", "x": 56, "y": 36}
+    ],
+    "expected_json": "a_nudge_during_a_drag_is_its_own_step_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 3
+  },
+  {
+    "_doc": [
+      "Alt pressed in the middle of a drag leaves the original and copies it: one undo step."
+    ],
+    "name": "selection_alt_during_the_drag_is_one_step",
+    "setup_svg": "two_rects.svg",
+    "tool": "selection",
+    "events": [
+      {"kind": "press", "x": 36, "y": 36},
+      {"kind": "move", "x": 50, "y": 36, "dragging": true},
+      {"kind": "move", "x": 60, "y": 36, "dragging": true},
+      {"kind": "move", "x": 60, "y": 36, "dragging": true, "alt": true},
+      {"kind": "move", "x": 80, "y": 36, "dragging": true, "alt": true},
+      {"kind": "release", "x": 80, "y": 36, "alt": true}
+    ],
+    "expected_json": "selection_alt_during_the_drag_is_one_step_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": [
+      "Alt pressed and released again in one drag: a plain move, one undo step."
+    ],
+    "name": "selection_alt_released_during_the_drag_is_one_step",
+    "setup_svg": "two_rects.svg",
+    "tool": "selection",
+    "events": [
+      {"kind": "press", "x": 36, "y": 36},
+      {"kind": "move", "x": 50, "y": 36, "dragging": true},
+      {"kind": "move", "x": 60, "y": 36, "dragging": true},
+      {"kind": "move", "x": 60, "y": 36, "dragging": true, "alt": true},
+      {"kind": "move", "x": 80, "y": 36, "dragging": true, "alt": true},
+      {"kind": "move", "x": 90, "y": 36, "dragging": true},
+      {"kind": "release", "x": 90, "y": 36}
+    ],
+    "expected_json": "selection_alt_released_during_the_drag_is_one_step_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  }
+]

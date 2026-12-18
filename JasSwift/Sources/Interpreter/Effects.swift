@@ -187,7 +187,9 @@ func runEffects(
     // no-edit gesture stays anonymous), and inert when `model` is nil.
     if ownsTxn, let m = model {
         if let an = actionName { m.nameTxn(an) }
-        m.commitTxn()
+        // A pointer gesture's transaction outlives this event: the gesture
+        // commits it at its end (``Model/gestureEvent(_:)``).
+        if !m.txnIsHeld { m.commitTxn() }
     }
 }
 

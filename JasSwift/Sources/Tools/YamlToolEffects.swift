@@ -38,20 +38,16 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
     // move_selection) record into it; the batch owner (YamlTool.dispatch via
     // runEffects) names + commits it. Mirrors Rust's `doc.snapshot` →
     // `begin_txn`. `beginTxn` is a no-op while a transaction is already open, and
-    // the no-op rule in `commitTxn` drops a zero-edit gesture's checkpoint.
+    // the no-op rule in `commitTxn` drops a zero-edit gesture's checkpoint. In a
+    // pointer gesture it stays open to the gesture's end.
     effects["doc.snapshot"] = { _, _, _ in
-        model.beginTxn()
+        model.snapshotTxn()
         return nil
     }
 
-    // doc.snapshot.restore — Escape-cancel for the transform tools (Scale /
-    // Rotate / Shear): roll back the in-progress gesture's undo transaction
-    // opened by `doc.snapshot`. The live drag preview is the bbox_ghost
-    // OVERLAY (the document is only mutated on the journaled mouseup apply),
-    // so for those tools this just discards the still-open beginTxn; for any
-    // tool that edited the document mid-gesture it restores the pre-edit
-    // document and closes the transaction. Mirrors Rust's
-    // `doc.snapshot.restore` -> `model.abort_txn()`.
+    // doc.snapshot.restore — cancel the gesture (Escape, or the tool being
+    // left): back to the document `doc.snapshot` opened its transaction on, and
+    // no step. Mirrors Rust's `doc.snapshot.restore` -> `model.abort_txn()`.
     effects["doc.snapshot.restore"] = { _, _, _ in
         model.abortTxn()
         return nil

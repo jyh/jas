@@ -36,13 +36,17 @@ ROOT = Path(__file__).resolve().parent.parent
 #: file (repo-relative) -> (exact count of read lines, how it treats `ops: []`).
 ALLOWED = {
     "jas_dioxus/src/document/model.rs": (
-        11, "the journal's own writer and transaction COALESCING: a transaction "
-            "merges only when ops.len() == 1, so an empty-op transaction never "
-            "coalesces (correct: a host-key edit is its own undo step); accept_proposal "
-            "replays a PROPOSAL's ops (its own struct, op_apply-built)"),
+        9, "the journal's own writer and transaction COALESCING: a transaction "
+           "merges only when it holds exactly one op, so an empty-op transaction "
+           "never coalesces (correct: a host-key edit is its own undo step); a "
+           "gesture's open record adds a move to the move before it, and a preview's "
+           "restore drops the ops since its capture (both do nothing to an empty "
+           "record); accept_proposal replays a PROPOSAL's ops (its own struct, "
+           "op_apply-built)"),
     "JasSwift/Sources/Document/Model.swift": (
-        20, "the same coalescing in Swift (ops.count == 1), the journal's writer, and "
-            "acceptProposal replaying a proposal's ops"),
+        11, "the same in Swift: coalescing (ops.count == 1), a gesture's open record, "
+            "a preview's restore, the journal's writer, and acceptProposal replaying "
+            "a proposal's ops"),
     "JasSwift/Sources/Document/OpLog.swift": (
         1, "the Transaction initialiser (stores ops; reads nothing)"),
     "jas_dioxus/src/recorder/core.rs": (

@@ -339,7 +339,7 @@ impl YamlTool {
         // that emit select_in_rect / translate_selection / copy_selection
         // originate, with the REAL StateStore (not renderer.rs's throwaway one).
         let action_name = format!("{} {}", self.spec.id, event_name);
-        run_effects_hosted(
+        model.gesture_event(|model| run_effects_hosted(
             &effects,
             &ctx,
             &mut self.store,
@@ -351,7 +351,7 @@ impl YamlTool {
             workspace.as_ref().map(|ws| ws.dialogs()),
             Some(action_name.as_str()),
             &mut ToolHost,
-        );
+        ));
     }
 }
 
@@ -433,6 +433,7 @@ impl CanvasTool for YamlTool {
         shift: bool,
         alt: bool,
     ) {
+        model.begin_gesture();
         let payload = Self::pointer_event_payload("mousedown", x, y, shift, alt, model);
         self.dispatch("on_mousedown", payload, model);
     }
@@ -468,6 +469,7 @@ impl CanvasTool for YamlTool {
     ) {
         let payload = Self::pointer_event_payload("mouseup", x, y, shift, alt, model);
         self.dispatch("on_mouseup", payload, model);
+        model.end_gesture();
     }
 
     fn activate(&mut self, model: &mut Model) {
@@ -481,6 +483,7 @@ impl CanvasTool for YamlTool {
     fn deactivate(&mut self, model: &mut Model) {
         let payload = serde_json::json!({ "type": "leave" });
         self.dispatch("on_leave", payload, model);
+        model.end_gesture();
     }
 
     fn cursor_css_override(&self) -> Option<String> {
@@ -2452,6 +2455,24 @@ mod tests {
         let mut model = Model::default();
         tool.deactivate(&mut model);
         assert_eq!(tool.tool_state("mode"), &serde_json::json!("gone"));
+    }
+
+    /// Another tool chosen during a smoothing drag keeps the work, as one step
+    /// committed THEN: a gesture left in flight would take the next tool's
+    /// edits into it (row 526). Swift: `leavingTheToolEndsItsGesture`.
+    #[test]
+    fn leaving_the_tool_ends_its_gesture() {
+        let svg = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../test_fixtures/svg/zigzag_path.svg")).unwrap();
+        let mut model = Model::new(crate::geometry::svg::svg_to_document(&svg), None);
+        crate::document::controller::Controller::select_element(&mut model, &vec![0, 0]);
+        let ws = crate::interpreter::workspace::Workspace::load().unwrap();
+        let mut tool = YamlTool::from_workspace_tool(ws.data().pointer("/tools/smooth").unwrap()).unwrap();
+        tool.activate(&mut model);
+        tool.on_press(&mut model, -60.0, 27.0, false, false);
+        tool.on_move(&mut model, -30.0, 27.0, false, false, true);
+        assert_eq!(model.journal().len(), 0, "CONTROL: the drag is in flight");
+        tool.deactivate(&mut model);
+        assert_eq!(model.journal().len(), 1);
     }
 
     #[test]
