@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 240 120" width="240" height="120">
-  <!-- G1: paint carried by CSS CLASS SELECTORS and inline `style`.
+  <!-- G1: paint carried by a STYLE SHEET and inline `style`.
        Its twin, css_class_paint_inlined.svg, is this document with every
        WINNING declaration written as a presentation attribute and every
        `class`/`style`/<style> removed. The two must import identically:
@@ -15,9 +15,13 @@
       .st1.thick { stroke-width: 7; stroke: #808080 }
       .st3.st4 { fill: #445566 }
       .st3 { fill: #998877 }
-      rect { fill: #123456 }
       #r9 { fill: #654321 }
-      .st5 > .st6, .st5 .st6 { fill: #fedcba }
+      circle.big { fill: #a1b2c3 }
+      circle { fill: #123456 }
+      .st5 > .st6 { fill: #fedcba }
+      .st5 .st7 , g.st5 g > ellipse{fill:#abcabc}
+      .all * { fill: #0a0b0c }
+      circle:hover, .st5 + .st6, .late ~ .late, [class], svg|circle { fill: #ffff00 }
       @media print { .st0 { fill: #ffff00 } }
       .after { fill: #0f0f0f }
       .late { fill: #00ff00 }
@@ -46,8 +50,8 @@
     <rect x="140" y="0" width="10" height="10" style="stroke:#222222;stroke-width:4"/>
     <!-- no rule names this class: the attribute stands -->
     <rect x="160" y="0" width="10" height="10" class="unknown" fill="#333333"/>
-    <!-- type, id and combinator selectors are not honoured; neither is @media -->
-    <rect id="r9" x="180" y="0" width="10" height="10" class="st6" fill="#444444"/>
+    <!-- an id outranks a class, and a child selector needs its parent -->
+    <rect id="r9" x="180" y="0" width="10" height="10" class="st6 late" fill="#444444"/>
     <!-- a second <style> element, outside <defs> -->
     <rect x="200" y="0" width="10" height="10" class="second" fill="#555555"/>
     <!-- geometry and transform are not presentation properties -->
@@ -60,5 +64,17 @@
     <rect x="40" y="40" width="10" height="10" class="rect" fill="#888888"/>
     <!-- the rule after an @media BLOCK is read: the block is skipped whole -->
     <rect x="60" y="40" width="10" height="10" class="after"/>
+    <!-- a type outranks an attribute, a class a type, and the two together a class;
+         a state, a sibling and an attribute select nothing here -->
+    <circle cx="5" cy="65" r="5" fill="#444444"/>
+    <circle cx="25" cy="65" r="5" class="late"/>
+    <circle cx="45" cy="65" r="5" class="big"/>
+    <!-- a child is directly inside, a descendant anywhere inside -->
+    <g class="st5">
+      <rect x="60" y="60" width="10" height="10" class="st6"/>
+      <g><rect x="80" y="60" width="10" height="10" class="st6" fill="#999999"/><rect x="100" y="60" width="10" height="10" class="st7"/><ellipse cx="125" cy="65" rx="5" ry="4"/></g>
+    </g>
+    <!-- everything inside -->
+    <g class="all"><g><rect x="140" y="60" width="10" height="10"/></g></g>
   </g>
 </svg>

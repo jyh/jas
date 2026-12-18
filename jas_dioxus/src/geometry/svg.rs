@@ -3052,7 +3052,7 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
 /// is blank" are different things to tell a user. Use
 /// [`try_svg_to_document`] where the difference matters.
 // ---------------------------------------------------------------------------
-// CSS at import (G1): class selectors and inline `style`
+// CSS at import (G1): a style sheet and inline `style`
 // ---------------------------------------------------------------------------
 //
 // The cascade runs ONCE, on the XML tree, before any element is read: every
@@ -3065,8 +3065,10 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
 // WHAT IS HONOURED
 // * The text of every `<style>` element, anywhere in the file, in document
 //   order (CDATA or not). `/* comments */` are removed first.
-// * A selector made only of CLASSES: `.a`, or the compound `.a.b`, alone or in
-//   a comma list. Its specificity is its class count.
+// * A selector of type names (`rect`), classes (`.a`), ids (`#a`) and `*`, alone
+//   or together (`g.a.b`), inside one another (`.a rect`) or directly inside
+//   (`.a > rect`), alone or in a comma list. Its specificity is CSS's: ids, then
+//   classes, then types.
 // * The inline `style` attribute.
 // * Precedence, lowest first: presentation attribute < sheet rule < inline
 //   style < sheet `!important` < inline `!important`. Within a tier the higher
@@ -3074,10 +3076,10 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
 // * Only PRESENTATION properties (`PRESENTATION_PROPERTIES`): a stylesheet
 //   cannot move geometry or set a `transform`.
 //
-// WHAT IS NOT, deliberately, and silently skipped rule by rule:
-// type (`rect`), id (`#a`), universal, attribute, pseudo-class and combinator
-// selectors; at-rules (`@media`, `@import`, `@font-face`, their blocks
-// included). A skipped selector in a comma list does not void its siblings.
+// WHAT IS NOT, deliberately, and silently skipped rule by rule: a selector by
+// attribute, state (`:hover`), sibling (`+`, `~`) or namespace; at-rules
+// (`@media`, `@import`, `@font-face`, their blocks included). A skipped selector
+// in a comma list does not void its siblings.
 // A class on a `<g>` reaches the `<g>`'s own attributes, exactly as an
 // attribute on the `<g>` would; [`foreign::settle`] then takes it to the shapes.
 
@@ -3111,12 +3113,48 @@ struct CssDecl {
     important: bool,
 }
 
-/// One class-only selector with its rule's declarations. `order` is the
-/// rule's position in the concatenated sheet.
+/// One selector with its rule's declarations. `order` is the rule's position in
+/// the concatenated sheet.
 struct CssRule {
-    classes: Vec<String>,
+    steps: Vec<CssStep>,
+    /// CSS's specificity: ids, then classes, then types.
+    weight: usize,
     decls: std::rc::Rc<Vec<CssDecl>>,
     order: usize,
+}
+
+/// What an element must be: `g.a#b`. `*` asks nothing.
+#[derive(Default)]
+struct CssStep {
+    tag: Option<String>,
+    id: Option<String>,
+    classes: Vec<String>,
+    /// DIRECTLY inside the step before it (`>`), not anywhere inside.
+    child: bool,
+}
+
+/// What a selector can ask of an element.
+struct CssElement {
+    tag: String,
+    id: Option<String>,
+    classes: Vec<String>,
+}
+
+impl CssStep {
+    fn is(&self, e: &CssElement) -> bool {
+        self.tag.as_ref().is_none_or(|t| *t == e.tag) && self.id.as_ref().is_none_or(|i| Some(i) == e.id.as_ref())
+            && self.classes.iter().all(|c| e.classes.contains(c))
+    }
+}
+
+/// Whether the steps lead to `e`, inside the elements `above` it, outermost
+/// first.
+fn css_selects(steps: &[CssStep], e: &CssElement, above: &[CssElement]) -> bool {
+    let Some((last, rest)) = steps.split_last() else { return true };
+    if !last.is(e) { return false; }
+    if rest.is_empty() { return true; }
+    let nearest = if last.child { above.len().saturating_sub(1) } else { 0 };
+    (nearest..above.len()).rev().any(|i| css_selects(rest, &above[i], &above[..i]))
 }
 
 fn strip_css_comments(s: &str) -> String {
@@ -3156,21 +3194,50 @@ fn parse_css_declarations(body: &str) -> Vec<CssDecl> {
     out
 }
 
-/// `.a` or `.a.b` → the class names; anything else → `None`.
-fn parse_class_selector(sel: &str) -> Option<Vec<String>> {
-    let sel = sel.trim();
-    let rest = sel.strip_prefix('.')?;
-    let mut classes = Vec::new();
-    for name in rest.split('.') {
-        let first = name.chars().next()?;
-        if first.is_ascii_digit()
-            || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        {
-            return None;
-        }
-        classes.push(name.to_string());
+/// A selector's steps, and its weight; `None` for one that asks anything else.
+fn parse_selector(sel: &str) -> Option<(Vec<CssStep>, usize)> {
+    fn name(s: &str) -> Option<(String, &str)> {
+        let end = s.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_')).unwrap_or(s.len());
+        let first = s[..end].chars().next()?;
+        (!first.is_ascii_digit()).then(|| (s[..end].to_string(), &s[end..]))
     }
-    Some(classes)
+    let (mut steps, mut weight) = (Vec::new(), 0);
+    let mut rest = sel.trim();
+    loop {
+        let mut step = CssStep::default();
+        if let Some(inside) = rest.strip_prefix('>').filter(|_| !steps.is_empty()) {
+            step.child = true;
+            rest = inside.trim_start();
+        }
+        let start = rest.len();
+        if let Some(any) = rest.strip_prefix('*') {
+            rest = any;
+        } else if let Some((tag, after)) = name(rest) {
+            (step.tag, rest) = (Some(tag), after);
+            weight += 1;
+        }
+        loop {
+            if let Some(after) = rest.strip_prefix('.') {
+                let (class, after) = name(after)?;
+                step.classes.push(class);
+                weight += 1_000;
+                rest = after;
+            } else if let Some(after) = rest.strip_prefix('#') {
+                let (id, after) = name(after)?;
+                step.id = Some(id);
+                weight += 1_000_000;
+                rest = after;
+            } else {
+                break;
+            }
+        }
+        if rest.len() == start { return None; }
+        steps.push(step);
+        let gap = rest.trim_start();
+        if gap.is_empty() { return Some((steps, weight)); }
+        if gap.len() == rest.len() && !gap.starts_with('>') { return None; }
+        rest = gap;
+    }
 }
 
 /// Skip one at-rule starting at `s[0] == '@'`: through its `;`, or through its
@@ -3220,8 +3287,8 @@ fn parse_stylesheet(text: &str) -> Vec<CssRule> {
         let selectors = &rest[..open];
         let decls = std::rc::Rc::new(parse_css_declarations(&rest[open + 1..open + close]));
         for sel in selectors.split(',') {
-            if let Some(classes) = parse_class_selector(sel) {
-                rules.push(CssRule { classes, decls: decls.clone(), order });
+            if let Some((steps, weight)) = parse_selector(sel) {
+                rules.push(CssRule { steps, weight, decls: decls.clone(), order });
             }
         }
         order += 1;
@@ -3240,7 +3307,7 @@ fn collect_style_text(node: &XmlNode, out: &mut String) {
     }
 }
 
-fn apply_css(node: &mut XmlNode, rules: &[CssRule]) {
+fn apply_css(node: &mut XmlNode, rules: &[CssRule], above: &mut Vec<CssElement>) {
     // (tier, specificity, rule order, declaration index) — the largest wins.
     let mut winners: HashMap<String, ((u8, usize, usize, usize), String)> = HashMap::new();
     let mut offer = |prop: &str, key: (u8, usize, usize, usize), value: &str| {
@@ -3249,15 +3316,15 @@ fn apply_css(node: &mut XmlNode, rules: &[CssRule]) {
             winners.insert(prop.to_string(), (key, value.to_string()));
         }
     };
-    if let Some(class_attr) = node.attrs.get("class") {
-        let classes: Vec<&str> = class_attr.split_whitespace().collect();
-        for rule in rules {
-            if rule.classes.iter().all(|c| classes.contains(&c.as_str())) {
-                for (i, d) in rule.decls.iter().enumerate() {
-                    let tier = if d.important { 3 } else { 1 };
-                    offer(&d.prop, (tier, rule.classes.len(), rule.order, i), &d.value);
-                }
-            }
+    let me = CssElement {
+        tag: strip_ns(&node.tag).to_string(),
+        id: node.attrs.get("id").cloned(),
+        classes: node.attrs.get("class").map(|c| c.split_whitespace().map(String::from).collect()).unwrap_or_default(),
+    };
+    for rule in rules.iter().filter(|r| css_selects(&r.steps, &me, above)) {
+        for (i, d) in rule.decls.iter().enumerate() {
+            let tier = if d.important { 3 } else { 1 };
+            offer(&d.prop, (tier, rule.weight, rule.order, i), &d.value);
         }
     }
     if let Some(style) = node.attrs.get("style") {
@@ -3269,9 +3336,11 @@ fn apply_css(node: &mut XmlNode, rules: &[CssRule]) {
     for (prop, (_, value)) in winners {
         node.attrs.insert(prop, value);
     }
+    above.push(me);
     for child in &mut node.children {
-        apply_css(child, rules);
+        apply_css(child, rules, above);
     }
+    above.pop();
 }
 
 /// Run the cascade over the whole tree (see the block comment above), then
@@ -3280,7 +3349,7 @@ fn apply_style_sheet(root: &mut XmlNode) {
     let mut sheet = String::new();
     collect_style_text(root, &mut sheet);
     let rules = parse_stylesheet(&sheet);
-    apply_css(root, &rules);
+    apply_css(root, &rules, &mut Vec::new());
     foreign::settle(root, root_user_unit_pt(root));
 }
 

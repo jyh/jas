@@ -2562,7 +2562,7 @@ public func svgToDocument(_ svg: String) -> Document {
     }
 }
 
-// MARK: - CSS at import (G1): class selectors and inline `style`
+// MARK: - CSS at import (G1): a style sheet and inline `style`
 //
 // The cascade runs ONCE, on the XML tree, before any element is read: every
 // winning declaration is written into the element's attributes, so each reader
@@ -2572,13 +2572,14 @@ public func svgToDocument(_ svg: String) -> Document {
 // `test_fixtures/svg/css_class_paint.svg` against its attribute-only twin.
 //
 // Honoured: every `<style>` element's text in document order (CDATA or not),
-// `/* comments */` removed; selectors made only of classes (`.a`, `.a.b`, in a
-// comma list), specificity = class count; the inline `style` attribute.
-// Precedence, lowest first: presentation attribute < sheet rule < inline style
-// < sheet `!important` < inline `!important`; within a tier, higher
-// specificity, then the later rule, then the later declaration. Presentation
-// properties only. NOT honoured, skipped rule by rule: type, id, universal,
-// attribute, pseudo-class and combinator selectors; at-rules with their blocks.
+// `/* comments */` removed; selectors of type names, classes, ids and `*`, alone
+// or together, inside one another or directly inside (`>`), in a comma list, with
+// CSS's specificity; the inline `style` attribute. Precedence, lowest first:
+// presentation attribute < sheet rule < inline style < sheet `!important` <
+// inline `!important`; within a tier, higher specificity, then the later rule,
+// then the later declaration. Presentation properties only. NOT honoured, skipped
+// rule by rule: selectors by attribute, state, sibling or namespace; at-rules
+// with their blocks.
 // A class on a group reaches the group; `settleForeignSvg` takes it to the shapes.
 
 /// SVG 1.1's presentation attributes (§M.2), plus the CSS text properties this
@@ -2610,12 +2611,45 @@ private struct CssDecl {
     let important: Bool
 }
 
-/// One class-only selector with its rule's declarations; `order` is the rule's
-/// position in the concatenated sheet.
+/// One selector with its rule's declarations; `order` is the rule's position in
+/// the concatenated sheet.
 private struct CssRule {
-    let classes: [String]
+    let steps: [CssStep]
+    /// CSS's specificity: ids, then classes, then types.
+    let weight: Int
     let decls: [CssDecl]
     let order: Int
+}
+
+/// What an element must be: `g.a#b`. `*` asks nothing.
+private struct CssStep {
+    var tag: String?
+    var id: String?
+    var classes: [String] = []
+    /// DIRECTLY inside the step before it (`>`), not anywhere inside.
+    var child = false
+
+    func isMet(by e: CssElement) -> Bool {
+        (tag == nil || tag == e.tag) && (id == nil || id == e.id) && classes.allSatisfy(e.classes.contains)
+    }
+}
+
+/// What a selector can ask of an element.
+private struct CssElement {
+    let tag: String
+    let id: String?
+    let classes: Set<String>
+}
+
+/// Whether the steps lead to `e`, inside the elements `above` it, outermost
+/// first. Mirrors Rust `css_selects`.
+private func cssSelects(_ steps: ArraySlice<CssStep>, _ e: CssElement, _ above: ArraySlice<CssElement>) -> Bool {
+    guard let last = steps.last else { return true }
+    if !last.isMet(by: e) { return false }
+    let rest = steps.dropLast()
+    if rest.isEmpty { return true }
+    let candidates = last.child ? above.suffix(1) : above
+    return candidates.indices.reversed().contains { cssSelects(rest, above[$0], above[..<$0]) }
 }
 
 private func stripCssComments(_ s: String) -> String {
@@ -2654,20 +2688,48 @@ private func parseCssDeclarations(_ body: String) -> [CssDecl] {
     return out
 }
 
-/// `.a` or `.a.b` → the class names; anything else → `nil`.
-private func parseClassSelector(_ sel: Substring) -> [String]? {
-    let sel = cssTrim(sel)
-    guard sel.hasPrefix(".") else { return nil }
-    var classes: [String] = []
-    for name in sel.dropFirst().split(separator: ".", omittingEmptySubsequences: false) {
-        guard let first = name.unicodeScalars.first, !("0"..."9").contains(first) else { return nil }
-        let ok = name.unicodeScalars.allSatisfy { c in
-            c.isASCII && (CharacterSet.alphanumerics.contains(c) || c == "-" || c == "_")
-        }
-        if !ok { return nil }
-        classes.append(String(name))
+/// A selector's steps, and its weight; `nil` for one that asks anything else.
+/// Mirrors Rust `parse_selector`.
+private func parseSelector(_ sel: Substring) -> (steps: [CssStep], weight: Int)? {
+    var rest = Substring(cssTrim(sel))
+    func name() -> String? {
+        let n = rest.prefix { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
+        guard let first = n.first, !first.isNumber else { return nil }
+        rest = rest.dropFirst(n.count)
+        return String(n)
     }
-    return classes
+    var steps: [CssStep] = [], weight = 0
+    while true {
+        var step = CssStep()
+        if rest.first == ">", !steps.isEmpty {
+            step.child = true
+            rest = rest.dropFirst().drop(while: \.isWhitespace)
+        }
+        let start = rest.startIndex
+        if rest.first == "*" {
+            rest = rest.dropFirst()
+        } else if let tag = name() {
+            step.tag = tag
+            weight += 1
+        }
+        while let mark = rest.first, mark == "." || mark == "#" {
+            rest = rest.dropFirst()
+            guard let n = name() else { return nil }
+            if mark == "." {
+                step.classes.append(n)
+                weight += 1_000
+            } else {
+                step.id = n
+                weight += 1_000_000
+            }
+        }
+        if rest.startIndex == start { return nil }
+        steps.append(step)
+        let gap = rest.drop(while: \.isWhitespace)
+        if gap.isEmpty { return (steps, weight) }
+        if gap.startIndex == rest.startIndex, gap.first != ">" { return nil }
+        rest = gap
+    }
 }
 
 /// Skip one at-rule starting at `s.first == "@"`: through its `;`, or through
@@ -2706,8 +2768,8 @@ private func parseStyleSheet(_ text: String) -> [CssRule] {
               let close = rest[open...].firstIndex(of: "}") else { break }
         let decls = parseCssDeclarations(String(rest[rest.index(after: open)..<close]))
         for sel in rest[..<open].split(separator: ",", omittingEmptySubsequences: false) {
-            if let classes = parseClassSelector(sel) {
-                rules.append(CssRule(classes: classes, decls: decls, order: order))
+            if let (steps, weight) = parseSelector(sel) {
+                rules.append(CssRule(steps: steps, weight: weight, decls: decls, order: order))
             }
         }
         order += 1
@@ -2736,18 +2798,18 @@ private func cssKeyGreater(_ a: CssKey, _ b: CssKey) -> Bool {
     return a.3 > b.3
 }
 
-private func applyCss(_ node: XMLElement, _ rules: [CssRule]) {
+private func applyCss(_ node: XMLElement, _ rules: [CssRule], _ above: [CssElement]) {
     var winners: [String: (CssKey, String)] = [:]
     func offer(_ prop: String, _ key: CssKey, _ value: String) {
         if let (k, _) = winners[prop], !cssKeyGreater(key, k) { return }
         winners[prop] = (key, value)
     }
-    if let classAttr = node.attribute(forName: "class")?.stringValue {
-        let classes = Set(classAttr.split(whereSeparator: { $0.isWhitespace }).map(String.init))
-        for rule in rules where rule.classes.allSatisfy({ classes.contains($0) }) {
-            for (i, d) in rule.decls.enumerated() {
-                offer(d.prop, (d.important ? 3 : 1, rule.classes.count, rule.order, i), d.value)
-            }
+    let me = CssElement(
+        tag: node.localName ?? node.name ?? "", id: node.attribute(forName: "id")?.stringValue,
+        classes: Set((node.attribute(forName: "class")?.stringValue ?? "").split(whereSeparator: \.isWhitespace).map(String.init)))
+    for rule in rules where cssSelects(rule.steps[...], me, above[...]) {
+        for (i, d) in rule.decls.enumerated() {
+            offer(d.prop, (d.important ? 3 : 1, rule.weight, rule.order, i), d.value)
         }
     }
     if let style = node.attribute(forName: "style")?.stringValue {
@@ -2760,7 +2822,7 @@ private func applyCss(_ node: XMLElement, _ rules: [CssRule]) {
         node.addAttribute(XMLNode.attribute(withName: prop, stringValue: value) as! XMLNode)
     }
     for child in node.children ?? [] {
-        if let e = child as? XMLElement { applyCss(e, rules) }
+        if let e = child as? XMLElement { applyCss(e, rules, above + [me]) }
     }
 }
 
@@ -2769,7 +2831,7 @@ private func applyCss(_ node: XMLElement, _ rules: [CssRule]) {
 private func applyStyleSheet(_ root: XMLElement) {
     var sheet = ""
     collectStyleText(root, into: &sheet)
-    applyCss(root, parseStyleSheet(sheet))
+    applyCss(root, parseStyleSheet(sheet), [])
     settleForeignSvg(root, unit: rootUserUnitPt(root))
 }
 

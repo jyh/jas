@@ -449,7 +449,7 @@ The `geometry/svg` module handles reading and writing SVG files:
   letters in places no one text has become a group of texts. A file this app
   wrote passes through it unchanged. Not read, and dropped without a
   word: images, clip paths, masks, filters, patterns, markers, and style
-  rules that select by anything but a class.
+  rules that select by an attribute, a state or a sibling.
 - **Unit conversion**: `PT_TO_PX = 96/72` (CSS pixels per point at 96 DPI).
 
 ---
