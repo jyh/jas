@@ -24,13 +24,10 @@ public func makeMeasurer(family: String, weight: String, style: String, size: Do
     }
 }
 
-/// Resolve a font family name to an NSFont, applying bold / italic
-/// symbolic traits. CSS generic family names (sans-serif, serif,
-/// monospace) don't correspond to installed faces on macOS, so
-/// `NSFontDescriptor(name:)` returns nil for them and the naive bold
-/// path silently produces a regular-weight system font. We fall back
-/// to the system font's descriptor and apply traits there, which
-/// resolves to actual bold / italic SF variants.
+/// Resolve a CSS `font-family` to an NSFont (``baseFace(_:size:)``), applying
+/// bold / italic symbolic traits. `sans-serif`, and a family this machine does
+/// not have, is the system font, whose descriptor resolves the traits to
+/// actual bold / italic SF variants.
 public func resolveFont(family: String, bold: Bool, italic: Bool,
                         size: Double) -> NSFont {
     // One lookup at a time (``withFontLookup``, STATUS-jas row 140).
@@ -42,7 +39,7 @@ private func resolveFontUnlocked(family: String, bold: Bool, italic: Bool,
     var traits: NSFontDescriptor.SymbolicTraits = []
     if bold { traits.insert(.bold) }
     if italic { traits.insert(.italic) }
-    let base = NSFont(name: family, size: CGFloat(size)) ?? NSFont.systemFont(ofSize: CGFloat(size))
+    let base = baseFace(family, size: CGFloat(size))
     return faceWithTraits(base, traits, size: CGFloat(size))
 }
 

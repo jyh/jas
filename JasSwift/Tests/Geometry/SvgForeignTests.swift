@@ -25,6 +25,16 @@ private let svgFixtures = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     .appendingPathComponent("test_fixtures/svg")
 
+/// What a program writes before the root does not hide it, and a web page that
+/// holds a drawing is a page.
+@Test func aDrawingIsKnownByItsFirstElement() {
+    for (text, isOne) in [
+        ("<svg/>", true), ("  <svg>", true), ("<svg:svg xmlns:svg='x'/>", true),
+        ("<!-- made by <svg> --><svg/>", true), ("<!DOCTYPE svg [<!ENTITY a '<b>'>]>\n<svg/>", true),
+        ("<!DOCTYPE html><html><svg/></html>", false), ("<!-- <svg/> -->", false), ("<svgs/>", false), ("<b>a</b><svg/>", false), ("svg", false), ("", false),
+    ] { #expect(beginsAnSvg(text) == isOne, "\(text)") }
+}
+
 /// A file this app wrote passes through unchanged, node by node: every fixture,
 /// as Save writes it.
 @Test func aFileThisAppWroteIsNotTouched() throws {

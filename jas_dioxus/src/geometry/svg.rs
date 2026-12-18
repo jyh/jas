@@ -1520,8 +1520,18 @@ struct XmlNode {
 fn parse_xml(input: &str) -> Option<XmlNode> {
     // Every line end is one line feed (XML 1.0 §2.11).
     let one_line_end = input.contains('\r').then(|| input.replace("\r\n", "\n").replace('\r', "\n"));
-    let mut rest = one_line_end.as_deref().unwrap_or(input).trim_start_matches('\u{feff}').trim();
     let mut entities: Vec<(String, String)> = Vec::new();
+    let rest = after_prolog(one_line_end.as_deref().unwrap_or(input), &mut entities)?;
+    if entities.is_empty() {
+        return Some(parse_xml_node(rest, false)?.0);
+    }
+    let body = expand_entities(rest, &entities)?;
+    Some(parse_xml_node(&body, false)?.0)
+}
+
+/// What follows the comments, instructions and DOCTYPE before a root.
+fn after_prolog<'a>(input: &'a str, entities: &mut Vec<(String, String)>) -> Option<&'a str> {
+    let mut rest = input.trim_start_matches('\u{feff}').trim();
     loop {
         rest = rest.trim_start();
         if let Some(after) = rest.strip_prefix("<!--") {
@@ -1529,16 +1539,18 @@ fn parse_xml(input: &str) -> Option<XmlNode> {
         } else if let Some(after) = rest.strip_prefix("<?") {
             rest = &after[after.find("?>")? + 2..];
         } else if rest.starts_with("<!") {
-            rest = parse_doctype(rest, &mut entities)?;
+            rest = parse_doctype(rest, entities)?;
         } else {
-            break;
+            return Some(rest);
         }
     }
-    if entities.is_empty() {
-        return Some(parse_xml_node(rest, false)?.0);
-    }
-    let body = expand_entities(rest, &entities)?;
-    Some(parse_xml_node(&body, false)?.0)
+}
+
+/// Whether the first element of `text` is an `<svg>`, whatever a program puts
+/// before it. A web page is not one, whatever it holds.
+pub fn begins_an_svg(text: &str) -> bool {
+    after_prolog(text, &mut Vec::new()).and_then(|rest| parse_tag_name(rest.strip_prefix('<')?))
+        .is_some_and(|(tag, _)| strip_ns(&tag) == "svg")
 }
 
 /// Skip `<!DOCTYPE ... [ ... ]>`, keeping each `<!ENTITY name "value">` of its
