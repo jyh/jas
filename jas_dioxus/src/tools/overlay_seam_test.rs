@@ -307,9 +307,11 @@ fn the_type_tools_draw_on_the_letters_and_press_the_letter_under_the_pointer() {
                     "each box on its own letter, one advance from the last: {boxes:?}");
             assert!((caret[0].0 - boxes[6].0 - wide[6] / 2.0).abs() < 1e-6, "the caret after the last letter: {caret:?}");
             // A run in a larger face: its letters are as wide as they are drawn.
-            let mixed = svg(tool, "", "").replace(">letters<", "><tspan font-size=\"80\">let</tspan><tspan>ters</tspan><");
+            let mixed = svg(tool, "", "").replace(">letters<", "><tspan font-size=\"60\">let</tspan><tspan>ters</tspan><");
             let (_, _, (mixed, ..)) = open(&mixed, &here, (1.0, 0.0, 0.0), (76.0, y));
-            assert!((mixed[1].0 - mixed[0].0 - 1.0 * (wide[0] + wide[1])).abs() < 1e-6, "twice the size, twice as wide: {mixed:?}");
+            let want: Vec<f64> = wide.iter().enumerate().map(|(i, w)| if i < 3 { 1.5 * w } else { *w }).collect();
+            assert!(mixed.len() == 7 && mixed.windows(2).zip(want.windows(2)).all(|(b, w)| (b[1].0 - b[0].0 - (w[0] + w[1]) / 2.0).abs() < 1e-6),
+                    "half as large again, half as wide again: {mixed:?}");
         }
         let mut cases = vec![("plain", svg(tool, "", ""), &here as &dyn Fn((f64, f64)) -> (f64, f64)), ("turned", svg(tool, turned, ""), &quarter),
                              ("in a turned layer", svg(tool, "", turned), &quarter), ("twice as big", svg(tool, " transform=\"scale(2)\"", ""), &double)];
