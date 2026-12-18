@@ -5093,6 +5093,10 @@ private func assertGestureTest(_ tc: [String: Any]) {
     let expected = readFixture("gestures/\(expectedFile)")
         .trimmingCharacters(in: .whitespacesAndNewlines)
     let model = runGestureModel(tc)
+    // A drag keeps the document it started from to go back to. Kept past the
+    // gesture, the next dialog to close goes back to it, and the work done
+    // since is lost.
+    #expect(!model.hasPreviewSnapshot, "\(name): the gesture is over and still keeps its first document")
     let document = model.document
     let actual = documentToTestJson(document)
 

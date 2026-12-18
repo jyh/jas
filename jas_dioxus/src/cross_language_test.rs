@@ -1995,6 +1995,10 @@ pub(crate) mod tests {
         let expected = read_fixture(&format!("gestures/{}", expected_file));
         let expected = expected.trim();
         let model = run_gesture_model(tc);
+        // A drag keeps the document it started from to go back to. Kept past
+        // the gesture, the next dialog to close goes back to it, and the work
+        // done since is lost.
+        assert!(!model.has_preview_snapshot(), "{name}: the gesture is over and still keeps its first document");
         let actual = document_to_test_json(model.document());
 
         if actual != expected {

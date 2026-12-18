@@ -23519,9 +23519,6 @@
                   "cursor_y": "event.doc_y",
                   "shift_held": "event.modifiers.shift"
                 }
-              },
-              {
-                "doc.preview.clear": {}
               }
             ]
           },
@@ -23538,9 +23535,6 @@
                   "shift_held": "event.modifiers.shift",
                   "alt_held": "event.modifiers.alt"
                 }
-              },
-              {
-                "doc.preview.clear": {}
               }
             ]
           },
@@ -23554,7 +23548,12 @@
                   "cursor_x": "event.doc_x",
                   "cursor_y": "event.doc_y"
                 }
-              },
+              }
+            ]
+          },
+          {
+            "if": "tool.artboard.moved",
+            "then": [
               {
                 "doc.preview.clear": {}
               }

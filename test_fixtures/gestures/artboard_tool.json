@@ -108,6 +108,58 @@
   },
   {
     "_doc": [
+      "A resize from a corner at 200 %, to an odd pixel: the dragged edges land on whole points (10.5",
+      "is 11) and the edges opposite do not move, though the sides are 169.5 and 139.5 long."
+    ],
+    "name": "artboard_resize_keeps_the_far_edges",
+    "setup_svg": "turned_layer_on_an_artboard.svg",
+    "tool": "artboard",
+    "view": {
+      "zoom_level": 2.0,
+      "view_offset_x": 100.0,
+      "view_offset_y": 50.0,
+      "viewport_w": 800.0,
+      "viewport_h": 600.0
+    },
+    "events": [
+      {
+        "kind": "press",
+        "x": 400,
+        "y": 300
+      },
+      {
+        "kind": "release",
+        "x": 400,
+        "y": 300
+      },
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 50
+      },
+      {
+        "kind": "move",
+        "x": 110,
+        "y": 60,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 121,
+        "y": 71,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 121,
+        "y": 71
+      }
+    ],
+    "expected_json": "artboard_resize_keeps_the_far_edges_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "_doc": [
       "The same with Alt: the centre stays, so both sides move 20."
     ],
     "name": "artboard_resize_alt_zoomed",
