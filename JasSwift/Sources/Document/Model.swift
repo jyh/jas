@@ -317,6 +317,7 @@ public class Model: ObservableObject {
             // reference-geometry recompute cache: any edit changes the
             // generation and drops the cache. Mirrors Rust `Model.generation`.
             generation &+= 1
+            watchTyping(oldValue)
             // Row 78: a selection change reveals the selection in the Layers
             // tree (collapsed ancestors open). Here, at the chokepoint, so a
             // canvas click, an undo and a script step all reach it, and the
@@ -639,8 +640,12 @@ public class Model: ObservableObject {
     /// any. TypeTool and TypeOnPathTool publish their session here
     /// while editing so the Character-panel write pipeline can route
     /// panel writes to the session's next-typed-character state when a
-    /// bare caret is placed. Cleared when the session ends.
-    public var currentEditSession: TextEditSession? = nil
+    /// bare caret is placed. Set by ``beginTyping(_:)``, cleared by
+    /// ``endTyping()``. Published: the Edit menu shows this session's Undo and
+    /// Redo, and an Escape after the last letter changes nothing else.
+    @Published public var currentEditSession: TextEditSession? = nil
+    /// The session's own change is being written (``typingEvent(_:)``).
+    private var typingWrites = false
     public private(set) var savedDocument: Document
     private var listeners: [(Document) -> Void] = []
     /// Undo/redo stacks pair each Document with its id->element index so
@@ -1209,6 +1214,71 @@ public class Model: ObservableObject {
             pendingTxn = nil
             inTxn = false
         }
+    }
+
+    // MARK: - Typing (row 533)
+    //
+    // A typing session is one undo step, and it holds its transaction as a
+    // pointer gesture does: parked between two letters. So a command that is
+    // not the session's finds a settled document: the text typed so far is a
+    // step, the command is the next one, and what is typed after it is another
+    // (TYPE_TOOL.md, Other commands while typing). Mirrors Rust's
+    // `begin_typing` .. `end_typing`.
+
+    /// A session opens on the text at its path.
+    public func beginTyping(_ session: TextEditSession) {
+        beginGesture()
+        currentEditSession = session
+    }
+
+    /// One change of the text being typed, by the session itself.
+    public func typingEvent(_ body: () -> Void) {
+        // Another tool's gesture ran between two letters and took the slot.
+        if gesture == nil { beginGesture() }
+        // Its own write closes nothing.
+        typingWrites = true
+        defer { typingWrites = false }
+        gestureEvent {
+            beginTxn()
+            body()
+        }
+    }
+
+    /// The change that makes the document `doc`. One that changes nothing in
+    /// the text (a Backspace before the first letter) is no edit.
+    public func writeTyping(_ doc: Document) {
+        if let s = currentEditSession, pathIsValid(document, s.path), pathIsValid(doc, s.path),
+           document.getElement(s.path) == doc.getElement(s.path) { return }
+        typingEvent { setDocument(doc) }
+    }
+
+    /// The session ends: what was typed since the last step is one, and none
+    /// when nothing was.
+    public func endTyping() {
+        endGesture()
+        currentEditSession?.isOpen = false
+        currentEditSession?.sendKey = nil
+        currentEditSession = nil
+    }
+
+    /// The typing law after a write that is not the session's own
+    /// (TYPE_TOOL.md, Other commands while typing): typing goes on only while
+    /// its text is there to type in, with the letters it had, the selection is
+    /// the one it had, and the text is neither hidden nor locked. Rust
+    /// `watch_typing_across`.
+    private func watchTyping(_ old: Document) {
+        guard let s = currentEditSession, !typingWrites else { return }
+        func letters(_ doc: Document) -> String? {
+            guard pathIsValid(doc, s.path) else { return nil }
+            switch doc.getElement(s.path) {
+            case .text(let t): return t.content
+            case .textPath(let t): return t.content
+            default: return nil
+            }
+        }
+        if let now = letters(document), now == letters(old), document.selection == old.selection,
+           document.effectiveVisibility(s.path) != .invisible, !document.effectiveLocked(s.path) { return }
+        endTyping()
     }
 
     /// The effect `doc.snapshot`: open the transaction, and in a gesture's event

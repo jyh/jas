@@ -31,7 +31,9 @@ class TypeOnPathTool: CanvasTool {
     var offsetDragPath: ElementPath?
     var offsetPreview: Double?
     // Editing session
-    private var session: TextEditSession?
+    /// The session, while typing goes on: one the Model has closed is none.
+    private var session: TextEditSession? { stored?.isOpen == true ? stored : nil }
+    private var stored: TextEditSession?
     /// The clipboard this session copies to and pastes from; a test gives its own.
     var pasteboard: NSPasteboard = .general
 
@@ -56,42 +58,33 @@ class TypeOnPathTool: CanvasTool {
         return lay.hitTest(x, y)
     }
 
-    private func ensureSnapshot(_ ctx: ToolContext) {
-        // The session is one undo transaction, opened by its first content change
-        // and committed by endSession (OP_LOG.md Increment 1). Asked for at every
-        // change, because a save or an undo in the middle commits what there is;
-        // while one is open this does nothing. Mirrors Rust ensure_snapshot.
-        ctx.model.beginTxn()
-    }
-
     private func syncToModel(_ ctx: ToolContext) {
         guard let s = session else { return }
         if let newDoc = s.applyToDocument(ctx.document) {
-            ctx.controller.setDocument(newDoc)
+            ctx.model.writeTyping(newDoc)
         }
     }
 
     private func beginSessionExisting(_ ctx: ToolContext, path: ElementPath, elem: Element, cursor: Int) {
         let content: String
         if case .textPath(let tp) = elem { content = tp.content } else { content = "" }
-        let s = TextEditSession(path: path, target: .textPath, content: content, insertion: cursor)
-        s.blinkEpochMs = nowMs()
-        session = s
-        ctx.model.currentEditSession = s
-        s.sendKey = { [weak self] key, mods in self?.onKeyEvent(ctx, key, mods) ?? false }
         ctx.controller.selectElement(path)
+        openSession(ctx, TextEditSession(path: path, target: .textPath, content: content, insertion: cursor))
     }
 
-    private func endSession(_ ctx: ToolContext? = nil) {
-        // Commit the session's transaction (no-op if none opened). Mirrors Rust
-        // type_on_path end_session's commit_txn.
-        ctx?.model.commitTxn()
-        session?.sendKey = nil
-        session = nil
+    private func openSession(_ ctx: ToolContext, _ s: TextEditSession) {
+        s.blinkEpochMs = nowMs()
+        s.sendKey = { [weak self] key, mods in self?.onKeyEvent(ctx, key, mods) ?? false }
+        stored = s
+        ctx.model.beginTyping(s)
+    }
+
+    /// What was typed is one undo step (``Model/endTyping()``).
+    private func endSession(_ ctx: ToolContext) {
+        ctx.model.endTyping()
         dragStart = nil
         dragEnd = nil
         controlPt = nil
-        ctx?.model.currentEditSession = nil
     }
 
     private func findSelectedTextPathHandle(_ ctx: ToolContext, _ x: Double, _ y: Double)
@@ -159,21 +152,13 @@ class TypeOnPathTool: CanvasTool {
                     ctx.requestUpdate()
                 }
             case .path(let v):
-                // Open the session txn; setDocument below joins it, endSession
-                // commits. Mirrors Rust begin_session_convert_path's begin_txn.
-                ctx.model.beginTxn()
                 let startOff = pathClosestOffset(v.d, px: x, py: y)
                 let tp = TextPath(d: v.d, content: "", startOffset: startOff,
                                   fontSize: 16.0,
                                   fill: Fill(color: Color(r: 0, g: 0, b: 0)))
-                let newDoc = ctx.document.replaceElement(path, with: .textPath(tp))
-                ctx.controller.setDocument(newDoc)
                 ctx.controller.selectElement(path)
-                let s = TextEditSession(path: path, target: .textPath, content: "", insertion: 0)
-                s.blinkEpochMs = nowMs()
-                session = s
-                ctx.model.currentEditSession = s
-                s.sendKey = { [weak self] key, mods in self?.onKeyEvent(ctx, key, mods) ?? false }
+                openSession(ctx, TextEditSession(path: path, target: .textPath, content: "", insertion: 0))
+                ctx.model.writeTyping(ctx.document.replaceElement(path, with: .textPath(tp)))
                 ctx.requestUpdate()
             default:
                 break
@@ -260,9 +245,6 @@ class TypeOnPathTool: CanvasTool {
             controlPt = nil
             return
         }
-        // Open the session txn; addElement joins it, endSession commits (one
-        // undo step for create + typing). Mirrors Rust begin_session's begin_txn.
-        ctx.model.beginTxn()
         let d: [PathCommand]
         if let (cx, cy) = controlPt {
             d = [.moveTo(sx, sy), .curveTo(x1: cx, y1: cy, x2: cx, y2: cy, x: x, y: y)]
@@ -272,17 +254,15 @@ class TypeOnPathTool: CanvasTool {
         let tp = TextPath(d: d, content: "", startOffset: 0.0,
                           fontSize: 16.0,
                           fill: Fill(color: Color(r: 0, g: 0, b: 0)))
-        ctx.controller.addElement(.textPath(tp))
-        let doc = ctx.document
-        let li = doc.selectedLayer
-        let ci = doc.layers[li].children.count - 1
-        let path: ElementPath = [li, ci]
-        ctx.controller.selectElement(path)
-        let s = TextEditSession(path: path, target: .textPath, content: "", insertion: 0)
-        s.blinkEpochMs = nowMs()
-        session = s
-        ctx.model.currentEditSession = s
-        s.sendKey = { [weak self] key, mods in self?.onKeyEvent(ctx, key, mods) ?? false }
+        let li = ctx.document.selectedLayer
+        let path: ElementPath = [li, ctx.document.layers[li].children.count]
+        openSession(ctx, TextEditSession(path: path, target: .textPath, content: "", insertion: 0))
+        // Inserting the element is the session's first change (create and typing
+        // are one undo step).
+        ctx.model.typingEvent {
+            ctx.controller.addElement(.textPath(tp))
+            ctx.controller.selectElement(path)
+        }
         controlPt = nil
         ctx.requestUpdate()
     }
@@ -319,7 +299,6 @@ class TypeOnPathTool: CanvasTool {
         // the session, as the flat insert below is: open it, put the element
         // without those letters back in the document, then splice.
         if newTspans != nil {
-            ensureSnapshot(ctx)
             s.openPaste()
             syncToModel(ctx)
             newTspans = spliced(currentElementTspans(ctx))
@@ -333,7 +312,6 @@ class TypeOnPathTool: CanvasTool {
             ctx.requestUpdate()
             return true
         }
-        ensureSnapshot(ctx)
         s.insert(text)
         s.blinkEpochMs = nowMs()
         syncToModel(ctx)
@@ -359,8 +337,7 @@ class TypeOnPathTool: CanvasTool {
         case .textPath(let tp): newElem = .textPath(tp.withTspans(tspans))
         default: return
         }
-        // Joins the session transaction (callers ensureSnapshot first).
-        ctx.model.setDocument(ctx.model.document.replaceElement(path, with: newElem))
+        ctx.model.writeTyping(ctx.model.document.replaceElement(path, with: newElem))
     }
 
     func onKeyEvent(_ ctx: ToolContext, _ key: String, _ mods: KeyMods) -> Bool {
@@ -391,7 +368,6 @@ class TypeOnPathTool: CanvasTool {
                let (_, payload) = s.tspanClipboard
             {
                 richClipboardWrite(flat: flat, tspans: payload, pasteboard: pasteboard)
-                ensureSnapshot(ctx)
                 s.backspace()
                 bump(); syncToModel(ctx); ctx.requestUpdate()
             }
@@ -413,10 +389,10 @@ class TypeOnPathTool: CanvasTool {
         case "Escape":
             endSession(ctx); ctx.requestUpdate(); return true
         case "Backspace":
-            ensureSnapshot(ctx); s.backspace()
+            s.backspace()
             bump(); syncToModel(ctx); ctx.requestUpdate(); return true
         case "Delete":
-            ensureSnapshot(ctx); s.deleteForward()
+            s.deleteForward()
             bump(); syncToModel(ctx); ctx.requestUpdate(); return true
         case "ArrowLeft":
             s.setInsertion(s.insertion - 1, extend: mods.shift)
@@ -432,7 +408,7 @@ class TypeOnPathTool: CanvasTool {
             bump(); ctx.requestUpdate(); return true
         default:
             if key.count == 1 && !cmd {
-                ensureSnapshot(ctx); s.insert(key)
+                s.insert(key)
                 bump(); syncToModel(ctx); ctx.requestUpdate(); return true
             }
             return false

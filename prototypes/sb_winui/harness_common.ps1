@@ -3791,9 +3791,24 @@ function Read-SbInputScript([string]$Json) {
     # The first step the shell may defer for the clipboard, if any (C3).
     $deferrable = $null
     # The first gesture ends at its release (row 518), but a double's two
-    # clicks are ONE gesture, whose form is checked below. Asked of the whole
-    # script: a double_click in a later gesture is refused at its own step.
-    $doubleRun = @($steps | Where-Object { "$($_.kind)" -eq 'double_click' }).Count -gt 0
+    # clicks are ONE gesture, and so is the click there right after it (row 534):
+    # `$firstSteps` is how many pointer steps it has. Asked of the pointer steps
+    # before the first act of any other kind. A double_click anywhere else among
+    # them keeps them all in the first gesture, whose form is refused below.
+    $lead = New-Object System.Collections.Generic.List[object]
+    foreach ($ls in $steps) {
+        $ln = @($ls.PSObject.Properties | ForEach-Object { $_.Name })
+        if ($ln -contains 'read') { continue }
+        if ($ln -notcontains 'kind') { break }
+        $lead.Add($ls)
+    }
+    $leadKinds = @($lead | ForEach-Object { "$($_.kind)" })
+    $firstSteps = 0
+    if ((@($leadKinds | Select-Object -First 5) -join ',') -ceq 'press,release,press,release,double_click') {
+        $there = @(@($lead | Select-Object -Skip 5 -First 2) | Where-Object { "$($_.x),$($_.y)" -ceq "$($lead[4].x),$($lead[4].y)" })
+        $firstSteps = if ((@($leadKinds | Select-Object -Skip 5 -First 2) -join ',') -ceq 'press,release' -and $there.Count -eq 2) { 7 } else { 5 }
+    }
+    elseif ($leadKinds -ccontains 'double_click') { $firstSteps = $lead.Count }
     for ($i = 0; $i -lt $steps.Count; $i++) {
         $st = $steps[$i]
         $names = @($st.PSObject.Properties | ForEach-Object { $_.Name })
@@ -3961,8 +3976,9 @@ function Read-SbInputScript([string]$Json) {
         # order (row 518; the late click since flask section 443, node 29).
         $why = Get-SbPointerStepRefusal $st $i
         if ($null -ne $why) { return (& $no $why) }
-        $ended = $acts.Count -gt 0 -and "$($acts[$acts.Count - 1].kind)" -eq 'release'
-        if ($panels.Count -gt 0 -or $keys.Count -gt 0 -or ($ended -and -not $doubleRun)) {
+        $ended = if ($firstSteps -gt 0) { $acts.Count -ge $firstSteps }
+                 else { $acts.Count -gt 0 -and "$($acts[$acts.Count - 1].kind)" -eq 'release' }
+        if ($panels.Count -gt 0 -or $keys.Count -gt 0 -or $ended) {
             $late = Read-SbLateGesture $steps $i
             if ($null -ne $late.Refusal) { return (& $no $late.Refusal) }
             $panels.Add($late.Step)

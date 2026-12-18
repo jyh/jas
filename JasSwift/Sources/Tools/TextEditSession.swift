@@ -66,6 +66,12 @@ public final class TextEditSession {
     /// `pendingOverride` is `nil`.
     public var pendingCharStart: Int? = nil
 
+    /// Whether typing still goes on. The Model puts it out when another command
+    /// leaves nothing to type in (``Model/endTyping()``); the tool's session
+    /// then reads as nil, so the caret, the keyboard's route and the panels all
+    /// see that typing is over at the moment it is. Rust `open`.
+    public internal(set) var isOpen = true
+
     private var undoStack: [EditSnapshot] = []
     private var redoStack: [EditSnapshot] = []
 

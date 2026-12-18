@@ -2791,11 +2791,11 @@ Test-Case 'is: a double_click away from its two clicks is REFUSED by name' {
 Test-Case 'is: a double_click with no two clicks before it is REFUSED by name' {
     Show-SbScript (Read-SbInputScript (New-SbScript @($dPress, $dRelease, $dDouble, $sRead)))
 } 'REFUSED: a double_click is delivered only as press, release, press, release, double_click at one point, optionally followed by one click there'
-Test-Case 'is: a drag after a double_click is REFUSED by name' {
+Test-Case 'is: a drag after a double_click is a later gesture, also one that starts where the double was (row 534)' {
     $dMove = [ordered]@{ kind = 'move'; x = 60; y = 52; dragging = $true }
     $dRel2 = [ordered]@{ kind = 'release'; x = 60; y = 52 }
     Show-SbScript (Read-SbInputScript (New-SbScript @($dPress, $dRelease, $dPress, $dRelease, $dDouble, $dPress, $dMove, $dRel2, $sRead)))
-} 'REFUSED: a double_click is delivered only as press, release, press, release, double_click at one point, optionally followed by one click there'
+} 'selection.drag svg=complex_document.svg tool=selection at=(36,36) by=(0,0) k=0 read=document expected=selection.drag.expected.json panels=drag@(36,36)(60,52) double=double'
 Test-Case 'is: moves evenly spaced on the line map onto k=3' {
     $m1 = [ordered]@{ kind = 'move'; x = 48; y = 44; dragging = $true }
     $m2 = [ordered]@{ kind = 'move'; x = 60; y = 52; dragging = $true }
@@ -3112,6 +3112,20 @@ Test-Case 'alt: a script that opens with a double_click and its click alternates
     @((Show-SbScript (Read-SbInputScript (New-SbScript ($open + @($kV, $cPress, $cRelease, $sRead))))),
       (Show-SbScript (Read-SbInputScript (New-SbScript ($open + @($mGroup2, $cPress, $cRelease, $sRead)))))) -join ' | '
 } "$g518c keys=v panels=click@(50,34) double=then-click | $g518c panels=menu:menu_group;click@(50,34) double=then-click"
+Test-Case 'alt: the double and its click are one gesture and the next one is late, with no key between (row 534)' {
+    $open = @($dPress2, $dRelease2, $dPress2, $dRelease2, $dDouble2, $dPress2, $dRelease2)
+    @((Show-SbScript (Read-SbInputScript (New-SbScript ($open + @($cPress, $cRelease, $kV, $sRead))))),
+      (Show-SbScript (Read-SbInputScript (New-SbScript ($open + @($sRead, $dPress2, $dRelease2, $sRead)))))) -join ' | '
+} "$g518c panels=click@(50,34);key:v double=then-click | $g518c panels=click@(36,36) double=then-click"
+Test-Case 'alt: a click elsewhere right after a double is a later click, not the double''s own (row 534)' {
+    $open = @($dPress2, $dRelease2, $dPress2, $dRelease2, $dDouble2)
+    $x = [ordered]@{ kind = 'press'; x = 36; y = 34 }; $xr = [ordered]@{ kind = 'release'; x = 36; y = 34 }
+    @((Show-SbScript (Read-SbInputScript (New-SbScript ($open + @($cPress, $cRelease, $sRead))))),
+      (Show-SbScript (Read-SbInputScript (New-SbScript ($open + @($x, $xr, $sRead)))))) -join ' | '
+} "$g518c panels=click@(50,34) double=double | $g518c panels=click@(36,34) double=double"
+Test-Case 'alt: a double_click that opens no script is still refused by its form (row 534)' {
+    Show-SbScript (Read-SbInputScript (New-SbScript @($cPress, $cRelease, $dPress2, $dRelease2, $dPress2, $dRelease2, $dDouble2, $sRead)))
+} 'REFUSED: a double_click is delivered only as press, release, press, release, double_click at one point, optionally followed by one click there'
 Test-Case 'alt: a read between the double''s clicks does not end its gesture' {
     Show-SbScript (Read-SbInputScript (New-SbScript @($dPress2, $dRelease2, $sRead, $dPress2, $dRelease2, $dDouble2, $sRead)))
 } "$g518c double=double"

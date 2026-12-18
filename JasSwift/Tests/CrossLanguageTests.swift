@@ -4882,7 +4882,9 @@ private func runGestureModel(_ tc: [String: Any], opening: Bool = false,
     guard let ws = WorkspaceData.load() else {
         fatalError("workspace.json failed to load")
     }
-    guard var tool = scriptTool(toolId, in: ws) else {
+    let pasteboard = NSPasteboard.withUniqueName()
+    defer { pasteboard.releaseGlobally() }
+    guard var tool = scriptTool(toolId, in: ws, pasteboard: pasteboard) else {
         fatalError("workspace declares no tool '\(toolId)' (or it failed to parse)")
     }
 
@@ -4967,7 +4969,7 @@ private func runGestureModel(_ tc: [String: Any], opening: Bool = false,
                 model.redo()
             case .selectTool(let id):
                 tool.deactivate(ctx)
-                guard let next = scriptTool(id, in: ws) else {
+                guard let next = scriptTool(id, in: ws, pasteboard: pasteboard) else {
                     fatalError("workspace declares no tool '\(id)'")
                 }
                 tool = next
@@ -5281,16 +5283,18 @@ private let scriptFixtures = ["paragraph.left_indent.json", "paragraph.right_ind
     // Rows 523 and 524 (12-18): worked out from ARTBOARD_TOOL.md, by no port. Each was red here first.
     "artboard.drag_then_undo.json", "artboard.alt_drag_duplicates.json",
     "path_eraser.drag_then_undo.json",
-    // Row 518 (12-18): gestures and keys that alternate. Each expected is the read the web app and the Mac app gave.
+    // Row 518 (12-18): gestures and keys that alternate. The first's expected is the read the web app and the Mac app
+    // gave; the second's was theirs too, until its drag went to even units and its read was moved by hand to match.
     "rotate.turn_move_turn.json", "selection.drag_two_shapes_then_undo.json",
     // Row 532 (12-18): each expected is the read the web app gave BEFORE the fix for the same letters typed with no
     // Edit command (a b d; a b c and three Backspaces; the third is the first's with a b).
-    "type.undo_while_typing.json", "type.cut_from_the_menu.json", "type.undo_from_the_menu.json"]
+    "type.undo_while_typing.json", "type.cut_from_the_menu.json", "type.undo_from_the_menu.json",
+    // Row 533 (12-18): the read the web app gave BEFORE the fix for a b c typed with no other command.
+    "type.hide_then_undo_from_the_menu.json"]
 
 /// The tool an input script names: the Type tools are native, with a clipboard
-/// of their own so a test never writes the person's; every other one is a YAML tool.
-private func scriptTool(_ id: String, in ws: WorkspaceData) -> (any CanvasTool)? {
-    let own = NSPasteboard(name: NSPasteboard.Name(rawValue: "jas.tests.script.\(UUID().uuidString)"))
+/// of the script's own so a test never writes the person's; every other one is a YAML tool.
+private func scriptTool(_ id: String, in ws: WorkspaceData, pasteboard own: NSPasteboard) -> (any CanvasTool)? {
     switch id {
     case "type": let t = TypeTool(); t.pasteboard = own; return t
     case "type_on_path": let t = TypeOnPathTool(); t.pasteboard = own; return t

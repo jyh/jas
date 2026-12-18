@@ -4513,6 +4513,34 @@ mod character_panel_apply_tests {
         assert_eq!(t.font_size, 30.0);
     }
 
+    /// Row 533 (TYPE_TOOL.md, Other commands while typing): a panel's write to
+    /// the letters being edited keeps typing open and is a step of its own.
+    #[test]
+    fn a_character_write_while_typing_keeps_it_open_and_is_its_own_step() {
+        use crate::tools::tool::{KeyMods, ToolKind};
+        let mut st = state_with_text_range(text_hello_at_100(), 5, 5);
+        let key = |st: &mut AppState, k: &str, shift: bool| {
+            let tab = &mut st.tabs[0];
+            tab.tools.get_mut(&ToolKind::Type).unwrap().on_key_event(&mut tab.model, k, KeyMods { shift, ..Default::default() });
+        };
+        key(&mut st, "X", false);
+        key(&mut st, "ArrowLeft", true);
+        st.character_panel.tracking = 50.0;
+        st.apply_character_panel_to_selection("tracking");
+        assert!(st.is_typing(), "the panel wrote into the session");
+        key(&mut st, "ArrowRight", false);
+        key(&mut st, "Y", false);
+        key(&mut st, "Escape", false);
+        let tracked = |st: &AppState| get_text(st).tspans.iter().any(|s| s.letter_spacing == Some(0.05));
+        let mut steps = vec![(get_text(&st).content(), tracked(&st))];
+        while st.tabs[0].model.can_undo() {
+            st.tabs[0].model.undo();
+            steps.push((get_text(&st).content(), tracked(&st)));
+        }
+        let want = [("helloXY", true), ("helloX", true), ("helloX", false), ("hello", false)];
+        assert_eq!(steps, want.map(|(t, b)| (t.to_string(), b)));
+    }
+
     #[test]
     fn a_range_decoration_edit_keeps_the_elements_strikethrough() {
         // The sibling rule reaches the per-range route too: the element is

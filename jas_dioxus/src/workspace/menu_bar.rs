@@ -1140,6 +1140,15 @@ mod tests {
                 let mut clipboard = String::new();
                 for (i, step) in c["steps"].as_array().unwrap().iter().enumerate() {
                     let at = format!("{kind:?} {} by {door}, step {i}", c["name"]);
+                    if step["save"] == true { st.tab_mut().unwrap().model.mark_saved(); }
+                    if step["reopen"] == true {
+                        run(&mut st, &mut |t, m| {
+                            t.on_key_event(m, "Escape", KeyMods::default());
+                            t.on_press(m, 510.0, 504.0, false, false);
+                            t.on_release(m, 510.0, 504.0, false, false);
+                            t.on_key_event(m, "Home", KeyMods::default());
+                        });
+                    }
                     if let Some(s) = step["type"].as_str() { typed(&mut st, s); }
                     if let Some(action) = step["do"].as_str() {
                         crate::tools::take_copied_text();
@@ -1185,6 +1194,57 @@ mod tests {
         assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
         let mut st = state_on(include_str!("../../../test_fixtures/svg/rect_with_stroke.svg"));
         assert!(!st.is_typing() && !st.run_in_text_session("undo"), "no session: the command is the document's");
+    }
+
+    /// Row 533 (TYPE_TOOL.md, Other commands while typing), the web's reader of
+    /// `text_session/other_commands.json`: a command that is not the typing
+    /// session's is an undo step of its own, after the text typed before it, and
+    /// typing goes on only while that text is there to type in.
+    #[test]
+    fn another_command_while_typing_is_its_own_step() {
+        use crate::tools::tool::{KeyMods, ToolKind};
+        let corpus: serde_json::Value = serde_json::from_str(
+            include_str!(concat!("../../../test_fixtures/", "text_session/other_commands.json"))).unwrap();
+        let cases = corpus["cases"].as_array().unwrap();
+        assert!(cases.len() >= 12, "the corpus shrank");
+        let mut wrong = vec![];
+        for (c, kind) in cases.iter().flat_map(|c| [(c, ToolKind::Type), (c, ToolKind::TypeOnPath)]) {
+            let at = format!("{kind:?} {}", c["name"]);
+            let mut st = state_on(include_str!("../../../test_fixtures/svg/rect_with_stroke.svg"));
+            st.active_tool = kind;
+            let key = |st: &mut AppState, k: &str| {
+                let tab = st.tab_mut().unwrap();
+                tab.tools.get_mut(&kind).unwrap().on_key_event(&mut tab.model, k, KeyMods::default());
+            };
+            let read = |st: &AppState| crate::document::document::describe_for_test(st.tab().unwrap().model.document());
+            {
+                let tab = st.tab_mut().unwrap();
+                let (t, m) = (tab.tools.get_mut(&kind).unwrap(), &mut tab.model);
+                t.on_press(m, 500.0, 500.0, false, false);
+                t.on_move(m, 500.0, 500.0, false, false, true);
+                let x = if kind == ToolKind::TypeOnPath { 700.0 } else { 500.0 };
+                t.on_move(m, x, 500.0, false, false, true);
+                t.on_release(m, x, 500.0, false, false);
+            }
+            for ch in "abc".chars() { key(&mut st, &ch.to_string()); }
+            assert!(st.is_typing(), "{at}: CONTROL, the gesture opened a session");
+            for act in c["do"].as_array().unwrap() {
+                let none = serde_json::Map::new();
+                crate::interpreter::renderer::dispatch_action(
+                    act["action"].as_str().unwrap(), act["params"].as_object().unwrap_or(&none), &mut st);
+            }
+            if st.is_typing() != c["goes_on"].as_bool().unwrap() { wrong.push(format!("{at}: typing {} want {}", st.is_typing(), c["goes_on"])); }
+            key(&mut st, "d");
+            if serde_json::json!(read(&st)) != c["after"] { wrong.push(format!("{at}: after {:?} want {}", read(&st), c["after"])); }
+            key(&mut st, "Escape");
+            let mut undone = vec![];
+            while st.tab().unwrap().model.can_undo() && undone.len() < 9 {
+                st.tab_mut().unwrap().model.undo();
+                undone.push(read(&st));
+            }
+            if serde_json::json!(undone) != c["undo"] { wrong.push(format!("{at}: undo {undone:?} want {}", c["undo"])); }
+        }
+        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
     }
 
     #[test]

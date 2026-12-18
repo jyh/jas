@@ -8108,7 +8108,7 @@ mod tests {
             &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"),
                 "/../test_fixtures/text_session/edit_commands.json")).unwrap()).unwrap();
         let cases = corpus["cases"].as_array().unwrap();
-        assert!(cases.len() >= 8, "the corpus shrank");
+        assert!(cases.len() >= 11, "the corpus shrank");
         let ws = Workspace::load().unwrap();
         let chord = |action: &str| crate::workspace::resolve_key::command_chord(action).expect("the command has a chord");
         let item = |action: &str| {
@@ -8146,6 +8146,15 @@ mod tests {
                 let mut clipboard = serde_json::Value::Null;
                 for (i, st) in c["steps"].as_array().unwrap().iter().enumerate() {
                     let at = format!("{} by {door}, step {i}", c["name"]);
+                    if st["save"] == true { assert_eq!(unsafe { jas_document_mark_saved(e) }, 1); }
+                    if st["reopen"] == true {
+                        dispatch(e, r#"{"key":"Escape"}"#);
+                        unsafe {
+                            jas_pointer_event(e, KIND_PRESS, 510.0, 504.0, 0);
+                            jas_pointer_event(e, KIND_RELEASE, 510.0, 504.0, 0);
+                        }
+                        dispatch(e, r#"{"key":"Home"}"#);
+                    }
                     if let Some(t) = st["type"].as_str() { typed(t); }
                     if let Some(action) = st["do"].as_str() {
                         let mut req = if door == "key" {
@@ -8191,6 +8200,53 @@ mod tests {
         let reply: serde_json::Value = serde_json::from_str(&reply).unwrap();
         assert!(reply["clipboard_write"].is_null(), "an Undo writes no clipboard: {}", reply["clipboard_write"]);
         unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 533 (TYPE_TOOL.md, Other commands while typing), the engine's reader
+    /// of `text_session/other_commands.json`: through the action door, as the
+    /// shell's menu and panels come in.
+    #[test]
+    fn another_command_while_typing_is_its_own_step_at_the_door() {
+        use crate::ffi_pointer::{jas_pointer_event, jas_set_tool, KIND_MOVE, KIND_PRESS, KIND_RELEASE, TOOL_IDS};
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let corpus: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"),
+                "/../test_fixtures/text_session/other_commands.json")).unwrap()).unwrap();
+        let cases = corpus["cases"].as_array().unwrap();
+        assert!(cases.len() >= 12, "the corpus shrank");
+        let mut wrong = vec![];
+        for (c, tool) in cases.iter().flat_map(|c| [(c, "type"), (c, "type_on_path")]) {
+            let at = format!("{tool} {}", c["name"]);
+            let e = engine_on("rect_with_stroke.svg");
+            let read = || serde_json::json!(engine_of(e).with_document(crate::document::document::describe_for_test));
+            let typing = || engine_of(e).tool_slot().as_ref().is_some_and(|(_, t)| t.is_editing());
+            let x = if tool == "type" { 500.0 } else { 700.0 };
+            unsafe {
+                assert_eq!(jas_set_tool(e, TOOL_IDS.iter().position(|t| *t == tool).unwrap()), JasStatus::Ok);
+                jas_pointer_event(e, KIND_PRESS, 500.0, 500.0, 0);
+                jas_pointer_event(e, KIND_MOVE, x, 500.0, 0);
+                jas_pointer_event(e, KIND_RELEASE, x, 500.0, 0);
+            }
+            for ch in ["a", "b", "c"] { dispatch(e, &format!(r#"{{"key":"{ch}"}}"#)); }
+            assert!(typing(), "{at}: CONTROL, the gesture opened a session");
+            for act in c["do"].as_array().unwrap() {
+                let (_, err) = dispatch(e, &act.to_string());
+                if err != "{}" && !err.is_empty() && !err.contains("Unchanged") { wrong.push(format!("{at}: {} refused: {err}", act["action"])); }
+            }
+            if serde_json::json!(typing()) != c["goes_on"] { wrong.push(format!("{at}: typing {} want {}", typing(), c["goes_on"])); }
+            // The tool's own key door: after the session, "d" is a shortcut.
+            unsafe { crate::ffi_pointer::jas_key_event(e, 'd' as u32, 0); }
+            if read() != c["after"] { wrong.push(format!("{at}: after {} want {}", read(), c["after"])); }
+            dispatch(e, r#"{"key":"Escape"}"#);
+            let mut undone = vec![];
+            while engine_of(e).with_model(|m| m.can_undo()) && undone.len() < 9 {
+                dispatch(e, r#"{"action":"undo"}"#);
+                undone.push(read());
+            }
+            if serde_json::json!(undone) != c["undo"] { wrong.push(format!("{at}: undo {undone:?} want {}", c["undo"])); }
+            unsafe { jas_engine_free(e) };
+        }
+        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
     }
 
     #[test]

@@ -167,6 +167,22 @@ struct Gesture {
     parked: Option<PendingTxn>,
 }
 
+/// The text being typed in this document ([`Model::begin_typing`]).
+#[derive(Debug)]
+struct Typing {
+    path: ElementPath,
+    /// The session's own flag: out when the text can no longer be typed in.
+    open: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+/// A copy of the Model (a dry run) is another document: what happens to its
+/// text must not close the session of the one being typed in.
+impl Clone for Typing {
+    fn clone(&self) -> Self {
+        Typing { path: self.path.clone(), open: std::rc::Rc::new(std::cell::Cell::new(self.open.get())) }
+    }
+}
+
 /// Continue `prev` by `new` when `new` only moves further what `prev` moved:
 /// the offsets are summed into `prev` and `new` is spent. `prev` is either
 ///  * a copy, whose duplicate `new` then drags. The targets are not compared:
@@ -418,6 +434,8 @@ pub struct Model {
     pending_txn: Option<PendingTxn>,
     /// The pointer gesture in flight, if any.
     gesture: Option<Gesture>,
+    /// The text being typed, if any.
+    typing: Option<Typing>,
     /// Another selection was made since the last commit, so the next move is
     /// not more of the same one (`actions.yaml` `nudge_selection`).
     selected_since_commit: bool,
@@ -508,6 +526,7 @@ impl Default for Model {
             session_history: None,
             pending_txn: None,
             gesture: None,
+            typing: None,
             selected_since_commit: false,
             next_txn_counter: 0,
             versions: Vec::new(),
@@ -571,6 +590,7 @@ impl Model {
             session_history: None,
             pending_txn: None,
             gesture: None,
+            typing: None,
             selected_since_commit: false,
             next_txn_counter: 0,
             versions: Vec::new(),
@@ -715,6 +735,35 @@ impl Model {
         if !(selected && same) {
             w.dropped = true;
         }
+    }
+
+    /// What every document replacement asks of the things that point into it;
+    /// `old` is the document before it.
+    fn watch_across(&mut self, old: &Document) {
+        self.watch_key_across(old);
+        self.watch_typing_across(old);
+    }
+
+    /// The typing law after a write that is not the session's own
+    /// (TYPE_TOOL.md, Other commands while typing): typing goes on only while
+    /// its text is there to type in, with the letters it had, the selection is
+    /// the one it had, and the text is neither hidden nor locked.
+    fn watch_typing_across(&mut self, old: &Document) {
+        use crate::geometry::element::{Element, Visibility};
+        let Some(t) = &self.typing else { return };
+        let letters = |d: &Document| match d.get_element(&t.path) {
+            Some(Element::Text(e)) => Some(e.content()),
+            Some(Element::TextPath(e)) => Some(e.content()),
+            _ => None,
+        };
+        let doc = &self.document;
+        if letters(doc).is_some_and(|now| Some(now) == letters(old))
+            && doc.selection == old.selection
+            && doc.effective_visibility(&t.path) != Visibility::Invisible
+            && !doc.effective_locked(&t.path) {
+            return;
+        }
+        self.end_typing();
     }
 
     /// Monotonically increasing counter bumped on every document mutation.
@@ -884,7 +933,7 @@ impl Model {
             "id index diverged from rebuild after write_document",
         );
         self.generation += 1;
-        self.watch_key_across(&old);
+        self.watch_across(&old);
     }
 
     /// Capture the current document into the preview snapshot slot,
@@ -1052,7 +1101,7 @@ impl Model {
                 "id index diverged from rebuild after undo",
             );
             self.generation += 1;
-            self.watch_key_across(&old);
+            self.watch_across(&old);
             // Move the journal cursor back one transaction (OP_LOG.md §5). Only
             // when a checkpoint was actually popped, so a no-op undo at the
             // stack floor does not desync the cursor.
@@ -1081,7 +1130,7 @@ impl Model {
                 "id index diverged from rebuild after redo",
             );
             self.generation += 1;
-            self.watch_key_across(&old);
+            self.watch_across(&old);
             // Advance the journal cursor one transaction (OP_LOG.md §5), bounded
             // by the journal length so a no-op redo cannot overrun.
             if self.journal_head < self.op_journal.len() {
@@ -1345,6 +1394,51 @@ impl Model {
         r
     }
 
+    // --- Typing (row 533) ---------------------------------------------------
+    //
+    // A typing session is one undo step, and it holds its transaction as a
+    // pointer gesture does: parked between two letters. So a command that is
+    // not the session's finds a settled document: the text typed so far is a
+    // step, the command is the next one, and what is typed after it is another
+    // (TYPE_TOOL.md, Other commands while typing).
+
+    /// A session opens on the text at `path`. `open` is its flag, put out here
+    /// when a later write leaves nothing to type in ([`Self::watch_typing_across`]).
+    pub fn begin_typing(&mut self, path: ElementPath, open: std::rc::Rc<std::cell::Cell<bool>>) {
+        self.begin_gesture();
+        self.typing = Some(Typing { path, open });
+        self.session_history = Some((false, false));
+    }
+
+    /// One change of the text being typed, by the session itself. One that
+    /// changes nothing (a Backspace before the first letter) is no edit.
+    pub fn write_typing(&mut self, doc: Document) {
+        if self.typing.as_ref().is_some_and(|t| doc.get_element(&t.path) == self.document.get_element(&t.path)) {
+            return;
+        }
+        // Another tool's gesture ran between two letters and took the slot.
+        if self.gesture.is_none() {
+            self.begin_gesture();
+        }
+        // Its own write closes nothing.
+        let typing = self.typing.take();
+        self.gesture_event(|m| {
+            m.begin_txn();
+            m.set_document(doc);
+        });
+        self.typing = typing;
+    }
+
+    /// The session ends: what was typed since the last step is one, and none
+    /// when nothing was.
+    pub fn end_typing(&mut self) {
+        self.end_gesture();
+        if let Some(t) = self.typing.take() {
+            t.open.set(false);
+        }
+        self.session_history = None;
+    }
+
     /// The effect `doc.snapshot`: open the transaction, and in a gesture's event
     /// hold it to the gesture's end.
     pub fn snapshot_txn(&mut self) {
@@ -1528,7 +1622,7 @@ impl Model {
             if let Some(chk) = self.undo_stack.pop() {
                 let old = std::mem::replace(&mut self.document, chk.doc);
                 self.id_index = chk.index;
-                self.watch_key_across(&old);
+                self.watch_across(&old);
                 // An abort rolls the paste run back with the document: the
                 // aborted transaction's paste, if any, never happened.
                 self.paste_run = chk.paste_run;

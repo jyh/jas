@@ -97,10 +97,39 @@ the caret the command left.
 The Edit menu's Undo and Redo are enabled by the session's
 history while it is open (`active_document.can_undo` and
 `can_redo`), and by the document's again once it ends. The whole
-session is still one step of the document's undo.
+session is one step of the document's undo, unless another command
+runs in the middle of it (below).
 
 `test_fixtures/text_session/edit_commands.json` holds the cases.
 Each port runs every case twice, by key and by menu.
+
+Every Paste item is the session's: Paste in Place and Paste,
+Preserving Layers put the text at the caret too.
+
+## Other commands while typing
+
+Every other command acts on the document: an Object menu item, a
+panel's button or row, a dialog's OK, a script. It is an undo step
+of its own. The text typed before it is the step before, so one
+Undo takes back the command and leaves the text, and a second one
+takes back the text.
+
+Typing then goes on if there is still something to type in. It
+ends when, after the command,
+
+- the text is gone, or its letters are no longer the ones typed;
+- something else is selected, or nothing is;
+- the text is hidden or locked, itself or with its layer.
+
+So Hide, Lock, Delete and Make Instance end it, as a click
+outside the text does. Moving the text, giving it a colour or a
+typeface, and adding an artboard do not: the caret stays, and what
+is typed next is a third step. Zoom is no document command, so the
+text typed on both sides of it stays one step. A document command
+that finds nothing to do (Ungroup, on a text) adds no step, but the
+text before it and the text after it are two.
+
+`test_fixtures/text_session/other_commands.json` holds the cases.
 
 ## Relationship to the Character / Paragraph panels
 

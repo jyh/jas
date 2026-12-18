@@ -24,6 +24,8 @@ enum MenuActions {
     /// to `action`, or when the tool declines that chord (a Save): the command
     /// is then the document's, as ever. Rust `tools::run_in_text_session`.
     static func runInTextSession(_ action: String, model: Model) -> Bool {
+        // Every Paste puts the clipboard's text at the caret, the one with no key too.
+        let action = action == "paste_preserving_layers" ? "paste" : action
         guard let send = model.currentEditSession?.sendKey, let chord = commandChord(action) else { return false }
         return send(chord.key, KeyMods(shift: chord.shift, ctrl: false, alt: chord.alt, cmd: true))
     }

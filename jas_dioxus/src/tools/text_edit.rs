@@ -245,6 +245,34 @@ pub struct TextEditSession {
     /// Char position where `pending_override` was primed. `None` iff
     /// `pending_override` is `None`.
     pub pending_char_start: Option<usize>,
+    /// Whether typing still goes on. The Model holds the same flag and puts it
+    /// out when another command leaves nothing to type in
+    /// (`Model::begin_typing`); [`SessionSlot`] then reads as empty.
+    pub open: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+/// Where a text tool keeps its session. One the Model has closed reads as none,
+/// so the caret, the keyboard's route and the panels all see that typing is over
+/// at the moment it is, with nothing to tell the tool, whoever ended it.
+#[derive(Default)]
+pub struct SessionSlot(Option<TextEditSession>);
+
+impl SessionSlot {
+    pub fn set(&mut self, session: TextEditSession) {
+        self.0 = Some(session);
+    }
+    pub fn as_ref(&self) -> Option<&TextEditSession> {
+        self.0.as_ref().filter(|s| s.open.get())
+    }
+    pub fn as_mut(&mut self) -> Option<&mut TextEditSession> {
+        self.0.as_mut().filter(|s| s.open.get())
+    }
+    pub fn is_some(&self) -> bool {
+        self.as_ref().is_some()
+    }
+    pub fn is_none(&self) -> bool {
+        self.as_ref().is_none()
+    }
 }
 
 impl TextEditSession {
@@ -265,6 +293,7 @@ impl TextEditSession {
             tspan_clipboard: None,
             pending_override: None,
             pending_char_start: None,
+            open: std::rc::Rc::new(std::cell::Cell::new(true)),
         }
     }
 
