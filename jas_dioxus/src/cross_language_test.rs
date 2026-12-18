@@ -495,9 +495,11 @@ pub(crate) mod tests {
     /// does not say gets room for its letters, accented or not.
     #[test]
     fn a_text_box_keeps_its_height() {
+        use crate::geometry::element::Element;
         assert_svg_parse("text_area_height");
         let doc = svg_to_document(&read_fixture("svg/text_area_height.svg"));
-        let heights: Vec<f64> = doc.layers[0].children().unwrap().iter().map(|e| e.bounds().3).collect();
+        let heights: Vec<f64> = doc.layers[0].children().unwrap().iter()
+            .map(|e| if let Element::Text(t) = &**e { t.height } else { panic!("expected a text") }).collect();
         assert_eq!(heights[0], 150.0);
         assert!(heights.len() == 4 && heights[1..].iter().all(|h| (h - 14.4).abs() < 1e-9), "{heights:?}");
     }

@@ -21,13 +21,12 @@ use crate::geometry::element::{
     Color, Element, PathCommand, PathElem, TextPathElem,
 };
 use crate::geometry::measure::{path_closest_offset, path_point_at_offset};
-use crate::algorithms::path_text_layout::{layout_path_text, PathTextLayout};
+use crate::algorithms::path_text_layout::{layout_path_letters, PathTextLayout};
 
 use super::tool::{CanvasTool, KeyMods, DRAG_THRESHOLD, HIT_RADIUS};
 use super::text_edit::{
     caret_width, distance_to_curve, empty_text_path_elem, point_in_element, to_page, top_element_to_open, EditTarget, SessionSlot, TextEditSession, BLINK_HALF_PERIOD_MS,
 };
-use super::text_measure::{font_string, make_measurer};
 
 const OFFSET_HANDLE_RADIUS: f64 = 5.0;
 
@@ -82,14 +81,14 @@ impl TypeOnPathTool {
         let elem = model.document().get_element(&session.path)?;
         if let Element::TextPath(tp) = elem {
             let mut tp = tp.clone();
-            tp.tspans = vec![crate::geometry::tspan::Tspan {
-                content: session.content.clone(),
-                ..crate::geometry::tspan::Tspan::default_tspan()
-            }];
-            let font = font_string(&tp.font_style, &tp.font_weight, tp.font_size, &tp.font_family);
-            let measure = make_measurer(&font, tp.font_size);
-            let content_str = tp.content();
-            let lay = layout_path_text(&tp.d, &content_str, tp.start_offset, tp.font_size, measure.as_ref());
+            // The session's letters, where they are ahead of the document's.
+            if tp.content() != session.content {
+                tp.tspans = vec![crate::geometry::tspan::Tspan {
+                    content: session.content.clone(),
+                    ..crate::geometry::tspan::Tspan::default_tspan()
+                }];
+            }
+            let lay = layout_path_letters(&tp.d, tp.start_offset, tp.font_size, &letter_widths(&tp));
             Some((tp, lay))
         } else {
             None
@@ -258,6 +257,20 @@ impl TypeOnPathTool {
         None
     }
 
+}
+
+/// Each letter's width as it is drawn: in its own tspan's face, by this
+/// platform's font.
+pub(crate) fn letter_widths(tp: &TextPathElem) -> Vec<f64> {
+    tp.tspans.iter().flat_map(|t| {
+        let measure = crate::text_measure::face_measurer(&crate::algorithms::text_runs::RunFace {
+            family: t.font_family.as_deref().unwrap_or(&tp.font_family),
+            size: t.font_size.unwrap_or(tp.font_size),
+            weight: t.font_weight.as_deref().unwrap_or(&tp.font_weight),
+            style: t.font_style.as_deref().unwrap_or(&tp.font_style),
+        });
+        t.content.chars().map(move |c| measure(&c.to_string())).collect::<Vec<_>>()
+    }).collect()
 }
 
 fn now_ms() -> f64 {
