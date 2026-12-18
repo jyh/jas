@@ -3938,6 +3938,27 @@ fn runs_of(t: crate::geometry::element::TextElem) -> Vec<(String, f64, f64)> {
     text_runs(rec.commands())
 }
 
+/// The flat lines are drawn where the plan puts a styled text's (TYPE_TOOL.md,
+/// Where the lines and the caret are): the first 0.8 of the size down, whatever
+/// the leading and the small letters of a superscript.
+#[test]
+fn flat_lines_are_drawn_on_the_layouts_baselines() {
+    use crate::geometry::element::{CommonProps, TextElem};
+    use crate::painter::element_render::emit_measured_lines;
+    let text = |leading: &str, shift: &str| {
+        let mut t = TextElem::from_string(1.0, 2.0, "ab\ncd", "Arial", 20.0, "normal", "normal", "none", 0.0, 0.0, None, None, CommonProps::default());
+        t.line_height = leading.into();
+        t.baseline_shift = shift.into();
+        let mut rec = RecordingPainter::new();
+        emit_measured_lines(&mut rec, &t, "Arial", &crate::painter::Brush::Solid(crate::geometry::element::Color::BLACK), 1.0, &|s| s.len() as f64);
+        text_runs(rec.commands()).into_iter().map(|(_, _, y)| y).collect::<Vec<_>>()
+    };
+    for (leading, shift, want) in [("", "", [18.0, 42.0]), ("50pt", "", [18.0, 68.0]), ("10pt", "", [18.0, 28.0]), ("50pt", "super", [11.0, 61.0])] {
+        let got = text(leading, shift);
+        assert!(got.len() == 2 && got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-9), "leading {leading:?} {shift}: {got:?}, not {want:?}");
+    }
+}
+
 /// ⛔ THE DEFECT: `render_is_flat` counts an empty paragraph wrapper as flat
 /// whatever it carries, and the flat arm drew ONE line at `y + 0.8 x size`, so
 /// ten area-text scripts with ten paragraph settings drew ONE frame on the box,
@@ -4060,19 +4081,19 @@ fn plain_point_text_keeps_one_run() {
     assert_eq!(r, vec![("Hello".to_string(), 1.0, 2.0 + 0.8 * 20.0)]);
 }
 
-/// ⛔ NODE 26 (flask section 437): a set leading moves even ONE line of point
-/// text in legacy. `layout_with_paragraphs` takes the leading as its line
-/// height and puts the first baseline at `0.8 x leading`, so `line_height`
-/// is a layout input. The walk drew at `0.8 x size` and dropped it: on the
-/// box `character.leading` (24) drew the untouched frame.
+/// Row 554 (TYPE_TOOL.md, Where the lines and the caret are): a leading is the
+/// distance from one line to the next, and moves no first line. (Node 26 had it
+/// put the first baseline at `0.8 x leading`, as legacy then did.)
 #[cfg(all(feature = "d2d", windows))]
 #[test]
-fn a_set_leading_moves_the_first_baseline_as_legacy_does() {
+fn a_set_leading_moves_the_second_line_and_not_the_first() {
     let mut t = flat_text(20.0);
     t.line_height = "24pt".into();
+    t.tspans[0].content = "Hello\nthere".into();
     let r = runs_of(t);
-    assert_eq!(r.len(), 1, "{r:?}");
-    assert!((r[0].2 - (2.0 + 0.8 * 24.0)).abs() < 1e-9, "the baseline at y + 0.8 x leading: {r:?}");
+    assert_eq!(r.len(), 2, "{r:?}");
+    assert!((r[0].2 - (2.0 + 0.8 * 20.0)).abs() < 1e-9, "the first at y + 0.8 x size: {r:?}");
+    assert!((r[1].2 - r[0].2 - 24.0).abs() < 1e-9, "the second a leading further down: {r:?}");
 }
 
 /// The router side: a leading is a layout input wherever a real measurer exists.
@@ -4097,17 +4118,16 @@ fn sized_runs(t: crate::geometry::element::TextElem) -> Vec<(String, f64, f64, f
 /// ⭐ NODE 27 (jas section 440): a flat text's baseline shift, as legacy
 /// draws it (`canvas/render.rs`, flat branch): `super` at 0.7 x size and
 /// 0.35 x size up, `sub` at 0.7 x size and 0.2 x size down, `Npt` N up at full
-/// size. The scaled size feeds the measurer and the auto leading, so the
-/// layout's first baseline is 0.8 x the SCALED size, and the shift is added on
-/// top. Three refusals (character.baseline_shift, superscript, subscript)
+/// size. The scaled size feeds the measurer and the auto leading; the first
+/// baseline is 0.8 x the element's own size and the shift is added on top. Three refusals (character.baseline_shift, superscript, subscript)
 /// shared this one cause.
 #[cfg(all(feature = "d2d", windows))]
 #[test]
 fn the_walk_draws_a_baseline_shift_as_legacy_does() {
     let y = 2.0;
     for (shift, size, baseline) in [
-        ("super", 14.0, y + 0.8 * 14.0 - 0.35 * 20.0),
-        ("sub", 14.0, y + 0.8 * 14.0 + 0.2 * 20.0),
+        ("super", 14.0, y + 0.8 * 20.0 - 0.35 * 20.0),
+        ("sub", 14.0, y + 0.8 * 20.0 + 0.2 * 20.0),
         ("5pt", 20.0, y + 0.8 * 20.0 - 5.0),
     ] {
         let mut t = flat_text(20.0);

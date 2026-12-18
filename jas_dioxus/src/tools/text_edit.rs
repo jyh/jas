@@ -258,7 +258,7 @@ pub struct TextEditSession {
 /// is asked about the page's (x, y) in the element's own space. Both type tools
 /// come through here, so neither can reach artwork it may not edit: for Type on
 /// a Path reaching a Path already converts it.
-pub fn top_element_to_open<T>(doc: &Document, x: f64, y: f64, hit: &dyn Fn(&Element, f64, f64) -> Option<T>)
+pub fn top_element_to_open<T>(doc: &Document, x: f64, y: f64, hit: &dyn Fn(&Element, &[usize], f64, f64) -> Option<T>)
     -> Option<(ElementPath, T)> {
     fn walk<T>(e: &Element, path: &mut ElementPath, hit: &dyn Fn(&Element, &ElementPath) -> Option<T>) -> Option<T> {
         if e.locked() || e.visibility() == crate::geometry::element::Visibility::Invisible { return None; }
@@ -272,12 +272,22 @@ pub fn top_element_to_open<T>(doc: &Document, x: f64, y: f64, hit: &dyn Fn(&Elem
     }
     let hit = |e: &Element, path: &ElementPath| {
         let (x, y) = point_in_element(doc, path, x, y)?;
-        hit(e, x, y)
+        hit(e, path, x, y)
     };
     doc.layers.iter().enumerate().rev().find_map(|(i, layer)| {
         let mut path = vec![i];
         walk(layer, &mut path, &hit).map(|found| (path, found))
     })
+}
+
+/// How far the page's (x, y) is from where the curve `d` of the element at
+/// `path` is drawn: in points of the page, whatever scale the curve wears.
+pub fn distance_to_curve(doc: &Document, path: &[usize], d: &[crate::geometry::element::PathCommand], x: f64, y: f64) -> f64 {
+    let d = match accumulated_transform(doc, path, true) {
+        Some(m) => &crate::geometry::transformed::map_path_commands(d, &m)[..],
+        None => d,
+    };
+    crate::geometry::measure::path_distance_to_point(d, x, y)
 }
 
 /// A pointer position on the canvas as a point of the page: back through the
@@ -300,10 +310,15 @@ pub fn point_in_element(doc: &Document, path: &ElementPath, x: f64, y: f64) -> O
 }
 
 /// How wide to draw the caret so that it is 1.5 on screen at any zoom, whatever
-/// size the text's own transforms (`frame`) draw its letters.
-pub fn caret_width(model: &crate::document::model::Model, frame: Option<&crate::geometry::element::Transform>) -> f64 {
-    let scale = model.zoom_level * frame.map_or(1.0, |m| (m.a * m.d - m.b * m.c).abs().sqrt());
-    if scale == 0.0 { 1.5 } else { 1.5 / scale }
+/// the text's own transforms (`frame`) do to it. `angle` is the caret's turn
+/// from upright in the text's frame. A line drawn through a transform is as
+/// thick as the area the transform gives it over its new length.
+pub fn caret_width(model: &crate::document::model::Model, frame: Option<&crate::geometry::element::Transform>, angle: f64) -> f64 {
+    let scale = model.zoom_level * frame.map_or(1.0, |m| {
+        let (x, y) = (-angle.sin(), angle.cos());
+        (m.a * m.d - m.b * m.c).abs() / (m.a * x + m.c * y).hypot(m.b * x + m.d * y)
+    });
+    if scale > 0.0 && scale.is_finite() { 1.5 / scale } else { 1.5 }
 }
 
 /// Where a text tool keeps its session. One the Model has closed reads as none,

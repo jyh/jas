@@ -47,13 +47,19 @@ pub fn layout_path_text(
     font_size: f64,
     measure: &dyn Fn(&str) -> f64,
 ) -> PathTextLayout {
+    let widths: Vec<f64> = content.chars().map(|c| measure(&c.to_string())).collect();
+    layout_path_letters(d, start_offset, font_size, &widths)
+}
+
+/// [`layout_path_text`] with each letter's own width: in its tspan's face, as
+/// it is drawn.
+pub fn layout_path_letters(d: &[PathCommand], start_offset: f64, font_size: f64, widths: &[f64]) -> PathTextLayout {
     let pts = flatten_path_commands(d);
     let lengths = arc_lengths(&pts);
     let total = lengths.last().copied().unwrap_or(0.0);
 
     let mut glyphs = Vec::new();
-    let chars: Vec<char> = content.chars().collect();
-    let n = chars.len();
+    let n = widths.len();
 
     if total <= 0.0 || pts.is_empty() {
         return PathTextLayout { glyphs, total_length: total, font_size, char_count: n, start: None };
@@ -63,9 +69,7 @@ pub fn layout_path_text(
     let start = Some(sample_at_arc(&pts, &lengths, start_arc));
     let mut cur_arc = start_arc;
 
-    for (i, ch) in chars.iter().enumerate() {
-        let s = ch.to_string();
-        let cw = measure(&s);
+    for (i, &cw) in widths.iter().enumerate() {
         let center_arc = cur_arc + cw / 2.0;
         let overflow = center_arc > total;
         let (cx, cy, angle) = sample_at_arc(&pts, &lengths, center_arc.min(total));

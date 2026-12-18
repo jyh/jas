@@ -228,7 +228,8 @@ class ElementTest(absltest.TestCase):
     def test_text_bounds_multiline(self):
         t = Text(x=0, y=0, content="ab\nc")
         _, _, _, h = t.bounds()
-        self.assertEqual(h, 32)
+        # 16, and one Auto leading (120 percent) for the second line.
+        self.assertAlmostEqual(h, 35.2)
 
     def test_text_attributes(self):
         t = Text(x=0, y=0, content="Hi", font_family="monospace", font_size=24.0)

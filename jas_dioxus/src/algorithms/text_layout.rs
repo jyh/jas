@@ -1444,6 +1444,13 @@ fn next_glue_end(
 }
 
 impl TextLayout {
+    /// Where a line begins: its first letter's left edge, or, with no letter,
+    /// where the first one would be (a line with none is as wide as it is in).
+    pub fn line_x(&self, line: usize) -> f64 {
+        let l = &self.lines[line];
+        if l.glyph_start < l.glyph_end { self.glyphs[l.glyph_start].x } else { l.width }
+    }
+
     /// Cursor position (x, baseline_y, height) for a given char index.
     /// `cursor` may equal `char_count`.
     pub fn cursor_xy(&self, cursor: usize) -> (f64, f64, f64) {
@@ -1455,7 +1462,7 @@ impl TextLayout {
         let baseline_y = line_info.baseline_y;
 
         if cursor == line_info.start {
-            return (0.0, baseline_y, height);
+            return (self.line_x(line), baseline_y, height);
         }
         let line_glyphs = &self.glyphs[line_info.glyph_start..line_info.glyph_end];
         if cursor >= line_info.end {

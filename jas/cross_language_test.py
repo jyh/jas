@@ -682,6 +682,10 @@ class CrossLanguageTest(absltest.TestCase):
         _assert_svg_parse(self, "text_lines")
         _assert_svg_parse(self, "text_lines_placed")
 
+    def test_svg_parse_text_area_height(self):
+        """Row 556: a text box's height, said and not said."""
+        _assert_svg_parse(self, "text_area_height")
+
     def test_svg_parse_text_path_basic(self):
         _assert_svg_parse(self, "text_path_basic")
 

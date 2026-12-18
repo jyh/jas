@@ -6,6 +6,7 @@ The conversion factor is 96/72 (CSS px per pt at 96 DPI).
 
 import dataclasses
 import json
+import math
 import re
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
@@ -473,7 +474,8 @@ def _element_svg(elem: Element, indent: str) -> str:
             area_attrs = ""
             if elem_t.width > 0 and elem_t.height > 0:
                 area_attrs = (f' style="inline-size: {_fmt(_px(elem_t.width))}px;'
-                              f' white-space: pre-wrap;"')
+                              f' white-space: pre-wrap;"'
+                              f' jas:box-height="{_fmt(_px(elem_t.height))}"')
             fw_attr = f' font-weight="{elem_t.font_weight}"' if elem_t.font_weight != "normal" else ""
             fst_attr = f' font-style="{elem_t.font_style}"' if elem_t.font_style != "normal" else ""
             td_attr = (f' text-decoration="{elem_t.text_decoration}"'
@@ -1541,11 +1543,14 @@ def _parse_element(node: ET.Element) -> Element | None:
             m = re.search(r'inline-size:\s*([\d.]+)px', style)
             if m:
                 tw = _pt(float(m.group(1)))
-        # Estimate height from inline-size and content length
+        # A file that does not say the box's height (none did before
+        # 2026-12-18, nor does another program's) gets room for its letters.
         th = 0.0
         if tw > 0:
-            lines = max(1, int(len(content) * fs * APPROX_CHAR_WIDTH_FACTOR / tw) + 1)
-            th = lines * fs * 1.2
+            th = _pt(_safe_float(_jas_get(node, "box-height") or "0"))
+            if th <= 0:
+                lines = max(1, math.ceil(len(content) * fs * APPROX_CHAR_WIDTH_FACTOR / tw))
+                th = lines * fs * 1.2
         # SVG `y` is the baseline of the first line; convert it to the
         # layout-box top by subtracting the ascent (0.8 * fs).
         svg_y = _pt(_safe_float(node.get("y")))

@@ -94,9 +94,10 @@ class TypeOnPathTool: CanvasTool {
         for es in ctx.document.selection {
             guard pathIsValid(ctx.document, es.path) else { continue }
             let elem = ctx.document.getElement(es.path)
-            if case .textPath(let tp) = elem, !tp.d.isEmpty,
-               let (x, y) = pointInElement(ctx.document, es.path, x, y) {
-                let (hx, hy) = pathPointAtOffset(tp.d, t: tp.startOffset)
+            if case .textPath(let tp) = elem, !tp.d.isEmpty {
+                // Drawn at one size on the page, and pressed there.
+                let at = pathPointAtOffset(tp.d, t: tp.startOffset)
+                let (hx, hy) = accumulatedTransform(ctx.document, es.path, includeOwn: true)?.applyPoint(at.0, at.1) ?? at
                 if abs(x - hx) <= r && abs(y - hy) <= r {
                     return (es.path, tp)
                 }
@@ -110,8 +111,7 @@ class TypeOnPathTool: CanvasTool {
         // 1) If editing, click that stays on the edited element moves the caret
         if let s = session {
             if pathIsValid(ctx.document, s.path), case .textPath(let tp) = ctx.document.getElement(s.path),
-               let (ex, ey) = pointInElement(ctx.document, s.path, x, y),
-               pathDistanceToPoint(tp.d, px: ex, py: ey) <= 20 {
+               distanceToCurve(ctx.document, s.path, tp.d, x, y) <= 20 {
                 let cursor = cursorAt(ctx, x, y)
                 s.setInsertion(cursor, extend: false)
                 s.dragActive = true
@@ -147,9 +147,12 @@ class TypeOnPathTool: CanvasTool {
             case .path(let v):
                 let (ex, ey) = pointInElement(ctx.document, path, x, y) ?? (x, y)
                 let startOff = pathClosestOffset(v.d, px: ex, py: ey)
-                let tp = TextPath(d: v.d, content: "", startOffset: startOff,
+                var tp = TextPath(d: v.d, content: "", startOffset: startOff,
                                   fontSize: 16.0,
                                   fill: Fill(color: Color(r: 0, g: 0, b: 0)))
+                // Its place and all that it wears: it is the same thing on the page.
+                (tp.name, tp.id, tp.opacity, tp.transform, tp.locked) = (v.name, v.id, v.opacity, v.transform, v.locked)
+                (tp.visibility, tp.blendMode, tp.mask) = (v.visibility, v.blendMode, v.mask)
                 ctx.controller.selectElement(path)
                 openSession(ctx, TextEditSession(path: path, target: .textPath, content: "", insertion: 0))
                 ctx.model.writeTyping(ctx.document.replaceElement(path, with: .textPath(tp)))
@@ -216,12 +219,8 @@ class TypeOnPathTool: CanvasTool {
                 // self-brackets one undo step via editDocument (== Rust's
                 // begin_txn + set_document + commit_txn here). No snapshot.
                 if case .textPath(let tp) = ctx.document.getElement(path) {
-                    let new = TextPath(d: tp.d, content: tp.content, startOffset: newOffset,
-                                       fontFamily: tp.fontFamily, fontSize: tp.fontSize,
-                                       fontWeight: tp.fontWeight, fontStyle: tp.fontStyle,
-                                       textDecoration: tp.textDecoration,
-                                       fill: tp.fill, stroke: tp.stroke,
-                                       opacity: tp.opacity, transform: tp.transform, locked: tp.locked)
+                    var new = tp
+                    new.startOffset = newOffset
                     ctx.controller.setDocument(ctx.document.replaceElement(path, with: .textPath(new)))
                 }
             }

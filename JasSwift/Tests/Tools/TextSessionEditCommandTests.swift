@@ -194,7 +194,7 @@ private func describe(_ doc: Document) throws -> [String] {
 /// are in `ffi.rs` and `menu_bar.rs`.
 @Test func anotherCommandWhileTypingIsItsOwnStep() throws {
     let cases = try #require(try readFixture("text_session/other_commands.json")["cases"] as? [[String: Any]])
-    #expect(cases.count >= 13, "the corpus shrank")
+    #expect(cases.count >= 15, "the corpus shrank")
     let svg = try String(contentsOfFile: fixturePath("svg/rect_with_stroke.svg"), encoding: .utf8)
     for c in cases {
         for onPath in [false, true] {
@@ -400,7 +400,7 @@ private func pressedOnHello(_ before: (Model) -> Void = { _ in }) -> (TypeTool, 
 /// `type_tool.rs`.
 @Test func aClickOpensTheTextItCanTypeIn() throws {
     let cases = try #require(try readFixture("text_session/opening.json")["cases"] as? [[String: Any]])
-    #expect(cases.count >= 33, "the corpus shrank")
+    #expect(cases.count >= 42, "the corpus shrank")
     func letters(_ e: Element) -> [String] {
         switch e {
         case .text(let t): return [t.content]
@@ -419,9 +419,92 @@ private func pressedOnHello(_ before: (Model) -> Void = { _ in }) -> (TypeTool, 
         view.set(model)
         click(tool, ctx, view.at((at[0], at[1])))
         for k in ["Home", "Z"] { _ = tool.onKeyEvent(ctx, k, KeyMods()) }
+        // What each element that was there wears, whatever it became.
+        func wears(_ e: Element) -> [String] {
+            let own = "\(e.id ?? "-") \(e.name ?? "-") \(e.opacity) \(String(describing: e.transform))"
+            if case .group(let g) = e { return [own] + g.children.flatMap(wears) }
+            return [own]
+        }
+        let was = doc.layers.flatMap { $0.children.flatMap(wears) }, now = model.document.layers.flatMap { $0.children.flatMap(wears) }
+        #expect(now.starts(with: was), "\(c["name"] ?? ""): wore \(was), wears \(now)")
         #expect(model.document.layers.flatMap { $0.children.flatMap(letters) } == (c["after"] as? [String]),
                 "\(c["tool"] ?? "") \(c["name"] ?? "") at \(view.zoom)")
     }
+}
+
+/// `text_session/lines.json` (TYPE_TOOL.md, Where the lines and the caret are):
+/// the caret before each letter, a press on it, and the text's box. Mirrors
+/// Rust `the_caret_stands_by_its_letter`.
+@Test func theCaretStandsByItsLetter() throws {
+    let cases = try #require(try readFixture("text_session/lines.json")["cases"] as? [[String: Any]])
+    #expect(cases.count >= 23, "the corpus shrank")
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let svg = #"<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 400 400" width="400" height="400"><g>"#
+            + (try #require(c["text"] as? String)) + "</g></svg>"
+        let model = Model(document: svgToDocument(svg)), ctx = context(model)
+        guard case .text(let t) = model.document.getElement([0, 0]) else { Issue.record("\(name): no text"); continue }
+        let size = (c["size"] as? Double) ?? 30
+        // Each letter's width, in its own tspan's face.
+        let spacing = ((Double(t.letterSpacing.dropLast(2)) ?? 0) + (Double(t.kerning.dropLast(2)) ?? 0)) * size
+        let widths = t.tspans.flatMap { r -> [Double] in
+            let m = makeMeasurer(family: r.fontFamily ?? t.fontFamily, weight: r.fontWeight ?? t.fontWeight,
+                                 style: r.fontStyle ?? t.fontStyle, size: r.fontSize ?? size)
+            return r.content.map { m(String($0)) + spacing }
+        }
+        let scale = (c["scale"] as? [Double]) ?? [100, 100], (h, v) = (scale[0] / 100, scale[1] / 100)
+        let lines = try #require(c["lines"] as? [[Int]]), baselines = try #require(c["baselines"] as? [Double])
+        let indents = (c["indents"] as? [Double]) ?? lines.map { _ in 0 }, anchor = (c["anchor"] as? Double) ?? 0
+        if let want = c["height"] as? Double {
+            let ends = lines.enumerated().map { (k, l) -> (Double, Double) in
+                let w = widths[l[0]..<l[1]].reduce(0, +), from = indents[k] + anchor * w
+                return (from, from + w)
+            }
+            let left = ends.map(\.0).min()!, right = ends.map(\.1).max()!, b = t.bounds
+            #expect(abs(b.height - want) < 1e-6 && abs(b.x - 75 - left * h) < 1e-6 && abs(b.width - (right - left) * h) < 1e-6,
+                    "\(name): the box is \(b), not \((right - left) * h) by \(want) from \(75 + left * h)")
+        }
+        let tool = TypeTool()
+        click(tool, ctx, (t.bounds.x + t.bounds.width / 2, baselines[0] - 1))
+        let session = try #require(tool.currentSession, "\(name): the press opened nothing")
+        #expect(session.path == [0, 0], "\(name)")
+        for (k, line) in lines.enumerated() {
+            let start = indents[k] + anchor * widths[line[0]..<line[1]].reduce(0, +)
+            let wraps = k + 1 < lines.count && lines[k + 1][0] == line[1]
+            // Where the highlight of a whole line ends.
+            let right = anchored(t, textAsDrawn(t).layout).lines[k].width, end = start + widths[line[0]..<line[1]].reduce(0, +)
+            #expect(wraps || abs(right - end) < 1e-6, "\(name): line \(k) ends at \(right), not \(end)")
+            for i in line[0]...(line[1] - (wraps ? 1 : 0)) {
+                let x = 75 + (start + widths[line[0]..<i].reduce(0, +)) * h
+                session.setInsertion(i, extend: false)
+                let got = try #require(tool.caret(ctx))
+                #expect(abs(got.x - x) < 1e-6 && abs(got.top - (baselines[k] - 0.8 * size * v)) < 1e-6 && abs(got.bottom - (baselines[k] + 0.2 * size * v)) < 1e-6,
+                        "\(name): the caret before \(i) is \(got), not at \(x) on \(baselines[k])")
+                #expect(tool.cursorAt(ctx, x, baselines[k] - 0.3 * size * v) == i, "\(name): a press on the caret before \(i)")
+            }
+        }
+    }
+}
+
+/// Dragging the start handle of a text on a path moves where its letters start
+/// and nothing else it is: its name, id and styled runs were dropped. The handle
+/// is pressed where it is drawn, at one size on the page whatever the scale.
+@Test func theStartHandleMovesOnlyTheStart() throws {
+    let tspans = [Tspan(id: 0, content: "ab", fontWeight: "bold"), Tspan(id: 1, content: "cd")]
+    let t = TextPath(d: [.moveTo(100, 200), .lineTo(300, 200)], tspans: tspans, startOffset: 0, fontSize: 16,
+                     fill: Fill(color: Color(r: 0, g: 0, b: 0)), transform: Transform(a: 0.25, b: 0, c: 0, d: 0.25, e: 0, f: 0),
+                     name: "curve", id: "c")
+    let model = Model(document: Document(layers: [Layer(children: [.textPath(t)])])), ctx = context(model)
+    ctx.controller.selectElement([0, 0])
+    // The handle is at (25, 50) on the page, 5 around; the curve goes to 75.
+    let tool = TypeOnPathTool()
+    tool.onPress(ctx, x: 29, y: 54, shift: false, alt: false)
+    tool.onMove(ctx, x: 50, y: 50, shift: false, alt: false, dragging: true)
+    tool.onRelease(ctx, x: 50, y: 50, shift: false, alt: false)
+    guard case .textPath(let after) = model.document.getElement([0, 0]) else { Issue.record("no text on a path"); return }
+    var want = t
+    want.startOffset = 0.5
+    #expect(after == want)
 }
 
 /// A pan and zoom of the canvas.
@@ -520,10 +603,11 @@ private typealias Place = ((Double, Double)) -> (Double, Double)
         }
         let plain = try open(oneText(body("")), { $0 }, views[0])
         #expect(plain.first == 7 && plain.ends == [0, 7], "\(name): the last letter's end, then both ends: \(plain)")
-        // One line of 30 points, 0.8 of it above y 150, which the letters stand on.
-        let top = 126.0
+        // Letters of 30 points, 0.8 of it above y 150, which they stand on; a
+        // highlight in a text is as high as its line, which is the leading.
+        let top = 126.0, band = name == "type" ? 36.0 : 30
         #expect(abs(plain.caret.minY - top) <= 1.5 && abs(plain.caret.maxY - top - 30) <= 1.5, "\(name): \(plain.caret)")
-        #expect(abs(plain.boxes.minX - 75) <= 1.5 && abs(plain.boxes.minY - top) <= 1.5 && abs(plain.boxes.maxY - top - 30) <= 1.5, "\(name): \(plain.boxes)")
+        #expect(abs(plain.boxes.minX - 75) <= 1.5 && abs(plain.boxes.minY - top) <= 1.5 && abs(plain.boxes.maxY - top - band) <= 1.5, "\(name): \(plain.boxes)")
         #expect(abs(plain.boxes.maxX - plain.caret.midX) <= 1.5, "\(name): the caret after the last letter: \(plain)")
         var cases: [(String, Document, Double, Place)] = [
             ("plain", oneText(body("")), 1, { $0 }), ("turned", oneText(body(turned)), 1, quarter),

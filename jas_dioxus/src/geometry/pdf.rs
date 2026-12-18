@@ -869,9 +869,7 @@ fn emit_text(out: &mut String, t: &TextElem) {
     let dx = if t.text_anchor.is_empty() {
         0.0
     } else {
-        let font = crate::text_measure::font_string(
-            &t.font_style, &t.font_weight, t.font_size, &t.font_family);
-        t.anchor_shift(crate::text_measure::make_measurer(&font, t.font_size)(&s))
+        t.anchor_shift(crate::text_measure::face_measurer(&crate::algorithms::text_runs::element_face(t))(&s))
     };
     out.push_str("1 0 0 -1 ");
     push_num(out, t.x + dx);

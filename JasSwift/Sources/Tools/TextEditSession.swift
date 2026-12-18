@@ -347,7 +347,7 @@ public final class TextEditSession {
 /// come through here, so neither can reach artwork it may not edit: for Type on
 /// a Path reaching a Path already converts it. Rust `top_element_to_open`.
 func topElementToOpen(_ doc: Document, _ x: Double, _ y: Double,
-                      _ hit: (Element, Double, Double) -> Bool) -> (ElementPath, Element)? {
+                      _ hit: (Element, ElementPath, Double, Double) -> Bool) -> (ElementPath, Element)? {
     func walk(_ e: Element, _ path: ElementPath) -> (ElementPath, Element)? {
         if e.isLocked || e.visibility == .invisible { return nil }
         let children: [Element]
@@ -356,7 +356,7 @@ func topElementToOpen(_ doc: Document, _ x: Double, _ y: Double,
         case .group(let g): children = g.children
         default:
             guard let (x, y) = pointInElement(doc, path, x, y) else { return nil }
-            return hit(e, x, y) ? (path, e) : nil
+            return hit(e, path, x, y) ? (path, e) : nil
         }
         for i in children.indices.reversed() {
             if let found = walk(children[i], path + [i]) { return found }
@@ -367,6 +367,14 @@ func topElementToOpen(_ doc: Document, _ x: Double, _ y: Double,
         if let found = walk(.layer(doc.layers[i]), [i]) { return found }
     }
     return nil
+}
+
+/// How far the page's (x, y) is from where the curve `d` of the element at
+/// `path` is drawn: in points of the page, whatever scale the curve wears. Rust
+/// `distance_to_curve`.
+func distanceToCurve(_ doc: Document, _ path: ElementPath, _ d: [PathCommand], _ x: Double, _ y: Double) -> Double {
+    let drawn = accumulatedTransform(doc, path, includeOwn: true).map { mapPathCommands(d, $0) } ?? d
+    return pathDistanceToPoint(drawn, px: x, py: y)
 }
 
 /// A pointer position on the canvas as a point of the page: back through the

@@ -12,36 +12,14 @@ import Foundation
 private func nowMs() -> Double { textEditNowMs() }
 private func cursorVisible(_ epochMs: Double) -> Bool { textEditCursorVisible(epochMs) }
 
-private struct TextRender {
-    let x: Double
-    let y: Double
-    let fontSize: Double
-    let textWidth: Double
-    let textHeight: Double
-    let fill: Fill?
-    let stroke: Stroke?
-    let content: String
-}
-
 /// Editing-overlay bounds for a Text element. `(x, y)` is the *top* of
 /// the layout box (the baseline is `y + 0.8 * fontSize`); for area text
 /// the bounds come from `(width, height)` directly, for point text from
 /// the rendered line widths and the line count.
 private func textDrawBounds(_ elem: Element) -> (Double, Double, Double, Double) {
     guard case .text(let t) = elem else { return (0, 0, 0, 0) }
-    if t.width > 0 && t.height > 0 {
-        return (t.x, t.y, max(t.width, 1), max(t.height, 1))
-    }
-    let raw = t.content.isEmpty ? " " : t.content
-    let lines = raw.split(separator: "\n", omittingEmptySubsequences: false)
-    var maxW: Double = 0
-    for l in lines {
-        let w = renderedTextWidth(String(l), family: t.fontFamily,
-                                  weight: t.fontWeight, style: t.fontStyle, size: t.fontSize)
-        if w > maxW { maxW = w }
-    }
-    let h = Double(lines.count) * t.fontSize
-    return (t.x, t.y, max(maxW, 1), h)
+    let b = t.bounds
+    return (b.x, b.y, max(b.width, 1), max(b.height, 1))
 }
 
 private func inBox(_ b: (Double, Double, Double, Double), _ x: Double, _ y: Double) -> Bool {
@@ -51,7 +29,7 @@ private func inBox(_ b: (Double, Double, Double, Double), _ x: Double, _ y: Doub
 /// The text a press at (x, y) opens (``topElementToOpen(_:_:)``), by its draw
 /// bounds.
 private func hitTestText(_ doc: Document, _ x: Double, _ y: Double) -> (ElementPath, Element)? {
-    topElementToOpen(doc, x, y) { e, x, y in
+    topElementToOpen(doc, x, y) { e, _, x, y in
         guard case .text = e else { return false }
         return inBox(textDrawBounds(e), x, y)
     }
@@ -76,30 +54,26 @@ class TypeTool: CanvasTool {
     /// Public test accessor.
     var currentSession: TextEditSession? { session }
 
-    private func buildLayout(_ ctx: ToolContext) -> (TextRender, TextLayout)? {
-        guard let s = session, s.target == .text else { return nil }
-        guard pathIsValid(ctx.document, s.path) else { return nil }
-        guard case .text(let t) = ctx.document.getElement(s.path) else { return nil }
-        let measure = makeMeasurer(family: t.fontFamily, weight: t.fontWeight,
-                                   style: t.fontStyle, size: t.fontSize)
-        let maxW = (t.width > 0 && t.height > 0) ? t.width : 0.0
-        // Use per-tspan glyph widths so the layout's char positions
-        // line up with the canvas's per-tspan rendering — without this
-        // a bold range would render wider than the layout assumed and
-        // the selection-highlight rectangles would drift.
-        let widths = textPerCharWidths(t.tspans, element: t)
-        let lay = layoutText(s.content, maxWidth: maxW, fontSize: t.fontSize,
-                             measure: measure, perCharWidths: widths)
-        let tr = TextRender(x: t.x, y: t.y, fontSize: t.fontSize,
-                            textWidth: t.width, textHeight: t.height,
-                            fill: t.fill, stroke: t.stroke, content: s.content)
-        return (tr, lay)
+    /// The text being typed and where the canvas draws its letters.
+    private func buildLayout(_ ctx: ToolContext) -> (Text, TextLayout)? {
+        guard let s = session, s.target == .text, pathIsValid(ctx.document, s.path),
+              case .text(var t) = ctx.document.getElement(s.path) else { return nil }
+        // The session's letters, where they are ahead of the document's.
+        if t.content != s.content { t = t.withTspans([Tspan(id: 0, content: s.content)]) }
+        return (t, anchored(t, textAsDrawn(t).layout))
     }
 
-    private func cursorAt(_ ctx: ToolContext, _ x: Double, _ y: Double) -> Int {
-        guard let s = session, let (tr, lay) = buildLayout(ctx),
+    func cursorAt(_ ctx: ToolContext, _ x: Double, _ y: Double) -> Int {
+        guard let s = session, let (t, lay) = buildLayout(ctx),
               let (x, y) = pointInElement(ctx.document, s.path, x, y) else { return 0 }
-        return lay.hitTest(x - tr.x, y - tr.y)
+        let scale = letterScale(t)
+        return lay.hitTest((x - t.x) / scale.h, (y - t.y) / scale.v)
+    }
+
+    /// The caret's line in the text's own frame, while one is being typed.
+    func caret(_ ctx: ToolContext) -> (x: Double, top: Double, bottom: Double)? {
+        guard let s = session, let (t, lay) = buildLayout(ctx) else { return nil }
+        return caretLine(t, lay, s.insertion)
     }
 
     private func syncToModel(_ ctx: ToolContext) {
@@ -438,10 +412,10 @@ class TypeTool: CanvasTool {
             cgCtx.setLineDash(phase: 0, lengths: [])
         }
 
-        guard let s = session, let (tr, lay) = buildLayout(ctx) else { return }
-        // A point of the layout, where its letters are drawn.
+        guard let s = session, let (t, lay) = buildLayout(ctx) else { return }
+        let scale = letterScale(t)
+        // A point of the text's own frame, where its letters are drawn.
         let place = onCanvas(ctx.model, s.path)
-        func at(_ x: Double, _ y: Double) -> CGPoint { place(tr.x + x, tr.y + y) }
 
         // Selection highlight
         if s.hasSelection {
@@ -455,8 +429,9 @@ class TypeTool: CanvasTool {
                     for g in lay.glyphs where g.idx == i && g.line == lineIdx { return g.x }
                     return nil
                 }
-                let xLo = lineLo == line.start ? 0.0 : (glyphX(lineLo) ?? 0.0)
+                let xLo = lineLo == line.start ? lay.lineX(lineIdx) : (glyphX(lineLo) ?? 0.0)
                 let xHi = lineHi == line.end ? line.width : (glyphX(lineHi) ?? line.width)
+                func at(_ x: Double, _ y: Double) -> CGPoint { place(t.x + x * scale.h, t.y + y * scale.v) }
                 cgCtx.addLines(between: [at(xLo, line.top), at(xHi, line.top),
                                          at(xHi, line.top + line.height), at(xLo, line.top + line.height)])
                 cgCtx.closePath()
@@ -474,16 +449,13 @@ class TypeTool: CanvasTool {
 
         // Caret
         if cursorVisible(s.blinkEpochMs) {
-            let (cx, cy, ch) = lay.cursorXY(s.insertion)
-            let color: Color
-            if let f = tr.fill { color = f.color }
-            else if let st = tr.stroke { color = st.color }
-            else { color = Color(r: 0, g: 0, b: 0) }
+            let (x, top, bottom) = caretLine(t, lay, s.insertion)
+            let color = t.fill?.color ?? t.stroke?.color ?? Color(r: 0, g: 0, b: 0)
             let (cr, cg, cb, _) = color.toRgba()
             cgCtx.setStrokeColor(CGColor(red: cr, green: cg, blue: cb, alpha: 1.0))
             cgCtx.setLineWidth(1.5)
-            cgCtx.move(to: at(cx, cy - ch * 0.8))
-            cgCtx.addLine(to: at(cx, cy + ch * 0.2))
+            cgCtx.move(to: place(x, top))
+            cgCtx.addLine(to: place(x, bottom))
             cgCtx.strokePath()
         }
     }

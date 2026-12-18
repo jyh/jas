@@ -1,7 +1,8 @@
 {
   "_doc": [
     "Point-text bounds, bit for bit (row 414). Every combination of contents x x x font_size x text_anchor is one",
-    "point text at (x, y) in the default font. Its bounds must be (x + anchor_shift(wmax), y, wmax, font_size * lines)",
+    "point text at (x, y) in the default font. Its bounds must be (x + anchor_shift(wmax), y, wmax, height)",
+    "with height = font_size + (lines - 1) * (font_size * 120 / 100), the Auto leading (TYPE_TOOL.md),",
     "EXACTLY, where wmax is the port's own measured width of the widest newline-separated line and anchor_shift is",
     "0 for start, -w/2 for middle, -w for end. The width is wmax itself, never right - left: (x + w) - x is not w at",
     "the last bit for many x. Each port measures with its own measurer, so the fixture pins the law, not the widths.",

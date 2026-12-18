@@ -177,7 +177,7 @@ private func readFixture(_ rel: String) throws -> [String: Any] {
                     if (x + wmax) - x != wmax { loaded += 1 }
                     #expect(bw == wmax, "\(c.debugDescription) x \(x) size \(size) anchor '\(anchor)': width \(bw), widest line \(wmax)")
                     #expect(bx == x + t.anchorShift(wmax), "\(c.debugDescription) x \(x) anchor '\(anchor)': left \(bx)")
-                    #expect(by == y && bh == Double(lines.count) * size)
+                    #expect(by == y && bh == size + Double(lines.count - 1) * (size * 120 / 100))
                 }
             }
         }

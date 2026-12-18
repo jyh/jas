@@ -1053,9 +1053,10 @@ private func letterSpacingPx(_ letterSpacing: String, _ kerning: String, fontSiz
     return (ls + k) * fontSize
 }
 
-/// A text laid out as the canvas draws it: the one layout for the drawing and
-/// for whatever else has to know where a line is (the places the file gives
-/// the lines, `SvgLines.swift`).
+/// A text laid out as the canvas draws it: the one layout for the drawing, the
+/// caret, a press, the box and the places the file gives the lines
+/// (TYPE_TOOL.md "Where the lines and the caret are"). A point text's anchor is
+/// not in it: `anchored(_:_:)`. Mirrors Rust `layout_as_drawn`.
 struct TextAsDrawn {
     /// The words as drawn, in the case the Character panel asks for.
     let content: String
@@ -1065,144 +1066,93 @@ struct TextAsDrawn {
     let measure: (String) -> Double
 }
 
-/// `cased: false` lays out the words as they are in the document.
-func textAsDrawn(_ v: Text, cased: Bool = true) -> TextAsDrawn {
-    let (sizeScale, _) = parseBaselineShift(v.baselineShift, fontSize: v.fontSize)
+/// The distance from one baseline to the next, for a text drawn at `size`: its
+/// `lineHeight` in pt, or Auto, the first paragraph wrapper's
+/// `jas:auto-leading` percent of the size, else 120 percent (CHARACTER.md).
+func textLeading(_ v: Text, _ size: Double) -> Double {
+    parsePt(v.lineHeight) ?? size * (v.tspans.first { $0.jasRole == "paragraph" }?.jasAutoLeading ?? 120) / 100
+}
+
+/// `cased: false` lays out the words as they are in the document. A `measurer`
+/// other than the machine's fonts is for what does not ask how wide a line is.
+func textAsDrawn(_ v: Text, cased: Bool = true, measurer: ((String) -> Double)? = nil) -> TextAsDrawn {
+    let (sizeScale, yShift) = parseBaselineShift(v.baselineShift, fontSize: v.fontSize)
     let effectiveFs = v.fontSize * sizeScale
-    let measure = makeMeasurer(family: v.fontFamily, weight: v.fontWeight,
-                               style: v.fontStyle, size: effectiveFs)
+    let measure = measurer ?? makeMeasurer(family: v.fontFamily, weight: v.fontWeight,
+                                           style: v.fontStyle, size: effectiveFs)
     // text_transform / font_variant: uppercase or lowercase the content
     // before layout. Small-caps renders as uppercase for now.
     let content = cased ? applyTextTransform(v.textTransform, v.fontVariant, v.content) : v.content
-    // line_height overrides the stride from line to line; empty = Auto: the
-    // first paragraph wrapper's jas:auto-leading percent of the size (one
-    // value for the element), else the size.
-    let leading = parsePt(v.lineHeight)
-        ?? v.tspans.first { $0.jasRole == "paragraph" }?.jasAutoLeading.map { effectiveFs * $0 / 100 }
-        ?? effectiveFs
     // The paragraph wrappers' indents, spaces and alignment; none is one
     // default paragraph.
     let paragraphs = buildParagraphSegments(tspans: v.tspans, content: content, isArea: v.isAreaText)
     // Each character in its own tspan's font, as it is drawn.
-    let widths = textPerCharWidths(v.tspans, element: v, sizeScale: sizeScale,
-                                   spacing: letterSpacingPx(v.letterSpacing, v.kerning, fontSize: effectiveFs))
-    let layout = layoutTextWithParagraphs(content, maxWidth: v.isAreaText ? v.width : 0, fontSize: leading,
-                                          paragraphs: paragraphs, measure: measure, perCharWidths: widths)
+    let widths = measurer != nil ? [] : textPerCharWidths(
+        v.tspans, element: v, sizeScale: sizeScale,
+        spacing: letterSpacingPx(v.letterSpacing, v.kerning, fontSize: effectiveFs))
+    var layout = layoutTextWithParagraphs(content, maxWidth: v.isAreaText ? v.width : 0, fontSize: textLeading(v, effectiveFs),
+                                          paragraphs: paragraphs, measure: measure, perCharWidths: measurer != nil ? nil : widths)
+    // Every baseline is 0.8 of the element's own size under its line's top,
+    // whatever the leading, moved by the baseline shift. The layout knows one
+    // number, the leading, and sets the first line by that.
+    for i in layout.lines.indices { layout.lines[i].baselineY = layout.lines[i].top + 0.8 * v.fontSize + yShift }
+    for i in layout.glyphs.indices { layout.glyphs[i].baselineY = layout.glyphs[i].top + 0.8 * v.fontSize + yShift }
     return TextAsDrawn(content: content, paragraphs: paragraphs, layout: layout, widths: widths, measure: measure)
 }
 
-/// Draw a Text element's tspans in sequence on a shared baseline,
-/// each using its effective font (override || parent-element
-/// fallback) and effective text-decoration. Mirrors Rust's
-/// `draw_segmented_text`. Covers TSPAN.md's rendering "minimum
-/// subset": different fonts and decorations across tspans on one
-/// line. Omits per-tspan baseline-shift / transform / rotate / dx
-/// and multi-line wrapping — those still collapse to the element
-/// defaults for now.
-private func drawSegmentedText(_ ctx: CGContext, _ v: Text) {
-    let parentBold = v.fontWeight == "bold"
-    let parentItalic = v.fontStyle == "italic" || v.fontStyle == "oblique"
-    let parentDecorTokens: [String] = v.textDecoration
-        .split(separator: " ")
-        .map(String.init)
-        .filter { !$0.isEmpty && $0 != "none" }
-
-    let foreground = letterColor(v.fill)
-
-    // Line stride: explicit lineHeight ("Npt") wins; otherwise fall
-    // back to the element's fontSize (Auto = 100% in segmented mode,
-    // matches the flat path's layoutFs default when lineHeight is
-    // empty). Newlines inside any tspan content advance lineIdx.
-    let lineStride: Double = parsePt(v.lineHeight) ?? v.fontSize
-    let firstBaselineY = v.y + v.fontSize * 0.8
-    ctx.textMatrix = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 0)
-
-    var cx = v.x
-    var lineIdx = 0
-    for t in v.tspans {
-        if t.content.isEmpty { continue }
-        let effFamily = t.fontFamily ?? v.fontFamily
-        let effSize = t.fontSize ?? v.fontSize
-        let effBold = t.fontWeight.map { $0 == "bold" } ?? parentBold
-        let effItalic = t.fontStyle.map { $0 == "italic" || $0 == "oblique" } ?? parentItalic
-        // Effective text-transform / font-variant: tspan override
-        // (when set) wins over the element-level value. applyTextTransform
-        // upper-cases for "uppercase" and small-caps (placeholder for the
-        // latter — same convention Rust / OCaml ship).
-        let effTextTransform = t.textTransform ?? v.textTransform
-        let effFontVariant = t.fontVariant ?? v.fontVariant
-        let displayContent = applyTextTransform(effTextTransform, effFontVariant, t.content)
-
-        let font = resolveFont(family: effFamily, bold: effBold,
-                               italic: effItalic, size: effSize)
-
-        // Effective decoration: Some([..]) overrides parent (empty
-        // list = explicit no-decoration); nil inherits parent tokens.
-        let hasUnderline: Bool
-        let hasStrike: Bool
-        if let members = t.textDecoration {
-            hasUnderline = members.contains("underline")
-            hasStrike = members.contains("line-through")
-        } else {
-            hasUnderline = parentDecorTokens.contains("underline")
-            hasStrike = parentDecorTokens.contains("line-through")
-        }
-        var attrs: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: foreground,
-        ]
-        if hasUnderline { attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue }
-        if hasStrike { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
-
-        // Per-tspan positioning:
-        //   dx (em): leading-edge horizontal nudge scaled by effSize
-        //   baselineShift (pt, + is up): shifts baseline for this tspan
-        //     (NSView is flipped, so + up means smaller y).
-        //   rotate (deg) / transform (SVG matrix): wrap the tspan draw
-        //     around its starting baseline point.
-        let dxPx = (t.dx ?? 0.0) * effSize
-        cx += dxPx
-        let bShift = t.baselineShift ?? 0.0
-        let rotDeg = t.rotate ?? 0.0
-        let rotRad = rotDeg * (Double.pi / 180)
-        let hasRotate = rotRad != 0.0
-        let hasTransform = t.transform != nil
-
-        // Split the tspan's content on newlines and draw each segment
-        // on its own visual line. A trailing empty segment after a
-        // closing newline starts a fresh line (cx reset, lineIdx
-        // advanced) so the next tspan begins where the user expects.
-        let parts = displayContent.split(separator: "\n", omittingEmptySubsequences: false)
-        for (i, part) in parts.enumerated() {
-            if i > 0 {
-                lineIdx += 1
-                cx = v.x
-            }
-            let partStr = String(part)
-            if partStr.isEmpty { continue }
-            let baselineY = firstBaselineY + Double(lineIdx) * lineStride - bShift
-            let line = NSAttributedString(string: partStr, attributes: attrs)
-            let ctLine = CTLineCreateWithAttributedString(line)
-            if hasRotate || hasTransform {
-                ctx.saveGState()
-                ctx.translateBy(x: cx, y: baselineY)
-                if let tr = t.transform {
-                    ctx.concatenate(CGAffineTransform(a: tr.a, b: tr.b, c: tr.c,
-                                                        d: tr.d, tx: tr.e, ty: tr.f))
-                }
-                if hasRotate {
-                    ctx.rotate(by: rotRad)
-                }
-                ctx.textPosition = .zero
-                CTLineDraw(ctLine, ctx)
-                ctx.restoreGState()
-            } else {
-                ctx.textPosition = CGPoint(x: cx, y: baselineY)
-                CTLineDraw(ctLine, ctx)
-            }
-            cx += Double(CTLineGetTypographicBounds(ctLine, nil, nil, nil))
-        }
+/// From a point text's `y` to 0.2 of its size under the last of its `lines`, its
+/// vertical scale aside.
+/// Mirrors Rust `point_text_height`.
+func pointTextHeight(_ v: Text, lines: Int) -> Double {
+    if v.tspans.contains(where: { $0.jasRole == "paragraph" }) {
+        // Paragraphs have space between them. No line of a point text wraps, so
+        // how wide its letters are changes nothing here.
+        return (textAsDrawn(v, measurer: { _ in 0 }).layout.lines.last?.top ?? 0) + v.fontSize
     }
+    return v.fontSize + Double(lines - 1) * textLeading(v, v.fontSize * parseBaselineShift(v.baselineShift, fontSize: v.fontSize).0)
+}
+
+/// `layout` with each line where the point text's anchor puts it: moved by the
+/// anchor's share of the width its letters have. Mirrors Rust `anchored`.
+func anchored(_ v: Text, _ layout: TextLayout) -> TextLayout {
+    var layout = layout
+    for i in layout.lines.indices {
+        let glyphs = layout.lines[i].glyphStart..<layout.lines[i].glyphEnd
+        guard let first = glyphs.first, let last = glyphs.last else { continue }
+        let shift = v.anchorShift(layout.glyphs[last].right - layout.glyphs[first].x)
+        for g in glyphs { layout.glyphs[g].x += shift; layout.glyphs[g].right += shift }
+        layout.lines[i].width += shift
+    }
+    return layout
+}
+
+/// The horizontal and vertical scale the canvas draws a text's letters with,
+/// about the text's own corner.
+func letterScale(_ v: Text) -> (h: Double, v: Double) { (parseScalePercent(v.horizontalScale), parseScalePercent(v.verticalScale)) }
+
+/// A point text's box in points from its own corner, where something moves its
+/// letters from where a plain line of them would be. `nil` where nothing does,
+/// and the widest line measured whole is the box. Mirrors Rust
+/// `moved_letters_box`.
+func movedLettersBox(_ v: Text) -> (left: Double, width: Double, height: Double)? {
+    let plain = [v.letterSpacing, v.kerning, v.horizontalScale, v.verticalScale, v.baselineShift].allSatisfy(\.isEmpty)
+    if plain, v.renderIsFlat, !v.tspans.contains(where: { $0.jasRole == "paragraph" }) { return nil }
+    let layout = anchored(v, textAsDrawn(v).layout), scale = letterScale(v)
+    var left = Double.infinity, right = -Double.infinity
+    for (i, l) in layout.lines.enumerated() {
+        let from = layout.lineX(i)
+        left = min(left, from)
+        right = max(right, l.glyphStart < l.glyphEnd ? layout.glyphs[l.glyphEnd - 1].right : from)
+    }
+    return (left * scale.h, (right - left) * scale.h, pointTextHeight(v, lines: layout.lines.count) * scale.v)
+}
+
+/// Where the caret is drawn in the text's own frame: its x, its top and its
+/// bottom. Mirrors Rust `TypeTool::caret`.
+func caretLine(_ v: Text, _ layout: TextLayout, _ insertion: Int) -> (x: Double, top: Double, bottom: Double) {
+    let (x, baseline, _) = layout.cursorXY(insertion)
+    let size = v.fontSize * parseBaselineShift(v.baselineShift, fontSize: v.fontSize).0, scale = letterScale(v)
+    return (v.x + x * scale.h, v.y + (baseline - 0.8 * size) * scale.v, v.y + (baseline + 0.2 * size) * scale.v)
 }
 
 /// How the mask subtree's rendered alpha is applied to the element.
@@ -1719,14 +1669,14 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
         // per-line render below weaves tspan-specific font / decoration
         // / baseline-shift attributes into the shared NSAttributedString
         // so a CTLine still does the actual drawing. The previous
-        // branch to `drawSegmentedText` ignored maxWidth and emitted a
+        // branch to a segmented drawing ignored maxWidth and emitted a
         // single horizontal run, which dropped wrapping inside an area
         // text box once any range carried an override.
         // Baseline-shift: super/sub shrink the font to 70% and
         // offset the baseline; numeric "Npt" shifts up by N pt
         // without resizing. Empty = identity. Mirrors Rust / Python
         // / OCaml canvas.
-        let (sizeScale, yShift) = parseBaselineShift(v.baselineShift, fontSize: v.fontSize)
+        let (sizeScale, _) = parseBaselineShift(v.baselineShift, fontSize: v.fontSize)
         let effectiveFs = v.fontSize * sizeScale
         let font = resolveFont(family: v.fontFamily,
                                bold: v.fontWeight == "bold",
@@ -1784,7 +1734,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
         for line in lay.lines {
             let segChars = chars[line.start..<line.end]
             let segStr = String(segChars)
-            let baselineY = v.y + line.baselineY + yShift
+            let baselineY = v.y + line.baselineY
             // Per-line x shift comes from the first glyph's x, which
             // the paragraph-aware layout already shifted by
             // leftIndent + firstLineIndent + alignment.
@@ -2115,7 +2065,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
                 let marker = markerText(style, counter: sp.counter)
                 if marker.isEmpty { continue }
                 let line = lay.lines[sp.lineIdx]
-                let baselineY = v.y + line.baselineY + yShift
+                let baselineY = v.y + line.baselineY
                 let markerX = v.x + sp.leftIndent
                 let str = NSAttributedString(string: marker, attributes: attrs)
                 let ctLine = CTLineCreateWithAttributedString(str)
@@ -4513,10 +4463,10 @@ class CanvasNSView: NSView {
 /// `hitTestPathCurve` closure; it is a free function so a test binds the
 /// production walk, not one of its own. Rust `hit_test_path_curve`.
 func hitTestPathCurve(in document: Document, x: Double, y: Double) -> (ElementPath, Element)? {
-    topElementToOpen(document, x, y) { e, x, y in
+    topElementToOpen(document, x, y) { e, path, _, _ in
         switch e {
-        case .path(let v): return pathDistanceToPoint(v.d, px: x, py: y) <= hitRadius + 2
-        case .textPath(let v): return pathDistanceToPoint(v.d, px: x, py: y) <= hitRadius + 2
+        case .path(let v): return distanceToCurve(document, path, v.d, x, y) <= hitRadius + 2
+        case .textPath(let v): return distanceToCurve(document, path, v.d, x, y) <= hitRadius + 2
         default: return false
         }
     }

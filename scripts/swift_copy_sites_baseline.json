@@ -166,7 +166,7 @@
       ]
     },
     "JasSwift/Sources/Tools/TypeOnPathTool.swift::TextPath": {
-      "sites": 2,
+      "sites": 1,
       "missing": [
         "aaMode",
         "baselineShift",

@@ -1665,51 +1665,7 @@ impl Element {
                 if e.is_area_text() {
                     (e.x, e.y, e.width, e.height)
                 } else {
-                    // The canvas renderer treats `e.y` as the top edge of
-                    // the text run (baseline at e.y + 0.8*font_size). The
-                    // bounding box must therefore extend *downward* from
-                    // e.y, not upward. Hard line breaks in the content
-                    // grow the box vertically and the width is the widest
-                    // line, measured with the real font (via the shared
-                    // hidden-canvas measurer in-browser, falling back to
-                    // a 0.55*font_size stub on host/cargo-test).
-                    let content_str = e.content();
-                    let lines: Vec<&str> = if content_str.is_empty() {
-                        vec![""]
-                    } else {
-                        content_str.split('\n').collect()
-                    };
-                    // CHARWIDTH (2026-07-29): ONE arm, both builds. This used to
-                    // be two — the `web` arm called the shared measurer, and the
-                    // non-`web` arm reimplemented the width law wrongly TWICE
-                    // over: it used APPROX_CHAR_WIDTH_FACTOR (0.6) where the
-                    // shared measurer's host fallback is 0.55, so every native
-                    // text bound came out ~9% too wide; and it counted `l.len()`,
-                    // i.e. UTF-8 BYTES, where the measurer counts chars, so any
-                    // non-ASCII content inflated the box further.
-                    //
-                    // `point_text_bounds_width_matches_real_measurer_not_stub`
-                    // exists to forbid exactly the 0.6 stub and had never been
-                    // able to run where the stub lived — `tools` is web-gated, so
-                    // the whole native test target failed to build until today.
-                    // The divergence survived because the only platform that
-                    // could see it could not compile the test that watches it.
-                    // Each line sits at `x + anchor_shift(its width)`. One
-                    // anchor governs every line, so the union of the line
-                    // boxes is the widest line's box:
-                    // `(x + anchor_shift(wmax), wmax)`. The width is `wmax`
-                    // itself, never `right - left`: `(x + w) - x` is not `w`
-                    // at the last bit (row 414), and under the default anchor
-                    // this is exactly the old `(x, widest line)` box. Same
-                    // formula as Swift and the reference.
-                    let wmax = {
-                        let font = crate::text_measure::font_string(
-                            &e.font_style, &e.font_weight, e.font_size, &e.font_family);
-                        let measure = crate::text_measure::make_measurer(&font, e.font_size);
-                        lines.iter().map(|l| measure(l)).fold(0.0_f64, f64::max)
-                    };
-                    let height = lines.len() as f64 * e.font_size;
-                    (e.x + e.anchor_shift(wmax), e.y, wmax, height)
+                    point_text_box(e)
                 }
             }
             Element::TextPath(e) => inflate_bounds(path_bounds(&e.d), e.stroke.as_ref()),
@@ -1747,6 +1703,58 @@ impl Element {
             Element::Live(e) => super::live::LiveElement::bounds(e),
         }
     }
+}
+
+/// A point text's box (TYPE_TOOL.md "Where the lines and the caret are").
+pub fn point_text_box(e: &TextElem) -> Bounds {
+    if let Some((left, width, height)) = crate::algorithms::text_runs::moved_letters_box(e, &crate::text_measure::face_measurer) {
+        return (e.x + left, e.y, width, height);
+    }
+    // The canvas renderer treats `e.y` as the top edge of
+    // the text run (baseline at e.y + 0.8*font_size). The
+    // bounding box must therefore extend *downward* from
+    // e.y, not upward. Hard line breaks in the content
+    // grow the box vertically and the width is the widest
+    // line, measured with the real font (via the shared
+    // hidden-canvas measurer in-browser, falling back to
+    // a 0.55*font_size stub on host/cargo-test).
+    let content_str = e.content();
+    let lines: Vec<&str> = if content_str.is_empty() {
+        vec![""]
+    } else {
+        content_str.split('\n').collect()
+    };
+    // CHARWIDTH (2026-07-29): ONE arm, both builds. This used to
+    // be two — the `web` arm called the shared measurer, and the
+    // non-`web` arm reimplemented the width law wrongly TWICE
+    // over: it used APPROX_CHAR_WIDTH_FACTOR (0.6) where the
+    // shared measurer's host fallback is 0.55, so every native
+    // text bound came out ~9% too wide; and it counted `l.len()`,
+    // i.e. UTF-8 BYTES, where the measurer counts chars, so any
+    // non-ASCII content inflated the box further.
+    //
+    // `point_text_bounds_width_matches_real_measurer_not_stub`
+    // exists to forbid exactly the 0.6 stub and had never been
+    // able to run where the stub lived — `tools` is web-gated, so
+    // the whole native test target failed to build until today.
+    // The divergence survived because the only platform that
+    // could see it could not compile the test that watches it.
+    // Each line sits at `x + anchor_shift(its width)`. One
+    // anchor governs every line, so the union of the line
+    // boxes is the widest line's box:
+    // `(x + anchor_shift(wmax), wmax)`. The width is `wmax`
+    // itself, never `right - left`: `(x + w) - x` is not `w`
+    // at the last bit (row 414), and under the default anchor
+    // this is exactly the old `(x, widest line)` box. Same
+    // formula as Swift and the reference.
+    let wmax = {
+        // The platform's own font where there is one (Windows drew a text in
+        // DirectWrite and boxed it by the stub).
+        let measure = crate::text_measure::face_measurer(&crate::algorithms::text_runs::element_face(e));
+        lines.iter().map(|l| measure(l)).fold(0.0_f64, f64::max)
+    };
+    let height = crate::algorithms::text_runs::point_text_height(e, lines.len());
+    (e.x + e.anchor_shift(wmax), e.y, wmax, height)
 }
 
 fn points_bounds(points: &[(f64, f64)], stroke: Option<&Stroke>) -> Bounds {
@@ -4388,8 +4396,8 @@ mod tests {
         let (_, _, _, h2) = two.bounds();
         let (_, _, _, h3) = three.bounds();
         assert_eq!(h1, 20.0);
-        assert_eq!(h2, 40.0);
-        assert_eq!(h3, 60.0);
+        assert_eq!(h2, 44.0);
+        assert_eq!(h3, 68.0);
     }
 
     #[test]
@@ -4433,15 +4441,18 @@ mod tests {
         //
         // On host (cargo test) the measurer falls back to 0.55*font_size,
         // so we can pin the width to that value and verify it is not
-        // using the old 0.6 stub.
+        // using the old 0.6 stub; on Windows it is the font's.
         let font_size = 16.0;
         let content = "hello";
         let e = point_text(content, 0.0, 0.0, font_size);
         let (_, _, w, _) = e.bounds();
-        let expected = content.chars().count() as f64 * font_size * 0.55;
+        let Element::Text(t) = &e else { unreachable!() };
+        let expected = crate::text_measure::face_measurer(&crate::algorithms::text_runs::element_face(t))(content);
+        let real = crate::text_measure::try_make_measurer("normal normal sans-serif", font_size).is_some();
+        assert!(real || (expected - content.chars().count() as f64 * font_size * 0.55).abs() < 1e-9);
         assert!(
             (w - expected).abs() < 1e-9,
-            "expected w = {expected} (0.55*font_size per char, matching \
+            "expected w = {expected} (0.55*font_size per char on a host, matching \
              the shared measurer), got {w}"
         );
         // And it must *not* equal the old stub based on APPROX_CHAR_WIDTH_FACTOR.

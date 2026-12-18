@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:jas="urn:jas:1" viewBox="0 0 400 400" width="400" height="400">
+  <!-- Row 556: a text box is as high as the person made it (jas:box-height, in
+       the file's units). A file that does not say it gets room for its letters,
+       counted as letters (the accented text and the plain one are as high), and so
+       does one that says it is nothing. -->
+  <g inkscape:groupmode="layer" inkscape:label="Layer 1">
+    <text x="10" y="30" font-family="sans-serif" font-size="16" style="inline-size: 120px; white-space: pre-wrap;" jas:box-height="200" fill="rgb(0,0,0)" stroke="none">a box much higher than its words</text>
+    <text x="150" y="30" font-family="sans-serif" font-size="16" style="inline-size: 110px; white-space: pre-wrap;" fill="rgb(0,0,0)" stroke="none">&#233;t&#233; &#224; No&#235;l</text>
+    <text x="250" y="30" font-family="sans-serif" font-size="16" style="inline-size: 110px; white-space: pre-wrap;" fill="rgb(0,0,0)" stroke="none">ete a Noel</text>
+    <text x="10" y="300" font-family="sans-serif" font-size="16" style="inline-size: 110px; white-space: pre-wrap;" jas:box-height="0" fill="rgb(0,0,0)" stroke="none">ete a Noel</text>
+  </g>
+</svg>

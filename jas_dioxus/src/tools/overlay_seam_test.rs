@@ -225,6 +225,22 @@ fn the_hand_written_overlay_leaves_no_frame_open() {
 // over a text, and which letter a press reaches, whatever view and transforms
 // the text is under.
 
+/// How wide each letter of the one text in `svg` is, in the font this platform
+/// draws it in.
+fn letters(svg: &str) -> Vec<f64> {
+    use crate::algorithms::text_runs::{tspan_face, RunFace};
+    let wide = |f: &RunFace, s: &str| { let m = crate::text_measure::face_measurer(f); s.chars().map(|c| m(&c.to_string())).collect::<Vec<_>>() };
+    match crate::geometry::svg::svg_to_document(svg).get_element(&vec![0, 0]).unwrap() {
+        Element::Text(t) => t.tspans.iter().flat_map(|r| wide(&tspan_face(t, r), &r.content)).collect(),
+        Element::TextPath(t) => t.tspans.iter().flat_map(|r| wide(&RunFace { family: &t.font_family, size: t.font_size,
+            weight: r.font_weight.as_deref().unwrap_or(&t.font_weight), style: &t.font_style }, &r.content)).collect(),
+        e => panic!("no text: {e:?}"),
+    }
+}
+
+/// Just inside the right end of that text, from its own left end.
+fn right_end(svg: &str) -> f64 { letters(svg).iter().sum::<f64>() - 0.5 }
+
 /// Where on the canvas the selection's boxes are (their centres) and the caret
 /// (its two ends), and how wide its line is there.
 fn marks(t: &dyn CanvasTool, m: &Model) -> (Vec<(f64, f64)>, Vec<(f64, f64)>, f64) {
@@ -260,6 +276,7 @@ fn the_type_tools_draw_on_the_letters_and_press_the_letter_under_the_pointer() {
     let here = |p: (f64, f64)| p;
     let near = |a: &[(f64, f64)], b: &[(f64, f64)]| a.len() == b.len() && a.iter().zip(b).all(|(p, q)| (p.0 - q.0).hypot(p.1 - q.1) < 1e-6);
     for tool in ["type", "type_on_path"] {
+        let right = 75.0 + right_end(&svg(tool, "", ""));
         // One press on the text at `local` in its own space, seen through the view.
         let open = |doc: &str, place: &dyn Fn((f64, f64)) -> (f64, f64), (zoom, ox, oy): (f64, f64, f64), local: (f64, f64)| {
             let mut m = Model::new(crate::geometry::svg::svg_to_document(doc), None);
@@ -275,26 +292,40 @@ fn the_type_tools_draw_on_the_letters_and_press_the_letter_under_the_pointer() {
             let first = press(&mut t, &mut m, local);
             // Again, on the text already open, at each end.
             let y = if tool == "type" { 140.0 } else { 150.0 };
-            let ends = (press(&mut t, &mut m, (75.5, y)), press(&mut t, &mut m, (75.0 + 115.0, y)));
+            let ends = (press(&mut t, &mut m, (75.5, y)), press(&mut t, &mut m, (right, y)));
             t.edit_session_mut().expect("still open").select_all();
             (first, ends, marks(t.as_ref(), &m))
         };
         let y = if tool == "type" { 140.0 } else { 150.0 };
-        let (first, ends, (boxes, caret, width)) = open(&svg(tool, "", ""), &here, (1.0, 0.0, 0.0), (75.0 + 115.0, y));
+        let (first, ends, (boxes, caret, width)) = open(&svg(tool, "", ""), &here, (1.0, 0.0, 0.0), (right, y));
         assert_eq!((first, ends), (Some(7), (Some(0), Some(7))), "{tool}: the last letter's end, then both ends");
         assert!((width - 1.5).abs() < 1e-9 && caret.len() == 2);
         if tool == "type_on_path" {
             assert_eq!(boxes.len(), 7, "a box a letter");
-            assert!(boxes.windows(2).all(|w| (w[1].1 - w[0].1).abs() < 1e-6 && (w[1].0 - w[0].0 - 16.5).abs() < 1e-6),
+            let wide = letters(&svg(tool, "", ""));
+            assert!(boxes.windows(2).zip(wide.windows(2)).all(|(b, w)| (b[1].1 - b[0].1).abs() < 1e-6 && (b[1].0 - b[0].0 - (w[0] + w[1]) / 2.0).abs() < 1e-6),
                     "each box on its own letter, one advance from the last: {boxes:?}");
-            assert!((caret[0].0 - boxes[6].0 - 8.25).abs() < 1e-6, "the caret after the last letter: {caret:?}");
+            assert!((caret[0].0 - boxes[6].0 - wide[6] / 2.0).abs() < 1e-6, "the caret after the last letter: {caret:?}");
+            // A run in a larger face: its letters are as wide as they are drawn.
+            let mixed = svg(tool, "", "").replace(">letters<", "><tspan font-size=\"60\">let</tspan><tspan>ters</tspan><");
+            let (_, _, (mixed, ..)) = open(&mixed, &here, (1.0, 0.0, 0.0), (76.0, y));
+            let want: Vec<f64> = wide.iter().enumerate().map(|(i, w)| if i < 3 { 1.5 * w } else { *w }).collect();
+            assert!(mixed.len() == 7 && mixed.windows(2).zip(want.windows(2)).all(|(b, w)| (b[1].0 - b[0].0 - (w[0] + w[1]) / 2.0).abs() < 1e-6),
+                    "half as large again, half as wide again: {mixed:?}");
         }
         let mut cases = vec![("plain", svg(tool, "", ""), &here as &dyn Fn((f64, f64)) -> (f64, f64)), ("turned", svg(tool, turned, ""), &quarter),
                              ("in a turned layer", svg(tool, "", turned), &quarter), ("twice as big", svg(tool, " transform=\"scale(2)\"", ""), &double)];
-        if tool == "type_on_path" { cases.push(("on a path that runs down", svg(tool, "", "").replace("L300,200", "L100,400"), &quarter)); }
+        let wide = |(x, y): (f64, f64)| (3.0 * x, y);
+        cases.push(("three times as wide", svg(tool, " transform=\"scale(3,1)\"", ""), &wide));
+        let down = svg(tool, "", "").replace("L300,200", "L100,400");
+        let wide_down = |p: (f64, f64)| wide(quarter(p));
+        if tool == "type_on_path" {
+            cases.push(("on a path that runs down", down.clone(), &quarter));
+            cases.push(("on one three times as wide", down.replace("<g>", "<g transform=\"scale(3,1)\">"), &wide_down));
+        }
         for (what, doc, place) in cases {
             for view in [(1.0, 0.0, 0.0), (2.0, 100.0, 50.0)] {
-                let got = open(&doc, place, view, (75.0 + 115.0, y));
+                let got = open(&doc, place, view, (right, y));
                 let on = |ps: &[(f64, f64)]| ps.iter().map(|p| { let (x, y) = place(*p);
                     (x * view.0 + view.1, y * view.0 + view.2) }).collect::<Vec<_>>();
                 assert_eq!((got.0, got.1), (first, ends), "{tool} {what} {view:?}: the letters pressed");
@@ -347,11 +378,12 @@ fn a_turned_text_is_one_session_with_its_handle_in_place() {
     let plain = doc(&format!("<text font-size=\"40\" x=\"100\" y=\"200\"{turned}>letters</text>"));
     for (svg, x, mut t) in [(plain, 85.0, Box::new(crate::tools::type_tool::TypeTool::new()) as Box<dyn CanvasTool>),
                             (on_path(turned), 75.0, Box::new(crate::tools::type_on_path_tool::TypeOnPathTool::new()))] {
+        let far = 150.0 + right_end(&svg) - 1.0;
         let mut m = model(svg);
         let before = m.document().get_element(&vec![0, 0]).unwrap().clone();
         click(t.as_mut(), &mut m, (x, 150.5));
         t.on_key_event(&mut m, "X", KeyMods::default());
-        click(t.as_mut(), &mut m, (x, 264.0));
+        click(t.as_mut(), &mut m, (x, far));
         t.on_key_event(&mut m, "Y", KeyMods::default());
         t.on_key_event(&mut m, "Escape", KeyMods::default());
         assert_eq!(m.journal_head(), 1, "one session, one step");

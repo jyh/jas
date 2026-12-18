@@ -3609,10 +3609,11 @@ public struct Text: Equatable {
         if isAreaText {
             return (x, y, width, height)
         }
+        if let b = movedLettersBox(self) { return (x + b.left, y, b.width, b.height) }
         // Point text: `y` is the *top* of the layout box (the baseline is
         // `y + 0.8*fontSize`, matching `text_layout`'s ascent). Width is
-        // the widest "\n"-separated line measured with the real font;
-        // height is fontSize × line count.
+        // the widest "\n"-separated line measured with the real font; the
+        // height is the lines' (`pointTextHeight`).
         // Each line sits at `x + anchorShift(its width)`. One anchor governs
         // every line, so the union of the line boxes is the widest line's box:
         // `(x + anchorShift(wmax), wmax)`. The width is `wmax` itself, never
@@ -3624,7 +3625,7 @@ public struct Text: Equatable {
             renderedTextWidth(String($0), family: fontFamily,
                               weight: fontWeight, style: fontStyle, size: fontSize)
         }.max() ?? 0
-        let height = Double(max(lines.count, 1)) * fontSize
+        let height = pointTextHeight(self, lines: max(lines.count, 1))
         return (x + anchorShift(wmax), y, wmax, height)
     }
 }

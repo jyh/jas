@@ -72,33 +72,40 @@ impl TypeTool {
     }
 
     /// Build the layout for the currently edited Text element, if any.
+    /// The text being typed and where the canvas draws its letters.
     fn build_layout(&self, model: &Model) -> Option<(TextElem, TextLayout)> {
+        use crate::algorithms::text_runs::{anchored, layout_as_drawn};
         let session = self.session.as_ref()?;
         if session.target != EditTarget::Text {
             return None;
         }
-        let elem = model.document().get_element(&session.path)?;
-        if let Element::Text(t) = elem {
-            let mut t = t.clone();
+        let Element::Text(t) = model.document().get_element(&session.path)? else { return None };
+        let mut t = t.clone();
+        // The session's letters, where they are ahead of the document's.
+        if t.content() != session.content {
             t.tspans = vec![crate::geometry::tspan::Tspan {
                 content: session.content.clone(),
                 ..crate::geometry::tspan::Tspan::default_tspan()
             }];
-            let font = font_string(&t.font_style, &t.font_weight, t.font_size, &t.font_family);
-            let measure = make_measurer(&font, t.font_size);
-            let max_width = if t.is_area_text() { t.width } else { 0.0 };
-            let content_str = t.content();
-            let lay = layout(&content_str, max_width, t.font_size, measure.as_ref());
-            Some((t, lay))
-        } else {
-            None
         }
+        let layout = anchored(&t, layout_as_drawn(&t, &crate::text_measure::face_measurer));
+        Some((t, layout))
+    }
+
+    /// The caret's line in the text's own frame: its x, its top and its bottom
+    /// (TYPE_TOOL.md "Where the lines and the caret are").
+    pub(crate) fn caret(&self, model: &Model) -> Option<(f64, f64, f64)> {
+        let (t, lay) = self.build_layout(model)?;
+        let (x, baseline, _) = lay.cursor_xy(self.session.as_ref()?.insertion);
+        let size = t.font_size * crate::algorithms::text_runs::baseline_shift(&t).map_or(1.0, |(s, _)| s);
+        let (h, v) = crate::algorithms::text_runs::letter_scale(&t);
+        Some((t.x + x * h, t.y + (baseline - 0.8 * size) * v, t.y + (baseline + 0.2 * size) * v))
     }
 
     /// The Text a press at (x, y) opens ([`top_element_to_open`]), by its draw
     /// bounds.
     fn hit_test_text(model: &Model, x: f64, y: f64) -> Option<(Vec<usize>, TextElem)> {
-        top_element_to_open(model.document(), x, y, &|e, x, y| {
+        top_element_to_open(model.document(), x, y, &|e, _, x, y| {
             let Element::Text(t) = e else { return None };
             let (tx, ty, tw, th) = text_draw_bounds(t);
             (x >= tx && x <= tx + tw && y >= ty && y <= ty + th).then(|| t.clone())
@@ -110,7 +117,8 @@ impl TypeTool {
     fn cursor_at(&self, model: &Model, x: f64, y: f64) -> usize {
         let Some((t, lay)) = self.build_layout(model) else { return 0; };
         let Some((x, y)) = self.session.as_ref().and_then(|s| point_in_element(model.document(), &s.path, x, y)) else { return 0; };
-        lay.hit_test(x - t.x, y - t.y)
+        let (h, v) = crate::algorithms::text_runs::letter_scale(&t);
+        lay.hit_test((x - t.x) / h, (y - t.y) / v)
     }
 
     /// Re-apply the session's content to the model document, as one change of
@@ -263,23 +271,8 @@ impl TypeTool {
 /// text are treated as having `e.y` at their top edge (matching the actual
 /// rendering in [`canvas::render`]).
 fn text_draw_bounds(t: &TextElem) -> (f64, f64, f64, f64) {
-    if t.is_area_text() {
-        (t.x, t.y, t.width.max(1.0), t.height.max(1.0))
-    } else {
-        // Approximate width per line, using the widest line; height grows
-        // with the number of hard-broken lines so multi-line point text
-        // hit-tests correctly.
-        let content_str = t.content();
-        let lines: Vec<&str> = if content_str.is_empty() {
-            vec![""]
-        } else {
-            content_str.split('\n').collect()
-        };
-        let max_chars = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
-        let w = (max_chars.max(1) as f64) * t.font_size * 0.55;
-        let h = lines.len() as f64 * t.font_size;
-        (t.x, t.y, w, h)
-    }
+    let (x, y, w, h) = if t.is_area_text() { (t.x, t.y, t.width, t.height) } else { crate::geometry::element::point_text_box(t) };
+    (x, y, w.max(1.0), h.max(1.0))
 }
 
 fn now_ms() -> f64 {
@@ -737,6 +730,7 @@ impl CanvasTool for TypeTool {
         // Selection rectangles.
         if session.has_selection() {
             let (lo, hi) = session.selection_range();
+            let (h, v) = crate::algorithms::text_runs::letter_scale(&t);
             ctx.set_fill_style_str(&sel_color);
             for (line_idx, line) in lay.lines.iter().enumerate() {
                 let line_lo = line.start.max(lo);
@@ -745,7 +739,7 @@ impl CanvasTool for TypeTool {
                     continue;
                 }
                 let x_lo = if line_lo == line.start {
-                    0.0
+                    lay.line_x(line_idx)
                 } else {
                     lay.glyphs
                         .iter()
@@ -762,7 +756,7 @@ impl CanvasTool for TypeTool {
                         .map(|g| g.x)
                         .unwrap_or(line.width)
                 };
-                ctx.fill_rect(t.x + x_lo, t.y + line.top, x_hi - x_lo, line.height);
+                ctx.fill_rect(t.x + x_lo * h, t.y + line.top * v, (x_hi - x_lo) * h, line.height * v);
             }
         }
 
@@ -777,13 +771,12 @@ impl CanvasTool for TypeTool {
         // Caret (only if no selection or anchor==insertion, but we always
         // draw it at the insertion edge — even with a selection — so the
         // user can see where new typing will land).
-        if cursor_visible(session.blink_epoch_ms) {
-            let (cx, cy, ch) = lay.cursor_xy(session.insertion);
+        if cursor_visible(session.blink_epoch_ms) && let Some((x, top, bottom)) = self.caret(model) {
             ctx.set_stroke_style_str(&caret_color);
-            ctx.set_line_width(caret_width(model, frame.as_ref()));
+            ctx.set_line_width(caret_width(model, frame.as_ref(), 0.0));
             ctx.begin_path();
-            ctx.move_to(t.x + cx, t.y + cy - ch * 0.8);
-            ctx.line_to(t.x + cx, t.y + cy + ch * 0.2);
+            ctx.move_to(x, top);
+            ctx.line_to(x, bottom);
             ctx.stroke();
         }
         // The view transform pops here via `_ctx_guard`'s Drop — the same
@@ -1140,7 +1133,7 @@ mod tests {
         let corpus: serde_json::Value = serde_json::from_str(
             include_str!(concat!("../../../test_fixtures/", "text_session/opening.json"))).unwrap();
         let cases = corpus["cases"].as_array().unwrap();
-        assert!(cases.len() >= 33, "the corpus shrank");
+        assert!(cases.len() >= 42, "the corpus shrank");
         fn letters(e: &Element, out: &mut Vec<String>) {
             match e {
                 Element::Text(t) => out.push(t.content()),
@@ -1159,6 +1152,7 @@ mod tests {
                     doc = doc.replace_element(&p, e);
                 }
             }
+            let before = doc.clone();
             let mut model = Model::new(doc, None);
             let mut tool: Box<dyn CanvasTool> = if c["tool"] == "type" { Box::new(TypeTool::new()) }
                 else { Box::new(crate::tools::type_on_path_tool::TypeOnPathTool::new()) };
@@ -1169,7 +1163,89 @@ mod tests {
             for k in ["Home", "Z"] { tool.on_key_event(&mut model, k, KeyMods::default()); }
             let mut got = vec![];
             for l in &model.document().layers { letters(l, &mut got); }
+            // What each element that was there wears, whatever it became.
+            fn wears(doc: &crate::document::document::Document) -> Vec<String> {
+                fn walk(e: &Element, out: &mut Vec<String>) {
+                    let c = e.common();
+                    out.push(format!("{:?} {:?} {} {:?} {:?}", c.id, c.name, c.opacity, c.transform, c.mode));
+                    for c in e.children().unwrap_or(&[]) { walk(c, out); }
+                }
+                let mut out = vec![];
+                for l in &doc.layers { walk(l, &mut out); }
+                out
+            }
+            let (before, after) = (wears(&before), wears(model.document()));
+            let mut now = after.iter();
+            if !before.iter().all(|b| now.any(|a| a == b)) { wrong.push(format!("{} {} at {zoom}: wore {before:?}, wears {after:?}", c["tool"], c["name"])); }
             if serde_json::json!(got) != c["after"] { wrong.push(format!("{} {} at {zoom}: {got:?} want {}", c["tool"], c["name"], c["after"])); }
+        }
+        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
+    /// `text_session/lines.json` (TYPE_TOOL.md, Where the lines and the caret
+    /// are): the caret before each letter, a press on it, and the text's box.
+    #[test]
+    fn the_caret_stands_by_its_letter() {
+        use crate::algorithms::text_runs::{baseline_shift, tspan_face, RunFace};
+        let corpus: serde_json::Value = serde_json::from_str(
+            include_str!(concat!("../../../test_fixtures/", "text_session/lines.json"))).unwrap();
+        let cases = corpus["cases"].as_array().unwrap();
+        assert!(cases.len() >= 23, "the corpus shrank");
+        let mut wrong = vec![];
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let num = |k: &str, or: f64| c.get(k).and_then(|v| v.as_f64()).unwrap_or(or);
+            let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 400 400" width="400" height="400"><g>{}</g></svg>"#, c["text"].as_str().unwrap());
+            let mut model = Model::new(crate::geometry::svg::svg_to_document(&svg), None);
+            let Element::Text(t) = model.document().get_element(&vec![0, 0]).unwrap().clone() else { panic!("{name}: no text") };
+            // Each letter's width, in its own tspan's face.
+            let scale = baseline_shift(&t).unwrap().0;
+            let spacing = crate::algorithms::text_runs::letter_spacing(&t, t.font_size * scale).unwrap();
+            let widths: Vec<f64> = t.tspans.iter().flat_map(|r| {
+                let f = RunFace { size: r.font_size.unwrap_or(t.font_size * scale), ..tspan_face(&t, r) };
+                let m = crate::text_measure::face_measurer(&f);
+                r.content.chars().map(move |ch| m(&ch.to_string()) + spacing).collect::<Vec<_>>()
+            }).collect();
+            let (h, v) = c.get("scale").map_or((1.0, 1.0), |s| (s[0].as_f64().unwrap() / 100.0, s[1].as_f64().unwrap() / 100.0));
+            let size = num("size", 30.0) * v;
+            let lines: Vec<(usize, usize)> = serde_json::from_value(c["lines"].clone()).unwrap();
+            let mut tool = TypeTool::new();
+            tool.begin_session_existing(&mut model, vec![0, 0], &t, 0);
+            if let Some(want) = c["height"].as_f64() {
+                let got = text_draw_bounds(&t).3;
+                if (got - want).abs() > 1e-6 { wrong.push(format!("{name}: {got} high, not {want}")); }
+                let ends = lines.iter().enumerate().map(|(k, &(first, end))| {
+                    let w: f64 = widths[first..end].iter().sum();
+                    let from = c.get("indents").map_or(0.0, |v| v[k].as_f64().unwrap()) + num("anchor", 0.0) * w;
+                    (from, from + w)
+                });
+                let (left, right) = ends.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), (x, y)| (a.min(x), b.max(y)));
+                let (bx, _, bw, bh) = Element::Text(t.clone()).bounds();
+                if (bx - 75.0 - left * h).abs() > 1e-6 || (bw - (right - left) * h).abs() > 1e-6 {
+                    wrong.push(format!("{name}: the box is {bw} wide from {bx}, not {} from {}", (right - left) * h, 75.0 + left * h));
+                }
+                assert_eq!(got, bh, "{name}: the box a press asks is the element's");
+            }
+            for (k, &(first, end)) in lines.iter().enumerate() {
+                let baseline = c["baselines"][k].as_f64().unwrap();
+                let indent = c.get("indents").map_or(0.0, |v| v[k].as_f64().unwrap());
+                let start = indent + num("anchor", 0.0) * widths[first..end].iter().sum::<f64>();
+                let wraps = lines.get(k + 1).is_some_and(|n| n.0 == end);
+                // Where the highlight of a whole line ends.
+                let (right, want) = (tool.build_layout(&model).unwrap().1.lines[k].width, start + widths[first..end].iter().sum::<f64>());
+                if !wraps && (right - want).abs() > 1e-6 { wrong.push(format!("{name}: line {k} ends at {right}, not {want}")); }
+                for i in first..=end - usize::from(wraps) {
+                    let x = 75.0 + (start + widths[first..i].iter().sum::<f64>()) * h;
+                    tool.edit_session_mut().unwrap().set_insertion(i, false);
+                    let got = tool.caret(&model).unwrap();
+                    let want = (x, baseline - 0.8 * size, baseline + 0.2 * size);
+                    if [got.0 - want.0, got.1 - want.1, got.2 - want.2].iter().any(|d| d.abs() > 1e-6) {
+                        wrong.push(format!("{name}: the caret before {i} is {got:?}, not {want:?}"));
+                    }
+                    let at = tool.cursor_at(&model, x, baseline - 0.3 * size);
+                    if at != i { wrong.push(format!("{name}: a press on the caret before {i} answers {at}")); }
+                }
+            }
         }
         assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
     }
@@ -1202,7 +1278,7 @@ mod tests {
         let (_, _, _, h1) = text_draw_bounds(&one);
         let (_, _, _, h3) = text_draw_bounds(&three);
         assert_eq!(h1, 20.0);
-        assert_eq!(h3, 60.0);
+        assert_eq!(h3, 68.0);
     }
 
     #[test]

@@ -85,11 +85,51 @@ highlights are drawn on the letters, turned and scaled with
 them, and the start handle is drawn, pressed and dragged on its
 curve. The caret's line alone keeps its width on screen.
 
+A path that becomes a text on a path keeps its place and all that
+it wears: its transform, opacity, blend, mask, name and id. How near
+a press must be is measured on the page: within 10 points of the
+curve as it is drawn, at any scale the curve itself wears, and the
+same for the start handle.
+
 While a text on a path is open, a press within 20 points of its
 curve stays in it; for the Type tool, a press in the text's box.
 
 `test_fixtures/text_session/opening.json` holds the clicks, and
 each port runs them at two views.
+
+## Where the lines and the caret are
+
+The canvas, the caret, a press, the element's box and the saved file
+all ask one layout, so they cannot disagree about where a letter is.
+
+- **The first baseline is 0.8 of the font size below the element's
+  `y`, whatever the leading.** It is the `y` the saved file gives the
+  text, where any program draws it. Changing the leading moves the
+  lines after the first.
+- **Each later baseline is one leading further down.** Auto is 120%
+  of the size (CHARACTER.md), or the paragraph's own Auto leading
+  percent; a paragraph's space before and after is added between
+  paragraphs. In superscript and subscript the size is the smaller
+  one the letters have.
+- **A point text's box** holds its letters where they are drawn: from
+  its `y` to 0.2 of the size below its last baseline, and from where
+  the first of its lines begins to where the last one ends, with the
+  indents, the anchor, the tracking, each letter's own face and the
+  two scales. A press anywhere in it opens the text.
+- **The caret stands at the left edge of the letter it is before,**
+  with everything that moves the letter: the line's indent and
+  alignment, the point text's anchor, the tracking and kerning of
+  the letters before it, each in its own face and size, a baseline
+  shift, and the horizontal and vertical scale. It runs from 0.8 of
+  the size above the baseline to 0.2 below. On a line with no letter
+  it stands where the first one would.
+- **A press goes to the nearest gap between two letters** of the line
+  it is on. A line reaches down to the top of the next, and so does
+  the highlight of its selected letters.
+
+`test_fixtures/text_session/lines.json` holds the lines of a text in
+each of these, in points. A reader measures its own letters, puts the
+caret before each one, and presses there.
 
 ## Editing sessions
 

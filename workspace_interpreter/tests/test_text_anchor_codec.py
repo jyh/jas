@@ -237,7 +237,7 @@ def test_bounds_falls_back_without_qguiapplication_when_pyside6_is_installed():
 
 def test_point_text_bounds_width_is_the_widest_line_bit_for_bit():
     """Shared row-414 fixture: point-text bounds are
-    ``(x + anchor_shift(wmax), y, wmax, font_size * lines)`` EXACTLY under
+    ``(x + anchor_shift(wmax), y, wmax, height)`` (its ``_doc``) EXACTLY under
     this port's own measurer, never ``right - left``.
     """
     fixture_path = os.path.join(
@@ -285,9 +285,10 @@ def test_point_text_bounds_width_is_the_widest_line_bit_for_bit():
                         f"{c!r} x {x_f} anchor {anchor!r}: "
                         f"left {bx!r}, expected {x_f + t.anchor_shift(wmax)!r}"
                     )
-                    assert by == y and bh == len(lines) * size_f, (
+                    height = size_f + (len(lines) - 1) * (size_f * 120 / 100)
+                    assert by == y and bh == height, (
                         f"{c!r} x {x_f} size {size_f} anchor {anchor!r}: "
-                        f"y/h {(by, bh)!r}, expected {(y, len(lines) * size_f)!r}"
+                        f"y/h {(by, bh)!r}, expected {(y, height)!r}"
                     )
     assert cases == combinations, (
         f"ran {cases} of the fixture's {combinations} combinations"
@@ -296,3 +297,25 @@ def test_point_text_bounds_width_is_the_widest_line_bit_for_bit():
         "no case in the grid separates (x + w) - x from w: "
         "the subject is not loaded"
     )
+
+
+def test_point_text_height_is_the_lines_the_canvas_draws():
+    """``text_session/lines.json`` (TYPE_TOOL.md, Where the lines and the caret
+    are): the box is as high as the lines are, whatever sets them apart. The
+    caret, and how wide the box is when something moves its letters, are the two
+    apps' to read: this reference measures no letter by itself."""
+    fixture_path = os.path.join(
+        os.path.dirname(__file__), "..", "..", "test_fixtures", "text_session", "lines.json")
+    with open(fixture_path, encoding="utf-8") as f:
+        cases = json.load(f)["cases"]
+    seen = 0
+    for c in cases:
+        if c["height"] is None:
+            continue
+        doc = svg_to_document(
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 400 400" width="400" height="400"><g>'
+            + c["text"] + "</g></svg>")
+        _, _, _, height = doc.layers[0].children[0].bounds()
+        assert abs(height - c["height"]) < 1e-6, f"{c['name']}: {height} high, not {c['height']}"
+        seen += 1
+    assert seen >= 21, f"only {seen} cases name a height"

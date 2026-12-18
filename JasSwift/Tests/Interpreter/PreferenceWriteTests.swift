@@ -9,7 +9,17 @@ import Foundation
 /// `interpreter::preferences` tests and the reference's.
 /// `.serialized`: the overrides are one process-wide store, and two tests
 /// here toggle it.
-@Suite(.serialized) struct PreferenceWriteTests {
+/// The preferences a test of this suite writes are its own: one that read the
+/// process's while `theStateDefaultsOpenTheCurrentPreferencesLibraries` had a
+/// library in them went red (2026-12-18, `BareVerbLawTests`).
+private struct OwnPreferences: SuiteTrait, TestTrait, TestScoping {
+    var isRecursive: Bool { true }
+    func provideScope(for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void) async throws {
+        try await Preferences.$store.withValue(Preferences.Store()) { try await function() }
+    }
+}
+
+@Suite(.serialized, OwnPreferences()) struct PreferenceWriteTests {
 
     private static func list(_ prefs: [String: Any]?) -> [String] {
         ((prefs?["brushes"] as? [String: Any])?["persistent_libraries"] as? [String]) ?? []
@@ -119,6 +129,15 @@ import Foundation
         #expect(Self.list(Preferences.current()) == Self.list(WorkspaceData.load()?.data["preferences"] as? [String: Any]),
                 "an unreadable save is the bundle, not a crash")
         #expect(Preferences.exportOverrides() == "{}")
+    }
+
+    /// What this suite writes is in no other's preferences.
+    @Test func aWriteHereIsNotTheProcesss() async {
+        let lib = "a_library_of_this_test_alone"
+        #expect(Preferences.toggleMember("brushes.persistent_libraries", lib))
+        #expect(Self.list(Preferences.current()).contains(lib))
+        let elsewhere = await Task.detached { Self.list(Preferences.current()) }.value
+        #expect(!elsewhere.contains(lib))
     }
 
     @Test func theToggleRefusesAKeyThatIsNotABundledList() {

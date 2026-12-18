@@ -210,6 +210,10 @@ so round-trips are byte-stable:
   before 2026-12-18 said so, so one that carries the four attributes
   jas always writes there (`font-family`, `font-size`, `fill`,
   `stroke`) is read as if it said `"preserve"`.
+- **An area text's box** is `style="inline-size: …px"` (its width, as
+  SVG 2 has it) and `jas:box-height` (its height, in user units),
+  which SVG has no word for. A file that does not say the height gets
+  room for its letters.
 - **A text of several lines is written line by line.** SVG has no
   line end (a program that reads one in a text draws a space) and no
   other program wraps area text, so the words alone would be one long

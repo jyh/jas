@@ -83,8 +83,9 @@ measured over the scope on 2026-07-28, not guessed:
     so the gate would not see one if it were introduced tomorrow.
   * CSV WRITERS. `csv.writer` needs `newline=""` on its underlying handle on
     every platform, not just Windows. Measured: 0 in scope.
-  * TEMPFILE HANDLES -- 1 site. `NamedTemporaryFile`/`TemporaryFile`/`mkstemp`
-    in text mode take an encoding this gate does not inspect.
+  * `os.fdopen` OVER A `mkstemp` HANDLE: 0 sites. The named temporary files
+    were listed here too, "1 site", until 2026-12-18, when the first fixture
+    with an accent reached that site on the Windows lane. They are scanned now.
   * WRAPPED OPENS. A helper that opens a file on its caller's behalf is judged
     at the helper, which is correct, but a helper in an unscanned tree is
     invisible.
@@ -281,14 +282,19 @@ class Violation:
         return (self.path, self.line, self.kind)
 
 
-def _mode_of(call):
+#: These open a file too, in BINARY unless told otherwise, and take the mode
+#: first (after `max_size` for the spooled one).
+TEMPFILE_CALLS = {"NamedTemporaryFile": 0, "TemporaryFile": 0, "SpooledTemporaryFile": 1}
+
+
+def _mode_of(call, at=1, default="r"):
     """The mode string of an open() call; 'r' when absent (Python's default).
 
     A non-constant mode returns None, which the caller treats as TEXT -- the
     conservative reading, since a text open is the one that needs an encoding.
     """
-    if len(call.args) >= 2:
-        arg = call.args[1]
+    if len(call.args) > at:
+        arg = call.args[at]
         if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
             return arg.value
         return None
@@ -297,7 +303,7 @@ def _mode_of(call):
             if isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
                 return kw.value.value
             return None
-    return "r"
+    return default
 
 
 def _kwnames(call):
@@ -308,11 +314,15 @@ def _classify(call):
     """('open' | 'read_text' | 'write_text' | None, owner_name_or_None)."""
     f = call.func
     if isinstance(f, ast.Name):
+        if f.id in TEMPFILE_CALLS:
+            return "tempfile", f.id
         return ("open", None) if f.id == "open" else (None, None)
     if isinstance(f, ast.Attribute):
         owner = f.value.id if isinstance(f.value, ast.Name) else None
         if f.attr in ("read_text", "write_text"):
             return f.attr, owner
+        if f.attr in TEMPFILE_CALLS:
+            return "tempfile", f.attr
         if owner == "subprocess" and f.attr in SUBPROCESS_TEXT_CALLS:
             return "subprocess", f.attr
         # Deliberately NOT flagged -- see the blind-spot section.
@@ -401,10 +411,11 @@ def scan(sources):
                                              UNFORCED_CHILD_ENCODING,
                                              f"subprocess.{owner}([sys.executable, ...])"))
                 continue
-            if kind == "open":
+            if kind in ("open", "tempfile"):
                 if owner in NON_FILE_OPEN_OWNERS:
                     continue
-                mode = _mode_of(node)
+                what = f"{owner}()" if kind == "tempfile" else "open()"
+                mode = _mode_of(node, TEMPFILE_CALLS[owner], "w+b") if kind == "tempfile" else _mode_of(node)
                 if mode is not None and "b" in mode:
                     continue  # binary: encoding/newline correctly absent
                 kws = _kwnames(node)
@@ -412,9 +423,9 @@ def scan(sources):
                 if exempt(node.lineno):
                     continue
                 if "encoding" not in kws:
-                    out.append(Violation(path, node.lineno, MISSING_ENCODING, "open()"))
+                    out.append(Violation(path, node.lineno, MISSING_ENCODING, what))
                 if writing and mode is not None and "newline" not in kws:
-                    out.append(Violation(path, node.lineno, MISSING_NEWLINE, "open()"))
+                    out.append(Violation(path, node.lineno, MISSING_NEWLINE, what))
             else:
                 if exempt(node.lineno):
                     continue
@@ -546,6 +557,13 @@ def self_test():
         # (i) a call SPLIT ACROSS LINES is still caught. This is precisely
         #     what a line-oriented grep cannot see, and why this walks the AST.
         "i.py": "open(\n    p,\n    'w',\n)\n",
+        # A TEMPORARY FILE in text mode is an open like any other; its mode is
+        # binary unless it says so.
+        "tmp_text.py": 'with tempfile.NamedTemporaryFile(\n    mode="w", suffix=".svg"\n) as t: pass\n',
+        "tmp_bare.py": 'TemporaryFile("w+")\n',
+        "tmp_spool.py": 'tempfile.SpooledTemporaryFile(100, "w")\n',
+        "tmp_named.py": 'tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="")\n',
+        "tmp_bytes.py": 'tempfile.NamedTemporaryFile()\ntempfile.SpooledTemporaryFile(100)\n',
         # (j) fully correct code is silent
         "j.py": 'open(p, "w", encoding="utf-8", newline="")\n'
                 'Path(p).read_text(encoding="utf-8")\n',
@@ -568,6 +586,9 @@ def self_test():
         "f.py": [MISSING_ENCODING],
         "g.py": [MISSING_ENCODING, MISSING_NEWLINE],
         "i.py": [MISSING_ENCODING, MISSING_NEWLINE],
+        "tmp_text.py": [MISSING_ENCODING, MISSING_NEWLINE],
+        "tmp_bare.py": [MISSING_ENCODING, MISSING_NEWLINE],
+        "tmp_spool.py": [MISSING_ENCODING, MISSING_NEWLINE],
         # The child-encoding arm. Only the two unforced python spawns fire:
         # spawn_forced.py names the variable and spawn_git.py is not a python
         # child. Neither carries a newline= duty, because a pipe is not a file.
@@ -581,7 +602,7 @@ def self_test():
     }
     silent = ["d.py", "h.py", "j.py", "k.py", "jas/x.py", "jas_ocaml/y.py",
               # A pipe that names its encoding, and pipes that stay BYTES.
-              "sub_named.py", "sub_bytes.py"]
+              "sub_named.py", "sub_bytes.py", "tmp_named.py", "tmp_bytes.py"]
 
     failures = []
     for path, kinds in expected.items():

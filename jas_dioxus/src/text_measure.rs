@@ -127,6 +127,13 @@ pub fn try_make_measurer(font: &str, font_size: f64) -> Option<Box<dyn Fn(&str) 
     None
 }
 
+/// The measurer a face of a text is laid out by: the platform's own, or the
+/// canvas's.
+pub fn face_measurer(f: &crate::algorithms::text_runs::RunFace) -> Box<dyn Fn(&str) -> f64> {
+    try_make_measurer(&format!("{} {} {}", f.style, f.weight, f.family), f.size)
+        .unwrap_or_else(|| make_measurer(&font_string(f.style, f.weight, f.size, f.family), f.size))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
