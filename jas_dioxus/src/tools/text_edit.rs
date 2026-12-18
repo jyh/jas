@@ -183,6 +183,7 @@
 use std::collections::VecDeque;
 
 use crate::document::document::{Document, ElementPath};
+use crate::document::evaluated_bounds::accumulated_transform;
 use crate::geometry::element::{Element, TextElem, TextPathElem};
 use crate::algorithms::text_layout::ordered_range;
 
@@ -249,6 +250,60 @@ pub struct TextEditSession {
     /// out when another command leaves nothing to type in
     /// (`Model::begin_typing`); [`SessionSlot`] then reads as empty.
     pub open: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+/// What a type tool's press may open (TYPE_TOOL.md, What a click opens): the
+/// uppermost element `hit` answers for, at any depth of layers and groups,
+/// that is neither hidden nor locked, by itself or by anything above it. `hit`
+/// is asked about the page's (x, y) in the element's own space. Both type tools
+/// come through here, so neither can reach artwork it may not edit: for Type on
+/// a Path reaching a Path already converts it.
+pub fn top_element_to_open<T>(doc: &Document, x: f64, y: f64, hit: &dyn Fn(&Element, f64, f64) -> Option<T>)
+    -> Option<(ElementPath, T)> {
+    fn walk<T>(e: &Element, path: &mut ElementPath, hit: &dyn Fn(&Element, &ElementPath) -> Option<T>) -> Option<T> {
+        if e.locked() || e.visibility() == crate::geometry::element::Visibility::Invisible { return None; }
+        if !matches!(e, Element::Layer(_) | Element::Group(_)) { return hit(e, path); }
+        for (i, child) in e.children().unwrap_or(&[]).iter().enumerate().rev() {
+            path.push(i);
+            if let Some(found) = walk(child, path, hit) { return Some(found); }
+            path.pop();
+        }
+        None
+    }
+    let hit = |e: &Element, path: &ElementPath| {
+        let (x, y) = point_in_element(doc, path, x, y)?;
+        hit(e, x, y)
+    };
+    doc.layers.iter().enumerate().rev().find_map(|(i, layer)| {
+        let mut path = vec![i];
+        walk(layer, &mut path, &hit).map(|found| (path, found))
+    })
+}
+
+/// A pointer position on the canvas as a point of the page: back through the
+/// view's pan and zoom. Both type tools are handed canvas positions, and
+/// everything they hit, store and draw is on the page.
+pub fn to_page(model: &crate::document::model::Model, x: f64, y: f64) -> (f64, f64) {
+    let z = model.zoom_level;
+    if z == 0.0 { return (x, y); }
+    ((x - model.view_offset_x) / z, (y - model.view_offset_y) / z)
+}
+
+/// The page's (x, y) in the space the element at `path` is written in: back
+/// through every transform on the way down to it, its own included. `None` when
+/// one of them has no inverse (the text is drawn flat, and no point is on it).
+pub fn point_in_element(doc: &Document, path: &ElementPath, x: f64, y: f64) -> Option<(f64, f64)> {
+    match accumulated_transform(doc, path, true) {
+        None => Some((x, y)),
+        Some(t) => t.inverse().map(|inv| inv.apply_point(x, y)),
+    }
+}
+
+/// How wide to draw the caret so that it is 1.5 on screen at any zoom, whatever
+/// size the text's own transforms (`frame`) draw its letters.
+pub fn caret_width(model: &crate::document::model::Model, frame: Option<&crate::geometry::element::Transform>) -> f64 {
+    let scale = model.zoom_level * frame.map_or(1.0, |m| (m.a * m.d - m.b * m.c).abs().sqrt());
+    if scale == 0.0 { 1.5 } else { 1.5 / scale }
 }
 
 /// Where a text tool keeps its session. One the Model has closed reads as none,

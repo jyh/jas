@@ -2370,7 +2370,7 @@ fn draw_element_body(
                             let _ctx_guard = CtxSaveGuard::new(ctx);
                             ctx.translate(px, py).ok();
                             ctx.rotate(angle).ok();
-                            ctx.fill_text(&ch_str, -ch_width / 2.0, e.font_size * 0.35).ok();
+                            ctx.fill_text(&ch_str, -ch_width / 2.0, 0.0).ok();
                         }
                         offset += ch_width;
                     }
@@ -5525,6 +5525,22 @@ mod laid_out_runs_pixel_tests {
         assert!(inks_in(&plain, 2, 30, 10, 18), "control: the plain line inks rows 10..18");
         assert!(inks_in(&sup, 2, 30, 0, 7), "control: the shifted line is drawn");
         assert!(!inks_in(&sup, 2, 30, 10, 18), "the shifted line is drawn above row 10");
+    }
+
+    /// Letters on a path stand on it, baseline on the curve (TYPE_TOOL.md):
+    /// two capitals of size 40 along y 60 ink the rows above it, about 29 of
+    /// them, and none below. The curve's own faint line is rows 59 and 60.
+    #[wasm_bindgen_test]
+    fn letters_on_a_path_stand_on_it() {
+        let mut e = crate::tools::text_edit::empty_text_path_elem(vec![
+            crate::geometry::element::PathCommand::MoveTo { x: 10.0, y: 60.0 },
+            crate::geometry::element::PathCommand::LineTo { x: 290.0, y: 60.0 },
+        ]);
+        e.font_size = 40.0;
+        e.tspans[0].content = "HH".into();
+        let e = Element::TextPath(e);
+        assert!(inks_in(&e, 10, 70, 34, 40), "the capitals reach up from the curve");
+        assert!(!inks_in(&e, 10, 70, 62, 100), "nothing hangs below it");
     }
 
     /// Tracking is in the layout, on the flat path and on the plan's: a box

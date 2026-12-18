@@ -15,16 +15,17 @@ use crate::painter::overlay_ctx::OverlayCtx;
 
 use crate::document::controller::Controller;
 use crate::document::document::ElementSelection;
+use crate::document::evaluated_bounds::accumulated_transform;
 use crate::document::model::Model;
 use crate::geometry::element::{
-    Color, Element, PathCommand, TextPathElem,
+    Color, Element, PathCommand, PathElem, TextPathElem,
 };
 use crate::geometry::measure::{path_closest_offset, path_distance_to_point, path_point_at_offset};
 use crate::algorithms::path_text_layout::{layout_path_text, PathTextLayout};
 
 use super::tool::{CanvasTool, KeyMods, DRAG_THRESHOLD, HIT_RADIUS};
 use super::text_edit::{
-    empty_text_path_elem, EditTarget, SessionSlot, TextEditSession, BLINK_HALF_PERIOD_MS,
+    caret_width, empty_text_path_elem, point_in_element, to_page, top_element_to_open, EditTarget, SessionSlot, TextEditSession, BLINK_HALF_PERIOD_MS,
 };
 use super::text_measure::{font_string, make_measurer};
 
@@ -95,64 +96,21 @@ impl TypeOnPathTool {
         }
     }
 
-    /// Find the first Path or TextPath whose curve is close to (x, y).
-    ///
-    /// This tool's ONLY route to an existing element, and the ONLY guard
-    /// between the artist's locked artwork and [`Self::begin_session_convert_path`]'s
-    /// `replace_element`: reaching a Path here IS its destruction, since the
-    /// conversion has no later refusal point.
-    ///
-    /// The twin is JasSwift `hitTestPathCurve(in:x:y:)`. The two deliberately
-    /// differ in SEARCH DEPTH — this port stops at layer children, Swift
-    /// descends one level into Groups — which is an UNRULED divergence
-    /// awaiting a ruling: no corpus reaches the Type-on-Path tool in either
-    /// port, so nothing gates which depth is canonical. Lock and depth are separate questions; only lock is
-    /// settled.
+    /// The Path or TextPath a press at (x, y) opens ([`top_element_to_open`]):
+    /// its curve is close. This tool's only route to an existing element, and
+    /// the only guard before [`Self::begin_session_convert_path`] replaces it:
+    /// LOCK IS IMMUTABLE (transcripts/LAYER_STRUCTURE.md §13, §15.1), and a
+    /// hidden path would be converted unseen. Swift `hitTestPathCurve(in:x:y:)`.
     fn hit_test_path_curve(model: &Model, x: f64, y: f64) -> Option<(Vec<usize>, Element)> {
-        let doc = model.document();
-        let threshold = HIT_RADIUS + 2.0;
-        for (li, layer) in doc.layers.iter().enumerate() {
-            if let Some(children) = layer.children() {
-                for (ci, child) in children.iter().enumerate() {
-                    // LOCK IS IMMUTABLE (transcripts/LAYER_STRUCTURE.md §15.1)
-                    // AND INHERITED (§13), both RULED by JYH 2026-07-28.
-                    //
-                    // This read was `child.common().locked` — the element's OWN
-                    // flag — and it predates §13, so a Path inside a locked
-                    // LAYER was converted and lost. ONE read, deliberately,
-                    // matching this port's own `select_all`: `effective_locked`
-                    // on the CHILD path already folds in the layer's flag, so a
-                    // layer-level short-circuit above this loop would be
-                    // redundant — and a redundant guard is one no mutation can
-                    // turn red, which is how a guard rots.
-                    //
-                    // MEASURED, both reverted individually: restoring the
-                    // own-flag read reds 2 (the inherited vectors); deleting
-                    // the guard outright reds 4.
-                    if doc.effective_locked(&vec![li, ci]) {
-                        continue;
-                    }
-                    match &**child {
-                        Element::Path(e) => {
-                            if path_distance_to_point(&e.d, x, y) <= threshold {
-                                return Some((vec![li, ci], (**child).clone()));
-                            }
-                        }
-                        Element::TextPath(e) => {
-                            if path_distance_to_point(&e.d, x, y) <= threshold {
-                                return Some((vec![li, ci], (**child).clone()));
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-        None
+        top_element_to_open(model.document(), x, y, &|e, x, y| {
+            let (Element::Path(PathElem { d, .. }) | Element::TextPath(TextPathElem { d, .. })) = e else { return None };
+            (path_distance_to_point(d, x, y) <= HIT_RADIUS + 2.0).then(|| e.clone())
+        })
     }
 
     fn cursor_at(&self, model: &Model, x: f64, y: f64) -> usize {
         let Some((_, lay)) = self.build_layout(model) else { return 0; };
+        let Some((x, y)) = self.session.as_ref().and_then(|s| point_in_element(model.document(), &s.path, x, y)) else { return 0; };
         lay.hit_test(x, y)
     }
 
@@ -218,6 +176,8 @@ impl TypeOnPathTool {
     /// Tspan-aware when the session clipboard still matches.
     pub fn paste_text(&mut self, model: &mut Model, text: &str) -> bool {
         let Some(path) = self.session.as_ref().map(|s| s.path.clone()) else { return false };
+        // Nothing to paste is the session's to do nothing with.
+        if text.is_empty() { return true; }
         // Rich-paste preference order:
         //   1. Session-scoped tspan clipboard (fastest path, within-
         //      session cut/paste of an unchanged selection).
@@ -269,6 +229,8 @@ impl TypeOnPathTool {
             session.blink_epoch_ms = now_ms();
             return true;
         }
+        // Artwork (a copied shape) is not letters: the paste is the document's.
+        if crate::document::op_apply::clipboard_text_is_svg(text) { return false; }
         self.session.as_mut().unwrap().insert(text);
         self.session.as_mut().unwrap().blink_epoch_ms = now_ms();
         self.sync_to_model(model);
@@ -279,7 +241,8 @@ impl TypeOnPathTool {
         let doc = model.document();
         for es in &doc.selection {
             if let Some(Element::TextPath(e)) = doc.get_element(&es.path)
-                && !e.d.is_empty() {
+                && !e.d.is_empty()
+                && let Some((x, y)) = point_in_element(doc, &es.path, x, y) {
                     let (hx, hy) = path_point_at_offset(&e.d, e.start_offset);
                     if (x - hx).abs() <= OFFSET_HANDLE_RADIUS + 2.0
                         && (y - hy).abs() <= OFFSET_HANDLE_RADIUS + 2.0
@@ -351,11 +314,13 @@ fn relative_luminance(r: f64, g: f64, b: f64) -> f64 {
 
 impl CanvasTool for TypeOnPathTool {
     fn on_press(&mut self, model: &mut Model, x: f64, y: f64, _shift: bool, _alt: bool) {
+        let (x, y) = to_page(model, x, y);
         // Already editing? Click inside same element repositions cursor;
         // click outside ends the session and re-processes the press.
         if let Some(session) = self.session.as_ref() {
             let path = session.path.clone();
-            let near_elem = if let Some(Element::TextPath(tp)) = model.document().get_element(&path) {
+            let near_elem = if let Some(Element::TextPath(tp)) = model.document().get_element(&path)
+                && let Some((x, y)) = point_in_element(model.document(), &path, x, y) {
                 path_distance_to_point(&tp.d, x, y) <= 20.0
             } else {
                 false
@@ -389,7 +354,8 @@ impl CanvasTool for TypeOnPathTool {
                     s.blink_epoch_ms = now_ms();
                 }
                 Element::Path(pe) => {
-                    let click_offset = path_closest_offset(&pe.d, x, y);
+                    let (lx, ly) = point_in_element(model.document(), &path, x, y).unwrap_or((x, y));
+                    let click_offset = path_closest_offset(&pe.d, lx, ly);
                     self.begin_session_convert_path(model, path, pe.d.clone(), click_offset);
                 }
                 _ => {}
@@ -416,7 +382,7 @@ impl CanvasTool for TypeOnPathTool {
         _alt: bool,
         dragging: bool,
     ) {
-
+        let (x, y) = to_page(model, x, y);
         if let Some(session) = self.session.as_mut()
             && session.drag_active && dragging {
                 let cursor = self.cursor_at(model, x, y);
@@ -429,7 +395,8 @@ impl CanvasTool for TypeOnPathTool {
         match &mut self.state {
             State::OffsetDrag { path, preview } => {
                 if let Some(Element::TextPath(e)) = model.document().get_element(path)
-                    && !e.d.is_empty() {
+                    && !e.d.is_empty()
+                    && let Some((x, y)) = point_in_element(model.document(), path, x, y) {
                         *preview = Some(path_closest_offset(&e.d, x, y));
                     }
             }
@@ -471,6 +438,7 @@ impl CanvasTool for TypeOnPathTool {
 
 
     fn on_release(&mut self, model: &mut Model, x: f64, y: f64, _shift: bool, _alt: bool) {
+        let (x, y) = to_page(model, x, y);
         if let Some(session) = self.session.as_mut() {
             session.drag_active = false;
             session.blink_epoch_ms = now_ms();
@@ -696,6 +664,11 @@ impl CanvasTool for TypeOnPathTool {
     }
 
     fn draw_overlay(&self, model: &Model, ctx: &mut OverlayCtx) {
+        // Everything below is on the page, as the Type tool's is: the view's
+        // pan and zoom first, and a line as wide on screen at any zoom.
+        ctx.translate(model.view_offset_x, model.view_offset_y);
+        ctx.scale(model.zoom_level, model.zoom_level);
+        let inv_zoom = if model.zoom_level == 0.0 { 1.0 } else { 1.0 / model.zoom_level };
         // Drag-create preview curve.
         if self.session.is_none()
             && let State::DragCreate {
@@ -707,7 +680,7 @@ impl CanvasTool for TypeOnPathTool {
             } = &self.state
             {
                 ctx.set_stroke_style_str("rgb(100,100,100)");
-                ctx.set_line_width(1.0);
+                ctx.set_line_width(inv_zoom);
                 ctx.set_line_dash(&[]);
                 ctx.begin_path();
                 ctx.move_to(*start_x, *start_y);
@@ -729,9 +702,10 @@ impl CanvasTool for TypeOnPathTool {
                     if path == &es.path { preview.unwrap_or(e.start_offset) } else { e.start_offset }
                 } else { e.start_offset };
                 let (hx, hy) = path_point_at_offset(&e.d, offset);
+                let (hx, hy) = accumulated_transform(doc, &es.path, true).map_or((hx, hy), |t| t.apply_point(hx, hy));
                 let r = OFFSET_HANDLE_RADIUS;
                 ctx.set_stroke_style_str("rgb(255,140,0)");
-                ctx.set_line_width(1.5);
+                ctx.set_line_width(1.5 * inv_zoom);
                 ctx.set_fill_style_str("rgb(255,200,80)");
                 ctx.begin_path();
                 ctx.move_to(hx, hy - r);
@@ -748,6 +722,11 @@ impl CanvasTool for TypeOnPathTool {
         let Some(session) = self.session.as_ref() else { return; };
         let Some((tp, lay)) = self.build_layout(model) else { return; };
 
+        // The letters are drawn through every transform above them and their
+        // own, so the caret and the highlights are too.
+        let frame = accumulated_transform(doc, &session.path, true);
+        if let Some(m) = &frame { ctx.transform(m); }
+
         let sel_color = selection_color_css(&tp);
         let caret_color = accent_color_css(&tp);
 
@@ -758,17 +737,13 @@ impl CanvasTool for TypeOnPathTool {
             ctx.set_fill_style_str(&sel_color);
             for g in &lay.glyphs {
                 if g.idx < lo || g.idx >= hi { continue; }
-                // Per-glyph frame, RAII-scoped to this loop iteration (the
-                // `continue` above sits BEFORE the save, so the guarded span
-                // is exactly the former save/restore span).
-        // ⭐ ROW DU: the CtxSaveGuard is GONE, not forgotten. It scoped a
-        // canvas save/restore to the end of this body; `OverlayCtx::finish()`
-        // closes every frame `translate`/`scale` opened at exactly that point,
-        // so the balance is still the type system's job -- it just moved into
-        // the facade, where every overlay gets it instead of each remembering.
+                // A frame a letter, undone before the next: `finish()` closes
+                // frames only at the end, so each letter would sit on the last.
                 ctx.translate(g.cx, g.cy);
                 ctx.rotate(g.angle);
                 ctx.fill_rect(-g.width / 2.0, -tp.font_size * 0.8, g.width, tp.font_size);
+                ctx.restore();
+                ctx.restore();
             }
         }
 
@@ -784,7 +759,7 @@ impl CanvasTool for TypeOnPathTool {
                 ctx.translate(cx, cy);
                 ctx.rotate(angle);
                 ctx.set_stroke_style_str(&caret_color);
-                ctx.set_line_width(1.5);
+                ctx.set_line_width(caret_width(model, frame.as_ref()));
                 ctx.begin_path();
                 ctx.move_to(0.0, -tp.font_size * 0.8);
                 ctx.line_to(0.0, tp.font_size * 0.2);
@@ -1195,51 +1170,7 @@ mod tests {
         assert!(tool.session.is_some());
     }
 
-    // ===================================================================
-    // SEARCH DEPTH — A PROBE OF UNRULED BEHAVIOUR
-    //
-    // This pins what this port does TODAY. It is NOT a ruling, and nothing
-    // here should be read as one. Which depth is canonical is an open
-    // question and no corpus reaches this tool in either port. Its job is to
-    // make a ruling VISIBLE: whichever way it lands, this test turns red and
-    // says the behaviour changed out loud, instead of drifting silently.
-    //
-    // Measured, both ports:
-    //   Rust  `hit_test_path_curve`  layer children only     (2-deep)
-    //   Swift `hitTestPathCurve`     one level into Groups   (3-deep, exactly)
-    // The Swift twin carries the mirror-image probes.
-    // ===================================================================
-
-    /// This port's 2-deep search does NOT reach a path inside a Group; the
-    /// Swift twin asserts the opposite for the same document. UNRULED.
-    ///
-    /// Worth a ruling because neither number is arbitrary elsewhere in the
-    /// house: `doc_primitives::hit_test` is deliberately 2-deep (it answers
-    /// "which OBJECT did I click", the shape §16 ruled for Select All) and
-    /// `hit_test_deep` recurses without limit. This tool's sibling — the Type
-    /// tool's `hit_test_text` at `type_tool.rs:123` — recurses without limit in
-    /// BOTH ports. So the two type tools disagree with each other inside this
-    /// very port, and Swift's Type-on-Path picks a third depth that no rule
-    /// names.
-    #[test]
-    fn probe_type_on_path_does_not_reach_a_path_one_group_deep_unruled() {
-        use crate::geometry::element::GroupElem;
-        let mut tool = TypeOnPathTool::new();
-        let mut model = model_with_path();
-        // Re-wrap the existing path in a Group, leaving geometry untouched.
-        let mut doc = model.document().clone();
-        if let Some(children) = doc.layers[0].children_mut() {
-            let inner = children.pop().unwrap();
-            children.push(Rc::new(Element::Group(GroupElem {
-                children: vec![inner],
-                common: CommonProps::default(),
-                isolated_blending: false,
-                knockout_group: false,
-            })));
-        }
-        model.set_document_for_test(doc);
-        let (before, after) = click_and_capture(&mut tool, &mut model, 100.0, 100.0);
-        assert_eq!(before, after, "this port's walk stops at layer children");
-        assert!(tool.session.is_none());
-    }
+    // How deep a press searches was open until row 535 (2026-12-18), and a probe
+    // here and two in Swift pinned the two ports' different depths. It is any
+    // depth now, as the Type tool's is: `test_fixtures/text_session/opening.json`.
 }

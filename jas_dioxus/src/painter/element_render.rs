@@ -1175,9 +1175,9 @@ fn emit_text_on_path(p: &mut dyn Painter, e: &crate::geometry::element::TextPath
                     size,
                     text: s,
                     letter_spacing: 0.0,
-                    // The reference's own offsets inside the glyph frame.
+                    // Centred on its point, its baseline on the curve.
                     x: -w / 2.0,
-                    y: size * 0.35,
+                    y: 0.0,
                 },
                 &Brush::Solid(f.color),
                 eff * f.opacity,

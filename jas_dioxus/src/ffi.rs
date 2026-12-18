@@ -1834,17 +1834,18 @@ fn text_session_verb(engine: &JasEngine, action: &str) -> Option<(crate::panel_b
 
 /// A paste's HOST half: a tool editing text takes the clipboard's TEXT at its
 /// caret (the web's `paste_clipboard`, before the element paste), so a paste
-/// into a session adds no element. `None` when no session took it; the paste
+/// into a session adds no element. A clipboard with no text is nothing pasted,
+/// and the session's too. `None` when no session took it; the paste
 /// then runs its action's YAML (`doc.paste`, fed `param.clipboard`), where
 /// the offset and the law live.
 fn paste_into_session(engine: &JasEngine, clipboard: Option<&serde_json::Value>)
     -> Option<crate::panel_behavior::Ran>
 {
-    let text = clipboard.and_then(serde_json::Value::as_str).filter(|t| !t.is_empty())?;
+    let text = clipboard.and_then(serde_json::Value::as_str).unwrap_or("");
     let mut slot = engine.tool_slot();
     let (_, tool) = slot.as_mut().filter(|(_, t)| t.is_editing())?;
     engine.with_model_mut(|m| tool.paste_text(m, text))
-        .then_some(crate::panel_behavior::Ran { doc_changed: true, state_changed: false })
+        .then_some(crate::panel_behavior::Ran { doc_changed: !text.is_empty(), state_changed: false })
 }
 
 /// The reply to an act (a click, a commit, an action): `{"changed": [<row>...],
@@ -2797,6 +2798,7 @@ pub unsafe extern "C" fn jas_dialog_event(e: *mut JasEngine, event_json: *const 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jas_document_close(e: *mut JasEngine) -> u8 {
     let Some(engine) = (unsafe { e.as_ref() }) else { return 255 };
+    engine.with_model_mut(|m| m.end_typing());
     u8::from(engine.document_open.replace(false))
 }
 
@@ -8102,7 +8104,7 @@ mod tests {
     /// text object and Undo took every letter at once.
     #[test]
     fn an_edit_command_while_typing_is_the_sessions_by_key_and_by_menu() {
-        use crate::ffi_pointer::{jas_pointer_event, jas_set_tool, KIND_PRESS, KIND_RELEASE, TOOL_IDS};
+        use crate::ffi_pointer::{jas_pointer_event, jas_set_tool, KIND_MOVE, KIND_PRESS, KIND_RELEASE, TOOL_IDS};
         let _counters = crate::ffi_instr::test_lock::lock();
         let corpus: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"),
@@ -8124,28 +8126,33 @@ mod tests {
         };
         let mut wrong = vec![];
         for c in cases {
-            for door in ["key", "menu"] {
+            for (tool, door) in [("type", "key"), ("type", "menu"), ("type_on_path", "key"), ("type_on_path", "menu")] {
                 let e = engine_on("rect_with_stroke.svg");
                 let text = || engine_of(e).with_model(|m| {
                     fn walk(el: &crate::geometry::element::Element, out: &mut Vec<String>) {
-                        if let crate::geometry::element::Element::Text(t) = el { out.push(t.content()); }
+                        match el {
+                            crate::geometry::element::Element::Text(t) => out.push(t.content()),
+                            crate::geometry::element::Element::TextPath(t) => out.push(t.content()),
+                            _ => {}
+                        }
                         for c in el.children().unwrap_or(&[]) { walk(c, out); }
                     }
                     let mut out = vec![];
                     for l in &m.document().layers { walk(l, &mut out); }
                     out
                 });
-                let ty = TOOL_IDS.iter().position(|t| *t == "type").expect("the Type tool");
+                let x = if tool == "type" { 500.0 } else { 700.0 };
                 unsafe {
-                    assert_eq!(jas_set_tool(e, ty), JasStatus::Ok);
+                    assert_eq!(jas_set_tool(e, TOOL_IDS.iter().position(|t| *t == tool).unwrap()), JasStatus::Ok);
                     jas_pointer_event(e, KIND_PRESS, 500.0, 500.0, 0);
-                    jas_pointer_event(e, KIND_RELEASE, 500.0, 500.0, 0);
+                    jas_pointer_event(e, KIND_MOVE, x, 500.0, 0);
+                    jas_pointer_event(e, KIND_RELEASE, x, 500.0, 0);
                 }
                 let typed = |t: &str| for ch in t.chars() { dispatch(e, &format!(r#"{{"key":"{ch}"}}"#)); };
                 typed(c["typed"].as_str().unwrap());
                 let mut clipboard = serde_json::Value::Null;
                 for (i, st) in c["steps"].as_array().unwrap().iter().enumerate() {
-                    let at = format!("{} by {door}, step {i}", c["name"]);
+                    let at = format!("{tool} {} by {door}, step {i}", c["name"]);
                     if st["save"] == true { assert_eq!(unsafe { jas_document_mark_saved(e) }, 1); }
                     if st["reopen"] == true {
                         dispatch(e, r#"{"key":"Escape"}"#);
@@ -8213,7 +8220,7 @@ mod tests {
             &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"),
                 "/../test_fixtures/text_session/other_commands.json")).unwrap()).unwrap();
         let cases = corpus["cases"].as_array().unwrap();
-        assert!(cases.len() >= 12, "the corpus shrank");
+        assert!(cases.len() >= 15, "the corpus shrank");
         let mut wrong = vec![];
         for (c, tool) in cases.iter().flat_map(|c| [(c, "type"), (c, "type_on_path")]) {
             let at = format!("{tool} {}", c["name"]);
@@ -8247,6 +8254,39 @@ mod tests {
             unsafe { jas_engine_free(e) };
         }
         assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
+    /// The text being typed is a document's: when that document goes, typing
+    /// is over. It stayed open, and typed on into the next one.
+    #[test]
+    fn typing_ends_with_its_document() {
+        use crate::ffi_pointer::{jas_pointer_event, jas_set_tool, KIND_PRESS, KIND_RELEASE, TOOL_IDS};
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let typing = |e| engine_of(e).tool_slot().as_ref().is_some_and(|(_, t)| t.is_editing());
+        for tool in ["close", "open"] {
+            let e = engine_on("rect_with_stroke.svg");
+            unsafe {
+                assert_eq!(jas_set_tool(e, TOOL_IDS.iter().position(|t| *t == "type").unwrap()), JasStatus::Ok);
+                jas_pointer_event(e, KIND_PRESS, 500.0, 500.0, 0);
+                jas_pointer_event(e, KIND_RELEASE, 500.0, 500.0, 0);
+            }
+            for ch in ["a", "b", "c"] { dispatch(e, &format!(r#"{{"key":"{ch}"}}"#)); }
+            assert!(typing(e), "CONTROL: a session is open");
+            if tool == "close" {
+                assert_eq!(unsafe { jas_document_close(e) }, 1);
+                assert!(!typing(e), "closing the document ends it");
+                dispatch(e, r#"{"action":"new_document"}"#);
+            } else {
+                assert!(engine_of(e).open_svg(r#"<svg xmlns="http://www.w3.org/2000/svg"><g/></svg>"#));
+            }
+            assert!(!typing(e), "{tool}: typing is over in the new document");
+            dispatch(e, r#"{"key":"v"}"#);
+            assert!(!engine_of(e).with_model(|m| m.can_undo()), "{tool}: nothing to undo in it");
+            dispatch(e, r#"{"menu_item":"menu_select_all"}"#);
+            let (reply, _) = dispatch(e, r#"{"menu_item":"menu_cut"}"#);
+            assert!(!reply.contains("abc"), "{tool}: the old letters are gone: {reply}");
+            unsafe { jas_engine_free(e) };
+        }
     }
 
     #[test]

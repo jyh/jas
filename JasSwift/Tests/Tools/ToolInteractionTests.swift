@@ -1160,47 +1160,6 @@ private func clickAndCapture(_ tool: TypeOnPathTool, _ ctx: ToolContext,
     #expect(model.currentEditSession != nil)
 }
 
-// MARK: - Type-on-path SEARCH DEPTH — PROBES OF UNRULED BEHAVIOUR
-//
-// These two pin what this port does TODAY. They are NOT a ruling, and nothing
-// here should be read as one. Which depth is canonical is open, and it asks
-// which depth is canonical, and the question is open. Their job is to make a
-// ruling VISIBLE: whichever way it lands, one of them turns red and says the
-// behaviour changed out loud, instead of a silent drift.
-//
-// Measured, both ports, at the time of writing:
-//   Rust  hit_test_path_curve   layer children only        (2-deep)
-//   Swift hitTestPathCurve      one level into Groups      (3-deep, exactly)
-// The Rust twin carries the mirror-image probe.
-
-/// This port's 3-deep search DOES reach a path inside one Group.
-/// The Rust twin asserts the opposite for the same document. UNRULED.
-@Test func probeTypeOnPathReachesAPathOneGroupDeep_UNRULED() {
-    let model = Model()
-    model.setDocumentForTest(Document(layers: [
-        Layer(name: "L", children: [.group(Group(children: [.path(hLine())]))])
-    ]))
-    let (ctx, _) = makeLiveHitCtx(model)
-    let tool = TypeOnPathTool()
-    let (before, after) = clickAndCapture(tool, ctx, model, 100, 100)
-    #expect(before != after, "an UNLOCKED grouped path converts at this port's depth")
-}
-
-/// …and STOPS there. This port's walk is not a recursion — it is the child
-/// loop with one hand-unrolled level, so a path two Groups deep is unreachable
-/// here too. That is the finding worth a ruling: this port's depth is not the
-/// house's `hit_test` (2-deep) NOR its `hit_test_deep` (unbounded), but a third
-/// number that no rule names. Both this port's own Type tool
-/// (`TypeTool.hitTestText`) and Rust's recurse without limit.
-@Test func probeTypeOnPathDoesNotReachAPathTwoGroupsDeep_UNRULED() {
-    let model = Model()
-    model.setDocumentForTest(Document(layers: [
-        Layer(name: "L", children: [
-            .group(Group(children: [.group(Group(children: [.path(hLine())]))]))
-        ])
-    ]))
-    let (ctx, _) = makeLiveHitCtx(model)
-    let tool = TypeOnPathTool()
-    let (before, after) = clickAndCapture(tool, ctx, model, 100, 100)
-    #expect(before == after, "the walk stops at one Group — hand-unrolled, not recursive")
-}
+// How deep a press searches was open until row 535 (2026-12-18), and two probes
+// here and one in Rust pinned the two ports' different depths. It is any depth
+// now, as the Type tool's is: `test_fixtures/text_session/opening.json`.

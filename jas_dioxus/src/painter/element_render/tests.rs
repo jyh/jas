@@ -3216,6 +3216,10 @@ fn glyphs_on_a_straight_path_advance_by_their_own_measured_widths() {
     emit_element(&mut rec, &elem, 1.0);
     let frames = glyph_frames(rec.commands());
     assert_eq!(frames.len(), 2, "one frame per glyph: {:?}", rec.commands());
+    // Its baseline is on the curve (TYPE_TOOL.md).
+    for c in rec.commands() {
+        if let Command::DrawTextRun { run: crate::painter::TextRun::FastRun { y, .. }, .. } = c { assert_eq!(*y, 0.0); }
+    }
 
     // The tangent is constant on a straight run, so every frame is a pure
     // translation: a == 1, b == 0.

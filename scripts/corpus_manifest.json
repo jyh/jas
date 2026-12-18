@@ -531,10 +531,10 @@
       "checker": null,
       "checker_gap": "the reference interpreter has no typing session; the law is who runs the command, which only a port can show",
       "claim_style": {
-        "rust": "path literal (src/ffi.rs and src/workspace/menu_bar.rs, an_edit_command_while_typing_is_the_sessions_by_key_and_by_menu and another_command_while_typing_is_its_own_step)",
-        "swift": "path literal (Tests/Tools/TextSessionEditCommandTests.swift anEditCommandWhileTypingIsTheSessionsByKeyAndByMenu and anotherCommandWhileTypingIsItsOwnStep)"
+        "rust": "path literal (src/ffi.rs and src/workspace/menu_bar.rs, an_edit_command_while_typing_is_the_sessions_by_key_and_by_menu and another_command_while_typing_is_its_own_step; src/tools/type_tool.rs, a_click_opens_the_text_it_can_type_in)",
+        "swift": "path literal (Tests/Tools/TextSessionEditCommandTests.swift anEditCommandWhileTypingIsTheSessionsByKeyAndByMenu, anotherCommandWhileTypingIsItsOwnStep and aClickOpensTheTextItCanTypeIn)"
       },
-      "notes": "The Edit commands while text is being typed (row 532; transcripts/TYPE_TOOL.md, Edit commands while typing). Every case runs twice, each command given by its key and by its menu item, and both must leave the same text, the same clipboard write and the same enabled Undo and Redo. Rust reads it through the engine's door and through the web menu's route, with the Type and the Type on a Path tools; Swift with both tools. other_commands.json (row 533; the same document, Other commands while typing) holds the commands that are NOT the session's: each is an undo step of its own, and typing goes on only while its text is there to type in. The same readers, with both tools."
+      "notes": "The Edit commands while text is being typed (row 532; transcripts/TYPE_TOOL.md, Edit commands while typing). Every case runs twice, each command given by its key and by its menu item, and both must leave the same text, the same clipboard write and the same enabled Undo and Redo. Rust reads it through the engine's door and through the web menu's route, with the Type and the Type on a Path tools; Swift with both tools. other_commands.json (row 533; the same document, Other commands while typing) holds the commands that are NOT the session's: each is an undo step of its own, and typing goes on only while its text is there to type in. The same readers, with both tools. opening.json (row 535; What a click opens) holds which text a press opens: the uppermost one under the pointer that is neither hidden nor locked, by itself or by anything above it. One reader a port, with both tools."
     },
     "test_fixtures/preservation": {
       "kind": "fixtures",

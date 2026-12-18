@@ -16,7 +16,7 @@
 
 use crate::painter::overlay_ctx::OverlayCtx;
 use crate::painter::recording::{Command, RecordingPainter};
-use crate::painter::Brush;
+use crate::painter::{Brush, PathCommand, Transform};
 use crate::tools::tool::CanvasTool;
 use crate::tools::yaml_tool::YamlTool;
 use crate::document::document::Document;
@@ -219,4 +219,169 @@ fn the_hand_written_overlay_leaves_no_frame_open() {
     let pop = cmds.iter().filter(|c| matches!(c, Command::PopState)).count();
     assert_eq!(push, 2, "translate + scale each open one: {cmds:?}");
     assert_eq!(pop, push, "and finish() closes both");
+}
+
+// Rows 537 and 538 (TYPE_TOOL.md, What a click opens): what the type tools draw
+// over a text, and which letter a press reaches, whatever view and transforms
+// the text is under.
+
+/// Where on the canvas the selection's boxes are (their centres) and the caret
+/// (its two ends), and how wide its line is there.
+fn marks(t: &dyn CanvasTool, m: &Model) -> (Vec<(f64, f64)>, Vec<(f64, f64)>, f64) {
+    let (mut frames, mut boxes, mut caret, mut width) = (vec![Transform::IDENTITY], vec![], vec![], 0.0);
+    for c in overlay_of(t, m) {
+        let at = *frames.last().unwrap();
+        match c {
+            Command::PushState { transform } => frames.push(at.multiply(&transform)),
+            Command::PopState => { frames.pop(); }
+            Command::FillRect { rect, .. } => boxes.push(at.apply_point(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)),
+            Command::StrokePath { path, stroke, .. } if path.len() == 2 => {
+                caret = path.iter().map(|p| match p {
+                    PathCommand::MoveTo { x, y } | PathCommand::LineTo { x, y } => at.apply_point(*x, *y), _ => unreachable!() }).collect();
+                width = stroke.width * at.a.hypot(at.b);
+            }
+            _ => {}
+        }
+    }
+    (boxes, caret, width)
+}
+
+#[test]
+fn the_type_tools_draw_on_the_letters_and_press_the_letter_under_the_pointer() {
+    let turned = " transform=\"rotate(90 100 200)\"";
+    let svg = |tool: &str, own: &str, layer: &str| {
+        let text = if tool == "type" { format!("<text font-size=\"40\" x=\"100\" y=\"200\"{own}>letters</text>") }
+            else { format!("<text font-size=\"40\"{own}><textPath path=\"M100,200 L300,200\">letters</textPath></text>") };
+        format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 400\"><g{layer}>{text}</g></svg>")
+    };
+    // The same turn as the SVG's, in points: a quarter about (75, 150).
+    let quarter = |(x, y): (f64, f64)| (75.0 - (y - 150.0), 150.0 + (x - 75.0));
+    let double = |(x, y): (f64, f64)| (2.0 * x, 2.0 * y);
+    let here = |p: (f64, f64)| p;
+    let near = |a: &[(f64, f64)], b: &[(f64, f64)]| a.len() == b.len() && a.iter().zip(b).all(|(p, q)| (p.0 - q.0).hypot(p.1 - q.1) < 1e-6);
+    for tool in ["type", "type_on_path"] {
+        // One press on the text at `local` in its own space, seen through the view.
+        let open = |doc: &str, place: &dyn Fn((f64, f64)) -> (f64, f64), (zoom, ox, oy): (f64, f64, f64), local: (f64, f64)| {
+            let mut m = Model::new(crate::geometry::svg::svg_to_document(doc), None);
+            (m.zoom_level, m.view_offset_x, m.view_offset_y) = (zoom, ox, oy);
+            let mut t: Box<dyn CanvasTool> = if tool == "type" { Box::new(crate::tools::type_tool::TypeTool::new()) }
+                else { Box::new(crate::tools::type_on_path_tool::TypeOnPathTool::new()) };
+            let press = |t: &mut Box<dyn CanvasTool>, m: &mut Model, p: (f64, f64)| {
+                let (x, y) = place(p);
+                t.on_press(m, x * zoom + ox, y * zoom + oy, false, false);
+                t.on_release(m, x * zoom + ox, y * zoom + oy, false, false);
+                t.edit_session_mut().map(|s| s.insertion)
+            };
+            let first = press(&mut t, &mut m, local);
+            // Again, on the text already open, at each end.
+            let y = if tool == "type" { 140.0 } else { 150.0 };
+            let ends = (press(&mut t, &mut m, (75.5, y)), press(&mut t, &mut m, (75.0 + 115.0, y)));
+            t.edit_session_mut().expect("still open").select_all();
+            (first, ends, marks(t.as_ref(), &m))
+        };
+        let y = if tool == "type" { 140.0 } else { 150.0 };
+        let (first, ends, (boxes, caret, width)) = open(&svg(tool, "", ""), &here, (1.0, 0.0, 0.0), (75.0 + 115.0, y));
+        assert_eq!((first, ends), (Some(7), (Some(0), Some(7))), "{tool}: the last letter's end, then both ends");
+        assert!((width - 1.5).abs() < 1e-9 && caret.len() == 2);
+        if tool == "type_on_path" {
+            assert_eq!(boxes.len(), 7, "a box a letter");
+            assert!(boxes.windows(2).all(|w| (w[1].1 - w[0].1).abs() < 1e-6 && (w[1].0 - w[0].0 - 16.5).abs() < 1e-6),
+                    "each box on its own letter, one advance from the last: {boxes:?}");
+            assert!((caret[0].0 - boxes[6].0 - 8.25).abs() < 1e-6, "the caret after the last letter: {caret:?}");
+        }
+        let mut cases = vec![("plain", svg(tool, "", ""), &here as &dyn Fn((f64, f64)) -> (f64, f64)), ("turned", svg(tool, turned, ""), &quarter),
+                             ("in a turned layer", svg(tool, "", turned), &quarter), ("twice as big", svg(tool, " transform=\"scale(2)\"", ""), &double)];
+        if tool == "type_on_path" { cases.push(("on a path that runs down", svg(tool, "", "").replace("L300,200", "L100,400"), &quarter)); }
+        for (what, doc, place) in cases {
+            for view in [(1.0, 0.0, 0.0), (2.0, 100.0, 50.0)] {
+                let got = open(&doc, place, view, (75.0 + 115.0, y));
+                let on = |ps: &[(f64, f64)]| ps.iter().map(|p| { let (x, y) = place(*p);
+                    (x * view.0 + view.1, y * view.0 + view.2) }).collect::<Vec<_>>();
+                assert_eq!((got.0, got.1), (first, ends), "{tool} {what} {view:?}: the letters pressed");
+                assert!(near(&got.2.0, &on(&boxes)), "{tool} {what} {view:?}: boxes {:?} want {:?}", got.2.0, on(&boxes));
+                assert!(near(&got.2.1, &on(&caret)), "{tool} {what} {view:?}: caret {:?} want {:?}", got.2.1, on(&caret));
+                assert!((got.2.2 - 1.5).abs() < 1e-9, "{tool} {what} {view:?}: the caret is as wide on screen: {}", got.2.2);
+            }
+        }
+    }
+}
+
+/// A path dragged with Type on a Path lands under the pointer, and its start
+/// handle is pressed and dragged where it is drawn, at any view.
+#[test]
+fn type_on_a_path_works_under_the_pointer_at_any_view() {
+    for (zoom, ox, oy) in [(1.0, 0.0, 0.0), (2.0, 100.0, 50.0)] {
+        let (mut m, mut t) = (Model::default(), crate::tools::type_on_path_tool::TypeOnPathTool::new());
+        (m.zoom_level, m.view_offset_x, m.view_offset_y) = (zoom, ox, oy);
+        let at = |x: f64, y: f64| (x * zoom + ox, y * zoom + oy);
+        let drag = |t: &mut crate::tools::type_on_path_tool::TypeOnPathTool, m: &mut Model, a: (f64, f64), b: (f64, f64)| {
+            t.on_press(m, a.0, a.1, false, false);
+            t.on_move(m, b.0, b.1, false, false, true);
+            t.on_release(m, b.0, b.1, false, false);
+        };
+        let path = |m: &Model| match m.document().get_element(&vec![0, 0]) { Some(Element::TextPath(p)) => p.clone(), o => panic!("{o:?}") };
+        drag(&mut t, &mut m, at(50.0, 60.0), at(150.0, 60.0));
+        assert!(matches!(path(&m).d[..], [PathCommand::MoveTo { x, y }, PathCommand::CurveTo { x: x2, y: y2, .. }]
+            if (x, y, x2, y2) == (50.0, 60.0, 150.0, 60.0)), "at {zoom}: {:?}", path(&m).d);
+        t.on_key_event(&mut m, "Escape", crate::tools::tool::KeyMods::default());
+        drag(&mut t, &mut m, at(50.0, 60.0), at(150.0, 60.0));
+        assert!((path(&m).start_offset - 1.0).abs() < 1e-6, "at {zoom}: the handle went to the end: {}", path(&m).start_offset);
+    }
+}
+
+/// What a moved or turned text keeps of its own: a press inside it while typing
+/// stays in the session, its start handle is where it is drawn, and a turned
+/// path becomes text at the point pressed.
+#[test]
+fn a_turned_text_is_one_session_with_its_handle_in_place() {
+    use crate::tools::tool::KeyMods;
+    let doc = |body: &str| format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 400\"><g>{body}</g></svg>");
+    let on_path = |own: &str| doc(&format!("<text font-size=\"40\"{own}><textPath path=\"M100,200 L300,200\">letters</textPath></text>"));
+    let (turned, down) = (" transform=\"rotate(90 100 200)\"", " transform=\"translate(0,100)\"");
+    let model = |svg: String| Model::new(crate::geometry::svg::svg_to_document(&svg), None);
+    let click = |t: &mut dyn CanvasTool, m: &mut Model, p: (f64, f64)| {
+        t.on_press(m, p.0, p.1, false, false);
+        t.on_release(m, p.0, p.1, false, false);
+    };
+    // Type at one end, press at the other, type there: one session, one step.
+    let plain = doc(&format!("<text font-size=\"40\" x=\"100\" y=\"200\"{turned}>letters</text>"));
+    for (svg, x, mut t) in [(plain, 85.0, Box::new(crate::tools::type_tool::TypeTool::new()) as Box<dyn CanvasTool>),
+                            (on_path(turned), 75.0, Box::new(crate::tools::type_on_path_tool::TypeOnPathTool::new()))] {
+        let mut m = model(svg);
+        let before = m.document().get_element(&vec![0, 0]).unwrap().clone();
+        click(t.as_mut(), &mut m, (x, 150.5));
+        t.on_key_event(&mut m, "X", KeyMods::default());
+        click(t.as_mut(), &mut m, (x, 264.0));
+        t.on_key_event(&mut m, "Y", KeyMods::default());
+        t.on_key_event(&mut m, "Escape", KeyMods::default());
+        assert_eq!(m.journal_head(), 1, "one session, one step");
+        m.undo();
+        assert_eq!(m.document().get_element(&vec![0, 0]), Some(&before));
+    }
+    // The handle: drawn, pressed and dragged where the path is.
+    let handle = |t: &dyn CanvasTool, m: &Model| overlay_of(t, m).into_iter().find_map(|c| match c {
+        Command::StrokePath { path, .. } if path.len() == 5 => match path[0] { PathCommand::MoveTo { x, y } => Some((x, y)), _ => None },
+        _ => None,
+    }).expect("the start handle");
+    let selected = |svg: String| {
+        let mut m = model(svg);
+        crate::document::controller::Controller::select_element(&mut m, &vec![0, 0]);
+        (m, crate::tools::type_on_path_tool::TypeOnPathTool::new())
+    };
+    let offset = |m: &Model| match m.document().get_element(&vec![0, 0]) { Some(Element::TextPath(p)) => p.start_offset, o => panic!("{o:?}") };
+    let (m0, t0) = selected(on_path(""));
+    let (mut m, mut t) = selected(on_path(down));
+    let (a, b) = (handle(&t0, &m0), handle(&t, &m));
+    assert!((b.0 - a.0).abs() < 1e-9 && (b.1 - a.1 - 75.0).abs() < 1e-9, "the handle moved with its path: {a:?} {b:?}");
+    for (svg, from, to) in [(None, (75.0, 225.0), (225.0, 225.0)), (Some(on_path(turned)), (75.0, 150.0), (75.0, 300.0))] {
+        if let Some(svg) = svg { (m, t) = selected(svg); }
+        t.on_press(&mut m, from.0, from.1, false, false);
+        t.on_move(&mut m, to.0, to.1, false, false, true);
+        t.on_release(&mut m, to.0, to.1, false, false);
+        assert!((offset(&m) - 1.0).abs() < 1e-6, "dragged to the end: {}", offset(&m));
+    }
+    // A turned path, pressed at its middle.
+    let mut m = model(doc(&format!("<path d=\"M100,200 L300,200\" fill=\"none\" stroke=\"rgb(0,0,0)\"{turned}/>")));
+    click(&mut t, &mut m, (75.0, 225.0));
+    assert!((offset(&m) - 0.5).abs() < 1e-6, "the text starts where it was pressed: {}", offset(&m));
 }
