@@ -189,7 +189,7 @@ fn open_font(node: &mut XmlNode) {
 // ---------------------------------------------------------------------------
 
 /// The most elements the uses of one file may open into.
-const USE_ROOM: usize = 400_000;
+const USE_ROOM: usize = 100_000;
 
 /// An element a `<use>` can name.
 struct Named<'a> {
@@ -565,7 +565,6 @@ struct Run {
     text: String,
     bare: bool,
     keep_spaces: bool,
-    font: f64,
     at: Place,
 }
 
@@ -620,16 +619,9 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
     gather(holder, None, &here, ours, &mut start, &mut runs);
     fold_spaces(&mut runs);
     runs.retain(|r| !(r.bare && r.text.is_empty()));
-    if ours {
+    // Places along a path are the path's: the letters follow one another on it.
+    if ours || path.is_some() {
         return write_text(node, path, &here, runs);
-    }
-    if path.is_some() {
-        // A step up or down is off the path, for the first letters too.
-        for r in &mut runs { (r.at.x, r.at.y) = (None, None); }
-        runs.insert(0, Run { attrs: HashMap::new(), named: here.named.clone(), text: String::new(), bare: true, keep_spaces: false, font: here.font, at: Place::default() });
-        let mut line = lines_of(runs, x, y).remove(0);
-        line.runs.remove(0);
-        return write_text(node, path, &here, line.runs);
     }
     let mut lines = lines_of(runs, x, y);
     if let Some(pitch) = join_lines(&mut lines) {
@@ -694,13 +686,14 @@ fn take_place(node: &mut XmlNode, here: &Above, before: Place) -> Place {
 }
 
 /// Part the runs wherever the file names a new `x`. A step up or down with no
-/// new `x` raises or lowers the letters, as a superscript written that way.
+/// new `x` raises or lowers the letters, as a superscript written that way. A
+/// step to the side inside a line is not read: the Windows painter refuses a
+/// page that holds one.
 fn lines_of(runs: Vec<Run>, x: f64, y: f64) -> Vec<Line> {
     let mut lines: Vec<Line> = Vec::new();
     let mut now = y;
     for mut r in runs {
         now = r.at.y.unwrap_or(now) + r.at.dy;
-        let dx = r.at.dx;
         match lines.last_mut() {
             Some(line) if r.at.x.is_none() => {
                 let up = line.y - now;
@@ -708,13 +701,9 @@ fn lines_of(runs: Vec<Run>, x: f64, y: f64) -> Vec<Line> {
                     r.attrs.entry("baseline-shift".into()).or_insert_with(|| up.to_string());
                     r.bare = false;
                 }
-                if dx != 0.0 && r.font > 0.0 {
-                    r.attrs.insert("dx".into(), format!("{}em", fmt(dx / r.font)));
-                    r.bare = false;
-                }
                 line.runs.push(r);
             }
-            _ => lines.push(Line { x: r.at.x.unwrap_or(x) + dx, y: now, runs: vec![r] }),
+            _ => lines.push(Line { x: r.at.x.unwrap_or(x) + r.at.dx, y: now, runs: vec![r] }),
         }
     }
     // The space between one line and the next is neither's.
@@ -801,7 +790,7 @@ fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Ab
                 let letters = !text.trim().is_empty() || (here.keep_spaces && !text.contains('\n'));
                 out.push(Run {
                     attrs: outer.cloned().unwrap_or_default(), named: here.named.clone(), text,
-                    bare: outer.is_none(), keep_spaces: here.keep_spaces, font: here.font,
+                    bare: outer.is_none(), keep_spaces: here.keep_spaces,
                     at: if letters { std::mem::take(next) } else { Place::default() },
                 });
             }
@@ -824,7 +813,7 @@ fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Ab
                 if out.len() == before && outer.is_none() && !link {
                     out.push(Run {
                         attrs: says, named: inner.named, text: String::new(), bare: false, keep_spaces: inner.keep_spaces,
-                        font: inner.font, at: Place::default(),
+                        at: Place::default(),
                     });
                 }
             }

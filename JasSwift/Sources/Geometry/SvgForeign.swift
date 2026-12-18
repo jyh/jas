@@ -299,7 +299,7 @@ private func openFont(_ node: XMLElement) {
 // MARK: - Uses
 
 /// The most elements the uses of one file may open into.
-private let useRoom = 400_000
+private let useRoom = 100_000
 
 private func elements(_ e: XMLElement) -> [XMLElement] { (e.children ?? []).compactMap { $0 as? XMLElement } }
 
@@ -663,7 +663,6 @@ private struct Run {
     var text: String
     var bare: Bool
     var keepSpaces: Bool
-    var font: Double
     var at = Place()
 }
 
@@ -718,14 +717,8 @@ private func settleText(_ node: XMLElement, _ above: Above) {
     gather(path ?? node, nil, here, ours, &start, &runs)
     foldSpaces(&runs)
     runs.removeAll { $0.bare && $0.text.isEmpty }
-    if ours { writeText(node, path, here, runs); return }
-    if path != nil {
-        // A step up or down is off the path, for the first letters too.
-        for i in runs.indices { (runs[i].at.x, runs[i].at.y) = (nil, nil) }
-        runs.insert(Run(attrs: [:], named: here.named, text: "", bare: true, keepSpaces: false, font: here.font), at: 0)
-        writeText(node, path, here, Array(linesOf(runs, x, y)[0].runs.dropFirst()))
-        return
-    }
+    // Places along a path are the path's: the letters follow one another on it.
+    if ours || path != nil { writeText(node, path, here, runs); return }
     var lines = linesOf(runs, x, y)
     if let pitch = joinLines(&lines) { here.named["line-height"] = points(pitch, here) }
     if lines.count <= 1 {
@@ -785,27 +778,24 @@ private func takePlace(_ node: XMLElement, _ here: Above, _ before: Place) -> Pl
 }
 
 /// Part the runs wherever the file names a new `x`. A step up or down with no
-/// new `x` raises or lowers the letters, as a superscript written that way.
+/// new `x` raises or lowers the letters, as a superscript written that way. A
+/// step to the side inside a line is not read: the Windows painter refuses a
+/// page that holds one.
 private func linesOf(_ runs: [Run], _ x: Double, _ y: Double) -> [PlacedRuns] {
     var lines: [PlacedRuns] = []
     var now = y
     for run in runs {
         var r = run
         now = (r.at.y ?? now) + r.at.dy
-        let dx = r.at.dx
         if r.at.x == nil, let line = lines.last {
             let up = line.y - now
             if abs(up) > 1e-6, !r.text.isEmpty {
                 if r.attrs["baseline-shift"] == nil { r.attrs["baseline-shift"] = fmtFull(up) }
                 r.bare = false
             }
-            if dx != 0, r.font > 0 {
-                r.attrs["dx"] = svgFmt(dx / r.font) + "em"
-                r.bare = false
-            }
             lines[lines.count - 1].runs.append(r)
         } else {
-            lines.append(PlacedRuns(x: (r.at.x ?? x) + dx, y: now, runs: [r]))
+            lines.append(PlacedRuns(x: (r.at.x ?? x) + r.at.dx, y: now, runs: [r]))
         }
     }
     // The space between one line and the next is neither's.
@@ -901,7 +891,7 @@ private func gather(_ node: XMLElement, _ outer: [String: String]?, _ here: Abov
             // The file's indentation is no letter, and takes no place.
             let letters = !trimmed(text).isEmpty || (here.keepSpaces && !text.contains("\n"))
             out.append(Run(attrs: outer ?? [:], named: here.named, text: text, bare: outer == nil, keepSpaces: here.keepSpaces,
-                           font: here.font, at: letters ? next : Place()))
+                           at: letters ? next : Place()))
             if letters { next = Place() }
         } else if let e = child as? XMLElement {
             let link = e.tag == "a"
@@ -921,7 +911,7 @@ private func gather(_ node: XMLElement, _ outer: [String: String]?, _ here: Abov
             gather(e, !link || outer != nil ? says : nil, inner, ours, &next, &out)
             // An empty tspan of the text's own: a paragraph mark.
             if out.count == before, outer == nil, !link {
-                out.append(Run(attrs: says, named: inner.named, text: "", bare: false, keepSpaces: inner.keepSpaces, font: inner.font))
+                out.append(Run(attrs: says, named: inner.named, text: "", bare: false, keepSpaces: inner.keepSpaces))
             }
         }
     }

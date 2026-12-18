@@ -49,7 +49,7 @@
     <text><textPath path="M10 360 L190 360">Total <tspan font-weight="bold">42</tspan> items</textPath></text>
     <text><textPath path="M10 380 L190 380" fill="#f00"> red
       words </textPath></text>
-    <!-- on a path named, from halfway along, raised off it -->
+    <!-- on a path named, from halfway along -->
     <defs><path id="curve" d="M10 390 L110 390"/></defs>
     <text><textPath xlink:href="#curve" startOffset="50"><tspan dy="-4">up</tspan></textPath></text>
     <!-- lines, each placed by its tspan -->

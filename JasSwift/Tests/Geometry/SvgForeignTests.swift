@@ -122,7 +122,7 @@ private let svgFixtures = URL(fileURLWithPath: #filePath)
     let root = try #require(svgRootElement("<svg xmlns=\"x\"><defs>\(defs)</defs><use href=\"#u10\"/></svg>"))
     settleForeignSvg(root, unit: 0.75)
     func count(_ e: XMLElement) -> Int { 1 + (e.children ?? []).compactMap { $0 as? XMLElement }.reduce(0) { $0 + count($1) } }
-    #expect((1000..<800_000).contains(count(root)))
+    #expect((1000..<200_000).contains(count(root)))
 }
 
 /// The spaces of a flat text this app wrote are its own, however many.

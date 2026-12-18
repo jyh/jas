@@ -372,7 +372,7 @@ pub fn text_needs_legacy(t: &crate::geometry::element::TextElem) -> bool {
     // field) takes the shared plan's runs path (`emit_laid_out_runs`) instead
     // of the single-baseline segmented lowering, which drew it on one
     // unwrapped line. What that first cut does not draw stays legacy, by name.
-    if !t.render_is_flat() && needs_layout(t) {
+    if takes_the_runs(t) {
         return runs_need_legacy(t);
     }
     // ⭐ NODE 25 (flask section 431): text the legacy renderer LAYS OUT
@@ -389,12 +389,10 @@ pub fn text_needs_legacy(t: &crate::geometry::element::TextElem) -> bool {
     if t.render_is_flat() && needs_layout(t) {
         return flat_layout_route(t, flat_has_measurer(t)) == FlatLayoutRoute::Legacy;
     }
-    // ⭐ ROW DR NARROWS THIS AGAIN: SEGMENTED text lowers now, provided every
-    // tspan is feature-free AND a real measurer exists for the font.
+    // ⭐ ROW DR NARROWS THIS AGAIN: SEGMENTED text lowers now, where a real
+    // measurer exists for the font. Its tspans are feature-free: one with a
+    // feature took the runs above.
     if !t.render_is_flat() {
-        if t.tspans.iter().any(tspan_needs_legacy) {
-            return true;
-        }
         // ⛔ FAIL CLOSED ON AN UNRESOLVABLE FACE, AND DO IT HERE — AT THE
         // ROUTING DECISION, BEFORE ANYTHING IS LAID OUT. A segmented walk
         // POSITIONS by measured widths, so a missing measurer does not mean
@@ -923,6 +921,15 @@ fn emit_laid_out_text(
     for m in crate::algorithms::text_layout_paragraph::list_marker_paragraphs(&layout, &segments) {
         run(p, &m.text, e.x + m.indent, e.y + layout.lines[m.line].baseline_y + y_shift);
     }
+}
+
+/// Whether this walk draws styled text as the shared plan's runs: text that is
+/// laid out, and (row 548) a point text with a raised, turned or underlined
+/// tspan, which the plan draws and the segmented lowering does not. That one
+/// refused the WHOLE page, so a formula or a footnote mark from another
+/// program blanked a Windows window.
+fn takes_the_runs(t: &crate::geometry::element::TextElem) -> bool {
+    !t.render_is_flat() && (needs_layout(t) || t.tspans.iter().any(tspan_needs_legacy))
 }
 
 fn tspan_needs_legacy(t: &crate::geometry::tspan::Tspan) -> bool {
@@ -1886,7 +1893,7 @@ fn emit_element_body(p: &mut dyn Painter, elem: &Element, eff: f64, vis: Visibil
         // reachable -- feature-free tspans and a resolvable face.
         // NODE 33: non-flat text the legacy renderer lays out takes the runs
         // path; the rest keeps the single-baseline segmented lowering.
-        Element::Text(e) if !e.render_is_flat() && needs_layout(e) => emit_laid_out_runs(p, e, eff),
+        Element::Text(e) if takes_the_runs(e) => emit_laid_out_runs(p, e, eff),
         // Finding 10: flat laid-out text with what the line draw lacks.
         Element::Text(e) if e.render_is_flat() && needs_layout(e)
             && flat_layout_route(e, flat_has_measurer(e)) == FlatLayoutRoute::Runs => emit_laid_out_runs(p, e, eff),
