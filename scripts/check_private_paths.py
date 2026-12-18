@@ -1274,13 +1274,13 @@ def self_test() -> int:
         rc, out = _tree_run([])
         if rc != 0:
             failures.append(f"tree_mode, MISSING baseline over a clean tree, must be rc 0 (got {rc}, {out[:80]!r})")
-        open(BASELINE, "w", encoding="utf-8").close()
+        open(BASELINE, "w", encoding="utf-8", newline="").close()
         rc, out = _tree_run(one)
         if rc != 1 or "TREE RATCHET" not in out or "NO BASELINE" in out:
             failures.append("tree_mode, EMPTY baseline and one finding, must red it as NEW, never as NO BASELINE "
                             f"(its remedy would accept the finding), rc 1 (got {rc}, {out[:80]!r})")
         two = one + [("other.md", "some shape", "another planted line")]
-        with open(BASELINE, "w", encoding="utf-8") as fh:
+        with open(BASELINE, "w", encoding="utf-8", newline="") as fh:
             fh.write("# a comment\n" + "".join(f"{f}\t{line_sha(l)}\t{w}\n" for f, w, l in two))
         rc, out = _tree_run(two)
         if rc != 0 or "0 NEW residue" not in out:
