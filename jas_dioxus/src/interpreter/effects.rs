@@ -5516,7 +5516,10 @@ fn path_probe_partial_hit(
         let already_selected = model.document().selection.iter()
             .any(|es| es.path == path && es.kind.contains(cp_idx));
         if !already_selected || shift {
-            model.begin_txn();
+            // A selection is not an edit, so it opens no transaction. Until
+            // 2026-12-18 this did, and a press that only picked a point left
+            // an undo step and marked the document modified: the rule that
+            // drops an empty transaction compares the selection too.
             if shift {
                 use crate::document::document::{SelectionKind, SortedCps, ElementSelection};
                 let doc = model.document();

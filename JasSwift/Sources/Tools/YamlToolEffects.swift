@@ -2481,10 +2481,11 @@ private func pathProbePartialHit(
             es.path == path && es.kind.contains(cpIdx)
         }
         if !alreadySelected || shift {
-            // Selection-only: beginTxn mirrors Rust path_probe_partial_hit; the
-            // setSelection/selectControlPoint writes are unbracketed, so the txn
-            // nets no journaled change and commitTxn's no-op rule drops it.
-            model.beginTxn()
+            // A selection is not an edit, so it opens no transaction. Until
+            // 2026-12-18 this did, and a press that only picked a point left an
+            // undo step and marked the document modified: commitTxn's rule that
+            // drops an empty transaction compares the selection too. Twin of
+            // Rust `path_probe_partial_hit`.
             if shift {
                 var sel = Array(model.document.selection)
                 if let pos = sel.firstIndex(where: { $0.path == path }) {

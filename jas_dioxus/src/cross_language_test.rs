@@ -1858,6 +1858,7 @@ pub(crate) mod tests {
         "lasso_around_rect.json",
         "magic_wand_click.json",
         "partial_selection_marquee_corner.json",
+        "partial_selection_press.json",
         "partial_selection_marquee_in_scaled_group.json",
         "partial_selection_drag_corner_anchor.json",
         // The control-point probe hits a corner WHERE IT IS DRAWN, through its
