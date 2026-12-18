@@ -499,7 +499,7 @@ pub(crate) mod tests {
         let doc = svg_to_document(&read_fixture("svg/text_area_height.svg"));
         let heights: Vec<f64> = doc.layers[0].children().unwrap().iter().map(|e| e.bounds().3).collect();
         assert_eq!(heights[0], 150.0);
-        assert!(heights[1] == heights[2] && (heights[1] - 28.8).abs() < 1e-9, "{heights:?}");
+        assert!(heights.len() == 4 && heights[1..].iter().all(|h| (h - 14.4).abs() < 1e-9), "{heights:?}");
     }
 
     /// Row 550: a text of several lines is saved with each line at its own

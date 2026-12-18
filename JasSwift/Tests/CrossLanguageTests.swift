@@ -292,7 +292,7 @@ private func hrefRectFillGradient(_ defs: String, _ fill: String = "g") -> Gradi
     assertSvgParse("text_area_height")
     let heights = svgToDocument(readFixture("svg/text_area_height.svg")).layers[0].children.map(\.bounds.height)
     #expect(heights[0] == 150)
-    #expect(heights[1] == heights[2] && abs(heights[1] - 28.8) < 1e-9, "\(heights)")
+    #expect(heights.count == 4 && heights[1...].allSatisfy { abs($0 - 14.4) < 1e-9 }, "\(heights)")
 }
 
 /// Row 550: a text of several lines is saved with each line at its own place, as
