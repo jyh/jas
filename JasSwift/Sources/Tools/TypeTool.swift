@@ -51,7 +51,7 @@ private func inBox(_ b: (Double, Double, Double, Double), _ x: Double, _ y: Doub
 /// The text a press at (x, y) opens (``topElementToOpen(_:_:)``), by its draw
 /// bounds.
 private func hitTestText(_ doc: Document, _ x: Double, _ y: Double) -> (ElementPath, Element)? {
-    topElementToOpen(doc) { e in
+    topElementToOpen(doc, x, y) { e, x, y in
         guard case .text = e else { return false }
         return inBox(textDrawBounds(e), x, y)
     }
@@ -76,19 +76,6 @@ class TypeTool: CanvasTool {
     /// Public test accessor.
     var currentSession: TextEditSession? { session }
 
-    /// Convert screen-space (x, y) into document-space coords by
-    /// undoing the canvas's pan + zoom transform. CanvasNSView passes
-    /// raw `pt.x` / `pt.y` to `onPress`/`onMove`/etc; YamlTool's
-    /// pointerPayload runs the same math internally, but TypeTool
-    /// historically used the raw values, which placed text at the
-    /// pointer's screen position rather than its doc position.
-    private func toDoc(_ ctx: ToolContext, _ x: Double, _ y: Double) -> (Double, Double) {
-        let z = ctx.model.zoomLevel
-        if z == 0 { return (x, y) }
-        return ((x - ctx.model.viewOffsetX) / z,
-                (y - ctx.model.viewOffsetY) / z)
-    }
-
     private func buildLayout(_ ctx: ToolContext) -> (TextRender, TextLayout)? {
         guard let s = session, s.target == .text else { return nil }
         guard pathIsValid(ctx.document, s.path) else { return nil }
@@ -110,7 +97,8 @@ class TypeTool: CanvasTool {
     }
 
     private func cursorAt(_ ctx: ToolContext, _ x: Double, _ y: Double) -> Int {
-        guard let (tr, lay) = buildLayout(ctx) else { return 0 }
+        guard let s = session, let (tr, lay) = buildLayout(ctx),
+              let (x, y) = pointInElement(ctx.document, s.path, x, y) else { return 0 }
         return lay.hitTest(x - tr.x, y - tr.y)
     }
 
@@ -163,12 +151,11 @@ class TypeTool: CanvasTool {
     }
 
     func onPress(_ ctx: ToolContext, x screenX: Double, y screenY: Double, shift: Bool, alt: Bool) {
-        let (x, y) = toDoc(ctx, screenX, screenY)
+        let (x, y) = toPage(ctx.model, screenX, screenY)
         if let s = session {
             if pathIsValid(ctx.document, s.path) {
                 let elem = ctx.document.getElement(s.path)
-                let inElem = inBox(textDrawBounds(elem), x, y)
-                if inElem {
+                if let (ex, ey) = pointInElement(ctx.document, s.path, x, y), inBox(textDrawBounds(elem), ex, ey) {
                     let cursor = cursorAt(ctx, x, y)
                     s.setInsertion(cursor, extend: false)
                     s.dragActive = true
@@ -196,7 +183,7 @@ class TypeTool: CanvasTool {
     }
 
     func onMove(_ ctx: ToolContext, x screenX: Double, y screenY: Double, shift: Bool, alt: Bool, dragging: Bool) {
-        let (x, y) = toDoc(ctx, screenX, screenY)
+        let (x, y) = toPage(ctx.model, screenX, screenY)
         if let s = session, s.dragActive, dragging {
             let cursor = cursorAt(ctx, x, y)
             s.setInsertion(cursor, extend: true)
@@ -217,7 +204,7 @@ class TypeTool: CanvasTool {
     }
 
     func onRelease(_ ctx: ToolContext, x screenX: Double, y screenY: Double, shift: Bool, alt: Bool) {
-        let (x, y) = toDoc(ctx, screenX, screenY)
+        let (x, y) = toPage(ctx.model, screenX, screenY)
         if let s = session {
             s.dragActive = false
             s.blinkEpochMs = nowMs()
@@ -238,7 +225,6 @@ class TypeTool: CanvasTool {
     }
 
     func onDoubleClick(_ ctx: ToolContext, x screenX: Double, y screenY: Double) {
-        let (_, _) = toDoc(ctx, screenX, screenY)
         guard let s = session else { return }
         s.selectAll()
         s.blinkEpochMs = nowMs()
@@ -427,10 +413,8 @@ class TypeTool: CanvasTool {
     func drawOverlay(_ ctx: ToolContext, _ cgCtx: CGContext) {
         // The canvas runs drawOverlay in screen space (post-transform)
         // so YamlTool's screen-stored marquee rect renders correctly.
-        // TypeTool stores doc-space coords (text element x/y, drag
-        // rect from doc-converted onPress/onMove); apply the canvas
-        // transform here so caret + drag rect line up with the
-        // rendered text.
+        // The drag rect is on the page, so it goes through the view here;
+        // the caret and highlights go through `onCanvas`.
         let z = ctx.model.zoomLevel
         let ox = ctx.model.viewOffsetX
         let oy = ctx.model.viewOffsetY
@@ -453,12 +437,9 @@ class TypeTool: CanvasTool {
         }
 
         guard let s = session, let (tr, lay) = buildLayout(ctx) else { return }
-
-        // Layout-local origin in screen space. tr.x / tr.y are the
-        // text element's doc coords; convert to screen so the caret
-        // sits where the user sees the text drawn.
-        let originX = toScreenX(tr.x)
-        let originY = toScreenY(tr.y)
+        // A point of the layout, where its letters are drawn.
+        let place = onCanvas(ctx.model, s.path)
+        func at(_ x: Double, _ y: Double) -> CGPoint { place(tr.x + x, tr.y + y) }
 
         // Selection highlight
         if s.hasSelection {
@@ -474,15 +455,10 @@ class TypeTool: CanvasTool {
                 }
                 let xLo = lineLo == line.start ? 0.0 : (glyphX(lineLo) ?? 0.0)
                 let xHi = lineHi == line.end ? line.width : (glyphX(lineHi) ?? line.width)
-                // Layout offsets (xLo / xHi / line.top / line.height)
-                // are in the same coord space as the element's font
-                // size — i.e. doc units. Scale by the canvas zoom so
-                // the highlight tracks the rendered glyphs.
-                let r = CGRect(x: originX + xLo * z,
-                               y: originY + line.top * z,
-                               width: (xHi - xLo) * z,
-                               height: line.height * z)
-                cgCtx.fill(r)
+                cgCtx.addLines(between: [at(xLo, line.top), at(xHi, line.top),
+                                         at(xHi, line.top + line.height), at(xLo, line.top + line.height)])
+                cgCtx.closePath()
+                cgCtx.fillPath()
             }
         }
 
@@ -504,12 +480,8 @@ class TypeTool: CanvasTool {
             let (cr, cg, cb, _) = color.toRgba()
             cgCtx.setStrokeColor(CGColor(red: cr, green: cg, blue: cb, alpha: 1.0))
             cgCtx.setLineWidth(1.5)
-            // Same doc → screen scaling as the highlight rects above.
-            let sx = originX + cx * z
-            let topY = originY + (cy - ch * 0.8) * z
-            let botY = originY + (cy + ch * 0.2) * z
-            cgCtx.move(to: CGPoint(x: sx, y: topY))
-            cgCtx.addLine(to: CGPoint(x: sx, y: botY))
+            cgCtx.move(to: at(cx, cy - ch * 0.8))
+            cgCtx.addLine(to: at(cx, cy + ch * 0.2))
             cgCtx.strokePath()
         }
     }

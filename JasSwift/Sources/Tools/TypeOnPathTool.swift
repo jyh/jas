@@ -54,7 +54,8 @@ class TypeOnPathTool: CanvasTool {
     }
 
     private func cursorAt(_ ctx: ToolContext, _ x: Double, _ y: Double) -> Int {
-        guard let (_, lay) = buildLayout(ctx) else { return 0 }
+        guard let s = session, let (_, lay) = buildLayout(ctx),
+              let (x, y) = pointInElement(ctx.document, s.path, x, y) else { return 0 }
         return lay.hitTest(x, y)
     }
 
@@ -93,7 +94,8 @@ class TypeOnPathTool: CanvasTool {
         for es in ctx.document.selection {
             guard pathIsValid(ctx.document, es.path) else { continue }
             let elem = ctx.document.getElement(es.path)
-            if case .textPath(let tp) = elem, !tp.d.isEmpty {
+            if case .textPath(let tp) = elem, !tp.d.isEmpty,
+               let (x, y) = pointInElement(ctx.document, es.path, x, y) {
                 let (hx, hy) = pathPointAtOffset(tp.d, t: tp.startOffset)
                 if abs(x - hx) <= r && abs(y - hy) <= r {
                     return (es.path, tp)
@@ -103,22 +105,13 @@ class TypeOnPathTool: CanvasTool {
         return nil
     }
 
-    // Convert canvas-widget px -> document coords (view pan + zoom).
-    // Path hit-tests and stored geometry are in doc coords; mirrors
-    // TypeTool.toDoc and the Rust reference.
-    private func toDoc(_ ctx: ToolContext, _ x: Double, _ y: Double) -> (Double, Double) {
-        let z = ctx.model.zoomLevel
-        if z == 0 { return (x, y) }
-        return ((x - ctx.model.viewOffsetX) / z,
-                (y - ctx.model.viewOffsetY) / z)
-    }
-
     func onPress(_ ctx: ToolContext, x rawX: Double, y rawY: Double, shift: Bool, alt: Bool) {
-        let (x, y) = toDoc(ctx, rawX, rawY)
+        let (x, y) = toPage(ctx.model, rawX, rawY)
         // 1) If editing, click that stays on the edited element moves the caret
         if let s = session {
-            let editedPath = s.path
-            if let (path, _) = ctx.hitTestPathCurve(x, y), path == editedPath {
+            if pathIsValid(ctx.document, s.path), case .textPath(let tp) = ctx.document.getElement(s.path),
+               let (ex, ey) = pointInElement(ctx.document, s.path, x, y),
+               pathDistanceToPoint(tp.d, px: ex, py: ey) <= 20 {
                 let cursor = cursorAt(ctx, x, y)
                 s.setInsertion(cursor, extend: false)
                 s.dragActive = true
@@ -152,7 +145,8 @@ class TypeOnPathTool: CanvasTool {
                     ctx.requestUpdate()
                 }
             case .path(let v):
-                let startOff = pathClosestOffset(v.d, px: x, py: y)
+                let (ex, ey) = pointInElement(ctx.document, path, x, y) ?? (x, y)
+                let startOff = pathClosestOffset(v.d, px: ex, py: ey)
                 let tp = TextPath(d: v.d, content: "", startOffset: startOff,
                                   fontSize: 16.0,
                                   fill: Fill(color: Color(r: 0, g: 0, b: 0)))
@@ -172,7 +166,7 @@ class TypeOnPathTool: CanvasTool {
     }
 
     func onMove(_ ctx: ToolContext, x rawX: Double, y rawY: Double, shift: Bool, alt: Bool, dragging: Bool) {
-        let (x, y) = toDoc(ctx, rawX, rawY)
+        let (x, y) = toPage(ctx.model, rawX, rawY)
         // Editing-session selection drag
         if let s = session, s.dragActive, dragging {
             let cursor = cursorAt(ctx, x, y)
@@ -184,7 +178,8 @@ class TypeOnPathTool: CanvasTool {
         // Offset handle drag
         if offsetDragging, let path = offsetDragPath {
             if pathIsValid(ctx.document, path) {
-                if case .textPath(let tp) = ctx.document.getElement(path), !tp.d.isEmpty {
+                if case .textPath(let tp) = ctx.document.getElement(path), !tp.d.isEmpty,
+                   let (x, y) = pointInElement(ctx.document, path, x, y) {
                     offsetPreview = pathClosestOffset(tp.d, px: x, py: y)
                     ctx.requestUpdate()
                 }
@@ -205,7 +200,7 @@ class TypeOnPathTool: CanvasTool {
     }
 
     func onRelease(_ ctx: ToolContext, x rawX: Double, y rawY: Double, shift: Bool, alt: Bool) {
-        let (x, y) = toDoc(ctx, rawX, rawY)
+        let (x, y) = toPage(ctx.model, rawX, rawY)
         // Finish editing-session selection drag
         if let s = session, s.dragActive {
             s.dragActive = false
@@ -418,11 +413,9 @@ class TypeOnPathTool: CanvasTool {
     }
 
     func drawOverlay(_ ctx: ToolContext, _ cgCtx: CGContext) {
-        // The canvas runs drawOverlay in screen space (post-transform). Our
-        // geometry (drag rect from doc-converted onPress/onMove, path handle,
-        // caret/selection from the doc-space layout) is in document coords, so
-        // map each point doc -> screen here — otherwise it drifts under
-        // zoom/pan. Mirrors TypeTool.drawOverlay and the Rust reference.
+        // The canvas runs drawOverlay in screen space (post-transform). The
+        // drag and the handle are on the page, so they go through the view
+        // here; the caret and highlights go through `onCanvas`.
         let z = ctx.model.zoomLevel
         let ox = ctx.model.viewOffsetX
         let oy = ctx.model.viewOffsetY
@@ -458,7 +451,8 @@ class TypeOnPathTool: CanvasTool {
             } else {
                 offset = tp.startOffset
             }
-            let (hx, hy) = pathPointAtOffset(tp.d, t: offset)
+            let own = pathPointAtOffset(tp.d, t: offset)
+            let (hx, hy) = accumulatedTransform(ctx.document, es.path, includeOwn: true)?.applyPoint(own.0, own.1) ?? own
             let r = offsetHandleRadius
             cgCtx.setLineWidth(1.5)
             cgCtx.move(to: sp(hx, hy - r))
@@ -479,31 +473,25 @@ class TypeOnPathTool: CanvasTool {
 
         // Editing overlay: selection highlight + caret
         guard let s = session, let (pr, lay) = buildLayout(ctx) else { return }
+        let place = onCanvas(ctx.model, s.path)
+        let (up, down) = (-pr.fontSize * 0.8, pr.fontSize * 0.2)
+        // A point `along` the curve and `below` it at a letter's own angle.
+        func at(_ p: (x: Double, y: Double, angle: Double), _ along: Double, _ below: Double) -> CGPoint {
+            place(p.x + cos(p.angle) * along - sin(p.angle) * below, p.y + sin(p.angle) * along + cos(p.angle) * below)
+        }
 
         if s.hasSelection {
             let (lo, hi) = s.selectionRange
             cgCtx.setFillColor(CGColor(red: 0.529, green: 0.808, blue: 0.980, alpha: 0.45))
             for g in lay.glyphs where g.idx >= lo && g.idx < hi && !g.overflow {
-                let half = g.width / 2
-                let h = pr.fontSize
-                let bx = g.cx - cos(g.angle) * half
-                let by = g.cy - sin(g.angle) * half
-                let ax = g.cx + cos(g.angle) * half
-                let ay = g.cy + sin(g.angle) * half
-                let nx = -sin(g.angle) * (h / 2)
-                let ny = cos(g.angle) * (h / 2)
-                cgCtx.move(to: sp(bx + nx, by + ny))
-                cgCtx.addLine(to: sp(ax + nx, ay + ny))
-                cgCtx.addLine(to: sp(ax - nx, ay - ny))
-                cgCtx.addLine(to: sp(bx - nx, by - ny))
+                let (p, half) = ((g.cx, g.cy, g.angle), g.width / 2)
+                cgCtx.addLines(between: [at(p, -half, up), at(p, half, up), at(p, half, down), at(p, -half, down)])
                 cgCtx.closePath()
                 cgCtx.fillPath()
             }
         }
 
-        if cursorVisible(s.blinkEpochMs), let (cx, cy, angle) = lay.cursorPos(s.insertion) {
-            let h = pr.fontSize
-            let nx = -sin(angle), ny = cos(angle)
+        if cursorVisible(s.blinkEpochMs), let p = lay.cursorPos(s.insertion) {
             let color: Color
             if let f = pr.fill { color = f.color }
             else if let st = pr.stroke { color = st.color }
@@ -511,8 +499,8 @@ class TypeOnPathTool: CanvasTool {
             let (cr, cg, cb, _) = color.toRgba()
             cgCtx.setStrokeColor(CGColor(red: cr, green: cg, blue: cb, alpha: 1.0))
             cgCtx.setLineWidth(1.5)
-            cgCtx.move(to: sp(cx + nx * (h * 0.7), cy + ny * (h * 0.7)))
-            cgCtx.addLine(to: sp(cx - nx * (h * 0.2), cy - ny * (h * 0.2)))
+            cgCtx.move(to: at(p, 0, up))
+            cgCtx.addLine(to: at(p, 0, down))
             cgCtx.strokePath()
         }
     }

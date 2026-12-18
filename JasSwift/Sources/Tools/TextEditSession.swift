@@ -342,18 +342,21 @@ public final class TextEditSession {
 
 /// What a type tool's press may open (TYPE_TOOL.md, What a click opens): the
 /// uppermost element `hit` answers for, at any depth of layers and groups, that
-/// is neither hidden nor locked, by itself or by anything above it. Both type
-/// tools come through here, so neither can reach artwork it may not edit: for
-/// Type on a Path reaching a Path already converts it. Rust
-/// `top_element_to_open`.
-func topElementToOpen(_ doc: Document, _ hit: (Element) -> Bool) -> (ElementPath, Element)? {
+/// is neither hidden nor locked, by itself or by anything above it. `hit` is
+/// asked about the page's (x, y) in the element's own space. Both type tools
+/// come through here, so neither can reach artwork it may not edit: for Type on
+/// a Path reaching a Path already converts it. Rust `top_element_to_open`.
+func topElementToOpen(_ doc: Document, _ x: Double, _ y: Double,
+                      _ hit: (Element, Double, Double) -> Bool) -> (ElementPath, Element)? {
     func walk(_ e: Element, _ path: ElementPath) -> (ElementPath, Element)? {
         if e.isLocked || e.visibility == .invisible { return nil }
         let children: [Element]
         switch e {
         case .layer(let l): children = l.children
         case .group(let g): children = g.children
-        default: return hit(e) ? (path, e) : nil
+        default:
+            guard let (x, y) = pointInElement(doc, path, x, y) else { return nil }
+            return hit(e, x, y) ? (path, e) : nil
         }
         for i in children.indices.reversed() {
             if let found = walk(children[i], path + [i]) { return found }
@@ -364,6 +367,36 @@ func topElementToOpen(_ doc: Document, _ hit: (Element) -> Bool) -> (ElementPath
         if let found = walk(.layer(doc.layers[i]), [i]) { return found }
     }
     return nil
+}
+
+/// A pointer position on the canvas as a point of the page: back through the
+/// view's pan and zoom. Both type tools are handed canvas positions, and
+/// everything they hit and store is on the page. Rust `to_page`.
+func toPage(_ model: Model, _ x: Double, _ y: Double) -> (Double, Double) {
+    let z = model.zoomLevel
+    if z == 0 { return (x, y) }
+    return ((x - model.viewOffsetX) / z, (y - model.viewOffsetY) / z)
+}
+
+/// The page's (x, y) in the space the element at `path` is written in: back
+/// through every transform on the way down to it, its own included. `nil` when
+/// one of them has no inverse (the text is drawn flat, and no point is on it).
+/// Rust `point_in_element`.
+func pointInElement(_ doc: Document, _ path: ElementPath, _ x: Double, _ y: Double) -> (Double, Double)? {
+    guard let t = accumulatedTransform(doc, path, includeOwn: true) else { return (x, y) }
+    return t.inverse()?.applyPoint(x, y)
+}
+
+/// Where a point of the element at `path` is on the canvas: through every
+/// transform the letters are drawn through, then the view's pan and zoom. What
+/// the type tools draw over a text goes through it.
+func onCanvas(_ model: Model, _ path: ElementPath) -> (Double, Double) -> CGPoint {
+    let t = accumulatedTransform(model.document, path, includeOwn: true) ?? .identity
+    let (z, ox, oy) = (model.zoomLevel, model.viewOffsetX, model.viewOffsetY)
+    return { x, y in
+        let (px, py) = t.applyPoint(x, y)
+        return CGPoint(x: px * z + ox, y: py * z + oy)
+    }
 }
 
 /// Returns true if `path` resolves to an element in `doc` without trapping.

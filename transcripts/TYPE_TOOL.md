@@ -41,18 +41,20 @@ input until:
 
 ## Type on Path tool
 
-Single gesture:
+Three gestures:
 
-- **Click on a Path / Polygon / any element with a d
-  attribute** — converts that element into a `TextPath` with
+- **Click on a Path** — converts it into a `TextPath` with
   empty content, opens an edit session, and types along the
   path. Characters follow the curve at their baseline; the
-  path's d is preserved verbatim.
+  path's d is preserved verbatim, and the text starts at the
+  point of the curve nearest the click.
+- **Drag** — draws a curve from press to release and opens a
+  session on it, its text starting at the beginning.
+- **Drag the start handle** (the orange diamond on a selected
+  text on a path) — moves where the text begins.
 
-`start_offset` controls where on the path the text begins
-(0 = start of d, 1 = end). The default is 0. Dragging the
-start-offset handle is handled by the element-level control
-points rather than the tool.
+`start_offset` holds where on the path the text begins
+(0 = start of d, 1 = end).
 
 ## What a click opens
 
@@ -69,7 +71,21 @@ and letters typed into hidden text would go in unseen. When there
 is nothing to open, the Type tool starts a new text in the active
 layer and a click with Type on Path does nothing.
 
-`test_fixtures/text_session/opening.json` holds the cases.
+A text is where it is drawn: at any pan and zoom, and through
+its own transform and those of the groups and layers it is in. A
+text turned on the page is opened by a click on the turned
+letters and by none where they used to be. The same holds for
+everything the tools do with an open text: a press or a drag
+reaches the letter under the pointer, the caret and the
+highlights are drawn on the letters, turned and scaled with
+them, and the start handle is drawn, pressed and dragged on its
+curve. The caret's line alone keeps its width on screen.
+
+While a text on a path is open, a press within 20 points of its
+curve stays in it; for the Type tool, a press in the text's box.
+
+`test_fixtures/text_session/opening.json` holds the clicks, and
+each port runs them at two views.
 
 ## Editing sessions
 

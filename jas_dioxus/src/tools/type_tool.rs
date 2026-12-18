@@ -22,13 +22,14 @@ use crate::painter::overlay_ctx::OverlayCtx;
 
 use crate::document::controller::Controller;
 use crate::document::document::ElementSelection;
+use crate::document::evaluated_bounds::accumulated_transform;
 use crate::document::model::Model;
 use crate::geometry::element::{Color, Element, TextElem};
 use crate::algorithms::text_layout::{layout, TextLayout};
 
 use super::tool::{CanvasTool, KeyMods, DRAG_THRESHOLD};
 use super::text_edit::{
-    empty_text_elem, top_element_to_open, EditTarget, SessionSlot, TextEditSession, BLINK_HALF_PERIOD_MS,
+    caret_width, empty_text_elem, point_in_element, to_page, top_element_to_open, EditTarget, SessionSlot, TextEditSession, BLINK_HALF_PERIOD_MS,
 };
 use super::text_measure::{font_string, make_measurer};
 
@@ -70,24 +71,6 @@ impl TypeTool {
         self.session.as_ref()
     }
 
-    /// Convert viewport (canvas-element-local) coordinates into document
-    /// coordinates by undoing the model's view transform (zoom + pan).
-    /// Tool entry points receive viewport coords from the dispatch
-    /// site; everything downstream — hit tests, draw bounds, the text
-    /// element's stored x/y — lives in document space, so the
-    /// conversion has to happen up front. Without it, dragging a
-    /// new text rect at non-default zoom/pan creates the element at
-    /// the screen-pixel coordinate, which renders shifted by the
-    /// view transform when the canvas redraws.
-    fn to_doc(model: &Model, x: f64, y: f64) -> (f64, f64) {
-        let z = model.zoom_level;
-        if z == 0.0 {
-            (x, y)
-        } else {
-            ((x - model.view_offset_x) / z, (y - model.view_offset_y) / z)
-        }
-    }
-
     /// Build the layout for the currently edited Text element, if any.
     fn build_layout(&self, model: &Model) -> Option<(TextElem, TextLayout)> {
         let session = self.session.as_ref()?;
@@ -115,7 +98,7 @@ impl TypeTool {
     /// The Text a press at (x, y) opens ([`top_element_to_open`]), by its draw
     /// bounds.
     fn hit_test_text(model: &Model, x: f64, y: f64) -> Option<(Vec<usize>, TextElem)> {
-        top_element_to_open(model.document(), &|e| {
+        top_element_to_open(model.document(), x, y, &|e, x, y| {
             let Element::Text(t) = e else { return None };
             let (tx, ty, tw, th) = text_draw_bounds(t);
             (x >= tx && x <= tx + tw && y >= ty && y <= ty + th).then(|| t.clone())
@@ -126,6 +109,7 @@ impl TypeTool {
     /// element's text. Returns 0 if there is no active session.
     fn cursor_at(&self, model: &Model, x: f64, y: f64) -> usize {
         let Some((t, lay)) = self.build_layout(model) else { return 0; };
+        let Some((x, y)) = self.session.as_ref().and_then(|s| point_in_element(model.document(), &s.path, x, y)) else { return 0; };
         lay.hit_test(x - t.x, y - t.y)
     }
 
@@ -359,13 +343,14 @@ fn relative_luminance(r: f64, g: f64, b: f64) -> f64 {
 
 impl CanvasTool for TypeTool {
     fn on_press(&mut self, model: &mut Model, x: f64, y: f64, _shift: bool, _alt: bool) {
-        let (x, y) = Self::to_doc(model, x, y);
+        let (x, y) = to_page(model, x, y);
         // Already editing? Either move the caret inside the same element
         // or end the session and re-process the click.
         if let Some(session) = self.session.as_ref() {
             // Is the click inside the editing element's draw bounds?
             let same_elem_path = session.path.clone();
-            let in_elem = if let Some(Element::Text(t)) = model.document().get_element(&same_elem_path) {
+            let in_elem = if let Some(Element::Text(t)) = model.document().get_element(&same_elem_path)
+                && let Some((x, y)) = point_in_element(model.document(), &same_elem_path, x, y) {
                 let (tx, ty, tw, th) = text_draw_bounds(t);
                 x >= tx && x <= tx + tw && y >= ty && y <= ty + th
             } else {
@@ -414,7 +399,7 @@ impl CanvasTool for TypeTool {
         _alt: bool,
         dragging: bool,
     ) {
-        let (x, y) = Self::to_doc(model, x, y);
+        let (x, y) = to_page(model, x, y);
         // While editing and dragging: extend selection.
         if let Some(session) = self.session.as_mut()
             && session.drag_active && dragging {
@@ -447,7 +432,7 @@ impl CanvasTool for TypeTool {
     }
 
     fn on_release(&mut self, model: &mut Model, x: f64, y: f64, _shift: bool, _alt: bool) {
-        let (x, y) = Self::to_doc(model, x, y);
+        let (x, y) = to_page(model, x, y);
         if let Some(session) = self.session.as_mut() {
             session.drag_active = false;
             session.blink_epoch_ms = now_ms();
@@ -739,6 +724,11 @@ impl CanvasTool for TypeTool {
             return;
         };
 
+        // The letters are drawn through every transform above them and their
+        // own, so the caret and the highlights are too.
+        let frame = accumulated_transform(model.document(), &session.path, true);
+        if let Some(m) = &frame { ctx.transform(m); }
+
         let sel_color = selection_color_css(&t);
         let caret_color = accent_color_css(&t);
 
@@ -788,7 +778,7 @@ impl CanvasTool for TypeTool {
         if cursor_visible(session.blink_epoch_ms) {
             let (cx, cy, ch) = lay.cursor_xy(session.insertion);
             ctx.set_stroke_style_str(&caret_color);
-            ctx.set_line_width(1.5 * inv_zoom);
+            ctx.set_line_width(caret_width(model, frame.as_ref()));
             ctx.begin_path();
             ctx.move_to(t.x + cx, t.y + cy - ch * 0.8);
             ctx.line_to(t.x + cx, t.y + cy + ch * 0.2);
@@ -1129,7 +1119,7 @@ mod tests {
         let corpus: serde_json::Value = serde_json::from_str(
             include_str!(concat!("../../../test_fixtures/", "text_session/opening.json"))).unwrap();
         let cases = corpus["cases"].as_array().unwrap();
-        assert!(cases.len() >= 24, "the corpus shrank");
+        assert!(cases.len() >= 33, "the corpus shrank");
         fn letters(e: &Element, out: &mut Vec<String>) {
             match e {
                 Element::Text(t) => out.push(t.content()),
@@ -1138,7 +1128,7 @@ mod tests {
             }
         }
         let mut wrong = vec![];
-        for c in cases {
+        for (c, (zoom, ox, oy)) in cases.iter().flat_map(|c| [(c, (1.0, 0.0, 0.0)), (c, (2.0, 100.0, 50.0))]) {
             let mut doc = crate::geometry::svg::svg_to_document(c["svg"].as_str().unwrap());
             for (key, hide) in [("hide", true), ("lock", false)] {
                 for p in c[key].as_array().unwrap() {
@@ -1151,13 +1141,14 @@ mod tests {
             let mut model = Model::new(doc, None);
             let mut tool: Box<dyn CanvasTool> = if c["tool"] == "type" { Box::new(TypeTool::new()) }
                 else { Box::new(crate::tools::type_on_path_tool::TypeOnPathTool::new()) };
-            let (x, y) = (c["click"][0].as_f64().unwrap(), c["click"][1].as_f64().unwrap());
+            (model.zoom_level, model.view_offset_x, model.view_offset_y) = (zoom, ox, oy);
+            let (x, y) = (c["click"][0].as_f64().unwrap() * zoom + ox, c["click"][1].as_f64().unwrap() * zoom + oy);
             tool.on_press(&mut model, x, y, false, false);
             tool.on_release(&mut model, x, y, false, false);
             for k in ["Home", "Z"] { tool.on_key_event(&mut model, k, KeyMods::default()); }
             let mut got = vec![];
             for l in &model.document().layers { letters(l, &mut got); }
-            if serde_json::json!(got) != c["after"] { wrong.push(format!("{} {}: {got:?} want {}", c["tool"], c["name"], c["after"])); }
+            if serde_json::json!(got) != c["after"] { wrong.push(format!("{} {} at {zoom}: {got:?} want {}", c["tool"], c["name"], c["after"])); }
         }
         assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
     }

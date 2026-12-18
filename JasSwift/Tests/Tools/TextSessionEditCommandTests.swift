@@ -399,7 +399,7 @@ private func pressedOnHello(_ before: (Model) -> Void = { _ in }) -> (TypeTool, 
 /// `type_tool.rs`.
 @Test func aClickOpensTheTextItCanTypeIn() throws {
     let cases = try #require(try readFixture("text_session/opening.json")["cases"] as? [[String: Any]])
-    #expect(cases.count >= 24, "the corpus shrank")
+    #expect(cases.count >= 33, "the corpus shrank")
     func letters(_ e: Element) -> [String] {
         switch e {
         case .text(let t): return [t.content]
@@ -408,19 +408,38 @@ private func pressedOnHello(_ before: (Model) -> Void = { _ in }) -> (TypeTool, 
         default: return []
         }
     }
-    for c in cases {
+    for (c, view) in cases.flatMap({ c in views.map { (c, $0) } }) {
         var doc = svgToDocument(try #require(c["svg"] as? String))
         for p in try #require(c["hide"] as? [[Int]]) { doc = setting(doc, p) { $0.withVisibility(.invisible) } }
         for p in try #require(c["lock"] as? [[Int]]) { doc = setting(doc, p) { $0.withLocked(true) } }
         let model = Model(document: doc), ctx = context(model)
         let tool: any CanvasTool = c["tool"] as? String == "type" ? TypeTool() : TypeOnPathTool()
         let at = try #require(c["click"] as? [Double])
-        tool.onPress(ctx, x: at[0], y: at[1], shift: false, alt: false)
-        tool.onRelease(ctx, x: at[0], y: at[1], shift: false, alt: false)
+        view.set(model)
+        click(tool, ctx, view.at((at[0], at[1])))
         for k in ["Home", "Z"] { _ = tool.onKeyEvent(ctx, k, KeyMods()) }
         #expect(model.document.layers.flatMap { $0.children.flatMap(letters) } == (c["after"] as? [String]),
-                "\(c["tool"] ?? "") \(c["name"] ?? "")")
+                "\(c["tool"] ?? "") \(c["name"] ?? "") at \(view.zoom)")
     }
+}
+
+/// A pan and zoom of the canvas.
+private struct View {
+    let zoom, x, y: Double
+    func set(_ m: Model) { m.zoomLevel = zoom; m.viewOffsetX = x; m.viewOffsetY = y }
+    func at(_ p: (Double, Double)) -> (Double, Double) { (p.0 * zoom + x, p.1 * zoom + y) }
+}
+private let views = [View(zoom: 1, x: 0, y: 0), View(zoom: 2, x: 100, y: 50)]
+
+private func click(_ tool: any CanvasTool, _ ctx: ToolContext, _ p: (Double, Double)) {
+    tool.onPress(ctx, x: p.0, y: p.1, shift: false, alt: false)
+    tool.onRelease(ctx, x: p.0, y: p.1, shift: false, alt: false)
+}
+
+private func drag(_ tool: any CanvasTool, _ ctx: ToolContext, _ a: (Double, Double), _ b: (Double, Double)) {
+    tool.onPress(ctx, x: a.0, y: a.1, shift: false, alt: false)
+    tool.onMove(ctx, x: b.0, y: b.1, shift: false, alt: false, dragging: true)
+    tool.onRelease(ctx, x: b.0, y: b.1, shift: false, alt: false)
 }
 
 /// The element at `path`, a layer's included, changed by `f`.
@@ -430,4 +449,187 @@ private func setting(_ doc: Document, _ path: [Int], _ f: (Element) -> Element) 
     var layers = doc.layers
     layers[path[0]] = l
     return doc.replacing(layers: layers)
+}
+
+// Rows 537 and 538: what the type tools draw over a text, and which letter a
+// press reaches, whatever view and transforms the text is under. The Rust twins
+// are the last three tests of `overlay_seam_test.rs`.
+
+/// The overlay, drawn as the canvas draws it (y down), read back by colour: the
+/// box around every pixel `of` takes, or nil.
+private func drawnBox(_ tool: any CanvasTool, _ ctx: ToolContext, _ of: (Int, Int, Int, Int) -> Bool) throws -> CGRect? {
+    try pictureBox({ tool.drawOverlay(ctx, $0) }, of)
+}
+private func pictureBox(_ draw: (CGContext) -> Void, _ of: (Int, Int, Int, Int) -> Bool) throws -> CGRect? {
+    let n = 900
+    let cg = try #require(CGContext(data: nil, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    cg.translateBy(x: 0, y: CGFloat(n)); cg.scaleBy(x: 1, y: -1)
+    draw(cg)
+    let px = try #require(cg.data).bindMemory(to: UInt8.self, capacity: n * n * 4)
+    var (x0, y0, x1, y1) = (n, n, -1, -1)
+    for y in 0..<n { for x in 0..<n {
+        let i = (y * n + x) * 4
+        if of(Int(px[i]), Int(px[i + 1]), Int(px[i + 2]), Int(px[i + 3])) { x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y) }
+    } }
+    return x1 < 0 ? nil : CGRect(x: x0, y: y0, width: x1 + 1 - x0, height: y1 + 1 - y0)
+}
+/// The highlight (sky blue, part clear), the caret (black) and the start handle (orange).
+private func isHighlight(_ r: Int, _ g: Int, _ b: Int, _ a: Int) -> Bool { a > 60 && a < 180 && b > r + 20 }
+private func isCaret(_ r: Int, _ g: Int, _ b: Int, _ a: Int) -> Bool { a > 120 && r < 60 && g < 60 && b < 80 }
+private func isHandle(_ r: Int, _ g: Int, _ b: Int, _ a: Int) -> Bool { a > 120 && r > 200 && b < 120 }
+
+/// The box around `r` after a quarter turn about (75, 150), where the SVG's is.
+private func quarter(_ p: (Double, Double)) -> (Double, Double) { (75 - (p.1 - 150), 150 + (p.0 - 75)) }
+private func boxed(_ r: CGRect, _ f: ((Double, Double)) -> (Double, Double)) -> CGRect {
+    let ps = [f((r.minX, r.minY)), f((r.maxX, r.maxY))]
+    return CGRect(x: min(ps[0].0, ps[1].0), y: min(ps[0].1, ps[1].1), width: abs(ps[0].0 - ps[1].0), height: abs(ps[0].1 - ps[1].1))
+}
+private func near(_ a: CGRect, _ b: CGRect, _ by: Double) -> Bool {
+    abs(a.minX - b.minX) <= by && abs(a.minY - b.minY) <= by && abs(a.maxX - b.maxX) <= by && abs(a.maxY - b.maxY) <= by
+}
+
+private func oneText(_ body: String, layer: String = "") -> Document {
+    svgToDocument("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 400\"><g\(layer)>\(body)</g></svg>")
+}
+private func pointText(_ own: String = "") -> String { "<text font-size=\"40\" x=\"100\" y=\"200\"\(own)>letters</text>" }
+private func pathText(_ own: String = "") -> String { "<text font-size=\"40\"\(own)><textPath path=\"M100,200 L300,200\">letters</textPath></text>" }
+private let turned = " transform=\"rotate(90 100 200)\""
+private typealias Place = ((Double, Double)) -> (Double, Double)
+
+@Test func theTypeToolsDrawOnTheLettersAndPressTheLetterUnderThePointer() throws {
+    for (name, body) in [("type", pointText), ("type_on_path", pathText)] {
+        let y = name == "type" ? 140.0 : 150.0
+        func open(_ doc: Document, _ place: Place, _ view: View) throws -> (first: Int?, ends: [Int?], boxes: CGRect, caret: CGRect) {
+            let model = Model(document: doc), ctx = context(model)
+            view.set(model)
+            let tool: any CanvasTool = name == "type" ? TypeTool() : TypeOnPathTool()
+            func press(_ p: (Double, Double)) -> Int? {
+                click(tool, ctx, view.at(place(p)))
+                return (tool as? TypeTool)?.currentSession?.insertion ?? (tool as? TypeOnPathTool)?.currentSession?.insertion
+            }
+            // The text's own right end, then both ends of the text already open.
+            let width = (try #require(doc.layers[0].children.first)).bounds.width
+            let right = name == "type" ? 75 + width - 1 : 75 + pathLetters()
+            let first = press((right, y)), ends = [press((75.5, y)), press((right, y))]
+            let s = try #require((tool as? TypeTool)?.currentSession ?? (tool as? TypeOnPathTool)?.currentSession, "still open")
+            let caret = try #require(try { s.blinkEpochMs = textEditNowMs(); return try drawnBox(tool, ctx, isCaret) }(), "a caret")
+            s.selectAll()
+            return (first, ends, try #require(try drawnBox(tool, ctx, isHighlight), "highlights"), caret)
+        }
+        let plain = try open(oneText(body("")), { $0 }, views[0])
+        #expect(plain.first == 7 && plain.ends == [0, 7], "\(name): the last letter's end, then both ends: \(plain)")
+        // One line of 30 points, 0.8 of it above y 150, which the letters stand on.
+        let top = 126.0
+        #expect(abs(plain.caret.minY - top) <= 1.5 && abs(plain.caret.maxY - top - 30) <= 1.5, "\(name): \(plain.caret)")
+        #expect(abs(plain.boxes.minX - 75) <= 1.5 && abs(plain.boxes.minY - top) <= 1.5 && abs(plain.boxes.maxY - top - 30) <= 1.5, "\(name): \(plain.boxes)")
+        #expect(abs(plain.boxes.maxX - plain.caret.midX) <= 1.5, "\(name): the caret after the last letter: \(plain)")
+        var cases: [(String, Document, Double, Place)] = [
+            ("plain", oneText(body("")), 1, { $0 }), ("turned", oneText(body(turned)), 1, quarter),
+            ("in a turned layer", oneText(body(""), layer: turned), 1, quarter),
+            ("twice as big", oneText(body(" transform=\"scale(2)\"")), 2, { (2 * $0.0, 2 * $0.1) })]
+        if name == "type_on_path" {
+            let down = body("").replacingOccurrences(of: "L300,200", with: "L100,400")
+            cases.append(("on a path that runs down", oneText(down), 1, quarter))
+        }
+        for (what, doc, size, place) in cases {
+            for view in views {
+                let got = try open(doc, place, view)
+                func on(_ r: CGRect) -> CGRect { boxed(r) { view.at(place($0)) } }
+                // Two pictures, each true to a pixel, one of them magnified.
+                let by = 1 + 1.5 * size * view.zoom
+                let at = "\(name) \(what) at \(view.zoom)"
+                #expect(got.first == plain.first && got.ends == plain.ends, "\(at): the letters pressed: \(got)")
+                #expect(near(got.boxes, on(plain.boxes), by), "\(at): boxes \(got.boxes) want \(on(plain.boxes))")
+                #expect(near(got.caret, on(plain.caret), by), "\(at): caret \(got.caret) want \(on(plain.caret))")
+                #expect(min(got.caret.width, got.caret.height) <= 3, "\(at): the caret is as wide on screen: \(got.caret)")
+            }
+        }
+    }
+}
+/// How wide "letters" is at 30 points, as the path tool lays it out.
+private func pathLetters() -> Double {
+    "letters".reduce(0) { $0 + makeMeasurer(family: "sans-serif", weight: "normal", style: "normal", size: 30)(String($1)) }
+}
+
+/// A path dragged with Type on a Path lands under the pointer, and its start
+/// handle is pressed and dragged where it is drawn, at any view.
+@Test func typeOnAPathWorksUnderThePointerAtAnyView() throws {
+    for view in views {
+        let model = Model(), ctx = context(model), tool = TypeOnPathTool()
+        view.set(model)
+        func path() throws -> TextPath {
+            guard case .textPath(let t)? = model.document.layers[0].children.first else { throw CancellationError() }
+            return t
+        }
+        drag(tool, ctx, view.at((50, 60)), view.at((150, 60)))
+        guard case .moveTo(50, 60)? = try path().d.first, case .curveTo(_, _, _, _, 150, 60)? = try path().d.last else {
+            Issue.record("at \(view.zoom): \(try path().d)"); continue
+        }
+        _ = tool.onKeyEvent(ctx, "Escape", KeyMods())
+        drag(tool, ctx, view.at((50, 60)), view.at((150, 60)))
+        #expect(abs(try path().startOffset - 1) < 1e-6, "at \(view.zoom): the handle went to the end")
+    }
+}
+
+/// What a moved or turned text keeps of its own: a press inside it while typing
+/// stays in the session, its start handle is where it is drawn, and a turned
+/// path becomes text at the point pressed.
+@Test func aTurnedTextIsOneSessionWithItsHandleInPlace() throws {
+    for (body, x, tool) in [(pointText(turned), 85.0, TypeTool() as any CanvasTool), (pathText(turned), 75.0, TypeOnPathTool())] {
+        let model = Model(document: oneText(body)), ctx = context(model)
+        let before = model.document
+        click(tool, ctx, (x, 150.5))
+        _ = tool.onKeyEvent(ctx, "X", KeyMods())
+        click(tool, ctx, (x, 220))
+        _ = tool.onKeyEvent(ctx, "Y", KeyMods())
+        _ = tool.onKeyEvent(ctx, "Escape", KeyMods())
+        #expect(model.document != before)
+        model.undo()
+        #expect(model.document.layers == before.layers && !model.canUndo, "one session, one step")
+    }
+    func selected(_ body: String) -> (Model, ToolContext, TypeOnPathTool) {
+        let model = Model(document: oneText(body))
+        Controller(model: model).selectElement([0, 0])
+        return (model, context(model), TypeOnPathTool())
+    }
+    func offset(_ m: Model) -> Double? {
+        guard case .textPath(let t)? = m.document.layers[0].children.first else { return nil }
+        return t.startOffset
+    }
+    // The handle: drawn, pressed and dragged where the path is.
+    let (_, c0, t0) = selected(pathText()), (m1, c1, t1) = selected(pathText(" transform=\"translate(0,100)\""))
+    let a = try #require(try drawnBox(t0, c0, isHandle)), b = try #require(try drawnBox(t1, c1, isHandle))
+    #expect(near(b, a.offsetBy(dx: 0, dy: 75), 1), "the handle moved with its path: \(a) \(b)")
+    let (m2, c2, t2) = selected(pathText(turned))
+    for (m, c, t, from, to) in [(m1, c1, t1, (75.0, 225.0), (225.0, 225.0)), (m2, c2, t2, (75.0, 150.0), (75.0, 300.0))] {
+        drag(t, c, from, to)
+        #expect(abs((offset(m) ?? -1) - 1) < 1e-6, "dragged to the end: \(String(describing: offset(m)))")
+    }
+    // A turned path, pressed at its middle.
+    let model = Model(document: oneText("<path d=\"M100,200 L300,200\" fill=\"none\" stroke=\"rgb(0,0,0)\"\(turned)/>"))
+    click(TypeOnPathTool(), context(model), (75, 225))
+    #expect(abs((offset(model) ?? -1) - 0.5) < 1e-6, "the text starts where it was pressed: \(String(describing: offset(model)))")
+}
+
+/// While typing on a path a press this close to it moves the caret, as the web
+/// and Windows have it: the letters stand up to a line away from the curve.
+@Test func aPressOnTheLettersOfAPathTextStaysInIt() throws {
+    for (from, stays) in [(19.0, true), (21.0, false)] {
+        let model = Model(document: oneText(pathText())), ctx = context(model), tool = TypeOnPathTool()
+        click(tool, ctx, (75.5, 150))
+        let s = try #require(tool.currentSession)
+        click(tool, ctx, (75 + pathLetters(), 150 - from))
+        #expect((tool.currentSession === s) == stays, "\(from) from the curve")
+        if stays { #expect(s.insertion == 7) }
+    }
+}
+
+/// Row 540: letters on a path stand on it, baseline on the curve (TYPE_TOOL.md),
+/// so the caret and the highlights above are on the letters.
+@Test func lettersOnAPathStandOnIt() throws {
+    let doc = oneText("<text font-size=\"60\" fill=\"rgb(0,0,0)\"><textPath path=\"M100,200 L300,200\">HxH</textPath></text>")
+    let letters = try #require(try pictureBox({ drawElement($0, doc.layers[0].children[0]) }, isCaret))
+    #expect(abs(letters.maxY - 150) <= 1, "nothing hangs below the curve: \(letters)")
+    #expect(letters.minY > 112 && letters.minY < 122, "a capital of size 45 above it: \(letters)")
 }

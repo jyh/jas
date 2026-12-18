@@ -2222,7 +2222,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
             ctx.saveGState()
             ctx.translateBy(x: px, y: py)
             ctx.rotate(by: angle)
-            ctx.textPosition = CGPoint(x: -cw / 2, y: v.fontSize / 3)
+            ctx.textPosition = CGPoint(x: -cw / 2, y: 0)
             CTLineDraw(line, ctx)
             ctx.restoreGState()
             // letter_spacing / kerning both express as Nem; add to the
@@ -4523,7 +4523,7 @@ class CanvasNSView: NSView {
 /// `hitTestPathCurve` closure; it is a free function so a test binds the
 /// production walk, not one of its own. Rust `hit_test_path_curve`.
 func hitTestPathCurve(in document: Document, x: Double, y: Double) -> (ElementPath, Element)? {
-    topElementToOpen(document) { e in
+    topElementToOpen(document, x, y) { e, x, y in
         switch e {
         case .path(let v): return pathDistanceToPoint(v.d, px: x, py: y) <= hitRadius + 2
         case .textPath(let v): return pathDistanceToPoint(v.d, px: x, py: y) <= hitRadius + 2
