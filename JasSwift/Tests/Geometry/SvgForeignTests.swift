@@ -14,11 +14,15 @@ private func text(_ body: String) -> Text? {
     Issue.record("expected a text"); return nil
 }
 
-/// A tree as a list of lines: each element, what it says and its own letters.
-private func lines(_ n: XMLElement) -> [String] {
-    let says = (n.attributes ?? []).map { "\($0.name ?? "")=\($0.stringValue ?? "")" }.sorted()
-    return ["\(n.name ?? "") \(says) \(svgOwnText(n).debugDescription)"]
-        + (n.children ?? []).compactMap { $0 as? XMLElement }.flatMap(lines)
+/// A tree as a list of nodes, each with its words; where a text's lines are
+/// placed is said by tspans that are no part of it (`SvgLines.swift`).
+private func nodes(_ n: XMLElement) -> [String] {
+    let says = (n.attributes ?? []).filter { $0.name != svgLinesMark }.map { "\($0.name ?? "")=\($0.stringValue ?? "")" }.sorted()
+    let words = (n.stringValue ?? "").replacingOccurrences(of: svgGapMark, with: "")
+    return ["\(n.name ?? "") \(says) \(words.debugDescription)"]
+        + (n.children ?? []).compactMap { $0 as? XMLElement }
+            .filter { !($0.name == "tspan" && ($0.attribute(forName: "x") != nil || $0.attribute(forName: "display") != nil)) }
+            .flatMap(nodes)
 }
 
 private let svgFixtures = URL(fileURLWithPath: #filePath)
@@ -42,17 +46,17 @@ private let svgFixtures = URL(fileURLWithPath: #filePath)
     for f in try FileManager.default.contentsOfDirectory(at: svgFixtures, includingPropertiesForKeys: nil) where f.pathExtension == "svg" {
         let saved = documentToSvg(svgToDocument(try String(contentsOf: f, encoding: .utf8)))
         guard let tree = svgRootElement(saved) else { Issue.record("\(f.lastPathComponent) does not reopen"); continue }
-        let before = lines(tree)
+        let before = nodes(tree)
         settleForeignSvg(tree, unit: 0.75)
-        #expect(lines(tree) == before, "\(f.lastPathComponent)")
+        #expect(nodes(tree) == before, "\(f.lastPathComponent)")
         seen += before.count
     }
     #expect(seen > 500)
     // The control: a file from another program is changed.
     let foreign = try #require(svgRootElement(try String(contentsOf: svgFixtures.appendingPathComponent("foreign_text.svg"), encoding: .utf8)))
-    let before = lines(foreign)
+    let before = nodes(foreign)
     settleForeignSvg(foreign, unit: 0.75)
-    #expect(lines(foreign) != before)
+    #expect(nodes(foreign) != before)
 }
 
 @Test func aNumberEndsWhereTheNextCanOnlyBegin() {
@@ -152,6 +156,10 @@ private let svgFixtures = URL(fileURLWithPath: #filePath)
     let doc = Document(layers: [Layer(children: [.text(Text(x: 0, y: 0, tspans: tspans))])])
     guard case .text(let t) = svgToDocument(documentToSvg(doc)).layers[0].children[0] else { Issue.record("expected a text"); return }
     #expect(t.tspans.map(\.content) == ["one", " ", "two"])
+    // However the file writes the space.
+    for space in [" ", "&#32;", "&#x20;", "&#010;", "&#xA;"] {
+        #expect(text("<text><tspan font-weight=\"bold\">one</tspan><tspan>\(space)</tspan><tspan>two</tspan></text>")?.content == "one two", "\(space)")
+    }
 }
 
 @Test func aStyleMayKeepTheSpaces() {

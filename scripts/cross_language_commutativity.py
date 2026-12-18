@@ -83,6 +83,10 @@ FIXTURE_NAMES = [
     # whole-corpus law in `ffi_paint.rs`); those two are carried by each
     # port's every-field arm, so their cross-port spelling is NOT pinned here.
     "text_tspan_character_attrs",
+    # Row 550: a text of several lines, each line written where the saving port
+    # draws it. The places are the writer's and the words must be the reader's,
+    # whichever port each is.
+    "text_lines", "text_lines_placed",
 ]
 
 

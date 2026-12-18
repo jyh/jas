@@ -205,10 +205,39 @@ so round-trips are byte-stable:
   consecutive whitespace between tspans is collapsed per SVG
   rules. jas-written SVG is always the former case. (Indentation
   between two tspans, a line end and what follows it, is never
-  content.) A flat `<text>` is written without `xml:space`, so one
-  that carries the four attributes jas always writes there
-  (`font-family`, `font-size`, `fill`, `stroke`) is read as if it
-  said `"preserve"`.
+  content.) A flat `<text>` of one line is written without
+  `xml:space` unless a reader would fold its spaces, and no file
+  before 2026-12-18 said so, so one that carries the four attributes
+  jas always writes there (`font-family`, `font-size`, `fill`,
+  `stroke`) is read as if it said `"preserve"`.
+- **A text of several lines is written line by line.** SVG has no
+  line end (a program that reads one in a text draws a space) and no
+  other program wraps area text, so the words alone would be one long
+  line everywhere else. Such a `<text>` says `jas:lines="placed"`,
+  and inside it and each of its tspans:
+  - the letters that begin a line are in a tspan that says `x` and
+    `y` and no more: the line's place as this app draws it (its
+    indent, alignment and leading; the first line on the `<text>`'s
+    own `y`);
+  - a line end is in a tspan that says `display="none"` and no more,
+    as `&#10;`: it is in the file and no program draws it. A line
+    that only wrapped ends with none.
+
+  ```svg
+  <text x="10" y="20" ... xml:space="preserve" jas:lines="placed"><tspan x="10" y="20">one</tspan><tspan display="none">&#10;</tspan><tspan x="10" y="36">two</tspan></text>
+  ```
+
+  On import those tspans are taken away and their words are those of
+  the text or the tspan around them, so the same text comes back,
+  whatever font measured the wraps. A text of one line at its own `x`
+  is written as before. Without the mark (another program wrote the
+  file, or edited it and dropped the mark) placed tspans are read as
+  any program's: lines evenly under one another become one text with
+  line ends. NOT written: a justified line's stretched spaces, the
+  hyphen of a word broken by hyphenation, and list markers, which
+  other programs still do not draw. The vector is
+  `test_fixtures/svg/text_lines_placed.svg`, the bytes both active
+  ports write.
 - The letters beside a tspan are content too: `Total <tspan
   font-weight="bold">42</tspan> items` imports as three tspans, the
   first and last overriding nothing. A link (`<a>`) among the

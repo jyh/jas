@@ -52,13 +52,18 @@ def _fmt(v: float) -> str:
 # JSON building helpers                                               #
 # ------------------------------------------------------------------ #
 
+def _json_string(v: str) -> str:
+    """A JSON string, a line end in it escaped too. Mirrors Rust
+    ``json_escape_string``."""
+    return json.dumps(v, ensure_ascii=False)
+
+
 class _JsonObj:
     def __init__(self):
         self._entries: list[tuple[str, str]] = []
 
     def str(self, key: str, v: str):
-        escaped = v.replace("\\", "\\\\").replace('"', '\\"')
-        self._entries.append((key, f'"{escaped}"'))
+        self._entries.append((key, _json_string(v)))
 
     def num(self, key: str, v: float):
         self._entries.append((key, _fmt(v)))
@@ -107,8 +112,7 @@ def _canonical_value(v) -> str:
     if isinstance(v, (int, float)):
         return _fmt(float(v))
     if isinstance(v, str):
-        escaped = v.replace("\\", "\\\\").replace('"', '\\"')
-        return f'"{escaped}"'
+        return _json_string(v)
     if isinstance(v, (list, tuple)):
         return _json_array([_canonical_value(x) for x in v])
     if isinstance(v, dict):

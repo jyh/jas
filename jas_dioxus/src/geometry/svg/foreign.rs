@@ -1050,6 +1050,10 @@ mod tests {
         let t = text(svg);
         assert_eq!(words(&t.tspans), ["one", " ", "two"]);
         assert_eq!(words(&tspans_from_svg_fragment(&tspans_to_svg_fragment(&t.tspans)).unwrap()), ["one", " ", "two"]);
+        // However the file writes the space.
+        for space in [" ", "&#32;", "&#x20;", "&#010;", "&#xA;"] {
+            assert_eq!(text(&format!("<text><tspan font-weight=\"bold\">one</tspan><tspan>{space}</tspan><tspan>two</tspan></text>")).content(), "one two", "{space}");
+        }
     }
 
     /// A style may say to keep the spaces, or a group above.
