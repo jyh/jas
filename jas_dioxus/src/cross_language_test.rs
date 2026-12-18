@@ -349,6 +349,8 @@ pub(crate) mod tests {
             // Row 548: the twins of foreign_shapes.svg and foreign_text.svg,
             // as the pair above.
             "foreign_shapes_plain", "foreign_text_plain",
+            // Row 550: the old spelling of text_lines_placed.svg, as the pair above.
+            "text_lines",
             // Symbols P1 (SYMBOLS.md §10): a <defs> master (m1) + an instance
             // (<use> -> i1) parses to the canonical `symbols` array + the
             // layer's reference. Rust is the canonical generator.
@@ -423,6 +425,7 @@ pub(crate) mod tests {
             "css_class_paint", "css_class_paint_inlined",
             "inherited_paint", "inherited_paint_inlined",
             "foreign_shapes", "foreign_shapes_plain", "foreign_text", "foreign_text_plain",
+            "text_lines", "text_lines_placed",
         ];
         for name in &names {
             assert_svg_roundtrip(name);
@@ -484,6 +487,22 @@ pub(crate) mod tests {
         assert_svg_parse("foreign_text_plain");
         assert_svg_parse("foreign_text");
         assert_eq!(read_fixture("expected/foreign_text.json"), read_fixture("expected/foreign_text_plain.json"));
+    }
+
+    /// Row 550: a text of several lines is saved with each line at its own
+    /// place, as every program draws it, and opens as the text it was. The
+    /// `<text>`s of text_lines_placed.svg are the bytes both ports write.
+    #[test]
+    fn a_text_of_several_lines_is_saved_line_by_line() {
+        assert_svg_parse("text_lines");
+        assert_svg_parse("text_lines_placed");
+        assert_eq!(read_fixture("expected/text_lines.json"), read_fixture("expected/text_lines_placed.json"));
+        let texts = |svg: &str| svg.lines().map(str::trim).filter(|l| l.starts_with("<text")).map(String::from).collect::<Vec<_>>();
+        let saved = document_to_svg(&svg_to_document(&read_fixture("svg/text_lines.svg")));
+        let (got, want) = (texts(&saved), texts(&read_fixture("svg/text_lines_placed.svg")));
+        assert_eq!(want.len(), 15);
+        for (g, w) in got.iter().zip(&want) { assert_eq!(g, w); }
+        assert_eq!(got.len(), want.len());
     }
 
     #[test]

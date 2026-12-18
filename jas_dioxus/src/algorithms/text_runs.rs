@@ -310,6 +310,45 @@ fn cased(e: &crate::geometry::element::TextElem, t: &crate::geometry::tspan::Tsp
     if out.chars().count() == t.content.chars().count() { out } else { t.content.clone() }
 }
 
+/// The distance from one line to the next, for an element drawn at `size`: its
+/// `line_height` in pt, or Auto, the first paragraph wrapper's
+/// `jas:auto-leading` percent of the size, else the size.
+fn leading(e: &crate::geometry::element::TextElem, size: f64) -> f64 {
+    if !e.line_height.is_empty() {
+        return crate::geometry::tspan::parse_pt(&e.line_height).unwrap_or(size);
+    }
+    e.tspans.iter()
+        .find(|t| t.jas_role.as_deref() == Some("paragraph"))
+        .and_then(|t| t.jas_auto_leading)
+        .map_or(size, |pct| size * pct / 100.0)
+}
+
+/// The layout any text is drawn by, flat or styled: the flat path's (words
+/// measured whole) where every letter is in the element's own face with no
+/// spacing, else the plan's (each letter in its own face). A value that does
+/// not read is as if it were not there. For what has to know where each line
+/// is without drawing it (the file's placed lines).
+pub fn layout_as_drawn(
+    e: &crate::geometry::element::TextElem,
+    measurer: &dyn Fn(&RunFace) -> Box<dyn Fn(&str) -> f64>,
+) -> TextLayout {
+    let (scale, _) = baseline_shift(e).unwrap_or((1.0, 0.0));
+    let base = RunFace { size: e.font_size * scale, ..element_face(e) };
+    let spacing = letter_spacing(e, base.size).unwrap_or(0.0);
+    let measure = measurer(&base);
+    let shown: Vec<String> = e.tspans.iter().map(|t| cased(e, t)).collect();
+    let content = shown.concat();
+    let widths: Option<Vec<f64>> = (!e.render_is_flat() || spacing != 0.0).then(|| {
+        e.tspans.iter().zip(&shown).filter(|(_, text)| !text.is_empty()).flat_map(|(t, text)| {
+            let m = measurer(&run_face(e, t, scale));
+            text.chars().map(|c| m(&c.to_string()) + spacing).collect::<Vec<_>>()
+        }).collect()
+    });
+    let segments = crate::algorithms::text_layout_paragraph::build_segments_from_text(&e.tspans, &content, e.is_area_text());
+    crate::algorithms::text_layout::layout_with_paragraphs_widths(
+        &content, if e.is_area_text() { e.width } else { 0.0 }, leading(e, base.size), &segments, &*measure, widths.as_deref())
+}
+
 /// The whole plan a renderer draws: the runs of every line, then the
 /// markers. Every x and baseline is relative to the element's origin.
 #[derive(Debug, Clone, PartialEq)]
@@ -446,17 +485,7 @@ pub fn plan(
         let m = measurer(&run_face(e, t, scale))?;
         widths.extend(text.chars().map(|c| m(&c.to_string()) + spacing));
     }
-    let leading = if e.line_height.is_empty() {
-        match e.tspans.iter()
-            .find(|t| t.jas_role.as_deref() == Some("paragraph"))
-            .and_then(|t| t.jas_auto_leading)
-        {
-            Some(pct) => base.size * pct / 100.0,
-            None => base.size,
-        }
-    } else {
-        crate::geometry::tspan::parse_pt(&e.line_height).unwrap_or(base.size)
-    };
+    let leading = leading(e, base.size);
     let max_w = if e.is_area_text() { e.width } else { 0.0 };
     let segments = crate::algorithms::text_layout_paragraph::build_segments_from_text(
         &e.tspans, &content, e.is_area_text());

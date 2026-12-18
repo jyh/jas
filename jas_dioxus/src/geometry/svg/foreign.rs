@@ -22,7 +22,7 @@
 //! `foreign_text.svg` and `inherited_paint.svg`, each against a twin written
 //! as this app writes.
 
-use super::{fmt, strip_ns, XmlNode};
+use super::{fmt, lines, strip_ns, XmlNode};
 use std::collections::HashMap;
 
 /// The paint SVG hands down: what a shape does not name is its parent's.
@@ -595,7 +595,10 @@ fn is_ours(node: &XmlNode) -> bool {
 }
 
 fn settle_text(node: &mut XmlNode, mut here: Above) {
-    let ours = is_ours(node);
+    let placed = node.attrs.remove(lines::MARK).is_some();
+    // This app gives letters a place only under its mark.
+    let ours = is_ours(node) && (placed || !lines::has_places(node));
+    if ours && placed { lines::take_away(node); }
     here.keep_spaces |= ours;
     let mut start = Place::default();
     if !ours {
@@ -882,13 +885,22 @@ mod tests {
         t
     }
 
-    /// A tree as a list of lines, the pieces of text aside: they are the
-    /// node's own `text` a second time.
-    fn lines(n: &XmlNode, out: &mut Vec<String>) {
-        let mut attrs: Vec<_> = n.attrs.iter().collect();
+    /// Every letter under a node, in order.
+    fn words(n: &XmlNode) -> String {
+        let inner: String = n.children.iter().map(words).collect();
+        // The pieces of a node's own text are that text a second time.
+        if n.children.iter().any(|c| c.tag == TEXT) { inner } else { n.text.clone() + &inner }
+    }
+
+    /// A tree as a list of nodes, each with its words; where a text's lines are
+    /// placed is said by tspans that are no part of it (`svg/lines.rs`).
+    fn nodes(n: &XmlNode, out: &mut Vec<String>) {
+        let mut attrs: Vec<_> = n.attrs.iter().filter(|(k, _)| *k != super::lines::MARK).collect();
         attrs.sort();
-        out.push(format!("{} {attrs:?} {:?}", n.tag, n.text));
-        for c in n.children.iter().filter(|c| c.tag != TEXT) { lines(c, out); }
+        out.push(format!("{} {attrs:?} {:?}", n.tag, words(n)));
+        for c in n.children.iter().filter(|c| c.tag != TEXT && !(c.tag == "tspan" && ["x", "display"].iter().any(|p| c.attrs.contains_key(*p)))) {
+            nodes(c, out);
+        }
     }
 
     /// What a program writes before the root does not hide it, and a web page
@@ -914,9 +926,9 @@ mod tests {
             let saved = document_to_svg(&svg_to_document(&std::fs::read_to_string(&f).unwrap()));
             let (mut before, mut after) = (Vec::new(), Vec::new());
             let mut tree = parse_xml(&saved).unwrap();
-            lines(&tree, &mut before);
+            nodes(&tree, &mut before);
             settle(&mut tree, 0.75);
-            lines(&tree, &mut after);
+            nodes(&tree, &mut after);
             assert_eq!(after, before, "{}", f.display());
             seen += before.len();
         }
@@ -924,9 +936,9 @@ mod tests {
         // The control: a file from another program is changed.
         let mut tree = parse_xml(&std::fs::read_to_string(format!("{dir}/foreign_text.svg")).unwrap()).unwrap();
         let (mut before, mut after) = (Vec::new(), Vec::new());
-        lines(&tree, &mut before);
+        nodes(&tree, &mut before);
         settle(&mut tree, 0.75);
-        lines(&tree, &mut after);
+        nodes(&tree, &mut after);
         assert_ne!(after, before);
     }
 
