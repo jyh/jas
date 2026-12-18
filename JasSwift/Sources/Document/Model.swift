@@ -1225,8 +1225,10 @@ public class Model: ObservableObject {
     // (TYPE_TOOL.md, Other commands while typing). Mirrors Rust's
     // `begin_typing` .. `end_typing`.
 
-    /// A session opens on the text at its path.
+    /// A session opens on the text at its path. One already open is over.
     public func beginTyping(_ session: TextEditSession) {
+        currentEditSession?.isOpen = false
+        currentEditSession?.sendKey = nil
         beginGesture()
         currentEditSession = session
     }
@@ -1245,10 +1247,15 @@ public class Model: ObservableObject {
     }
 
     /// The change that makes the document `doc`. One that changes nothing in
-    /// the text (a Backspace before the first letter) is no edit.
+    /// the text (a Backspace before the first letter) is no edit. The session's
+    /// own Undo may have changed even so (the same letters pasted over
+    /// themselves), so the Edit menu is told.
     public func writeTyping(_ doc: Document) {
         if let s = currentEditSession, pathIsValid(document, s.path), pathIsValid(doc, s.path),
-           document.getElement(s.path) == doc.getElement(s.path) { return }
+           document.getElement(s.path) == doc.getElement(s.path) {
+            objectWillChange.send()
+            return
+        }
         typingEvent { setDocument(doc) }
     }
 

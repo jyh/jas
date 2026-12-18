@@ -1206,7 +1206,7 @@ mod tests {
         let corpus: serde_json::Value = serde_json::from_str(
             include_str!(concat!("../../../test_fixtures/", "text_session/other_commands.json"))).unwrap();
         let cases = corpus["cases"].as_array().unwrap();
-        assert!(cases.len() >= 13, "the corpus shrank");
+        assert!(cases.len() >= 15, "the corpus shrank");
         let mut wrong = vec![];
         for (c, kind) in cases.iter().flat_map(|c| [(c, ToolKind::Type), (c, ToolKind::TypeOnPath)]) {
             let at = format!("{kind:?} {}", c["name"]);
@@ -1231,10 +1231,9 @@ mod tests {
             for act in c["do"].as_array().unwrap() {
                 let mut params = act["params"].as_object().cloned().unwrap_or_default();
                 // As `clipboard_read_and_paste`: the session is asked first.
-                if let Some(clip) = act["clipboard"].as_str() {
-                    let tab = st.tab_mut().unwrap();
-                    if tab.tools.get_mut(&kind).unwrap().paste_text(&mut tab.model, clip) { continue; }
-                    params.insert("clipboard".into(), clip.into());
+                if let Some(clip) = act.get("clipboard") {
+                    if crate::workspace::clipboard::paste_into_session(&mut st, clip.as_str()) { continue; }
+                    params.insert("clipboard".into(), clip.clone());
                 }
                 crate::interpreter::renderer::dispatch_action(act["action"].as_str().unwrap(), &params, &mut st);
             }

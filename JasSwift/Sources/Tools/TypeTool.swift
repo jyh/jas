@@ -248,6 +248,8 @@ class TypeTool: CanvasTool {
 
     func pasteText(_ ctx: ToolContext, _ text: String) -> Bool {
         guard let s = session else { return false }
+        // Nothing to paste is the session's to do nothing with.
+        if text.isEmpty { return true }
         // Rich-paste preference:
         //   1. Session-scoped tspan clipboard (within-session copy/paste).
         //   2. Rich-format pasteboard (application/x-jas-tspans, then

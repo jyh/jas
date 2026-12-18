@@ -140,7 +140,9 @@ Every Paste item is the session's: Paste in Place and Paste,
 Preserving Layers put the text at the caret too. Artwork on the
 clipboard (a copied shape) is not letters, so the session declines
 it and the paste is the document's, by the rule below: the shape is
-pasted and selected, and typing ends.
+pasted and selected, and typing ends. With no text on the
+clipboard there is nothing to paste: the session takes it and
+nothing changes, selected letters included.
 
 ## Other commands while typing
 
@@ -164,6 +166,10 @@ is typed next is a third step. Zoom is no document command, so the
 text typed on both sides of it stays one step. A document command
 that finds nothing to do (Ungroup, on a text) adds no step, but the
 text before it and the text after it are two.
+
+Typing also ends with its document. When that is closed, or another
+is opened in its place, nothing of the session goes with the tool
+into the next one.
 
 `test_fixtures/text_session/other_commands.json` holds the cases.
 

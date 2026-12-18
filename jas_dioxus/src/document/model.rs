@@ -175,6 +175,14 @@ struct Typing {
     open: std::rc::Rc<std::cell::Cell<bool>>,
 }
 
+/// Typing is over when its record goes, however it goes: the session ends, or
+/// the document it was typed in is replaced, or another session takes its place.
+impl Drop for Typing {
+    fn drop(&mut self) {
+        self.open.set(false);
+    }
+}
+
 /// A copy of the Model (a dry run) is another document: what happens to its
 /// text must not close the session of the one being typed in.
 impl Clone for Typing {
@@ -1433,9 +1441,7 @@ impl Model {
     /// when nothing was.
     pub fn end_typing(&mut self) {
         self.end_gesture();
-        if let Some(t) = self.typing.take() {
-            t.open.set(false);
-        }
+        self.typing = None;
         self.session_history = None;
     }
 

@@ -5,6 +5,8 @@
     {"name": "lock_ends_it", "do": [{"action": "lock"}], "goes_on": false, "after": ["rect", "text:abc locked"], "undo": [["rect", "text:abc"], ["rect"]]},
     {"name": "delete_ends_it", "do": [{"action": "delete_selection"}], "goes_on": false, "after": ["rect"], "undo": [["rect", "text:abc"], ["rect"]]},
     {"name": "make_instance_selects_the_instance", "do": [{"action": "make_instance"}], "goes_on": false, "after": ["rect", "text:abc", "reference"], "undo": [["rect", "text:abc"], ["rect"]]},
+    {"name": "nothing_pasted_is_nothing", "do": [{"action": "paste", "clipboard": ""}], "goes_on": true, "after": ["rect", "text:abcd"], "undo": [["rect"]]},
+    {"name": "a_clipboard_with_no_text_is_nothing", "do": [{"action": "paste", "clipboard": null}], "goes_on": true, "after": ["rect", "text:abcd"], "undo": [["rect"]]},
     {"name": "artwork_pasted_is_the_documents", "do": [{"action": "paste", "clipboard": "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\"/></svg>"}], "goes_on": false, "after": ["rect", "text:abc", "rect"], "undo": [["rect", "text:abc"], ["rect"]]},
     {"name": "two_commands_are_two_steps", "do": [{"action": "hide_selection"}, {"action": "show_all"}], "goes_on": false, "after": ["rect", "text:abc"], "undo": [["rect", "text:abc hidden"], ["rect", "text:abc"], ["rect"]]},
     {"name": "hiding_its_layer_ends_it", "do": [{"action": "toggle_all_layers_visibility"}], "goes_on": false, "after": ["rect hidden", "text:abc hidden"], "undo": [["rect", "text:abc"], ["rect"]]},

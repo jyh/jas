@@ -453,6 +453,15 @@ pub(crate) fn clipboard_write(text: String) {
     drop(text);
 }
 
+/// Offer a paste to the text being typed: true when a session took it. A
+/// clipboard with no text is nothing pasted, and the session's too; artwork is
+/// the document's (TYPE_TOOL.md).
+pub(crate) fn paste_into_session(st: &mut AppState, text: Option<&str>) -> bool {
+    let kind = st.active_tool;
+    let Some(tab) = st.tab_mut() else { return false };
+    tab.tools.get_mut(&kind).is_some_and(|t| t.is_editing() && t.paste_text(&mut tab.model, text.unwrap_or("")))
+}
+
 /// Read text from the system clipboard and paste it into the active tab.
 ///
 /// `offset` is applied to every pasted element in both axes (`paste_in_place`
@@ -501,22 +510,11 @@ pub(crate) fn clipboard_read_and_paste(
             return;
         }
 
-        // If a tool is in a text-editing session, send the plain text there.
-        let active_kind = st.active_tool;
-        let editing = st
-            .tab()
-            .and_then(|tab| tab.tools.get(&active_kind).map(|t| t.is_editing()))
-            .unwrap_or(false);
-        if editing
-            && let Some(text) = clipboard_text.clone() {
-                let Some(tab) = st.tab_mut() else { return; };
-                if let Some(tool) = tab.tools.get_mut(&active_kind)
-                    && tool.paste_text(&mut tab.model, &text) {
-                        drop(st);
-                        revision += 1;
-                        return;
-                    }
-            }
+        if paste_into_session(&mut st, clipboard_text.as_deref()) {
+            drop(st);
+            revision += 1;
+            return;
+        }
 
         // The paste itself is the ACTION's YAML (`doc.paste`): the read goes
         // in as `param.clipboard` EXACTLY as read (null for an unreadable

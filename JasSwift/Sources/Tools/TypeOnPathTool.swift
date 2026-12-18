@@ -282,6 +282,8 @@ class TypeOnPathTool: CanvasTool {
 
     func pasteText(_ ctx: ToolContext, _ text: String) -> Bool {
         guard let s = session else { return false }
+        // Nothing to paste is the session's to do nothing with.
+        if text.isEmpty { return true }
         let spliced = { [pasteboard] (tspans: [Tspan]) -> [Tspan]? in
             s.tryPasteTspans(tspans, text: text)
                 ?? richClipboardReadTspans(pasteboard: pasteboard).map { insertTspansAt(tspans, charPos: s.insertion, $0) }

@@ -212,8 +212,9 @@ private func describe(_ doc: Document) throws -> [String] {
             (tool as? TypeOnPathTool)?.pasteboard = pb
             for act in try #require(c["do"] as? [[String: Any]]) {
                 // As the menu: the session is asked first.
-                if let clip = act["clipboard"] as? String, let action = act["action"] as? String {
-                    pb.clearContents(); pb.setString(clip, forType: .string)
+                if let clip = act["clipboard"], let action = act["action"] as? String {
+                    pb.clearContents()
+                    if let clip = clip as? String { pb.setString(clip, forType: .string) }
                     if !MenuActions.runInTextSession(action, model: model) { EditClipboard.paste(action: action, model: model, pasteboard: pb) }
                     continue
                 }
@@ -632,4 +633,36 @@ private func pathLetters() -> Double {
     let letters = try #require(try pictureBox({ drawElement($0, doc.layers[0].children[0]) }, isCaret))
     #expect(abs(letters.maxY - 150) <= 1, "nothing hangs below the curve: \(letters)")
     #expect(letters.minY > 112 && letters.minY < 122, "a capital of size 45 above it: \(letters)")
+}
+
+/// Nothing pasted over selected letters leaves them, with either tool, and is
+/// still the session's paste.
+@Test func nothingPastedOverSelectedLettersLeavesThem() throws {
+    for tool in [TypeTool() as any CanvasTool, TypeOnPathTool()] {
+        let model = Model(), ctx = context(model)
+        drag(tool, ctx, (50, 50), (250, 50))
+        for k in ["a", "b", "c"] { _ = tool.onKeyEvent(ctx, k, KeyMods()) }
+        let s = try #require(model.currentEditSession)
+        s.selectAll()
+        let before = model.editHistory
+        #expect(tool.pasteText(ctx, ""), "the session's paste")
+        #expect(s.content == "abc" && s.hasSelection && model.editHistory == before)
+    }
+}
+
+/// A session that opens over another ends it; and a paste that leaves the same
+/// letters still tells the Edit menu, whose Undo it lit.
+@Test func theModelKeepsOneSessionAndTellsTheMenu() throws {
+    let (tool, model, ctx) = pressedOnHello()
+    let first = try #require(tool.currentSession)
+    tool.pasteboard = NSPasteboard.withUniqueName()
+    first.selectAll()
+    #expect(model.editHistory == (false, false), "CONTROL: nothing to undo yet")
+    var heard = 0
+    let sink = model.objectWillChange.sink { heard += 1 }
+    _ = tool.pasteText(ctx, "hello")
+    #expect(heard > 0 && model.editHistory == (true, false), "the menu is told Undo lit")
+    sink.cancel()
+    model.beginTyping(TextEditSession(path: first.path, target: .text, content: "hello", insertion: 0))
+    #expect(!first.isOpen && first.sendKey == nil, "the first session is over")
 }

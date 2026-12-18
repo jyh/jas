@@ -190,6 +190,8 @@ impl TypeTool {
     /// to the flat `insert` path.
     pub fn paste_text(&mut self, model: &mut Model, text: &str) -> bool {
         let Some(path) = self.session.as_ref().map(|s| s.path.clone()) else { return false };
+        // Nothing to paste is the session's to do nothing with.
+        if text.is_empty() { return true; }
         // Rich-paste preference order:
         //   1. Session-scoped tspan clipboard (fastest path, within-
         //      session cut/paste of an unchanged selection).
@@ -1109,6 +1111,25 @@ mod tests {
         tool.on_key_event(&mut model, "Y", KeyMods::default());
         let Some(Element::Text(t)) = model.document().get_element(&vec![0, 0, 0]) else { panic!("the text in the group") };
         assert_eq!((t.content().as_str(), tool.is_editing()), ("XYhello", true));
+    }
+
+    /// Nothing pasted over selected letters leaves them, with either tool, and
+    /// is still the session's paste.
+    #[test]
+    fn nothing_pasted_over_selected_letters_leaves_them() {
+        for mut tool in [Box::new(TypeTool::new()) as Box<dyn CanvasTool>, Box::new(crate::tools::type_on_path_tool::TypeOnPathTool::new())] {
+            let mut m = Model::default();
+            tool.on_press(&mut m, 50.0, 50.0, false, false);
+            tool.on_move(&mut m, 250.0, 50.0, false, false, true);
+            tool.on_release(&mut m, 250.0, 50.0, false, false);
+            for k in ["a", "b", "c"] { tool.on_key_event(&mut m, k, KeyMods::default()); }
+            let s = tool.edit_session_mut().expect("CONTROL: a session");
+            s.select_all();
+            let before = (s.content.clone(), s.history(), s.selection_range());
+            assert!(tool.paste_text(&mut m, ""), "the session's paste");
+            let s = tool.edit_session_mut().unwrap();
+            assert_eq!((s.content.clone(), s.history(), s.selection_range()), before);
+        }
     }
 
     /// Row 535 (TYPE_TOOL.md, What a click opens): `text_session/opening.json`,

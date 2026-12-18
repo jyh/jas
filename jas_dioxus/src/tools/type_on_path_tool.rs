@@ -176,6 +176,8 @@ impl TypeOnPathTool {
     /// Tspan-aware when the session clipboard still matches.
     pub fn paste_text(&mut self, model: &mut Model, text: &str) -> bool {
         let Some(path) = self.session.as_ref().map(|s| s.path.clone()) else { return false };
+        // Nothing to paste is the session's to do nothing with.
+        if text.is_empty() { return true; }
         // Rich-paste preference order:
         //   1. Session-scoped tspan clipboard (fastest path, within-
         //      session cut/paste of an unchanged selection).
