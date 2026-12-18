@@ -225,7 +225,7 @@ private func drawBrushedPath(_ ctx: CGContext, _ v: Path) -> Bool {
     // Row 410: the element's per-instance overrides are laid over the master
     // at render time (state.yaml stroke_brush_overrides), by the shared law.
     let brush = effectiveBrush(master: master, overrides: v.strokeBrushOverrides)
-    let color = v.stroke.map { cgColor($0.color) }
+    let color = v.stroke.map { cgColor($0) }
         ?? CGColor(red: 0, green: 0, blue: 0, alpha: 1)
     let strokeWeight = v.stroke?.width ?? 1.0
 
@@ -305,14 +305,22 @@ private func drawBrushedPath(_ ctx: CGContext, _ v: Path) -> Bool {
 
 // MARK: - Element drawing
 
-private func nsColor(_ c: Color) -> NSColor {
+private func cgColor(_ c: Color, opacity: Double) -> CGColor {
     let (r, g, b, a) = c.toRgba()
-    return NSColor(red: r, green: g, blue: b, alpha: _knockoutShapeOpaque ? 1 : a)
+    return CGColor(red: r, green: g, blue: b, alpha: _knockoutShapeOpaque ? 1 : a * opacity)
 }
 
-private func cgColor(_ c: Color) -> CGColor {
-    let (r, g, b, a) = c.toRgba()
-    return CGColor(red: r, green: g, blue: b, alpha: _knockoutShapeOpaque ? 1 : a)
+/// A paint's colour, as see-through as its colour and its own opacity make it.
+/// Everything a fill or a stroke draws takes its colour here: the body, a
+/// brush, a varying width, the arrowheads.
+private func cgColor(_ fill: Fill) -> CGColor { cgColor(fill.color, opacity: fill.opacity) }
+private func cgColor(_ stroke: Stroke) -> CGColor { cgColor(stroke.color, opacity: stroke.opacity) }
+
+/// The colour of a text's letters: no fill draws none, as for a shape.
+private func letterColor(_ fill: Fill?) -> NSColor {
+    guard let fill else { return .clear }
+    let (r, g, b, a) = fill.color.toRgba()
+    return NSColor(red: r, green: g, blue: b, alpha: _knockoutShapeOpaque ? 1 : a * fill.opacity)
 }
 
 // MARK: - A7 knockout SHAPE mode (the Swift spelling of jas_dioxus's
@@ -478,7 +486,7 @@ func cgFillRule(_ rule: FillRule) -> CGPathFillRule {
 
 private func setFill(_ ctx: CGContext, _ fill: Fill?) {
     if let fill = fill {
-        ctx.setFillColor(cgColor(fill.color))
+        ctx.setFillColor(cgColor(fill))
     }
 }
 
@@ -511,12 +519,12 @@ private func polyBBox(_ pts: [(Double, Double)]) -> CGRect {
 
 /// Build a CGGradient from a Gradient value, or nil if not renderable
 /// (freeform, or fewer than 2 stops).
-private func makeCGGradient(_ g: Gradient) -> CGGradient? {
+private func makeCGGradient(_ g: Gradient, opacity: Double = 1) -> CGGradient? {
     if g.type == .freeform || g.stops.count < 2 { return nil }
     var colors: [CGColor] = []
     var locs: [CGFloat] = []
     for stop in g.stops {
-        colors.append(cgColorFromHex(stop.color, alpha: _knockoutShapeOpaque ? 1 : stop.opacity / 100.0))
+        colors.append(cgColorFromHex(stop.color, alpha: _knockoutShapeOpaque ? 1 : stop.opacity / 100.0 * opacity))
         locs.append(CGFloat(stop.location / 100.0))
     }
     let cs = CGColorSpaceCreateDeviceRGB()
@@ -532,8 +540,8 @@ private func makeCGGradient(_ g: Gradient) -> CGGradient? {
 /// keeps its holes instead of having them flooded. `ctx.clip()` without
 /// a rule means winding, which is why this argument is not optional.
 private func fillCurrentPathWithGradient(_ ctx: CGContext, _ g: Gradient, _ bbox: CGRect,
-                                         _ fillRule: FillRule) {
-    guard let cgGradient = makeCGGradient(g) else { return }
+                                         _ fillRule: FillRule, opacity: Double) {
+    guard let cgGradient = makeCGGradient(g, opacity: opacity) else { return }
     ctx.saveGState()
     ctx.clip(using: cgFillRule(fillRule))
     switch g.type {
@@ -564,15 +572,16 @@ private func fillCurrentPathWithGradient(_ ctx: CGContext, _ g: Gradient, _ bbox
     ctx.restoreGState()
 }
 
-/// Apply stroke properties to the context. Returns (opacity, align).
+/// Apply stroke properties to the context, its opacity in its colour. Returns
+/// the alignment.
 ///
 /// The element-stroke counter-scale already divided `stroke.width` at the source
 /// (the element copy in `drawElementBody` via `counterScaledElement`), so this
 /// helper applies the width as-is — the element transform on the context no
 /// longer thickens it. See `counterScaledElement`.
-private func setStroke(_ ctx: CGContext, _ stroke: Stroke?) -> (Double, StrokeAlign) {
-    guard let stroke = stroke else { return (1.0, .center) }
-    ctx.setStrokeColor(cgColor(stroke.color))
+private func setStroke(_ ctx: CGContext, _ stroke: Stroke?) -> StrokeAlign {
+    guard let stroke = stroke else { return .center }
+    ctx.setStrokeColor(cgColor(stroke))
     let nominalWidth = stroke.align == .center ? stroke.width : stroke.width * 2.0
     ctx.setLineWidth(nominalWidth)
     switch stroke.linecap {
@@ -595,7 +604,7 @@ private func setStroke(_ ctx: CGContext, _ stroke: Stroke?) -> (Double, StrokeAl
     } else {
         ctx.setLineDash(phase: 0, lengths: [])
     }
-    return (stroke.opacity, stroke.align)
+    return stroke.align
 }
 
 /// Stroke the current path with alignment clipping.
@@ -832,7 +841,7 @@ private func fillAndStroke(_ ctx: CGContext, _ fill: Fill?, _ stroke: Stroke?,
     let cgRule: CGPathFillRule = cgFillRule(fillRule)
     if hasFill && hasStroke {
         setFill(ctx, fill)
-        let (_, align) = setStroke(ctx, stroke)
+        let align = setStroke(ctx, stroke)
         if align == .center && fillRule == .nonzero {
             ctx.drawPath(using: .fillStroke)
         } else if align == .center {
@@ -854,7 +863,7 @@ private func fillAndStroke(_ ctx: CGContext, _ fill: Fill?, _ stroke: Stroke?,
         setFill(ctx, fill)
         ctx.fillPath(using: cgRule)
     } else if hasStroke {
-        let (_, align) = setStroke(ctx, stroke)
+        let align = setStroke(ctx, stroke)
         strokeAligned(ctx, align)
     }
 }
@@ -926,16 +935,16 @@ func fillStrokeOrOutline(
         ctx.strokePath()
         return
     }
-    let strokeIsGradient = strokeGradient.flatMap(makeCGGradient) != nil
+    let strokeIsGradient = strokeGradient.flatMap { makeCGGradient($0) } != nil
     if let g = fillGradient, makeCGGradient(g) != nil {
         let savedPath = ctx.path
-        fillCurrentPathWithGradient(ctx, g, bbox, fillRule)
+        fillCurrentPathWithGradient(ctx, g, bbox, fillRule, opacity: fill?.opacity ?? 1)
         if let stroke = stroke {
             if let p = savedPath { ctx.addPath(p) }
             if strokeIsGradient, let sg = strokeGradient {
                 fillStrokedPathWithGradient(ctx, stroke: stroke, gradient: sg, bbox: bbox)
             } else {
-                let (_, align) = setStroke(ctx, stroke)
+                let align = setStroke(ctx, stroke)
                 strokeAligned(ctx, align)
             }
         }
@@ -982,7 +991,7 @@ private func fillStrokedPathWithGradient(
     // regions are all positively wound, so it fills with the winding rule
     // whatever the element declares. Even-odd here would cancel the
     // overlaps a stroke naturally produces (joins, self-crossings).
-    fillCurrentPathWithGradient(ctx, gradient, bbox, .nonzero)
+    fillCurrentPathWithGradient(ctx, gradient, bbox, .nonzero, opacity: stroke.opacity)
     ctx.restoreGState()
 }
 
@@ -1060,12 +1069,7 @@ private func drawSegmentedText(_ ctx: CGContext, _ v: Text) {
         .map(String.init)
         .filter { !$0.isEmpty && $0 != "none" }
 
-    let foreground: NSColor
-    if let fill = v.fill {
-        foreground = nsColor(fill.color)
-    } else {
-        foreground = .black
-    }
+    let foreground = letterColor(v.fill)
 
     // Line stride: explicit lineHeight ("Npt") wins; otherwise fall
     // back to the element's fontSize (Auto = 100% in segmented mode,
@@ -1456,9 +1460,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
         if outline {
             applyOutlineStyle(ctx)
         } else {
-            let (op, al) = setStroke(ctx, v.stroke)
-            strokeAlign = al
-            setElementAlpha(ctx, CGFloat(baseAlpha * op))
+            strokeAlign = setStroke(ctx, v.stroke)
         }
         // Shorten line for arrowheads
         var lx1 = v.x1, ly1 = v.y1, lx2 = v.x2, ly2 = v.y2
@@ -1476,7 +1478,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
         if !outline && !v.widthPoints.isEmpty, let s = v.stroke {
             renderVariableWidthLine(ctx, x1: lx1, y1: ly1, x2: lx2, y2: ly2,
                                    widthPoints: v.widthPoints,
-                                   strokeColor: cgColor(s.color), linecap: s.linecap)
+                                   strokeColor: cgColor(s), linecap: s.linecap)
         } else {
             ctx.move(to: CGPoint(x: lx1, y: ly1))
             ctx.addLine(to: CGPoint(x: lx2, y: ly2))
@@ -1488,7 +1490,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
             drawArrowheadsLine(ctx, x1: v.x1, y1: v.y1, x2: v.x2, y2: v.y2,
                               startName: s.startArrow.name, endName: s.endArrow.name,
                               startScale: s.startArrowScale, endScale: s.endArrowScale,
-                              strokeWidth: s.width, strokeColor: cgColor(s.color),
+                              strokeWidth: s.width, strokeColor: cgColor(s),
                               centerAtEnd: center)
         }
 
@@ -1519,7 +1521,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
                 .lineTo(v.x, v.y + v.height),
                 .closePath,
             ]
-            let (_, align) = setStroke(ctx, s)
+            let align = setStroke(ctx, s)
             let expanded = DashRenderer.expandDashedStroke(
                 path: cmds, dashArray: s.dashPattern, alignAnchors: true)
             for sub in expanded {
@@ -1613,7 +1615,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
                 // Variable-width stroke
                 renderVariableWidthPath(ctx, cmds: strokeCmds,
                                        widthPoints: v.widthPoints,
-                                       strokeColor: cgColor(s.color), linecap: s.linecap)
+                                       strokeColor: cgColor(s), linecap: s.linecap)
             } else if let s = strokeForDraw,
                       s.dashAlignAnchors,
                       !s.dashPattern.isEmpty,
@@ -1631,7 +1633,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
                     buildPath(ctx, v.d)
                     ctx.fillPath(using: cgFillRule(v.fillRule))
                 }
-                let (_, align) = setStroke(ctx, s)
+                let align = setStroke(ctx, s)
                 let expanded = DashRenderer.expandDashedStroke(
                     path: strokeCmds, dashArray: s.dashPattern, alignAnchors: true)
                 for sub in expanded {
@@ -1659,7 +1661,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
                 drawArrowheads(ctx, cmds: v.d,
                               startName: s.startArrow.name, endName: s.endArrow.name,
                               startScale: s.startArrowScale, endScale: s.endArrowScale,
-                              strokeWidth: s.width, strokeColor: cgColor(s.color),
+                              strokeWidth: s.width, strokeColor: cgColor(s),
                               centerAtEnd: center,
                               startSetback: startSb, endSetback: endSb)
             }
@@ -1692,12 +1694,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
                                bold: v.fontWeight == "bold",
                                italic: v.fontStyle == "italic" || v.fontStyle == "oblique",
                                size: effectiveFs)
-        let color: NSColor
-        if let fill = v.fill {
-            color = nsColor(fill.color)
-        } else {
-            color = .black
-        }
+        let color = letterColor(v.fill)
         var attrs: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: color,
@@ -2134,12 +2131,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
                                bold: v.fontWeight == "bold",
                                italic: v.fontStyle == "italic" || v.fontStyle == "oblique",
                                size: v.fontSize)
-        let color: NSColor
-        if let fill = v.fill {
-            color = nsColor(fill.color)
-        } else {
-            color = .black
-        }
+        let color = letterColor(v.fill)
         // Per-character path walk — baseline_shift / rotation / scale
         // would collide with the path-follow geometry, so they're
         // intentionally ignored for textPath (same as Rust / OCaml /
@@ -2307,15 +2299,12 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
             liveFill = nil
             liveStroke = nil
         }
-        var fillOp = 1.0
-        var strokeOp = 1.0
         var strokeAlign = StrokeAlign.center
         if outline {
             applyOutlineStyle(ctx)
         } else {
             setFill(ctx, liveFill)
-            fillOp = liveFill?.opacity ?? 1.0
-            (strokeOp, strokeAlign) = setStroke(ctx, liveStroke)
+            strokeAlign = setStroke(ctx, liveStroke)
         }
         if ps.contains(where: { $0.count >= 2 }) {
             ctx.beginPath()
@@ -2327,7 +2316,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
                 ctx.closePath()
             }
             if !outline && liveFill != nil {
-                setElementAlpha(ctx, CGFloat(baseAlpha * fillOp))
+                setElementAlpha(ctx, CGFloat(baseAlpha))
                 // ⛔ ROW EH. NOT a bare `ctx.fillPath()`, which means winding:
                 // these rings are the algorithm layer's own output and it
                 // declares them EVEN-ODD (BOOLEAN.md clause 4,
@@ -2342,7 +2331,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
                 ctx.fillPath(using: cgFillRule(FillRule(boolResultFillRule)))
             }
             if outline || liveStroke != nil {
-                setElementAlpha(ctx, CGFloat(baseAlpha * strokeOp))
+                setElementAlpha(ctx, CGFloat(baseAlpha))
                 // strokeAligned consumes the current path (clip/stroke);
                 // the path must be re-traced if both fill and stroke run.
                 if !outline && liveFill != nil {

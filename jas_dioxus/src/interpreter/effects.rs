@@ -5155,9 +5155,22 @@ fn artboard_resize_compute(
     (new_x, new_y, new_w, new_h)
 }
 
+/// One axis of a resize, `from` a start and a size `to` another, in whole
+/// points. The size is rounded, so two sides in proportion stay as near to it
+/// as they can, and is laid from the side that did not move. When both moved
+/// (Alt) the middle stays: they move alike.
+fn resized_in_whole_points(from: (f64, f64), to: (f64, f64)) -> (f64, f64) {
+    let (end, middle) = (from.0 + from.1, from.0 + from.1 / 2.0);
+    let size = to.1.round();
+    if (to.0 - from.0).abs() < 1e-9 { return (to.0.round(), size); }
+    if (to.0 + to.1 - end).abs() < 1e-9 { return (end.round() - size, size); }
+    let start = to.0.round();
+    (start, (2.0 * (middle - start)).round().max(1.0))
+}
+
 /// §Drag-to-resize, one frame: the handle's artboard takes the bounds the
 /// cursor gives it ([`artboard_resize_compute`] keeps each side at 1 or more).
-/// A commit rounds the EDGES to whole points, so one that did not move stays.
+/// A commit is in whole points ([`resized_in_whole_points`]).
 fn artboard_resize(model: &mut Model, store: &StateStore, handle: &str, drag: &ArtboardDrag, commit: bool) {
     let Some(id) = artboard_tool_id(store, "hit_artboard_id") else { return };
     artboard_drag_write(model, commit, |doc| {
@@ -5167,8 +5180,8 @@ fn artboard_resize(model: &mut Model, store: &StateStore, handle: &str, drag: &A
             drag.cursor.0, drag.cursor.1, drag.shift, drag.alt,
         );
         (ab.x, ab.y, ab.width, ab.height) = if commit {
-            let (left, top) = (x.round(), y.round());
-            (left, top, (x + w).round() - left, (y + h).round() - top)
+            let ((x, w), (y, h)) = (resized_in_whole_points((ab.x, ab.width), (x, w)), resized_in_whole_points((ab.y, ab.height), (y, h)));
+            (x, y, w, h)
         } else {
             (x, y, w, h)
         };

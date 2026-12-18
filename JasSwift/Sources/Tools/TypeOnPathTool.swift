@@ -442,11 +442,16 @@ class TypeOnPathTool: CanvasTool {
             cgCtx.setLineDash(phase: 0, lengths: [])
         }
 
-        // Offset handle for selected TextPath elements
+        // A selected text on a path shows its curve and its start handle.
         for es in ctx.document.selection {
             guard pathIsValid(ctx.document, es.path) else { continue }
             let elem = ctx.document.getElement(es.path)
             guard case .textPath(let tp) = elem, !tp.d.isEmpty else { continue }
+            let onCurve = onCanvas(ctx.model, es.path)
+            cgCtx.setStrokeColor(CGColor(gray: 180.0 / 255.0, alpha: 0.4))
+            cgCtx.setLineWidth(1.0)
+            cgCtx.addLines(between: flattenPathCommands(tp.d).map { onCurve($0.0, $0.1) })
+            cgCtx.strokePath()
             let offset: Double
             if offsetDragging, offsetDragPath == es.path, let preview = offsetPreview {
                 offset = preview

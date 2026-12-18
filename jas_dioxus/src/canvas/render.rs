@@ -2318,14 +2318,8 @@ fn draw_element_body(
             } // end else (is_flat)
         }
         Element::TextPath(e) => {
-            // Draw the path as a faint guide line
-            ctx.set_stroke_style_str("rgba(180,180,180,0.4)");
-            ctx.set_line_width(1.0);
-            ctx.begin_path();
-            build_path(ctx, &e.d);
-            ctx.stroke();
-
-            // Draw text along the path
+            // The letters alone: the curve is no part of the artwork
+            // (TYPE_TOOL.md), the Type on a Path tool shows it.
             let content_str = e.content();
             if !content_str.is_empty() && !e.d.is_empty() {
                 let fill_op = apply_fill(ctx, e.fill.as_ref(), None, (0.0, 0.0, 0.0, 0.0));
@@ -5527,9 +5521,33 @@ mod laid_out_runs_pixel_tests {
         assert!(!inks_in(&sup, 2, 30, 10, 18), "the shifted line is drawn above row 10");
     }
 
+    /// Row 542: `paint/opacity.json`, read from pixels. Swift's reader is
+    /// `Tests/Canvas/PaintOpacityTests.swift`.
+    #[wasm_bindgen_test]
+    fn a_paint_is_as_opaque_as_it_says() {
+        let corpus: serde_json::Value = serde_json::from_str(
+            include_str!(concat!("../../../test_fixtures/", "paint/opacity.json"))).unwrap();
+        let cases = corpus["cases"].as_array().unwrap();
+        assert!(cases.len() >= 29, "the corpus shrank");
+        let mut wrong = vec![];
+        for c in cases {
+            let doc = crate::geometry::svg::svg_to_document(&format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><g>{}</g></svg>",
+                c["svg"].as_str().unwrap()));
+            let s = WebSurface::offscreen(320, 320).expect("a DOM is present in the browser lane");
+            let ctx = s.ctx().clone();
+            draw_element_scaled(&ctx, TargetSize::of(&s), &doc.layers[0].children().unwrap()[0], Visibility::Preview, 1.0, 1.0);
+            let b: Vec<u32> = c["box"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as u32).collect();
+            let px = s.read_rgba(b[0], b[1], b[2] - b[0], b[3] - b[1]).expect("in bounds");
+            let (most, want) = (px.chunks(4).map(|p| p[3] as i64).max().unwrap(), c["alpha"].as_i64().unwrap());
+            if (most - want).abs() > 2 { wrong.push(format!("{}: {most}, want {want}", c["name"])); }
+        }
+        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
     /// Letters on a path stand on it, baseline on the curve (TYPE_TOOL.md):
     /// two capitals of size 40 along y 60 ink the rows above it, about 29 of
-    /// them, and none below. The curve's own faint line is rows 59 and 60.
+    /// them, and none below. The curve itself is not drawn.
     #[wasm_bindgen_test]
     fn letters_on_a_path_stand_on_it() {
         let mut e = crate::tools::text_edit::empty_text_path_elem(vec![
@@ -5541,6 +5559,7 @@ mod laid_out_runs_pixel_tests {
         let e = Element::TextPath(e);
         assert!(inks_in(&e, 10, 70, 34, 40), "the capitals reach up from the curve");
         assert!(!inks_in(&e, 10, 70, 62, 100), "nothing hangs below it");
+        assert!(!inks_in(&e, 100, 290, 0, 100), "and no line where there are no letters");
     }
 
     /// Tracking is in the layout, on the flat path and on the plan's: a box

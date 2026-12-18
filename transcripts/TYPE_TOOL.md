@@ -56,6 +56,10 @@ Three gestures:
 `start_offset` holds where on the path the text begins
 (0 = start of d, 1 = end).
 
+The curve is no part of the artwork: it is not drawn, printed or
+exported. While Type on Path is the tool, each selected text on a
+path shows its curve, as a faint line, and its start handle.
+
 ## What a click opens
 
 A press with either tool opens the uppermost text it may type in

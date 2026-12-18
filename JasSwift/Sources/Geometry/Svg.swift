@@ -2584,7 +2584,7 @@ public func svgToDocument(_ svg: String) -> Document {
 // specificity, then the later rule, then the later declaration. Presentation
 // properties only. NOT honoured, skipped rule by rule: type, id, universal,
 // attribute, pseudo-class and combinator selectors; at-rules with their blocks.
-// Nothing inherits through a class.
+// A class on a group reaches the group; `inheritPaint` takes it to the shapes.
 
 /// SVG 1.1's presentation attributes (§M.2), plus the CSS text properties this
 /// codec reads as attributes on text. Mirrors Rust `PRESENTATION_PROPERTIES`.
@@ -2769,11 +2769,47 @@ private func applyCss(_ node: XMLElement, _ rules: [CssRule]) {
     }
 }
 
+/// The paint SVG hands down: what a shape does not name is its parent's.
+private let inheritedPaint = ["fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity",
+                              "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray"]
+
+/// Write on every shape the paint it takes from above it, as the file's own
+/// viewer would: an attribute it does not name is its nearest ancestor's, a
+/// fill nobody names is black, and `currentColor` is the nearest `color`.
+/// Files this app writes name every shape's fill and stroke and put none on a
+/// group, so they read as before; a live shape's paint is its wrapper's and
+/// goes no further. Mirrors Rust `inherit_paint`.
+private func inheritPaint(_ node: XMLElement, _ above: [String: String]) {
+    func said(_ p: String) -> String? { node.attribute(forName: p)?.stringValue }
+    func write(_ p: String, _ v: String) {
+        node.removeAttribute(forName: p)
+        node.addAttribute(XMLNode.attribute(withName: p, stringValue: v) as! XMLNode)
+    }
+    var paint = above
+    for p in inheritedPaint + ["color"] {
+        if let v = said(p), v.trimmingCharacters(in: .whitespaces) != "inherit" { paint[p] = v }
+    }
+    let tag = node.localName ?? node.name ?? ""
+    if ["rect", "circle", "ellipse", "line", "polyline", "polygon", "path", "text"].contains(tag) {
+        if tag != "line", paint["fill"] == nil { paint["fill"] = "rgb(0,0,0)" }
+        for p in inheritedPaint {
+            guard let v = paint[p] else { node.removeAttribute(forName: p); continue }
+            write(p, v.trimmingCharacters(in: .whitespaces).lowercased() == "currentcolor" ? paint["color"] ?? "rgb(0,0,0)" : v)
+        }
+        return
+    }
+    if said("data-jas-live") != nil { paint = [:] }
+    for child in node.children ?? [] {
+        if let e = child as? XMLElement { inheritPaint(e, paint) }
+    }
+}
+
 /// Run the cascade over the whole tree (see the MARK block above).
 private func applyStyleSheet(_ root: XMLElement) {
     var sheet = ""
     collectStyleText(root, into: &sheet)
     applyCss(root, parseStyleSheet(sheet))
+    inheritPaint(root, [:])
 }
 
 /// The import proper, run with the root's user unit bound (`svgToDocument`).

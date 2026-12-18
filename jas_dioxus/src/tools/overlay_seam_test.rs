@@ -372,6 +372,9 @@ fn a_turned_text_is_one_session_with_its_handle_in_place() {
     let (m0, t0) = selected(on_path(""));
     let (mut m, mut t) = selected(on_path(down));
     let (a, b) = (handle(&t0, &m0), handle(&t, &m));
+    // The curve is shown first, where its letters are.
+    assert!(matches!(overlay_of(&t, &m).iter().find_map(|c| match c { Command::StrokePath { path, .. } => Some(path.clone()), _ => None }).as_deref(),
+                     Some([PathCommand::MoveTo { x: 75.0, y: 225.0 }, PathCommand::LineTo { x: 225.0, y: 225.0 }])), "{:?}", overlay_of(&t, &m));
     assert!((b.0 - a.0).abs() < 1e-9 && (b.1 - a.1 - 75.0).abs() < 1e-9, "the handle moved with its path: {a:?} {b:?}");
     for (svg, from, to) in [(None, (75.0, 225.0), (225.0, 225.0)), (Some(on_path(turned)), (75.0, 150.0), (75.0, 300.0))] {
         if let Some(svg) = svg { (m, t) = selected(svg); }

@@ -184,9 +184,10 @@ duplicate — handles win against interior regardless of modifier.
   and may stick out of shrunken bounds (per ARTBOARDS.md "artboards
   are boundaries, not containers").
 - **Cancel:** Escape reverts to mousedown values.
-- **Mouseup:** commits as a single undoable op. The edges are
-  rounded to integer pt, each by itself, so the sides opposite the
-  handle stay where they were.
+- **Mouseup:** commits as a single undoable op, in integer pt. The
+  width and height are rounded, so Shift's proportion holds as
+  nearly as whole points allow, and are laid from the sides that
+  stay. With Alt the centre stays, and both sides move alike.
 
 ### Alt-drag duplicate
 

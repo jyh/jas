@@ -23552,12 +23552,7 @@
             ]
           },
           {
-            "if": "tool.artboard.moved",
-            "then": [
-              {
-                "doc.preview.clear": {}
-              }
-            ]
+            "doc.preview.clear": {}
           },
           {
             "if": "tool.artboard.mode == 'moving_pending' && not tool.artboard.moved",

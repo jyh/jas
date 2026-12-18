@@ -4770,9 +4770,22 @@ private func artboardResizeCompute(
     return (nx, ny, nw, nh)
 }
 
+/// One axis of a resize, `from` a start and a size `to` another, in whole
+/// points. The size is rounded, so two sides in proportion stay as near to it
+/// as they can, and is laid from the side that did not move. When both moved
+/// (Alt) the middle stays: they move alike. Twin of Rust
+/// `resized_in_whole_points`.
+private func resizedInWholePoints(from: (Double, Double), to: (Double, Double)) -> (Double, Double) {
+    let end = from.0 + from.1, middle = from.0 + from.1 / 2, size = to.1.rounded()
+    if abs(to.0 - from.0) < 1e-9 { return (to.0.rounded(), size) }
+    if abs(to.0 + to.1 - end) < 1e-9 { return (end.rounded() - size, size) }
+    let start = to.0.rounded()
+    return (start, max((2 * (middle - start)).rounded(), 1))
+}
+
 /// §Drag-to-resize, one frame: the handle's artboard takes the bounds the
 /// cursor gives it (`artboardResizeCompute` keeps each side at 1 or more). A
-/// commit rounds the EDGES to whole points, so one that did not move stays.
+/// commit is in whole points (`resizedInWholePoints`).
 /// Twin of Rust `artboard_resize`.
 private func artboardResize(model: Model, store: StateStore, handle: String, drag: ArtboardDrag, commit: Bool) {
     guard let id = artboardToolId(store, "hit_artboard_id") else { return }
@@ -4785,8 +4798,8 @@ private func artboardResize(model: Model, store: StateStore, handle: String, dra
                 cursorX: drag.cursorX, cursorY: drag.cursorY,
                 shiftHeld: drag.shift, altHeld: drag.alt)
             if !commit { return ab.with(x: x, y: y, width: w, height: h) }
-            let (left, top) = (x.rounded(), y.rounded())
-            return ab.with(x: left, y: top, width: (x + w).rounded() - left, height: (y + h).rounded() - top)
+            let across = resizedInWholePoints(from: (ab.x, ab.width), to: (x, w)), down = resizedInWholePoints(from: (ab.y, ab.height), to: (y, h))
+            return ab.with(x: across.0, y: down.0, width: across.1, height: down.1)
         })
     }
 }
