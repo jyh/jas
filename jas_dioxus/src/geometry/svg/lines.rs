@@ -100,13 +100,9 @@ pub(super) fn has_places(node: &XmlNode) -> bool {
 }
 
 /// Take the places out of a text this app placed: its words again, in the
-/// tspans they were in.
+/// tspans they were in. A word another program styled inside a place keeps the
+/// tspan that says so.
 pub(super) fn take_away(node: &mut XmlNode) {
-    fn words(n: &mut XmlNode, out: &mut String) {
-        for c in &mut n.children {
-            if c.tag == TEXT { out.push_str(&c.text) } else { words(c, out) }
-        }
-    }
     let mut kept: Vec<XmlNode> = Vec::new();
     let mut put = |kept: &mut Vec<XmlNode>, text: String| match kept.last_mut() {
         Some(last) if last.tag == TEXT => last.text.push_str(&text),
@@ -114,9 +110,10 @@ pub(super) fn take_away(node: &mut XmlNode) {
     };
     for mut c in std::mem::take(&mut node.children) {
         if is_place(&c) {
-            let mut text = String::new();
-            words(&mut c, &mut text);
-            put(&mut kept, text);
+            take_away(&mut c);
+            for inside in c.children {
+                if inside.tag == TEXT { put(&mut kept, inside.text) } else { kept.push(inside) }
+            }
         } else if c.tag == TEXT {
             put(&mut kept, c.text);
         } else {
@@ -240,6 +237,11 @@ mod tests {
         let edited = saved.replace(r#"y="74">two"#, r#"y="74" font-weight="bold">two"#);
         assert_ne!(edited, saved);
         assert_eq!(words(&svg_to_document(&edited)), [("one\n".to_string(), false), ("two".to_string(), true)]);
+        // One word inside a line too, the rest of the line round it.
+        let edited = saved.replace(r#"y="74">two"#, r#"y="74">t<tspan font-weight="bold">w</tspan>o"#);
+        assert_ne!(edited, saved);
+        assert_eq!(words(&svg_to_document(&edited)),
+            [("one\nt".to_string(), false), ("w".to_string(), true), ("o".to_string(), false)]);
     }
 
     /// One line where the text is, is written as it always was.

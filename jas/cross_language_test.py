@@ -1045,6 +1045,16 @@ class CrossLanguageTest(absltest.TestCase):
             self.assertGreater(len(hits(twin)), 1, c["name"])
             self.assertEqual(hits(copy), hits(twin), c["name"])
 
+    def test_a_word_styled_inside_a_placed_line_keeps_its_style(self):
+        # Another program made one word of a line this app placed bold.
+        doc = svg_to_document(
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" width="500" height="500">'
+            '<text x="10" y="50" font-family="Arial" font-size="20" fill="rgb(0,0,0)" stroke="none" jas:lines="placed">'
+            '<tspan x="10" y="50">one </tspan><tspan x="10" y="74">t<tspan font-weight="bold">w</tspan>o</tspan></text></svg>')
+        text = doc.layers[0].children[0]
+        self.assertEqual("".join(t.content for t in text.tspans), "one two")
+        self.assertEqual([t.content for t in text.tspans if t.font_weight == "bold"], ["w"])
+
     def test_operation_paste_live_copies(self):
         # A live copy is pasted with its original, and no paste gives two
         # things one id (SYMBOLS.md section 7, Copy and paste).
