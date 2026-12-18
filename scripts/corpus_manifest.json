@@ -520,6 +520,22 @@
       },
       "notes": "Point-text bounds bit for bit (row 414): over a grid of contents, x, font size and anchor, every port's bounds are (x + anchor_shift(wmax), y, wmax, font_size * lines) EXACTLY, wmax the port's own widest-line width, never right - left. Each port measures with its own measurer, so the fixture pins the law, not the widths; each reader asserts the grid is loaded ((x + wmax) - x != wmax somewhere)."
     },
+    "test_fixtures/paint": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "rust",
+        "swift"
+      ],
+      "port_symmetry": true,
+      "runner_symmetry": true,
+      "checker": null,
+      "checker_gap": "the reference interpreter draws nothing; the expected alphas are products of the opacities written in each case",
+      "claim_style": {
+        "rust": "path literal (src/canvas/render.rs, a_paint_is_as_opaque_as_it_says, in the browser lane)",
+        "swift": "path literal (Tests/Canvas/PaintOpacityTests.swift aPaintIsAsOpaqueAsItSays)"
+      },
+      "notes": "How see-through a fill and a stroke are drawn (row 542). Both readers draw the same element and read the highest alpha in a box. Not seen: a brushed stroke, which needs a brush library, and the Windows painter, which draws through the same lowering as the web for shapes."
+    },
     "test_fixtures/text_session": {
       "kind": "fixtures",
       "required_consumers": [

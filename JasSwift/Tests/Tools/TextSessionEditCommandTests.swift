@@ -602,6 +602,8 @@ private func pathLetters() -> Double {
     let (_, c0, t0) = selected(pathText()), (m1, c1, t1) = selected(pathText(" transform=\"translate(0,100)\""))
     let a = try #require(try drawnBox(t0, c0, isHandle)), b = try #require(try drawnBox(t1, c1, isHandle))
     #expect(near(b, a.offsetBy(dx: 0, dy: 75), 1), "the handle moved with its path: \(a) \(b)")
+    let curve = try #require(try drawnBox(t1, c1) { r, g, b, a in a > 20 && abs(r - b) < 12 && abs(r - g) < 12 }, "the curve")
+    #expect(curve.maxX > 222 && abs(curve.midY - 225) <= 1.5, "the curve is shown where its letters are: \(curve)")
     let (m2, c2, t2) = selected(pathText(turned))
     for (m, c, t, from, to) in [(m1, c1, t1, (75.0, 225.0), (225.0, 225.0)), (m2, c2, t2, (75.0, 150.0), (75.0, 300.0))] {
         drag(t, c, from, to)

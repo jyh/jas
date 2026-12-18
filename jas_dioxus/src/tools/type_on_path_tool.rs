@@ -693,16 +693,25 @@ impl CanvasTool for TypeOnPathTool {
                 ctx.set_line_dash(&[]);
             }
 
-        // Offset handles for selected TextPaths (unchanged from old behavior).
+        // A selected text on a path shows its curve and its start handle.
         let doc = model.document();
         for es in &doc.selection {
             if let Some(Element::TextPath(e)) = doc.get_element(&es.path) {
                 if e.d.is_empty() { continue; }
+                let frame = accumulated_transform(doc, &es.path, true);
+                ctx.set_stroke_style_str("rgba(180,180,180,0.4)");
+                ctx.set_line_width(inv_zoom);
+                ctx.begin_path();
+                for (i, (x, y)) in crate::geometry::element::flatten_path_commands(&e.d).into_iter().enumerate() {
+                    let (x, y) = frame.as_ref().map_or((x, y), |t| t.apply_point(x, y));
+                    if i == 0 { ctx.move_to(x, y) } else { ctx.line_to(x, y) }
+                }
+                ctx.stroke();
                 let offset = if let State::OffsetDrag { path, preview } = &self.state {
                     if path == &es.path { preview.unwrap_or(e.start_offset) } else { e.start_offset }
                 } else { e.start_offset };
                 let (hx, hy) = path_point_at_offset(&e.d, offset);
-                let (hx, hy) = accumulated_transform(doc, &es.path, true).map_or((hx, hy), |t| t.apply_point(hx, hy));
+                let (hx, hy) = frame.map_or((hx, hy), |t| t.apply_point(hx, hy));
                 let r = OFFSET_HANDLE_RADIUS;
                 ctx.set_stroke_style_str("rgb(255,140,0)");
                 ctx.set_line_width(1.5 * inv_zoom);

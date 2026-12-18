@@ -1004,7 +1004,7 @@ fn emit_segmented_text(p: &mut dyn Painter, e: &crate::geometry::element::TextEl
 
 /// Does this type-on-path element use something the lowering does not carry?
 ///
-/// ⭐ ROW DR, capability 2. The lowering carries the guide line, the per-glyph
+/// ⭐ ROW DR, capability 2. The lowering carries the per-glyph
 /// frame, and the measured advance along the path — which is everything
 /// `text_path_basic.svg`, `text_path_with_tspans.svg` and
 /// `locked_all_kinds.svg` use. Everything else is refused BY NAME:
@@ -1024,16 +1024,16 @@ fn emit_segmented_text(p: &mut dyn Painter, e: &crate::geometry::element::TextEl
 /// slides the tail off the end of the curve.
 fn text_path_needs_legacy(e: &crate::geometry::element::TextPathElem) -> bool {
     if e.d.is_empty() {
-        // No path: nowhere to draw even the guide line. Refusing keeps the
-        // reference goldens from modelling an empty route.
+        // No path. Refusing keeps the reference goldens from modelling an
+        // empty route.
         return true;
     }
     if e.content().is_empty() {
         // ⭐ EMPTY CONTENT ON A REAL PATH LOWERS (STATUS-flask 886): Type on a
         // Path makes exactly this on its first click, and a refusal here made
-        // the Windows walk refuse the WHOLE frame until the first key. Legacy
-        // draws the guide line and no glyph, and so does `emit_text_on_path`;
-        // nothing is measured, so no feature or font question applies.
+        // the Windows walk refuse the WHOLE frame until the first key. Neither
+        // walk draws anything for it; nothing is measured, so no feature or
+        // font question applies.
         return false;
     }
     // Per-tspan FONT overrides are carried (row DR capability 2 reuses
@@ -1093,9 +1093,9 @@ fn draws_decoration_str(decoration: &str) -> bool {
 
 /// Type on a path — row DR, capability 2.
 ///
-/// Mirrors `canvas::render`'s `Element::TextPath` arm exactly: the faint guide
-/// line first, then one glyph at a time, each translated to its point on the
-/// curve and rotated to the tangent there.
+/// Mirrors `canvas::render`'s `Element::TextPath` arm: one glyph at a time,
+/// each translated to its point on the curve and rotated to the tangent there.
+/// The curve itself is no part of the artwork (TYPE_TOOL.md).
 ///
 /// ⛔ THE PEN IS ARC LENGTH, NOT X. Each glyph is placed at the offset reached
 /// by summing the advances before it, converted to a normalised `t` along the
@@ -1104,22 +1104,6 @@ fn draws_decoration_str(decoration: &str) -> bool {
 /// each is rotated by. Row DQ measured the old stub drifting 20.590 units by
 /// glyph ten.
 fn emit_text_on_path(p: &mut dyn Painter, e: &crate::geometry::element::TextPathElem, eff: f64) {
-    // The guide line, at the same grey the reference uses. Drawn even when the
-    // text cannot be placed, because it is the path itself.
-    let guide = Brush::Solid(Color::new(180.0 / 255.0, 180.0 / 255.0, 180.0 / 255.0, 1.0));
-    p.stroke_path(
-        &e.d,
-        &guide,
-        &StrokeStyle {
-            width: 1.0,
-            cap: crate::geometry::element::LineCap::Butt,
-            join: crate::geometry::element::LineJoin::Miter,
-            miter: 10.0,
-            dash: Vec::new(),
-        },
-        eff * 0.4,
-    );
-
     let Some(f) = e.fill.as_ref() else { return };
 
     // Arc length of the flattened path — the denominator every offset is
