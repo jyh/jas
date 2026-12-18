@@ -723,6 +723,7 @@ mod tests {
             assert!((step - pitch).abs() < 1e-9, "{name}: {step}");
             for (l, p) in layout.lines.iter().zip(&plan.lines) {
                 assert_eq!((l.start, layout.glyphs[l.glyph_start].x, l.baseline_y), (p.runs[0].start, p.runs[0].x, p.baseline_y), "{name}");
+                assert_eq!(layout.glyphs[l.glyph_start].baseline_y, l.baseline_y, "{name}: a letter is on its line");
             }
             starts.insert(layout.lines.iter().map(|l| l.start).collect::<Vec<_>>());
         }

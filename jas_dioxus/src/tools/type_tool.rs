@@ -1175,7 +1175,7 @@ mod tests {
         let corpus: serde_json::Value = serde_json::from_str(
             include_str!(concat!("../../../test_fixtures/", "text_session/lines.json"))).unwrap();
         let cases = corpus["cases"].as_array().unwrap();
-        assert!(cases.len() >= 19, "the corpus shrank");
+        assert!(cases.len() >= 23, "the corpus shrank");
         let mut wrong = vec![];
         for c in cases {
             let name = c["name"].as_str().unwrap();
@@ -1216,6 +1216,9 @@ mod tests {
                 let indent = c.get("indents").map_or(0.0, |v| v[k].as_f64().unwrap());
                 let start = indent + num("anchor", 0.0) * widths[first..end].iter().sum::<f64>();
                 let wraps = lines.get(k + 1).is_some_and(|n| n.0 == end);
+                // Where the highlight of a whole line ends.
+                let (right, want) = (tool.build_layout(&model).unwrap().1.lines[k].width, start + widths[first..end].iter().sum::<f64>());
+                if !wraps && (right - want).abs() > 1e-6 { wrong.push(format!("{name}: line {k} ends at {right}, not {want}")); }
                 for i in first..=end - usize::from(wraps) {
                     let x = 75.0 + (start + widths[first..i].iter().sum::<f64>()) * h;
                     tool.edit_session_mut().unwrap().set_insertion(i, false);

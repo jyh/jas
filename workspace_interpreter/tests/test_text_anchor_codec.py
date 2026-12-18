@@ -318,4 +318,4 @@ def test_point_text_height_is_the_lines_the_canvas_draws():
         _, _, _, height = doc.layers[0].children[0].bounds()
         assert abs(height - c["height"]) < 1e-6, f"{c['name']}: {height} high, not {c['height']}"
         seen += 1
-    assert seen >= 17, f"only {seen} cases name a height"
+    assert seen >= 21, f"only {seen} cases name a height"
