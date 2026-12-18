@@ -10,7 +10,7 @@
 use std::f64::consts::PI;
 
 use crate::geometry::element::{Element, FillRule, PathCommand, StrokeAlign, Visibility};
-use crate::geometry::live::{LiveVariant, DEFAULT_PRECISION};
+use crate::geometry::live::{resolved_rings, ElementResolver, LiveVariant, Within, DEFAULT_PRECISION};
 
 /// How far from a painted edge a click still hits, in document units.
 pub(crate) const HIT_TOLERANCE: f64 = 3.0;
@@ -170,8 +170,8 @@ pub fn path_subpaths(d: &[PathCommand]) -> Vec<Polyline> {
 // ── The law ──────────────────────────────────────────────
 
 /// Polylines for a leaf, or `None` when the leaf is hit by its bounding
-/// box instead (text, and the resolver-backed live kinds).
-fn outline(elem: &Element) -> Option<Vec<Polyline>> {
+/// box instead (text).
+fn outline(elem: &Element, resolver: &dyn ElementResolver) -> Option<Vec<Polyline>> {
     match elem {
         Element::Line(e) => Some(vec![(vec![(e.x1, e.y1), (e.x2, e.y2)], false)]),
         Element::Rect(e) => {
@@ -188,6 +188,9 @@ fn outline(elem: &Element) -> Option<Vec<Polyline>> {
                 .map(|ring| (ring, true))
                 .collect(),
         ),
+        Element::Live(LiveVariant::Recorded(_) | LiveVariant::Generated(_)) => {
+            resolved_rings(elem, resolver).map(|rings| rings.into_iter().map(|ring| (ring, true)).collect())
+        }
         _ => None,
     }
 }
@@ -206,7 +209,7 @@ fn inside_fill(elem: &Element, outline: &[Polyline], px: f64, py: f64) -> bool {
             nx * nx + ny * ny <= 1.0
         }
         Element::Path(e) => inside_rings(px, py, outline, e.fill_rule == FillRule::EvenOdd),
-        Element::Live(LiveVariant::CompoundShape(_)) => inside_rings(px, py, outline, true),
+        Element::Live(_) => inside_rings(px, py, outline, true),
         _ => inside_rings(px, py, outline, false),
     }
 }
@@ -227,11 +230,17 @@ pub fn to_local(elem: &Element, px: f64, py: f64) -> Option<(f64, f64)> {
 
 /// Whether a non-container element is hit at (px, py), given in its
 /// PARENT's coordinates.
-pub fn leaf_painted_hit(elem: &Element, px: f64, py: f64, outline_mode: bool) -> bool {
+pub fn leaf_painted_hit(elem: &Element, px: f64, py: f64, outline_mode: bool, resolver: &dyn ElementResolver) -> bool {
     let Some((px, py)) = to_local(elem, px, py) else {
         return false;
     };
-    let Some(outline) = outline(elem) else {
+    if let Element::Live(LiveVariant::Reference(r)) = elem {
+        let vis = if outline_mode { Visibility::Outline } else { Visibility::Preview };
+        return r.drawn(resolver).is_some_and(|original| {
+            painted_hit(&original, px, py, vis, &Within { outside: resolver, original: &r.target })
+        });
+    }
+    let Some(outline) = outline(elem, resolver) else {
         return box_contains(elem, px, py);
     };
     if outline_mode {
@@ -259,8 +268,9 @@ pub fn blocks_hit(elem: &Element, cap: Visibility) -> Option<Visibility> {
 }
 
 /// Whether `elem` is hit at (px, py), given in its PARENT's coordinates,
-/// under the inherited visibility `cap`. A group is hit when any child is.
-pub fn painted_hit(elem: &Element, px: f64, py: f64, cap: Visibility) -> bool {
+/// under the inherited visibility `cap`. A group is hit when any child is, and
+/// a live copy where what it draws is.
+pub fn painted_hit(elem: &Element, px: f64, py: f64, cap: Visibility, resolver: &dyn ElementResolver) -> bool {
     let Some(vis) = blocks_hit(elem, cap) else {
         return false;
     };
@@ -268,9 +278,9 @@ pub fn painted_hit(elem: &Element, px: f64, py: f64, cap: Visibility) -> bool {
         let Some((lx, ly)) = to_local(elem, px, py) else {
             return false;
         };
-        return children.iter().rev().any(|c| painted_hit(c, lx, ly, vis));
+        return children.iter().rev().any(|c| painted_hit(c, lx, ly, vis, resolver));
     }
-    leaf_painted_hit(elem, px, py, vis == Visibility::Outline)
+    leaf_painted_hit(elem, px, py, vis == Visibility::Outline, resolver)
 }
 
 /// The deepest painted leaf under (px, py) inside `elem`, as a path.
@@ -281,6 +291,7 @@ pub fn deep_hit(
     px: f64,
     py: f64,
     cap: Visibility,
+    resolver: &dyn ElementResolver,
 ) -> Option<Vec<usize>> {
     let vis = blocks_hit(elem, cap)?;
     if let (true, Some(children)) = (elem.is_group_or_layer(), elem.children()) {
@@ -288,13 +299,13 @@ pub fn deep_hit(
         for (i, child) in children.iter().enumerate().rev() {
             let mut p = path.clone();
             p.push(i);
-            if let Some(r) = deep_hit(child, p, lx, ly, vis) {
+            if let Some(r) = deep_hit(child, p, lx, ly, vis, resolver) {
                 return Some(r);
             }
         }
         return None;
     }
-    leaf_painted_hit(elem, px, py, vis == Visibility::Outline).then_some(path)
+    leaf_painted_hit(elem, px, py, vis == Visibility::Outline, resolver).then_some(path)
 }
 
 #[cfg(test)]
@@ -355,7 +366,7 @@ mod tests {
             stroke: None,
             common: CommonProps::default(),
         }));
-        assert!(painted_hit(&cs, 5.0, 5.0, Visibility::Preview));
-        assert!(!painted_hit(&cs, 20.0, 20.0, Visibility::Preview), "the hole");
+        assert!(painted_hit(&cs, 5.0, 5.0, Visibility::Preview, &crate::geometry::live::NullResolver));
+        assert!(!painted_hit(&cs, 20.0, 20.0, Visibility::Preview, &crate::geometry::live::NullResolver), "the hole");
     }
 }

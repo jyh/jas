@@ -711,9 +711,8 @@ impl Controller {
     /// Fork S6 — the inverse of Make Symbol). The target id is resolved by a
     /// pure lookup over ALL id-bearing elements (`doc.symbols` AND `layers`;
     /// deterministic, no entropy). The copy is born id-less ([`clear_ids`], per
-    /// the duplication rule) and the instance's own overrides are applied onto
-    /// it: its `common.transform` (set, or compose if the copy already has one)
-    /// and its paint (`fill`/`stroke` applied only when `Some`). The master and
+    /// the duplication rule) and wears what the instance did: its transforms,
+    /// its opacity and its paint (`ReferenceElem::drawn`). The master and
     /// every other instance are untouched, and nothing is minted. No-op when the
     /// path is invalid, not a reference, or the target is unresolvable.
     pub fn detach(model: &mut Model, path: &ElementPath) {
@@ -723,38 +722,16 @@ impl Controller {
         let crate::geometry::element::Element::Live(
             crate::geometry::live::LiveVariant::Reference(instance),
         ) = elem else { return };
-        // Resolve the target id over symbols + layers (a pure id->element map).
-        let target_id = &instance.target.0;
-        let Some(target) = find_element_by_id(&doc, target_id) else { return };
-
-        // Independent copy of the resolved target, born id-less.
-        let mut copy = target;
+        // An independent copy of what the instance draws, born id-less, where
+        // the instance draws it and as faint as it draws it.
+        let resolver = crate::document::id_index::DocResolver::new(&doc);
+        let Some(original) = instance.drawn(&resolver) else { return };
+        let mut copy = (*original).clone();
         crate::geometry::element::clear_ids(&mut copy);
-
-        // Apply the instance's transform overrides. The render composition is
-        // common.transform (CTM) ∘ instance.transform (Symbols P4 / Fork F2);
-        // detach must fold BOTH onto the copy so neither is dropped. Build the
-        // instance-side transform first (common.transform ∘ instance field),
-        // then compose onto any transform the copy already carries.
-        let inst_combined = match (instance.common.transform, instance.transform) {
-            (Some(ct), Some(it)) => Some(ct.multiply(&it)),
-            (Some(ct), None) => Some(ct),
-            (None, Some(it)) => Some(it),
-            (None, None) => None,
-        };
-        if let Some(inst_t) = inst_combined {
-            let composed = match copy.common().transform {
-                Some(copy_t) => inst_t.multiply(&copy_t),
-                None => inst_t,
-            };
-            copy.common_mut().transform = Some(composed);
-        }
-        // Apply the instance's paint overrides (only when Some).
-        if instance.fill.is_some() {
-            copy = crate::geometry::element::with_fill(&copy, instance.fill.clone());
-        }
-        if instance.stroke.is_some() {
-            copy = crate::geometry::element::with_stroke(&copy, instance.stroke.clone());
+        let common = copy.common_mut();
+        common.opacity *= instance.common.opacity;
+        if let Some(placed) = instance.common.transform {
+            common.transform = Some(common.transform.map_or(placed, |own| placed.multiply(&own)));
         }
 
         model.edit_document(doc.replace_element(path, copy));

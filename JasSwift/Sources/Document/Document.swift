@@ -795,6 +795,18 @@ func conceptDefFromRegistry(_ conceptId: String) -> ConceptDef? {
     return ConceptDef(generator: generator, closed: closed)
 }
 
+/// The resolver over a whole document, for a reader that may meet no live
+/// element: the index is built at the first question and kept for the rest.
+/// It names no document state, so nothing it answers is cached. Mirrors Rust
+/// `DocResolver`.
+final class DocResolver: ElementResolver {
+    private let doc: Document
+    private lazy var index = rebuildIdIndex(doc)
+    init(_ doc: Document) { self.doc = doc }
+    func resolve(_ id: ElementRef) -> Element? { index[id.id] }
+    func resolveConcept(_ conceptId: String) -> ConceptDef? { conceptDefFromRegistry(conceptId) }
+}
+
 // MARK: - RebuildResolver (REFERENCE_GRAPH.md §2.4 — rebuild-on-demand)
 
 /// An `ElementResolver` that rebuilds the id→element index from a `Document`

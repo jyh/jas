@@ -2560,59 +2560,56 @@ fn indexed(target: Element) -> IdIndex {
     idx
 }
 
-/// ⭐ FORK F3 — A REFERENCE WITH NO PAINT OF ITS OWN INHERITS ITS TARGET'S.
-/// `render.rs` does this for the `Reference` variant and ONLY for it; the
-/// inheritance is the one place the four variants differ, so a lowering that
-/// treated them uniformly would draw an unpainted instance of a painted master.
+/// FORK F3: a live copy with no paint of its own wears its original's, and one
+/// with a paint wears that. Both are drawn by the original's own arm: a
+/// rectangle's copy is a rectangle, whose stroke rides whole.
 #[test]
-fn a_reference_inherits_the_targets_paint_when_its_own_is_unset() {
+fn a_live_copy_wears_its_originals_paint_or_its_own() {
     let mut target = rect(10.0, 10.0, 40.0, 40.0,
                           fill(Color::rgb(0.0, 1.0, 0.0)),
                           Some(stroke(Color::rgb(1.0, 0.0, 1.0), 5.0)));
     target.common_mut().id = Some("m1".into());
     let _guard = install_paint_context(indexed(target), DEFAULT_PRECISION);
-
-    let elem = Element::Live(LiveVariant::Reference(ReferenceElem {
-        target: ElementRef("m1".into()),
-        transform: None,
-        fill: None,
-        stroke: None,
-        common: common(),
-    }));
-    let mut rec = RecordingPainter::new();
-    emit_element(&mut rec, &elem, 1.0);
-    let cmds = rec.commands();
-
-    let fills = fill_paths(cmds);
-    assert_eq!(fills.len(), 1, "the resolved geometry is filled: {cmds:?}");
-    assert_eq!(*fills[0].1, Brush::Solid(Color::rgb(0.0, 1.0, 0.0)),
-               "F3: the unset fill inherits the TARGET's green");
-    let strokes = stroke_paths(cmds);
-    assert_eq!(strokes.len(), 1);
-    assert_eq!(*strokes[0].1, Brush::Solid(Color::rgb(1.0, 0.0, 1.0)),
-               "F3: the unset stroke inherits the TARGET's magenta");
-    assert_eq!(strokes[0].2.width, 5.0, "the target's stroke rides whole, not just its colour");
+    for (own, want) in [(None, Color::rgb(0.0, 1.0, 0.0)), (fill(Color::rgb(1.0, 0.0, 0.0)), Color::rgb(1.0, 0.0, 0.0))] {
+        let mut copy = ReferenceElem::new(ElementRef("m1".into()), common());
+        copy.fill = own;
+        let mut rec = RecordingPainter::new();
+        emit_element(&mut rec, &Element::Live(LiveVariant::Reference(copy)), 1.0);
+        match rec.commands() {
+            [Command::FillRect { brush: f, .. }, Command::StrokeRect { brush: s, stroke, .. }] => {
+                assert_eq!((f, s), (&Brush::Solid(want), &Brush::Solid(Color::rgb(1.0, 0.0, 1.0))));
+                assert_eq!(stroke.width, 5.0);
+            }
+            other => panic!("a filled, stroked rectangle, got {other:?}"),
+        }
+    }
 }
 
-/// …and an own paint OVERRIDES it. Without this arm a lowering that ALWAYS read
-/// the target's paint would pass the test above.
+/// A live copy that stands inside its own original stops there, in every reader.
 #[test]
-fn a_reference_with_its_own_paint_does_not_inherit() {
-    let mut target = rect(10.0, 10.0, 40.0, 40.0, fill(Color::rgb(0.0, 1.0, 0.0)), None);
-    target.common_mut().id = Some("m1".into());
-    let _guard = install_paint_context(indexed(target), DEFAULT_PRECISION);
-
-    let elem = Element::Live(LiveVariant::Reference(ReferenceElem {
-        target: ElementRef("m1".into()),
-        transform: None,
-        fill: fill(Color::rgb(1.0, 0.0, 0.0)),
-        stroke: None,
-        common: common(),
-    }));
+fn an_original_that_draws_itself_ends() {
+    use crate::document::id_index::DocResolver;
+    use crate::geometry::element::{resolved_bounds_with, GroupElem, LayerElem};
+    let me = || Element::Live(LiveVariant::Reference(ReferenceElem::new(ElementRef("o".into()), common())));
+    let mut original = Element::Group(GroupElem {
+        children: vec![Rc::new(rect(0.0, 0.0, 10.0, 10.0, fill(Color::BLACK), None)), Rc::new(me())],
+        common: common(), isolated_blending: false, knockout_group: false,
+    });
+    original.common_mut().id = Some("o".into());
+    let doc = crate::document::document::Document {
+        layers: vec![Element::Layer(LayerElem { children: vec![Rc::new(me())], ..LayerElem::default() })],
+        symbols: vec![original],
+        ..crate::document::document::Document::default()
+    };
     let mut rec = RecordingPainter::new();
-    emit_element(&mut rec, &elem, 1.0);
-    assert_eq!(*fill_paths(rec.commands())[0].1, Brush::Solid(Color::rgb(1.0, 0.0, 0.0)),
-               "an own fill wins over the target's");
+    crate::document::paint::emit_document(&mut rec, &doc, DEFAULT_PRECISION);
+    assert_eq!(rec.commands().iter().filter(|c| matches!(c, Command::FillRect { .. })).count(), 1);
+    let resolver = DocResolver::new(&doc);
+    assert_eq!(resolved_bounds_with(&doc.layers[0], &resolver, Element::bounds), Some((0.0, 0.0, 10.0, 10.0)));
+    assert!(crate::algorithms::hit_test::element_intersects_rect_with(&me(), 1.0, 1.0, 2.0, 2.0, &resolver));
+    let _doc = crate::interpreter::doc_primitives::register_document(doc.clone());
+    assert_eq!(crate::interpreter::doc_primitives::hit_test(5.0, 5.0), crate::interpreter::expr_types::Value::Path(vec![0, 0]));
+    assert!(!crate::geometry::pdf::document_to_pdf(&doc).is_empty());
 }
 
 /// ⭐ THE PRECISION IS READ FROM THE INSTALLED CONTEXT, NOT FROM A CONSTANT.

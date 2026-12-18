@@ -88,6 +88,16 @@ public struct NullResolver: ElementResolver {
     public func resolve(_ id: ElementRef) -> Element? { nil }
 }
 
+/// The resolver inside an original: everything `outside` resolves, but for the
+/// original being read, so one that draws itself stops there. Mirrors Rust
+/// `Within`.
+struct Within: ElementResolver {
+    let outside: ElementResolver
+    let original: ElementRef
+    func resolve(_ id: ElementRef) -> Element? { id == original ? nil : outside.resolve(id) }
+    func resolveConcept(_ conceptId: String) -> ConceptDef? { outside.resolveConcept(conceptId) }
+}
+
 /// The evaluated rings of a live kind whose geometry lives behind a resolver
 /// (`reference` / `recorded` / `generated`), or `nil` for every other element —
 /// including `compoundShape`, which owns its operands and needs no resolver.
@@ -444,6 +454,27 @@ public struct ReferenceElem: Equatable {
     /// `dependencies()`.
     public var dependencies: [ElementRef] { [target] }
 
+    /// What the copy draws: its original, standing in the copy's own frame.
+    /// Every reader of a live copy reads this in its place, so a copy is drawn,
+    /// measured, hit and printed as the original itself is (SYMBOLS.md §3). Read
+    /// it through ``Within``. Mirrors Rust `ReferenceElem::drawn`, which says
+    /// what is kept and what is not.
+    public func drawn(_ resolver: ElementResolver) -> Element? {
+        guard var original = resolver.resolve(target) else { return nil }
+        if fill != nil || stroke != nil {
+            original = original.mapPaintable { leaf in
+                var leaf = leaf
+                if fill != nil { leaf = withFill(withFillGradient(leaf, fillGradient: nil), fill: fill) }
+                if stroke != nil { leaf = withStroke(withStrokeGradient(leaf, strokeGradient: nil), stroke: stroke) }
+                return leaf
+            }
+        }
+        if original.isLocked { original = original.withLocked(false) }
+        if original.visibility != .preview { original = original.withVisibility(.preview) }
+        if let instanceTransform { original = original.withTransformPremultiplied(instanceTransform) }
+        return original
+    }
+
     /// Resolver-aware evaluation: resolve the target and return its
     /// geometry. A cycle (target already being visited) or a dangling
     /// reference (unresolved) yields an empty set — never a trap
@@ -462,10 +493,14 @@ public struct ReferenceElem: Equatable {
         // the recompute cache (shared across all references to this target;
         // cached only for pure-geometry targets). The per-reference instance
         // transform is applied AFTER, below.
-        let ps = cachedTargetGeometry(
+        var ps = cachedTargetGeometry(
             targetId: target.id, target: resolved, precision: precision,
             resolver: resolver, visiting: &visiting)
         visiting.remove(target)
+        // The original stands as it stands where it is drawn.
+        if let own = resolved.transform {
+            ps = ps.map { ring in ring.map { own.applyPoint($0.0, $0.1) } }
+        }
         // Symbols P4 (SYMBOLS.md §4 / Fork F2): the instance `transform` field
         // (distinct from the render CTM, which renders as `transform`) is
         // applied to the resolved geometry here, so an instance can be

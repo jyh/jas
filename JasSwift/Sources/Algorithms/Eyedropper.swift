@@ -282,7 +282,7 @@ private func applyStrokeWithSubs(
 
 // MARK: - Element opacity / blendMode helpers
 
-private func withOpacity(_ element: Element, opacity: Double) -> Element {
+func withOpacity(_ element: Element, opacity: Double) -> Element {
     return rebuildWithOpacityAndBlend(element, opacity: opacity, blendMode: nil)
 }
 

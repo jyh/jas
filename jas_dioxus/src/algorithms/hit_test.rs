@@ -26,9 +26,9 @@
 //! * the `_with` form — takes a resolver, and is what document-level callers
 //!   (marquee, lasso, direct-select marquee) use.
 
-use crate::geometry::element::{flatten_path_commands, Element};
+use crate::geometry::element::{flatten_path_commands, resolved_bounds_with, Element};
 use crate::geometry::live::{
-    resolved_rings, rings_bbox, ElementResolver, LiveVariant, NullResolver, DEFAULT_PRECISION,
+    resolved_rings, ElementResolver, LiveVariant, NullResolver, Within, DEFAULT_PRECISION,
 };
 
 // ---------------------------------------------------------------------------
@@ -161,6 +161,11 @@ fn element_intersects_polygon_local(
     resolver: &dyn ElementResolver,
 ) -> bool {
     match elem {
+        // A live copy is met where what it draws is (the copy's own transform
+        // is already off the region).
+        Element::Live(LiveVariant::Reference(r)) => r.drawn(resolver).is_some_and(|original| {
+            element_intersects_polygon_with(&original, poly, &Within { outside: resolver, original: &r.target })
+        }),
         Element::Line(e) => {
             segment_intersects_polygon(e.x1, e.y1, e.x2, e.y2, poly)
         }
@@ -417,18 +422,10 @@ fn resolved_bounds(
     elem: &Element,
     resolver: &dyn ElementResolver,
 ) -> (f64, f64, f64, f64) {
-    match resolved_rings(elem, resolver) {
-        // Not a resolver-backed kind: it carries its own coordinates. NOTE this
-        // is the STROKE-INFLATED box, which is what every filled arm here
-        // compares against; the geometric twin lives in `element.rs` and must
-        // stay separate (swapping one for the other would silently change
-        // hit-testing for every stroked shape).
-        None => elem.bounds(),
-        // Resolved, but to nothing (dangling / cyclic / unknown). A zero box at
-        // the ORIGIN would be a false claim about where it is; report what
-        // `bounds()` reports, so the genuinely-empty case is unchanged.
-        Some(rings) => rings_bbox(&rings).unwrap_or_else(|| elem.bounds()),
-    }
+    // Resolved, but to nothing (dangling, cyclic, unknown): what `bounds()`
+    // reports, so the genuinely-empty case is unchanged. NOTE the leaf is the
+    // STROKE-INFLATED box, which every filled arm here compares against.
+    resolved_bounds_with(elem, resolver, Element::bounds).unwrap_or_else(|| elem.bounds())
 }
 
 /// [`segments_of_element`], resolving live kinds through `resolver`.
@@ -541,6 +538,11 @@ fn element_intersects_rect_local(
     resolver: &dyn ElementResolver,
 ) -> bool {
     match elem {
+        // A live copy is met where what it draws is (the copy's own transform
+        // is already off the region).
+        Element::Live(LiveVariant::Reference(r)) => r.drawn(resolver).is_some_and(|original| {
+            element_intersects_rect_with(&original, rx, ry, rw, rh, &Within { outside: resolver, original: &r.target })
+        }),
         Element::Line(e) => {
             segment_intersects_rect(e.x1, e.y1, e.x2, e.y2, rx, ry, rw, rh)
         }

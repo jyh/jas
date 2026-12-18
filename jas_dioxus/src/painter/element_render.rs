@@ -1789,6 +1789,14 @@ fn emit_element_body(p: &mut dyn Painter, elem: &Element, eff: f64, vis: Visibil
         Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) => {
             emit_transformed(p, t, eff, vis)
         }
+        // A live copy draws what its original draws, here: a group's every
+        // member in its own paint, a text's letters, an open line open.
+        Element::Live(crate::geometry::live::LiveVariant::Reference(r)) => {
+            debug_assert!(crate::document::id_index::paint_context_installed(),
+                "emit_element: a live copy painted with no paint context installed \
+                 (use document::paint::emit_document, or install_paint_context)");
+            crate::document::id_index::draw_original(r, |original| emit_element_with_vis(p, original, eff, vis));
+        }
         _ if vis == Visibility::Outline => emit_outline_body(p, elem, eff),
         Element::Line(e) => {
             if let Some(s) = e.stroke.as_ref() {
@@ -2076,10 +2084,8 @@ fn emit_element_body(p: &mut dyn Painter, elem: &Element, eff: f64, vis: Visibil
 /// -- see [`crate::document::paint::emit_document`] for the native caller that
 /// performs it, and the module docs there for why a missing install is silent.
 ///
-/// ⚖️ FORK F3 IS THE ONE PLACE THE VARIANTS DIFFER: a `Reference` whose own
-/// fill/stroke is unset inherits the RESOLVED TARGET's. The other three carry
-/// their own paint and inherit nothing. Treating the four uniformly would draw
-/// an unpainted instance of a painted master.
+/// Each carries its own paint. A live copy is not painted here: it draws what
+/// its original draws ([`crate::document::id_index::draw_original`]).
 fn live_paint(
     v: &crate::geometry::live::LiveVariant,
 ) -> (crate::algorithms::boolean::PolygonSet, Option<Fill>, Option<Stroke>) {
@@ -2098,17 +2104,6 @@ fn live_paint(
             cs.fill.clone(),
             cs.stroke.clone(),
         ),
-        LiveVariant::Reference(r) => {
-            let rings = r.evaluate_with(precision, &resolver, &mut visiting);
-            // F3: the resolved target supplies whichever paint the reference
-            // leaves unset. Resolved through the SAME resolver the evaluation
-            // used, so paint and geometry cannot disagree about the target.
-            let target = crate::geometry::live::ElementResolver::resolve(&resolver, &r.target);
-            let fill = r.fill.clone().or_else(|| target.as_ref().and_then(|t| t.fill().cloned()));
-            let stroke =
-                r.stroke.clone().or_else(|| target.as_ref().and_then(|t| t.stroke().cloned()));
-            (rings, fill, stroke)
-        }
         // A recorded element renders its replayed (derived) geometry, resolved
         // against its inputs (RECORDED_ELEMENTS.md).
         LiveVariant::Recorded(rec) => (
@@ -2123,11 +2118,13 @@ fn live_paint(
             ge.fill.clone(),
             ge.stroke.clone(),
         ),
-        // Reached only by a caller that asks for a wrapper's REGION (the
-        // outline-geometry arm below); `emit_element_body` draws a wrapper
-        // through [`emit_transformed`] and never paints these rings. No paint:
-        // a wrapper's paint is its child's.
+        // Reached only by a caller that asks for a REGION (the outline-geometry
+        // arm below): `emit_element_body` draws a wrapper through
+        // [`emit_transformed`] and a live copy through its original, and never
+        // paints these rings. No paint: theirs is their child's, or the
+        // original's.
         LiveVariant::Transformed(t) => (t.evaluate_with(precision, &resolver, &mut visiting), None, None),
+        LiveVariant::Reference(r) => (r.evaluate_with(precision, &resolver, &mut visiting), None, None),
     }
 }
 

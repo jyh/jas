@@ -67,13 +67,30 @@ locked: *re-resolve-live*, no explicit "update instances" step). A
 "redefine symbol" operation (P2) simply replaces the master element in
 `doc.symbols`; the next paint re-resolves.
 
+**A live copy is drawn as its original is drawn.** Every reader of an instance
+reads, in its place, the original standing in the instance's own frame: the
+painters, the box, the marquee, the click, the printed page, Detach. So a copy of
+a group shows every member in its own paint, a copy of a text its letters, a copy
+of an open line an open line, and a copy of a copy what that one shows. The
+original keeps all that is about how it looks, its own transform and opacity too,
+as `<use>` does. It is not locked or hidden there: those are about its own place
+on the page. An original that draws itself stops at itself. A selected instance
+is outlined by its box, as a group is, whatever its original is made of.
+
+Until 2026-12-18 an instance was its original's evaluated rings in one flat paint.
+That is right for a plain closed shape only, so Make Symbol on a group made it
+vanish. Rings are still what a boolean operation takes from an instance. Pinned by
+`test_fixtures/paint/live_copies.json`: each live copy beside the same drawing
+written without one.
+
 ## 4. Per-instance overrides ("Dynamic Symbols")
 
 An instance adjusts independently of its master via the `ReferenceElem`'s own
 fields, composed onto the resolved master geometry:
 
 - **Paint** (done, Fork F3): unset `fill`/`stroke` inherit the master's; setting
-  them overrides for that instance only.
+  them overrides for that instance only. On a master with members it reaches each
+  of them, as a paint given to a group does.
 - **Transform** (P4, Fork F2 — to be wired): the per-instance affine. Final
   geometry composes **`common.transform ∘ instance.transform ∘ (master local
   geometry)`** (REFERENCE_GRAPH.md §4). `common.transform` is the element-level

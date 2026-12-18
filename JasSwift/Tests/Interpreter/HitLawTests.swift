@@ -62,6 +62,6 @@ private func paintedHitCorpus() -> [[String: Any]] {
     let b = Element.rect(Rect(x: 10, y: 10, width: 20, height: 20, fill: ink))
     let cs = Element.live(.compoundShape(CompoundShape(
         operation: .subtractFront, operands: [a, b], name: nil, fill: ink)))
-    #expect(hitLawPaintedHit(cs, 5, 5, .preview))
-    #expect(!hitLawPaintedHit(cs, 20, 20, .preview), "the hole")
+    #expect(hitLawPaintedHit(cs, 5, 5, .preview, NullResolver()))
+    #expect(!hitLawPaintedHit(cs, 20, 20, .preview, NullResolver()), "the hole")
 }

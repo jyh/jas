@@ -50,9 +50,10 @@ is never hit, and neither is anything inside it.
   text renders as preview even in outline mode.
 - **Compound shape.** Its evaluated rings stand in for its outline,
   with the compound's own fill and stroke, even-odd.
-- **Reference, recorded and generated elements.** Hit by their
-  bounding box. These need a resolver to know their geometry, and the
-  hit test does not carry one.
+- **Live copy (reference).** Hit where what it draws is hit: its original,
+  standing where the copy stands (SYMBOLS.md §3).
+- **Recorded and generated elements.** Their evaluated rings stand in for
+  the outline, as a compound shape's do.
 
 `HIT_TOLERANCE` is 3 document units. Curves are flattened with the
 path flattener's 20 steps per segment; ellipses and circles are tested

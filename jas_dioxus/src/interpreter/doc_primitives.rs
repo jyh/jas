@@ -23,6 +23,7 @@ use std::cell::RefCell;
 
 use super::expr_types::Value;
 use crate::document::document::Document;
+use crate::document::id_index::DocResolver;
 
 thread_local! {
     static CURRENT_DOC: RefCell<Option<Document>> = const { RefCell::new(None) };
@@ -77,6 +78,7 @@ pub fn hit_test(x: f64, y: f64) -> Value {
     use super::hit_law;
     use crate::geometry::element::Visibility;
     with_doc(Value::Null, |doc| {
+        let resolver = DocResolver::new(doc);
         // Top-down over LAYERS too, not just over each layer's children: the
         // last layer in document order paints last, so it is the one under
         // the cursor. Mirrors JasSwift `docHitTest` and the live reference
@@ -93,7 +95,7 @@ pub fn hit_test(x: f64, y: f64) -> Value {
             if let Some(children) = layer.children() {
                 // Top-down: last-drawn element is hit first.
                 for (ci, child) in children.iter().enumerate().rev() {
-                    if hit_law::painted_hit(child, lx, ly, vis) {
+                    if hit_law::painted_hit(child, lx, ly, vis, &resolver) {
                         return Value::Path(vec![li, ci]);
                     }
                 }
@@ -127,8 +129,9 @@ pub fn hit_test_root(x: f64, y: f64, root: &[usize]) -> Value {
             local = l;
         }
         let Some(children) = cur.children() else { return Value::Null };
+        let resolver = DocResolver::new(doc);
         for (ci, child) in children.iter().enumerate().rev() {
-            if hit_law::painted_hit(child, local.0, local.1, vis) {
+            if hit_law::painted_hit(child, local.0, local.1, vis, &resolver) {
                 let mut p = root.to_vec();
                 p.push(ci);
                 return Value::Path(p);
@@ -144,9 +147,10 @@ pub fn hit_test_deep(x: f64, y: f64) -> Value {
     use super::hit_law;
     use crate::geometry::element::Visibility;
     with_doc(Value::Null, |doc| {
+        let resolver = DocResolver::new(doc);
         // Top-down over LAYERS too — see the note in `hit_test`.
         for (li, layer) in doc.layers.iter().enumerate().rev() {
-            if let Some(path) = hit_law::deep_hit(layer, vec![li], x, y, Visibility::Preview) {
+            if let Some(path) = hit_law::deep_hit(layer, vec![li], x, y, Visibility::Preview, &resolver) {
                 return Value::Path(path);
             }
         }

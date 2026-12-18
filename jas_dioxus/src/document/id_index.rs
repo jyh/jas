@@ -39,6 +39,29 @@ pub type IdIndex = rpds::RedBlackTreeMap<String, std::rc::Rc<Element>>;
 /// forbidden (see the module header).
 pub struct IndexResolver<'a>(pub &'a IdIndex);
 
+/// The resolver over a whole document, for a reader that may meet no live
+/// element: the index is built at the first question and kept for the rest.
+pub struct DocResolver<'a> {
+    doc: &'a Document,
+    index: std::cell::OnceCell<IdIndex>,
+}
+
+impl<'a> DocResolver<'a> {
+    pub fn new(doc: &'a Document) -> Self {
+        Self { doc, index: std::cell::OnceCell::new() }
+    }
+}
+
+impl crate::geometry::live::ElementResolver for DocResolver<'_> {
+    fn resolve(&self, id: &crate::geometry::live::ElementRef) -> Option<std::rc::Rc<Element>> {
+        self.index.get_or_init(|| rebuild_id_index(self.doc)).get(&id.0).cloned()
+    }
+
+    fn resolve_concept(&self, concept_id: &str) -> Option<crate::geometry::live::ConceptDef> {
+        crate::geometry::live::workspace_concept(concept_id)
+    }
+}
+
 impl crate::geometry::live::ElementResolver for IndexResolver<'_> {
     fn resolve(
         &self,
@@ -314,6 +337,27 @@ pub fn installed_precision() -> f64 {
     CURRENT_PAINT_CONTEXT.with(|c| c.borrow().precision)
 }
 
+thread_local! {
+    /// The originals being drawn, outermost first.
+    static DRAWING: std::cell::RefCell<Vec<crate::geometry::live::ElementRef>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Draw what the live copy `r` draws, once its own transform and opacity are
+/// in hand: `paint` is given the original, standing in the copy's frame.
+/// Nothing for a copy with no original, and nothing for one met inside its own
+/// original ([`crate::geometry::live::Within`], for a walk that has no
+/// resolver to pass).
+pub fn draw_original(r: &crate::geometry::live::ReferenceElem, paint: impl FnOnce(&Element)) {
+    struct Leave;
+    impl Drop for Leave {
+        fn drop(&mut self) { DRAWING.with(|d| { d.borrow_mut().pop(); }); }
+    }
+    let Some(original) = r.drawn(&InstalledResolver) else { return };
+    DRAWING.with(|d| d.borrow_mut().push(r.target.clone()));
+    let _leave = Leave;
+    paint(&original);
+}
+
 /// The resolver over the INSTALLED context — the one both paints use.
 ///
 /// A zero-sized type rather than a borrow, because the paint walk is a free
@@ -325,6 +369,9 @@ impl crate::geometry::live::ElementResolver for InstalledResolver {
         &self,
         id: &crate::geometry::live::ElementRef,
     ) -> Option<std::rc::Rc<Element>> {
+        if DRAWING.with(|d| d.borrow().contains(id)) {
+            return None;
+        }
         CURRENT_PAINT_CONTEXT.with(|c| c.borrow().index.get(&id.0).cloned())
     }
 

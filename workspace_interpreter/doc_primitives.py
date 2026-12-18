@@ -77,9 +77,11 @@ def hit_test(x: float, y: float, root=None):
     returning ``root + [i]``; the descent composes each ancestor's visibility
     cap and transform as the layer step does. ``None`` outside the root, on a
     non-container root, or on a root that does not resolve."""
+    from geometry.live import DocResolver
     from workspace_interpreter import hit_law
     if _current is None:
         return None
+    resolver = DocResolver(_current)
     if root:
         layers = _current.layers
         if not (0 <= root[0] < len(layers)):
@@ -100,7 +102,7 @@ def hit_test(x: float, y: float, root=None):
             return None
         children = cur.children
         for ci in range(len(children) - 1, -1, -1):
-            if hit_law.painted_hit(children[ci], local[0], local[1], vis):
+            if hit_law.painted_hit(children[ci], local[0], local[1], vis, resolver):
                 return list(root) + [ci]
         return None
     layers = _current.layers
@@ -114,19 +116,21 @@ def hit_test(x: float, y: float, root=None):
             continue
         children = getattr(layer, "children", ())
         for ci in range(len(children) - 1, -1, -1):
-            if hit_law.painted_hit(children[ci], local[0], local[1], vis):
+            if hit_law.painted_hit(children[ci], local[0], local[1], vis, resolver):
                 return [li, ci]
     return None
 
 
 def hit_test_deep(x: float, y: float):
     """Recurse into groups; returns the path of the deepest painted leaf."""
+    from geometry.live import DocResolver
     from workspace_interpreter import hit_law
     if _current is None:
         return None
     layers = _current.layers
+    resolver = DocResolver(_current)
     for li in range(len(layers) - 1, -1, -1):
-        r = hit_law.deep_hit(layers[li], [li], x, y, _layer_cap())
+        r = hit_law.deep_hit(layers[li], [li], x, y, _layer_cap(), resolver)
         if r is not None:
             return r
     return None

@@ -59,6 +59,9 @@ pub fn pdf_filename_for(filename: &str) -> String {
 /// PDF 1.4 file: catalog → pages → page objects → content streams,
 /// xref, trailer.
 pub fn document_to_pdf(doc: &Document) -> Vec<u8> {
+    // What the live copies are looked up in.
+    let _copies = crate::document::id_index::install_paint_context(
+        crate::document::id_index::rebuild_id_index(doc), crate::geometry::live::DEFAULT_PRECISION);
     let mut b = PdfBuilder::new();
     let pages = collect_pages(doc);
     let page_obj_ids = b.reserve_page_objs(pages.len());
@@ -558,8 +561,18 @@ fn emit_element(out: &mut String, el: &Element, filter: &PrintLayers) {
             emit_polyline(s, &pg.points, true);
         }),
         Element::Text(t) => emit_text(out, t),
-        // Phase 1B deferral list: TextPath, Live (compound shape,
-        // brushes etc evaluated geometry).
+        // A live copy prints what its original prints.
+        Element::Live(crate::geometry::live::LiveVariant::Reference(r)) => {
+            if r.common.visibility == Visibility::Invisible {
+                return;
+            }
+            out.push_str("q\n");
+            emit_common_transform(out, &r.common);
+            crate::document::id_index::draw_original(r, |original| emit_element(out, original, filter));
+            out.push_str("Q\n");
+        }
+        // Phase 1B deferral list: TextPath, the other live kinds (compound
+        // shape, brushes etc evaluated geometry).
         Element::TextPath(_) | Element::Live(_) => {}
     }
 }

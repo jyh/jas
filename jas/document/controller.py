@@ -1026,35 +1026,16 @@ class Controller:
         # Must be a reference instance.
         if not isinstance(elem, ReferenceElem):
             return
-        # Resolve the target id over symbols + layers (a pure id->element map).
-        target = _find_element_by_id(doc, elem.target)
-        if target is None:
+        # An independent copy of what the instance draws, born id-less, where
+        # the instance draws it and as faint as it draws it.
+        from geometry.live import DocResolver
+        original = elem.drawn(DocResolver(doc))
+        if original is None:
             return
-
-        # Independent copy of the resolved target, born id-less.
-        copy = clear_ids(target)
-
-        # Apply the instance's transform overrides. The render composition is
-        # transform (CTM) ∘ instance_transform (Symbols P4 / Fork F2); detach
-        # must fold BOTH onto the copy so neither is dropped. Build the
-        # instance-side transform first (CTM ∘ instance field), then compose
-        # onto any transform the copy already carries.
-        if elem.transform is not None and elem.instance_transform is not None:
-            inst_combined = elem.transform.multiply(elem.instance_transform)
-        elif elem.transform is not None:
-            inst_combined = elem.transform
-        else:
-            inst_combined = elem.instance_transform
-        if inst_combined is not None:
-            copy_t = getattr(copy, "transform", None)
-            composed = inst_combined.multiply(copy_t) \
-                if copy_t is not None else inst_combined
-            copy = replace(copy, transform=composed)
-        # Apply the instance's paint overrides (only when not None).
-        if elem.fill is not None:
-            copy = _with_fill(copy, elem.fill)
-        if elem.stroke is not None:
-            copy = _with_stroke(copy, elem.stroke)
+        own = original.transform
+        if elem.transform is not None:
+            own = elem.transform.multiply(own) if own is not None else elem.transform
+        copy = replace(clear_ids(original), transform=own, opacity=original.opacity * elem.opacity)
 
         self._model.edit_document(doc.replace_element(path, copy))
 
