@@ -1,0 +1,10 @@
+{
+    "item":  "rotate.turn_move_turn",
+    "surface":  "2379x1333",
+    "frame_hash":  "1dba1918dd274e7b38d2d021e107a7bc67fcf5d0409a46bea8c3b0e8199b9af7",
+    "plan_panel":  "align_panel_content",
+    "plan_sha":  "e2012567f7d70481",
+    "tab":  "[0,0]=on:\"one_bar.svg *\"",
+    "tab_sha":  "83502b50c89622c4",
+    "selection_count":  1
+}

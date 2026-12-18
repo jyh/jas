@@ -106,20 +106,15 @@ $docX = $sc.DocX; $docY = $sc.DocY; $dx = $sc.Dx; $dy = $sc.Dy; $moves = $sc.Mov
 $shiftMode = if ($sc.Shift) { $sc.Shift } else { 'none' }
 $altMode = if ($sc.Alt) { $sc.Alt } else { 'none' }
 $keyText = "$($sc.KeyText)"; $keyCount = [int]$sc.Keys
-# PANEL STEPS (jas section 373): delivered last by the hand through UI
-# Automation, carried across -File as one base64 string.
-$panelText = "$($sc.PanelText)"; $panelCount = [int]$sc.Panels; $panelShow = "$($sc.PanelShow)"
+# THE LATE LIST: PANEL STEPS (jas section 373), delivered last by the hand
+# through UI Automation, carried across -File as one base64 string.
+$panelText = "$($sc.PanelText)"; $panelShow = "$($sc.PanelShow)"
 # MENU STEPS (jas sections 389/392) ride in the same list, in script order.
-$menuCount = [int]$sc.Menus
-# LATE CLICKS (flask section 443, node 29) ride the same list; each release
-# probes, so each is one more PROBE seq, and each writes its own POINTER row.
-$clickCount = [int]$sc.Clicks
-$clickPoints = @(ConvertFrom-SbPanelText $panelText | Where-Object { $_.click })
-# DIALOG STEPS (row 275 C2) ride the same list; each probes (jas 1006 A).
-$dialogCount = [int]$sc.Dialogs
-# PANEL_MENU STEPS (row 284) ride the same list; each probes (a panel-menu run).
-# A script with one is a DOCK script: the group menu exists only in the dock.
-$panelMenuCount = [int]$sc.PanelMenus
+# DIALOG STEPS (row 275 C2) and PANEL_MENU STEPS (row 284) ride it too. A
+# script with a panel_menu step is a DOCK script: the group menu exists only there.
+# LATER GESTURES (a click since flask section 443, node 29; a drag since row
+# 518) ride it; each writes its own POINTER row. So does a key after one.
+$lateGestures = @(ConvertFrom-SbPanelText $panelText | Where-Object { $_.click -or $_.drag })
 $launchMode = "$($sc.Mode)"
 # Captured here: `$sc` is reused for the scale below.
 $dialogReads = @($sc.DialogReads); $expectedDialog = @($sc.ExpectedDialog)
@@ -129,7 +124,9 @@ $dialogReads = @($sc.DialogReads); $expectedDialog = @($sc.ExpectedDialog)
 $noGesture = [bool]$sc.NoGesture
 $appStateSeed = "$($sc.AppState)"
 $gestureProbes = if ($noGesture) { 0 } else { 1 }
-$lateCount = $panelCount + $menuCount + $clickCount + $dialogCount + $panelMenuCount
+# EVERY late step probes exactly once, whatever its kind, so the count is the
+# list's own length: a sum over kinds would miss the next kind added.
+$lateCount = @(ConvertFrom-SbPanelText $panelText).Count
 # G11 STEP 3: A DOUBLE-CLICK is the gesture's click and then one more click at
 # the same point inside the double-click time (`double`), and `then-click`
 # adds one more after that time. Each extra click is a release, so each writes
@@ -315,10 +312,10 @@ $readback = Compare-SbReadBack -Got $got -Want ([System.IO.File]::ReadAllText($e
 # shell then applies a different gesture than was asked (measured 2026-10-10:
 # move=212 against k=7, the line moved by (-72,2) instead of (37,23)). A run
 # whose drive cannot be accounted for proves nothing and is never certified.
-# THE GESTURE IS THE FIRST `POINTER REAL` ROW, NOT THE LAST: a late click
-# (node 29) writes a row of its own after it, and `Select-SbRow` returns the
-# last match. Each later row must be one late click: no move, and offset from
-# the gesture's press by exactly the script's offset.
+# THE GESTURE IS THE FIRST `POINTER REAL` ROW, NOT THE LAST: a later gesture
+# (node 29, row 518) writes a row of its own after it, and `Select-SbRow`
+# returns the last match. Each later row is held to its own step, in order
+# (Test-SbLateGestureRow).
 $ptrRows = @(Select-SbRows (Read-SbRows $log $mark) 'POINTER REAL ')
 $ptr = if ($ptrRows.Count -gt 0) { $ptrRows[0] } else { $null }
 $drive = 'UNREADABLE(no POINTER REAL row)'
@@ -329,8 +326,8 @@ if ($noGesture) {
     $drive = if ($ptrRows.Count -eq 0) { 'PASS(no gesture: no POINTER row, as none was sent)' }
              else { "DISTURBED(pointer-rows=$($ptrRows.Count) want=0: a script with no pointer step sends no pointer input)" }
 }
-if ($null -ne $ptr -and $ptrRows.Count -ne 1 + $doubleClicks + $clickCount) {
-    $drive = "DISTURBED(pointer-rows=$($ptrRows.Count) want=$(1 + $doubleClicks + $clickCount): one for the gesture, one per click of its double ($doubleClicks), one per late click)"
+if ($null -ne $ptr -and $ptrRows.Count -ne 1 + $doubleClicks + $lateGestures.Count) {
+    $drive = "DISTURBED(pointer-rows=$($ptrRows.Count) want=$(1 + $doubleClicks + $lateGestures.Count): one for the gesture, one per click of its double ($doubleClicks), one per later gesture)"
     $ptr = $null
 }
 if ($null -ne $ptr) {
@@ -363,18 +360,13 @@ if ($null -ne $ptr) {
         }
     }
     if ($doubleClicks -gt 0 -and $drive -like 'PASS*') { $drive = $drive -replace '\)$', " double=$doubleMode)" }
-    for ($ci = 0; $ci -lt $clickCount -and $drive -like 'PASS*'; $ci++) {
-        $crow = $ptrRows[1 + $doubleClicks + $ci]; $cp = $clickPoints[$ci]
-        $cpa = (Get-SbField $crow 'press@') -replace '[()]', '' -split ','
-        $cra = (Get-SbField $crow 'release@') -replace '[()]', '' -split ','
-        $ox = ([double]$cpa[0] - [double]$pa[0]) / $sc; $oy = ([double]$cpa[1] - [double]$pa[1]) / $sc
-        $wx = [double]$cp.x - $docX; $wy = [double]$cp.y - $docY
-        $still = [math]::Abs([double]$cra[0] - [double]$cpa[0]) -le 1.0 -and [math]::Abs([double]$cra[1] - [double]$cpa[1]) -le 1.0
-        if ([int](Get-SbField $crow 'move') -ne 0 -or -not $still -or [math]::Abs($ox - $wx) -gt $tol -or [math]::Abs($oy - $wy) -gt $tol) {
-            $drive = "DISTURBED(click $($ci + 1) move=$(Get-SbField $crow 'move') offset=($([math]::Round($ox,2)),$([math]::Round($oy,2))) want=($wx,$wy))"
-        }
+    for ($gi = 0; $gi -lt $lateGestures.Count -and $drive -like 'PASS*'; $gi++) {
+        $gw = Test-SbLateGestureRow -First $ptr -Row $ptrRows[1 + $doubleClicks + $gi] -Step $lateGestures[$gi] -DocX $docX -DocY $docY
+        if ($null -ne $gw) { $drive = "DISTURBED(later gesture $($gi + 1) $gw)" }
     }
-    if ($clickCount -gt 0 -and $drive -like 'PASS*') { $drive = $drive -replace '\)$', " clicks=$clickCount)" }
+    $lateClicks = @($lateGestures | Where-Object { $_.click }).Count; $lateDrags = $lateGestures.Count - $lateClicks
+    if ($lateClicks -gt 0 -and $drive -like 'PASS*') { $drive = $drive -replace '\)$', " clicks=$lateClicks)" }
+    if ($lateDrags -gt 0 -and $drive -like 'PASS*') { $drive = $drive -replace '\)$', " drags=$lateDrags)" }
 }
 
 # ---- THE SPEC, independent of any baseline: the selected element moved by
@@ -553,9 +545,10 @@ if ($lateCount -gt 0 -and $drive -like 'PASS*') {
     $dialogRows = @(Read-SbRows $log $mark | Where-Object { $_ -match 'DIALOG EVENT via=hand widget=' })
     # A panel_menu step's (row 284) is the shell's `PANEL MENU RAN … via=hand` row.
     $pmRows = @(Read-SbRows $log $mark | Where-Object { $_ -match 'PANEL MENU RAN group=' })
-    # A late click (node 29) is not a panel step: its arrival is its own
-    # POINTER REAL row, which the drive check above already holds to the script.
-    $missing = @(ConvertFrom-SbPanelText $panelText | Where-Object { -not $_.click } | Where-Object {
+    # A later gesture (node 29, row 518) is not a panel step: its arrival is its
+    # own POINTER REAL row, which the drive check above already holds to the
+    # script. A late key's is its probe, as a first key's is.
+    $missing = @(ConvertFrom-SbPanelText $panelText | Where-Object { -not ($_.click -or $_.drag -or $_.key) } | Where-Object {
         if ($_.menu) { $want = "MENU ACTION RAN item=$($_.menu) "; @($menuRows | Where-Object { $_.Contains($want) }).Count -eq 0 }
         elseif ($_.dialog) { $want = "DIALOG EVENT via=hand widget=$($_.widget) "; $ev = " event=$($_.event) "; @($dialogRows | Where-Object { $_.Contains($want) -and $_.Contains($ev) }).Count -eq 0 }
         elseif ($_.panel_menu) { $pmp = " panel=$($_.panel_menu) "; @($pmRows | Where-Object { $_.Contains($pmp) -and $_.Contains(' via=hand ') }).Count -eq 0 }

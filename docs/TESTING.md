@@ -489,17 +489,24 @@ recorded `unchanged` and the replay goes on. A refusal ends the replay and keeps
    * With `JAS_APP` set, each script gets a fresh app, as each level-1 runner starts from a fresh store. A
      `--test-fifo` launch neither restores nor saves the app's session (its open tabs), so a run never overwrites a
      developer's tabs or hands one script's edited document to the next.
-3. **Level 2 on Windows:** `send_hand.ps1` replays pointer steps (shift held from the press or the first move), then
-   key steps, which it delivers after the release as real key events (`keybd_event`), so the shell's own key route
-   runs. Panel steps come last, by UI Automation. The hand first opens the script's panel as a person does, choosing
+3. **Level 2 on Windows:** `send_hand.ps1` replays the script's first gesture (shift or alt held from the press or the
+   first move), then the key steps right after it, which it delivers as real key events (`keybd_event`), so the
+   shell's own key route runs. Every later step goes in script order after those: panel, menu and dialog steps, and
+   since row 518 any later gesture and any key after one, so a script's gestures and keys may alternate
+   (`rotate.turn_move_turn`, `selection.drag_two_shapes_then_undo`). A later gesture is sent through the points the
+   script states, holds no modifier, and its press waits out the system's double-click time, so two clicks stay two
+   clicks; the prover holds each one to its own pointer row (moves, place, travel, and no double taken from it).
+   Panel steps go by UI Automation. The hand first opens the script's panel as a person does, choosing
    it in the pane's selector (`PanePicker`, whose items carry the panel content ids) unless it is already shown. The
    widget is found by `AutomationId` = widget id, inside the panel's `AutomationId` = panel content id, and a click
    goes through its Invoke, Toggle or SelectionItem pattern, a commit through its Value pattern and then Enter, and a
    select's commit by choosing the item whose `AutomationId` is the option's value. Menu steps ride with the panel
    steps, in script order: the hand opens each top menu of the menubar in turn until one shows the item whose
-   `AutomationId` is the step's node id, and Invokes it. A key step inside the gesture, `meta`, a key or pointer step
-   after a panel or menu step, a panel step whose widget is not found, is found twice, is disabled, or has no pattern
-   for its event, and a menu item no menu holds, found twice, or disabled are refused by name. The first panel script
+   `AutomationId` is the step's node id, and Invokes it. A key step inside a gesture, `meta`, a key right after a
+   panel, menu or dialog step (that step may leave the keyboard focus off the canvas), a later gesture with a
+   modifier, a double-click, no release, or a move to where the pointer already is, a panel step whose widget is not
+   found, is found twice, is disabled, or has no pattern for its event, and a menu item no menu holds, found twice,
+   or disabled are refused by name. The first panel script
    is `align.left`, the first menu script `object.group`.
 
 A level-2 run passes when its `read`-back equals the level-1 read-back for that step. Windows parity is the same

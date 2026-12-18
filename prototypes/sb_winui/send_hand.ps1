@@ -82,7 +82,7 @@ param(
     [ValidateSet('none', 'press', 'move')][string]$Shift = 'none',
     # ALT, HELD (flask section 338 node 11), exactly as shift is.
     [ValidateSet('none', 'press', 'move')][string]$Alt = 'none',
-    # KEYS (§333), delivered AFTER the release as real key events, so the
+    # KEYS (§333), delivered right AFTER the first release as real key events, so the
     # shell's own key route runs. One string, chords split by ';' and keys by
     # '+' (`Delete;ctrl+Z`): a comma list does not survive `-File`.
     [string]$Keys = '',
@@ -425,6 +425,7 @@ $sent = 0
 # The reader admits k = 0 only when press == release.
 if ($Moves -lt 0) { $Moves = 0 }
 $shiftDown = $false; $altDown = $false; $collisions = 0; $doubleEvents = 0
+$doubleClickMs = [int][SbHand]::GetDoubleClickTime()
 $dragSw = [System.Diagnostics.Stopwatch]::new(); $heldSw = [System.Diagnostics.Stopwatch]::new()
 if ($NoGesture) { $log.Add('gesture=none (a script with no pointer step)') }
 else {
@@ -501,7 +502,6 @@ $heldSw.Stop()
 # that time out (plus a margin) before its click, so the click is not a tap
 # count of three.
 $doubleEvents = 0
-$doubleClickMs = [int][SbHand]::GetDoubleClickTime()
 if ($Double -ne 'none') {
     Start-Sleep -Milliseconds $SettleMs
     $sent += [SbHand]::Send([SbHand]::LEFTDOWN, 0, 0)
@@ -521,12 +521,15 @@ if ($Double -ne 'none') {
     if ($shiftDown) { Start-Sleep -Milliseconds $SettleMs; [SbHand]::Shift($false) }
 }
 }
+# Since the button last came up: a later gesture's press waits out the double
+# click time from here (row 518, Get-SbTapGapMs).
+$sinceUp = [System.Diagnostics.Stopwatch]::StartNew()
 # THE KEYS, after the gesture: each chord's modifiers down, the key down and
 # up, the modifiers up in reverse. The reader admits only the names mapped here.
-$keyEvents = 0
-$chords = @($Keys -split ';' | Where-Object { $_ -ne '' })
-foreach ($chord in $chords) {
-    $parts = @($chord -split '\+')
+# One chord, for these keys and for a late key (row 518); returns its events.
+function Send-SbChord([string]$Chord) {
+    $events = 0
+    $parts = @($Chord -split '\+')
     $mods = @($parts | Select-Object -First ($parts.Count - 1) | ForEach-Object {
         switch ($_) { 'ctrl' { [byte]0x11 } 'shift' { [byte]0x10 } 'alt' { [byte]0x12 } default { throw "unknown modifier $_" } }
     })
@@ -535,11 +538,15 @@ foreach ($chord in $chords) {
     $vk = Get-SbKeyVk $name
     if ($null -eq $vk) { throw "no virtual key for $name" }
     Start-Sleep -Milliseconds $SettleMs
-    foreach ($m in $mods) { [SbHand]::Key($m, $true); $keyEvents++ }
-    [SbHand]::KeyEx($vk.Vk, $true, $vk.Extended); [SbHand]::KeyEx($vk.Vk, $false, $vk.Extended); $keyEvents += 2
+    foreach ($m in $mods) { [SbHand]::Key($m, $true); $events++ }
+    [SbHand]::KeyEx($vk.Vk, $true, $vk.Extended); [SbHand]::KeyEx($vk.Vk, $false, $vk.Extended); $events += 2
     [array]::Reverse($mods)
-    foreach ($m in $mods) { [SbHand]::Key($m, $false); $keyEvents++ }
+    foreach ($m in $mods) { [SbHand]::Key($m, $false); $events++ }
+    return $events
 }
+$keyEvents = 0
+$chords = @($Keys -split ';' | Where-Object { $_ -ne '' })
+foreach ($chord in $chords) { $keyEvents += Send-SbChord $chord }
 $log.Add("keys=$Keys chords=$($chords.Count) key-events=$keyEvents")
 # ROW E: a row step reads a plan the shell wrote AFTER the act before it.
 $lastActUtc = [DateTime]::UtcNow
@@ -554,7 +561,7 @@ $lastActUtc = [DateTime]::UtcNow
 # refusal; every refusal has a self-test arm. A refusal ends the hand with
 # `PANEL REFUSED` in the receipt and exit 6, and nothing after it is sent.
 $panelSteps = @(ConvertFrom-SbPanelText $Panels)
-$clicksSent = 0
+$clicksSent = 0; $dragsSent = 0; $lateEvents = 0
 $log.Add("late-steps=$($panelSteps.Count) panels=$(@($panelSteps | Where-Object { $_.panel }).Count) menus=$(@($panelSteps | Where-Object { $_.menu }).Count) dialogs=$(@($panelSteps | Where-Object { $_.dialog }).Count) parsed-from-bytes=$($Panels.Length)")
 if ($panelSteps.Count -gt 0) {
     Add-Type -AssemblyName UIAutomationClient
@@ -714,25 +721,43 @@ if ($panelSteps.Count -gt 0) {
     $n = 0
     foreach ($ps in $panelSteps) {
         $n++
-        # A LATE CLICK (flask section 443, node 29): a press and a release at
-        # one document point, in script order with the panel and menu steps.
-        # Aimed with the gesture's own transform (document DIP -> canvas
-        # physical px -> screen px), positioned by one move, and the buttons
-        # sent AT THE CURSOR, exactly as the gesture's are. The reader admits
-        # only this shape here.
-        if ($ps.click) {
-            $ctag = "step $n click@($($ps.x),$($ps.y))"
-            $cx = $origin.X + (([double]$ps.x + $TargetOffsetXDips) * $scale)
-            $cy = $origin.Y + (([double]$ps.y + $TargetOffsetYDips) * $scale)
-            Start-Sleep -Milliseconds $SettleMs
-            $cn = ConvertTo-Normalized $cx $cy
-            $sent += [SbHand]::Send($moveFlags, $cn[0], $cn[1])
-            Start-Sleep -Milliseconds $SettleMs
-            $sent += [SbHand]::Send([SbHand]::LEFTDOWN, 0, 0)
-            Start-Sleep -Milliseconds $SettleMs
+        # A LATER GESTURE, in script order with the other late steps: a click
+        # (flask section 443, node 29), or a drag through the points the script
+        # states (row 518). Aimed with the first gesture's own transform
+        # (document DIP -> canvas physical px -> screen px), positioned by one
+        # move, and the buttons sent AT THE CURSOR, exactly as the first one's
+        # are. The reader admits only these shapes here, with no modifier.
+        # ⛔ ITS PRESS WAITS OUT THE DOUBLE-CLICK TIME since the button last came
+        # up, or a press near the last one is the second tap of a double the
+        # script did not write.
+        if ($ps.click -or $ps.drag) {
+            $xs = @([double]$ps.x); $ys = @([double]$ps.y)
+            if ($ps.drag) { foreach ($v in @($ps.xs)) { $xs += [double]$v }; foreach ($v in @($ps.ys)) { $ys += [double]$v } }
+            $gap = Get-SbTapGapMs -SinceUpMs ([int]$sinceUp.ElapsedMilliseconds) -DoubleClickMs $doubleClickMs
+            Start-Sleep -Milliseconds ([math]::Max($gap, $SettleMs))
+            $prev = $null
+            for ($q = 0; $q -lt $xs.Count; $q++) {
+                $cn = ConvertTo-Normalized ($origin.X + (($xs[$q] + $TargetOffsetXDips) * $scale)) ($origin.Y + (($ys[$q] + $TargetOffsetYDips) * $scale))
+                if ($null -ne $prev -and $cn[0] -eq $prev[0] -and $cn[1] -eq $prev[1]) { $collisions++ }
+                $prev = $cn
+                $sent += [SbHand]::Send($moveFlags, $cn[0], $cn[1])
+                Start-Sleep -Milliseconds $SettleMs
+                # The first point is where the pointer is put; the press is there.
+                if ($q -eq 0) { $sent += [SbHand]::Send([SbHand]::LEFTDOWN, 0, 0); Start-Sleep -Milliseconds $SettleMs }
+            }
             $sent += [SbHand]::Send([SbHand]::LEFTUP, 0, 0)
-            $clicksSent++
-            $log.Add("CLICK SENT: $ctag screen=($cx,$cy)")
+            $sinceUp.Restart()
+            $lateEvents += $xs.Count + 2
+            if ($ps.drag) { $dragsSent++ } else { $clicksSent++ }
+            $log.Add("$(if ($ps.drag) { 'DRAG' } else { 'CLICK' }) SENT: step $n at ($($xs[0]),$($ys[0])) to ($($xs[$xs.Count - 1]),$($ys[$ys.Count - 1])) k=$($xs.Count - 1) tap-gap-ms=$gap")
+            $lastActUtc = [DateTime]::UtcNow
+            continue
+        }
+        # A LATE KEY (row 518): a key after a later gesture, sent as the keys
+        # after the first one are. The press before it put the focus on the canvas.
+        if ($ps.key) {
+            $ke = Send-SbChord "$($ps.key)"
+            $log.Add("KEY SENT: step $n key:$($ps.key) key-events=$ke")
             $lastActUtc = [DateTime]::UtcNow
             continue
         }
@@ -969,9 +994,10 @@ $log.Add(("post-press-ms={0} button-held-ms={1} settle-ms={2}" -f
           [int]$dragSw.Elapsed.TotalMilliseconds, [int]$heldSw.Elapsed.TotalMilliseconds, $SettleMs))
 $log.Add("double=$Double double-events=$doubleEvents double-click-ms=$doubleClickMs")
 $gestureEvents = if ($NoGesture) { 0 } else { $Moves + 3 }
-$log.Add("events-inserted=$sent expected=$($gestureEvents + 3 * $clicksSent + $doubleEvents) late-clicks=$clicksSent")
+$wantEvents = $gestureEvents + $lateEvents + $doubleEvents
+$log.Add("events-inserted=$sent expected=$wantEvents late-clicks=$clicksSent late-drags=$dragsSent")
 $log.Add("NOTE: SendInput returning the expected count proves the events were INSERTED, not that they ARRIVED. UIPI discards are invisible here by design; the shell's counters are the only oracle for arrival.")
 $log.Add("NOTE: post-press-moves is what THIS injector sent, and as of 2026-09-06 it is also what the shell counts. The `move != k` extras are IDENTIFIED: they were RE-DELIVERIES of a pointer frame the shell had already applied -- same FrameId, same Timestamp, same position, raised again by XAML while the contact sat still, so they multiplied with the idle gap after each move (settle 10ms: 0 extras; 40/100/300ms: 1; 800ms: 5). NOT a system arrival: probe_hold.ps1 drives a bare Win32 window with THIS construction at these same configurations and reads arrivals == k exactly, in both input stacks. The shell now suppresses a repeated frame and reports the count as `dup-frames=` on its POINTER row. move<k with normalized-collisions=0 still means the window coalesced despite MOVE_NOCOALESCE.")
 $log | Set-Content -Path $Out -Encoding utf8
-if ($sent -ne ($gestureEvents + 3 * $clicksSent + $doubleEvents)) { exit 5 }
+if ($sent -ne $wantEvents) { exit 5 }
 exit 0

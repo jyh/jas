@@ -5277,7 +5277,9 @@ private let scriptFixtures = ["paragraph.left_indent.json", "paragraph.right_ind
     "artboard.drag_carries_a_turned_layers_member.json",
     // Rows 523 and 524 (12-18): worked out from ARTBOARD_TOOL.md, by no port. Each was red here first.
     "artboard.drag_then_undo.json", "artboard.alt_drag_duplicates.json",
-    "path_eraser.drag_then_undo.json"]
+    "path_eraser.drag_then_undo.json",
+    // Row 518 (12-18): gestures and keys that alternate. Each expected is the read the web app and the Mac app gave.
+    "rotate.turn_move_turn.json", "selection.drag_two_shapes_then_undo.json"]
 
 /// One menu step, `{"menu": <item id>}`: the menubar item's action, run as the
 /// live menu runs it (``MenuActions/run``, Rust `menu_native::run`). True when
