@@ -5489,8 +5489,10 @@ mod laid_out_runs_pixel_tests {
     }
 
     /// The plan's baseline shift is drawn: under `super` the line's baseline
-    /// moves from y 18 to y 2 + 0.8 x 14 - 7 = 6.2, so the rows 10..18 the
-    /// plain text inks under "One" are empty.
+    /// moves from y 18 up 0.35 of the size, to y 11 (TYPE_TOOL.md: the first
+    /// baseline is 0.8 of the element's own size down, then shifted), so the
+    /// rows 13..18 the plain text inks under "One" are empty. Row 11 is left
+    /// out: a round letter sits a little below its baseline.
     #[wasm_bindgen_test]
     fn a_super_baseline_shift_moves_styled_text_up_on_the_legacy_canvas() {
         let plain = styled_area(2000.0);
@@ -5498,9 +5500,9 @@ mod laid_out_runs_pixel_tests {
         if let Element::Text(t) = &mut sup {
             t.baseline_shift = "super".into();
         }
-        assert!(inks_in(&plain, 2, 30, 10, 18), "control: the plain line inks rows 10..18");
-        assert!(inks_in(&sup, 2, 30, 0, 7), "control: the shifted line is drawn");
-        assert!(!inks_in(&sup, 2, 30, 10, 18), "the shifted line is drawn above row 10");
+        assert!(inks_in(&plain, 2, 30, 13, 18), "control: the plain line inks rows 13..18");
+        assert!(inks_in(&sup, 2, 30, 7, 11), "the shifted line stands on y 11");
+        assert!(!inks_in(&sup, 2, 30, 13, 18), "the shifted line is drawn above row 13");
     }
 
     /// Row 542: `paint/opacity.json`, read from pixels. Swift's reader is
