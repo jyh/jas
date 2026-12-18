@@ -116,7 +116,8 @@ all ask one layout, so they cannot disagree about where a letter is.
   the size above the baseline to 0.2 below. On a line with no letter
   it stands where the first one would.
 - **A press goes to the nearest gap between two letters** of the line
-  it is on. A line reaches down to the top of the next.
+  it is on. A line reaches down to the top of the next, and so does
+  the highlight of its selected letters.
 
 `test_fixtures/text_session/lines.json` holds the lines of a text in
 each of these, in points. A reader measures its own letters, puts the

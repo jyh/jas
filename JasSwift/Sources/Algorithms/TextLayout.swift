@@ -26,9 +26,9 @@ import Foundation
 public struct TextGlyph {
     public let idx: Int
     public let line: Int
-    public let x: Double
-    public let right: Double
-    public let baselineY: Double
+    public var x: Double
+    public var right: Double
+    public var baselineY: Double
     public let top: Double
     public let height: Double
     public var isTrailingSpace: Bool
@@ -39,9 +39,9 @@ public struct LineInfo {
     public let end: Int
     public let hardBreak: Bool
     public let top: Double
-    public let baselineY: Double
+    public var baselineY: Double
     public let height: Double
-    public let width: Double
+    public var width: Double
     /// Index range into `TextLayout.glyphs` for this line. Filled in
     /// at the end of `layoutText` so cursor/hit_test can slice in
     /// O(line) instead of filtering the whole glyph vector.
@@ -55,8 +55,8 @@ public struct LineInfo {
 }
 
 public struct TextLayout {
-    public let glyphs: [TextGlyph]
-    public let lines: [LineInfo]
+    public var glyphs: [TextGlyph]
+    public var lines: [LineInfo]
     public let fontSize: Double
     public let charCount: Int
 }
@@ -478,6 +478,13 @@ public extension TextLayout {
         return nLines - 1
     }
 
+    /// Where a line begins: its first letter's left edge, or, with no letter,
+    /// where the first one would be (a line with none is as wide as it is in).
+    func lineX(_ line: Int) -> Double {
+        let l = lines[line]
+        return l.glyphStart < l.glyphEnd ? glyphs[l.glyphStart].x : l.width
+    }
+
     /// (x, baselineY, height) for the caret at `cursor`.
     func cursorXY(_ cursor: Int) -> (Double, Double, Double) {
         let cur = min(cursor, charCount)
@@ -485,7 +492,7 @@ public extension TextLayout {
         let line = lines[lineNo]
         let h = line.height
         let by = line.baselineY
-        if cur == line.start { return (0, by, h) }
+        if cur == line.start { return (lineX(lineNo), by, h) }
         let lineGlyphs = glyphs[line.glyphStart..<line.glyphEnd]
         if cur >= line.end {
             return (lineGlyphs.last?.right ?? 0, by, h)

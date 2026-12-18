@@ -424,6 +424,49 @@ private func pressedOnHello(_ before: (Model) -> Void = { _ in }) -> (TypeTool, 
     }
 }
 
+/// `text_session/lines.json` (TYPE_TOOL.md, Where the lines and the caret are):
+/// the caret before each letter, a press on it, and the text's box. Mirrors
+/// Rust `the_caret_stands_by_its_letter`.
+@Test func theCaretStandsByItsLetter() throws {
+    let cases = try #require(try readFixture("text_session/lines.json")["cases"] as? [[String: Any]])
+    #expect(cases.count >= 19, "the corpus shrank")
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let svg = #"<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 400 400" width="400" height="400"><g>"#
+            + (try #require(c["text"] as? String)) + "</g></svg>"
+        let model = Model(document: svgToDocument(svg)), ctx = context(model)
+        guard case .text(let t) = model.document.getElement([0, 0]) else { Issue.record("\(name): no text"); continue }
+        let size = (c["size"] as? Double) ?? 30
+        // Each letter's width, in its own tspan's face.
+        let spacing = (Double(t.letterSpacing.dropLast(2)) ?? 0) * size
+        let widths = t.tspans.flatMap { r -> [Double] in
+            let m = makeMeasurer(family: r.fontFamily ?? t.fontFamily, weight: r.fontWeight ?? t.fontWeight,
+                                 style: r.fontStyle ?? t.fontStyle, size: r.fontSize ?? size)
+            return r.content.map { m(String($0)) + spacing }
+        }
+        let scale = (c["scale"] as? [Double]) ?? [100, 100], (h, v) = (scale[0] / 100, scale[1] / 100)
+        let lines = try #require(c["lines"] as? [[Int]]), baselines = try #require(c["baselines"] as? [Double])
+        let indents = (c["indents"] as? [Double]) ?? lines.map { _ in 0 }, anchor = (c["anchor"] as? Double) ?? 0
+        if let want = c["height"] as? Double { #expect(abs(t.bounds.height - want) < 1e-6, "\(name): \(t.bounds.height) high, not \(want)") }
+        let tool = TypeTool()
+        click(tool, ctx, (anchor < 0 ? 74 : 76, baselines[0] - 1))
+        let session = try #require(tool.currentSession, "\(name): the press opened nothing")
+        #expect(session.path == [0, 0], "\(name)")
+        for (k, line) in lines.enumerated() {
+            let start = indents[k] + anchor * widths[line[0]..<line[1]].reduce(0, +)
+            let wraps = k + 1 < lines.count && lines[k + 1][0] == line[1]
+            for i in line[0]...(line[1] - (wraps ? 1 : 0)) {
+                let x = 75 + (start + widths[line[0]..<i].reduce(0, +)) * h
+                session.setInsertion(i, extend: false)
+                let got = try #require(tool.caret(ctx))
+                #expect(abs(got.x - x) < 1e-6 && abs(got.top - (baselines[k] - 0.8 * size * v)) < 1e-6 && abs(got.bottom - (baselines[k] + 0.2 * size * v)) < 1e-6,
+                        "\(name): the caret before \(i) is \(got), not at \(x) on \(baselines[k])")
+                #expect(tool.cursorAt(ctx, x, baselines[k] - 0.3 * size * v) == i, "\(name): a press on the caret before \(i)")
+            }
+        }
+    }
+}
+
 /// A pan and zoom of the canvas.
 private struct View {
     let zoom, x, y: Double
@@ -520,10 +563,11 @@ private typealias Place = ((Double, Double)) -> (Double, Double)
         }
         let plain = try open(oneText(body("")), { $0 }, views[0])
         #expect(plain.first == 7 && plain.ends == [0, 7], "\(name): the last letter's end, then both ends: \(plain)")
-        // One line of 30 points, 0.8 of it above y 150, which the letters stand on.
-        let top = 126.0
+        // Letters of 30 points, 0.8 of it above y 150, which they stand on; a
+        // highlight in a text is as high as its line, which is the leading.
+        let top = 126.0, band = name == "type" ? 36.0 : 30
         #expect(abs(plain.caret.minY - top) <= 1.5 && abs(plain.caret.maxY - top - 30) <= 1.5, "\(name): \(plain.caret)")
-        #expect(abs(plain.boxes.minX - 75) <= 1.5 && abs(plain.boxes.minY - top) <= 1.5 && abs(plain.boxes.maxY - top - 30) <= 1.5, "\(name): \(plain.boxes)")
+        #expect(abs(plain.boxes.minX - 75) <= 1.5 && abs(plain.boxes.minY - top) <= 1.5 && abs(plain.boxes.maxY - top - band) <= 1.5, "\(name): \(plain.boxes)")
         #expect(abs(plain.boxes.maxX - plain.caret.midX) <= 1.5, "\(name): the caret after the last letter: \(plain)")
         var cases: [(String, Document, Double, Place)] = [
             ("plain", oneText(body("")), 1, { $0 }), ("turned", oneText(body(turned)), 1, quarter),

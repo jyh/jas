@@ -1297,6 +1297,25 @@ class Text(Element):
         return [len(l) * self.font_size * APPROX_CHAR_WIDTH_FACTOR
                 for l in lines]
 
+    def _point_text_height(self, lines: int) -> float:
+        """From ``y`` to 0.2 of the size under the last baseline (TYPE_TOOL.md
+        "Where the lines and the caret are"). Mirrors Rust ``point_text_height``."""
+        size = self.font_size * (0.7 if self.baseline_shift in ("super", "sub") else 1.0)
+        wrapper = next((t for t in self.tspans if t.jas_role == "paragraph"), None)
+        try:
+            leading = float(self.line_height.removesuffix("pt"))
+        except ValueError:
+            auto = wrapper.jas_auto_leading if wrapper else None
+            leading = size * (120 if auto is None else auto) / 100
+        if wrapper is None:
+            return self.font_size + (lines - 1) * leading
+        # Paragraphs have space between them. No line of a point text wraps, so
+        # how wide its letters are changes nothing here.
+        from algorithms.text_layout import build_paragraph_segments, layout_with_paragraphs
+        segments = build_paragraph_segments(self.tspans, self.content, False)
+        layout = layout_with_paragraphs(self.content, 0.0, leading, segments, lambda s: 0.0)
+        return layout.lines[-1].top + self.font_size
+
     def bounds(self) -> tuple[float, float, float, float]:
         if self.is_area_text:
             return (self.x, self.y, self.width, self.height)
@@ -1310,7 +1329,7 @@ class Text(Element):
         # `(x, widest line)` box. Same formula as Rust and Swift.
         lines = self.content.split('\n') if self.content else [""]
         wmax = max(self.measure_line_widths(lines))
-        height = len(lines) * self.font_size
+        height = self._point_text_height(len(lines))
         return (self.x + self.anchor_shift(wmax), self.y, wmax, height)
 
 
