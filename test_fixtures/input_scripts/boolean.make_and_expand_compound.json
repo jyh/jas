@@ -1,0 +1,16 @@
+{
+  "item": "boolean.make_and_expand_compound",
+  "spec": "workspace/panels/boolean.yaml",
+  "setup_svg": "bars_one_turned.svg",
+  "tool": "selection",
+  "app_state": {},
+  "steps": [
+    {"kind": "press", "x": 176, "y": 146},
+    {"kind": "move", "x": 2, "y": 2, "dragging": true},
+    {"kind": "release", "x": 2, "y": 2},
+    {"panel_menu": "boolean_panel_content", "action": "make_compound_shape"},
+    {"panel": "boolean_panel_content", "widget": "boolean_expand_button", "event": "click"},
+    {"read": "document"}
+  ],
+  "expected_json": "boolean.make_and_expand_compound.expected.json"
+}

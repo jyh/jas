@@ -4765,6 +4765,7 @@ private let gestureFixtures = [
     // see the Rust list's comment on the same entry.
     "partial_selection_drag_corner_in_scaled_group.json",
     "artboard_drag.json",
+    "artboard_tool.json",
     // YAML coverage census, NOT_YET_BUILT tools (2026-10-12): the first
     // gesture case for the last twelve tools. Most act on a selection, which
     // the case seeds (`selection`); Hand and Zoom pin `expected_view`.
@@ -4919,6 +4920,10 @@ private func runGestureModel(_ tc: [String: Any], opening: Bool = false,
             setTestIdRng({ defer { ctr += 1 }; return ctr })
             continue
         }
+        // The Artboards panel's selection and anchor, re-read before EVERY
+        // event as the canvas does (`CanvasSubwindow`); the tool writes them to
+        // the model's store. Rust's `run_gesture_case_on` does the same.
+        tool.setDocumentFacts(artboardToolFacts(model))
         // shift/alt default false; dragging defaults false on move.
         let shift = corpusFlag(ev["shift"])
         let alt = corpusFlag(ev["alt"])
@@ -5174,7 +5179,13 @@ private let scriptFixtures = ["paragraph.left_indent.json", "paragraph.right_ind
     // Row 284 admitted these two forms scripts (seed, panel_menu, the dialog
     // step, read: dialog); `scriptCorpus` replays them through `formsRun`.
     "artboard_options.fill_white.json", "artboard_options.preset_a4.json",
-                                     "shortcut.delete.json", "shortcut.undo.json", "rounded_rect.draw.json", "star.draw.json", "pencil.draw.json", "rect.draw_shift.json", "partial_selection.marquee.json", "shortcut.redo.json", "ellipse.draw_shift.json", "selection.drag_alt.json", "magic_wand.click.json", "shortcut.nudge.json"]
+                                     "shortcut.delete.json", "shortcut.undo.json", "rounded_rect.draw.json", "star.draw.json", "pencil.draw.json", "rect.draw_shift.json", "partial_selection.marquee.json", "shortcut.redo.json", "ellipse.draw_shift.json", "selection.drag_alt.json", "magic_wand.click.json", "shortcut.nudge.json",
+    // Rows 509, 512 and 521 (12-17): each expected is the read the web app and the Mac app gave,
+    // byte for byte equal, at main 7bed2386d.
+    "boolean.union_slanted_polygons.json", "boolean.make_and_expand_compound.json",
+    "artboard.drag_carries_a_turned_layers_member.json",
+    // Rows 523 and 524 (12-18): worked out from ARTBOARD_TOOL.md, by no port. Each was red here first.
+    "artboard.drag_then_undo.json", "artboard.alt_drag_duplicates.json"]
 
 /// One menu step, `{"menu": <item id>}`: the menubar item's action, run as the
 /// live menu runs it (``MenuActions/run``, Rust `menu_native::run`). True when
@@ -5421,7 +5432,23 @@ private func scriptUsesForms(_ script: [String: Any]) -> Bool {
             }
             let expected = readFixture("input_scripts/\(script["expected_json"] as! String)")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            #expect(formsDocReads(out).last == expected, "script \(item): the forms read-back moved")
+            // The open's artboard and minted ids, as the gesture branch below
+            // and Rust's engine replay (`set_aside_the_opens_artboard`,
+            // `accept_minted_ids`, for EVERY script) treat them. Until 12-17
+            // this branch compared the raw read, which only a forms script
+            // whose expected names its artboards could pass.
+            guard let raw = formsDocReads(out).last else {
+                Issue.record("script \(item): the forms run made no document read")
+                continue
+            }
+            let actual: String
+            switch setAsideTheOpensArtboard(raw, expected).flatMap({ acceptMintedIds($0, expected) }) {
+            case .success(let a): actual = a
+            case .failure(let e):
+                Issue.record("script \(item): \(e.why)")
+                continue
+            }
+            #expect(actual == expected, "script \(item): the forms read-back moved")
             continue
         }
         let steps = script["steps"] as! [[String: Any]]

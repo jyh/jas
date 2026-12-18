@@ -1,0 +1,10 @@
+{
+    "item":  "boolean.union_slanted_polygons",
+    "surface":  "2379x1333",
+    "frame_hash":  "8a854d76c5df1615e1e72dbc0c5899fb9246fd211aa5fb4f49183cd7f02a393f",
+    "plan_panel":  "boolean_panel_content",
+    "plan_sha":  "214de6189eec9238",
+    "tab":  "[0,0]=on:\"three_slanted_polygons.svg *\"",
+    "tab_sha":  "2779a7c7ef90de22",
+    "selection_count":  1
+}

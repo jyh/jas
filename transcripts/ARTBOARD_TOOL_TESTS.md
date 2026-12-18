@@ -239,6 +239,16 @@ artboard" rule fails).
 **D.7** Place a rect outside any artboard. Drag any artboard. The
 outside rect doesn't move ("exactly one" rule fails — count is 0).
 
+**D.8** Drag an artboard, then Undo once. The artboard and the artwork
+it carried go back, and nothing of the drag is left to undo.
+
+**D.9** Zoom to 200 %, scroll, and drag an artboard. It stays under the
+cursor all the way, and does not move on release. Resize, Alt-drag and
+drag-to-create the same way: each lands where it was shown.
+
+**D.10** Press another tool's letter during the drag. The artboard
+reverts, as with Escape.
+
 ---
 
 ## Session E — Drag-to-resize
@@ -281,6 +291,9 @@ values.
 **E.11** With multiple artboards panel-selected, no handles render.
 Resize is single-target per phase 1.
 
+**E.12** Zoom to 25 %, then to 400 %. At both, a press on the square
+drawn for a handle resizes, and a press clearly off it does not.
+
 ---
 
 ## Session F — Alt-drag duplicate
@@ -307,6 +320,8 @@ to flip mid-drag).
 
 **F.5** Alt-drag an artboard with no contained elements. Duplicate
 created with no element copies.
+
+**F.6** Undo once after F.2. The duplicate and its copies are gone.
 
 ---
 

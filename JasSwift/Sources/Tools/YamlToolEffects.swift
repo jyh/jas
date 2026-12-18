@@ -1511,37 +1511,24 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         guard let args = spec as? [String: Any] else { return nil }
         let x = evalNumber(args["x"], store: store, ctx: ctx)
         let y = evalNumber(args["y"], store: store, ctx: ctx)
-        artboardProbeHover(model: model, store: store, x: x, y: y)
+        artboardProbeHover(model: model, store: store, ctx: ctx, x: x, y: y)
         return nil
     }
 
-    // doc.artboard.move_apply — live drag-to-move per
-    // ARTBOARD_TOOL.md §Drag-to-move. Idempotent — restores from
-    // doc.preview.capture (taken at the threshold latch) before
-    // applying the cumulative (cursor - press) displacement. Per-
-    // artboard fallback to tool.artboard.hit_artboard_id when
-    // panel-selection is empty so single-artboard drags work end-
-    // to-end. Move/Copy Artwork (hard-coded on per spec) translates
-    // top-level elements per the containment rule from
-    // ARTBOARDS.md §Rearrange Dialogue Move-artwork semantics.
-    effects["doc.artboard.move_apply"] = { spec, ctx, store in
-        guard let args = spec as? [String: Any] else { return nil }
-        let pressX = evalNumber(args["press_x"], store: store, ctx: ctx)
-        let pressY = evalNumber(args["press_y"], store: store, ctx: ctx)
-        let cursorX = evalNumber(args["cursor_x"], store: store, ctx: ctx)
-        let cursorY = evalNumber(args["cursor_y"], store: store, ctx: ctx)
-        let shiftHeld = evalBool(args["shift_held"], store: store, ctx: ctx)
-        artboardMoveApply(
-            model: model, store: store, ctx: ctx,
-            pressX: pressX, pressY: pressY,
-            cursorX: cursorX, cursorY: cursorY,
-            shiftHeld: shiftHeld)
-        return nil
+    // The artboard drags (ARTBOARD_TOOL.md): each `_apply` draws a live frame
+    // and each `_commit` writes the same frame in whole points as one undoable
+    // edit. `artboard.yaml` passes DOCUMENT points (`event.doc_x`) to both.
+    // Until 2026-12-18 the commits read the tool's canvas pixels, so away from
+    // 100 % a drag jumped when it was released.
+    for (effect, commit) in [("doc.artboard.move_apply", false), ("doc.artboard.move_commit", true)] {
+        effects[effect] = { spec, ctx, store in
+            guard let args = spec as? [String: Any] else { return nil }
+            artboardMove(model: model, store: store, ctx: ctx,
+                         drag: ArtboardDrag(args, store: store, ctx: ctx), commit: commit)
+            return nil
+        }
     }
 
-    // doc.artboard.move_commit — drag-to-move commit with integer-pt
-    // rounded displacement (preserves multi-select relative spacing
-    // per ARTBOARD_TOOL.md §Common rules).
     // doc.artboard.click_narrow — the mouseup half of a plain click on an
     // artboard that was already selected (tool.artboard.click_narrows,
     // latched by probe_hit): the selection narrows to it. A no-op when the
@@ -1555,83 +1542,34 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         return nil
     }
 
-    effects["doc.artboard.move_commit"] = { _, ctx, store in
-        artboardMoveCommit(model: model, store: store, ctx: ctx)
-        return nil
-    }
-
-    // doc.artboard.duplicate_init — Alt-drag duplicate setup. Runs
-    // once at the threshold-latch (just before doc.preview.capture)
-    // so the preview baseline includes the duplicate. Deep-copies
-    // the source artboard at its current position, deep-copies any
-    // top-level element fully contained in the source, appends the
-    // copies to the same layer, and updates
-    // tool.artboard.hit_artboard_id + duplicated_paths so
-    // subsequent move_apply translates the duplicate + its element
-    // copies as a unit. Per ARTBOARD_TOOL.md §Alt-drag duplicate.
+    // Once, as an Alt-drag passes the threshold: mint the copy's id and latch
+    // which artboard it copies. The document is not touched; each frame draws
+    // the copy (§Alt-drag duplicate).
     effects["doc.artboard.duplicate_init"] = { _, _, store in
         artboardDuplicateInit(model: model, store: store)
         return nil
     }
-
-    // doc.artboard.duplicate_apply — translation alias for the
-    // duplicate's drag (hit_artboard_id was retargeted to the
-    // duplicate by duplicate_init).
-    effects["doc.artboard.duplicate_apply"] = { spec, ctx, store in
-        guard let args = spec as? [String: Any] else { return nil }
-        let pressX = evalNumber(args["press_x"], store: store, ctx: ctx)
-        let pressY = evalNumber(args["press_y"], store: store, ctx: ctx)
-        let cursorX = evalNumber(args["cursor_x"], store: store, ctx: ctx)
-        let cursorY = evalNumber(args["cursor_y"], store: store, ctx: ctx)
-        artboardMoveApply(
-            model: model, store: store, ctx: ctx,
-            pressX: pressX, pressY: pressY,
-            cursorX: cursorX, cursorY: cursorY,
-            shiftHeld: false)
-        return nil
-    }
-
-    // doc.artboard.duplicate_commit — same path as move_commit.
-    effects["doc.artboard.duplicate_commit"] = { _, ctx, store in
-        artboardMoveCommit(model: model, store: store, ctx: ctx)
-        return nil
-    }
-
-    // doc.artboard.resize_apply — live drag-to-resize per
-    // ARTBOARD_TOOL.md §Drag-to-resize. Idempotent via the preview
-    // snapshot. Targets tool.artboard.hit_artboard_id (set by
-    // probe_hit). Modifiers: Shift = lock proportion, Alt =
-    // resize from center, Shift+Alt = both.
-    effects["doc.artboard.resize_apply"] = { spec, ctx, store in
-        guard let args = spec as? [String: Any] else { return nil }
-        var handlePos = ""
-        if let raw = args["handle_pos"] as? String {
-            // Pass-through if the arg is already a handle name; else
-            // evaluate as an expression.
-            if ["nw","n","ne","e","se","s","sw","w"].contains(raw) {
-                handlePos = raw
-            } else {
-                let v = evalExprAsValue(args["handle_pos"],
-                                        store: store, ctx: ctx)
-                if case .string(let s) = v { handlePos = s }
-            }
+    for (effect, commit) in [("doc.artboard.duplicate_apply", false), ("doc.artboard.duplicate_commit", true)] {
+        effects[effect] = { spec, ctx, store in
+            guard let args = spec as? [String: Any] else { return nil }
+            artboardDuplicate(model: model, store: store,
+                              drag: ArtboardDrag(args, store: store, ctx: ctx), commit: commit)
+            return nil
         }
-        let cursorX = evalNumber(args["cursor_x"], store: store, ctx: ctx)
-        let cursorY = evalNumber(args["cursor_y"], store: store, ctx: ctx)
-        let shiftHeld = evalBool(args["shift_held"], store: store, ctx: ctx)
-        let altHeld = evalBool(args["alt_held"], store: store, ctx: ctx)
-        artboardResizeApply(
-            model: model, store: store,
-            handlePos: handlePos, cursorX: cursorX, cursorY: cursorY,
-            shiftHeld: shiftHeld, altHeld: altHeld)
-        return nil
     }
-
-    // doc.artboard.resize_commit — re-applies the resize with
-    // integer-pt rounding on the final bounds.
-    effects["doc.artboard.resize_commit"] = { _, _, store in
-        artboardResizeCommit(model: model, store: store)
-        return nil
+    for (effect, commit) in [("doc.artboard.resize_apply", false), ("doc.artboard.resize_commit", true)] {
+        effects[effect] = { spec, ctx, store in
+            guard let args = spec as? [String: Any], let raw = args["handle_pos"] as? String else { return nil }
+            // A literal handle name, else an expression that names one.
+            var handle = raw
+            if !artboardHandles.contains(raw) {
+                guard case .string(let named) = evalExprAsValue(raw, store: store, ctx: ctx) else { return nil }
+                handle = named
+            }
+            artboardResize(model: model, store: store, handle: handle,
+                           drag: ArtboardDrag(args, store: store, ctx: ctx), commit: commit)
+            return nil
+        }
     }
 
     // doc.artboard.delete_panel_selected — deletes panel-selected
@@ -4431,33 +4369,11 @@ private func artboardProbeHit(
     let doc = model.document
 
     // 1. Resize handle of the single panel-selected artboard.
-    // The selection is the CALL's `active_document` first (the host hands
-    // the tool the panel's facts), then the store's context.
-    let selIds = readArtboardPanelSelection(store, ctx)
-    if selIds.count == 1,
-       let ab = doc.artboards.first(where: { $0.id == selIds[0] })
-    {
-        let r: Double = 8.0  // handle hit radius (document coords; phase 1 const)
-        let cx = ab.x + ab.width / 2.0
-        let cy = ab.y + ab.height / 2.0
-        let candidates: [(String, Double, Double)] = [
-            ("nw", ab.x, ab.y),
-            ("n",  cx, ab.y),
-            ("ne", ab.x + ab.width, ab.y),
-            ("e",  ab.x + ab.width, cy),
-            ("se", ab.x + ab.width, ab.y + ab.height),
-            ("s",  cx, ab.y + ab.height),
-            ("sw", ab.x, ab.y + ab.height),
-            ("w",  ab.x, cy),
-        ]
-        for (pos, hx, hy) in candidates {
-            if abs(x - hx) <= r && abs(y - hy) <= r {
-                store.setTool("artboard", "mode", "resizing")
-                store.setTool("artboard", "hit_artboard_id", ab.id)
-                store.setTool("artboard", "hit_handle_pos", pos)
-                return
-            }
-        }
+    if let hit = artboardHandleAt(model, store, ctx, x: x, y: y) {
+        store.setTool("artboard", "mode", "resizing")
+        store.setTool("artboard", "hit_artboard_id", hit.id)
+        store.setTool("artboard", "hit_handle_pos", hit.handle)
+        return
     }
 
     // 2. Artboard interior (highest position wins on overlap —
@@ -4518,41 +4434,44 @@ private func artboardProbeHit(
     artboardsPanelWrite(model, "panel_selection_anchor", nil)
 }
 
+/// The resize handles, by the names `tool.artboard.hit_handle_pos` takes.
+private let artboardHandles = ["nw", "n", "ne", "e", "se", "s", "sw", "w"]
+
+/// The resize handle at `(x, y)` (document points), with its artboard's id: the
+/// single panel-selected artboard's corners and edge midpoints
+/// (ARTBOARD_TOOL.md §Drag-to-resize, Handles). A handle is drawn the same size
+/// on screen at every zoom, so its reach is in SCREEN pixels too. Twin of Rust
+/// `artboard_handle_at`.
+private func artboardHandleAt(
+    _ model: Model, _ store: StateStore, _ ctx: [String: Any], x: Double, y: Double
+) -> (id: String, handle: String)? {
+    let reachPx = 8.0
+    let sel = readArtboardPanelSelection(store, ctx)
+    guard sel.count == 1, let ab = model.document.artboards.first(where: { $0.id == sel[0] }) else { return nil }
+    let reach = reachPx / (model.zoomLevel > 0 ? model.zoomLevel : 1)
+    let (l, t, r, b) = (ab.x, ab.y, ab.x + ab.width, ab.y + ab.height)
+    let (cx, cy) = (ab.x + ab.width / 2, ab.y + ab.height / 2)
+    let at = [(l, t), (cx, t), (r, t), (r, cy), (r, b), (cx, b), (l, b), (l, cy)]
+    return zip(artboardHandles, at)
+        .first { abs(x - $0.1.0) <= reach && abs(y - $0.1.1) <= reach }
+        .map { (ab.id, $0.0) }
+}
+
 /// Implementation of doc.artboard.probe_hover per
 /// ARTBOARD_TOOL.md §Cursor states. Read-only hover classification
 /// for the dynamic cursor — sets tool.artboard.hover_kind to one of
 /// "handle:<dir>" / "interior" / "empty".
 private func artboardProbeHover(
-    model: Model, store: StateStore, x: Double, y: Double
+    model: Model, store: StateStore, ctx: [String: Any], x: Double, y: Double
 ) {
     let doc = model.document
-    let active = store.evalContext()["active_document"] as? [String: Any]
-    let selIds = (active?["artboards_panel_selection_ids"] as? [Any])?
-        .compactMap { $0 as? String } ?? []
 
-    // 1. Resize handle on the single panel-selected artboard.
-    if selIds.count == 1,
-       let ab = doc.artboards.first(where: { $0.id == selIds[0] })
-    {
-        let r: Double = 8.0
-        let cx = ab.x + ab.width / 2.0
-        let cy = ab.y + ab.height / 2.0
-        let candidates: [(String, Double, Double)] = [
-            ("nw", ab.x, ab.y),
-            ("n",  cx, ab.y),
-            ("ne", ab.x + ab.width, ab.y),
-            ("e",  ab.x + ab.width, cy),
-            ("se", ab.x + ab.width, ab.y + ab.height),
-            ("s",  cx, ab.y + ab.height),
-            ("sw", ab.x, ab.y + ab.height),
-            ("w",  ab.x, cy),
-        ]
-        for (pos, hx, hy) in candidates {
-            if abs(x - hx) <= r && abs(y - hy) <= r {
-                store.setTool("artboard", "hover_kind", "handle:\(pos)")
-                return
-            }
-        }
+    // 1. Resize handle of the single panel-selected artboard, as a press finds
+    //    it. Until 2026-12-18 this read the selection from the tool's own
+    //    store, which never holds it, so the resize cursors never showed.
+    if let hit = artboardHandleAt(model, store, ctx, x: x, y: y) {
+        store.setTool("artboard", "hover_kind", "handle:\(hit.handle)")
+        return
     }
 
     // 2. Interior.
@@ -4628,137 +4547,83 @@ private func memberMovedOnPage(_ doc: Document, _ li: Int, _ ci: Int, _ child: E
     elementMovedOnPage(doc, [li, ci], dx: dx, dy: dy) ?? child.translated(dx: dx, dy: dy)
 }
 
-/// Apply a (dx, dy) displacement to every artboard in `targetIds`,
-/// using restorePreviewSnapshot as the idempotent base. Live-drag
-/// effects call this on every mousemove; commit effects call once
-/// with the final (rounded) delta and then drop the preview
-/// snapshot. Move/Copy Artwork hard-coded on (phase 1): top-level
-/// elements fully contained in exactly one artboard (which must be
-/// in targetIds) translate by the same delta. Explicit-path
-/// elements (set by duplicate_init) also translate — bypasses the
-/// containment rule for the duplicate case where source and
-/// duplicate overlap.
-private func artboardTranslateFromPreview(
-    model: Model, store: StateStore,
-    targetIds: [String], dx: Double, dy: Double
-) {
-    guard model.hasPreviewSnapshot else { return }
-    model.restorePreviewSnapshot()
-    let doc = model.document
+/// One artboard drag's pointer, as `artboard.yaml` passes it to a live effect
+/// and to its commit alike: the press and the cursor in DOCUMENT points, and
+/// the modifiers (absent reads as not held). Twin of Rust `ArtboardDrag`.
+private struct ArtboardDrag {
+    let pressX, pressY, cursorX, cursorY: Double
+    let shift, alt: Bool
 
-    // Pre-op artboard bounds (read before any translation).
-    let artboardBounds: [(String, (Double, Double, Double, Double))] =
-        doc.artboards.map {
-            ($0.id, ($0.x, $0.y, $0.width, $0.height))
-        }
-
-    var newLayers: [Layer] = doc.layers
-
-    // Containment-based element translation (top-level layer
-    // children). Each layer's children are walked; matching
-    // children translate by (dx, dy).
-    if dx != 0 || dy != 0 {
-        newLayers = newLayers.enumerated().map { (li, layer) -> Layer in
-            let newChildren: [Element] = layer.children.enumerated().map { (ci, child) in
-                let bb = memberBoxOnPage(doc, li, ci, child)
-                var containers: [String] = []
-                for (id, ab) in artboardBounds {
-                    if artboardContainsBounds(ab, bb) {
-                        containers.append(id)
-                    }
-                }
-                let inOne = containers.count == 1
-                let isMoving = inOne && targetIds.contains(containers[0])
-                if isMoving {
-                    return memberMovedOnPage(doc, li, ci, child, dx: dx, dy: dy)
-                }
-                return child
-            }
-            // T4: the layer is a bystander this rebuild only passes through.
-            return layer.withChildren(newChildren)
-        }
+    init(_ args: [String: Any], store: StateStore, ctx: [String: Any]) {
+        func num(_ k: String) -> Double { evalNumber(args[k], store: store, ctx: ctx) }
+        (pressX, pressY) = (num("press_x"), num("press_y"))
+        (cursorX, cursorY) = (num("cursor_x"), num("cursor_y"))
+        shift = evalBool(args["shift_held"], store: store, ctx: ctx)
+        alt = evalBool(args["alt_held"], store: store, ctx: ctx)
     }
 
-    // Translate moving artboards.
-    let newAbs: [Artboard] = doc.artboards.map { ab in
-        if targetIds.contains(ab.id) {
-            return ab.with(x: ab.x + dx, y: ab.y + dy)
-        }
-        return ab
+    /// Cursor minus press; Shift keeps the longer axis only. A commit rounds
+    /// the DISPLACEMENT to whole points, once, so artboards moved together keep
+    /// their spacing (ARTBOARD_TOOL.md §Common rules).
+    func displacement(commit: Bool) -> (Double, Double) {
+        var (dx, dy) = (cursorX - pressX, cursorY - pressY)
+        if shift { if abs(dx) > abs(dy) { dy = 0 } else { dx = 0 } }
+        return commit ? (dx.rounded(), dy.rounded()) : (dx, dy)
     }
-
-    // Explicit-path translation (for duplicate's deep-copies).
-    if dx != 0 || dy != 0 {
-        let toolCtx = store.evalContext()["tool"] as? [String: Any]
-        let abCtx = toolCtx?["artboard"] as? [String: Any]
-        let rawDupPaths = abCtx?["duplicated_paths"] as? [Any] ?? []
-        var dupPaths: [[Int]] = []
-        for raw in rawDupPaths {
-            guard let inner = raw as? [Any] else { continue }
-            var path: [Int] = []
-            for v in inner {
-                if let i = v as? Int { path.append(i) }
-                else if let d = v as? Double { path.append(saturatingInt(d)) }
-            }
-            if path.count == 2 { dupPaths.append(path) }
-        }
-        if !dupPaths.isEmpty {
-            var rebuilt: [Layer] = []
-            for (li, layer) in newLayers.enumerated() {
-                let layerDupChildIdxs = dupPaths
-                    .filter { $0[0] == li }
-                    .map { $0[1] }
-                if layerDupChildIdxs.isEmpty {
-                    rebuilt.append(layer)
-                    continue
-                }
-                let newChildren: [Element] = layer.children
-                    .enumerated()
-                    .map { (ci, child) in
-                        if layerDupChildIdxs.contains(ci) {
-                            return memberMovedOnPage(doc, li, ci, child, dx: dx, dy: dy)
-                        }
-                        return child
-                    }
-                rebuilt.append(layer.withChildren(newChildren))
-            }
-            newLayers = rebuilt
-        }
-    }
-
-    // PREVIEW (live-drag) re-apply off the restored snapshot: non-undoable.
-    // Mirrors Rust artboard_translate_from_preview's set_document_unbracketed.
-    model.setDocumentUnbracketed(
-        doc.replacing(layers: newLayers, artboards: newAbs), intent: .liveDrag)
 }
 
-/// doc.artboard.move_apply implementation per ARTBOARD_TOOL.md
-/// §Drag-to-move.
-private func artboardMoveApply(
-    model: Model, store: StateStore, ctx: [String: Any],
-    pressX: Double, pressY: Double,
-    cursorX: Double, cursorY: Double,
-    shiftHeld: Bool
-) {
-    var dx = cursorX - pressX
-    var dy = cursorY - pressY
-    if shiftHeld {
-        if abs(dx) > abs(dy) { dy = 0 } else { dx = 0 }
+/// Write one frame of an artboard drag: `edit` of the document as it was before
+/// the drag (`doc.preview.capture`, at the threshold), never of the last frame.
+/// A live frame is not undoable. The commit is one edit whose undo step is that
+/// same pre-drag document, so Undo takes the whole drag back. Without a
+/// captured document there is no drag, and nothing is written. Twin of Rust
+/// `artboard_drag_write`.
+private func artboardDragWrite(_ model: Model, commit: Bool, _ edit: (Document) -> Document) {
+    guard model.hasPreviewSnapshot else { return }
+    model.restorePreviewSnapshot()
+    let doc = edit(model.document)
+    if commit {
+        model.editDocument(doc)
+    } else {
+        model.setDocumentUnbracketed(doc, intent: .liveDrag)
     }
-    var targetIds = readArtboardPanelSelection(store, ctx)
-    if targetIds.isEmpty {
-        // Single-artboard fallback to hit_artboard_id (set by
-        // probe_hit). Same shape as Rust.
-        let toolCtx = store.evalContext()["tool"] as? [String: Any]
-        let abCtx = toolCtx?["artboard"] as? [String: Any]
-        if let id = abCtx?["hit_artboard_id"] as? String {
-            targetIds = [id]
+}
+
+/// An id the artboard tool latched in its own state, when there is one.
+private func artboardToolId(_ store: StateStore, _ key: String) -> String? {
+    ((store.evalContext()["tool"] as? [String: Any])?["artboard"] as? [String: Any])?[key] as? String
+}
+
+/// The ONE artboard that wholly contains the layer member at `[li, ci]` as it
+/// is drawn on the page; nil when none does, or more than one
+/// (ARTBOARD_TOOL.md §Move/Copy Artwork). Twin of Rust `artboard_sole_container`.
+private func artboardSoleContainer(_ doc: Document, _ li: Int, _ ci: Int, _ child: Element) -> String? {
+    let box = memberBoxOnPage(doc, li, ci, child)
+    let holds = doc.artboards.filter { artboardContainsBounds(($0.x, $0.y, $0.width, $0.height), box) }
+    return holds.count == 1 ? holds[0].id : nil
+}
+
+/// §Drag-to-move: the panel-selected artboards (the one pressed when none is)
+/// and the artwork each wholly contains, moved together. Twin of Rust
+/// `artboard_move`.
+private func artboardMove(model: Model, store: StateStore, ctx: [String: Any], drag: ArtboardDrag, commit: Bool) {
+    var ids = readArtboardPanelSelection(store, ctx)
+    if ids.isEmpty { ids = [artboardToolId(store, "hit_artboard_id")].compactMap { $0 } }
+    let (dx, dy) = drag.displacement(commit: commit)
+    if ids.isEmpty { return }
+    artboardDragWrite(model, commit: commit) { doc in
+        if dx == 0 && dy == 0 { return doc }
+        // T4: a layer is a bystander this rebuild only passes through.
+        let layers = doc.layers.enumerated().map { li, layer in
+            layer.withChildren(layer.children.enumerated().map { ci, child in
+                guard let id = artboardSoleContainer(doc, li, ci, child), ids.contains(id) else { return child }
+                return memberMovedOnPage(doc, li, ci, child, dx: dx, dy: dy)
+            })
         }
+        return doc.replacing(layers: layers, artboards: doc.artboards.map {
+            ids.contains($0.id) ? $0.with(x: $0.x + dx, y: $0.y + dy) : $0
+        })
     }
-    if targetIds.isEmpty { return }
-    artboardTranslateFromPreview(
-        model: model, store: store,
-        targetIds: targetIds, dx: dx, dy: dy)
 }
 
 /// Compute new (x, y, w, h) for a resize gesture. Mirrors Rust's
@@ -4908,144 +4773,80 @@ private func artboardResizeCompute(
     return (nx, ny, nw, nh)
 }
 
-/// doc.artboard.resize_apply implementation per ARTBOARD_TOOL.md
-/// §Drag-to-resize.
-private func artboardResizeApply(
-    model: Model, store: StateStore,
-    handlePos: String, cursorX: Double, cursorY: Double,
-    shiftHeld: Bool, altHeld: Bool
-) {
-    guard model.hasPreviewSnapshot else { return }
-    let toolCtx = store.evalContext()["tool"] as? [String: Any]
-    let abCtx = toolCtx?["artboard"] as? [String: Any]
-    guard let targetId = abCtx?["hit_artboard_id"] as? String
-    else { return }
-
-    model.restorePreviewSnapshot()
-    let doc = model.document
-    let newAbs: [Artboard] = doc.artboards.map { ab in
-        if ab.id != targetId { return ab }
-        let (nx, ny, nw, nh) = artboardResizeCompute(
-            handlePos: handlePos,
-            origX: ab.x, origY: ab.y, origW: ab.width, origH: ab.height,
-            cursorX: cursorX, cursorY: cursorY,
-            shiftHeld: shiftHeld, altHeld: altHeld)
-        return ab.with(x: nx, y: ny, width: nw, height: nh)
+/// §Drag-to-resize, one frame: the handle's artboard takes the bounds the
+/// cursor gives it (`artboardResizeCompute` keeps each side at 1 or more). A
+/// commit rounds the BOUNDS to whole points.
+/// Twin of Rust `artboard_resize`.
+private func artboardResize(model: Model, store: StateStore, handle: String, drag: ArtboardDrag, commit: Bool) {
+    guard let id = artboardToolId(store, "hit_artboard_id") else { return }
+    artboardDragWrite(model, commit: commit) { doc in
+        doc.replacing(artboards: doc.artboards.map { ab in
+            if ab.id != id { return ab }
+            let (x, y, w, h) = artboardResizeCompute(
+                handlePos: handle,
+                origX: ab.x, origY: ab.y, origW: ab.width, origH: ab.height,
+                cursorX: drag.cursorX, cursorY: drag.cursorY,
+                shiftHeld: drag.shift, altHeld: drag.alt)
+            return commit
+                ? ab.with(x: x.rounded(), y: y.rounded(), width: w.rounded(), height: h.rounded())
+                : ab.with(x: x, y: y, width: w, height: h)
+        })
     }
-    // PREVIEW (live-drag) resize off the restored snapshot: non-undoable.
-    // Mirrors Rust artboard_resize_apply's set_document_unbracketed.
-    model.setDocumentUnbracketed(
-        doc.replacing(artboards: newAbs), intent: .liveDrag)
 }
 
-/// doc.artboard.resize_commit — integer-pt rounded final bounds.
-private func artboardResizeCommit(model: Model, store: StateStore) {
-    let toolCtx = store.evalContext()["tool"] as? [String: Any]
-    guard let abCtx = toolCtx?["artboard"] as? [String: Any] else { return }
-    // Through NSNumber, as artboardMoveCommit reads them: the evaluator
-    // stores a whole-number cursor as an Int, and a plain `as? Double` then
-    // reads 0, so a resize ending on a whole point collapsed the artboard to
-    // 1 x 1 (found 2026-10-16 by the first test to drive a resize here).
-    let cursorX = (abCtx["cursor_x"] as? NSNumber)?.doubleValue ?? 0
-    let cursorY = (abCtx["cursor_y"] as? NSNumber)?.doubleValue ?? 0
-    let shiftHeld = (abCtx["shift_held"] as? Bool) ?? false
-    let altHeld = (abCtx["alt_held"] as? Bool) ?? false
-    let handlePos = (abCtx["hit_handle_pos"] as? String) ?? ""
-    guard let targetId = abCtx["hit_artboard_id"] as? String,
-          !handlePos.isEmpty,
-          model.hasPreviewSnapshot
-    else { return }
-
-    model.restorePreviewSnapshot()
-    let doc = model.document
-    let newAbs: [Artboard] = doc.artboards.map { ab in
-        if ab.id != targetId { return ab }
-        let (nx, ny, nw, nh) = artboardResizeCompute(
-            handlePos: handlePos,
-            origX: ab.x, origY: ab.y, origW: ab.width, origH: ab.height,
-            cursorX: cursorX, cursorY: cursorY,
-            shiftHeld: shiftHeld, altHeld: altHeld)
-        return ab.with(
-            x: nx.rounded(), y: ny.rounded(),
-            width: max(nw.rounded(), 1.0),
-            height: max(nh.rounded(), 1.0))
-    }
-    // COMMIT: undoable. editDocument self-brackets one undo step (joins the
-    // runEffects owner txn if open). Mirrors Rust artboard_resize_commit's
-    // edit_document.
-    model.editDocument(doc.replacing(artboards: newAbs))
-}
-
-/// doc.artboard.duplicate_init implementation per
-/// ARTBOARD_TOOL.md §Alt-drag duplicate. Deep-copies the source
-/// artboard + its contained elements (Move/Copy Artwork hard-coded
-/// on per spec), appends to the document, and updates tool state
-/// so subsequent translate ops target the duplicate + its element
-/// copies.
+/// The start of an Alt-drag duplicate (ARTBOARD_TOOL.md §Alt-drag duplicate):
+/// mint the copy's id, once for the whole drag, and latch which artboard it
+/// copies. From here `tool.artboard.hit_artboard_id` names the COPY. The
+/// document is not touched: every frame draws the copy on the pre-drag one
+/// (`artboardDuplicate`), so Escape leaves nothing behind. Twin of Rust
+/// `artboard_duplicate_init`.
 private func artboardDuplicateInit(model: Model, store: StateStore) {
-    let toolCtx = store.evalContext()["tool"] as? [String: Any]
-    let abCtx = toolCtx?["artboard"] as? [String: Any]
-    guard let sourceId = abCtx?["hit_artboard_id"] as? String,
+    var taken = Set(model.document.artboards.map { $0.id })
+    // Through THE ONE MINT LOOP.
+    guard let source = artboardToolId(store, "hit_artboard_id"), taken.contains(source),
+          let ids = mintUniqueIds(1, existing: &taken, mint: { generateArtboardId() })
+    else { return }
+    store.setTool("artboard", "duplicate_source_id", source)
+    store.setTool("artboard", "hit_artboard_id", ids[0])
+}
+
+/// §Alt-drag duplicate, one frame: the original stays where it is; its copy,
+/// and a copy of each element it alone contains, stand at the drag's
+/// displacement. Only the pressed artboard is copied, whatever else is
+/// panel-selected. Until 2026-12-18 the drag moved the panel-selected
+/// artboards, which the press had just made the ORIGINAL. Twin of Rust
+/// `artboard_duplicate`.
+///
+/// A COPY IS A NEW ELEMENT, so it is born id-less (`clearingIds`, as
+/// `Controller.copySelection`'s): it may not wear the identity that is still
+/// live on the original. Until 2026-12-18 this port's copies kept every id.
+private func artboardDuplicate(model: Model, store: StateStore, drag: ArtboardDrag, commit: Bool) {
+    guard let sourceId = artboardToolId(store, "duplicate_source_id"),
+          let copyId = artboardToolId(store, "hit_artboard_id"),
           let source = model.document.artboards.first(where: { $0.id == sourceId })
     else { return }
-
-    let doc = model.document
-    let artboardBounds: [(String, (Double, Double, Double, Double))] =
-        doc.artboards.map {
-            ($0.id, ($0.x, $0.y, $0.width, $0.height))
+    let (dx, dy) = drag.displacement(commit: commit)
+    artboardDragWrite(model, commit: commit) { doc in
+        // T4: a layer gains children and keeps everything else, `id` included.
+        let layers = doc.layers.enumerated().map { li, layer in
+            layer.withChildren(layer.children + layer.children.enumerated().compactMap { ci, child in
+                guard artboardSoleContainer(doc, li, ci, child) == sourceId else { return nil }
+                return (dx == 0 && dy == 0 ? child : memberMovedOnPage(doc, li, ci, child, dx: dx, dy: dy))
+                    .clearingIds()
+            })
         }
-
-    // Deep-copy source-contained elements; track new paths.
-    var duplicatedPaths: [[Int]] = []
-    var newLayers: [Layer] = []
-    for (li, layer) in doc.layers.enumerated() {
-        var newChildren = layer.children
-        let originalCount = layer.children.count
-        var appended = 0
-        for (ci, child) in layer.children.enumerated() {
-            let bb = memberBoxOnPage(doc, li, ci, child)
-            var containers: [String] = []
-            for (id, ab) in artboardBounds {
-                if artboardContainsBounds(ab, bb) { containers.append(id) }
-            }
-            if containers.count == 1 && containers[0] == sourceId {
-                // Element value semantics — appending creates a
-                // distinct value. Mirrors Rust's Rc::new((**child).clone()).
-                newChildren.append(child)
-                duplicatedPaths.append([li, originalCount + appended])
-                appended += 1
-            }
-        }
-        // T4: the layer is a bystander of the duplicate — it gains a child and
-        // keeps everything else, `id` included.
-        newLayers.append(layer.withChildren(newChildren))
+        let copy = Artboard(
+            id: copyId,
+            name: nextArtboardName(doc.artboards),
+            x: source.x + dx, y: source.y + dy,
+            width: source.width, height: source.height,
+            fill: source.fill,
+            showCenterMark: source.showCenterMark,
+            showCrossHairs: source.showCrossHairs,
+            showVideoSafeAreas: source.showVideoSafeAreas,
+            videoRulerPixelAspectRatio: source.videoRulerPixelAspectRatio)
+        return doc.replacing(layers: layers, artboards: doc.artboards + [copy])
     }
-
-    // Mint the duplicate artboard's id through THE ONE MINT LOOP.
-    var existing: Set<String> = Set(doc.artboards.map { $0.id })
-    guard let minted = mintUniqueIds(1, existing: &existing,
-                                     mint: { generateArtboardId() })
-    else { return }
-    let newId = minted[0]
-    let dup = Artboard(
-        id: newId,
-        name: nextArtboardName(doc.artboards),
-        x: source.x, y: source.y,
-        width: source.width, height: source.height,
-        fill: source.fill,
-        showCenterMark: source.showCenterMark,
-        showCrossHairs: source.showCrossHairs,
-        showVideoSafeAreas: source.showVideoSafeAreas,
-        videoRulerPixelAspectRatio: source.videoRulerPixelAspectRatio)
-    let newAbs = doc.artboards + [dup]
-
-    // Undoable: editDocument self-brackets (joins the owner txn if open).
-    // Mirrors Rust artboard_duplicate_init's edit_document.
-    model.editDocument(doc.replacing(layers: newLayers, artboards: newAbs))
-
-    // Retarget tool state.
-    store.setTool("artboard", "hit_artboard_id", newId)
-    store.setTool("artboard", "duplicated_paths", duplicatedPaths)
 }
 
 /// doc.artboard.delete_panel_selected — at-least-one invariant
@@ -5062,43 +4863,4 @@ private func artboardDeletePanelSelected(model: Model, store: StateStore, ctx: [
     let doc = model.document
     let newAbs = doc.artboards.filter { !targetIds.contains($0.id) }
     model.setDocument(doc.replacing(artboards: newAbs))
-}
-
-/// doc.artboard.move_commit — re-applies translate with integer-pt
-/// rounded displacement vector (preserves multi-select relative
-/// spacing).
-private func artboardMoveCommit(model: Model, store: StateStore, ctx: [String: Any]) {
-    let toolCtx = store.evalContext()["tool"] as? [String: Any]
-    guard let abCtx = toolCtx?["artboard"] as? [String: Any] else { return }
-    // press_x / cursor_x are stored via `set: ... = event.x`, whose
-    // evaluator yields an *Int* whenever the coordinate is integral
-    // (a plain `as? Double` then fails and collapses the displacement
-    // to zero, snapping the artboard back to its pre-drag origin on
-    // mouse-up). Read through NSNumber so both Int and Double bridge,
-    // matching evalNumber's coercion (the live move_apply path already
-    // routes through evalNumber and so never hit this).
-    let pressX = (abCtx["press_x"] as? NSNumber)?.doubleValue ?? 0
-    let pressY = (abCtx["press_y"] as? NSNumber)?.doubleValue ?? 0
-    let cursorX = (abCtx["cursor_x"] as? NSNumber)?.doubleValue ?? 0
-    let cursorY = (abCtx["cursor_y"] as? NSNumber)?.doubleValue ?? 0
-    let shiftHeld = (abCtx["shift_held"] as? Bool) ?? false
-
-    var dx = cursorX - pressX
-    var dy = cursorY - pressY
-    if shiftHeld {
-        if abs(dx) > abs(dy) { dy = 0 } else { dx = 0 }
-    }
-    dx = dx.rounded()
-    dy = dy.rounded()
-
-    var targetIds = readArtboardPanelSelection(store, ctx)
-    if targetIds.isEmpty {
-        if let id = abCtx["hit_artboard_id"] as? String {
-            targetIds = [id]
-        }
-    }
-    if targetIds.isEmpty { return }
-    artboardTranslateFromPreview(
-        model: model, store: store,
-        targetIds: targetIds, dx: dx, dy: dy)
 }

@@ -1,0 +1,10 @@
+{
+    "item":  "boolean.make_and_expand_compound",
+    "surface":  "2379x1333",
+    "frame_hash":  "568de14ef0b99950ed97fff5cf5fbf9f37b66911829a5333e958c7906e84047c",
+    "plan_panel":  "",
+    "plan_sha":  "NONE",
+    "tab":  "[0,0]=on:\"bars_one_turned.svg *\"",
+    "tab_sha":  "256d2d368a81db3d",
+    "selection_count":  1
+}

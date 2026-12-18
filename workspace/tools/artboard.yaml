@@ -28,7 +28,14 @@
 # (doc.artboard.click_narrow; ARTBOARD_TOOL.md §Click-to-activate resolves
 # at mouseup). Subsequent
 # on_mousemove dispatches the in-flight effect for the active mode;
-# on_mouseup commits with integer-pt rounding.
+# on_mouseup commits with integer-pt rounding, as ONE undo step.
+#
+# Every frame of a move, a resize or a duplicate starts again from the
+# document as it was before the drag (doc.preview.capture, taken when the drag
+# passes the threshold) and takes the press and the cursor in DOCUMENT points.
+# So the live drag and the commit cannot disagree but in the rounding, and
+# putting the document back (Escape, or another tool chosen mid-drag) is one
+# doc.preview.restore.
 #
 # Move/Copy Artwork is hard-coded on in phase 1 (no toggle UI). The
 # per-app move/duplicate effects translate or copy contained elements
@@ -59,23 +66,23 @@ state:
   press_y:        { default: 0.0 }
   cursor_x:       { default: 0.0 }
   cursor_y:       { default: 0.0 }
-  # Document-space mirror of press_/cursor_. The probe / create / move /
+  # Document-space mirror of the press. The probe / create / move /
   # resize / duplicate effects operate on document geometry, so they read
-  # these doc_* values; the canvas-space press_/cursor_ above stay for the
+  # the doc_* values; the canvas-space press_/cursor_ above stay for the
   # marquee + outline overlays (drawn in screen space) and the drag threshold.
+  # The cursor's document point is the event's own (event.doc_x).
   doc_press_x:    { default: 0.0 }
   doc_press_y:    { default: 0.0 }
-  doc_cursor_x:   { default: 0.0 }
-  doc_cursor_y:   { default: 0.0 }
   alt_at_press:   { default: false }
   alt_held:       { default: false }
   shift_held:     { default: false }
   # Latched at first significant cursor motion (4 px in either dim).
   moved:          { default: false }
-  # True once doc.snapshot has been called for the current gesture.
-  snapshotted:    { default: false }
-  # Hit-test result, latched by doc.artboard.probe_hit at mousedown.
+  # Hit-test result, latched by doc.artboard.probe_hit at mousedown. During
+  # an Alt-drag it names the COPY (doc.artboard.duplicate_init).
   hit_artboard_id: { default: null }
+  # The artboard an Alt-drag copies, latched by doc.artboard.duplicate_init.
+  duplicate_source_id: { default: null }
   # One of "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w", or null.
   hit_handle_pos:  { default: null }
   # The id a plain press landed on when that artboard was ALREADY one of
@@ -91,13 +98,6 @@ state:
   #   "interior"     — over an artboard interior (move / copy cursor)
   #   "empty"        — over empty canvas (crosshair)
   hover_kind:      { default: "empty" }
-  # Element paths deep-copied by doc.artboard.duplicate_init for an
-  # in-flight Alt-drag duplicate. Each path is [layer_idx, child_idx]
-  # within document.layers. doc.artboard.move_apply translates these
-  # in-place so the deep-copied elements follow the duplicate. Reset
-  # to empty on every on_mousedown so subsequent gestures start
-  # fresh.
-  duplicated_paths: { default: [] }
 
 handlers:
 
@@ -106,6 +106,12 @@ handlers:
     - set: { tool.artboard.moved: "false" }
 
   on_leave:
+    # Another tool chosen mid-drag puts the document back, as Escape does.
+    # Until 2026-12-18 it kept the half-finished drag, with no undo step.
+    - if: "tool.artboard.mode != 'idle' && tool.artboard.moved"
+      then:
+        - "doc.preview.restore": {}
+        - "doc.preview.clear": {}
     - set: { tool.artboard.mode:  "'idle'" }
     - set: { tool.artboard.moved: "false" }
 
@@ -131,20 +137,15 @@ handlers:
     - set: { tool.artboard.cursor_y:     "event.y" }
     - set: { tool.artboard.doc_press_x:  "event.doc_x" }
     - set: { tool.artboard.doc_press_y:  "event.doc_y" }
-    - set: { tool.artboard.doc_cursor_x: "event.doc_x" }
-    - set: { tool.artboard.doc_cursor_y: "event.doc_y" }
     - set: { tool.artboard.alt_at_press: "event.modifiers.alt" }
     - set: { tool.artboard.alt_held:     "event.modifiers.alt" }
     - set: { tool.artboard.shift_held:   "event.modifiers.shift" }
     - set: { tool.artboard.moved:        "false" }
-    - set: { tool.artboard.snapshotted:  "false" }
-    - set: { tool.artboard.duplicated_paths: "[]" }
+    - set: { tool.artboard.duplicate_source_id: "null" }
 
   on_mousemove:
     - set: { tool.artboard.cursor_x:     "event.x" }
     - set: { tool.artboard.cursor_y:     "event.y" }
-    - set: { tool.artboard.doc_cursor_x: "event.doc_x" }
-    - set: { tool.artboard.doc_cursor_y: "event.doc_y" }
     - set: { tool.artboard.alt_held:   "event.modifiers.alt" }
     - set: { tool.artboard.shift_held: "event.modifiers.shift" }
     # Update hover classification on every mousemove so the dynamic
@@ -154,21 +155,15 @@ handlers:
         x: "event.doc_x"
         y: "event.doc_y"
 
-    # Threshold latch — once exceeded, snapshot for undo, promote
-    # *_pending → active modes (which for 'duplicating_pending' also
-    # creates the duplicate at the source position via
-    # doc.artboard.duplicate_init), and finally capture the preview
-    # snapshot the live-update effects restore from on each mousemove.
-    # The capture has to run AFTER duplicate_init so the preview
-    # baseline includes the duplicate; otherwise move_apply's
-    # restore-then-translate would remove it.
-    - if: "not tool.artboard.moved && (abs(event.x - tool.artboard.press_x) > 4 || abs(event.y - tool.artboard.press_y) > 4)"
+    # Threshold latch — once exceeded, keep the document as it is now, the
+    # one every live frame and the commit start from, and promote the
+    # *_pending modes to active ones ('duplicating_pending' also mints the
+    # copy's id, once for the whole drag). Only while a press is held: a
+    # hover keeps nothing.
+    - if: "tool.artboard.mode != 'idle' && not tool.artboard.moved && (abs(event.x - tool.artboard.press_x) > 4 || abs(event.y - tool.artboard.press_y) > 4)"
       then:
         - set: { tool.artboard.moved: "true" }
-        - if: "not tool.artboard.snapshotted"
-          then:
-            - "doc.snapshot": {}
-            - set: { tool.artboard.snapshotted: "true" }
+        - "doc.preview.capture": {}
         - if: "tool.artboard.mode == 'duplicating_pending'"
           then:
             - "doc.artboard.duplicate_init": {}
@@ -176,7 +171,6 @@ handlers:
         - if: "tool.artboard.mode == 'moving_pending'"
           then:
             - set: { tool.artboard.mode: "'moving'" }
-        - "doc.preview.capture": {}
 
     # In-flight effect dispatch per active mode. The effects update
     # in-flight bounds; final commit + integer-pt rounding happens at
@@ -223,15 +217,27 @@ handlers:
             y1: "tool.artboard.doc_press_y"
             x2: "event.doc_x"
             y2: "event.doc_y"
-    # Move/resize/duplicate commits — apply integer-pt rounding and
-    # finalize the undoable op.
+    # Move/resize/duplicate commits — the live effect's own arguments, in
+    # whole points, written as one undoable op.
     - if: "tool.artboard.mode == 'moving' && tool.artboard.moved"
       then:
-        - "doc.artboard.move_commit": {}
+        - "doc.artboard.move_commit":
+            press_x:    "tool.artboard.doc_press_x"
+            press_y:    "tool.artboard.doc_press_y"
+            cursor_x:   "event.doc_x"
+            cursor_y:   "event.doc_y"
+            shift_held: "event.modifiers.shift"
         - "doc.preview.clear": {}
     - if: "tool.artboard.mode == 'resizing' && tool.artboard.moved"
       then:
-        - "doc.artboard.resize_commit": {}
+        - "doc.artboard.resize_commit":
+            handle_pos: "tool.artboard.hit_handle_pos"
+            press_x:    "tool.artboard.doc_press_x"
+            press_y:    "tool.artboard.doc_press_y"
+            cursor_x:   "event.doc_x"
+            cursor_y:   "event.doc_y"
+            shift_held: "event.modifiers.shift"
+            alt_held:   "event.modifiers.alt"
         - "doc.preview.clear": {}
     - if: "tool.artboard.mode == 'duplicating' && tool.artboard.moved"
       then:
@@ -270,21 +276,15 @@ handlers:
             params: { artboard_id: "tool.artboard.hit_artboard_id" }
 
   on_keydown:
-    # Escape cancels any in-progress drag — restore the preview
-    # snapshot (which holds the pre-drag state captured at the
-    # threshold latch), then reset tool state. Note: doc.snapshot was
-    # also called at the threshold latch, pushing an undo entry; we
-    # leave that entry in place so the user could in principle redo
-    # back into the cancelled drag's mid-state. (Matches scale.yaml's
-    # behavior — undo-stack pruning on cancel is a wider engine
-    # concern, deferred.)
-    - if: "event.key == 'Escape' && tool.artboard.mode != 'idle' && tool.artboard.snapshotted"
+    # Escape cancels any in-progress drag: the document goes back to what it
+    # was before it, a duplicate's copy included, and no undo step is left
+    # (a live drag takes none; the commit does).
+    - if: "event.key == 'Escape' && tool.artboard.mode != 'idle' && tool.artboard.moved"
       then:
         - "doc.preview.restore": {}
         - "doc.preview.clear": {}
         - set: { tool.artboard.mode:        "'idle'" }
         - set: { tool.artboard.moved:       "false" }
-        - set: { tool.artboard.snapshotted: "false" }
     # Delete/Backspace fall-through within tool focus context per
     # ARTBOARD_TOOL.md §Delete behavior:
     #   panel-selection non-empty → delete selected artboards

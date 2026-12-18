@@ -67,15 +67,16 @@ pub(crate) fn advance_next_untitled_past(existing: &[String]) {
 ///   applies (`scale_apply` / `rotate_apply` / `shear_apply` in
 ///   `effects.rs`), written out-of-band off the preview snapshot; only the
 ///   CONFIRM path journals (OP_LOG.md §8.4).
-/// - `LiveDrag` — 4 Rust / 4 Swift sites: per-tick writes inside a drag —
-///   artboard move/resize live-drag (`artboard_translate_from_preview` /
-///   `artboard_resize_apply`, idempotent restore+re-apply per mousemove) and
+/// - `LiveDrag` — 3 Rust / 3 Swift sites: per-tick writes inside a drag —
+///   the artboard tool's live frames (`artboard_drag_write`, each on the
+///   document restored from before the drag) and
 ///   the per-tick color apply during a picker drag
 ///   (`map_selection_fill_live` / `map_selection_stroke_live`). The colour
 ///   ticks take no checkpoint at their start, so their first tick keeps the
 ///   pre-drag document (`begin_live_gesture`) and the release's commit
-///   checkpoints THAT; the artboard drags `snapshot` at their threshold
-///   instead. Either way the whole drag is one undo step back to before it.
+///   checkpoints THAT; an artboard drag's commit restores that document first,
+///   so its own checkpoint is it. Either way the whole drag is one undo step
+///   back to before it.
 /// - `TestOnly` — test-fixture seeding (46 Rust / 64 Swift test-file sites at
 ///   freeze, routed via the `#[cfg(test)]` [`Model::set_document_for_test`]
 ///   helper); production code can never pass it (debug-asserted).
@@ -852,9 +853,10 @@ impl Model {
     /// its start: keep the document as it is now, unless a baseline is
     /// already pending, so the drag's commit undoes to here. The colour
     /// picker's per-tick writes call it (`map_selection_fill_live`). A drag
-    /// that snapshots at its start, as the artboard tool does, must NOT: its
-    /// undo step is already taken, and a baseline left pending would be spent
-    /// by the NEXT edit, undoing that edit back past the drag.
+    /// whose commit first restores the document it started from, as the
+    /// artboard tool's does, must NOT: its undo step is already the right one,
+    /// and a baseline left pending would be spent by the NEXT edit, undoing
+    /// that edit back past the drag.
     pub fn begin_live_gesture(&mut self) {
         if self.live_baseline.is_none() {
             self.live_baseline = Some(self.checkpoint());

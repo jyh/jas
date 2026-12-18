@@ -1,0 +1,15 @@
+{
+  "item": "artboard.alt_drag_duplicates",
+  "spec": "workspace/tools/artboard.yaml",
+  "setup_svg": "turned_layer_on_an_artboard.svg",
+  "tool": "artboard",
+  "app_state": {},
+  "steps": [
+    {"kind": "press", "x": 150, "y": 100, "alt": true},
+    {"kind": "move", "x": 190, "y": 100, "dragging": true, "alt": true},
+    {"kind": "move", "x": 230, "y": 100, "dragging": true, "alt": true},
+    {"kind": "release", "x": 230, "y": 100, "alt": true},
+    {"read": "document"}
+  ],
+  "expected_json": "artboard.alt_drag_duplicates.expected.json"
+}

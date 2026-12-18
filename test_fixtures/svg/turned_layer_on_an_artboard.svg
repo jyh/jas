@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd" viewBox="0 0 240 200" width="240" height="200">
+  <sodipodi:namedview id="namedview1">
+    <inkscape:page x="0" y="0" width="240" height="200" id="ab1" inkscape:label="Artboard 1"/>
+  </sodipodi:namedview>
+  <g inkscape:groupmode="layer" inkscape:label="Layer 1" transform="matrix(0,1,-1,0,120,0)">
+    <rect id="r_in" x="0" y="0" width="40" height="80" fill="rgb(255,0,0)" stroke="none"/>
+    <rect id="r_out" x="150" y="0" width="80" height="40" fill="rgb(0,0,255)" stroke="none"/>
+  </g>
+</svg>

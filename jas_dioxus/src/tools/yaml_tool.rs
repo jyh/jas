@@ -7023,16 +7023,17 @@ mod tests {
     // modifiers, and the document's artboard list — so no bridge
     // seeding is required (unlike the Magic Wand above).
     //
-    // It operates in SCREEN coords (event.x / event.y). With the
-    // default identity view (zoom 1, offset 0) screen == doc, so a
-    // press at screen (100,100) lands at doc (100,100).
+    // The events are SCREEN coords; the effects take the event's document
+    // point. With the default identity view (zoom 1, offset 0) screen == doc,
+    // so a press at screen (100,100) lands at doc (100,100); the gesture
+    // corpus (`artboard_tool.json`) drives the same gestures at other views.
     // doc.artboard.probe_hit hit-tests against doc.artboards, which the
     // YamlTool seam registers headlessly (same doc-primitive
     // registration the other tools use). on_mousedown latches the hit
     // (empty → create; interior → move-pending; alt+interior →
     // duplicate-pending); on_mousemove past the 4 px threshold
-    // promotes the *_pending mode, snapshots, captures the preview
-    // baseline, and applies the in-flight effect; on_mouseup commits.
+    // promotes the *_pending mode, captures the document the drag starts
+    // from, and applies the in-flight effect; on_mouseup commits.
     //
     // These tests DRIVE the tool through the CanvasTool press/move/
     // release seam (NOT the effects directly) and assert against the
@@ -7138,6 +7139,55 @@ mod tests {
         assert!(tool.take_opened_dialog().is_none(), "and nothing asked");
     }
 
+    /// Another tool chosen mid-drag (its letter pressed while the button is
+    /// held) puts the document back, as Escape does. Until 2026-12-18 the
+    /// half-finished move, resize or copy stayed, with no undo step.
+    #[test]
+    fn leaving_the_artboard_tool_mid_drag_puts_the_document_back() {
+        let json = crate::geometry::test_json::document_to_test_json;
+        for (what, press, alt) in [("move", (100.0, 100.0), false), ("resize", (200.0, 200.0), false), ("duplicate", (100.0, 100.0), true)] {
+            let mut tool = artboard_yaml_tool().expect("the artboard tool is in the workspace");
+            let mut model = model_with_one_artboard();
+            let before = json(model.document());
+            tool.activate(&mut model);
+            tool.set_document_facts(&serde_json::json!({ "artboards_panel_selection_ids": ["A"] }));
+            tool.on_press(&mut model, press.0, press.1, false, alt);
+            tool.on_move(&mut model, press.0 + 50.0, press.1 + 30.0, false, alt, true);
+            assert_ne!(json(model.document()), before, "{what}: the control, the drag was live");
+            tool.deactivate(&mut model);
+            assert_eq!(json(model.document()), before, "{what}: put back");
+            assert!(!model.can_undo() && !model.is_modified(), "{what}: and no undo step");
+            // The release that follows goes to the next tool; this one, entered again, starts clean.
+            tool.activate(&mut model);
+            tool.on_move(&mut model, 10.0, 10.0, false, false, false);
+            assert_eq!(json(model.document()), before, "{what}: a hover after it changes nothing");
+        }
+    }
+
+    /// §Cursor states: over a handle of the one selected artboard the cursor is
+    /// that handle's, and a hover keeps no copy of the document (only a held
+    /// press starts a drag). The hover read the selection from the tool's own
+    /// store until 2026-12-18, so no app ever showed a resize cursor.
+    #[test]
+    fn hovering_an_artboard_handle_shows_its_resize_cursor() {
+        let mut tool = artboard_yaml_tool().expect("the artboard tool is in the workspace");
+        let mut model = model_with_one_artboard();
+        tool.activate(&mut model);
+        let mut at = |tool: &mut YamlTool, x: f64, y: f64| {
+            tool.on_move(&mut model, x, y, false, false, false);
+            assert!(!model.has_preview_snapshot(), "a hover at ({x}, {y}) kept the document");
+            tool.cursor_css_override()
+        };
+        tool.set_document_facts(&serde_json::json!({ "artboards_panel_selection_ids": ["A"] }));
+        for (x, y, cursor) in [(200.0, 200.0, "nwse-resize"), (200.0, 100.0, "ew-resize"), (100.0, 0.0, "ns-resize"),
+                               (0.0, 200.0, "nesw-resize"), (100.0, 100.0, "move"), (400.0, 400.0, "crosshair")] {
+            assert_eq!(at(&mut tool, x, y).as_deref(), Some(cursor), "at ({x}, {y})");
+        }
+        // The control: not selected, no handles.
+        tool.set_document_facts(&serde_json::json!({ "artboards_panel_selection_ids": [] }));
+        assert_eq!(at(&mut tool, 200.0, 200.0).as_deref(), Some("move"), "no selection: the corner is the interior");
+    }
+
     #[test]
     fn artboard_parity_drag_empty_space_creates_artboard() {
         let Some(mut tool) = artboard_yaml_tool() else { return };
@@ -7220,10 +7270,13 @@ mod tests {
         assert_eq!(model.document().artboards.len(), 1, "precondition: one artboard");
 
         // ALT-press inside A at (100,100) → duplicating_pending. Drag by
-        // (+60,+40) past threshold → duplicate_init mints the copy at
-        // A's position and retargets translate ops at it, then
-        // duplicate_apply / duplicate_commit translate the COPY. The
-        // source A stays put; the copy lands at A + delta.
+        // (+60,+40) past threshold → duplicate_init mints the copy's id,
+        // then duplicate_apply / duplicate_commit draw the COPY at the
+        // drag's displacement. The source A stays put, and stays put when
+        // it is panel-selected too, as every app's press leaves it: the
+        // engine moved the SELECTED artboard here until 2026-12-18, and
+        // this test could not see it because it handed the tool no facts.
+        tool.set_document_facts(&serde_json::json!({ "artboards_panel_selection_ids": ["A"] }));
         tool.on_press(&mut model, 100.0, 100.0, false, true);
         tool.on_move(&mut model, 160.0, 140.0, false, true, true);
         tool.on_release(&mut model, 160.0, 140.0, false, true);

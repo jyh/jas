@@ -177,10 +177,13 @@ private func makeCtx(model: Model) -> ToolContext {
     #expect(model.document.artboards.count == 1) // precondition: one artboard
 
     // ALT-press inside A at (100,100) → duplicating_pending. Drag by
-    // (+60,+40) past threshold → duplicate_init mints the copy at A's
-    // position and retargets translate ops at it, then duplicate_apply
-    // / duplicate_commit translate the COPY. The source A stays put;
-    // the copy lands at A + delta.
+    // (+60,+40) past threshold → duplicate_init mints the copy's id, then
+    // duplicate_apply / duplicate_commit draw the COPY at the drag's
+    // displacement. The source A stays put, and stays put when it is
+    // panel-selected too, as every app's press leaves it: the SELECTED
+    // artboard moved here until 2026-12-18, and this test could not see it
+    // because it handed the tool no facts.
+    tool.setDocumentFacts(["artboards_panel_selection_ids": ["A"]])
     tool.onPress(ctx, x: 100, y: 100, shift: false, alt: true)
     tool.onMove(ctx, x: 160, y: 140, shift: false, alt: true, dragging: true)
     tool.onRelease(ctx, x: 160, y: 140, shift: false, alt: true)
