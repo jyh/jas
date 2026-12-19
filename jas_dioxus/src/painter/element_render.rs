@@ -2297,7 +2297,7 @@ pub(crate) fn gradient_bbox(elem: &Element) -> (f64, f64, f64, f64) {
 
 /// The `(-1e6,-1e6) 2e6×2e6` rectangle `stroke_aligned` adds for the outside
 /// even-odd clip trick, as path commands.
-fn huge_rect_path() -> [PathCommand; 5] {
+pub(crate) fn huge_rect_path() -> [PathCommand; 5] {
     [
         PathCommand::MoveTo { x: -1e6, y: -1e6 },
         PathCommand::LineTo { x: 1e6, y: -1e6 },

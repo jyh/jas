@@ -4183,6 +4183,7 @@ mod laid_out_runs_pixel_tests {
             let doc = crate::geometry::svg::svg_to_document(&format!(
                 "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><g>{}</g></svg>",
                 c["svg"].as_str().unwrap()));
+            let _ids = install_paint_context(crate::document::id_index::rebuild_id_index(&doc), 0.5);
             let s = WebSurface::offscreen(320, 320).expect("a DOM is present in the browser lane");
             let ctx = s.ctx().clone();
             draw_element(&ctx, TargetSize::of(&s), &doc.layers[0].children().unwrap()[0], Visibility::Preview);
@@ -4346,7 +4347,7 @@ mod laid_out_runs_pixel_tests {
         let corpus: serde_json::Value = serde_json::from_str(
             include_str!(concat!("../../../test_fixtures/", "paint/strokes.json"))).unwrap();
         let cases = corpus["cases"].as_array().unwrap();
-        assert!(cases.len() >= 41, "the corpus shrank");
+        assert!(cases.len() >= 42, "the corpus shrank");
         let _libs = register_brush_libraries(corpus["brushes"].clone());
         let wrong: Vec<String> = cases.iter().filter_map(|c| {
             let pixels = |body: &str| {

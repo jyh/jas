@@ -11,7 +11,7 @@ import Testing
     let corpus = try #require(try JSONSerialization.jsonObject(
         with: Data(contentsOf: root.appendingPathComponent("test_fixtures/paint/strokes.json"))) as? [String: Any])
     let cases = try #require(corpus["cases"] as? [[String: Any]]), brushes = try #require(corpus["brushes"] as? [String: Any])
-    #expect(cases.count >= 41, "the corpus shrank")
+    #expect(cases.count >= 42, "the corpus shrank")
     let wrong = try withCanvasBrushRegistry {
         let before = canvasBrushLibrariesSnapshot()
         setCanvasBrushLibraries(brushes)

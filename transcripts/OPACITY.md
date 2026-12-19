@@ -239,8 +239,7 @@ This is what `mix-blend-mode` says in the file and what a browser draws. Pinned
 in pixels by `test_fixtures/paint/blend.json` for the browser, the Mac and
 Windows. Until 2026-12-18 a mode on a group, a layer or a live copy changed
 nothing unless it had a mask, and a shape's stroke was blended with its own fill.
-
-Not built: the printed page, which draws every mode as Normal.
+The printed page does the same since 2026-12-19 (PRINT.md, What is printed).
 
 ### Rendering
 

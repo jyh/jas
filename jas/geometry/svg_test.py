@@ -1400,5 +1400,88 @@ class SvgFillRuleTest(absltest.TestCase):
         self.assertEqual(p.fill_rule, FillRule.NONZERO)
 
 
+class SvgNamedColorsTest(absltest.TestCase):
+    """Row 588: all 148 CSS Color 4 named colors and unknown-name paint
+    inheritance from the shared Chrome-derived fixture."""
+
+    @staticmethod
+    def _load_fixture():
+        import json
+        import os
+        path = os.path.join(
+            os.path.dirname(__file__), "..", "..",
+            "test_fixtures", "paint", "named_colors.json",
+        )
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+
+    @staticmethod
+    def _find_by_id(doc, target_id: str):
+        def walk(elems):
+            for e in elems:
+                if getattr(e, "id", None) == target_id:
+                    return e
+                if isinstance(e, (Layer, Group)):
+                    found = walk(e.children)
+                    if found is not None:
+                        return found
+            return None
+        return walk(doc.layers)
+
+    @staticmethod
+    def _rgb_bytes(color):
+        r, g, b, _ = color.to_rgba()
+        return [int(round(r * 255)), int(round(g * 255)), int(round(b * 255))]
+
+    def test_all_148_css_named_colors_grid(self):
+        fixture = self._load_fixture()
+        colors = fixture["colors"]
+        self.assertEqual(len(colors), 148)
+        cols = 16
+        cell = 16
+        rects = []
+        for idx, entry in enumerate(colors):
+            x = (idx % cols) * cell
+            y = (idx // cols) * cell
+            name = entry["name"]
+            rects.append(
+                f'<rect id="{name}" x="{x}" y="{y}" width="{cell}" height="{cell}" '
+                f'fill="{name}" stroke="{name}"/>'
+            )
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 160">'
+            + "".join(rects)
+            + "</svg>"
+        )
+        doc = svg_to_document(svg)
+        elems = doc.layers[0].children
+        self.assertEqual(len(elems), 148)
+        for elem, entry in zip(elems, colors):
+            name = entry["name"]
+            want = entry["rgb"]
+            self.assertIsNotNone(elem.fill, f"fill vanished for named color {name!r}")
+            self.assertEqual(self._rgb_bytes(elem.fill.color), want, f"fill rgb mismatch for {name!r}")
+            self.assertIsNotNone(elem.stroke, f"stroke vanished for named color {name!r}")
+            self.assertEqual(self._rgb_bytes(elem.stroke.color), want, f"stroke rgb mismatch for {name!r}")
+
+    def test_unknown_color_and_keyword_cases(self):
+        fixture = self._load_fixture()
+        for case in fixture["cases"]:
+            cname = case["name"]
+            doc = svg_to_document(case["svg"])
+            elem = self._find_by_id(doc, "t")
+            self.assertIsNotNone(elem, f"missing target rect in {cname}")
+            if case["fill"] is None:
+                self.assertIsNone(elem.fill, f"{cname}: expected no fill, got {elem.fill}")
+            else:
+                self.assertIsNotNone(elem.fill, f"{cname}: fill vanished, expected {case['fill']}")
+                self.assertEqual(self._rgb_bytes(elem.fill.color), case["fill"], f"{cname}: fill rgb")
+            if case["stroke"] is None:
+                self.assertIsNone(elem.stroke, f"{cname}: expected no stroke, got {elem.stroke}")
+            else:
+                self.assertIsNotNone(elem.stroke, f"{cname}: stroke vanished, expected {case['stroke']}")
+                self.assertEqual(self._rgb_bytes(elem.stroke.color), case["stroke"], f"{cname}: stroke rgb")
+
+
 if __name__ == "__main__":
     absltest.main()

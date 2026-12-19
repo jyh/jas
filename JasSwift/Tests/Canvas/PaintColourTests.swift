@@ -56,3 +56,45 @@ private func colour(at x: Int, _ y: Int, _ draw: (CGContext) -> Void) throws -> 
     let px = try #require(cg.data).bindMemory(to: UInt8.self, capacity: n * n * 4)
     return (0..<3).map { Int(px[(y * n + x) * 4 + $0]) }
 }
+
+/// Row 588: `paint/named_colors.json` — a 148-square SVG (one square per CSS
+/// Color 4 named color) renders every square to the exact sRGB pixel Chrome draws.
+@Test func everyCssNamedColorSquareDrawsAsChromeDoes() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("paint/named_colors.json"))
+    let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let colors = try #require(fixture["colors"] as? [[String: Any]])
+    #expect(colors.count == 148)
+
+    // 16 cols x 10 rows of 16px (= 12pt) squares on a 256x160 px (= 192x120 pt) canvas.
+    let cols = 16, cellPx = 16, wPx = 256, hPx = 160
+    var rects = "<rect x=\"0\" y=\"0\" width=\"\(wPx)\" height=\"\(hPx)\" fill=\"rgb(255,255,255)\" stroke=\"none\"/>"
+    for (idx, entry) in colors.enumerated() {
+        let name = try #require(entry["name"] as? String)
+        let x = (idx % cols) * cellPx
+        let y = (idx / cols) * cellPx
+        rects += "<rect id=\"\(name)\" x=\"\(x)\" y=\"\(y)\" width=\"\(cellPx)\" height=\"\(cellPx)\" fill=\"\(name)\" stroke=\"none\"/>"
+    }
+    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 \(wPx) \(hPx)\" width=\"\(wPx)\" height=\"\(hPx)\">\(rects)</svg>"
+    let doc = svgToDocument(svg)
+
+    let wPt = wPx * 3 / 4, hPt = hPx * 3 / 4, cellPt = cellPx * 3 / 4
+    let srgb = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+    let cg = try #require(CGContext(data: nil, width: wPt, height: hPt, bitsPerComponent: 8, bytesPerRow: wPt * 4,
+                                    space: srgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    cg.translateBy(x: 0, y: CGFloat(hPt)); cg.scaleBy(x: 1, y: -1)
+    for layer in doc.layers { drawElement(cg, .layer(layer)) }
+    let px = try #require(cg.data).bindMemory(to: UInt8.self, capacity: wPt * hPt * 4)
+
+    for (idx, entry) in colors.enumerated() {
+        let name = try #require(entry["name"] as? String)
+        let want = try #require(entry["rgb"] as? [Int])
+        let cx = (idx % cols) * cellPt + cellPt / 2
+        let cy = (idx / cols) * cellPt + cellPt / 2
+        let off = (cy * wPt + cx) * 4
+        let got = [Int(px[off]), Int(px[off + 1]), Int(px[off + 2])]
+        #expect(got == want, "rendered pixel mismatch for '\(name)': got \(got), want \(want)")
+    }
+}

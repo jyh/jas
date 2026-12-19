@@ -2373,63 +2373,155 @@ pub(crate) mod tests {
         assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
     }
 
-    /// What a printed page paints: for each painting, its operator, its points on
-    /// the page, and its stroke's width there (0 for a fill).
-    fn printed_paintings(doc: &crate::document::document::Document) -> Vec<(String, Vec<(f64, f64)>, f64)> {
-        use crate::geometry::element::Transform;
-        let pdf = String::from_utf8_lossy(&crate::geometry::pdf::document_to_pdf(doc)).into_owned();
-        let (mut nums, mut points, mut painted) = (vec![], vec![], vec![]);
-        let (mut at, mut width, mut outside) = (Transform::IDENTITY, 1.0, vec![]);
-        let page = pdf.split("stream\n").nth(1).and_then(|s| s.split("endstream").next()).expect("a page");
-        for word in page.split_whitespace() {
-            if let Ok(n) = word.parse::<f64>() { nums.push(n); continue }
-            match word {
-                "q" => outside.push((at, width)),
-                "Q" => (at, width) = outside.pop().expect("a q for every Q"),
-                "cm" => at = at.multiply(&Transform { a: nums[0], b: nums[1], c: nums[2], d: nums[3], e: nums[4], f: nums[5] }),
-                "w" => width = nums[0],
-                "m" | "l" | "c" => points.extend(nums.chunks(2).map(|p| at.apply_point(p[0], p[1]))),
-                "re" => points.extend([(0.0, 0.0), (nums[2], 0.0), (nums[2], nums[3]), (0.0, nums[3])].map(|(x, y)| at.apply_point(nums[0] + x, nums[1] + y))),
-                "B" | "S" | "f" => {
-                    let drawn = if word == "f" { 0.0 } else { width * (at.a * at.d - at.b * at.c).abs().sqrt() };
-                    painted.push((word.to_string(), std::mem::take(&mut points), drawn));
-                }
-                _ => {}
+    /// The first printed page, drawn by a PDF reader at a pixel a point: its
+    /// width and its colours, the top line first. None where this machine has no
+    /// `pdftoppm`; CI says it must (`JAS_PRINTED_PAGES=required`).
+    fn printed_page(doc: &crate::document::document::Document) -> Option<(usize, Vec<u8>)> {
+        use std::io::Write;
+        let run = std::process::Command::new("pdftoppm").args(["-r", "72", "-f", "1", "-l", "1", "-"])
+            .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn();
+        let mut run = match run {
+            Ok(run) => run,
+            Err(e) if std::env::var("JAS_PRINTED_PAGES").as_deref() != Ok("required") => {
+                eprintln!("NOT RUN: no pdftoppm here ({e})");
+                return None;
             }
-            nums.clear();
-        }
-        painted
+            Err(e) => panic!("JAS_PRINTED_PAGES is required, and pdftoppm does not start: {e}"),
+        };
+        run.stdin.take().unwrap().write_all(&crate::geometry::pdf::document_to_pdf(doc)).unwrap();
+        let out = run.wait_with_output().unwrap();
+        assert!(out.status.success() && out.stderr.is_empty(), "the reader says: {}", String::from_utf8_lossy(&out.stderr));
+        // P6, width, height, 255, then three bytes a pixel.
+        let mut at = 0;
+        let mut word = || {
+            let end = at + out.stdout[at..].iter().position(u8::is_ascii_whitespace).expect("a header");
+            let w = String::from_utf8_lossy(&out.stdout[at..end]).into_owned();
+            at = end + 1;
+            w
+        };
+        assert_eq!(word(), "P6");
+        let width = word().parse().unwrap();
+        (word(), word());
+        Some((width, out.stdout[at..].to_vec()))
     }
 
-    /// `paint/scaled_shapes.json` on the printed page: what the Scale tool leaves
-    /// was left out of it, and a plain scale printed as it was not shown.
+    /// How many pixels of `a` are neither the colour `b` has there nor one between
+    /// the colours around it: a reader moves the edge of a line to the pixels, and
+    /// not that of an area, so an edge may be half a pixel off.
+    fn strays(width: usize, a: &[u8], b: &[u8]) -> usize {
+        let height = a.len() / 3 / width;
+        (0..width * height).filter(|&i| {
+            let (x, y) = (i % width, i / width);
+            (0..3).any(|c| a[i * 3 + c].abs_diff(b[i * 3 + c]) > 8 && {
+                let around = (y.saturating_sub(1)..(y + 2).min(height)).flat_map(|v| (x.saturating_sub(1)..(x + 2).min(width)).map(move |u| b[(v * width + u) * 3 + c]));
+                let (low, high) = around.fold((255, 0), |(l, h), v: u8| (l.min(v), h.max(v)));
+                a[i * 3 + c] < low.saturating_sub(8) || a[i * 3 + c] > high.saturating_add(8)
+            })
+        }).count()
+    }
+
+    /// THE PRINTED PAGE IS THE DRAWING (PRINT.md, What is printed): the corpora
+    /// the canvases are held to, read from the page as a PDF reader draws it. Each
+    /// case beside its twin, and the colours a blend or a fade gives. The Mac's
+    /// reader is `Tests/Canvas/PrintedPageTests.swift`.
     #[test]
-    fn a_shape_under_a_scale_is_printed() {
-        let corpus: serde_json::Value = serde_json::from_str(&read_fixture("paint/scaled_shapes.json")).unwrap();
+    fn the_printed_page_is_the_drawing() {
+        let open = |defs: &str, body: &str| crate::geometry::svg::svg_to_document(&format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><defs>{defs}</defs><g>{body}</g></svg>"));
+        let masked = |doc: crate::document::document::Document, artwork: Option<&str>| {
+            let Some(artwork) = artwork else { return doc };
+            let mut elem = doc.get_element(&vec![0, 0]).unwrap().clone();
+            elem.common_mut().mask = Some(Box::new(crate::geometry::element::Mask {
+                subtree: Box::new(open("", artwork).get_element(&vec![0, 0]).unwrap().clone()),
+                clip: true, invert: false, disabled: false, linked: true, unlink_transform: None,
+            }));
+            doc.replace_element(&vec![0, 0], elem)
+        };
         let (mut wrong, mut compared) = (vec![], 0);
+        for (file, corpus, drawn) in [
+            ("strokes", read_fixture("paint/strokes.json"), "drawn"), ("scaled_shapes", read_fixture("paint/scaled_shapes.json"), "scaled"),
+            ("live_copies", read_fixture("paint/live_copies.json"), "copy"), ("printed", read_fixture("paint/printed.json"), "drawn"),
+        ] {
+            let corpus: serde_json::Value = serde_json::from_str(&corpus).unwrap();
+            let _brushes = crate::algorithms::brush_json::register_brush_libraries(corpus["brushes"].clone());
+            for c in corpus["cases"].as_array().unwrap() {
+                let name = format!("{file}: {}", c["name"].as_str().unwrap());
+                // A mask under the operation, and a colour the copy takes: the canvas's own readers have them.
+                if !c["child_mask"].is_null() || !c["fill"].is_null() { continue }
+                let page = |side: &str| {
+                    let own = if side == "same_as" { c["same_defs"].as_str() } else { None };
+                    let defs = own.or(c["defs"].as_str()).unwrap_or_default();
+                    printed_page(&masked(open(defs, c[side].as_str().unwrap()), c["mask"].as_str()))
+                };
+                let (Some((width, a)), Some((_, b))) = (page(drawn), page("same_as")) else { return };
+                let inked = b.chunks(3).filter(|p| p.iter().any(|v| *v < 250)).count();
+                let off = strays(width, &a, &b) + strays(width, &b, &a);
+                if inked < 50 || off > 0 { wrong.push(format!("{name}: {off} pixels differ of {inked} inked")); }
+                compared += 1;
+            }
+        }
+        let corpus: serde_json::Value = serde_json::from_str(&read_fixture("paint/masks.json")).unwrap();
         for c in corpus["cases"].as_array().unwrap() {
-            let name = c["name"].as_str().unwrap();
-            let print = |side: &str| printed_paintings(&crate::geometry::svg::svg_to_document(&format!(
-                "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><defs>{}</defs><g>{}</g></svg>",
-                c["defs"].as_str().unwrap_or_default(), c[side].as_str().unwrap())));
-            let (a, b) = (print("scaled"), print("same_as"));
-            match name {
-                // Letters are no painting here; no live shape is printed yet.
-                "an_underlined_text" | "an_underlined_text_made_wide" | "a_compound_shape_kept" | "a_shape_that_crosses_itself_kept" => { assert!(b.is_empty(), "{name}: now printed, so compare it"); continue }
-                // The twin of an uneven stroke is two fills; nor is this one printed yet.
-                "an_uneven_plain_scale" | "a_live_copy_under_a_plain_scale" => { assert_eq!((a.len(), b.len()), (1, 2), "{name}"); continue }
-                _ => {}
+            let wrap = c["wrap"].as_str().unwrap_or("<g>");
+            let page = |side: &str, mask: bool| {
+                let doc = open("", &format!("{wrap}{}</g>", c[side].as_str().unwrap()));
+                let mut elem = doc.get_element(&vec![0, 0, 0]).unwrap().clone();
+                if mask {
+                    elem.common_mut().mask = Some(Box::new(crate::geometry::element::Mask {
+                        subtree: Box::new(open("", c["mask"].as_str().unwrap()).get_element(&vec![0, 0]).unwrap().clone()),
+                        clip: c["clip"] == true, invert: c["invert"] == true, disabled: false, linked: true, unlink_transform: None,
+                    }));
+                }
+                printed_page(&doc.replace_element(&vec![0, 0, 0], elem))
+            };
+            let (Some((width, a)), Some((_, b))) = (page("drawn", true), page("same_as", false)) else { return };
+            let off = strays(width, &a, &b) + strays(width, &b, &a);
+            if off > 0 { wrong.push(format!("masks: {}: {off} pixels differ", c["name"])); }
+            compared += 1;
+        }
+        // A page set to isolate, to knock out, or both, over its artboard's colour.
+        use crate::document::paint::a7_fixture as a7;
+        for (name, isolated, knockout) in a7::REGIMES {
+            let mut doc = a7::document(isolated, knockout);
+            let mut board = crate::document::artboard::Artboard::default_with_id("a".into());
+            (board.x, board.y, board.width, board.height) = (0.0, 0.0, a7::W as f64, a7::H as f64);
+            board.fill = crate::document::artboard::ArtboardFill::Color("#cccc33".into());
+            doc.artboards = vec![board];
+            // With a layer between them that draws nothing the two are the same.
+            let mut between = doc.layers[0].clone();
+            between.children_mut().unwrap().clear();
+            doc.layers.insert(1, between);
+            let Some((width, px)) = printed_page(&doc) else { return };
+            for x in [a7::OVERLAP_X, a7::LEAF_X, a7::OUTSIDE_X] {
+                let i = (a7::Y as usize * width + x as usize) * 3;
+                let (got, want) = (&px[i..i + 3], a7::expect(isolated, knockout, &a7::children_at(x)));
+                if got.iter().zip(want).any(|(g, w)| (*g as i32 - w).abs() > 4) { wrong.push(format!("the page, {name}: at {x} {got:?}, want {want:?}")); }
             }
             compared += 1;
-            let same = !b.is_empty() && a.len() == b.len() && a.iter().zip(&b).all(|(p, q)| p.0 == q.0 && (p.2 - q.2).abs() < 1e-3
-                && p.1.len() == q.1.len() && p.1.iter().zip(&q.1).all(|(p, q)| (p.0 - q.0).abs() < 1e-3 && (p.1 - q.1).abs() < 1e-3));
-            if !same { wrong.push(format!("{name}:\n  scaled {a:?}\n  same_as {b:?}")); }
         }
-        assert!(compared >= 32, "only {compared} compared");
-        let hidden = printed_paintings(&crate::geometry::svg::svg_to_document(
-            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 400\"><g><g data-jas-live=\"transformed\" data-jas-scale-strokes=\"true\" display=\"none\" transform=\"scale(2)\"><rect width=\"9\" height=\"9\"/></g></g></svg>"));
-        assert!(hidden.is_empty(), "a hidden one is not printed: {hidden:?}");
-        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+        // The drawing stops at the bleed: the marks have the rest of the page.
+        let mut doc = open("", "<rect x=\"-400\" y=\"-400\" width=\"1200\" height=\"1200\" fill=\"rgb(220,20,60)\" stroke=\"none\"/>");
+        let mut board = crate::document::artboard::Artboard::default_with_id("a".into());
+        (board.x, board.y, board.width, board.height) = (0.0, 0.0, 100.0, 100.0);
+        doc.artboards = vec![board];
+        let marks = &mut doc.print_preferences.marks_and_bleed;
+        (marks.trim_marks, marks.use_document_bleed, marks.mark_offset) = (true, false, 6.0);
+        (marks.bleed_left, marks.bleed_right, marks.bleed_top, marks.bleed_bottom) = (10.0, 10.0, 10.0, 10.0);
+        let Some((width, px)) = printed_page(&doc) else { return };
+        let row = &px[width * 3 * 60..width * 3 * 61];
+        let red = row.chunks(3).filter(|p| *p == [220, 20, 60]).count();
+        if width != 160 || red != 120 { wrong.push(format!("the bleed: {red} of {width} across are red, want 120 of 160")); }
+        compared += 1;
+        for (name, doc, at) in crate::document::paint::blend_corpus::cases() {
+            let Some((width, px)) = printed_page(&doc) else { return };
+            wrong.extend(crate::document::paint::blend_corpus::wrong(&name, &at, |x, y| {
+                let i = (y as usize * width + x as usize) * 3;
+                [px[i], px[i + 1], px[i + 2]]
+            }));
+            compared += 1;
+        }
+        assert!(compared >= 215, "only {compared} pages compared");
+        assert!(wrong.is_empty(), "{} wrong of {compared}:\n{}", wrong.len(), wrong.join("\n"));
     }
 
     /// Bootstrap: cargo test generate_copy_payload_expected -- --ignored

@@ -1,0 +1,13 @@
+{
+ "description": [
+  "What each of the four settings of an opacity mask leaves (transcripts/OPACITY.md, Rendering): `drawn` masked by `mask` with its `clip` and `invert`, beside the same picture without a mask.",
+  "Read from the printed page, where a mask is a soft mask and not two surfaces."
+ ],
+ "cases": [
+  {"name": "clip_keeps_what_is_bright", "_doc": "Half grey leaves half; nothing is left outside the artwork.", "clip": true, "invert": false, "drawn": "<rect x=\"40\" y=\"40\" width=\"160\" height=\"80\" fill=\"rgb(0,0,0)\" stroke=\"none\"/>", "mask": "<rect x=\"40\" y=\"20\" width=\"80\" height=\"120\" fill=\"rgb(128,128,128)\" stroke=\"none\"/>", "same_as": "<rect x=\"40\" y=\"40\" width=\"80\" height=\"80\" fill=\"rgb(0,0,0)\" stroke=\"none\" opacity=\"0.502\"/>"},
+  {"name": "clip_inverted_cuts_the_artwork_out", "_doc": "By what it covers, whatever its colour.", "clip": true, "invert": true, "drawn": "<rect x=\"40\" y=\"40\" width=\"160\" height=\"80\" fill=\"rgb(0,0,0)\" stroke=\"none\"/>", "mask": "<rect x=\"40\" y=\"20\" width=\"80\" height=\"120\" fill=\"rgb(128,128,128)\" stroke=\"none\"/>", "same_as": "<rect x=\"120\" y=\"40\" width=\"80\" height=\"80\" fill=\"rgb(0,0,0)\" stroke=\"none\"/>"},
+  {"name": "no_clip_shows_all_outside_the_artworks_box", "_doc": "In the box, what the artwork covers; the gap between its two parts is cut.", "clip": false, "invert": false, "drawn": "<rect x=\"40\" y=\"40\" width=\"240\" height=\"80\" fill=\"rgb(0,0,0)\" stroke=\"none\"/>", "mask": "<path d=\"M80,20 H120 V140 H80 Z M160,20 H200 V140 H160 Z\" fill=\"rgb(255,255,255)\" stroke=\"none\"/>", "same_as": "<path d=\"M40,40 H120 V120 H40 Z M160,40 H280 V120 H160 Z\" fill=\"rgb(0,0,0)\" stroke=\"none\"/>"},
+  {"name": "no_clip_inverted_cuts_the_artwork_out", "clip": false, "invert": true, "drawn": "<rect x=\"40\" y=\"40\" width=\"160\" height=\"80\" fill=\"rgb(0,0,0)\" stroke=\"none\"/>", "mask": "<rect x=\"40\" y=\"20\" width=\"80\" height=\"120\" fill=\"rgb(0,0,0)\" stroke=\"none\"/>", "same_as": "<rect x=\"120\" y=\"40\" width=\"80\" height=\"80\" fill=\"rgb(0,0,0)\" stroke=\"none\"/>"},
+  {"name": "a_mask_in_a_turned_group", "_doc": "The mask is in the space of what it masks.", "clip": true, "invert": true, "wrap": "<g transform=\"translate(260,20) rotate(90)\">", "drawn": "<rect x=\"40\" y=\"40\" width=\"160\" height=\"80\" fill=\"rgb(0,0,0)\" stroke=\"none\"/>", "mask": "<rect x=\"40\" y=\"20\" width=\"80\" height=\"120\" fill=\"rgb(255,255,255)\" stroke=\"none\"/>", "same_as": "<rect x=\"120\" y=\"40\" width=\"80\" height=\"80\" fill=\"rgb(0,0,0)\" stroke=\"none\"/>"}
+ ]
+}

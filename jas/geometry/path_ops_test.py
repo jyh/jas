@@ -42,9 +42,11 @@ class TestPlainSegments:
             for a, b in zip(got, want):
                 assert all(_close(x, y, 1e-6) for x, y in zip(vars(a).values(), vars(b).values())), foreign
 
-    def test_a_number_that_is_nobodys_is_passed_over(self):
+    def test_a_number_that_is_nobodys_stops_the_path(self):
         from geometry.svg import _parse_path_d
-        assert _parse_path_d("5 M0 0L9 0Z 7 8") == (MoveTo(0, 0), LineTo(6.75, 0), ClosePath())
+        # Leading stray number fails before M; stray numbers after Z stop at the fault.
+        assert _parse_path_d("5 M0 0L9 0Z 7 8") == ()
+        assert _parse_path_d("M0 0L9 0Z 7 8 L3 3") == (MoveTo(0, 0), LineTo(6.75, 0), ClosePath())
 
     def test_an_arc_keeps_to_its_ellipse(self):
         for large in (False, True):
