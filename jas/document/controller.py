@@ -1534,8 +1534,15 @@ class Controller:
         (``transcripts/EDIT_SEMANTICS_FREEZE.md``); this method is the
         cause all of its move symptoms shared.
         """
+        from document.together import moves_on_page, settle_copies
+        from geometry.element import control_point_count
         doc = self._model.document
         new_doc = doc
+        # What moves whole, so a live copy that goes with its original goes no
+        # further than it. Mirrors the Rust `move_selection`.
+        moves = moves_on_page(doc, [
+            (es.path, (dx, dy)) for es in doc.selection
+            if selection_kind_is_all(es.kind, control_point_count(doc.get_element(es.path)))])
         for es in doc.selection:
             # AN ANCESTOR IN THE SELECTION COVERS ITS DESCENDANTS (section
             # 16.4). Every entry is read from the pristine `doc` and written
@@ -1548,7 +1555,7 @@ class Controller:
             elem = doc.get_element(es.path)
             ldx, ldy = _document_delta_to_local(
                 doc, es.path, dx, dy, elem, es.kind)
-            new_elem = move_control_points(elem, es.kind, ldx, ldy)
+            new_elem = settle_copies(move_control_points(elem, es.kind, ldx, ldy), moves)
             new_doc = new_doc.replace_element(es.path, new_elem)
             # A sample that PROMOTES the element (Rect -> Polygon) must carry
             # the control-point selection across the promotion, or the next

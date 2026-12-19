@@ -1065,9 +1065,12 @@ pub fn paste_fragment_into(
     let mut new_doc = doc.clone();
     let mut new_selection: Vec<ElementSelection> = Vec::new();
     let drawn = originals_named(fragment);
+    let entries: Vec<_> = fragment.iter().map(|entry| split_fragment_entry(entry, &drawn)).collect();
+    // A live copy pasted with its original stays as far from it.
+    let moves = crate::document::together::Moves::of(
+        entries.iter().flat_map(|(_, children)| children).map(|c| (c, (offset, offset))));
 
-    for entry in fragment {
-        let (name, children) = split_fragment_entry(entry, &drawn);
+    for (name, children) in entries {
         if children.is_empty() {
             continue;
         }
@@ -1079,7 +1082,8 @@ pub fn paste_fragment_into(
             _ => active?,
         };
         for child in &children {
-            let translated = translate_element(child, offset, offset);
+            let mut translated = translate_element(child, offset, offset);
+            moves.settle(&mut translated);
             let Some(kids) = new_doc.layers[idx].children_mut() else {
                 continue;
             };

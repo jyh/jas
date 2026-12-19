@@ -1270,6 +1270,12 @@ impl Controller {
         let doc = model.document().clone();
         let mut new_doc = doc.clone();
         let mut new_selection: Selection = Vec::new();
+        // What moves whole, so a live copy that goes with its original goes no
+        // further than it. (An entry an ancestor covers goes as far, so naming
+        // it as well says the same.)
+        let whole = |es: &&ElementSelection| doc.get_element(&es.path).is_some_and(|e| es.kind.is_all(crate::geometry::element::control_point_count(e)));
+        let moves = crate::document::together::Moves::on_page(
+            &doc, doc.selection.iter().filter(whole).map(|es| (&es.path, (dx, dy))));
         for es in &doc.selection {
             // AN ANCESTOR IN THE SELECTION COVERS ITS DESCENDANTS (§16.4).
             //
@@ -1299,7 +1305,8 @@ impl Controller {
                 // live in the element's LOCAL space.
                 let (ldx, ldy) =
                     Self::document_delta_to_local(&doc, &es.path, dx, dy, elem, &es.kind);
-                let new_elem = move_control_points(elem, &es.kind, ldx, ldy);
+                let mut new_elem = move_control_points(elem, &es.kind, ldx, ldy);
+                moves.settle(&mut new_elem);
                 let kind = remap_cp_selection_after_move(elem, &new_elem, &es.kind);
                 new_doc = new_doc.replace_element(&es.path, new_elem);
                 new_selection.push(ElementSelection { path: es.path.clone(), kind });

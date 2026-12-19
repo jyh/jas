@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 400 240" width="400" height="240">
+  <g inkscape:groupmode="layer" inkscape:label="Layer 1">
+    <rect x="0" y="0" width="20" height="12" fill="rgb(255,0,0)" stroke="none" id="bar"/>
+    <use href="#bar" id="beside" transform="translate(40,0)"/>
+    <use href="#bar" id="turned" transform="matrix(0,2,-2,0,120,0)"/>
+    <g id="pair"><rect x="0" y="60" width="20" height="12" fill="rgb(0,0,255)" stroke="none" id="dot"/><use href="#dot" id="dot-copy" transform="translate(40,0)"/></g>
+    <g id="large" transform="matrix(2,0,0,2,0,0)"><rect x="0" y="60" width="20" height="12" fill="rgb(0,128,0)" stroke="none" id="leaf"/></g>
+    <use href="#leaf" id="leaf-copy" transform="translate(100,100)"/>
+    <use href="#beside" id="copy-of-a-copy" transform="matrix(1,0,0,-1,0,200)"/>
+    <use href="#bar" id="instance" data-jas-instance-transform="matrix(3,0,0,3,0,0)" transform="matrix(0,1,-1,0,300,0)"/>
+  </g>
+</svg>

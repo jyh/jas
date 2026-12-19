@@ -193,6 +193,17 @@ Paste adds the masters the pasted objects draw, and no others, to `doc.symbols`:
 Pinned by `test_fixtures/operations/paste_live_copies.json` and
 `test_fixtures/clipboard/copy_payload.json`.
 
+**Move.** A live copy follows its original, whatever moves it. When several
+things are moved at once, by a drag, an arrow key, a paste's offset, Align or the
+artboard they stand on, each goes exactly as far as it is asked to, a copy and its
+original among them: the pair keeps together. A copy whose original moves with it
+gives back what the original brings it. With the original going by `d` and the
+copy by `c`, each as its own parent sees it, the copy's transform `T` becomes
+`c · T · d⁻¹`; where the copy is only elsewhere, and both go alike, that is `T` as
+it was. A copy that moves alone takes the move on its transform, and an original
+that moves alone changes no copy's transform. Pinned by the `originals_and_copies`
+cases of `test_fixtures/operations/move_transform_aware.json`.
+
 Reference-aware delete of a master reuses the existing warn-then-orphan flow
 (`orphaned_references` already sees masters once they're in the targetable set):
 deleting a master warns "N live instance(s) …", and on confirm the instances

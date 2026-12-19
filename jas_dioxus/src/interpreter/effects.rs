@@ -4720,13 +4720,18 @@ fn artboard_move(model: &mut Model, store: &StateStore, ctx: &serde_json::Value,
             return;
         }
         // The artwork first: containment is judged before any artboard moves.
+        let carried: std::collections::BTreeSet<Vec<usize>> = doc.layers.iter().enumerate()
+            .flat_map(|(li, layer)| layer.children().into_iter().flatten().enumerate().map(move |(ci, child)| (li, ci, child)))
+            .filter(|(li, ci, child)| artboard_sole_container(doc, *li, *ci, child).is_some_and(|id| ids.contains(&id)))
+            .map(|(li, ci, _)| vec![li, ci]).collect();
+        let moves = crate::document::together::Moves::on_page(doc, carried.iter().map(|path| (path, (dx, dy))));
         doc.layers = doc.layers.iter().enumerate().map(|(li, layer)| match layer {
             Element::Layer(le) => Element::Layer(LayerElem {
                 children: le.children.iter().enumerate().map(|(ci, child)| {
-                    match artboard_sole_container(doc, li, ci, child) {
-                        Some(id) if ids.contains(&id) => Rc::new(member_moved_on_page(doc, li, ci, child, dx, dy)),
-                        _ => Rc::clone(child),
-                    }
+                    if !carried.contains(&vec![li, ci]) { return Rc::clone(child); }
+                    let mut moved = member_moved_on_page(doc, li, ci, child, dx, dy);
+                    moves.settle(&mut moved);
+                    Rc::new(moved)
                 }).collect(),
                 ..le.clone()
             }),

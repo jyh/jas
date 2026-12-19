@@ -374,10 +374,22 @@ pub fn apply_align_operation(model: &mut Model, op: &str, input: &AlignInput) ->
     // element. The bake keeps coords, bounds, hit-test, and overlay in
     // lockstep.
     let mut new_doc = doc.clone();
+    // One that stands right already goes nowhere, and has that to keep to.
+    let shifted: std::collections::HashSet<&ElementPath> = translations.iter().map(|t| &t.path).collect();
+    let stay: Vec<&ElementPath> = elements.iter().map(|(p, _)| p).filter(|p| !shifted.contains(p)).collect();
+    let moves = crate::document::together::Moves::on_page(
+        doc, translations.iter().map(|t| (&t.path, (t.dx, t.dy))).chain(stay.iter().map(|p| (*p, (0.0, 0.0)))));
+    for path in stay {
+        let Some(was) = doc.get_element(path) else { continue };
+        let mut now = was.clone();
+        moves.settle(&mut now);
+        if now != *was { new_doc = new_doc.replace_element(path, now); }
+    }
     for t in &translations {
-        if let Some(moved) = crate::document::evaluated_bounds::element_moved_on_page(
+        if let Some(mut moved) = crate::document::evaluated_bounds::element_moved_on_page(
             &new_doc, &t.path, t.dx, t.dy)
         {
+            moves.settle(&mut moved);
             new_doc = new_doc.replace_element(&t.path, moved);
         }
     }
