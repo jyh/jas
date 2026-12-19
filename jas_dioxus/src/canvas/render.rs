@@ -2942,7 +2942,7 @@ fn draw_selection_overlays(ctx: &CanvasRenderingContext2d, doc: &Document, zoom:
         ctx.set_line_width(1.0 / handle_zoom(zoom));
         ctx.set_stroke_style_str(sel_color);
         for (i, (hx, hy, hw, hh)) in
-            selection_handle_rects_at_zoom(doc, &es.path, zoom).into_iter().enumerate()
+            selection_handle_rects_at_zoom(doc, &es.path, zoom, &sel_resolver).into_iter().enumerate()
         {
             if es.kind.contains(i) {
                 ctx.set_fill_style_str(sel_color);

@@ -3124,11 +3124,12 @@ public func selectionWithPathAdded(_ sel: Selection, _ path: ElementPath) -> Sel
 ///
 /// Compared ELEMENT-WISE, never as a string prefix: `[0,1]` must not match
 /// `[0,10]`. Twin: Rust `path_is_selected_or_under`.
-public func pathIsSelectedOrUnder<S: Sequence>(_ selected: S, _ path: ElementPath) -> Bool
-where S.Element == ElementPath {
-    selected.contains { s in
-        path.count >= s.count && Array(path.prefix(s.count)) == s
-    }
+///
+/// It looks the path and each path above it up in the set. It asked every
+/// selected path in turn until 2026-12-18, and the Layers rows ask it once each,
+/// so Select All took the square of the drawing's size (row 566).
+public func pathIsSelectedOrUnder(_ selected: Set<ElementPath>, _ path: ElementPath) -> Bool {
+    !selected.isEmpty && (0...path.count).contains { selected.contains(Array(path.prefix($0))) }
 }
 
 /// The stroke the Stroke panel should DISPLAY for the current selection.

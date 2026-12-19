@@ -19,6 +19,7 @@ pub mod point_buffers;
 pub mod anchor_buffers;
 pub mod schema;
 pub mod scope;
+pub mod shared_scope;
 pub mod length;
 pub mod document_views;
 pub mod foreach;

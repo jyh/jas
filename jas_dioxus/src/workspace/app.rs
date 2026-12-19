@@ -353,7 +353,7 @@ fn YamlToolbarContent(revision: u64) -> Element {
             "state": serde_json::Value::Object(live_state),
             "icons": icons,
         });
-        crate::interpreter::renderer::render_element(el, &eval_ctx)
+        crate::interpreter::renderer::render_element(el, &eval_ctx.into())
     } else {
         rsx! { div { "Toolbar not found" } }
     }

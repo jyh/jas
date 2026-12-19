@@ -24,7 +24,7 @@ pub fn selection_handle_rects(
     doc: &Document,
     path: &[usize],
 ) -> Vec<(f64, f64, f64, f64)> {
-    selection_handle_rects_at_zoom(doc, path, 1.0)
+    selection_handle_rects_at_zoom(doc, path, 1.0, &crate::document::id_index::DocResolver::new(doc))
 }
 
 /// [`selection_handle_rects`] for a view at `zoom`: the squares are a FIXED
@@ -32,11 +32,14 @@ pub fn selection_handle_rects(
 /// The caller draws them under the view transform, so each is
 /// `HANDLE_DRAW_SIZE / zoom` document units and shows as `HANDLE_DRAW_SIZE`
 /// pixels at every zoom; the centres do not move. A non-positive (or NaN)
-/// zoom is not a view and draws at zoom 1.
+/// zoom is not a view and draws at zoom 1. `resolver` is the caller's, one for
+/// the whole selection: an index for each element of it took the square of the
+/// drawing's size on every repaint after Select All (row 566).
 pub fn selection_handle_rects_at_zoom(
     doc: &Document,
     path: &[usize],
     zoom: f64,
+    resolver: &dyn crate::geometry::live::ElementResolver,
 ) -> Vec<(f64, f64, f64, f64)> {
     let size = HANDLE_DRAW_SIZE / handle_zoom(zoom);
     if path.is_empty() {
@@ -86,9 +89,7 @@ pub fn selection_handle_rects_at_zoom(
     // `control_points` collapsed its four corners onto the document origin —
     // the selection BOX resolved (it goes through `element_evaluated_bbox`)
     // while its handles sat in the corner of the canvas.
-    let index = crate::document::id_index::rebuild_id_index(doc);
-    let resolver = crate::document::id_index::IndexResolver(&index);
-    crate::geometry::element::control_points_with(elem, &resolver)
+    crate::geometry::element::control_points_with(elem, resolver)
         .into_iter()
         .map(|(mut px, mut py)| {
             for t in &chain {

@@ -20,6 +20,7 @@
 use serde_json::{json, Value};
 
 use super::expr::eval_text;
+use super::shared_scope::Scope;
 
 pub const CHAR_WIDTH: i64 = 10;
 
@@ -36,11 +37,11 @@ struct MItem {
     h: i64,
     // Path B render projection: the node this item renders and the (child)
     // data scope to render it with (a foreach expansion carries its per-row
-    // scope). Owned clones — panels are small, so the cost is fine.
+    // scope), shared and not copied ([`Scope`] says what a copy cost).
     // `layout_panel` ignores these (it projects rects only, keeping the
     // cross-app byte-gate unchanged); `render_plan` consumes them.
     node: Value,
-    ctx: Value,
+    ctx: Scope,
 }
 
 /// A renderable leaf from `render_plan`: where to draw (`rect` as `(x,y,w,h)`),
@@ -58,7 +59,7 @@ pub struct RenderLeaf {
     pub w: i64,
     pub h: i64,
     pub node: Value,
-    pub ctx: Value,
+    pub ctx: Scope,
 }
 
 /// Render-side projection of the layout pass: the canonical panel content
@@ -210,7 +211,7 @@ pub fn layout_panel(panel_node: &Value, avail_w: i64, avail_h: i64, ctx: &Value)
         Some(r) if r.is_object() => r,
         _ => return json!([]),
     };
-    let (_w, _h, items) = measure(root, &[], avail_w, avail_h, ctx);
+    let (_w, _h, items) = measure(root, &[], avail_w, avail_h, &ctx.clone().into());
     Value::Array(
         items
             .into_iter()
@@ -255,7 +256,7 @@ pub fn render_plan_with_omitted(
         Some(r) if r.is_object() => r,
         _ => return (RenderPlan { height: 0, chrome: vec![], leaves: vec![], repeats: vec![] }, vec![]),
     };
-    let (_w, _h, items) = measure(root, &[], avail_w, avail_h, ctx);
+    let (_w, _h, items) = measure(root, &[], avail_w, avail_h, &ctx.clone().into());
     let height = items.first().map_or(0, |it| it.h);
     let mut chrome = vec![];
     let mut leaves = vec![];
@@ -676,7 +677,7 @@ fn split_positioned<'a>(children: Vec<(i64, &'a Value)>) -> (Vec<(i64, &'a Value
 
 /// B.8: each positioned child at its own point, measured at the width to the
 /// parent's right edge. Returns its items and the lowest bottom.
-fn positioned(placed: &[(i64, &Value)], path: &[i64], inner_w: i64, ctx: &Value) -> (Vec<MItem>, i64) {
+fn positioned(placed: &[(i64, &Value)], path: &[i64], inner_w: i64, ctx: &Scope) -> (Vec<MItem>, i64) {
     let mut items = vec![];
     let mut bottom = 0i64;
     for &(i, c) in placed {
@@ -781,7 +782,7 @@ fn measure(
     path: &[i64],
     avail_w: i64,
     avail_h: i64,
-    ctx: &Value,
+    ctx: &Scope,
 ) -> (i64, i64, Vec<MItem>) {
     let st = style(n);
     let (pt, pr, pb, pl) = parse_padding(st.get("padding").unwrap_or(&Value::Null));
@@ -885,7 +886,7 @@ fn column(
     inner_w: i64,
     gap: i64,
     avail_h: i64,
-    ctx: &Value,
+    ctx: &Scope,
 ) -> (Vec<MItem>, i64) {
     // Measure each child at its natural height (avail_h = 0).
     let mut measured: Vec<(&Value, i64, Vec<MItem>)> = vec![];
@@ -1051,7 +1052,7 @@ fn flow(
     path: &[i64],
     inner_w: i64,
     gap: i64,
-    ctx: &Value,
+    ctx: &Scope,
     stretch: Option<i64>,
 ) -> (Vec<MItem>, i64) {
     let n = children.len();
@@ -1144,7 +1145,7 @@ fn grid(
     path: &[i64],
     inner_w: i64,
     gap: i64,
-    ctx: &Value,
+    ctx: &Scope,
 ) -> (Vec<MItem>, i64) {
     // Wrap into lines so each line's column span sums to <= 12.
     let lines = grid_lines(children);
@@ -1241,7 +1242,7 @@ fn grid_2d(
     inner_w: i64,
     gap: i64,
     cols: i64,
-    ctx: &Value,
+    ctx: &Scope,
 ) -> (Vec<MItem>, i64) {
     let cw = if inner_w > 0 { ((inner_w - gap * (cols - 1)).div_euclid(cols)).max(0) } else { 0 };
     let mut placed = vec![];
@@ -1291,7 +1292,7 @@ fn disclosure(
     path: &[i64],
     inner_w: i64,
     gap: i64,
-    ctx: &Value,
+    ctx: &Scope,
 ) -> (Vec<MItem>, i64) {
     let children = visible_children(n, ctx);
     let (mut ch_items, body_h) = column(&children, path, inner_w, gap, 0, ctx);
@@ -1316,7 +1317,7 @@ fn foreach(
     path: &[i64],
     inner_w: i64,
     gap: i64,
-    ctx: &Value,
+    ctx: &Scope,
 ) -> (Vec<MItem>, i64) {
     let template = n.get("do").cloned().unwrap_or(Value::Null);
     // Dispatch on the raw `layout` field (not resolved_layout): default column.
@@ -1327,7 +1328,7 @@ fn foreach(
     // Measure every expansion (column fills inner_w; row/wrap are intrinsic).
     let avail = if lay == "column" { inner_w } else { -1 };
     let mut measured: Vec<(i64, i64, Vec<MItem>)> = vec![]; // (item_w, item_h, items)
-    for (i, child_ctx) in rows.iter().enumerate() {
+    for (i, child_ctx) in rows.into_iter().map(Scope::from).enumerate() {
         let mut cp = path.to_vec();
         cp.push(i as i64);
         let (mut w, h, mut cit) = measure(&template, &cp, avail, 0, &child_ctx);

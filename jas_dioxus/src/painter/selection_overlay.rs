@@ -92,7 +92,7 @@ pub fn draw_selection_overlays(ctx: &mut OverlayCtx, doc: &Document, zoom: f64) 
         // blue when the point is selected, white when not.
         ctx.set_line_width(1.0 / handle_zoom(zoom));
         ctx.set_stroke_style_str(SEL_COLOR);
-        for (i, (hx, hy, hw, hh)) in selection_handle_rects_at_zoom(doc, &es.path, zoom).into_iter().enumerate() {
+        for (i, (hx, hy, hw, hh)) in selection_handle_rects_at_zoom(doc, &es.path, zoom, &sel_resolver).into_iter().enumerate() {
             ctx.set_fill_style_str(if es.kind.contains(i) { SEL_COLOR } else { "white" });
             ctx.fill_rect(hx, hy, hw, hh);
             ctx.stroke_rect(hx, hy, hw, hh);

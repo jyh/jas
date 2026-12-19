@@ -26,14 +26,10 @@ use crate::geometry::element::{Element, Transform};
 /// of EVERY element kind (groups / text contribute their bounds). Returns `None`
 /// when `path` does not resolve.
 pub fn element_evaluated_bbox(doc: &Document, path: &[usize]) -> Option<(f64, f64, f64, f64)> {
-    if path.is_empty() {
-        return None;
-    }
-    // `doc` is the whole document, so the index is built here rather than
-    // threaded in; this is the Properties-panel path, not a per-frame one.
-    let index = crate::document::id_index::rebuild_id_index(doc);
-    let resolver = crate::document::id_index::IndexResolver(&index);
-    element_box_on_page(doc, path, &resolver, Element::geometric_bounds)
+    // One element. A reader of many makes one resolver and calls
+    // `element_box_on_page`: an index for each element made each repaint of a
+    // drawing take the square of its size (row 566).
+    element_box_on_page(doc, path, &crate::document::id_index::DocResolver::new(doc), Element::geometric_bounds)
 }
 
 /// [`element_evaluated_bbox`] with the resolver and the leaf measurement the
@@ -192,8 +188,9 @@ pub fn selection_evaluated_bounds(doc: &Document) -> (f64, f64, f64, f64) {
     let mut max_x = f64::NEG_INFINITY;
     let mut max_y = f64::NEG_INFINITY;
     let mut any = false;
+    let resolver = crate::document::id_index::DocResolver::new(doc);
     for es in &doc.selection {
-        if let Some((x, y, w, h)) = element_evaluated_bbox(doc, &es.path) {
+        if let Some((x, y, w, h)) = element_box_on_page(doc, &es.path, &resolver, Element::geometric_bounds) {
             any = true;
             min_x = min_x.min(x);
             min_y = min_y.min(y);
@@ -233,13 +230,14 @@ pub fn selection_evaluated_bounds(doc: &Document) -> (f64, f64, f64, f64) {
 // divergence this work exists to close.
 #[allow(dead_code)]
 pub fn deletable_empty_artboard_ids(doc: &Document) -> Vec<String> {
+    let resolver = &crate::document::id_index::DocResolver::new(doc);
     let occupied: Vec<(f64, f64, f64, f64)> = doc
         .layers
         .iter()
         .enumerate()
         .flat_map(|(li, layer)| {
             let n = layer.children().map(|c| c.len()).unwrap_or(0);
-            (0..n).filter_map(move |ci| element_evaluated_bbox(doc, &[li, ci]))
+            (0..n).filter_map(move |ci| element_box_on_page(doc, &[li, ci], resolver, Element::geometric_bounds))
         })
         .collect();
 
@@ -361,6 +359,22 @@ mod tests {
     /// FITPHANTOM: what `Fit in Window` actually sees. The document holds ONE
     /// symbol instance whose master is a rect at (5,7,10,20) — so the artwork
     /// occupies exactly that box and nothing is anywhere near the origin.
+    /// A reader of every element looks names up in ONE index. One for each
+    /// element took the square of the drawing's size on every repaint: 19 s for
+    /// 4,000 shapes in the browser (row 566). Counted, not timed.
+    #[test]
+    fn a_reader_of_many_elements_builds_one_index() {
+        let shapes: String = (0..40).map(|i| format!(r##"<use href="#m" x="{i}"/>"##)).collect();
+        let mut doc = crate::geometry::svg::open_svg_document(&format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 90" width="90" height="90"><defs><rect id="m" width="9" height="9" fill="red" stroke="none"/></defs><g>{shapes}</g></svg>"#));
+        doc.selection = (0..40).map(|i| crate::document::document::ElementSelection::all(vec![0, i])).collect();
+        for (name, read) in [("empty artboards", (|d| { deletable_empty_artboard_ids(d); }) as fn(&Document)), ("the selection's box", |d| { selection_evaluated_bounds(d); })] {
+            let before = crate::document::id_index::REBUILDS.with(|n| n.get());
+            read(&doc);
+            assert_eq!(crate::document::id_index::REBUILDS.with(|n| n.get()) - before, 1, "{name}");
+        }
+    }
+
     #[test]
     fn document_bounds_must_not_invent_a_point_at_the_origin() {
         let doc = doc_with_instance();

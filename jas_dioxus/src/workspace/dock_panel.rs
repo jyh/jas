@@ -860,6 +860,25 @@ pub(crate) struct DragState {
     pub layout_revision: Signal<u64>,
 }
 
+/// The document view a panel reads: all of it but the keys that hold every
+/// element of the document, which only a panel whose spec names them gets. An
+/// action builds its own scope (`build_appstate_ctx`) and has them always.
+fn document_view_for(content_id: &str, ws: &Workspace, view: &serde_json::Value) -> serde_json::Value {
+    const OF_EVERY_ELEMENT: &[&str] = &["element_tree", "top_level_layers"];
+    thread_local! {
+        static UNNAMED: RefCell<std::collections::HashMap<String, Vec<&'static str>>> = RefCell::new(std::collections::HashMap::new());
+    }
+    let Some(keys) = view.as_object() else { return view.clone() };
+    UNNAMED.with(|u| {
+        let mut u = u.borrow_mut();
+        let left_out = u.entry(content_id.to_string()).or_insert_with(|| {
+            let spec = ws.panel(content_id).map(|p| p.to_string()).unwrap_or_default();
+            OF_EVERY_ELEMENT.iter().copied().filter(|k| !spec.contains(k)).collect()
+        });
+        keys.iter().filter(|(k, _)| !left_out.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()
+    })
+}
+
 /// The evaluation context a panel BODY renders with, and so the one its click
 /// handlers capture: the panel's declared defaults, the live overrides that
 /// belong to it, then the generic per-panel table (freshest), plus the state
@@ -922,7 +941,7 @@ pub(crate) fn panel_body_eval_ctx(
     let mut eval_map = serde_json::Map::new();
     eval_map.insert("state".into(), serde_json::Value::Object(panel_state));
     eval_map.insert("panel".into(), serde_json::Value::Object(panel_map));
-    eval_map.insert("active_document".into(), active_doc_view.clone());
+    eval_map.insert("active_document".into(), document_view_for(content_id, ws, active_doc_view));
     // Expose the active theme's colors as theme.colors
     // so YAML expressions like {{theme.colors.selection}}
     // resolve in panel bindings.
@@ -1392,7 +1411,7 @@ pub(crate) fn build_dock_groups(
                                     style: "background-color:{THEME_BG};",
                                     crate::interpreter::renderer::MemoYamlElement {
                                         el: content,
-                                        ctx: eval_ctx,
+                                        ctx: eval_ctx.into(),
                                     }
                                 }
                             }
@@ -2555,5 +2574,40 @@ mod tab_bar_fit_tests {
     fn the_close_mark_never_shrinks() {
         let s = tab_close_style();
         assert_eq!(get(&s, "flex-shrink").as_deref(), Some("0"), "{s}");
+    }
+}
+
+#[cfg(test)]
+mod scope_size_tests {
+    use super::*;
+
+    fn with_shapes(n: usize) -> AppState {
+        let shapes: String = (0..n).map(|i| format!(r#"<rect x="{i}" width="9" height="9" fill="red"/>"#)).collect();
+        let doc = crate::geometry::svg::open_svg_document(&format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 90"><g>{shapes}</g></svg>"#));
+        let mut st = AppState::new();
+        st.tabs.clear();
+        st.add_tab(crate::workspace::app_state::TabState::with_model(crate::document::model::Model::new(doc, None)));
+        st
+    }
+
+    /// WHAT A PANEL READS DOES NOT GROW WITH THE DRAWING, but for the panel
+    /// whose spec names the keys that hold every element. Every panel had them
+    /// until 2026-12-18, and the scope was copied for each widget and handler
+    /// (row 566).
+    #[test]
+    fn only_a_panel_that_names_the_elements_is_given_them() {
+        let ws = Workspace::load().expect("workspace");
+        let (few, many) = (with_shapes(5), with_shapes(400));
+        let size = |st: &AppState, id: &str| panel_body_eval_ctx_for(st, id).expect("a scope").to_string().len();
+        let mut grown = Vec::new();
+        for kind in crate::workspace::workspace::PanelKind::ALL {
+            let id = panel_kind_to_content_id(*kind);
+            if size(&many, id) > size(&few, id) + 400 { grown.push(id); }
+            for key in ["element_tree", "top_level_layers"] {
+                let named = ws.panel(id).is_some_and(|p| p.to_string().contains(key));
+                assert_eq!(panel_body_eval_ctx_for(&many, id).unwrap()["active_document"].get(key).is_some(), named, "{id} {key}");
+            }
+        }
+        assert_eq!(grown, ["layers_panel_content"]);
     }
 }

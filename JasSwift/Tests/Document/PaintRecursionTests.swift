@@ -626,24 +626,24 @@ struct StrokePanelWeightTests {
 @Suite("Ancestor-aware panel marker")
 struct PanelMarkerTests {
     @Test func aSelectedGroupMarksItsMembersRows() {
-        let sel: [ElementPath] = [[0, 1]]
+        let sel: Set<ElementPath> = [[0, 1]]
         #expect(pathIsSelectedOrUnder(sel, [0, 1]), "the group's own row")
         #expect(pathIsSelectedOrUnder(sel, [0, 1, 0]), "a member's row")
         #expect(pathIsSelectedOrUnder(sel, [0, 1, 2, 5]), "a member two levels down")
     }
 
     @Test func itDoesNotMarkAncestorsOrSiblings() {
-        let sel: [ElementPath] = [[0, 1]]
+        let sel: Set<ElementPath> = [[0, 1]]
         #expect(!pathIsSelectedOrUnder(sel, [0]), "the containing layer is NOT marked")
         #expect(!pathIsSelectedOrUnder(sel, [0, 0]), "a sibling is not marked")
     }
 
     /// Element-wise, never a string prefix: [0,1] must not match [0,10].
     @Test func itComparesPathElementsNotPrefixes() {
-        let sel: [ElementPath] = [[0, 1]]
+        let sel: Set<ElementPath> = [[0, 1]]
         #expect(!pathIsSelectedOrUnder(sel, [0, 10]), "[0,10] is not under [0,1]")
         #expect(!pathIsSelectedOrUnder(sel, [0, 11, 3]), "nor is [0,11,3]")
-        #expect(!pathIsSelectedOrUnder([ElementPath](), [0, 1]),
+        #expect(!pathIsSelectedOrUnder([], [0, 1]),
                 "an empty selection marks nothing")
     }
 }

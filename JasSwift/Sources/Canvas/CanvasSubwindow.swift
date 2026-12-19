@@ -2955,7 +2955,10 @@ func selectionOutlineScaleAtZoom(_ doc: Document, _ path: ElementPath, zoom: CGF
     return selectionOutlineScale(doc, path) * Double(z)
 }
 
-func selectionHandleRects(_ doc: Document, _ path: ElementPath, zoom: CGFloat = 1) -> [CGRect] {
+///
+/// `resolver` is the caller's when it draws a whole selection: an index for
+/// each element of it took the square of the drawing's size (row 566).
+func selectionHandleRects(_ doc: Document, _ path: ElementPath, zoom: CGFloat = 1, resolver: ElementResolver? = nil) -> [CGRect] {
     guard !path.isEmpty else { return [] }
     // Resolve the element + collect ancestor transforms (outermost first).
     var node: Element = .layer(doc.layers[path[0]])
@@ -3000,8 +3003,7 @@ func selectionHandleRects(_ doc: Document, _ path: ElementPath, zoom: CGFloat = 
     // RESOLVED: a symbol instance measures its TARGET, so the resolver-less
     // form collapsed its four corners onto the document origin — the selection
     // BOX resolved while its handles sat in the corner of the canvas.
-    let resolver = IdIndexResolver(index: rebuildIdIndex(doc))
-    for (px0, py0) in elem.controlPointPositions(resolvedBy: resolver) {
+    for (px0, py0) in elem.controlPointPositions(resolvedBy: resolver ?? DocResolver(doc)) {
         var px = px0
         var py = py0
         for t in chain {
@@ -3095,7 +3097,7 @@ private func drawSelectionOverlays(_ ctx: CGContext, _ doc: Document, _ keyObjec
         ctx.setLineWidth(1.0 / handleZoom)
         ctx.setLineDash(phase: 0, lengths: [])
         ctx.setStrokeColor(selectionColor)
-        for (i, r) in selectionHandleRects(doc, path, zoom: handleZoom).enumerated() {
+        for (i, r) in selectionHandleRects(doc, path, zoom: handleZoom, resolver: overlayResolver).enumerated() {
             ctx.setFillColor(es.kind.contains(i) ? selectionColor : .white)
             ctx.fill(r)
             ctx.setStrokeColor(selectionColor)

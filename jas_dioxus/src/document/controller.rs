@@ -3847,16 +3847,14 @@ pub fn selection_fill_summary(doc: &Document) -> FillSummary {
 ///
 /// Compared ELEMENT-WISE, never as a string prefix: `[0,1]` must not match
 /// `[0,10]`.
-/// Generic over the collection so the panel's `TreeHashSet` and a plain `Vec`
-/// share ONE implementation -- duplicating the prefix test is how the two ports
-/// drifted apart on this marker in the first place.
-pub fn path_is_selected_or_under<'a>(
-    selected: impl IntoIterator<Item = &'a ElementPath>,
-    path: &ElementPath,
+/// It looks the path and each path above it up in the set. It asked every
+/// selected path in turn until 2026-12-18, and the Layers rows ask it once each,
+/// so Select All took the square of the drawing's size (row 566).
+pub fn path_is_selected_or_under(
+    selected: &std::collections::HashSet<ElementPath>,
+    path: &[usize],
 ) -> bool {
-    selected
-        .into_iter()
-        .any(|s| path.len() >= s.len() && path[..s.len()] == s[..])
+    !selected.is_empty() && (0..=path.len()).any(|n| selected.contains(&path[..n]))
 }
 
 /// The stroke the Stroke panel should DISPLAY for the current selection.
@@ -4908,6 +4906,7 @@ mod tests {
 
         // THE 'AS IF' SURVIVES: every member's row is still marked in the
         // Layers panel, because the shorthand is expanded at the point of use.
+        let paths = model.document().selected_paths();
         assert!(path_is_selected_or_under(&paths, &vec![0, 1, 0]),
                 "the clicked member's row is still marked");
         assert!(path_is_selected_or_under(&paths, &vec![0, 1, 1]),
@@ -5431,7 +5430,7 @@ mod tests {
     /// no operation can misread.
     #[test]
     fn the_panel_marker_is_ancestor_aware() {
-        let sel: Vec<ElementPath> = vec![vec![0, 1]];
+        let sel = std::collections::HashSet::from([vec![0, 1]]);
         // The selected element itself.
         assert!(path_is_selected_or_under(&sel, &vec![0, 1]),
                 "the selected group's own row is marked");
@@ -5452,7 +5451,7 @@ mod tests {
         assert!(!path_is_selected_or_under(&sel, &vec![0, 11, 3]),
                 "nor is [0,11,3]");
         // An empty selection marks nothing.
-        let empty: Vec<ElementPath> = Vec::new();
+        let empty: std::collections::HashSet<ElementPath> = Default::default();
         assert!(!path_is_selected_or_under(&empty, &vec![0, 1]),
                 "an empty selection marks nothing");
     }
