@@ -691,7 +691,7 @@ fn collect_std_gradients(node: &XmlNode, out: &mut HashMap<String, StdGradientDe
                         Some(pct) => pct.trim().parse::<f64>().ok()? / 100.0,
                         None => raw.trim().parse::<f64>().ok()?,
                     }.clamp(0.0, 1.0);
-                    let color = parse_color(c.attrs.get("stop-color").map(String::as_str).unwrap_or("black"))?;
+                    let color = parse_color(c.attrs.get("stop-color").map(String::as_str).unwrap_or("black")).unwrap_or(Color::BLACK);
                     let opacity = get_f(c, "stop-opacity", 1.0).clamp(0.0, 1.0);
                     Some(GradientStop { color, opacity: opacity * 100.0, location: offset * 100.0,
                                         midpoint_to_next: 50.0 })
@@ -2176,11 +2176,11 @@ fn get_s<'a>(node: &'a XmlNode, name: &str, default: &'a str) -> &'a str {
 
 fn parse_color(s: &str) -> Option<Color> {
     let s = s.trim();
-    if s == "none" {
+    if s.eq_ignore_ascii_case("none") {
         return None;
     }
-    // Named colors
-    if let Some(&(r, g, b)) = get_named_colors().get(s.to_lowercase().as_str()) {
+    // Named colors (CSS Color 4)
+    if let Some((r, g, b)) = lookup_named_color(&s.to_ascii_lowercase()) {
         return Some(Color::Rgb { r: r as f64 / 255.0, g: g as f64 / 255.0, b: b as f64 / 255.0, a: 1.0 });
     }
     // Hex
@@ -2241,9 +2241,42 @@ fn parse_color(s: &str) -> Option<Color> {
     }
 }
 
+fn is_css_wide_keyword(s: &str) -> bool {
+    matches!(s.trim().to_ascii_lowercase().as_str(), "inherit" | "initial" | "unset" | "revert")
+}
+
+/// Whether `s` is a valid CSS `color` value (not an unknown name).
+pub(super) fn is_valid_color_value(s: &str) -> bool {
+    let t = s.trim();
+    t.eq_ignore_ascii_case("transparent")
+        || t.eq_ignore_ascii_case("currentcolor")
+        || parse_color(t).is_some()
+}
+
+/// Whether `s` is a valid SVG `fill`/`stroke` paint value.
+pub(super) fn is_valid_paint_value(s: &str) -> bool {
+    let t = s.trim();
+    if t.eq_ignore_ascii_case("none")
+        || t.eq_ignore_ascii_case("transparent")
+        || t.eq_ignore_ascii_case("currentcolor")
+    {
+        return true;
+    }
+    if t.len() >= 4 && t[..4].eq_ignore_ascii_case("url(") {
+        let Some(close) = t.find(')') else { return false };
+        let rest = t[close + 1..].trim();
+        return rest.is_empty()
+            || rest.eq_ignore_ascii_case("none")
+            || rest.eq_ignore_ascii_case("transparent")
+            || rest.eq_ignore_ascii_case("currentcolor")
+            || parse_color(rest).is_some();
+    }
+    parse_color(t).is_some()
+}
+
 fn parse_fill(node: &XmlNode) -> Option<Fill> {
     let val = node.attrs.get("fill")?;
-    if val == "none" {
+    if val.trim().eq_ignore_ascii_case("none") {
         return None;
     }
     let opacity = get_f(node, "fill-opacity", 1.0);
@@ -3334,6 +3367,12 @@ fn apply_css(node: &mut XmlNode, rules: &[CssRule], above: &mut Vec<CssElement>)
     // (tier, specificity, rule order, declaration index) — the largest wins.
     let mut winners: HashMap<String, ((u8, usize, usize, usize), String)> = HashMap::new();
     let mut offer = |prop: &str, key: (u8, usize, usize, usize), value: &str| {
+        if (prop == "fill" || prop == "stroke") && !is_css_wide_keyword(value) && !is_valid_paint_value(value) {
+            return;
+        }
+        if prop == "color" && !is_css_wide_keyword(value) && !is_valid_color_value(value) {
+            return;
+        }
         let better = winners.get(prop).is_none_or(|(k, _)| key > *k);
         if better {
             winners.insert(prop.to_string(), (key, value.to_string()));
@@ -4147,68 +4186,70 @@ fn parse_jas_print_blocks(
 }
 
 // ---------------------------------------------------------------------------
-// Named colors
+// Named colors (CSS Color 4, all 148 entries, sorted for binary search)
 // ---------------------------------------------------------------------------
 
-fn named_colors_map() -> HashMap<&'static str, (u8, u8, u8)> {
-    let mut m = HashMap::new();
-    m.insert("black", (0, 0, 0));
-    m.insert("white", (255, 255, 255));
-    m.insert("red", (255, 0, 0));
-    m.insert("green", (0, 128, 0));
-    m.insert("blue", (0, 0, 255));
-    m.insert("yellow", (255, 255, 0));
-    m.insert("cyan", (0, 255, 255));
-    m.insert("magenta", (255, 0, 255));
-    m.insert("gray", (128, 128, 128));
-    m.insert("grey", (128, 128, 128));
-    m.insert("silver", (192, 192, 192));
-    m.insert("maroon", (128, 0, 0));
-    m.insert("olive", (128, 128, 0));
-    m.insert("lime", (0, 255, 0));
-    m.insert("aqua", (0, 255, 255));
-    m.insert("teal", (0, 128, 128));
-    m.insert("navy", (0, 0, 128));
-    m.insert("fuchsia", (255, 0, 255));
-    m.insert("purple", (128, 0, 128));
-    m.insert("orange", (255, 165, 0));
-    m.insert("pink", (255, 192, 203));
-    m.insert("brown", (165, 42, 42));
-    m.insert("coral", (255, 127, 80));
-    m.insert("crimson", (220, 20, 60));
-    m.insert("gold", (255, 215, 0));
-    m.insert("indigo", (75, 0, 130));
-    m.insert("ivory", (255, 255, 240));
-    m.insert("khaki", (240, 230, 140));
-    m.insert("lavender", (230, 230, 250));
-    m.insert("plum", (221, 160, 221));
-    m.insert("salmon", (250, 128, 114));
-    m.insert("sienna", (160, 82, 45));
-    m.insert("tan", (210, 180, 140));
-    m.insert("tomato", (255, 99, 71));
-    m.insert("turquoise", (64, 224, 208));
-    m.insert("violet", (238, 130, 238));
-    m.insert("wheat", (245, 222, 179));
-    m.insert("steelblue", (70, 130, 180));
-    m.insert("skyblue", (135, 206, 235));
-    m.insert("slategray", (112, 128, 144));
-    m.insert("slategrey", (112, 128, 144));
-    m.insert("darkgray", (169, 169, 169));
-    m.insert("darkgrey", (169, 169, 169));
-    m.insert("lightgray", (211, 211, 211));
-    m.insert("lightgrey", (211, 211, 211));
-    m.insert("darkblue", (0, 0, 139));
-    m.insert("darkgreen", (0, 100, 0));
-    m.insert("darkred", (139, 0, 0));
-    m
-}
+const NAMED_COLORS: &[(&str, (u8, u8, u8))] = &[
+    ("aliceblue", (240, 248, 255)), ("antiquewhite", (250, 235, 215)), ("aqua", (0, 255, 255)),
+    ("aquamarine", (127, 255, 212)), ("azure", (240, 255, 255)), ("beige", (245, 245, 220)),
+    ("bisque", (255, 228, 196)), ("black", (0, 0, 0)), ("blanchedalmond", (255, 235, 205)),
+    ("blue", (0, 0, 255)), ("blueviolet", (138, 43, 226)), ("brown", (165, 42, 42)),
+    ("burlywood", (222, 184, 135)), ("cadetblue", (95, 158, 160)), ("chartreuse", (127, 255, 0)),
+    ("chocolate", (210, 105, 30)), ("coral", (255, 127, 80)), ("cornflowerblue", (100, 149, 237)),
+    ("cornsilk", (255, 248, 220)), ("crimson", (220, 20, 60)), ("cyan", (0, 255, 255)),
+    ("darkblue", (0, 0, 139)), ("darkcyan", (0, 139, 139)), ("darkgoldenrod", (184, 134, 11)),
+    ("darkgray", (169, 169, 169)), ("darkgreen", (0, 100, 0)), ("darkgrey", (169, 169, 169)),
+    ("darkkhaki", (189, 183, 107)), ("darkmagenta", (139, 0, 139)),
+    ("darkolivegreen", (85, 107, 47)), ("darkorange", (255, 140, 0)),
+    ("darkorchid", (153, 50, 204)), ("darkred", (139, 0, 0)), ("darksalmon", (233, 150, 122)),
+    ("darkseagreen", (143, 188, 143)), ("darkslateblue", (72, 61, 139)),
+    ("darkslategray", (47, 79, 79)), ("darkslategrey", (47, 79, 79)),
+    ("darkturquoise", (0, 206, 209)), ("darkviolet", (148, 0, 211)), ("deeppink", (255, 20, 147)),
+    ("deepskyblue", (0, 191, 255)), ("dimgray", (105, 105, 105)), ("dimgrey", (105, 105, 105)),
+    ("dodgerblue", (30, 144, 255)), ("firebrick", (178, 34, 34)), ("floralwhite", (255, 250, 240)),
+    ("forestgreen", (34, 139, 34)), ("fuchsia", (255, 0, 255)), ("gainsboro", (220, 220, 220)),
+    ("ghostwhite", (248, 248, 255)), ("gold", (255, 215, 0)), ("goldenrod", (218, 165, 32)),
+    ("gray", (128, 128, 128)), ("green", (0, 128, 0)), ("greenyellow", (173, 255, 47)),
+    ("grey", (128, 128, 128)), ("honeydew", (240, 255, 240)), ("hotpink", (255, 105, 180)),
+    ("indianred", (205, 92, 92)), ("indigo", (75, 0, 130)), ("ivory", (255, 255, 240)),
+    ("khaki", (240, 230, 140)), ("lavender", (230, 230, 250)), ("lavenderblush", (255, 240, 245)),
+    ("lawngreen", (124, 252, 0)), ("lemonchiffon", (255, 250, 205)),
+    ("lightblue", (173, 216, 230)), ("lightcoral", (240, 128, 128)),
+    ("lightcyan", (224, 255, 255)), ("lightgoldenrodyellow", (250, 250, 210)),
+    ("lightgray", (211, 211, 211)), ("lightgreen", (144, 238, 144)),
+    ("lightgrey", (211, 211, 211)), ("lightpink", (255, 182, 193)),
+    ("lightsalmon", (255, 160, 122)), ("lightseagreen", (32, 178, 170)),
+    ("lightskyblue", (135, 206, 250)), ("lightslategray", (119, 136, 153)),
+    ("lightslategrey", (119, 136, 153)), ("lightsteelblue", (176, 196, 222)),
+    ("lightyellow", (255, 255, 224)), ("lime", (0, 255, 0)), ("limegreen", (50, 205, 50)),
+    ("linen", (250, 240, 230)), ("magenta", (255, 0, 255)), ("maroon", (128, 0, 0)),
+    ("mediumaquamarine", (102, 205, 170)), ("mediumblue", (0, 0, 205)),
+    ("mediumorchid", (186, 85, 211)), ("mediumpurple", (147, 112, 219)),
+    ("mediumseagreen", (60, 179, 113)), ("mediumslateblue", (123, 104, 238)),
+    ("mediumspringgreen", (0, 250, 154)), ("mediumturquoise", (72, 209, 204)),
+    ("mediumvioletred", (199, 21, 133)), ("midnightblue", (25, 25, 112)),
+    ("mintcream", (245, 255, 250)), ("mistyrose", (255, 228, 225)), ("moccasin", (255, 228, 181)),
+    ("navajowhite", (255, 222, 173)), ("navy", (0, 0, 128)), ("oldlace", (253, 245, 230)),
+    ("olive", (128, 128, 0)), ("olivedrab", (107, 142, 35)), ("orange", (255, 165, 0)),
+    ("orangered", (255, 69, 0)), ("orchid", (218, 112, 214)), ("palegoldenrod", (238, 232, 170)),
+    ("palegreen", (152, 251, 152)), ("paleturquoise", (175, 238, 238)),
+    ("palevioletred", (219, 112, 147)), ("papayawhip", (255, 239, 213)),
+    ("peachpuff", (255, 218, 185)), ("peru", (205, 133, 63)), ("pink", (255, 192, 203)),
+    ("plum", (221, 160, 221)), ("powderblue", (176, 224, 230)), ("purple", (128, 0, 128)),
+    ("rebeccapurple", (102, 51, 153)), ("red", (255, 0, 0)), ("rosybrown", (188, 143, 143)),
+    ("royalblue", (65, 105, 225)), ("saddlebrown", (139, 69, 19)), ("salmon", (250, 128, 114)),
+    ("sandybrown", (244, 164, 96)), ("seagreen", (46, 139, 87)), ("seashell", (255, 245, 238)),
+    ("sienna", (160, 82, 45)), ("silver", (192, 192, 192)), ("skyblue", (135, 206, 235)),
+    ("slateblue", (106, 90, 205)), ("slategray", (112, 128, 144)), ("slategrey", (112, 128, 144)),
+    ("snow", (255, 250, 250)), ("springgreen", (0, 255, 127)), ("steelblue", (70, 130, 180)),
+    ("tan", (210, 180, 140)), ("teal", (0, 128, 128)), ("thistle", (216, 191, 216)),
+    ("tomato", (255, 99, 71)), ("turquoise", (64, 224, 208)), ("violet", (238, 130, 238)),
+    ("wheat", (245, 222, 179)), ("white", (255, 255, 255)), ("whitesmoke", (245, 245, 245)),
+    ("yellow", (255, 255, 0)), ("yellowgreen", (154, 205, 50)),
+];
 
-use std::sync::OnceLock;
-
-static NAMED_COLORS: OnceLock<HashMap<&'static str, (u8, u8, u8)>> = OnceLock::new();
-
-fn get_named_colors() -> &'static HashMap<&'static str, (u8, u8, u8)> {
-    NAMED_COLORS.get_or_init(named_colors_map)
+fn lookup_named_color(name: &str) -> Option<(u8, u8, u8)> {
+    NAMED_COLORS.binary_search_by_key(&name, |&(k, _)| k).ok().map(|i| NAMED_COLORS[i].1)
 }
 
 #[cfg(test)]
@@ -5062,6 +5103,117 @@ mod tests {
         assert!((b - 0.0).abs() < 0.01, "b={b}");
         // 0x80 / 255 ≈ 0.502
         assert!((a - 0.502).abs() < 0.01, "a={a}");
+    }
+
+    /// Row 588: all 148 CSS Color 4 named colors and unknown-name/keyword paint
+    /// inheritance, pinned against the shared Chrome-derived fixture.
+    #[test]
+    fn css_named_colors_and_unknown_paint_fixture() {
+        let fixture: serde_json::Value = serde_json::from_str(
+            include_str!(concat!("../../../test_fixtures/", "paint/named_colors.json")),
+        ).unwrap();
+        let colors = fixture["colors"].as_array().unwrap();
+        assert_eq!(colors.len(), 148);
+
+        let rgb_bytes = |c: Color| -> [u8; 3] {
+            let (r, g, b, _) = c.to_rgba();
+            [(r * 255.0).round() as u8, (g * 255.0).round() as u8, (b * 255.0).round() as u8]
+        };
+
+        // One file with one square per name (16x10 grid).
+        let mut rects = String::new();
+        for (idx, entry) in colors.iter().enumerate() {
+            let name = entry["name"].as_str().unwrap();
+            let x = (idx % 16) * 16;
+            let y = (idx / 16) * 16;
+            rects.push_str(&format!(
+                r#"<rect id="{name}" x="{x}" y="{y}" width="16" height="16" fill="{name}" stroke="{name}"/>"#
+            ));
+        }
+        let grid_svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 160">{rects}</svg>"#
+        );
+        let grid_doc = svg_to_document(&grid_svg);
+        let grid_elems = grid_doc.layers[0].children().unwrap();
+        assert_eq!(grid_elems.len(), 148);
+        for (elem, entry) in grid_elems.iter().zip(colors.iter()) {
+            let name = entry["name"].as_str().unwrap();
+            let want: [u8; 3] = [
+                entry["rgb"][0].as_u64().unwrap() as u8,
+                entry["rgb"][1].as_u64().unwrap() as u8,
+                entry["rgb"][2].as_u64().unwrap() as u8,
+            ];
+            let Element::Rect(r) = &**elem else { panic!("expected rect for {name}") };
+            let fill = r.fill.unwrap_or_else(|| panic!("fill vanished for named color '{name}'"));
+            assert_eq!(rgb_bytes(fill.color), want, "fill rgb mismatch for '{name}'");
+            let stroke = r.stroke.as_ref().unwrap_or_else(|| panic!("stroke vanished for named color '{name}'"));
+            assert_eq!(rgb_bytes(stroke.color), want, "stroke rgb mismatch for '{name}'");
+        }
+
+        // Gradient stop-color uses the same table.
+        let grad_doc = svg_to_document(
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g"><stop offset="0" stop-color="cornflowerblue"/><stop offset="1" stop-color="rebeccapurple"/></linearGradient></defs><rect x="0" y="0" width="16" height="16" fill="url(#g)"/></svg>"#,
+        );
+        let Element::Rect(gr) = &*grad_doc.layers[0].children().unwrap()[0] else { panic!("expected rect") };
+        let g = gr.fill_gradient.as_ref().expect("gradient parsed");
+        assert!(g.stops.len() >= 2);
+        assert_eq!(rgb_bytes(g.stops.first().unwrap().color), [100, 149, 237]);
+        assert_eq!(rgb_bytes(g.stops.last().unwrap().color), [102, 51, 153]);
+
+        fn find_in_elem<'a>(e: &'a Element, target: &str) -> Option<&'a Element> {
+            if e.common().id.as_deref() == Some(target) {
+                return Some(e);
+            }
+            if let Some(kids) = e.children() {
+                for kid in kids {
+                    if let Some(found) = find_in_elem(kid, target) {
+                        return Some(found);
+                    }
+                }
+            }
+            None
+        }
+        fn find_in_doc<'a>(doc: &'a Document, target: &str) -> Option<&'a Element> {
+            doc.layers.iter().find_map(|l| find_in_elem(l, target))
+        }
+
+        let cases = fixture["cases"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let cname = case["name"].as_str().unwrap();
+            let doc = svg_to_document(case["svg"].as_str().unwrap());
+            let elem = find_in_doc(&doc, "t")
+                .unwrap_or_else(|| panic!("missing target rect in '{cname}'"));
+            let Element::Rect(r) = elem else { panic!("expected rect in '{cname}'") };
+            match case["fill"].as_array() {
+                None => assert!(r.fill.is_none(), "{cname}: expected no fill, got {:?}", r.fill),
+                Some(want) => {
+                    let want = [want[0].as_u64().unwrap() as u8, want[1].as_u64().unwrap() as u8, want[2].as_u64().unwrap() as u8];
+                    let fill = r.fill.unwrap_or_else(|| panic!("{cname}: fill vanished, expected {want:?}"));
+                    assert_eq!(rgb_bytes(fill.color), want, "{cname}: fill rgb");
+                }
+            }
+            match case["stroke"].as_array() {
+                None => assert!(r.stroke.is_none(), "{cname}: expected no stroke, got {:?}", r.stroke),
+                Some(want) => {
+                    let want = [want[0].as_u64().unwrap() as u8, want[1].as_u64().unwrap() as u8, want[2].as_u64().unwrap() as u8];
+                    let stroke = r.stroke.as_ref().unwrap_or_else(|| panic!("{cname}: stroke vanished, expected {want:?}"));
+                    assert_eq!(rgb_bytes(stroke.color), want, "{cname}: stroke rgb");
+                }
+            }
+        }
+
+        // CSS stylesheet rule with an unknown color name is ignored, and an
+        // invalid url() fallback leaves the inherited paint in force.
+        for (label, body) in [
+            ("stylesheet unknown", r#"<style>.bad { fill: notacolor; }</style><g fill="red"><rect id="t" x="0" y="0" width="16" height="16" class="bad"/></g>"#),
+            ("url with invalid fallback", r#"<defs><linearGradient id="g"><stop offset="0" stop-color="blue"/></linearGradient></defs><g fill="red"><rect id="t" x="0" y="0" width="16" height="16" fill="url(#g) notacolor"/></g>"#),
+        ] {
+            let doc = svg_to_document(&format!(r#"<svg xmlns="http://www.w3.org/2000/svg">{body}</svg>"#));
+            let Element::Rect(r) = find_in_doc(&doc, "t").unwrap() else { panic!("{label}") };
+            let fill = r.fill.unwrap_or_else(|| panic!("{label}: fill vanished"));
+            assert_eq!(rgb_bytes(fill.color), [255, 0, 0], "{label}");
+        }
     }
 
     // -----------------------------------------------------------------------
