@@ -61,7 +61,9 @@ pub fn draw_selection_overlays(ctx: &mut OverlayCtx, doc: &Document, zoom: f64) 
         ctx.set_line_width(if outline_scale > 1e-6 { 1.0 / outline_scale } else { 1.0 });
 
         let is_text_like = matches!(elem, Element::Text(_) | Element::TextPath(_));
-        let is_container = matches!(elem, Element::Group(_) | Element::Layer(_));
+        // A live copy is one thing, whatever its original is made of: a box too.
+        let is_container = matches!(elem, Element::Group(_) | Element::Layer(_)
+            | Element::Live(crate::geometry::live::LiveVariant::Reference(_)));
         if is_container {
             if let Some((bx, by, bw, bh)) = crate::geometry::element::resolved_bounds_with(
                 elem, &sel_resolver, Element::bounds)

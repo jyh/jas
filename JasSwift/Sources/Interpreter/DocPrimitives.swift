@@ -83,12 +83,13 @@ private func withDoc<R>(_ default_: R, _ f: (Document) -> R) -> R {
 /// group is hit when any child is. Layers are tried topmost first too.
 func docHitTest(_ x: Double, _ y: Double) -> Value {
     withDoc(.null) { doc in
+        let resolver = DocResolver(doc)
         for (li, layer) in doc.layers.enumerated().reversed() {
             let le = Element.layer(layer)
             guard let vis = hitLawBlocksHit(le, .preview),
                   let (lx, ly) = hitLawToLocal(le, x, y) else { continue }
             for (ci, child) in layer.children.enumerated().reversed()
-            where hitLawPaintedHit(child, lx, ly, vis) {
+            where hitLawPaintedHit(child, lx, ly, vis, resolver) {
                 return .path([li, ci])
             }
         }
@@ -121,7 +122,8 @@ func docHitTest(_ x: Double, _ y: Double, root: [Int]) -> Value {
             local = l
         }
         guard let children = kids(cur) else { return .null }
-        for (ci, child) in children.enumerated().reversed() where hitLawPaintedHit(child, local.0, local.1, vis) {
+        let resolver = DocResolver(doc)
+        for (ci, child) in children.enumerated().reversed() where hitLawPaintedHit(child, local.0, local.1, vis, resolver) {
             return .path(root + [ci])
         }
         return .null
@@ -154,8 +156,9 @@ func docIsGroup(_ path: [Int]) -> Value {
 /// points at the deepest PAINTED leaf.
 func docHitTestDeep(_ x: Double, _ y: Double) -> Value {
     withDoc(.null) { doc in
+        let resolver = DocResolver(doc)
         for (li, layer) in doc.layers.enumerated().reversed() {
-            if let r = hitLawDeepHit(.layer(layer), [li], x, y, .preview) {
+            if let r = hitLawDeepHit(.layer(layer), [li], x, y, .preview, resolver) {
                 return .path(r)
             }
         }

@@ -612,9 +612,8 @@ public class Controller {
     /// §7, Fork S6 — the inverse of Make Symbol). The target id is resolved by
     /// a pure lookup over ALL id-bearing elements (`doc.symbols` AND `layers`;
     /// deterministic, no entropy). The copy is born id-less (``clearingIds``,
-    /// per the duplication rule) and the instance's own overrides are applied
-    /// onto it: its `transform` (set, or compose if the copy already has one)
-    /// and its paint (`fill`/`stroke` applied only when non-nil). The master
+    /// per the duplication rule) and wears what the instance did: its
+    /// transforms, its opacity and its paint (`ReferenceElem.drawn`). The master
     /// and every other instance are untouched, and nothing is minted. A no-op
     /// when the path is invalid, not a reference, or the target is
     /// unresolvable. Mirrors Rust `Controller::detach`.
@@ -623,36 +622,12 @@ public class Controller {
         guard let elem = doc.tryGetElement(path) else { return }
         // Must be a reference instance.
         guard case .live(.reference(let instance)) = elem else { return }
-        // Resolve the target id over symbols + layers (a pure id->element map).
-        guard let target = findElementById(doc, instance.target.id) else { return }
-
-        // Independent copy of the resolved target, born id-less.
-        var copy = target.clearingIds()
-
-        // Apply the instance's transform overrides. The render composition is
-        // `transform` (the render CTM) ∘ `instanceTransform` (Symbols P4 /
-        // Fork F2); detach must fold BOTH onto the copy so neither is dropped.
-        // Build the instance-side transform first (CTM ∘ instance field), then
-        // pre-multiply onto any transform the copy already carries
-        // (withTransformPremultiplied computes instCombined * (copy.transform ??
-        // identity), matching the reference).
-        let instCombined: Transform?
-        switch (instance.transform, instance.instanceTransform) {
-        case let (ct?, it?): instCombined = ct.multiply(it)
-        case let (ct?, nil): instCombined = ct
-        case let (nil, it?): instCombined = it
-        case (nil, nil): instCombined = nil
-        }
-        if let instT = instCombined {
-            copy = copy.withTransformPremultiplied(instT)
-        }
-        // Apply the instance's paint overrides (only when non-nil).
-        if instance.fill != nil {
-            copy = withFill(copy, fill: instance.fill)
-        }
-        if instance.stroke != nil {
-            copy = withStroke(copy, stroke: instance.stroke)
-        }
+        // An independent copy of what the instance draws, born id-less, where
+        // the instance draws it and as faint as it draws it.
+        guard let original = instance.drawn(DocResolver(doc)) else { return }
+        var copy = original.clearingIds()
+        if instance.opacity != 1 { copy = withOpacity(copy, opacity: copy.opacity * instance.opacity) }
+        if let placed = instance.transform { copy = copy.withTransformPremultiplied(placed) }
 
         model.editDocument(doc.replaceElement(path, with: copy))
     }

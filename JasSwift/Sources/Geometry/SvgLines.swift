@@ -101,13 +101,17 @@ func hasPlaces(_ node: XMLElement) -> Bool {
 }
 
 /// Take the places out of a text this app placed: its words again, in the
-/// tspans they were in.
+/// tspans they were in. A word another program styled inside a place keeps the
+/// tspan that says so.
 func takePlacesAway(_ node: XMLElement) {
     for t in tspans(node) {
-        if isPlace(t) {
-            node.replaceChild(at: t.index, with: XMLNode.text(withStringValue: t.stringValue ?? "") as! XMLNode)
-        } else {
-            takePlacesAway(t)
+        takePlacesAway(t)
+        guard isPlace(t) else { continue }
+        let at = t.index, inside = t.children ?? []
+        t.detach()
+        for (i, c) in inside.enumerated() {
+            c.detach()
+            node.insertChild(c, at: at + i)
         }
     }
 }

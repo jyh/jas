@@ -142,11 +142,12 @@ def path_subpaths(d) -> list[tuple[list[tuple[float, float]], bool]]:
 # ── The law ──────────────────────────────────────────────
 
 
-def _outline(elem):
+def _outline(elem, resolver):
     """(points, closed) polylines for a leaf, or None when the leaf is
-    hit by its bounding box instead (text, resolver-backed live kinds)."""
+    hit by its bounding box instead (text)."""
     from geometry.element import (
-        Circle, CompoundShape, Ellipse, Line, Path, Polygon, Polyline, Rect,
+        Circle, CompoundShape, Ellipse, GeneratedElem, Line, Path, Polygon,
+        Polyline, RecordedElem, Rect,
     )
     if isinstance(elem, Line):
         return [([(elem.x1, elem.y1), (elem.x2, elem.y2)], False)]
@@ -166,12 +167,15 @@ def _outline(elem):
     if isinstance(elem, CompoundShape):
         from geometry.live import DEFAULT_PRECISION
         return [(list(r), True) for r in elem.evaluate(DEFAULT_PRECISION)]
+    if isinstance(elem, (RecordedElem, GeneratedElem)):
+        from geometry.live import DEFAULT_PRECISION
+        return [(list(r), True) for r in elem.evaluate_with(DEFAULT_PRECISION, resolver, set())]
     return None
 
 
 def _inside_fill(elem, outline, px, py) -> bool:
     from geometry.element import (
-        Circle, CompoundShape, Ellipse, FillRule, Line, Path, Rect,
+        Circle, Ellipse, FillRule, Line, LiveElement, Path, Rect,
     )
     if isinstance(elem, Line):
         return False
@@ -185,7 +189,7 @@ def _inside_fill(elem, outline, px, py) -> bool:
             return False
         nx, ny = (px - elem.cx) / elem.rx, (py - elem.cy) / elem.ry
         return nx * nx + ny * ny <= 1.0
-    even_odd = isinstance(elem, CompoundShape) or (
+    even_odd = isinstance(elem, LiveElement) or (
         isinstance(elem, Path) and elem.fill_rule == FillRule.EVENODD)
     return _inside_rings(px, py, [pts for pts, _ in outline], even_odd)
 
@@ -220,14 +224,20 @@ def to_local(elem, px, py):
     return inv.apply_point(px, py)
 
 
-def leaf_painted_hit(elem, px, py, outline_mode: bool) -> bool:
+def leaf_painted_hit(elem, px, py, outline_mode: bool, resolver) -> bool:
     """Whether a non-container element is hit at (px, py), given in its
     PARENT's coordinates."""
     local = to_local(elem, px, py)
     if local is None:
         return False
     px, py = local
-    outline = _outline(elem)
+    from geometry.element import ReferenceElem, Visibility, Within
+    if isinstance(elem, ReferenceElem):
+        original = elem.drawn(resolver)
+        return original is not None and painted_hit(
+            original, px, py, Visibility.OUTLINE if outline_mode else Visibility.PREVIEW,
+            Within(resolver, elem.target))
+    outline = _outline(elem, resolver)
     if outline is None:
         return _box_contains(elem, px, py)
     if outline_mode:
@@ -255,10 +265,10 @@ def blocks_hit(elem, cap):
     return None if vis == Visibility.INVISIBLE else vis
 
 
-def painted_hit(elem, px, py, cap) -> bool:
+def painted_hit(elem, px, py, cap, resolver) -> bool:
     """Whether `elem` is hit at (px, py), given in its PARENT's
     coordinates, under the inherited visibility `cap`. A group is hit
-    when any child is."""
+    when any child is, and a live copy where what it draws is."""
     from geometry.element import Visibility
     vis = blocks_hit(elem, cap)
     if vis is None:
@@ -267,12 +277,12 @@ def painted_hit(elem, px, py, cap) -> bool:
         local = to_local(elem, px, py)
         if local is None:
             return False
-        return any(painted_hit(c, local[0], local[1], vis)
+        return any(painted_hit(c, local[0], local[1], vis, resolver)
                    for c in reversed(elem.children))
-    return leaf_painted_hit(elem, px, py, vis == Visibility.OUTLINE)
+    return leaf_painted_hit(elem, px, py, vis == Visibility.OUTLINE, resolver)
 
 
-def deep_hit(elem, path, px, py, cap):
+def deep_hit(elem, path, px, py, cap, resolver):
     """The deepest painted leaf under (px, py) inside `elem`, as a path,
     or None. Coordinates are in `elem`'s PARENT's space."""
     from geometry.element import Visibility
@@ -284,8 +294,8 @@ def deep_hit(elem, path, px, py, cap):
         if local is None:
             return None
         for i in range(len(elem.children) - 1, -1, -1):
-            r = deep_hit(elem.children[i], path + [i], local[0], local[1], vis)
+            r = deep_hit(elem.children[i], path + [i], local[0], local[1], vis, resolver)
             if r is not None:
                 return r
         return None
-    return path if leaf_painted_hit(elem, px, py, vis == Visibility.OUTLINE) else None
+    return path if leaf_painted_hit(elem, px, py, vis == Visibility.OUTLINE, resolver) else None

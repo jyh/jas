@@ -2107,17 +2107,20 @@ pub fn resolved_geometric_bounds(
 /// inflation from every leaf inside a GROUP the moment align started resolving
 /// — fixing an instance's box by breaking every stroked sibling's.
 ///
-/// **A resolver-backed kind answers with its resolved rings under EITHER leaf
-/// choice**, because evaluated rings carry no stroke. So an instance's own
-/// stroke inflation is still missing in preview mode; it would need the
-/// resolved TARGET's stroke, which is a different piece of work. That is a
-/// bounded, stated shortfall — and strictly better than the zero box it
-/// replaces, which was wrong in both modes.
+/// **A live copy's box is the box of what it draws**, its original's, stroke
+/// and all. A recorded or generated shape answers with its resolved rings under
+/// EITHER leaf choice, because evaluated rings carry no stroke: a bounded,
+/// stated shortfall.
 pub fn resolved_bounds_with(
     elem: &Element,
     resolver: &dyn super::live::ElementResolver,
     leaf: fn(&Element) -> Bounds,
 ) -> Option<Bounds> {
+    if let Element::Live(super::live::LiveVariant::Reference(r)) = elem {
+        let original = r.drawn(resolver)?;
+        let inside = super::live::Within { outside: resolver, original: &r.target };
+        return resolved_bounds_with(&original, &inside, leaf).map(|own| box_in_parent(&original, own));
+    }
     if let Some(rings) = super::live::resolved_rings(elem, resolver) {
         // A resolver-backed kind: its box is its resolved rings', and nothing
         // at all when those rings are empty.

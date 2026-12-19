@@ -1012,6 +1012,49 @@ class CrossLanguageTest(absltest.TestCase):
         # empty or unreadable clipboard is a no-op.
         self._run_operation_fixture("paste_clipboard_text.json")
 
+    def test_a_live_copy_is_what_its_original_is(self):
+        # paint/live_copies.json: the box and the hit test of a live copy are
+        # those of the same drawing without one (SYMBOLS.md section 3). A text
+        # is not asked here: its box needs a font, which needs the Qt app. Nor is
+        # a gradient: this reader has no standard ones, so it is hit nowhere.
+        from dataclasses import replace
+        from geometry.element import Color, Fill, ReferenceElem
+        from workspace_interpreter import doc_primitives
+        cases = json.loads(_read_fixture("paint/live_copies.json"))["cases"]
+        self.assertGreaterEqual(len(cases), 19)
+        for c in cases:
+            if "<text" in c["defs"] or "<linearGradient" in c["defs"] or "drawn_only" in c:
+                continue
+
+            def opened(body):
+                return svg_to_document(
+                    '<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 400 400">'
+                    f'<defs>{c["defs"]}</defs><g>{body}</g></svg>')
+            copy, twin = opened(c["copy"]), opened(c["same_as"])
+            live = copy.layers[0].children[0]
+            self.assertIsInstance(live, ReferenceElem, c["name"])
+            if "fill" in c:
+                copy = copy.replace_element((0, 0), replace(live, fill=Fill(color=Color.from_hex(c["fill"]))))
+            for a, b in zip(copy.bounds(), twin.bounds()):
+                self.assertAlmostEqual(a, b, 6, c["name"])
+
+            def hits(doc):
+                with doc_primitives.with_doc(doc):
+                    return [(x, y) for y in range(1, 240, 8) for x in range(1, 240, 8)
+                            if doc_primitives.hit_test(x, y) is not None]
+            self.assertGreater(len(hits(twin)), 1, c["name"])
+            self.assertEqual(hits(copy), hits(twin), c["name"])
+
+    def test_a_word_styled_inside_a_placed_line_keeps_its_style(self):
+        # Another program made one word of a line this app placed bold.
+        doc = svg_to_document(
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" width="500" height="500">'
+            '<text x="10" y="50" font-family="Arial" font-size="20" fill="rgb(0,0,0)" stroke="none" jas:lines="placed">'
+            '<tspan x="10" y="50">one </tspan><tspan x="10" y="74">t<tspan font-weight="bold">w</tspan>o</tspan></text></svg>')
+        text = doc.layers[0].children[0]
+        self.assertEqual("".join(t.content for t in text.tspans), "one two")
+        self.assertEqual([t.content for t in text.tspans if t.font_weight == "bold"], ["w"])
+
     def test_operation_paste_live_copies(self):
         # A live copy is pasted with its original, and no paste gives two
         # things one id (SYMBOLS.md section 7, Copy and paste).

@@ -1319,22 +1319,42 @@ def _take_places_away(node) -> None:
     """Take the places out of a ``<text jas:lines="placed">``: a tspan that
     says only ``x`` and ``y``, or only ``display``, is where a line is or a line
     end nobody draws (TSPAN.md "SVG serialization"), and its words are those of
-    the text or the tspan it is in. Mirrors Rust ``svg/lines.rs`` ``take_away``;
+    the text or the tspan it is in. A word another program styled inside a
+    place keeps the tspan that says so. Mirrors Rust ``svg/lines.rs`` ``take_away``;
     this writer, which no person saves with, places no lines."""
-    before = None
+    before, styled = None, False
     for child in list(node):
         if _strip_ns(child.tag) != "tspan":
             before = child
         elif child.attrib and set(child.attrib) <= {"x", "y", "display"}:
-            words = (child.text or "") + (child.tail or "")
-            if before is None:
-                node.text = (node.text or "") + words
-            else:
-                before.tail = (before.tail or "") + words
+            _take_places_away(child)
+            at = list(node).index(child)
             node.remove(child)
+
+            def put(words):
+                if before is None:
+                    node.text = (node.text or "") + words
+                else:
+                    before.tail = (before.tail or "") + words
+            put(child.text or "")
+            for k, inside in enumerate(list(child)):
+                node.insert(at + k, inside)
+                before, styled = inside, True
+            put(child.tail or "")
         else:
             _take_places_away(child)
             before = child
+    if styled:
+        # This reader reads no words beside a tspan: they get one of their own.
+        loose = [(0, node.text)] + [(k + 1, c.tail) for k, c in enumerate(node)]
+        node.text = None
+        for c in node:
+            c.tail = None
+        for at, words in reversed(loose):
+            if words:
+                plain = node.makeelement("tspan", {})
+                plain.text = words
+                node.insert(at, plain)
 
 
 def _collect_tspan_children(node):

@@ -1,0 +1,89 @@
+import AppKit
+import Testing
+@testable import JasLib
+
+/// `paint/live_copies.json`: a live copy is drawn, measured, hit and printed as
+/// the same drawing without one is (SYMBOLS.md §3). Rust's readers are
+/// `a_live_copy_is_what_its_original_is` and, in pixels, `canvas/render.rs`.
+@Test func aLiveCopyIsWhatItsOriginalIs() throws {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let corpus = try #require(try JSONSerialization.jsonObject(
+        with: Data(contentsOf: root.appendingPathComponent("test_fixtures/paint/live_copies.json"))) as? [String: Any])
+    let cases = try #require(corpus["cases"] as? [[String: Any]])
+    #expect(cases.count >= 19, "the live-copy corpus lost cases: \(cases.count)")
+    for c in cases {
+        let name = c["name"] as? String ?? ""
+        func open(_ body: String) throws -> Document {
+            svgToDocument("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><defs>\(try #require(c["defs"] as? String))</defs><g>\(body)</g></svg>")
+        }
+        var copy = try open(#require(c["copy"] as? String))
+        if let hex = c["fill"] as? String {
+            copy = copy.replaceElement([0, 0], with: withFill(copy.getElement([0, 0]), fill: Fill(color: try #require(Color.fromHex(hex)))))
+        }
+        let twin = try open(#require(c["same_as"] as? String))
+        guard case .live(.reference) = try #require(copy.layers[0].children.first) else {
+            Issue.record("\(name): the reader kept no live copy, so this case tests nothing"); continue
+        }
+        if case .live = try #require(twin.layers[0].children.first) { Issue.record("\(name): the twin holds one too") }
+
+        let a = try pixels(copy), b = try pixels(twin)
+        let inked = stride(from: 3, to: b.count, by: 4).filter { b[$0] > 0 }.count
+        let off = zip(a, b).filter { abs(Int($0) - Int($1)) > 2 }.count
+        #expect(inked >= 50 && off == 0, "\(name): \(off) bytes differ, \(inked) pixels inked")
+
+        if c["drawn_only"] != nil { continue }
+        let box = { (d: Document) in resolvedBoundsWith(.layer(d.layers[0]), DocResolver(d)) { $0.bounds } }
+        let p = try #require(box(copy), "\(name): no box"), q = try #require(box(twin))
+        let far = max(abs(p.x - q.x), abs(p.y - q.y), abs(p.width - q.width), abs(p.height - q.height))
+        #expect(far < 1e-6, "\(name): box \(p), twin \(q)")
+
+        let hits = { (d: Document) -> [Int] in
+            let registration = registerDocument(d)
+            defer { _ = registration }
+            return (0..<3600).filter { if case .null = docHitTest(Double(4 * ($0 % 60) + 1), Double(4 * ($0 / 60) + 1)) { return false }; return true }
+        }
+        let (h, k) = (hits(copy), hits(twin))
+        #expect(k.count > 3 && h == k, "\(name): hit at \(h.count) points, the twin at \(k.count)")
+
+        #expect(try printed(copy) == printed(twin), "\(name): printed")
+    }
+}
+
+/// A live copy that stands inside its own original stops there, in every reader.
+@Test func anOriginalThatDrawsItselfEnds() throws {
+    let me = ElementRef("o")
+    let loop = Element.group(Group(children: [.rect(Rect(x: 0, y: 0, width: 10, height: 10, fill: Fill(color: .black))),
+                                              .live(.reference(ReferenceElem(target: me, name: nil)))], id: "o"))
+    let doc = Document(layers: [Layer(children: [.live(.reference(ReferenceElem(target: me, name: nil)))])], symbols: [loop])
+    #expect(try pixels(doc).contains { $0 > 0 })
+    let box = try #require(resolvedBoundsWith(.layer(doc.layers[0]), DocResolver(doc)) { $0.bounds })
+    #expect(box.width == 10 && box.height == 10)
+    let registration = registerDocument(doc)
+    defer { _ = registration }
+    #expect(docHitTest(5, 5) == .path([0, 0]))
+    #expect(!documentToPdf(doc).isEmpty)
+    #expect(elementIntersectsRectWith(doc.layers[0].children[0], 1, 1, 2, 2, DocResolver(doc)))
+}
+
+private func pixels(_ doc: Document) throws -> [UInt8] {
+    let n = 300
+    let cg = try #require(CGContext(data: nil, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    cg.translateBy(x: 0, y: CGFloat(n)); cg.scaleBy(x: 1, y: -1)
+    withCanvasRefResolver(DocResolver(doc)) { drawElement(cg, doc.layers[0].children[0]) }
+    let px = try #require(cg.data).bindMemory(to: UInt8.self, capacity: n * n * 4)
+    return Array(UnsafeBufferPointer(start: px, count: n * n * 4))
+}
+
+/// The printed page, as pixels: a PDF's own bytes hold its date.
+private func printed(_ doc: Document) throws -> [UInt8] {
+    let provider = try #require(CGDataProvider(data: documentToPdf(doc) as CFData))
+    let page = try #require(CGPDFDocument(provider)?.page(at: 1))
+    let n = 300
+    let cg = try #require(CGContext(data: nil, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    cg.drawPDFPage(page)
+    let px = try #require(cg.data).bindMemory(to: UInt8.self, capacity: n * n * 4)
+    return Array(UnsafeBufferPointer(start: px, count: n * n * 4))
+}

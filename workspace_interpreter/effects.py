@@ -2739,11 +2739,20 @@ def _resolved_bounds_with(node, doc, resolver_box, leaf):
     """Resolve ``node``'s local bounding box using ``leaf`` (``"geometric_bounds"``
     or ``"bounds"``), or ``None`` when it occupies
     nothing (a dangling instance, or a group/layer with no occupied children).
-    Mirrors Rust ``geometry::element::resolved_bounds_with``: a resolver-backed
-    live element answers with its resolved rings' box (only importing
+    Mirrors Rust ``geometry::element::resolved_bounds_with``: a live copy
+    answers with what it draws, any other resolver-backed live element with its resolved rings' box (only importing
     ``geometry.live`` when one is actually met); a container (``Group`` /
     ``Layer``) unions the children that occupy something; any other element
     answers with ``leaf``."""
+    from geometry.element import ReferenceElem
+    if isinstance(node, ReferenceElem):
+        from geometry.element import Within
+        from geometry.live import resolver_from_document
+        if resolver_box[0] is None:
+            resolver_box[0] = resolver_from_document(doc)
+        original = node.drawn(resolver_box[0])
+        own = None if original is None else _resolved_bounds_with(original, doc, [Within(resolver_box[0], node.target)], leaf)
+        return None if own is None else _box_in_parent(original, own)
     if _is_resolver_live(node):
         from geometry.live import DEFAULT_PRECISION, resolver_from_document
         if resolver_box[0] is None:

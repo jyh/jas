@@ -270,9 +270,10 @@ seam generalizes to `generate_element_id`.
     answers in an element's OWN coordinates for *all* kinds: whoever reads the
     answer places it. A boolean operand, a group's member and a recording's
     output are placed through their own transforms (2026-12-16); a reference is
-    the exception, and shows its target's local geometry. The instance `transform` field (Fork F2) stays reserved for the genuine
+    no exception, and shows its target through the target's own transform
+    (2026-12-18, as `<use>` and Detach do). The instance `transform` field (Fork F2) stays reserved for the genuine
     parametric role (mirror/scale instance overrides); when wired, the two compose
-    `common.transform ∘ instance.transform ∘ (target local geometry)`.
+    `common.transform ∘ instance.transform ∘ (the target, as it is drawn)`.
   - **Moving a reference** required teaching `move_control_points` and `translate_element`
     a `Reference` arm (whole-element move only) that composes the translate onto
     `common.transform` — references have no geometry of their own. Pinned by the

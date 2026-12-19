@@ -313,7 +313,8 @@ class Document:
 
         Mirrors Rust's ``geometry::element::resolved_bounds_with`` (with the
         ``Element::bounds`` leaf):
-        - A resolver-backed live element (callable ``evaluate_with`` and no
+        - A live copy answers with what it draws (``ReferenceElem.drawn``).
+        - Any other resolver-backed live element (callable ``evaluate_with`` and no
           ``operands``, so not ``CompoundShape``) evaluates with the document's
           resolver (built lazily once per ``bounds()`` call) and returns the
           bounding box of its points, or ``None`` when there are none.
@@ -322,6 +323,15 @@ class Document:
           none occupies anything.
         - Any other element returns its own ``bounds()``.
         """
+        from geometry.element import ReferenceElem
+        if isinstance(node, ReferenceElem):
+            from geometry.element import Within
+            from geometry.live import resolver_from_document
+            if resolver_box[0] is None:
+                resolver_box[0] = resolver_from_document(self)
+            original = node.drawn(resolver_box[0])
+            own = None if original is None else self._resolved_bounds(original, [Within(resolver_box[0], node.target)])
+            return None if own is None else box_in_parent(original, own)
         if callable(getattr(node, "evaluate_with", None)) and not hasattr(node, "operands"):
             from geometry.live import DEFAULT_PRECISION, resolver_from_document
             if resolver_box[0] is None:

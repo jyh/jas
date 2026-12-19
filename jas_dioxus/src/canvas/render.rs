@@ -2378,12 +2378,17 @@ fn draw_element_body(
             let mut painter = crate::painter::canvas2d::Canvas2dPainter::new(ctx);
             crate::painter::element_render::emit_transformed(&mut painter, t, base_alpha, effective);
         }
+        // A live copy draws what its original draws (SYMBOLS.md §3). The context
+        // already carries the copy's own transform and opacity.
+        Element::Live(crate::geometry::live::LiveVariant::Reference(r)) => {
+            crate::document::id_index::draw_original(r, |original| {
+                draw_element_scaled(ctx, target, original, effective, precision, elem_scale);
+            });
+        }
         Element::Live(v) => {
             // Evaluate the live element, resolving references against the
             // render-scoped index. The cycle guard is a fresh local per
-            // top-level evaluate. Per variant we also pick the paint: a
-            // reference inherits the resolved target's paint when its own is
-            // unset (Fork F3).
+            // top-level evaluate.
             let mut visiting = crate::geometry::live::VisitSet::new();
             let (ps, live_fill, live_stroke) = match v {
                 crate::geometry::live::LiveVariant::CompoundShape(cs) => (
@@ -2391,15 +2396,6 @@ fn draw_element_body(
                     cs.fill.clone(),
                     cs.stroke.clone(),
                 ),
-                crate::geometry::live::LiveVariant::Reference(r) => {
-                    let ps = r.evaluate_with(precision, &RenderResolver, &mut visiting);
-                    let target = RenderResolver.resolve(&r.target);
-                    let fill = r.fill.clone()
-                        .or_else(|| target.as_ref().and_then(|t| t.fill().cloned()));
-                    let stroke = r.stroke.clone()
-                        .or_else(|| target.as_ref().and_then(|t| t.stroke().cloned()));
-                    (ps, fill, stroke)
-                }
                 // A recorded element renders its replayed (derived) geometry,
                 // resolved against its inputs (RECORDED_ELEMENTS.md).
                 crate::geometry::live::LiveVariant::Recorded(rec) => (
@@ -2414,12 +2410,9 @@ fn draw_element_body(
                     ge.fill.clone(),
                     ge.stroke.clone(),
                 ),
-                // Drawn by the arm above; here only so the match is total.
-                crate::geometry::live::LiveVariant::Transformed(t) => (
-                    t.evaluate_with(precision, &RenderResolver, &mut visiting),
-                    None,
-                    None,
-                ),
+                // Drawn by the arms above; here only so the match is total.
+                crate::geometry::live::LiveVariant::Transformed(_)
+                | crate::geometry::live::LiveVariant::Reference(_) => return,
             };
             let (mut fill_op, mut stroke_op, mut stroke_align) =
                 (1.0, 1.0, StrokeAlign::Center);
@@ -2890,8 +2883,10 @@ fn draw_selection_overlays(ctx: &CanvasRenderingContext2d, doc: &Document, zoom:
             // children). Per the vector-illustration convention, a selected
             // Group is shown as a single bbox around its contents — not as
             // individual descendant outlines — so we render the
-            // children-union bounds here.
-            let is_container = matches!(elem, Element::Group(_) | Element::Layer(_));
+            // children-union bounds here. A live copy is one thing, whatever
+            // its original is made of: a box too.
+            let is_container = matches!(elem, Element::Group(_) | Element::Layer(_)
+                | Element::Live(crate::geometry::live::LiveVariant::Reference(_)));
 
             if is_container {
                 if let Some((bx, by, bw, bh)) =
@@ -5525,6 +5520,38 @@ mod laid_out_runs_pixel_tests {
             let px = s.read_rgba(b[0], b[1], b[2] - b[0], b[3] - b[1]).expect("in bounds");
             let (most, want) = (px.chunks(4).map(|p| p[3] as i64).max().unwrap(), c["alpha"].as_i64().unwrap());
             if (most - want).abs() > 2 { wrong.push(format!("{}: {most}, want {want}", c["name"])); }
+        }
+        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
+    /// `paint/live_copies.json`, read from pixels: a live copy looks as the same
+    /// drawing without one does. Swift's reader is `Tests/Canvas/LiveCopyTests.swift`.
+    #[wasm_bindgen_test]
+    fn a_live_copy_looks_as_its_original_does() {
+        let corpus: serde_json::Value = serde_json::from_str(
+            include_str!(concat!("../../../test_fixtures/", "paint/live_copies.json"))).unwrap();
+        let mut wrong = vec![];
+        for c in corpus["cases"].as_array().unwrap() {
+            let pixels = |body: &str, own: Option<&str>| {
+                let mut doc = crate::geometry::svg::svg_to_document(&format!(
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><defs>{}</defs><g>{body}</g></svg>",
+                    c["defs"].as_str().unwrap()));
+                if let Some(hex) = own {
+                    let painted = crate::geometry::element::with_fill(doc.get_element(&vec![0, 0]).unwrap(),
+                        Some(Fill::new(Color::from_hex(hex).unwrap())));
+                    doc = doc.replace_element(&vec![0, 0], painted);
+                }
+                let _copies = crate::document::id_index::install_paint_context(
+                    crate::document::id_index::rebuild_id_index(&doc), crate::geometry::live::DEFAULT_PRECISION);
+                let s = WebSurface::offscreen(300, 300).expect("a DOM is present in the browser lane");
+                let ctx = s.ctx().clone();
+                draw_element_scaled(&ctx, TargetSize::of(&s), &doc.layers[0].children().unwrap()[0], Visibility::Preview, 1.0, 1.0);
+                s.read_rgba(0, 0, 300, 300).expect("in bounds")
+            };
+            let (a, b) = (pixels(c["copy"].as_str().unwrap(), c["fill"].as_str()), pixels(c["same_as"].as_str().unwrap(), None));
+            let inked = b.chunks(4).filter(|p| p[3] > 0).count();
+            let off = a.chunks(4).zip(b.chunks(4)).filter(|(p, q)| p.iter().zip(*q).any(|(x, y)| x.abs_diff(*y) > 2)).count();
+            if inked < 50 || off > 0 { wrong.push(format!("{}: {off} pixels differ of {inked} inked", c["name"])); }
         }
         assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
     }

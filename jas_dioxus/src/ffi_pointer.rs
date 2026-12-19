@@ -1435,10 +1435,9 @@ mod tests {
         unsafe { &*e }.replace_document(doc);
         let mut p = RecordingPainter::new();
         emit_frame(unsafe { &*e }, &mut p);
-        let fills = p.commands().iter().filter(|c| matches!(c, Command::FillPath { .. })).count();
-        // The rect paints as a FillRect; the reference, resolved, as the one
-        // FillPath (its target's ring at 10,20).
-        assert_eq!(fills, 1, "the reference paints its target: {:?}", p.commands());
+        let fills = p.commands().iter().filter(|c| matches!(c, Command::FillRect { rect, .. } if rect.x == 10.0 && rect.y == 20.0)).count();
+        // The rect, and the reference, resolved, as the rect it draws.
+        assert_eq!(fills, 2, "the reference paints its target: {:?}", p.commands());
         unsafe { jas_engine_free(e) };
     }
 

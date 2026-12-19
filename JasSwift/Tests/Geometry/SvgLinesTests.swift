@@ -101,6 +101,10 @@ private func area(_ words: String) -> Document {
     let edited = saved.replacingOccurrences(of: #"y="74">two"#, with: #"y="74" font-weight="bold">two"#)
     #expect(edited != saved)
     #expect(words(svgToDocument(edited)) == ["one\n", "bold two"])
+    // One word inside a line too, the rest of the line round it.
+    let inside = saved.replacingOccurrences(of: #"y="74">two"#, with: #"y="74">t<tspan font-weight="bold">w</tspan>o"#)
+    #expect(inside != saved)
+    #expect(words(svgToDocument(inside)) == ["one\nt", "bold w", "o"])
 }
 
 /// One line where the text is, is written as it always was.

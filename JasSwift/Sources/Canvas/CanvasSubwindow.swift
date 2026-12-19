@@ -102,6 +102,15 @@ private func setCanvasRefResolver(_ resolver: ElementResolver) {
     _currentRefResolver = resolver
 }
 
+/// `body` with the live copies looked up in `resolver`: the seam for a test that
+/// draws an element without a canvas.
+func withCanvasRefResolver<T>(_ resolver: ElementResolver, _ body: () throws -> T) rethrows -> T {
+    let prior = _currentRefResolver
+    _currentRefResolver = resolver
+    defer { _currentRefResolver = prior }
+    return try body()
+}
+
 // Row 203: the precision live geometry paints at, render-scoped like the
 // resolver above. `draw(_:)` installs the store's `boolean_precision`, as the
 // web's `render::render` and the engine's frame paint (Rust
@@ -2203,12 +2212,22 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
         drawTransformed(ctx, t, ancestorVis: effective, elementScale: elemScale,
                         ancestorAlpha: baseAlpha)
 
+    // A live copy draws what its original draws (SYMBOLS.md §3), under the
+    // copy's own transform and opacity.
+    case .live(.reference(let r)):
+        guard let original = r.drawn(_currentRefResolver) else { break }
+        setElementAlpha(ctx, CGFloat(baseAlpha))
+        applyTransform(ctx, r.transform)
+        let outside = _currentRefResolver
+        _currentRefResolver = Within(outside: outside, original: r.target)
+        defer { _currentRefResolver = outside }
+        drawElement(ctx, original, ancestorVis: effective, elementScale: elemScale,
+                    ancestorAlpha: baseAlpha)
+
     case .live(let v):
         // Evaluate the live element, resolving references against the
         // render-scoped resolver. The cycle guard is a fresh local per
-        // top-level evaluate. Per variant we also pick the paint: a
-        // reference inherits the resolved target's paint when its own is
-        // nil (Fork F3). Mirrors the Rust render arm.
+        // top-level evaluate. Mirrors the Rust render arm.
         setElementAlpha(ctx, CGFloat(baseAlpha))
         applyTransform(ctx, v.transform)
         var visiting = VisitSet()
@@ -2221,12 +2240,6 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
                                  resolver: _currentRefResolver, visiting: &visiting)
             liveFill = cs.fill
             liveStroke = cs.stroke
-        case .reference(let r):
-            ps = r.evaluateWith(precision: _currentPaintPrecision,
-                                resolver: _currentRefResolver, visiting: &visiting)
-            let target = _currentRefResolver.resolve(r.target)
-            liveFill = r.fill ?? target?.fill
-            liveStroke = r.stroke ?? target?.stroke
         case .recorded(let rec):
             // A recorded element renders its replayed (derived) geometry,
             // resolved against its inputs (RECORDED_ELEMENTS.md). Mirrors the
@@ -2242,11 +2255,9 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
                                   resolver: _currentRefResolver, visiting: &visiting)
             liveFill = gen.fill
             liveStroke = gen.stroke
-        case .transformed(let t):
-            // Drawn by the `.live(.transformed)` arm above; here only so the
-            // switch is total.
-            ps = t.evaluateWith(precision: _currentPaintPrecision,
-                                resolver: _currentRefResolver, visiting: &visiting)
+        case .transformed, .reference:
+            // Drawn by the arms above; here only so the switch is total.
+            ps = []
             liveFill = nil
             liveStroke = nil
         }
@@ -2418,7 +2429,8 @@ func containerSelectionOutlineRect(_ elem: Element) -> CGRect? {
 func containerSelectionOutlineRect(_ elem: Element,
                                    resolvedBy resolver: ElementResolver) -> CGRect? {
     switch elem {
-    case .group, .layer:
+    // A live copy is one thing, whatever its original is made of: a box too.
+    case .group, .layer, .live(.reference):
         guard let b = resolvedBoundsWith(elem, resolver, { $0.bounds }),
               b.width > 0, b.height > 0 else { return nil }
         return CGRect(x: b.x, y: b.y, width: b.width, height: b.height)

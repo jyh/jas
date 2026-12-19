@@ -87,6 +87,22 @@ pub fn resolved_rings(
     }
 }
 
+/// The resolver inside an original: everything `outside` resolves, but for the
+/// original being read, so one that draws itself stops there.
+pub struct Within<'a> {
+    pub outside: &'a dyn ElementResolver,
+    pub original: &'a ElementRef,
+}
+
+impl ElementResolver for Within<'_> {
+    fn resolve(&self, id: &ElementRef) -> Option<Rc<Element>> {
+        (id != self.original).then(|| self.outside.resolve(id)).flatten()
+    }
+    fn resolve_concept(&self, concept_id: &str) -> Option<ConceptDef> {
+        self.outside.resolve_concept(concept_id)
+    }
+}
+
 /// Axis-aligned bounding box of a ring set, or `None` when it holds no points.
 pub fn rings_bbox(
     rings: &crate::algorithms::boolean::PolygonSet,
@@ -660,6 +676,43 @@ impl ReferenceElem {
         }
     }
 
+    /// What the copy draws: its original, standing in the copy's own frame.
+    /// Every reader of a live copy reads this in its place, so a copy is
+    /// drawn, measured, hit and printed as the original itself is (SYMBOLS.md
+    /// §3). The copy's own `common` is the caller's, as for any element.
+    ///
+    /// The original keeps everything about how it looks, its own transform
+    /// too (the instance transform goes over it), under the copy's own paint
+    /// where the copy sets one. It is neither locked nor hidden here: those
+    /// are about its own place on the page. `None` when there is no such
+    /// original. Read it through [`Within`], or one that draws itself never
+    /// ends.
+    pub fn drawn(&self, resolver: &dyn ElementResolver) -> Option<Rc<Element>> {
+        use crate::geometry::element::{map_paintable, with_fill, with_fill_gradient, with_stroke, with_stroke_gradient, Visibility};
+        let mut original = resolver.resolve(&self.target)?;
+        if self.fill.is_some() || self.stroke.is_some() {
+            original = Rc::new(map_paintable(&original, &|leaf| {
+                let mut leaf = leaf.clone();
+                if self.fill.is_some() {
+                    leaf = with_fill(&with_fill_gradient(&leaf, None), self.fill);
+                }
+                if self.stroke.is_some() {
+                    leaf = with_stroke(&with_stroke_gradient(&leaf, None), self.stroke);
+                }
+                leaf
+            }));
+        }
+        if self.transform.is_some() || original.locked() || original.visibility() != Visibility::Preview {
+            let own = Rc::make_mut(&mut original).common_mut();
+            (own.locked, own.visibility) = (false, Visibility::Preview);
+            own.transform = match (self.transform, own.transform) {
+                (Some(over), Some(own)) => Some(over.multiply(&own)),
+                (over, own) => over.or(own),
+            };
+        }
+        Some(original)
+    }
+
     /// Resolver-aware evaluation: resolve the target and return its geometry.
     /// A cycle (target already being visited) or a dangling reference
     /// (unresolved) yields an empty set — never a panic (REFERENCE_GRAPH.md §3).
@@ -679,9 +732,13 @@ impl ReferenceElem {
                 // through the recompute cache (shared across all references to
                 // this target; cached only for pure-geometry targets). The
                 // per-reference instance transform is applied AFTER, below.
-                let ps = cached_target_geometry(
+                let mut ps = cached_target_geometry(
                     &self.target.0, &target, precision, resolver, visiting);
                 visiting.remove(&self.target);
+                // The original stands as it stands where it is drawn.
+                if let Some(own) = target.common().transform {
+                    ps = map_polygon_set(ps, &own);
+                }
                 // Symbols P4 (SYMBOLS.md §4 / Fork F2): the instance `transform`
                 // field (distinct from common.transform, which renders as the
                 // CTM) is applied to the resolved geometry here, so an instance

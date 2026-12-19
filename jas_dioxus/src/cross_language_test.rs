@@ -2248,6 +2248,66 @@ pub(crate) mod tests {
         }
     }
 
+    /// `paint/live_copies.json`: (name, drawn only, the drawing with a live copy, the same without one).
+    fn live_copy_twins() -> Vec<(String, bool, crate::document::document::Document, crate::document::document::Document)> {
+        let corpus: serde_json::Value = serde_json::from_str(&read_fixture("paint/live_copies.json")).unwrap();
+        let cases = corpus["cases"].as_array().unwrap();
+        assert!(cases.len() >= 19, "the live-copy corpus lost cases: {}", cases.len());
+        cases.iter().map(|c| {
+            let open = |body: &str| crate::geometry::svg::svg_to_document(&format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><defs>{}</defs><g>{body}</g></svg>",
+                c["defs"].as_str().unwrap()));
+            let (mut copy, twin) = (open(c["copy"].as_str().unwrap()), open(c["same_as"].as_str().unwrap()));
+            if let Some(hex) = c["fill"].as_str() {
+                let fill = crate::geometry::element::Fill::new(crate::geometry::element::Color::from_hex(hex).unwrap());
+                let painted = crate::geometry::element::with_fill(copy.get_element(&vec![0, 0]).unwrap(), Some(fill));
+                copy = copy.replace_element(&vec![0, 0], painted);
+            }
+            assert!(matches!(&*copy.layers[0].children().unwrap()[0], crate::geometry::element::Element::Live(crate::geometry::live::LiveVariant::Reference(_))),
+                "{}: the reader kept no live copy, so this case tests nothing", c["name"]);
+            assert!(!matches!(&*twin.layers[0].children().unwrap()[0], crate::geometry::element::Element::Live(_)), "{}: the twin holds one too", c["name"]);
+            (c["name"].as_str().unwrap().to_string(), c["drawn_only"].is_string(), copy, twin)
+        }).collect()
+    }
+
+    /// A live copy is drawn, measured, hit and printed as the same drawing
+    /// without one is (SYMBOLS.md §3). Pixels: `canvas/render.rs`, in a browser.
+    #[test]
+    fn a_live_copy_is_what_its_original_is() {
+        use crate::interpreter::doc_primitives::{hit_test, register_document};
+        use crate::document::id_index::{rebuild_id_index, IndexResolver};
+        let drawn = |d: &crate::document::document::Document| {
+            let mut rec = crate::painter::recording::RecordingPainter::new();
+            crate::document::paint::emit_document(&mut rec, d, crate::geometry::live::DEFAULT_PRECISION);
+            format!("{:?}", rec.commands())
+        };
+        let mut wrong = Vec::new();
+        for (name, drawn_only, copy, twin) in live_copy_twins() {
+            let (a, b) = (drawn(&copy), drawn(&twin));
+            assert!(b.len() > 60, "{name}: the twin draws nothing: {b}");
+            if a != b { wrong.push(format!("{name}: drawn\n  copy {a}\n  twin {b}")); }
+            if drawn_only { continue }
+            let measured = |d: &crate::document::document::Document| {
+                let index = rebuild_id_index(d);
+                crate::geometry::element::resolved_bounds_with(&d.layers[0], &IndexResolver(&index), crate::geometry::element::Element::bounds)
+            };
+            let (Some(a), Some(b)) = (measured(&copy), measured(&twin)) else { wrong.push(format!("{name}: no box")); continue };
+            let far = [(a.0, b.0), (a.1, b.1), (a.2, b.2), (a.3, b.3)].iter().map(|(x, y)| (x - y).abs()).fold(0.0, f64::max);
+            if far > 1e-6 { wrong.push(format!("{name}: box {a:?}, twin {b:?}")); }
+            let hits = |d: &crate::document::document::Document| -> Vec<(i32, i32)> {
+                let _doc = register_document(d.clone());
+                (0..60).flat_map(|y| (0..60).map(move |x| (4 * x + 1, 4 * y + 1)))
+                    .filter(|&(x, y)| hit_test(x as f64, y as f64) != crate::interpreter::expr_types::Value::Null).collect()
+            };
+            let (a, b) = (hits(&copy), hits(&twin));
+            assert!(b.len() > 3, "{name}: the twin is hit nowhere");
+            if a != b { wrong.push(format!("{name}: hit at {} points, the twin at {}", a.len(), b.len())); }
+            let printed = |d: &crate::document::document::Document| String::from_utf8_lossy(&crate::geometry::pdf::document_to_pdf(d)).into_owned();
+            if printed(&copy) != printed(&twin) { wrong.push(format!("{name}: printed")); }
+        }
+        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
     /// Bootstrap: cargo test generate_copy_payload_expected -- --ignored
     #[test]
     #[ignore]

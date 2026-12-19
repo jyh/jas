@@ -138,7 +138,7 @@ func hitLawPathSubpaths(_ d: [PathCommand]) -> [HitPolyline] {
 
 /// Polylines for a leaf, or nil when the leaf is hit by its bounding box
 /// instead (text, and the resolver-backed live kinds).
-private func hitOutline(_ elem: Element) -> [HitPolyline]? {
+private func hitOutline(_ elem: Element, _ resolver: ElementResolver) -> [HitPolyline]? {
     switch elem {
     case .line(let e):
         return [([(e.x1, e.y1), (e.x2, e.y2)], false)]
@@ -155,6 +155,8 @@ private func hitOutline(_ elem: Element) -> [HitPolyline]? {
         return hitLawPathSubpaths(e.d)
     case .live(.compoundShape(let cs)):
         return cs.evaluate(precision: DEFAULT_PRECISION).map { ($0, true) }
+    case .live(.recorded), .live(.generated):
+        return resolvedRings(elem, resolver)?.map { ($0, true) }
     default:
         return nil
     }
@@ -172,7 +174,7 @@ private func insideFill(_ elem: Element, _ outline: [HitPolyline], _ px: Double,
         return nx * nx + ny * ny <= 1.0
     case .path(let e):
         return insideRings(px, py, outline, evenOdd: e.fillRule == .evenodd)
-    case .live(.compoundShape):
+    case .live:
         return insideRings(px, py, outline, evenOdd: true)
     default:
         return insideRings(px, py, outline, evenOdd: false)
@@ -189,9 +191,13 @@ func hitLawToLocal(_ elem: Element, _ px: Double, _ py: Double) -> (Double, Doub
 
 /// Whether a non-container element is hit at (px, py), given in its
 /// PARENT's coordinates.
-func hitLawLeafPaintedHit(_ elem: Element, _ x: Double, _ y: Double, outlineMode: Bool) -> Bool {
+func hitLawLeafPaintedHit(_ elem: Element, _ x: Double, _ y: Double, outlineMode: Bool, _ resolver: ElementResolver) -> Bool {
     guard let (px, py) = hitLawToLocal(elem, x, y) else { return false }
-    guard let outline = hitOutline(elem) else {
+    if case .live(.reference(let r)) = elem {
+        guard let original = r.drawn(resolver) else { return false }
+        return hitLawPaintedHit(original, px, py, outlineMode ? .outline : .preview, Within(outside: resolver, original: r.target))
+    }
+    guard let outline = hitOutline(elem, resolver) else {
         let b = elem.bounds
         return b.x <= px && px <= b.x + b.width && b.y <= py && py <= b.y + b.height
     }
@@ -224,27 +230,28 @@ private func hitChildren(_ elem: Element) -> [Element]? {
 }
 
 /// Whether `elem` is hit at (px, py), given in its PARENT's coordinates,
-/// under the inherited visibility `cap`. A group is hit when any child is.
-func hitLawPaintedHit(_ elem: Element, _ px: Double, _ py: Double, _ cap: Visibility) -> Bool {
+/// under the inherited visibility `cap`. A group is hit when any child is, and
+/// a live copy where what it draws is.
+func hitLawPaintedHit(_ elem: Element, _ px: Double, _ py: Double, _ cap: Visibility, _ resolver: ElementResolver) -> Bool {
     guard let vis = hitLawBlocksHit(elem, cap) else { return false }
     if let children = hitChildren(elem) {
         guard let (lx, ly) = hitLawToLocal(elem, px, py) else { return false }
-        return children.reversed().contains { hitLawPaintedHit($0, lx, ly, vis) }
+        return children.reversed().contains { hitLawPaintedHit($0, lx, ly, vis, resolver) }
     }
-    return hitLawLeafPaintedHit(elem, px, py, outlineMode: vis == .outline)
+    return hitLawLeafPaintedHit(elem, px, py, outlineMode: vis == .outline, resolver)
 }
 
 /// The deepest painted leaf under (px, py) inside `elem`, as a path.
 /// Coordinates are in `elem`'s PARENT's space.
 func hitLawDeepHit(_ elem: Element, _ path: [Int], _ px: Double, _ py: Double,
-                   _ cap: Visibility) -> [Int]? {
+                   _ cap: Visibility, _ resolver: ElementResolver) -> [Int]? {
     guard let vis = hitLawBlocksHit(elem, cap) else { return nil }
     if let children = hitChildren(elem) {
         guard let (lx, ly) = hitLawToLocal(elem, px, py) else { return nil }
         for (i, child) in children.enumerated().reversed() {
-            if let r = hitLawDeepHit(child, path + [i], lx, ly, vis) { return r }
+            if let r = hitLawDeepHit(child, path + [i], lx, ly, vis, resolver) { return r }
         }
         return nil
     }
-    return hitLawLeafPaintedHit(elem, px, py, outlineMode: vis == .outline) ? path : nil
+    return hitLawLeafPaintedHit(elem, px, py, outlineMode: vis == .outline, resolver) ? path : nil
 }

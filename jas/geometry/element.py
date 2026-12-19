@@ -1511,6 +1511,21 @@ class ElementResolver:
         return None
 
 
+class Within(ElementResolver):
+    """The resolver inside an original: everything ``outside`` resolves, but
+    for the original being read, so one that draws itself stops there. Mirrors
+    Rust ``Within``."""
+
+    def __init__(self, outside: ElementResolver, original: ElementRef) -> None:
+        self.outside, self.original = outside, original
+
+    def resolve(self, id: ElementRef) -> "Element | None":
+        return None if id == self.original else self.outside.resolve(id)
+
+    def resolve_concept(self, concept_id: str):
+        return self.outside.resolve_concept(concept_id)
+
+
 class NullResolver(ElementResolver):
     """A resolver that resolves nothing. Used on the resolver-unaware
     call paths (and wherever no live references are present) so existing
@@ -1710,6 +1725,36 @@ class ReferenceElem(LiveElement):
     blend_mode: BlendMode = BlendMode.NORMAL
     mask: "Mask | None" = None
 
+    def drawn(self, resolver: ElementResolver) -> "Element | None":
+        """What the copy draws: its original, standing in the copy's own frame.
+        Every reader of a live copy reads this in its place, so a copy is
+        drawn, measured, hit and printed as the original itself is (SYMBOLS.md
+        section 3). It keeps everything about how the original looks, its own
+        transform too (the instance transform goes over it), under the copy's
+        own paint where the copy sets one; it is neither locked nor hidden,
+        which are about the original's own place. None when there is no such
+        original. Read it through :class:`Within`. Mirrors Rust
+        ``ReferenceElem::drawn``."""
+        original = resolver.resolve(self.target)
+        if original is None:
+            return None
+
+        def painted(leaf):
+            wears = {}
+            for field, own in (("fill", self.fill), ("stroke", self.stroke)):
+                if own is not None and hasattr(leaf, field):
+                    wears[field] = own
+                    if hasattr(leaf, f"{field}_gradient"):
+                        wears[f"{field}_gradient"] = None
+            return dataclasses.replace(leaf, **wears) if wears else leaf
+        if self.fill is not None or self.stroke is not None:
+            original = map_paintable(original, painted)
+        own = getattr(original, "transform", None)
+        over = self.instance_transform
+        if over is not None:
+            own = over.multiply(own) if own is not None else over
+        return dataclasses.replace(original, locked=False, visibility=Visibility.PREVIEW, transform=own)
+
     def evaluate_with(self, precision: float, resolver: ElementResolver,
                       visiting: set):
         """Resolver-aware evaluation: resolve the target and return its
@@ -1727,6 +1772,10 @@ class ReferenceElem(LiveElement):
         visiting.add(self.target)
         ps = element_to_polygon_set_with(target, precision, resolver, visiting)
         visiting.discard(self.target)
+        # The original stands as it stands where it is drawn.
+        own = getattr(target, "transform", None)
+        if own is not None:
+            ps = [[own.apply_point(x, y) for (x, y) in ring] for ring in ps]
         # Symbols P4 (SYMBOLS.md §4 / Fork F2): the instance transform (distinct
         # from the render CTM ``transform``) is applied to the resolved geometry
         # here, so an instance can be mirrored / scaled relative to its master.

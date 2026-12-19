@@ -394,6 +394,26 @@ def _collect_ref_ids(elem: "Element", out: dict[str, "Element"]) -> None:
             _collect_ref_ids(child, out)
 
 
+class DocResolver:
+    """The resolver over a whole document, for a reader that may meet no live
+    element: the index is built at the first question and kept for the rest.
+    Mirrors Rust ``DocResolver``."""
+
+    def __init__(self, doc: "Document"):
+        self._doc, self._inner = doc, None
+
+    def _built(self) -> DictResolver:
+        if self._inner is None:
+            self._inner = resolver_from_document(self._doc)
+        return self._inner
+
+    def resolve(self, ref: "ElementRef") -> "Element | None":
+        return self._built().resolve(ref)
+
+    def resolve_concept(self, concept_id: str):
+        return self._built().resolve_concept(concept_id)
+
+
 def resolver_from_document(doc: "Document") -> DictResolver:
     """Build an ``ElementResolver`` (id→element) from ``doc``.
 

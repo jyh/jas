@@ -810,7 +810,7 @@ private func drawPage(_ ctx: CGContext, _ doc: Document, _ page: Page) {
         ctx.translateBy(x: CGFloat(-page.srcX), y: CGFloat(-page.srcY))
     }
     for layer in doc.layers {
-        emitElement(ctx, .layer(layer), filter: doc.printPreferences.printLayers)
+        emitElement(ctx, .layer(layer), filter: doc.printPreferences.printLayers, DocResolver(doc))
     }
     ctx.restoreGState()
 
@@ -980,7 +980,7 @@ private func layerPassesFilter(_ layer: Layer, _ filter: PrintLayers) -> Bool {
     }
 }
 
-private func emitElement(_ ctx: CGContext, _ el: Element, filter: PrintLayers) {
+private func emitElement(_ ctx: CGContext, _ el: Element, filter: PrintLayers, _ copies: ElementResolver) {
     if el.visibility == .invisible { return }
     switch el {
     case .layer(let l):
@@ -988,14 +988,14 @@ private func emitElement(_ ctx: CGContext, _ el: Element, filter: PrintLayers) {
         ctx.saveGState()
         applyTransform(ctx, l.transform)
         for child in l.children {
-            emitElement(ctx, child, filter: filter)
+            emitElement(ctx, child, filter: filter, copies)
         }
         ctx.restoreGState()
     case .group(let g):
         ctx.saveGState()
         applyTransform(ctx, g.transform)
         for child in g.children {
-            emitElement(ctx, child, filter: filter)
+            emitElement(ctx, child, filter: filter, copies)
         }
         ctx.restoreGState()
     case .rect(let r):
@@ -1025,6 +1025,13 @@ private func emitElement(_ ctx: CGContext, _ el: Element, filter: PrintLayers) {
         }
     case .text(let t):
         emitText(ctx, t)
+    // A live copy prints what its original prints.
+    case .live(.reference(let r)):
+        guard let original = r.drawn(copies) else { return }
+        ctx.saveGState()
+        applyTransform(ctx, r.transform)
+        emitElement(ctx, original, filter: filter, Within(outside: copies, original: r.target))
+        ctx.restoreGState()
     case .textPath, .live:
         // Phase 1B deferral.
         break

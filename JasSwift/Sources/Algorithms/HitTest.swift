@@ -186,16 +186,10 @@ private func pushRingSegments(_ ring: [(Double, Double)],
 /// carrying a paint override took those arms and compared against a degenerate
 /// box at the origin.
 private func resolvedBounds(_ elem: Element, _ resolver: ElementResolver) -> BBox {
-    // Not a resolver-backed kind: it carries its own coordinates. NOTE this is
-    // the STROKE-INFLATED box, which is what every filled arm here compares
-    // against; the geometric twin lives in `Element.swift` and must stay
-    // separate (swapping one for the other would silently change hit-testing
-    // for every stroked shape).
-    guard let rings = resolvedRings(elem, resolver) else { return elem.bounds }
-    // Resolved, but to nothing (dangling / cyclic / unknown). A zero box at the
-    // ORIGIN would be a false claim about where it is; report what `bounds`
-    // reports, so the genuinely-empty case is unchanged.
-    return ringsBBox(rings) ?? elem.bounds
+    // Resolved, but to nothing (dangling, cyclic, unknown): what `bounds`
+    // reports, so the genuinely-empty case is unchanged. NOTE the leaf is the
+    // STROKE-INFLATED box, which every filled arm here compares against.
+    resolvedBoundsWith(elem, resolver) { $0.bounds } ?? elem.bounds
 }
 
 public func segmentsOfElement(_ elem: Element) -> [(Double, Double, Double, Double)] {
@@ -342,6 +336,11 @@ private func elementIntersectsRectLocal(_ elem: Element,
                                         _ rx: Double, _ ry: Double, _ rw: Double, _ rh: Double,
                                         _ resolver: ElementResolver) -> Bool {
     switch elem {
+    // A live copy is met where what it draws is (the copy's own transform is
+    // already off the region).
+    case .live(.reference(let r)):
+        guard let original = r.drawn(resolver) else { return false }
+        return elementIntersectsRectWith(original, rx, ry, rw, rh, Within(outside: resolver, original: r.target))
     case .line(let v):
         return segmentIntersectsRect(v.x1, v.y1, v.x2, v.y2, rx, ry, rw, rh)
     case .rect(let v):
@@ -470,6 +469,11 @@ public func elementIntersectsPolygonWith(_ elem: Element, _ poly: [(Double, Doub
 private func elementIntersectsPolygonLocal(_ elem: Element, _ poly: [(Double, Double)],
                                            _ resolver: ElementResolver) -> Bool {
     switch elem {
+    // A live copy is met where what it draws is (the copy's own transform is
+    // already off the region).
+    case .live(.reference(let r)):
+        guard let original = r.drawn(resolver) else { return false }
+        return elementIntersectsPolygonWith(original, poly, Within(outside: resolver, original: r.target))
     case .line(let v):
         return segmentIntersectsPolygon(v.x1, v.y1, v.x2, v.y2, poly)
     case .rect(let v):
