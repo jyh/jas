@@ -329,6 +329,33 @@ private func cgColor(_ c: Color, opacity: Double) -> CGColor {
 private func cgColor(_ fill: Fill) -> CGColor { cgColor(fill.color, opacity: fill.opacity) }
 private func cgColor(_ stroke: Stroke) -> CGColor { cgColor(stroke.color, opacity: stroke.opacity) }
 
+/// A line of text with a range moved along it or with a transform of its own, range
+/// by range: each after the one before, raised and turned as it says, the
+/// lines it wears in its frame. Mirrors Rust `emit_segmented_text`.
+private func drawRangeByRange(_ ctx: CGContext, _ v: Text, _ color: NSColor) {
+    let ranges = v.tspans.filter { !$0.content.isEmpty }.map { t in
+        let size = t.fontSize ?? v.fontSize, style = t.fontStyle ?? v.fontStyle
+        let font = resolveFont(family: t.fontFamily ?? v.fontFamily, bold: (t.fontWeight ?? v.fontWeight) == "bold",
+                               italic: style == "italic" || style == "oblique", size: size)
+        let letters = CTLineCreateWithAttributedString(NSAttributedString(string: t.content, attributes: [.font: font, .foregroundColor: color]))
+        return (t, size, letters, CTLineGetTypographicBounds(letters, nil, nil, nil))
+    }
+    var x = v.x + v.anchorShift(ranges.reduce(0) { $0 + ($1.0.dx ?? 0) * $1.1 + $1.3 })
+    for (t, size, letters, width) in ranges {
+        x += (t.dx ?? 0) * size
+        ctx.saveGState()
+        ctx.translateBy(x: x, y: v.y + 0.8 * v.fontSize - (t.baselineShift ?? 0))
+        applyTransform(ctx, t.transform)
+        ctx.rotate(by: (t.rotate ?? 0) * (Double.pi / 180))
+        ctx.textPosition = .zero
+        CTLineDraw(letters, ctx)
+        ctx.setFillColor(color.cgColor)
+        for l in linesWorn(v.textDecoration, t, size) { ctx.fill(CGRect(x: 0, y: l.below - l.thick / 2, width: width, height: l.thick)) }
+        ctx.restoreGState()
+        x += width
+    }
+}
+
 /// The colour of a text's letters: no fill draws none, as for a shape.
 private func letterColor(_ fill: Fill?) -> NSColor {
     guard let fill else { return .clear }
@@ -1516,16 +1543,6 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
             .font: font,
             .foregroundColor: color,
         ]
-        // text_decoration: whitespace-split so "line-through underline"
-        // toggles both flags (the exact-string checks only matched
-        // single values before).
-        let tdTokens = v.textDecoration.split(separator: " ").map(String.init)
-        if tdTokens.contains("underline") {
-            attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
-        }
-        if tdTokens.contains("line-through") {
-            attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
-        }
         // letter_spacing (+ numeric kerning): CoreText takes absolute
         // px via NSAttributedString.Key.kern. Both fields are ``Nem``;
         // accumulate into a single advance (matches Rust / Python).
@@ -1554,6 +1571,12 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
         // (x, y) is the *top* of the layout box; the baseline is
         // `y + 0.8 * fontSize` (the same ascent the editor uses).
         ctx.textMatrix = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 0)
+        // On one line only: a text of several keeps them, and neither is drawn there.
+        if !v.isAreaText && !v.content.contains("\n") && v.tspans.contains(where: { $0.dx != nil || $0.transform != nil }) {
+            drawRangeByRange(ctx, v, color)
+            ctx.restoreGState()
+            break
+        }
         let drawn = textAsDrawn(v)
         let (measure, drawContent, perCharW) = (drawn.measure, drawn.content, drawn.widths)
         let (pSegs, lay) = (drawn.paragraphs, drawn.layout)
@@ -1616,21 +1639,6 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                         .font: tFont,
                         .foregroundColor: color,
                     ]
-                    let underlineOn: Bool
-                    let strikeOn: Bool
-                    if let members = t.textDecoration {
-                        underlineOn = members.contains("underline")
-                        strikeOn = members.contains("line-through")
-                    } else {
-                        underlineOn = tdTokens.contains("underline")
-                        strikeOn = tdTokens.contains("line-through")
-                    }
-                    if underlineOn {
-                        pAttrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
-                    }
-                    if strikeOn {
-                        pAttrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
-                    }
                     if let bs = t.baselineShift, bs != 0 {
                         // + is UP (CHARACTER.md). CoreText's offset is in TEXT
                         // space, which `textMatrix` (d = -1) flips against
@@ -1710,18 +1718,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
             // `word_runs`, then `per_glyph`).
             let rotatedTspan = styled
                 && (rotRad != 0.0 || v.tspans.contains { ($0.rotate ?? 0) != 0 })
-            // A decoration is drawn in its glyph's frame (TSPAN.md
-            // "Decoration beside a shift or a turn"), but CoreText strokes a
-            // line's underline at ONE position whatever a run's
-            // `.baselineOffset`. So a line holding a shifted, decorated tspan
-            // draws portion by portion, each at its own shifted baseline.
-            let shiftedDecorated = styled && v.tspans.contains { t in
-                (t.baselineShift ?? 0) != 0 && {
-                    let d = t.textDecoration ?? tdTokens
-                    return d.contains("underline") || d.contains("line-through")
-                }()
-            }
-            if rotatedTspan || planStretched || shiftedDecorated {
+            if rotatedTspan || planStretched {
                 let glyphX = { (idx: Int) -> Double? in
                     lineGlyphs.first(where: { $0.idx == idx }).map { v.x + anchorDx + $0.x }
                 }
@@ -1738,9 +1735,8 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                         Array(t.content.unicodeScalars)[(s - tStart)..<(e - tStart)]))
                     let len = (applyTextTransform(t.textTransform ?? v.textTransform,
                         t.fontVariant ?? v.fontVariant, own) as NSString).length
-                    // The portion's own shift moves its baseline (y down), and
-                    // the attribute is dropped so CoreText draws the glyphs AND
-                    // their decoration there.
+                    // The portion's own shift moves its baseline (y down), in the
+                    // place of the attribute.
                     let mPiece = NSMutableAttributedString(
                         attributedString: lineStr.attributedSubstring(from: NSRange(location: strPos, length: len)))
                     mPiece.removeAttribute(.baselineOffset, range: NSRange(location: 0, length: mPiece.length))
@@ -1847,6 +1843,14 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                     cx += measure(String(ch)) + kernPx
                 }
             }
+            for l in textLines(of: v, lay, line, size: effectiveFs, turn: rotRad) {
+                ctx.saveGState()
+                ctx.translateBy(x: v.x + anchorDx + l.x0, y: v.y + l.baseline)
+                ctx.rotate(by: l.angle)
+                ctx.setFillColor(color.cgColor)
+                ctx.fill(CGRect(x: 0, y: l.below - l.thick / 2, width: l.x1 - l.x0, height: l.thick))
+                ctx.restoreGState()
+            }
             if line.trailingHyphen && (styled || rotRad == 0.0) {
                 // Hyphenation broke a word at end of line. The
                 // composer reserved space for the hyphen but the
@@ -1905,101 +1909,42 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
         ctx.restoreGState()
 
     case .textPath(let v):
+        // Type on a path as every app draws it (TYPE_TOOL.md): each range in its own
+        // face, in its case, spaced and underlined as the Character panel says, every
+        // letter turned to the path. What would move a letter off the path (a baseline
+        // shift, a scale, a turn of its own) is not drawn. Mirrors Rust `along_path`.
         setElementAlpha(ctx, CGFloat(baseAlpha))
         applyTransform(ctx, v.transform)
-        let font = resolveFont(family: v.fontFamily,
-                               bold: v.fontWeight == "bold",
-                               italic: v.fontStyle == "italic" || v.fontStyle == "oblique",
-                               size: v.fontSize)
-        let color = letterColor(v.fill)
-        // Per-character path walk — baseline_shift / rotation / scale
-        // would collide with the path-follow geometry, so they're
-        // intentionally ignored for textPath (same as Rust / OCaml /
-        // Python canvas).
-        let tpContent = applyTextTransform(v.textTransform, v.fontVariant, v.content)
-        let tpTdTokens = v.textDecoration.split(separator: " ").map(String.init)
-        let tpKernPx = letterSpacingPx(v.letterSpacing, v.kerning, fontSize: v.fontSize)
-        // Flatten path to polyline
-        let cgPath = CGMutablePath()
-        buildCGPath(cgPath, v.d)
-        var points: [(Double, Double)] = []
-        cgPath.applyWithBlock { elementPtr in
-            let el = elementPtr.pointee
-            switch el.type {
-            case .moveToPoint, .addLineToPoint:
-                points.append((el.points[0].x, el.points[0].y))
-            case .addCurveToPoint:
-                // Flatten cubic bezier
-                let n = points.isEmpty ? 0 : points.count - 1
-                let (sx, sy) = points.isEmpty ? (0.0, 0.0) : points[n]
-                let steps = flattenSteps
-                for i in 1...steps {
-                    let t = Double(i) / Double(steps)
-                    let mt = 1.0 - t
-                    let px = mt*mt*mt*sx + 3*mt*mt*t*el.points[0].x + 3*mt*t*t*el.points[1].x + t*t*t*el.points[2].x
-                    let py = mt*mt*mt*sy + 3*mt*mt*t*el.points[0].y + 3*mt*t*t*el.points[1].y + t*t*t*el.points[2].y
-                    points.append((px, py))
-                }
-            case .addQuadCurveToPoint:
-                let n = points.isEmpty ? 0 : points.count - 1
-                let (sx, sy) = points.isEmpty ? (0.0, 0.0) : points[n]
-                let steps = flattenSteps
-                for i in 1...steps {
-                    let t = Double(i) / Double(steps)
-                    let mt = 1.0 - t
-                    let px = mt*mt*sx + 2*mt*t*el.points[0].x + t*t*el.points[1].x
-                    let py = mt*mt*sy + 2*mt*t*el.points[0].y + t*t*el.points[1].y
-                    points.append((px, py))
-                }
-            case .closeSubpath:
-                break
-            @unknown default:
-                break
-            }
-        }
-        guard points.count >= 2 else { break }
-        // Compute cumulative distances
-        var dists = [0.0]
-        for i in 1..<points.count {
-            let dx = points[i].0 - points[i-1].0
-            let dy = points[i].1 - points[i-1].1
-            dists.append(dists[i-1] + hypot(dx, dy))
-        }
-        guard let totalLen = dists.last, totalLen > 0 else { break }
-        var attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
-        if tpTdTokens.contains("underline") {
-            attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
-        }
-        if tpTdTokens.contains("line-through") {
-            attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
-        }
-        var offset = v.startOffset * totalLen
+        let points = flattenPathCommands(v.d), color = letterColor(v.fill)
+        let total = zip(points, points.dropFirst()).reduce(0.0) { $0 + hypot($1.1.0 - $1.0.0, $1.1.1 - $1.0.1) }
+        guard total > 0 else { break }
+        let spacing = letterSpacingPx(v.letterSpacing, v.kerning, fontSize: v.fontSize)
+        var at = v.startOffset * total
         ctx.saveGState()
         ctx.textMatrix = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 0)
-        for ch in tpContent {
-            let chStr = NSAttributedString(string: String(ch), attributes: attrs)
-            let line = CTLineCreateWithAttributedString(chStr)
-            let cw = CTLineGetTypographicBounds(line, nil, nil, nil)
-            let mid = offset + cw / 2
-            if mid > totalLen { break }
-            // Find segment containing mid
-            var seg = 1
-            while seg < points.count - 1 && dists[seg] < mid { seg += 1 }
-            let d0 = dists[seg - 1], d1 = dists[seg]
-            let frac = d1 > d0 ? (mid - d0) / (d1 - d0) : 0
-            let (ax, ay) = points[seg - 1], (bx, by) = points[seg]
-            let px = ax + frac * (bx - ax)
-            let py = ay + frac * (by - ay)
-            let angle = atan2(by - ay, bx - ax)
-            ctx.saveGState()
-            ctx.translateBy(x: px, y: py)
-            ctx.rotate(by: angle)
-            ctx.textPosition = CGPoint(x: -cw / 2, y: 0)
-            CTLineDraw(line, ctx)
-            ctx.restoreGState()
-            // letter_spacing / kerning both express as Nem; add to the
-            // per-char advance between placements.
-            offset += cw + tpKernPx
+        letters: for t in v.tspans {
+            let size = t.fontSize ?? v.fontSize, style = t.fontStyle ?? v.fontStyle
+            let font = resolveFont(family: t.fontFamily ?? v.fontFamily, bold: (t.fontWeight ?? v.fontWeight) == "bold",
+                                   italic: style == "italic" || style == "oblique", size: size)
+            let lines = linesWorn(v.textDecoration, t, size)
+            for ch in applyTextTransform(t.textTransform ?? v.textTransform, t.fontVariant ?? v.fontVariant, t.content) {
+                let letter = CTLineCreateWithAttributedString(NSAttributedString(string: String(ch), attributes: [.font: font, .foregroundColor: color]))
+                let width = CTLineGetTypographicBounds(letter, nil, nil, nil)
+                let middle = (at + width / 2) / total
+                if middle > 1 { break letters }
+                if middle >= 0 {
+                    let (x, y) = pathPointAtOffset(v.d, t: middle), (x2, y2) = pathPointAtOffset(v.d, t: min((at + width) / total, 1))
+                    ctx.saveGState()
+                    ctx.translateBy(x: x, y: y)
+                    ctx.rotate(by: atan2(y2 - y, x2 - x))
+                    ctx.textPosition = CGPoint(x: -width / 2, y: 0)
+                    CTLineDraw(letter, ctx)
+                    ctx.setFillColor(color.cgColor)
+                    for l in lines { ctx.fill(CGRect(x: -width / 2, y: l.below - l.thick / 2, width: width + spacing, height: l.thick)) }
+                    ctx.restoreGState()
+                }
+                at += width + spacing
+            }
         }
         ctx.restoreGState()
 
